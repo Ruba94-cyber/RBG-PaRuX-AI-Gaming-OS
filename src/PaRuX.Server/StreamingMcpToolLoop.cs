@@ -379,6 +379,8 @@ internal sealed class StreamingMcpToolLoop
         bool sawDone = false, sawFinish = false, sawAccountingFinish = false;
         string? finalFinishReason = null;
         var accountingDispatch = new McpUsageDispatchFence();
+        var accountingIdentity = new McpUsageIdentityFence();
+        McpUsageIdentityFence.Observation pendingIdentity = default;
         (JsonObject Metrics, bool SawFinish)? pendingUsage = null;
 
         // A model that writes its call as text (<tool_call>... or <function=...>) must not have that raw markup
@@ -410,12 +412,15 @@ internal sealed class StreamingMcpToolLoop
                     switch (accountingDispatch.Observe(line))
                     {
                         case McpUsageDispatchFence.Dispatch.StandardSingleData:
+                            accountingIdentity.Observe(pendingIdentity);
+                            pendingIdentity = default;
                             if (pendingUsage is { } pending)
                                 turn.CaptureUsage(pending.Metrics, pending.SawFinish);
                             pendingUsage = null;
                             break;
                         case McpUsageDispatchFence.Dispatch.AmbiguousData:
                             turn.InvalidateAccounting();
+                            pendingIdentity = default;
                             pendingUsage = null;
                             break;
                     }
@@ -463,6 +468,9 @@ internal sealed class StreamingMcpToolLoop
                     return turn;
                 }
 
+                // This is an accounting-only observation. Leave the existing
+                // first-choice rendering and tool processing unchanged.
+                pendingIdentity = McpUsageIdentityFence.ReadFrame(chunk);
                 bool dedicatedUsageBeforeFrame = turn.HasDedicatedUsage;
                 // The client treats each reply's usage as a snapshot, not an increment.
                 // Keep provider metrics per round, never forward intermediate counts.
@@ -596,6 +604,8 @@ internal sealed class StreamingMcpToolLoop
 
         if (!sawDone && accountingDispatch.HasPendingData)
             turn.InvalidateAccounting();
+        if (!accountingIdentity.CanPublish)
+            turn.WithholdUnboundAccounting();
         if (!sawDone && !sawFinish)
         {
             turn.Failed = true;
@@ -744,9 +754,11 @@ internal sealed class StreamingMcpToolLoop
         private bool _timingCompletionInvalid;
         private bool _timingPromptWithoutCache;
         private bool _invalidAccounting;
+        private bool _unboundAccounting;
 
         public bool HasDedicatedUsage => _terminalUsage.Observed;
         public void InvalidateAccounting() => _invalidAccounting = true;
+        public void WithholdUnboundAccounting() => _unboundAccounting = true;
 
         public void RetireDedicatedUsage()
         {
@@ -817,6 +829,7 @@ internal sealed class StreamingMcpToolLoop
 
         public ChatTokenUsage? GetUsage()
         {
+            if (_unboundAccounting) return null;
             var snapshot = _terminalUsage.Observed || _retiredDedicatedUsage ? _terminalUsage : _mixedUsage;
             ChatTokenUsage? timings = _reportedTimings;
             if (timings is not null)
@@ -978,5 +991,87 @@ internal sealed class McpUsageDispatchFence
         if (field.SequenceEqual("event")) _isMessage = value.IsEmpty || value.SequenceEqual("message");
         else if (field.SequenceEqual("data") && _dataFields < 2) _dataFields++;
         return Dispatch.None;
+    }
+}
+
+// Exact round association for token counts and rates; not a provider routing or
+// tool authorization policy. Dedicated and mixed-report legacy shapes are retained.
+internal sealed class McpUsageIdentityFence
+{
+    internal readonly record struct Observation(bool HasChoice, bool Associated, bool Invalid, string? Id);
+
+    private string? _id;
+    private bool _sawIdless;
+    private bool _sawChoice;
+    private bool _ambiguous;
+
+    internal bool CanPublish => _sawChoice && !_ambiguous;
+
+    internal static Observation ReadFrame(JsonObject frame)
+    {
+        try
+        {
+            bool choiceFrame = false;
+            bool choiceEvidence = false;
+            if (frame.TryGetPropertyValue("choices", out JsonNode? choices))
+            {
+                if (choices is not JsonArray rows || rows.Count > 1) return new(false, false, true, null);
+                if (rows.Count == 1)
+                {
+                    if (rows[0] is not JsonObject choice
+                        || choice.TryGetPropertyValue("index", out JsonNode? index)
+                        && (index is not JsonValue number || !number.TryGetValue(out int exact) || exact != 0))
+                        return new(false, false, true, null);
+                    choiceFrame = true;
+                    var delta = choice["delta"] as JsonObject;
+                    choiceEvidence = NonemptyString(delta?["content"]) || NonemptyString(delta?["reasoning_content"])
+                        || delta?["tool_calls"] is JsonArray { Count: > 0 }
+                        || (choice["finish_reason"] is JsonValue end && end.TryGetValue(out string? reason)
+                            && reason is "stop" or "length" or "tool_calls" or "content_filter" or "function_call");
+                }
+            }
+
+            // A heartbeat with no choices or accounting fields does not
+            // establish identity. A role-only choice binds identity but cannot
+            // establish that a reply choice actually generated or finished.
+            if (!choiceFrame && frame["usage"] is null && frame["timings"] is null) return default;
+            if (!frame.TryGetPropertyValue("id", out JsonNode? property))
+                return new(choiceEvidence, true, false, null);
+            if (property is not JsonValue value || !value.TryGetValue(out string? id)
+                || id is not { Length: > 0 and <= 256 }
+                || id.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)))
+                return new(false, false, true, null);
+            return new(choiceEvidence, true, false, id);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+        {
+            // Invalid accounting material must not interrupt answer text.
+            return new(false, false, true, null);
+        }
+    }
+
+    private static bool NonemptyString(JsonNode? node) =>
+        node is JsonValue value && value.TryGetValue(out string? text) && !string.IsNullOrEmpty(text);
+
+    internal void Observe(Observation frame)
+    {
+        if (_ambiguous) return;
+        if (frame.Invalid)
+        {
+            _ambiguous = true;
+            return;
+        }
+        if (!frame.Associated) return;
+        _sawChoice |= frame.HasChoice;
+        if (frame.Id is null)
+        {
+            _sawIdless = true;
+            _ambiguous = _id is not null;
+        }
+        else
+        {
+            _ambiguous = _sawIdless || _id is not null && !string.Equals(_id, frame.Id, StringComparison.Ordinal);
+            _id ??= frame.Id;
+        }
     }
 }

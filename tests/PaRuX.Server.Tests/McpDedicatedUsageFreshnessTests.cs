@@ -159,6 +159,79 @@ public sealed class McpDedicatedUsageFreshnessTests
         Assert.Empty(result.Calls);
     }
 
+    [Theory]
+    [InlineData("matched-id", true)]
+    [InlineData("legacy-no-ids", true)]
+    [InlineData("mixed-use", true)]
+    [InlineData("different-id", false)]
+    [InlineData("reply-id-only", false)]
+    [InlineData("usage-id-only", false)]
+    [InlineData("different-choice-id", false)]
+    [InlineData("wrong-index", false)]
+    [InlineData("wrong-index-type", false)]
+    [InlineData("multi-choice", false)]
+    [InlineData("bad-id", false)]
+    [InlineData("invalid-choices", false)]
+    public async Task Exact_usage_requires_one_matching_visible_choice_and_completion_identity(string scenario, bool hasUsage)
+    {
+        JsonObject first = JsonNode.Parse(First)!.AsObject();
+        JsonObject stop = JsonNode.Parse(Stop)!.AsObject();
+        JsonObject metrics = JsonNode.Parse(Usage)!.AsObject();
+        metrics["timings"] = new JsonObject { ["predicted_per_second"] = 12.5 };
+        if (scenario != "legacy-no-ids")
+        {
+            first["id"] = "completion-local";
+            stop["id"] = "completion-local";
+            metrics["id"] = "completion-local";
+        }
+        switch (scenario)
+        {
+            case "mixed-use":
+                stop["usage"] = metrics["usage"]!.DeepClone();
+                stop["timings"] = metrics["timings"]!.DeepClone();
+                break;
+            case "different-id": metrics["id"] = "other-completion"; break;
+            case "reply-id-only": metrics.Remove("id"); break;
+            case "usage-id-only": first.Remove("id"); stop.Remove("id"); break;
+            case "different-choice-id": stop["id"] = "other-completion"; break;
+            case "wrong-index": first["choices"]![0]!["index"] = 1; break;
+            case "wrong-index-type": first["choices"]![0]!["index"] = "0"; break;
+            case "multi-choice":
+                first["choices"]!.AsArray().Add(new JsonObject { ["index"] = 1, ["delta"] = new JsonObject() });
+                break;
+            case "bad-id": metrics["id"] = "completion local"; break;
+            case "invalid-choices": metrics["choices"] = null; break;
+        }
+        string wire = scenario == "mixed-use" ? Sse(first.ToJsonString(), stop.ToJsonString())
+            : Sse(first.ToJsonString(), stop.ToJsonString(), metrics.ToJsonString());
+        var result = await RunAsync([wire]);
+
+        Assert.Contains(result.Frames, frame => DeltaField(frame, "content") == "first");
+        Assert.Empty(result.Calls);
+        if (hasUsage)
+        {
+            JsonNode summary = Assert.Single(result.Frames, frame => frame["usage"] is not null);
+            Assert.Equal(11, summary["usage"]!["total_tokens"]!.GetValue<int>());
+            Assert.Equal(12.5, summary["timings"]!["predicted_per_second"]!.GetValue<double>());
+        }
+        else
+        {
+            Assert.DoesNotContain(result.Frames, frame => frame["usage"] is not null);
+            Assert.DoesNotContain(result.Frames, frame => frame["timings"] is not null);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Metrics_without_generated_or_finished_choice_evidence_do_not_certify_an_answer(bool roleOnly)
+    {
+        const string metadata = """{"choices":[{"index":0,"delta":{"role":"assistant"}}]}""";
+        var result = await RunAsync([roleOnly ? Sse(metadata, Usage, Rates) : Sse(Usage, Rates)]);
+        Assert.DoesNotContain(result.Frames, frame => frame["usage"] is not null || frame["timings"] is not null);
+        Assert.Empty(result.Calls);
+    }
+
     private sealed class RejectTailStream(byte[] prefix) : MemoryStream(prefix, writable: false)
     {
         public override int Read(byte[] buffer, int offset, int count) => Position < Length

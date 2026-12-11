@@ -1,3 +1,8 @@
+## 2026-12-11 -- Bind MCP streamed token accounting to one completion
+
+MCP streams do not publish provider counts or rates if the dispatched choice or accounting events point to different completions, use an ambiguous choice index, or never establish one content-producing choice. Fully ID-less legacy and coherent mixed reports remain supported. Answer text, tool handling and approvals are unchanged.
+Ten negative subcases reproduced the old accounting issue. All 30 directly compiled synthetic SSE cases, two syntax checks and seven directly compiled plan contracts passed. Two existing mocked tool-round cases were deliberately not run; no tool was invoked. Live provider, Core and native Windows validation: NOT RUN.
+
 ## 2026-12-11 -- Show separate physical GPU memory capacities in Runtime Manager
 
 An expandable Runtime Manager inventory shows each physical DXGI adapter's dedicated video memory, dedicated system memory and shared system-memory limit separately. Partial, failed or contradictory observations show unavailable. This is read-only capacity, not live use, aggregate VRAM or an active adapter claim. No extra Core read or CPU fallback change.
