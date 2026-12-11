@@ -32,6 +32,23 @@ public sealed class McpDedicatedUsageFreshnessTests
         Assert.Empty(result.Calls);
     }
 
+    [Theory]
+    [InlineData("{}", false)]
+    [InlineData("{\"prompt_tokens_details\":{}}", false)]
+    [InlineData("null", true)]
+    public async Task Explicit_empty_terminal_usage_does_not_inherit_older_counts_or_cache(string terminal, bool compatible)
+    {
+        const string mixed = """{"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":8,"completion_tokens":3}}""";
+        const string timings = """{"choices":[],"timings":{"prompt_n":7,"cache_n":1,"predicted_n":3,"predicted_per_second":12.5}}""";
+        var result = await RunAsync([Sse(First, mixed, "{\"choices\":[],\"usage\":" + terminal + "}", timings)]);
+        Assert.Contains(result.Frames, frame => DeltaField(frame, "content") == "first");
+        JsonNode frame = Assert.Single(result.Frames, item => item["timings"] is not null);
+        Assert.Equal(12.5, frame["timings"]!["predicted_per_second"]!.GetValue<double>());
+        Assert.Equal(compatible ? 11 : (int?)null, frame["usage"]?["total_tokens"]?.GetValue<int>());
+        Assert.Equal(compatible ? 1 : (int?)null, frame["timings"]!["cache_n"]?.GetValue<int>());
+        Assert.Empty(result.Calls);
+    }
+
     [Fact]
     public async Task Final_dedicated_usage_survives_finish_and_empty_delta_metadata()
     {

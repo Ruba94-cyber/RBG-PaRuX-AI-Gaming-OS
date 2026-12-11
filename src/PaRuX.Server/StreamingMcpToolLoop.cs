@@ -880,13 +880,15 @@ internal sealed class StreamingMcpToolLoop
             private int? _reportedTotal;
             private bool _invalid;
 
-            public bool Observed => _invalid || _reportedUsage is not null || _reportedTotal.HasValue;
+            public bool Observed { get; private set; }
             public int? Cache { get; private set; }
             public bool CacheInvalid => _invalid || _cacheInvalid;
             private bool _cacheInvalid;
 
             public void Capture(JsonNode node)
             {
+                // A present, non-null report governs this phase even when it contains no counts.
+                Observed = true;
                 if (_invalid) return;
                 try
                 {
