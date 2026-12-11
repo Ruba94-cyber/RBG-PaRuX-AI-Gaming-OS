@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using PaRuX.Contracts;
 using PaRuX.Server.Workflow;
@@ -6,6 +7,8 @@ namespace PaRuX.Server;
 
 internal static class ComicStoryDraftEndpoints
 {
+    private static readonly UTF8Encoding StrictUtf8 = new(false, true);
+
     private static readonly JsonSerializerOptions PromptJson = new(JsonSerializerDefaults.Web)
     {
         Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
@@ -31,7 +34,7 @@ internal static class ComicStoryDraftEndpoints
         try { request = JsonSerializer.Deserialize<ComicStoryRequest>(bytes.AsSpan(0, count), Json); }
         catch (JsonException) { return Results.BadRequest(); }
         if (!ValidRequest(request)) return Results.BadRequest();
-        string? profile = ReadAutomaticProfile();
+        string? profile = ReadStandardAutomaticProfile();
         if (profile is null) return Results.StatusCode(StatusCodes.Status412PreconditionFailed);
 
         bool discussion = request!.DiscussDraft is not null;
@@ -49,8 +52,8 @@ internal static class ComicStoryDraftEndpoints
             : discussion ? GoalResearchStage.DiscussComicStory : GoalResearchStage.DraftComicStory;
         GoalResearchStageOutput? output = await new GoalResearchLocalStage(router, runtime)
             .RunComicAsync(stage, request.Subject, instruction, prompt, profile,
-                () => ReadAutomaticProfile() == profile, context.RequestAborted);
-        if (ReadAutomaticProfile() != profile) return Results.StatusCode(StatusCodes.Status412PreconditionFailed);
+                () => ReadStandardAutomaticProfile() == profile, context.RequestAborted);
+        if (ReadStandardAutomaticProfile() != profile) return Results.StatusCode(StatusCodes.Status412PreconditionFailed);
         if (output is null) return Results.StatusCode(503);
         string? modelFile = output.Backend is "text-cuda" or "text-vulkan"
             && ComicStoryResponse.IsDisplayModelFile(output.ModelFile) ? output.ModelFile : null;
@@ -78,10 +81,13 @@ internal static class ComicStoryDraftEndpoints
             ? Ok(new ComicStoryResponse(request.RequestId, draft, null)) : Results.UnprocessableEntity();
     }
 
-    private static string? ReadAutomaticProfile()
+    private static string? ReadStandardAutomaticProfile()
     {
         try
         {
+            // The comic worker only admits the Standard reasoning route. Do not select it
+            // while a different lane is active or the saved choice cannot be established.
+            if (!IsStandardTextLane(LocalAiPaths.TextProfileFile)) return null;
             var choice = ChatRoutingPreferenceStore.GetStrict();
             return choice.Mode == RouteMode.Auto && AutoIntelligenceProfile.All.Contains(choice.AutoProfile)
                 ? choice.AutoProfile : null;
@@ -90,6 +96,25 @@ internal static class ComicStoryDraftEndpoints
         {
             return null;
         }
+    }
+
+    internal static bool IsStandardTextLane(string path)
+    {
+        try
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            const int maxBytes = 32;
+            Span<byte> buffer = stackalloc byte[maxBytes + 1];
+            int count = stream.ReadAtLeast(buffer, buffer.Length, false);
+            if (count == 0 || count > maxBytes) return false;
+            ReadOnlySpan<byte> stored = buffer[..count];
+            if (stored.StartsWith("\uFEFF"u8)) stored = stored[3..];
+            return StrictUtf8.GetString(stored).Trim().Equals("STANDARD", StringComparison.OrdinalIgnoreCase);
+        }
+        // A fresh installation has never saved a lane. A present but empty,
+        // unreadable, malformed or unsupported choice must not become Standard.
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return true; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DecoderFallbackException) { return false; }
     }
 
     private sealed record Reply([property: System.Text.Json.Serialization.JsonPropertyName("reply")] string ReplyText);

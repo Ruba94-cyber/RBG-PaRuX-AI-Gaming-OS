@@ -179,8 +179,8 @@ public sealed partial class ChatSession
         catch (ComicAutomaticRoutingUnavailableException)
         {
             if (MayPublish())
-                RecordStoryNotice(T("Comic generation needs an available Automatic Chat profile. Your manual model choice was not changed.",
-                    "Per generare testo per il fumetto serve un profilo Automatico di Chat disponibile. La scelta manuale del modello non è stata modificata."), error: true);
+                RecordStoryNotice(T("Comic text currently needs the Standard lane and an available Automatic Chat profile. No alternative lane or model was substituted.",
+                    "Per il testo del fumetto al momento servono la corsia Standard e un profilo Automatico di Chat disponibile. Non è stata usata un’altra corsia o un altro modello in sostituzione."), error: true);
         }
         catch (Exception error) when (error is IOException or HttpRequestException or JsonException or InvalidOperationException)
         {
