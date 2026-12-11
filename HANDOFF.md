@@ -1,3 +1,8 @@
+## 2026-12-11 -- Discard text replies to a superseded comic draft
+
+This commit rechecks the exact latest owned draft at the final checkpoint and re-resolves the current reference metadata instead of trusting the captured attachment. Same-length history edits or a changed selection cannot save a late reply. The original text and images are unchanged.
+The previous source saved a superseded revision in a direct fixture. Three source-linked flows using a fake Core handler and checkpoint, nine focused prose/ending checks and seven plan contracts passed. Actual Core inference, native history and WinUI: NOT RUN.
+
 ## 2026-12-11 -- Remove guessed text transfer controls from Discover recommendations
 
 This commit (base `fe685ce`) retires the filename-stem heuristic from Discover cards and tiers. Text model review is unchanged; the new Manage downloads link leads to exact transfer rows, subject to existing edition policy. Inline media controls remain bound to the exact observed transfer.

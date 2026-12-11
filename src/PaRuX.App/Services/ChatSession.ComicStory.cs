@@ -83,12 +83,21 @@ public sealed partial class ChatSession
         gaming.StateChanged += gamingChanged;
         int count = owner.Messages.Count;
         RaiseState();
-        bool ScopeCurrent() => ReferenceEquals(owner, Conversation) && !owner.IsIncognito
-            && owner.Messages.Count == count && ReferenceEquals(pin, ChatCharacterReferencePolicy.CurrentComicPin(owner))
-            && pinId == pinnedImage?.Id && digest == pin?.CharacterReferenceDigest && !gaming.IsActive
-            && (!usesDraft || (previous is not null && previous.MessageId == parentId && owner.Messages.Contains(previous)
-                && ReferenceEquals(draft, previous.ComicStory) && previous.CharacterStoryLifecycleParentId == pinId
-                && previous.CharacterReferenceDigest == digest));
+        bool ScopeCurrent()
+        {
+            if (!ReferenceEquals(owner, Conversation) || owner.IsIncognito || owner.Messages.Count != count
+                || gaming.IsActive || !ReferenceEquals(pin, ChatCharacterReferencePolicy.CurrentComicPin(owner)))
+                return false;
+
+            // A same-length history replacement can introduce a different current draft
+            // without removing the old one. Recheck the selected reference, not its snapshot.
+            var (currentImage, currentDigest) = ChatCharacterReferencePolicy.ChooseEditSource(owner, null, CharacterImageLimit);
+            return currentImage?.Id == pinId && currentImage?.LocalPath == pinnedImage?.LocalPath
+                && currentImage?.SizeBytes == pinnedImage?.SizeBytes && currentImage?.MediaType == pinnedImage?.MediaType
+                && currentDigest == digest && (!usesDraft || (previous is not null && previous.MessageId == parentId
+                    && ReferenceEquals(previous, LatestComicDraft(owner)) && ReferenceEquals(draft, previous.ComicStory)
+                    && previous.CharacterStoryLifecycleParentId == pinId && previous.CharacterReferenceDigest == digest));
+        }
         bool MayPublish() => ScopeCurrent() && ReferenceEquals(_cts, work) && !work.IsCancellationRequested
             && (discussionMode is null || MatchesComicDiscussion(discussionMode));
         try

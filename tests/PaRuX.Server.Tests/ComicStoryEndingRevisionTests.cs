@@ -75,7 +75,8 @@ public sealed class ComicStoryEndingRevisionTests
         while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
         Assert.NotNull(root);
         string source = File.ReadAllText(Path.Combine(root.FullName, relative));
-        Assert.Contains("previous.MessageId == parentId && owner.Messages.Contains(previous)", source);
+        Assert.Contains("previous.MessageId == parentId", source);
+        Assert.Contains("ReferenceEquals(previous, LatestComicDraft(owner))", source);
         Assert.Contains("ReferenceEquals(draft, previous.ComicStory)", source);
         Assert.Contains("CharacterStoryPromptEditId = revisesText ? parentId : null", source);
         Assert.Contains("exact.EndingRevision != input.ReviseEnding || exact.NarrativeRevision != input.ReviseNarrative", source);

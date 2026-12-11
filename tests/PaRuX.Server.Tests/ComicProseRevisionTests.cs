@@ -67,6 +67,9 @@ public sealed class ComicProseRevisionTests
         Assert.Contains("exact.NarrativeRevision != input.ReviseNarrative", source);
         Assert.Contains("exact.Draft is null && input.DiscussDraft?.RewriteNarrative(exact.Reply)", source);
         Assert.Contains("ReferenceEquals(draft, previous.ComicStory)", source);
+        Assert.Contains("ReferenceEquals(previous, LatestComicDraft(owner))", source);
+        Assert.Contains("currentImage?.LocalPath == pinnedImage?.LocalPath", source);
+        Assert.Contains("currentDigest == digest", source);
         Assert.Contains("CharacterStoryPromptEditId = revisesText ? parentId : null", source);
         Assert.Contains("They may no longer fit the revised story.", source);
         Assert.DoesNotContain("GenerateMedia", source);
