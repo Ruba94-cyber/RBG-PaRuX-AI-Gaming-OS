@@ -467,9 +467,21 @@ namespace PaRuX.Views
             AutomationProperties.SetHelpText(filter, GameUi.T(
                 "Search added or removed lines in this verified snapshot. Matching blocks keep their context.",
                 "Cerca nelle righe aggiunte o rimosse di questa istantanea verificata. I blocchi corrispondenti mantengono il contesto."));
+            var lineFilter = new CheckBox
+            {
+                Content = new TextBlock
+                {
+                    Text = GameUi.T("Only blocks covering reported lines", "Solo blocchi che includono le righe segnalate"),
+                    TextWrapping = TextWrapping.Wrap
+                }
+            };
+            AutomationProperties.SetAutomationId(lineFilter, "Chat_CodingTask_FindingDiffReportedLines");
+            AutomationProperties.SetHelpText(lineFilter, GameUi.T(
+                "Uses the new-side range in this snapshot, including context lines. It does not locate the finding in the current file.",
+                "Usa l’intervallo dopo le modifiche in questa istantanea, comprese le righe di contesto. Non localizza il risultato nel file corrente."));
             var clearFilter = new Button
             {
-                Content = GameUi.T("Clear diff filter", "Azzera filtro diff"),
+                Content = GameUi.T("Clear diff filters", "Azzera filtri diff"),
                 IsEnabled = false
             };
             AutomationProperties.SetAutomationId(clearFilter, "Chat_CodingTask_FindingDiffClearFilter");
@@ -477,6 +489,7 @@ namespace PaRuX.Views
             AutomationProperties.SetLiveSetting(filterStatus, AutomationLiveSetting.Polite);
             AutomationProperties.SetAutomationId(filterStatus, "Chat_CodingTask_FindingDiffFilterStatus");
             text.Children.Add(filter);
+            text.Children.Add(lineFilter);
             text.Children.Add(clearFilter);
             text.Children.Add(filterStatus);
             var diffBlocks = new StackPanel { Spacing = 8 };
@@ -492,9 +505,10 @@ namespace PaRuX.Views
             reviewedContent.Children.Add(text);
             Grid.SetRow(diffScroll, 1);
             reviewedContent.Children.Add(diffScroll);
-            var rows = new List<(CodingHunkReviewPlanner.PickerHunkText Hunk, TextBlock Block)>();
-            foreach (var hunk in hunks)
+            var rows = new List<(CodingHunkReviewPlanner.PickerHunkText Hunk, TextBlock Block, bool CoversReportedLines)>();
+            for (int i = 0; i < hunks.Count; i++)
             {
+                var hunk = hunks[i];
                 var block = new TextBlock
                 {
                     Text = hunk.Header + "\n" + hunk.Body,
@@ -504,30 +518,37 @@ namespace PaRuX.Views
                     TextWrapping = TextWrapping.NoWrap
                 };
                 diffBlocks.Children.Add(block);
-                rows.Add((hunk, block));
+                // The admitted snapshot formats each hunk in the same order.
+                rows.Add((hunk, block, finding.CoversReportedLines(repeated.Hunks[i])));
             }
-            filter.TextChanged += (_, _) =>
+            void ApplyFindingDiffFilters()
             {
                 if (!isCurrent()) return;
                 int visibleCount = 0;
-                foreach (var (hunk, block) in rows)
+                bool onlyReportedLines = lineFilter.IsChecked == true;
+                foreach (var (hunk, block, coversReportedLines) in rows)
                 {
-                    bool visible = CodingHunkReviewPlanner.MatchesChangedText(hunk, filter.Text);
+                    bool visible = (!onlyReportedLines || coversReportedLines)
+                        && CodingHunkReviewPlanner.MatchesChangedText(hunk, filter.Text);
                     block.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
                     if (visible) visibleCount++;
                 }
                 diffScroll.ChangeView(null, 0, null, true);
-                clearFilter.IsEnabled = filter.Text.Length != 0;
+                clearFilter.IsEnabled = onlyReportedLines || filter.Text.Length != 0;
                 filterStatus.Visibility = clearFilter.IsEnabled ? Visibility.Visible : Visibility.Collapsed;
                 filterStatus.Text = visibleCount == 0
-                    ? GameUi.T("No changed lines match. Clear the filter to see all blocks.",
-                        "Nessuna riga modificata corrisponde. Azzera il filtro per vedere tutti i blocchi.")
+                    ? GameUi.T("No blocks in this snapshot match the selected filters. Clear the filters to see all blocks.",
+                        "Nessun blocco nell’istantanea corrisponde ai filtri selezionati. Azzera i filtri per vedere tutti i blocchi.")
                     : GameUi.T($"Showing {visibleCount} of {rows.Count} blocks in the verified snapshot.",
                         $"Mostrati {visibleCount} blocchi su {rows.Count} nell’istantanea verificata.");
-            };
+            }
+            filter.TextChanged += (_, _) => ApplyFindingDiffFilters();
+            lineFilter.Checked += (_, _) => ApplyFindingDiffFilters();
+            lineFilter.Unchecked += (_, _) => ApplyFindingDiffFilters();
             clearFilter.Click += (_, _) =>
             {
                 if (!isCurrent()) return;
+                lineFilter.IsChecked = false;
                 filter.Text = string.Empty;
                 filter.Focus(FocusState.Programmatic);
             };

@@ -124,6 +124,16 @@ namespace PaRuX.Services
             return CodingHunkReviewPlanner.FormatPickerHunks(repeated.Hunks);
         }
 
+        // A hunk can cover published lines in this admitted snapshot, without mapping
+        // them to live source. An empty new-side range contains no line to match.
+        internal bool CoversReportedLines(CodingReviewHunk hunk)
+        {
+            if (!string.Equals(hunk.RelativePath, RelativePath, StringComparison.Ordinal)
+                || hunk.NewStart < 1 || hunk.NewCount < 1) return false;
+            long last = (long)hunk.NewStart + hunk.NewCount - 1;
+            return last <= int.MaxValue && hunk.NewStart <= EndLine && StartLine <= last;
+        }
+
         internal static bool MatchesPublishedReview(
             AgentTaskDto task, string taskId, string verified, string observedReview) =>
             !string.IsNullOrWhiteSpace(observedReview)

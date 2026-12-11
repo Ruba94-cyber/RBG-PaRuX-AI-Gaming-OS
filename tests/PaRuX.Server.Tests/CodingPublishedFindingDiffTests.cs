@@ -221,11 +221,15 @@ public sealed class CodingPublishedFindingDiffTests
         Assert.NotNull(root);
         string view = File.ReadAllText(Path.Combine(root.FullName, relativePath));
         int admission = view.IndexOf("finding.ReadOnlyPreview(first, repeated, verified, finalFingerprint)", StringComparison.Ordinal);
-        int start = view.IndexOf("filter.TextChanged +=", admission, StringComparison.Ordinal);
+        int start = view.IndexOf("void ApplyFindingDiffFilters()", admission, StringComparison.Ordinal);
         int end = view.IndexOf("var preview = new ContentDialog", start, StringComparison.Ordinal);
         string filter = view[start..end];
         Assert.Contains("if (!isCurrent()) return;", filter);
+        Assert.Contains("(!onlyReportedLines || coversReportedLines)", filter);
         Assert.Contains("MatchesChangedText(hunk, filter.Text)", filter);
+        Assert.Contains("lineFilter.Checked += (_, _) => ApplyFindingDiffFilters();", filter);
+        Assert.Contains("lineFilter.IsChecked = false;", filter);
+        Assert.Contains("finding.CoversReportedLines(repeated.Hunks[i])", view[admission..start]);
         Assert.Contains("block.Visibility", filter);
         Assert.Contains("filter.Text = string.Empty;", filter);
         Assert.DoesNotContain("GetAsync", filter);
@@ -233,6 +237,25 @@ public sealed class CodingPublishedFindingDiffTests
         Assert.DoesNotContain("ApplyAsync", filter);
         Assert.DoesNotContain("Fingerprint", filter);
         Assert.Contains("Chat_CodingTask_FindingDiffFilter", view[admission..start]);
+    }
+
+    [Theory]
+    [InlineData("src/Worker.cs", 9, 1, true)]
+    [InlineData("src/Worker.cs", 10, 1, true)]
+    [InlineData("src/Worker.cs", 8, 2, true)]
+    [InlineData("src/Worker.cs", 8, 1, false)]
+    [InlineData("src/Worker.cs", 11, 1, false)]
+    [InlineData("src/Worker.cs", 9, 0, false)]
+    [InlineData("src/Worker.cs", 0, 10, false)]
+    [InlineData("src/Worker.cs", 9, int.MaxValue, false)]
+    [InlineData("src/worker.cs", 9, 2, false)]
+    [InlineData("src/Other.cs", 9, 2, false)]
+    public void Reported_line_filter_matches_only_exact_new_side_snapshot_ranges(
+        string path, int newStart, int newCount, bool expected)
+    {
+        CodingReviewHunk original = Assert.Single(Read(Diff).Hunks);
+        var hunk = original with { RelativePath = path, NewStart = newStart, NewCount = newCount };
+        Assert.Equal(expected, Target(Finding()).CoversReportedLines(hunk));
     }
 
     private static CodingHunkDiffRead Read(string diff) => new(true, "", diff, CodingHunkReviewPlanner.Parse(diff));
