@@ -132,19 +132,22 @@ internal static class MediaSetupPlanner
         bool listed = candidate is not null && MusicDiscoveryOffer.IsEligible(candidate)
             && lastSuccess is { } success && candidate.LastSeenUtc <= success;
         bool current = listed && usable && candidate!.LastSeenUtc == lastSuccess;
+        bool cudaBootstrap = !comfyInstalled;
+        if (cudaBootstrap) hardware = hardware.ForManagedCudaBootstrap();
         MediaFitResult? fit = current ? MusicDiscoveryOffer.Estimate(candidate!, hardware) : null;
         MediaSetupStep step;
         if (fit is not null && (fit.Class == MediaFitClass.Fits || fit.IsLightOffload))
         {
             MediaDiscoveredCandidate chosen = candidate!;
             step = new MediaSetupStep(MusicStepId, "Music model (ACE-Step 1.5)", MediaSetupStepState.Pending,
-                chosen.SizeBytes, "Current publisher listing matches the reviewed AIO checkpoint. " + fit.Reason,
+                chosen.SizeBytes, "Current publisher listing matches the reviewed AIO checkpoint. " + fit.Reason
+                    + (cudaBootstrap ? CudaBootstrapFitNote(hardware) : string.Empty),
                 chosen.FileName, chosen.RepoId, ModelDiscoveryIdentity.PinnedUrl(chosen.RepoId, chosen.Revision, chosen.Path),
                 chosen.Revision, chosen.License, chosen.Sha256, true, MusicDiscoveryOffer.Family);
         }
         else
         {
-            string reason = fit is not null ? fit.Reason : !usable
+            string reason = fit is not null ? fit.Reason + (cudaBootstrap ? CudaBootstrapFitNote(hardware) : string.Empty) : !usable
                 ? "No current music listing is available. Refresh the catalogue when Internet access is permitted."
                 : "No currently listed checkpoint matches the supported music workflow.";
             step = new MediaSetupStep(MusicStepId, "Music model (ACE-Step 1.5)", MediaSetupStepState.Blocked,
@@ -257,8 +260,15 @@ internal static class MediaSetupPlanner
         string type = "image", bool allowDiscovered = false, DateTime? discoveryLastSuccessUtc = null,
         bool requireCurrentDiscovery = false)
     {
+        // Only this discovery-first clean setup installs the known CUDA portable
+        // build at the same time. Leave established runtime and legacy routes alone.
+        bool cudaBootstrap = requireCurrentDiscovery && allowDiscovered && !facts.ComfyInstalled;
+        if (cudaBootstrap) hw = hw.ForManagedCudaBootstrap();
         MediaSetupStep checkpoint = CheckpointStep(catalogue, hw, facts, lastJobSeconds, type,
             allowDiscovered, discoveryLastSuccessUtc, requireCurrentDiscovery, out MediaCatalogueVariant? historicalCheckpoint);
+        if (cudaBootstrap && (checkpoint.State == MediaSetupStepState.Pending
+            || checkpoint.State == MediaSetupStepState.Blocked && allowDiscovered && discoveryLastSuccessUtc is not null))
+            checkpoint = checkpoint with { Detail = checkpoint.Detail + CudaBootstrapFitNote(hw) };
         var steps = new List<MediaSetupStep>
         {
             facts.ComfyInstalled
@@ -281,6 +291,13 @@ internal static class MediaSetupPlanner
                     ? facts.CompanionInventoryStamp : null
         };
     }
+
+    private static string CudaBootstrapFitNote(MediaHardware hardware) => hardware.VramBytes switch
+    {
+        null => " For this CUDA engine installation, NVIDIA dedicated memory could not be confirmed.",
+        0 => " The CUDA engine installation needs an NVIDIA adapter with dedicated video memory; none was reported.",
+        _ => " This CUDA engine estimate uses the largest observed NVIDIA dedicated capacity, not a measured runtime device."
+    };
 
     private static MediaSetupStep CompanionsStep(
         MediaCatalogue catalogue, MediaHardware hw, MediaSetupFacts facts, MediaSetupStep checkpoint, string type)

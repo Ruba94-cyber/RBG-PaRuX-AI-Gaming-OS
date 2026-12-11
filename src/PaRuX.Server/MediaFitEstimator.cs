@@ -7,6 +7,12 @@ internal enum MediaFitClass { Fits, Offload, TooLarge, Unknown }
 /// <summary>Detected hardware as the estimator needs it. Null means "could not be detected", never zero.</summary>
 internal sealed record MediaHardware(long? VramBytes, long? RamBytes)
 {
+    private long? CudaBootstrapDedicatedVideoBytes { get; init; }
+
+    // Capacity planning for the known official CUDA-only portable installer. This
+    // neither identifies an active device nor claims a CUDA/driver probe succeeded.
+    internal MediaHardware ForManagedCudaBootstrap() => this with { VramBytes = CudaBootstrapDedicatedVideoBytes };
+
     internal static MediaHardware From(GpuInventoryStatus? gpu, long? systemRamBytes)
     {
         long? vram = null;
@@ -15,8 +21,25 @@ internal sealed record MediaHardware(long? VramBytes, long? RamBytes)
             long best = gpu.Adapters.Where(a => !a.IsSoftware).Select(a => a.DedicatedVideoMemoryBytes).DefaultIfEmpty(0).Max();
             vram = best;
         }
-        return new MediaHardware(vram, systemRamBytes is > 0 ? systemRamBytes : null);
+        return new MediaHardware(vram, systemRamBytes is > 0 ? systemRamBytes : null)
+        {
+            CudaBootstrapDedicatedVideoBytes = ReadCudaBootstrapCapacity(gpu)
+        };
     }
+
+    private static long? ReadCudaBootstrapCapacity(GpuInventoryStatus? gpu)
+    {
+        if (gpu is not { Available: true, Source: "dxgi", Error: null, Adapters: { } adapters }
+            || adapters.Any(adapter => adapter is null || adapter.Index < 0 || adapter.DedicatedVideoMemoryBytes < 0)
+            || adapters.Select(adapter => adapter.Index).Distinct().Count() != adapters.Count)
+            return null;
+
+        // Match the CUDA build's vendor, never aggregate independent GPUs, and never
+        // count software adapters, shared RAM or another vendor's dedicated memory.
+        return adapters.Where(adapter => !adapter.IsSoftware && adapter.VendorId == GpuInventoryService.NvidiaVendorId)
+            .Select(adapter => adapter.DedicatedVideoMemoryBytes).DefaultIfEmpty(0).Max();
+    }
+
 }
 
 /// <summary>What one variant needs. Weight bytes come from the exact listing when known, else from parameters x precision.</summary>

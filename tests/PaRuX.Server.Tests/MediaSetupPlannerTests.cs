@@ -1,3 +1,4 @@
+using PaRuX.Contracts;
 using PaRuX.Server;
 using Xunit;
 
@@ -7,7 +8,11 @@ namespace PaRuX.Server.Tests;
 public sealed class MediaSetupPlannerTests
 {
     private const long Gib = 1024L * 1024 * 1024;
-    private static MediaHardware Hw(double vramGb, double ramGb) => new((long)(vramGb * Gib), (long)(ramGb * Gib));
+    private static MediaHardware Hw(double vramGb, double ramGb) =>
+        MediaHardware.From(GpuInventoryService.BuildStatus(new[]
+        {
+            new GpuAdapterStatus { VendorId = GpuInventoryService.NvidiaVendorId, DedicatedVideoMemoryBytes = (long)(vramGb * Gib) }
+        }, "dxgi"), (long)(ramGb * Gib));
     private static readonly Func<string, double?> NoSpeed = _ => null;
 
     private static MediaSetupPlan Plan(MediaSetupFacts facts, MediaHardware hw) =>
@@ -181,6 +186,52 @@ public sealed class MediaSetupPlannerTests
             Assert.Null(checkpoint.DownloadUrl);
             Assert.Equal(state is "cached" or "historical" ? "current-image.safetensors" : null, plan.HistoricalCheckpointName);
         }
+    }
+
+    [Theory]
+    [InlineData("mixed-adequate", true, 16)]
+    [InlineData("mixed-insufficient", false, 4)]
+    [InlineData("non-nvidia", false, 0)]
+    [InlineData("software-nvidia", false, 0)]
+    [InlineData("not-complete", false, -1)]
+    [InlineData("duplicate-slot", false, -1)]
+    [InlineData("two-small-nvidia", false, 4)]
+    public void Guided_cuda_bootstrap_does_not_borrow_other_adapter_or_shared_capacity(
+        string shape, bool offerExpected, int expectedDedicatedGiB)
+    {
+        var adapters = new List<GpuAdapterStatus>
+        {
+            new() { Index = 0, VendorId = 0x1002, DedicatedVideoMemoryBytes = 24 * Gib, SharedSystemMemoryBytes = 64 * Gib }
+        };
+        if (shape != "non-nvidia")
+            adapters.Add(new() { Index = shape == "duplicate-slot" ? 0 : 1, VendorId = GpuInventoryService.NvidiaVendorId,
+                DedicatedVideoMemoryBytes = (shape is "mixed-insufficient" or "two-small-nvidia" ? 4 : 16) * Gib,
+                IsSoftware = shape == "software-nvidia" });
+        if (shape == "two-small-nvidia")
+            adapters.Add(new() { Index = 2, VendorId = GpuInventoryService.NvidiaVendorId, DedicatedVideoMemoryBytes = 4 * Gib });
+        GpuInventoryStatus raw = GpuInventoryService.BuildStatus(adapters, "dxgi");
+        if (shape == "not-complete") raw.Available = false;
+        MediaHardware hardware = MediaHardware.From(raw, 64 * Gib);
+        Assert.Equal(24 * Gib, hardware.VramBytes);
+        Assert.Equal(expectedDedicatedGiB < 0 ? null : expectedDedicatedGiB * Gib, hardware.ForManagedCudaBootstrap().VramBytes);
+        string sha = new('a', 64);
+        var catalogue = DiscoveredCatalogue(sha, size: 6 * Gib);
+        var plan = MediaSetupPlanner.Plan(catalogue, hardware, Facts(), NoSpeed, allowDiscovered: true,
+            discoveryLastSuccessUtc: DiscoveryObserved, requireCurrentDiscovery: true);
+        var step = plan.Steps.Single(row => row.Id == "image-checkpoint");
+        Assert.Equal(offerExpected ? MediaSetupStepState.Pending : MediaSetupStepState.Blocked, step.State);
+        Assert.Contains("CUDA engine", step.Detail);
+        Assert.Equal(offerExpected ? sha : null, step.Sha256);
+        Assert.Equal(offerExpected, MediaSetupPlanner.CheckpointOfferToken(plan, "image") is not null);
+
+        // An already installed engine keeps its existing generic fit planning.
+        var established = MediaSetupPlanner.Plan(catalogue, hardware, Facts(comfy: true), NoSpeed,
+            allowDiscovered: true, discoveryLastSuccessUtc: DiscoveryObserved, requireCurrentDiscovery: true);
+        Assert.NotNull(MediaSetupPlanner.CheckpointOfferToken(established, "image"));
+        var historical = MediaSetupPlanner.Plan(catalogue, hardware, Facts(), NoSpeed,
+            allowDiscovered: false, discoveryLastSuccessUtc: DiscoveryObserved, requireCurrentDiscovery: true);
+        Assert.Equal("current-image.safetensors", historical.HistoricalCheckpointName);
+        Assert.Null(MediaSetupPlanner.CheckpointOfferToken(historical, "image"));
     }
 
     [Fact]

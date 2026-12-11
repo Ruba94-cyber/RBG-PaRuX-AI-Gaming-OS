@@ -1,3 +1,8 @@
+## 2026-12-11 -- Scope new guided CUDA media offers to NVIDIA memory
+
+The discovery-first path that would install the known CUDA-only portable engine estimates model fit using the largest single observed non-software NVIDIA adapter from an unambiguous DXGI inventory, without borrowing capacity from another vendor, shared memory, or summed adapters. Unknown or insufficient fit does not issue a checkpoint download receipt. Existing engines, local models, offline dated references, file verification and runtime authority are unchanged. This is a capacity estimate, not proof of the active CUDA device.
+18 direct planner and music discovery checks passed using synthetic inventories, including nine new mixed, incomplete, duplicate, or software-adapter cases. Four syntax checks and seven directly compiled plan contracts passed. Native DXGI/WINUI, actual driver selection, downloads, installation and inference: NOT RUN.
+
 ## 2026-12-11 -- Select transparent PNG margins in the normal Chat crop tool
 
 The existing attachment viewer's Crop copy dialogue can select the smallest source-pixel rectangle containing all nonzero-alpha pixels of a PNG. It keeps faint fringes and interior transparent pixels, never changes the original, and leaves selection review and refinements in the existing dialogue. An exact owned view and attachment are required for use and explicit copy persistence. No dedicated chat/story control or model operation was added.

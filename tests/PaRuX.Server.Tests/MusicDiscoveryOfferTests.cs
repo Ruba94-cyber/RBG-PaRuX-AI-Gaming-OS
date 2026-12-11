@@ -1,3 +1,4 @@
+using PaRuX.Contracts;
 using PaRuX.Server;
 using Xunit;
 
@@ -16,6 +17,27 @@ public sealed class MusicDiscoveryOfferTests
 
     private static MediaRepoFile File(string? sha = MusicWorkflow.CheckpointSha256,
         long size = MusicWorkflow.CheckpointBytes, string path = MusicWorkflow.RepositoryPath) => new(path, size, sha);
+
+    [Theory]
+    [InlineData(4, false)]
+    [InlineData(16, true)]
+    public void Fresh_music_cuda_bootstrap_uses_nvidia_capacity_without_changing_installed_engine_plan(
+        int nvidiaGiB, bool offerExpected)
+    {
+        const long gib = 1L << 30;
+        var inventory = GpuInventoryService.BuildStatus(new[]
+        {
+            new GpuAdapterStatus { Index = 0, VendorId = 0x1002, DedicatedVideoMemoryBytes = 24 * gib },
+            new GpuAdapterStatus { Index = 1, VendorId = GpuInventoryService.NvidiaVendorId, DedicatedVideoMemoryBytes = nvidiaGiB * gib }
+        }, "dxgi");
+        var hardware = MediaHardware.From(inventory, 64 * gib);
+        MediaDiscoveredCandidate item = MusicDiscoveryOffer.FromListing(Repo(), new[] { File() }, Now)!;
+        var fresh = MediaSetupPlanner.PlanGuidedMusic(false, MusicCheckpointInventory.Missing, hardware, item, Now, usable: true);
+        var established = MediaSetupPlanner.PlanGuidedMusic(true, MusicCheckpointInventory.Missing, hardware, item, Now, usable: true);
+        Assert.Equal(offerExpected, MediaSetupPlanner.CheckpointOfferToken(fresh, "music") is not null);
+        Assert.Contains("CUDA engine", fresh.Steps.Single(step => step.Id == MediaSetupPlanner.MusicStepId).Detail);
+        Assert.NotNull(MediaSetupPlanner.CheckpointOfferToken(established, "music"));
+    }
 
     [Fact]
     public void Only_the_exact_reviewed_public_aio_bytes_are_a_music_candidate()
