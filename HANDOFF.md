@@ -1,3 +1,8 @@
+## 2026-12-11 -- Audit Corporate Chat Code decisions without content
+
+The exact owner approval and denial POSTs now contribute fixed Corporate audit events, classified as Access in the redacted history. The event records a pseudonymous actor and HTTP outcome, not the action ID, source, request data, credentials or evidence that code ran. Read-only and unreviewed routes stay excluded; authentication, authorization and sandbox controls are unchanged.
+All 11 direct ASP.NET context tests passed for accepted, absent, denied and unreviewed requests, with untouched bodies and fixed redaction. Three C# syntax checks and seven directly compiled plan contracts passed. Native Windows, real consent-store mutation, code execution and production ledger integration: NOT RUN.
+
 ## 2026-12-11 -- Bind Playnite hot-plug dispatch to the complete selected TV set
 
 TV connection observations retain the watcher, cancellation ticket, and complete normalized selection that admitted the samples. The automatic-only handoff rechecks that exact binding and existing launch gates immediately before dispatch. Removing another selected TV while Core status is pending can no longer reuse the retired observation, even if the original target is still selected. Manual/startup launch, Playnite theme/display preferences, controller behavior and read-only rebaselining are unchanged.

@@ -71,6 +71,9 @@ internal static class CorporateAuditMiddleware
         ["DELETE /api/v1/web/access/sessions"] = "browser.sessions.revoke",
         ["POST /api/v1/web/access/sessions/revoke"] = "browser.session.revoke.request",
         ["POST /api/v1/web/access/sessions/restrict"] = "browser.session.restrict.request",
+        // Owner decisions only: no code, approvals read, or evidence that code ran.
+        ["POST /api/v1/chat/code/approvals/{id}/approve"] = "chat_code.approval.approve.request",
+        ["POST /api/v1/chat/code/approvals/{id}/deny"] = "chat_code.approval.deny.request",
         // A successful HTTP control request does not certify a background run.
         ["POST /api/v1/automations"] = "automation.create.request",
         ["POST /api/v1/automations/{id}/enabled"] = "automation.policy.request",

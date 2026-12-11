@@ -39,6 +39,8 @@ public static class AuditHistoryCategoryClassifier
     {
         if (string.IsNullOrEmpty(action)) return AuditHistoryCategory.Other;
         if (action == "role.set") return AuditHistoryCategory.RoleChanged;
+        if (action is "http.chat_code.approval.approve.request" or "http.chat_code.approval.deny.request")
+            return AuditHistoryCategory.Access;
         int separator = action.IndexOf('.');
         ReadOnlySpan<char> category = separator >= 0 ? action.AsSpan(0, separator) : action;
         return category switch
