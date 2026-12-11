@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net.Http;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -2161,12 +2162,23 @@ namespace PaRuX.Views
                 Unloaded -= onUnloaded;
             }
             if (resultOfDialog != ContentDialogResult.Primary || !legacy) return;
+            bool OwnsLegacyStatus() => IsLoaded && Visibility == Visibility.Visible && ReferenceEquals(XamlRoot, reviewRoot);
+            string unconfirmed = T("Queueing not confirmed. Check Core before starting another run to avoid duplicates.",
+                "Accodamento non confermato. Controlla Core prima di avviare un’altra esecuzione per evitare duplicati.");
             try
             {
-                WorkflowRunResult result = await WorkflowClient.Current.RunAsync(workflow.Id, input.Text, CancellationToken.None);
-                _status.Text = T("Workflow v", "Workflow v") + workflow.VersionNumber + T(" created ", " creato ") + result.CreatedTaskIds.Count + T(" real AgentTask(s).", " AgentTask reali.");
+                WorkflowRunResult result = await WorkflowClient.Current.RunAsync(workflowId, input.Text, CancellationToken.None);
+                if (!OwnsLegacyStatus()) return;
+                _status.Text = WorkflowStepEditor.ConfirmsLegacyQueue(workflowId, stepCount, result)
+                    ? T($"Core confirmed {stepCount} tasks were queued, not that they ran.",
+                        $"Core ha confermato l’accodamento di {stepCount} attività, non la loro esecuzione.")
+                    : unconfirmed;
             }
-            catch (Exception ex) { _status.Text = T("Workflow run failed: ", "Esecuzione del workflow non riuscita: ") + ex.Message; }
+            catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException
+                or System.IO.IOException or System.Text.Json.JsonException or InvalidOperationException or LocalAiException)
+            {
+                if (OwnsLegacyStatus()) _status.Text = unconfirmed;
+            }
         }
 
         private async Task DeleteLeafAsync(WorkflowDto workflow)

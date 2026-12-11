@@ -169,6 +169,21 @@ internal static class WorkflowStepEditor
         return true;
     }
 
+    // The legacy endpoint has no nonce. Check the returned graph without
+    // treating the body as proof of execution or enabling a second submission.
+    internal static bool ConfirmsLegacyQueue(string workflowId, int expectedSteps, WorkflowRunResult? receipt)
+    {
+        if (expectedSteps is < 1 or > MaximumSteps || !IsCanonicalId(workflowId)
+            || receipt is null || !string.Equals(receipt.WorkflowId, workflowId, StringComparison.Ordinal)
+            || receipt.CreatedTaskIds is not { } ids || ids.Count != expectedSteps)
+            return false;
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        return ids.All(id => IsCanonicalId(id) && seen.Add(id));
+
+        static bool IsCanonicalId(string? id) =>
+            Guid.TryParseExact(id, "N", out var value) && value != Guid.Empty && id == value.ToString("N");
+    }
+
     internal static IReadOnlyList<int> DirectDependentIndexes(IReadOnlyList<WorkflowStepTemplate> steps, int index)
     {
         if (index < 0 || index >= steps.Count) return Array.Empty<int>();

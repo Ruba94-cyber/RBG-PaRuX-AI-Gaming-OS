@@ -1,3 +1,8 @@
+## 2026-12-11 -- Confirm legacy workflow queue results against the submitted revision
+
+The existing Windows Run dialog no longer equates a parseable legacy reply with a confirmed task graph. It verifies the exact saved revision, step count and distinct task IDs, and labels a mismatch or interrupted reply unconfirmed with duplicate-avoidance guidance. The legacy call is still sent once; recoverable checks and queueing policy are unchanged.
+Fourteen directly compiled receipt cases, three source syntax parses and seven directly compiled plan contracts passed. Actual Core transfer, queue execution and native WinUI: NOT RUN.
+
 ## 2026-12-11 -- Frame the actual indexed 3D mesh in Chat previews
 
 The GLB wireframe now frames the referenced triangles instead of every accessor position. Unreferenced outliers no longer make an otherwise valid mesh tiny, and a point-only triangle set cannot acquire extent from unused positions. Full indexed bounds, strict position and index validation, triangle sampling, camera controls and editing authority are preserved.
