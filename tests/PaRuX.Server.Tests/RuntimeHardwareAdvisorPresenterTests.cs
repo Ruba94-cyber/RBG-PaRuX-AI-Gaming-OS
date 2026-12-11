@@ -107,6 +107,47 @@ public sealed class RuntimeHardwareAdvisorPresenterTests
     }
 
     [Theory]
+    [InlineData("amd", false, false, false)]
+    [InlineData("intel", false, false, false)]
+    [InlineData("amd", true, true, false)]
+    [InlineData("intel", true, true, false)]
+    [InlineData("amd", true, false, true)]
+    [InlineData("intel", true, false, true)]
+    public void Normalized_profile_cannot_authorize_tuning_when_inventory_is_incomplete(
+        string vendor, bool available, bool hasError, bool invalidRow)
+    {
+        var hardware = new RuntimeManagerHardwareStatus
+        {
+            GpuInventoryAvailable = available,
+            GpuInventoryError = hasError ? "enumeration-incomplete" : null,
+            GpuAdapters = [new GpuAdapterStatus { VendorId = vendor == "amd" ? 0x1002u : 0x8086u }],
+            AcceleratorProfile = new()
+            {
+                Vendor = vendor, GpuPresent = true, AcceleratorEligible = true, Backend = "text-vulkan"
+            }
+        };
+        if (invalidRow)
+            hardware.GpuAdapters.Add(null!); // JSON can carry a null element despite the DTO annotation.
+        var benchmark = new RuntimePerformanceProfileSelection
+        {
+            DecodeTokensPerSecond = 24.4,
+            TimeToFirstTokenMilliseconds = 1560,
+            Profile = new LlamaPerformanceProfileDto { SpeculativeType = "none" }
+        };
+
+        string text = RuntimeHardwareAdvisorPresenter.Build(hardware, benchmark, italian: false);
+
+        Assert.Contains("GPU inventory is unavailable", text);
+        Assert.Contains("saved benchmark matched by model path measured 24.4 decode tok/s", text);
+        Assert.DoesNotContain("physical GPU was detected", text);
+        Assert.DoesNotContain("Vulkan is eligible", text);
+        Assert.DoesNotContain("Speculative decoding:", text);
+        Assert.DoesNotContain("Re-run optimization", text);
+        Assert.DoesNotContain("Ottimizza per questo PC",
+            RuntimeHardwareAdvisorPresenter.Build(hardware, null, italian: true));
+    }
+
+    [Theory]
     [InlineData(false, "text-vulkan")]
     [InlineData(true, "cpu")]
     public void Inconsistent_accelerator_profile_does_not_authorize_optimization(bool physical, string backend)

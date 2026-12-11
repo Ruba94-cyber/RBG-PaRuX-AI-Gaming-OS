@@ -15,16 +15,19 @@ internal static class RuntimeHardwareAdvisorPresenter
         var recommendations = new List<string>();
 
         RuntimeAcceleratorProfile? accelerator = hardware.AcceleratorProfile;
-        bool inventoryHasPhysicalGpu = hardware.GpuInventoryAvailable
-            && hardware.GpuAdapters?.Any(adapter => !adapter.IsSoftware) == true;
+        bool inventoryComplete = hardware.GpuInventoryAvailable
+            && string.IsNullOrEmpty(hardware.GpuInventoryError)
+            && hardware.GpuAdapters is { } adapters && adapters.All(adapter => adapter is not null);
+        bool inventoryHasPhysicalGpu = inventoryComplete
+            && hardware.GpuAdapters.Any(adapter => !adapter.IsSoftware);
         bool legacyProbeEvidence = hardware.VramTotalMib > 0
             || string.Equals(accelerator?.Vendor, "nvidia-legacy", StringComparison.OrdinalIgnoreCase);
-        bool inventoryConflict = hardware.GpuInventoryAvailable && !inventoryHasPhysicalGpu
+        bool inventoryConflict = inventoryComplete && !inventoryHasPhysicalGpu
             && (legacyProbeEvidence || accelerator?.GpuPresent == true);
-        bool probeOnly = !hardware.GpuInventoryAvailable && legacyProbeEvidence;
-        // A legacy probe may describe cached data. Neither it nor a contradictory
-        // normalized profile can override available inventory or authorize tuning.
-        string? backend = !inventoryConflict && !probeOnly
+        bool probeOnly = !inventoryComplete && legacyProbeEvidence;
+        // A normalized profile cannot certify current tuning eligibility if
+        // physical enumeration is missing, incomplete or contradictory.
+        string? backend = inventoryHasPhysicalGpu
             && accelerator is { GpuPresent: true, AcceleratorEligible: true }
             ? accelerator.Backend switch
             {
@@ -48,10 +51,10 @@ internal static class RuntimeHardwareAdvisorPresenter
                 recommendations.Add(T("Memory: the accelerator uses shared system RAM, not an additional dedicated memory pool.",
                     "Memoria: l’acceleratore usa la RAM di sistema condivisa, non un’ulteriore riserva di memoria dedicata."));
         }
-        else if (inventoryHasPhysicalGpu || accelerator?.GpuPresent == true)
+        else if (inventoryHasPhysicalGpu)
             recommendations.Add(T("Hardware: a physical GPU was detected, but no eligible text accelerator backend was confirmed.",
                 "Hardware: è stata rilevata una GPU fisica, ma non è stato confermato un backend idoneo per l’accelerazione del testo."));
-        else if (hardware.GpuInventoryAvailable)
+        else if (inventoryComplete)
             recommendations.Add(T("Hardware: the inventory reported no physical GPU. Software adapters do not provide text acceleration.",
                 "Hardware: l’inventario non ha rilevato GPU fisiche. Gli adattatori software non offrono accelerazione del testo."));
         else

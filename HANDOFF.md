@@ -1,3 +1,8 @@
+## 2026-12-11 -- Require complete GPU inventory for Settings tuning advice
+
+Settings no longer reports a normalized accelerator as eligible or suggests GPU tuning if physical enumeration failed, reports an error, or contains an incomplete adapter list. Saved speed stays visible as historical evidence; complete physical inventory and ordinary CUDA/Vulkan recommendations are unchanged. This does not change Core backend selection, measured VRAM or runtime admission.
+The six new AMD/Intel fixtures failed on the previous presenter. All 30 directly compiled presenter cases and seven directly compiled plan contracts passed. Native Windows, Settings/WinUI and physical AMD/Intel or eGPU telemetry: NOT RUN.
+
 ## 2026-12-11 -- Fit media discovery controls in narrow Model Hub layouts
 
 Media search uses the shared measured details/action panel rather than a fixed-width field and horizontal row. Refresh keeps its status underneath and both action labels may wrap. Existing control identities, request admission and search/refresh actions are preserved.
