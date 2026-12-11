@@ -69,11 +69,18 @@ public sealed class ComicDiscussionModeTests
         Assert.True(command.Valid);
         Assert.True(command.RevisesText);
         Assert.False(command.Discuss);
-        Assert.False(ComicStoryChat.Parse("Change comic panel 1 caption: New text")!.RevisesText);
+        Assert.True(command.RevisesSavedDraft);
+        var literal = ComicStoryChat.Parse("Change comic panel 1 caption: New text")!;
+        Assert.False(literal.RevisesText);
+        Assert.True(literal.RevisesSavedDraft);
+        Assert.False(ComicStoryChat.Parse("Creami una storia su un faro in quattro vignette")!.RevisesSavedDraft);
+        Assert.False(ComicStoryChat.Parse("Parliamo del fumetto: Perché torna al faro?")!.RevisesSavedDraft);
     }
 
-    [Fact]
-    public void Only_the_exact_saved_revision_becomes_the_new_discussion_subject()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Only_the_exact_saved_revision_becomes_the_new_discussion_subject(bool literalPanelEdit)
     {
         var owner = new Conversation();
         var draft = Draft();
@@ -81,7 +88,9 @@ public sealed class ComicDiscussionModeTests
         owner.Messages.Add(old);
         var mode = new ComicDiscussionMode(owner, old, draft, null, null, null);
         mode.Remember("An old question", "An old answer.");
-        var revision = Message(owner, draft with { Narrative = "The lighthouse was never empty." });
+        var updated = literalPanelEdit ? draft.EditPanel(1, ComicPanelField.Caption, "A new caption.")!
+            : draft with { Narrative = "The lighthouse was never empty." };
+        var revision = Message(owner, updated);
         revision.Role = "assistant";
         revision.CharacterReferenceAction = ChatCharacterReferencePolicy.StoryComicDraft;
         revision.CharacterStoryPromptEditId = old.MessageId;

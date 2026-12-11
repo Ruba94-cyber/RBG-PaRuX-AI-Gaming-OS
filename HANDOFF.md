@@ -1,3 +1,8 @@
+## 2026-12-11 -- Edit one panel text field without leaving comic discussion
+
+This commit (base `811ba13`) lets the active local discussion save one literal caption or image-description revision, under the same owner/draft/pin fence. The discussion follows only the verified saved child. Unrelated chat actions stay blocked and no renderer or text inference is needed.
+Eight named discussion cases, nine literal edit regressions and four source-linked Chat flows with a stub checkpoint passed. Native WinUI, actual persistence and image generation/editing remain NOT RUN.
+
 ## 2026-12-11 -- Continue discussing the same story after a text revision
 
 This commit (base `b8427dc`) accepts an exact prose or ending rewrite in local comic discussion, without sending earlier questions to the revision endpoint. Rebind requires a saved owned child of the exact preceding draft and its unchanged pin; the original draft remains.

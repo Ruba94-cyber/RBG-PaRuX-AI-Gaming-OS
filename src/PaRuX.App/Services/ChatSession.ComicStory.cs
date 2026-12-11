@@ -19,7 +19,7 @@ public sealed partial class ChatSession
     {
         if (command.EditPanelField != ComicPanelField.None)
         {
-            ApplyLiteralComicPanelEdit(command, incompatibleInput);
+            ApplyLiteralComicPanelEdit(command, incompatibleInput, discussionMode);
             return;
         }
         Conversation owner = Conversation;

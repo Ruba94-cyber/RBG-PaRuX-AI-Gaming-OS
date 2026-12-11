@@ -8,6 +8,7 @@ namespace PaRuX.Services;
 internal sealed record ComicStoryCommand(string Text, int Count, bool Discuss, bool Valid, bool ReviseEnding = false, ComicPanelField EditPanelField = ComicPanelField.None, bool ReviseNarrative = false)
 {
     internal bool RevisesText => ReviseEnding || ReviseNarrative;
+    internal bool RevisesSavedDraft => RevisesText || EditPanelField != ComicPanelField.None;
 }
 
 internal enum ComicDiscussionControl { None, Enter, Exit }
