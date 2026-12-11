@@ -1,3 +1,8 @@
+## 2026-12-11 -- Rewrite the complete comic narrative without replacing its panels
+
+This commit (base `3f328df`) adds a natural English/Italian prose-only rewrite with an exact owned parent, bounded revised text and distinct Core acknowledgement. Ordinary draft/discussion/ending protocol remains compatible. Existing art and descriptions are unchanged and might not match the new text. No external provider, actual rendering or silent scope fallback.
+Seven named new offline prose cases, two ending regressions, four source syntax parses and seven plan contracts passed. Actual local inference, WinUI and pixel edits: NOT RUN.
+
 ## 2026-12-11 -- Warn before rebuilding after an index path casing refusal
 
 This commit (base `503f5b6`) explains recovery from the unchanged case-only incremental refusal. Restoring exact saved spelling and retrying is preferred; an explicit full rebuild may replace indexed identities and remove relationships. The fixture proves the refusal retains an owner link that the existing explicit full path can discard. No automatic rebuild, rename support, permissions or database behavior changes.

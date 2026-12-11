@@ -5,7 +5,7 @@ using PaRuX.Contracts;
 
 namespace PaRuX.Services;
 
-internal sealed record ComicStoryCommand(string Text, int Count, bool Discuss, bool Valid, bool ReviseEnding = false, ComicPanelField EditPanelField = ComicPanelField.None);
+internal sealed record ComicStoryCommand(string Text, int Count, bool Discuss, bool Valid, bool ReviseEnding = false, ComicPanelField EditPanelField = ComicPanelField.None, bool ReviseNarrative = false);
 
 internal enum ComicDiscussionControl { None, Enter, Exit }
 
@@ -65,6 +65,18 @@ internal static class ComicStoryChat
             string value = text[(colon + 1)..].Trim();
             return new(value, ordinal, false, ordinal is >= 1 and <= ComicStoryDraft.MaximumPanels
                 && ComicStoryDraft.ValidLine(value, ComicStoryDraft.PanelFieldLimit(selected)), EditPanelField: selected);
+        }
+
+        foreach (var prefix in new[] { "Rewrite the comic story text", "Rielabora il racconto del fumetto", "Riscrivi il racconto del fumetto" })
+        {
+            if (text.Equals(prefix, StringComparison.OrdinalIgnoreCase))
+                return new(string.Empty, 0, false, false, ReviseNarrative: true);
+            if (text.StartsWith(prefix + ":", StringComparison.OrdinalIgnoreCase))
+            {
+                string guidance = text[(prefix.Length + 1)..].Trim();
+                return new(guidance, 0, false, ComicStoryDraft.ValidLine(guidance, ComicStoryDraft.MaximumQuestionLength),
+                    ReviseNarrative: true);
+            }
         }
 
         foreach (var prefix in new[] { "Rewrite the comic ending:", "Riscrivi il finale del fumetto:" })

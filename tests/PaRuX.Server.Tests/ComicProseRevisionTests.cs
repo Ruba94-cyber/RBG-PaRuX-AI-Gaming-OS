@@ -1,0 +1,77 @@
+using System.Text.Json;
+using PaRuX.Contracts;
+using PaRuX.Services;
+using Xunit;
+
+namespace PaRuX.Server.Tests;
+
+public sealed class ComicProseRevisionTests
+{
+    [Theory]
+    [InlineData("Rielabora il racconto del fumetto: Rendilo più ironico.", "Rendilo più ironico.")]
+    [InlineData("Riscrivi il racconto del fumetto: Da un altro punto di vista.", "Da un altro punto di vista.")]
+    [InlineData("Rewrite the comic story text: Make it more playful.", "Make it more playful.")]
+    public void Explicit_rewrite_is_text_revision_not_a_discussion_or_new_story(string input, string guidance)
+    {
+        Assert.Equal(new ComicStoryCommand(guidance, 0, Discuss: false, Valid: true, ReviseNarrative: true),
+            ComicStoryChat.Parse(input));
+        Assert.False(ComicStoryChat.Parse("Rielabora il racconto del fumetto")!.Valid);
+        Assert.False(ComicStoryChat.Parse("Rewrite the comic story text:")!.Valid);
+    }
+
+    [Fact]
+    public void A_whole_revision_preserves_title_continuity_order_panels_and_previous_story()
+    {
+        var original = Fixture();
+        string previous = original.Narrative;
+        var draft = Assert.IsType<ComicStoryDraft>(original.RewriteNarrative("The cat flipped the switch. The moon called to complain."));
+        Assert.Equal("The cat flipped the switch. The moon called to complain.", draft.Narrative);
+        Assert.Equal(previous, original.Narrative);
+        Assert.Equal((original.Title, original.Continuity), (draft.Title, draft.Continuity));
+        Assert.Equal(original.Panels, draft.Panels);
+        Assert.NotSame(original.Panels, draft.Panels);
+        Assert.Same(original.Panels[1], draft.Panels[1]);
+    }
+
+    [Fact]
+    public void Bad_or_identical_prose_cannot_become_a_revised_draft()
+    {
+        var draft = Fixture();
+        foreach (string text in new[] { "", "?!", " Only white margins.", "A paragraph\nAnother.", draft.Narrative,
+            new string('A', ComicStoryDraft.MaximumNarrativeLength + 1) })
+            Assert.Null(draft.RewriteNarrative(text));
+        Assert.NotNull(draft.RewriteNarrative(new('A', ComicStoryDraft.MaximumNarrativeLength)));
+    }
+
+    [Fact]
+    public void Earlier_wire_shape_is_kept_and_prose_revision_cannot_take_discussion_context()
+    {
+        var plain = new ComicStoryRequest(Guid.NewGuid().ToString("N"), "Make it funny", 2, Fixture());
+        Assert.DoesNotContain("ReviseNarrative", JsonSerializer.Serialize(plain));
+        var whole = plain with { ReviseNarrative = true };
+        Assert.Contains("\"ReviseNarrative\":true", JsonSerializer.Serialize(whole));
+        Assert.False((whole with { RecentDiscussion = [new("Question", "Reply")] }).HasValidRecentDiscussion());
+        Assert.DoesNotContain("NarrativeRevision", JsonSerializer.Serialize(new ComicStoryResponse(plain.RequestId, null, "Discussion")));
+        Assert.Contains("\"NarrativeRevision\":true", JsonSerializer.Serialize(new ComicStoryResponse(plain.RequestId, null, "A new story.", NarrativeRevision: true)));
+    }
+
+    [Fact]
+    public void Desktop_requires_correlated_reply_and_keeps_exact_active_parent_before_publish()
+    {
+        const string relative = "src/PaRuX.App/Services/ChatSession.ComicStory.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string source = File.ReadAllText(Path.Combine(root.FullName, relative));
+        Assert.Contains("exact?.RequestId != input.RequestId", source);
+        Assert.Contains("exact.NarrativeRevision != input.ReviseNarrative", source);
+        Assert.Contains("exact.Draft is null && input.DiscussDraft?.RewriteNarrative(exact.Reply)", source);
+        Assert.Contains("ReferenceEquals(draft, previous.ComicStory)", source);
+        Assert.Contains("CharacterStoryPromptEditId = revisesText ? parentId : null", source);
+        Assert.Contains("They may no longer fit the revised story.", source);
+        Assert.DoesNotContain("GenerateMedia", source);
+    }
+
+    private static ComicStoryDraft Fixture() => new("Night shift", "The lamp failed. The ship returned anyway.", "Same green lantern.",
+        [new(1, "The lantern goes dark.", "A dark harbor."), new(2, "The ship returns.", "A small ship at dawn.")]);
+}

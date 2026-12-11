@@ -10,6 +10,7 @@ public sealed record ComicStoryDraft(string Title, string Narrative, string Cont
 {
     public const int MaximumPanels = 12;
     public const int MaximumQuestionLength = 600;
+    public const int MaximumNarrativeLength = 2200;
     public const int MaximumDiscussionReplyLength = 1600;
     public const int MaximumDiscussionTurns = 3;
     public const int MaximumJsonBytes = 72 * 1024;
@@ -19,7 +20,7 @@ public sealed record ComicStoryDraft(string Title, string Narrative, string Cont
 
     public bool IsValid(int count) =>
         count is >= 1 and <= MaximumPanels && Panels is not null && Panels.Length == count
-        && ValidLine(Title, 96) && ValidLine(Narrative, 2200) && ValidLine(Continuity, 400)
+        && ValidLine(Title, 96) && ValidLine(Narrative, MaximumNarrativeLength) && ValidLine(Continuity, 400)
         && Panels.Select((panel, index) => panel is not null && panel.Number == index + 1
             && ValidLine(panel.Caption, 280) && ValidLine(panel.ImagePrompt, 360)).All(valid => valid)
         && Panels.Select(panel => panel.ImagePrompt).Distinct(StringComparer.OrdinalIgnoreCase).Count() == count;
@@ -74,9 +75,15 @@ public sealed record ComicStoryDraft(string Title, string Narrative, string Cont
         if (!HasEditableEnding || !IsSingleSentence(ending)) return null;
         int boundary = EndingStart(Narrative);
         string revised = Narrative[..boundary] + ending;
-        return revised.Length <= 2200 && revised != Narrative
+        return revised.Length <= MaximumNarrativeLength && revised != Narrative
             ? this with { Narrative = revised, Panels = Panels.ToArray() } : null;
     }
+
+    /// <summary>Rewrite the prose only. The prior draft and every panel stay immutable.</summary>
+    public ComicStoryDraft? RewriteNarrative(string? narrative) =>
+        IsValid(Panels?.Length ?? 0) && ValidLine(narrative, MaximumNarrativeLength)
+        && narrative!.Any(char.IsLetterOrDigit) && narrative != Narrative
+            ? this with { Narrative = narrative!, Panels = Panels!.ToArray() } : null;
 
     private static int EndingStart(string narrative)
     {
@@ -137,12 +144,14 @@ public sealed record ComicStoryDraft(string Title, string Narrative, string Cont
 public sealed record ComicStoryDiscussionTurn(string Question, string Reply);
 public sealed record ComicStoryRequest(string RequestId, string Subject, int PanelCount, ComicStoryDraft? DiscussDraft = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool ReviseEnding = false,
-    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] ComicStoryDiscussionTurn[]? RecentDiscussion = null)
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] ComicStoryDiscussionTurn[]? RecentDiscussion = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool ReviseNarrative = false)
 {
     public bool HasValidRecentDiscussion() => RecentDiscussion is null
-        || (DiscussDraft is not null && !ReviseEnding && RecentDiscussion.Length <= ComicStoryDraft.MaximumDiscussionTurns
+        || (DiscussDraft is not null && !ReviseEnding && !ReviseNarrative && RecentDiscussion.Length <= ComicStoryDraft.MaximumDiscussionTurns
             && RecentDiscussion.All(turn => turn is not null && ComicStoryDraft.ValidLine(turn.Question, ComicStoryDraft.MaximumQuestionLength)
                 && ComicStoryDraft.ValidLine(turn.Reply, ComicStoryDraft.MaximumDiscussionReplyLength)));
 }
 public sealed record ComicStoryResponse(string RequestId, ComicStoryDraft? Draft, string? Reply,
-    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool EndingRevision = false);
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool EndingRevision = false,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool NarrativeRevision = false);

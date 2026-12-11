@@ -7,7 +7,7 @@ using PaRuX.Server.Orchestration;
 
 namespace PaRuX.Server.Workflow;
 
-internal enum GoalResearchStage { ExtractEvidence, SynthesizeDraft, DesignObject, SynthesizeSocialDraft, DraftComicStory, DiscussComicStory }
+internal enum GoalResearchStage { ExtractEvidence, SynthesizeDraft, DesignObject, SynthesizeSocialDraft, DraftComicStory, DiscussComicStory, RewriteComicNarrative }
 
 /// <summary>Local text inference for a single research step. No tools, provider fallback or public requests.</summary>
 internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRuntimeService runtime)
@@ -112,6 +112,7 @@ internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRun
             GoalResearchStage.DesignObject => DesignSchema,
             GoalResearchStage.DraftComicStory => ComicDraftSchema,
             GoalResearchStage.DiscussComicStory => ComicDiscussionSchema,
+            GoalResearchStage.RewriteComicNarrative => ComicNarrativeSchema,
             _ => throw new ArgumentOutOfRangeException(nameof(stage))
         };
         return new
@@ -159,6 +160,11 @@ internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRun
            "caption":{"type":"string","minLength":1,"maxLength":280},
            "imagePrompt":{"type":"string","minLength":1,"maxLength":360}}}}}}
         """;
+    private const string ComicNarrativeSchema = """
+        {"type":"object","additionalProperties":false,"required":["reply"],
+         "properties":{"reply":{"type":"string","minLength":1,"maxLength":2200}}}
+        """;
+
     private const string ComicDiscussionSchema = """
         {"type":"object","additionalProperties":false,"required":["reply"],
          "properties":{"reply":{"type":"string","minLength":1,"maxLength":1600}}}
@@ -198,7 +204,7 @@ internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRun
     {
         GoalResearchStage.ExtractEvidence => "standard",
         GoalResearchStage.SynthesizeDraft or GoalResearchStage.SynthesizeSocialDraft
-            or GoalResearchStage.DraftComicStory or GoalResearchStage.DiscussComicStory => "reasoning",
+            or GoalResearchStage.DraftComicStory or GoalResearchStage.DiscussComicStory or GoalResearchStage.RewriteComicNarrative => "reasoning",
         GoalResearchStage.DesignObject => "coding",
         _ => throw new ArgumentOutOfRangeException(nameof(stage))
     };

@@ -77,8 +77,8 @@ public sealed class ComicStoryEndingRevisionTests
         string source = File.ReadAllText(Path.Combine(root.FullName, relative));
         Assert.Contains("previous.MessageId == parentId && owner.Messages.Contains(previous)", source);
         Assert.Contains("ReferenceEquals(draft, previous.ComicStory)", source);
-        Assert.Contains("CharacterStoryPromptEditId = command.ReviseEnding ? parentId : null", source);
-        Assert.Contains("exact.EndingRevision != input.ReviseEnding", source);
+        Assert.Contains("CharacterStoryPromptEditId = revisesText ? parentId : null", source);
+        Assert.Contains("exact.EndingRevision != input.ReviseEnding || exact.NarrativeRevision != input.ReviseNarrative", source);
         Assert.Contains("draft!.RewriteEnding(result.Reply)", source);
         Assert.Contains("if (!MayPublish()) return;", source);
         Assert.DoesNotContain("GenerateMediaAsync", source);
