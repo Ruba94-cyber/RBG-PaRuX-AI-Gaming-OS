@@ -377,11 +377,12 @@ public static class ConsoleStartupTvProbe
             GamingDisplaySnapshotDto? snapshot = null;
             try { snapshot = await provider.ReadAsync(ct).ConfigureAwait(false); }
             catch (Exception ex) when (ex is not OperationCanceledException) { snapshot = null; }
-            // Partial inventory can omit the selected TV or hide a competing identity.
-            // Neither presence nor absence from that sample should decide this startup.
-            bool readable = snapshot is { Supported: true, InventoryIncomplete: false };
+            // Partial and ambiguous inventories cannot prove either presence or
+            // absence and cannot replace the last usable settings observation.
+            List<ConsoleTvEntry> selected = ConsoleTvRegistry.Sanitize(selection());
+            bool readable = IsUsableTopology(selected, snapshot);
             if (readable) last = snapshot;
-            List<GamingDisplayModeDto> tvs = ConsoleTvRegistry.ConnectedTvs(selection(), readable ? snapshot : null, simulation);
+            List<GamingDisplayModeDto> tvs = ConsoleTvRegistry.ConnectedTvs(selected, readable ? snapshot : null, simulation);
             bool present = tvs.Count > 0;
             absentSeen = readable && !present ? absentSeen + 1 : 0;
             ConsoleProbeStep step = ConsoleStartupProbePolicy.Next(probe, maxProbes, readable, present, absentSeen, absentConfirmations);
@@ -390,5 +391,31 @@ public static class ConsoleStartupTvProbe
             await delay(interval ?? TimeSpan.FromSeconds(2), ct).ConfigureAwait(false);
         }
         return new Result(true, false, null, last);
+    }
+
+    private static bool IsUsableTopology(IReadOnlyList<ConsoleTvEntry> history, GamingDisplaySnapshotDto? snapshot)
+    {
+        if (snapshot is not { Supported: true, InventoryIncomplete: false }) return false;
+        StringComparer ids = StringComparer.OrdinalIgnoreCase;
+        GamingDisplayModeDto[] active = snapshot.Displays.Where(d => d.Width > 0 && d.Height > 0).ToArray();
+        if (active.Where(d => ConsoleDisplaySelectionPolicy.ValidDisplayId(d.DisplayId))
+            .GroupBy(d => d.DisplayId, ids).Any(group => group.Count() > 1)) return false;
+
+        var known = history.Select(e => e.StableId).ToHashSet(ids);
+        foreach (ConsoleTvEntry entry in history.Where(e => e.Selected))
+        {
+            var exact = active.Where(d => ids.Equals(ConsoleMonitorIdentity.IdOf(d), entry.StableId)).ToArray();
+            if (exact.Length > 1 || (exact.Length == 1
+                && !ConsoleDisplaySelectionPolicy.ValidDisplayId(exact[0].DisplayId))) return false;
+            if (exact.Length != 0 || string.IsNullOrEmpty(entry.MonitorCode)) continue;
+
+            // Preserve the single unambiguous same-model fallback. Several
+            // plausible replacements do not prove that the selected TV is off.
+            var sameModel = active.Where(d => ids.Equals(d.MonitorCode, entry.MonitorCode)
+                && !known.Contains(ConsoleMonitorIdentity.IdOf(d))).ToArray();
+            if (sameModel.Length > 1 || (sameModel.Length == 1
+                && !ConsoleDisplaySelectionPolicy.ValidDisplayId(sameModel[0].DisplayId))) return false;
+        }
+        return true;
     }
 }

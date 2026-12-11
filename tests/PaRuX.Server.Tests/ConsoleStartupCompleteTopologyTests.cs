@@ -79,6 +79,59 @@ public sealed class ConsoleStartupCompleteTopologyTests
         Assert.Equal(0, provider.Calls);
     }
 
+    [Theory]
+    [InlineData("endpoint")]
+    [InlineData("stable-identity")]
+    [InlineData("unreadable-endpoint")]
+    public async Task An_ambiguous_complete_sample_cannot_start_or_reconfirm_absence(string defect)
+    {
+        var complete = Snapshot(false, Pc, Tv);
+        var duplicate = Tv with { DisplayId = "other-output" };
+        var ambiguous = defect switch
+        {
+            "endpoint" => Snapshot(false, Pc, Tv, Tv with { StableId = "CCC0003-cccccccccccc" }),
+            "stable-identity" => Snapshot(false, Pc, Tv, duplicate),
+            _ => Snapshot(false, Pc, Tv with { DisplayId = string.Empty })
+        };
+        var provider = new Provider(Snapshot(false, Pc), ambiguous, Snapshot(false, Pc), complete);
+        var result = await Probe(provider);
+        Assert.True(result.TvPresent);
+        Assert.Equal(4, provider.Calls);
+        Assert.Same(complete, result.Snapshot);
+    }
+
+    [Fact]
+    public async Task Unknown_same_model_pair_does_not_replace_the_last_usable_snapshot_or_look_absent()
+    {
+        var gone = Snapshot(false, Pc);
+        var first = Tv with { StableId = "BBB0002-cccccccccccc", MonitorCode = "BBB0002" };
+        var second = first with { DisplayId = "other-output", StableId = "BBB0002-dddddddddddd" };
+        var ambiguous = Snapshot(false, Pc, first, second);
+        var provider = new Provider(gone, ambiguous, ambiguous);
+        var result = await ConsoleStartupTvProbe.RunAsync(provider,
+            () => [new ConsoleTvEntry { StableId = Tv.StableId!, Selected = true, MonitorCode = first.MonitorCode }],
+            ConsoleTvSimulation.Mode.Off, (_, _) => Task.CompletedTask, () => false, maxProbes: 3);
+        Assert.False(result.TvPresent);
+        Assert.Same(gone, result.Snapshot);
+        Assert.Equal(3, provider.Calls);
+    }
+
+    [Fact]
+    public async Task Distinct_selected_tvs_and_one_same_model_replacement_preserve_routing()
+    {
+        var other = Tv with { DisplayId = "other-output", StableId = "CCC0003-cccccccccccc" };
+        var replacement = Tv with { StableId = "BBB0002-dddddddddddd", MonitorCode = "BBB0002" };
+        var provider = new Provider(Snapshot(false, Pc, replacement, other));
+        var result = await ConsoleStartupTvProbe.RunAsync(provider,
+            () => [new ConsoleTvEntry { StableId = Tv.StableId!, Selected = true,
+                MonitorCode = replacement.MonitorCode, LastSeenUtc = DateTime.UnixEpoch.AddDays(1) },
+                new ConsoleTvEntry { StableId = other.StableId!, Selected = true }],
+            ConsoleTvSimulation.Mode.Off, (_, _) => Task.CompletedTask, () => false);
+        Assert.True(result.TvPresent);
+        Assert.Equal(replacement.DisplayId, result.DisplayId);
+        Assert.Equal(1, provider.Calls);
+    }
+
     private static Task<ConsoleStartupTvProbe.Result> Probe(Provider provider, int maxProbes = 7) =>
         ConsoleStartupTvProbe.RunAsync(provider,
             () => [new ConsoleTvEntry { StableId = Tv.StableId!, Selected = true }],
