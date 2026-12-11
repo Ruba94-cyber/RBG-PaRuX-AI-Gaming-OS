@@ -25,9 +25,11 @@ public sealed partial class ChatView
         if (scope == null || !scope.IsCurrent()) return;
         PrintableStlViewport scene;
         string actualSha;
+        PrintableTopologyObservation topology;
         try
         {
-            (scene, actualSha) = await Task.Run(() => ReadGeneratedViewport(scope.SourcePath, scope.Token), scope.Token);
+            (scene, actualSha, topology) = await Task.Run(
+                () => ReadGeneratedViewport(scope.SourcePath, scope.SourceReceipt, scope.Token), scope.Token);
         }
         catch (OperationCanceledException) when (scope.Token.IsCancellationRequested) { return; }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
@@ -127,6 +129,22 @@ public sealed partial class ChatView
             };
             AutomationProperties.SetAutomationId(bedMeasure, "Chat_Printable_BedFaceProjection");
             content.Children.Add(bedMeasure);
+            string topologyText = topology switch
+            {
+                PrintableTopologyObservation.Closed => T("Closed surface and consistent winding verified on this STL.",
+                    "Superficie chiusa e orientamento coerente verificati su questo STL."),
+                PrintableTopologyObservation.Issue => T("This STL did not pass the closed-surface check.",
+                    "Questo STL non ha superato la verifica della superficie chiusa."),
+                _ => T("Closed-surface check not run for this mesh.", "Verifica della superficie chiusa non eseguita per questa mesh.")
+            };
+            var topologyMeasure = new TextBlock
+            {
+                Text = topologyText + " " + T("This check does not verify solid intersections or printability.",
+                    "Questa verifica non controlla le intersezioni dei solidi o la stampabilità."),
+                TextWrapping = TextWrapping.Wrap
+            };
+            AutomationProperties.SetAutomationId(topologyMeasure, "Chat_Printable_TopologyObservation");
+            content.Children.Add(topologyMeasure);
         }
         var dialog = new ContentDialog
         {
@@ -533,12 +551,13 @@ public sealed partial class ChatView
         }
     }
 
-    private static (PrintableStlViewport Scene, string Sha256) ReadGeneratedViewport(string localPath, CancellationToken ct)
+    private static (PrintableStlViewport Scene, string Sha256, PrintableTopologyObservation Topology) ReadGeneratedViewport(
+        string localPath, string? expectedSha256, CancellationToken ct)
     {
         byte[] bytes = PrintableStlViewport.ReadGeneratedBytes(AppPaths.GeneratedModelsDir, localPath, ct);
         var scene = PrintableStlViewport.Read(bytes, ct);
         string digest = Convert.ToHexString(SHA256.HashData(bytes));
         ct.ThrowIfCancellationRequested();
-        return (scene, digest);
+        return (scene, digest, PrintableStlViewport.ObserveTopology(bytes, expectedSha256, digest, ct));
     }
 }

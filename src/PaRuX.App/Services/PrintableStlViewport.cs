@@ -10,6 +10,8 @@ using PaRuX.Server;
 
 namespace PaRuX.Services;
 
+internal enum PrintableTopologyObservation { NotChecked, Closed, Issue }
+
 /// <summary>A bounded, local binary-STL wireframe for inspection. This is not a mesh edit or validation result.</summary>
 internal sealed class PrintableStlViewport
 {
@@ -142,6 +144,37 @@ internal sealed class PrintableStlViewport
 
         static bool NearBed(float z) => Math.Abs(z) <= BedToleranceMm;
         static bool InBounds(float value) => float.IsFinite(value) && Math.Abs(value) <= 400;
+    }
+
+    internal const int MaximumTopologyTriangles = 40_000;
+
+    // Evaluate exact emitted coordinates, never the decimated drawing. The cap bounds
+    // allocations for edge/fan verification; exceeding it gives no topology observation.
+    internal static PrintableTopologyObservation ObserveTopology(ReadOnlySpan<byte> bytes,
+        string? expectedSha256, string actualSha256, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (!MatchesReceipt(expectedSha256, actualSha256) || bytes.Length < Prefix)
+            return PrintableTopologyObservation.NotChecked;
+        uint count = BinaryPrimitives.ReadUInt32LittleEndian(bytes.Slice(80, 4));
+        if (count < 4 || Prefix + TriangleBytes * (long)count != bytes.Length)
+            return PrintableTopologyObservation.Issue;
+        if (count > MaximumTopologyTriangles) return PrintableTopologyObservation.NotChecked;
+        var vertices = new Vector3[(int)count * 3];
+        var triangles = new (int, int, int)[(int)count];
+        for (int i = 0; i < triangles.Length; i++)
+        {
+            if ((i & 255) == 0) ct.ThrowIfCancellationRequested();
+            for (int j = 0; j < 3; j++)
+            {
+                var cell = bytes.Slice(Prefix + TriangleBytes * i + 12 + j * 12, 12);
+                vertices[i * 3 + j] = new(BinaryPrimitives.ReadSingleLittleEndian(cell),
+                    BinaryPrimitives.ReadSingleLittleEndian(cell[4..]), BinaryPrimitives.ReadSingleLittleEndian(cell[8..]));
+            }
+            triangles[i] = (i * 3, i * 3 + 1, i * 3 + 2);
+        }
+        return PrintableStlTopology.Validate(vertices, triangles, Vector3.Zero, ct) is null
+            ? PrintableTopologyObservation.Closed : PrintableTopologyObservation.Issue;
     }
 
     internal static PrintableStlViewport FromGlbMesh(ReadOnlySpan<Vector3> positions, ReadOnlySpan<int> indices,

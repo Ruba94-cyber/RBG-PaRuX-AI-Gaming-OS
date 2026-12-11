@@ -71,6 +71,7 @@
     <Compile Include="..\PaRuX.Server\ModelCategoryClassifier.cs" Link="Models\ModelCategoryClassifier.cs" />
     <Compile Include="..\PaRuX.Server\ConnectedPeerAttestation.cs" Link="Services\ConnectedPeerAttestation.cs" />
     <Compile Include="..\PaRuX.Server\GlbMeshConverter.cs" Link="Services\GlbMeshConverter.cs" />
+    <Compile Include="..\PaRuX.Server\PrintableStlTopology.cs" Link="Services\PrintableStlTopology.cs" />
   </ItemGroup>
 
   <!-- Reuse one original C# virtual-pad protocol and mapping core in the WinUI host.

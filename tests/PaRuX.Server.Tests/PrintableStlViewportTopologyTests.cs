@@ -1,0 +1,91 @@
+using System.Buffers.Binary;
+using System.Numerics;
+using System.Security.Cryptography;
+using PaRuX.Server;
+using PaRuX.Services;
+using Xunit;
+
+namespace PaRuX.Server.Tests;
+
+public sealed class PrintableStlViewportTopologyTests
+{
+    [Theory]
+    [InlineData("Crea una clip per un cavo da 5 mm")]
+    [InlineData("Create a tilted phone stand for a phone 72 mm wide and 8 mm thick")]
+    public void Checks_exact_generated_reference_geometry(string prompt)
+    {
+        Assert.True(PrintableReferenceTemplates.TryInterpret(prompt, out var recipe, out var error));
+        Assert.Null(error);
+        Assert.NotNull(recipe);
+        var (mesh, problem) = PrintableStlBuilder.Build(recipe.Parts, default, recipe.HeightScale);
+        Assert.True(mesh is not null, problem);
+        var bytes = mesh!.Stl;
+        string digest = Digest(bytes);
+        Assert.Equal(PrintableTopologyObservation.Closed, PrintableStlViewport.ObserveTopology(bytes, digest, digest));
+        Assert.Equal(digest, Digest(bytes));
+    }
+
+    [Theory]
+    [InlineData("open")]
+    [InlineData("winding")]
+    [InlineData("non-manifold-vertex")]
+    public void Rejects_topology_defects_in_exact_bytes(string defect)
+    {
+        Vector3[][] closed = Tetrahedron(1);
+        Vector3[][] faces = defect switch
+        {
+            "open" => closed.Take(3).Concat(Tetrahedron(1).Select(triangle =>
+                triangle.Select(point => point + new Vector3(3)).ToArray())).ToArray(),
+            "winding" => new[] { closed[0].Reverse().ToArray() }.Concat(closed.Skip(1)).ToArray(),
+            _ => closed.Concat(Tetrahedron(-1)).ToArray()
+        };
+        var bytes = Binary(faces);
+        Assert.Equal(PrintableTopologyObservation.Issue,
+            PrintableStlViewport.ObserveTopology(bytes, Digest(bytes), Digest(bytes)));
+    }
+
+    [Fact]
+    public void Exact_receipt_cap_and_cancellation_remain_distinct_from_a_check()
+    {
+        var ordinary = Binary(Tetrahedron(1));
+        string digest = Digest(ordinary);
+        Assert.Equal(PrintableTopologyObservation.Closed,
+            PrintableStlViewport.ObserveTopology(ordinary, digest, digest));
+        Assert.Equal(PrintableTopologyObservation.NotChecked,
+            PrintableStlViewport.ObserveTopology(ordinary, null, digest));
+        Assert.Equal(PrintableTopologyObservation.NotChecked,
+            PrintableStlViewport.ObserveTopology(ordinary, new string('0', 64), digest));
+        var oversized = Binary(Enumerable.Repeat(Tetrahedron(1)[0], PrintableStlViewport.MaximumTopologyTriangles + 1));
+        Assert.Equal(PrintableTopologyObservation.NotChecked,
+            PrintableStlViewport.ObserveTopology(oversized, Digest(oversized), Digest(oversized)));
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        Assert.Throws<OperationCanceledException>(() =>
+            PrintableStlViewport.ObserveTopology(ordinary, digest, digest, cts.Token));
+    }
+
+    private static string Digest(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes));
+
+    private static Vector3[][] Tetrahedron(float sign)
+    {
+        Vector3 a = Vector3.Zero, b = Vector3.UnitX * sign, c = Vector3.UnitY * sign, d = Vector3.UnitZ * sign;
+        return [[a, c, b], [a, b, d], [a, d, c], [b, c, d]];
+    }
+
+    private static byte[] Binary(IEnumerable<Vector3[]> triangles)
+    {
+        var rows = triangles.ToArray();
+        byte[] bytes = new byte[84 + rows.Length * 50];
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(80), (uint)rows.Length);
+        for (int i = 0; i < rows.Length; i++)
+        for (int j = 0; j < 3; j++)
+        {
+            Vector3 point = rows[i][j];
+            var cell = bytes.AsSpan(84 + 50 * i + 12 + 12 * j);
+            BinaryPrimitives.WriteSingleLittleEndian(cell, point.X);
+            BinaryPrimitives.WriteSingleLittleEndian(cell[4..], point.Y);
+            BinaryPrimitives.WriteSingleLittleEndian(cell[8..], point.Z);
+        }
+        return bytes;
+    }
+}
