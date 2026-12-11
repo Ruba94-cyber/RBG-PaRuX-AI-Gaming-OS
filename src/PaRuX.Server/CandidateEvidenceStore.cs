@@ -31,6 +31,14 @@ internal sealed class CandidateEvidenceStore
     /// <summary>Runs a synchronous snapshot/CAS callback under the ledger gate (no writer can interleave).</summary>
     internal static T WithGate<T>(Func<T> body) { lock (Gate) return body(); }
 
+    /// <summary>Read-only advisory snapshots do not wait behind a durable writer.</summary>
+    internal static T? TryWithGate<T>(Func<T?> body) where T : class
+    {
+        if (!Monitor.TryEnter(Gate)) return null;
+        try { return body(); }
+        finally { Monitor.Exit(Gate); }
+    }
+
     internal CandidateEvidenceLedger Load()
     {
         lock (Gate) return LoadCore();

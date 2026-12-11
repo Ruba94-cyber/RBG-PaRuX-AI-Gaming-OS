@@ -499,6 +499,15 @@ internal sealed partial class CandidateEvidenceService
                 0, 0, null, false, false);
         }
 
+        return BuildQualityReliabilityCohortFromLedger(identity, environment,
+            minimumQualityPassRateBasisPoints, minimumQualityRunCount, profile, ledger);
+    }
+
+    private static CandidateQualityReliabilityCohort BuildQualityReliabilityCohortFromLedger(
+        CandidateEvidenceIdentity identity, CandidateEvaluationEnvironment environment,
+        int minimumQualityPassRateBasisPoints, int minimumQualityRunCount,
+        CandidateEvaluationProfileDefinition profile, CandidateEvidenceLedger ledger)
+    {
         bool SameCandidateSuite(CandidateQualityEvidence item) => SameIdentity(item.Identity, identity)
             && profile.MatchesQualitySuiteIdentity(item);
 

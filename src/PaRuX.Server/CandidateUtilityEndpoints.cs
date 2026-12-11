@@ -17,6 +17,13 @@ internal static class CandidateUtilityEndpoints
                 HttpContext context, CancellationToken cancellationToken) => ReadVerifiedSpeedAsync(
                     context, speedReadGate, evidence, runtime, () => process.GamingActive, cancellationToken));
 
+        app.MapPost("/api/v1/models/candidate-utility/prepared-evaluation",
+            (CandidateEvidenceService evidence, CandidateUtilityPolicyStore policies, LocalAiProcessManager process,
+                HttpContext context, CancellationToken cancellationToken) => ReadSingleCandidateEvidenceAsync(
+                    context, speedReadGate, () => process.GamingActive, cancellationToken,
+                    "invalid_prepared_evaluation_request", (selection, ct) => ReadPreparedEvaluationAsync(
+                        selection, evidence, policies, ct)));
+
         app.MapPost("/api/v1/models/candidate-utility/measured-shortlist",
             (CandidateEvidenceService evidence, CandidateUtilityPolicyStore policies,
                 ICandidateLaunchFenceSource fence, LocalAiProcessManager process, ModelDiscoveryService discovery,
@@ -336,15 +343,49 @@ internal static class CandidateUtilityEndpoints
         return true;
     }
 
+    private static async Task<IResult> ReadPreparedEvaluationAsync(CandidateUtilityComparisonRequest selection,
+        CandidateEvidenceService evidence, CandidateUtilityPolicyStore policies, CancellationToken ct)
+    {
+        try
+        {
+            CandidateUtilityPolicyDefinition? ReadPolicy() =>
+                CandidateUtilityPolicyStore.TryWithGate(() => policies.Load().Policy);
+            CandidateUtilityPolicyDefinition? requested = ReadPolicy();
+            bool PolicyStillCurrent() => requested is not null && ReadPolicy() is { } live
+                && SamePolicy(requested, live);
+            CandidatePreparedEvaluation? observation = await evidence.ReadPreparedEvaluationAsync(
+                selection, requested, PolicyStillCurrent, ct).ConfigureAwait(false);
+            if (observation is not null && PolicyStillCurrent())
+                return Results.Ok(new { status = "observed", scope = "configured_policy_saved_evidence", observation });
+        }
+        catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException) { }
+        ct.ThrowIfCancellationRequested();
+        return Results.Ok(new { status = "unavailable" });
+    }
+
     private static async Task<IResult> ReadVerifiedSpeedAsync(HttpContext context, SemaphoreSlim gate,
         CandidateEvidenceService evidence, ITextPerformanceRuntime runtime, Func<bool> isGamingActive,
         CancellationToken cancellationToken)
+        => await ReadSingleCandidateEvidenceAsync(context, gate, isGamingActive, cancellationToken,
+            "invalid_verified_speed_request", async (selection, ct) =>
+            {
+                CandidateDecodeSpeedObservation? observation = await evidence.TryReadVerifiedDecodeSpeedAsync(
+                    selection.CandidateKey, selection.ManagedFileName, selection.ReviewedPublisherSha256!,
+                    selection.ReviewedPublisherSizeBytes!.Value, runtime, ct).ConfigureAwait(false);
+                return observation is null
+                    ? Results.Ok(new { status = "unavailable" })
+                    : Results.Ok(new { status = "measured", observation });
+            }).ConfigureAwait(false);
+
+    private static async Task<IResult> ReadSingleCandidateEvidenceAsync(HttpContext context, SemaphoreSlim gate,
+        Func<bool> isGamingActive, CancellationToken cancellationToken, string invalidRequestCode,
+        Func<CandidateUtilityComparisonRequest, CancellationToken, Task<IResult>> read)
     {
         if (!IsDesktopLoopbackOwner(context)) return Results.StatusCode(StatusCodes.Status403Forbidden);
         context.Response.Headers.CacheControl = "no-store";
         if (isGamingActive()) return GamingConflict();
         if (context.Request.QueryString.HasValue)
-            return Results.BadRequest(new { error = "invalid_verified_speed_request" });
+            return Results.BadRequest(new { error = invalidRequestCode });
         if (!context.Request.HasJsonContentType())
             return Results.StatusCode(StatusCodes.Status415UnsupportedMediaType);
         if (context.Request.ContentLength > MaximumSpeedReadRequestBytes)
@@ -365,11 +406,11 @@ internal static class CandidateUtilityEndpoints
                     using JsonDocument document = await JsonDocument.ParseAsync(body,
                         new JsonDocumentOptions { MaxDepth = 3 }, inputBudget.Token).ConfigureAwait(false);
                     if (!TryReadEvidenceSelection(document.RootElement, out selected, allowPublisherPin: true))
-                        return Results.BadRequest(new { error = "invalid_verified_speed_request" });
+                        return Results.BadRequest(new { error = invalidRequestCode });
                 }
                 catch (JsonException)
                 {
-                    return Results.BadRequest(new { error = "invalid_verified_speed_request" });
+                    return Results.BadRequest(new { error = invalidRequestCode });
                 }
                 catch (InvalidDataException)
                 {
@@ -382,21 +423,19 @@ internal static class CandidateUtilityEndpoints
                 }
             }
 
-            string candidateKey = selected.CandidateKey, fileName = selected.ManagedFileName;
-            if (selected.ReviewedPublisherSha256 is not { } reviewedSha
-                || selected.ReviewedPublisherSizeBytes is not { } reviewedSize
+            if (selected.ReviewedPublisherSha256 is null
+                || selected.ReviewedPublisherSizeBytes is null
                 || !CandidateEvidenceService.ValidShortlistSelection([selected]))
-                return Results.BadRequest(new { error = "invalid_verified_speed_request" });
+                return Results.BadRequest(new { error = invalidRequestCode });
             if (isGamingActive()) return GamingConflict();
 
             using var work = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             using var stopMonitoring = new CancellationTokenSource();
             Task monitor = CancelOnGamingAsync(isGamingActive, work, stopMonitoring.Token);
-            CandidateDecodeSpeedObservation? observation;
+            IResult result;
             try
             {
-                observation = await evidence.TryReadVerifiedDecodeSpeedAsync(
-                    candidateKey, fileName, reviewedSha, reviewedSize, runtime, work.Token).ConfigureAwait(false);
+                result = await read(selected, work.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested
                 && work.IsCancellationRequested)
@@ -410,9 +449,7 @@ internal static class CandidateUtilityEndpoints
             }
             cancellationToken.ThrowIfCancellationRequested();
             if (work.IsCancellationRequested || isGamingActive()) return GamingConflict();
-            return observation is null
-                ? Results.Ok(new { status = "unavailable" })
-                : Results.Ok(new { status = "measured", observation });
+            return result;
         }
         finally
         {

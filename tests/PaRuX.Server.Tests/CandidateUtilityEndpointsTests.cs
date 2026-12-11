@@ -107,6 +107,8 @@ public sealed class CandidateUtilityEndpointsTests : IClassFixture<ApiSecurityTe
     [Theory]
     [InlineData("verified-speed", false, "candidateKey", "invalid_verified_speed_request")]
     [InlineData("verified-speed", false, "managedFileName", "invalid_verified_speed_request")]
+    [InlineData("prepared-evaluation", false, "candidateKey", "invalid_prepared_evaluation_request")]
+    [InlineData("prepared-evaluation", false, "managedFileName", "invalid_prepared_evaluation_request")]
     [InlineData("measured-shortlist", true, "candidateKey", "invalid_measured_shortlist")]
     [InlineData("measured-shortlist?cohort=trending", true, "managedFileName", "invalid_measured_shortlist")]
     public async Task Evidence_reads_refuse_unusable_json_strings_before_inspecting_model_files(
@@ -124,6 +126,27 @@ public sealed class CandidateUtilityEndpointsTests : IClassFixture<ApiSecurityTe
         Assert.True(response.Headers.CacheControl?.NoStore == true);
         using var payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         Assert.Equal(reason, payload.RootElement.GetProperty("error").GetString());
+    }
+
+    [Fact]
+    public async Task Prepared_evaluation_requires_owner_and_exact_pin_and_refuses_absent_policy()
+    {
+        const string route = "/api/v1/models/candidate-utility/prepared-evaluation";
+        using HttpClient anonymous = _factory.CreateClient();
+        using HttpClient owner = AuthorizedClient();
+        var pick = new CandidateUtilityComparisonRequest(new string('a', 64), "candidate.gguf")
+        {
+            ReviewedPublisherSha256 = new string('b', 64), ReviewedPublisherSizeBytes = 1024
+        };
+        Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.PostAsJsonAsync(route, pick)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest,
+            (await owner.PostAsJsonAsync(route, pick with { ReviewedPublisherSizeBytes = null })).StatusCode);
+        using HttpResponseMessage response = await owner.PostAsJsonAsync(route, pick);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("no-store", response.Headers.CacheControl?.ToString());
+        using JsonDocument payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal("unavailable", payload.RootElement.GetProperty("status").GetString());
+        Assert.False(payload.RootElement.TryGetProperty("observation", out _));
     }
 
     [Fact]

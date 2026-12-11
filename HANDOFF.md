@@ -1,3 +1,8 @@
+## 2026-12-11 -- Read prepared model evaluation evidence by exact publisher and profile
+
+An explicit local owner request can read saved quality and performance separately for the exact current managed publisher file and configured actual-launch profile. The latest matching failure, censor or ambiguity cannot be replaced by an older success or unrelated profile. Reads use bounded exact-file verification and do not write the ledger, launch a benchmark, change AUTO or certify eligibility. No startup, polling or Model Hub caller was added.
+All 25 directly compiled projection, request-gate and composed scratch-file checks and seven source syntax parses passed. Seven directly compiled plan contracts passed. Full host-route tests, persistent production stores, native Windows benchmarks and WinUI integration: NOT RUN.
+
 ## 2026-12-11 -- Stop the exact Settings voice preview when Gaming Mode starts
 
 Settings refuses new previews while Gaming Mode is active. Each admitted preview owns one Gaming lifetime linked to both local synthesis and playback; a transition cancels only that attempt. Leaving Gaming Mode does not replay audio or change the chosen voice. A streaming sink that has not settled still reports an unconfirmed stop and protects the overlap gate.
