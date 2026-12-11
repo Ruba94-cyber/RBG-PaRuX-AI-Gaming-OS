@@ -43,3 +43,48 @@ internal sealed class ComicDiscussionMode(Conversation owner, ChatMessage draftM
         _recent.Add(new(question, reply));
     }
 }
+
+internal static class ComicPreviousDraft
+{
+    internal static ComicStoryDraft? Resolve(Conversation owner, ChatMessage current)
+    {
+        if (owner.IsIncognito || !IsOwnedDraft(owner, current)
+            || current.MessageId is not { } currentId || !LocalStoryboardRenderArchive.IsCanonicalId(currentId)
+            || current.CharacterStoryPromptEditId is not { } previousId || previousId == currentId
+            || !LocalStoryboardRenderArchive.IsCanonicalId(previousId)
+            || current.ComicStory is not { Panels: { } currentPanels } currentDraft || !currentDraft.IsValid(currentPanels.Length))
+            return null;
+
+        ChatMessage? prior = null;
+        bool sawCurrent = false;
+        int currentMatches = 0, previousMatches = 0;
+        for (int i = owner.Messages.Count - 1; i >= 0; i--)
+        {
+            ChatMessage message = owner.Messages[i];
+            if (message.MessageId == currentId) currentMatches++;
+            if (message.MessageId == previousId) previousMatches++;
+            if (!IsOwnedDraft(owner, message)) continue;
+            if (!sawCurrent)
+            {
+                if (!ReferenceEquals(current, message)) return null;
+                sawCurrent = true;
+            }
+            else if (prior is null) prior = message;
+        }
+
+        if (!sawCurrent || currentMatches != 1 || previousMatches != 1
+            || prior is null || prior.MessageId != previousId
+            || prior.CharacterStoryLifecycleParentId != current.CharacterStoryLifecycleParentId
+            || prior.CharacterReferenceDigest != current.CharacterReferenceDigest
+            || prior.ComicStory is not { } previous || !previous.IsValid(currentPanels.Length)
+            || previous.Title != currentDraft.Title || previous.Continuity != currentDraft.Continuity
+            || (previous.Narrative == currentDraft.Narrative && previous.Panels.SequenceEqual(currentPanels)))
+            return null;
+
+        return previous with { Panels = previous.Panels.ToArray() };
+    }
+
+    private static bool IsOwnedDraft(Conversation owner, ChatMessage candidate) =>
+        candidate.Role == "assistant" && candidate.CharacterReferenceAction == ChatCharacterReferencePolicy.StoryComicDraft
+        && ChatCharacterReferencePolicy.IsOwnedBy(owner, candidate);
+}

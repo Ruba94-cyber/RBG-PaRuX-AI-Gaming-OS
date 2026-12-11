@@ -1,3 +1,8 @@
+## 2026-12-11 -- Restore the exact previous comic draft text from Chat
+
+A contextual action on a revised comic draft can restore its immediate same-chat predecessor's prose, captions and descriptions as a new local revision. Missing, duplicated, stale, unrelated or mismatched predecessors refuse. The composer, earlier revisions and images stay untouched; an unconfirmed local save rolls back only its new messages. No model or renderer is called.
+All 63 directly compiled comic checks passed, including 15 new repository cases and three new entry-point receipts with in-memory collaborators. Six source syntax parses and seven directly compiled plan contracts passed. Native WinUI, actual SQLite checkpoint and real panel image work: NOT RUN.
+
 ## 2026-12-11 -- Summarize verified Corporate audit pages by category
 
 The owner-only Activity Log can expand category-only counts across the contiguous pages verified at the exact same local checkpoint. Coverage and totals reflect pages actually read. A stale, duplicate or mismatched page adds nothing, and refresh clears the result. There is no export, raw event disclosure or permission change.

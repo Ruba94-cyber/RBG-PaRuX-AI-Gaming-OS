@@ -170,6 +170,97 @@ public sealed class ComicDiscussionModeTests
         Assert.Contains("target.CharacterStoryLifecycleParentId != image?.Id", session);
     }
 
+    [Fact]
+    public void Restore_resolves_the_immediate_same_chat_revision_and_clones_only_its_text()
+    {
+        var (owner, prior, current) = RevisionPair();
+        var restored = ComicPreviousDraft.Resolve(owner, current);
+        Assert.NotNull(restored);
+        Assert.Equal(prior.ComicStory!.Narrative, restored.Narrative);
+        Assert.Equal(prior.ComicStory.Panels, restored.Panels);
+        Assert.NotSame(prior.ComicStory.Panels, restored.Panels);
+        Assert.Equal("Updated caption", current.ComicStory!.Panels[0].Caption);
+        Assert.Equal(3, owner.Messages.Count);
+    }
+
+    [Theory]
+    [InlineData("foreign")]
+    [InlineData("skipped")]
+    [InlineData("duplicate-source")]
+    [InlineData("duplicate-current")]
+    [InlineData("self")]
+    [InlineData("forward")]
+    [InlineData("bad-id")]
+    [InlineData("stale-current")]
+    [InlineData("wrong-pin")]
+    [InlineData("wrong-title")]
+    [InlineData("wrong-continuity")]
+    [InlineData("equal")]
+    [InlineData("incognito")]
+    public void Restore_refuses_invalid_or_unrelated_revision_history(string mismatch)
+    {
+        var (owner, prior, current) = RevisionPair();
+        switch (mismatch)
+        {
+            case "foreign": prior.CharacterReferenceOwnerId = Guid.NewGuid().ToString("N"); break;
+            case "skipped": owner.Messages.Insert(1, OwnedDraft(owner, Draft())); break;
+            case "duplicate-source": owner.Messages.Insert(0, new() { MessageId = prior.MessageId }); break;
+            case "duplicate-current": owner.Messages.Insert(0, new() { MessageId = current.MessageId }); break;
+            case "self": current.CharacterStoryPromptEditId = current.MessageId; break;
+            case "forward": owner.Messages.Remove(prior); owner.Messages.Add(prior); break;
+            case "bad-id": current.CharacterStoryPromptEditId = "invalid"; break;
+            case "stale-current": owner.Messages.Add(OwnedDraft(owner, Draft())); break;
+            case "wrong-pin": prior.CharacterStoryLifecycleParentId = Guid.NewGuid().ToString("N"); break;
+            case "wrong-title": prior.ComicStory = Draft() with { Title = "Unrelated story" }; break;
+            case "wrong-continuity": prior.ComicStory = Draft() with { Continuity = "A green boat" }; break;
+            case "equal": prior.ComicStory = current.ComicStory! with { Panels = current.ComicStory!.Panels.ToArray() }; break;
+            case "incognito": owner.IsIncognito = true; break;
+        }
+        Assert.Null(ComicPreviousDraft.Resolve(owner, current));
+    }
+
+    [Fact]
+    public void Restore_action_is_in_the_comic_draft_context_and_uses_only_a_local_revision()
+    {
+        const string relative = "src/PaRuX.App/Views/ChatView.xaml.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int edit = view.IndexOf("Chat_EditComicPanelText", StringComparison.Ordinal);
+        int start = view.IndexOf("Chat_RestorePreviousComicDraft", edit, StringComparison.Ordinal);
+        int end = view.IndexOf("else if (!ChatCharacterReferencePolicy.IsComicTurn(message))", start, StringComparison.Ordinal);
+        Assert.True(edit >= 0 && start > edit && end > start);
+        Assert.Contains("TryRestorePreviousComicDraft(message)", view[start..end]);
+        Assert.DoesNotContain("InputBox", view[start..end]);
+        string source = File.ReadAllText(Path.Combine(root.FullName, "src/PaRuX.App/Services/ChatSession.ComicPanelEdit.cs"));
+        start = source.IndexOf("internal bool TryRestorePreviousComicDraft", StringComparison.Ordinal);
+        end = source.IndexOf("private bool ApplyLiteralComicPanelEdit", start, StringComparison.Ordinal);
+        Assert.Contains("lock (_persistGate)", source[start..end]);
+        Assert.Contains("HistoryStore.Save(owner, localCheckpoint: true)", source[start..end]);
+        Assert.DoesNotContain("RequestComicStoryAsync", source[start..end]);
+    }
+
+    private static (Conversation Owner, ChatMessage Prior, ChatMessage Current) RevisionPair()
+    {
+        var owner = new Conversation();
+        var prior = OwnedDraft(owner, Draft());
+        var current = OwnedDraft(owner, Draft() with { Panels = [new(1, "Updated caption", "A dawn lighthouse.")] });
+        current.CharacterStoryPromptEditId = prior.MessageId;
+        owner.Messages.Add(prior);
+        owner.Messages.Add(new() { Role = "user", MessageId = Guid.NewGuid().ToString("N") });
+        owner.Messages.Add(current);
+        return (owner, prior, current);
+    }
+
+    private static ChatMessage OwnedDraft(Conversation owner, ComicStoryDraft draft)
+    {
+        var message = Message(owner, draft);
+        message.Role = "assistant";
+        message.CharacterReferenceAction = ChatCharacterReferencePolicy.StoryComicDraft;
+        return message;
+    }
+
     private static ComicStoryDraft Draft() => new("Lighthouse", "The sea rises. The light returns.", "A yellow lamp.",
         [new(1, "Morning light", "A dawn lighthouse.")]);
 

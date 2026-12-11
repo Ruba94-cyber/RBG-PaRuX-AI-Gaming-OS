@@ -1573,6 +1573,19 @@ namespace PaRuX.Views
                 AutomationProperties.SetAutomationId(editPanel, "Chat_EditComicPanelText");
                 editPanel.Click += async (_, _) => await ShowComicPanelEditorAsync(message);
                 actions.Children.Add(editPanel);
+
+                if (LocalStoryboardRenderArchive.IsCanonicalId(message.CharacterStoryPromptEditId))
+                {
+                    Button restore = BuildActionButton("\uE7A7", T("Restore previous draft text", "Ripristina il testo della bozza precedente"));
+                    AutomationProperties.SetAutomationId(restore, "Chat_RestorePreviousComicDraft");
+                    restore.Click += (_, _) =>
+                    {
+                        if (!ChatSession.Current.TryRestorePreviousComicDraft(message))
+                            ShowTransientStatus(T("Open the current comic revision and confirm its original reference. No draft was changed.",
+                                "Apri la revisione corrente del fumetto con il suo riferimento originale. Nessuna bozza è stata modificata."));
+                    };
+                    actions.Children.Add(restore);
+                }
             }
             else if (!ChatCharacterReferencePolicy.IsComicTurn(message))
             {
