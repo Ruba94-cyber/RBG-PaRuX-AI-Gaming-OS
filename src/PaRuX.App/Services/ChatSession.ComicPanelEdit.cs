@@ -13,6 +13,11 @@ public sealed partial class ChatSession
         ApplyLiteralComicPanelEdit(new(text.Trim(), number, Discuss: false, Valid: true, EditPanelField: field),
             incompatibleInput: false, discussionMode: _comicDiscussion, expectedDraft: selection);
 
+    internal bool SavePreparedComicPanelAppend(ComicDiscussionMode selection, string caption, string imagePrompt) =>
+        ApplyLiteralComicPanelEdit(new(caption.Trim(), 0, Discuss: false, Valid: true, AppendPanel: true,
+            AppendImagePrompt: imagePrompt.Trim()), incompatibleInput: false, discussionMode: _comicDiscussion,
+            expectedDraft: selection);
+
     internal bool TryRestorePreviousComicDraft(ChatMessage target)
     {
         Conversation owner = Conversation;

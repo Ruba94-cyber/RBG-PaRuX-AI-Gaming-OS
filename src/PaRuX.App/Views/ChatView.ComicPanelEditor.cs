@@ -25,10 +25,19 @@ public sealed partial class ChatView
         var panel = new ComboBox { Header = T("Panel", "Vignetta"), HorizontalAlignment = HorizontalAlignment.Stretch };
         foreach (ComicStoryPanel item in draft.Panels)
             panel.Items.Add(item.Number.ToString(System.Globalization.CultureInfo.CurrentCulture));
+        bool canAppend = draft.Panels.Length < ComicStoryDraft.MaximumPanels;
+        if (canAppend) panel.Items.Add(T("Add a new panel", "Aggiungi una vignetta"));
         var field = new ComboBox { Header = T("Text to edit", "Testo da modificare"), HorizontalAlignment = HorizontalAlignment.Stretch };
         field.Items.Add(T("Caption", "Didascalia"));
         field.Items.Add(T("Image description", "Descrizione dell’immagine"));
         var box = new TextBox { Header = T("Replacement text", "Testo sostitutivo"), TextWrapping = TextWrapping.Wrap };
+        var appendedImage = new TextBox
+        {
+            Header = T("Image description", "Descrizione dell’immagine"),
+            MaxLength = ComicStoryDraft.PanelFieldLimit(ComicPanelField.ImagePrompt),
+            TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed
+        };
+        AutomationProperties.SetAutomationId(appendedImage, "Chat_ComicPanel_Append_ImageText");
         AutomationProperties.SetAutomationId(panel, "Chat_ComicPanel_Edit_Number");
         AutomationProperties.SetAutomationId(field, "Chat_ComicPanel_Edit_Field");
         AutomationProperties.SetAutomationId(box, "Chat_ComicPanel_Edit_Text");
@@ -42,7 +51,7 @@ public sealed partial class ChatView
                 Content = new StackPanel
                 {
                     Spacing = 8,
-                    Children = { panel, field, box,
+                    Children = { panel, field, box, appendedImage,
                         new TextBlock { TextWrapping = TextWrapping.Wrap,
                             Text = T("Saves a new draft. Does not generate or change images.",
                                 "Salva una nuova bozza. Non genera né modifica immagini.") } }
@@ -62,8 +71,28 @@ public sealed partial class ChatView
             _ => ComicPanelField.None
         };
 
+        bool Appending() => canAppend && panel.SelectedIndex == draft.Panels.Length;
+
+        void UpdateCanSave() =>
+            dialog.IsPrimaryButtonEnabled = Appending()
+                ? draft.AppendPanel(box.Text.Trim(), appendedImage.Text.Trim()) is not null
+                : draft.EditPanel(panel.SelectedIndex + 1, SelectedField(), box.Text.Trim()) is not null;
+
         void RefreshOriginal()
         {
+            bool appending = Appending();
+            field.Visibility = appending ? Visibility.Collapsed : Visibility.Visible;
+            appendedImage.Visibility = appending ? Visibility.Visible : Visibility.Collapsed;
+            box.Header = appending ? T("Caption", "Didascalia") : T("Replacement text", "Testo sostitutivo");
+            if (appending)
+            {
+                box.MaxLength = ComicStoryDraft.PanelFieldLimit(ComicPanelField.Caption);
+                box.Text = string.Empty;
+                appendedImage.Text = string.Empty;
+                UpdateCanSave();
+                return;
+            }
+
             ComicPanelField currentField = SelectedField();
             if (currentField == ComicPanelField.None || panel.SelectedIndex < 0 || panel.SelectedIndex >= draft.Panels.Length)
             {
@@ -78,8 +107,8 @@ public sealed partial class ChatView
 
         panel.SelectionChanged += (_, _) => RefreshOriginal();
         field.SelectionChanged += (_, _) => RefreshOriginal();
-        box.TextChanged += (_, _) => dialog.IsPrimaryButtonEnabled =
-            draft.EditPanel(panel.SelectedIndex + 1, SelectedField(), box.Text.Trim()) is not null;
+        box.TextChanged += (_, _) => UpdateCanSave();
+        appendedImage.TextChanged += (_, _) => UpdateCanSave();
         panel.SelectedIndex = 0;
         field.SelectedIndex = 0;
         ContentDialogResult result;
@@ -89,9 +118,13 @@ public sealed partial class ChatView
             ShowTransientStatus(T("The panel editor could not open.", "Non è stato possibile aprire l’editor della vignetta."));
             return;
         }
-        if (result == ContentDialogResult.Primary && XamlRoot == root
-            && !session.SavePreparedComicPanelEdit(selection, panel.SelectedIndex + 1, SelectedField(), box.Text))
-            ShowTransientStatus(T("The draft could not be saved. Check that the selected story and its reference are still current.",
+        if (result == ContentDialogResult.Primary && XamlRoot == root)
+        {
+            bool saved = Appending()
+                ? session.SavePreparedComicPanelAppend(selection, box.Text, appendedImage.Text)
+                : session.SavePreparedComicPanelEdit(selection, panel.SelectedIndex + 1, SelectedField(), box.Text);
+            if (!saved) ShowTransientStatus(T("The draft could not be saved. Check that the selected story and its reference are still current.",
                 "Impossibile salvare la bozza. Verifica che la storia selezionata e il suo riferimento siano ancora attuali."));
+        }
     }
 }

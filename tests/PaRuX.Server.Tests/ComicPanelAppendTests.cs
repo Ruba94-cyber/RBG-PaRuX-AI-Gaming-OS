@@ -49,6 +49,21 @@ public sealed class ComicPanelAppendTests
         Assert.NotNull(Draft(11).AppendPanel("Test", "New image"));
     }
 
+    [Fact]
+    public void The_existing_contextual_editor_can_append_without_sending_a_chat_completion()
+    {
+        const string relative = "src/PaRuX.App/Views/ChatView.ComicPanelEditor.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string editor = File.ReadAllText(Path.Combine(root.FullName, relative));
+        Assert.Contains("draft.Panels.Length < ComicStoryDraft.MaximumPanels", editor);
+        Assert.Contains("draft.AppendPanel(box.Text.Trim(), appendedImage.Text.Trim())", editor);
+        Assert.Contains("session.SavePreparedComicPanelAppend(selection", editor);
+        Assert.Contains("session.SavePreparedComicPanelEdit(selection", editor);
+        Assert.DoesNotContain("SendAsync", editor);
+    }
+
     private static ComicStoryDraft Draft(int count) => new("Title", "A paragraph.", "Continuous.",
         Enumerable.Range(1, count).Select(i => new ComicStoryPanel(i, "Caption", "Image " + i)).ToArray());
 }
