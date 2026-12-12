@@ -1524,6 +1524,8 @@ namespace PaRuX.Views
                     lastMove = null;
                 undoMove.IsEnabled = lastMove is not null;
                 add.IsEnabled = steps.Count < WorkflowStepEditor.MaximumSteps;
+                Action? refreshDependencyImpact = null;
+                TextBlock? visibleDependencyImpact = null;
                 for (int i = 0; i < steps.Count; i++)
                 {
                     int index = i;
@@ -1770,6 +1772,7 @@ namespace PaRuX.Views
                                     if (!step.DependsOnStepIndexes.Contains(dependency)) step.DependsOnStepIndexes.Add(dependency);
                                     if (steps.Count < WorkflowStepEditor.MaximumSteps) splice.Visibility = Visibility.Visible;
                                     UpdatePriorityActions();
+                                    refreshDependencyImpact?.Invoke();
                                 };
                                 check.Unchecked += (_, _) =>
                                 {
@@ -1777,6 +1780,7 @@ namespace PaRuX.Views
                                     step.DependsOnStepIndexes.RemoveAll(value => value == dependency);
                                     splice.Visibility = Visibility.Collapsed;
                                     UpdatePriorityActions();
+                                    refreshDependencyImpact?.Invoke();
                                 };
                                 splice.Click += (_, _) =>
                                 {
@@ -1923,6 +1927,42 @@ namespace PaRuX.Views
                         RenderSteps(index + 1, focusGoal: true);
                     };
                     fields.Children.Add(duplicate);
+
+                    var inspectImpact = new Button
+                    {
+                        Content = T("Inspect downstream steps", "Controlla i passaggi a valle")
+                    };
+                    var impact = new TextBlock { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+                    AutomationProperties.SetAutomationId(inspectImpact, "Workflows_InspectDownstream_" + index);
+                    AutomationProperties.SetName(inspectImpact, T("Inspect downstream of step ", "Controlla a valle del passaggio ") + (index + 1));
+                    AutomationProperties.SetAutomationId(impact, "Workflows_DownstreamImpact_" + index);
+                    AutomationProperties.SetLiveSetting(impact, AutomationLiveSetting.Polite);
+                    void RefreshImpact()
+                    {
+                        if (rendered != editorRender || index >= steps.Count || !ReferenceEquals(steps[index], step)) return;
+                        var review = WorkflowStepEditor.InspectDownstreamImpact(steps, index, step);
+                        string FormatPositions(IReadOnlyList<int> positions) => positions.Count == 0
+                            ? T("none", "nessuno")
+                            : string.Join(", ", positions.Select(position => (position + 1).ToString()));
+                        impact.Text = review is null
+                            ? T("Downstream steps are unavailable for this draft graph.",
+                                "I passaggi a valle non sono disponibili per questa bozza.")
+                            : T("Directly dependent steps: ", "Passaggi con dipendenza diretta: ") + FormatPositions(review.Direct)
+                              + Environment.NewLine
+                              + T("Indirectly dependent only: ", "Solo dipendenza indiretta: ") + FormatPositions(review.IndirectOnly);
+                    }
+                    inspectImpact.Click += (_, _) =>
+                    {
+                        if (rendered != editorRender || index >= steps.Count || !ReferenceEquals(steps[index], step)) return;
+                        if (visibleDependencyImpact is not null && !ReferenceEquals(visibleDependencyImpact, impact))
+                            visibleDependencyImpact.Visibility = Visibility.Collapsed;
+                        impact.Visibility = Visibility.Visible;
+                        visibleDependencyImpact = impact;
+                        refreshDependencyImpact = RefreshImpact;
+                        RefreshImpact();
+                    };
+                    fields.Children.Add(inspectImpact);
+                    fields.Children.Add(impact);
 
                     var remove = new Button { Content = T("Remove step", "Rimuovi passaggio"), IsEnabled = steps.Count > 1 };
                     AutomationProperties.SetAutomationId(remove, "Workflows_RemoveStep_" + i);

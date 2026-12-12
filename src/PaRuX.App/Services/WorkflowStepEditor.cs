@@ -224,6 +224,37 @@ internal static class WorkflowStepEditor
         return dependents;
     }
 
+    internal sealed record DownstreamImpact(IReadOnlyList<int> Direct, IReadOnlyList<int> IndirectOnly);
+
+    internal static DownstreamImpact? InspectDownstreamImpact(IReadOnlyList<WorkflowStepTemplate> steps,
+        int index, WorkflowStepTemplate expected)
+    {
+        if (index < 0 || index >= steps.Count || !ReferenceEquals(steps[index], expected)
+            || !HasCanonicalEdges(steps)) return null;
+
+        var direct = new List<int>();
+        var indirect = new List<int>();
+        Span<bool> reachable = stackalloc bool[MaximumSteps];
+        reachable.Clear();
+        reachable[index] = true;
+        // Every edge points backwards. One forward pass sees each earlier result
+        // before any consumer, and lists each card exactly once in draft order.
+        for (int consumer = index + 1; consumer < steps.Count; consumer++)
+        {
+            bool usesRoot = false;
+            bool usesDescendant = false;
+            foreach (int upstream in steps[consumer].DependsOnStepIndexes)
+            {
+                usesRoot |= upstream == index;
+                usesDescendant |= reachable[upstream];
+            }
+            if (!usesDescendant) continue;
+            reachable[consumer] = true;
+            (usesRoot ? direct : indirect).Add(consumer);
+        }
+        return new(direct.AsReadOnly(), indirect.AsReadOnly());
+    }
+
     // Remove only after the user has cleared the edges targeting this step.
     // Later indexes shift, but the dependencies still refer to the same steps.
     internal static bool TryRemove(List<WorkflowStepTemplate> steps, int index)
