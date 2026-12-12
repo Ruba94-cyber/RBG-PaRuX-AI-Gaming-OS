@@ -75,10 +75,14 @@ public static class CandidatePoolRanker
 
     public static CandidateEvidenceDto RankByLowVram(IReadOnlyList<CandidateEvidenceDto> candidates)
     {
-        List<CandidateEvidenceDto> compatible = candidates.Where(c => c.HardwareCompatible == true).ToList();
-        IReadOnlyList<CandidateEvidenceDto> pool = compatible.Count > 0 ? compatible : candidates;
+        // Zero is the live inventory sentinel for an unreadable or empty file.
+        // Prefer an actual positive size before comparing sizes or awarding fit.
+        List<CandidateEvidenceDto> observed = candidates.Where(c => c.SizeBytes > 0).ToList();
+        IReadOnlyList<CandidateEvidenceDto> bySizeEvidence = observed.Count > 0 ? observed : candidates;
+        List<CandidateEvidenceDto> compatible = bySizeEvidence.Where(c => c.HardwareCompatible == true).ToList();
+        IReadOnlyList<CandidateEvidenceDto> pool = compatible.Count > 0 ? compatible : bySizeEvidence;
         return pool
-            .OrderBy(c => c.SizeBytes)
+            .OrderBy(c => c.SizeBytes > 0 ? c.SizeBytes : long.MaxValue)
             .ThenByDescending(c => c.IntelligenceScore ?? 0)
             .ThenBy(c => c.FileName, StringComparer.OrdinalIgnoreCase)
             .First();

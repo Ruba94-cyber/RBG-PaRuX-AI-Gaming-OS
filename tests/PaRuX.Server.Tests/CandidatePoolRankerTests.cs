@@ -183,6 +183,27 @@ public sealed class CandidatePoolRankerTests
         Assert.Equal(smallCompatible, winner);
     }
 
+    [Theory]
+    [InlineData(0L, true)]
+    [InlineData(0L, null)]
+    [InlineData(-1L, true)]
+    public void LowVram_never_treats_unobserved_size_as_smaller_than_a_real_file(long missingBytes, bool? realFit)
+    {
+        var unknown = Candidate("missing-size.gguf", sizeBytes: missingBytes, intelligence: 0.99);
+        var real = Candidate("real-size.gguf", sizeBytes: 1200, intelligence: 0.40, hardwareCompatible: realFit);
+        Assert.Same(real, CandidatePoolRanker.Rank(new[] { unknown, real }, RouteMode.LowVram));
+    }
+
+    [Fact]
+    public void LowVram_keeps_existing_quality_tie_break_when_no_sizes_were_observed()
+    {
+        var invalid = Candidate("negative-size.gguf", sizeBytes: -1, intelligence: 0.20);
+        var confirmed = Candidate("confirmed.gguf", sizeBytes: 0, intelligence: 0.80);
+        var largerUnknown = Candidate("loader-check.gguf", sizeBytes: 2000, intelligence: 0.99, hardwareCompatible: false);
+        Assert.Same(confirmed,
+            CandidatePoolRanker.Rank(new[] { invalid, confirmed, largerUnknown }, RouteMode.LowVram));
+    }
+
     [Fact]
     public void LowVram_mode_falls_back_to_smallest_overall_when_nothing_is_confirmed_compatible()
     {
