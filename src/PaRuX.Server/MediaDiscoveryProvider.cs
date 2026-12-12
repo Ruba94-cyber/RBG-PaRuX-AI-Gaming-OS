@@ -431,31 +431,49 @@ internal sealed class HuggingFaceMediaDiscoveryProvider : IMediaDiscoveryProvide
     {
         var list = new List<MediaRepoFile>();
         JsonDocument doc;
-        try { doc = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 16 }); }
+        try { doc = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 16, AllowDuplicateProperties = false }); }
         catch (JsonException) { throw new MediaDiscoveryFetchException("bad_json"); }
         using (doc)
         {
             if (doc.RootElement.ValueKind != JsonValueKind.Array) throw new MediaDiscoveryFetchException("bad_json");
             foreach (JsonElement e in doc.RootElement.EnumerateArray())
             {
-                if (e.ValueKind != JsonValueKind.Object || Text(e, "type") != "file"
-                    || Text(e, "path") is not { } path || !ModelDiscoveryIdentity.IsSafeRepoFilePath(path)) continue;
+                if (e.ValueKind != JsonValueKind.Object) continue;
+                if (HasCaseAlias(e, "type") || HasCaseAlias(e, "path") || HasCaseAlias(e, "size") || HasCaseAlias(e, "lfs"))
+                    throw BadTreeIdentity();
+                if (Text(e, "type") != "file" || Text(e, "path") is not { } path
+                    || !ModelDiscoveryIdentity.IsSafeRepoFilePath(path)) continue;
                 long size = Num(e, "size");
                 string? sha = null;
-                if (e.TryGetProperty("lfs", out JsonElement lfs) && lfs.ValueKind == JsonValueKind.Object)
+                if (e.TryGetProperty("lfs", out JsonElement lfs) && lfs.ValueKind != JsonValueKind.Null)
                 {
+                    if (lfs.ValueKind != JsonValueKind.Object || HasCaseAlias(lfs, "size")
+                        || HasCaseAlias(lfs, "oid") || HasCaseAlias(lfs, "sha256"))
+                        throw BadTreeIdentity();
+
                     long lfsSize = Num(lfs, "size");
+                    if (lfs.TryGetProperty("size", out _) && (lfsSize == 0
+                        || (e.TryGetProperty("size", out _) && size != lfsSize)))
+                        throw BadTreeIdentity();
                     if (lfsSize > 0) size = lfsSize;
+
                     string? oid = ModelDiscoveryIdentity.NormalizeSha256(Text(lfs, "oid"));
                     string? modern = ModelDiscoveryIdentity.NormalizeSha256(Text(lfs, "sha256"));
-                    if (oid != null && modern != null && !string.Equals(oid, modern, StringComparison.Ordinal))
-                        throw new MediaDiscoveryFetchException("conflicting_tree_file", "The publisher returned different SHA-256 values for the same file.");
+                    if ((oid is not null && HasNonNull(lfs, "sha256") && oid != modern)
+                        || (modern is not null && HasNonNull(lfs, "oid") && modern != oid))
+                        throw BadTreeIdentity();
                     sha = modern ?? oid;
                 }
                 if (size > 0) list.Add(new MediaRepoFile(path, size, sha));
             }
         }
         return list;
+
+        static bool HasNonNull(JsonElement obj, string name) =>
+            obj.TryGetProperty(name, out JsonElement value) && value.ValueKind != JsonValueKind.Null;
+
+        static MediaDiscoveryFetchException BadTreeIdentity() =>
+            new("conflicting_tree_file", "The publisher returned ambiguous metadata for a repository file.");
     }
 
     private static string? Text(JsonElement e, string name) =>
