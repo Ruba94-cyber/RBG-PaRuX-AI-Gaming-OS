@@ -40,16 +40,44 @@ public static class ManagedLibraryCandidateExpander
 
         foreach (string path in registeredCandidates) AddIfUsable(path, managedLibraryEntry: false);
 
-        if (!Directory.Exists(managedModelsDirectory)) return result;
         try
         {
-            foreach (string path in Directory.EnumerateFiles(
-                managedModelsDirectory, "*.gguf", SearchOption.TopDirectoryOnly))
+            string root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(managedModelsDirectory));
+            FileAttributes rootAttributes = File.GetAttributes(root);
+            if ((rootAttributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != FileAttributes.Directory)
+                return result;
+
+            // Resolve the complete case-insensitive name inventory before admitting any
+            // implicit entries. Otherwise the first directory entry wins on a case-sensitive
+            // volume even though the router subsequently treats both as the same name.
+            var entries = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+            var options = new EnumerationOptions
+            {
+                MatchCasing = MatchCasing.CaseInsensitive,
+                AttributesToSkip = 0,
+                IgnoreInaccessible = false
+            };
+            foreach (string path in Directory.EnumerateFiles(root, "*.gguf", options))
+            {
+                if (!string.Equals(Path.GetExtension(path), ".gguf", StringComparison.OrdinalIgnoreCase)) continue;
+                string fileName = Path.GetFileName(path);
+                if (!entries.TryAdd(fileName, path)) entries[fileName] = null;
+            }
+
+            foreach (string? path in entries.Values)
+            {
+                if (path is null) continue;
+                FileAttributes attributes;
+                try { attributes = File.GetAttributes(path); }
+                catch (IOException) { continue; }
+                catch (UnauthorizedAccessException) { continue; }
+                if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0) continue;
                 AddIfUsable(path, managedLibraryEntry: true);
+            }
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
-
+        catch (ArgumentException) { }
         return result;
     }
 

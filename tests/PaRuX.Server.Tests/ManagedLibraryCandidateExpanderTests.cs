@@ -71,4 +71,55 @@ public sealed class ManagedLibraryCandidateExpanderTests : IDisposable
         Assert.Single(expanded);
         Assert.Equal("model.gguf", Path.GetFileName(expanded[0]));
     }
+
+    [Fact]
+    public void Automatic_library_uses_case_insensitive_extension_on_case_sensitive_filesystems()
+    {
+        string uppercase = Path.Combine(_root, "Starter.GGUF");
+        File.WriteAllText(uppercase, "fixture");
+        Assert.Equal(new[] { uppercase }, ManagedLibraryCandidateExpander.Expand([], _root));
+    }
+
+    [Fact]
+    public void Case_aliases_are_not_implicitly_ranked_and_do_not_hide_an_independent_model()
+    {
+        string first = Path.Combine(_root, "Alias.gguf");
+        string second = Path.Combine(_root, "ALIAS.gguf");
+        string separate = Path.Combine(_root, "Independent.gguf");
+        File.WriteAllText(first, "one");
+        if (File.Exists(second)) return; // Cannot create this fixture on a case-insensitive directory.
+        File.WriteAllText(second, "two");
+        File.WriteAllText(separate, "fixture");
+
+        Assert.Equal(new[] { separate }, ManagedLibraryCandidateExpander.Expand([], _root));
+        Assert.Equal(new[] { first, separate }, ManagedLibraryCandidateExpander.Expand([first], _root));
+    }
+
+    [Fact]
+    public void Linked_files_are_not_implicitly_admitted()
+    {
+        if (OperatingSystem.IsWindows()) return; // This fixture requires local symbolic-link creation privileges.
+        string outside = Directory.CreateDirectory(Path.Combine(_root, "outside")).FullName;
+        string original = Path.Combine(outside, "base.gguf");
+        string alias = Path.Combine(_root, "linked.gguf");
+        File.WriteAllText(original, "fixture");
+        File.CreateSymbolicLink(alias, original);
+
+        Assert.Empty(ManagedLibraryCandidateExpander.Expand([], _root));
+        Assert.Equal(new[] { alias }, ManagedLibraryCandidateExpander.Expand([alias], _root));
+    }
+
+    [Fact]
+    public void A_linked_root_cannot_supply_implicit_candidates()
+    {
+        if (OperatingSystem.IsWindows()) return; // This fixture requires local symbolic-link creation privileges.
+        string outside = Directory.CreateDirectory(Path.Combine(_root, "outside")).FullName;
+        string original = Path.Combine(outside, "base.gguf");
+        string linkedRoot = Path.Combine(_root, "linked-directory");
+        File.WriteAllText(original, "fixture");
+        Directory.CreateSymbolicLink(linkedRoot, outside);
+
+        Assert.Empty(ManagedLibraryCandidateExpander.Expand([], linkedRoot));
+        Assert.Equal(new[] { original }, ManagedLibraryCandidateExpander.Expand([original], linkedRoot));
+    }
 }
