@@ -18,7 +18,25 @@ public sealed partial class ChatSession
             AppendImagePrompt: imagePrompt.Trim()), incompatibleInput: false, discussionMode: _comicDiscussion,
             expectedDraft: selection);
 
-    internal bool TryRestorePreviousComicDraft(ChatMessage target)
+    internal bool RestorePreviousComicDraftFromChat(bool incompatibleInput, ComicDiscussionMode? expectedDiscussion)
+    {
+        if (incompatibleInput)
+        {
+            RecordStoryNotice(T("Restore the previous comic draft without attachments or a one-time skill.",
+                "Ripristina la bozza precedente del fumetto senza allegati né skill per il singolo invio."), error: true);
+            return false;
+        }
+        if (LatestComicDraft(Conversation) is { } target && TryRestorePreviousComicDraft(target, expectedDiscussion))
+            return true;
+        RecordStoryNotice(T("The previous draft for this comic and reference could not be restored. Nothing changed.",
+            "Non è stato possibile ripristinare la bozza precedente di questo fumetto e riferimento. Nessuna modifica effettuata."), error: true);
+        return false;
+    }
+
+    internal bool TryRestorePreviousComicDraft(ChatMessage target) =>
+        TryRestorePreviousComicDraft(target, _comicDiscussion);
+
+    private bool TryRestorePreviousComicDraft(ChatMessage target, ComicDiscussionMode? expectedDiscussion)
     {
         Conversation owner = Conversation;
         ChatMessage request, revision;
@@ -26,7 +44,8 @@ public sealed partial class ChatSession
         lock (_persistGate)
         {
             if (!ReferenceEquals(owner, Conversation) || CaptureComicDraft(target) is not { } exact
-                || (_comicDiscussion is { } active && !MatchesComicDiscussion(active))
+                || !ReferenceEquals(_comicDiscussion, expectedDiscussion)
+                || (expectedDiscussion is { } active && !MatchesComicDiscussion(active))
                 || ComicPreviousDraft.Resolve(owner, target) is not { } restored)
                 return false;
             var pin = ChatCharacterReferencePolicy.CurrentComicPin(owner);

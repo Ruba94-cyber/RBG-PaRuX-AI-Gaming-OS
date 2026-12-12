@@ -6,11 +6,11 @@ using PaRuX.Contracts;
 
 namespace PaRuX.Services;
 
-internal sealed record ComicStoryCommand(string Text, int Count, bool Discuss, bool Valid, bool ReviseEnding = false, ComicPanelField EditPanelField = ComicPanelField.None, bool ReviseNarrative = false, int? MovePanelTo = null, bool RemovePanel = false, bool AppendPanel = false, string? AppendImagePrompt = null, ComicPanelRevision? PanelRevision = null, int? DiscussPanel = null)
+internal sealed record ComicStoryCommand(string Text, int Count, bool Discuss, bool Valid, bool ReviseEnding = false, ComicPanelField EditPanelField = ComicPanelField.None, bool ReviseNarrative = false, int? MovePanelTo = null, bool RemovePanel = false, bool AppendPanel = false, string? AppendImagePrompt = null, ComicPanelRevision? PanelRevision = null, int? DiscussPanel = null, bool RestorePreviousDraft = false)
 {
     internal bool RevisesText => ReviseEnding || ReviseNarrative || PanelRevision is not null;
     internal bool EditsPanels => EditPanelField != ComicPanelField.None || MovePanelTo.HasValue || RemovePanel || AppendPanel;
-    internal bool RevisesSavedDraft => RevisesText || EditsPanels;
+    internal bool RevisesSavedDraft => RevisesText || EditsPanels || RestorePreviousDraft;
 }
 
 internal enum ComicDiscussionControl { None, Enter, Exit }
@@ -47,6 +47,10 @@ internal static class ComicStoryChat
     internal static ComicStoryCommand? Parse(string text)
     {
         text = text.Trim();
+        string exact = text.EndsWith('.') ? text[..^1] : text;
+        if (exact.Equals("Restore the previous comic draft", StringComparison.OrdinalIgnoreCase)
+            || exact.Equals("Ripristina la bozza precedente del fumetto", StringComparison.OrdinalIgnoreCase))
+            return new(string.Empty, 0, Discuss: false, Valid: true, RestorePreviousDraft: true);
         foreach (string prefix in new[] { "Add a comic panel", "Aggiungi una vignetta al fumetto" })
         {
             if (!text.Equals(prefix, StringComparison.OrdinalIgnoreCase) && !Starts(prefix + ":")) continue;

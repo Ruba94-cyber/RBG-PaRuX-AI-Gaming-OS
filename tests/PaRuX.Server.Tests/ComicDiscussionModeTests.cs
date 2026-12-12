@@ -219,6 +219,33 @@ public sealed class ComicDiscussionModeTests
         Assert.Null(ComicPreviousDraft.Resolve(owner, current));
     }
 
+    [Theory]
+    [InlineData("Restore the previous comic draft")]
+    [InlineData("Ripristina la bozza precedente del fumetto.")]
+    public void Normal_chat_restore_command_is_an_exact_saved_draft_edit(string text)
+    {
+        var command = ComicStoryChat.Parse(text);
+        Assert.NotNull(command);
+        Assert.True(command.Valid && command.RevisesSavedDraft);
+        Assert.False(command.Discuss || command.RevisesText || command.EditsPanels);
+        Assert.Null(ComicStoryChat.Parse(text + " from yesterday"));
+    }
+
+    [Fact]
+    public void Typed_restore_is_consumed_before_any_comic_model_dispatch()
+    {
+        const string relative = "src/PaRuX.App/Services/ChatSession.ComicStory.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string source = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int start = source.IndexOf("if (command.RestorePreviousDraft)", StringComparison.Ordinal);
+        int end = source.IndexOf("if (command.EditsPanels)", StringComparison.Ordinal);
+        Assert.True(start >= 0 && end > start);
+        Assert.Contains("RestorePreviousComicDraftFromChat(incompatibleInput, discussionMode);", source[start..end]);
+        Assert.Contains("return;", source[start..end]);
+    }
+
     [Fact]
     public void Restore_action_is_in_the_comic_draft_context_and_uses_only_a_local_revision()
     {
