@@ -214,7 +214,7 @@ public sealed class ComicPanelRewriteTests
         Assert.Contains("exact.PanelRevision != input.PanelRevision", source);
         Assert.Contains("result.ApplyExactPanelRevision(request)", source);
         Assert.Contains("CharacterStoryPromptEditId = revisesText ? parentId : null", source);
-        int gate = source.IndexOf("if (!MayPublish()) return;", source.IndexOf("lock (_persistGate)", StringComparison.Ordinal), StringComparison.Ordinal);
+        int gate = source.IndexOf("if (!MayPublish() || !TextProfileCurrent()) return;", source.IndexOf("lock (_persistGate)", StringComparison.Ordinal), StringComparison.Ordinal);
         Assert.True(gate > 0 && gate < source.IndexOf("HistoryStore.Save(owner, localCheckpoint: true)", StringComparison.Ordinal));
         Assert.DoesNotContain("GenerateMediaAsync", source);
     }

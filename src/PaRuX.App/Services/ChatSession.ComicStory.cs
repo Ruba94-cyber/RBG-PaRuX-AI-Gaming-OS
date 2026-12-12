@@ -340,6 +340,9 @@ public sealed partial class ChatSession
         ComicRoutingRefusal.ProfileUnavailable => T(
             "PaRuX could not verify the Automatic Chat profile. Check your Chat model selection before retrying. No draft was changed.",
             "PaRuX non ha potuto verificare il profilo automatico di Chat. Controlla la selezione del modello di Chat prima di riprovare. Nessuna bozza è stata modificata."),
+        ComicRoutingRefusal.OperationNotFresh => T(
+            "PaRuX did not start a duplicate comic operation or is at its local request limit. Wait for the current work to settle, then send a new request if needed.",
+            "PaRuX non ha avviato un'operazione duplicata oppure ha raggiunto il limite locale di richieste. Attendi che il lavoro in corso termini, poi invia una nuova richiesta se serve."),
         ComicRoutingRefusal.RoutingChanged => T(
             "The original Chat model settings could no longer be verified. The result was discarded without changing the draft. Retry when your selection is ready.",
             "Non è più stato possibile verificare le impostazioni del modello di Chat originali. Il risultato è stato scartato senza modificare la bozza. Riprova quando hai terminato la selezione."),

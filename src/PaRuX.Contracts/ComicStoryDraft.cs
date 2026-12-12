@@ -18,11 +18,12 @@ public sealed record ComicRoutingRefusal(string RequestId, string Reason)
     public const string ReviewedPanelDiscussionUnavailable = "reviewed_panel_discussion_unavailable";
     public const string ProfileUnavailable = "profile_unavailable";
     public const string RoutingChanged = "routing_changed";
+    public const string OperationNotFresh = "operation_not_fresh";
 
     public string? GetExactReason(string requestId) => RequestId == requestId
         && Reason is AlternateLane or LaneUnavailable or ManualSelection or ReviewedCaptionUnavailable or ReviewedDescriptionUnavailable
             or ReviewedPanelDiscussionUnavailable or ReviewedStoryDiscussionUnavailable or ReviewedDraftUnavailable
-            or ReviewedEndingUnavailable or ReviewedNarrativeUnavailable or ProfileUnavailable or RoutingChanged
+            or ReviewedEndingUnavailable or ReviewedNarrativeUnavailable or ProfileUnavailable or RoutingChanged or OperationNotFresh
         ? Reason : null;
 }
 

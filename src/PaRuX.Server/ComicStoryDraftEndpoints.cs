@@ -7,6 +7,7 @@ namespace PaRuX.Server;
 
 internal static class ComicStoryDraftEndpoints
 {
+    private static readonly ComicOperationAdmission Operations = new(TimeProvider.System);
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
 
     private static readonly JsonSerializerOptions PromptJson = new(JsonSerializerDefaults.Web)
@@ -46,6 +47,10 @@ internal static class ComicStoryDraftEndpoints
                 || (reviewed = ChatRoutingPreferenceStore.ObserveReviewedLocalSelection(ct: context.RequestAborted)) is null)
                 return Refuse(refusal);
         }
+
+        context.RequestAborted.ThrowIfCancellationRequested();
+        using IDisposable? operation = Operations.TryBegin(Guid.ParseExact(requestId, "N"));
+        if (operation is null) return Refuse(ComicRoutingRefusal.OperationNotFresh);
 
         bool ReviewedIsCurrent() => reviewed is not null
             && ReadTextLane(LocalAiPaths.TextProfileFile) == TextLane.Standard
