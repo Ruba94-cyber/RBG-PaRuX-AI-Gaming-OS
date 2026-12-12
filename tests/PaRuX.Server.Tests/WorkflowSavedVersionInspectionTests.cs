@@ -65,7 +65,7 @@ public sealed class WorkflowSavedVersionInspectionTests
         Assert.Contains("inspect.Click += async (_, _) => await InspectSavedVersionAsync(workflow);", view);
         int start = view.IndexOf("private async Task InspectSavedVersionAsync", StringComparison.Ordinal);
         Assert.True(start >= 0);
-        int end = view.IndexOf("private readonly record struct WorkflowStarter", start, StringComparison.Ordinal);
+        int end = view.IndexOf("private async Task ImportTemplateTextAsync()", start, StringComparison.Ordinal);
         Assert.True(end > start);
         string inspection = view[start..end];
         Assert.Contains("InspectSavedSteps(workflow.Steps", inspection);

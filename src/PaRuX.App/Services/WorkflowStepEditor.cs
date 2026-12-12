@@ -93,7 +93,7 @@ internal static class WorkflowStepEditor
         return text.ToString();
     }
 
-    internal static bool HasBoundedSavedSteps(IReadOnlyList<WorkflowStepTemplate> steps)
+    internal static bool HasBoundedSavedSteps(IReadOnlyList<WorkflowStepTemplate> steps, bool allowLegacyRunDuplicates = false)
     {
         if (steps.Count is < 1 or > MaximumSteps) return false;
         const int maximumLabelLength = 4096;
@@ -103,14 +103,20 @@ internal static class WorkflowStepEditor
             if (step is null || step.Name is null || step.Name.Length > maximumLabelLength ||
                 step.Role is { Length: > maximumLabelLength } ||
                 string.IsNullOrWhiteSpace(step.Goal) || step.Goal.Length > MaximumGoalCharacters ||
-                step.DependsOnStepIndexes is null || step.DependsOnStepIndexes.Count > i ||
-                step.DependsOnStepIndexes.Any(index => index < 0 || index >= i) ||
-                step.DependsOnStepIndexes.Distinct().Count() != step.DependsOnStepIndexes.Count)
+                !ValidRunDependencies(step.DependsOnStepIndexes, i) ||
+                (!allowLegacyRunDuplicates && (step.DependsOnStepIndexes.Count > i ||
+                    step.DependsOnStepIndexes.Distinct().Count() != step.DependsOnStepIndexes.Count)))
                 return false;
         }
 
         return true;
     }
+
+    // The Core normalizes legacy duplicate edges in first-occurrence order; every
+    // dependency in the saved graph must still refer to a preceding step.
+    // Bound the raw legacy list before scanning it, even when all entries repeat.
+    private static bool ValidRunDependencies(List<int>? dependencies, int stepIndex) =>
+        dependencies is { Count: <= MaximumSteps } && dependencies.All(index => index >= 0 && index < stepIndex);
 
     // Copy template fields only. An independent draft cannot inherit lineage,
     // a task ID or an execution receipt from the original saved version.
@@ -159,7 +165,7 @@ internal static class WorkflowStepEditor
     // normal task admission and scheduling policy after an explicit run.
     internal static ExpandedStepReview? PreviewRunStep(WorkflowDto workflow, int index, string? runInput)
     {
-        if (workflow.Steps is not { } steps || index < 0 || index >= steps.Count || !HasBoundedSavedSteps(steps))
+        if (workflow.Steps is not { } steps || index < 0 || index >= steps.Count || !HasBoundedSavedSteps(steps, allowLegacyRunDuplicates: true))
             return null;
         try
         {
@@ -167,7 +173,7 @@ internal static class WorkflowStepEditor
             string input = WorkflowRunExpansion.NormalizeInput(runInput);
             string expanded = WorkflowRunExpansion.ExpandGoal(step.Goal, input).Trim();
             return expanded.Length == 0 ? null
-                : new(step.Name, expanded, step.Role, Array.AsReadOnly(step.DependsOnStepIndexes.ToArray()));
+                : new(step.Name, expanded, step.Role, Array.AsReadOnly(step.DependsOnStepIndexes.Distinct().ToArray()));
         }
         catch (System.IO.InvalidDataException) { return null; }
     }
@@ -194,6 +200,10 @@ internal static class WorkflowStepEditor
                 string.IsNullOrWhiteSpace(goal))
                 return italian ? $"L’obiettivo salvato del passaggio {i + 1} non è valido."
                     : $"Step {i + 1} has an invalid saved goal.";
+
+            if (!ValidRunDependencies(steps[i].DependsOnStepIndexes, i))
+                return italian ? $"Il passaggio {i + 1} contiene una dipendenza salvata non valida."
+                    : $"Step {i + 1} has an invalid saved dependency.";
 
             try
             {

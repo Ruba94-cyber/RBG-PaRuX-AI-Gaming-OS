@@ -74,6 +74,67 @@ public sealed class WorkflowRunInputPreflightTests
             WorkflowStepEditor.ReviewRunInputIssue(workflow, "input", false));
     }
 
+    [Theory]
+    [InlineData(-1, false)]
+    [InlineData(1, true)]
+    [InlineData(2, false)]
+    [InlineData(null, true)]
+    public void A_later_invalid_dependency_blocks_preview_and_both_queue_paths(int? dependency, bool italian)
+    {
+        var workflow = new WorkflowDto
+        {
+            Steps = [
+                new() { Goal = "Ordinary notes" },
+                new() { Goal = "Review {{input}}.", DependsOnStepIndexes = dependency is int index ? [0, index] : null! },
+                new() { Goal = "Use both notes.", DependsOnStepIndexes = [0, 1] }
+            ]
+        };
+
+        Assert.Equal(italian ? "Il passaggio 2 contiene una dipendenza salvata non valida."
+            : "Step 2 has an invalid saved dependency.",
+            WorkflowStepEditor.ReviewRunInputIssue(workflow, "local text", italian));
+        Assert.Null(WorkflowStepEditor.PreviewRunStep(workflow, 0, "local text"));
+    }
+
+    [Fact]
+    public void Run_preview_deduplicates_legacy_dependencies_in_input_priority_order_without_editing_them()
+    {
+        var workflow = new WorkflowDto
+        {
+            Steps = [
+                new() { Goal = "First." },
+                new() { Goal = "Second." },
+                new() { Goal = "Review {{input}}.", DependsOnStepIndexes = [1, 0, 1, 0] }
+            ]
+        };
+        Assert.Null(WorkflowStepEditor.ReviewRunInputIssue(workflow, "notes", false));
+        var review = Assert.IsType<WorkflowStepEditor.ExpandedStepReview>(
+            WorkflowStepEditor.PreviewRunStep(workflow, 2, "notes"));
+        Assert.Equal(new[] { 1, 0 }, review.Dependencies);
+        Assert.Equal(new[] { 1, 0, 1, 0 }, workflow.Steps[2].DependsOnStepIndexes);
+        Assert.Null(WorkflowStepEditor.InspectSavedSteps(workflow.Steps, italian: false));
+    }
+
+    [Fact]
+    public void Review_bounds_raw_duplicate_legacy_edges_before_normalizing()
+    {
+        var workflow = new WorkflowDto
+        {
+            Steps = [
+                new() { Goal = "First." },
+                new() { Goal = "Second.", DependsOnStepIndexes = Enumerable.Repeat(0, WorkflowStepEditor.MaximumSteps).ToList() }
+            ]
+        };
+        Assert.Null(WorkflowStepEditor.ReviewRunInputIssue(workflow, "", false));
+        var review = Assert.IsType<WorkflowStepEditor.ExpandedStepReview>(
+            WorkflowStepEditor.PreviewRunStep(workflow, 1, ""));
+        Assert.Equal(0, Assert.Single(review.Dependencies));
+        workflow.Steps[1].DependsOnStepIndexes.Add(0);
+        Assert.Equal("Step 2 has an invalid saved dependency.",
+            WorkflowStepEditor.ReviewRunInputIssue(workflow, "", false));
+        Assert.Null(WorkflowStepEditor.PreviewRunStep(workflow, 1, ""));
+    }
+
     [Fact]
     public void The_run_dialog_checks_input_before_either_dispatch_path()
     {
