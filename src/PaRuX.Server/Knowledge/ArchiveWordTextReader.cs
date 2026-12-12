@@ -47,12 +47,18 @@ internal static class ArchiveWordTextReader
         var paragraphs = new List<string>();
         var paragraph = new StringBuilder();
         string? wordNamespace = null;
-        int paragraphDepth = -1, textDepth = -1;
+        int paragraphDepth = -1, textDepth = -1, removedRevisionDepth = -1;
         bool inBody = false, foundBody = false;
         while (reader.Read())
         {
             sink.Ct.ThrowIfCancellationRequested();
             if (reader.Depth > MaxXmlDepth) return false;
+            if (removedRevisionDepth >= 0)
+            {
+                if (reader.NodeType == XmlNodeType.EndElement && reader.Depth == removedRevisionDepth)
+                    removedRevisionDepth = -1;
+                continue;
+            }
             if (textDepth >= 0)
             {
                 if (reader.NodeType == XmlNodeType.EndElement && reader.Depth == textDepth) textDepth = -1;
@@ -85,6 +91,13 @@ internal static class ArchiveWordTextReader
 
             if (reader.NodeType == XmlNodeType.Element)
             {
+                // Removed/moved-away content is not part of this body-text projection.
+                // Keep parsing the subtree so size, depth and cancellation still apply.
+                if (reader.LocalName is "del" or "moveFrom")
+                {
+                    if (!reader.IsEmptyElement) removedRevisionDepth = reader.Depth;
+                    continue;
+                }
                 if (reader.LocalName == "p" && paragraphDepth < 0 && !reader.IsEmptyElement)
                     paragraphDepth = reader.Depth;
                 else if (paragraphDepth >= 0)
