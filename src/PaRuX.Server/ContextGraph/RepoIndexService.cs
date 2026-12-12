@@ -301,7 +301,7 @@ public sealed class RepoIndexService
         }
     }
 
-    internal void RefreshVerifiedScriptImports(string repoRoot, IEnumerable<string> relativePaths,
+    internal void RefreshVerifiedImports(string repoRoot, IEnumerable<string> relativePaths,
         CancellationToken ct, Func<string, string?> expectedHash)
     {
         string root = Path.GetFullPath(repoRoot);
@@ -1048,6 +1048,17 @@ public sealed class RepoIndexService
 
     private bool ImportSpecTargetsAnyPath(string root, string scope, string sourcePath, string spec, IReadOnlyCollection<string> targetPaths)
     {
+        string sourceExtension = Path.GetExtension(sourcePath).ToLowerInvariant();
+        if (sourceExtension is ".java" or ".kt")
+        {
+            // A new same-language leaf can invalidate a previously unique edge
+            // without itself resolving. A removed leaf can restore that edge.
+            string leaf = spec[(spec.LastIndexOf('.') + 1)..];
+            if (leaf.Length == 0 || leaf == "*") return false;
+            string fileName = leaf + sourceExtension;
+            return targetPaths.Any(path => Path.GetFileName(path).Equals(fileName, StringComparison.OrdinalIgnoreCase));
+        }
+
         var candidates = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         AddImportResolutionCandidates(root, sourcePath, new[] { spec }, scope, candidates);
         if (!candidates.Overlaps(targetPaths)) return false;
@@ -1055,7 +1066,6 @@ public sealed class RepoIndexService
         // Rechecking only the winning target would leave the prior edge alive.
         // A Python module and a package initializer at the same stem also make
         // the dependency ambiguous, so any exact candidate change can invalidate it.
-        string sourceExtension = Path.GetExtension(sourcePath).ToLowerInvariant();
         if (sourceExtension == ".py" || TypeScriptAliasExtensions(spec, sourceExtension).Length > 0
             || IsTypeScriptExtensionlessImport(spec, sourceExtension)) return true;
 
