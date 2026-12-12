@@ -147,13 +147,30 @@ internal static class PrintableStlTopology
                 Join(k, k + 1);
                 Join(k, k + 2);
             }
-            int shells = 0;
-            for (int k = 0; k < parent.Length; k++)
+            // A topologically closed shell can still be a folded, axis-flat
+            // sheet. Check each shell separately so a real nearby solid cannot
+            // mask one with no extent on X, Y, or Z.
+            var extents = new Dictionary<int, (Vector3 First, int Axes)>();
+            int visited = 0;
+            foreach (var (point, id) in coordinates)
             {
-                if ((k & 1023) == 0) ct.ThrowIfCancellationRequested();
-                if (parent[k] < 0) shells++;
+                if ((visited++ & 1023) == 0) ct.ThrowIfCancellationRequested();
+                int root = Root(fan[id]);
+                if (!extents.TryGetValue(root, out var extent))
+                    extents.Add(root, (point, 0));
+                else if (extent.Axes != 7)
+                {
+                    int axes = extent.Axes | (point.X == extent.First.X ? 0 : 1)
+                        | (point.Y == extent.First.Y ? 0 : 2) | (point.Z == extent.First.Z ? 0 : 4);
+                    if (axes != extent.Axes) extents[root] = (extent.First, axes);
+                }
             }
-            shellCount = shells;
+            foreach (var extent in extents.Values)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (extent.Axes != 7) return "a closed surface shell has no extent on one or more axes";
+            }
+            shellCount = extents.Count;
         }
         ct.ThrowIfCancellationRequested();
         return null;

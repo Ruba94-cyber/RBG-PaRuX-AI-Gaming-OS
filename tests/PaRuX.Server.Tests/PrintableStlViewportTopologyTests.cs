@@ -79,6 +79,30 @@ public sealed class PrintableStlViewportTopologyTests
         Assert.Equal(count, shells);
     }
 
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(1, false)]
+    [InlineData(2, false)]
+    [InlineData(0, true)]
+    [InlineData(1, true)]
+    [InlineData(2, true)]
+    public void Axis_flat_closed_shell_does_not_pass_even_beside_a_solid(int constantAxis, bool addSolid)
+    {
+        Vector3 Lift(float u, float v) => constantAxis switch
+        {
+            0 => new(5, u, v),
+            1 => new(u, 5, v),
+            _ => new(u, v, 5)
+        };
+        Vector3 a = Lift(0, 0), b = Lift(1, 0), c = Lift(1, 1), d = Lift(0, 1);
+        Vector3[][] foldedSheet = [[a, c, b], [a, b, d], [a, d, c], [b, c, d]];
+        byte[] bytes = Binary(addSolid ? foldedSheet.Concat(Tetrahedron(1)) : foldedSheet);
+        string digest = Digest(bytes);
+        Assert.Equal(PrintableTopologyObservation.Issue,
+            PrintableStlViewport.ObserveTopology(bytes, digest, digest, out int? shells));
+        Assert.Null(shells);
+    }
+
     [Fact]
     public void Closed_shell_count_is_not_reported_on_refused_or_open_surface()
     {
