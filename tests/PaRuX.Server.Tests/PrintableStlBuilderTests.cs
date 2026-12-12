@@ -116,6 +116,22 @@ public sealed class PrintableStlBuilderTests
         Assert.False(string.IsNullOrWhiteSpace(problem));
     }
     [Fact]
+    public void A_cut_that_erases_a_small_added_feature_cannot_leave_a_successful_base_mesh()
+    {
+        PrintablePart plate = Add(0, 0, 0, 20, 20, 6);
+        PrintablePart locator = Add(0, 0, 5.95, 0.5, 0.5, 0.5);
+        var retained = PrintableStlBuilder.Build([plate, locator]);
+        Assert.Null(retained.Problem);
+        Assert.NotNull(retained.Mesh);
+        AssertWatertight(retained.Mesh.Stl);
+        Assert.True(retained.Mesh.HeightMm > 6);
+
+        var erased = PrintableStlBuilder.Build([plate, locator, Cut(0, 0, 5.94, 0.6, 0.6, 0.6)]);
+        Assert.Null(erased.Mesh);
+        Assert.Contains("cuts remove almost all of added shape number 2", erased.Problem, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Open_cable_clip_leaves_an_eight_millimetre_channel_and_a_flat_mounting_base()
     {
         var (mesh, problem) = PrintableStlBuilder.Build(

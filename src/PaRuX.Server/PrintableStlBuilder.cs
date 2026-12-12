@@ -137,7 +137,8 @@ internal static class PrintableStlBuilder
                     }
             }
             ct.ThrowIfCancellationRequested();
-            if (within > 0 && left < within / 10)
+            // Compare the exact ratio; truncating within / 10 can hide an entirely erased small feature.
+            if (within > 0 && left * 10 < within)
                 return (null, $"the cuts remove almost all of added shape number {parts.Where(x => x.Op == "add").Take(a + 1).Count()}");
         }
 
