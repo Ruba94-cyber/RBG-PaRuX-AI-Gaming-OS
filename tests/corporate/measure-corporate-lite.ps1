@@ -166,6 +166,10 @@ function Assert-CorporateBoundInventory([IO.Compression.ZipArchive]$Archive, $Ma
             throw 'Corporate ZIP inventory lacks a required product file.'
         }
     }
+    # Validate the complete inventory and decompression budget before opening
+    # any listed payload. Keep only the entry references and one shared buffer.
+    $files = [Collections.Generic.List[object]]::new()
+    [long]$totalBytes = 0
     foreach ($item in $Manifest.files) {
         if ($item -isnot [pscustomobject] -or $item.path -isnot [string] -or
             ($item.size -isnot [int] -and $item.size -isnot [long]) -or $item.size -lt 0 -or
@@ -177,14 +181,41 @@ function Assert-CorporateBoundInventory([IO.Compression.ZipArchive]$Archive, $Ma
         if ($entry.FullName -cne ($prefix + $item.path) -or $entry.Length -ne $item.size) {
             throw 'Corporate ZIP inventory path or length does not match the archive.'
         }
+        if ($entry.Length -gt (32GB - $totalBytes)) {
+            throw 'Corporate ZIP inventory exceeds the expanded verification limit.'
+        }
+        $totalBytes += $entry.Length
+        $files.Add(@{ entry = $entry; hash = $item.sha256 })
         [void]$archiveFiles.Remove($item.path)
     }
     if ($archiveFiles.Count -ne 0) { throw 'Corporate ZIP inventory omits archive files.' }
+
+    $buffer = [byte[]]::new(1MB)
+    $hasher = [Security.Cryptography.IncrementalHash]::CreateHash([Security.Cryptography.HashAlgorithmName]::SHA256)
+    try {
+        foreach ($file in $files) {
+            $entry = $file.entry
+            $reader = $entry.Open()
+            try {
+                [long]$remaining = $entry.Length
+                while ($remaining -gt 0) {
+                    $count = $reader.Read($buffer, 0, [int][Math]::Min([long]$buffer.Length, $remaining))
+                    if ($count -le 0) { throw 'Corporate ZIP member content length could not be verified.' }
+                    $hasher.AppendData($buffer, 0, $count)
+                    $remaining -= $count
+                }
+                if ($reader.ReadByte() -ne -1) { throw 'Corporate ZIP member content length could not be verified.' }
+            } finally { $reader.Dispose() }
+            $actual = [BitConverter]::ToString($hasher.GetHashAndReset()).Replace('-', '').ToLowerInvariant()
+            if ($actual -cne $file.hash) { throw 'Corporate ZIP member SHA-256 does not match the manifest.' }
+        }
+    } finally { $hasher.Dispose() }
 }
 
 function Read-CorporateBoundManifest([IO.Stream]$PackageStream, [string]$ZipSha256, [string]$SourceCommit, $Identity) {
     # Never extract or even interpret archive entries before matching the caller's expected bytes.
     $Identity.bindingStatus = 'FAIL'
+    $Identity.memberHashesVerified = $false
     $PackageStream.Position = 0
     $Identity.sha256 = (Get-FileHash -InputStream $PackageStream -Algorithm SHA256).Hash.ToLowerInvariant()
     if ($Identity.sha256 -ine $ZipSha256) { throw 'Corporate ZIP SHA-256 does not match the expected candidate.' }
@@ -228,6 +259,7 @@ function Read-CorporateBoundManifest([IO.Stream]$PackageStream, [string]$ZipSha2
         $Identity.sourceCommit = $manifest.sourceCommit
         if ($Identity.sourceCommit -ine $SourceCommit) { throw 'Corporate ZIP source commit does not match the expected candidate.' }
         Assert-CorporateBoundInventory $archive $manifest
+        $Identity.memberHashesVerified = $true
         $Identity.bindingStatus = 'PASS'
         return $manifest
     } finally { $archive.Dispose(); $PackageStream.Position = 0 }
@@ -266,6 +298,7 @@ function New-CorporateRunSummary($Result, $HostInfo, $Package, [string]$RunId) {
             manifestSourceCommit = $(if ($declaredSource -cmatch '^[0-9a-f]{40}$') { $declaredSource } else { $null })
             bindingStatus = $bindingStatus
             exactArtifactVerified = ($bindingStatus -ceq 'PASS')
+            memberHashesVerified = ($bindingStatus -ceq 'PASS' -and $Package.memberHashesVerified -eq $true)
         }
         host = [ordered]@{ osVersion = $HostInfo.osVersion; logicalCores = $HostInfo.logicalCores; ramGiB = $HostInfo.ramGiB }
         stages = $stages

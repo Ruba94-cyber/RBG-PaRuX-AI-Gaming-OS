@@ -154,10 +154,14 @@ powershell -File tests/corporate/measure-corporate-lite.ps1 -EnforceAcceptance `
   -ExpectedZipSha256 '<64-hex ZIP hash>' -ExpectedSourceCommit '<40-hex source commit>'
 ```
 
-All three arguments are required for exact binding. A byte or manifest mismatch
-stops before extraction or app execution. Check that the local JSON shows
-`package.exactArtifactVerified: true` **and** the requested measurement status
-is `PASS`. Binding alone does not establish a clean host, physical hardware
+All three arguments are required for exact binding. After checking the whole ZIP
+and its manifest inventory, the runner streams each member through SHA-256
+against the producer manifest (up to 32 GiB of expanded file data). Any
+disagreement stops before extraction or app execution. Check that the local JSON
+shows `package.exactArtifactVerified: true`, `package.memberHashesVerified: true`
+and the requested measurement status is `PASS`. An earlier report without the
+member field does not prove that the contents were checked individually. Binding
+does not authenticate the manifest or establish a clean host, physical hardware
 acceptance, or release readiness. Running without the identity pair remains
 available for diagnostics; its package binding is `NOT RUN`.
 

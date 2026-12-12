@@ -35,7 +35,8 @@ function New-InertManifest([string]$Source, [string[]]$Paths = $requiredPaths) {
     }
 }
 
-function New-InertZip([string]$Manifest, [int]$Copies = 1, [string[]]$Paths = $requiredPaths) {
+function New-InertZip([string]$Manifest, [int]$Copies = 1, [string[]]$Paths = $requiredPaths,
+    [hashtable]$Payloads = @{}) {
     $stream = [IO.MemoryStream]::new()
     $archive = [IO.Compression.ZipArchive]::new($stream, [IO.Compression.ZipArchiveMode]::Create, $true)
     try {
@@ -47,7 +48,12 @@ function New-InertZip([string]$Manifest, [int]$Copies = 1, [string[]]$Paths = $r
         foreach ($path in $Paths) {
             $entry = $archive.CreateEntry('PaRuX-Corporate-Lite/' + $path)
             $payload = $entry.Open()
-            try { $payload.WriteByte(1) } finally { $payload.Dispose() }
+            try {
+                if ($Payloads.ContainsKey($path)) {
+                    $bytes = $Payloads[$path]
+                    $payload.Write($bytes, 0, $bytes.Length)
+                } else { $payload.WriteByte(1) }
+            } finally { $payload.Dispose() }
         }
     } finally { $archive.Dispose() }
     $stream.Position = 0
@@ -92,7 +98,7 @@ try {
     } finally { Remove-Item -LiteralPath $target -Recurse -Force -ErrorAction SilentlyContinue }
     $hostInfo = @{ osVersion = 'fixture'; logicalCores = 1; ramGiB = 1 }
     $report = New-CorporateRunSummary @{} $hostInfo $identity 'fixture'
-    if (-not $report.package.exactArtifactVerified -or $report.status -cne 'NOT RUN') {
+    if (-not $report.package.exactArtifactVerified -or -not $report.package.memberHashesVerified -or $report.status -cne 'NOT RUN') {
         throw 'Exact binding alone must not become native acceptance.'
     }
     $checked++
@@ -104,7 +110,7 @@ try {
     }
     $checked++
     $legacy = New-CorporateRunSummary @{ acceptance = @{ enforced = $true; passed = $true } } $hostInfo @{} 'fixture'
-    if ($legacy.status -cne 'PASS' -or $legacy.package.exactArtifactVerified -or
+    if ($legacy.status -cne 'PASS' -or $legacy.package.exactArtifactVerified -or $legacy.package.memberHashesVerified -or
         $legacy.package.bindingStatus -cne 'NOT RUN') { throw 'Legacy acceptance scope or diagnostic binding changed.' }
     $checked++
 } finally { $zip.Dispose() }
@@ -168,6 +174,40 @@ foreach ($scenario in @('edition','omitted','extra','size','collision','required
         }
     } finally { $zip.Dispose() }
 }
+
+# The caller can match the outer ZIP exactly while a correct-length file disagrees with its producer manifest.
+$zip = New-InertZip $manifest -Payloads @{ 'app/PaRuX.exe' = [byte[]]@(2) }
+try {
+    $sha = (Get-FileHash -InputStream $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+    $observed = @{}
+    Assert-Refused { Read-CorporateBoundManifest $zip $sha $source $observed } 'member SHA-256'
+    if ($observed.bindingStatus -cne 'FAIL' -or $observed.memberHashesVerified -or $observed.sha256 -cne $sha -or $zip.Position -ne 0) {
+        throw 'A content disagreement must remain a failed binding on a reusable stream.'
+    }
+} finally { $zip.Dispose() }
+
+# Verify an entry spanning several reads, a zero-byte marker and a following small entry.
+$paths = $requiredPaths + @('app/multichunk.dll', 'app/empty.txt', 'app/following.txt')
+$metadata = New-InertManifest $source $paths
+$big = [byte[]]::new(2MB + 73)
+$big[0] = 3; $big[1MB] = 17; $big[-1] = 31
+$payloads = @{ 'app/multichunk.dll' = $big; 'app/empty.txt' = [byte[]]::new(0) }
+foreach ($row in $metadata.files) {
+    if (!$payloads.ContainsKey($row.path)) { continue }
+    $bytes = $payloads[$row.path]
+    $row.size = $bytes.Length
+    $row.sha256 = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
+}
+$zip = New-InertZip ($metadata | ConvertTo-Json -Depth 4 -Compress) -Paths $paths -Payloads $payloads
+try {
+    $sha = (Get-FileHash -InputStream $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+    $observed = @{}
+    $null = Read-CorporateBoundManifest $zip $sha $source $observed
+    if ($observed.bindingStatus -cne 'PASS' -or $zip.Position -ne 0) {
+        throw 'Valid multi-read and empty payloads must bind on the held stream.'
+    }
+    $checked++
+} finally { $zip.Dispose() }
 
 # The production entry point is not invoked here: it requires the Windows acceptance environment.
 $code = $ast.Extent.Text
