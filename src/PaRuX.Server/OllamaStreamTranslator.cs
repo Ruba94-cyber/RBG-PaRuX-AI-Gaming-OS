@@ -33,6 +33,9 @@ internal sealed class OllamaStreamTranslator : Stream
     private string? _doneReason;
     private bool _doneReasonConflict;
     private OllamaReportedTokenUsage _usage;
+    private string? _usageCompletionId;
+    private bool _missingUsageId;
+    private bool _usageIdentityConflict;
     internal const int MaximumEventDataCharacters = BoundedSseLineReader.MaximumLineCharacters;
     internal const int MaximumEventDataFields = 256;
     private const string ProviderStreamError = "the model reported a streaming error";
@@ -215,6 +218,16 @@ internal sealed class OllamaStreamTranslator : Stream
         // A previously dispatched count cannot serve as this reply's total.
         if (_usage.HasEvidence && (piece.Content is { Length: > 0 } || piece.Thinking is { Length: > 0 }))
             _usagePredatesContent = true;
+        // An entirely ID-less stream remains transport-bound. Once the provider
+        // supplies IDs, every choice/usage observation must attest the same reply.
+        if (piece.ChoiceObserved || piece.Usage.HasEvidence)
+        {
+            if (piece.IdInvalid) _usageIdentityConflict = true;
+            else if (piece.Id is null) _missingUsageId = true;
+            else if (_usageCompletionId is null) _usageCompletionId = piece.Id;
+            else if (!string.Equals(_usageCompletionId, piece.Id, StringComparison.Ordinal))
+                _usageIdentityConflict = true;
+        }
         _usage = _usage.Merge(piece.Usage);
         _doneReasonConflict |= piece.DoneReasonInvalid;
         if (piece.DoneReason is { Length: > 0 } reported)
@@ -279,7 +292,8 @@ internal sealed class OllamaStreamTranslator : Stream
         if (done)
         {
             if (!_doneReasonConflict && _doneReason is not null) payload["done_reason"] = _doneReason;
-            if (!_usagePredatesContent && !_usage.Conflict)
+            if (!_usagePredatesContent && !_usage.Conflict && !_usageIdentityConflict
+                && !(_missingUsageId && _usageCompletionId is not null))
             {
                 if (_usage.Prompt is int prompt) payload["prompt_eval_count"] = prompt;
                 if (_usage.Completion is int completion) payload["eval_count"] = completion;
@@ -328,8 +342,8 @@ internal sealed class OllamaStreamTranslator : Stream
             string? doneReason = null;
             bool doneReasonInvalid = false;
             JsonArray? logprobs = null;
-            if (choices.ValueKind == JsonValueKind.Array && choices.GetArrayLength() > 0
-                && choices[0].ValueKind == JsonValueKind.Object)
+            bool choiceObserved = choices.ValueKind == JsonValueKind.Array && choices.GetArrayLength() > 0;
+            if (choiceObserved && choices[0].ValueKind == JsonValueKind.Object)
             {
                 JsonElement choice = choices[0];
                 EnsureUniqueStructure(choice, allowAmbiguousReason: true);
@@ -356,10 +370,12 @@ internal sealed class OllamaStreamTranslator : Stream
             }
 
             if (content == null && thinking == null && doneReason == null
-                && !doneReasonInvalid && !usage.HasEvidence && logprobs is not { Count: > 0 })
+                && !doneReasonInvalid && !choiceObserved && !usage.HasEvidence && logprobs is not { Count: > 0 })
                 return null;
 
-            return new StreamEvent(content, thinking, doneReason, usage, logprobs, doneReasonInvalid);
+            var (id, idInvalid) = ReadCompletionId(root);
+            return new StreamEvent(content, thinking, doneReason, usage, logprobs, doneReasonInvalid,
+                choiceObserved, id, idInvalid);
         }
         catch (JsonException) when (includeLogprobs) { throw new IOException(OllamaLogprobs.Unavailable); }
         catch (JsonException) { return null; }
@@ -405,7 +421,27 @@ internal sealed class OllamaStreamTranslator : Stream
             ? (value, false) : (null, true);
     }
 
-    internal sealed record StreamEvent(string? Content, string? Thinking, string? DoneReason, OllamaReportedTokenUsage Usage, JsonArray? Logprobs, bool DoneReasonInvalid = false);
+    private static (string? Value, bool Invalid) ReadCompletionId(JsonElement root)
+    {
+        JsonElement id = default;
+        foreach (JsonProperty property in root.EnumerateObject())
+        {
+            string name = property.Name;
+            if (!string.Equals(name, "id", StringComparison.OrdinalIgnoreCase)) continue;
+            if (name != "id" || id.ValueKind != JsonValueKind.Undefined) return (null, true);
+            id = property.Value;
+        }
+        if (id.ValueKind == JsonValueKind.Undefined) return default;
+        if (id.ValueKind != JsonValueKind.String) return (null, true);
+        string? value;
+        try { value = id.GetString(); }
+        catch (InvalidOperationException) { return (null, true); }
+        return value is { Length: > 0 and <= 256 } && !value.Any(c => char.IsWhiteSpace(c) || char.IsControl(c))
+            ? (value, false) : (null, true);
+    }
+
+    internal sealed record StreamEvent(string? Content, string? Thinking, string? DoneReason, OllamaReportedTokenUsage Usage,
+        JsonArray? Logprobs, bool DoneReasonInvalid = false, bool ChoiceObserved = false, string? Id = null, bool IdInvalid = false);
 }
 
 /// <summary>Validated OpenAI chat content token probabilities, never inferred from answer text.</summary>

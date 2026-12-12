@@ -233,6 +233,26 @@ public sealed class OllamaUsageEventTests
         }
     }
 
+    [Theory]
+    [InlineData("", "", "", true)]
+    [InlineData("\"id\":\"reply\",", "\"id\":\"reply\",", "\"id\":\"reply\",", true)]
+    [InlineData("\"id\":\"reply\",", "\"id\":\"reply\",", "\"id\":\"other\",", false)]
+    [InlineData("\"id\":\"reply\",", "\"id\":\"other\",", "\"id\":\"reply\",", false)]
+    [InlineData("", "", "\"id\":\"reply\",", false)]
+    [InlineData("\"id\":\"reply\",", "\"id\":\"reply\",", "", false)]
+    [InlineData("\"id\":\"reply\",", "\"id\":\"reply\",", "\"id\":null,", false)]
+    [InlineData("\"id\":\"reply\",", "\"id\":\"reply\",", "\"ID\":\"reply\",", false)]
+    [InlineData("\"id\":\"reply\",", "\"id\":\"reply\",", "\"id\":\"reply \",", false)]
+    public async Task Native_ollama_usage_cannot_be_grafted_onto_another_completion(
+        string answerId, string finishId, string usageId, bool haveUsage)
+    {
+        static string Stamp(string frame, string id) => frame.Insert("data: {".Length, id);
+        JsonElement[] frames = await TranslateAsync(Stamp(Answer, answerId) + "\n\n"
+            + Stamp(Finish, finishId) + "\n\n" + Stamp(Usage, usageId) + "\n\n");
+        Assert.Equal("first", frames[0].GetProperty("message").GetProperty("content").GetString());
+        AssertTerminal(frames, haveUsage);
+    }
+
     private static async Task<JsonElement[]> TranslateAsync(string input)
     {
         using var output = new MemoryStream();
