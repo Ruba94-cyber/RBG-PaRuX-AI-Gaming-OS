@@ -65,11 +65,11 @@ public sealed partial class ChatView
         elevationMenu.Items.Add(front);
         elevationMenu.Items.Add(side);
         elevations.Flyout = elevationMenu;
-        bool canPick = PrintableStlViewport.MatchesReceipt(scope.SourceReceipt, actualSha);
+        bool canEdit = PrintableStlViewport.MatchesReceipt(scope.SourceReceipt, actualSha);
         var pick = new Microsoft.UI.Xaml.Controls.Primitives.ToggleButton
         {
             Content = T("Pick hole center", "Scegli il centro del foro"),
-            IsEnabled = canPick
+            IsEnabled = canEdit, Visibility = canEdit ? Visibility.Visible : Visibility.Collapsed
         };
         AutomationProperties.SetAutomationId(pick, "Chat_Printable_PickHole");
         var ruler = new Microsoft.UI.Xaml.Controls.Primitives.ToggleButton
@@ -109,7 +109,7 @@ public sealed partial class ChatView
                 "Trascina per ruotare oppure attiva Sposta vista. L’originale non cambia."),
             TextWrapping = TextWrapping.Wrap
         });
-        if (canPick)
+        if (canEdit)
         {
             string tolerance = PrintableStlViewport.BedToleranceMm.ToString("0.00");
             string bed = scene.BedFaceProjectionMm2 switch
@@ -146,14 +146,28 @@ public sealed partial class ChatView
             AutomationProperties.SetAutomationId(topologyMeasure, "Chat_Printable_TopologyObservation");
             content.Children.Add(topologyMeasure);
         }
+        else
+        {
+            var readOnly = new TextBlock
+            {
+                Text = T("This preview is read-only because the exact original STL could not be verified. You can still rotate and measure the projection.",
+                    "Questa anteprima è in sola lettura perché non è stato possibile verificare l’STL originale. Puoi comunque ruotare il modello e misurarne la proiezione."),
+                TextWrapping = TextWrapping.Wrap
+            };
+            AutomationProperties.SetAutomationId(readOnly, "Chat_Printable_ReadOnlyReason");
+            content.Children.Add(readOnly);
+        }
         var dialog = new ContentDialog
         {
             XamlRoot = scope.Root,
-            Title = T("Inspect and edit this STL", "Esamina e modifica questo STL"),
+            Title = canEdit ? T("Inspect and edit this STL", "Esamina e modifica questo STL")
+                : T("Inspect this STL", "Esamina questo STL"),
             Content = new ScrollViewer { Content = content, MaxHeight = 480,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto },
-            PrimaryButtonText = T("Add a hole…", "Aggiungi un foro…"),
-            SecondaryButtonText = T("Change height…", "Modifica altezza…"),
+            PrimaryButtonText = canEdit ? T("Add a hole…", "Aggiungi un foro…") : string.Empty,
+            IsPrimaryButtonEnabled = canEdit,
+            SecondaryButtonText = canEdit ? T("Change height…", "Modifica altezza…") : string.Empty,
+            IsSecondaryButtonEnabled = canEdit,
             CloseButtonText = T("Done", "Fine"),
             DefaultButton = ContentDialogButton.Close
         };
@@ -188,7 +202,7 @@ public sealed partial class ChatView
         pick.Unchecked += (_, _) =>
         {
             picked = null;
-            dialog.IsPrimaryButtonEnabled = true;
+            dialog.IsPrimaryButtonEnabled = canEdit;
             selection.Visibility = Visibility.Collapsed;
             Invalidate();
         };
@@ -208,9 +222,9 @@ public sealed partial class ChatView
         {
             rulerSelection = default;
             measurement.Visibility = Visibility.Collapsed;
-            pick.IsEnabled = canPick;
-            dialog.IsPrimaryButtonEnabled = pick.IsChecked != true || picked.HasValue;
-            dialog.IsSecondaryButtonEnabled = true;
+            pick.IsEnabled = canEdit;
+            dialog.IsPrimaryButtonEnabled = canEdit && (pick.IsChecked != true || picked.HasValue);
+            dialog.IsSecondaryButtonEnabled = canEdit;
             Invalidate();
         };
         move.Checked += (_, _) =>
@@ -256,7 +270,7 @@ public sealed partial class ChatView
             {
                 var point = e.GetCurrentPoint(image).Position;
                 picked = scene.PickTop(width, height, (float)zoom.Value, point.X, point.Y, pan);
-                dialog.IsPrimaryButtonEnabled = picked.HasValue;
+                dialog.IsPrimaryButtonEnabled = canEdit && picked.HasValue;
                 selection.Text = picked is { } position
                     ? FormattableString.Invariant($"X={position.X:0.#} · Y={position.Y:0.#} mm")
                     : T("Pick a position inside the model bounds.", "Scegli un punto dentro i limiti del modello.");
@@ -313,13 +327,14 @@ public sealed partial class ChatView
         finally { closed = true; }
 
         if (!scope.IsCurrent() || ruler.IsChecked == true) return;
+        if (!canEdit) return;
         if (choice == ContentDialogResult.Primary)
         {
             if (pick.IsChecked == true && !picked.HasValue) return;
             string? instruction = null;
             if (picked is { } point)
             {
-                if (!canPick || !IsTopView() || pick.IsChecked != true) return;
+                if (!canEdit || !IsTopView() || pick.IsChecked != true) return;
                 instruction = T(
                     FormattableString.Invariant($"Add a 5 mm through hole at X={point.X:0.#} Y={point.Y:0.#} mm"),
                     FormattableString.Invariant($"Aggiungi un foro passante da 5 mm a X={point.X:0.#} Y={point.Y:0.#} mm"));

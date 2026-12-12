@@ -64,6 +64,24 @@ public sealed class PrintableStlViewportTopologyTests
             PrintableStlViewport.ObserveTopology(ordinary, digest, digest, cts.Token));
     }
 
+    [Fact]
+    public void Unverified_viewport_keeps_measurement_but_has_no_edit_actions()
+    {
+        const string relative = "src/PaRuX.App/Views/ChatView.PrintableViewport.cs";
+        DirectoryInfo? directory = new(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, relative)))
+            directory = directory.Parent;
+        Assert.NotNull(directory);
+        string view = File.ReadAllText(Path.Combine(directory.FullName, relative));
+        Assert.Contains("PrimaryButtonText = canEdit ?", view);
+        Assert.Contains("SecondaryButtonText = canEdit ?", view);
+        Assert.Contains("IsPrimaryButtonEnabled = canEdit", view);
+        Assert.Contains("IsSecondaryButtonEnabled = canEdit", view);
+        Assert.Contains("if (!canEdit) return;", view);
+        Assert.Contains("This preview is read-only", view);
+        Assert.Contains("PickOrthographicProjected", view);
+    }
+
     private static string Digest(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes));
 
     private static Vector3[][] Tetrahedron(float sign)
