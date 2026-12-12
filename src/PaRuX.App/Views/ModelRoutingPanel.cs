@@ -735,7 +735,7 @@ namespace PaRuX.Views
             var dialog = new ContentDialog
             {
                 Title = T("Force this model?", "Forzare questo modello?"),
-                Content = T("The next attachment-free text message sent from Chat will use this local model once. If this conversation has earlier attachments, start a new chat first. Visual turns and external providers cannot use this forced route.\n\n", "Il prossimo messaggio di testo senza allegati inviato dalla Chat userà questo modello locale una volta. Se questa conversazione ha allegati precedenti, avvia prima una nuova chat. I turni visivi e i provider esterni non possono usare questo instradamento forzato.\n\n")
+                Content = T("The next eligible ordinary text message without attachments will use this local model once. If this conversation has earlier attachments, start a new chat first. Comic inference is paused while this selection is pending. Visual turns and external providers cannot use this forced route.\n\n", "Il prossimo messaggio di testo normale idoneo e senza allegati userà questo modello locale una volta. Se questa conversazione ha allegati precedenti, avvia prima una nuova chat. L’inferenza per i fumetti è sospesa finché il modello resta in coda. I turni visivi e i provider esterni non possono usare questo instradamento forzato.\n\n")
                     + selected.FileName + T("\n\nIf it does not fit or cannot start, PaRuX will fail instead of silently substituting another model.", "\n\nSe non entra o non riesce ad avviarsi, PaRuX fallirà invece di sostituire in silenzio un altro modello."),
                 PrimaryButtonText = T("Force model", "Forza il modello"),
                 CloseButtonText = T("Cancel", "Annulla"),
@@ -748,7 +748,7 @@ namespace PaRuX.Views
             try
             {
                 ModelRoutingClient.Current.QueueForcedNextChat(role, selected.FileName);
-                _status.Text = selected.FileName + T(" is queued for the next chat on the ", " è in coda per la prossima chat con il ruolo ") + role + T(" role.", " .");
+                _status.Text = selected.FileName + T(" is queued for the next eligible ordinary text message with the ", " è in coda per il prossimo messaggio di testo normale idoneo con il ruolo ") + role + T(" role.", " .");
             }
             catch (Exception ex) { _status.Text = T("Forced model failed: ", "Modello forzato non riuscito: ") + ex.Message; }
             finally { SetBusy(false, _status.Text); }

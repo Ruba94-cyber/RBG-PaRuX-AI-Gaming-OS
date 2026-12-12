@@ -106,6 +106,15 @@ namespace PaRuX.Services
             }
         }
 
+        internal bool HasForcedNextChatRoute
+        {
+            get
+            {
+                lock (_forcedNextChatGate)
+                    return _forcedNextChatRoute is not null;
+            }
+        }
+
         public RouteRequest? TakeForcedNextChatRoute()
         {
             lock (_forcedNextChatGate)

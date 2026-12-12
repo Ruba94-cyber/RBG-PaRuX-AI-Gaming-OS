@@ -140,6 +140,14 @@ public sealed partial class ChatSession
             var request = new ComicStoryRequest(Guid.NewGuid().ToString("N"), command.Text,
                 draft?.Panels?.Length ?? command.Count, draft, command.ReviseEnding, command.Discuss && discussionPanel is null ? discussionMode?.Recent() : null,
                 command.ReviseNarrative, panelRevision, discussionPanel);
+            // A one-shot ordinary text selection is not permission to substitute a
+            // comic route. Keep the selection queued and never send this request.
+            if (ModelRoutingClient.Current.HasForcedNextChatRoute)
+            {
+                RecordStoryNotice(T("A specific model is queued for your next ordinary text message. Comic generation and discussion require Automatic routing. The selection is still queued; exit comic discussion if active, then send an attachment-free message in a new chat if this one has earlier attachments.",
+                    "Per il prossimo messaggio di testo normale è in coda un modello specifico. Generazione e discussione del fumetto richiedono l’instradamento Automatico. Il modello resta in coda: esci dalla discussione del fumetto se attiva, poi invia un messaggio senza allegati in una nuova chat se questa contiene allegati precedenti."), error: true);
+                return;
+            }
             ComicStoryResponse? result = await RequestComicStoryAsync(request, work.Token);
             if (!MayPublish()) return;
             if (result is null)
