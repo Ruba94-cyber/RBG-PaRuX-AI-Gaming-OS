@@ -254,6 +254,7 @@ internal sealed class OpenDocumentExtractor : StreamExtractor
         int paraDepth = 0, headingLevel = 0, slide = 0, tableDepth = 0, rowNo = 0, blockFirst = 0, blockLast = 0;
         int minCol = int.MaxValue, maxCol = 0, rowMinCol = int.MaxValue, rowMaxCol = 0;
         int colIndex = 0, firstCellColumn = 0, rowRepeat = 1, rowsSeen = 0;
+        int annotationDepth = -1;
         bool inCell = false, sheetMode = false, headingOpen = false, storedCellTooLong = false;
 
         void FlushSheet()
@@ -354,6 +355,20 @@ internal sealed class OpenDocumentExtractor : StreamExtractor
         while (xr.Read() && !sink.Exhausted)
         {
             sink.Ct.ThrowIfCancellationRequested();
+            if (annotationDepth >= 0)
+            {
+                if (xr.NodeType == XmlNodeType.EndElement && xr.Depth == annotationDepth)
+                    annotationDepth = -1;
+                continue;
+            }
+            if (sheetMode && xr.NodeType == XmlNodeType.Element && xr.NamespaceURI == NsOffice
+                && xr.LocalName == "annotation")
+            {
+                // A comment is not display text for the cell, and any table it contains
+                // is not part of the worksheet. Keep cancellation and XML limits active.
+                if (!xr.IsEmptyElement) annotationDepth = xr.Depth;
+                continue;
+            }
             switch (xr.NodeType)
             {
                 case XmlNodeType.Element:

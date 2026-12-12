@@ -341,6 +341,55 @@ public sealed class GenericExtractorTests : IDisposable
     }
 
     [Fact]
+    public void Ods_annotations_are_not_indexed_as_cell_values_or_cached_result_replacements()
+    {
+        const string ns = "xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\" xmlns:table=\"urn:oasis:names:tc:opendocument:xmlns:table:1.0\"";
+        WriteZip(P("annotations.ods"), ("content.xml", $"""
+            <office:document-content {ns}><office:body><office:spreadsheet>
+            <table:table table:name="Data">
+            <table:table-row>
+            <table:table-cell><office:annotation><text:p>Comment only</text:p></office:annotation></table:table-cell>
+            <table:table-cell office:value-type="float" office:value="78" table:formula="of:=40+38">
+                <office:annotation><text:p>Not the cached result</text:p></office:annotation>
+            </table:table-cell>
+            <table:table-cell><text:p>Visible value</text:p><office:annotation><text:p>Not part of the visible value</text:p></office:annotation></table:table-cell>
+            </table:table-row>
+            </table:table></office:spreadsheet></office:body></office:document-content>
+            """));
+
+        var doc = StructuredDocumentExtractor.Extract(P("annotations.ods"));
+        Assert.False(doc.Truncated);
+        var segment = Assert.Single(doc.Segments);
+        Assert.Equal("B1:C1", segment.Position.CellRange);
+        Assert.Equal("78 (stored formula result)\tVisible value", segment.Text);
+    }
+
+    [Fact]
+    public void Ods_nested_annotation_tables_cannot_consume_real_rows_or_columns()
+    {
+        const string ns = "xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\" xmlns:table=\"urn:oasis:names:tc:opendocument:xmlns:table:1.0\"";
+        WriteZip(P("nested-annotation.ods"), ("content.xml", $"""
+            <office:document-content {ns}><office:body><office:spreadsheet>
+            <table:table table:name="Real">
+            <table:table-row>
+            <table:table-cell><office:annotation>
+                <table:table table:name="Comment"><table:table-row table:number-rows-repeated="1000">
+                <table:table-cell table:number-columns-repeated="1000"><text:p>Comment table</text:p></table:table-cell>
+                </table:table-row></table:table>
+            </office:annotation></table:table-cell>
+            <table:table-cell><office:annotation/><text:p>First visible value</text:p></table:table-cell>
+            </table:table-row>
+            <table:table-row><table:table-cell><text:p>Next row</text:p></table:table-cell></table:table-row>
+            </table:table></office:spreadsheet></office:body></office:document-content>
+            """));
+
+        var doc = StructuredDocumentExtractor.Extract(P("nested-annotation.ods"), new ExtractionLimits(SpreadsheetRowsPerSegment: 1));
+        Assert.False(doc.Truncated);
+        Assert.Equal(new[] { "B1:B1", "A2:A2" }, doc.Segments.Select(segment => segment.Position.CellRange));
+        Assert.Equal(new[] { "First visible value", "Next row" }, doc.Segments.Select(segment => segment.Text));
+    }
+
+    [Fact]
     public void Epub_spine_chapters_become_headings()
     {
         WriteZip(P("a.epub"),
