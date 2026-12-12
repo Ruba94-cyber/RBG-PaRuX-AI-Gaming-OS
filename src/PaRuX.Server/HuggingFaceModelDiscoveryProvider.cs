@@ -208,7 +208,8 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
             throw new ModelDiscoveryFetchException(required ? "invalid_repository_details" : "invalid_feed");
         }
         List<string> storedTags = tags.Take(32).ToList();
-        string? license = ExtractLicense(root, storedTags);
+        if (!TryReadPublisherLicense(root, tags, out string? license))
+            throw new ModelDiscoveryFetchException(required ? "invalid_repository_details" : "invalid_feed");
         // Keep the existing on-disk tag bound and original declared evidence. A valid
         // lane marker beyond the storage prefix must never become a Standard offer.
         if (tags.Count > storedTags.Count && ModelLaneClassifier.Assign(null, null, storedTags).Lane == ModelLaneClassifier.Standard)
@@ -230,9 +231,7 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
         string? architecture = root.TryGetProperty("gguf", out JsonElement ggufMeta) && ggufMeta.ValueKind == JsonValueKind.Object
             ? ReadString(ggufMeta, "architecture", 64) : null;
         if (architecture is not null && !System.Text.RegularExpressions.Regex.IsMatch(architecture, "^[a-z0-9][a-z0-9._-]{1,63}$")) architecture = null;
-        if (required && (root.TryGetProperty("cardData", out JsonElement card) &&
-                (card.ValueKind != JsonValueKind.Object || !IsOptionalLicense(card))
-            || !IsOptionalString(root, "pipeline_tag", 128)))
+        if (required && !IsOptionalString(root, "pipeline_tag", 128))
             throw new ModelDiscoveryFetchException("invalid_repository_details");
         int before = candidates.Count;
         var seenGgufPaths = new HashSet<string>(StringComparer.Ordinal);
@@ -421,55 +420,79 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
         return false;
     }
 
-    private static string? ExtractLicense(JsonElement root, IReadOnlyList<string> tags)
+    private static bool TryReadPublisherLicense(JsonElement root, IReadOnlyList<string> tags, out string? license)
     {
-        if (root.TryGetProperty("cardData", out JsonElement card) && card.ValueKind == JsonValueKind.Object
-            && card.TryGetProperty("license", out JsonElement lic))
+        license = null;
+        var cardTerms = new List<string>();
+        var tagTerms = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        try
         {
-            if (lic.ValueKind == JsonValueKind.String)
+            if (!TryReadExactLicenseMember(root, "cardData", out JsonElement card)
+                || (card.ValueKind != JsonValueKind.Undefined && card.ValueKind != JsonValueKind.Object))
+                return false;
+            if (card.ValueKind == JsonValueKind.Object)
             {
-                string? single = lic.GetString()?.Trim();
-                if (!string.IsNullOrEmpty(single) && single.Length <= 256) return single;
-            }
-            else if (lic.ValueKind == JsonValueKind.Array)
-            {
-                List<string> items = lic.EnumerateArray()
-                    .Where(e => e.ValueKind == JsonValueKind.String)
-                    .Select(e => e.GetString()?.Trim())
-                    .Where(s => !string.IsNullOrEmpty(s))
-                    .Select(s => s!)
-                    .Take(8)
-                    .ToList();
-                if (items.Count > 0)
+                if (!TryReadExactLicenseMember(card, "license", out JsonElement declared)) return false;
+                if (declared.ValueKind == JsonValueKind.String)
                 {
-                    string joined = string.Join(", ", items);
-                    return joined.Length <= 256 ? joined : joined[..256];
+                    if (!AddLicenseTerm(declared.GetString(), 256, cardTerms)) return false;
                 }
+                else if (declared.ValueKind == JsonValueKind.Array)
+                {
+                    // Do not turn a suffix we did not inspect into a permissive single declaration.
+                    if (declared.GetArrayLength() is < 1 or > 8) return false;
+                    foreach (JsonElement item in declared.EnumerateArray())
+                        if (item.ValueKind != JsonValueKind.String || !AddLicenseTerm(item.GetString(), 128, cardTerms))
+                            return false;
+                }
+                else if (declared.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null))
+                    return false;
             }
-        }
-        foreach (string tag in tags)
-        {
-            if (tag.StartsWith("license:", StringComparison.OrdinalIgnoreCase))
+
+            // Reconcile against the complete observed list, not the persisted tag prefix.
+            foreach (string tag in tags)
             {
-                string value = tag["license:".Length..].Trim();
-                if (value.Length is > 0 and <= 256) return value;
+                if (!tag.StartsWith("license:", StringComparison.OrdinalIgnoreCase)) continue;
+                string term = tag["license:".Length..].Trim();
+                if (term.Length == 0 || term.Any(char.IsControl)) return false;
+                tagTerms.Add(term);
             }
         }
-        return null;
+        catch (InvalidOperationException) { return false; } // Invalid escaped Unicode.
+
+        if (cardTerms.Count == 0)
+        {
+            if (tagTerms.Count > 1) return false; // No explicit list to distinguish alternatives from a conflict.
+            license = tagTerms.SingleOrDefault();
+            return true;
+        }
+
+        if (tagTerms.Count > 0 && !tagTerms.SetEquals(cardTerms)) return false;
+        string joined = string.Join(", ", cardTerms);
+        if (joined.Length > 256) return false;
+        license = joined;
+        return true;
     }
 
-    private static bool IsOptionalLicense(JsonElement card)
+    private static bool TryReadExactLicenseMember(JsonElement source, string name, out JsonElement value)
     {
-        if (card.ValueKind != JsonValueKind.Object || !card.TryGetProperty("license", out JsonElement value))
-            return true;
-        if (value.ValueKind == JsonValueKind.Null)
-            return true;
-        if (value.ValueKind == JsonValueKind.String)
-            return value.GetString() is { Length: > 0 and <= 256 };
-        if (value.ValueKind == JsonValueKind.Array)
-            return value.GetArrayLength() > 0 && value.EnumerateArray().All(e =>
-                e.ValueKind == JsonValueKind.String && e.GetString() is { Length: > 0 and <= 128 });
-        return false;
+        value = default;
+        foreach (JsonProperty property in source.EnumerateObject())
+        {
+            if (!string.Equals(property.Name, name, StringComparison.OrdinalIgnoreCase)) continue;
+            if (!property.NameEquals(name) || value.ValueKind != JsonValueKind.Undefined) return false;
+            value = property.Value;
+        }
+        return true;
+    }
+
+    private static bool AddLicenseTerm(string? raw, int limit, List<string> terms)
+    {
+        if (raw is null || raw.Length > limit) return false;
+        string term = raw.Trim();
+        if (term.Length == 0 || term.Any(char.IsControl)) return false;
+        if (!terms.Contains(term, StringComparer.OrdinalIgnoreCase)) terms.Add(term);
+        return true;
     }
 
     private static bool IsCompanionOrDraftGguf(string path)
