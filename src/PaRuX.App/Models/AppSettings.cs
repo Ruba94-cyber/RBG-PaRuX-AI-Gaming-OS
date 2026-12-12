@@ -1,4 +1,6 @@
+using System;
 using System.Collections.Generic;
+using System.Threading;
 using PaRuX.Contracts;
 
 namespace PaRuX.Models
@@ -72,7 +74,30 @@ namespace PaRuX.Models
         public string SystemDictationHotkey { get; set; } = "Ctrl+Alt+D";
         /// <summary>When the person accepted the dictation explanation; empty while it is off.</summary>
         public string SystemDictationAcceptedUtc { get; set; } = string.Empty;
-        public string DefaultProfile { get; set; } = "AUTO";
+        private TextProfileSelection _defaultProfile = new("AUTO");
+
+        public string DefaultProfile
+        {
+            get => ObserveDefaultProfile().Value;
+            set
+            {
+                TextProfileSelection current;
+                do
+                {
+                    current = ObserveDefaultProfile();
+                    if (string.Equals(current.Value, value, StringComparison.Ordinal)) return;
+                } while (!ReferenceEquals(Interlocked.CompareExchange(ref _defaultProfile, new(value), current), current));
+            }
+        }
+
+        // Process-local observation; not serialized, and never consent to dispatch an alternate lane.
+        internal TextProfileSelection ObserveDefaultProfile() => Volatile.Read(ref _defaultProfile);
+
+        internal sealed class TextProfileSelection(string value)
+        {
+            internal string Value { get; } = value;
+            internal bool PermitsStandardComicText => Value is "AUTO" or "STANDARD";
+        }
 
         /// <summary>Controller buttons: PaRuX actions per control and the Console/TV navigation overrides. Version tolerant; a missing or
         /// corrupt value loads as the safe defaults (only a Stadia pad has default bindings).</summary>

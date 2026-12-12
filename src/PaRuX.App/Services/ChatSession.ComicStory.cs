@@ -103,6 +103,18 @@ public sealed partial class ChatSession
             return;
         }
 
+        var textProfile = SettingsStore.Current.Data.ObserveDefaultProfile();
+        if (!textProfile.PermitsStandardComicText)
+        {
+            RecordStoryNotice(textProfile.Value == "UNCENSORED"
+                ? T("Your Chat preference is Uncensored. Comic text does not yet support that selection and will not use Standard instead. You can still edit an existing draft by typing exact text.",
+                    "La tua preferenza di Chat è Senza censura. Il testo del fumetto non supporta ancora questa scelta e non userà la corsia Standard al suo posto. Puoi comunque modificare una bozza inserendo il testo esatto.")
+                : T("PaRuX could not verify your Chat text profile. Select a supported Chat profile before retrying. No draft was changed.",
+                    "PaRuX non ha potuto verificare il tuo profilo di testo. Seleziona un profilo Chat supportato e riprova. Nessuna bozza è stata modificata."), error: true);
+            return;
+        }
+        bool TextProfileCurrent() => ReferenceEquals(textProfile, SettingsStore.Current.Data.ObserveDefaultProfile());
+
         var reviewedPanelText = panelRevision is not null || discussionPanel is not null ? draft!.Panels.ToArray() : null;
         using var work = new CancellationTokenSource(TimeSpan.FromMinutes(5));
         _cts = work;
@@ -153,8 +165,14 @@ public sealed partial class ChatSession
                     "Per il prossimo messaggio di testo normale è in coda un modello specifico. Le richieste sul fumetto non possono usare quella selezione singola. Il modello resta in coda: esci dalla discussione del fumetto se attiva, poi invia un messaggio senza allegati in una nuova chat se questa contiene allegati precedenti."), error: true);
                 return;
             }
+            if (!TextProfileCurrent()) return;
             ComicStoryResponse? result = await RequestComicStoryAsync(request, work.Token);
             if (!MayPublish()) return;
+            if (!TextProfileCurrent())
+            {
+                RecordStoryNotice(DescribeComicRoutingRefusal(ComicRoutingRefusal.RoutingChanged), error: true);
+                return;
+            }
             if (result is null)
             {
                 RecordStoryNotice(T("The exact draft was not returned by the managed local text model. Nothing was changed.",
@@ -214,7 +232,7 @@ public sealed partial class ChatSession
             };
             lock (_persistGate)
             {
-                if (!MayPublish()) return;
+                if (!MayPublish() || !TextProfileCurrent()) return;
                 owner.Messages.Add(user);
                 owner.Messages.Add(answer);
                 bool saved = false;
@@ -244,13 +262,16 @@ public sealed partial class ChatSession
         catch (ComicAutomaticRoutingUnavailableException refusal)
         {
             if (MayPublish())
-                RecordStoryNotice(DescribeComicRoutingRefusal(refusal.Reason), error: true);
+                RecordStoryNotice(DescribeComicRoutingRefusal(TextProfileCurrent() ? refusal.Reason
+                    : ComicRoutingRefusal.RoutingChanged), error: true);
         }
         catch (Exception error) when (error is IOException or HttpRequestException or JsonException or InvalidOperationException)
         {
             if (MayPublish())
-                RecordStoryNotice(T("The managed local comic draft could not be completed. Nothing was changed.",
-                    "Impossibile completare la bozza con il modello locale gestito. Nessuna modifica effettuata."), error: true);
+                RecordStoryNotice(TextProfileCurrent()
+                    ? T("The managed local comic draft could not be completed. Nothing was changed.",
+                        "Impossibile completare la bozza con il modello locale gestito. Nessuna modifica effettuata.")
+                    : DescribeComicRoutingRefusal(ComicRoutingRefusal.RoutingChanged), error: true);
         }
         finally
         {
