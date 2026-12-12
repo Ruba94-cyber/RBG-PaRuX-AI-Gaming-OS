@@ -113,6 +113,56 @@ public sealed class ArchiveOfficePackageReaderTests
         Assert.Equal(visitedXmlBytes, sink.ExpandedBytes); // the stylesheet was not opened
     }
 
+    [Theory]
+    [InlineData(SheetNs, Rel)]
+    [InlineData(StrictSheetNs, StrictRel)]
+    public void Workbook_excludes_hidden_rows_and_columns_without_moving_cell_citations(string ns, string rel)
+    {
+        var parts = Workbook();
+        parts["xl/workbook.xml"] = Book(NamedSheet("report"), ns, rel);
+        parts[SheetPart] = Sheet(
+            "<row r='4' hidden='true'><c r='A4' t='inlineStr'><is><t>Hidden row</t></is></c></row>" +
+            "<row r='7' hidden='false'><c t='inlineStr'><is><t>Visible first</t></is></c>" +
+            "<c t='inlineStr'><is><t>Hidden B</t></is></c><c r='C7' t='inlineStr'><is><t>Hidden C</t></is></c>" +
+            "<c t='inlineStr'><is><t>Hidden D</t></is></c><c t='inlineStr'><is><t>Visible E</t></is></c></row>" +
+            "<row r='8' hidden='0'><c r='XFC8'><v>23</v></c><c r='XFD8'><v>24</v></c></row>", ns)
+            .Replace("<sheetData>", "<cols><col min='2' max='3' hidden='1'/>" +
+                "<col min='3' max='4' hidden='true'/><col min='3' max='3' hidden='false'/>" +
+                "<col min='16384' max='16384' hidden='1'/></cols><sheetData>", StringComparison.Ordinal);
+
+        using var zip = Zip(parts);
+        var sink = new ExtractionSink(ExtractionLimits.Default, default) { ArchiveMemberPath = ["notes.zip", "report.xlsx"] };
+        Assert.True(ArchiveWorkbookTextReader.Read(zip, sink, 1_000_000));
+        var doc = sink.Build("fixture.xlsx", "archive");
+        Assert.Equal("A7=Visible first | E7=Visible E\nXFC8=23", doc.FullText);
+        Assert.Equal(new[] { "A7:E7", "XFC8" }, doc.Segments.Select(segment => segment.Position.CellRange));
+        Assert.All(doc.Segments, segment =>
+        {
+            Assert.Equal(SheetPart, segment.Position.Sheet);
+            Assert.Equal(new[] { "notes.zip", "report.xlsx" }, segment.Position.ArchiveMemberPath.ToArray());
+        });
+    }
+
+    [Theory]
+    [InlineData("min='2' max='1' hidden='true'")]
+    [InlineData("min='2' max='16385' hidden='1'")]
+    [InlineData("min='1' max='1' hidden='unknown'")]
+    public void Workbook_ambiguous_column_visibility_omits_only_that_worksheet(string attributes)
+    {
+        var parts = StyledWorkbook("<row r='1'><c r='A1'><v>17</v></c></row>",
+            "<row r='4'><c r='E4'><v>23</v></c></row>");
+        parts[SheetPart] = parts[SheetPart].Replace("<sheetData>",
+            "<cols><col " + attributes + "/></cols><sheetData>", StringComparison.Ordinal);
+        using var zip = Zip(parts);
+        var sink = new ExtractionSink(ExtractionLimits.Default, default);
+        Assert.True(ArchiveWorkbookTextReader.Read(zip, sink, 1_000_000));
+        var doc = sink.Build("fixture.xlsx", "archive");
+        var segment = Assert.Single(doc.Segments);
+        Assert.Equal("E4=23", segment.Text);
+        Assert.Equal(StyledReportPart, segment.Position.Sheet);
+        Assert.Contains("ambiguous column visibility", doc.Note, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Workbook_exhausted_shared_text_budget_does_not_open_a_later_visible_sheet()
     {

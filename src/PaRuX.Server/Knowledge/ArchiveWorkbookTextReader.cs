@@ -107,13 +107,20 @@ internal static class ArchiveWorkbookTextReader
 
             XNamespace ns = NamespaceOf(xml, "worksheet");
             var data = xml.Element(ns + "sheetData") ?? throw new InvalidDataException("No worksheet data.");
+            if (!TryReadHiddenColumns(xml, ns, sink.Ct, out var hiddenColumns))
+            {
+                AppendNote(sink, "Archive workbook omitted a worksheet with ambiguous column visibility.");
+                continue;
+            }
             foreach (XElement row in data.Elements(ns + "row"))
             {
                 sink.Ct.ThrowIfCancellationRequested();
                 if (sink.Exhausted) break;
                 if (rowsRemaining == 0) { withinLimits = false; break; }
                 rowsRemaining--;
-                if (!ReadRow(row, ns, shared, sheet.FullName, sink, ref unresolvedShared)) withinLimits = false;
+                if (((string?)row.Attribute("hidden"))?.Trim() is not (null or "0" or "false")) continue;
+                if (!ReadRow(row, ns, shared, sheet.FullName, hiddenColumns, sink, ref unresolvedShared))
+                    withinLimits = false;
             }
         }
         if (unresolvedShared) AppendNote(sink, "Archive workbook omitted unresolved shared-string cells.");
@@ -173,8 +180,33 @@ internal static class ArchiveWorkbookTextReader
 
     private static string? LeafText(XElement? element) => element is { HasElements: false } ? element.Value : null;
 
+    private static bool TryReadHiddenColumns(XElement worksheet, XNamespace ns, CancellationToken ct,
+        out int[]? hidden)
+    {
+        hidden = null;
+        foreach (XElement column in worksheet.Elements(ns + "cols").Elements(ns + "col"))
+        {
+            ct.ThrowIfCancellationRequested();
+            string? visibility = ((string?)column.Attribute("hidden"))?.Trim();
+            if (visibility is null or "0" or "false") continue;
+            if (visibility is not ("1" or "true") ||
+                !int.TryParse((string?)column.Attribute("min"), NumberStyles.None, CultureInfo.InvariantCulture, out int first) ||
+                !int.TryParse((string?)column.Attribute("max"), NumberStyles.None, CultureInfo.InvariantCulture, out int last) ||
+                first < 1 || first > last || last > MaxWorksheetColumn)
+                return false;
+
+            // Union overlapping hidden ranges without walking each range separately.
+            hidden ??= new int[MaxWorksheetColumn + 2];
+            hidden[first]++;
+            hidden[last + 1]--;
+        }
+        if (hidden != null)
+            for (int i = 1; i <= MaxWorksheetColumn; i++) hidden[i] += hidden[i - 1];
+        return true;
+    }
+
     private static bool ReadRow(XElement row, XNamespace ns, string[] shared, string sheetPart,
-        ExtractionSink sink, ref bool unresolvedShared)
+        int[]? hiddenColumns, ExtractionSink sink, ref bool unresolvedShared)
     {
         int maxRowCharacters = Math.Clamp(sink.Limits.SegmentCharacters, 1, 32 * 1024);
         var text = new StringBuilder();
@@ -218,7 +250,8 @@ internal static class ArchiveWorkbookTextReader
             // Empty, unresolved, and formula-only cells still occupy their
             // positions; formulas and their cached values remain excluded.
             currentColumn = column;
-            if (cell.Element(ns + "f") != null) continue;
+            if ((hiddenColumns is not null && hiddenColumns[column] != 0) || cell.Element(ns + "f") != null)
+                continue;
 
             string? value = LeafText(cell.Element(ns + "v"));
             string? kind = (string?)cell.Attribute("t");
