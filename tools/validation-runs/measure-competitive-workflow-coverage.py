@@ -10,7 +10,8 @@ NOT RUN, BLOCKED, NOT APPLICABLE). Only NOT APPLICABLE has an exclusion reason.
 IMPLEMENTED requires an implementationEvidence receipt, and PASS or FAIL require
 an evidence receipt; each receipt has a relative file and its SHA-256. A verified
 hash binds reported evidence bytes; it does not independently attest a Windows run.
-Native evidence bytes shared by PaRuX and a peer do not form an independent pair.
+Native evidence bytes claimed by PaRuX and a peer anywhere in the cohort do not
+form an independent pair for those two providers.
 Freeze the cohort SHA-256 before running the comparisons.
 """
 import argparse
@@ -182,12 +183,17 @@ def summarize(manifest, root):
     overlap = {p: [(area, cells) for area, cells in matrix.values()
                    if cells[p][1] != "NOT APPLICABLE" and cells["parux"][1] != "NOT APPLICABLE"]
                for p in providers if p != "parux"}
+    # A receipt is not independent if both compared providers claim its bytes,
+    # even under different scenario IDs or where the other provider is excluded.
+    native_receipts = {p: {cells[p][3] for _, cells in matrix.values() if cells[p][3] is not None}
+                       for p in providers}
+    shared_receipts = {p: native_receipts["parux"] & native_receipts[p] for p in overlap}
+
     def shared_native_receipt(cells, provider):
-        left_digest = cells["parux"][3]
-        return left_digest is not None and left_digest == cells[provider][3]
+        shared = shared_receipts[provider]
+        return cells["parux"][3] in shared or cells[provider][3] in shared
 
     def native_pair(cells, provider):
-        # Even two different paths cannot make the same bytes independent evidence.
         if shared_native_receipt(cells, provider):
             return "NOT RUN", "NOT RUN"  # Count only as unpaired; reported individual outcomes remain intact.
         return cells["parux"][1], cells[provider][1]

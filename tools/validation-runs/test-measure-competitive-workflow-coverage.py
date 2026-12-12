@@ -94,6 +94,46 @@ class CompetitiveCoverageTest(unittest.TestCase):
         self.assertEqual(1, report["coverage"]["reference"]["total"]["nativeFailures"])
         self.assertNotIn(self.receipt["sha256"], json.dumps(report))
 
+    def test_cross_scenario_native_receipt_swap_cannot_pass_as_independent(self):
+        rows = [self.manifest["scenarios"][0], self.manifest["scenarios"][2]]
+        peer_bytes = b"synthetic second receipt"
+        (self.root / "peer.txt").write_bytes(peer_bytes)
+        peer_receipt = {"file": "peer.txt", "sha256": hashlib.sha256(peer_bytes).hexdigest()}
+        (self.root / "copy.txt").write_bytes((self.root / "result.txt").read_bytes())
+        cross_copy = self.receipt | {"file": "copy.txt"}
+        rows[0]["results"] = {"parux": self.record(), "reference": self.record() | {"evidence": peer_receipt}}
+        rows[1]["results"] = {"parux": self.record() | {"evidence": peer_receipt},
+                              "reference": self.record() | {"evidence": cross_copy, "native": "FAIL"}}
+        report = self.report()
+        native = report["pairedNative"]["reference"]
+        self.assertEqual(0, native["total"]["bothPass"])
+        self.assertEqual(0, native["total"]["paruxPassPeerFail"])
+        self.assertEqual(2, native["total"]["unpaired"])
+        self.assertEqual(2, native["sharedEvidenceCount"])
+        self.assertEqual(1, native["byArea"]["coding"]["unpaired"])
+        self.assertEqual(2, report["coverage"]["parux"]["total"]["nativePasses"])
+        self.assertEqual(1, report["coverage"]["reference"]["total"]["nativeFailures"])
+
+    def test_shared_receipt_in_excluded_row_taints_only_the_affected_provider_pair(self):
+        self.manifest["providers"]["independent"] = "1.0"
+        paired = self.manifest["scenarios"][0]
+        excluded = self.manifest["scenarios"][1]
+        excluded["results"]["parux"] = self.record()
+        for provider in ("parux", "independent"):
+            payload = (provider + " synthetic result").encode()
+            name = provider + ".txt"
+            (self.root / name).write_bytes(payload)
+            paired["results"][provider] = self.record() | {
+                "evidence": {"file": name, "sha256": hashlib.sha256(payload).hexdigest()}}
+        paired["results"]["reference"] = self.record()
+        report = self.report()
+        reference = report["pairedNative"]["reference"]
+        independent = report["pairedNative"]["independent"]
+        self.assertEqual(1, reference["sharedEvidenceCount"])
+        self.assertEqual(0, reference["total"]["bothPass"])
+        self.assertEqual(0, independent["sharedEvidenceCount"])
+        self.assertEqual(1, independent["total"]["bothPass"])
+
     def test_changing_acceptance_or_exclusion_changes_the_cohort(self):
         expected = self.report()["cohortSha256"]
         duplicate = copy.deepcopy(self.manifest)
