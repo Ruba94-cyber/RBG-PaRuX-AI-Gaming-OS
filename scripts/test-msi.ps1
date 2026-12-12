@@ -3,7 +3,8 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$CurrentMsi,
     [string]$PreviousMsi = "",
-    [switch]$DisposableHost
+    [switch]$DisposableHost,
+    [switch]$VerifyRepair
 )
 
 $ErrorActionPreference = "Stop"
@@ -176,6 +177,7 @@ if ((Test-Path -LiteralPath $installDir) -or
 }
 New-Item -ItemType Directory -Path $logRoot | Out-Null
 $msiResult = New-MsiAcceptanceResult
+$repairProbe = $null
 
 # The application still uses the legacy LOCALAPPDATA root for backward compatibility. MSI must
 # never own or remove it; a future state-root migration is a separate Server migration, not installer cleanup.
@@ -206,7 +208,7 @@ function Invoke-Msi([string]$Arguments, [string]$Name, [bool]$ExpectSuccess = $t
 }
 
 function Invoke-CheckedMsi(
-    [string]$Path, $Expected, [ValidateSet('/i', '/x')][string]$Operation,
+    [string]$Path, $Expected, [ValidateSet('/i', '/x', '/fp')][string]$Operation,
     [string]$Name, [bool]$ExpectSuccess = $true
 ) {
     # Catch ordinary replacement between lifecycle steps. This is a point-in-time
@@ -270,6 +272,43 @@ function Assert-Installed([bool]$RequireUpdateHelper = $true) {
     Assert-Sentinel
 }
 
+function Assert-OrdinaryRepairParents([string]$Path) {
+    $directory = [IO.Directory]::GetParent($Path)
+    while ($null -ne $directory) {
+        $entry = Get-Item -LiteralPath $directory.FullName -Force -ErrorAction Stop
+        if (-not $entry.PSIsContainer -or ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw 'The repair target must have ordinary local parent directories.'
+        }
+        $directory = $directory.Parent
+    }
+}
+
+function Invoke-MsiMissingCliRepair([string]$Path, $Expected, [string]$ProbeFile) {
+    # Called only by the explicitly opted-in, clean disposable lifecycle run.
+    # Touch only the MSI-owned CLI executable; never touch actual user state.
+    Assert-MsiInputEvidence $Path $Expected
+    Assert-Installed
+    Assert-OrdinaryRepairParents $ProbeFile
+    $before = Get-MsiInputEvidence $ProbeFile
+    Remove-Item -LiteralPath $ProbeFile -ErrorAction Stop
+    if (Test-Path -LiteralPath $ProbeFile) { throw 'The MSI repair probe file was not absent before repair.' }
+
+    # /fp reinstalls missing files from the installed product. Supplying the
+    # already measured candidate package selects that product, not a filename alias.
+    Invoke-CheckedMsi $Path $Expected /fp '03a-repair-missing-cli' | Out-Null
+    Assert-OrdinaryRepairParents $ProbeFile
+    if (-not (Test-Path -LiteralPath $ProbeFile -PathType Leaf)) {
+        throw 'MSI repair did not restore the missing installed CLI.'
+    }
+    $restored = Get-MsiInputEvidence $ProbeFile
+    if ($restored.sizeBytes -ne $before.sizeBytes -or $restored.sha256 -cne $before.sha256) {
+        throw 'MSI repair did not restore the installed CLI bytes.'
+    }
+    Assert-MsiInputEvidence $Path $Expected
+    Assert-Installed
+    return $restored
+}
+
 function Assert-Uninstalled {
     $removed = @($appExe, $serverExe, $serverDll, $cliExe, $updateHelperExe, $cudaNoticeFile, $startMenuShortcut) + $cudaBaselineFiles
     foreach ($path in $removed) {
@@ -324,6 +363,11 @@ try {
         $msiResult.cleanInstall = 'PASS'
     }
 
+    if ($VerifyRepair) {
+        Write-Host "=== Repair missing installed CLI using the current MSI ==="
+        $repairProbe = Invoke-MsiMissingCliRepair $CurrentMsi $msiResult.currentInput $cliExe
+    }
+
     $msiResult.uninstall = 'FAIL'
     Write-Host "=== Uninstall current MSI ==="
     Invoke-CheckedMsi $CurrentMsi $msiResult.currentInput /x "04-uninstall" | Out-Null
@@ -352,6 +396,18 @@ try {
 finally {
     try {
         $msiResult | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $logRoot 'run-summary.json') -Encoding UTF8
+        if ($VerifyRepair) {
+            # Separately scoped observation: existing schema-5 lifecycle reports
+            # never grant repair credit. The release collector does not admit this sidecar.
+            [ordered]@{
+                observationVersion = 1
+                status = if ($msiResult.status -ceq 'PASS' -and $null -ne $repairProbe) { 'PASS' } else { 'FAIL' }
+                runId = $runId
+                candidateInput = $currentInput
+                probe = 'missing-installed-cli'
+                restoredFile = $repairProbe
+            } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $logRoot 'repair-observation.json') -Encoding UTF8
+        }
     } finally {
         try { Remove-Item -LiteralPath $sentinel -Force -ErrorAction SilentlyContinue } catch { }
         try {

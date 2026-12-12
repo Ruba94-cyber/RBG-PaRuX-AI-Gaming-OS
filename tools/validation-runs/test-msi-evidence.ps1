@@ -4,7 +4,7 @@ $script = Join-Path $root 'scripts/test-msi.ps1'
 $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($script, [ref]$null, [ref]$errors)
 if ($errors.Count) { throw "MSI harness failed the parser: $errors" }
-foreach ($name in @('Format-MsiUtc', 'Complete-MsiRunTime', 'New-MsiAcceptanceResult', 'Test-MsiDowngradeEvidence', 'Get-MsiInputEvidence', 'Assert-MsiInputEvidence', 'Invoke-Msi', 'Invoke-CheckedMsi', 'ConvertTo-MsiProductVersion', 'Assert-MsiUpgradePair')) {
+foreach ($name in @('Format-MsiUtc', 'Complete-MsiRunTime', 'New-MsiAcceptanceResult', 'Test-MsiDowngradeEvidence', 'Get-MsiInputEvidence', 'Assert-MsiInputEvidence', 'Invoke-Msi', 'Invoke-CheckedMsi', 'ConvertTo-MsiProductVersion', 'Assert-MsiUpgradePair', 'Assert-OrdinaryRepairParents', 'Invoke-MsiMissingCliRepair')) {
     $function = $ast.Find({
         param($node)
         $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
@@ -71,7 +71,7 @@ $dispatches = @($ast.FindAll({
 }, $true))
 $native = @($dispatches | Where-Object { $_.GetCommandName() -eq 'Invoke-Msi' })
 $checked = @($dispatches | Where-Object { $_.GetCommandName() -eq 'Invoke-CheckedMsi' })
-if ($native.Count -ne 1 -or $checked.Count -ne 5 -or $native[0].Extent.Text -notlike '*$Operation*') {
+if ($native.Count -ne 1 -or $checked.Count -ne 6 -or $native[0].Extent.Text -notlike '*$Operation*') {
     throw 'The acceptance lifecycle no longer dispatches every MSI operation through the input check.'
 }
 
@@ -139,12 +139,12 @@ try {
         param([string]$FilePath, [string]$ArgumentList, [switch]$Wait, [switch]$PassThru)
         $script:launches++
         if ($ArgumentList -notlike '* /norestart *' -or
-            ($ArgumentList -notlike '/i *' -and $ArgumentList -notlike '/x *')) {
+            ($ArgumentList -notlike '/i *' -and $ArgumentList -notlike '/x *' -and $ArgumentList -notlike '/fp *')) {
             throw 'Unexpected installer arguments.'
         }
         [pscustomobject]@{ ExitCode = $script:simulatedExitCode }
     }
-    foreach ($operation in @('/i', '/x')) {
+    foreach ($operation in @('/i', '/x', '/fp')) {
         $rejected = $false
         try { Invoke-CheckedMsi $fixtureMsi $baseline $operation 'inert' | Out-Null }
         catch { $rejected = $_.Exception.Message -like 'An MSI input changed*' }
@@ -162,3 +162,78 @@ try {
     Remove-Item -LiteralPath $fixtureMsi -Force -ErrorAction SilentlyContinue
 }
 Write-Host 'MSI evidence regression passed; no native installation was executed.'
+
+# Exercise the exact probe helper with disposable inert bytes, never Windows Installer.
+$fixtureRoot = Join-Path ([IO.Path]::GetTempPath()) ('parux-msi-repair-' + [Guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $fixtureRoot | Out-Null
+try {
+    $fixtureCandidate = Join-Path $fixtureRoot 'candidate.msi'
+    $probe = Join-Path $fixtureRoot 'parux.exe'
+    $ownerState = Join-Path $fixtureRoot 'owner.state'
+    [IO.File]::WriteAllText($fixtureCandidate, 'exact fixture MSI')
+    $candidate = Get-MsiInputEvidence $fixtureCandidate
+    [IO.File]::WriteAllText($ownerState, 'state unchanged')
+
+    function Assert-Installed {
+        if (-not (Test-Path -LiteralPath $probe -PathType Leaf) -or
+            [IO.File]::ReadAllText($ownerState) -cne 'state unchanged') { throw 'Fixture installed state not intact.' }
+    }
+    function Invoke-Msi {
+        param([string]$Arguments, [string]$Name)
+        if ($Arguments -cne "/fp `"$fixtureCandidate`" /qn" -or $Name -cne '03a-repair-missing-cli' -or
+            (Test-Path -LiteralPath $probe)) { throw 'Incorrect repair dispatch or probe was not absent.' }
+        $script:repairDispatches++
+        if ($case.Mode -eq 'NativeFailure') { throw 'Simulated repair failure.' }
+        if ($case.Mode -ne 'Missing') {
+            [IO.File]::WriteAllText($probe, $(if ($case.Mode -eq 'WrongBytes') {'ficturE cli'} else {'fixture cli'}))
+        }
+        if ($case.Mode -eq 'CandidateChanged') { [IO.File]::WriteAllText($fixtureCandidate, 'other fixture MSI') }
+        if ($case.Mode -eq 'StateChanged') { [IO.File]::WriteAllText($ownerState, 'state changed') }
+        0
+    }
+
+    $repairCases = @(
+        @{ Mode = 'Restored'; ExpectedError = $null; Calls = 1 }
+        @{ Mode = 'Missing'; ExpectedError = '*did not restore the missing*'; Calls = 1 }
+        @{ Mode = 'WrongBytes'; ExpectedError = '*did not restore*'; Calls = 1 }
+        @{ Mode = 'CandidateBefore'; ExpectedError = '*input changed*'; Calls = 0 }
+        @{ Mode = 'CandidateChanged'; ExpectedError = '*input changed*'; Calls = 1 }
+        @{ Mode = 'StateChanged'; ExpectedError = '*state not intact*'; Calls = 1 }
+        @{ Mode = 'NativeFailure'; ExpectedError = '*Simulated repair failure*'; Calls = 1 }
+    )
+    foreach ($case in $repairCases) {
+        [IO.File]::WriteAllText($fixtureCandidate, $(if ($case.Mode -eq 'CandidateBefore') {'other fixture MSI'} else {'exact fixture MSI'}))
+        [IO.File]::WriteAllText($probe, 'fixture cli')
+        [IO.File]::WriteAllText($ownerState, 'state unchanged')
+        $original = Get-MsiInputEvidence $probe
+        $script:repairDispatches = 0
+        $observed = $null
+        $problem = $null
+        try { $observed = Invoke-MsiMissingCliRepair $fixtureCandidate $candidate $probe }
+        catch { $problem = $_.Exception.Message }
+        if ($script:repairDispatches -ne $case.Calls -or
+            ($case.ExpectedError -and ($problem -notlike $case.ExpectedError -or $null -ne $observed)) -or
+            (-not $case.ExpectedError -and ($problem -or $observed.sha256 -cne $original.sha256 -or $observed.sizeBytes -ne $original.sizeBytes)) -or
+            ($case.Mode -eq 'CandidateBefore' -and -not (Test-Path -LiteralPath $probe -PathType Leaf))) {
+            throw "Repair evidence fixture failed ($($case.Mode)): $problem"
+        }
+    }
+
+    # Actual opt-in surrounds the only repair call and existing clean/elevated guards remain earlier.
+    $call = $ast.Find({
+        param($node)
+        $node -is [System.Management.Automation.Language.CommandAst] -and
+            $node.GetCommandName() -eq 'Invoke-MsiMissingCliRepair'
+    }, $true)
+    $all = $ast.Extent.Text
+    $existingGuard = $all.IndexOf('Existing PaRuX install markers detected', [StringComparison]::Ordinal)
+    $repairOptIn = $all.IndexOf('if ($VerifyRepair) {', [StringComparison]::Ordinal)
+    $uninstall = $all.IndexOf('$msiResult.uninstall =', [StringComparison]::Ordinal)
+    if (-not $call -or $existingGuard -lt 0 -or $repairOptIn -lt $existingGuard -or
+        $call.Extent.StartOffset -lt $repairOptIn -or $uninstall -lt $call.Extent.EndOffset) {
+        throw 'Repair probe is not isolated inside the guarded optional lifecycle step.'
+    }
+    Write-Host "MSI repair evidence: $($repairCases.Count) inert cases and guarded dispatch check passed; no native repair was executed."
+} finally {
+    Remove-Item -LiteralPath $fixtureRoot -Recurse -Force
+}
