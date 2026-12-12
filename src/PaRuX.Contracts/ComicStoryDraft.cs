@@ -43,6 +43,19 @@ public sealed record ComicStoryDraft(string Title, string Narrative, string Cont
     internal const string LocalDiscussionTurn = "story-comic-discussion";
     internal static bool IsLocalStoryTurn(string? action) => action is LocalDraftTurn or LocalDiscussionTurn;
 
+    /// <summary>A portable plain-text brief, without Chat instructions or media metadata.</summary>
+    public string? BuildTextBrief(bool italian)
+    {
+        if (Panels is not { } panels || !IsValid(panels.Length)) return null;
+        var text = new System.Text.StringBuilder(Title).Append("\n\n").Append(Narrative)
+            .Append("\n\n").Append(italian ? "Continuità visiva: " : "Visual continuity: ").Append(Continuity);
+        foreach (var panel in panels)
+            text.Append("\n\n").Append(panel.Number.ToString(System.Globalization.CultureInfo.InvariantCulture))
+                .Append(". ").Append(panel.Caption).Append('\n')
+                .Append(italian ? "Descrizione immagine: " : "Image description: ").Append(panel.ImagePrompt);
+        return text.ToString();
+    }
+
     public bool IsValid(int count) =>
         count is >= 1 and <= MaximumPanels && Panels is not null && Panels.Length == count
         && ValidLine(Title, MaximumTitleLength) && ValidLine(Narrative, MaximumNarrativeLength) && ValidLine(Continuity, MaximumContinuityLength)

@@ -1578,6 +1578,38 @@ namespace PaRuX.Views
                 editPanel.Click += async (_, _) => await ShowComicPanelEditorAsync(message);
                 actions.Children.Add(editPanel);
 
+                Button copyBrief = BuildActionButton("\uE8C8", T("Copy comic brief", "Copia il riepilogo del fumetto"));
+                AutomationProperties.SetAutomationId(copyBrief, "Chat_CopyComicTextBrief");
+                copyBrief.Click += (_, _) =>
+                {
+                    if (ChatSession.Current.BuildCurrentComicTextBrief(message, ChatItalian) is not { } brief)
+                    {
+                        ShowTransientStatus(T("Open the current draft in this chat to copy its text.",
+                            "Apri la bozza corrente in questa chat per copiarne il testo."));
+                        return;
+                    }
+
+                    bool copied;
+                    try
+                    {
+                        var package = new DataPackage();
+                        package.SetText(brief);
+                        copied = Clipboard.SetContentWithOptions(package, new ClipboardContentOptions
+                        {
+                            IsAllowedInHistory = false,
+                            IsRoamable = false
+                        });
+                    }
+                    catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
+                    {
+                        copied = false;
+                    }
+                    ShowTransientStatus(copied
+                        ? T("Comic brief copied (text only).", "Riepilogo del fumetto copiato (solo testo).")
+                        : T("Could not copy the comic brief.", "Impossibile copiare il riepilogo del fumetto."));
+                };
+                actions.Children.Add(copyBrief);
+
                 if (LocalStoryboardRenderArchive.IsCanonicalId(message.CharacterStoryPromptEditId))
                 {
                     Button restore = BuildActionButton("\uE7A7", T("Restore previous draft text", "Ripristina il testo della bozza precedente"));

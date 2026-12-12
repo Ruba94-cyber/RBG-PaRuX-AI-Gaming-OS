@@ -42,6 +42,16 @@ public sealed partial class ChatSession
         return new(owner, target, draft, pin, image?.Id, digest);
     }
 
+    internal string? BuildCurrentComicTextBrief(ChatMessage target, bool italian)
+    {
+        lock (_persistGate)
+        {
+            // Build from the current structured draft, never from an old bubble's rendered content.
+            if (CaptureComicDraft(target) is null) return null;
+            return target.ComicStory?.BuildTextBrief(italian);
+        }
+    }
+
     internal bool TryBeginComicDiscussion(ChatMessage target)
     {
         if (CaptureComicDraft(target) is not { } captured) return false;
