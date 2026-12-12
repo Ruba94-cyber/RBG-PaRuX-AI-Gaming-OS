@@ -129,6 +129,8 @@ internal sealed partial class CandidateEvidenceService
             CandidateEvidenceLedger ledger = _ledger.Load();
             string ledgerDigest = CandidateUtilityProofDigest.Ledger(ledger);
             DateTime observed = _utcNow();
+            if (observed.Kind != DateTimeKind.Utc)
+                return CandidateMeasuredShortlistResult.Refuse("measurement_time_inconsistent");
             if (trending is not null && !trending.IsCurrent(observed))
                 return CandidateMeasuredShortlistResult.Refuse("not_current_trending_cohort");
             var subjects = new List<CandidateUtilityComparisonSubject>(identities.Count);
@@ -206,32 +208,39 @@ internal sealed partial class CandidateEvidenceService
                     || !fence.IsLiveExactModel(live.ModelPath, incumbent.LocalSha256)
                     || identities.Any(identity => !IsManagedFilePathCurrent(identity.ManagedFileName, identity.SizeBytes)
                         || !IsProvenanceSnapshotCurrent(identity) || !HasVerifiedPublisherPin(identity))
-                    || CandidateUtilityProofDigest.Ledger(_ledger.Load()) != ledgerDigest
                     || !scopeStillCurrent())
                     return CandidateMeasuredShortlistResult.Refuse("comparison_scope_changed");
                 if (identities.Skip(1).Any(identity => !IsStandardShortlistChallenger(identity)))
                     return CandidateMeasuredShortlistResult.Refuse("shortlist_requires_standard_candidate");
                 DateTime verifiedUtc = _utcNow();
-                if (routingRevision != _readRoutingRevision())
-                    return CandidateMeasuredShortlistResult.Refuse("comparison_scope_changed");
-                if (verifiedUtc < observed)
+                if (verifiedUtc.Kind != DateTimeKind.Utc || verifiedUtc < observed)
                     return CandidateMeasuredShortlistResult.Refuse("measurement_time_inconsistent");
                 if (trending is not null && !trending.IsCurrent(verifiedUtc))
                     return CandidateMeasuredShortlistResult.Refuse("trending_cohort_changed");
-                DateTimeOffset verified = verifiedUtc;
-                CandidateMeasuredShortlistItem[] ordered = rows.OrderByDescending(row => row.DecodeTokensPerSecond)
-                    .ThenBy(row => row.CandidateKey, StringComparer.Ordinal).ToArray();
-                var eligible = ordered.Where(row => row.MeetsPolicyMargin).ToArray();
-                // Raw throughput labels measurements only; a faster but lower-quality or slower
-                // completion sample never acquires authority. Ambiguity is explicit.
-                bool uniqueLeader = ordered[0].DecodeTokensPerSecond > ordered[1].DecodeTokensPerSecond;
-                string? review = eligible.Length == 1 && uniqueLeader && ordered[0] == eligible[0]
-                    ? eligible[0].CandidateKey : null;
-                string reason = review is not null ? "one_meets_policy_for_review"
-                    : !uniqueLeader ? "measured_throughput_tied"
-                    : eligible.Length > 1 ? "multiple_policy_qualified" : "no_unique_policy_qualified_leader";
-                return new(review is not null ? "ReviewOnly" : "NoWinner", reason, ordered, verified,
-                    profile.PerformanceWorkloadId, profile.PerformanceWorkloadVersion, review);
+                // Evidence writers do not take the metadata gate. Recheck the
+                // ledger after the scope and clock reads, while excluding a writer
+                // from the final point-in-time comparison result.
+                return CandidateEvidenceStore.TryWithGate<CandidateMeasuredShortlistResult>(() =>
+                {
+                    ct.ThrowIfCancellationRequested();
+                    if (CandidateUtilityProofDigest.Ledger(_ledger.Load()) != ledgerDigest
+                        || routingRevision != _readRoutingRevision())
+                        return CandidateMeasuredShortlistResult.Refuse("comparison_scope_changed");
+                    DateTimeOffset verified = verifiedUtc;
+                    CandidateMeasuredShortlistItem[] ordered = rows.OrderByDescending(row => row.DecodeTokensPerSecond)
+                        .ThenBy(row => row.CandidateKey, StringComparer.Ordinal).ToArray();
+                    var eligible = ordered.Where(row => row.MeetsPolicyMargin).ToArray();
+                    // Raw throughput labels measurements only; a faster but lower-quality or slower
+                    // completion sample never acquires authority. Ambiguity is explicit.
+                    bool uniqueLeader = ordered[0].DecodeTokensPerSecond > ordered[1].DecodeTokensPerSecond;
+                    string? review = eligible.Length == 1 && uniqueLeader && ordered[0] == eligible[0]
+                        ? eligible[0].CandidateKey : null;
+                    string reason = review is not null ? "one_meets_policy_for_review"
+                        : !uniqueLeader ? "measured_throughput_tied"
+                        : eligible.Length > 1 ? "multiple_policy_qualified" : "no_unique_policy_qualified_leader";
+                    return new(review is not null ? "ReviewOnly" : "NoWinner", reason, ordered, verified,
+                        profile.PerformanceWorkloadId, profile.PerformanceWorkloadVersion, review);
+                }) ?? CandidateMeasuredShortlistResult.Refuse("comparison_scope_changed");
             }
             finally { Monitor.Exit(CandidateEvidenceMetadataGate.SyncRoot); }
         }

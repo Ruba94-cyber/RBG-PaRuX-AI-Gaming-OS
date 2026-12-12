@@ -664,6 +664,10 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
     [InlineData("scope-changed", "NoWinner", "comparison_scope_changed")]
     [InlineData("planning-profile-changed", "NoWinner", "comparison_scope_changed")]
     [InlineData("final-profile-changed", "NoWinner", "comparison_scope_changed")]
+    [InlineData("final-scope-new-attempt", "NoWinner", "comparison_scope_changed")]
+    [InlineData("final-clock-new-attempt", "NoWinner", "comparison_scope_changed")]
+    [InlineData("initial-non-utc", "NoWinner", "measurement_time_inconsistent")]
+    [InlineData("final-non-utc", "NoWinner", "measurement_time_inconsistent")]
     [InlineData("future-speed", "NoWinner", "measurement_time_inconsistent")]
     [InlineData("clock-reversed", "NoWinner", "measurement_time_inconsistent")]
     [InlineData("uncensored", "NoWinner", "shortlist_requires_standard_candidate")]
@@ -797,8 +801,33 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
                     ? new string(challenger.LocalSha256[0] == '0' ? '1' : '0', 64) : challenger.LocalSha256,
                 challenger.SizeBytes + (scenario == "trending-size-changed" ? 1 : 0), "MIT")])
             : null;
+        void RecordNewPerformanceAttempt()
+        {
+            CandidatePerformanceEvidence newer = PerformanceWithDecode(challenger, 105);
+            newer.Environment = performance;
+            newer.RecordedUtc = Now;
+            newer.Completed = false;
+            newer.ExecutionStatus = "Failed";
+            _store.AddPerformance(newer);
+        }
+
+        if (scenario == "initial-non-utc")
+            _observationClock = DateTime.SpecifyKind(Now, DateTimeKind.Unspecified);
+        if (scenario == "final-clock-new-attempt")
+        {
+            int clockReads = 0;
+            _readObservationClock = () =>
+            {
+                if (++clockReads == 2) RecordNewPerformanceAttempt();
+                return Now;
+            };
+        }
+
         bool ScopeStillCurrent()
         {
+            if (scenario == "final-scope-new-attempt") RecordNewPerformanceAttempt();
+            if (scenario == "final-non-utc")
+                _observationClock = DateTime.SpecifyKind(Now, DateTimeKind.Unspecified);
             if (scenario == "final-profile-changed") _routingRevision++;
             if (scenario == "clock-reversed") _observationClock = Now.AddSeconds(-2);
             if (scenario == "trending-expired-at-verification") _observationClock = Now.AddTicks(1);
