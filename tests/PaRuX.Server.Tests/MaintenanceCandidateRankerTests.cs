@@ -55,17 +55,49 @@ public sealed class MaintenanceCandidateRankerTests
         Assert.Contains("better than the best installed", proposal.Reason);
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("aa")]
+    [InlineData("zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz")]
+    public void Maintenance_excludes_advisory_rows_without_an_exact_download_pin(string? digest)
+    {
+        ModelDiscoveryCandidate candidate = Candidate("candidate-coder.gguf", []);
+        candidate.DeclaredSha256 = digest;
+        Assert.Empty(Rank(candidate, Installed("already.gguf")));
+    }
+
+    [Fact]
+    public void Higher_ranked_hashless_rows_cannot_crowd_out_an_actionable_candidate()
+    {
+        var pinned = Candidate("pinned-coder.gguf", []);
+        pinned.Key = "z-pinned";
+        pinned.DiscoveryCohorts = ["popular"];
+        var observations = Enumerable.Range(0, MaintenanceCandidateRanker.MaxPerLaneCapability)
+            .Select(i =>
+            {
+                var observed = Candidate($"observation-coder-{i}.gguf", []);
+                observed.Key = $"observation-{i}";
+                observed.DeclaredSha256 = null;
+                return observed;
+            }).Append(pinned).ToArray();
+        var proposal = Assert.Single(Rank(observations, Installed("already.gguf")));
+        Assert.Equal(pinned.Key, proposal.Key);
+    }
+
     private static ModelDiscoveryCandidate Candidate(string file, List<string> tags) => new()
     {
         Key = "fixture", RepoId = "fixture/model", RepoFilePath = file,
-        Revision = new string('a', 40), DeclaredSizeBytes = 4 * GiB, LastSeenUtc = Now,
+        Revision = new string('a', 40), DeclaredSizeBytes = 4 * GiB, DeclaredSha256 = new string('a', 64), LastSeenUtc = Now,
         DeclaredTags = tags, DiscoveryCohorts = ["trending"]
     };
 
     private static ManagedModelInfo Installed(string file) => new() { FileName = file, SizeBytes = 4 * GiB };
 
     private static List<MaintenanceProposal> Rank(ModelDiscoveryCandidate candidate, ManagedModelInfo installed) =>
-        MaintenanceCandidateRanker.Rank([candidate], [installed], new()
+        Rank([candidate], installed);
+
+    private static List<MaintenanceProposal> Rank(IReadOnlyList<ModelDiscoveryCandidate> candidates, ManagedModelInfo installed) =>
+        MaintenanceCandidateRanker.Rank(candidates, [installed], new()
         {
             SystemRamBytes = 32 * GiB,
             Adapters = [new() { DedicatedVramBytes = 16 * GiB }]

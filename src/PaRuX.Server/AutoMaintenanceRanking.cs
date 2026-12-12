@@ -60,7 +60,9 @@ internal static class MaintenanceCandidateRanker
         {
             if (c.Disposition != "active" || c.IgnoredUtc is not null || c.LastSeenUtc != observedUtc) continue;
             if (alreadyProposed.TryGetValue(c.Key, out string? rev) && rev == c.Revision) continue;
-            if (c.DeclaredSizeBytes is not > 0) continue;
+            // Hashless observations remain visible in Discover, but exact Candidate
+            // downloads cannot use them. Do not spend a limited proposal slot on one.
+            if (c.DeclaredSizeBytes is not > 0 || !VerifiedDownload.IsValidSha256(c.DeclaredSha256)) continue;
             string file = Path.GetFileName(c.RepoFilePath);
             if (file.Contains("mmproj", StringComparison.OrdinalIgnoreCase)) continue;
 
