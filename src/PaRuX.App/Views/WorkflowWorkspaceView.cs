@@ -1509,6 +1509,21 @@ namespace PaRuX.Views
                 undoReplacement.Visibility = lastReplacement is null ? Visibility.Collapsed : Visibility.Visible;
             }
 
+            WorkflowStepEditor.DuplicatedStep? lastDuplicate = null;
+            var undoDuplicate = new Button
+            {
+                Content = new TextBlock { Text = T("Undo step duplication", "Annulla duplicazione passaggio"), TextWrapping = TextWrapping.Wrap },
+                Visibility = Visibility.Collapsed
+            };
+            AutomationProperties.SetAutomationId(undoDuplicate, "Workflows_UndoStepDuplication_Button");
+            void UpdateDuplicateUndo()
+            {
+                if (lastDuplicate is { } ticket && !ticket.CanUndo(steps))
+                    lastDuplicate = null;
+                undoDuplicate.IsEnabled = lastDuplicate is not null;
+                undoDuplicate.Visibility = lastDuplicate is null ? Visibility.Collapsed : Visibility.Visible;
+            }
+
             long editorRender = 0;
             void RenderSteps(int focusIndex = -1, int focusDirection = 0, bool focusPosition = false,
                 bool focusGoal = false, int focusDependency = -1)
@@ -1517,6 +1532,7 @@ namespace PaRuX.Views
                 cards.Children.Clear();
                 UpdateSpliceUndo();
                 UpdateReplacementUndo();
+                UpdateDuplicateUndo();
                 if (lastRemoval is { } ticket && !WorkflowStepEditor.MatchesRemovalDraft(steps, ticket))
                     lastRemoval = null;
                 undoRemove.IsEnabled = lastRemoval is not null;
@@ -1547,6 +1563,7 @@ namespace PaRuX.Views
                     void CheckInsertedDraft()
                     {
                         if (lastSplice?.Position == index) UpdateSpliceUndo();
+                        if (lastDuplicate?.Position == index) UpdateDuplicateUndo();
                     }
                     stepName.TextChanged += (_, _) => { step.Name = stepName.Text; CheckInsertedDraft(); };
                     goal.TextChanged += (_, _) => { step.Goal = goal.Text; CheckInsertedDraft(); };
@@ -1675,6 +1692,7 @@ namespace PaRuX.Views
                             {
                                 UpdateSpliceUndo();
                                 UpdateReplacementUndo();
+                                UpdateDuplicateUndo();
                                 var selected = step.DependsOnStepIndexes;
                                 if (!reviewedInputs.SequenceEqual(selected)) RefreshReplacementReview();
                                 order.Visibility = selected.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
@@ -1916,13 +1934,14 @@ namespace PaRuX.Views
                     AutomationProperties.SetName(duplicate, T("Duplicate step ", "Duplica il passaggio ") + (i + 1));
                     duplicate.Click += (_, _) =>
                     {
-                        if (index >= steps.Count || !ReferenceEquals(steps[index], step)) return;
-                        if (!WorkflowStepEditor.TryDuplicate(steps, index))
+                        if (rendered != editorRender || index >= steps.Count || !ReferenceEquals(steps[index], step)) return;
+                        if (WorkflowStepEditor.DuplicateWithUndo(steps, index) is not { } ticket)
                         {
                             error.Text = T("Cannot duplicate this step. Check the dependencies and the 64-step limit. No steps were changed.",
                                 "Impossibile duplicare il passaggio. Controlla le dipendenze e il limite di 64 passaggi. Nessun passaggio è stato modificato.");
                             return;
                         }
+                        lastDuplicate = ticket;
                         error.Text = T("Step duplicated at position ", "Passaggio duplicato in posizione ") + (index + 2) + ".";
                         RenderSteps(index + 1, focusGoal: true);
                     };
@@ -2042,6 +2061,21 @@ namespace PaRuX.Views
             }
 
             add.Click += (_, _) => InsertBlankAt(steps.Count);
+            undoDuplicate.Click += (_, _) =>
+            {
+                if (lastDuplicate is not { } ticket) return;
+                lastDuplicate = null;
+                if (!ticket.TryUndo(steps))
+                {
+                    UpdateDuplicateUndo();
+                    error.Text = T("The draft changed. No step was removed.",
+                        "La bozza è cambiata. Nessun passaggio è stato rimosso.");
+                    return;
+                }
+                error.Text = T("Duplicate removed from the draft. Other steps were kept.",
+                    "Duplicato rimosso dalla bozza. Gli altri passaggi sono rimasti invariati.");
+                RenderSteps(ticket.Position - 1, focusGoal: true);
+            };
             undoReplacement.Click += (_, _) =>
             {
                 if (lastReplacement is not { } ticket) return;
@@ -2142,6 +2176,7 @@ namespace PaRuX.Views
             panel.Children.Add(undoMove);
             panel.Children.Add(undoSplice);
             panel.Children.Add(undoReplacement);
+            panel.Children.Add(undoDuplicate);
             RenderSteps();
 
             var scroll = new ScrollViewer

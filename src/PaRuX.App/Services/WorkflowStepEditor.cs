@@ -531,6 +531,48 @@ internal static class WorkflowStepEditor
     internal static bool TryDuplicate(List<WorkflowStepTemplate> steps, int index) =>
         index >= 0 && index < steps.Count && TryInsert(steps, index + 1, duplicatePrevious: true);
 
+    internal sealed class DuplicatedStep
+    {
+        private readonly WorkflowStepTemplate[] _order;
+        private readonly WorkflowStepTemplate _copy;
+
+        internal DuplicatedStep(IReadOnlyList<WorkflowStepTemplate> steps, int position)
+        {
+            Position = position;
+            _order = steps.ToArray();
+            _copy = Copy(new[] { steps[position] })[0];
+        }
+
+        internal int Position { get; }
+
+        internal bool CanUndo(IReadOnlyList<WorkflowStepTemplate> steps)
+        {
+            if (!steps.SequenceEqual(_order, ReferenceEqualityComparer.Instance) || !HasCanonicalEdges(steps))
+                return false;
+
+            WorkflowStepTemplate duplicate = steps[Position];
+            return duplicate.Name == _copy.Name && duplicate.Goal == _copy.Goal && duplicate.Role == _copy.Role
+                && duplicate.DependsOnStepIndexes.SequenceEqual(_copy.DependsOnStepIndexes)
+                && DirectDependentIndexes(steps, Position).Count == 0;
+        }
+
+        internal bool TryUndo(List<WorkflowStepTemplate> steps)
+        {
+            if (!CanUndo(steps)) return false;
+            var survivors = steps.Where((_, position) => position != Position).ToArray();
+            // Build each list independently before touching the draft. Imported
+            // aliases cannot be shifted twice or change another object's edges.
+            var remapped = survivors.Select(card => card.DependsOnStepIndexes
+                .Select(index => index > Position ? index - 1 : index).ToList()).ToArray();
+            steps.RemoveAt(Position);
+            for (int i = 0; i < survivors.Length; i++) survivors[i].DependsOnStepIndexes = remapped[i];
+            return true;
+        }
+    }
+
+    internal static DuplicatedStep? DuplicateWithUndo(List<WorkflowStepTemplate> steps, int index) =>
+        TryDuplicate(steps, index) ? new DuplicatedStep(steps, index + 1) : null;
+
     private static bool TryInsert(List<WorkflowStepTemplate> steps, int position, bool duplicatePrevious)
     {
         if (steps.Count is < 1 or >= MaximumSteps || position < 0 || position > steps.Count)
