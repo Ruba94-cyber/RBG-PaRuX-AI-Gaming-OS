@@ -2267,6 +2267,7 @@ namespace PaRuX.Views
             var input = new TextBox { PlaceholderText = T("Optional {{input}} value", "Valore {{input}} facoltativo"), AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 90 };
             AutomationProperties.SetAutomationId(input, "Workflows_RunInput_TextBox");
             var message = new TextBlock { TextWrapping = TextWrapping.Wrap };
+            AutomationProperties.SetLiveSetting(message, AutomationLiveSetting.Polite);
             var content = new StackPanel { Spacing = 8 };
             var recoverable = new CheckBox { Content = T("Enable receipt check (requires a compatible local Core)",
                 "Abilita la verifica della ricevuta (richiede un Core locale compatibile)") };
@@ -2360,7 +2361,7 @@ namespace PaRuX.Views
             WorkflowQueueAttempt? submitted = null;
             bool busy = false;
             bool confirmed = false;
-            bool legacy = false;
+            string? legacyInput = null;
             bool checkingStep = false;
             long stepSelectionVersion = 0;
             bool OwnsReview() => !closed && !reviewToken.IsCancellationRequested && IsLoaded
@@ -2442,13 +2443,23 @@ namespace PaRuX.Views
                 }
             }
 
+            input.TextChanged += (_, _) =>
+            {
+                if (!busy && submitted is null) message.Text = string.Empty;
+            };
             dialog.PrimaryButtonClick += async (_, args) =>
             {
                 args.Cancel = true;
                 if (busy || submitted is not null || !OwnsReview()) return;
+                string reviewedInput = input.Text;
+                if (WorkflowStepEditor.ReviewRunInputIssue(workflow, reviewedInput, UiText.IsItalian) is { } issue)
+                {
+                    message.Text = issue;
+                    return;
+                }
                 if (recoverable.IsChecked != true)
                 {
-                    legacy = true;
+                    legacyInput = reviewedInput;
                     args.Cancel = false;
                     return;
                 }
@@ -2460,7 +2471,7 @@ namespace PaRuX.Views
                     return;
                 }
                 recoverable.IsEnabled = false;
-                submitted = new WorkflowQueueAttempt(workflowId, input.Text, stepCount);
+                submitted = new WorkflowQueueAttempt(workflowId, reviewedInput, stepCount);
                 // Cancel the automatic Primary close synchronously. Do not hold a
                 // dialog deferral while awaiting Core: Close remains available.
                 await SendAsync(check: false);
@@ -2487,13 +2498,13 @@ namespace PaRuX.Views
                 RetireReview();
                 Unloaded -= onUnloaded;
             }
-            if (resultOfDialog != ContentDialogResult.Primary || !legacy) return;
+            if (resultOfDialog != ContentDialogResult.Primary || legacyInput is null) return;
             bool OwnsLegacyStatus() => IsLoaded && Visibility == Visibility.Visible && ReferenceEquals(XamlRoot, reviewRoot);
             string unconfirmed = T("Queueing not confirmed. Check Core before starting another run to avoid duplicates.",
                 "Accodamento non confermato. Controlla Core prima di avviare un’altra esecuzione per evitare duplicati.");
             try
             {
-                WorkflowRunResult result = await WorkflowClient.Current.RunAsync(workflowId, input.Text, CancellationToken.None);
+                WorkflowRunResult result = await WorkflowClient.Current.RunAsync(workflowId, legacyInput, CancellationToken.None);
                 if (!OwnsLegacyStatus()) return;
                 _status.Text = WorkflowStepEditor.ConfirmsLegacyQueue(workflowId, stepCount, result)
                     ? T($"Core confirmed {stepCount} tasks were queued, not that they ran.",

@@ -172,6 +172,47 @@ internal static class WorkflowStepEditor
         catch (System.IO.InvalidDataException) { return null; }
     }
 
+    // Preflight the complete saved graph, not just the selected preview. Core
+    // remains authoritative for role eligibility, queue admission and receipts.
+    internal static string? ReviewRunInputIssue(WorkflowDto workflow, string? runInput, bool italian)
+    {
+        if (workflow.Steps is not { Count: > 0 and <= MaximumSteps } steps)
+            return italian ? "Il workflow salvato contiene passaggi non validi."
+                : "The saved workflow contains invalid steps.";
+
+        string input;
+        try { input = WorkflowRunExpansion.NormalizeInput(runInput); }
+        catch (System.IO.InvalidDataException)
+        {
+            return italian ? "L’input supera il limite consentito."
+                : "The input exceeds the allowed length.";
+        }
+
+        for (int i = 0; i < steps.Count; i++)
+        {
+            if (steps[i] is not { Goal: { Length: <= MaximumGoalCharacters } goal } ||
+                string.IsNullOrWhiteSpace(goal))
+                return italian ? $"L’obiettivo salvato del passaggio {i + 1} non è valido."
+                    : $"Step {i + 1} has an invalid saved goal.";
+
+            try
+            {
+                if (!string.IsNullOrWhiteSpace(WorkflowRunExpansion.ExpandGoal(goal, input)))
+                    continue;
+            }
+            catch (System.IO.InvalidDataException)
+            {
+                return italian ? $"L’obiettivo del passaggio {i + 1} è troppo lungo dopo l’espansione."
+                    : $"Step {i + 1} has a goal that is too long after expansion.";
+            }
+
+            return italian ? $"L’obiettivo del passaggio {i + 1} è vuoto dopo l’espansione."
+                : $"Step {i + 1} has an empty goal after expansion.";
+        }
+
+        return null;
+    }
+
     // A parseable success response is not enough to confirm the submitted revision.
     internal static bool ConfirmsSavedVersion(CreateWorkflowRequest submitted, WorkflowDto? previous, WorkflowDto? receipt)
     {
