@@ -203,7 +203,7 @@ namespace PaRuX.Views
             try
             {
                 ModelHardwareFitEstimate estimate = ModelHardwareFitEstimator.Estimate(model.SizeBytes, _pickerHardware);
-                return ModelDiscoverPolicy.FitFromEstimate(estimate, _pickerHardware.GpuDetected);
+                return ModelDiscoverPolicy.FitFromEstimate(estimate);
             }
             catch { return DiscoverFit.Unknown; }
         }

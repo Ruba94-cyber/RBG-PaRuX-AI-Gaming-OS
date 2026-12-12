@@ -444,11 +444,11 @@ public sealed class ModelDiscoverPolicyTests
     [InlineData(ModelHardwareFitTier.NotRecommended, true, DiscoverFit.TooBig)]
     [InlineData(ModelHardwareFitTier.Unknown, true, DiscoverFit.Unknown)]
     public void Fit_badge_follows_the_shared_estimator_tier(ModelHardwareFitTier tier, bool gpu, DiscoverFit expected) =>
-        Assert.Equal(expected, ModelDiscoverPolicy.FitFromEstimate(new ModelHardwareFitEstimate { Tier = tier }, gpu));
+        Assert.Equal(expected, ModelDiscoverPolicy.FitFromEstimate(new ModelHardwareFitEstimate { Tier = tier, PreferredGpuMemoryLimitBytes = gpu ? GiB : 0 }));
 
     [Fact]
     public void Missing_estimate_is_unknown_not_a_guess() =>
-        Assert.Equal(DiscoverFit.Unknown, ModelDiscoverPolicy.FitFromEstimate(null, true));
+        Assert.Equal(DiscoverFit.Unknown, ModelDiscoverPolicy.FitFromEstimate(null));
 
     [Fact]
     public void Real_estimator_on_a_16GB_card_says_small_model_fast_and_huge_model_too_big()
@@ -459,9 +459,49 @@ public sealed class ModelDiscoverPolicyTests
             GpuAdapters = new List<GpuAdapterStatus> { new() { Index = 0, Name = "Test GPU", DedicatedVideoMemoryBytes = 16 * GiB } }
         };
         Assert.Equal(DiscoverFit.RunsFast,
-            ModelDiscoverPolicy.FitFromEstimate(ModelHardwareFitEstimator.Estimate(2 * GiB, hw), true));
+            ModelDiscoverPolicy.FitFromEstimate(ModelHardwareFitEstimator.Estimate(2 * GiB, hw)));
         Assert.Equal(DiscoverFit.TooBig,
-            ModelDiscoverPolicy.FitFromEstimate(ModelHardwareFitEstimator.Estimate(200 * GiB, hw), true));
+            ModelDiscoverPolicy.FitFromEstimate(ModelHardwareFitEstimator.Estimate(200 * GiB, hw)));
+    }
+
+    [Theory]
+    [InlineData("amd")]
+    [InlineData("intel")]
+    public void Normalized_shared_memory_backend_can_offload_without_legacy_gpu_flag(string vendor)
+    {
+        var hardware = new RuntimeManagerHardwareStatus
+        {
+            RamTotalBytes = 32 * GiB,
+            GpuDetected = false,
+            AcceleratorProfile = new RuntimeAcceleratorProfile
+            {
+                Vendor = vendor, GpuPresent = true, AcceleratorEligible = true,
+                SharedMemoryPrimary = true, SharedSystemMemoryLimitBytes = 8 * GiB,
+                UsableSystemRamBytes = 24 * GiB
+            }
+        };
+        var estimate = ModelHardwareFitEstimator.Estimate(12 * GiB, hardware);
+        Assert.Equal(ModelHardwareFitTier.PartialOffload, estimate.Tier);
+        Assert.True(estimate.UsesSharedSystemMemory);
+        Assert.Equal(DiscoverFit.NeedsOffload, ModelDiscoverPolicy.FitFromEstimate(estimate));
+    }
+
+    [Fact]
+    public void Physically_detected_gpu_without_an_eligible_backend_gets_a_CPU_only_badge()
+    {
+        var hardware = new RuntimeManagerHardwareStatus
+        {
+            RamTotalBytes = 32 * GiB,
+            GpuDetected = true, VramTotalMib = 16384,
+            AcceleratorProfile = new RuntimeAcceleratorProfile
+            {
+                Vendor = "nvidia", GpuPresent = true, AcceleratorEligible = false,
+                DedicatedVideoMemoryBytes = 16 * GiB, UsableSystemRamBytes = 24 * GiB
+            }
+        };
+        var estimate = ModelHardwareFitEstimator.Estimate(12 * GiB, hardware);
+        Assert.Equal(ModelHardwareFitTier.PartialOffload, estimate.Tier);
+        Assert.Equal(DiscoverFit.CpuOnly, ModelDiscoverPolicy.FitFromEstimate(estimate));
     }
 
     [Theory]

@@ -201,12 +201,18 @@ namespace PaRuX.Services
             else
             {
                 // Compatibility with older Core builds and existing offline callers.
-                preferred = adapters.FirstOrDefault();
+                // An older Core may describe a UMA reservation as dedicated DXGI
+                // memory without establishing a runnable shared-memory backend.
+                preferred = adapters.FirstOrDefault(adapter => !GpuMemoryTopology.IsSharedMemoryPrimary(adapter));
                 preferredBytes = preferred?.DedicatedVideoMemoryBytes ?? 0;
             }
 
             // Older/NVIDIA-only hosts may have a valid CUDA total even if DXGI inventory failed.
-            if (accelerator == null && preferredBytes <= 0 && hardware.GpuDetected && hardware.VramTotalMib > 0)
+            // Do not override a completed, coherent inventory that ruled out
+            // an independent accelerator; its UMA reservation may also appear here.
+            bool completeInventory = hardware.GpuInventoryAvailable && string.IsNullOrEmpty(hardware.GpuInventoryError);
+            if (accelerator == null && preferredBytes <= 0 && !completeInventory
+                && hardware.GpuDetected && hardware.VramTotalMib > 0)
             {
                 preferredBytes = hardware.VramTotalMib * MiB;
             }

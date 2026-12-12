@@ -184,6 +184,38 @@ public sealed class ModelHardwareFitEstimatorTests
         Assert.Contains("CPU", estimate.Summary, StringComparison.OrdinalIgnoreCase);
     }
 
+    [Theory]
+    [InlineData(0x1002u)]
+    [InlineData(0x8086u)]
+    public void Completed_legacy_UMA_inventory_does_not_count_a_reserved_or_legacy_reported_pool_as_dedicated(uint vendor)
+    {
+        var hardware = Hardware(16, 2);
+        hardware.GpuAdapters[0].VendorId = vendor;
+        hardware.GpuAdapters[0].SharedSystemMemoryBytes = 8 * GiB;
+
+        var small = ModelHardwareFitEstimator.Estimate(GiB, hardware);
+        Assert.Equal(ModelHardwareFitTier.PartialOffload, small.Tier);
+        Assert.Equal(0, small.PreferredGpuMemoryLimitBytes);
+        Assert.Equal(0, small.PreferredGpuDedicatedBytes);
+        Assert.Equal(0, small.TotalDedicatedGpuBytes);
+
+        var aboveHostRam = ModelHardwareFitEstimator.Estimate(7 * GiB, hardware);
+        Assert.Equal(ModelHardwareFitTier.NotRecommended, aboveHostRam.Tier);
+    }
+
+    [Fact]
+    public void Legacy_CUDA_total_can_still_help_when_gpu_inventory_is_unavailable()
+    {
+        var hardware = Hardware(16);
+        hardware.GpuInventoryAvailable = false;
+        hardware.GpuDetected = true;
+        hardware.VramTotalMib = 8192;
+
+        var fit = ModelHardwareFitEstimator.Estimate(4 * GiB, hardware);
+        Assert.Equal(ModelHardwareFitTier.ExcellentFullGpu, fit.Tier);
+        Assert.Equal(8 * GiB, fit.PreferredGpuDedicatedBytes);
+    }
+
     [Fact]
     public void Shared_memory_accelerator_uses_the_normalized_profile_without_double_counting_RAM()
     {

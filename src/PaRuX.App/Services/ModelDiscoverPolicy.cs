@@ -237,7 +237,7 @@ public static class ModelDiscoverPolicy
 
     public static string TaskAutomationId(DiscoverTask task) => "ModelHub_Discover_Filter_" + task;
 
-    public static DiscoverFit FitFromEstimate(ModelHardwareFitEstimate? estimate, bool gpuUsable)
+    public static DiscoverFit FitFromEstimate(ModelHardwareFitEstimate? estimate)
     {
         if (estimate == null) return DiscoverFit.Unknown;
         return estimate.Tier switch
@@ -245,7 +245,9 @@ public static class ModelDiscoverPolicy
             ModelHardwareFitTier.ExcellentFullGpu => DiscoverFit.RunsFast,
             ModelHardwareFitTier.FullGpuLikely => DiscoverFit.FitsGpu,
             ModelHardwareFitTier.PartialOffload or ModelHardwareFitTier.MultiGpuSplitPossible =>
-                gpuUsable ? DiscoverFit.NeedsOffload : DiscoverFit.CpuOnly,
+                // The estimate and badge must use the same selected backend.
+                // Legacy GpuDetected can be true for unusable hardware or miss AMD/Intel.
+                estimate.PreferredGpuMemoryLimitBytes > 0 ? DiscoverFit.NeedsOffload : DiscoverFit.CpuOnly,
             ModelHardwareFitTier.NotRecommended => DiscoverFit.TooBig,
             _ => DiscoverFit.Unknown
         };

@@ -155,12 +155,10 @@ namespace PaRuX.Views
 
         // ---- Data -> entries -------------------------------------------------------------------------------------------
 
-        private bool DiscoverGpuUsable => _hardware?.GpuDetected == true;
-
         private DiscoverFit DiscoverFitFor(long sizeBytes)
         {
             if (sizeBytes <= 0 || _hardware == null) return DiscoverFit.Unknown;
-            try { return ModelDiscoverPolicy.FitFromEstimate(ModelHardwareFitEstimator.Estimate(sizeBytes, _hardware), DiscoverGpuUsable); }
+            try { return ModelDiscoverPolicy.FitFromEstimate(ModelHardwareFitEstimator.Estimate(sizeBytes, _hardware)); }
             catch { return DiscoverFit.Unknown; }
         }
 
