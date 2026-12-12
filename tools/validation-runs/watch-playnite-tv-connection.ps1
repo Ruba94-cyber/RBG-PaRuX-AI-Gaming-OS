@@ -6,7 +6,8 @@ param(
     [switch]$ConfiguredForTest,
     [ValidateSet('HotPlug', 'PaRuXStartup')]
     [string]$Scenario = 'HotPlug',
-    [string]$StartupDisplayDevice
+    [string]$StartupDisplayDevice,
+    [string]$ExpectedRemovedDisplay
 )
 
 Set-StrictMode -Version Latest
@@ -36,6 +37,13 @@ if ($Scenario -eq 'PaRuXStartup') {
     $report.windowsBootAndControllerAcceptance = 'NOT RUN'
 }
 
+$expectsRemoval = $PSBoundParameters.ContainsKey('ExpectedRemovedDisplay')
+if ($Scenario -eq 'HotPlug' -and $expectsRemoval) {
+    $report.schema = 2
+    $report.scenario = 'selected-tv-attachment-with-companion-removal-observation'
+    $report.expectedRemovalObserved = $false
+}
+
 function Complete-Observation([string]$Status, [string]$Reason, [int]$ExitCode) {
     $report.status = $Status
     $report.reason = $Reason
@@ -48,6 +56,10 @@ if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT -or -not [Enviro
 }
 if ($Scenario -eq 'PaRuXStartup' -and $StartupDisplayDevice -notmatch '^\\\\\.\\DISPLAY[1-9][0-9]{0,2}$') {
     Complete-Observation 'NOT RUN' 'exact-active-windows-display-alias-required' 2
+}
+if ($expectsRemoval -and ($Scenario -ne 'HotPlug' -or
+    $ExpectedRemovedDisplay -notmatch '^\\\\\.\\DISPLAY[1-9][0-9]{0,2}$')) {
+    Complete-Observation 'NOT RUN' 'expected-removal-requires-exact-hotplug-display-alias' 2
 }
 if (-not $ConfiguredForTest) {
     if ($Scenario -eq 'PaRuXStartup') {
@@ -138,13 +150,15 @@ public static class ParuxPlayniteTvObservation
 
     $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
     if ($session -le 0) { Complete-Observation 'NOT RUN' 'native-windows-interactive-session-required' 2 }
+    . (Join-Path $PSScriptRoot 'playnite-tv-startup-observation-policy.ps1')
+    function Get-ObservedPaRuX {
+        @(Get-Process -Name 'PaRuX' -ErrorAction SilentlyContinue) |
+            Where-Object { $_.SessionId -eq $session }
+    }
+    function Get-ObservedProcessIdentity($Process) {
+        "$($Process.Id):$($Process.StartTime.ToUniversalTime().Ticks)"
+    }
     if ($Scenario -eq 'PaRuXStartup') {
-        . (Join-Path $PSScriptRoot 'playnite-tv-startup-observation-policy.ps1')
-        function Get-ObservedPaRuX {
-            @(Get-Process -Name 'PaRuX' -ErrorAction SilentlyContinue) |
-                Where-Object { $_.SessionId -eq $session }
-        }
-
         $startupBaseline = @([ParuxPlayniteTvObservation]::ActiveMonitors())
         if ($StartupDisplayDevice -notin $startupBaseline -or @(Get-ObservedPaRuX).Count -ne 0 -or @(Get-ObservedPlaynite).Count -ne 0) {
             Complete-Observation 'NOT RUN' 'connected-target-and-no-existing-parux-or-playnite-required' 2
@@ -197,22 +211,33 @@ public static class ParuxPlayniteTvObservation
         }
     }
 
-    if (@(Get-Process -Name 'PaRuX' -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $session }).Count -ne 1) {
+    $baselinePaRuX = @(Get-ObservedPaRuX)
+    if ($baselinePaRuX.Count -ne 1) {
         Complete-Observation 'NOT RUN' 'one-parux-desktop-in-current-session-required' 2
     }
+    $paruxIdentity = Get-ObservedProcessIdentity $baselinePaRuX[0]
     $monitors = @([ParuxPlayniteTvObservation]::ActiveMonitors())
+    if ($expectsRemoval -and $ExpectedRemovedDisplay -notin $monitors) {
+        Complete-Observation 'NOT RUN' 'expected-removal-display-not-in-baseline' 2
+    }
     if ($monitors.Count -eq 0 -or @(Get-ObservedPlaynite).Count -ne 0) {
         Complete-Observation 'NOT RUN' 'existing-monitor-and-no-running-playnite-required' 2
     }
     Start-Sleep -Milliseconds 250
-    if (@(Compare-Object $monitors @([ParuxPlayniteTvObservation]::ActiveMonitors())).Count -ne 0 -or
+    $currentPaRuX = @(Get-ObservedPaRuX)
+    if ($currentPaRuX.Count -ne 1 -or (Get-ObservedProcessIdentity $currentPaRuX[0]) -cne $paruxIdentity -or
+        @(Compare-Object $monitors @([ParuxPlayniteTvObservation]::ActiveMonitors())).Count -ne 0 -or
         @(Get-ObservedPlaynite).Count -ne 0) {
         Complete-Observation 'NOT RUN' 'baseline-not-stable' 2
     }
 
-    Write-Information 'ARMED. Connect or turn on the selected TV now. Do not open Playnite manually.' -InformationAction Continue
+    if ($expectsRemoval) {
+        Write-Information 'ARMED. Connect the selected TV and disconnect only the reviewed companion display in the same burst. Do not open Playnite manually.' -InformationAction Continue
+    } else {
+        Write-Information 'ARMED. Connect or turn on the selected TV now. Do not open Playnite manually.' -InformationAction Continue
+    }
     $clock = [Diagnostics.Stopwatch]::StartNew()
-    $tv = $null
+    $topology = New-PlayniteTvHotPlugTopology
     $sameProcess = $null
     $matchSince = $null
     while ($clock.Elapsed.TotalSeconds -lt $TimeoutSeconds) {
@@ -221,13 +246,17 @@ public static class ParuxPlayniteTvObservation
         $added = @($samples | Where-Object { $_ -notin $monitors })
         $removed = @($monitors | Where-Object { $_ -notin $samples })
         $processes = @(Get-ObservedPlaynite)
-        if ($added.Count -gt 1 -or $removed.Count -gt 0 -or ($null -ne $tv -and ($added.Count -ne 1 -or $added[0] -ne $tv))) {
-            Complete-Observation 'NOT RUN' 'target-display-observation-ambiguous' 2
+        $currentPaRuX = @(Get-ObservedPaRuX)
+        if ($currentPaRuX.Count -ne 1 -or (Get-ObservedProcessIdentity $currentPaRuX[0]) -cne $paruxIdentity) {
+            Complete-Observation 'NOT RUN' 'parux-hotplug-identity-changed' 2
         }
-        if ($added.Count -eq 1) {
-            $tv = $added[0]
-            $report.newMonitorObserved = $true
-        }
+        $elapsed = $clock.Elapsed.TotalSeconds
+        if ($elapsed -ge $TimeoutSeconds) { break }
+        $topologyFailure = Update-PlayniteTvHotPlugTopology $topology $added $removed $ExpectedRemovedDisplay $elapsed
+        if ($topologyFailure) { Complete-Observation 'NOT RUN' $topologyFailure 2 }
+        $tv = $topology.target
+        $report.newMonitorObserved = $null -ne $tv
+        if ($expectsRemoval) { $report.expectedRemovalObserved = $topology.expectedRemovalObserved }
         if ($processes.Count -gt 0 -and $null -eq $tv) {
             Complete-Observation 'NOT RUN' 'playnite-appeared-before-new-monitor-observation' 2
         }
@@ -248,14 +277,19 @@ public static class ParuxPlayniteTvObservation
         $sameProcess = $identity
         $where = [ParuxPlayniteTvObservation]::WindowMonitor($process.MainWindowHandle, [uint32]$process.Id)
         $report.visibleWindowOnNewMonitor = $where -eq $tv
-        if (-not $report.visibleWindowOnNewMonitor) { $matchSince = $null; continue }
-        if ($null -eq $matchSince) { $matchSince = $clock.Elapsed.TotalSeconds }
-        if ($clock.Elapsed.TotalSeconds - $matchSince -ge 3) {
+        if (-not $report.visibleWindowOnNewMonitor -or ($expectsRemoval -and -not $topology.expectedRemovalObserved)) {
+            $matchSince = $null; continue
+        }
+        if ($null -eq $matchSince) { $matchSince = $elapsed }
+        if ($elapsed - $matchSince -ge 3) {
             Complete-Observation 'PASS' 'one-fullscreen-process-with-visible-window-on-new-monitor' 0
         }
     }
 
     if (-not $report.newMonitorObserved) { Complete-Observation 'NOT RUN' 'no-new-monitor-was-observed' 2 }
+    if ($expectsRemoval -and -not $topology.expectedRemovalObserved) {
+        Complete-Observation 'NOT RUN' 'reviewed-companion-removal-not-observed' 2
+    }
     if (-not $report.fullscreenProcessObserved) { Complete-Observation 'FAIL' 'no-fullscreen-process-within-time-limit' 1 }
     Complete-Observation 'FAIL' 'fullscreen-window-placement-not-confirmed' 1
 }

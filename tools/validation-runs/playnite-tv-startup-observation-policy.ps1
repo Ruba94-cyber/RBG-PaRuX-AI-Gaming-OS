@@ -60,3 +60,29 @@ function Update-PlayniteTvStartupObservation {
     else { $State.placementSince = $null }
     if ($Deadline) { return 'FAIL:fullscreen-placement-not-confirmed-after-parux-startup' }
 }
+
+# Only an explicitly reviewed baseline alias may leave during a HotPlug run.
+# An alias is an observation, not proof of a physical monitor's stable identity.
+function New-PlayniteTvHotPlugTopology {
+    @{ target = $null; expectedRemovalObserved = $false; transitionSince = $null }
+}
+
+function Update-PlayniteTvHotPlugTopology {
+    param([hashtable]$State, [string[]]$Added, [string[]]$Removed, [string]$ExpectedRemovedDisplay, [double]$Seconds)
+    if ($Added.Count -gt 1 -or $Removed.Count -gt 1 -or
+        ($Removed.Count -eq 1 -and $Removed[0] -ine $ExpectedRemovedDisplay) -or
+        ($State.expectedRemovalObserved -and $Removed.Count -eq 0) -or
+        ($null -ne $State.target -and ($Added.Count -ne 1 -or $Added[0] -ine $State.target))) {
+        return 'target-display-observation-ambiguous'
+    }
+    if ($ExpectedRemovedDisplay -and -not ($State.expectedRemovalObserved -and $null -ne $State.target)) {
+        if ($null -eq $State.transitionSince -and ($Added.Count -eq 1 -or $Removed.Count -eq 1)) {
+            $State.transitionSince = $Seconds
+        }
+        if ($null -ne $State.transitionSince -and $Seconds - $State.transitionSince -gt 3) {
+            return 'reviewed-display-transitions-not-in-same-burst'
+        }
+    }
+    if ($Removed.Count -eq 1) { $State.expectedRemovalObserved = $true }
+    if ($Added.Count -eq 1) { $State.target = $Added[0] }
+}

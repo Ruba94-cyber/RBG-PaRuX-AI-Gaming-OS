@@ -80,3 +80,29 @@ Check-Variant 'Playnite starts in desktop mode' 'FAIL:unexpected-playnite-mode-o
 Check-Variant 'Competing Playnite instance' 'FAIL:unexpected-playnite-mode-or-duplicate' @{ PlayniteCount = 2 }
 Check-Variant 'Playnite restarts before confirmation' 'FAIL:fullscreen-process-changed-during-observation' @{ PlayniteIdentity = 'f2' } -AfterObservation
 Check-Variant 'Playnite exits before confirmation' 'FAIL:fullscreen-exited-before-placement-confirmation' @{ PlayniteCount = 0 } -AfterObservation
+
+$companion = '\\.\DISPLAY5'
+$target = '\\.\DISPLAY6'
+$wrong = '\\.\DISPLAY7'
+$topology = New-PlayniteTvHotPlugTopology
+Assert-Result 'A removal without an explicit companion remains ambiguous' (Update-PlayniteTvHotPlugTopology $topology @($target) @($companion) '' 1) 'target-display-observation-ambiguous'
+$topology = New-PlayniteTvHotPlugTopology
+Assert-Result 'Companion removal can arrive first' (Update-PlayniteTvHotPlugTopology $topology @() @($companion) $companion 1) $null
+Assert-Result 'Companion removal does not invent a target' $topology.target $null
+Assert-Result 'Exact same-burst boundary accepts the TV addition' (Update-PlayniteTvHotPlugTopology $topology @($target) @($companion) $companion 4) $null
+Assert-Result 'Both topology observations are recorded' ($topology.expectedRemovalObserved -and $topology.target -ceq $target) $true
+Assert-Result 'Companion returning retires the run' (Update-PlayniteTvHotPlugTopology $topology @($target) @() $companion 5) 'target-display-observation-ambiguous'
+$topology = New-PlayniteTvHotPlugTopology
+Assert-Result 'TV addition can arrive first' (Update-PlayniteTvHotPlugTopology $topology @($target) @() $companion 1) $null
+Assert-Result 'Addition alone is not compound topology evidence' $topology.expectedRemovalObserved $false
+Assert-Result 'Late companion removal cannot qualify' (Update-PlayniteTvHotPlugTopology $topology @($target) @($companion) $companion 5) 'reviewed-display-transitions-not-in-same-burst'
+$topology = New-PlayniteTvHotPlugTopology
+Assert-Result 'Other removed monitors are ambiguous' (Update-PlayniteTvHotPlugTopology $topology @($target) @($wrong) $companion 1) 'target-display-observation-ambiguous'
+Assert-Result 'Extra TV additions are ambiguous' (Update-PlayniteTvHotPlugTopology $topology @($target,$wrong) @($companion) $companion 1) 'target-display-observation-ambiguous'
+$source = $observerAst.Extent.Text
+Assert-Result 'Expected companion removal uses the same exact Windows alias constraint' (
+    $source.Contains('$ExpectedRemovedDisplay -notmatch ' + "'" + $aliasPattern + "'")) $true
+Assert-Result 'HotPlug requires the original PaRuX instance throughout observation' (
+    $source.Contains("Get-ObservedProcessIdentity " + '$currentPaRuX[0]') -and $source.Contains('parux-hotplug-identity-changed')) $true
+Assert-Result 'Window dwell requires the expected companion observation' (
+    $source.Contains('or ($expectsRemoval -and -not $topology.expectedRemovalObserved)')) $true

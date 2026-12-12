@@ -287,6 +287,13 @@ configures PaRuX, Playnite, games or displays.
   PaRuX; select the output in Playnite. With the TV disconnected, run
   `pwsh -File tools/validation-runs/watch-playnite-tv-connection.ps1 -ConfiguredForTest`.
   At **ARMED**, connect the TV without manually starting Playnite.
+  For the compound hot-plug trial, add `-ExpectedRemovedDisplay '\\.\DISPLAY5'`
+  using the exact alias of the other, currently connected display. At **ARMED**,
+  connect the selected TV and disconnect only that companion. Both observations
+  must occur within three seconds of one another. The same PaRuX instance must
+  remain present, and window placement must then stay on the new display for
+  three seconds. Display aliases and passive process observations do not prove
+  physical identity or automatic launch attribution.
 - **PaRuX startup:** With the TV active, note its current Windows display alias
   from its PaRuX Console / TV display card (it can change between sessions).
   Choose the output in Playnite and enable the chosen-TV startup option in
