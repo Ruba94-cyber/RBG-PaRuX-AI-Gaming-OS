@@ -1494,6 +1494,21 @@ namespace PaRuX.Views
                 undoSplice.Visibility = lastSplice is null ? Visibility.Collapsed : Visibility.Visible;
             }
 
+            WorkflowStepEditor.ReplacedInput? lastReplacement = null;
+            var undoReplacement = new Button
+            {
+                Content = new TextBlock { Text = T("Undo input replacement", "Annulla sostituzione input"), TextWrapping = TextWrapping.Wrap },
+                Visibility = Visibility.Collapsed
+            };
+            AutomationProperties.SetAutomationId(undoReplacement, "Workflows_UndoInputReplacement_Button");
+            void UpdateReplacementUndo()
+            {
+                if (lastReplacement is { } ticket && !ticket.Matches(steps))
+                    lastReplacement = null;
+                undoReplacement.IsEnabled = lastReplacement is not null;
+                undoReplacement.Visibility = lastReplacement is null ? Visibility.Collapsed : Visibility.Visible;
+            }
+
             long editorRender = 0;
             void RenderSteps(int focusIndex = -1, int focusDirection = 0, bool focusPosition = false,
                 bool focusGoal = false, int focusDependency = -1)
@@ -1501,6 +1516,7 @@ namespace PaRuX.Views
                 long rendered = ++editorRender;
                 cards.Children.Clear();
                 UpdateSpliceUndo();
+                UpdateReplacementUndo();
                 if (lastRemoval is { } ticket && !WorkflowStepEditor.MatchesRemovalDraft(steps, ticket))
                     lastRemoval = null;
                 undoRemove.IsEnabled = lastRemoval is not null;
@@ -1637,14 +1653,15 @@ namespace PaRuX.Views
                                     || originalInput.SelectedItem is not ComboBoxItem { Tag: ValueTuple<int, WorkflowStepTemplate> oldInput }
                                     || substituteInput.SelectedItem is not ComboBoxItem { Tag: ValueTuple<int, WorkflowStepTemplate> newInput })
                                     return;
-                                if (!WorkflowStepEditor.TryReplaceDependency(steps, index, oldInput.Item1, newInput.Item1,
-                                    step, oldInput.Item2, newInput.Item2, reviewedInputs))
+                                if (WorkflowStepEditor.TryReplaceDependencyWithUndo(steps, index, oldInput.Item1, newInput.Item1,
+                                    step, oldInput.Item2, newInput.Item2, reviewedInputs) is not { } replaced)
                                 {
                                     error.Text = T("The reviewed inputs changed. No dependency was changed.",
                                         "Gli input verificati sono cambiati. Nessuna dipendenza è stata modificata.");
                                     RefreshReplacementReview();
                                     return;
                                 }
+                                lastReplacement = replaced;
                                 error.Text = T("Input replaced at the same priority in the draft.",
                                     "Input sostituito nella bozza mantenendo la priorità.");
                                 RenderSteps(index, focusDependency: newInput.Item1);
@@ -1655,6 +1672,7 @@ namespace PaRuX.Views
                             void UpdatePriorityActions()
                             {
                                 UpdateSpliceUndo();
+                                UpdateReplacementUndo();
                                 var selected = step.DependsOnStepIndexes;
                                 if (!reviewedInputs.SequenceEqual(selected)) RefreshReplacementReview();
                                 order.Visibility = selected.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
@@ -1984,6 +2002,21 @@ namespace PaRuX.Views
             }
 
             add.Click += (_, _) => InsertBlankAt(steps.Count);
+            undoReplacement.Click += (_, _) =>
+            {
+                if (lastReplacement is not { } ticket) return;
+                lastReplacement = null;
+                if (!ticket.TryUndo(steps))
+                {
+                    UpdateReplacementUndo();
+                    error.Text = T("The draft changed. No input was restored.",
+                        "La bozza è cambiata. Nessun input è stato ripristinato.");
+                    return;
+                }
+                error.Text = T("Original input restored at the same priority in the draft.",
+                    "Input originale ripristinato nella bozza mantenendo la priorità.");
+                RenderSteps(ticket.Consumer, focusDependency: ticket.Original);
+            };
             undoSplice.Click += (_, _) =>
             {
                 if (lastSplice is not { } splice) return;
@@ -2068,6 +2101,7 @@ namespace PaRuX.Views
             panel.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { add, undoRemove } });
             panel.Children.Add(undoMove);
             panel.Children.Add(undoSplice);
+            panel.Children.Add(undoReplacement);
             RenderSteps();
 
             var scroll = new ScrollViewer

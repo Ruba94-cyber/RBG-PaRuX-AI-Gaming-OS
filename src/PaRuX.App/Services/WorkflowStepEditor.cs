@@ -352,6 +352,45 @@ internal static class WorkflowStepEditor
         return true;
     }
 
+    internal sealed class ReplacedInput
+    {
+        private readonly WorkflowStepTemplate[] _order;
+        private readonly int[][] _edges;
+        private readonly int _replacement;
+
+        internal int Consumer { get; }
+        internal int Original { get; }
+
+        internal ReplacedInput(IReadOnlyList<WorkflowStepTemplate> steps, int consumer, int original, int replacement)
+        {
+            _order = steps.ToArray();
+            _edges = steps.Select(step => step.DependsOnStepIndexes.ToArray()).ToArray();
+            Consumer = consumer;
+            Original = original;
+            _replacement = replacement;
+        }
+
+        internal bool Matches(IReadOnlyList<WorkflowStepTemplate> steps)
+        {
+            if (!steps.SequenceEqual(_order, ReferenceEqualityComparer.Instance)) return false;
+            for (int i = 0; i < _order.Length; i++)
+                if (steps[i].DependsOnStepIndexes is not { } inputs || !inputs.SequenceEqual(_edges[i]))
+                    return false;
+            return true;
+        }
+
+        internal bool TryUndo(IReadOnlyList<WorkflowStepTemplate> steps) => Matches(steps)
+            && TryReplaceDependency(steps, Consumer, _replacement, Original,
+                _order[Consumer], _order[_replacement], _order[Original], _edges[Consumer]);
+    }
+
+    internal static ReplacedInput? TryReplaceDependencyWithUndo(IReadOnlyList<WorkflowStepTemplate> steps,
+        int consumerIndex, int predecessorIndex, int replacementIndex, WorkflowStepTemplate expectedConsumer,
+        WorkflowStepTemplate expectedPredecessor, WorkflowStepTemplate expectedReplacement, IReadOnlyList<int> reviewedEdges) =>
+        TryReplaceDependency(steps, consumerIndex, predecessorIndex, replacementIndex, expectedConsumer,
+            expectedPredecessor, expectedReplacement, reviewedEdges)
+            ? new ReplacedInput(steps, consumerIndex, predecessorIndex, replacementIndex) : null;
+
     // Splice one reviewed edge, leaving its position in the consumer's input order unchanged.
     internal static bool TryInsertBetween(List<WorkflowStepTemplate> steps, int consumerIndex, int predecessorIndex,
         WorkflowStepTemplate expectedConsumer, WorkflowStepTemplate expectedPredecessor)
