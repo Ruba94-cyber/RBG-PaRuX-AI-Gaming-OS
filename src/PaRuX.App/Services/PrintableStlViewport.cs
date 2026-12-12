@@ -152,7 +152,12 @@ internal sealed class PrintableStlViewport
     // allocations for edge/fan verification; exceeding it gives no topology observation.
     internal static PrintableTopologyObservation ObserveTopology(ReadOnlySpan<byte> bytes,
         string? expectedSha256, string actualSha256, CancellationToken ct = default)
+        => ObserveTopology(bytes, expectedSha256, actualSha256, out _, ct);
+
+    internal static PrintableTopologyObservation ObserveTopology(ReadOnlySpan<byte> bytes,
+        string? expectedSha256, string actualSha256, out int? shellCount, CancellationToken ct = default)
     {
+        shellCount = null;
         ct.ThrowIfCancellationRequested();
         if (!MatchesReceipt(expectedSha256, actualSha256) || bytes.Length < Prefix)
             return PrintableTopologyObservation.NotChecked;
@@ -173,7 +178,7 @@ internal sealed class PrintableStlViewport
             }
             triangles[i] = (i * 3, i * 3 + 1, i * 3 + 2);
         }
-        return PrintableStlTopology.Validate(vertices, triangles, Vector3.Zero, ct) is null
+        return PrintableStlTopology.InspectClosedShells(vertices, triangles, ct, out shellCount) is null
             ? PrintableTopologyObservation.Closed : PrintableTopologyObservation.Issue;
     }
 

@@ -26,9 +26,10 @@ public sealed partial class ChatView
         PrintableStlViewport scene;
         string actualSha;
         PrintableTopologyObservation topology;
+        int? closedSurfaceShells;
         try
         {
-            (scene, actualSha, topology) = await Task.Run(
+            (scene, actualSha, topology, closedSurfaceShells) = await Task.Run(
                 () => ReadGeneratedViewport(scope.SourcePath, scope.SourceReceipt, scope.Token), scope.Token);
         }
         catch (OperationCanceledException) when (scope.Token.IsCancellationRequested) { return; }
@@ -139,7 +140,9 @@ public sealed partial class ChatView
             };
             var topologyMeasure = new TextBlock
             {
-                Text = topologyText + " " + T("This check does not verify solid intersections or printability.",
+                Text = topologyText + (closedSurfaceShells is int shells
+                    ? " " + T($"Separate closed surface shells: {shells}.", $"Superfici chiuse distinte: {shells}.")
+                    : "") + " " + T("This check does not verify solid intersections or printability.",
                     "Questa verifica non controlla le intersezioni dei solidi o la stampabilità."),
                 TextWrapping = TextWrapping.Wrap
             };
@@ -566,13 +569,15 @@ public sealed partial class ChatView
         }
     }
 
-    private static (PrintableStlViewport Scene, string Sha256, PrintableTopologyObservation Topology) ReadGeneratedViewport(
+    private static (PrintableStlViewport Scene, string Sha256, PrintableTopologyObservation Topology,
+        int? ClosedSurfaceShells) ReadGeneratedViewport(
         string localPath, string? expectedSha256, CancellationToken ct)
     {
         byte[] bytes = PrintableStlViewport.ReadGeneratedBytes(AppPaths.GeneratedModelsDir, localPath, ct);
         var scene = PrintableStlViewport.Read(bytes, ct);
         string digest = Convert.ToHexString(SHA256.HashData(bytes));
         ct.ThrowIfCancellationRequested();
-        return (scene, digest, PrintableStlViewport.ObserveTopology(bytes, expectedSha256, digest, ct));
+        var topology = PrintableStlViewport.ObserveTopology(bytes, expectedSha256, digest, out int? shells, ct);
+        return (scene, digest, topology, shells);
     }
 }

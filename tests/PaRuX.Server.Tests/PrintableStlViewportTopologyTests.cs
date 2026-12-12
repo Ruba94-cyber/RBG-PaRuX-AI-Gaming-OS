@@ -64,6 +64,37 @@ public sealed class PrintableStlViewportTopologyTests
             PrintableStlViewport.ObserveTopology(ordinary, digest, digest, cts.Token));
     }
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    public void Counts_closed_shells_independently_of_interleaved_triangle_order(int count)
+    {
+        Vector3[][] tetra = Tetrahedron(1);
+        byte[] bytes = Binary(tetra.SelectMany(face => Enumerable.Range(0, count)
+            .Select(shell => face.Select(point => point + new Vector3(3 * shell)).ToArray())));
+        string digest = Digest(bytes);
+        Assert.Equal(PrintableTopologyObservation.Closed,
+            PrintableStlViewport.ObserveTopology(bytes, digest, digest, out int? shells));
+        Assert.Equal(count, shells);
+    }
+
+    [Fact]
+    public void Closed_shell_count_is_not_reported_on_refused_or_open_surface()
+    {
+        byte[] bytes = Binary(Tetrahedron(1));
+        string digest = Digest(bytes);
+        Assert.Equal(PrintableTopologyObservation.NotChecked,
+            PrintableStlViewport.ObserveTopology(bytes, null, digest, out int? missing));
+        Assert.Null(missing);
+        byte[] open = Binary(Tetrahedron(1).Skip(1).Concat(Tetrahedron(1).Select(face =>
+            face.Select(point => point + new Vector3(3)).ToArray())));
+        string openDigest = Digest(open);
+        Assert.Equal(PrintableTopologyObservation.Issue,
+            PrintableStlViewport.ObserveTopology(open, openDigest, openDigest, out int? invalid));
+        Assert.Null(invalid);
+    }
+
     [Fact]
     public void Unverified_viewport_keeps_measurement_but_has_no_edit_actions()
     {
@@ -80,6 +111,7 @@ public sealed class PrintableStlViewportTopologyTests
         Assert.Contains("if (!canEdit) return;", view);
         Assert.Contains("This preview is read-only", view);
         Assert.Contains("PickOrthographicProjected", view);
+        Assert.Contains("closedSurfaceShells is int shells", view);
     }
 
     private static string Digest(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes));

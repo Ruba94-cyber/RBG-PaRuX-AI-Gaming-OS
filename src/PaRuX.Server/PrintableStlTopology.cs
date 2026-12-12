@@ -19,8 +19,18 @@ internal static class PrintableStlTopology
     private readonly record struct EdgeUse(int FromCorner, int ToCorner, int Opposite, bool Ascending, bool Paired = false);
 
     internal static string? Validate(IReadOnlyList<Vector3> vertices,
-        IReadOnlyList<(int A, int B, int C)> triangles, Vector3 shift, CancellationToken ct, float heightScale = 1)
+        IReadOnlyList<(int A, int B, int C)> triangles, Vector3 shift, CancellationToken ct, float heightScale = 1) =>
+        ValidateCore(vertices, triangles, shift, ct, heightScale, false, out _);
+
+    internal static string? InspectClosedShells(IReadOnlyList<Vector3> vertices,
+        IReadOnlyList<(int A, int B, int C)> triangles, CancellationToken ct, out int? shellCount) =>
+        ValidateCore(vertices, triangles, Vector3.Zero, ct, 1, true, out shellCount);
+
+    private static string? ValidateCore(IReadOnlyList<Vector3> vertices,
+        IReadOnlyList<(int A, int B, int C)> triangles, Vector3 shift, CancellationToken ct,
+        float heightScale, bool countShells, out int? shellCount)
     {
+        shellCount = null;
         ct.ThrowIfCancellationRequested();
         if (triangles.Count < 4) return "the final mesh has too few faces to enclose a solid";
         var parent = new int[checked(triangles.Count * 3)];
@@ -125,6 +135,25 @@ internal static class PrintableStlTopology
             int k = i * 3;
             if (!SingleFan(a, k) || !SingleFan(b, k + 1) || !SingleFan(c, k + 2))
                 return "the final mesh has a non-manifold vertex";
+        }
+        if (countShells)
+        {
+            // At this point each welded vertex has exactly one connected fan.
+            // Connect the three corners of every face inside the same structure;
+            // its remaining roots now represent disconnected surface shells.
+            for (int k = 0; k < parent.Length; k += 3)
+            {
+                if (k % 3072 == 0) ct.ThrowIfCancellationRequested();
+                Join(k, k + 1);
+                Join(k, k + 2);
+            }
+            int shells = 0;
+            for (int k = 0; k < parent.Length; k++)
+            {
+                if ((k & 1023) == 0) ct.ThrowIfCancellationRequested();
+                if (parent[k] < 0) shells++;
+            }
+            shellCount = shells;
         }
         ct.ThrowIfCancellationRequested();
         return null;
