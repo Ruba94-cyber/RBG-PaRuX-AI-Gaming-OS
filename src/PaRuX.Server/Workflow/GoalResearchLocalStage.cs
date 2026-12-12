@@ -32,7 +32,7 @@ internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRun
     internal static bool IsReviewedComicText(GoalResearchStage stage) =>
         stage is GoalResearchStage.RewriteComicCaption or GoalResearchStage.RewriteComicPanel
             or GoalResearchStage.DiscussComicPanel or GoalResearchStage.DraftComicStory
-            or GoalResearchStage.RewriteComicEnding;
+            or GoalResearchStage.RewriteComicEnding or GoalResearchStage.DiscussComicStory;
 
     // A bounded reviewed comic text stage may reuse a resident exact selection,
     // never load a candidate, move profiles, or use the Automatic router as a fallback.

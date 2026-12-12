@@ -103,6 +103,7 @@ internal static class ComicStoryDraftEndpoints
                     GoalResearchStage.RewriteComicCaption => ComicRoutingRefusal.ReviewedCaptionUnavailable,
                     GoalResearchStage.RewriteComicPanel => ComicRoutingRefusal.ReviewedDescriptionUnavailable,
                     GoalResearchStage.DiscussComicPanel => ComicRoutingRefusal.ReviewedPanelDiscussionUnavailable,
+                    GoalResearchStage.DiscussComicStory => ComicRoutingRefusal.ReviewedStoryDiscussionUnavailable,
                     GoalResearchStage.DraftComicStory => ComicRoutingRefusal.ReviewedDraftUnavailable,
                     GoalResearchStage.RewriteComicEnding => ComicRoutingRefusal.ReviewedEndingUnavailable,
                     _ => ComicRoutingRefusal.ManualSelection
