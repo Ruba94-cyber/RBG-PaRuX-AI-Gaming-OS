@@ -22,7 +22,7 @@ internal sealed class CandidatePerformanceStreamParser
     private readonly string _alias;
     private readonly int _maxTokens;
     private string _finishReason = "";
-    private int _usageCompletionTokens;
+    private int? _observedUsageCompletionTokens;
     private readonly List<string> _data = new();
     private string _eventName = "";
     private string? _completionId;
@@ -33,7 +33,7 @@ internal sealed class CandidatePerformanceStreamParser
     private int _generatedTokens;
     private double _decodeMilliseconds;
     private bool _finished;
-    private bool _sawUsageCompletionTokens;
+    private bool _sawTerminalUsageCompletionTokens;
     private bool _done;
     private bool _sawModel;
     private bool _sawUsageOnlyFrame;
@@ -84,11 +84,11 @@ internal sealed class CandidatePerformanceStreamParser
             throw PerformanceStreamException.Create("stream_incomplete", "Incomplete local performance stream.");
         // "length" is a valid deterministic end only when generation stopped exactly at the workload's
         // max_tokens bound and the server's own usage and timings frames agree; anything else is untrusted.
-        if (_sawUsageCompletionTokens && _usageCompletionTokens != _generatedTokens)
+        if (_observedUsageCompletionTokens is int reported && reported != _generatedTokens)
             throw PerformanceStreamException.Create("usage_timings_disagree",
                 "Performance usage and timings disagree on generated tokens.");
         if (_finishReason == "length"
-            && (!_sawUsageCompletionTokens || _generatedTokens != _maxTokens))
+            && (!_sawTerminalUsageCompletionTokens || _generatedTokens != _maxTokens))
             throw PerformanceStreamException.Create("length_not_at_bound",
                 "Performance stream ended by length before the exact token bound.");
         if (_generatedTokens > _maxTokens)
@@ -137,23 +137,18 @@ internal sealed class CandidatePerformanceStreamParser
             && (model.ValueKind != JsonValueKind.String || model.GetString() != _alias))
             throw new InvalidDataException("Unexpected model in local performance stream.");
         if (root.TryGetProperty("model", out _)) _sawModel = true;
+        bool hasUsage = root.TryGetProperty("usage", out JsonElement usage);
+        bool hasTerminalUsage = false;
         if (root.TryGetProperty("choices", out JsonElement choices))
         {
             if (choices.ValueKind != JsonValueKind.Array)
                 throw new InvalidDataException("Invalid local performance stream choice.");
             if (choices.GetArrayLength() == 0)
             {
-                if (!_finished || !root.TryGetProperty("usage", out JsonElement usage)
+                if (!_finished || !hasUsage
                     || usage.ValueKind != JsonValueKind.Object)
                     throw new InvalidDataException("Invalid terminal usage-only performance frame.");
-                if (usage.TryGetProperty("completion_tokens", out JsonElement ct))
-                {
-                    if (ct.ValueKind != JsonValueKind.Number || !ct.TryGetInt32(out int n) || n <= 0)
-                        throw new InvalidDataException("Invalid terminal completion token count.");
-                    _usageCompletionTokens = n;
-                    _sawUsageCompletionTokens = true;
-                }
-                _sawUsageOnlyFrame = true;
+                hasTerminalUsage = _sawUsageOnlyFrame = true;
             }
             else
             {
@@ -189,6 +184,24 @@ internal sealed class CandidatePerformanceStreamParser
                     _finishReason = reason;
                     _finished = true;
                 }
+            }
+        }
+        // Treat every explicit usage count as part of this one completion, not just
+        // the usage-only frame. A contradictory inline count cannot be discarded in
+        // favour of the terminal count, and inline usage alone cannot certify a cap.
+        if (hasUsage && usage.ValueKind != JsonValueKind.Null)
+        {
+            if (usage.ValueKind != JsonValueKind.Object)
+                throw PerformanceStreamException.Create("stream_invalid", "Invalid local performance stream usage.");
+            if (usage.TryGetProperty("completion_tokens", out JsonElement count))
+            {
+                if (count.ValueKind != JsonValueKind.Number || !count.TryGetInt32(out int tokens) || tokens <= 0)
+                    throw PerformanceStreamException.Create("stream_invalid", "Invalid local performance completion count.");
+                if (_observedUsageCompletionTokens is int previous && previous != tokens)
+                    throw PerformanceStreamException.Create("usage_timings_disagree",
+                        "Performance usage and timings disagree on generated tokens.");
+                _observedUsageCompletionTokens = tokens;
+                _sawTerminalUsageCompletionTokens |= hasTerminalUsage;
             }
         }
         if (root.TryGetProperty("timings", out JsonElement timings))

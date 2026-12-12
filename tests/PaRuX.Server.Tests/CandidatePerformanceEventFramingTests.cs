@@ -129,6 +129,52 @@ public sealed class CandidatePerformanceEventFramingTests
         Assert.Equal(49, Parse(noIdentity).GeneratedTokens);
     }
 
+    [Theory]
+    [InlineData("{\"completion_tokens\":1}", "usage_timings_disagree")]
+    [InlineData("{\"completion_tokens\":null}", "stream_invalid")]
+    [InlineData("{\"completion_tokens\":\"49\"}", "stream_invalid")]
+    [InlineData("{\"completion_tokens\":0}", "stream_invalid")]
+    [InlineData("false", "stream_invalid")]
+    public void Contradictory_or_malformed_inline_usage_does_not_certify_the_capture(
+        string usage, string expectedCode)
+    {
+        string captured = WithFinishUsage(Stop, "stop", usage);
+        Assert.Equal(expectedCode, PerformanceStreamException.CodeOf(
+            Assert.Throws<InvalidDataException>(() => Parse(captured))));
+    }
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("{\"completion_tokens\":49}")]
+    [InlineData("{}")]
+    public void Coherent_or_omitted_inline_count_keeps_terminal_accounting(string usage)
+    {
+        Assert.Equal(49, Parse(WithFinishUsage(Stop, "stop", usage)).GeneratedTokens);
+    }
+
+    [Fact]
+    public void Inline_usage_cannot_replace_the_terminal_count_required_for_length()
+    {
+        string captured = WithFinishUsage(Length, "length", "{\"completion_tokens\":96}")
+            .Replace(",\"usage\":{\"completion_tokens\":96,\"prompt_tokens\":", ",\"usage\":{\"prompt_tokens\":");
+        Assert.Equal("length_not_at_bound", PerformanceStreamException.CodeOf(
+            Assert.Throws<InvalidDataException>(() => Parse(captured))));
+    }
+
+    [Fact]
+    public void Inline_usage_still_has_to_match_timing_when_terminal_count_is_omitted()
+    {
+        string captured = WithFinishUsage(Stop, "stop", "{\"completion_tokens\":1}")
+            .Replace(",\"usage\":{\"completion_tokens\":49,", ",\"usage\":{");
+        Assert.Equal("usage_timings_disagree", PerformanceStreamException.CodeOf(
+            Assert.Throws<InvalidDataException>(() => Parse(captured))));
+    }
+
+    private static string WithFinishUsage(string file, string finishReason, string usage) =>
+        Capture(file).Replace("data: {\"choices\":[{\"finish_reason\":\"" + finishReason + "\"",
+            "data: {\"usage\":" + usage + ",\"choices\":[{\"finish_reason\":\"" + finishReason + "\"",
+            StringComparison.Ordinal);
+
     private static string Capture(string file) => File.ReadAllText(Path.Combine(AppContext.BaseDirectory,
         "Fixtures", "performance-stream", file));
 
