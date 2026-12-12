@@ -132,6 +132,108 @@ public sealed class ConsoleStartupCompleteTopologyTests
         Assert.Equal(1, provider.Calls);
     }
 
+    [Fact]
+    public async Task Selection_replaced_between_reads_cannot_borrow_the_previous_absence_confirmation()
+    {
+        var gone = Snapshot(false, Pc);
+        var replacement = Tv with { StableId = "CCC0003-cccccccccccc" };
+        var present = Snapshot(false, Pc, replacement);
+        var provider = new Provider(gone, gone, present);
+        string selectedId = Tv.StableId!;
+        var result = await ConsoleStartupTvProbe.RunAsync(provider,
+            () => [new ConsoleTvEntry { StableId = selectedId, Selected = true }],
+            ConsoleTvSimulation.Mode.Off, (_, _) =>
+            {
+                selectedId = replacement.StableId!;
+                return Task.CompletedTask;
+            }, () => false);
+        Assert.True(result.TvPresent);
+        Assert.Same(present, result.Snapshot);
+        Assert.Equal(3, provider.Calls);
+    }
+
+    [Fact]
+    public async Task Old_in_flight_inventory_cannot_admit_the_new_selection()
+    {
+        var replacement = Tv with { StableId = "CCC0003-cccccccccccc" };
+        var old = Snapshot(false, Pc, replacement);
+        var current = Snapshot(false, Pc, replacement with { DisplayId = "new-output" });
+        var provider = new PendingProvider(current);
+        string selectedId = Tv.StableId!;
+        var probe = ConsoleStartupTvProbe.RunAsync(provider,
+            () => [new ConsoleTvEntry { StableId = selectedId, Selected = true }],
+            ConsoleTvSimulation.Mode.Off, (_, _) => Task.CompletedTask, () => false);
+
+        selectedId = replacement.StableId!;
+        provider.First.SetResult(old);
+        var result = await probe;
+        Assert.True(result.TvPresent);
+        Assert.Equal("new-output", result.DisplayId);
+        Assert.Same(current, result.Snapshot);
+        Assert.Equal(2, provider.Calls);
+    }
+
+    [Fact]
+    public async Task Clearing_selection_during_a_read_stops_probing_without_retaining_old_topology()
+    {
+        var stale = Snapshot(false, Pc, Tv);
+        var provider = new PendingProvider(stale);
+        ConsoleTvEntry[] selected = [new ConsoleTvEntry { StableId = Tv.StableId!, Selected = true }];
+        var probe = ConsoleStartupTvProbe.RunAsync(provider, () => selected,
+            ConsoleTvSimulation.Mode.Off, (_, _) => Task.CompletedTask, () => false, maxProbes: 2);
+        selected = [];
+        provider.First.SetResult(stale);
+        var result = await probe;
+        Assert.False(result.HasSelection);
+        Assert.False(result.TvPresent);
+        Assert.Null(result.Snapshot);
+        Assert.Equal(1, provider.Calls);
+    }
+
+    [Fact]
+    public async Task Case_alias_and_renamed_history_do_not_reset_the_same_selection()
+    {
+        var complete = Snapshot(false, Pc, Tv);
+        var provider = new PendingProvider(complete);
+        var selected = new ConsoleTvEntry { StableId = Tv.StableId!, Selected = true };
+        var probe = ConsoleStartupTvProbe.RunAsync(provider, () => [selected],
+            ConsoleTvSimulation.Mode.Off, (_, _) => Task.CompletedTask, () => false);
+        selected.StableId = selected.StableId.ToUpperInvariant();
+        selected.Name = "A renamed monitor";
+        selected.LastSeenUtc = DateTime.UnixEpoch;
+        provider.First.SetResult(complete);
+        var result = await probe;
+        Assert.True(result.TvPresent);
+        Assert.Same(complete, result.Snapshot);
+        Assert.Equal(1, provider.Calls);
+    }
+
+    [Fact]
+    public async Task Shutdown_during_an_uninterruptible_probe_cannot_publish_presence()
+    {
+        var complete = Snapshot(false, Pc, Tv);
+        var provider = new PendingProvider(complete);
+        bool stopping = false;
+        var probe = ConsoleStartupTvProbe.RunAsync(provider,
+            () => [new ConsoleTvEntry { StableId = Tv.StableId!, Selected = true }],
+            ConsoleTvSimulation.Mode.Off, (_, _) => Task.CompletedTask, () => stopping);
+        stopping = true;
+        provider.First.SetResult(complete);
+        var result = await probe;
+        Assert.False(result.TvPresent);
+        Assert.Null(result.Snapshot);
+        Assert.Equal(1, provider.Calls);
+    }
+
+    private sealed class PendingProvider(GamingDisplaySnapshotDto next) : IConsoleTopologyProvider
+    {
+        public int Calls { get; private set; }
+        public TaskCompletionSource<GamingDisplaySnapshotDto?> First { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Task<GamingDisplaySnapshotDto?> ReadAsync(CancellationToken ct) =>
+            Calls++ == 0 ? First.Task : Task.FromResult<GamingDisplaySnapshotDto?>(next);
+    }
+
     private static Task<ConsoleStartupTvProbe.Result> Probe(Provider provider, int maxProbes = 7) =>
         ConsoleStartupTvProbe.RunAsync(provider,
             () => [new ConsoleTvEntry { StableId = Tv.StableId!, Selected = true }],

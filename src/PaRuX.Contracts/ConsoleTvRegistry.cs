@@ -367,22 +367,35 @@ public static class ConsoleStartupTvProbe
         int maxProbes = ConsoleStartupProbePolicy.DefaultMaxProbes, int absentConfirmations = ConsoleStartupProbePolicy.DefaultAbsentConfirmations,
         TimeSpan? interval = null, CancellationToken ct = default)
     {
-        if (!ConsoleTvRegistry.HasSelection(selection(), simulation))
+        List<ConsoleTvEntry> history = ConsoleTvRegistry.Sanitize(selection());
+        var selectionIdentity = SelectionIdentity(history);
+        if (!HasSelection())
             return new Result(false, false, null, null);   // no TV chosen: nothing to wait for, Console never depends on one
 
         GamingDisplaySnapshotDto? last = null;
         int absentSeen = 0;
         for (int probe = 0; probe < Math.Max(1, maxProbes) && !shuttingDown() && !ct.IsCancellationRequested; probe++)
         {
+            RefreshSelection();
+            if (!HasSelection())
+                return new Result(false, false, null, null);
+
             GamingDisplaySnapshotDto? snapshot = null;
             try { snapshot = await provider.ReadAsync(ct).ConfigureAwait(false); }
             catch (Exception ex) when (ex is not OperationCanceledException) { snapshot = null; }
+            if (shuttingDown() || ct.IsCancellationRequested)
+                return new Result(true, false, null, null);
+            // Do not attribute a response to a different owner selection, or
+            // let the previous selection contribute an absence confirmation.
+            if (RefreshSelection()) snapshot = null;
+            if (!HasSelection())
+                return new Result(false, false, null, null);
+
             // Partial and ambiguous inventories cannot prove either presence or
             // absence and cannot replace the last usable settings observation.
-            List<ConsoleTvEntry> selected = ConsoleTvRegistry.Sanitize(selection());
-            bool readable = IsUsableTopology(selected, snapshot);
+            bool readable = IsUsableTopology(history, snapshot);
             if (readable) last = snapshot;
-            List<GamingDisplayModeDto> tvs = ConsoleTvRegistry.ConnectedTvs(selected, readable ? snapshot : null, simulation);
+            List<GamingDisplayModeDto> tvs = ConsoleTvRegistry.ConnectedTvs(history, readable ? snapshot : null, simulation);
             bool present = tvs.Count > 0;
             absentSeen = readable && !present ? absentSeen + 1 : 0;
             ConsoleProbeStep step = ConsoleStartupProbePolicy.Next(probe, maxProbes, readable, present, absentSeen, absentConfirmations);
@@ -391,7 +404,27 @@ public static class ConsoleStartupTvProbe
             await delay(interval ?? TimeSpan.FromSeconds(2), ct).ConfigureAwait(false);
         }
         return new Result(true, false, null, last);
+
+        bool HasSelection() => simulation == ConsoleTvSimulation.Mode.CurrentPrimary || history.Any(entry => entry.Selected);
+
+        bool RefreshSelection()
+        {
+            history = ConsoleTvRegistry.Sanitize(selection());
+            var currentIdentity = SelectionIdentity(history);
+            if (selectionIdentity.SequenceEqual(currentIdentity)) return false;
+            selectionIdentity = currentIdentity;
+            last = null;
+            absentSeen = 0;
+            return true;
+        }
     }
+
+    // Unselected identities also participate in ruling out same-model
+    // replacements. Names, timestamps and last endpoint aliases do not.
+    private static (string Id, bool Selected, string? Code)[] SelectionIdentity(IEnumerable<ConsoleTvEntry> history) =>
+        history.Select(entry => (entry.StableId.ToUpperInvariant(), entry.Selected,
+            entry.Selected ? entry.MonitorCode?.ToUpperInvariant() : null))
+            .OrderBy(entry => entry.Item1, StringComparer.Ordinal).ToArray();
 
     private static bool IsUsableTopology(IReadOnlyList<ConsoleTvEntry> history, GamingDisplaySnapshotDto? snapshot)
     {

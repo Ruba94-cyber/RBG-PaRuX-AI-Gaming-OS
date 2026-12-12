@@ -63,6 +63,7 @@ public sealed partial class MainWindow
                 GamingCoreTopologyProvider.Provider, () => SettingsStore.Current.Data.ConsoleTvs, simulation,
                 (delay, ct) => Task.Delay(delay, ct), () => App.IsShuttingDown, quick ? 2 : ConsoleStartupMaxProbes,
                 ConsoleStartupAbsentConfirmations, quick ? TimeSpan.FromSeconds(1) : ConsoleStartupProbeInterval);
+            tvSelected = probe.HasSelection;
             tvPresent = probe.TvPresent;
             if (!quick) RefreshTvSettingsFromSnapshot(probe.Snapshot);
         }
