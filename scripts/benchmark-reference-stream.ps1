@@ -439,6 +439,33 @@ $report = [ordered]@{
     providers = [ordered]@{}
 }
 
+# Do not condition the confidence sample on favorable observable rounds.
+# A missing, non-positive or malformed latency invalidates the entire metric.
+function Get-CompletePairedLatencyImprovements([object[]]$Subject, [object[]]$Peer, [int]$Expected, [string]$Metric) {
+    if ($Expected -le 0 -or $Subject.Count -ne $Expected -or $Peer.Count -ne $Expected) { return }
+    $subjectByRound = [Collections.Generic.Dictionary[int, double]]::new()
+    $peerByRound = [Collections.Generic.Dictionary[int, double]]::new()
+    $byRound = $subjectByRound
+    foreach ($runs in @($Subject, $Peer)) {
+        foreach ($run in $runs) {
+            if (-not (Has-Property $run 'repetition') -or -not (Has-Property $run $Metric) -or
+                -not (Test-ExactStreamCounter $run.repetition) -or $run.repetition -lt 1 -or $run.repetition -gt $Expected) { return }
+            $value = $run.PSObject.Properties[$Metric].Value
+            if ($value -isnot [double] -or -not [double]::IsFinite($value) -or $value -le 0 -or
+                -not $byRound.TryAdd([int]$run.repetition, $value)) { return }
+        }
+        $byRound = $peerByRound
+    }
+    $improvements = [double[]]::new($Expected)
+    for ($round = 1; $round -le $Expected; $round++) {
+        $reference = $peerByRound[$round]
+        $improvement = 100.0 * ($reference - $subjectByRound[$round]) / $reference
+        if (-not [double]::IsFinite($improvement)) { return }
+        $improvements[$round - 1] = $improvement
+    }
+    return ,$improvements
+}
+
 function Get-MedianBootstrapConfidenceInterval([double[]]$Values, [int]$Seed, [int]$BootstrapSamples = 4000) {
     if ($null -eq $Values -or $Values.Count -lt 20) { return $null }
     $random = New-Object System.Random($Seed)
@@ -934,18 +961,13 @@ if (-not [string]::IsNullOrWhiteSpace($AssertProvider)) {
                 @{ Name = 'ttftMs'; Seed = 260926 },
                 @{ Name = 'lastVisibleMs'; Seed = 260927 }
             )) {
-                $subjectByRound = @{}
-                $otherByRound = @{}
-                foreach ($run in $subject.runs) { $subjectByRound[[int]$run.repetition] = [double]$run.PSObject.Properties[$latencyMetric.Name].Value }
-                foreach ($run in $other.runs) { $otherByRound[[int]$run.repetition] = [double]$run.PSObject.Properties[$latencyMetric.Name].Value }
-                $pairedImprovements = [System.Collections.Generic.List[double]]::new()
-                for ($round = 1; $round -le $Repetitions; $round++) {
-                    if (-not $subjectByRound.ContainsKey($round) -or -not $otherByRound.ContainsKey($round)) { continue }
-                    $competitorLatency = [double]$otherByRound[$round]
-                    if ($competitorLatency -le 0) { continue }
-                    $pairedImprovements.Add(100.0 * ($competitorLatency - [double]$subjectByRound[$round]) / $competitorLatency)
+                $pairedImprovements = Get-CompletePairedLatencyImprovements $subject.runs $other.runs $Repetitions $latencyMetric.Name
+                if ($null -eq $pairedImprovements) {
+                    $speedGateFailures.Add("Paired $($latencyMetric.Name) evidence with $name requires a finite positive measurement in every round.")
                 }
-                $confidence = Get-MedianBootstrapConfidenceInterval -Values ([double[]]$pairedImprovements.ToArray()) -Seed $latencyMetric.Seed
+                $confidence = if ($null -ne $pairedImprovements) {
+                    Get-MedianBootstrapConfidenceInterval -Values $pairedImprovements -Seed $latencyMetric.Seed
+                }
                 $pairedLatencyConfidence[$latencyMetric.Name] = $confidence
                 if (Test-MinimumVisibleLatencyGain $confidence $MinimumVisibleLatencyGainPercent) { $visibleWin = $true }
             }

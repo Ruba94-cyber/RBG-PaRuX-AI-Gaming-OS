@@ -7,7 +7,7 @@ $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($script, [ref]$tokens, [ref]$errors)
 if ($errors.Count -ne 0) { throw 'Reference benchmark did not parse.' }
 foreach ($name in @('Has-Property', 'Test-ExactStreamCounter', 'Measure-PairedCompletionWorkload', 'Assert-ParityJsonUniqueProperties',
-                    'Assert-UnambiguousParityJson', 'Read-ReferenceSseEvidence', 'Build-ReferenceSample')) {
+                    'Assert-UnambiguousParityJson', 'Read-ReferenceSseEvidence', 'Build-ReferenceSample', 'Get-CompletePairedLatencyImprovements')) {
     $definition = $ast.Find({ param($node)
         $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq $name
     }, $false)
@@ -164,3 +164,22 @@ $comparison = $source.IndexOf('$metrics = @(', [Math]::Max(0, $resolvedPair), [S
 $reject = $source.IndexOf('$speedGateFailures.Add("Output workload', [Math]::Max(0, $resolvedPair), [StringComparison]::Ordinal)
 Assert-Case ($resolvedPair -ge 0 -and $reject -gt $resolvedPair -and $comparison -gt $reject -and
     $source.Substring($reject, $comparison - $reject).Contains('continue')) 'incomparable rounds never reach the performance assertion'
+
+
+# Twenty favorable rounds must not hide a discarded bad twenty-first round.
+$subjectRuns = @(1..21 | ForEach-Object { [pscustomobject]@{ repetition = $_; ttftMs = 50.0 } })
+$peerRuns = @(21..1 | ForEach-Object { [pscustomobject]@{ repetition = $_; ttftMs = 100.0 } })
+$improvements = Get-CompletePairedLatencyImprovements $subjectRuns $peerRuns 21 'ttftMs'
+Assert-Case ($improvements.Count -eq 21 -and @($improvements | Where-Object { $_ -ne 50.0 }).Count -eq 0) 'complete rounds pair by identity, not ordering'
+foreach ($invalid in @(0.0, -1.0, [double]::NaN, [double]::PositiveInfinity, '100', $null)) {
+    $peerRuns[0].ttftMs = $invalid
+    Assert-Case ($null -eq (Get-CompletePairedLatencyImprovements $subjectRuns $peerRuns 21 'ttftMs')) 'one invalid peer invalidates the entire metric'
+}
+$peerRuns[0].ttftMs = 100.0
+$subjectRuns[20].ttftMs = 0.0
+Assert-Case ($null -eq (Get-CompletePairedLatencyImprovements $subjectRuns $peerRuns 21 'ttftMs')) 'zero subject latency cannot create an easy win'
+$subjectRuns[20].ttftMs = 50.0
+$subjectRuns[20].repetition = 20
+Assert-Case ($null -eq (Get-CompletePairedLatencyImprovements $subjectRuns $peerRuns 21 'ttftMs')) 'duplicate identity cannot substitute for a missing round'
+$subjectRuns[20].repetition = 21
+Assert-Case ($null -eq (Get-CompletePairedLatencyImprovements $subjectRuns $peerRuns[1..20] 21 'ttftMs')) 'missing round cannot be omitted from confidence'
