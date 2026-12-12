@@ -294,6 +294,70 @@ public class VoiceConversationControllerTests
         Assert.Single(r.Chat.Sent);
     }
 
+    private static async Task WaitForAdapterDeadline(CancellationToken ct)
+    {
+        var expired = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var onDeadline = ct.Register(() => expired.TrySetResult(true));
+        await expired.Task.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    [Fact]
+    public async Task An_adapter_returning_after_the_reply_deadline_never_starts_playback()
+    {
+        var r = new Rig(new VoiceConversationOptions { ReplyTimeout = TimeSpan.FromMilliseconds(20) });
+        r.Chat.Handler = async (_, _, ct) =>
+        {
+            await WaitForAdapterDeadline(ct);
+            return new VoiceReply(VoiceReplyOutcome.Completed, "late answer");
+        };
+        r.Mic.OnOpen = n => { if (n == 2) r.C.Stop(); };
+
+        Assert.Equal(VoiceConversationEndReason.UserStopped, (await r.Run()).Reason);
+        Assert.Empty(r.Tts.Spoken);
+        Assert.Equal(1, r.Chat.CancelCalls);
+        Assert.Equal(1, r.C.ConsecutiveFailures);
+        Assert.Contains("reply did not finish", r.Texts[r.States.IndexOf(VoiceConversationState.Thinking) + 1]);
+    }
+
+    [Fact]
+    public async Task An_adapter_returning_after_the_playback_deadline_still_counts_as_a_timeout()
+    {
+        var r = new Rig(new VoiceConversationOptions { SpeakTimeout = TimeSpan.FromMilliseconds(20) });
+        r.Tts.Handler = (_, _, ct) => WaitForAdapterDeadline(ct);
+        r.Mic.OnOpen = n => { if (n == 2) r.C.Stop(); };
+
+        Assert.Equal(VoiceConversationEndReason.UserStopped, (await r.Run()).Reason);
+        Assert.Single(r.Tts.Spoken);
+        Assert.Equal(1, r.C.ConsecutiveFailures);
+        Assert.Contains("Reading aloud did not finish", r.Texts[r.States.IndexOf(VoiceConversationState.Speaking) + 1]);
+    }
+
+    [Fact]
+    public async Task Success_at_chat_does_not_reset_consecutive_playback_failures()
+    {
+        var r = new Rig();
+        r.Tts.Handler = (_, _, _) => throw new InvalidOperationException("speech output unavailable");
+        r.Mic.OnOpen = n => { if (n == 4) r.C.Stop(); };
+
+        var end = await r.Run();
+        Assert.Equal(VoiceConversationEndReason.RepeatedFailures, end.Reason);
+        Assert.Equal(3, r.C.ConsecutiveFailures);
+        Assert.Equal(3, r.Tts.Spoken.Count);
+        Assert.Equal(3, r.Mic.Opens);
+    }
+
+    [Fact]
+    public async Task Completed_playback_resets_the_count_between_two_sequences_of_failures()
+    {
+        var r = new Rig();
+        r.Tts.Handler = (n, _, _) => n == 3 ? Task.CompletedTask : throw new InvalidOperationException("speech output unavailable");
+        r.Mic.OnOpen = n => { if (n == 6) r.C.Stop(); };
+
+        Assert.Equal(VoiceConversationEndReason.UserStopped, (await r.Run()).Reason);
+        Assert.Equal(5, r.Tts.Spoken.Count);
+        Assert.Equal(2, r.C.ConsecutiveFailures);
+    }
+
     [Fact]
     public async Task Stop_while_transcribing_cancels_the_request_and_leaves_the_mode()
     {

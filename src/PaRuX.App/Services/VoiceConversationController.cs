@@ -285,6 +285,7 @@ namespace PaRuX.Services
                 {
                     using CancellationTokenSource t = Linked(ct, _o.ReplyTimeout);
                     reply = await _chat.SendAsync(text, t.Token);
+                    t.Token.ThrowIfCancellationRequested();
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
@@ -302,8 +303,12 @@ namespace PaRuX.Services
                 if (CheckAdmission(ct) is { } afterChatRefusal) return afterChatRefusal;
                 if (reply.Outcome == VoiceReplyOutcome.Failed) { Fail(VoiceConversationMessages.ReplyFailed(reply.Error ?? "unknown error")); continue; }
                 if (reply.Outcome == VoiceReplyOutcome.Interrupted) { _notice = VoiceConversationMessages.ReplyInterrupted(); continue; }
-                _failures = 0;
-                if (string.IsNullOrWhiteSpace(reply.Text)) { _notice = VoiceConversationMessages.NothingToSpeak(); continue; }
+                if (string.IsNullOrWhiteSpace(reply.Text))
+                {
+                    _failures = 0;
+                    _notice = VoiceConversationMessages.NothingToSpeak();
+                    continue;
+                }
 
                 // Speak (user can barge in)
                 CancellationTokenSource s = Linked(ct, _o.SpeakTimeout);
@@ -313,13 +318,19 @@ namespace PaRuX.Services
                     Set(VoiceConversationState.Speaking, VoiceConversationMessages.Speaking());
                     if (CheckAdmission(ct) is { } speakRefusal) return speakRefusal;
                     await _tts.SpeakAsync(reply.Text, s.Token);
+                    s.Token.ThrowIfCancellationRequested();
+                    _failures = 0;
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
                 catch (OperationCanceledException)
                 {
                     bool barged;
                     lock (_gate) barged = _bargedIn;
-                    if (barged) _notice = VoiceConversationMessages.Interrupted();
+                    if (barged)
+                    {
+                        _failures = 0;
+                        _notice = VoiceConversationMessages.Interrupted();
+                    }
                     else Fail(VoiceConversationMessages.SpeakTimedOut((int)_o.SpeakTimeout.TotalSeconds));
                 }
                 catch (Exception ex) { Fail(VoiceConversationMessages.SpeakFailed(ex.Message)); }
