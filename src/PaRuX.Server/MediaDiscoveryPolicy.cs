@@ -113,7 +113,11 @@ internal static class MediaDiscoveryPolicy
                 && f.Path.All(c => c < 128 && (char.IsLetterOrDigit(c) || c is '-' or '_' or '.' or '/' or '+' or '(' or ')'));
         }).ToList();
         if (usable.Count == 0) { skipReason = "generic_or_unsafe_file_name"; return usable; }
-        return usable.OrderByDescending(f => f.SizeBytes).Take(MaxFilesPerRepo).ToList();
+        // A missing publisher hash keeps a result observation-only. Do not spend
+        // all bounded header/candidate slots on those files before inspecting a
+        // checkpoint that could pass the existing verified-download checks.
+        return usable.OrderByDescending(f => ModelDiscoveryIdentity.NormalizeSha256(f.Sha256) is not null)
+            .ThenByDescending(f => f.SizeBytes).Take(MaxFilesPerRepo).ToList();
     }
 
     /// <summary>Capabilities a Hugging Face pipeline tag implies, in priority order.</summary>
