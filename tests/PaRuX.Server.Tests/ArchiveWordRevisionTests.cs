@@ -83,6 +83,29 @@ public sealed class ArchiveWordRevisionTests
         Assert.Equal("Team\tnotes\nToday\nItem one", sink.Build("pack.zip", "archive").FullText);
     }
 
+    [Theory]
+    [InlineData("http://schemas.openxmlformats.org/wordprocessingml/2006/main")]
+    [InlineData("http://purl.oclc.org/ooxml/wordprocessingml/main")]
+    public void Run_layout_separators_preserve_searchable_identifiers_and_archive_citations(string ns)
+    {
+        using var package = WordPackage(ns, """
+            <w:p><w:r><w:t>Batch</w:t><w:ptab w:alignment="center" w:relativeTo="margin" w:leader="none"/>
+            <w:t>AB</w:t><w:noBreakHyphen/><w:t>12</w:t>
+            <x:noBreakHyphen xmlns:x="urn:inert-fixture"/><w:t>C</w:t></w:r>
+            <w:del w:id="1"><w:r><w:ptab/><w:noBreakHyphen/></w:r></w:del>
+            <w:r><w:tab/><w:t>Done</w:t></w:r></w:p>
+            """);
+        var sink = new ExtractionSink(ExtractionLimits.Default, default)
+        {
+            Prefix = "fixture.zip!test.docx", ArchiveMemberPath = ImmutableArray.Create("test.docx")
+        };
+        Assert.True(ArchiveWordTextReader.Read(package, sink, package.Length * 4));
+        var segment = Assert.Single(sink.Build("fixture.zip", "archive").Segments);
+        Assert.Equal("Batch\tAB-12C\tDone", segment.Text);
+        Assert.Equal("fixture.zip!test.docx", segment.Position.Heading);
+        Assert.Equal(new[] { "test.docx" }, segment.Position.ArchiveMemberPath.ToArray());
+    }
+
     [Fact]
     public void Size_limit_and_cancellation_remain_distinct_from_a_completed_read()
     {

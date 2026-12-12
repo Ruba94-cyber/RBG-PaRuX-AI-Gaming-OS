@@ -103,7 +103,10 @@ internal static class ArchiveWordTextReader
                 else if (paragraphDepth >= 0)
                 {
                     if (reader.LocalName == "t" && !reader.IsEmptyElement) textDepth = reader.Depth;
-                    else if (reader.LocalName == "tab") paragraph.Append('\t');
+                    else if (reader.LocalName is "tab" or "ptab") paragraph.Append('\t');
+                    // This is a plain-text projection, so normalize the visible
+                    // nonbreaking hyphen for ordinary identifier searches.
+                    else if (reader.LocalName == "noBreakHyphen") paragraph.Append('-');
                     else if (reader.LocalName is "br" or "cr") paragraph.Append('\n');
                 }
             }
