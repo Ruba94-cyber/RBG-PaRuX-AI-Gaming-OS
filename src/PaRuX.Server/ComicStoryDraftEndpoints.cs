@@ -76,7 +76,8 @@ internal static class ComicStoryDraftEndpoints
             : discussion ? GoalResearchStage.DiscussComicStory : GoalResearchStage.DraftComicStory;
         GoalResearchStageOutput? output = await new GoalResearchLocalStage(router, runtime)
             .RunComicAsync(stage, request.Subject, instruction, prompt, profile,
-                () => ReadStandardAutomaticProfile(out _) == profile, context.RequestAborted);
+                () => ReadStandardAutomaticProfile(out _) == profile, context.RequestAborted,
+                draftPanelCount: stage == GoalResearchStage.DraftComicStory ? request.PanelCount : null);
         if (ReadStandardAutomaticProfile(out _) != profile) return Refuse(ComicRoutingRefusal.RoutingChanged);
         if (output is null) return Results.StatusCode(503);
         string? modelFile = output.Backend is "text-cuda" or "text-vulkan"

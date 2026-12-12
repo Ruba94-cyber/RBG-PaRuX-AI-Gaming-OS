@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text;
@@ -21,9 +22,12 @@ internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRun
 
     // Comic requests keep the normal Chat automatic profile without making it part of the untrusted prompt.
     internal Task<GoalResearchStageOutput?> RunComicAsync(GoalResearchStage stage, string subject,
-        string systemInstruction, string prompt, string profile, Func<bool> profileIsCurrent, CancellationToken ct) =>
-        RunCoreAsync(stage, subject, systemInstruction, prompt, 0, TimeSpan.FromMinutes(5), ct,
-            profile, profileIsCurrent);
+        string systemInstruction, string prompt, string profile, Func<bool> profileIsCurrent, CancellationToken ct,
+        int? draftPanelCount = null) =>
+        stage == GoalResearchStage.DraftComicStory && !IsComicDraftPanelCountValid(draftPanelCount)
+            ? Task.FromResult<GoalResearchStageOutput?>(null)
+            : RunCoreAsync(stage, subject, systemInstruction, prompt, 0, TimeSpan.FromMinutes(5), ct,
+                profile, profileIsCurrent, draftPanelCount);
 
     /// <summary>An object design; empty content means the routed model is too small for it.</summary>
     internal Task<GoalResearchStageOutput?> RunDesignAsync(string systemInstruction, string prompt, CancellationToken ct) =>
@@ -32,7 +36,7 @@ internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRun
 
     private async Task<GoalResearchStageOutput?> RunCoreAsync(GoalResearchStage stage, string goal,
         string systemInstruction, string prompt, long minimumModelBytes, TimeSpan timeLimit, CancellationToken ct,
-        string? profile = null, Func<bool>? profileIsCurrent = null)
+        string? profile = null, Func<bool>? profileIsCurrent = null, int? draftPanelCount = null)
     {
         if (runtime.UsesExternalProvider || !CanRun() || profileIsCurrent?.Invoke() == false || string.IsNullOrWhiteSpace(goal)
             || string.IsNullOrWhiteSpace(systemInstruction) || systemInstruction.Length > 4096
@@ -78,7 +82,7 @@ internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRun
                 connectedPeerCheck: ManagedListenerOwnership.IsConnectedPeerStrictlyOwnedBy)));
             using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(uri, "/v1/chat/completions"))
             {
-                Content = JsonContent.Create(BuildBody(stage, alias, systemInstruction, prompt))
+                Content = JsonContent.Create(BuildBody(stage, alias, systemInstruction, prompt, draftPanelCount))
             };
             using HttpResponseMessage response =
                 await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
@@ -107,9 +111,22 @@ internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRun
         return request;
     }
 
+    private static bool IsComicDraftPanelCountValid(int? count) =>
+        count is >= 1 and <= ComicStoryDraft.MaximumPanels;
+
+    private static string ExactComicDraftSchema(int? count)
+    {
+        if (!IsComicDraftPanelCountValid(count)) throw new ArgumentOutOfRangeException(nameof(count));
+
+        // The count is a validated integer, not a string from the subject or any model output.
+        return ComicDraftSchema.Replace("EXACT_PANEL_COUNT", count!.Value.ToString(CultureInfo.InvariantCulture),
+            StringComparison.Ordinal);
+    }
+
     // Low temperature and a JSON grammar: without them the 4B model wrapped answers in code fences or drifted from
     // the shape the pipeline accepts. The pipeline still validates every field.
-    internal static object BuildBody(GoalResearchStage stage, string alias, string systemInstruction, string prompt)
+    internal static object BuildBody(GoalResearchStage stage, string alias, string systemInstruction, string prompt,
+        int? draftPanelCount = null)
     {
         bool picking = stage == GoalResearchStage.ExtractEvidence;
         string schema = stage switch
@@ -118,7 +135,7 @@ internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRun
             GoalResearchStage.SynthesizeDraft => IdeaSchema,
             GoalResearchStage.SynthesizeSocialDraft => SocialSchema,
             GoalResearchStage.DesignObject => DesignSchema,
-            GoalResearchStage.DraftComicStory => ComicDraftSchema,
+            GoalResearchStage.DraftComicStory => ExactComicDraftSchema(draftPanelCount),
             GoalResearchStage.DiscussComicStory or GoalResearchStage.DiscussComicPanel => ComicDiscussionSchema,
             GoalResearchStage.RewriteComicNarrative => ComicNarrativeSchema,
             GoalResearchStage.RewriteComicPanel => ComicPanelSchema,
@@ -173,9 +190,9 @@ internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRun
          "title":{"type":"string","minLength":1,"maxLength":96},
          "narrative":{"type":"string","minLength":1,"maxLength":2200},
          "continuity":{"type":"string","minLength":1,"maxLength":400},
-         "panels":{"type":"array","minItems":1,"maxItems":12,"items":{
+         "panels":{"type":"array","minItems":EXACT_PANEL_COUNT,"maxItems":EXACT_PANEL_COUNT,"items":{
           "type":"object","additionalProperties":false,"required":["number","caption","imagePrompt"],"properties":{
-           "number":{"type":"integer","minimum":1,"maximum":12},
+           "number":{"type":"integer","minimum":1,"maximum":EXACT_PANEL_COUNT},
            "caption":{"type":"string","minLength":1,"maxLength":280},
            "imagePrompt":{"type":"string","minLength":1,"maxLength":360}}}}}}
         """;

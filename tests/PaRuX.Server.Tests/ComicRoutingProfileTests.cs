@@ -56,6 +56,35 @@ public sealed class ComicRoutingProfileTests
         Assert.Equal(whole.GetProperty("response_format").GetRawText(), body.GetProperty("response_format").GetRawText());
     }
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(3)]
+    [InlineData(12)]
+    public void Comic_draft_grammar_uses_exact_admitted_panel_count(int count)
+    {
+        var body = System.Text.Json.JsonSerializer.SerializeToElement(
+            GoalResearchLocalStage.BuildBody(GoalResearchStage.DraftComicStory, "model", "Draft a comic.",
+                "A lighthouse with a crew of twelve", draftPanelCount: count));
+        var panels = body.GetProperty("response_format").GetProperty("json_schema").GetProperty("schema")
+            .GetProperty("properties").GetProperty("panels");
+        Assert.Equal(count, panels.GetProperty("minItems").GetInt32());
+        Assert.Equal(count, panels.GetProperty("maxItems").GetInt32());
+        var ordinal = panels.GetProperty("items").GetProperty("properties").GetProperty("number");
+        Assert.Equal(1, ordinal.GetProperty("minimum").GetInt32());
+        Assert.Equal(count, ordinal.GetProperty("maximum").GetInt32());
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(0)]
+    [InlineData(13)]
+    public void Comic_draft_grammar_rejects_an_unadmitted_panel_count(int? count)
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => GoalResearchLocalStage.BuildBody(
+            GoalResearchStage.DraftComicStory, "model", "Draft a comic.", "A lighthouse",
+            draftPanelCount: count));
+    }
+
     [Fact]
     public void Independent_workflow_stages_keep_their_previous_default()
     {
@@ -134,6 +163,9 @@ public sealed class ComicRoutingProfileTests
         Assert.Contains(".RunComicAsync(stage, request.Subject, instruction, prompt, profile,", endpoint);
         Assert.Contains("() => ReadStandardAutomaticProfile(out _) == profile", endpoint);
         Assert.Contains("if (ReadStandardAutomaticProfile(out _) != profile)", endpoint);
+        Assert.Contains("draftPanelCount: stage == GoalResearchStage.DraftComicStory ? request.PanelCount : null", endpoint);
+        Assert.Contains("ComicStoryDraft.Read(output.Content, request.PanelCount)", endpoint);
+        Assert.Contains("BuildBody(stage, alias, systemInstruction, prompt, draftPanelCount)", worker);
         Assert.Contains("BuildRoute(stage, goal, profile)", worker);
         Assert.Contains("profileIsCurrent?.Invoke() != false", worker);
         Assert.Contains("runtime.UsesExternalProvider", worker);
