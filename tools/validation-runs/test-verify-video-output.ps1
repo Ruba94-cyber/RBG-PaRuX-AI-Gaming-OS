@@ -34,18 +34,32 @@ function New-AudioClip([string]$Name, [string]$Duration = '1', [string]$Offset =
     return $file
 }
 
+function New-IrregularClip {
+    $file = Join-Path $root 'irregular cadence.mp4'
+    # Shift just frame 2 by 250 ticks, preserving total count, average rate and duration.
+    $args = @('-v','error','-filter_threads','1','-f','lavfi','-i','testsrc2=s=640x352:r=16',
+        '-vf','settb=1/16000,setpts=PTS+if(eq(N\,2)\,250\,0)',
+        '-frames:v','16','-fps_mode','passthrough','-enc_time_base','1:16000',
+        '-threads','1','-c:v','mpeg4','-pix_fmt','yuv420p','-bsf:v','setts=duration=1000',
+        '-video_track_timescale','16000',$file)
+    & $FfmpegPath @args
+    if ($LASTEXITCODE -ne 0) { throw 'Synthetic cadence fixture encoding failed.' }
+    return $file
+}
+
 function Invoke-Check([string]$File, [int]$ExpectedCode, [string]$ExpectedStatus,
     [string]$ExpectedReason, [int]$ExpectedWidth = 640, [string]$Probe = $FfprobePath,
-    [switch]$RequireAudio) {
+    [switch]$RequireAudio, [switch]$RequireFrameCadence) {
     $arguments = @('-NoProfile','-File',$verify,'-VideoPath',$File,'-FfprobePath',$Probe,
         '-Width',$ExpectedWidth,'-Height',352,'-Fps',16,'-Frames',16)
     if ($RequireAudio) { $arguments += '-RequireAudio' }
+    if ($RequireFrameCadence) { $arguments += '-RequireFrameCadence' }
     $raw = & $pwsh @arguments
     $code = $LASTEXITCODE
     $output = $raw -join [Environment]::NewLine
     $report = $output | ConvertFrom-Json -AsHashtable
     $expectedScope = if ($RequireAudio) { 'encoded-video-and-audio' } else { 'encoded-video-only' }
-    $expectedSchema = if ($RequireAudio) { 2 } else { 1 }
+    $expectedSchema = if ($RequireFrameCadence) { 3 } elseif ($RequireAudio) { 2 } else { 1 }
     if ($code -ne $ExpectedCode -or $report.status -cne $ExpectedStatus -or
         $report.code -cne $ExpectedReason -or $report.scope -cne $expectedScope -or
         $report.schemaVersion -ne $expectedSchema) {
@@ -93,7 +107,20 @@ try {
     if (!$short.checks.audioStream -or $short.checks.audioDuration) { throw 'Short decoded audio must fail its timing check.' }
     $late = Invoke-Check (New-AudioClip 'late audio.mp4' -Offset '0.25') 1 FAIL encoded_plan_mismatch -RequireAudio
     if (!$late.checks.audioStream -or $late.checks.audioStart) { throw 'Late decoded audio must fail its start check.' }
-    '12 video and opt-in audio output probe checks PASS.'
+    $steady = Invoke-Check $good 0 PASS encoded_plan_matches -RequireFrameCadence
+    if (!$steady.checks.frameCadence -or $steady.observed.cadence.decodedTimestamps -ne 16 -or
+        $steady.observed.cadence.maxDeviationTicks -ne 0) { throw 'Constant cadence should attest all timestamps.' }
+    $irregular = New-IrregularClip
+    $null = Invoke-Check $irregular 0 PASS encoded_plan_matches
+    $vfr = Invoke-Check $irregular 1 FAIL encoded_plan_mismatch -RequireFrameCadence
+    if ($vfr.checks.frameCadence -or $vfr.observed.cadence.maxDeviationTicks -ne 250 -or
+        !$vfr.checks.duration -or !$vfr.checks.averageRate -or !$vfr.checks.frames -or
+        !$vfr.checks.dimensions) { throw 'Only the frame cadence should fail.' }
+    $combined = Invoke-Check (New-AudioClip 'matched and steady.mp4') 0 PASS encoded_plan_matches -RequireAudio -RequireFrameCadence
+    if (!$combined.checks.frameCadence -or !$combined.checks.audioStream) {
+        throw 'Cadence and audio can be checked together.'
+    }
+    '16 video, optional audio and per-frame cadence output probe checks PASS.'
 }
 finally {
     Remove-Item -LiteralPath $root -Recurse -Force

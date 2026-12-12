@@ -4,12 +4,13 @@
   Check encoded video size, average frame rate, decoded frame count and stream
   duration against an independently recorded render plan. -RequireAudio also
   checks one decoded audio stream and its encoded start and duration.
+  -RequireFrameCadence checks every decoded video presentation timestamp.
 .EXAMPLE
-  pwsh -NoProfile -File tools/validation-runs/verify-video-output.ps1 -VideoPath ./candidate.mp4 -FfprobePath ./ffprobe.exe -Width 640 -Height 352 -Fps 16 -Frames 16
+  pwsh -NoProfile -File tools/validation-runs/verify-video-output.ps1 -VideoPath ./candidate.mp4 -FfprobePath ./ffprobe.exe -Width 640 -Height 352 -Fps 16 -Frames 16 -RequireFrameCadence
 .NOTES
   Use a trusted, locally installed ffprobe executable and a PaRuX-generated
   MP4. This read-only check neither starts PaRuX nor attests model identity,
-  GPU fit, per-frame cadence, speech identity, perceptual sync or native acceptance.
+  GPU fit, speech identity, perceptual sync or native acceptance.
   Output is path-free JSON: 0 = PASS, 1 = FAIL, 2 = BLOCKED.
 #>
 [CmdletBinding()]
@@ -20,7 +21,8 @@ param(
     [Parameter(Mandatory)][ValidateRange(1, 8192)][int]$Height,
     [Parameter(Mandatory)][ValidateRange(1, 60)][int]$Fps,
     [Parameter(Mandatory)][ValidateRange(1, 4096)][int]$Frames,
-    [switch]$RequireAudio
+    [switch]$RequireAudio,
+    [switch]$RequireFrameCadence
 )
 
 Set-StrictMode -Version Latest
@@ -58,8 +60,35 @@ function Read-Rational($Value) {
 }
 
 function Read-BoundedTicks($Value) {
-    if ([string]$Value -cnotmatch '^-?[0-9]{1,14}$') { throw 'A bounded stream start is missing.' }
+    if ([string]$Value -cnotmatch '^-?[0-9]{1,14}$') { throw 'A bounded timestamp is missing.' }
     return [long]::Parse([string]$Value, $culture)
+}
+
+function Test-FrameCadence($Decoded, [long]$Count, [hashtable]$Clock) {
+    if ($Decoded -isnot [array] -or $Decoded.Count -ne $Count -or $Count -gt 4096) {
+        throw 'A complete bounded sequence of decoded timestamps is required.'
+    }
+    $first = Read-BoundedTicks $Decoded[0]['pts']
+    $previous = $first
+    $matches = $true
+    $maximumError = [decimal]0
+    # Compare to the planned grid anchored at the actual first PTS. One
+    # stream time-base tick is allowed for quantization, without accumulating it.
+    $oneTick = [decimal]$Clock.numerator * $Fps
+    for ($i = 1; $i -lt $Decoded.Count; $i++) {
+        $current = Read-BoundedTicks $Decoded[$i]['pts']
+        $gridError = [Math]::Abs(([decimal]$current - $first) * $oneTick -
+            [decimal]$i * $Clock.denominator)
+        $maximumError = [Math]::Max($maximumError, $gridError)
+        if ($current -le $previous -or $gridError -gt $oneTick) { $matches = $false }
+        $previous = $current
+    }
+    return [ordered]@{
+        matches = $matches
+        decodedTimestamps = $Decoded.Count
+        maxDeviationTicks = $maximumError / $oneTick
+        toleranceTicks = 1
+    }
 }
 
 function Invoke-StreamProbe([string]$Probe, [string]$InputFile, [bool]$Audio) {
@@ -76,6 +105,11 @@ function Invoke-StreamProbe([string]$Probe, [string]$InputFile, [bool]$Audio) {
     } else {
         'stream=width,height,avg_frame_rate,nb_read_frames,duration_ts,time_base:stream_disposition=attached_pic'
     }
+    $maxOutput = 65536
+    if (!$Audio -and $RequireFrameCadence) {
+        $entries += ':frame=pts'
+        $maxOutput = 393216
+    }
     foreach ($argument in @('-v','error','-protocol_whitelist','file','-f','mov','-enable_drefs','0',
         '-use_absolute_path','0','-threads','1','-select_streams',$streamKind,'-count_frames','-show_entries',
         $entries,'-of','json','-i',$InputFile)) {
@@ -86,7 +120,7 @@ function Invoke-StreamProbe([string]$Probe, [string]$InputFile, [bool]$Audio) {
     try {
         # A local executable is trusted, but its output may reflect a
         # malformed input. Never accumulate an unbounded diagnostic stream.
-        $output = [char[]]::new(65537)
+        $output = [char[]]::new($maxOutput + 1)
         $errors = [char[]]::new(1)
         $stdout = $process.StandardOutput.ReadBlockAsync($output, 0, $output.Length)
         $stderr = $process.StandardError.ReadBlockAsync($errors, 0, $errors.Length)
@@ -96,7 +130,7 @@ function Invoke-StreamProbe([string]$Probe, [string]$InputFile, [bool]$Audio) {
             throw 'The probe timed out.'
         }
         if (!$stdout.Wait(2000) -or !$stderr.Wait(2000)) { throw 'Probe output did not close.' }
-        if ($process.ExitCode -ne 0 -or $stderr.Result -ne 0 -or $stdout.Result -gt 65536) {
+        if ($process.ExitCode -ne 0 -or $stderr.Result -ne 0 -or $stdout.Result -gt $maxOutput) {
             throw 'The probe did not decode the video cleanly.'
         }
         return [string]::new($output, 0, $stdout.Result) | ConvertFrom-Json -AsHashtable -Depth 6
@@ -105,7 +139,7 @@ function Invoke-StreamProbe([string]$Probe, [string]$InputFile, [bool]$Audio) {
 }
 
 $report = [ordered]@{
-    schemaVersion = if ($RequireAudio) { 2 } else { 1 }
+    schemaVersion = if ($RequireFrameCadence) { 3 } elseif ($RequireAudio) { 2 } else { 1 }
     scope = if ($RequireAudio) { 'encoded-video-and-audio' } else { 'encoded-video-only' }
     platform = if ($IsWindows) { 'windows' } else { 'non-windows' }
     status = 'BLOCKED'
@@ -141,6 +175,12 @@ try {
     $timeBase = Read-Rational $observed['time_base']
     if ($ticks -gt 1000000000000000 -or $timeBase.numerator * $Fps * 2 -gt $timeBase.denominator) {
         throw 'The duration cannot be checked within half a frame.'
+    }
+
+    $cadenceEvidence = $null
+    if ($RequireFrameCadence) {
+        $report.code = 'encoded_cadence_unavailable'
+        $cadenceEvidence = Test-FrameCadence $result['frames'] $actualFrames $timeBase
     }
 
     $audioEvidence = $null
@@ -214,6 +254,10 @@ try {
         $report.checks.audioStream = $audioEvidence.streamCount -eq 1
         $report.checks.audioDuration = $audioEvidence.durationMatches
         $report.checks.audioStart = $audioEvidence.startMatches
+    }
+    if ($RequireFrameCadence) {
+        $report.observed.cadence = $cadenceEvidence
+        $report.checks.frameCadence = $cadenceEvidence.matches
     }
     if ($report.checks.Values -contains $false) {
         $report.status = 'FAIL'
