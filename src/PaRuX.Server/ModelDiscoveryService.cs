@@ -7,6 +7,7 @@ internal sealed class ModelDiscoveryService
 {
     private static readonly TimeSpan SuccessCooldown = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan FailureCooldown = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan MaximumFailureCooldown = TimeSpan.FromHours(1);
     private const string GamingPausedMessage = "AI paused by Gaming - Return to AI.";
     internal static readonly TimeSpan CandidateNoticeDeferral = TimeSpan.FromHours(24);
     private readonly IModelDiscoveryProvider _provider;
@@ -84,7 +85,7 @@ internal sealed class ModelDiscoveryService
                 return Result("offline", current, "offline_mode", "Offline mode is active; using cached catalog.");
 
             DateTime now = _utcNow();
-            if (current.NextRefreshUtc is { } next && next > now)
+            if (HasCurrentCooldown(current, now))
                 return Result("cooldown", current);
 
             try
@@ -124,7 +125,8 @@ internal sealed class ModelDiscoveryService
                         throw new InvalidDataException("The discovery feed repeats an exact Candidate identity.");
                     if (previous.TryGetValue(candidate.Key, out ModelDiscoveryCandidate? old))
                     {
-                        candidate.FirstSeenUtc = old.FirstSeenUtc;
+                        // A previous observation from an incorrect future clock is not history.
+                        candidate.FirstSeenUtc = old.FirstSeenUtc <= now ? old.FirstSeenUtc : now;
                         candidate.Disposition = old.Disposition == "ignored" ? "ignored" : "active";
                         candidate.IgnoredUtc = old.Disposition == "ignored" ? old.IgnoredUtc : null;
                         if (candidate.Disposition == "active")
@@ -184,17 +186,21 @@ internal sealed class ModelDiscoveryService
                     nextCandidates.Add(retainedCandidate.Key, retainedCandidate);
                 }
                 bool capacityLimited = discovered is BoundedModelDiscoveryBatch;
+                // An exact lookup never renews broad-feed evidence, and a future observation
+                // cannot be kept as a successful broad observation on the recovered clock.
+                DateTime? previousBroad = NotInFuture(CandidateTrendingShortlist.ReadBroadObservation(current), now);
+                DateTime? previousCapacityLimit = NotInFuture(current.CapacityLimitedBroadRefreshUtc, now);
                 var updated = new ModelDiscoveryCatalog
                 {
                     Candidates = nextCandidates.Values.OrderBy(value => value.Key, StringComparer.Ordinal).ToList(),
                     LastAttemptUtc = now,
                     LastSuccessUtc = now,
                     LastBroadSuccessUtc = explicitRepositoryIds is null
-                        ? now : CandidateTrendingShortlist.ReadBroadObservation(current),
+                        ? now : previousBroad,
                     BroadRefreshFailed = explicitRepositoryIds is not null && (current.BroadRefreshFailed
                         || current.LastBroadSuccessUtc == null && current.LastErrorCode != null),
                     CapacityLimitedBroadRefreshUtc = explicitRepositoryIds is not null
-                        ? current.CapacityLimitedBroadRefreshUtc
+                        ? previousCapacityLimit
                         : capacityLimited ? now : null,
                     NextRefreshUtc = now + SuccessCooldown
                 };
@@ -230,7 +236,9 @@ internal sealed class ModelDiscoveryService
                     : ex is OperationCanceledException ? "timeout" : ex is HttpRequestException ? "network_unavailable"
                     : "invalid_feed";
                 TimeSpan delay = ex is ModelDiscoveryFetchException { RetryAfter: { } retry }
-                    ? TimeSpan.FromSeconds(Math.Clamp(retry.TotalSeconds, 60, 3600)) : FailureCooldown;
+                    ? TimeSpan.FromSeconds(Math.Clamp(retry.TotalSeconds,
+                        FailureCooldown.TotalSeconds, MaximumFailureCooldown.TotalSeconds))
+                    : FailureCooldown;
                 current.LastAttemptUtc = now;
                 current.LastErrorCode = code;
                 if (explicitRepositoryIds is null) current.BroadRefreshFailed = true;
@@ -240,6 +248,19 @@ internal sealed class ModelDiscoveryService
             }
         }
         finally { _refreshGate.Release(); }
+    }
+
+    private static DateTime? NotInFuture(DateTime? timestamp, DateTime now) => timestamp <= now ? timestamp : null;
+
+    private static bool HasCurrentCooldown(ModelDiscoveryCatalog catalog, DateTime now)
+    {
+        if (catalog.LastAttemptUtc is not { } attempted || attempted > now
+            || catalog.NextRefreshUtc is not { } next || next <= now)
+            return false;
+        // The schedule is derived from the recorded attempt, not the current wall clock.
+        // Keep legitimate Retry-After protection, but do not wait on inconsistent metadata.
+        TimeSpan limit = catalog.LastErrorCode is null ? SuccessCooldown : MaximumFailureCooldown;
+        return next - attempted <= limit;
     }
 
     /// <summary>Data root of the grouped notice store; null means the product data root (tests override it).</summary>
