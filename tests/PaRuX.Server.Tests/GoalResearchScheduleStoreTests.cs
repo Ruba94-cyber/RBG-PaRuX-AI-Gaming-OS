@@ -238,10 +238,13 @@ public sealed class GoalResearchScheduleStoreTests : IDisposable
     }
 
     [Theory]
-    [InlineData("resume")]
-    [InlineData("global-stop")]
-    [InlineData("run-stop")]
-    public void Pausing_a_parked_draft_preserves_the_exact_work_without_executing_it(string action)
+    [InlineData("resume", false)]
+    [InlineData("global-stop", false)]
+    [InlineData("run-stop", false)]
+    [InlineData("resume", true)]
+    [InlineData("global-stop", true)]
+    [InlineData("run-stop", true)]
+    public void Pausing_around_parking_preserves_the_exact_work_without_executing_it(string action, bool pauseBeforeParking)
     {
         string revision = Approvals.ApproveDraft(new(new("public trends", ["one.example.com"], 4), 60, true),
             new(1, "Private draft goal", 3), true).Revision;
@@ -254,9 +257,10 @@ public sealed class GoalResearchScheduleStoreTests : IDisposable
         {
             exact = run.Claim;
             Assert.True(run.TryStageCollection(new([page], 1, 0, 0, 0)));
+            if (pauseBeforeParking) store.SetEnabled(revision, false);
             Assert.True(run.TryParkForAvailability());
         }
-        store.SetEnabled(revision, false);
+        if (!pauseBeforeParking) store.SetEnabled(revision, false);
 
         var reopened = Open();
         reopened.ReconcileInterruptedRun(revision);

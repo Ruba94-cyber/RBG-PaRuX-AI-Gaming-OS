@@ -460,7 +460,10 @@ internal sealed class GoalResearchScheduleStore
     private bool TryParkForAvailability(GoalResearchRunClaim claim) =>
         WithSchedule(claim.Revision, create: false, (_, state) =>
         {
-            if (state?.ActiveRun != claim || !state.Enabled || state.StagedCollection is null
+            // Disabling new runs does not revoke the current claim. If it is
+            // subsequently suspended, keep its private checkpoint; TryClaim
+            // still requires an enabled schedule before granting execution.
+            if (state?.ActiveRun != claim || state.StagedCollection is null
                 || state.StopRequestedRunId is not null) return false;
             if (!state.ParkedForAvailability) Write(state with { ParkedForAvailability = true });
             return true;
