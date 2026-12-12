@@ -77,11 +77,22 @@ internal static class ComicPreviousDraft
             || prior.CharacterStoryLifecycleParentId != current.CharacterStoryLifecycleParentId
             || prior.CharacterReferenceDigest != current.CharacterReferenceDigest
             || prior.ComicStory is not { } previous || !ComicDraftRevisionShape.Matches(previous, currentDraft)
-            || previous.Title != currentDraft.Title || previous.Continuity != currentDraft.Continuity
-            || (previous.Narrative == currentDraft.Narrative && previous.Panels.SequenceEqual(currentPanels)))
+            || !CanRestoreChange(previous, currentDraft))
             return null;
 
         return previous with { Panels = previous.Panels.ToArray() };
+    }
+
+    private static bool CanRestoreChange(ComicStoryDraft previous, ComicStoryDraft current)
+    {
+        bool titleChanged = previous.Title != current.Title;
+        bool continuityChanged = previous.Continuity != current.Continuity;
+        bool contentChanged = previous.Narrative != current.Narrative || !previous.Panels.SequenceEqual(current.Panels);
+        if (!titleChanged && !continuityChanged) return contentChanged;
+
+        // A metadata-only edit can be reversed through its exact stored parent.
+        // Mixing metadata and other fields does not match the shipped edit operations.
+        return !contentChanged && titleChanged != continuityChanged;
     }
 
     private static bool IsOwnedDraft(Conversation owner, ChatMessage candidate) =>

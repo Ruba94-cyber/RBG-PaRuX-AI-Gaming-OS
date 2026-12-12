@@ -67,8 +67,8 @@ public sealed partial class ChatSession
                 CharacterReferenceOwnerId = owner.Id, CharacterStoryPromptEditId = target.MessageId,
                 CharacterStoryLifecycleParentId = image?.Id, CharacterReferenceDigest = digest, ComicStory = restored,
                 Content = FormatComicDraft(restored, textOnlyNotice: T(
-                    "Restored the previous prose, captions and image descriptions as a new local draft. No images changed.",
-                    "Racconto, didascalie e descrizioni precedenti sono stati ripristinati in una nuova bozza locale. Nessuna immagine è stata modificata."))
+                    "Restored the previous text as a new local draft. No images changed.",
+                    "Il testo precedente è stato ripristinato in una nuova bozza locale. Nessuna immagine è stata modificata."))
             };
 
             owner.Messages.Add(request);

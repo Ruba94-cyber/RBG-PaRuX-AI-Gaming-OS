@@ -184,6 +184,33 @@ public sealed class ComicDiscussionModeTests
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Restore_resolves_only_the_exact_single_field_metadata_change(bool titleChange)
+    {
+        var (owner, prior, current) = RevisionPair();
+        var original = prior.ComicStory!;
+        current.ComicStory = titleChange
+            ? original with { Title = "A renamed comic" }
+            : original with { Continuity = "The captain wears a blue coat." };
+        var restored = ComicPreviousDraft.Resolve(owner, current);
+        Assert.NotNull(restored);
+        Assert.Equal(original.Title, restored.Title);
+        Assert.Equal(original.Continuity, restored.Continuity);
+        Assert.Equal(original.Narrative, restored.Narrative);
+        Assert.Equal(original.Panels, restored.Panels);
+        Assert.NotSame(original.Panels, restored.Panels);
+        Assert.Equal(3, owner.Messages.Count);
+        if (titleChange)
+            Assert.Equal("A renamed comic", current.ComicStory.Title);
+        else
+            Assert.Equal("The captain wears a blue coat.", current.ComicStory.Continuity);
+
+        current.ComicStory = original with { Title = "A renamed comic", Continuity = "A blue boat." };
+        Assert.Null(ComicPreviousDraft.Resolve(owner, current));
+    }
+
+    [Theory]
     [InlineData("foreign")]
     [InlineData("skipped")]
     [InlineData("duplicate-source")]
