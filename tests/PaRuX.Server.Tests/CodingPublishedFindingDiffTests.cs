@@ -21,6 +21,35 @@ public sealed class CodingPublishedFindingDiffTests
         +new
         """;
 
+    [Theory]
+    [InlineData("-old\n+new", 1, 1)]
+    [InlineData("+first\n+second\n", 2, 0)]
+    [InlineData(" ++context\n --context\n actual context", 0, 0)]
+    [InlineData("-before\n\\ No newline at end of file\n+after", 1, 1)]
+    public void Snapshot_counts_only_diff_body_change_markers(string body, int added, int removed)
+    {
+        CodingHunkReviewPlanner.PickerHunkText[] hunks = [
+            new("+not an addition", body), new("-not a removal", "+extra\n-last")
+        ];
+        Assert.Equal((added + 1, removed + 1), CodingHunkReviewPlanner.CountSnapshotChanges(hunks));
+    }
+
+    [Fact]
+    public void Summary_uses_only_admitted_snapshot_and_does_not_change_with_filters()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Views",
+            "ChatView.SelectiveHunkReview.cs"));
+        int admitted = view.IndexOf("finding.ReadOnlyPreview(first, repeated, verified, finalFingerprint)", StringComparison.Ordinal);
+        int summary = view.IndexOf("CodingHunkReviewPlanner.CountSnapshotChanges(hunks)", StringComparison.Ordinal);
+        int filter = view.IndexOf("void ApplyFindingDiffFilters()", StringComparison.Ordinal);
+        Assert.True(admitted >= 0 && summary > admitted && filter > summary);
+        Assert.Contains("Chat_CodingTask_FindingDiffSnapshotSummary", view[summary..filter], StringComparison.Ordinal);
+        Assert.DoesNotContain("snapshotSummary", view[filter..], StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Unique_current_finding_binds_the_exact_file_and_published_line_range()
     {

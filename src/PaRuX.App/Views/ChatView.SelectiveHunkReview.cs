@@ -458,6 +458,16 @@ namespace PaRuX.Views
                 TextWrapping = TextWrapping.Wrap,
                 IsTextSelectionEnabled = true
             });
+            var (addedLines, removedLines) = CodingHunkReviewPlanner.CountSnapshotChanges(hunks);
+            var snapshotSummary = new TextBlock
+            {
+                Text = GameUi.T(
+                    $"Full snapshot: {hunks.Count} blocks · +{addedLines} added · −{removedLines} removed",
+                    $"Istantanea completa: {hunks.Count} blocchi · +{addedLines} aggiunte · −{removedLines} rimosse"),
+                TextWrapping = TextWrapping.Wrap
+            };
+            AutomationProperties.SetAutomationId(snapshotSummary, "Chat_CodingTask_FindingDiffSnapshotSummary");
+            text.Children.Add(snapshotSummary);
             var filter = new TextBox
             {
                 Header = GameUi.T("Filter hunks by changed text", "Filtra blocchi per testo modificato"),

@@ -266,6 +266,25 @@ namespace PaRuX.Services
 
         public sealed record PickerHunkText(string Header, string Body);
 
+        /// <summary>Count only actual changed lines in the complete admitted, display-only snapshot.</summary>
+        internal static (int Added, int Removed) CountSnapshotChanges(IReadOnlyList<PickerHunkText> hunks)
+        {
+            int added = 0, removed = 0;
+            foreach (var hunk in hunks)
+            {
+                ReadOnlySpan<char> remaining = hunk.Body.AsSpan();
+                while (!remaining.IsEmpty)
+                {
+                    if (remaining[0] == '+') added++;
+                    if (remaining[0] == '-') removed++;
+                    int newline = remaining.IndexOf('\n');
+                    remaining = newline < 0 ? default : remaining[(newline + 1)..];
+                }
+            }
+
+            return (added, removed);
+        }
+
         internal const int MaximumChangedTextFilterLength = 120;
 
         internal enum ChangedSide { Both, Additions, Removals }
