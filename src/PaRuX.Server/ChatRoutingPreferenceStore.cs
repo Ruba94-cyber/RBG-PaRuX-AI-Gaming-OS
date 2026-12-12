@@ -243,6 +243,16 @@ public static class ChatRoutingPreferenceStore
         }
     }
 
+    internal static FileStream? TryHoldReviewedLocalSelection(ReviewedLocalSelection expected, CancellationToken ct)
+    {
+        lock (Gate)
+        {
+            if (!ReferenceEquals(expected, ObserveReviewedLocalSelection(ct: ct))) return null;
+            try { return OpenMatchingReviewedFile(expected.Review, expected.Directory, ct); }
+            catch (ReviewedLocalChatModelChangedException) { return null; }
+        }
+    }
+
     private static Preference? ReadReviewedSidecar(string? root)
     {
         try

@@ -149,8 +149,8 @@ public sealed partial class ChatSession
             // comic route. Keep the selection queued and never send this request.
             if (ModelRoutingClient.Current.HasForcedNextChatRoute)
             {
-                RecordStoryNotice(T("A specific model is queued for your next ordinary text message. Comic generation and discussion require Automatic routing. The selection is still queued; exit comic discussion if active, then send an attachment-free message in a new chat if this one has earlier attachments.",
-                    "Per il prossimo messaggio di testo normale è in coda un modello specifico. Generazione e discussione del fumetto richiedono l’instradamento Automatico. Il modello resta in coda: esci dalla discussione del fumetto se attiva, poi invia un messaggio senza allegati in una nuova chat se questa contiene allegati precedenti."), error: true);
+                RecordStoryNotice(T("A specific model is queued for your next ordinary text message. Comic requests cannot use that one-shot selection. The selection is still queued; exit comic discussion if active, then send an attachment-free message in a new chat if this one has earlier attachments.",
+                    "Per il prossimo messaggio di testo normale è in coda un modello specifico. Le richieste sul fumetto non possono usare quella selezione singola. Il modello resta in coda: esci dalla discussione del fumetto se attiva, poi invia un messaggio senza allegati in una nuova chat se questa contiene allegati precedenti."), error: true);
                 return;
             }
             ComicStoryResponse? result = await RequestComicStoryAsync(request, work.Token);
@@ -178,7 +178,8 @@ public sealed partial class ChatSession
                 Role = "assistant",
                 ModelId = observedModel,
                 ComicTextRuntimeBackend = ComicStoryResponse.VerifiedDisplayBackend(observedModel, result.RuntimeBackend),
-                ComicTextRoles = result.TextRoleReceipt?.RequestedRole == (request.DiscussPanel is null ? "reasoning" : "standard")
+                ComicTextRoles = result.TextRoleReceipt?.RequestedRole == (request.DiscussPanel is not null
+                    || request.PanelRevision?.Field == ComicPanelField.Caption ? "standard" : "reasoning")
                     ? ComicStoryResponse.VerifiedDisplayRoles(observedModel, result.RuntimeBackend, result.TextRoleReceipt)
                     : null,
                 Locality = observedModel is null ? null : "local",
@@ -290,8 +291,11 @@ public sealed partial class ChatSession
             "PaRuX could not verify the active text lane. Check the local text settings before retrying. No draft was changed.",
             "PaRuX non ha potuto verificare la corsia di testo attiva. Controlla le impostazioni del testo locale prima di riprovare. Nessuna bozza è stata modificata."),
         ComicRoutingRefusal.ManualSelection => T(
-            "Comic text generation does not use a locked Chat model yet. Your selection was kept. Use Automatic Chat if you want to retry in the Standard lane.",
-            "La generazione del testo del fumetto non usa ancora il modello di Chat scelto manualmente. La tua selezione è rimasta invariata. Usa Chat automatica se vuoi riprovare nella corsia Standard."),
+            "Only caption rewrites can use a locked model selected with Model Hub’s “Use in Chat” in the Standard lane. Your model selection was kept.",
+            "Solo la riscrittura delle didascalie può usare un modello bloccato con «Usa in Chat» nel Centro modelli, nella corsia Standard. La tua selezione è rimasta invariata."),
+        ComicRoutingRefusal.ReviewedCaptionUnavailable => T(
+            "The selected model could not serve this caption through the managed local runtime. Use that exact model in ordinary Chat first, or type the caption text directly. No other model was tried.",
+            "Il modello selezionato non ha potuto riscrivere la didascalia tramite il runtime locale gestito. Usa prima quello stesso modello nella chat normale oppure inserisci direttamente il testo. Nessun altro modello è stato provato."),
         ComicRoutingRefusal.ProfileUnavailable => T(
             "PaRuX could not verify the Automatic Chat profile. Check your Chat model selection before retrying. No draft was changed.",
             "PaRuX non ha potuto verificare il profilo automatico di Chat. Controlla la selezione del modello di Chat prima di riprovare. Nessuna bozza è stata modificata."),

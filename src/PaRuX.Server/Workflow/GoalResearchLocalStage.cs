@@ -29,6 +29,14 @@ internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRun
             : RunCoreAsync(stage, subject, systemInstruction, prompt, 0, TimeSpan.FromMinutes(5), ct,
                 profile, profileIsCurrent, draftPanelCount);
 
+    // A reviewed caption may reuse a resident exact selection, never load
+    // a candidate, move profiles, or use the Automatic router as a fallback.
+    internal Task<GoalResearchStageOutput?> RunReviewedComicCaptionAsync(
+        ChatRoutingPreferenceStore.ReviewedLocalSelection reviewed, string subject, string systemInstruction,
+        string prompt, Func<bool> reviewIsCurrent, CancellationToken ct) =>
+        RunCoreAsync(GoalResearchStage.RewriteComicCaption, subject, systemInstruction, prompt, 0,
+            TimeSpan.FromMinutes(5), ct, profileIsCurrent: reviewIsCurrent, reviewedCaption: reviewed);
+
     /// <summary>An object design; empty content means the routed model is too small for it.</summary>
     internal Task<GoalResearchStageOutput?> RunDesignAsync(string systemInstruction, string prompt, CancellationToken ct) =>
         RunCoreAsync(GoalResearchStage.DesignObject, "Design a printable 3D object.", systemInstruction, prompt,
@@ -36,7 +44,8 @@ internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRun
 
     private async Task<GoalResearchStageOutput?> RunCoreAsync(GoalResearchStage stage, string goal,
         string systemInstruction, string prompt, long minimumModelBytes, TimeSpan timeLimit, CancellationToken ct,
-        string? profile = null, Func<bool>? profileIsCurrent = null, int? draftPanelCount = null)
+        string? profile = null, Func<bool>? profileIsCurrent = null, int? draftPanelCount = null,
+        ChatRoutingPreferenceStore.ReviewedLocalSelection? reviewedCaption = null)
     {
         if (runtime.UsesExternalProvider || !CanRun() || profileIsCurrent?.Invoke() == false || string.IsNullOrWhiteSpace(goal)
             || string.IsNullOrWhiteSpace(systemInstruction) || systemInstruction.Length > 4096
@@ -51,23 +60,38 @@ internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRun
             token.ThrowIfCancellationRequested();
             // The router may need an exclusive transition. Acquire the shared inference
             // lease afterwards, then verify the exact routed file still serves this process.
-            RouteDecisionDto route = await router.ResolveAsync(BuildRoute(stage, goal, profile), token,
-                minimumAutomaticCandidateBytes: minimumModelBytes).ConfigureAwait(false);
-            if (!CanRun() || runtime.UsesExternalProvider || profileIsCurrent?.Invoke() == false) return null;
-            if (!route.Success)
-                return minimumModelBytes > 0 && route.FailureReasonCode == SmartRouterService.NoCandidateForStageSize
-                    ? new(string.Empty, string.Empty, route.ResolvedRole, route.FellBackToStandard) : null;
+            RouteDecisionDto? route = null;
+            if (reviewedCaption is null)
+            {
+                route = await router.ResolveAsync(BuildRoute(stage, goal, profile), token,
+                    minimumAutomaticCandidateBytes: minimumModelBytes).ConfigureAwait(false);
+                if (!CanRun() || runtime.UsesExternalProvider || profileIsCurrent?.Invoke() == false) return null;
+                if (!route.Success)
+                    return minimumModelBytes > 0 && route.FailureReasonCode == SmartRouterService.NoCandidateForStageSize
+                        ? new(string.Empty, string.Empty, route.ResolvedRole, route.FellBackToStandard) : null;
+            }
             await using MediaExecutionCoordinator.Lease lease =
                 await runtime.AcquireTextInferenceAsync("goal-research:local-stage", token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
 
             string endpoint = LocalRuntimeService.CurrentManagedProviderEndpoint;
             TextLaunchBinding? launch = LocalAiProcessManager.GetVerifiedTextLaunchBinding();
-            if (!TryAdmit(stage, route, launch, out string alias) || launch is null || !StillCurrent()) return null;
+            if (launch is null || !StillCurrent()) return null;
+            string alias;
+            using FileStream? reviewedFile = reviewedCaption is null ? null
+                : ChatRoutingPreferenceStore.TryHoldReviewedLocalSelection(reviewedCaption, token);
+            if (reviewedCaption is not null)
+            {
+                if (reviewedFile is null || !TryAdmitReviewedCaption(stage, reviewedCaption, launch, out alias)
+                    || !StillCurrent()) return null;
+            }
+            else if (route is null || !TryAdmit(stage, route, launch, out alias)) return null;
+            string resolvedRole = route?.ResolvedRole ?? "standard";
+            bool fellBack = route?.FellBackToStandard ?? false;
             // Verify the currently bound local path before contacting the engine.
             if (!SmartRouterService.HasObservedStageModelSize(launch.Descriptor!.ModelPath, minimumModelBytes))
                 return new(string.Empty, Path.GetFileName(launch.Descriptor.ModelPath),
-                    route.ResolvedRole, route.FellBackToStandard);
+                    resolvedRole, fellBack);
 
             bool StillCurrent() => CanRun() && !token.IsCancellationRequested && !runtime.UsesExternalProvider
                 && profileIsCurrent?.Invoke() != false
@@ -91,7 +115,7 @@ internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRun
             string? content = ParseResponse(await response.Content.ReadAsByteArrayAsync(token).ConfigureAwait(false), alias);
             token.ThrowIfCancellationRequested();
             return content is not null && StillCurrent()
-                ? new(content, Path.GetFileName(launch.Descriptor!.ModelPath), route.ResolvedRole, route.FellBackToStandard,
+                ? new(content, Path.GetFileName(launch.Descriptor!.ModelPath), resolvedRole, fellBack,
                     launch.Descriptor.Backend, launch.Descriptor.Fingerprint,
                     LocalAiProcessManager.VerifiedTextModelDigestForLaunch(launch))
                 : null;
@@ -262,6 +286,21 @@ internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRun
     private static bool IsSupportedLocalRole(string role) => role is "standard" or "reasoning" or "coding" or "fast";
 
     private static bool IsSupportedLocalBackend(string backend) => backend is "text-cuda" or "text-vulkan";
+
+    internal static bool TryAdmitReviewedCaption(GoalResearchStage stage,
+        ChatRoutingPreferenceStore.ReviewedLocalSelection reviewed, TextLaunchBinding? launch, out string alias)
+    {
+        alias = string.Empty;
+        if (stage != GoalResearchStage.RewriteComicCaption
+            || launch?.Descriptor is not { ModelAlias: { Length: > 0 and <= 128 } recordedAlias } descriptor
+            || !IsSupportedLocalBackend(descriptor.Backend)
+            || !recordedAlias.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.')
+            || Path.GetFileName(descriptor.ModelPath) != reviewed.Review.FileName
+            || !ExactTextModelProof.SameAbsolutePath(Path.Combine(reviewed.Directory, reviewed.Review.FileName),
+                descriptor.ModelPath)) return false;
+        alias = recordedAlias;
+        return true;
+    }
 
     internal static bool TryAdmit(GoalResearchStage stage, RouteDecisionDto route, TextLaunchBinding? launch, out string alias)
     {

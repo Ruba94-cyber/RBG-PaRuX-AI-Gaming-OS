@@ -175,6 +175,22 @@ public sealed class ComicRoutingProfileTests
     }
 
     [Fact]
+    public void Chat_submits_caption_rewrites_to_the_owner_endpoint_without_a_manual_mode_override()
+    {
+        const string appPath = "src/PaRuX.App/Services/ChatSession.ComicStory.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName, appPath))) root = root.Parent;
+        Assert.NotNull(root);
+        string app = File.ReadAllText(Path.Combine(root.FullName, appPath));
+        Assert.Contains("RequestComicStoryAsync(request, work.Token)", app);
+        Assert.Contains("HasForcedNextChatRoute", app);
+        Assert.DoesNotContain("GetChatPreferenceAsync", app);
+        Assert.DoesNotContain("SetChatPreferenceAsync", app);
+        Assert.Contains("request.PanelRevision?.Field == ComicPanelField.Caption ? \"standard\" : \"reasoning\"", app);
+        Assert.Contains("ComicRoutingRefusal.ReviewedCaptionUnavailable => T(", app);
+    }
+
+    [Fact]
     public void Endpoint_binds_the_saved_profile_and_has_no_override_from_the_request()
     {
         const string endpointPath = "src/PaRuX.Server/ComicStoryDraftEndpoints.cs";
@@ -186,9 +202,13 @@ public sealed class ComicRoutingProfileTests
         Assert.Contains("ChatRoutingPreferenceStore.GetStrict()", endpoint);
         Assert.Contains("if (refusal != ComicRoutingRefusal.ProfileUnavailable) return null;", endpoint);
         Assert.Contains("choice.Mode == RouteMode.Auto", endpoint);
-        Assert.Contains(".RunComicAsync(stage, request.Subject, instruction, prompt, profile,", endpoint);
+        Assert.Contains(".RunComicAsync(stage, request.Subject, instruction, prompt, profile!,", endpoint);
         Assert.Contains("() => ReadStandardAutomaticProfile(out _) == profile", endpoint);
         Assert.Contains("if (ReadStandardAutomaticProfile(out _) != profile)", endpoint);
+        Assert.Contains("if (!ReviewedIsCurrent()) return Refuse(ComicRoutingRefusal.RoutingChanged)", endpoint);
+        Assert.Contains("ReferenceEquals(reviewed, ChatRoutingPreferenceStore.ObserveReviewedLocalSelection", endpoint);
+        Assert.Contains("CanUseReviewedCaption(stage, refusal)", endpoint);
+        Assert.Contains("else if (route is null || !TryAdmit", worker);
         Assert.Contains("draftPanelCount: stage == GoalResearchStage.DraftComicStory ? request.PanelCount : null", endpoint);
         Assert.Contains("ComicStoryDraft.Read(output.Content, request.PanelCount)", endpoint);
         Assert.Contains("BuildBody(stage, alias, systemInstruction, prompt, draftPanelCount)", worker);

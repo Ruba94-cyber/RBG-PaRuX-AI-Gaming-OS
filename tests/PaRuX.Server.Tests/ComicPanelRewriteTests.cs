@@ -9,6 +9,41 @@ namespace PaRuX.Server.Tests;
 public sealed class ComicPanelRewriteTests
 {
     [Theory]
+    [InlineData("matched", true)]
+    [InlineData("other-root", false)]
+    [InlineData("other-case", false)]
+    [InlineData("provider", false)]
+    [InlineData("alias", false)]
+    [InlineData("other-stage", false)]
+    [InlineData("no-launch", false)]
+    public void Reviewed_caption_requires_an_exact_attested_launch_shape(string variant, bool expected)
+    {
+        string library = Path.Combine(Path.GetTempPath(), "fixture-library");
+        string file = variant == "other-case" ? "Known.gguf" : "known.gguf";
+        string current = Path.Combine(variant == "other-root" ? Path.Combine(library, "another") : library, file);
+        var selected = new ChatRoutingPreferenceStore.ReviewedLocalSelection(library, library,
+            new("known.gguf", 1, DateTime.UnixEpoch.AddDays(1)));
+        var descriptor = new TextLaunchDescriptor(1, variant == "provider" ? "external" : "text-vulkan", [], [],
+            "fixture", current) { ModelAlias = variant == "alias" ? "../other" : "observed-alias" };
+        var launch = variant == "no-launch" ? null : new TextLaunchBinding(new(100, 200, "fixture"), descriptor);
+        var stage = variant == "other-stage" ? GoalResearchStage.RewriteComicPanel : GoalResearchStage.RewriteComicCaption;
+        Assert.Equal(expected, GoalResearchLocalStage.TryAdmitReviewedCaption(stage, selected, launch, out string alias));
+        Assert.Equal(expected ? "observed-alias" : string.Empty, alias);
+    }
+
+    [Theory]
+    [InlineData("manual_selection", true)]
+    [InlineData("alternate_lane", false)]
+    [InlineData("lane_unavailable", false)]
+    [InlineData("profile_unavailable", false)]
+    public void Only_a_standard_manual_caption_can_use_the_reviewed_selection(string reason, bool expected)
+    {
+        Assert.Equal(expected, ComicStoryDraftEndpoints.CanUseReviewedCaption(GoalResearchStage.RewriteComicCaption, reason));
+        Assert.False(ComicStoryDraftEndpoints.CanUseReviewedCaption(GoalResearchStage.RewriteComicPanel, reason));
+        Assert.False(ComicStoryDraftEndpoints.CanUseReviewedCaption(GoalResearchStage.DraftComicStory, reason));
+    }
+
+    [Theory]
     [InlineData("Riscrivi la didascalia della vignetta 2: Più ironica.", 2, ComicPanelField.Caption, "Più ironica.")]
     [InlineData("Rewrite comic panel two image description: Use the rain.", 2, ComicPanelField.ImagePrompt, "Use the rain.")]
     [InlineData("Riscrivi la descrizione della vignetta una: Dal basso.", 1, ComicPanelField.ImagePrompt, "Dal basso.")]

@@ -37,8 +37,19 @@ internal static class ComicStoryDraftEndpoints
         string requestId = request!.RequestId;
         IResult Refuse(string reason) => Results.Json(new ComicRoutingRefusal(requestId, reason),
             statusCode: StatusCodes.Status412PreconditionFailed);
+        GoalResearchStage stage = SelectStage(request);
         string? profile = ReadStandardAutomaticProfile(out string refusal);
-        if (profile is null) return Refuse(refusal);
+        ChatRoutingPreferenceStore.ReviewedLocalSelection? reviewed = null;
+        if (profile is null)
+        {
+            if (!CanUseReviewedCaption(stage, refusal)
+                || (reviewed = ChatRoutingPreferenceStore.ObserveReviewedLocalSelection(ct: context.RequestAborted)) is null)
+                return Refuse(refusal);
+        }
+
+        bool ReviewedIsCurrent() => reviewed is not null
+            && ReadTextLane(LocalAiPaths.TextProfileFile) == TextLane.Standard
+            && ReferenceEquals(reviewed, ChatRoutingPreferenceStore.ObserveReviewedLocalSelection(ct: context.RequestAborted));
 
         bool discussion = request.DiscussDraft is not null;
         var panelRevision = request.PanelRevision;
@@ -69,15 +80,25 @@ internal static class ComicStoryDraftEndpoints
             : discussion
             ? JsonSerializer.Serialize(new { question = request.Subject, draft = request.DiscussDraft, recentDiscussion = request.RecentDiscussion }, PromptJson)
             : JsonSerializer.Serialize(new { subject = request.Subject }, PromptJson);
-        var stage = SelectStage(request);
-        GoalResearchStageOutput? output = await new GoalResearchLocalStage(router, runtime)
-            .RunComicAsync(stage, request.Subject, instruction, prompt, profile,
+        var worker = new GoalResearchLocalStage(router, runtime);
+        GoalResearchStageOutput? output;
+        if (reviewed is not null)
+        {
+            output = await worker.RunReviewedComicCaptionAsync(reviewed, request.Subject, instruction, prompt,
+                ReviewedIsCurrent, context.RequestAborted);
+            if (!ReviewedIsCurrent()) return Refuse(ComicRoutingRefusal.RoutingChanged);
+        }
+        else
+        {
+            output = await worker.RunComicAsync(stage, request.Subject, instruction, prompt, profile!,
                 () => ReadStandardAutomaticProfile(out _) == profile, context.RequestAborted,
                 draftPanelCount: stage == GoalResearchStage.DraftComicStory ? request.PanelCount : null);
-        if (ReadStandardAutomaticProfile(out _) != profile) return Refuse(ComicRoutingRefusal.RoutingChanged);
-        if (output is null) return Results.StatusCode(503);
+            if (ReadStandardAutomaticProfile(out _) != profile) return Refuse(ComicRoutingRefusal.RoutingChanged);
+        }
+        if (output is null)
+            return reviewed is null ? Results.StatusCode(503) : Refuse(ComicRoutingRefusal.ReviewedCaptionUnavailable);
         string? backend = ComicStoryResponse.VerifiedDisplayBackend(output.ModelFile, output.Backend);
-        var route = GoalResearchLocalStage.StageRoute(stage, output);
+        var route = reviewed is null ? GoalResearchLocalStage.StageRoute(stage, output) : null;
         IResult Ok(ComicStoryResponse response) => Results.Ok(response with
         {
             ModelFile = backend is null ? null : output.ModelFile,
@@ -120,6 +141,9 @@ internal static class ComicStoryDraftEndpoints
         : request.ReviseNarrative ? GoalResearchStage.RewriteComicNarrative
         : request.ReviseEnding ? GoalResearchStage.RewriteComicEnding
         : request.DiscussDraft is not null ? GoalResearchStage.DiscussComicStory : GoalResearchStage.DraftComicStory;
+
+    internal static bool CanUseReviewedCaption(GoalResearchStage stage, string refusal) =>
+        stage == GoalResearchStage.RewriteComicCaption && refusal == ComicRoutingRefusal.ManualSelection;
 
     private static string? ReadStandardAutomaticProfile(out string refusal)
     {
