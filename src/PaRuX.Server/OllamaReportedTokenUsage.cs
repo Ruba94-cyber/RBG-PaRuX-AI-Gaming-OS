@@ -21,7 +21,9 @@ internal readonly record struct OllamaReportedTokenUsage(int? Prompt, int? Compl
         bool seen = false;
         foreach (JsonProperty property in choices[0].EnumerateObject())
         {
-            if (!property.NameEquals("index")) continue;
+            string name = property.Name;
+            if (!string.Equals(name, "index", StringComparison.OrdinalIgnoreCase)) continue;
+            if (name != "index") return true;
             if (seen || Count(property.Value) != 0) return true;
             seen = true;
         }
@@ -36,7 +38,9 @@ internal readonly record struct OllamaReportedTokenUsage(int? Prompt, int? Compl
             JsonElement usage = default;
             foreach (JsonProperty property in root.EnumerateObject())
             {
-                if (!property.NameEquals("usage")) continue;
+                string name = property.Name;
+                if (!string.Equals(name, "usage", StringComparison.OrdinalIgnoreCase)) continue;
+                if (name != "usage") return Conflicting;
                 if (usage.ValueKind != JsonValueKind.Undefined) return Conflicting;
                 usage = property.Value;
             }
@@ -48,7 +52,9 @@ internal readonly record struct OllamaReportedTokenUsage(int? Prompt, int? Compl
             foreach (JsonProperty property in usage.EnumerateObject())
             {
                 string name = property.Name;
-                if (!properties.Add(name)) return Conflicting;
+                if (!properties.Add(name) || IsUsageCaseAlias(name, "prompt_tokens")
+                    || IsUsageCaseAlias(name, "completion_tokens") || IsUsageCaseAlias(name, "total_tokens"))
+                    return Conflicting;
                 if (name == "prompt_tokens") prompt = Count(property.Value);
                 else if (name == "completion_tokens") completion = Count(property.Value);
                 else if (name == "total_tokens" && property.Value.ValueKind != JsonValueKind.Null)
@@ -71,6 +77,11 @@ internal readonly record struct OllamaReportedTokenUsage(int? Prompt, int? Compl
             Completion ?? other.Completion, Total ?? other.Total);
         return Consistent(merged.Prompt, merged.Completion, merged.Total) ? merged : Conflicting;
     }
+
+    // Protocol field names are exact. A differently cased alias is not an
+    // unrelated extension and cannot hide conflicting accounting evidence.
+    private static bool IsUsageCaseAlias(string name, string canonical) =>
+        name != canonical && string.Equals(name, canonical, StringComparison.OrdinalIgnoreCase);
 
     private static int? Count(JsonElement value) =>
         value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out int count) && count >= 0 ? count : null;

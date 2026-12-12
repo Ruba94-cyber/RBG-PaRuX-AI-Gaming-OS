@@ -60,6 +60,19 @@ public sealed class OllamaUsageEventTests
         AssertTerminal(frames, haveUsage: true);
     }
 
+    [Theory]
+    [InlineData("""data: {"choices":[],"Usage":{"completion_tokens":4}}""")]
+    [InlineData("""data: {"choices":[],"usage":{"Prompt_Tokens":8}}""")]
+    [InlineData("""data: {"choices":[{"Index":3}]}""")]
+    [InlineData("""data: {"choices":[{"index":0,"Index":3}]}""")]
+    public async Task Dispatched_accounting_aliases_do_not_certify_an_earlier_or_later_count(string ambiguous)
+    {
+        var frames = await TranslateAsync(Answer + "\n\n" + Finish + "\n\n" + Usage + "\n\n"
+            + ambiguous + "\n\n" + Usage + "\n\n");
+        Assert.Equal("first", frames[0].GetProperty("message").GetProperty("content").GetString());
+        AssertTerminal(frames, haveUsage: false);
+    }
+
     [Fact]
     public async Task Final_dispatched_partial_usage_keeps_its_exact_direction_without_inference()
     {

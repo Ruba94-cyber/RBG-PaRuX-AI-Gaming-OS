@@ -80,6 +80,20 @@ public sealed class OllamaBufferedAssistantEnvelopeTests
         Assert.Equal("length", thinking.RootElement.GetProperty("done_reason").GetString());
     }
 
+    [Theory]
+    [InlineData("""{"choices":[{"message":{"content":"answer"}}],"usage":{"completion_tokens":2,"Completion_Tokens":4}}""", null)]
+    [InlineData("""{"choices":[{"message":{"content":"answer"}}],"usage":{"completion_tokens":2,"TOTAL_TOKENS":1}}""", null)]
+    [InlineData("""{"choices":[{"message":{"content":"answer"}}],"usage":{"completion_tokens":2},"Usage":{"completion_tokens":4}}""", null)]
+    [InlineData("""{"choices":[{"Index":3,"message":{"content":"answer"}}],"usage":{"completion_tokens":2}}""", null)]
+    [InlineData("""{"choices":[{"index":0,"message":{"content":"answer"}}],"usage":{"completion_tokens":2,"metadata":{}}}""", 2)]
+    public void Buffered_counts_do_not_ignore_ambiguous_protocol_aliases(string body, int? count)
+    {
+        using JsonDocument document = JsonDocument.Parse(Render(body, generate: false));
+        JsonElement row = document.RootElement;
+        Assert.Equal("answer", row.GetProperty("message").GetProperty("content").GetString());
+        Assert.Equal(count, row.TryGetProperty("eval_count", out JsonElement actual) ? actual.GetInt32() : null);
+    }
+
     private static string Render(string body, bool generate, bool includeThinking = false) =>
         (string)Frame.Invoke(null, new object?[] { "local-model", "test-clock", body, generate, includeThinking, false, null })!;
 }
