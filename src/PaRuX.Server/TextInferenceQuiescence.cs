@@ -31,10 +31,33 @@ public static class TextInferenceQuiescence
 
     // A background retirement should not treat an unsupported probe or missing listener
     // as proof that a resident was idle. Explicit media swaps retain their own fallback.
-    internal static Task WaitForPassiveIdleAsync(TimeSpan timeout, CancellationToken cancellationToken) =>
-        WaitForObservedIdleAsync(timeout, ProbeAsync, HasPositiveBusyEvidenceAsync,
+    internal static async Task WaitForPassiveIdleAsync(TimeSpan timeout, TextLaunchBinding launch, int port,
+        Func<bool> isCurrent, CancellationToken cancellationToken)
+    {
+        string endpoint = "http://127.0.0.1:" + port;
+        using var client = new HttpClient(new ManagedRuntimeKeyHandler(AttestedLoopbackHttp.CreateHandler(
+            server => server.Address.Equals(IPAddress.Loopback) && server.Port == port && isCurrent()
+                ? [launch.Identity] : Array.Empty<ExpectedPeerIdentity>(),
+            allowUnattestedWhenPlatformUnsupported: false,
+            connectedPeerCheck: ManagedListenerOwnership.IsConnectedPeerStrictlyOwnedBy)))
+            { Timeout = Timeout.InfiniteTimeSpan };
+
+        // This path is deliberately not allowed to use the generic probe's
+        // unkeyed fallback or router-child discovery.
+        Task<HttpResponseMessage> ReadAsync(string path, CancellationToken token) =>
+            client.GetAsync(endpoint + path, token);
+
+        await WaitForObservedIdleAsync(timeout, async token =>
+        {
+            if (!isCurrent()) return new SlotProbe(SlotState.Unsupported, 0, 0);
+            if (await IsSleepingAsync(token, ReadAsync).ConfigureAwait(false))
+                return new SlotProbe(SlotState.Idle, 0, 0, ServerResponded: true);
+            return await ProbeSlotsEndpointAsync(endpoint + "/slots", port, token, ReadAsync)
+                .ConfigureAwait(false);
+        }, static _ => Task.FromResult(false),
             static () => MediaExecutionCoordinator.Current.Snapshot().ActiveTextReaders > 0, cancellationToken,
-            requirePositiveIdle: true);
+            requirePositiveIdle: true).ConfigureAwait(false);
+    }
 
     internal static async Task WaitForObservedIdleAsync(TimeSpan timeout,
         Func<CancellationToken, Task<SlotProbe>> readSlots,
@@ -221,13 +244,15 @@ public static class TextInferenceQuiescence
     private static async Task<SlotProbe> ProbeSlotsEndpointAsync(
         string endpoint,
         int port,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<string, CancellationToken, Task<HttpResponseMessage>>? exactRead = null)
     {
         try
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(TimeSpan.FromSeconds(2));
-            using HttpResponseMessage response = await GetSlotsAsync(endpoint, port, timeout.Token).ConfigureAwait(false);
+            using HttpResponseMessage response = await (exactRead is null
+                ? GetSlotsAsync(endpoint, port, timeout.Token) : exactRead("/slots", timeout.Token)).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
                 return new SlotProbe(SlotState.Unsupported, 0, 0, ServerResponded: true);
 
@@ -256,6 +281,10 @@ public static class TextInferenceQuiescence
                 ? new SlotProbe(SlotState.Unsupported, 0, 0)
                 : new SlotProbe(SlotState.TextServerAbsent, 0, 0);
         }
+        catch (PeerAttestationException) when (exactRead is not null)
+        {
+            return new SlotProbe(SlotState.Unsupported, 0, 0);
+        }
         catch (JsonException)
         {
             return new SlotProbe(SlotState.Malformed, 0, 0, ServerResponded: true);
@@ -264,13 +293,16 @@ public static class TextInferenceQuiescence
 
     /// <summary>True only on an explicit <c>"is_sleeping": true</c> from the managed text port's /props. Anything else
     /// (no answer, 401, router without the field, unparsable body) is not evidence and the slot probe decides.</summary>
-    private static async Task<bool> IsSleepingAsync(CancellationToken cancellationToken)
+    private static async Task<bool> IsSleepingAsync(CancellationToken cancellationToken,
+        Func<string, CancellationToken, Task<HttpResponseMessage>>? exactRead = null)
     {
         try
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(TimeSpan.FromSeconds(2));
-            using HttpResponseMessage response = await GetSlotsAsync(ProviderEndpoint + "/props", TextPort, timeout.Token).ConfigureAwait(false);
+            using HttpResponseMessage response = await (exactRead is null
+                ? GetSlotsAsync(ProviderEndpoint + "/props", TextPort, timeout.Token) : exactRead("/props", timeout.Token))
+                .ConfigureAwait(false);
             if (!response.IsSuccessStatusCode) return false;
             using JsonDocument document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false));
             return document.RootElement.ValueKind == JsonValueKind.Object

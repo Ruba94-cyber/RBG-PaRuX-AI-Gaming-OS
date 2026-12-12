@@ -1457,13 +1457,18 @@ public sealed class LocalAiProcessManager
         // A recorded runtime whose identity cannot be proven is neither killed nor reported as stopped.
         if (lookup.Unverifiable) return false;
         if (!TryTerminate(lookup.Process, TimeSpan.FromSeconds(15))) return false;
+        ClearStoppedTextRuntime();
+        return true;
+    }
+
+    private static void ClearStoppedTextRuntime()
+    {
         ForgetManagedProcess(LocalAiPaths.TextPidFile);
         ClearTextLaunchIdentity();
         TryDelete(LocalAiPaths.ActiveProfileFile);
         TryDelete(LocalAiPaths.ActiveRoleFile);
         ClearActiveTextRuntime();
         HotModelPoolCatalog.ClearActive();
-        return true;
     }
 
     /// <summary>
@@ -2593,22 +2598,64 @@ public sealed class LocalAiProcessManager
             if (GamingActive || !HasMediaAssistantProfile ||
                 !ManagedRuntimeMayBeRunning(LocalAiPaths.TextPidFile, "llama-server")) return null;
 
+            TextLaunchBinding? launch = GetVerifiedCurrentTextLaunchBinding();
+            if (launch is null) return false;
+            int port = TextPort;
+            long lifecycle = TextLifecycleVersion;
+            bool IsCurrent() => !GamingActive && HasMediaAssistantProfile && TextPort == port
+                && TextLifecycleVersion == lifecycle && ReferenceEquals(launch, GetVerifiedCurrentTextLaunchBinding());
+            bool StillOwned() => IsCurrent() && ManagedListenerOwnership.IsStrictlyOwnedBy(port, launch.Identity.ProcessId)
+                && IsCurrent();
+
             using var probeBudget = CancellationTokenSource.CreateLinkedTokenSource(ct);
             TimeSpan limit = TimeSpan.FromSeconds(5);
             probeBudget.CancelAfter(limit);
-            try
-            {
-                await TextInferenceQuiescence.WaitForPassiveIdleAsync(limit, probeBudget.Token).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return false; }
-            catch (TimeoutException) { return false; }
-            catch (TextRuntimeStateUnavailableException) { return false; }
-
-            ct.ThrowIfCancellationRequested();
-            if (GamingActive || !HasMediaAssistantProfile) return null;
-            return StopText();
+            return await ReleaseObservedIdleAssistantAsync(
+                StillOwned, token => TextInferenceQuiescence.WaitForPassiveIdleAsync(limit, launch, port, IsCurrent, token),
+                () => TryStopObservedAssistant(launch, StillOwned), ct, probeBudget.Token).ConfigureAwait(false);
         }
         finally { _gate.Release(); }
+    }
+
+    internal static async Task<bool> ReleaseObservedIdleAssistantAsync(Func<bool> stillOwned,
+        Func<CancellationToken, Task> observeIdle, Func<bool> stopExact, CancellationToken caller, CancellationToken budget)
+    {
+        caller.ThrowIfCancellationRequested();
+        if (budget.IsCancellationRequested || !stillOwned()) return false;
+        try { await observeIdle(budget).ConfigureAwait(false); }
+        catch (OperationCanceledException) when (!caller.IsCancellationRequested) { return false; }
+        catch (TimeoutException) { return false; }
+        catch (TextRuntimeStateUnavailableException) { return false; }
+
+        caller.ThrowIfCancellationRequested();
+        return !budget.IsCancellationRequested && stillOwned() && !budget.IsCancellationRequested && stopExact();
+    }
+
+    private bool TryStopObservedAssistant(TextLaunchBinding launch, Func<bool> stillOwned)
+    {
+        try
+        {
+            using Process process = Process.GetProcessById(launch.Identity.ProcessId);
+            // Retain the exact selected process across the final identity check and
+            // termination. Never use a fresh, possibly replacement PID-file target.
+            var handle = process.SafeHandle;
+            if (handle.IsClosed || handle.IsInvalid || process.HasExited ||
+                ReadStartTimeUtc(process).Ticks != launch.Identity.StartTimeUtcTicks ||
+                TryGetImagePath(process) is not { } image ||
+                !ConnectedPeerAttestation.SameImage(launch.Identity.ImagePath, image) || !stillOwned())
+                return false;
+            Interlocked.Increment(ref _textLifecycleVersion);
+            _lastTextLaunch = null;
+            bool terminated = TryTerminate(process, TimeSpan.FromSeconds(15));
+            GC.KeepAlive(handle);
+            if (!terminated || !process.HasExited) return false;
+            if (ReferenceEquals(launch, ReadTextLaunchBinding()))
+                ClearStoppedTextRuntime();
+            return true;
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException
+            or InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
+        { return false; }
     }
 
     private static bool TryStopExactPrewarmedMedia(ManagedProcessRecord expected)
