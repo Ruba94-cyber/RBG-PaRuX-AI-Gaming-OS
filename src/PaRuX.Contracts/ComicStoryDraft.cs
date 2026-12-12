@@ -267,6 +267,15 @@ public sealed record ComicStoryRequest(string RequestId, string Subject, int Pan
             && RecentDiscussion.All(turn => turn is not null && ComicStoryDraft.ValidLine(turn.Question, ComicStoryDraft.MaximumQuestionLength)
                 && ComicStoryDraft.ValidLine(turn.Reply, ComicStoryDraft.MaximumDiscussionReplyLength)));
 }
+/// <summary>Display-only role evidence for an admitted comic text stage, not lane or model authority.</summary>
+public sealed record ComicTextRoleReceipt(string RequestedRole, string ResolvedRole, bool? UsedStandardFallback)
+{
+    public bool IsValid() => RequestedRole is "reasoning" or "standard"
+        && ResolvedRole is "standard" or "reasoning" or "coding" or "fast"
+        && UsedStandardFallback is not null
+        && (UsedStandardFallback == false || ResolvedRole == "standard");
+}
+
 public sealed record ComicStoryResponse(string RequestId, ComicStoryDraft? Draft, string? Reply,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool EndingRevision = false,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool NarrativeRevision = false,
@@ -285,6 +294,12 @@ public sealed record ComicStoryResponse(string RequestId, ComicStoryDraft? Draft
     /// <summary>The observed managed text backend for this exact reply. Not device, speed or lane evidence.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? RuntimeBackend { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ComicTextRoleReceipt? TextRoleReceipt { get; init; }
+
+    public static ComicTextRoleReceipt? VerifiedDisplayRoles(string? modelFile, string? backend, ComicTextRoleReceipt? receipt)
+        => VerifiedDisplayBackend(modelFile, backend) is not null && receipt?.IsValid() == true ? receipt : null;
 
     public const string CudaTextBackend = "text-cuda";
     public const string VulkanTextBackend = "text-vulkan";

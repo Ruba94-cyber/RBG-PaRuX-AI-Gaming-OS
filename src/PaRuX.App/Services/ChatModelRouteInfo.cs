@@ -12,10 +12,14 @@ namespace PaRuX.Services
 
         internal string? ComicTextRuntimeBackend { get; private init; }
 
-        internal static ChatModelRouteInfo FromComicReply(string? modelFile, bool ownLocalReply, string? backend = null) => new()
+        internal ComicTextRoleReceipt? ComicTextRoles { get; private init; }
+
+        internal static ChatModelRouteInfo FromComicReply(string? modelFile, bool ownLocalReply, string? backend = null,
+            ComicTextRoleReceipt? roles = null) => new()
         {
             IsComicReplyProjection = true,
             ComicTextRuntimeBackend = ownLocalReply ? ComicStoryResponse.VerifiedDisplayBackend(modelFile, backend) : null,
+            ComicTextRoles = ownLocalReply ? ComicStoryResponse.VerifiedDisplayRoles(modelFile, backend, roles) : null,
             SelectedModel = ownLocalReply && ComicStoryResponse.IsDisplayModelFile(modelFile)
                 ? modelFile! : string.Empty
         };

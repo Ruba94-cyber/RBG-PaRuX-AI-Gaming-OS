@@ -124,6 +124,16 @@ namespace PaRuX.Services
                 ComicStoryResponse.VulkanTextBackend => "Vulkan",
                 _ => null
             };
+            if (backend is not null && route.ComicTextRoles is { } roles)
+            {
+                string requested = ComicRoleLabel(roles.RequestedRole, italian);
+                string resolved = ComicRoleLabel(roles.ResolvedRole, italian);
+                string fallback = roles.UsedStandardFallback != true ? string.Empty
+                    : italian ? " (ripiego sul ruolo Standard)" : " (Standard role fallback)";
+                return italian
+                    ? $"Modello locale registrato per questa risposta testuale (backend {backend}). Ruolo richiesto: {requested}; ruolo usato: {resolved}{fallback}. Profilo e velocità non registrati."
+                    : $"Local model recorded for this text reply ({backend} backend). Requested role: {requested}; used role: {resolved}{fallback}. Profile and speed were not recorded.";
+            }
             if (backend is not null)
                 return italian
                     ? $"Modello locale registrato per questa risposta testuale (backend {backend}). Il profilo, il motivo della scelta e la velocità non sono registrati."
@@ -131,6 +141,14 @@ namespace PaRuX.Services
             return italian ? "Modello locale registrato per questa risposta testuale. Il profilo, il motivo della scelta e la velocità non sono registrati."
                 : "Local model recorded for this text reply. The profile, selection reason and speed were not recorded.";
         }
+
+        private static string ComicRoleLabel(string role, bool italian) => role switch
+        {
+            "reasoning" => italian ? "Ragionamento" : "Reasoning",
+            "coding" => "Coding",
+            "fast" => italian ? "Rapido" : "Fast",
+            _ => "Standard" // Only an admitted closed receipt reaches this formatter.
+        };
 
         /// <summary>
         /// Short per-message label for Simple mode ("Model: Name (Auto|Manual)"), or null when the message

@@ -81,10 +81,13 @@ internal static class ComicStoryDraftEndpoints
         if (ReadStandardAutomaticProfile(out _) != profile) return Refuse(ComicRoutingRefusal.RoutingChanged);
         if (output is null) return Results.StatusCode(503);
         string? backend = ComicStoryResponse.VerifiedDisplayBackend(output.ModelFile, output.Backend);
+        var route = GoalResearchLocalStage.StageRoute(stage, output);
         IResult Ok(ComicStoryResponse response) => Results.Ok(response with
         {
             ModelFile = backend is null ? null : output.ModelFile,
-            RuntimeBackend = backend
+            RuntimeBackend = backend,
+            TextRoleReceipt = route is null ? null : ComicStoryResponse.VerifiedDisplayRoles(output.ModelFile, backend,
+                new(route.RequestedRole, route.ResolvedRole, output.UsedStandardFallback))
         });
         if (discussion)
         {

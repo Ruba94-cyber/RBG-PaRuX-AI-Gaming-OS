@@ -1,3 +1,4 @@
+using PaRuX.Contracts;
 using PaRuX.Services;
 using Xunit;
 
@@ -72,6 +73,36 @@ public sealed class ComicReplyRoutingPresentationTests
         Assert.DoesNotContain("tok/s", badge.TooltipText, StringComparison.OrdinalIgnoreCase);
     }
 
+    [Theory]
+    [InlineData(true, "reasoning", "standard", true, false, "Requested role: Reasoning; used role: Standard (Standard role fallback)")]
+    [InlineData(true, "standard", "reasoning", false, true, "Ruolo richiesto: Standard; ruolo usato: Ragionamento")]
+    [InlineData(true, "reasoning", "fast", false, false, "Requested role: Reasoning; used role: Fast")]
+    [InlineData(true, "reasoning", "coding", true, false, null)]
+    [InlineData(true, "uncensored", "standard", false, false, null)]
+    [InlineData(true, "reasoning", "external", false, false, null)]
+    [InlineData(false, "reasoning", "standard", true, false, null)]
+    [InlineData(true, "reasoning", "standard", null, false, null)]
+    public void Role_receipt_is_bounded_and_only_for_the_exact_owned_reply(
+        bool owned, string requested, string resolved, bool? fallback, bool italian, string? expectation)
+    {
+        var roles = new ComicTextRoleReceipt(requested, resolved, fallback);
+        var route = ChatModelRouteInfo.FromComicReply("comic.gguf", owned, "text-cuda", roles);
+        string detail = ChatModelRouteExplanationBuilder.Build(route, italian)[1].Value;
+        if (expectation is not null) Assert.Contains(expectation, detail, StringComparison.Ordinal);
+        else Assert.DoesNotContain("Requested role:", detail, StringComparison.Ordinal);
+        Assert.DoesNotContain("tok/s", detail, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("comic.gguf", null)]
+    [InlineData("comic.gguf", "text-cpu")]
+    [InlineData("private/comic.gguf", "text-cuda")]
+    public void A_role_receipt_requires_verified_model_and_backend(string file, string? backend)
+    {
+        var roles = new ComicTextRoleReceipt("reasoning", "standard", true);
+        Assert.Null(ComicStoryResponse.VerifiedDisplayRoles(file, backend, roles));
+    }
+
     [Fact]
     public void Scope_guard_projects_latest_comic_before_any_ordinary_or_cached_receipt()
     {
@@ -84,6 +115,7 @@ public sealed class ComicReplyRoutingPresentationTests
         Assert.Contains("IsOwnedBy(conversation, lastAssistant)", source[comic..ordinary], StringComparison.Ordinal);
         Assert.Contains("lastAssistant.Locality == \"local\"", source[comic..ordinary], StringComparison.Ordinal);
         Assert.Contains("lastAssistant.ComicTextRuntimeBackend", source[comic..ordinary], StringComparison.Ordinal);
+        Assert.Contains("lastAssistant.ComicTextRoles", source[comic..ordinary], StringComparison.Ordinal);
     }
 
     [Fact]
