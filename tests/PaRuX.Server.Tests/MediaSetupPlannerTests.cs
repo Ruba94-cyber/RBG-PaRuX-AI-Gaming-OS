@@ -234,6 +234,26 @@ public sealed class MediaSetupPlannerTests
         Assert.Null(MediaSetupPlanner.CheckpointOfferToken(historical, "image"));
     }
 
+    [Theory]
+    [InlineData("image")]
+    [InlineData("edit")]
+    [InlineData("video")]
+    public void Guided_media_without_discovery_still_blocks_an_unqualified_cuda_engine_install(string type)
+    {
+        var inventory = GpuInventoryService.BuildStatus(new[]
+        {
+            new GpuAdapterStatus { Index = 0, VendorId = 0x1002, DedicatedVideoMemoryBytes = 24 * Gib }
+        }, "dxgi");
+        MediaHardware hardware = MediaHardware.From(inventory, 64 * Gib);
+        var plan = MediaSetupPlanner.Plan(MediaCatalogue.Shipped, hardware, Facts(), NoSpeed, type,
+            requireCurrentDiscovery: true);
+        Assert.Equal(MediaSetupStepState.Blocked, plan.Steps[0].State);
+        Assert.Equal(0, plan.Steps[0].SizeBytes);
+        Assert.Contains("NVIDIA dedicated memory", plan.Steps[0].Detail);
+        Assert.Equal(MediaSetupStepState.Pending,
+            MediaSetupPlanner.Plan(MediaCatalogue.Shipped, hardware, Facts(), NoSpeed, type).Steps[0].State);
+    }
+
     [Fact]
     public void Guided_discovery_keeps_the_existing_local_standard_model_without_a_transfer_offer()
     {

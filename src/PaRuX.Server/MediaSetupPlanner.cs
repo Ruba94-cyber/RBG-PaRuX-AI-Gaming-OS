@@ -128,12 +128,14 @@ internal static class MediaSetupPlanner
         MediaDiscoveredCandidate? candidate, DateTime? lastSuccess, bool usable)
     {
         MediaSetupPlan seed = PlanMusic(comfyInstalled, checkpoint);
-        if (checkpoint != MusicCheckpointInventory.Missing) return seed with { DiscoveryLastSuccessUtc = lastSuccess };
+        bool cudaBootstrap = !comfyInstalled;
+        if (cudaBootstrap) hardware = hardware.ForManagedCudaBootstrap();
+        MediaSetupStep engine = cudaBootstrap ? GuidedCudaEngineStep(seed.Steps[0], hardware) : seed.Steps[0];
+        if (checkpoint != MusicCheckpointInventory.Missing)
+            return seed with { Steps = new[] { engine, seed.Steps[1] }, DiscoveryLastSuccessUtc = lastSuccess };
         bool listed = candidate is not null && MusicDiscoveryOffer.IsEligible(candidate)
             && lastSuccess is { } success && candidate.LastSeenUtc <= success;
         bool current = listed && usable && candidate!.LastSeenUtc == lastSuccess;
-        bool cudaBootstrap = !comfyInstalled;
-        if (cudaBootstrap) hardware = hardware.ForManagedCudaBootstrap();
         MediaFitResult? fit = current ? MusicDiscoveryOffer.Estimate(candidate!, hardware) : null;
         MediaSetupStep step;
         if (fit is not null && (fit.Class == MediaFitClass.Fits || fit.IsLightOffload))
@@ -154,7 +156,7 @@ internal static class MediaSetupPlanner
                 0, reason, License: MusicWorkflow.License);
         }
         bool historical = listed && !current;
-        return new MediaSetupPlan(new[] { seed.Steps[0], step },
+        return new MediaSetupPlan(new[] { engine, step },
             lastSuccess, historical ? candidate!.FileName : null, historical ? candidate!.LastSeenUtc : null);
     }
 
@@ -282,6 +284,8 @@ internal static class MediaSetupPlanner
                     "Qwen3.5-4B-Q4_K_M.gguf", "unsloth/Qwen3.5-4B-GGUF", License: AssistantLicense),
             checkpoint
         };
+        if (requireCurrentDiscovery && !facts.ComfyInstalled)
+            steps[0] = GuidedCudaEngineStep(steps[0], hw.ForManagedCudaBootstrap());
         steps.Add(CompanionsStep(catalogue, hw, facts, steps[^1], type));
         return new MediaSetupPlan(steps, discoveryLastSuccessUtc, historicalCheckpoint?.FileName,
             historicalCheckpoint?.Discovery?.LastObservedUtc)
@@ -290,6 +294,15 @@ internal static class MediaSetupPlanner
                 && MediaSetupFacts.MatchesCheckpoint(facts.CompanionCheckpointName, checkpoint.FileName)
                     ? facts.CompanionInventoryStamp : null
         };
+    }
+
+    private static MediaSetupStep GuidedCudaEngineStep(MediaSetupStep engine, MediaHardware cudaHardware)
+    {
+        if (cudaHardware.VramBytes is >= MediaFitEstimator.MinimumUsableVramBytes) return engine;
+        string detail = cudaHardware.VramBytes is null
+            ? "Cannot confirm NVIDIA dedicated memory for this guided CUDA engine installation. Check the detected adapters or locate a compatible installed runtime."
+            : "This guided CUDA engine installation requires at least 2 GiB of detected NVIDIA dedicated memory. Other adapters and shared memory do not meet that requirement.";
+        return engine with { State = MediaSetupStepState.Blocked, SizeBytes = 0, Detail = detail };
     }
 
     private static string CudaBootstrapFitNote(MediaHardware hardware) => hardware.VramBytes switch

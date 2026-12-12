@@ -39,6 +39,39 @@ public sealed class MusicDiscoveryOfferTests
         Assert.NotNull(MediaSetupPlanner.CheckpointOfferToken(established, "music"));
     }
 
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void Guided_music_with_local_checkpoint_does_not_offer_an_unqualified_cuda_install(int nvidiaGiB)
+    {
+        const long gib = 1L << 30;
+        var inventory = GpuInventoryService.BuildStatus(new[]
+        {
+            new GpuAdapterStatus { Index = 0, VendorId = 0x1002, DedicatedVideoMemoryBytes = 24 * gib },
+            new GpuAdapterStatus { Index = 1, VendorId = GpuInventoryService.NvidiaVendorId,
+                DedicatedVideoMemoryBytes = Math.Max(0, nvidiaGiB) * gib, SharedSystemMemoryBytes = 32 * gib }
+        }, "dxgi");
+        if (nvidiaGiB == -1) inventory.Available = false;
+        MediaHardware hardware = MediaHardware.From(inventory, 64 * gib);
+        MediaSetupPlan plan = MediaSetupPlanner.PlanGuidedMusic(false, MusicCheckpointInventory.ExpectedSize,
+            hardware, null, null, usable: false);
+        MediaSetupStep engine = plan.Steps.Single(step => step.Id == MediaSetupPlanner.ComfyStepId);
+
+        Assert.Equal(nvidiaGiB < 2 ? MediaSetupStepState.Blocked : MediaSetupStepState.Pending, engine.State);
+        if (nvidiaGiB < 2)
+        {
+            Assert.Equal(0, engine.SizeBytes);
+            Assert.Contains(nvidiaGiB == -1 ? "Cannot confirm" : "2 GiB", engine.Detail);
+        }
+        Assert.Equal(MediaSetupStepState.Done, plan.Steps.Single(step => step.Id == MediaSetupPlanner.MusicStepId).State);
+        Assert.True(MediaSetupPlanner.PlanGuidedMusic(true, MusicCheckpointInventory.ExpectedSize,
+            hardware, null, null, usable: false).Ready);
+        Assert.Equal(MediaSetupStepState.Pending,
+            MediaSetupPlanner.PlanMusic(false, MusicCheckpointInventory.ExpectedSize).Steps[0].State);
+    }
+
     [Fact]
     public void Only_the_exact_reviewed_public_aio_bytes_are_a_music_candidate()
     {
