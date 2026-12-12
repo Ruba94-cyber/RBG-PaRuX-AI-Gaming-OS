@@ -232,12 +232,13 @@ internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRun
         if (output.Backend is not { } backend) return null;
         var trace = new GoalResearchStageRouteView(ExpectedRole(stage), output.Role, backend,
             output.LaunchConfigurationFingerprint, output.VerifiedAtLaunchModelSha256);
-        return ValidStageRoute(trace, stage) ? trace : null;
+        return ValidStageRoute(trace, stage, output.UsedStandardFallback) ? trace : null;
     }
 
-    internal static bool ValidStageRoute(GoalResearchStageRouteView? trace, GoalResearchStage stage) =>
+    internal static bool ValidStageRoute(GoalResearchStageRouteView? trace, GoalResearchStage stage, bool usedStandardFallback) =>
         trace is null || (trace.RequestedRole == ExpectedRole(stage)
             && IsSupportedLocalRole(trace.ResolvedRole)
+            && (!usedStandardFallback || trace.ResolvedRole == "standard")
             && IsSupportedLocalBackend(trace.RuntimeBackend)
             && (trace.LaunchConfigurationFingerprint is null
                 ? trace.VerifiedAtLaunchModelSha256 is null

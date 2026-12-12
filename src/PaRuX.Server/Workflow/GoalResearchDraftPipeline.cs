@@ -183,7 +183,7 @@ internal sealed class GoalResearchDraftPipeline
 
     private static bool ExtractionShapeIsValid(GoalResearchDraftExtraction extraction)
     {
-        if (!ModelName(extraction.ModelFile) || !GoalResearchLocalStage.ValidStageRoute(extraction.Route, GoalResearchStage.ExtractEvidence)
+        if (!ModelName(extraction.ModelFile) || !GoalResearchLocalStage.ValidStageRoute(extraction.Route, GoalResearchStage.ExtractEvidence, extraction.UsedStandardFallback)
             || extraction.Evidence is not { Count: > 0 and <= MaxEvidence }) return false;
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         return extraction.Evidence.All(row => row is not null && Text(row.Quote, 20, 240) && seen.Add(row.Quote));
@@ -236,8 +236,9 @@ internal sealed class GoalResearchDraftPipeline
     {
         if (recipe.IsSocial && draft.PrintableDesignRequested
             || !ModelName(draft.ExtractionModel) || !ModelName(draft.SynthesisModel)
-            || !GoalResearchLocalStage.ValidStageRoute(draft.ExtractionRoute, GoalResearchStage.ExtractEvidence)
-            || !GoalResearchLocalStage.ValidStageRoute(draft.SynthesisRoute, GoalResearchStage.SynthesizeDraft)
+            || !GoalResearchLocalStage.ValidStageRoute(draft.ExtractionRoute, GoalResearchStage.ExtractEvidence, draft.ExtractionUsedFallback)
+            || !GoalResearchLocalStage.ValidStageRoute(draft.SynthesisRoute,
+                recipe.IsSocial ? GoalResearchStage.SynthesizeSocialDraft : GoalResearchStage.SynthesizeDraft, draft.SynthesisUsedFallback)
             || draft.Evidence is not { Count: > 0 and <= MaxEvidence }
             || draft.Ideas is not { Count: > 0 } || draft.Ideas.Count > recipe.MaximumIdeas)
             return false;

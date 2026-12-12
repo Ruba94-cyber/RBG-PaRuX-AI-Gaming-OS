@@ -42,8 +42,7 @@ internal static class GoalResearchObjects
             && file.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase)
             && !file.Any(c => c is '/' or '\\' or ':' || char.IsControl(c) || char.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.Format)
             && observation.Route is { } route
-            && GoalResearchLocalStage.ValidStageRoute(route, GoalResearchStage.DesignObject)
-            && (!observation.UsedStandardFallback || route.ResolvedRole == "standard"),
+            && GoalResearchLocalStage.ValidStageRoute(route, GoalResearchStage.DesignObject, observation.UsedStandardFallback),
         _ => false
     };
 

@@ -73,6 +73,11 @@ public sealed class GoalResearchDraftPipelineTests
         {
             SynthesisRoute = new GoalResearchStageRouteView("coding", "standard", "text-cuda")
         }, Recipe, Collection));
+        Assert.False(GoalResearchDraftPipeline.IsValidDraftReceipt(result.Draft with { ExtractionUsedFallback = true }, Recipe, Collection));
+        Assert.False(GoalResearchDraftPipeline.IsValidDraftReceipt(result.Draft with
+        {
+            SynthesisRoute = result.Draft.SynthesisRoute! with { ResolvedRole = "reasoning" }
+        }, Recipe, Collection));
         string verified = new('a', 64);
         string fingerprint = "ld1-sha256:" + new string('b', 64);
         GoalResearchStageRouteView routed = result.Draft.ExtractionRoute!;
@@ -90,6 +95,30 @@ public sealed class GoalResearchDraftPipelineTests
         }, Recipe, Collection));
         Assert.Equal(1, Assert.Single(result.Draft.Evidence).SourceIndex);
         Assert.Equal(1, Assert.Single(Assert.Single(result.Draft.Ideas).EvidenceIds));
+    }
+
+    [Theory]
+    [InlineData("standard", true)]
+    [InlineData("reasoning", false)]
+    [InlineData("fast", false)]
+    [InlineData("coding", false)]
+    public void A_reported_standard_fallback_only_projects_a_standard_route(string role, bool projects)
+    {
+        Assert.Equal(projects, GoalResearchLocalStage.StageRoute(GoalResearchStage.SynthesizeDraft,
+            new GoalResearchStageOutput("result", "fixture.gguf", role, true, "text-cuda")) is not null);
+    }
+
+    [Fact]
+    public void Recovered_extraction_refuses_a_route_contradicting_its_standard_fallback()
+    {
+        var checkpoint = new GoalResearchDraftExtraction(Retrieval, [new(1, Passage)], "model.gguf", true,
+            new GoalResearchStageRouteView("standard", "fast", "text-vulkan"));
+        Assert.False(GoalResearchDraftPipeline.IsValidExtraction(checkpoint, Collection, exact: true));
+        Assert.True(GoalResearchDraftPipeline.IsValidExtraction(checkpoint with { Route = null }, Collection, exact: true));
+        Assert.True(GoalResearchDraftPipeline.IsValidExtraction(checkpoint with
+        {
+            Route = checkpoint.Route! with { ResolvedRole = "standard" }
+        }, Collection, exact: true));
     }
 
     [Fact]
