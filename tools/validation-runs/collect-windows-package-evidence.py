@@ -130,7 +130,7 @@ def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previ
     corporate_zip = eligible["corporate-portable"]
     seen_paths, seen_ids = set(), set()
     observations = []
-    msi_tokens = {}
+    lane_tokens = {}
 
     def read_report(name, lane_key, *, is_wrapper=False):
         selected = INVENTORY["relative_file"](root, name, ".json")
@@ -161,7 +161,7 @@ def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previ
         result = validate_msi(report, current, previous, is_upgrade, msi_cutoff, msi_baseline)
         if result["status"] == "PASS":
             # A PASS already proves the exact run-ID format.
-            msi_tokens[is_upgrade] = report["runId"].rsplit("-", 1)[-1]
+            lane_tokens["msiUpgrade" if is_upgrade else "msiClean"] = report["runId"].rsplit("-", 1)[-1]
         return result
 
     clean = evaluate(clean_name, "msiClean", current, lambda report, _: check_msi(report, False),
@@ -171,10 +171,6 @@ def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previ
         if not MSI["valid_identity"](previous) or current["sha256"] == previous["sha256"]
         else check_msi(report, True)),
         "candidate MSI bytes and producer receipt did not match")
-    if len(msi_tokens) == 2 and msi_tokens[False] == msi_tokens[True]:
-        for result in (clean, upgrade):
-            result["status"] = "FAIL"
-            result["reasons"].append("clean and upgrade must be separate MSI runs")
     wrapper_receipt = "NOT SUPPLIED" if corporate_wrapper_name is None else "NOT MATCHED"
     wrapper_sha256 = None
     corporate_lane = "corporateSyntheticPackage"
@@ -183,19 +179,38 @@ def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previ
         nonlocal wrapper_receipt, wrapper_sha256
         revision = inventory["sourceCommit"]
         result = validate_corporate(report, corporate_zip, revision, cutoff)
-        if result["status"] != "PASS" or corporate_wrapper_name is None:
+        if result["status"] != "PASS":
             return result
-        wrapper, measured_wrapper_digest = read_report(corporate_wrapper_name, corporate_lane, is_wrapper=True)
-        if not corporate_wrapper_matches(wrapper, report, digest, corporate_zip, revision):
-            return lane("FAIL", ["Corporate wrapper does not match the candidate and exact summary"],
-                        result["timestampEvidence"])
-        wrapper_receipt = "MATCHED SUPPLIED RECEIPT"
-        wrapper_sha256 = measured_wrapper_digest
+        if corporate_wrapper_name is not None:
+            wrapper, measured_wrapper_digest = read_report(corporate_wrapper_name, corporate_lane, is_wrapper=True)
+            if not corporate_wrapper_matches(wrapper, report, digest, corporate_zip, revision):
+                return lane("FAIL", ["Corporate wrapper does not match the candidate and exact summary"],
+                            result["timestampEvidence"])
+            wrapper_receipt = "MATCHED SUPPLIED RECEIPT"
+            wrapper_sha256 = measured_wrapper_digest
+        lane_tokens[corporate_lane] = report["runId"].rsplit("-", 1)[-1]
         return result
 
     corporate = evaluate(corporate_name, corporate_lane, corporate_zip, check_corporate,
                          "candidate Corporate ZIP bytes and producer receipt did not match")
     lanes = {"msiClean": clean, "msiUpgrade": upgrade, corporate_lane: corporate}
+    # A timestamp prefix may differ when a nonce is copied. Do not let the
+    # same declared execution contribute to distinct Windows acceptance lanes.
+    lanes_by_token = {}
+    for key, token in lane_tokens.items():
+        lanes_by_token.setdefault(token, []).append(key)
+    for keys in lanes_by_token.values():
+        if len(keys) < 2:
+            continue
+        reason = ("clean and upgrade must be separate MSI runs" if corporate_lane not in keys
+                  else "acceptance lanes must be separate Windows runs")
+        for key in keys:
+            lanes[key]["status"] = "FAIL"
+            lanes[key]["reasons"].append(reason)
+        if corporate_lane in keys and corporate_wrapper_name is not None:
+            wrapper_receipt = "NOT MATCHED"
+            wrapper_sha256 = None
+
     bound_lanes = {}
     if current is not None and (clean_name is not None or upgrade_name is not None):
         bound_lanes["windows-msi"] = [key for key, name in (("msiClean", clean_name), ("msiUpgrade", upgrade_name))

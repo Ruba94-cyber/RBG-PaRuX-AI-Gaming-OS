@@ -137,6 +137,41 @@ class WindowsPackageEvidenceTests(unittest.TestCase):
         for key in ("msiClean", "msiUpgrade"):
             self.assertIn("clean and upgrade must be separate MSI runs", report["lanes"][key]["reasons"])
 
+    def test_each_passing_windows_lane_requires_an_independent_run_token(self):
+        for msi_lane, token, other_lane in (
+            ("msiClean", "1" * 32, "msiUpgrade"),
+            ("msiUpgrade", "2" * 32, "msiClean"),
+        ):
+            with self.subTest(lane=msi_lane):
+                self.emit("corp.json", self.offline | {"runId": "20200101T120000Z-" + token})
+                code, report = self.run_collector()
+                self.assertEqual(1, code)
+                self.assertEqual("INCONSISTENT", report["collectionStatus"])
+                self.assertEqual("PASS", report["lanes"][other_lane]["status"])
+                for key in (msi_lane, "corporateSyntheticPackage"):
+                    self.assertEqual("FAIL", report["lanes"][key]["status"])
+                    self.assertIn("acceptance lanes must be separate Windows runs", report["lanes"][key]["reasons"])
+                    self.assertNotIn(token, json.dumps(report))
+
+    def test_matching_wrapper_cannot_rescue_a_reused_windows_run(self):
+        self.offline["runId"] = "20200101T120000Z-" + "2" * 32
+        self.emit("corp.json", self.offline)
+        self.emit("wrapper.json", self.wrapper_receipt())
+        code, report = self.run_collector(wrapper="wrapper.json")
+        self.assertEqual(1, code)
+        self.assertEqual("PASS", report["lanes"]["msiClean"]["status"])
+        self.assertEqual("FAIL", report["lanes"]["msiUpgrade"]["status"])
+        self.assertEqual("FAIL", report["lanes"]["corporateSyntheticPackage"]["status"])
+        self.assertEqual("NOT MATCHED", report["corporateWrapperReceipt"])
+        self.assertIsNone(report["corporateWrapperSha256"])
+
+    def test_a_not_run_corporate_report_cannot_disqualify_an_independent_msi_lane(self):
+        self.emit("corp.json", self.offline | {"runId": "20200101T120000Z-" + "1" * 32, "status": "NOT RUN"})
+        _, report = self.run_collector()
+        self.assertEqual("PASS", report["lanes"]["msiClean"]["status"])
+        self.assertEqual("PASS", report["lanes"]["msiUpgrade"]["status"])
+        self.assertEqual("NOT RUN", report["lanes"]["corporateSyntheticPackage"]["status"])
+
     def test_output_binds_each_report_to_the_exact_bytes_without_echoing_its_path(self):
         self.emit("wrapper.json", self.wrapper_receipt())
         code, result = self.run_collector(wrapper="wrapper.json")
