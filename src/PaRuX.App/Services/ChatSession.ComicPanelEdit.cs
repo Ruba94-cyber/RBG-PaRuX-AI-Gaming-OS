@@ -113,7 +113,10 @@ public sealed partial class ChatSession
         bool DiscussionMatches() => discussionMode is null ? _comicDiscussion is null : MatchesComicDiscussion(discussionMode);
         if (owner.IsIncognito || incompatibleInput || !command.Valid || !DiscussionMatches())
         {
-            if (expectedDraft is null) RecordStoryNotice(command.AppendPanel
+            if (expectedDraft is null) RecordStoryNotice(command.RenameTitle
+                ? T("In a saved chat, use “Rename the comic: New title” without attachments or a skill.",
+                    "In una chat salvata, usa «Rinomina il fumetto: Nuovo titolo» senza allegati o skill.")
+                : command.AppendPanel
                 ? T("In a saved chat, use “Add a comic panel: caption | image description” without attachments or a skill.",
                     "In una chat salvata, usa «Aggiungi una vignetta al fumetto: didascalia | descrizione» senza allegati o skill.")
                 : command.RemovePanel
@@ -133,7 +136,8 @@ public sealed partial class ChatSession
         ComicStoryDraft? draft = parent?.ComicStory;
         string? parentId = parent?.MessageId;
         if (expectedDraft is not null && !expectedDraft.Matches(owner, parent, pin, pinId, digest)) return false;
-        ComicStoryDraft? updated = command.AppendPanel ? draft?.AppendPanel(command.Text, command.AppendImagePrompt)
+        ComicStoryDraft? updated = command.RenameTitle ? draft?.RenameTitle(command.Text)
+            : command.AppendPanel ? draft?.AppendPanel(command.Text, command.AppendImagePrompt)
             : command.RemovePanel ? draft?.RemovePanel(command.Count)
             : moveTo is { } position
             ? draft?.MovePanel(command.Count, position)
@@ -144,7 +148,10 @@ public sealed partial class ChatSession
             || parent.CharacterStoryLifecycleParentId != pinId || parent.CharacterReferenceDigest != digest
             || updated is null)
         {
-            if (expectedDraft is null) RecordStoryNotice(command.AppendPanel
+            if (expectedDraft is null) RecordStoryNotice(command.RenameTitle
+                ? T("The title could not be changed in the current draft. Nothing changed.",
+                    "Il titolo non può essere modificato nella bozza corrente. Nessuna modifica effettuata.")
+                : command.AppendPanel
                 ? T("Adding a panel needs a current draft with space and a distinct image description. Nothing was added.",
                     "Per aggiungere una vignetta serve una bozza corrente con spazio e una descrizione nuova. Non è stato aggiunto nulla.")
                 : command.RemovePanel
@@ -159,7 +166,10 @@ public sealed partial class ChatSession
 
         bool caption = command.EditPanelField == ComicPanelField.Caption;
         string label = caption ? T("caption", "didascalia") : T("image description", "descrizione dell’immagine");
-        string notice = command.AppendPanel
+        string notice = command.RenameTitle
+            ? T("Changed only the title. The previous draft and images were kept.",
+                "È cambiato solo il titolo. La bozza precedente e le immagini sono rimaste invariate.")
+            : command.AppendPanel
             ? T("Added one panel to a new text draft. The previous draft and images were kept. No image was generated.",
                 "È stata aggiunta una vignetta a una nuova bozza testuale. La bozza precedente e le immagini sono rimaste invariate. Nessuna immagine è stata generata.")
             : command.RemovePanel
@@ -172,7 +182,9 @@ public sealed partial class ChatSession
             $"Modificata solo la {label} della vignetta {command.Count}. La bozza precedente e le eventuali immagini sono rimaste invariate. Nessuna immagine è stata generata o modificata.");
         var request = new ChatMessage
         {
-            Role = "user", Content = command.AppendPanel
+            Role = "user", Content = command.RenameTitle
+                ? T("Rename the comic: ", "Rinomina il fumetto: ") + command.Text
+                : command.AppendPanel
                 ? T("Add a comic panel: ", "Aggiungi una vignetta al fumetto: ") + command.Text + " | " + command.AppendImagePrompt
                 : command.RemovePanel
                 ? T($"Remove comic panel {command.Count}.", $"Rimuovi la vignetta {command.Count} dal fumetto.")
@@ -198,7 +210,8 @@ public sealed partial class ChatSession
                 || !DiscussionMatches() || !ReferenceEquals(parent, LatestComicDraft(owner))
                 || (expectedDraft is not null && !expectedDraft.Matches(owner, parent, pin, currentImage?.Id, currentDigest))
                 || parent.MessageId != parentId || !ReferenceEquals(parent.ComicStory, draft)
-                || ((moveTo.HasValue || command.RemovePanel || command.AppendPanel) && owner.Messages.Count(message => message.MessageId == parentId) != 1)
+                || ((moveTo.HasValue || command.RemovePanel || command.AppendPanel || command.RenameTitle)
+                    && owner.Messages.Count(message => message.MessageId == parentId) != 1)
                 || !ReferenceEquals(pin, ChatCharacterReferencePolicy.CurrentComicPin(owner))
                 || currentImage?.Id != pinId || currentDigest != digest
                 || parent.CharacterStoryLifecycleParentId != pinId || parent.CharacterReferenceDigest != digest) return false;

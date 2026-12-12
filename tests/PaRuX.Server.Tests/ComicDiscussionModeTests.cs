@@ -246,6 +246,33 @@ public sealed class ComicDiscussionModeTests
         Assert.Contains("return;", source[start..end]);
     }
 
+    [Theory]
+    [InlineData("Rename the comic: Lanterns over Tide", "Lanterns over Tide")]
+    [InlineData("Rinomina il fumetto: L'isola delle maree", "L'isola delle maree")]
+    public void Normal_chat_rename_is_an_exact_literal_saved_draft_edit(string text, string title)
+    {
+        ComicStoryCommand? command = ComicStoryChat.Parse(text);
+        Assert.NotNull(command);
+        Assert.True(command.Valid && command.RevisesSavedDraft);
+        Assert.False(command.Discuss || command.RevisesText || command.EditsPanels);
+        Assert.Equal(title, command.Text);
+        Assert.Null(ComicStoryChat.Parse("Can you tell me how to rename the comic?"));
+    }
+
+    [Theory]
+    [InlineData("Rename the comic")]
+    [InlineData("Rename the comic:")]
+    [InlineData("Rename the comic: !!!")]
+    [InlineData("Rinomina il fumetto: Prima\u2028Dopo")]
+    [InlineData("Rinomina il fumetto: Prima\nDopo")]
+    public void Malformed_rename_is_consumed_but_invalid(string text)
+    {
+        ComicStoryCommand? command = ComicStoryChat.Parse(text);
+        Assert.NotNull(command);
+        Assert.False(command.Valid);
+        Assert.True(command.RevisesSavedDraft);
+    }
+
     [Fact]
     public void Restore_action_is_in_the_comic_draft_context_and_uses_only_a_local_revision()
     {
