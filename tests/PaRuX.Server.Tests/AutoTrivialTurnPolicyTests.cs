@@ -82,6 +82,49 @@ public sealed class AutoTrivialTurnPolicyTests
     }
 
     [Theory]
+    [InlineData("Is this price reasonable?")]
+    [InlineData("A good improviser can improve a story.")]
+    [InlineData("Use my_debug_result as the title.")]
+    [InlineData("The band is called Reasoń.")]
+    [InlineData("The brand name is 𐐀debug.")]
+    public void Embedded_or_identifier_cues_do_not_swap_out_an_adequate_resident_model(string prompt)
+    {
+        CandidateEvidenceDto small = Model("small.gguf", 0.55, 3, true);
+        CandidateEvidenceDto big = Model("big.gguf", 0.90, 14, false);
+        Assert.Equal("small.gguf", Pick(prompt, "standard", AutoIntelligenceProfile.Balanced, small, big));
+    }
+
+    [Theory]
+    [InlineData("Prove the theorem. Short answer.")]
+    [InlineData("Risposta breve: analizza questa storia.")]
+    [InlineData("Quick: debug that parser.")]
+    [InlineData("Quicksort: compare the approaches.")]
+    [InlineData("Ottimizza il percorso.")]
+    [InlineData("🙂Compare these approaches.")]
+    public void Complex_cues_keep_the_stronger_model_eligible_even_if_output_should_be_brief(string prompt)
+    {
+        CandidateEvidenceDto small = Model("small.gguf", 0.55, 3, true);
+        CandidateEvidenceDto big = Model("big.gguf", 0.90, 14, false);
+        Assert.Equal("big.gguf", Pick(prompt, "standard", AutoIntelligenceProfile.Balanced, small, big));
+    }
+
+    [Theory]
+    [InlineData("The name is Quicksort.")]
+    [InlineData("Print the hello_translate_suffix variable.")]
+    public void Embedded_simple_cues_do_not_get_the_simple_demand_discount(string prompt)
+    {
+        Assert.InRange(CandidatePoolRanker.EstimateTaskIntelligenceDemand(prompt, "standard"), 0.32, 0.34);
+    }
+
+    [Theory]
+    [InlineData("Traduci: buongiorno")]
+    [InlineData("Quick answer, please.")]
+    public void A_genuine_simple_cue_keeps_the_existing_demand_discount(string prompt)
+    {
+        Assert.InRange(CandidatePoolRanker.EstimateTaskIntelligenceDemand(prompt, "standard"), 0.22, 0.24);
+    }
+
+    [Theory]
     [InlineData("hello", "standard", true)]
     [InlineData("What is the capital of France?", "standard", true)]
     [InlineData("Implement and debug a parser", "coding", false)]

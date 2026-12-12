@@ -1,3 +1,6 @@
+using System.Buffers;
+using System.Globalization;
+using System.Text;
 using PaRuX.Contracts;
 
 namespace PaRuX.Server;
@@ -132,6 +135,47 @@ public static class CandidatePoolRanker
             .First();
     }
 
+    private static readonly string[] ComplexTaskSignals =
+    [
+        "analyz*", "analys*", "analizz*", "ragion*", "reason", "reasoning", "prove", "dimostra",
+        "debug*", "implement*", "refactor*", "architecture", "architettur*", "trade-off",
+        "compare", "confronta", "step by step", "passo passo", "root cause", "causa radice",
+        "research", "ricerca", "comprehensive", "approfond*", "optimiz*", "ottimizz*"
+    ];
+
+    private static readonly string[] SimpleTaskSignals =
+    [
+        "translate", "traduci", "definition", "definizione", "what does", "cosa vuol dire",
+        "short answer", "risposta breve", "quick", "quickly", "veloce"
+    ];
+
+    // All cues begin at a word boundary. Only intentionally marked stems may continue into a word.
+    // Code identifiers and decomposed Unicode letters are word parts, not accidental command cues.
+    private static bool ContainsTaskSignal(string prompt, string signal)
+    {
+        bool stem = signal.EndsWith('*');
+        ReadOnlySpan<char> term = stem ? signal.AsSpan(0, signal.Length - 1) : signal.AsSpan();
+        for (int from = 0; from <= prompt.Length - term.Length;)
+        {
+            int next = prompt.AsSpan(from).IndexOf(term, StringComparison.OrdinalIgnoreCase);
+            if (next < 0) return false;
+            int at = from + next;
+            int end = at + term.Length;
+            bool beginsInWord = Rune.DecodeLastFromUtf16(prompt.AsSpan(0, at), out Rune before, out _) == OperationStatus.Done
+                && IsTaskWordPart(before);
+            bool endsInWord = !stem
+                && Rune.DecodeFromUtf16(prompt.AsSpan(end), out Rune after, out _) == OperationStatus.Done
+                && IsTaskWordPart(after);
+            if (!beginsInWord && !endsInWord) return true;
+            from = at + 1;
+        }
+        return false;
+    }
+
+    private static bool IsTaskWordPart(Rune rune) =>
+        Rune.IsLetterOrDigit(rune) || Rune.GetUnicodeCategory(rune) is UnicodeCategory.ConnectorPunctuation
+            or UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark or UnicodeCategory.EnclosingMark;
+
     public static double EstimateTaskIntelligenceDemand(string? promptText, string? role = null)
     {
         string normalizedRole = (role ?? string.Empty).Trim().ToLowerInvariant();
@@ -146,30 +190,27 @@ public static class CandidatePoolRanker
 
         string prompt = (promptText ?? string.Empty).Trim();
         if (prompt.Length == 0) return Math.Clamp(score, 0, 1);
-        string lower = prompt.ToLowerInvariant();
 
         if (prompt.Length > 600) score += 0.08;
         if (prompt.Length > 1_500) score += 0.08;
         if (prompt.Length > 3_500) score += 0.06;
-        if (lower.Contains("```", StringComparison.Ordinal)) score += 0.08;
+        bool hasCodeFence = prompt.Contains("```", StringComparison.Ordinal);
+        if (hasCodeFence) score += 0.08;
 
-        string[] complexSignals =
-        {
-            "analyze", "analyse", "analizza", "ragiona", "reason", "prove", "dimostra",
-            "debug", "implement", "refactor", "architecture", "architettura", "trade-off",
-            "compare", "confronta", "step by step", "passo passo", "root cause", "causa radice",
-            "research", "ricerca", "comprehensive", "approfond", "optimize", "ottimizza"
-        };
-        int complexMatches = complexSignals.Count(signal => lower.Contains(signal, StringComparison.Ordinal));
-        score += Math.Min(0.20, complexMatches * 0.04);
+        int complexMatches = 0;
+        foreach (string signal in ComplexTaskSignals)
+            if (ContainsTaskSignal(prompt, signal) && ++complexMatches == 5) break;
+        score += complexMatches * 0.04;
 
         if (prompt.Length < 90) score -= 0.05;
-        string[] simpleSignals =
-        {
-            "translate", "traduci", "definition", "definizione", "what does", "cosa vuol dire",
-            "short answer", "risposta breve", "quick", "veloce"
-        };
-        if (simpleSignals.Any(signal => lower.Contains(signal, StringComparison.Ordinal))) score -= 0.10;
+        // A brief answer or translation request is not evidence that a complex task is easy.
+        if (complexMatches == 0 && !hasCodeFence)
+            foreach (string signal in SimpleTaskSignals)
+                if (ContainsTaskSignal(prompt, signal))
+                {
+                    score -= 0.10;
+                    break;
+                }
 
         return Math.Clamp(score, 0.05, 1.0);
     }
