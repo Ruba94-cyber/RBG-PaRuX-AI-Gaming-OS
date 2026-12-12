@@ -54,6 +54,28 @@ public sealed class ChatVideoRangePolicyTests
             requestedWidth, requestedHeight), request);
     }
 
+    [Theory]
+    [InlineData("0", 0)]
+    [InlineData("1,253", 1253)]
+    [InlineData("3.999", 3999)]
+    [InlineData("4", null)]
+    [InlineData("4.001", null)]
+    [InlineData("1.2345", null)]
+    [InlineData(" ", null)]
+    [InlineData("", null)]
+    [InlineData(null, null)]
+    public void Marked_frame_preview_uses_only_an_explicit_time_strictly_inside_the_video(
+        string? text, int? expectedMilliseconds)
+    {
+        TimeSpan duration = TimeSpan.FromSeconds(4);
+        TimeSpan? expected = expectedMilliseconds is { } ms ? TimeSpan.FromMilliseconds(ms) : null;
+        Assert.Equal(expected, ChatVideoRangePolicy.ResolveFramePreviewPosition(duration, text));
+        if (!string.IsNullOrEmpty(text))
+            Assert.Equal(expected, ChatVideoRangePolicy.ResolveFrameAtMark(duration, TimeSpan.FromSeconds(2),
+                text, 1920, 1080)?.Position);
+        Assert.Null(ChatVideoRangePolicy.ResolveFramePreviewPosition(TimeSpan.Zero, text));
+    }
+
     [Fact]
     public void Frame_capture_refuses_an_invalid_position_or_changed_timeline_and_bounds_output()
     {

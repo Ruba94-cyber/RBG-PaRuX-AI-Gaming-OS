@@ -206,6 +206,10 @@ public sealed partial class ChatView
             AutomationProperties.SetAutomationId(frameField, "Chat_VideoRange_FrameSeconds");
             AutomationProperties.SetHelpText(frameField, T("Save the nearest frame before the end. This does not change the clip bounds.",
                 "Salva il fotogramma più vicino prima della fine. Non cambia l’intervallo della clip."));
+            var previewFrame = VideoReviewButton(T("Preview marked frame", "Anteprima del fotogramma indicato"));
+            AutomationProperties.SetAutomationId(previewFrame, "Chat_VideoRange_PreviewFrame");
+            AutomationProperties.SetHelpText(previewFrame, T("Pause and move to the typed frame time. No file is saved and clip marks stay unchanged.",
+                "Mette in pausa e va alla posizione digitata. Non salva file e non cambia i punti della clip."));
             string audioLabel = T("Remove audio from the clip copy", "Rimuovi l’audio dalla copia della clip");
             var removeAudio = new CheckBox
             {
@@ -227,6 +231,7 @@ public sealed partial class ChatView
             content.Children.Add(moveSelectionEnd);
             content.Children.Add(removeAudio);
             content.Children.Add(frameField);
+            content.Children.Add(previewFrame);
             content.Children.Add(status);
 
             TimeSpan duration = TimeSpan.Zero;
@@ -284,7 +289,10 @@ public sealed partial class ChatView
             frameField.TextChanged += (_, _) =>
             {
                 if (!closed && !release && !GamingManager.Current.IsActive && StillInChat())
+                {
                     RefreshFrameButton();
+                    RefreshSeekButtons();
+                }
             };
             clipLength.TextChanged += (_, _) => RefreshLengthButton();
             applyLength.Click += (_, _) =>
@@ -339,6 +347,11 @@ public sealed partial class ChatView
             seekStart.Click += (_, _) => SeekToPosition(ChatVideoRangePolicy.ResolvePreviewPosition(duration, startField.Text));
             seekEnd.Click += (_, _) => SeekToPosition(ChatVideoRangePolicy.ResolvePreviewPosition(duration, endField.Text));
             seekMiddle.Click += (_, _) => SeekToPosition(ChatVideoRangePolicy.ResolveSelectionMidpoint(duration, ReadRange()));
+            previewFrame.Click += (_, _) =>
+            {
+                if (frameField.IsEnabled && previewFrame.IsEnabled)
+                    SeekToPosition(ChatVideoRangePolicy.ResolveFramePreviewPosition(duration, frameField.Text));
+            };
             play.Click += (_, _) =>
             {
                 if (release || GamingManager.Current.IsActive || !StillInChat()) return;
@@ -371,7 +384,8 @@ public sealed partial class ChatView
                 duration = TimeSpan.Zero;
                 playing = null;
                 first.IsEnabled = last.IsEnabled = play.IsEnabled = startField.IsEnabled = endField.IsEnabled = false;
-                seekStart.IsEnabled = seekEnd.IsEnabled = removeAudio.IsEnabled = frameField.IsEnabled = wholeVideo.IsEnabled = false;
+                seekStart.IsEnabled = seekEnd.IsEnabled = seekMiddle.IsEnabled = previewFrame.IsEnabled = false;
+                removeAudio.IsEnabled = frameField.IsEnabled = wholeVideo.IsEnabled = false;
                 clipLength.IsEnabled = applyLength.IsEnabled = applyLengthToStart.IsEnabled = moveSelection.IsEnabled = moveSelectionEnd.IsEnabled = false;
                 dialog.IsPrimaryButtonEnabled = dialog.IsSecondaryButtonEnabled = false;
                 status.Text = T("This video could not be decoded locally.", "Non è stato possibile decodificare questo video in locale.");
@@ -449,10 +463,13 @@ public sealed partial class ChatView
 
             void RefreshSeekButtons()
             {
-                bool canSeek = !closed && !release && player.PlaybackSession.CanSeek;
+                bool canSeek = !closed && !release && !GamingManager.Current.IsActive && StillInChat()
+                    && player.PlaybackSession.CanSeek;
                 seekStart.IsEnabled = canSeek && ChatVideoRangePolicy.ResolvePreviewPosition(duration, startField.Text).HasValue;
                 seekEnd.IsEnabled = canSeek && ChatVideoRangePolicy.ResolvePreviewPosition(duration, endField.Text).HasValue;
                 seekMiddle.IsEnabled = canSeek && ChatVideoRangePolicy.ResolveSelectionMidpoint(duration, ReadRange()).HasValue;
+                previewFrame.IsEnabled = canSeek && frameField.IsEnabled
+                    && ChatVideoRangePolicy.ResolveFramePreviewPosition(duration, frameField.Text).HasValue;
             }
 
             void SeekToPosition(TimeSpan? target)
@@ -505,7 +522,8 @@ public sealed partial class ChatView
                 try { player.Source = null; }
                 catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
                 first.IsEnabled = last.IsEnabled = play.IsEnabled = startField.IsEnabled = endField.IsEnabled = false;
-                seekStart.IsEnabled = seekEnd.IsEnabled = removeAudio.IsEnabled = frameField.IsEnabled = wholeVideo.IsEnabled = false;
+                seekStart.IsEnabled = seekEnd.IsEnabled = seekMiddle.IsEnabled = previewFrame.IsEnabled = false;
+                removeAudio.IsEnabled = frameField.IsEnabled = wholeVideo.IsEnabled = false;
                 clipLength.IsEnabled = applyLength.IsEnabled = applyLengthToStart.IsEnabled = moveSelection.IsEnabled = moveSelectionEnd.IsEnabled = false;
                 dialog.IsPrimaryButtonEnabled = dialog.IsSecondaryButtonEnabled = false;
                 if (!closed)

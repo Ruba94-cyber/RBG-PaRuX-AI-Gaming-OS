@@ -36,8 +36,14 @@ internal static class ChatVideoRangePolicy
         if (string.IsNullOrEmpty(mark)) return ResolveFrame(duration, playhead, width, height);
         // The frame field is independent of the clip bounds. Invalid explicit input
         // is not a request to save the different frame currently at the playhead.
-        return ParseMark(mark) is { } position ? ResolveFrame(duration, position, width, height) : null;
+        return ResolveFramePreviewPosition(duration, mark) is { } position
+            ? ResolveFrame(duration, position, width, height) : null;
     }
+
+    // A blank mark follows the playhead for export, but has no explicit seek target.
+    // Unlike the clip's end mark, a frame cannot be requested at the exact end.
+    internal static TimeSpan? ResolveFramePreviewPosition(TimeSpan duration, string? mark) =>
+        SupportsDuration(duration) && ParseMark(mark) is { } position && position < duration ? position : null;
 
     internal static bool MatchesFrameTimeline(ChatVideoFrameRequest request, TimeSpan actualDuration) =>
         SupportsDuration(request.Duration) && SupportsDuration(actualDuration)
