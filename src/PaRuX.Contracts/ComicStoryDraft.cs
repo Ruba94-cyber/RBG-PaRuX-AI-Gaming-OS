@@ -89,6 +89,22 @@ public sealed record ComicStoryDraft(string Title, string Narrative, string Cont
             || !ValidLine(text, PanelFieldLimit(field))) return null;
         var before = Panels[number - 1];
         var after = field == ComicPanelField.Caption ? before with { Caption = text! } : before with { ImagePrompt = text! };
+        return ReplacePanel(number, before, after);
+    }
+
+    /// <summary>Replace the two literal fields in a single draft revision, or leave both unchanged.</summary>
+    public ComicStoryDraft? EditPanelText(int number, string? caption, string? imagePrompt)
+    {
+        if (!IsValid(Panels?.Length ?? 0) || number < 1 || number > Panels!.Length
+            || !ValidLine(caption, PanelFieldLimit(ComicPanelField.Caption))
+            || !ValidLine(imagePrompt, PanelFieldLimit(ComicPanelField.ImagePrompt))) return null;
+        var before = Panels[number - 1];
+        var after = before with { Caption = caption!, ImagePrompt = imagePrompt! };
+        return ReplacePanel(number, before, after);
+    }
+
+    private ComicStoryDraft? ReplacePanel(int number, ComicStoryPanel before, ComicStoryPanel after)
+    {
         if (after == before) return null;
         var edited = Panels.ToArray();
         edited[number - 1] = after;

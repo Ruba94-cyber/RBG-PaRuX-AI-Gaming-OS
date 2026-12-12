@@ -13,6 +13,11 @@ public sealed partial class ChatSession
         ApplyLiteralComicPanelEdit(new(text.Trim(), number, Discuss: false, Valid: true, EditPanelField: field),
             incompatibleInput: false, discussionMode: _comicDiscussion, expectedDraft: selection);
 
+    internal bool SavePreparedComicPanelText(ComicDiscussionMode selection, int number, string caption, string imagePrompt) =>
+        ApplyLiteralComicPanelEdit(new(caption.Trim(), number, Discuss: false, Valid: true),
+            incompatibleInput: false, discussionMode: _comicDiscussion, expectedDraft: selection,
+            pairedImagePrompt: imagePrompt.Trim());
+
     internal bool SavePreparedComicPanelAppend(ComicDiscussionMode selection, string caption, string imagePrompt) =>
         ApplyLiteralComicPanelEdit(new(caption.Trim(), 0, Discuss: false, Valid: true, AppendPanel: true,
             AppendImagePrompt: imagePrompt.Trim()), incompatibleInput: false, discussionMode: _comicDiscussion,
@@ -105,7 +110,7 @@ public sealed partial class ChatSession
     }
 
     private bool ApplyLiteralComicPanelEdit(ComicStoryCommand command, bool incompatibleInput,
-        ComicDiscussionMode? discussionMode, ComicDiscussionMode? expectedDraft = null)
+        ComicDiscussionMode? discussionMode, ComicDiscussionMode? expectedDraft = null, string? pairedImagePrompt = null)
     {
         Conversation owner = Conversation;
         int? moveTo = command.MovePanelTo;
@@ -153,6 +158,7 @@ public sealed partial class ChatSession
             : command.RemovePanel ? draft?.RemovePanel(command.Count)
             : moveTo is { } position
             ? draft?.MovePanel(command.Count, position)
+            : pairedImagePrompt is not null ? draft?.EditPanelText(command.Count, command.Text, pairedImagePrompt)
             : draft?.EditPanel(command.Count, command.EditPanelField, command.Text);
         if (parent is null || !LocalStoryboardRenderArchive.IsCanonicalId(parentId)
             || (pin is not null && (image is null || !LocalStoryboardRenderArchive.IsCanonicalId(pinId)
@@ -208,6 +214,9 @@ public sealed partial class ChatSession
             : moveTo is { } destination
             ? T($"Moved panel {command.Count} to position {destination} in a new text draft. The narrative and previous draft were kept. No images were moved, reused, or generated.",
                 $"Vignetta {command.Count} spostata alla posizione {destination} in una nuova bozza testuale. Il racconto e la bozza precedente sono rimasti invariati. Nessuna immagine è stata spostata, riutilizzata o generata.")
+            : pairedImagePrompt is not null
+            ? T($"Updated the text of panel {command.Count} in a single draft. The previous draft and images were kept.",
+                $"Il testo della vignetta {command.Count} è stato aggiornato in un’unica bozza. La bozza precedente e le immagini sono rimaste invariate.")
             : T($"Changed only panel {command.Count} {label}. The previous draft and any existing images were kept. No image was generated or changed.",
             $"Modificata solo la {label} della vignetta {command.Count}. La bozza precedente e le eventuali immagini sono rimaste invariate. Nessuna immagine è stata generata o modificata.");
         var request = new ChatMessage
@@ -227,6 +236,8 @@ public sealed partial class ChatSession
                 : moveTo is { } newIndex
                 ? T($"Move comic panel {command.Count} to position {newIndex}.",
                     $"Sposta la vignetta {command.Count} del fumetto alla posizione {newIndex}.")
+                : pairedImagePrompt is not null
+                ? T($"Update the text of comic panel {command.Count}.", $"Aggiorna il testo della vignetta {command.Count}.")
                 : T($"Change comic panel {command.Count} {label}: ", $"Cambia la {label} della vignetta {command.Count}: ") + command.Text,
             MessageId = Guid.NewGuid().ToString("N"), CharacterReferenceAction = ChatCharacterReferencePolicy.StoryComicDiscussion,
             CharacterReferenceOwnerId = owner.Id
@@ -247,7 +258,7 @@ public sealed partial class ChatSession
                 || (expectedDraft is not null && !expectedDraft.Matches(owner, parent, pin, currentImage?.Id, currentDigest))
                 || parent.MessageId != parentId || !ReferenceEquals(parent.ComicStory, draft)
                 || ((moveTo.HasValue || command.RemovePanel || command.AppendPanel || command.RenameTitle || command.EditContinuity
-                    || command.ReplaceNarrative)
+                    || command.ReplaceNarrative || pairedImagePrompt is not null)
                     && owner.Messages.Count(message => message.MessageId == parentId) != 1)
                 || !ReferenceEquals(pin, ChatCharacterReferencePolicy.CurrentComicPin(owner))
                 || currentImage?.Id != pinId || currentDigest != digest

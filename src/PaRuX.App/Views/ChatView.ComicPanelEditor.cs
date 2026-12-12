@@ -30,6 +30,7 @@ public sealed partial class ChatView
         var field = new ComboBox { Header = T("Text to edit", "Testo da modificare"), HorizontalAlignment = HorizontalAlignment.Stretch };
         field.Items.Add(T("Caption", "Didascalia"));
         field.Items.Add(T("Image description", "Descrizione dell’immagine"));
+        field.Items.Add(T("Caption and image description", "Didascalia e descrizione dell’immagine"));
         var box = new TextBox { Header = T("Replacement text", "Testo sostitutivo"), TextWrapping = TextWrapping.Wrap };
         var appendedImage = new TextBox
         {
@@ -73,17 +74,22 @@ public sealed partial class ChatView
 
         bool Appending() => canAppend && panel.SelectedIndex == draft.Panels.Length;
 
+        bool EditingBoth() => !Appending() && field.SelectedIndex == 2;
+
         void UpdateCanSave() =>
             dialog.IsPrimaryButtonEnabled = Appending()
                 ? draft.AppendPanel(box.Text.Trim(), appendedImage.Text.Trim()) is not null
-                : draft.EditPanel(panel.SelectedIndex + 1, SelectedField(), box.Text.Trim()) is not null;
+                : EditingBoth()
+                    ? draft.EditPanelText(panel.SelectedIndex + 1, box.Text.Trim(), appendedImage.Text.Trim()) is not null
+                    : draft.EditPanel(panel.SelectedIndex + 1, SelectedField(), box.Text.Trim()) is not null;
 
         void RefreshOriginal()
         {
             bool appending = Appending();
             field.Visibility = appending ? Visibility.Collapsed : Visibility.Visible;
-            appendedImage.Visibility = appending ? Visibility.Visible : Visibility.Collapsed;
-            box.Header = appending ? T("Caption", "Didascalia") : T("Replacement text", "Testo sostitutivo");
+            bool editingBoth = EditingBoth();
+            appendedImage.Visibility = appending || editingBoth ? Visibility.Visible : Visibility.Collapsed;
+            box.Header = appending || editingBoth ? T("Caption", "Didascalia") : T("Replacement text", "Testo sostitutivo");
             if (appending)
             {
                 box.MaxLength = ComicStoryDraft.PanelFieldLimit(ComicPanelField.Caption);
@@ -94,14 +100,15 @@ public sealed partial class ChatView
             }
 
             ComicPanelField currentField = SelectedField();
-            if (currentField == ComicPanelField.None || panel.SelectedIndex < 0 || panel.SelectedIndex >= draft.Panels.Length)
+            if ((!editingBoth && currentField == ComicPanelField.None) || panel.SelectedIndex < 0 || panel.SelectedIndex >= draft.Panels.Length)
             {
                 dialog.IsPrimaryButtonEnabled = false;
                 return;
             }
             ComicStoryPanel current = draft.Panels[panel.SelectedIndex];
-            box.MaxLength = ComicStoryDraft.PanelFieldLimit(currentField);
-            box.Text = currentField == ComicPanelField.Caption ? current.Caption : current.ImagePrompt;
+            box.MaxLength = ComicStoryDraft.PanelFieldLimit(editingBoth ? ComicPanelField.Caption : currentField);
+            box.Text = editingBoth || currentField == ComicPanelField.Caption ? current.Caption : current.ImagePrompt;
+            appendedImage.Text = editingBoth ? current.ImagePrompt : string.Empty;
             dialog.IsPrimaryButtonEnabled = false;
         }
 
@@ -122,7 +129,9 @@ public sealed partial class ChatView
         {
             bool saved = Appending()
                 ? session.SavePreparedComicPanelAppend(selection, box.Text, appendedImage.Text)
-                : session.SavePreparedComicPanelEdit(selection, panel.SelectedIndex + 1, SelectedField(), box.Text);
+                : EditingBoth()
+                    ? session.SavePreparedComicPanelText(selection, panel.SelectedIndex + 1, box.Text, appendedImage.Text)
+                    : session.SavePreparedComicPanelEdit(selection, panel.SelectedIndex + 1, SelectedField(), box.Text);
             if (!saved) ShowTransientStatus(T("The draft could not be saved. Check that the selected story and its reference are still current.",
                 "Impossibile salvare la bozza. Verifica che la storia selezionata e il suo riferimento siano ancora attuali."));
         }
