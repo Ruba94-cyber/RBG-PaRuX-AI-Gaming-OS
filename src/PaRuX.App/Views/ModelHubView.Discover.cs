@@ -830,19 +830,22 @@ namespace PaRuX.Views
 
             try
             {
+                // Core and Desktop are on the same host. A saved measurement may be old;
+                // its verification must have happened during this exact read.
+                DateTime requestedUtc = DateTime.UtcNow;
                 DiscoverSpeedRead response = await ModelDownloadClient.Current.ReadVerifiedCandidateSpeedAsync(
                     target, request.Token);
                 if (!OwnsCard()) return;
-                DateTime checkedUtc = DateTime.UtcNow;
-                if (ModelDiscoverPolicy.IsVerifiedSpeedFor(target, response, checkedUtc))
+                DateTime receivedUtc = DateTime.UtcNow;
+                if (ModelDiscoverPolicy.IsVerifiedSpeedFor(target, response, requestedUtc, receivedUtc))
                 {
                     DiscoverSpeedObservation observation = response.Observation!;
                     string speed = ModelDiscoverPolicy.SpeedText(observation.DecodeTokensPerSecond, true, StartItalian);
                     card.SpeedStatus = speed + " · " + T("Fixed chat test, measured ", "Test chat fisso, misurato il ")
                         + observation.RecordedUtc.ToLocalTime().ToString("g")
-                        + T("; checked ", "; verificato il ") + checkedUtc.ToLocalTime().ToString("g");
+                        + T("; checked ", "; verificato il ") + observation.VerifiedUtc!.Value.ToLocalTime().ToString("g");
                 }
-                else if (ModelDiscoverPolicy.IsCensoredSpeedFor(target, response, checkedUtc))
+                else if (ModelDiscoverPolicy.IsCensoredSpeedFor(target, response, requestedUtc, receivedUtc))
                 {
                     card.SpeedStatus = T("The latest matching fixed chat test reached the answer limit. No comparable speed is shown.",
                         "L’ultimo test chat fisso corrispondente ha raggiunto il limite della risposta. Nessuna velocità comparabile disponibile.");

@@ -55,7 +55,7 @@ internal sealed class CandidateEvidenceIdentityReadLease(CandidateEvidenceIdenti
 internal sealed record CandidateDecodeSpeedObservation(string CandidateKey,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     double? DecodeTokensPerSecond, DateTime RecordedUtc, string WorkloadId, int WorkloadVersion, string ManagedFileName,
-    CandidateUtilityReviewedPublisherPin ReviewedPublisherPin)
+    CandidateUtilityReviewedPublisherPin ReviewedPublisherPin, DateTime VerifiedUtc)
 {
     internal string Status => DecodeTokensPerSecond.HasValue ? "measured" : "censored";
 }
@@ -175,7 +175,6 @@ internal sealed partial class CandidateEvidenceService
                 || !CandidateLaunchScope.SamePath(launch.ModelPath, modelPath))
                 return null;
 
-            DateTime observed = _utcNow();
             lock (CandidateEvidenceMetadataGate.SyncRoot)
             {
                 ct.ThrowIfCancellationRequested();
@@ -190,7 +189,7 @@ internal sealed partial class CandidateEvidenceService
                     ct.ThrowIfCancellationRequested();
                     return ProjectVerifiedDecodeSpeed(_ledger.Load().Performance.Where(item =>
                         IsCurrentWorkload(item) && SameEnvironment(item.Environment, spec.Environment)).ToArray(),
-                        lease.Identity, observed);
+                        lease.Identity, _utcNow());
                 });
             }
         }
@@ -212,7 +211,8 @@ internal sealed partial class CandidateEvidenceService
         IReadOnlyCollection<CandidatePerformanceEvidence> exactScope, CandidateEvidenceIdentity identity, DateTime observed)
     {
         CandidatePerformanceEvidence? latest = LatestUnique(exactScope, item => item.RecordedUtc);
-        if (latest is null || !PerformanceComplete(latest) || latest.RecordedUtc > observed
+        if (latest is null || !PerformanceComplete(latest) || observed.Kind != DateTimeKind.Utc
+            || latest.RecordedUtc.Kind != DateTimeKind.Utc || latest.RecordedUtc <= DateTime.UnixEpoch || latest.RecordedUtc > observed
             || latest.Samples.Any(sample => sample.FinishReason is not ("stop" or "length"))) return null;
 
         CandidateMeasuredMetric? decode = latest.Metrics.SingleOrDefault(item =>
@@ -222,7 +222,7 @@ internal sealed partial class CandidateEvidenceService
         bool censored = latest.Samples.Any(sample => sample.FinishReason == "length");
         return new(identity.CandidateKey, censored ? null : decode.Value,
             latest.RecordedUtc, latest.WorkloadId, latest.WorkloadVersion,
-            identity.ManagedFileName, new(identity.LocalSha256, identity.SizeBytes));
+            identity.ManagedFileName, new(identity.LocalSha256, identity.SizeBytes), observed);
     }
 
     private static bool IsSingleSpeedModelFile(string name) =>

@@ -626,14 +626,15 @@ public sealed class ModelDiscoverPolicyTests
             CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadId,
             CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadVersion)
         {
+            VerifiedUtc = now,
             ManagedFileName = target.LocalFile.FileName,
             ReviewedPublisherPin = new(target.Sha256, target.LocalFile.SizeBytes)
         };
-        Assert.True(ModelDiscoverPolicy.IsVerifiedSpeedFor(target, new DiscoverSpeedRead("measured", valid), now));
+        Assert.True(ModelDiscoverPolicy.IsVerifiedSpeedFor(target, new DiscoverSpeedRead("measured", valid), now.AddSeconds(-1), now));
         Assert.False(ModelDiscoverPolicy.IsVerifiedSpeedFor(target, new DiscoverSpeedRead("measured", valid),
-            DateTime.SpecifyKind(now, DateTimeKind.Unspecified)));
-        Assert.False(ModelDiscoverPolicy.IsVerifiedSpeedFor(target, new DiscoverSpeedRead("unavailable", valid), now));
-        Assert.False(ModelDiscoverPolicy.IsVerifiedSpeedFor(target, new DiscoverSpeedRead("measured"), now));
+            now.AddSeconds(-1), DateTime.SpecifyKind(now, DateTimeKind.Unspecified)));
+        Assert.False(ModelDiscoverPolicy.IsVerifiedSpeedFor(target, new DiscoverSpeedRead("unavailable", valid), now.AddSeconds(-1), now));
+        Assert.False(ModelDiscoverPolicy.IsVerifiedSpeedFor(target, new DiscoverSpeedRead("measured"), now.AddSeconds(-1), now));
         foreach (DiscoverSpeedObservation rejected in new[]
         {
             valid with { CandidateKey = new string('d', 64) },
@@ -644,7 +645,7 @@ public sealed class ModelDiscoverPolicyTests
             valid with { DecodeTokensPerSecond = double.PositiveInfinity },
             valid with { DecodeTokensPerSecond = 0 },
         })
-            Assert.False(ModelDiscoverPolicy.IsVerifiedSpeedFor(target, new DiscoverSpeedRead("measured", rejected), now));
+            Assert.False(ModelDiscoverPolicy.IsVerifiedSpeedFor(target, new DiscoverSpeedRead("measured", rejected), now.AddSeconds(-1), now));
     }
 
     [Theory]
@@ -663,6 +664,7 @@ public sealed class ModelDiscoverPolicyTests
             CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadId,
             CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadVersion)
         {
+            VerifiedUtc = now,
             ManagedFileName = target.LocalFile.FileName,
             ReviewedPublisherPin = new(target.Sha256, target.LocalFile.SizeBytes)
         };
@@ -675,7 +677,7 @@ public sealed class ModelDiscoverPolicyTests
             "absolute file" => valid with { ManagedFileName = target.LocalFile.FilePath },
             _ => throw new InvalidOperationException()
         };
-        Assert.False(ModelDiscoverPolicy.IsVerifiedSpeedFor(target, new DiscoverSpeedRead("measured", changed), now));
+        Assert.False(ModelDiscoverPolicy.IsVerifiedSpeedFor(target, new DiscoverSpeedRead("measured", changed), now.AddSeconds(-1), now));
     }
 
     private static (DiscoverEntry Entry, ManagedModelInfo Model, ModelDiscoveryCandidate Candidate) SpeedFixture()

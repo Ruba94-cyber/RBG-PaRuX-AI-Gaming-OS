@@ -71,6 +71,7 @@ public sealed class CandidateVerifiedDecodeSpeedTests : IDisposable
         Assert.Equal(_candidate.Key, result.CandidateKey);
         Assert.Equal(100d, result.DecodeTokensPerSecond);
         Assert.Equal(Now.AddMinutes(-1), result.RecordedUtc);
+        Assert.Equal(Now, result.VerifiedUtc);
         Assert.Equal(CandidateTextPerformanceWorkload.Id, result.WorkloadId);
         Assert.Equal(CandidateTextPerformanceWorkload.Version, result.WorkloadVersion);
         Assert.Equal(FileName, result.ManagedFileName);
@@ -83,8 +84,8 @@ public sealed class CandidateVerifiedDecodeSpeedTests : IDisposable
         var card = new PaRuX.Services.DiscoverSpeedTarget(_candidate.Key,
             new(FileName, ModelPath, _provenance.SizeBytes, _provenance.FileLastWriteUtc),
             _candidate.RepoId, _candidate.Revision, _candidate.RepoFilePath, _candidate.PinnedUrl, _provenance.ExpectedSha256!);
-        Assert.True(PaRuX.Services.ModelDiscoverPolicy.IsVerifiedSpeedFor(card, cardReply, Now));
-        Assert.False(PaRuX.Services.ModelDiscoverPolicy.IsVerifiedSpeedFor(card with { Sha256 = new string('e', 64) }, cardReply, Now));
+        Assert.True(PaRuX.Services.ModelDiscoverPolicy.IsVerifiedSpeedFor(card, cardReply, Now.AddSeconds(-1), Now));
+        Assert.False(PaRuX.Services.ModelDiscoverPolicy.IsVerifiedSpeedFor(card with { Sha256 = new string('e', 64) }, cardReply, Now.AddSeconds(-1), Now));
         Assert.Equal(ModelPath, _runtime.ResolvedPath);
     }
 
@@ -160,6 +161,7 @@ public sealed class CandidateVerifiedDecodeSpeedTests : IDisposable
         Assert.Equal("censored", result.Status);
         Assert.Null(result.DecodeTokensPerSecond);
         Assert.Equal(Now.AddMinutes(-1), result.RecordedUtc);
+        Assert.Equal(Now, result.VerifiedUtc);
         Assert.True(result.ReviewedPublisherPin.Matches(_provenance.ExpectedSha256, _provenance.SizeBytes));
         Assert.Equal(ModelPath, _runtime.ResolvedPath);
     }

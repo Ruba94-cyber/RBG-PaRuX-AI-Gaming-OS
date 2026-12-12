@@ -37,13 +37,14 @@ public sealed class CandidateDiscoverSpeedProjectionTests
             [Report(Observed.AddMinutes(-2)), Report(Observed.AddMinutes(-1), "length", 99)], Exact, Observed));
         Assert.Equal("censored", capped.Status);
         Assert.Equal(Observed.AddMinutes(-1), capped.RecordedUtc);
+        Assert.Equal(Observed, capped.VerifiedUtc);
         Assert.Null(capped.DecodeTokensPerSecond);
         var web = new JsonSerializerOptions(JsonSerializerDefaults.Web);
         string payload = JsonSerializer.Serialize(new { status = capped.Status, observation = capped }, web);
         Assert.DoesNotContain("decodeTokensPerSecond", payload);
         var desktop = Assert.IsType<DiscoverSpeedRead>(JsonSerializer.Deserialize<DiscoverSpeedRead>(payload, web));
-        Assert.True(ModelDiscoverPolicy.IsCensoredSpeedFor(Target(), desktop, Observed));
-        Assert.False(ModelDiscoverPolicy.IsVerifiedSpeedFor(Target(), desktop, Observed));
+        Assert.True(ModelDiscoverPolicy.IsCensoredSpeedFor(Target(), desktop, Observed.AddSeconds(-1), Observed));
+        Assert.False(ModelDiscoverPolicy.IsVerifiedSpeedFor(Target(), desktop, Observed.AddSeconds(-1), Observed));
     }
 
     [Fact]
@@ -88,6 +89,7 @@ public sealed class CandidateDiscoverSpeedProjectionTests
             CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadId,
             CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadVersion)
         {
+            VerifiedUtc = Observed,
             ManagedFileName = target.LocalFile.FileName,
             ReviewedPublisherPin = new(target.Sha256, target.LocalFile.SizeBytes)
         };
@@ -101,7 +103,63 @@ public sealed class CandidateDiscoverSpeedProjectionTests
             "changed-workload" => new DiscoverSpeedRead("censored", exact with { WorkloadVersion = -1 }),
             _ => new DiscoverSpeedRead("measured", exact)
         };
-        Assert.False(ModelDiscoverPolicy.IsCensoredSpeedFor(target, reply, Observed));
-        Assert.False(ModelDiscoverPolicy.IsVerifiedSpeedFor(target, reply, Observed));
+        Assert.False(ModelDiscoverPolicy.IsCensoredSpeedFor(target, reply, Observed.AddSeconds(-1), Observed));
+        Assert.False(ModelDiscoverPolicy.IsVerifiedSpeedFor(target, reply, Observed.AddSeconds(-1), Observed));
     }
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("stale")]
+    [InlineData("future")]
+    [InlineData("predates-measurement")]
+    [InlineData("ambiguous-clock")]
+    [InlineData("clock-reversed")]
+    public void Neither_measured_nor_censored_accepts_unbound_verification_time(string defect)
+    {
+        DiscoverSpeedTarget target = Target();
+        DateTime request = Observed.AddSeconds(-5);
+        var receipt = new DiscoverSpeedObservation(target.CandidateKey, 75, Observed.AddMinutes(-1),
+            CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadId,
+            CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadVersion)
+        {
+            ManagedFileName = target.LocalFile.FileName,
+            ReviewedPublisherPin = new(target.Sha256, target.LocalFile.SizeBytes),
+            VerifiedUtc = request
+        };
+        Assert.True(ModelDiscoverPolicy.IsVerifiedSpeedFor(target, new("measured", receipt), request, Observed));
+        Assert.True(ModelDiscoverPolicy.IsCensoredSpeedFor(target,
+            new("censored", receipt with { DecodeTokensPerSecond = null }), request, Observed));
+        DateTime? observedVerification = defect switch
+        {
+            "missing" => null,
+            "stale" => request.AddTicks(-1),
+            "future" => Observed.AddTicks(1),
+            "predates-measurement" => request,
+            "ambiguous-clock" => DateTime.SpecifyKind(request, DateTimeKind.Unspecified),
+            _ => request
+        };
+        DateTime received = defect == "clock-reversed" ? request.AddTicks(-1) : Observed;
+        receipt = receipt with
+        {
+            VerifiedUtc = observedVerification,
+            RecordedUtc = defect == "predates-measurement" ? request.AddTicks(1) : receipt.RecordedUtc
+        };
+        Assert.False(ModelDiscoverPolicy.IsVerifiedSpeedFor(target, new("measured", receipt), request, received));
+        Assert.False(ModelDiscoverPolicy.IsCensoredSpeedFor(target,
+            new("censored", receipt with { DecodeTokensPerSecond = null }), request, received));
+    }
+
+    [Fact]
+    public void Core_projection_refuses_an_ambiguous_clock_and_does_not_replace_the_measurement_date()
+    {
+        var date = Observed.AddMinutes(-2);
+        Assert.Null(CandidateEvidenceService.ProjectVerifiedDecodeSpeed(
+            [Report(date)], Exact, DateTime.SpecifyKind(Observed, DateTimeKind.Unspecified)));
+        Assert.Null(CandidateEvidenceService.ProjectVerifiedDecodeSpeed(
+            [Report(DateTime.SpecifyKind(date, DateTimeKind.Unspecified))], Exact, Observed));
+        var projected = Assert.IsType<CandidateDecodeSpeedObservation>(
+            CandidateEvidenceService.ProjectVerifiedDecodeSpeed([Report(date)], Exact, Observed));
+        Assert.Equal(date, projected.RecordedUtc);
+        Assert.Equal(Observed, projected.VerifiedUtc);
+    }
+
 }

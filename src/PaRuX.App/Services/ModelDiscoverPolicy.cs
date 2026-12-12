@@ -78,6 +78,7 @@ internal sealed record GeneralChatCandidateReview(DiscoverSpeedTarget File, Date
 public sealed record DiscoverSpeedObservation(string CandidateKey, double? DecodeTokensPerSecond,
     DateTime RecordedUtc, string WorkloadId, int WorkloadVersion)
 {
+    public DateTime? VerifiedUtc { get; init; }
     public string? ManagedFileName { get; init; }
     public CandidateUtilityReviewedPublisherPin? ReviewedPublisherPin { get; init; }
 }
@@ -350,21 +351,24 @@ public static class ModelDiscoverPolicy
     private static bool IsCanonicalDigest(string? value) => value is { Length: 64 }
         && value.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
 
-    public static bool IsVerifiedSpeedFor(DiscoverSpeedTarget target, DiscoverSpeedRead result, DateTime checkedUtc) =>
+    public static bool IsVerifiedSpeedFor(DiscoverSpeedTarget target, DiscoverSpeedRead result, DateTime requestedUtc, DateTime receivedUtc) =>
         result is { Status: "measured", Observation: { DecodeTokensPerSecond: { } rate } observation }
-        && double.IsFinite(rate) && rate > 0 && MatchesSpeedScope(target, observation, checkedUtc);
+        && double.IsFinite(rate) && rate > 0 && MatchesSpeedScope(target, observation, requestedUtc, receivedUtc);
 
-    public static bool IsCensoredSpeedFor(DiscoverSpeedTarget target, DiscoverSpeedRead result, DateTime checkedUtc) =>
+    public static bool IsCensoredSpeedFor(DiscoverSpeedTarget target, DiscoverSpeedRead result, DateTime requestedUtc, DateTime receivedUtc) =>
         result is { Status: "censored", Observation: { DecodeTokensPerSecond: null } observation }
-        && MatchesSpeedScope(target, observation, checkedUtc);
+        && MatchesSpeedScope(target, observation, requestedUtc, receivedUtc);
 
-    private static bool MatchesSpeedScope(DiscoverSpeedTarget target, DiscoverSpeedObservation observation, DateTime checkedUtc)
+    private static bool MatchesSpeedScope(DiscoverSpeedTarget target, DiscoverSpeedObservation observation, DateTime requestedUtc, DateTime receivedUtc)
         => observation.CandidateKey == target.CandidateKey
             && string.Equals(observation.ManagedFileName, target.LocalFile.FileName, StringComparison.Ordinal)
             && observation.ReviewedPublisherPin is { } reviewed && reviewed.IsValid()
             && reviewed.Matches(target.Sha256, target.LocalFile.SizeBytes)
-            && checkedUtc.Kind == DateTimeKind.Utc && observation.RecordedUtc.Kind == DateTimeKind.Utc
-            && observation.RecordedUtc > DateTime.UnixEpoch && observation.RecordedUtc <= checkedUtc
+            && requestedUtc.Kind == DateTimeKind.Utc && receivedUtc.Kind == DateTimeKind.Utc
+            && observation.VerifiedUtc is { Kind: DateTimeKind.Utc } verified
+            && requestedUtc <= verified && verified <= receivedUtc
+            && observation.RecordedUtc.Kind == DateTimeKind.Utc
+            && observation.RecordedUtc > DateTime.UnixEpoch && observation.RecordedUtc <= verified
             && observation.WorkloadId == CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadId
             && observation.WorkloadVersion == CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadVersion;
 
