@@ -78,6 +78,73 @@ public sealed class CandidateUtilityComparisonEvaluatorTests
         Assert.Equal(expectedWinner, result.Disposition == CandidateUtilityComparisonDisposition.CandidateMeetsReferenceMargin);
     }
 
+    [Theory]
+    [InlineData(true, 91.2, true)]
+    [InlineData(true, 91.20001, false)]
+    [InlineData(false, 91.2, true)]
+    [InlineData(false, 91.20001, false)]
+    public void UnevenRepetitionsCompareTotalsWithoutRoundingAnExactMargin(
+        bool completionMargin, double lastChallengerSample, bool expectedWinner)
+    {
+        CandidateUtilityComparisonSubject candidate = Subject(Identity("candidate"), 10000, 200);
+        CandidateUtilityComparisonSubject reference = Subject(Identity("reference"), 10000, 300);
+        CandidatePerformanceEvidence challenger = candidate.Performance!;
+        CandidatePerformanceEvidence incumbent = reference.Performance!;
+        Ttft(challenger, completionMargin ? 10 : 80);
+        Ttft(incumbent, completionMargin ? 20 : 100);
+
+        double[] challengerSamples = [44.65, 24.7, lastChallengerSample];
+        double[] incumbentSamples = [47, 26, 96];
+        for (int i = 0; i < challengerSamples.Length; i++)
+        {
+            if (completionMargin)
+            {
+                challenger.Samples[i].CompletionMilliseconds = challengerSamples[i];
+                incumbent.Samples[i].CompletionMilliseconds = incumbentSamples[i];
+            }
+            else
+            {
+                challenger.Samples[i].TimeToFirstTokenMilliseconds = challengerSamples[i];
+                incumbent.Samples[i].TimeToFirstTokenMilliseconds = incumbentSamples[i];
+            }
+        }
+        foreach (CandidatePerformanceEvidence evidence in new[] { challenger, incumbent })
+        {
+            if (completionMargin)
+                evidence.Metrics.Single(metric => metric.Name == CandidatePerformanceMetric.CompletionMillisecondsId)
+                    .Value = evidence.Samples.Average(sample => sample.CompletionMilliseconds);
+            else
+                evidence.Metrics.Single(metric => metric.Name == CandidatePerformanceMetric.TimeToFirstTokenMillisecondsId)
+                    .Value = evidence.Samples.Average(sample => sample.TimeToFirstTokenMilliseconds);
+        }
+
+        CandidateUtilityComparisonResult result = CandidateUtilityComparisonEvaluator.Compare(Policy(), candidate, reference);
+        Assert.Equal(expectedWinner ? "candidate_meets_reference_margin" : "candidate_does_not_meet_reference_margin",
+            result.ReasonCode);
+    }
+
+    [Fact]
+    public void ExactFirstTokenMarginRejectsAnOverageHiddenByFloatingPointAveraging()
+    {
+        CandidateUtilityComparisonSubject candidate = Subject(Identity("candidate"), 10000, 200);
+        CandidateUtilityComparisonSubject reference = Subject(Identity("reference"), 10000, 300);
+        CandidatePerformanceEvidence challenger = candidate.Performance!;
+        CandidatePerformanceEvidence incumbent = reference.Performance!;
+        double[] challengerTtft = [Math.BitIncrement(24.7), 25.65, 28.5];
+        double[] incumbentTtft = [26, 27, 30];
+        for (int i = 0; i < challengerTtft.Length; i++)
+        {
+            challenger.Samples[i].TimeToFirstTokenMilliseconds = challengerTtft[i];
+            incumbent.Samples[i].TimeToFirstTokenMilliseconds = incumbentTtft[i];
+        }
+        foreach (CandidatePerformanceEvidence evidence in new[] { challenger, incumbent })
+            evidence.Metrics.Single(metric => metric.Name == CandidatePerformanceMetric.TimeToFirstTokenMillisecondsId)
+                .Value = evidence.Samples.Average(sample => sample.TimeToFirstTokenMilliseconds);
+
+        CandidateUtilityComparisonResult result = CandidateUtilityComparisonEvaluator.Compare(Policy(), candidate, reference);
+        Assert.Equal("candidate_does_not_meet_reference_margin", result.ReasonCode);
+    }
+
     [Fact]
     public void EqualMetricsBelowExactDecimalRangeCannotProduceAFalseMarginWin()
     {

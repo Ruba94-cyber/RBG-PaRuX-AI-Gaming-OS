@@ -77,22 +77,11 @@ internal static class CandidateUtilityComparisonEvaluator
             || referenceCandidate.Performance!.Samples.Any(sample => sample.FinishReason != "stop"))
             return NoWinner("completion_latency_censored");
 
-        // The ledger checks the serialized aggregates within a numeric tolerance. Decisions
-        // at the exact margin must use the validated repetitions, not that tolerated drift.
-        double candidateMetric = candidate.Performance!.Samples.Average(sample => sample.CompletionMilliseconds);
-        double referenceMetric = referenceCandidate.Performance!.Samples.Average(sample => sample.CompletionMilliseconds);
-        double candidateTtft = candidate.Performance.Samples.Average(sample => sample.TimeToFirstTokenMilliseconds);
-        double referenceTtft = referenceCandidate.Performance.Samples.Average(sample => sample.TimeToFirstTokenMilliseconds);
-        if (!IsComparableMetric(candidateMetric) || !IsComparableMetric(referenceMetric)
-            || !IsComparableMetric(candidateTtft) || !IsComparableMetric(referenceTtft))
-            return NoWinner("performance_metric_invalid_or_out_of_range");
-
-        // Bound the decimal operands before cross-multiplication, then compare the explicit margin
-        // without floating-point rounding. This remains a policy comparison, never a hidden score.
-        if (!TryExactDecimal(candidateMetric, out decimal candidateValue)
-            || !TryExactDecimal(referenceMetric, out decimal referenceValue)
-            || !TryExactDecimal(candidateTtft, out decimal candidateTtftValue)
-            || !TryExactDecimal(referenceTtft, out decimal referenceTtftValue))
+        // PerformanceReady pins both sides to the same workload and repetition count.
+        // Compare equal-sized totals directly; averaging doubles before applying the
+        // basis-point margin can invent or erase a difference at the exact boundary.
+        if (!TryLatencyTotals(candidate.Performance.Samples, out decimal candidateValue, out decimal candidateTtftValue)
+            || !TryLatencyTotals(referenceCandidate.Performance.Samples, out decimal referenceValue, out decimal referenceTtftValue))
             return NoWinner("performance_metric_invalid_or_out_of_range");
         decimal margin = policy!.MinimumCompletionLatencyMarginBasisPoints!.Value;
         decimal ttftMargin = policy.MinimumTimeToFirstTokenMarginBasisPoints!.Value;
@@ -188,6 +177,23 @@ internal static class CandidateUtilityComparisonEvaluator
 
     private static bool IsComparableMetric(double value) => double.IsFinite(value)
         && value > 0 && value <= MaximumComparableMetric;
+
+    private static bool TryLatencyTotals(IReadOnlyList<CandidatePerformanceSample> samples,
+        out decimal completion, out decimal firstToken)
+    {
+        completion = firstToken = 0;
+        foreach (CandidatePerformanceSample sample in samples)
+        {
+            if (!IsComparableMetric(sample.CompletionMilliseconds)
+                || !IsComparableMetric(sample.TimeToFirstTokenMilliseconds)
+                || !TryExactDecimal(sample.CompletionMilliseconds, out decimal duration)
+                || !TryExactDecimal(sample.TimeToFirstTokenMilliseconds, out decimal ttft))
+                return false;
+            completion += duration;
+            firstToken += ttft;
+        }
+        return true;
+    }
 
     private static bool TryExactDecimal(double metric, out decimal value)
     {
