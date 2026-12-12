@@ -104,9 +104,8 @@ internal static class CandidateUtilityComparisonEvaluator
         CandidatePerformanceEvidence reference, DateTimeOffset now)
     {
         if (candidate.RecordedUtc > now || reference.RecordedUtc > now) return null;
-        double challenger = DecodeFromSamples(candidate);
-        double incumbent = DecodeFromSamples(reference);
-        if (!IsComparableMetric(challenger) || !IsComparableMetric(incumbent)) return null;
+        if (!TryDecodeFromSamples(candidate, out double challenger)
+            || !TryDecodeFromSamples(reference, out double incumbent)) return null;
         string order = challenger == incumbent ? "EqualMeasuredThroughput"
             : challenger > incumbent ? "HigherCandidateMeasuredThroughput" : "HigherReferenceMeasuredThroughput";
         return new(order, challenger, incumbent, candidate.RecordedUtc, reference.RecordedUtc, now);
@@ -171,9 +170,26 @@ internal static class CandidateUtilityComparisonEvaluator
         && environment.ConfigurationFingerprint == policy.ConfigurationFingerprint
         && environment.WorkloadFingerprint == workloadFingerprint;
 
-    private static double DecodeFromSamples(CandidatePerformanceEvidence evidence) =>
-        1000d * evidence.Samples.Sum(sample => (long)sample.GeneratedTokens)
-            / evidence.Samples.Sum(sample => sample.DecodeMilliseconds);
+    private static bool TryDecodeFromSamples(CandidatePerformanceEvidence evidence, out double rate)
+    {
+        rate = 0;
+        decimal milliseconds = 0;
+        foreach (CandidatePerformanceSample sample in evidence.Samples)
+        {
+            if (!IsComparableMetric(sample.DecodeMilliseconds)
+                || !TryExactDecimal(sample.DecodeMilliseconds, out decimal duration)) return false;
+            decimal total = milliseconds + duration;
+            // Do not turn a rounding artefact from repetition order into a measured leader.
+            // If these admitted timings cannot be added exactly, omit only the advisory speed.
+            if (total - milliseconds != duration || total - duration != milliseconds) return false;
+            milliseconds = total;
+        }
+        decimal scaledTokens = 1000m * evidence.TokenCount;
+        if (milliseconds <= 0 || scaledTokens <= 0
+            || milliseconds < scaledTokens / (decimal)MaximumComparableMetric) return false;
+        rate = (double)(scaledTokens / milliseconds);
+        return IsComparableMetric(rate);
+    }
 
     private static bool IsComparableMetric(double value) => double.IsFinite(value)
         && value > 0 && value <= MaximumComparableMetric;

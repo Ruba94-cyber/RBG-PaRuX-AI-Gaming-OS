@@ -379,6 +379,52 @@ public sealed class CandidateUtilityComparisonEvaluatorTests
         Assert.Equal(speed.ReferenceTokensPerSecond, speed.CandidateTokensPerSecond);
     }
 
+    [Theory]
+    [InlineData(0.1, "EqualMeasuredThroughput")]
+    [InlineData(0.100001, "HigherCandidateMeasuredThroughput")]
+    [InlineData(0.099999, "HigherReferenceMeasuredThroughput")]
+    public void Repetition_order_cannot_create_a_false_measured_leader(double lastReferenceMs, string expected)
+    {
+        CandidateUtilityComparisonSubject candidate = Subject(Identity("candidate"), 10000, 450);
+        CandidateUtilityComparisonSubject reference = Subject(Identity("reference"), 10000, 450);
+        Timings(candidate.Performance!, [0.1, 0.2, 0.3]);
+        Timings(reference.Performance!, [0.3, 0.2, lastReferenceMs]);
+
+        CandidateUtilityComparisonResult result = CandidateUtilityComparisonEvaluator.Compare(
+            Policy(), candidate, reference, DateTimeOffset.UtcNow);
+        CandidateDecodeSpeedComparison speed = Assert.IsType<CandidateDecodeSpeedComparison>(result.DecodeSpeed);
+        Assert.Equal(expected, speed.Order);
+        if (expected == "EqualMeasuredThroughput")
+            Assert.Equal(speed.ReferenceTokensPerSecond, speed.CandidateTokensPerSecond);
+    }
+
+    [Theory]
+    [InlineData(100, 1e-30)]
+    [InlineData(1e12, 1e-20)]
+    public void Unrepresentable_decode_totals_omit_only_the_advisory_rate(double large, double small)
+    {
+        CandidateUtilityComparisonSubject candidate = Subject(Identity("candidate"), 10000, 400);
+        CandidateUtilityComparisonSubject reference = Subject(Identity("reference"), 10000, 450);
+        Ttft(candidate.Performance!, 90);
+        Ttft(reference.Performance!, 100);
+        Timings(candidate.Performance!, [large, small, 200]);
+        Decode(reference.Performance!, 100);
+
+        CandidateUtilityComparisonResult result = CandidateUtilityComparisonEvaluator.Compare(
+            Policy(), candidate, reference, DateTimeOffset.UtcNow);
+        Assert.Equal(CandidateUtilityComparisonDisposition.CandidateMeetsReferenceMargin, result.Disposition);
+        Assert.Null(result.DecodeSpeed);
+    }
+
+    private static void Timings(CandidatePerformanceEvidence evidence, double[] milliseconds)
+    {
+        Decode(evidence, 1);
+        for (int i = 0; i < milliseconds.Length; i++)
+            evidence.Samples[i].DecodeMilliseconds = milliseconds[i];
+        evidence.Metrics.Single(metric => metric.Name == CandidatePerformanceMetric.DecodeTokensPerSecondId).Value =
+            1000d * evidence.TokenCount / evidence.Samples.Sum(sample => sample.DecodeMilliseconds);
+    }
+
     private static void Decode(CandidatePerformanceEvidence evidence, double milliseconds)
     {
         foreach (CandidatePerformanceSample sample in evidence.Samples) sample.DecodeMilliseconds = milliseconds;
