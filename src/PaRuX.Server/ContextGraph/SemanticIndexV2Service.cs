@@ -55,7 +55,7 @@ public sealed partial class SemanticIndexV2Service
     internal double FullRebuildChangeRatio { get; set; } = 0.40;
     internal const int FullRebuildMinimumFiles = 200;
     // Increment independently whenever a language's declarations can change without a source-byte change.
-    private const int CSharpProjectionEpoch = 11;
+    private const int CSharpProjectionEpoch = 12;
     private const int JavaScriptProjectionEpoch = 5;
     private const int JavaScriptTopologyEpoch = 5;
     // Bump when the pinned optional compiler or its declaration projection changes.

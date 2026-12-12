@@ -41,6 +41,7 @@ public static class CSharpDeclarationIndex
         List<(TypeDeclarationSyntax Owner, SyntaxToken Parameter)>? primaryParameters = null;
         bool primaryParametersOverflow = false;
         List<(TypeDeclarationSyntax Owner, ExplicitInterfaceSpecifierSyntax Scope, SyntaxToken Member, bool Indexer)>? explicitMembers = null;
+        List<(TypeDeclarationSyntax Owner, SyntaxToken Member)>? ordinaryMethods = null;
         foreach (SyntaxNode declaration in root.DescendantNodes(
             descendIntoChildren: node => node is not (BaseMethodDeclarationSyntax or
                 BasePropertyDeclarationSyntax or BaseFieldDeclarationSyntax)))
@@ -158,6 +159,9 @@ public static class CSharpDeclarationIndex
             };
             if (interfaceScope is not null && declaration.Parent is TypeDeclarationSyntax explicitOwner)
                 (explicitMembers ??= new()).Add((explicitOwner, interfaceScope, identifier, declaration is IndexerDeclarationSyntax));
+
+            if (declaration is MethodDeclarationSyntax { ExplicitInterfaceSpecifier: null, Parent: TypeDeclarationSyntax methodOwner })
+                (ordinaryMethods ??= new()).Add((methodOwner, identifier));
 
             Add(identifier, Signature(declaration, end, redactMemberDetails: declaration is BasePropertyDeclarationSyntax),
                 declaration is IndexerDeclarationSyntax ? "this[]" : null);
@@ -366,6 +370,38 @@ public static class CSharpDeclarationIndex
                 cancellationToken.ThrowIfCancellationRequested();
                 if (result.Count == MaxDeclarations) break;
                 if (counts[name] == 1) Add(member, label, name);
+            }
+        }
+        if (result.Count < MaxDeclarations && ordinaryMethods is not null)
+        {
+            const string prefix = "method ";
+            var locations = new List<(SyntaxToken Member, string Name, string Label)>();
+            var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+            var firstOwners = new Dictionary<string, string>(StringComparer.Ordinal);
+            var sharedNames = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var (owner, member) in ordinaryMethods)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                int remaining = MaxSignatureCharacters - prefix.Length - member.ValueText.Length - 1;
+                if (remaining <= 0 || !TryReadPrimaryOwner(owner, remaining, out var type)) continue;
+                string name = prefix + type.Name + "." + member.ValueText;
+                string label = prefix + type.Label + "." + member.Text;
+                if (name.Length > MaxSignatureCharacters) continue;
+
+                counts[name] = counts.GetValueOrDefault(name) + 1;
+                if (!firstOwners.TryAdd(member.ValueText, type.Name) && firstOwners[member.ValueText] != type.Name)
+                    sharedNames.Add(member.ValueText);
+                if (label.Length <= MaxSignatureCharacters) locations.Add((member, name, label));
+            }
+
+            // Only disambiguate a simple name shared by multiple owners in this file.
+            // Single-owner methods keep their existing result, and overloaded owners
+            // never gain an alias that chooses one declaration arbitrarily.
+            foreach (var (member, name, label) in locations)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (result.Count == MaxDeclarations) break;
+                if (sharedNames.Contains(member.ValueText) && counts[name] == 1) Add(member, label, name);
             }
         }
         cancellationToken.ThrowIfCancellationRequested();
