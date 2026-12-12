@@ -32,6 +32,11 @@ public sealed partial class ChatSession
             ApplyLiteralComicPanelEdit(command, incompatibleInput, discussionMode);
             return;
         }
+        if (command.ReplaceNarrative)
+        {
+            ApplyLiteralComicPanelEdit(command, incompatibleInput, discussionMode);
+            return;
+        }
         if (command.EditsPanels)
         {
             ApplyLiteralComicPanelEdit(command, incompatibleInput, discussionMode);

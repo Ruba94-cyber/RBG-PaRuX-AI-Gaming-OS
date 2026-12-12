@@ -6,11 +6,11 @@ using PaRuX.Contracts;
 
 namespace PaRuX.Services;
 
-internal sealed record ComicStoryCommand(string Text, int Count, bool Discuss, bool Valid, bool ReviseEnding = false, ComicPanelField EditPanelField = ComicPanelField.None, bool ReviseNarrative = false, int? MovePanelTo = null, bool RemovePanel = false, bool AppendPanel = false, string? AppendImagePrompt = null, ComicPanelRevision? PanelRevision = null, int? DiscussPanel = null, bool RestorePreviousDraft = false, bool RenameTitle = false, bool EditContinuity = false, int? InsertAfter = null)
+internal sealed record ComicStoryCommand(string Text, int Count, bool Discuss, bool Valid, bool ReviseEnding = false, ComicPanelField EditPanelField = ComicPanelField.None, bool ReviseNarrative = false, int? MovePanelTo = null, bool RemovePanel = false, bool AppendPanel = false, string? AppendImagePrompt = null, ComicPanelRevision? PanelRevision = null, int? DiscussPanel = null, bool RestorePreviousDraft = false, bool RenameTitle = false, bool EditContinuity = false, int? InsertAfter = null, bool ReplaceNarrative = false)
 {
     internal bool RevisesText => ReviseEnding || ReviseNarrative || PanelRevision is not null;
     internal bool EditsPanels => EditPanelField != ComicPanelField.None || MovePanelTo.HasValue || RemovePanel || AppendPanel;
-    internal bool RevisesSavedDraft => RevisesText || EditsPanels || RestorePreviousDraft || RenameTitle || EditContinuity;
+    internal bool RevisesSavedDraft => RevisesText || EditsPanels || RestorePreviousDraft || RenameTitle || EditContinuity || ReplaceNarrative;
 }
 
 internal enum ComicDiscussionControl { None, Enter, Exit }
@@ -172,6 +172,18 @@ internal static class ComicStoryChat
                 rewrite ? ComicStoryDraft.MaximumQuestionLength : ComicStoryDraft.PanelFieldLimit(selected));
             return rewrite ? new(value, ordinal, false, valid, PanelRevision: new(ordinal, selected))
                 : new(value, ordinal, false, valid, EditPanelField: selected);
+        }
+
+        foreach (string prefix in new[] { "Replace the comic story text", "Sostituisci il racconto del fumetto" })
+        {
+            if (exact.Equals(prefix, StringComparison.OrdinalIgnoreCase))
+                return new(string.Empty, 0, false, false, ReplaceNarrative: true);
+            if (!Starts(prefix + ":")) continue;
+            if (text.Length > prefix.Length + ComicStoryDraft.MaximumNarrativeLength + 2)
+                return new(string.Empty, 0, false, false, ReplaceNarrative: true);
+            string prose = text[(prefix.Length + 1)..].Trim();
+            return new(prose, 0, false, ComicStoryDraft.ValidLine(prose, ComicStoryDraft.MaximumNarrativeLength)
+                && prose.Any(char.IsLetterOrDigit), ReplaceNarrative: true);
         }
 
         foreach (var prefix in new[] { RewriteNarrativeEnglish[..^1], RewriteNarrativeItalian[..^1], "Riscrivi il racconto del fumetto" })
