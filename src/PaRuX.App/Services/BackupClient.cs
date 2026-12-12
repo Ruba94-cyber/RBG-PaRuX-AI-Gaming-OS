@@ -102,11 +102,22 @@ namespace PaRuX.Services
 
             if (status == System.Net.HttpStatusCode.InternalServerError)
                 throw new BackupRestoreServerFailureException(body);
-            if ((int)status is >= 500 and <= 599)
-                throw new BackupRestoreUnconfirmedException();
-
             if (!success)
-                throw new LocalAiException("Backup import failed (" + (int)status + "): " + body);
+            {
+                // Only known rejection statuses may produce a rejection message. Raw
+                // reply text is neither a safe diagnostic nor a rollback receipt.
+                string? rejection = status switch
+                {
+                    System.Net.HttpStatusCode.BadRequest => "Core rejected the backup archive. Check the file and available disk space.",
+                    System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden =>
+                        "Core refused access to backup restore. Backup restore is available to the desktop owner only.",
+                    System.Net.HttpStatusCode.RequestEntityTooLarge =>
+                        "Core refused the backup archive because it exceeds the upload limit.",
+                    _ => null
+                };
+                if (rejection is null) throw new BackupRestoreUnconfirmedException();
+                throw new LocalAiException(rejection);
+            }
 
             return BackupImportResponsePolicy.ReadSuccessEvidence(body) ?? throw new BackupRestoreUnconfirmedException();
         }

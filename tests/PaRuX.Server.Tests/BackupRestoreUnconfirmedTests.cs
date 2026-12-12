@@ -43,6 +43,52 @@ public sealed class BackupRestoreUnconfirmedTests
         Assert.DoesNotContain(PrivateText, error.ToString());
     }
 
+    [Theory]
+    [InlineData(400, "Core rejected the backup archive.")]
+    [InlineData(401, "Core refused access to backup restore.")]
+    [InlineData(403, "Core refused access to backup restore.")]
+    [InlineData(413, "Core refused the backup archive because it exceeds the upload limit.")]
+    public async Task Known_client_rejections_do_not_display_raw_text_or_claim_rollback(int code, string message)
+    {
+        const string archive = "pre-restore-20261210T135959123Z.zip";
+        using var handler = new RestoreHandler(() => new HttpResponseMessage((HttpStatusCode)code)
+        {
+            Content = new StringContent(JsonSerializer.Serialize(new
+            {
+                error = "Rolled back automatically using the pre-restore snapshot. Pre-restore archive: "
+                    + PrivateText + "/" + archive
+            }))
+        });
+        using var transport = new HttpMessageInvoker(handler);
+        using var request = new HttpRequestMessage(HttpMethod.Post, "http://127.0.0.1/api/v2/backup/import");
+
+        var failure = await Assert.ThrowsAsync<LocalAiException>(
+            () => BackupClient.SendImportForReceiptAsync(transport, request, CancellationToken.None));
+        Assert.Contains(message, failure.Message);
+        Assert.DoesNotContain(PrivateText, failure.ToString());
+        var decision = BackupRestoreDecisionPresenter.ForRestoreFailure(failure.Message);
+        Assert.DoesNotContain(archive, decision.Body);
+        Assert.Equal(1, handler.Attempts);
+    }
+
+    [Theory]
+    [InlineData(307)]
+    [InlineData(408)]
+    [InlineData(409)]
+    [InlineData(429)]
+    public async Task Unexpected_status_does_not_certify_rejection_or_rollback(int code)
+    {
+        using var handler = new RestoreHandler(() => new HttpResponseMessage((HttpStatusCode)code)
+            { Content = new StringContent(PrivateText) });
+        using var transport = new HttpMessageInvoker(handler);
+        using var request = new HttpRequestMessage(HttpMethod.Post, "http://127.0.0.1/api/v2/backup/import");
+
+        var failure = await Assert.ThrowsAsync<BackupRestoreUnconfirmedException>(
+            () => BackupClient.SendImportForReceiptAsync(transport, request, CancellationToken.None));
+        Assert.DoesNotContain(PrivateText, failure.ToString());
+        Assert.Equal(1, handler.Attempts);
+    }
+
     [Fact]
     public async Task Pre_dispatch_cancellation_never_sends_or_reports_lost_receipt()
     {
