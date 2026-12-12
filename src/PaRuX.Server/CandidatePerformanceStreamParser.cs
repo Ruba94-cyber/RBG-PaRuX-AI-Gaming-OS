@@ -24,6 +24,8 @@ internal sealed class CandidatePerformanceStreamParser
     private string _finishReason = "";
     private int _usageCompletionTokens;
     private readonly List<string> _data = new();
+    private string _eventName = "";
+    private bool IsMessage => _eventName is "" or "message";
     private double? _firstVisibleMilliseconds;
     private int _promptTokens;
     private double _promptMilliseconds;
@@ -52,20 +54,27 @@ internal sealed class CandidatePerformanceStreamParser
         }
         if (line.Length == 0) { ProcessEvent(elapsedMilliseconds); return; }
         if (line.StartsWith(':')) return;
-        if (line.StartsWith("data:", StringComparison.Ordinal))
+        if (line == "data") _data.Add("");
+        else if (line.StartsWith("data:", StringComparison.Ordinal))
         {
             string value = line[5..];
-            if (value.StartsWith(' ')) value = value[1..];
-            // Supported llama.cpp builds may send the final marker on one
-            // terminated line without the second SSE separator. Never turn
-            // an unterminated transport fragment into a completion marker.
-            if (value == "[DONE]" && _data.Count == 0) { _done = true; return; }
-            _data.Add(value);
+            _data.Add(value.StartsWith(' ') ? value[1..] : value);
+        }
+        else if (line == "event") _eventName = "";
+        else if (line.StartsWith("event:", StringComparison.Ordinal))
+        {
+            string value = line[6..];
+            _eventName = value.StartsWith(' ') ? value[1..] : value;
         }
     }
 
     internal TextPerformanceCompletion Complete(double completionMilliseconds)
     {
+        // A supported runtime may end immediately after the physical [DONE] line.
+        // Wait until EOF for this exception so a later event field cannot make a
+        // custom event look like a dispatched completion.
+        if (IsMessage && _data.Count == 1 && _data[0] == "[DONE]")
+            ProcessEvent(completionMilliseconds);
         if (_data.Count > 0 || !_done || !_finished || !_sawModel || _firstVisibleMilliseconds is not double first
             || !double.IsFinite(first) || first < 0
             || _promptTokens <= 0 || _generatedTokens <= 0
@@ -89,16 +98,24 @@ internal sealed class CandidatePerformanceStreamParser
 
     private void ProcessEvent(double elapsedMilliseconds)
     {
+        bool isMessage = IsMessage;
+        bool isError = _eventName == "error";
+        _eventName = "";
         if (_data.Count == 0) return;
+        if (isError)
+            throw PerformanceStreamException.Create("stream_provider_error", "Local performance stream reported a provider error.");
+        if (!isMessage) { _data.Clear(); return; }
         string payload = string.Join("\n", _data);
         _data.Clear();
         if (payload == "[DONE]") { _done = true; return; }
-        if (_sawUsageOnlyFrame) throw new InvalidDataException("Data followed the terminal usage frame.");
         using JsonDocument doc = JsonDocument.Parse(payload,
             new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
         JsonElement root = doc.RootElement;
         if (root.ValueKind != JsonValueKind.Object)
             throw new InvalidDataException("Invalid local performance stream event.");
+        if (root.TryGetProperty("error", out JsonElement error) && error.ValueKind != JsonValueKind.Null)
+            throw PerformanceStreamException.Create("stream_provider_error", "Local performance stream reported a provider error.");
+        if (_sawUsageOnlyFrame) throw new InvalidDataException("Data followed the terminal usage frame.");
         if (root.TryGetProperty("model", out JsonElement model)
             && (model.ValueKind != JsonValueKind.String || model.GetString() != _alias))
             throw new InvalidDataException("Unexpected model in local performance stream.");
