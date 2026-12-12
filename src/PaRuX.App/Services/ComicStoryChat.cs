@@ -6,9 +6,9 @@ using PaRuX.Contracts;
 
 namespace PaRuX.Services;
 
-internal sealed record ComicStoryCommand(string Text, int Count, bool Discuss, bool Valid, bool ReviseEnding = false, ComicPanelField EditPanelField = ComicPanelField.None, bool ReviseNarrative = false, int? MovePanelTo = null, bool RemovePanel = false, bool AppendPanel = false, string? AppendImagePrompt = null)
+internal sealed record ComicStoryCommand(string Text, int Count, bool Discuss, bool Valid, bool ReviseEnding = false, ComicPanelField EditPanelField = ComicPanelField.None, bool ReviseNarrative = false, int? MovePanelTo = null, bool RemovePanel = false, bool AppendPanel = false, string? AppendImagePrompt = null, ComicPanelRevision? PanelRevision = null)
 {
-    internal bool RevisesText => ReviseEnding || ReviseNarrative;
+    internal bool RevisesText => ReviseEnding || ReviseNarrative || PanelRevision is not null;
     internal bool EditsPanels => EditPanelField != ComicPanelField.None || MovePanelTo.HasValue || RemovePanel || AppendPanel;
     internal bool RevisesSavedDraft => RevisesText || EditsPanels;
 }
@@ -88,18 +88,23 @@ internal static class ComicStoryChat
             return new(string.Empty, ordinal, false, ordinal <= ComicStoryDraft.MaximumPanels, RemovePanel: true);
         }
 
-        foreach (var (prefix, field, words) in new[]
+        foreach (var (prefix, field, words, rewrite) in new[]
         {
-            ("Cambia la descrizione della vignetta ", ComicPanelField.ImagePrompt, Italian),
-            ("Cambia la didascalia della vignetta ", ComicPanelField.Caption, Italian),
-            ("Change comic panel ", ComicPanelField.None, English)
+            ("Cambia la descrizione della vignetta ", ComicPanelField.ImagePrompt, Italian, false),
+            ("Cambia la didascalia della vignetta ", ComicPanelField.Caption, Italian, false),
+            ("Change comic panel ", ComicPanelField.None, English, false),
+            ("Riscrivi la descrizione della vignetta ", ComicPanelField.ImagePrompt, Italian, true),
+            ("Riscrivi la didascalia della vignetta ", ComicPanelField.Caption, Italian, true),
+            ("Rewrite comic panel ", ComicPanelField.None, English, true)
         })
         {
-            if (!text.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
-            if (text.Length > 700)
-                return new(string.Empty, 0, false, false, EditPanelField: field == ComicPanelField.None ? ComicPanelField.Caption : field);
-            int colon = text.IndexOf(':', prefix.Length);
-            if (colon < 0) return new(string.Empty, 0, false, false, EditPanelField: field == ComicPanelField.None ? ComicPanelField.Caption : field);
+            if (!Starts(prefix) && !(rewrite && text.Equals(prefix.TrimEnd(), StringComparison.OrdinalIgnoreCase))) continue;
+            ComicStoryCommand Invalid() => rewrite
+                ? new(string.Empty, 0, false, false, PanelRevision: new(0, field))
+                : new(string.Empty, 0, false, false, EditPanelField: field == ComicPanelField.None ? ComicPanelField.Caption : field);
+            if (text.Length > 700) return Invalid();
+            int colon = text.IndexOf(':');
+            if (colon < prefix.Length) return Invalid();
             string target = text[prefix.Length..colon].Trim();
             ComicPanelField selected = field;
             if (selected == ComicPanelField.None)
@@ -115,14 +120,16 @@ internal static class ComicStoryChat
                     target = target[..^description.Length];
                     selected = ComicPanelField.ImagePrompt;
                 }
-                else return new(string.Empty, 0, false, false, EditPanelField: ComicPanelField.Caption);
+                else return Invalid();
             }
 
             if (!int.TryParse(target, NumberStyles.None, CultureInfo.InvariantCulture, out int ordinal))
                 ordinal = Array.IndexOf(words, target.ToLowerInvariant()) + 1;
             string value = text[(colon + 1)..].Trim();
-            return new(value, ordinal, false, ordinal is >= 1 and <= ComicStoryDraft.MaximumPanels
-                && ComicStoryDraft.ValidLine(value, ComicStoryDraft.PanelFieldLimit(selected)), EditPanelField: selected);
+            bool valid = ordinal is >= 1 and <= ComicStoryDraft.MaximumPanels && ComicStoryDraft.ValidLine(value,
+                rewrite ? ComicStoryDraft.MaximumQuestionLength : ComicStoryDraft.PanelFieldLimit(selected));
+            return rewrite ? new(value, ordinal, false, valid, PanelRevision: new(ordinal, selected))
+                : new(value, ordinal, false, valid, EditPanelField: selected);
         }
 
         foreach (var prefix in new[] { RewriteNarrativeEnglish[..^1], RewriteNarrativeItalian[..^1], "Riscrivi il racconto del fumetto" })

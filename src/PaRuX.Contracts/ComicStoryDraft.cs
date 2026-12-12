@@ -187,12 +187,30 @@ public sealed record ComicStoryDraft(string Title, string Narrative, string Cont
         && names.All(name => value.TryGetProperty(name, out _));
 }
 
+/// <summary>One reviewed field of a saved comic panel, never the underlying image.</summary>
+public sealed record ComicPanelRevision(int Number, ComicPanelField Field)
+{
+    public bool IsValidFor(ComicStoryDraft? draft) => draft is not null && Number >= 1
+        && Number <= (draft.Panels?.Length ?? 0) && ComicStoryDraft.PanelFieldLimit(Field) > 0;
+
+    public ComicStoryDraft? Apply(ComicStoryDraft? draft, string? replacement) =>
+        IsValidFor(draft) && replacement is { } text && ComicStoryDraft.ValidLine(text, ComicStoryDraft.PanelFieldLimit(Field))
+        && text.Any(char.IsLetterOrDigit) && !text.Any(ch =>
+            char.GetUnicodeCategory(ch) is System.Globalization.UnicodeCategory.LineSeparator
+                or System.Globalization.UnicodeCategory.ParagraphSeparator)
+            ? draft!.EditPanel(Number, Field, text) : null;
+}
+
 public sealed record ComicStoryDiscussionTurn(string Question, string Reply);
 public sealed record ComicStoryRequest(string RequestId, string Subject, int PanelCount, ComicStoryDraft? DiscussDraft = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool ReviseEnding = false,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] ComicStoryDiscussionTurn[]? RecentDiscussion = null,
-    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool ReviseNarrative = false)
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool ReviseNarrative = false,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] ComicPanelRevision? PanelRevision = null)
 {
+    public bool HasValidPanelRevision() => PanelRevision is null || (!ReviseEnding && !ReviseNarrative
+        && RecentDiscussion is null && PanelRevision.IsValidFor(DiscussDraft));
+
     public bool HasValidRecentDiscussion() => RecentDiscussion is null
         || (DiscussDraft is not null && !ReviseEnding && !ReviseNarrative && RecentDiscussion.Length <= ComicStoryDraft.MaximumDiscussionTurns
             && RecentDiscussion.All(turn => turn is not null && ComicStoryDraft.ValidLine(turn.Question, ComicStoryDraft.MaximumQuestionLength)
@@ -200,8 +218,15 @@ public sealed record ComicStoryRequest(string RequestId, string Subject, int Pan
 }
 public sealed record ComicStoryResponse(string RequestId, ComicStoryDraft? Draft, string? Reply,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool EndingRevision = false,
-    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool NarrativeRevision = false)
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool NarrativeRevision = false,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] ComicPanelRevision? PanelRevision = null)
 {
+    public ComicStoryDraft? ApplyExactPanelRevision(ComicStoryRequest request) =>
+        request.RequestId == RequestId && request.PanelRevision is { } target && target == PanelRevision
+        && request.HasValidPanelRevision() && Draft is null && !EndingRevision && !NarrativeRevision
+            ? target.Apply(request.DiscussDraft, Reply) : null;
+
+
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? ModelFile { get; init; }
 

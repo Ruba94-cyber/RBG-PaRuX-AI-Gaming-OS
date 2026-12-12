@@ -22,10 +22,14 @@ public sealed partial class ChatSession
             ApplyLiteralComicPanelEdit(command, incompatibleInput, discussionMode);
             return;
         }
+        var panelRevision = command.PanelRevision;
         Conversation owner = Conversation;
         if (owner.IsIncognito || !command.Valid || incompatibleInput)
         {
-            RecordStoryNotice(T("In a saved chat, ask for a comic about a subject with 1–12 panels. Do not attach files to this draft request.",
+            RecordStoryNotice(panelRevision is not null
+                ? T("In a saved chat, specify one numbered comic panel, its caption or image description, and what to change. Do not attach files.",
+                    "In una chat salvata, indica una vignetta numerata, la didascalia o descrizione da rielaborare e cosa cambiare. Non allegare file.")
+                : T("In a saved chat, ask for a comic about a subject with 1–12 panels. Do not attach files to this draft request.",
                 "In una chat salvata, chiedi una storia su un tema con 1–12 immagini a fumetto. Non allegare file alla richiesta di bozza."), error: true);
             return;
         }
@@ -60,6 +64,13 @@ public sealed partial class ChatSession
                 "Impossibile confermare la bozza esatta. Nessuna modifica effettuata."), error: true);
             return;
         }
+        if (panelRevision is not null && !panelRevision.IsValidFor(draft))
+        {
+            RecordStoryNotice(T("The selected panel is not in this comic draft. Nothing was changed.",
+                "La vignetta indicata non è nella bozza del fumetto. Nessuna modifica effettuata."), error: true);
+            return;
+        }
+
         if (command.ReviseEnding && draft?.HasEditableEnding != true)
         {
             RecordStoryNotice(T("This draft has no distinct final sentence to replace. The story and panels were kept.",
@@ -67,10 +78,12 @@ public sealed partial class ChatSession
             return;
         }
 
+        var reviewedPanelText = panelRevision is not null ? draft!.Panels.ToArray() : null;
         using var work = new CancellationTokenSource(TimeSpan.FromMinutes(5));
         _cts = work;
         IsBusy = true;
-        Status = command.ReviseNarrative ? T("Rewriting the story text locally…", "Rielaborazione locale del racconto…")
+        Status = panelRevision is not null ? T("Rewriting the selected panel text locally…", "Riscrittura locale del testo della vignetta…")
+            : command.ReviseNarrative ? T("Rewriting the story text locally…", "Rielaborazione locale del racconto…")
             : command.ReviseEnding ? T("Rewriting the final sentence locally…", "Riscrittura locale della frase finale…")
             : command.Discuss ? T("Discussing the comic locally…", "Discussione del fumetto in locale…")
             : T("Drafting ordered comic panels locally…", "Creazione locale delle vignette in ordine…");
@@ -94,7 +107,8 @@ public sealed partial class ChatSession
             var (currentImage, currentDigest) = ChatCharacterReferencePolicy.ChooseEditSource(owner, null, CharacterImageLimit);
             return currentImage?.Id == pinId && currentImage?.LocalPath == pinnedImage?.LocalPath
                 && currentImage?.SizeBytes == pinnedImage?.SizeBytes && currentImage?.MediaType == pinnedImage?.MediaType
-                && currentDigest == digest && (!usesDraft || (previous is not null && previous.MessageId == parentId
+                && currentDigest == digest && (reviewedPanelText is null || draft!.Panels.SequenceEqual(reviewedPanelText))
+                && (!usesDraft || (previous is not null && previous.MessageId == parentId
                     && ReferenceEquals(previous, LatestComicDraft(owner)) && ReferenceEquals(draft, previous.ComicStory)
                     && previous.CharacterStoryLifecycleParentId == pinId && previous.CharacterReferenceDigest == digest));
         }
@@ -104,7 +118,7 @@ public sealed partial class ChatSession
         {
             if (!MayPublish()) return;
             var request = new ComicStoryRequest(Guid.NewGuid().ToString("N"), command.Text,
-                draft?.Panels?.Length ?? command.Count, draft, command.ReviseEnding, command.Discuss ? discussionMode?.Recent() : null, command.ReviseNarrative);
+                draft?.Panels?.Length ?? command.Count, draft, command.ReviseEnding, command.Discuss ? discussionMode?.Recent() : null, command.ReviseNarrative, panelRevision);
             ComicStoryResponse? result = await RequestComicStoryAsync(request, work.Token);
             if (!MayPublish()) return;
             if (result is null)
@@ -113,10 +127,14 @@ public sealed partial class ChatSession
                     "Il modello di testo locale gestito non ha restituito la bozza richiesta. Nessuna modifica effettuata."), error: true);
                 return;
             }
-            ComicStoryDraft? updated = command.ReviseNarrative ? draft!.RewriteNarrative(result.Reply)
+            ComicStoryDraft? updated = panelRevision is not null ? result.ApplyExactPanelRevision(request)
+                : command.ReviseNarrative ? draft!.RewriteNarrative(result.Reply)
                 : command.ReviseEnding ? draft!.RewriteEnding(result.Reply) : result.Draft;
             if (revisesText && updated is null) return;
-            string? narrativeNotice = command.ReviseNarrative
+            string? narrativeNotice = panelRevision is not null
+                ? T("Only the selected panel text changed. The previous draft and images were kept. The image may no longer fit the revised text.",
+                    "È cambiato solo il testo selezionato della vignetta. La bozza precedente e le immagini restano invariate. L’immagine potrebbe non corrispondere più al testo.")
+                : command.ReviseNarrative
                 ? T("Only the story text was rewritten. The previous draft, captions, image descriptions and existing images were kept. They may no longer fit the revised story.",
                     "È stato rielaborato solo il racconto. La bozza precedente, le didascalie, le descrizioni e le immagini esistenti restano invariate e potrebbero non corrispondere più alla storia.")
                 : null;
@@ -138,7 +156,11 @@ public sealed partial class ChatSession
             };
             var user = new ChatMessage
             {
-                Role = "user", Content = command.ReviseNarrative ? T("Rewrite the comic story text: ", "Rielabora il racconto del fumetto: ") + command.Text
+                Role = "user", Content = panelRevision is not null
+                    ? (panelRevision.Field == ComicPanelField.Caption
+                        ? T($"Rewrite comic panel {panelRevision.Number} caption: ", $"Riscrivi la didascalia della vignetta {panelRevision.Number}: ")
+                        : T($"Rewrite comic panel {panelRevision.Number} image description: ", $"Riscrivi la descrizione della vignetta {panelRevision.Number}: ")) + command.Text
+                    : command.ReviseNarrative ? T("Rewrite the comic story text: ", "Rielabora il racconto del fumetto: ") + command.Text
                     : command.ReviseEnding ? T("Rewrite the comic ending: ", "Riscrivi il finale del fumetto: ") + command.Text
                     : command.Discuss ? T("Discuss the comic story: ", "Parliamo del fumetto: ") + command.Text
                     : T($"Create a comic story about {command.Text} with {command.Count} panels.",
@@ -215,8 +237,8 @@ public sealed partial class ChatSession
                 "È cambiata solo la frase finale. La bozza precedente, le didascalie, le descrizioni e le eventuali immagini restano invariate."));
         else
             text.AppendLine().AppendLine(T("Text draft only. No images were generated.", "Solo bozza testuale. Non sono state generate immagini."));
-        return text.Append(T("Say “Discuss the comic story” to start a local discussion, “Rewrite the comic ending:” to replace the final sentence, “Rewrite the comic story text:” to rewrite the prose, or “Change comic panel 2 caption:” to edit one caption.",
-            "Scrivi «Parliamo del fumetto» per discutere in locale, «Riscrivi il finale del fumetto:» per cambiare l’ultima frase, «Rielabora il racconto del fumetto:» per riscrivere il racconto o «Cambia la didascalia della vignetta 2:» per modificare una didascalia.")).ToString();
+        return text.Append(T("Say “Discuss the comic story” to start a local discussion, “Rewrite the comic ending:” to replace the final sentence, “Rewrite the comic story text:” to rewrite the prose, “Rewrite comic panel 2 caption:” to rewrite a caption, or “Change comic panel 2 caption:” to type its exact text.",
+            "Scrivi «Parliamo del fumetto» per discutere in locale, «Riscrivi il finale del fumetto:» per cambiare l’ultima frase, «Rielabora il racconto del fumetto:» per riscrivere il racconto, «Riscrivi la didascalia della vignetta 2:» per rielaborare una didascalia o «Cambia la didascalia della vignetta 2:» per inserirne il testo esatto.")).ToString();
     }
 
     private static string DescribeComicRoutingRefusal(string? reason) => reason switch
@@ -287,7 +309,10 @@ public sealed partial class ChatSession
         var exact = await response.Content.ReadFromJsonAsync<ComicStoryResponse>(
             new JsonSerializerOptions(JsonSerializerDefaults.Web) { AllowDuplicateProperties = false }, ct);
         if (exact?.RequestId != input.RequestId || PaRuXServerController.TryReadReviewedCoreIdentity() != core) return null;
-        if (exact.EndingRevision != input.ReviseEnding || exact.NarrativeRevision != input.ReviseNarrative) return null;
+        if (exact.EndingRevision != input.ReviseEnding || exact.NarrativeRevision != input.ReviseNarrative
+            || exact.PanelRevision != input.PanelRevision) return null;
+        if (input.PanelRevision is not null)
+            return exact.ApplyExactPanelRevision(input) is not null ? exact : null;
         if (input.ReviseNarrative)
             return exact.Draft is null && input.DiscussDraft?.RewriteNarrative(exact.Reply) is not null ? exact : null;
         if (input.ReviseEnding)
