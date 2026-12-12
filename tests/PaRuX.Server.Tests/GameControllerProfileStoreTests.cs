@@ -34,6 +34,32 @@ public sealed class GameControllerProfileStoreTests : IDisposable
         Assert.Null(reopened.Get("steam:2"));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void An_external_remap_edit_never_changes_the_active_profile_or_piggybacks_on_another_save(bool editInput)
+    {
+        const string key = "steam:1";
+        var store = new GameControllerProfileStore(FilePath);
+        var input = Inverted();
+        Assert.Null(store.Save(key, input));
+        byte[] admitted = File.ReadAllBytes(FilePath);
+
+        var external = editInput ? input : store.Get(key)!;
+        external.ButtonRemap.Clear();
+        external.ButtonRemap[0x1000] = 0x4000;
+
+        Assert.Equal(admitted, File.ReadAllBytes(FilePath));
+        Assert.Equal(0x2000, store.Get(key)!.ButtonRemap[0x1000]);
+        Assert.Null(store.Save("steam:2", Inverted()));
+        Assert.Equal(0x2000, new GameControllerProfileStore(FilePath).Get(key)!.ButtonRemap[0x1000]);
+
+        // The detached value is still a valid edit draft the owner can explicitly save.
+        Assert.Null(store.Save(key, external));
+        Assert.Equal(0x4000, store.Get(key)!.ButtonRemap[0x1000]);
+        Assert.Equal(0x4000, new GameControllerProfileStore(FilePath).Get(key)!.ButtonRemap[0x1000]);
+    }
+
     [Fact]
     public void An_invalid_profile_or_key_is_refused_and_nothing_is_stored()
     {

@@ -48,7 +48,7 @@ public sealed class GameControllerProfileStore
 
     public GamingControllerProfile? Get(string titleKey)
     {
-        lock (_gate) return _profiles.TryGetValue(titleKey, out GamingControllerProfile? p) ? p : null;
+        lock (_gate) return _profiles.TryGetValue(titleKey, out GamingControllerProfile? p) ? Detach(p) : null;
     }
 
     public int Count { get { lock (_gate) return _profiles.Count; } }
@@ -58,14 +58,20 @@ public sealed class GameControllerProfileStore
     {
         string? keyError = ValidateKey(titleKey);
         if (keyError != null) return keyError;
-        string? error = profile.Validate();
+        // The record is immutable except for its dictionary. Only the detached map
+        // is admitted, written, and retained by the store.
+        if (profile.ButtonRemap is null) return "Button remap is missing.";
+        if (profile.ButtonRemap.Count > GamingControllerProfile.RemappableButtons.Count)
+            return "Too many button remaps.";
+        GamingControllerProfile snapshot = Detach(profile);
+        string? error = snapshot.Validate();
         if (error != null) return error;
         lock (_gate)
         {
             if (!_writeEligible) return "The stored controller profiles could not be verified. Reopen PaRuX after recovering the file.";
             if (!_profiles.ContainsKey(titleKey) && _profiles.Count >= MaximumProfiles)
                 return "At most " + MaximumProfiles + " games can have their own controller profile.";
-            var next = new Dictionary<string, GamingControllerProfile>(_profiles, StringComparer.Ordinal) { [titleKey] = profile };
+            var next = new Dictionary<string, GamingControllerProfile>(_profiles, StringComparer.Ordinal) { [titleKey] = snapshot };
             return Persist(next) ? null : "The controller profile could not be saved.";
         }
     }
@@ -82,6 +88,9 @@ public sealed class GameControllerProfileStore
             return Persist(next) ? GameControllerProfileRemoval.Removed : GameControllerProfileRemoval.StorageRefused;
         }
     }
+
+    private static GamingControllerProfile Detach(GamingControllerProfile source) =>
+        source with { ButtonRemap = new Dictionary<ushort, ushort>(source.ButtonRemap) };
 
     private bool Persist(Dictionary<string, GamingControllerProfile> next)
     {
