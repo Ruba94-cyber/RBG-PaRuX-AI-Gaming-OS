@@ -4,7 +4,7 @@ $script = Join-Path $root 'scripts/test-msi.ps1'
 $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($script, [ref]$null, [ref]$errors)
 if ($errors.Count) { throw "MSI harness failed the parser: $errors" }
-foreach ($name in @('Format-MsiUtc', 'Complete-MsiRunTime', 'New-MsiAcceptanceResult', 'Test-MsiDowngradeEvidence', 'Get-MsiInputEvidence', 'Assert-MsiInputEvidence', 'Invoke-Msi', 'Invoke-CheckedMsi', 'ConvertTo-MsiProductVersion', 'Assert-MsiUpgradePair', 'Assert-OrdinaryRepairParents', 'Invoke-MsiMissingCliRepair')) {
+foreach ($name in @('Format-MsiUtc', 'Complete-MsiRunTime', 'New-MsiAcceptanceResult', 'Test-MsiDowngradeEvidence', 'Get-MsiInputEvidence', 'Assert-MsiInputEvidence', 'Invoke-Msi', 'Invoke-CheckedMsi', 'ConvertTo-MsiProductVersion', 'Assert-MsiUpgradePair', 'Assert-OrdinaryRepairParents', 'Invoke-MsiMissingCliRepair', 'New-MsiRepairObservation')) {
     $function = $ast.Find({
         param($node)
         $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
@@ -218,6 +218,28 @@ try {
             throw "Repair evidence fixture failed ($($case.Mode)): $problem"
         }
     }
+
+    $summaryFile = Join-Path $fixtureRoot 'synthetic-summary.json'
+    Set-Content -LiteralPath $summaryFile -Value '{"synthetic":true}' -Encoding UTF8
+    $life = @{ status = 'PASS'; runId = 'synthetic-run'; currentInput = $candidate }
+    $writtenSummary = Get-MsiInputEvidence $summaryFile
+    $sidecar = New-MsiRepairObservation $summaryFile $life $candidate
+    if ($sidecar.observationVersion -ne 2 -or $sidecar.status -cne 'PASS' -or
+        $sidecar.runId -cne $life.runId -or $sidecar.probe -cne 'missing-installed-cli' -or
+        $sidecar.lifecycleReport.sha256 -cne $writtenSummary.sha256 -or
+        $sidecar.lifecycleReport.sizeBytes -ne $writtenSummary.sizeBytes -or
+        $sidecar.candidateInput.sha256 -cne $candidate.sha256 -or
+        $sidecar.restoredFile.sha256 -cne $candidate.sha256) {
+        throw 'Repair observation did not bind the exact summary bytes.'
+    }
+    if ((New-MsiRepairObservation $summaryFile $life $null).status -cne 'FAIL') {
+        throw 'Missing restored bytes reported a repair pass.'
+    }
+    $life.status = 'FAIL'
+    if ((New-MsiRepairObservation $summaryFile $life $candidate).status -cne 'FAIL') {
+        throw 'A failed lifecycle run reported a repair pass.'
+    }
+    Write-Host 'MSI repair sidecar: exact summary binding and two refusal checks passed.'
 
     # Actual opt-in surrounds the only repair call and existing clean/elevated guards remain earlier.
     $call = $ast.Find({

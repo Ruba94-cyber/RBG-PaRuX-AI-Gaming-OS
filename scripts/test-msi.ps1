@@ -309,6 +309,20 @@ function Invoke-MsiMissingCliRepair([string]$Path, $Expected, [string]$ProbeFile
     return $restored
 }
 
+function New-MsiRepairObservation([string]$SummaryFile, $Lifecycle, $Restored) {
+    # Separately scoped observation of the exact written summary, not a
+    # lifecycle gate or release collector verdict.
+    [ordered]@{
+        observationVersion = 2
+        lifecycleReport = Get-MsiInputEvidence $SummaryFile
+        status = if ($Lifecycle.status -ceq 'PASS' -and $null -ne $Restored) { 'PASS' } else { 'FAIL' }
+        runId = $Lifecycle.runId
+        candidateInput = $Lifecycle.currentInput
+        probe = 'missing-installed-cli'
+        restoredFile = $Restored
+    }
+}
+
 function Assert-Uninstalled {
     $removed = @($appExe, $serverExe, $serverDll, $cliExe, $updateHelperExe, $cudaNoticeFile, $startMenuShortcut) + $cudaBaselineFiles
     foreach ($path in $removed) {
@@ -395,18 +409,11 @@ try {
 }
 finally {
     try {
-        $msiResult | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $logRoot 'run-summary.json') -Encoding UTF8
+        $summaryFile = Join-Path $logRoot 'run-summary.json'
+        $msiResult | ConvertTo-Json | Set-Content -LiteralPath $summaryFile -Encoding UTF8
         if ($VerifyRepair) {
-            # Separately scoped observation: existing schema-5 lifecycle reports
-            # never grant repair credit. The release collector does not admit this sidecar.
-            [ordered]@{
-                observationVersion = 1
-                status = if ($msiResult.status -ceq 'PASS' -and $null -ne $repairProbe) { 'PASS' } else { 'FAIL' }
-                runId = $runId
-                candidateInput = $currentInput
-                probe = 'missing-installed-cli'
-                restoredFile = $repairProbe
-            } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $logRoot 'repair-observation.json') -Encoding UTF8
+            New-MsiRepairObservation $summaryFile $msiResult $repairProbe |
+                ConvertTo-Json | Set-Content -LiteralPath (Join-Path $logRoot 'repair-observation.json') -Encoding UTF8
         }
     } finally {
         try { Remove-Item -LiteralPath $sentinel -Force -ErrorAction SilentlyContinue } catch { }

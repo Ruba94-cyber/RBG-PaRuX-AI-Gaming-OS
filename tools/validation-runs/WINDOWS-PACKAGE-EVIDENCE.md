@@ -83,6 +83,28 @@ Add the same flag to the standalone MSI checker when using it. These are
 declared times, not proof of clock accuracy or separate native hosts. No
 file name or filesystem modification time substitutes for a run receipt.
 
+### Optional missing-CLI repair observation
+
+On an already authorized disposable Windows run, the optional
+`scripts/test-msi.ps1 -VerifyRepair` probe produces `repair-observation.json`
+alongside that run's `run-summary.json`. To check the two observed reports
+offline, add `--repair-report reports/repair-observation.json --repair-lane clean`
+to the standalone `check-msi-lifecycle-evidence.py` invocation, with its normal
+clean and upgrade report and exact candidate and baseline inputs. Use
+`--repair-lane upgrade` if that was the run which performed repair.
+The checker requires passing lifecycle consistency and a schema-2 sidecar with
+the same full run ID and candidate MSI, valid observed restored-file identity,
+and length and SHA-256 of the exact selected lifecycle report. Keep both
+original JSON byte streams; reformatting the selected summary breaks the
+binding. The checker rereads all three bounded files; it rejects aliases
+of the same physical file and a report observed changing while checking.
+Schema-1 sidecars lack the summary binding and are not accepted.
+
+The nested `repairObservation` result checks the consistency of those supplied
+declarations, not Windows execution, installer authenticity, or the restored
+file itself. It is not a schema-5 repair gate or release collector input.
+Without the explicit sidecar and lane flags there is no repair result.
+
 For an explicit second content measurement, add
 `--rehash-candidate-artifacts`. The collector rereads each Windows candidate
 used by a supplied, initially bound lane once: clean and upgrade share the

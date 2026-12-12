@@ -16,6 +16,7 @@ UPGRADE_CODE = re.compile(r"\{[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\}")
 PRODUCT_VERSION = re.compile(r"[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,5}")
 EMPTY_UPGRADE_CODE = "{00000000-0000-0000-0000-000000000000}"
 EVIDENCE_VERSION = 5
+REPAIR_OBSERVATION_VERSION = 2
 UTC_STAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 RUN_ID = re.compile(r"([0-9]{8}T[0-9]{6}Z)-([0-9a-f]{32})")
 # Immutable historical migration input documented in WINDOWS-PACKAGE-EVIDENCE.md.
@@ -163,24 +164,48 @@ def evaluate(current, previous, clean, upgrade, not_before=None, *, baseline=Non
     } | ({"requestedPreviousMsiBaseline": baseline} if baseline is not None else {})
 
 
+def repair_observation_failures(report, current, expected_run, expected_summary):
+    if (not isinstance(report, dict) or type(report.get("observationVersion")) is not int
+            or report["observationVersion"] != REPAIR_OBSERVATION_VERSION):
+        return ["unsupported repair observation schema"]
+    expected = {"status": "PASS", "runId": expected_run, "probe": "missing-installed-cli"}
+    failures = [f"repair {key} does not match the requested observation"
+                for key, value in expected.items() if report.get(key) != value]
+    if not matches_identity(report.get("candidateInput"), current):
+        failures.append("repair observation does not match the exact candidate MSI")
+    if not matches_identity(report.get("lifecycleReport"), expected_summary):
+        failures.append("repair observation does not match the exact lifecycle report bytes")
+    if not valid_identity(report.get("restoredFile")):
+        failures.append("repair observation does not declare restored CLI bytes")
+    return failures
 
-def evaluate_report_files(current, previous, clean_path, upgrade_path, not_before=None, *, baseline=None):
+
+def evaluate_report_files(current, previous, clean_path, upgrade_path, not_before=None, *, baseline=None,
+                          repair_path=None, repair_lane=None):
     """Read and recheck bounded lane evidence; this is not an atomic snapshot."""
     # Use the package collector's bounds and strict UTF-8/BOM JSON decoder.
     reader = runpy.run_path(str(Path(__file__).with_name("inventory-pre-signing-candidate.py")))
-    observations, reports, file_ids = [], [], set()
-    for label, path in (("clean", clean_path), ("upgrade", upgrade_path)):
-        _, digest, stamp, raw = reader["measure"](path, reader["MAX_JSON"], collect=True)
+    if (repair_path is None) != (repair_lane is None) or repair_lane not in (None, "clean", "upgrade"):
+        raise ValueError("specify both a repair sidecar and its clean or upgrade lifecycle lane")
+    observations, reports, identities, file_ids = [], {}, {}, set()
+    inputs = [("clean", clean_path), ("upgrade", upgrade_path)]
+    if repair_path is not None:
+        inputs.append(("repair", repair_path))
+    for label, path in inputs:
+        size, digest, stamp, raw = reader["measure"](path, reader["MAX_JSON"], collect=True)
         # Size and times are observations, not identity. A rewrite does not turn
         # one inode (including distinct hardlink paths) into a separate report.
         identity = stamp[:2]
         if identity in file_ids:
-            raise ValueError("the two acceptance lanes require distinct report files")
+            raise ValueError("acceptance inputs require distinct report files")
         file_ids.add(identity)
         observations.append((label, path, digest, stamp))
-        reports.append(reader["decode_json"](raw))
+        reports[label] = reader["decode_json"](raw)
+        identities[label] = {"sizeBytes": size, "sha256": digest}
 
-    result = evaluate(current, previous, *reports, not_before=not_before, baseline=baseline)
+    result = evaluate(current, previous, reports["clean"], reports["upgrade"],
+                      not_before=not_before, baseline=baseline)
+    repair_drift = False
     for label, path, digest, stamp in observations:
         try:
             _, final_digest, final_stamp, _ = reader["measure"](path, reader["MAX_JSON"])
@@ -188,8 +213,27 @@ def evaluate_report_files(current, previous, clean_path, upgrade_path, not_befor
         except (OSError, ValueError, RuntimeError):
             unchanged = False
         if not unchanged:
+            if label == "repair":
+                repair_drift = True
+            else:
+                result["status"] = "FAIL"
+                result["failures"].append(f"{label}: report changed before evidence validation completed")
+    if repair_path is not None:
+        if result["status"] != "PASS":
+            problems = ["passing lifecycle evidence is required for repair consistency"]
+        else:
+            problems = repair_observation_failures(reports["repair"], current, reports[repair_lane]["runId"],
+                                                   identities[repair_lane])
+        if repair_drift:
+            problems.append("repair report changed before evidence validation completed")
+        repair = {"scope": "missing installed CLI observation consistency only", "lane": repair_lane,
+                  "status": "FAIL" if problems else "PASS", "failures": problems}
+        if problems:
             result["status"] = "FAIL"
-            result["failures"].append(f"{label}: report changed before evidence validation completed")
+        else:
+            repair["reportSha256"] = identities["repair"]["sha256"]
+            repair["lifecycleReportSha256"] = identities[repair_lane]["sha256"]
+        result["repairObservation"] = repair
     return result
 
 def main():
@@ -203,6 +247,9 @@ def main():
     parser.add_argument("--clean-report", type=Path, required=True)
     parser.add_argument("--upgrade-report", type=Path, required=True)
     parser.add_argument("--msi-not-before-utc", help="optional cutoff: YYYY-MM-DDTHH:MM:SSZ")
+    parser.add_argument("--repair-report", type=Path, help="optionally check the separate repair observation")
+    parser.add_argument("--repair-lane", choices=("clean", "upgrade"),
+                        help="which exact lifecycle report produced the repair observation")
     args = parser.parse_args()
     current = {"sha256": args.current_sha256, "sizeBytes": args.current_size_bytes}
     previous = None
@@ -215,7 +262,8 @@ def main():
     try:
         cutoff = parse_utc_stamp(args.msi_not_before_utc) if args.msi_not_before_utc is not None else None
         result = evaluate_report_files(current, previous, args.clean_report, args.upgrade_report, cutoff,
-                                       baseline=args.msi_baseline)
+                                       baseline=args.msi_baseline, repair_path=args.repair_report,
+                                       repair_lane=args.repair_lane)
     except (OSError, ValueError, RuntimeError) as error:
         parser.error(str(error))
     print(json.dumps(result, indent=2))

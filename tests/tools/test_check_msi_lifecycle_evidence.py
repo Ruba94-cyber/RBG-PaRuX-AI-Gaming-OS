@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+import hashlib
 import importlib.util
 import json
 import os
@@ -138,7 +139,7 @@ class CheckMsiLifecycleEvidenceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.evaluate()
 
-    def run_cli(self, clean, upgrade, *, baseline=None, mixed=False):
+    def run_cli(self, clean, upgrade, *, baseline=None, mixed=False, repair=None, repair_lane=None):
         arguments = [sys.executable, str(SCRIPT), "--clean-report", str(clean), "--upgrade-report", str(upgrade),
                      "--current-sha256", self.current["sha256"], "--current-size-bytes", str(self.current["sizeBytes"])]
         if baseline is not None:
@@ -146,6 +147,10 @@ class CheckMsiLifecycleEvidenceTests(unittest.TestCase):
         if baseline is None or mixed:
             arguments.extend(["--previous-sha256", self.previous["sha256"],
                               "--previous-size-bytes", str(self.previous["sizeBytes"])])
+        if repair is not None:
+            arguments.extend(["--repair-report", str(repair)])
+        if repair_lane is not None:
+            arguments.extend(["--repair-lane", repair_lane])
         return subprocess.run(arguments, capture_output=True, text=True, check=False)
 
     def test_historical_baseline_requires_its_exact_declared_image_and_previous_product_version(self):
@@ -295,6 +300,139 @@ class CheckMsiLifecycleEvidenceTests(unittest.TestCase):
             with patch.object(CHECKER.runpy, "run_path", return_value=reader | {"measure": rewritten}):
                 with self.assertRaisesRegex(ValueError, "distinct report files"):
                     CHECKER.evaluate_report_files(self.current, self.previous, clean, upgrade)
+
+
+    def repair_files(self, root, lane="clean"):
+        clean, upgrade, repair = (Path(root) / name for name in ("clean.json", "upgrade.json", "repair.json"))
+        for path, lifecycle in ((clean, self.clean), (upgrade, self.upgrade)):
+            path.write_text(json.dumps(lifecycle) + " ", encoding="utf-8-sig")
+        source, lifecycle = (clean, self.clean) if lane == "clean" else (upgrade, self.upgrade)
+        raw = source.read_bytes()
+        observation = {"observationVersion": 2, "status": "PASS", "runId": lifecycle["runId"],
+                       "candidateInput": self.current, "probe": "missing-installed-cli",
+                       "restoredFile": {"sha256": "c" * 64, "sizeBytes": 12},
+                       "lifecycleReport": {"sha256": hashlib.sha256(raw).hexdigest(), "sizeBytes": len(raw)}}
+        repair.write_text(json.dumps(observation) + " ", encoding="utf-8-sig")
+        return clean, upgrade, repair, observation
+
+    def test_optional_repair_declaration_binds_either_exact_lane_and_reports_witnesses(self):
+        for lane in ("clean", "upgrade"):
+            with self.subTest(lane=lane), tempfile.TemporaryDirectory() as root:
+                clean, upgrade, repair, observation = self.repair_files(root, lane)
+                result = self.run_cli(clean, upgrade, repair=repair, repair_lane=lane)
+                self.assertEqual(0, result.returncode, result.stderr)
+                summary = json.loads(result.stdout)["repairObservation"]
+                self.assertEqual("PASS", summary["status"])
+                self.assertEqual(lane, summary["lane"])
+                self.assertEqual(observation["lifecycleReport"]["sha256"], summary["lifecycleReportSha256"])
+                self.assertEqual(hashlib.sha256(repair.read_bytes()).hexdigest(), summary["reportSha256"])
+                self.assertNotIn(str(repair), result.stdout)
+
+    def test_old_call_demands_no_repair_sidecar_and_grants_no_repair_observation(self):
+        with tempfile.TemporaryDirectory() as root:
+            clean, upgrade, _, _ = self.repair_files(root)
+            result = self.run_cli(clean, upgrade)
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertNotIn("repairObservation", json.loads(result.stdout))
+
+    def test_sidecar_and_lane_must_be_explicit_and_cannot_reuse_summary_file(self):
+        with tempfile.TemporaryDirectory() as root:
+            clean, upgrade, repair, _ = self.repair_files(root)
+            for args in ({"repair": repair}, {"repair_lane": "clean"}, {"repair": clean, "repair_lane": "clean"}):
+                result = self.run_cli(clean, upgrade, **args)
+                self.assertEqual(2, result.returncode, result.stderr)
+                self.assertEqual("", result.stdout)
+            repair.unlink()
+            try:
+                os.link(clean, repair)
+            except (OSError, NotImplementedError):
+                self.skipTest("hardlink fixture not supported")
+            result = self.run_cli(clean, upgrade, repair=repair, repair_lane="clean")
+            self.assertEqual(2, result.returncode, result.stderr)
+            self.assertIn("distinct report files", result.stderr)
+
+    def test_repair_rejects_mismatched_declarations_and_reports_no_witnesses(self):
+        with tempfile.TemporaryDirectory() as root:
+            clean, upgrade, repair, valid = self.repair_files(root)
+            for changes, expected in (
+                ({"observationVersion": 1}, "unsupported repair observation schema"),
+                ({"observationVersion": True}, "unsupported repair observation schema"),
+                ({"status": "FAIL"}, "repair status"),
+                ({"runId": self.upgrade["runId"]}, "repair runId"),
+                ({"probe": "present-installed-cli"}, "repair probe"),
+                ({"candidateInput": self.previous}, "exact candidate MSI"),
+                ({"candidateInput": self.current | {"sizeBytes": self.current["sizeBytes"] + 1}}, "exact candidate MSI"),
+                ({"restoredFile": None}, "restored CLI bytes"),
+                ({"restoredFile": {"sha256": "c" * 64, "sizeBytes": True}}, "restored CLI bytes"),
+                ({"lifecycleReport": valid["lifecycleReport"] | {"sizeBytes": 1}}, "exact lifecycle report bytes"),
+                ({"lifecycleReport": valid["lifecycleReport"] | {"sha256": "f" * 64}}, "exact lifecycle report bytes"),
+            ):
+                with self.subTest(changes=changes):
+                    repair.write_text(json.dumps(valid | changes), encoding="utf-8")
+                    result = CHECKER.evaluate_report_files(self.current, self.previous, clean, upgrade,
+                                                           repair_path=repair, repair_lane="clean")
+                    self.assertEqual("FAIL", result["status"])
+                    self.assertEqual("FAIL", result["repairObservation"]["status"])
+                    self.assertTrue(any(expected in failure for failure in result["repairObservation"]["failures"]))
+                    self.assertNotIn("reportSha256", result["repairObservation"])
+
+    def test_repair_is_not_credited_when_the_explicit_lane_is_wrong(self):
+        with tempfile.TemporaryDirectory() as root:
+            clean, upgrade, repair, _ = self.repair_files(root)
+            result = self.run_cli(clean, upgrade, repair=repair, repair_lane="upgrade")
+            self.assertEqual(1, result.returncode, result.stderr)
+            summary = json.loads(result.stdout)["repairObservation"]
+            self.assertEqual("FAIL", summary["status"])
+            self.assertIn("repair observation does not match the exact lifecycle report bytes", summary["failures"])
+
+    def test_reformatting_a_valid_lifecycle_summary_retires_the_sidecar(self):
+        with tempfile.TemporaryDirectory() as root:
+            clean, upgrade, repair, _ = self.repair_files(root)
+            clean.write_text(json.dumps(self.clean, indent=2), encoding="utf-8")
+            self.assertEqual(0, self.run_cli(clean, upgrade).returncode)
+            result = self.run_cli(clean, upgrade, repair=repair, repair_lane="clean")
+            self.assertEqual(1, result.returncode, result.stderr)
+            self.assertIn("exact lifecycle report bytes", result.stdout)
+
+    def test_failed_or_stale_lifecycle_report_does_not_authorize_repair(self):
+        with tempfile.TemporaryDirectory() as root:
+            for condition in ("failed", "stale"):
+                with self.subTest(condition=condition):
+                    original_status = self.clean["status"]
+                    self.clean["status"] = "FAIL" if condition == "failed" else "PASS"
+                    clean, upgrade, repair, _ = self.repair_files(root)
+                    self.clean["status"] = original_status
+                    cutoff = datetime(2020, 1, 2, tzinfo=timezone.utc) if condition == "stale" else None
+                    result = CHECKER.evaluate_report_files(self.current, self.previous, clean, upgrade, cutoff,
+                                                           repair_path=repair, repair_lane="clean")
+                    self.assertEqual(["passing lifecycle evidence is required for repair consistency"],
+                                     result["repairObservation"]["failures"])
+
+    def test_second_read_refuses_byte_drift_in_summary_and_sidecar_even_with_same_metadata(self):
+        for changed in ("clean", "repair"):
+            with self.subTest(changed=changed), tempfile.TemporaryDirectory() as root:
+                clean, upgrade, repair, _ = self.repair_files(root)
+                target = clean if changed == "clean" else repair
+                reader = runpy.run_path(str(SCRIPT.with_name("inventory-pre-signing-candidate.py")))
+                measure = reader["measure"]
+                first_stamp = None
+
+                def read(path, bound, collect=False):
+                    nonlocal first_stamp
+                    if path == target and not collect:
+                        raw = target.read_bytes()
+                        target.write_bytes(raw[:-1] + b"\n")
+                    size, digest, stamp, raw = measure(path, bound, collect)
+                    if path == target and collect:
+                        first_stamp = stamp
+                    return size, digest, first_stamp if path == target else stamp, raw
+
+                with patch.object(CHECKER.runpy, "run_path", return_value=reader | {"measure": read}):
+                    result = CHECKER.evaluate_report_files(self.current, self.previous, clean, upgrade,
+                                                           repair_path=repair, repair_lane="clean")
+                self.assertEqual("FAIL", result["status"])
+                self.assertNotIn("reportSha256", result["repairObservation"])
+
 
 
 if __name__ == "__main__":
