@@ -137,6 +137,54 @@ public sealed class PrintableStlElevationRulerTests
         Assert.Contains("if (!canEdit || !IsTopView() || pick.IsChecked != true) return;", view);
     }
 
+    [Theory]
+    [InlineData(0.65f)]
+    [InlineData(2.5f)]
+    public void Keyboard_cursor_moves_on_the_rendered_plane_and_uses_the_same_pick(float zoom)
+    {
+        const int width = 420, height = 288;
+        var scene = PrintableStlViewport.Read(Cuboid());
+        var pan = new Vector2(6, -6);
+        var origin = new Vector2(width / 2f, height / 2f);
+        var cursor = PrintableStlViewport.MoveRulerCursor(width, height, origin, new(3, -3));
+        Assert.Equal(origin + new Vector2(3, -3), cursor);
+        var projected = scene.PickOrthographicProjected(PrintableStlViewport.AxisView.Bottom,
+            width, height, zoom, cursor.X, cursor.Y, pan);
+        Assert.NotNull(projected);
+        var rendered = scene.ProjectOrthographic(width, height, zoom,
+            new Vector2((float)projected.Value.X, (float)projected.Value.Y), pan);
+        Assert.InRange(Vector2.Distance(rendered, cursor), 0, 0.0001f);
+    }
+
+    [Fact]
+    public void Keyboard_cursor_remains_on_addressable_pixels_without_accepting_invalid_movement()
+    {
+        Assert.Equal(new Vector2(0, 7), PrintableStlViewport.MoveRulerCursor(10, 8, new(3, 5), new(-20, 20)));
+        Assert.Equal(new Vector2(4, 6), PrintableStlViewport.MoveRulerCursor(10, 8, new(4, 6), new(float.NaN, 1)));
+        Assert.Equal(new Vector2(5, 4), PrintableStlViewport.MoveRulerCursor(10, 8, new(float.PositiveInfinity, 0), default));
+        Assert.Equal(Vector2.Zero, PrintableStlViewport.MoveRulerCursor(0, 10, new(4, 6), new(-2, 2)));
+    }
+
+    [Fact]
+    public void Contextual_focused_cursor_and_pointer_share_the_scope_and_projection_guard()
+    {
+        const string relative = "src/PaRuX.App/Views/ChatView.PrintableViewport.cs";
+        DirectoryInfo? directory = new(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, relative)))
+            directory = directory.Parent;
+        Assert.NotNull(directory);
+        string view = File.ReadAllText(Path.Combine(directory.FullName, relative));
+        Assert.Contains("rulerCursorButton.PreviewKeyDown", view);
+        Assert.Contains("if (!CanSelectRulerPoint()) return;", view);
+        Assert.Contains("if (!LocalMeshPanKeys.TryDelta(e.Key, out Vector2 delta)) return;", view);
+        Assert.Contains("if (!e.KeyStatus.WasKeyDown) PlaceRulerPoint(rulerCursor.X, rulerCursor.Y);", view);
+        Assert.Contains("rulerCursorButton.Click += (_, _) => PlaceRulerPoint(rulerCursor.X, rulerCursor.Y);", view);
+        Assert.Contains("PlaceRulerPoint(point.X, point.Y);", view);
+        Assert.Contains("&& CanMeasureProjection() && scope.IsCurrent();", view);
+        Assert.Contains("scene.PickOrthographicProjected(axisView", view);
+        Assert.Contains("if (!scope.IsCurrent() || ruler.IsChecked == true) return;", view);
+    }
+
     private static byte[] Cuboid()
     {
         Vector3[] points = [new(-15,-10,-4), new(15,-10,-4), new(15,10,-4), new(-15,10,-4),

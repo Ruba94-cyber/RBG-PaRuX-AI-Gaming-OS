@@ -83,6 +83,14 @@ public sealed partial class ChatView
         AutomationProperties.SetAutomationId(ruler, "Chat_Printable_XYRuler");
         AutomationProperties.SetHelpText(ruler, T("Select two points in Top, Front, Side or Bottom view. Measures only the visible projection, not the surface.",
             "Scegli due punti nella vista dall’alto, frontale, laterale o dal basso. Misura solo la proiezione visibile, non la superficie."));
+        var rulerCursorButton = new Button
+        {
+            Content = T("Place ruler point", "Posiziona punto di misura"),
+            Visibility = Visibility.Collapsed
+        };
+        AutomationProperties.SetAutomationId(rulerCursorButton, "Chat_Printable_RulerCursor");
+        AutomationProperties.SetHelpText(rulerCursorButton, T("Use the arrow keys to move the crosshair, then Enter or Space to select the projected point.",
+            "Sposta il mirino con i tasti freccia, quindi premi Invio o Spazio per selezionare il punto proiettato."));
         var measurement = new TextBlock { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
         AutomationProperties.SetAutomationId(measurement, "Chat_Printable_XYRuler_Result");
         var move = new Microsoft.UI.Xaml.Controls.Primitives.ToggleButton { Content = T("Move view", "Sposta vista") };
@@ -102,6 +110,7 @@ public sealed partial class ChatView
         content.Children.Add(pick);
         content.Children.Add(selection);
         content.Children.Add(ruler);
+        content.Children.Add(rulerCursorButton);
         content.Children.Add(measurement);
         content.Children.Add(yaw);
         content.Children.Add(pitch);
@@ -182,6 +191,8 @@ public sealed partial class ChatView
         uint? pointerId = null;
         Vector2? picked = null;
         PrintableStlViewport.TopRuler rulerSelection = default;
+        Vector2 rulerCursor = new(width / 2f, height / 2f);
+        bool showRulerCursor = false;
         PrintableStlViewport.AxisView? axisView = null;
         PrintableStlViewport.AxisView? rulerPlane = null;
         bool IsTopView() => axisView is null && yaw.Value == 0 && pitch.Value == 0;
@@ -220,6 +231,9 @@ public sealed partial class ChatView
             move.IsChecked = false;
             if (!CanMeasureProjection()) SetView(0, 0, resetFraming: false);
             rulerPlane = axisView;
+            rulerCursor = new(width / 2f, height / 2f);
+            rulerCursorButton.Visibility = Visibility.Visible;
+            rulerCursorButton.IsEnabled = true;
             dialog.IsPrimaryButtonEnabled = false;
             dialog.IsSecondaryButtonEnabled = false;
             measurement.Visibility = Visibility.Visible;
@@ -228,14 +242,43 @@ public sealed partial class ChatView
         ruler.Unchecked += (_, _) =>
         {
             rulerSelection = default;
+            showRulerCursor = false;
+            rulerCursorButton.Visibility = Visibility.Collapsed;
             measurement.Visibility = Visibility.Collapsed;
             pick.IsEnabled = canEdit;
             dialog.IsPrimaryButtonEnabled = canEdit && (pick.IsChecked != true || picked.HasValue);
             dialog.IsSecondaryButtonEnabled = canEdit;
             Invalidate();
         };
+        rulerCursorButton.GotFocus += (_, _) =>
+        {
+            showRulerCursor = true;
+            Invalidate();
+        };
+        rulerCursorButton.LostFocus += (_, _) =>
+        {
+            showRulerCursor = false;
+            Invalidate();
+        };
+        rulerCursorButton.PreviewKeyDown += (_, e) =>
+        {
+            if (!CanSelectRulerPoint()) return;
+            if (e.Key == Windows.System.VirtualKey.Enter)
+            {
+                // Do not invoke the dialog's default Close action or add repeat points.
+                if (!e.KeyStatus.WasKeyDown) PlaceRulerPoint(rulerCursor.X, rulerCursor.Y);
+                e.Handled = true;
+                return;
+            }
+            if (!LocalMeshPanKeys.TryDelta(e.Key, out Vector2 delta)) return;
+            rulerCursor = PrintableStlViewport.MoveRulerCursor(width, height, rulerCursor, delta / 4);
+            Invalidate();
+            e.Handled = true;
+        };
+        rulerCursorButton.Click += (_, _) => PlaceRulerPoint(rulerCursor.X, rulerCursor.Y);
         move.Checked += (_, _) =>
         {
+            rulerCursorButton.IsEnabled = false;
             if (pick.IsChecked == true)
                 selection.Text = T("Turn off Move view to pick a hole center.", "Disattiva Sposta vista per scegliere il centro del foro.");
             if (ruler.IsChecked == true)
@@ -243,6 +286,7 @@ public sealed partial class ChatView
         };
         move.Unchecked += (_, _) =>
         {
+            rulerCursorButton.IsEnabled = ruler.IsChecked == true;
             if (pick.IsChecked == true)
                 selection.Text = picked is { } position
                     ? FormattableString.Invariant($"X={position.X:0.#} · Y={position.Y:0.#} mm")
@@ -260,16 +304,8 @@ public sealed partial class ChatView
             if (pointerId.HasValue) return;
             if (move.IsChecked != true && ruler.IsChecked == true && CanMeasureProjection())
             {
-                if (!scope.IsCurrent()) return;
                 var point = e.GetCurrentPoint(image).Position;
-                if (scene.PickOrthographicProjected(axisView, width, height, (float)zoom.Value, point.X, point.Y, pan) is { } location)
-                {
-                    rulerSelection = rulerSelection.Add(location);
-                    ShowMeasurement();
-                    Invalidate();
-                }
-                else measurement.Text = T("Choose a point inside the model’s projected bounds.",
-                    "Scegli un punto dentro i limiti della proiezione del modello.");
+                PlaceRulerPoint(point.X, point.Y);
                 e.Handled = true;
                 return;
             }
@@ -366,6 +402,17 @@ public sealed partial class ChatView
             {
                 DrawRulerPoint(rulerSelection.First);
                 DrawRulerPoint(rulerSelection.Second);
+                if (showRulerCursor && move.IsChecked != true)
+                {
+                    int x = (int)rulerCursor.X, y = (int)rulerCursor.Y;
+                    for (int d = 3; d <= 9; d++)
+                    {
+                        Mark(x + d, y, cursor: true);
+                        Mark(x - d, y, cursor: true);
+                        Mark(x, y + d, cursor: true);
+                        Mark(x, y - d, cursor: true);
+                    }
+                }
             }
             using Stream pixels = bitmap.PixelBuffer.AsStream();
             pixels.Write(frame, 0, frame.Length);
@@ -378,6 +425,23 @@ public sealed partial class ChatView
             Vector2 pixel = scene.ProjectOrthographic(width, height, (float)zoom.Value, new((float)p.X, (float)p.Y), pan);
             int x = (int)MathF.Round(pixel.X), y = (int)MathF.Round(pixel.Y);
             for (int d = -6; d <= 6; d++) { Mark(x + d, y); Mark(x, y + d); }
+        }
+
+        bool CanSelectRulerPoint() => move.IsChecked != true && ruler.IsChecked == true
+            && CanMeasureProjection() && scope.IsCurrent();
+
+        void PlaceRulerPoint(double x, double y)
+        {
+            if (!CanSelectRulerPoint()) return;
+            if (scene.PickOrthographicProjected(axisView, width, height, (float)zoom.Value, x, y, pan) is not { } location)
+            {
+                measurement.Text = T("Choose a point inside the model’s projected bounds.",
+                    "Scegli un punto dentro i limiti della proiezione del modello.");
+                return;
+            }
+            rulerSelection = rulerSelection.Add(location);
+            ShowMeasurement();
+            Invalidate();
         }
 
         void ShowMeasurement()
@@ -403,11 +467,11 @@ public sealed partial class ChatView
                     : T("Select the second point.", "Scegli il secondo punto.")) + " " + label;
         }
 
-        void Mark(int x, int y)
+        void Mark(int x, int y, bool cursor = false)
         {
             if ((uint)x >= width || (uint)y >= height) return;
             int i = (y * width + x) * 4;
-            frame[i] = 45; frame[i + 1] = 140; frame[i + 2] = 255;
+            frame[i] = cursor ? (byte)255 : (byte)45; frame[i + 1] = cursor ? (byte)230 : (byte)140; frame[i + 2] = 255;
         }
 
         void RotationChanged()
@@ -427,6 +491,7 @@ public sealed partial class ChatView
                 {
                     rulerPlane = axisView;
                     rulerSelection = default;
+                    rulerCursor = new(width / 2f, height / 2f);
                     ShowMeasurement();
                 }
             }

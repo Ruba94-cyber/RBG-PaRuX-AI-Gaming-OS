@@ -294,6 +294,15 @@ internal sealed class PrintableStlViewport
         return new(width / 2f + pan.X + offset.X * scale, height / 2f + pan.Y - offset.Y * scale);
     }
 
+    /// <summary>Keep the keyboard ruler cursor on the addressable preview pixels.</summary>
+    internal static Vector2 MoveRulerCursor(int width, int height, Vector2 current, Vector2 delta)
+    {
+        if (width <= 0 || height <= 0) return Vector2.Zero;
+        if (!float.IsFinite(current.X) || !float.IsFinite(current.Y)) current = new(width / 2f, height / 2f);
+        if (!float.IsFinite(delta.X) || !float.IsFinite(delta.Y)) delta = default;
+        return new(Math.Clamp(current.X + delta.X, 0, width - 1), Math.Clamp(current.Y + delta.Y, 0, height - 1));
+    }
+
     /// <summary>Pan offsets are screen pixels, with the origin kept inside the viewport.</summary>
     internal static Vector2 ClampPan(int width, int height, Vector2 pan)
     {
