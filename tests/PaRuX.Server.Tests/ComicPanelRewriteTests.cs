@@ -51,6 +51,7 @@ public sealed class ComicPanelRewriteTests
         Assert.Equal(expected, ComicStoryDraftEndpoints.CanUseReviewedComicText(GoalResearchStage.DiscussComicPanel, reason));
         Assert.False(ComicStoryDraftEndpoints.CanUseReviewedComicText(GoalResearchStage.DiscussComicStory, reason));
         Assert.Equal(expected, ComicStoryDraftEndpoints.CanUseReviewedComicText(GoalResearchStage.DraftComicStory, reason));
+        Assert.Equal(expected, ComicStoryDraftEndpoints.CanUseReviewedComicText(GoalResearchStage.RewriteComicEnding, reason));
     }
 
     [Theory]

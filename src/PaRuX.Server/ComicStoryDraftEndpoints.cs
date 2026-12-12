@@ -104,6 +104,7 @@ internal static class ComicStoryDraftEndpoints
                     GoalResearchStage.RewriteComicPanel => ComicRoutingRefusal.ReviewedDescriptionUnavailable,
                     GoalResearchStage.DiscussComicPanel => ComicRoutingRefusal.ReviewedPanelDiscussionUnavailable,
                     GoalResearchStage.DraftComicStory => ComicRoutingRefusal.ReviewedDraftUnavailable,
+                    GoalResearchStage.RewriteComicEnding => ComicRoutingRefusal.ReviewedEndingUnavailable,
                     _ => ComicRoutingRefusal.ManualSelection
                 });
         string? backend = ComicStoryResponse.VerifiedDisplayBackend(output.ModelFile, output.Backend);
