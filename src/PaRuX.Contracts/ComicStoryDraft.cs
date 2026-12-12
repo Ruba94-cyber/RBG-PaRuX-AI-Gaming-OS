@@ -125,6 +125,17 @@ public sealed record ComicStoryDraft(string Title, string Narrative, string Cont
             row.Number == index + 1 ? row : row with { Number = index + 1 }).ToArray() };
     }
 
+    /// <summary>Exchange exactly two text panels without shifting the intervening order.</summary>
+    public ComicStoryDraft? SwapPanels(int first, int second)
+    {
+        if (!IsValid(Panels?.Length ?? 0) || first < 1 || first > Panels!.Length
+            || second < 1 || second > Panels.Length || first == second) return null;
+        var panels = Panels.ToArray();
+        panels[first - 1] = Panels[second - 1] with { Number = first };
+        panels[second - 1] = Panels[first - 1] with { Number = second };
+        return this with { Panels = panels };
+    }
+
     /// <summary>Append a single text panel without modifying the existing story or illustrations.</summary>
     public ComicStoryDraft? AppendPanel(string? caption, string? imagePrompt) =>
         InsertPanelAfter(Panels?.Length ?? 0, caption, imagePrompt);

@@ -114,6 +114,7 @@ public sealed partial class ChatSession
     {
         Conversation owner = Conversation;
         int? moveTo = command.MovePanelTo;
+        int? swapWith = command.SwapPanelWith;
         if (IsBusy || _characterIntake || GamingManager.Current.IsActive) return false;
         bool DiscussionMatches() => discussionMode is null ? _comicDiscussion is null : MatchesComicDiscussion(discussionMode);
         if (owner.IsIncognito || incompatibleInput || !command.Valid || !DiscussionMatches())
@@ -136,6 +137,9 @@ public sealed partial class ChatSession
                 : command.RemovePanel
                 ? T("In a saved chat, use “Remove comic panel 2” without attachments or a skill.",
                     "In una chat salvata, usa «Rimuovi la vignetta 2 dal fumetto» senza allegati o skill.")
+                : swapWith.HasValue
+                ? T("In a saved chat, use “Swap comic panels 1 and 3” without attachments or a skill.",
+                    "In una chat salvata, usa «Scambia le vignette 1 e 3 del fumetto» senza allegati o skill.")
                 : moveTo.HasValue ? T("In a saved chat, use “Move comic panel 3 to position 1” without attachments or a skill.",
                     "In una chat salvata, usa «Sposta la vignetta 3 del fumetto alla posizione 1» senza allegati o skill.")
                 : T("In a saved chat, specify one panel and its replacement text. Do not attach files or select a skill for this edit.",
@@ -156,6 +160,7 @@ public sealed partial class ChatSession
             : command.InsertAfter is { } anchor ? draft?.InsertPanelAfter(anchor, command.Text, command.AppendImagePrompt)
             : command.AppendPanel ? draft?.AppendPanel(command.Text, command.AppendImagePrompt)
             : command.RemovePanel ? draft?.RemovePanel(command.Count)
+            : swapWith is { } other ? draft?.SwapPanels(command.Count, other)
             : moveTo is { } position
             ? draft?.MovePanel(command.Count, position)
             : pairedImagePrompt is not null ? draft?.EditPanelText(command.Count, command.Text, pairedImagePrompt)
@@ -184,6 +189,9 @@ public sealed partial class ChatSession
                 : command.RemovePanel
                 ? T("Use a panel from the current draft with at least two panels and an unchanged reference. Nothing was removed.",
                     "Serve una vignetta della bozza corrente, con almeno due vignette e un riferimento invariato. Non è stato rimosso nulla.")
+                : swapWith.HasValue
+                ? T("The current draft does not have both distinct panels, or its reference changed. Nothing was swapped.",
+                    "La bozza corrente non contiene entrambe le vignette distinte o il suo riferimento è cambiato. Nessuno scambio effettuato.")
                 : moveTo.HasValue ? T("The current comic draft does not have both requested positions, or its reference changed. Nothing was moved.",
                     "La bozza corrente non contiene entrambe le posizioni richieste o il suo riferimento è cambiato. Nessuna vignetta è stata spostata.")
                 : T("This panel or text could not be used in the current comic draft. The draft and images were not changed.",
@@ -211,6 +219,9 @@ public sealed partial class ChatSession
             : command.RemovePanel
             ? T($"Removed panel {command.Count} from a new text draft. The narrative still may mention that panel. The previous draft and images were kept.",
                 $"Vignetta {command.Count} rimossa da una nuova bozza testuale. Il racconto potrebbe ancora citarla. La bozza precedente e le immagini sono rimaste invariate.")
+            : swapWith is { } swapped
+            ? T($"Swapped text panels {command.Count} and {swapped} in a new draft. All other panel positions and images were kept.",
+                $"Vignette testuali {command.Count} e {swapped} scambiate in una nuova bozza. Le altre posizioni e le immagini sono rimaste invariate.")
             : moveTo is { } destination
             ? T($"Moved panel {command.Count} to position {destination} in a new text draft. The narrative and previous draft were kept. No images were moved, reused, or generated.",
                 $"Vignetta {command.Count} spostata alla posizione {destination} in una nuova bozza testuale. Il racconto e la bozza precedente sono rimasti invariati. Nessuna immagine è stata spostata, riutilizzata o generata.")
@@ -233,6 +244,9 @@ public sealed partial class ChatSession
                 ? T("Add a comic panel: ", "Aggiungi una vignetta al fumetto: ") + command.Text + " | " + command.AppendImagePrompt
                 : command.RemovePanel
                 ? T($"Remove comic panel {command.Count}.", $"Rimuovi la vignetta {command.Count} dal fumetto.")
+                : swapWith is { } second
+                ? T($"Swap comic panels {command.Count} and {second}.",
+                    $"Scambia le vignette {command.Count} e {second} del fumetto.")
                 : moveTo is { } newIndex
                 ? T($"Move comic panel {command.Count} to position {newIndex}.",
                     $"Sposta la vignetta {command.Count} del fumetto alla posizione {newIndex}.")
@@ -257,7 +271,7 @@ public sealed partial class ChatSession
                 || !DiscussionMatches() || !ReferenceEquals(parent, LatestComicDraft(owner))
                 || (expectedDraft is not null && !expectedDraft.Matches(owner, parent, pin, currentImage?.Id, currentDigest))
                 || parent.MessageId != parentId || !ReferenceEquals(parent.ComicStory, draft)
-                || ((moveTo.HasValue || command.RemovePanel || command.AppendPanel || command.RenameTitle || command.EditContinuity
+                || ((moveTo.HasValue || swapWith.HasValue || command.RemovePanel || command.AppendPanel || command.RenameTitle || command.EditContinuity
                     || command.ReplaceNarrative || pairedImagePrompt is not null)
                     && owner.Messages.Count(message => message.MessageId == parentId) != 1)
                 || !ReferenceEquals(pin, ChatCharacterReferencePolicy.CurrentComicPin(owner))
