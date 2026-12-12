@@ -42,7 +42,7 @@ internal static class ComicStoryDraftEndpoints
         ChatRoutingPreferenceStore.ReviewedLocalSelection? reviewed = null;
         if (profile is null)
         {
-            if (!CanUseReviewedCaption(stage, refusal)
+            if (!CanUseReviewedPanelRewrite(stage, refusal)
                 || (reviewed = ChatRoutingPreferenceStore.ObserveReviewedLocalSelection(ct: context.RequestAborted)) is null)
                 return Refuse(refusal);
         }
@@ -84,7 +84,7 @@ internal static class ComicStoryDraftEndpoints
         GoalResearchStageOutput? output;
         if (reviewed is not null)
         {
-            output = await worker.RunReviewedComicCaptionAsync(reviewed, request.Subject, instruction, prompt,
+            output = await worker.RunReviewedComicPanelRewriteAsync(stage, reviewed, request.Subject, instruction, prompt,
                 ReviewedIsCurrent, context.RequestAborted);
             if (!ReviewedIsCurrent()) return Refuse(ComicRoutingRefusal.RoutingChanged);
         }
@@ -96,7 +96,9 @@ internal static class ComicStoryDraftEndpoints
             if (ReadStandardAutomaticProfile(out _) != profile) return Refuse(ComicRoutingRefusal.RoutingChanged);
         }
         if (output is null)
-            return reviewed is null ? Results.StatusCode(503) : Refuse(ComicRoutingRefusal.ReviewedCaptionUnavailable);
+            return reviewed is null ? Results.StatusCode(503)
+                : Refuse(stage == GoalResearchStage.RewriteComicCaption ? ComicRoutingRefusal.ReviewedCaptionUnavailable
+                    : ComicRoutingRefusal.ReviewedDescriptionUnavailable);
         string? backend = ComicStoryResponse.VerifiedDisplayBackend(output.ModelFile, output.Backend);
         var route = reviewed is null ? GoalResearchLocalStage.StageRoute(stage, output) : null;
         IResult Ok(ComicStoryResponse response) => Results.Ok(response with
@@ -142,8 +144,8 @@ internal static class ComicStoryDraftEndpoints
         : request.ReviseEnding ? GoalResearchStage.RewriteComicEnding
         : request.DiscussDraft is not null ? GoalResearchStage.DiscussComicStory : GoalResearchStage.DraftComicStory;
 
-    internal static bool CanUseReviewedCaption(GoalResearchStage stage, string refusal) =>
-        stage == GoalResearchStage.RewriteComicCaption && refusal == ComicRoutingRefusal.ManualSelection;
+    internal static bool CanUseReviewedPanelRewrite(GoalResearchStage stage, string refusal) =>
+        GoalResearchLocalStage.IsReviewedComicPanelRewrite(stage) && refusal == ComicRoutingRefusal.ManualSelection;
 
     private static string? ReadStandardAutomaticProfile(out string refusal)
     {

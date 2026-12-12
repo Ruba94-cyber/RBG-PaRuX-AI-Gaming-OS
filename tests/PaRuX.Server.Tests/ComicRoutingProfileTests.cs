@@ -188,6 +188,7 @@ public sealed class ComicRoutingProfileTests
         Assert.DoesNotContain("SetChatPreferenceAsync", app);
         Assert.Contains("request.PanelRevision?.Field == ComicPanelField.Caption ? \"standard\" : \"reasoning\"", app);
         Assert.Contains("ComicRoutingRefusal.ReviewedCaptionUnavailable => T(", app);
+        Assert.Contains("ComicRoutingRefusal.ReviewedDescriptionUnavailable => T(", app);
     }
 
     [Fact]
@@ -207,7 +208,7 @@ public sealed class ComicRoutingProfileTests
         Assert.Contains("if (ReadStandardAutomaticProfile(out _) != profile)", endpoint);
         Assert.Contains("if (!ReviewedIsCurrent()) return Refuse(ComicRoutingRefusal.RoutingChanged)", endpoint);
         Assert.Contains("ReferenceEquals(reviewed, ChatRoutingPreferenceStore.ObserveReviewedLocalSelection", endpoint);
-        Assert.Contains("CanUseReviewedCaption(stage, refusal)", endpoint);
+        Assert.Contains("CanUseReviewedPanelRewrite(stage, refusal)", endpoint);
         Assert.Contains("else if (route is null || !TryAdmit", worker);
         Assert.Contains("draftPanelCount: stage == GoalResearchStage.DraftComicStory ? request.PanelCount : null", endpoint);
         Assert.Contains("ComicStoryDraft.Read(output.Content, request.PanelCount)", endpoint);

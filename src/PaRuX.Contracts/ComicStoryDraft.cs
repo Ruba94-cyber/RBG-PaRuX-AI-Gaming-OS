@@ -10,11 +10,12 @@ public sealed record ComicRoutingRefusal(string RequestId, string Reason)
     public const string LaneUnavailable = "lane_unavailable";
     public const string ManualSelection = "manual_selection";
     public const string ReviewedCaptionUnavailable = "reviewed_caption_unavailable";
+    public const string ReviewedDescriptionUnavailable = "reviewed_description_unavailable";
     public const string ProfileUnavailable = "profile_unavailable";
     public const string RoutingChanged = "routing_changed";
 
     public string? GetExactReason(string requestId) => RequestId == requestId
-        && Reason is AlternateLane or LaneUnavailable or ManualSelection or ReviewedCaptionUnavailable or ProfileUnavailable or RoutingChanged
+        && Reason is AlternateLane or LaneUnavailable or ManualSelection or ReviewedCaptionUnavailable or ReviewedDescriptionUnavailable or ProfileUnavailable or RoutingChanged
         ? Reason : null;
 }
 
