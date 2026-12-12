@@ -44,7 +44,7 @@ try {
     $id = $now.ToString('yyyyMMddTHHmmssZ') + '-' + ('c' * 32)
     $baseModel = [ordered]@{
         schemaVersion = 1; runId = $id; status = 'PASS'; scope = 'synthetic-corpus offline package; clean-machine certification is separate'
-        package = [ordered]@{ sha256 = $sha; manifestSourceCommit = $commit; bindingStatus = 'PASS'; exactArtifactVerified = $true }
+        package = [ordered]@{ sha256 = $sha; manifestSourceCommit = $commit; bindingStatus = 'PASS'; exactArtifactVerified = $true; memberHashesVerified = $true }
         stages = [ordered]@{ portable_stage_killrecovery = 'PASS'; portable_stage_unicode = 'PASS'; portable_stage_readonly = 'PASS'; portable_stage_lowmemory = 'PASS' }
         acceptanceFailureCount = 0
     }
@@ -72,6 +72,16 @@ try {
     (($canonical | ConvertFrom-Json) | ForEach-Object { $_.package.exactArtifactVerified = 'true'; $_ }) |
         ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $file -Encoding UTF8
     Check-Rejected { Read-Fixture } 'non-boolean exact binding'
+    foreach ($value in @($null, $false, 'true', 1)) {
+        $altered = $canonical | ConvertFrom-Json
+        $altered.package.memberHashesVerified = $value
+        $altered | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $file -Encoding UTF8
+        Check-Rejected { Read-Fixture } 'unverified or non-boolean member hash evidence'
+    }
+    $altered = $canonical | ConvertFrom-Json
+    $altered.package.PSObject.Properties.Remove('memberHashesVerified')
+    $altered | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $file -Encoding UTF8
+    Check-Rejected { Read-Fixture } 'older outer-only receipt'
     ('x' * 65537) | Set-Content -LiteralPath $file -Encoding UTF8
     Check-Rejected { Read-Fixture } 'oversized summary'
     Write-Host "PASS: $count Corporate package planner/receipt assertions."

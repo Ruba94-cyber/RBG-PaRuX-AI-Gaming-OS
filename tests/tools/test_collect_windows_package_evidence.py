@@ -39,7 +39,7 @@ class WindowsPackageEvidenceTests(unittest.TestCase):
         self.offline = dict(schemaVersion=1, runId="20200101T120000Z-" + "f" * 32, status="PASS",
                             scope="synthetic-corpus offline package; clean-machine certification is separate",
                             package={"sha256": self.corporate["sha256"], "manifestSourceCommit": COMMIT,
-                                     "bindingStatus": "PASS", "exactArtifactVerified": True},
+                                     "bindingStatus": "PASS", "exactArtifactVerified": True, "memberHashesVerified": True},
                             acceptanceFailureCount=0, host={"machineName": "must-not-echo"}, stages={
                                 "portable_stage_killrecovery": "PASS", "portable_stage_unicode": "PASS",
                                 "portable_stage_readonly": "PASS", "portable_stage_lowmemory": "PASS",
@@ -501,6 +501,23 @@ class WindowsPackageEvidenceTests(unittest.TestCase):
                 code, report = self.run_collector()
                 self.assertEqual(1, code)
                 self.assertEqual("FAIL", report["lanes"]["corporateSyntheticPackage"]["status"])
+
+    def test_corporate_member_hashes_must_be_verified_even_with_matching_wrapper(self):
+        for value in (None, False, "true", 1, "absent"):
+            with self.subTest(value=value):
+                package = self.offline["package"] | {"memberHashesVerified": value}
+                if value == "absent":
+                    package.pop("memberHashesVerified")
+                self.emit("corp.json", self.offline | {"package": package})
+                self.emit("wrapper.json", self.wrapper_receipt())
+                code, report = self.run_collector(wrapper="wrapper.json")
+                self.assertEqual(1, code)
+                lane = report["lanes"]["corporateSyntheticPackage"]
+                self.assertEqual("FAIL", lane["status"])
+                self.assertIn("Corporate harness did not confirm individual ZIP member hashes", lane["reasons"])
+                self.assertEqual("NOT MATCHED", report["corporateWrapperReceipt"])
+                self.assertEqual("PASS", report["lanes"]["msiClean"]["status"])
+                self.assertEqual("PASS", report["lanes"]["msiUpgrade"]["status"])
 
     def test_explicit_corporate_not_run_is_never_promoted_to_pass(self):
         self.emit("corp.json", self.offline | {"status": "NOT RUN", "package":

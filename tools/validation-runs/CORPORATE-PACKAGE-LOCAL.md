@@ -36,10 +36,11 @@ checked.
 
 The wrapper stores a diagnostic prerequisite inventory, child logs, the harness
 summary and a normalized `corporate-package-lane.json`. PASS requires the exact
-ZIP and embedded commit; one fresh, matching strict summary; and passing
-hard-kill recovery, Unicode paths, read-only root and low-memory fallback
+ZIP and embedded commit; one fresh, matching strict summary that explicitly
+confirms individual member hashes; and passing hard-kill recovery, Unicode paths, read-only root and low-memory fallback
 evidence. A candidate without an observed low-memory stage does not pass this
-lane. This does not replace the optional long-PDF test, each MSI lifecycle
+lane. An older summary that verified only the outer ZIP must be rerun and is
+not current acceptance evidence. This does not replace the optional long-PDF test, each MSI lifecycle
 snapshot, physical gaming or Android, signing, or independent clean-host
 certification. None is marked PASS.
 

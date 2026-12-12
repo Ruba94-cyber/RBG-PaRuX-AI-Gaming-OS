@@ -90,6 +90,8 @@ def validate_corporate(report, candidate_zip, revision, cutoff):
         problems.append("Corporate acceptance did not report PASS")
     if package.get("bindingStatus") != "PASS" or package.get("exactArtifactVerified") is not True:
         problems.append("Corporate harness did not confirm exact artifact binding")
+    if package.get("memberHashesVerified") is not True:
+        problems.append("Corporate harness did not confirm individual ZIP member hashes")
     if type(report.get("acceptanceFailureCount")) is not int or report["acceptanceFailureCount"] != 0:
         problems.append("Corporate acceptance failures were reported or not counted")
     stages = report.get("stages")

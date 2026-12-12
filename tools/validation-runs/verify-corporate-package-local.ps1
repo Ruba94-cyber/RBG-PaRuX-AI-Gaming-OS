@@ -96,6 +96,10 @@ function Read-PaRuXCorporateLaneReceipt([string]$Directory, [string]$Sha, [strin
         $item.package.sha256 -cne $Sha -or $item.package.manifestSourceCommit -cne $Commit) {
         throw 'Corporate harness summary does not bind to the expected ZIP and source.'
     }
+    $memberEvidence = $item.package.PSObject.Properties['memberHashesVerified']
+    if ($null -eq $memberEvidence -or $memberEvidence.Value -isnot [bool] -or -not $memberEvidence.Value) {
+        throw 'Corporate harness summary does not confirm individual ZIP member hashes.'
+    }
     if ($item.status -cne 'PASS' -or
         ($item.acceptanceFailureCount -isnot [int] -and $item.acceptanceFailureCount -isnot [long]) -or
         $item.acceptanceFailureCount -ne 0) { throw 'The strict Corporate harness did not pass.' }
