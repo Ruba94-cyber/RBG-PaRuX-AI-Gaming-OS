@@ -241,6 +241,25 @@ public sealed class PlayniteTvConnectionGateTests
         Assert.Equal(target, gate.Observe(true, selected, connected, true));
     }
 
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public void Fresh_match_agrees_with_connection_gate_about_duplicate_active_endpoints(bool duplicate, bool inactive)
+    {
+        var gate = new PlayniteTvConnectionGate();
+        ConsoleTvEntry[] selected = Select(Tv);
+        var target = new PlayniteConnectedTvLaunchRequest("tv", Tv);
+        var companion = Display(duplicate || inactive ? "DESKTOP" : "other", Other);
+        if (inactive) companion = companion with { Width = 0 };
+        var snapshot = Snapshot(Display("tv", Tv), companion);
+        Assert.Null(gate.Observe(true, selected, Snapshot(), false));
+        Assert.Null(gate.Observe(true, selected, Snapshot(Display("tv", Tv)), true));
+
+        Assert.Equal(duplicate ? null : target, gate.Observe(true, selected, snapshot, true));
+        Assert.Equal(!duplicate, PlayniteTvConnectionGate.Matches(snapshot, target));
+    }
+
     [Fact]
     public void Simultaneous_selected_displays_and_duplicate_hardware_identity_do_not_start()
     {

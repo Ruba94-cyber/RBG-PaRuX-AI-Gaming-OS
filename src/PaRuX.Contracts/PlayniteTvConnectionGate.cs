@@ -41,10 +41,23 @@ public sealed class PlayniteTvConnectionGate
     {
         if (snapshot is not { Supported: true, InventoryIncomplete: false } || !ConsoleDisplaySelectionPolicy.ValidDisplayId(request.DisplayId)
             || !IsStrongDisplayId(request.StableDisplayId)) return false;
-        var active = snapshot.Displays.Where(d => d.Width > 0 && d.Height > 0).ToArray();
-        var exact = active.Where(d => StringComparer.OrdinalIgnoreCase.Equals(d.DisplayId, request.DisplayId)).ToArray();
-        return exact.Length == 1 && StringComparer.OrdinalIgnoreCase.Equals(exact[0].StableId, request.StableDisplayId)
-            && active.Count(d => StringComparer.OrdinalIgnoreCase.Equals(d.StableId, request.StableDisplayId)) == 1;
+        var comparer = StringComparer.OrdinalIgnoreCase;
+        var activeEndpoints = new HashSet<string>(comparer);
+        bool matched = false;
+        int targetIdentities = 0;
+        foreach (GamingDisplayModeDto display in snapshot.Displays)
+        {
+            if (display.Width <= 0 || display.Height <= 0) continue;
+            // Keep the final live check as conservative as the connection
+            // witness: another duplicated endpoint makes the topology ambiguous.
+            if (ConsoleDisplaySelectionPolicy.ValidDisplayId(display.DisplayId)
+                && !activeEndpoints.Add(display.DisplayId)) return false;
+            if (!comparer.Equals(display.StableId, request.StableDisplayId)) continue;
+            if (++targetIdentities > 1) return false;
+            matched = comparer.Equals(display.DisplayId, request.DisplayId);
+        }
+
+        return matched;
     }
 
     public void Reset()
