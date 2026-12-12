@@ -227,6 +227,7 @@ internal sealed class EmailExtractor : StreamExtractor
 internal sealed class OpenDocumentExtractor : StreamExtractor
 {
     private static readonly IReadOnlySet<string> Exts = Set(".odt", ".ods", ".odp", ".ott", ".ots", ".otp");
+    private const string NsOffice = "urn:oasis:names:tc:opendocument:xmlns:office:1.0";
     private const string NsText = "urn:oasis:names:tc:opendocument:xmlns:text:1.0";
     private const string NsTable = "urn:oasis:names:tc:opendocument:xmlns:table:1.0";
     private const string NsDraw = "urn:oasis:names:tc:opendocument:xmlns:drawing:1.0";
@@ -249,11 +250,11 @@ internal sealed class OpenDocumentExtractor : StreamExtractor
         var cell = new StringBuilder();
         var rowCells = new List<string>();
         var sheetBlock = new List<string>();
-        string? sheetName = null;
+        string? sheetName = null, storedCell = null;
         int paraDepth = 0, headingLevel = 0, slide = 0, tableDepth = 0, rowNo = 0, blockFirst = 0, blockLast = 0;
         int minCol = int.MaxValue, maxCol = 0, rowMinCol = int.MaxValue, rowMaxCol = 0;
         int colIndex = 0, firstCellColumn = 0, rowRepeat = 1, rowsSeen = 0;
-        bool inCell = false, sheetMode = false, headingOpen = false;
+        bool inCell = false, sheetMode = false, headingOpen = false, storedCellTooLong = false;
 
         void FlushSheet()
         {
@@ -296,6 +297,58 @@ internal sealed class OpenDocumentExtractor : StreamExtractor
             if (raw is null) { count = 1; return true; }
             return int.TryParse(raw, System.Globalization.NumberStyles.Integer,
                 System.Globalization.CultureInfo.InvariantCulture, out count) && count > 0;
+        }
+
+        void ReadStoredCell()
+        {
+            storedCellTooLong = false;
+            storedCell = null;
+            // Do not infer the meaning of an untyped attribute or interpret the formula expression.
+            string? type = xr.GetAttribute("value-type", NsOffice);
+            string? raw = type switch
+            {
+                "float" => xr.GetAttribute("value", NsOffice),
+                "boolean" => xr.GetAttribute("boolean-value", NsOffice),
+                "string" => xr.GetAttribute("string-value", NsOffice),
+                _ => null
+            };
+            if (string.IsNullOrWhiteSpace(raw)) return;
+            if (raw.Length > 4096)
+            {
+                storedCellTooLong = true;
+                return;
+            }
+
+            string value = raw.Trim();
+            storedCell = type switch
+            {
+                "float" when double.TryParse(value, System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out double number) && double.IsFinite(number) => value,
+                "boolean" when value is "true" or "1" => "true",
+                "boolean" when value is "false" or "0" => "false",
+                "string" when !value.Any(ch => char.IsControl(ch) || ch is '\u2028' or '\u2029') => value,
+                _ => null
+            };
+            if (storedCell is not null && xr.GetAttribute("formula", NsTable) is not null)
+                storedCell += " (stored formula result)";
+        }
+
+        void FinishCell()
+        {
+            inCell = false;
+            string value = cell.ToString().Trim();
+            if (value.Length == 0 && sheetMode)
+            {
+                if (storedCellTooLong) sink.Truncated = true;
+                value = storedCell ?? string.Empty;
+            }
+            if (value.Length == 0) return;
+            rowCells.Add(value);
+            if (sheetMode)
+            {
+                rowMinCol = Math.Min(rowMinCol, firstCellColumn);
+                rowMaxCol = Math.Max(rowMaxCol, colIndex);
+            }
         }
 
         while (xr.Read() && !sink.Exhausted)
@@ -345,6 +398,10 @@ internal sealed class OpenDocumentExtractor : StreamExtractor
                                 { StopSpreadsheetCoordinates(); return; }
                                 firstCellColumn = colIndex + 1;
                                 colIndex += repeat;
+                                storedCell = null;
+                                storedCellTooLong = false;
+                                if (ln == "table-cell") ReadStoredCell();
+                                if (empty) FinishCell();
                             }
                         }
                     }
@@ -354,7 +411,7 @@ internal sealed class OpenDocumentExtractor : StreamExtractor
                         sink.Section(null);
                         sink.Slide = slide;
                     }
-                    else if (ln == "spreadsheet" && ns == "urn:oasis:names:tc:opendocument:xmlns:office:1.0") sheetMode = true;
+                    else if (ln == "spreadsheet" && ns == NsOffice) sheetMode = true;
                     break;
 
                 case XmlNodeType.Text:
@@ -381,17 +438,7 @@ internal sealed class OpenDocumentExtractor : StreamExtractor
                     {
                         if (xr.LocalName == "table-cell" || xr.LocalName == "covered-table-cell")
                         {
-                            inCell = false;
-                            string v = cell.ToString().Trim();
-                            if (v.Length > 0)
-                            {
-                                rowCells.Add(v);
-                                if (sheetMode)
-                                {
-                                    rowMinCol = Math.Min(rowMinCol, firstCellColumn);
-                                    rowMaxCol = Math.Max(rowMaxCol, colIndex);
-                                }
-                            }
+                            FinishCell();
                         }
                         else if (xr.LocalName == "table-row")
                         {

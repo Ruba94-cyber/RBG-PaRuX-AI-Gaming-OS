@@ -273,6 +273,74 @@ public sealed class GenericExtractorTests : IDisposable
     }
 
     [Fact]
+    public void Ods_stored_scalars_are_searchable_at_their_exact_logical_coordinates()
+    {
+        const string ns = "xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\" xmlns:table=\"urn:oasis:names:tc:opendocument:xmlns:table:1.0\"";
+        WriteZip(P("cached.ods"), ("content.xml", $"""
+            <office:document-content {ns}><office:body><office:spreadsheet>
+            <table:table table:name="Inventory">
+            <table:table-row table:number-rows-repeated="9"/>
+            <table:table-row table:number-rows-repeated="2">
+            <table:table-cell table:number-columns-repeated="2"/>
+            <table:table-cell table:number-columns-repeated="3" office:value-type="float" office:value="-5.125E+2"/>
+            <table:table-cell office:value-type="boolean" office:boolean-value="0"><text:p/></table:table-cell>
+            <table:table-cell office:value-type="string" office:string-value="inventory code"/>
+            </table:table-row>
+            <table:table-row><table:table-cell office:value-type="float" office:value="42" table:formula="of:=SUM([.B1:.B2])"/></table:table-row>
+            </table:table></office:spreadsheet></office:body></office:document-content>
+            """));
+
+        var doc = StructuredDocumentExtractor.Extract(P("cached.ods"), new ExtractionLimits(SpreadsheetRowsPerSegment: 1));
+        Assert.False(doc.Truncated);
+        Assert.Equal(new[] { "C10:G11", "A12:A12" }, doc.Segments.Select(row => row.Position.CellRange));
+        Assert.Equal(new[] { "-5.125E+2\tfalse\tinventory code", "42 (stored formula result)" }, doc.Segments.Select(row => row.Text));
+        Assert.DoesNotContain("SUM(", doc.FullText);
+    }
+
+    [Fact]
+    public void Ods_stored_values_do_not_override_display_or_invent_unsupported_values()
+    {
+        const string ns = "xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\" xmlns:table=\"urn:oasis:names:tc:opendocument:xmlns:table:1.0\"";
+        WriteZip(P("visible.ods"), ("content.xml", $"""
+            <office:document-content {ns}><office:body><office:spreadsheet>
+            <table:table table:name="Data"><table:table-row>
+            <table:table-cell office:value-type="float" office:value="NaN"/>
+            <table:table-cell office:value-type="percentage" office:value="0.8"/>
+            <table:covered-table-cell office:value-type="string" office:string-value="covered value"/>
+            <table:table-cell office:value-type="float" office:value="123456"><text:p>123,456 units</text:p></table:table-cell>
+            <table:table-cell office:value-type="boolean" office:boolean-value="unknown" />
+            <table:table-cell table:formula="of:=SUM([.B1:.B2])" />
+            </table:table-row></table:table></office:spreadsheet></office:body></office:document-content>
+            """));
+
+        var doc = StructuredDocumentExtractor.Extract(P("visible.ods"));
+        Assert.False(doc.Truncated);
+        var segment = Assert.Single(doc.Segments);
+        Assert.Equal("D1:D1", segment.Position.CellRange);
+        Assert.Equal("123,456 units", segment.Text);
+    }
+
+    [Fact]
+    public void Ods_oversized_stored_text_marks_truncation_without_shifting_the_next_cell()
+    {
+        const string ns = "xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\" xmlns:table=\"urn:oasis:names:tc:opendocument:xmlns:table:1.0\"";
+        string overLimit = new('x', 4097);
+        WriteZip(P("bounded-cache.ods"), ("content.xml", $"""
+            <office:document-content {ns}><office:body><office:spreadsheet>
+            <table:table table:name="Data"><table:table-row>
+            <table:table-cell office:value-type="string" office:string-value="{overLimit}"/>
+            <table:table-cell office:value-type="string" office:string-value="{overLimit}"><text:p>shown</text:p></table:table-cell>
+            </table:table-row></table:table></office:spreadsheet></office:body></office:document-content>
+            """));
+
+        var doc = StructuredDocumentExtractor.Extract(P("bounded-cache.ods"));
+        Assert.True(doc.Truncated);
+        var segment = Assert.Single(doc.Segments);
+        Assert.Equal("B1:B1", segment.Position.CellRange);
+        Assert.Equal("shown", segment.Text);
+    }
+
+    [Fact]
     public void Epub_spine_chapters_become_headings()
     {
         WriteZip(P("a.epub"),
