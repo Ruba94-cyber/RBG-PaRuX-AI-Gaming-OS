@@ -69,11 +69,7 @@ internal static class ComicStoryDraftEndpoints
             : discussion
             ? JsonSerializer.Serialize(new { question = request.Subject, draft = request.DiscussDraft, recentDiscussion = request.RecentDiscussion }, PromptJson)
             : JsonSerializer.Serialize(new { subject = request.Subject }, PromptJson);
-        var stage = selectedPanel is not null ? GoalResearchStage.DiscussComicPanel
-            : panelRevision is not null ? GoalResearchStage.RewriteComicPanel
-            : request.ReviseNarrative ? GoalResearchStage.RewriteComicNarrative
-            : request.ReviseEnding ? GoalResearchStage.RewriteComicEnding
-            : discussion ? GoalResearchStage.DiscussComicStory : GoalResearchStage.DraftComicStory;
+        var stage = SelectStage(request);
         GoalResearchStageOutput? output = await new GoalResearchLocalStage(router, runtime)
             .RunComicAsync(stage, request.Subject, instruction, prompt, profile,
                 () => ReadStandardAutomaticProfile(out _) == profile, context.RequestAborted,
@@ -115,6 +111,15 @@ internal static class ComicStoryDraftEndpoints
         return ComicStoryDraft.Read(output.Content, request.PanelCount) is { } draft
             ? Ok(new ComicStoryResponse(request.RequestId, draft, null)) : Results.UnprocessableEntity();
     }
+
+    // Select from the admitted request shape, never from guidance words or provider preferences.
+    internal static GoalResearchStage SelectStage(ComicStoryRequest request) =>
+        request.DiscussPanel is not null ? GoalResearchStage.DiscussComicPanel
+        : request.PanelRevision?.Field == ComicPanelField.Caption ? GoalResearchStage.RewriteComicCaption
+        : request.PanelRevision?.Field == ComicPanelField.ImagePrompt ? GoalResearchStage.RewriteComicPanel
+        : request.ReviseNarrative ? GoalResearchStage.RewriteComicNarrative
+        : request.ReviseEnding ? GoalResearchStage.RewriteComicEnding
+        : request.DiscussDraft is not null ? GoalResearchStage.DiscussComicStory : GoalResearchStage.DraftComicStory;
 
     private static string? ReadStandardAutomaticProfile(out string refusal)
     {

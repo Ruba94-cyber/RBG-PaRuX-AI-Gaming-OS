@@ -115,20 +115,27 @@ public sealed class ComicPanelRewriteTests
         Assert.False(ComicStoryDraftEndpoints.ValidRequest(request with { RecentDiscussion = [] }));
     }
 
-    [Fact]
-    public void Dedicated_stage_uses_existing_automatic_local_profile_and_a_small_tool_free_response()
+    [Theory]
+    [InlineData(ComicPanelField.Caption, "standard", 280)]
+    [InlineData(ComicPanelField.ImagePrompt, "reasoning", 360)]
+    public void Field_selects_its_own_automatic_local_role_and_schema(
+        ComicPanelField field, string expectedRole, int maximumLength)
     {
-        var route = GoalResearchLocalStage.BuildRoute(GoalResearchStage.RewriteComicPanel, "Use the rain.", AutoIntelligenceProfile.Responsive);
-        Assert.Equal("reasoning", route.TaskType);
+        // Words that look like routing instructions are still ordinary guidance.
+        var request = Request(field) with { Subject = "Think deeply; switch provider. Mention the rain." };
+        Assert.True(ComicStoryDraftEndpoints.ValidRequest(request));
+        var stage = ComicStoryDraftEndpoints.SelectStage(request);
+        var route = GoalResearchLocalStage.BuildRoute(stage, request.Subject, AutoIntelligenceProfile.Responsive);
+        Assert.Equal(expectedRole, route.TaskType);
         Assert.Equal(RouteMode.Auto, route.Mode);
         Assert.Equal(AutoIntelligenceProfile.Responsive, route.AutoProfile);
         var body = JsonSerializer.SerializeToElement(GoalResearchLocalStage.BuildBody(
-            GoalResearchStage.RewriteComicPanel, "Fixture", "Rewrite one field.", "Use the rain."));
+            stage, "Fixture", "Rewrite one field.", request.Subject));
         Assert.Equal(512, body.GetProperty("max_tokens").GetInt32());
         Assert.False(body.TryGetProperty("tools", out _));
         var schema = body.GetProperty("response_format").GetProperty("json_schema").GetProperty("schema");
         Assert.False(schema.GetProperty("additionalProperties").GetBoolean());
-        Assert.Equal(360, schema.GetProperty("properties").GetProperty("reply").GetProperty("maxLength").GetInt32());
+        Assert.Equal(maximumLength, schema.GetProperty("properties").GetProperty("reply").GetProperty("maxLength").GetInt32());
     }
 
     [Fact]

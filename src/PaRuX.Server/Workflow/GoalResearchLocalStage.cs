@@ -8,7 +8,7 @@ using PaRuX.Server.Orchestration;
 
 namespace PaRuX.Server.Workflow;
 
-internal enum GoalResearchStage { ExtractEvidence, SynthesizeDraft, DesignObject, SynthesizeSocialDraft, DraftComicStory, DiscussComicStory, RewriteComicNarrative, RewriteComicPanel, RewriteComicEnding, DiscussComicPanel }
+internal enum GoalResearchStage { ExtractEvidence, SynthesizeDraft, DesignObject, SynthesizeSocialDraft, DraftComicStory, DiscussComicStory, RewriteComicNarrative, RewriteComicPanel, RewriteComicEnding, DiscussComicPanel, RewriteComicCaption }
 
 /// <summary>Local text inference for a single research step. No tools, provider fallback or public requests.</summary>
 internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRuntimeService runtime)
@@ -138,7 +138,8 @@ internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRun
             GoalResearchStage.DraftComicStory => ExactComicDraftSchema(draftPanelCount),
             GoalResearchStage.DiscussComicStory or GoalResearchStage.DiscussComicPanel => ComicDiscussionSchema,
             GoalResearchStage.RewriteComicNarrative => ComicNarrativeSchema,
-            GoalResearchStage.RewriteComicPanel => ComicPanelSchema,
+            GoalResearchStage.RewriteComicPanel => ComicPanelSchema(ComicPanelField.ImagePrompt),
+            GoalResearchStage.RewriteComicCaption => ComicPanelSchema(ComicPanelField.Caption),
             GoalResearchStage.RewriteComicEnding => ComicEndingSchema,
             _ => throw new ArgumentOutOfRangeException(nameof(stage))
         };
@@ -148,7 +149,7 @@ internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRun
             max_tokens = stage switch
             {
                 GoalResearchStage.ExtractEvidence => 256,
-                GoalResearchStage.RewriteComicPanel => 512,
+                GoalResearchStage.RewriteComicPanel or GoalResearchStage.RewriteComicCaption => 512,
                 GoalResearchStage.RewriteComicEnding => 1024,
                 GoalResearchStage.DiscussComicPanel => 1536,
                 GoalResearchStage.DesignObject or GoalResearchStage.DraftComicStory => 4096,
@@ -201,9 +202,9 @@ internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRun
          "properties":{"reply":{"type":"string","minLength":1,"maxLength":2200}}}
         """;
 
-    private const string ComicPanelSchema = """
+    private static string ComicPanelSchema(ComicPanelField field) => $$$$"""
         {"type":"object","additionalProperties":false,"required":["reply"],
-         "properties":{"reply":{"type":"string","minLength":1,"maxLength":360}}}
+         "properties":{"reply":{"type":"string","minLength":1,"maxLength":{{{{ComicStoryDraft.PanelFieldLimit(field).ToString(CultureInfo.InvariantCulture)}}}} }}}
         """;
 
     private static readonly string ComicEndingSchema = $$$$"""
@@ -249,7 +250,8 @@ internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRun
 
     private static string ExpectedRole(GoalResearchStage stage) => stage switch
     {
-        GoalResearchStage.ExtractEvidence or GoalResearchStage.DiscussComicPanel => "standard",
+        GoalResearchStage.ExtractEvidence or GoalResearchStage.DiscussComicPanel
+            or GoalResearchStage.RewriteComicCaption => "standard",
         GoalResearchStage.SynthesizeDraft or GoalResearchStage.SynthesizeSocialDraft
             or GoalResearchStage.DraftComicStory or GoalResearchStage.DiscussComicStory or GoalResearchStage.RewriteComicNarrative
             or GoalResearchStage.RewriteComicPanel or GoalResearchStage.RewriteComicEnding => "reasoning",
