@@ -26,25 +26,25 @@ public sealed class SmartRouterService : IRoleRouter
         ComparisonWitnesses.TryGetValue(route, out ComparisonWitness? witness) ? witness.WinnerSha256 : null;
 
     // Explicit media requests come first: "create an image of a code editor" is an image task, not a coding one.
-    // Every keyword must start at a word boundary, and a short one (5 letters or fewer) must also end at one, so
-    // "see" no longer matches "seem", "fast" no longer matches "breakfast" and "code" no longer matches "barcode".
-    // A trailing * marks a stem ("analy*") that may continue into a longer word.
+    // Use the same Unicode word boundaries as capability-demand scoring. A trailing *
+    // explicitly marks a stem, not a blanket exception for every longer keyword.
     private static readonly (string Role, string[] Keywords)[] TaskTypeKeywords =
     {
         ("image_edit", new[] { "edit_image", "image_edit", "edit this photo", "edit the image", "edit this image", "remove background", "remove the background", "inpaint", "outpaint",
             "modifica l'immagine", "modifica questa immagine", "modifica la foto", "rimuovi lo sfondo" }),
-        ("image", new[] { "generate_image", "text_to_image", "generate an image", "generate a picture", "create an image", "create a picture", "draw me", "illustration",
+        ("image", new[] { "generate_image", "text_to_image", "generate an image", "generate a picture", "create an image", "create a picture", "draw me", "illustration", "illustrations",
             "genera un'immagine", "genera un immagine", "crea un'immagine", "crea un immagine", "disegna" }),
         ("video", new[] { "generate_video", "text_to_video", "generate a video", "create a video", "make a video", "animate",
-            "genera un video", "crea un video", "anima " }),
-        ("coding", new[] { "coding", "code", "codebase", "codice", "implement", "implementa", "refactor", "debug", "programming", "programma", "script", "function", "funzione" }),
-        ("reviewer", new[] { "review", "reviewer", "critique", "audit", "revisione" }),
-        ("planner", new[] { "plan", "plans", "planning", "planner", "roadmap", "decompose", "piano", "pianifica" }),
+            "genera un video", "crea un video", "anima" }),
+        ("coding", new[] { "coding", "code", "codebase", "codice", "implement", "implementa", "implementare", "refactor", "refactoring", "debug", "debugging", "programming", "programma", "programmare", "script", "scripts", "function", "functions", "funzione", "funzioni" }),
+        ("reviewer", new[] { "review", "reviewer", "critique", "audit", "revisione", "revisiona" }),
+        ("planner", new[] { "plan", "plans", "planning", "planner", "roadmap", "decompose", "piano", "pianifica", "pianificazione", "pianificare" }),
         ("reasoning", new[] { "reasoning", "reason", "research", "analy*", "analizz*", "ragiona*", "deep", "approfond*" }),
         ("vision", new[] { "vision", "image_understanding", "describe_image", "what you see", "in this image", "in the image", "describe this image", "describe the image", "what is in this image", "descrivi questa immagine" }),
         ("fast", new[] { "fast", "quick", "trivial", "lookup", "veloce", "rapido" }),
     };
 
+    // The modality router retains its existing shared desktop/Core matching rules.
     internal static bool ContainsKeyword(string text, string keyword)
     {
         keyword = keyword.TrimEnd();
@@ -231,7 +231,7 @@ public sealed class SmartRouterService : IRoleRouter
         if (string.IsNullOrWhiteSpace(taskType)) return "standard";
         string text = taskType.ToLowerInvariant().Replace('\u2019', '\'');
         foreach ((string role, string[] keywords) in TaskTypeKeywords)
-            if (keywords.Any(k => ContainsKeyword(text, k))) return role;
+            if (keywords.Any(k => CandidatePoolRanker.ContainsTaskSignal(text, k))) return role;
         return "standard";
     }
 

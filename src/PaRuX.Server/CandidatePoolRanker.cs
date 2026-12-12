@@ -151,7 +151,7 @@ public static class CandidatePoolRanker
 
     // All cues begin at a word boundary. Only intentionally marked stems may continue into a word.
     // Code identifiers and decomposed Unicode letters are word parts, not accidental command cues.
-    private static bool ContainsTaskSignal(string prompt, string signal)
+    internal static bool ContainsTaskSignal(string prompt, string signal)
     {
         bool stem = signal.EndsWith('*');
         ReadOnlySpan<char> term = stem ? signal.AsSpan(0, signal.Length - 1) : signal.AsSpan();

@@ -59,6 +59,26 @@ public sealed class SmartRouterMappingTests
     public void Task_hints_do_not_select_or_override_a_content_lane(string hint, string expectedRole) =>
         Assert.Equal(expectedRole, SmartRouterService.MapTaskTypeToRole(hint));
 
+    [Theory]
+    [InlineData("Explain animated movies", "standard")]
+    [InlineData("Why is this functionality important?", "standard")]
+    [InlineData("What does a scriptural reference mean?", "standard")]
+    [InlineData("Tell a story about forecast models and annotations", "standard")]
+    [InlineData("What does enable_code_review mean?", "standard")]
+    [InlineData("Why is the image_edit_status field visible?", "standard")]
+    [InlineData("Define REVIEẂ", "standard")]
+    [InlineData("What does 𐐀research mean?", "standard")]
+    [InlineData("Animate this scene.", "video")]
+    [InlineData("Fix these functions.", "coding")]
+    [InlineData("Refactoring needed in the module.", "coding")]
+    [InlineData("Aiutami a pianificare la settimana.", "planner")]
+    [InlineData("Create an image of a code editor", "image")]
+    [InlineData("Genera un’immagine di un tramonto", "image")]
+    [InlineData("edit_image", "image_edit")]
+    [InlineData("Analizziamo le alternative", "reasoning")]
+    public void Task_role_uses_whole_unicode_words_except_deliberate_stems(string hint, string expectedRole) =>
+        Assert.Equal(expectedRole, SmartRouterService.MapTaskTypeToRole(hint));
+
     [Fact]
     public void MapTaskTypeToRole_never_returns_a_role_outside_the_full_catalog()
     {
