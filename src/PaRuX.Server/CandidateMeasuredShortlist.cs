@@ -85,6 +85,9 @@ internal sealed partial class CandidateEvidenceService
         try
         {
             ct.ThrowIfCancellationRequested();
+            // One cohort must use one execution-profile epoch. A profile restored
+            // during a later model plan is not evidence that the earlier plan was current.
+            long routingRevision = _readRoutingRevision();
             TextLaunchDescriptor? live = fence.ReadVerifiedFence();
             CandidateEvidenceIdentity? incumbent = TryCaptureDecodeReferenceIdentity(live?.ModelPath);
             if (live is null || incumbent is null || !IsSingleSpeedModelFile(incumbent.ManagedFileName)
@@ -184,6 +187,8 @@ internal sealed partial class CandidateEvidenceService
                 if (identity == incumbent) continue;
                 string path = Path.Combine(_modelsDirectory, identity.ManagedFileName);
                 TextLaunchDescriptorResult plan = await fence.PlanAsync(path, ct).ConfigureAwait(false);
+                if (routingRevision != _readRoutingRevision())
+                    return CandidateMeasuredShortlistResult.Refuse("comparison_scope_changed");
                 if (!CandidateLaunchScope.Check(qualityScope, performanceScope, plan.Descriptor, path, host).Admissible)
                     return CandidateMeasuredShortlistResult.Refuse("comparison_environment_not_exact");
             }
@@ -207,6 +212,8 @@ internal sealed partial class CandidateEvidenceService
                 if (identities.Skip(1).Any(identity => !IsStandardShortlistChallenger(identity)))
                     return CandidateMeasuredShortlistResult.Refuse("shortlist_requires_standard_candidate");
                 DateTime verifiedUtc = _utcNow();
+                if (routingRevision != _readRoutingRevision())
+                    return CandidateMeasuredShortlistResult.Refuse("comparison_scope_changed");
                 if (verifiedUtc < observed)
                     return CandidateMeasuredShortlistResult.Refuse("measurement_time_inconsistent");
                 if (trending is not null && !trending.IsCurrent(verifiedUtc))

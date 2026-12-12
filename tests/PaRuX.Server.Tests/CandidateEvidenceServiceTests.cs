@@ -21,6 +21,7 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
     private readonly CandidateEvidenceService _service;
     private DateTime _observationClock = Now;
     private Func<DateTime>? _readObservationClock;
+    private long _routingRevision;
 
     public CandidateEvidenceServiceTests()
     {
@@ -40,7 +41,8 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
         _catalog = new ModelDiscoveryCatalogStore(_state);
         _catalog.Save(new ModelDiscoveryCatalog { Candidates = new List<ModelDiscoveryCandidate> { _candidate } });
         _store = new CandidateEvidenceStore(_state);
-        _service = new CandidateEvidenceService(_catalog, _store, _models, () => _readObservationClock?.Invoke() ?? _observationClock);
+        _service = new CandidateEvidenceService(_catalog, _store, _models,
+            () => _readObservationClock?.Invoke() ?? _observationClock, () => _routingRevision);
         File.WriteAllText(Path.Combine(_models, "model.gguf"), "payload-1");
         WriteProvenance();
     }
@@ -660,6 +662,8 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
     [InlineData("quality-future", "NoWinner", "quality_evidence_incomplete_or_incomparable")]
     [InlineData("mixed-host", "NoWinner", "comparison_environment_not_exact")]
     [InlineData("scope-changed", "NoWinner", "comparison_scope_changed")]
+    [InlineData("planning-profile-changed", "NoWinner", "comparison_scope_changed")]
+    [InlineData("final-profile-changed", "NoWinner", "comparison_scope_changed")]
     [InlineData("future-speed", "NoWinner", "measurement_time_inconsistent")]
     [InlineData("clock-reversed", "NoWinner", "measurement_time_inconsistent")]
     [InlineData("uncensored", "NoWinner", "shortlist_requires_standard_candidate")]
@@ -742,6 +746,8 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
         };
         if (scenario == "changed-lane")
             fence.OnRead = read => { if (read == 2) ChangeChallengerAdmission("uncensored"); };
+        if (scenario == "planning-profile-changed")
+            fence.OnPlan = () => _routingRevision += 2;  // Switch profiles and restore: same launch shape, new epoch.
 
         void ChangeChallengerAdmission(string change)
         {
@@ -793,6 +799,7 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
             : null;
         bool ScopeStillCurrent()
         {
+            if (scenario == "final-profile-changed") _routingRevision++;
             if (scenario == "clock-reversed") _observationClock = Now.AddSeconds(-2);
             if (scenario == "trending-expired-at-verification") _observationClock = Now.AddTicks(1);
             return scenario != "scope-changed";
@@ -1849,6 +1856,7 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
         internal CandidateLaunchHost? Host = new("text-cuda", "gpu-1", "text-cuda:runtime-v1", "binary-sha");
         internal int Reads;
         internal Action<int>? OnRead;
+        internal Action? OnPlan;
 
         internal FakeLaunchFence(string activePath) => _activePath = activePath;
 
@@ -1867,10 +1875,13 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
 
         public bool IsLiveExactModel(string modelPath, string expectedSha256) => true;
 
-        public Task<TextLaunchDescriptorResult> PlanAsync(string modelPath, CancellationToken cancellationToken) =>
-            Task.FromResult(PlannedConfiguration is null
+        public Task<TextLaunchDescriptorResult> PlanAsync(string modelPath, CancellationToken cancellationToken)
+        {
+            OnPlan?.Invoke();
+            return Task.FromResult(PlannedConfiguration is null
                 ? new TextLaunchDescriptorResult(null, "unknown_argument")
                 : new TextLaunchDescriptorResult(Descriptor(PlannedConfiguration, modelPath), null));
+        }
     }
     // Evidence must be measured under an actual (ld1) launch descriptor to be proof-eligible.
     internal const string ActualLaunchConfiguration = "ld1-sha256:" + "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
