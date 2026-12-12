@@ -418,6 +418,33 @@ public sealed class MediaIdleReleaseServiceTests
         Assert.False(status.AssistantUnloaded);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_step_local_cancellation_keeps_the_other_cleanup_result(bool cacheCancelled)
+    {
+        static OperationCanceledException LocalCancellation() => new(new CancellationToken(canceled: true));
+        var rig = new Rig
+        {
+            FreeResult = () => cacheCancelled ? throw LocalCancellation() : true,
+            ReleaseAssistant = () => cacheCancelled ? true : throw LocalCancellation()
+        };
+        (await rig.Coordinator.AcquireAsync("media:image", CancellationToken.None)).Dispose();
+
+        (await rig.WaitForDelayAsync(0)).SetResult();
+        await rig.Service.WhenIdleForTests();
+
+        Assert.Equal(1, rig.FreeCalls);
+        Assert.Equal(1, rig.AssistantCalls);
+        var status = rig.Service.Snapshot();
+        Assert.Equal("partially-released", status.State);
+        Assert.Equal(!cacheCancelled, status.CachedModelsReleased);
+        Assert.Equal(cacheCancelled, status.AssistantUnloaded);
+        Assert.Contains(nameof(OperationCanceledException), status.Message);
+        Assert.Single(rig.Delays);
+        Assert.Null(rig.Coordinator.Snapshot().ActiveOwner);
+    }
+
     [Fact]
     public async Task Gaming_starting_during_cache_release_stops_the_idle_timer_before_the_assistant()
     {
@@ -435,11 +462,18 @@ public sealed class MediaIdleReleaseServiceTests
         Assert.Null(status.AssistantUnloaded);
     }
 
-    [Fact]
-    public async Task Cancelling_a_timer_in_cache_release_does_not_start_assistant_cleanup()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Cancelling_a_timer_in_cache_release_does_not_start_assistant_cleanup(bool throws)
     {
         var rig = new Rig();
-        rig.FreeResult = () => { rig.Service.CancelPending(); return true; };
+        rig.FreeResult = () =>
+        {
+            rig.Service.CancelPending();
+            if (throws) throw new OperationCanceledException();
+            return true;
+        };
         (await rig.Coordinator.AcquireAsync("media:image", CancellationToken.None)).Dispose();
 
         (await rig.WaitForDelayAsync(0)).SetResult();

@@ -133,6 +133,11 @@ public sealed class MediaIdleReleaseService
         Trace.TraceInformation("Media idle release: " + state + " - " + message);
     }
 
+    // A provider can cancel its own step without cancelling the shared idle
+    // cycle. Do not mask an independent cache or assistant cleanup outcome.
+    private static bool IsStepFailure(Exception error, CancellationToken timer) =>
+        error is not OutOfMemoryException && (error is not OperationCanceledException || !timer.IsCancellationRequested);
+
     private async Task RunAsync(CancellationTokenSource timer, long endedTransition)
     {
         try
@@ -185,7 +190,7 @@ public sealed class MediaIdleReleaseService
             bool freed = false;
             string? freeError = null;
             try { freed = await _hooks.Free(timer.Token).ConfigureAwait(false); }
-            catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
+            catch (Exception ex) when (IsStepFailure(ex, timer.Token))
             { freeError = ex.GetType().Name; }
 
             timer.Token.ThrowIfCancellationRequested();
@@ -200,7 +205,7 @@ public sealed class MediaIdleReleaseService
             bool? assistantReleased;
             string? assistantError = null;
             try { assistantReleased = await _hooks.ReleaseAssistant(timer.Token).ConfigureAwait(false); }
-            catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
+            catch (Exception ex) when (IsStepFailure(ex, timer.Token))
             {
                 assistantReleased = false;
                 assistantError = ex.GetType().Name;
