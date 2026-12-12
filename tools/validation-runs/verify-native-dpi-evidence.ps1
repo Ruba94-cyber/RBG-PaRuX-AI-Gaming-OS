@@ -11,15 +11,15 @@ Set-StrictMode -Version Latest
 
 $expectedCases = @{
     Every_workspace_is_reachable_by_mouse_and_keyboard_at_each_window_size = @{
-        Bounds = @('560x560', '800x720', '1400x900')
+        Cases = @{ narrow = '560x560'; compact = '800x720'; wide = '1400x900' }
         Phases = @('after initial resize', 'after advanced resize', 'after keyboard traversal')
     }
     Collapsed_navigation_pane_keeps_every_workspace_reachable_and_can_be_reopened = @{
-        Bounds = @('420x480', '800x720')
+        Cases = @{ tiny = '420x480'; compact = '800x720' }
         Phases = @('after initial resize', 'after reopening pane')
     }
     Corporate_workspaces_are_reachable_in_the_same_window_matrix = @{
-        Bounds = @('560x560', '800x720', '1400x900')
+        Cases = @{ narrow = '560x560'; compact = '800x720'; wide = '1400x900' }
         Phases = @('after Corporate resize', 'after Corporate keyboard traversal')
     }
 }
@@ -69,28 +69,36 @@ function Read-ScaleDpiEvidence([string]$Path, [int]$Scale, [int]$ExpectedDpi) {
     $ns.AddNamespace('trx', 'http://microsoft.com/schemas/VisualStudio/TeamTest/2010')
     $records = $doc.SelectNodes('/trx:TestRun/trx:Results/trx:UnitTestResult[@outcome="Passed"]', $ns)
     $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    # The pinned xUnit adapter includes the theory argument names and values.
+    # An otherwise complete matrix of stdout dimensions cannot stand in for
+    # a missing theory row or be attached to a different case.
+    $theoryName = '^PaRuX\.UITests\.Tests\.NavigationLayoutReachabilityTests\.([A-Za-z_]+)\(label: "([a-z]+)", width: ([1-9][0-9]{2,3}), height: ([1-9][0-9]{2,3})\)$'
     foreach ($row in $records) {
         $test = $row.GetAttribute('testName')
-        if ($test -cnotmatch '^PaRuX\.UITests\.Tests\.NavigationLayoutReachabilityTests\.([A-Za-z_]+)\(') {
+        if ($test -cnotmatch $theoryName) {
             throw 'Unexpected result outside the selected native DPI cases.'
         }
         $method = $Matches[1]
-        if (-not $expectedCases.ContainsKey($method)) { throw 'Unknown native DPI method.' }
+        if ($method -cnotin $expectedCases.Keys) { throw 'Unknown native DPI method.' }
+        $label = $Matches[2]
+        $configuredBounds = $Matches[3] + 'x' + $Matches[4]
         $case = $expectedCases[$method]
+        if ($label -cnotin $case.Cases.Keys -or $configuredBounds -cne $case.Cases[$label]) {
+            throw 'Unexpected native DPI theory label or configured dimensions.'
+        }
         $outputs = $row.SelectNodes('trx:Output/trx:StdOut', $ns)
         if ($outputs.Count -ne 1) { throw 'Native DPI window observations are absent.' }
         $phaseRecords = [regex]::Matches($outputs[0].InnerText,
             '(?m)^\s*(after [A-Za-z ]+): owned Per-Monitor V2 window; DPI=(\d{2,3}); test-host bounds=(\d{2,4}x\d{2,4})\s*$')
         if ($phaseRecords.Count -ne $case.Phases.Count) { throw 'Incomplete native DPI window observations.' }
-        $bounds = $phaseRecords[0].Groups[3].Value
         for ($i = 0; $i -lt $phaseRecords.Count; $i++) {
             $entry = $phaseRecords[$i].Groups
             if ($entry[1].Value -cne $case.Phases[$i] -or [int]$entry[2].Value -ne $ExpectedDpi -or
-                $entry[3].Value -cne $bounds -or $bounds -cnotin $case.Bounds) {
+                $entry[3].Value -cne $configuredBounds) {
                 throw 'Native DPI case changed scale, phase or window dimensions.'
             }
         }
-        if (-not $seen.Add("$method/$bounds")) { throw 'Duplicate native DPI method and bounds case.' }
+        if (-not $seen.Add("$method/$label")) { throw 'Duplicate native DPI method and bounds case.' }
     }
 
     if ($seen.Count -ne $numberOfCases) { throw 'Native DPI case inventory is incomplete.' }

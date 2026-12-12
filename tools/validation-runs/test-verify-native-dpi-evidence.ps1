@@ -4,20 +4,23 @@ Set-StrictMode -Version Latest
 $checker = Join-Path $PSScriptRoot 'verify-native-dpi-evidence.ps1'
 $temp = Join-Path ([IO.Path]::GetTempPath()) ('parux-dpi-fixture-' + [Guid]::NewGuid().ToString('N'))
 [IO.Directory]::CreateDirectory($temp) | Out-Null
-$regular = @('560x560', '800x720', '1400x900')
+$regular = [ordered]@{ narrow = '560x560'; compact = '800x720'; wide = '1400x900' }
 $cases = @(
     @{ Method = 'Every_workspace_is_reachable_by_mouse_and_keyboard_at_each_window_size'
         Bounds = $regular; Phases = @('after initial resize', 'after advanced resize', 'after keyboard traversal') },
     @{ Method = 'Collapsed_navigation_pane_keeps_every_workspace_reachable_and_can_be_reopened'
-        Bounds = @('420x480', '800x720'); Phases = @('after initial resize', 'after reopening pane') },
+        Bounds = [ordered]@{ tiny = '420x480'; compact = '800x720' }; Phases = @('after initial resize', 'after reopening pane') },
     @{ Method = 'Corporate_workspaces_are_reachable_in_the_same_window_matrix'
         Bounds = $regular; Phases = @('after Corporate resize', 'after Corporate keyboard traversal') }
 )
 function New-Fixture([string]$Name, [int]$Dpi, [string]$Defect = '') {
     $rows = [Collections.Generic.List[string]]::new()
     foreach ($case in $cases) {
-        foreach ($size in $case.Bounds) {
-            $test = 'PaRuX.UITests.Tests.NavigationLayoutReachabilityTests.' + $case.Method + '(synthetic)'
+        foreach ($label in $case.Bounds.Keys) {
+            $size = $case.Bounds[$label]
+            $width, $height = $size -split 'x'
+            $test = 'PaRuX.UITests.Tests.NavigationLayoutReachabilityTests.' + $case.Method +
+                ('(label: &quot;{0}&quot;, width: {1}, height: {2})' -f $label, $width, $height)
             $body = ($case.Phases | ForEach-Object {
                 "  ${_}: owned Per-Monitor V2 window; DPI=$Dpi; test-host bounds=$size"
             }) -join "`n"
@@ -31,6 +34,13 @@ function New-Fixture([string]$Name, [int]$Dpi, [string]$Defect = '') {
                     }
                     'missing-phase' { $body = ($body -split "`n")[0] }
                     'duplicate-case' { $body = $body.Replace("$size", '560x560') }
+                    'duplicate-theory-name' {
+                        $test = $test.Replace('compact', 'narrow').Replace('800', '560').Replace('720', '560')
+                    }
+                    'wrong-theory-bounds' { $test = $test.Replace('width: 800', 'width: 1400') }
+                    'wrong-theory-label' { $test = $test.Replace('compact', 'wide') }
+                    'wrong-method-case' { $test = $test.Replace('.Every_workspace', '.every_workspace') }
+                    'trailing-theory-name' { $test += ' extra' }
                     'only-coordinates' { $body = $body.Replace('owned Per-Monitor V2 window; ', '') }
                 }
             }
@@ -55,11 +65,15 @@ try {
         $observed = (Get-FileHash -LiteralPath (@($a, $b, $c)[$i]) -Algorithm SHA256).Hash.ToLowerInvariant()
         if ($proof.scales[$i].trxSha256 -cne $observed) { throw 'Recorded proof hash is not the input snapshot.' }
     }
-    foreach ($bad in @('wrong-scale', 'mixed-bounds', 'missing-phase', 'duplicate-case', 'only-coordinates')) {
+    $failures = [Collections.Generic.List[string]]::new()
+    $checked = 1
+    foreach ($bad in @('wrong-scale', 'mixed-bounds', 'missing-phase', 'duplicate-case', 'only-coordinates',
+        'duplicate-theory-name', 'wrong-theory-bounds', 'wrong-theory-label', 'wrong-method-case', 'trailing-theory-name')) {
         $path = New-Fixture "$bad.trx" 120 $bad
         $refused = $false
         try { $null = & $checker $a $path $c } catch { $refused = $true }
-        if (-not $refused) { throw "Synthetic defect not rejected: $bad" }
+        if (-not $refused) { $failures.Add($bad) }
+        $checked++
     }
     $tooLarge = Join-Path $temp 'too-large.trx'
     $stream = [IO.File]::Create($tooLarge)
@@ -67,5 +81,7 @@ try {
     $refused = $false
     try { $null = & $checker $a $tooLarge $c } catch { $refused = $true }
     if (-not $refused) { throw 'Oversized evidence was not rejected.' }
-    Write-Host 'Seven synthetic DPI matrix evidence tests passed; all native execution NOT RUN.'
+    $checked++
+    if ($failures.Count -gt 0) { throw ('Synthetic defects not rejected: ' + ($failures -join ', ')) }
+    Write-Host "$checked synthetic DPI matrix evidence tests passed; all native execution NOT RUN."
 } finally { [IO.Directory]::Delete($temp, $true) }
