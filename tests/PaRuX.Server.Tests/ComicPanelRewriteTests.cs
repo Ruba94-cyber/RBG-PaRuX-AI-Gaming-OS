@@ -18,6 +18,7 @@ public sealed class ComicPanelRewriteTests
     [InlineData("other-stage", false)]
     [InlineData("discussion", true)]
     [InlineData("story-discussion", true)]
+    [InlineData("narrative", true)]
     [InlineData("no-launch", false)]
     public void Reviewed_panel_text_requires_an_exact_attested_launch_shape(string variant, bool expected)
     {
@@ -33,7 +34,8 @@ public sealed class ComicPanelRewriteTests
         {
             "discussion" => GoalResearchStage.DiscussComicPanel,
             "story-discussion" => GoalResearchStage.DiscussComicStory,
-            "other-stage" => GoalResearchStage.RewriteComicNarrative,
+            "narrative" => GoalResearchStage.RewriteComicNarrative,
+            "other-stage" => GoalResearchStage.DesignObject,
             "matching-description" => GoalResearchStage.RewriteComicPanel,
             _ => GoalResearchStage.RewriteComicCaption
         };
@@ -54,6 +56,7 @@ public sealed class ComicPanelRewriteTests
         Assert.Equal(expected, ComicStoryDraftEndpoints.CanUseReviewedComicText(GoalResearchStage.DiscussComicStory, reason));
         Assert.Equal(expected, ComicStoryDraftEndpoints.CanUseReviewedComicText(GoalResearchStage.DraftComicStory, reason));
         Assert.Equal(expected, ComicStoryDraftEndpoints.CanUseReviewedComicText(GoalResearchStage.RewriteComicEnding, reason));
+        Assert.Equal(expected, ComicStoryDraftEndpoints.CanUseReviewedComicText(GoalResearchStage.RewriteComicNarrative, reason));
     }
 
     [Theory]

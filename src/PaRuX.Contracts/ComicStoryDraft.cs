@@ -13,6 +13,7 @@ public sealed record ComicRoutingRefusal(string RequestId, string Reason)
     public const string ReviewedDescriptionUnavailable = "reviewed_description_unavailable";
     public const string ReviewedDraftUnavailable = "reviewed_draft_unavailable";
     public const string ReviewedEndingUnavailable = "reviewed_ending_unavailable";
+    public const string ReviewedNarrativeUnavailable = "reviewed_narrative_unavailable";
     public const string ReviewedStoryDiscussionUnavailable = "reviewed_story_discussion_unavailable";
     public const string ReviewedPanelDiscussionUnavailable = "reviewed_panel_discussion_unavailable";
     public const string ProfileUnavailable = "profile_unavailable";
@@ -20,7 +21,8 @@ public sealed record ComicRoutingRefusal(string RequestId, string Reason)
 
     public string? GetExactReason(string requestId) => RequestId == requestId
         && Reason is AlternateLane or LaneUnavailable or ManualSelection or ReviewedCaptionUnavailable or ReviewedDescriptionUnavailable
-            or ReviewedPanelDiscussionUnavailable or ReviewedStoryDiscussionUnavailable or ReviewedDraftUnavailable or ReviewedEndingUnavailable or ProfileUnavailable or RoutingChanged
+            or ReviewedPanelDiscussionUnavailable or ReviewedStoryDiscussionUnavailable or ReviewedDraftUnavailable
+            or ReviewedEndingUnavailable or ReviewedNarrativeUnavailable or ProfileUnavailable or RoutingChanged
         ? Reason : null;
 }
 

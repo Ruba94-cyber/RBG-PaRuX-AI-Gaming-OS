@@ -1,6 +1,7 @@
 using System.Text.Json;
 using PaRuX.Contracts;
 using PaRuX.Services;
+using PaRuX.Server.Workflow;
 using Xunit;
 
 namespace PaRuX.Server.Tests;
@@ -41,6 +42,30 @@ public sealed class ComicProseRevisionTests
             new string('A', ComicStoryDraft.MaximumNarrativeLength + 1) })
             Assert.Null(draft.RewriteNarrative(text));
         Assert.NotNull(draft.RewriteNarrative(new('A', ComicStoryDraft.MaximumNarrativeLength)));
+    }
+
+    [Fact]
+    public void Prose_revision_prompt_excludes_titles_panel_fields_and_discussion_history()
+    {
+        ComicStoryDraft draft = Fixture();
+        using var rendered = JsonDocument.Parse(ComicStoryDraftEndpoints.BuildProseRevisionPrompt("Make it funny.", draft));
+        Assert.Equal(new[] { "guidance", "narrative", "continuity" },
+            rendered.RootElement.EnumerateObject().Select(property => property.Name));
+        Assert.Equal("Make it funny.", rendered.RootElement.GetProperty("guidance").GetString());
+        Assert.Equal(draft.Narrative, rendered.RootElement.GetProperty("narrative").GetString());
+        Assert.Equal(draft.Continuity, rendered.RootElement.GetProperty("continuity").GetString());
+    }
+
+    [Fact]
+    public void Narrative_rewrite_retains_the_exact_text_limits_and_no_tools_contract()
+    {
+        using var request = JsonDocument.Parse(JsonSerializer.Serialize(GoalResearchLocalStage.BuildBody(
+            GoalResearchStage.RewriteComicNarrative, "model", "Rewrite prose.", "local context")));
+        Assert.Equal(2560, request.RootElement.GetProperty("max_tokens").GetInt32());
+        Assert.Equal(ComicStoryDraft.MaximumNarrativeLength, request.RootElement
+            .GetProperty("response_format").GetProperty("json_schema").GetProperty("schema")
+            .GetProperty("properties").GetProperty("reply").GetProperty("maxLength").GetInt32());
+        Assert.False(request.RootElement.TryGetProperty("tools", out _));
     }
 
     [Fact]
