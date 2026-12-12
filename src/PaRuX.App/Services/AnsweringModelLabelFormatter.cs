@@ -124,6 +124,10 @@ namespace PaRuX.Services
                 ComicStoryResponse.VulkanTextBackend => "Vulkan",
                 _ => null
             };
+            if (backend is not null && route.ComicTextSelection == ComicStoryResponse.ReviewedResidentStandard)
+                return italian
+                    ? $"Per questa risposta testuale è stato usato il modello locale selezionato con «Usa in Chat», già in esecuzione nella corsia Standard (backend {backend}). Velocità non registrata."
+                    : $"This text reply used the already-running local model selected via “Use in Chat”, in the Standard lane ({backend} backend). Speed was not recorded.";
             if (backend is not null && route.ComicTextRoles is { } roles)
             {
                 string requested = ComicRoleLabel(roles.RequestedRole, italian);

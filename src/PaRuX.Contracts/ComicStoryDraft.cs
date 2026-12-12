@@ -321,6 +321,17 @@ public sealed record ComicStoryResponse(string RequestId, ComicStoryDraft? Draft
     public static ComicTextRoleReceipt? VerifiedDisplayRoles(string? modelFile, string? backend, ComicTextRoleReceipt? receipt)
         => VerifiedDisplayBackend(modelFile, backend) is not null && receipt?.IsValid() == true ? receipt : null;
 
+    public const string ReviewedResidentStandard = "reviewed_resident_standard";
+
+    /// <summary>Observed selection for this reply, not role ranking, a file digest or permission to dispatch.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? TextSelection { get; init; }
+
+    public static string? VerifiedDisplaySelection(string? modelFile, string? backend, string? selection,
+        ComicTextRoleReceipt? roles = null) =>
+        selection == ReviewedResidentStandard && roles is null && VerifiedDisplayBackend(modelFile, backend) is not null
+            ? ReviewedResidentStandard : null;
+
     public const string CudaTextBackend = "text-cuda";
     public const string VulkanTextBackend = "text-vulkan";
 

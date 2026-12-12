@@ -178,6 +178,8 @@ public sealed partial class ChatSession
                 Role = "assistant",
                 ModelId = observedModel,
                 ComicTextRuntimeBackend = ComicStoryResponse.VerifiedDisplayBackend(observedModel, result.RuntimeBackend),
+                ComicTextSelection = ComicStoryResponse.VerifiedDisplaySelection(observedModel, result.RuntimeBackend,
+                    result.TextSelection, result.TextRoleReceipt),
                 ComicTextRoles = result.TextRoleReceipt?.RequestedRole == (request.DiscussPanel is not null
                     || request.PanelRevision?.Field == ComicPanelField.Caption ? "standard" : "reasoning")
                     ? ComicStoryResponse.VerifiedDisplayRoles(observedModel, result.RuntimeBackend, result.TextRoleReceipt)

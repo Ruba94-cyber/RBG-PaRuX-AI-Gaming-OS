@@ -70,7 +70,7 @@ namespace PaRuX.Views
             if (lastAssistant is not null && ChatCharacterReferencePolicy.IsComicTurn(lastAssistant))
                 return ChatModelRouteInfo.FromComicReply(lastAssistant.ModelId,
                     lastAssistant.Locality == "local" && ChatCharacterReferencePolicy.IsOwnedBy(conversation, lastAssistant),
-                    lastAssistant.ComicTextRuntimeBackend, lastAssistant.ComicTextRoles);
+                    lastAssistant.ComicTextRuntimeBackend, lastAssistant.ComicTextRoles, lastAssistant.ComicTextSelection);
             if (lastAssistant?.VerifiedSelectionFor(conversation) is { } receipt) return receipt;
             if (_lastChatModelRoute is not null) return _lastChatModelRoute;
             lastAssistant = conversation.Messages.LastOrDefault(

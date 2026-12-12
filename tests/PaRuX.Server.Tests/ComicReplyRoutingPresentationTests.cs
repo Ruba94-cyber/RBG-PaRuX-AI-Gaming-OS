@@ -103,6 +103,36 @@ public sealed class ComicReplyRoutingPresentationTests
         Assert.Null(ComicStoryResponse.VerifiedDisplayRoles(file, backend, roles));
     }
 
+    [Theory]
+    [InlineData(true, "comic.gguf", "text-cuda", "reviewed_resident_standard", false, false, "already-running")]
+    [InlineData(true, "comic.gguf", "text-vulkan", "reviewed_resident_standard", false, true, "già in esecuzione")]
+    [InlineData(false, "comic.gguf", "text-cuda", "reviewed_resident_standard", false, false, null)]
+    [InlineData(true, "private/comic.gguf", "text-cuda", "reviewed_resident_standard", false, false, null)]
+    [InlineData(true, "comic.gguf", "text-cpu", "reviewed_resident_standard", false, false, null)]
+    [InlineData(true, "comic.gguf", "text-cuda", "reviewed_resident_standard", true, false, null)]
+    [InlineData(true, "comic.gguf", "text-cuda", "reviewed_resident_alternate", false, false, null)]
+    [InlineData(true, "comic.gguf", "text-cuda", null, false, false, null)]
+    public void Reviewed_selection_is_shown_only_for_the_exact_owned_reply_with_unambiguous_evidence(
+        bool owned, string model, string backend, string? selection, bool withRoles, bool italian, string? expected)
+    {
+        ComicTextRoleReceipt? roles = withRoles ? new("reasoning", "standard", true) : null;
+        var route = ChatModelRouteInfo.FromComicReply(model, owned, backend, roles, selection);
+        string detail = ChatModelRouteExplanationBuilder.Build(route, italian)[1].Value;
+        if (expected is not null)
+        {
+            Assert.Contains(expected, detail, StringComparison.Ordinal);
+            Assert.Contains(expected, AnsweringModelLabelFormatter.Format(route, italian).TooltipText, StringComparison.Ordinal);
+            Assert.DoesNotContain("Ruolo richiesto:", detail, StringComparison.Ordinal);
+            Assert.DoesNotContain("Requested role:", detail, StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.Null(route.ComicTextSelection);
+            Assert.DoesNotContain("already-running", detail, StringComparison.Ordinal);
+        }
+        Assert.DoesNotContain("tok/s", detail, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Scope_guard_projects_latest_comic_before_any_ordinary_or_cached_receipt()
     {
@@ -116,6 +146,7 @@ public sealed class ComicReplyRoutingPresentationTests
         Assert.Contains("lastAssistant.Locality == \"local\"", source[comic..ordinary], StringComparison.Ordinal);
         Assert.Contains("lastAssistant.ComicTextRuntimeBackend", source[comic..ordinary], StringComparison.Ordinal);
         Assert.Contains("lastAssistant.ComicTextRoles", source[comic..ordinary], StringComparison.Ordinal);
+        Assert.Contains("lastAssistant.ComicTextSelection", source[comic..ordinary], StringComparison.Ordinal);
     }
 
     [Fact]

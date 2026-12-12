@@ -108,6 +108,10 @@ namespace PaRuX.Models
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public PaRuX.Contracts.ComicTextRoleReceipt? ComicTextRoles { get; set; }
 
+        /// <summary>Optional presentation evidence for the exact saved comic reply.</summary>
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public string? ComicTextSelection { get; set; }
+
         /// <summary>Bounded numeric geometry of a successfully saved local STL, never sent as chat prompt text.</summary>
         public string? PrintableRecipeJson { get; set; }
         /// <summary>Local receipt for the exact STL bytes produced from this recipe; not prompt content.</summary>
