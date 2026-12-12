@@ -25,6 +25,7 @@ internal sealed class CandidatePerformanceStreamParser
     private int _usageCompletionTokens;
     private readonly List<string> _data = new();
     private string _eventName = "";
+    private string? _completionId;
     private bool IsMessage => _eventName is "" or "message";
     private double? _firstVisibleMilliseconds;
     private int _promptTokens;
@@ -116,6 +117,22 @@ internal sealed class CandidatePerformanceStreamParser
         if (root.TryGetProperty("error", out JsonElement error) && error.ValueKind != JsonValueKind.Null)
             throw PerformanceStreamException.Create("stream_provider_error", "Local performance stream reported a provider error.");
         if (_sawUsageOnlyFrame) throw new InvalidDataException("Data followed the terminal usage frame.");
+        // The benchmark issues one completion. Do not combine visible output,
+        // finish or timing evidence from two explicitly identified completions.
+        // Older local responses may omit IDs; absence alone is not an identity proof.
+        if (root.EnumerateObject().Any(property => property.Name != "id"
+            && string.Equals(property.Name, "id", StringComparison.OrdinalIgnoreCase)))
+            throw BadCompletionIdentity();
+        if (root.TryGetProperty("id", out JsonElement identifier))
+        {
+            string? observed = identifier.ValueKind == JsonValueKind.String ? identifier.GetString() : null;
+            if (observed is not { Length: > 0 and <= 160 }
+                || observed.Any(ch => ch is < '!' or > '~')
+                || (_completionId is not null && !string.Equals(_completionId, observed, StringComparison.Ordinal)))
+                throw BadCompletionIdentity();
+            _completionId ??= observed;
+        }
+
         if (root.TryGetProperty("model", out JsonElement model)
             && (model.ValueKind != JsonValueKind.String || model.GetString() != _alias))
             throw new InvalidDataException("Unexpected model in local performance stream.");
@@ -190,6 +207,10 @@ internal sealed class CandidatePerformanceStreamParser
                 (promptTokens, promptMilliseconds, generatedTokens, decodeMilliseconds);
         }
     }
+
+    private static InvalidDataException BadCompletionIdentity() =>
+        PerformanceStreamException.Create("stream_completion_identity_invalid",
+            "Local performance events did not identify one completion.");
 
     private static bool Positive(double value) => double.IsFinite(value) && value > 0;
     private static bool PositiveInt(JsonElement value, string name, out int number)

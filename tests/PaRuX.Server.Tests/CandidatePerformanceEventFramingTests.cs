@@ -86,6 +86,49 @@ public sealed class CandidatePerformanceEventFramingTests
             Assert.Throws<InvalidDataException>(() => parser.AcceptLine("data: [DONE]", ++elapsed, false))));
     }
 
+    [Theory]
+    [InlineData(Stop)]
+    [InlineData(Length)]
+    public void Terminal_usage_from_a_different_completion_cannot_certify_the_capture(string file)
+    {
+        string captured = Capture(file);
+        int start = captured.LastIndexOf("\"id\":", StringComparison.Ordinal);
+        int end = captured.IndexOf(',', start);
+        string crossed = captured[..start] + "\"id\":\"private-foreign-completion\"" + captured[end..];
+        var ex = Assert.Throws<InvalidDataException>(() => Parse(crossed));
+        Assert.Equal("stream_completion_identity_invalid", PerformanceStreamException.CodeOf(ex));
+        Assert.DoesNotContain("private-foreign-completion", ex.Message);
+    }
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("false")]
+    [InlineData("\"\"")]
+    [InlineData("\"same with spaces\"")]
+    public void A_present_malformed_completion_identity_is_not_an_omission(string value)
+    {
+        string captured = "data: {\"id\":" + value + "}\n\n" + Capture(Stop);
+        Assert.Equal("stream_completion_identity_invalid", PerformanceStreamException.CodeOf(
+            Assert.Throws<InvalidDataException>(() => Parse(captured))));
+    }
+
+    [Fact]
+    public void Case_alias_cannot_hide_a_contradictory_completion_identity()
+    {
+        string captured = Capture(Stop).Replace("data: {\"choices\":[],",
+            "data: {\"ID\":\"foreign\",\"choices\":[],", StringComparison.Ordinal);
+        Assert.Equal("stream_completion_identity_invalid", PerformanceStreamException.CodeOf(
+            Assert.Throws<InvalidDataException>(() => Parse(captured))));
+    }
+
+    [Fact]
+    public void Legacy_stream_without_any_completion_ids_keeps_existing_evidence()
+    {
+        string noIdentity = System.Text.RegularExpressions.Regex.Replace(Capture(Stop),
+            "\"id\":\"[^\"]+\",", "");
+        Assert.Equal(49, Parse(noIdentity).GeneratedTokens);
+    }
+
     private static string Capture(string file) => File.ReadAllText(Path.Combine(AppContext.BaseDirectory,
         "Fixtures", "performance-stream", file));
 
