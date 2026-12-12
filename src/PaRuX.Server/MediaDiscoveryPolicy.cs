@@ -16,6 +16,7 @@ internal static class MediaDiscoveryPolicy
         { "proprietary", "no-redist", "noredist", "research-only", "unknown", "none", "all-rights-reserved", "no-license" };
 
     internal const string UnverifiedAccessFlags = "unverified_access_flags";
+    internal const string UnverifiedRepositoryTags = "unverified_repository_tags";
 
     /// <summary>Refusal reason for a repository, or null when it may be inspected.</summary>
     internal static string? RepoRefusal(MediaRepoSummary repo)
@@ -24,6 +25,7 @@ internal static class MediaDiscoveryPolicy
         if (repo.Disabled) return "disabled";
         if (repo.Gated == UnverifiedAccessFlags) return UnverifiedAccessFlags;
         if (!string.Equals(repo.Gated, "false", StringComparison.OrdinalIgnoreCase)) return "gated";
+        if (repo.TagsUnverified) return UnverifiedRepositoryTags;
         return LicenseRefusal(repo.License, repo.LicenseName);
     }
 

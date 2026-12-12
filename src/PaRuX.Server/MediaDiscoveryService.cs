@@ -447,9 +447,9 @@ internal sealed class MediaDiscoveryService
         {
             if (!first) await _pause(TimeSpan.FromMilliseconds(250), ct).ConfigureAwait(false);
             first = false;
-            // Older cached pages could have defaulted missing access flags to public. Do not send
-            // their validators or reuse the resulting 304 under the stricter admission rule.
-            string cacheKey = query.CacheKey + "|access-proof-v2";
+            // Older cached pages did not prove complete tag observations. Do not send their
+            // validators or reuse a 304 under the current access and lane admission rules.
+            string cacheKey = query.CacheKey + "|access-proof-v" + MediaDiscoveryCatalog.CurrentAccessProofVersion;
             MediaSearchCacheEntry? cached = catalog.SearchCache.FirstOrDefault(e => e.Key == cacheKey);
             MediaSearchPage page = await _provider.SearchAsync(query, cached?.ETag, ct).ConfigureAwait(false);
             IReadOnlyList<MediaRepoSummary> repos;
@@ -459,7 +459,8 @@ internal sealed class MediaDiscoveryService
             else
             {
                 repos = page.Repos;
-                catalog.SearchCache.RemoveAll(e => e.Key == query.CacheKey || e.Key == cacheKey);
+                catalog.SearchCache.RemoveAll(e => e.Key == query.CacheKey
+                    || e.Key.StartsWith(query.CacheKey + "|access-proof-v", StringComparison.Ordinal));
                 catalog.SearchCache.Add(new MediaSearchCacheEntry { Key = cacheKey, ETag = page.ETag, FetchedUtc = now, Repos = repos.Take(100).ToList() });
             }
             foreach (MediaRepoSummary repo in repos)
@@ -627,6 +628,7 @@ internal sealed class MediaDiscoveryService
         => string.Equals(left.Id, right.Id, StringComparison.Ordinal)
             && string.Equals(left.Sha, right.Sha, StringComparison.OrdinalIgnoreCase)
             && left.Private == right.Private && left.Disabled == right.Disabled
+            && left.TagsUnverified == right.TagsUnverified
             && string.Equals(left.Gated, right.Gated, StringComparison.OrdinalIgnoreCase)
             && string.Equals(left.License?.Trim(), right.License?.Trim(), StringComparison.OrdinalIgnoreCase)
             && string.Equals(left.LicenseName?.Trim(), right.LicenseName?.Trim(), StringComparison.OrdinalIgnoreCase)

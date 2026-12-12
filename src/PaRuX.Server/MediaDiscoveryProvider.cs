@@ -21,6 +21,7 @@ internal sealed class MediaRepoSummary
     public string? LicenseName { get; set; }
     public string? PipelineTag { get; set; }
     public List<string> Tags { get; set; } = new();
+    public bool TagsUnverified { get; set; }
 }
 
 internal sealed record MediaSearchPage(bool NotModified, string? ETag, IReadOnlyList<MediaRepoSummary> Repos);
@@ -59,6 +60,7 @@ internal sealed record MediaSearchQuery(string PipelineTag, string Sort, string[
 /// </summary>
 internal sealed class HuggingFaceMediaDiscoveryProvider : IMediaDiscoveryProvider
 {
+    private const int MaximumRepositoryTags = 64;
     internal const string BaseVariable = "PARUX_MEDIA_DISCOVERY_API_BASE";
     internal const int PageSize = 50;
     internal const int MaxJsonBytes = 4 * 1024 * 1024;
@@ -337,9 +339,12 @@ internal sealed class HuggingFaceMediaDiscoveryProvider : IMediaDiscoveryProvide
                 if (Text(e, "lastModified") is { } lm && DateTime.TryParse(lm, System.Globalization.CultureInfo.InvariantCulture,
                         System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out DateTime dt))
                     s.LastModifiedUtc = dt;
-                if (e.TryGetProperty("tags", out JsonElement tags) && tags.ValueKind == JsonValueKind.Array)
-                    foreach (JsonElement t in tags.EnumerateArray())
-                        if (t.ValueKind == JsonValueKind.String && t.GetString() is { Length: > 0 and <= 128 } tag && s.Tags.Count < 64) s.Tags.Add(tag);
+                // Do not infer the Standard lane from a bounded prefix. A present
+                // tag observation is accepted only when the entire list is usable.
+                bool aliasedTags = e.EnumerateObject().Any(p => p.Name != "tags"
+                    && p.Name.Equals("tags", StringComparison.OrdinalIgnoreCase));
+                s.TagsUnverified = aliasedTags || (e.TryGetProperty("tags", out JsonElement tags)
+                    && !TryReadCompleteTags(tags, s.Tags));
                 if (e.TryGetProperty("cardData", out JsonElement card) && card.ValueKind == JsonValueKind.Object)
                 {
                     if (card.TryGetProperty("license", out JsonElement lic))
@@ -353,6 +358,22 @@ internal sealed class HuggingFaceMediaDiscoveryProvider : IMediaDiscoveryProvide
             }
         }
         return list;
+    }
+
+    private static bool TryReadCompleteTags(JsonElement tags, List<string> result)
+    {
+        if (tags.ValueKind != JsonValueKind.Array || tags.GetArrayLength() > MaximumRepositoryTags)
+            return false;
+        foreach (JsonElement tag in tags.EnumerateArray())
+        {
+            if (tag.ValueKind != JsonValueKind.String) return false;
+            string? value;
+            try { value = tag.GetString(); }
+            catch (InvalidOperationException) { return false; }
+            if (value is not { Length: > 0 and <= 128 } || string.IsNullOrWhiteSpace(value)) return false;
+            result.Add(value);
+        }
+        return true;
     }
 
     /// <summary>Pure parser for a tree page: only files, with the LFS oid when present.</summary>
