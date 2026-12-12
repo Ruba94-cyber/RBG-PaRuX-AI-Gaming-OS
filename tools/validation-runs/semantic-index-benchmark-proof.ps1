@@ -6,16 +6,16 @@ function Get-PaRuXSemanticBenchmarkSpec {
     switch ($Cohort) {
         Legacy { [pscustomobject]@{ Name = 'legacy-mixed-v1'; Environment = 'PARUX_BENCH_50K'; Languages = $legacy
             Method = $prefix + 'Fifty_thousand_file_multi_language_repository_index_sync_and_retrieval_numbers'
-            TypeScript = $false; Python = $false }; break }
+            JavaScriptPlants = 0; TypeScriptPlants = 0; PythonPlants = 0 }; break }
         JavaScript { [pscustomobject]@{ Name = 'js-ast-mixed-v1'; Environment = 'PARUX_BENCH_50K_JS'; Languages = "$legacy,js"
             Method = $prefix + 'Fifty_thousand_file_mixed_JavaScript_AST_index_sync_and_retrieval_numbers'
-            TypeScript = $false; Python = $false }; break }
+            JavaScriptPlants = 4; TypeScriptPlants = 0; PythonPlants = 0 }; break }
         TypeScript { [pscustomobject]@{ Name = 'ts-js-ast-mixed-v1'; Environment = 'PARUX_BENCH_50K_TS'; Languages = "$legacy,js"
             Method = $prefix + 'Fifty_thousand_file_mixed_TypeScript_AST_index_sync_and_retrieval_numbers'
-            TypeScript = $true; Python = $false }; break }
+            JavaScriptPlants = 4; TypeScriptPlants = 4; PythonPlants = 0 }; break }
         MixedAst { [pscustomobject]@{ Name = 'py-ts-js-ast-mixed-v1'; Environment = 'PARUX_BENCH_50K_MIXED_AST'; Languages = "$legacy,js"
             Method = $prefix + 'Fifty_thousand_file_mixed_Python_and_TypeScript_AST_index_sync_and_retrieval_numbers'
-            TypeScript = $true; Python = $true }; break }
+            JavaScriptPlants = 4; TypeScriptPlants = 4; PythonPlants = 5 }; break }
     }
 }
 
@@ -42,10 +42,13 @@ function Read-PaRuXSemanticBenchmarkMetrics {
         'precision@5' = '\A(?<hitsAt5>[0-9]+)/(?<plants>[0-9]+) precision@1=(?<hitsAt1>[0-9]+)/(?<plantsAt1>[0-9]+) searchTotalMs=(?<searchTotalMs>[0-9]+)\z'
         'managedBytesBefore' = '\A(?<managedBytesBefore>[0-9]+) afterInitialLive=(?<managedBytesAfterInitial>[0-9]+) retainedAfterInitial=(?<managedRetainedAfterInitial>[0-9]+) retainedAfterIncremental=(?<managedRetainedAfterIncremental>[0-9]+) peakWorkingSet=(?<peakWorkingSetBytes>[0-9]+)\z'
     }
-    if ($Spec.TypeScript) {
+    if ($Spec.JavaScriptPlants -gt 0) {
+        $expected['verifiedJavaScriptPlants'] = '\A(?<verifiedJavaScriptPlants>[0-9]+)\z'
+    }
+    if ($Spec.TypeScriptPlants -gt 0) {
         $expected['verifiedTypeScriptPlants'] = '\A(?<verifiedTypeScriptPlants>[0-9]+) workerStarts=(?<typeScriptWorkerStarts>[0-9]+)\z'
     }
-    if ($Spec.Python) {
+    if ($Spec.PythonPlants -gt 0) {
         $expected['verifiedPythonPlants'] = '\A(?<verifiedPythonPlants>[0-9]+) pythonWorkerStarts=(?<pythonWorkerStarts>[0-9]+)\z'
     }
     if ($lines.Count -ne $expected.Count) { return $null }
@@ -75,9 +78,10 @@ function Read-PaRuXSemanticBenchmarkMetrics {
         $metrics.plants -ne 25 -or $metrics.plantsAt1 -ne $metrics.plants -or
         $metrics.hitsAt1 -gt $metrics.hitsAt5 -or $metrics.hitsAt5 -gt $metrics.plants -or
         $metrics.peakWorkingSetBytes -lt 1 -or
-        ($Spec.TypeScript -and ($metrics.verifiedTypeScriptPlants -notin 1..25 -or
+        ($Spec.JavaScriptPlants -gt 0 -and $metrics.verifiedJavaScriptPlants -ne $Spec.JavaScriptPlants) -or
+        ($Spec.TypeScriptPlants -gt 0 -and ($metrics.verifiedTypeScriptPlants -ne $Spec.TypeScriptPlants -or
             $metrics.typeScriptWorkerStarts -ne 2 -or $metrics.hitsAt5 -ne $metrics.plants)) -or
-        ($Spec.Python -and ($metrics.verifiedPythonPlants -notin 1..25 -or $metrics.pythonWorkerStarts -ne 2))) { return $null }
+        ($Spec.PythonPlants -gt 0 -and ($metrics.verifiedPythonPlants -ne $Spec.PythonPlants -or $metrics.pythonWorkerStarts -ne 2))) { return $null }
     [pscustomobject]$metrics
 }
 

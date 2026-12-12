@@ -17,8 +17,9 @@ function MetricsText($Spec) {
         'BENCH50K precision@5=25/25 precision@1=19/25 searchTotalMs=600',
         'BENCH50K managedBytesBefore=1024 afterInitialLive=3000 retainedAfterInitial=900 retainedAfterIncremental=950 peakWorkingSet=300000'
     )
-    if ($Spec.TypeScript) { $lines += 'BENCH50K verifiedTypeScriptPlants=4 workerStarts=2' }
-    if ($Spec.Python) { $lines += 'BENCH50K verifiedPythonPlants=4 pythonWorkerStarts=2' }
+    if ($Spec.Name -cne 'legacy-mixed-v1') { $lines += 'BENCH50K verifiedJavaScriptPlants=4' }
+    if ($Spec.Name -cin @('ts-js-ast-mixed-v1', 'py-ts-js-ast-mixed-v1')) { $lines += 'BENCH50K verifiedTypeScriptPlants=4 workerStarts=2' }
+    if ($Spec.Name -ceq 'py-ts-js-ast-mixed-v1') { $lines += 'BENCH50K verifiedPythonPlants=5 pythonWorkerStarts=2' }
     return $lines -join "`r`n"
 }
 
@@ -80,6 +81,17 @@ try {
         @{ Label = 'truncated XML'; Xml = $original.Substring(0, $original.Length - 8) },
         @{ Label = 'over one MiB'; Xml = $original + (' ' * 1MB) }
     )
+    $mixed = Get-PaRuXSemanticBenchmarkSpec -Cohort MixedAst
+    $mixedText = MetricsText $mixed
+    foreach ($wrong in @(
+        $mixedText.Replace('verifiedJavaScriptPlants=4', 'verifiedJavaScriptPlants=3'),
+        $mixedText.Replace('verifiedTypeScriptPlants=4', 'verifiedTypeScriptPlants=3'),
+        $mixedText.Replace('verifiedPythonPlants=5', 'verifiedPythonPlants=4'),
+        (($mixedText -split '\r?\n' | Where-Object { $_ -cnotlike '*verifiedJavaScriptPlants*' }) -join "`n")
+    )) {
+        Set-Content -LiteralPath $trx -Encoding utf8 -Value (TestXml $mixed.Method $wrong)
+        Check ($null -eq (Read-PaRuXSemanticBenchmarkProof -Path $trx -Spec $mixed)) 'missing or incorrect fixed-cohort symbol verification'
+    }
     foreach ($fixture in $fixtures) {
         Set-Content -LiteralPath $trx -Encoding utf8 -Value $fixture.Xml
         Check ($null -eq (Read-PaRuXSemanticBenchmarkProof -Path $trx -Spec $spec)) $fixture.Label

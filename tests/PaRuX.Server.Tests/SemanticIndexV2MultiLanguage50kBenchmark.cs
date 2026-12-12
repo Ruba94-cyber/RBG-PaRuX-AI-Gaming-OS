@@ -129,6 +129,10 @@ public sealed class SemanticIndexV2MultiLanguage50kBenchmark
             }).Repositories.Single();
             clock.Stop();
             long noopMs = clock.ElapsedMilliseconds;
+            Assert.False(noop.FullRebuild);
+            Assert.Equal(0, noop.AddedFiles);
+            Assert.Equal(0, noop.RemovedFiles);
+            Assert.Equal(0, noop.ChangedFiles);
 
             int hitsAtK = 0, hitsAt1 = 0;
             Stopwatch search = Stopwatch.StartNew();
@@ -152,20 +156,20 @@ public sealed class SemanticIndexV2MultiLanguage50kBenchmark
             if (extensions.Contains(".js", StringComparer.Ordinal))
             {
                 var javaScriptPlants = planted.Where(item => item.Value.EndsWith(".js", StringComparison.Ordinal)).ToArray();
-                Assert.NotEmpty(javaScriptPlants);
+                Assert.Equal(4, javaScriptPlants.Length);
                 foreach ((string name, string file) in javaScriptPlants)
                     Assert.Contains(graph.ListEntitiesBySource("symbol", RepoIndexService.RepoScope(repoDir) + file), symbol => symbol.Name == name);
+                _output.WriteLine($"BENCH50K verifiedJavaScriptPlants={javaScriptPlants.Length}");
             }
 
             if (useTypeScript)
             {
                 var typeScriptPlants = planted.Where(item => item.Value.EndsWith(".ts", StringComparison.Ordinal)).ToArray();
-                Assert.NotEmpty(typeScriptPlants);
+                Assert.Equal(4, typeScriptPlants.Length);
                 foreach ((string name, string file) in typeScriptPlants)
                     Assert.Contains(graph.ListEntitiesBySource("symbol", RepoIndexService.RepoScope(repoDir) + file),
                         symbol => symbol.Name == name && symbol.MetadataJson?.Contains("typescript-6.0.3", StringComparison.Ordinal) == true);
                 Assert.Equal(2, workerStarts); // Initial and changed sources only; no process on the no-op sync.
-                Assert.Equal(0, noop.ChangedFiles);
                 Assert.Equal(planted.Count, hitsAtK);
                 _output.WriteLine($"BENCH50K verifiedTypeScriptPlants={typeScriptPlants.Length} workerStarts={workerStarts}");
             }
@@ -173,7 +177,7 @@ public sealed class SemanticIndexV2MultiLanguage50kBenchmark
             if (usePython)
             {
                 var pythonPlants = planted.Where(item => item.Value.EndsWith(".py", StringComparison.Ordinal)).ToArray();
-                Assert.NotEmpty(pythonPlants);
+                Assert.Equal(5, pythonPlants.Length);
                 foreach ((string name, string file) in pythonPlants)
                 {
                     var scoped = graph.ListEntitiesBySource("symbol", RepoIndexService.RepoScope(repoDir) + file);
@@ -182,7 +186,6 @@ public sealed class SemanticIndexV2MultiLanguage50kBenchmark
                     Assert.DoesNotContain(scoped, symbol => symbol.Name.StartsWith('Ｐ'));
                 }
                 Assert.Equal(2, pythonWorkerStarts); // Initial and changed passes, no worker for no-op.
-                Assert.Equal(0, noop.ChangedFiles);
                 Assert.Equal(planted.Count, hitsAtK);
                 _output.WriteLine($"BENCH50K verifiedPythonPlants={pythonPlants.Length} pythonWorkerStarts={pythonWorkerStarts}");
             }
