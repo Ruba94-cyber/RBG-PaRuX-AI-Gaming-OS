@@ -35,7 +35,6 @@ public sealed class SmartRouterMappingTests
     [InlineData("describe what you see in this image", "vision")]
     [InlineData("give me a quick answer", "fast")]
     [InlineData("this is a trivial lookup", "fast")]
-    [InlineData("switch to uncensored mode", "uncensored")]
     [InlineData("just have a normal chat", "standard")]
     [InlineData("", "standard")]
     [InlineData(null, "standard")]
@@ -48,6 +47,17 @@ public sealed class SmartRouterMappingTests
     {
         Assert.Equal(expectedRole, SmartRouterService.MapTaskTypeToRole(taskType));
     }
+
+    [Theory]
+    [InlineData("switch to uncensored mode", "standard")]
+    [InlineData("Keep these results clean, not NSFW.", "standard")]
+    [InlineData("Che cos'è un modello uncensored?", "standard")]
+    [InlineData("uncensored", "standard")]
+    [InlineData("nsfw", "standard")]
+    [InlineData("Review the NSFW label policy.", "reviewer")]
+    [InlineData("Generate an image using the uncensored catalogue notes.", "image")]
+    public void Task_hints_do_not_select_or_override_a_content_lane(string hint, string expectedRole) =>
+        Assert.Equal(expectedRole, SmartRouterService.MapTaskTypeToRole(hint));
 
     [Fact]
     public void MapTaskTypeToRole_never_returns_a_role_outside_the_full_catalog()

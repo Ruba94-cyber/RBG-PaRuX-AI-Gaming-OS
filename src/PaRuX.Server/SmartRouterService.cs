@@ -43,7 +43,6 @@ public sealed class SmartRouterService : IRoleRouter
         ("reasoning", new[] { "reasoning", "reason", "research", "analy*", "analizz*", "ragiona*", "deep", "approfond*" }),
         ("vision", new[] { "vision", "image_understanding", "describe_image", "what you see", "in this image", "in the image", "describe this image", "describe the image", "what is in this image", "descrivi questa immagine" }),
         ("fast", new[] { "fast", "quick", "trivial", "lookup", "veloce", "rapido" }),
-        ("uncensored", new[] { "uncensored", "nsfw" }),
     };
 
     internal static bool ContainsKeyword(string text, string keyword)
@@ -226,6 +225,7 @@ public sealed class SmartRouterService : IRoleRouter
         _ => null
     };
 
+    // Content lanes are an explicit role/profile choice, not a feature of prompt text.
     public static string MapTaskTypeToRole(string? taskType)
     {
         if (string.IsNullOrWhiteSpace(taskType)) return "standard";
