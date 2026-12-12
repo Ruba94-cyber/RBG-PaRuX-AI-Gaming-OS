@@ -35,7 +35,7 @@ public sealed class ComicPanelRewriteTests
             "matching-description" => GoalResearchStage.RewriteComicPanel,
             _ => GoalResearchStage.RewriteComicCaption
         };
-        Assert.Equal(expected, GoalResearchLocalStage.TryAdmitReviewedPanelText(stage, selected, launch, out string alias));
+        Assert.Equal(expected, GoalResearchLocalStage.TryAdmitReviewedComicText(stage, selected, launch, out string alias));
         Assert.Equal(expected ? "observed-alias" : string.Empty, alias);
     }
 
@@ -44,13 +44,13 @@ public sealed class ComicPanelRewriteTests
     [InlineData("alternate_lane", false)]
     [InlineData("lane_unavailable", false)]
     [InlineData("profile_unavailable", false)]
-    public void Only_standard_manual_single_panel_text_can_use_the_reviewed_selection(string reason, bool expected)
+    public void Only_admitted_standard_manual_comic_text_can_use_the_reviewed_selection(string reason, bool expected)
     {
-        Assert.Equal(expected, ComicStoryDraftEndpoints.CanUseReviewedPanelText(GoalResearchStage.RewriteComicCaption, reason));
-        Assert.Equal(expected, ComicStoryDraftEndpoints.CanUseReviewedPanelText(GoalResearchStage.RewriteComicPanel, reason));
-        Assert.Equal(expected, ComicStoryDraftEndpoints.CanUseReviewedPanelText(GoalResearchStage.DiscussComicPanel, reason));
-        Assert.False(ComicStoryDraftEndpoints.CanUseReviewedPanelText(GoalResearchStage.DiscussComicStory, reason));
-        Assert.False(ComicStoryDraftEndpoints.CanUseReviewedPanelText(GoalResearchStage.DraftComicStory, reason));
+        Assert.Equal(expected, ComicStoryDraftEndpoints.CanUseReviewedComicText(GoalResearchStage.RewriteComicCaption, reason));
+        Assert.Equal(expected, ComicStoryDraftEndpoints.CanUseReviewedComicText(GoalResearchStage.RewriteComicPanel, reason));
+        Assert.Equal(expected, ComicStoryDraftEndpoints.CanUseReviewedComicText(GoalResearchStage.DiscussComicPanel, reason));
+        Assert.False(ComicStoryDraftEndpoints.CanUseReviewedComicText(GoalResearchStage.DiscussComicStory, reason));
+        Assert.Equal(expected, ComicStoryDraftEndpoints.CanUseReviewedComicText(GoalResearchStage.DraftComicStory, reason));
     }
 
     [Theory]

@@ -291,8 +291,8 @@ public sealed partial class ChatSession
             "PaRuX could not verify the active text lane. Check the local text settings before retrying. No draft was changed.",
             "PaRuX non ha potuto verificare la corsia di testo attiva. Controlla le impostazioni del testo locale prima di riprovare. Nessuna bozza è stata modificata."),
         ComicRoutingRefusal.ManualSelection => T(
-            "Only individual panel discussion, caption or image-description rewrites can use a locked model selected with Model Hub’s “Use in Chat” in the Standard lane. Your model selection was kept.",
-            "Solo la discussione di una singola vignetta o la riscrittura di una didascalia o descrizione visiva può usare un modello bloccato con «Usa in Chat» nel Centro modelli, nella corsia Standard. La tua selezione è rimasta invariata."),
+            "Only drafting a new comic, discussing one panel or rewriting a caption or image description can use a locked model selected with Model Hub’s “Use in Chat” in the Standard lane. Your model selection was kept.",
+            "Solo la creazione di una nuova bozza, la discussione di una vignetta o la riscrittura di una didascalia o descrizione visiva possono usare un modello bloccato con «Usa in Chat» nel Centro modelli, nella corsia Standard. La tua selezione è rimasta invariata."),
         ComicRoutingRefusal.ReviewedCaptionUnavailable => T(
             "The selected model could not serve this caption through the managed local runtime. Use that exact model in ordinary Chat first, or type the caption text directly. No other model was tried.",
             "Il modello selezionato non ha potuto riscrivere la didascalia tramite il runtime locale gestito. Usa prima quello stesso modello nella chat normale oppure inserisci direttamente il testo. Nessun altro modello è stato provato."),
@@ -302,6 +302,9 @@ public sealed partial class ChatSession
         ComicRoutingRefusal.ReviewedPanelDiscussionUnavailable => T(
             "The selected model could not discuss this panel through the managed local runtime. Use that exact model in ordinary Chat first, then retry. No other model was tried and the draft was not changed.",
             "Il modello selezionato non ha potuto discutere questa vignetta tramite il runtime locale gestito. Usa prima quello stesso modello nella chat normale, poi riprova. Nessun altro modello è stato provato e la bozza non è stata modificata."),
+        ComicRoutingRefusal.ReviewedDraftUnavailable => T(
+            "The selected model could not draft this comic through the managed local runtime. Use that exact model in ordinary Chat first, then retry. No other model was tried and nothing was saved.",
+            "Il modello selezionato non ha potuto creare la bozza tramite il runtime locale gestito. Usa prima quello stesso modello nella chat normale, poi riprova. Nessun altro modello è stato provato e non è stato salvato nulla."),
         ComicRoutingRefusal.ProfileUnavailable => T(
             "PaRuX could not verify the Automatic Chat profile. Check your Chat model selection before retrying. No draft was changed.",
             "PaRuX non ha potuto verificare il profilo automatico di Chat. Controlla la selezione del modello di Chat prima di riprovare. Nessuna bozza è stata modificata."),

@@ -29,18 +29,18 @@ internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRun
             : RunCoreAsync(stage, subject, systemInstruction, prompt, 0, TimeSpan.FromMinutes(5), ct,
                 profile, profileIsCurrent, draftPanelCount);
 
-    internal static bool IsReviewedComicPanelText(GoalResearchStage stage) =>
+    internal static bool IsReviewedComicText(GoalResearchStage stage) =>
         stage is GoalResearchStage.RewriteComicCaption or GoalResearchStage.RewriteComicPanel
-            or GoalResearchStage.DiscussComicPanel;
+            or GoalResearchStage.DiscussComicPanel or GoalResearchStage.DraftComicStory;
 
-    // A reviewed single-panel text stage may reuse a resident exact selection,
+    // A bounded reviewed comic text stage may reuse a resident exact selection,
     // never load a candidate, move profiles, or use the Automatic router as a fallback.
-    internal Task<GoalResearchStageOutput?> RunReviewedComicPanelTextAsync(GoalResearchStage stage,
+    internal Task<GoalResearchStageOutput?> RunReviewedComicTextAsync(GoalResearchStage stage,
         ChatRoutingPreferenceStore.ReviewedLocalSelection reviewed, string subject, string systemInstruction,
-        string prompt, Func<bool> reviewIsCurrent, CancellationToken ct) =>
-        IsReviewedComicPanelText(stage)
+        string prompt, Func<bool> reviewIsCurrent, CancellationToken ct, int? draftPanelCount = null) =>
+        IsReviewedComicText(stage) && (stage != GoalResearchStage.DraftComicStory || IsComicDraftPanelCountValid(draftPanelCount))
             ? RunCoreAsync(stage, subject, systemInstruction, prompt, 0,
-                TimeSpan.FromMinutes(5), ct, profileIsCurrent: reviewIsCurrent, reviewedPanel: reviewed)
+                TimeSpan.FromMinutes(5), ct, profileIsCurrent: reviewIsCurrent, draftPanelCount: draftPanelCount, reviewedComic: reviewed)
             : Task.FromResult<GoalResearchStageOutput?>(null);
 
     /// <summary>An object design; empty content means the routed model is too small for it.</summary>
@@ -51,7 +51,7 @@ internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRun
     private async Task<GoalResearchStageOutput?> RunCoreAsync(GoalResearchStage stage, string goal,
         string systemInstruction, string prompt, long minimumModelBytes, TimeSpan timeLimit, CancellationToken ct,
         string? profile = null, Func<bool>? profileIsCurrent = null, int? draftPanelCount = null,
-        ChatRoutingPreferenceStore.ReviewedLocalSelection? reviewedPanel = null)
+        ChatRoutingPreferenceStore.ReviewedLocalSelection? reviewedComic = null)
     {
         if (runtime.UsesExternalProvider || !CanRun() || profileIsCurrent?.Invoke() == false || string.IsNullOrWhiteSpace(goal)
             || string.IsNullOrWhiteSpace(systemInstruction) || systemInstruction.Length > 4096
@@ -67,7 +67,7 @@ internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRun
             // The router may need an exclusive transition. Acquire the shared inference
             // lease afterwards, then verify the exact routed file still serves this process.
             RouteDecisionDto? route = null;
-            if (reviewedPanel is null)
+            if (reviewedComic is null)
             {
                 route = await router.ResolveAsync(BuildRoute(stage, goal, profile), token,
                     minimumAutomaticCandidateBytes: minimumModelBytes).ConfigureAwait(false);
@@ -84,11 +84,11 @@ internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRun
             TextLaunchBinding? launch = LocalAiProcessManager.GetVerifiedTextLaunchBinding();
             if (launch is null || !StillCurrent()) return null;
             string alias;
-            using FileStream? reviewedFile = reviewedPanel is null ? null
-                : ChatRoutingPreferenceStore.TryHoldReviewedLocalSelection(reviewedPanel, token);
-            if (reviewedPanel is not null)
+            using FileStream? reviewedFile = reviewedComic is null ? null
+                : ChatRoutingPreferenceStore.TryHoldReviewedLocalSelection(reviewedComic, token);
+            if (reviewedComic is not null)
             {
-                if (reviewedFile is null || !TryAdmitReviewedPanelText(stage, reviewedPanel, launch, out alias)
+                if (reviewedFile is null || !TryAdmitReviewedComicText(stage, reviewedComic, launch, out alias)
                     || !StillCurrent()) return null;
             }
             else if (route is null || !TryAdmit(stage, route, launch, out alias)) return null;
@@ -293,11 +293,11 @@ internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRun
 
     private static bool IsSupportedLocalBackend(string backend) => backend is "text-cuda" or "text-vulkan";
 
-    internal static bool TryAdmitReviewedPanelText(GoalResearchStage stage,
+    internal static bool TryAdmitReviewedComicText(GoalResearchStage stage,
         ChatRoutingPreferenceStore.ReviewedLocalSelection reviewed, TextLaunchBinding? launch, out string alias)
     {
         alias = string.Empty;
-        if (!IsReviewedComicPanelText(stage)
+        if (!IsReviewedComicText(stage)
             || launch?.Descriptor is not { ModelAlias: { Length: > 0 and <= 128 } recordedAlias } descriptor
             || !IsSupportedLocalBackend(descriptor.Backend)
             || !recordedAlias.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.')

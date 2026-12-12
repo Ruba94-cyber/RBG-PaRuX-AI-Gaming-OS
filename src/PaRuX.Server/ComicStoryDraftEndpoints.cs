@@ -42,7 +42,7 @@ internal static class ComicStoryDraftEndpoints
         ChatRoutingPreferenceStore.ReviewedLocalSelection? reviewed = null;
         if (profile is null)
         {
-            if (!CanUseReviewedPanelText(stage, refusal)
+            if (!CanUseReviewedComicText(stage, refusal)
                 || (reviewed = ChatRoutingPreferenceStore.ObserveReviewedLocalSelection(ct: context.RequestAborted)) is null)
                 return Refuse(refusal);
         }
@@ -80,19 +80,20 @@ internal static class ComicStoryDraftEndpoints
             : discussion
             ? JsonSerializer.Serialize(new { question = request.Subject, draft = request.DiscussDraft, recentDiscussion = request.RecentDiscussion }, PromptJson)
             : JsonSerializer.Serialize(new { subject = request.Subject }, PromptJson);
+        int? draftPanelCount = stage == GoalResearchStage.DraftComicStory ? request.PanelCount : null;
         var worker = new GoalResearchLocalStage(router, runtime);
         GoalResearchStageOutput? output;
         if (reviewed is not null)
         {
-            output = await worker.RunReviewedComicPanelTextAsync(stage, reviewed, request.Subject, instruction, prompt,
-                ReviewedIsCurrent, context.RequestAborted);
+            output = await worker.RunReviewedComicTextAsync(stage, reviewed, request.Subject, instruction, prompt,
+                ReviewedIsCurrent, context.RequestAborted, draftPanelCount);
             if (!ReviewedIsCurrent()) return Refuse(ComicRoutingRefusal.RoutingChanged);
         }
         else
         {
             output = await worker.RunComicAsync(stage, request.Subject, instruction, prompt, profile!,
                 () => ReadStandardAutomaticProfile(out _) == profile, context.RequestAborted,
-                draftPanelCount: stage == GoalResearchStage.DraftComicStory ? request.PanelCount : null);
+                draftPanelCount);
             if (ReadStandardAutomaticProfile(out _) != profile) return Refuse(ComicRoutingRefusal.RoutingChanged);
         }
         if (output is null)
@@ -102,6 +103,7 @@ internal static class ComicStoryDraftEndpoints
                     GoalResearchStage.RewriteComicCaption => ComicRoutingRefusal.ReviewedCaptionUnavailable,
                     GoalResearchStage.RewriteComicPanel => ComicRoutingRefusal.ReviewedDescriptionUnavailable,
                     GoalResearchStage.DiscussComicPanel => ComicRoutingRefusal.ReviewedPanelDiscussionUnavailable,
+                    GoalResearchStage.DraftComicStory => ComicRoutingRefusal.ReviewedDraftUnavailable,
                     _ => ComicRoutingRefusal.ManualSelection
                 });
         string? backend = ComicStoryResponse.VerifiedDisplayBackend(output.ModelFile, output.Backend);
@@ -149,8 +151,8 @@ internal static class ComicStoryDraftEndpoints
         : request.ReviseEnding ? GoalResearchStage.RewriteComicEnding
         : request.DiscussDraft is not null ? GoalResearchStage.DiscussComicStory : GoalResearchStage.DraftComicStory;
 
-    internal static bool CanUseReviewedPanelText(GoalResearchStage stage, string refusal) =>
-        GoalResearchLocalStage.IsReviewedComicPanelText(stage) && refusal == ComicRoutingRefusal.ManualSelection;
+    internal static bool CanUseReviewedComicText(GoalResearchStage stage, string refusal) =>
+        GoalResearchLocalStage.IsReviewedComicText(stage) && refusal == ComicRoutingRefusal.ManualSelection;
 
     private static string? ReadStandardAutomaticProfile(out string refusal)
     {
