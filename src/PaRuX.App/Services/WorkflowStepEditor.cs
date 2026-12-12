@@ -330,6 +330,28 @@ internal static class WorkflowStepEditor
         return true;
     }
 
+    // Replace one direct upstream edge without moving cards or changing its input priority.
+    internal static bool TryReplaceDependency(IReadOnlyList<WorkflowStepTemplate> steps, int consumerIndex,
+        int predecessorIndex, int replacementIndex, WorkflowStepTemplate expectedConsumer,
+        WorkflowStepTemplate expectedPredecessor, WorkflowStepTemplate expectedReplacement,
+        IReadOnlyList<int> reviewedEdges)
+    {
+        if (predecessorIndex < 0 || replacementIndex < 0 || predecessorIndex == replacementIndex
+            || consumerIndex <= predecessorIndex || consumerIndex <= replacementIndex || consumerIndex >= steps.Count
+            || !ReferenceEquals(steps[consumerIndex], expectedConsumer)
+            || !ReferenceEquals(steps[predecessorIndex], expectedPredecessor)
+            || !ReferenceEquals(steps[replacementIndex], expectedReplacement)
+            || !HasCanonicalEdges(steps)) return false;
+        List<int> dependencies = expectedConsumer.DependsOnStepIndexes;
+        if (!dependencies.SequenceEqual(reviewedEdges) || dependencies.Contains(replacementIndex)) return false;
+        int position = dependencies.IndexOf(predecessorIndex);
+        if (position < 0) return false;
+        var replacement = new List<int>(dependencies);
+        replacement[position] = replacementIndex;
+        expectedConsumer.DependsOnStepIndexes = replacement;
+        return true;
+    }
+
     // Splice one reviewed edge, leaving its position in the consumer's input order unchanged.
     internal static bool TryInsertBetween(List<WorkflowStepTemplate> steps, int consumerIndex, int predecessorIndex,
         WorkflowStepTemplate expectedConsumer, WorkflowStepTemplate expectedPredecessor)

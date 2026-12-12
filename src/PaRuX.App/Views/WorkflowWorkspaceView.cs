@@ -1583,11 +1583,80 @@ namespace PaRuX.Views
                             AutomationProperties.SetAutomationId(order, "Workflows_DependencyPriority_" + index);
                             AutomationProperties.SetLiveSetting(order, AutomationLiveSetting.Polite);
                             dependencies.Children.Add(order);
+                            var replacement = new StackPanel { Spacing = 4, Visibility = Visibility.Collapsed };
+                            var originalInput = new ComboBox
+                            {
+                                Header = T("Current input", "Input attuale")
+                            };
+                            var substituteInput = new ComboBox
+                            {
+                                Header = T("Replace with an earlier step", "Sostituisci con un passaggio precedente")
+                            };
+                            var replaceInput = new Button
+                            {
+                                Content = T("Replace input at the same priority", "Sostituisci l’input mantenendo la priorità"),
+                                IsEnabled = false
+                            };
+                            AutomationProperties.SetAutomationId(originalInput, "Workflows_ReplaceOriginalInput_" + index);
+                            AutomationProperties.SetAutomationId(substituteInput, "Workflows_ReplaceSubstituteInput_" + index);
+                            AutomationProperties.SetAutomationId(replaceInput, "Workflows_ReplaceInput_" + index);
+                            replacement.Children.Add(originalInput);
+                            replacement.Children.Add(substituteInput);
+                            replacement.Children.Add(replaceInput);
+
+                            int[] reviewedInputs = Array.Empty<int>();
+                            void RefreshReplacementReview()
+                            {
+                                reviewedInputs = step.DependsOnStepIndexes.ToArray();
+                                originalInput.SelectedIndex = -1;
+                                substituteInput.SelectedIndex = -1;
+                                originalInput.Items.Clear();
+                                substituteInput.Items.Clear();
+                                for (int candidate = 0; candidate < index; candidate++)
+                                {
+                                    var item = new ComboBoxItem
+                                    {
+                                        Content = WorkflowStepEditor.StepLabel(steps[candidate], candidate, UiText.IsItalian),
+                                        Tag = (candidate, steps[candidate])
+                                    };
+                                    (reviewedInputs.Contains(candidate) ? originalInput : substituteInput).Items.Add(item);
+                                }
+                                replacement.Visibility = originalInput.Items.Count > 0 && substituteInput.Items.Count > 0
+                                    ? Visibility.Visible : Visibility.Collapsed;
+                                replaceInput.IsEnabled = false;
+                            }
+
+                            void UpdateReplacementAction() =>
+                                replaceInput.IsEnabled = originalInput.SelectedIndex >= 0 && substituteInput.SelectedIndex >= 0;
+                            originalInput.SelectionChanged += (_, _) => UpdateReplacementAction();
+                            substituteInput.SelectionChanged += (_, _) => UpdateReplacementAction();
+                            replaceInput.Click += (_, _) =>
+                            {
+                                if (rendered != editorRender || index >= steps.Count
+                                    || !ReferenceEquals(steps[index], step)
+                                    || originalInput.SelectedItem is not ComboBoxItem { Tag: ValueTuple<int, WorkflowStepTemplate> oldInput }
+                                    || substituteInput.SelectedItem is not ComboBoxItem { Tag: ValueTuple<int, WorkflowStepTemplate> newInput })
+                                    return;
+                                if (!WorkflowStepEditor.TryReplaceDependency(steps, index, oldInput.Item1, newInput.Item1,
+                                    step, oldInput.Item2, newInput.Item2, reviewedInputs))
+                                {
+                                    error.Text = T("The reviewed inputs changed. No dependency was changed.",
+                                        "Gli input verificati sono cambiati. Nessuna dipendenza è stata modificata.");
+                                    RefreshReplacementReview();
+                                    return;
+                                }
+                                error.Text = T("Input replaced at the same priority in the draft.",
+                                    "Input sostituito nella bozza mantenendo la priorità.");
+                                RenderSteps(index, focusDependency: newInput.Item1);
+                            };
+                            dependencies.Children.Add(replacement);
+
                             var priorityActions = new List<(int Predecessor, Button First, Button Earlier, Button Later)>();
                             void UpdatePriorityActions()
                             {
                                 UpdateSpliceUndo();
                                 var selected = step.DependsOnStepIndexes;
+                                if (!reviewedInputs.SequenceEqual(selected)) RefreshReplacementReview();
                                 order.Visibility = selected.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
                                 order.Text = selected.Count > 1
                                     ? T("Input priority (first to last): ", "Priorità degli input (dal primo all’ultimo): ")

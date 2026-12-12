@@ -126,6 +126,94 @@ public sealed class WorkflowDependencyPriorityEditorTests
             Assert.Equal(original[i], draft[i].DependsOnStepIndexes);
     }
 
+    [Theory]
+    [InlineData(0, 3, 1, 0)]
+    [InlineData(1, 2, 3, 0)]
+    [InlineData(2, 2, 1, 3)]
+    public void Replacing_an_input_preserves_its_ordinal_and_every_other_card(int ordinal, int a, int b, int c)
+    {
+        WorkflowStepTemplate[] draft = [Step(), Step(), Step(0), Step(0), Step(2, 1, 0), Step(3, 4)];
+        var reviewed = draft[4].DependsOnStepIndexes.ToArray();
+        var identities = draft.ToArray();
+        Assert.True(WorkflowStepEditor.TryReplaceDependency(draft, 4, reviewed[ordinal], 3, draft[4],
+            draft[reviewed[ordinal]], draft[3], reviewed));
+        Assert.Equal(identities, draft);
+        Assert.Equal(new[] { a, b, c }, draft[4].DependsOnStepIndexes);
+        Assert.Equal(new[] { 3, 4 }, draft[5].DependsOnStepIndexes);
+        Assert.Equal(new[] { 0 }, draft[3].DependsOnStepIndexes);
+        Assert.Equal(new[] { 2, 1, 0 }, reviewed);
+    }
+
+    [Fact]
+    public void Replacement_never_modifies_a_shared_imported_edge_list()
+    {
+        WorkflowStepTemplate[] draft = [Step(), Step(), Step(0), Step(0)];
+        draft[3].DependsOnStepIndexes = draft[2].DependsOnStepIndexes;
+        Assert.True(WorkflowStepEditor.TryReplaceDependency(draft, 2, 0, 1, draft[2], draft[0], draft[1], [0]));
+        Assert.Equal(new[] { 1 }, draft[2].DependsOnStepIndexes);
+        Assert.Equal(new[] { 0 }, draft[3].DependsOnStepIndexes);
+    }
+
+    [Theory]
+    [InlineData("changed-order")]
+    [InlineData("changed-edges")]
+    [InlineData("replaced-old")]
+    [InlineData("replaced-new")]
+    [InlineData("replaced-consumer")]
+    [InlineData("already-depends")]
+    [InlineData("self-alias")]
+    [InlineData("forward")]
+    [InlineData("unknown-old")]
+    [InlineData("invalid-graph")]
+    public void Retired_or_invalid_replacement_does_not_change_any_draft_edges(string condition)
+    {
+        WorkflowStepTemplate[] draft = [Step(), Step(), Step(), Step(), Step(2, 0), Step(0, 4)];
+        var consumer = draft[4];
+        int old = 2, replacement = 1;
+        switch (condition)
+        {
+            case "already-depends": replacement = 0; break;
+            case "self-alias": replacement = 2; break;
+            case "forward": replacement = 5; break;
+            case "unknown-old": old = 1; replacement = 3; break;
+        }
+        var originalInput = draft[old];
+        var newInput = draft[replacement];
+        var reviewed = consumer.DependsOnStepIndexes.ToArray();
+        switch (condition)
+        {
+            case "changed-order": consumer.DependsOnStepIndexes.Reverse(); break;
+            case "changed-edges": consumer.DependsOnStepIndexes.Remove(0); break;
+            case "replaced-old": draft[old] = Step(); break;
+            case "replaced-new": draft[replacement] = Step(); break;
+            case "replaced-consumer": draft[4] = Step(2, 0); break;
+            case "invalid-graph": draft[5].DependsOnStepIndexes.Add(4); break;
+        }
+        var witness = draft.Select(step => step.DependsOnStepIndexes.ToArray()).ToArray();
+        Assert.False(WorkflowStepEditor.TryReplaceDependency(draft, 4, old, replacement, consumer,
+            originalInput, newInput, reviewed));
+        for (int i = 0; i < witness.Length; i++)
+            Assert.Equal(witness[i], draft[i].DependsOnStepIndexes);
+    }
+
+    [Fact]
+    public void Replacement_control_edits_only_the_current_local_review_and_refocuses_the_new_input()
+    {
+        const string relative = "src/PaRuX.App/Views/WorkflowWorkspaceView.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int start = view.IndexOf("replaceInput.Click += (_, _) =>", StringComparison.Ordinal);
+        Assert.True(start >= 0);
+        string handler = view[start..view.IndexOf("dependencies.Children.Add(replacement);", start, StringComparison.Ordinal)];
+        Assert.Contains("rendered != editorRender", handler);
+        Assert.Contains("step, oldInput.Item2, newInput.Item2, reviewedInputs)", handler);
+        Assert.Contains("RenderSteps(index, focusDependency: newInput.Item1)", handler);
+        Assert.DoesNotContain("Async", handler);
+        Assert.DoesNotContain("WorkflowClient", handler);
+    }
+
     private static WorkflowStepTemplate Step(params int[] edges) => new()
     {
         Name = "Same label", Goal = "Do not execute the fixture.", Role = "review", DependsOnStepIndexes = new(edges)
