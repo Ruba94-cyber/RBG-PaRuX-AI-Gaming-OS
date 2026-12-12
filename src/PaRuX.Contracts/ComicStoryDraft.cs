@@ -150,18 +150,25 @@ public sealed record ComicStoryDraft(string Title, string Narrative, string Cont
         InsertPanelAfter(Panels?.Length ?? 0, caption, imagePrompt);
 
     /// <summary>Insert one literal text panel immediately after the specified existing panel.</summary>
-    public ComicStoryDraft? InsertPanelAfter(int number, string? caption, string? imagePrompt)
+    public ComicStoryDraft? InsertPanelAfter(int number, string? caption, string? imagePrompt) =>
+        number < 1 ? null : InsertPanelAt(number, caption, imagePrompt);
+
+    /// <summary>Insert one literal text panel immediately before the specified existing panel.</summary>
+    public ComicStoryDraft? InsertPanelBefore(int number, string? caption, string? imagePrompt) =>
+        number < 1 || number > (Panels?.Length ?? 0) ? null : InsertPanelAt(number - 1, caption, imagePrompt);
+
+    private ComicStoryDraft? InsertPanelAt(int precedingCount, string? caption, string? imagePrompt)
     {
         if (!IsValid(Panels?.Length ?? 0) || Panels!.Length >= MaximumPanels
-            || number < 1 || number > Panels.Length
+            || precedingCount > Panels.Length
             || !ValidLine(caption, PanelFieldLimit(ComicPanelField.Caption))
             || !ValidLine(imagePrompt, PanelFieldLimit(ComicPanelField.ImagePrompt))
             || Panels.Any(panel => string.Equals(panel.ImagePrompt, imagePrompt, StringComparison.OrdinalIgnoreCase)))
             return null;
         ComicStoryPanel[] next = new ComicStoryPanel[Panels.Length + 1];
-        Array.Copy(Panels, next, number);
-        next[number] = new(number + 1, caption!, imagePrompt!);
-        for (int i = number; i < Panels.Length; i++)
+        Array.Copy(Panels, next, precedingCount);
+        next[precedingCount] = new(precedingCount + 1, caption!, imagePrompt!);
+        for (int i = precedingCount; i < Panels.Length; i++)
             next[i + 1] = Panels[i] with { Number = i + 2 };
         return this with { Panels = next };
     }

@@ -6,7 +6,7 @@ using PaRuX.Contracts;
 
 namespace PaRuX.Services;
 
-internal sealed record ComicStoryCommand(string Text, int Count, bool Discuss, bool Valid, bool ReviseEnding = false, ComicPanelField EditPanelField = ComicPanelField.None, bool ReviseNarrative = false, int? MovePanelTo = null, bool RemovePanel = false, bool AppendPanel = false, string? AppendImagePrompt = null, ComicPanelRevision? PanelRevision = null, int? DiscussPanel = null, bool RestorePreviousDraft = false, bool RenameTitle = false, bool EditContinuity = false, int? InsertAfter = null, bool ReplaceNarrative = false, int? SwapPanelWith = null)
+internal sealed record ComicStoryCommand(string Text, int Count, bool Discuss, bool Valid, bool ReviseEnding = false, ComicPanelField EditPanelField = ComicPanelField.None, bool ReviseNarrative = false, int? MovePanelTo = null, bool RemovePanel = false, bool AppendPanel = false, string? AppendImagePrompt = null, ComicPanelRevision? PanelRevision = null, int? DiscussPanel = null, bool RestorePreviousDraft = false, bool RenameTitle = false, bool EditContinuity = false, int? InsertAfter = null, bool ReplaceNarrative = false, int? SwapPanelWith = null, int? InsertBefore = null)
 {
     internal bool RevisesText => ReviseEnding || ReviseNarrative || PanelRevision is not null;
     internal bool EditsPanels => EditPanelField != ComicPanelField.None || MovePanelTo.HasValue || SwapPanelWith.HasValue || RemovePanel || AppendPanel;
@@ -37,6 +37,10 @@ internal static class ComicStoryChat
         @"\A(?:insert a comic panel after (?<number>[1-9][0-9]?)|inserisci una vignetta del fumetto dopo la vignetta (?<number>[1-9][0-9]?))\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
+    private static readonly Regex InsertPanelBefore = new(
+        @"\A(?:insert a comic panel before (?<number>[1-9][0-9]?)|inserisci una vignetta del fumetto prima della vignetta (?<number>[1-9][0-9]?))\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
     private static readonly string[] English =
         ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
     private static readonly string[] Italian =
@@ -52,11 +56,12 @@ internal static class ComicStoryChat
         _ => ComicDiscussionControl.None
     };
 
-    private static ComicStoryCommand ParsePanelAddition(string text, int colon, int? after)
+    private static ComicStoryCommand ParsePanelAddition(string text, int colon, int? after, int? before = null)
     {
         ComicStoryCommand Invalid() => new(string.Empty, 0, false, false, AppendPanel: true,
-            InsertAfter: after);
-        if (text.Length <= colon + 1 || text.Length > 700 || after > ComicStoryDraft.MaximumPanels)
+            InsertAfter: after, InsertBefore: before);
+        if (text.Length <= colon + 1 || text.Length > 700 || after > ComicStoryDraft.MaximumPanels
+            || before > ComicStoryDraft.MaximumPanels)
             return Invalid();
         string arguments = text[(colon + 1)..];
         int separator = arguments.IndexOf('|');
@@ -67,7 +72,7 @@ internal static class ComicStoryChat
         return new(caption, 0, false,
             ComicStoryDraft.ValidLine(caption, ComicStoryDraft.PanelFieldLimit(ComicPanelField.Caption))
             && ComicStoryDraft.ValidLine(prompt, ComicStoryDraft.PanelFieldLimit(ComicPanelField.ImagePrompt)),
-            AppendPanel: true, AppendImagePrompt: prompt, InsertAfter: after);
+            AppendPanel: true, AppendImagePrompt: prompt, InsertAfter: after, InsertBefore: before);
     }
 
     internal static ComicStoryCommand? Parse(string text)
@@ -104,6 +109,17 @@ internal static class ComicStoryChat
                 return new(string.Empty, 0, false, false, AppendPanel: true, InsertAfter: 0);
             int after = int.Parse(target.Groups["number"].Value, CultureInfo.InvariantCulture);
             return ParsePanelAddition(text, colon, after);
+        }
+        foreach (string prefix in new[] { "Insert a comic panel before", "Inserisci una vignetta del fumetto prima della vignetta" })
+        {
+            if (!exact.Equals(prefix, StringComparison.OrdinalIgnoreCase) && !Starts(prefix + " ") && !Starts(prefix + ":"))
+                continue;
+            int colon = text.IndexOf(':');
+            Match? target = text.Length <= 700 && colon >= 0 ? InsertPanelBefore.Match(text[..colon]) : null;
+            if (target?.Success != true)
+                return new(string.Empty, 0, false, false, AppendPanel: true, InsertBefore: 0);
+            int before = int.Parse(target.Groups["number"].Value, CultureInfo.InvariantCulture);
+            return ParsePanelAddition(text, colon, after: null, before: before);
         }
         foreach (string prefix in new[] { "Add a comic panel", "Aggiungi una vignetta al fumetto" })
         {

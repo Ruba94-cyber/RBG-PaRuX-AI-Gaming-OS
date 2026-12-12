@@ -128,6 +128,9 @@ public sealed partial class ChatSession
                 : command.RenameTitle
                 ? T("In a saved chat, use “Rename the comic: New title” without attachments or a skill.",
                     "In una chat salvata, usa «Rinomina il fumetto: Nuovo titolo» senza allegati o skill.")
+                : command.InsertBefore.HasValue
+                ? T("In a saved chat, use “Insert a comic panel before 1: caption | image description” without attachments or a skill.",
+                    "In una chat salvata, usa «Inserisci una vignetta del fumetto prima della vignetta 1: didascalia | descrizione» senza allegati o skill.")
                 : command.InsertAfter.HasValue
                 ? T("In a saved chat, use “Insert a comic panel after 2: caption | image description” without attachments or a skill.",
                     "In una chat salvata, usa «Inserisci una vignetta del fumetto dopo la vignetta 2: didascalia | descrizione» senza allegati o skill.")
@@ -157,6 +160,7 @@ public sealed partial class ChatSession
         ComicStoryDraft? updated = command.ReplaceNarrative ? draft?.RewriteNarrative(command.Text)
             : command.EditContinuity ? draft?.ReplaceContinuity(command.Text)
             : command.RenameTitle ? draft?.RenameTitle(command.Text)
+            : command.InsertBefore is { } beforeAnchor ? draft?.InsertPanelBefore(beforeAnchor, command.Text, command.AppendImagePrompt)
             : command.InsertAfter is { } anchor ? draft?.InsertPanelAfter(anchor, command.Text, command.AppendImagePrompt)
             : command.AppendPanel ? draft?.AppendPanel(command.Text, command.AppendImagePrompt)
             : command.RemovePanel ? draft?.RemovePanel(command.Count)
@@ -180,6 +184,9 @@ public sealed partial class ChatSession
                 : command.RenameTitle
                 ? T("The title could not be changed in the current draft. Nothing changed.",
                     "Il titolo non può essere modificato nella bozza corrente. Nessuna modifica effettuata.")
+                : command.InsertBefore.HasValue
+                ? T("Insert before an existing panel in the current draft with space and a distinct image description. Nothing was added.",
+                    "Inserisci prima di una vignetta esistente nella bozza corrente, con spazio e una descrizione nuova. Non è stato aggiunto nulla.")
                 : command.InsertAfter.HasValue
                 ? T("Insert after an existing panel in the current draft with space and a distinct image description. Nothing was added.",
                     "Inserisci dopo una vignetta esistente nella bozza corrente, con spazio e una descrizione nuova. Non è stato aggiunto nulla.")
@@ -210,6 +217,9 @@ public sealed partial class ChatSession
             : command.RenameTitle
             ? T("Changed only the title. The previous draft and images were kept.",
                 "È cambiato solo il titolo. La bozza precedente e le immagini sono rimaste invariate.")
+            : command.InsertBefore is { } insertedBefore
+            ? T($"Inserted a text panel before panel {insertedBefore}. The narrative and the previous draft were kept. No images were moved, reused, or generated.",
+                $"È stata inserita una vignetta testuale prima della vignetta {insertedBefore}. Il racconto e la bozza precedente sono rimasti invariati. Nessuna immagine è stata spostata, riutilizzata o generata.")
             : command.InsertAfter is { } insertedAfter
             ? T($"Inserted a text panel after panel {insertedAfter}. The narrative and the previous draft were kept. No images were moved, reused, or generated.",
                 $"È stata inserita una vignetta testuale dopo la vignetta {insertedAfter}. Il racconto e la bozza precedente sono rimasti invariati. Nessuna immagine è stata spostata, riutilizzata o generata.")
@@ -238,6 +248,8 @@ public sealed partial class ChatSession
                 ? T("Change comic continuity: ", "Cambia la continuità del fumetto: ") + command.Text
                 : command.RenameTitle
                 ? T("Rename the comic: ", "Rinomina il fumetto: ") + command.Text
+                : command.InsertBefore is { } before
+                ? T($"Insert a comic panel before {before}: ", $"Inserisci una vignetta del fumetto prima della vignetta {before}: ") + command.Text + " | " + command.AppendImagePrompt
                 : command.InsertAfter is { } after
                 ? T($"Insert a comic panel after {after}: ", $"Inserisci una vignetta del fumetto dopo la vignetta {after}: ") + command.Text + " | " + command.AppendImagePrompt
                 : command.AppendPanel

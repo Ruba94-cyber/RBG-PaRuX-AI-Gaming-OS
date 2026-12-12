@@ -112,6 +112,55 @@ public sealed class ComicPanelAppendTests
         Assert.NotNull(Draft(11).InsertPanelAfter(11, "Test", "New image"));
     }
 
+    [Theory]
+    [InlineData("Insert a comic panel before 1: Opening | An empty tram", 1)]
+    [InlineData("Inserisci una vignetta del fumetto prima della vignetta 2: Opening | An empty tram", 2)]
+    public void Normal_chat_inserts_before_exact_existing_anchor(string input, int target)
+    {
+        ComicStoryCommand command = Assert.IsType<ComicStoryCommand>(ComicStoryChat.Parse(input));
+        Assert.True(command.EditsPanels);
+        Assert.True(command.Valid);
+        Assert.False(command.RevisesText);
+        Assert.Equal(target, command.InsertBefore);
+        Assert.Null(command.InsertAfter);
+        ComicStoryDraft original = Draft(3);
+        ComicStoryDraft edited = Assert.IsType<ComicStoryDraft>(
+            original.InsertPanelBefore(target, command.Text, command.AppendImagePrompt));
+        var retained = edited.Panels.Where(row => row.Number != target);
+        Assert.Equal(original.Panels.Select(row => (row.Caption, row.ImagePrompt)),
+            retained.Select(row => (row.Caption, row.ImagePrompt)));
+        Assert.Equal(new ComicStoryPanel(target, "Opening", "An empty tram"), edited.Panels[target - 1]);
+        Assert.Equal(new[] { 1, 2, 3, 4 }, edited.Panels.Select(row => row.Number));
+        Assert.Equal(original.Title, edited.Title);
+        Assert.Equal(original.Continuity, edited.Continuity);
+        Assert.Equal(original.Narrative, edited.Narrative);
+        Assert.Equal(3, original.Panels.Length);
+    }
+
+    [Theory]
+    [InlineData("Insert a comic panel before")]
+    [InlineData("Insert a comic panel before 0: a | b")]
+    [InlineData("Insert a comic panel before 13: a | b")]
+    [InlineData("Inserisci una vignetta del fumetto prima della vignetta: a | b")]
+    [InlineData("Insert a comic panel before 1: a | b | c")]
+    [InlineData("Insert a comic panel before 1: a | b\ncontinued")]
+    public void Invalid_before_anchor_stays_a_local_edit_and_never_falls_through(string input)
+    {
+        ComicStoryCommand command = Assert.IsType<ComicStoryCommand>(ComicStoryChat.Parse(input));
+        Assert.True(command.EditsPanels);
+        Assert.False(command.Valid);
+    }
+
+    [Fact]
+    public void Insertion_before_requires_an_existing_anchor_space_and_unique_image_description()
+    {
+        Assert.Null(Draft(1).InsertPanelBefore(0, "Opening", "New image"));
+        Assert.Null(Draft(1).InsertPanelBefore(2, "Opening", "New image"));
+        Assert.Null(Draft(1).InsertPanelBefore(1, "Opening", "IMAGE 1"));
+        Assert.Null(Draft(12).InsertPanelBefore(1, "Opening", "New image"));
+        Assert.NotNull(Draft(11).InsertPanelBefore(1, "Opening", "New image"));
+    }
+
     private static ComicStoryDraft Draft(int count) => new("Title", "A paragraph.", "Continuous.",
         Enumerable.Range(1, count).Select(i => new ComicStoryPanel(i, "Caption", "Image " + i)).ToArray());
 }
