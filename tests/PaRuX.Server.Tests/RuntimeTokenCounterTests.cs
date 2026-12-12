@@ -136,6 +136,68 @@ public sealed class RuntimeTokenCounterTests
         Assert.Equal(expected, count);
     }
 
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData("null", true)]
+    [InlineData("\"fixture-model\"", true)]
+    [InlineData("\"other-model\"", false)]
+    [InlineData("\"FIXTURE-MODEL\"", false)]
+    [InlineData("\"\"", false)]
+    [InlineData("42", false)]
+    public async Task Managed_text_tokenizer_evidence_is_request_bound_and_cache_safe(string? observedModel, bool agrees)
+    {
+        string suffix = observedModel is null ? string.Empty : ",\"model\":" + observedModel;
+        string textResponse = "{\"tokens\":[1,2]" + suffix + "}";
+        var received = new List<string>();
+        using var client = new HttpClient(new RenderedChatStub(async request =>
+        {
+            using JsonDocument body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync());
+            received.Add(body.RootElement.GetProperty("model").GetString()!);
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(textResponse)
+            };
+        }));
+        var counter = new RuntimeTokenCounter(client);
+        string managed = LocalRuntimeService.CurrentManagedProviderEndpoint;
+        const string model = "fixture-model", text = "the same text";
+        var first = await counter.PrepareWithBasisAsync(managed, model, "stable-fixture", [text], default);
+        Assert.Equal(agrees ? RuntimeTokenCounter.CountBasis.Tokenizer : RuntimeTokenCounter.CountBasis.Estimated, first.Basis);
+
+        textResponse = "{\"tokens\":[1,2,3],\"model\":\"fixture-model\"}";
+        var again = await counter.PrepareWithBasisAsync(managed, model, "stable-fixture", [text], default);
+        Assert.Equal(RuntimeTokenCounter.CountBasis.Tokenizer, again.Basis);
+        Assert.Equal((agrees ? 2 : 3) + RuntimeTokenCounter.PerMessageTemplateOverheadTokens, again.Count(text));
+        Assert.Equal(agrees ? 1 : 2, received.Count);
+        Assert.All(received, alias => Assert.Equal(model, alias));
+    }
+
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData("null", true)]
+    [InlineData("\"fixture-model\"", true)]
+    [InlineData("\"other-model\"", false)]
+    [InlineData("\"FIXTURE-MODEL\"", false)]
+    [InlineData("\"\"", false)]
+    [InlineData("42", false)]
+    public async Task Managed_rendered_tokenizer_evidence_is_request_bound(string? observedModel, bool agrees)
+    {
+        string suffix = observedModel is null ? string.Empty : ",\"model\":" + observedModel;
+        using var client = new HttpClient(new RenderedChatStub(async request =>
+        {
+            using JsonDocument body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync());
+            Assert.Equal("fixture-model", body.RootElement.GetProperty("model").GetString());
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("{\"input_tokens\":42" + suffix + "}")
+            };
+        }));
+        var counter = new RuntimeTokenCounter(client);
+        int? result = await counter.TryCountRenderedChatPromptAsync(LocalRuntimeService.CurrentManagedProviderEndpoint,
+            new System.Text.Json.Nodes.JsonObject { ["model"] = "fixture-model" }, default);
+        Assert.Equal(agrees ? 42 : null, result);
+    }
+
     private sealed class RenderedChatStub(
         Func<HttpRequestMessage, Task<HttpResponseMessage>> responder) : HttpMessageHandler
     {

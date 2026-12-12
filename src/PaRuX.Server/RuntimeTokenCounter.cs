@@ -217,7 +217,7 @@ public sealed class RuntimeTokenCounter
         ArgumentNullException.ThrowIfNull(providerPayload);
         cancellationToken.ThrowIfCancellationRequested();
 
-        string body = SerializeRenderedPrompt(providerPayload);
+        string body = SerializeRenderedPrompt(providerPayload, out string? requestedModel);
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         // ResponseHeadersRead ends HttpClient's own timeout at the headers. Keep an independent
         // deadline across headers and body to preserve the former whole-response time budget.
@@ -248,6 +248,7 @@ public sealed class RuntimeTokenCounter
             string json = await bounded.ReadAsStringAsync(ct).ConfigureAwait(false);
             using JsonDocument document = JsonDocument.Parse(json, new JsonDocumentOptions { AllowDuplicateProperties = false });
             if (!IsSuccessfulCountShape(document.RootElement)
+                || !ResponseModelAgrees(document.RootElement, requestedModel)
                 || !document.RootElement.TryGetProperty("input_tokens", out JsonElement tokens)
                 || tokens.ValueKind != JsonValueKind.Number
                 || !tokens.TryGetInt32(out int count)
@@ -330,9 +331,14 @@ public sealed class RuntimeTokenCounter
         public override void Flush() { }
     }
 
-    internal static string SerializeRenderedPrompt(JsonObject providerPayload)
+    internal static string SerializeRenderedPrompt(JsonObject providerPayload) =>
+        SerializeRenderedPrompt(providerPayload, out _);
+
+    private static string SerializeRenderedPrompt(JsonObject providerPayload, out string? requestedModel)
     {
         var body = (JsonObject)providerPayload.DeepClone();
+        requestedModel = body["model"] is JsonValue value && value.TryGetValue(out string? model)
+            && !string.IsNullOrWhiteSpace(model) ? model : null;
         body.Remove("stream");
         body.Remove("cache_prompt");
         body.Remove("n_cache_reuse");
@@ -512,7 +518,7 @@ public sealed class RuntimeTokenCounter
                 new JsonDocumentOptions { MaxDepth = 8, AllowDuplicateProperties = false });
             int count = ParseTokenCount(document.RootElement);
             ct.ThrowIfCancellationRequested();
-            return count;
+            return count > 0 && ResponseModelAgrees(document.RootElement, managedModel) ? count : 0;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch
@@ -563,6 +569,15 @@ public sealed class RuntimeTokenCounter
     private static bool IsSuccessfulCountShape(JsonElement root) =>
         root.ValueKind == JsonValueKind.Object
         && (!root.TryGetProperty("error", out JsonElement error) || error.ValueKind == JsonValueKind.Null);
+
+    // A legacy tokenizer may omit its alias, but an explicit contradictory model
+    // must not certify this request or be saved under the requested model's cache key.
+    private static bool ResponseModelAgrees(JsonElement root, string? requestedModel) =>
+        requestedModel is null
+        || !root.TryGetProperty("model", out JsonElement actual)
+        || actual.ValueKind == JsonValueKind.Null
+        || actual.ValueKind == JsonValueKind.String
+            && string.Equals(actual.GetString(), requestedModel, StringComparison.Ordinal);
 
     internal static int ParseTokenCount(JsonElement root)
     {
