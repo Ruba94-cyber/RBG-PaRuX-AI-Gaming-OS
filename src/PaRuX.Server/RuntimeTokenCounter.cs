@@ -148,6 +148,10 @@ public sealed class RuntimeTokenCounter
             PaRuX.Intelligence.ConversationWindowPlanner.EstimateTokens, CountBasis.Estimated);
         string endpoint = (providerEndpoint ?? string.Empty).Trim().TrimEnd('/');
         if (endpoint.Length == 0) return estimated;
+        // The managed llama-server router dispatches the tokenization request by
+        // its body model. A cache key alone cannot pick the same tokenizer as Chat.
+        string? managedModel = string.Equals(endpoint, LocalRuntimeService.CurrentManagedProviderEndpoint,
+            StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(model) ? model : null;
         string scope = endpoint + Separator + (model ?? string.Empty) + Separator + (tokenizerIdentity ?? string.Empty);
         bool shared = IsStableTokenizerIdentity(tokenizerIdentity);
         IRuntimeTokenCountCache cache = shared
@@ -166,7 +170,7 @@ public sealed class RuntimeTokenCounter
             await throttle.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                int tokens = await TokenizeAsync(endpoint, text, cancellationToken).ConfigureAwait(false);
+                int tokens = await TokenizeAsync(endpoint, managedModel, text, cancellationToken).ConfigureAwait(false);
                 if (tokens > 0) Remember(cache, shared, Key(scope, text), tokens);
             }
             finally { throttle.Release(); }
@@ -480,7 +484,7 @@ public sealed class RuntimeTokenCounter
         return tokens <= 0 ? 0 : Math.Max(0.25, (double)characters / tokens);
     }
 
-    private async Task<int> TokenizeAsync(string endpoint, string text, CancellationToken cancellationToken)
+    private async Task<int> TokenizeAsync(string endpoint, string? managedModel, string text, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -490,7 +494,9 @@ public sealed class RuntimeTokenCounter
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, endpoint + "/tokenize")
             {
-                Content = JsonContent.Create(new { content = text, with_pieces = false })
+                Content = managedModel is null
+                    ? JsonContent.Create(new { content = text, with_pieces = false })
+                    : JsonContent.Create(new { content = text, with_pieces = false, model = managedModel })
             };
             using HttpResponseMessage response = await AwaitRenderedCountAsync(
                 _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct), ct,

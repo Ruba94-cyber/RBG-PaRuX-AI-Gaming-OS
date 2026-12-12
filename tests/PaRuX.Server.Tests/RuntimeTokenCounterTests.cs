@@ -44,6 +44,50 @@ public sealed class RuntimeTokenCounterTests
     };
 
     [Fact]
+    public async Task Managed_pool_counts_each_text_with_its_already_selected_provider_model()
+    {
+        var received = new List<string?>();
+        using var client = new HttpClient(new RenderedChatStub(async request =>
+        {
+            Assert.Equal("/tokenize", request.RequestUri!.AbsolutePath);
+            using JsonDocument body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync());
+            string? model = body.RootElement.TryGetProperty("model", out var selected) ? selected.GetString() : null;
+            received.Add(model);
+            return Tokens(model == "selected-coding" ? 11 : 4);
+        }));
+        var counter = new RuntimeTokenCounter(client);
+        string managed = LocalRuntimeService.CurrentManagedProviderEndpoint;
+        const string text = "the same text";
+        var first = await counter.PrepareWithBasisAsync(managed, "selected-coding", "stable-1", [text], default);
+        var second = await counter.PrepareWithBasisAsync(managed, "selected-general", "stable-2", [text], default);
+        var repeat = await counter.PrepareWithBasisAsync(managed, "selected-coding", "stable-1", [text], default);
+        Assert.Equal(new[] { "selected-coding", "selected-general" }, received);
+        Assert.Equal(19, first.Count(text));
+        Assert.Equal(12, second.Count(text));
+        Assert.Equal(19, repeat.Count(text));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_missing_managed_alias_or_an_external_provider_keeps_the_existing_tokenize_payload(bool managed)
+    {
+        using var client = new HttpClient(new RenderedChatStub(async request =>
+        {
+            using JsonDocument body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync());
+            Assert.False(body.RootElement.TryGetProperty("model", out _));
+            Assert.Equal("plain", body.RootElement.GetProperty("content").GetString());
+            return Tokens(3);
+        }));
+        var counter = new RuntimeTokenCounter(client);
+        string endpoint = managed ? LocalRuntimeService.CurrentManagedProviderEndpoint : "https://provider.invalid";
+        var prepared = await counter.PrepareWithBasisAsync(endpoint, managed ? "" : "external-alias",
+            "backend=unresolved", ["plain"], default);
+        Assert.Equal(RuntimeTokenCounter.CountBasis.Tokenizer, prepared.Basis);
+        Assert.Equal(11, prepared.Count("plain"));
+    }
+
+    [Fact]
     public async Task Exact_rendered_chat_count_includes_coding_json_schema_without_running_inference()
     {
         Uri? requested = null;
