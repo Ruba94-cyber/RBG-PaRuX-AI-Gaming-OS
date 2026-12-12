@@ -43,10 +43,34 @@ function New-Sample {
 $s = New-PlayniteTvStartupObservation
 $d = New-Sample
 Assert-Result 'First matching placement does not yet pass' (Update-PlayniteTvStartupObservation -State $s @d) $null
+foreach ($sample in @(1.75, 2.5, 3.25)) {
+    $d.Seconds = $sample
+    $null = Update-PlayniteTvStartupObservation -State $s @d
+}
 $d.Seconds = 3.99
 Assert-Result 'Placement sustained less than three seconds does not pass' (Update-PlayniteTvStartupObservation -State $s @d) $null
 $d.Seconds = 4
 Assert-Result 'Same exact identities with stable placement pass' (Update-PlayniteTvStartupObservation -State $s @d) 'PASS:one-fullscreen-window-on-target-after-parux-startup'
+
+$s = New-PlayniteTvStartupObservation
+$d = New-Sample
+$null = Update-PlayniteTvStartupObservation -State $s @d
+$d.Seconds = 5
+Assert-Result 'A delayed sample cannot bridge an unobserved placement gap' (Update-PlayniteTvStartupObservation -State $s @d) $null
+foreach ($sample in @(5.75, 6.5, 7.25)) {
+    $d.Seconds = $sample
+    $null = Update-PlayniteTvStartupObservation -State $s @d
+}
+$d.Seconds = 8
+Assert-Result 'Fresh uninterrupted dwell passes after a sample gap' (Update-PlayniteTvStartupObservation -State $s @d) 'PASS:one-fullscreen-window-on-target-after-parux-startup'
+
+$placement = New-PlayniteTvPlacementDwell
+$null = Update-PlayniteTvPlacementDwell $placement $true 1
+$null = Update-PlayniteTvPlacementDwell $placement $true 2
+Assert-Result 'Stale or repeated sample restarts shared placement dwell' (Update-PlayniteTvPlacementDwell $placement $true 2) $false
+$null = Update-PlayniteTvPlacementDwell $placement $true 3
+Assert-Result 'Invalid clock resets shared placement dwell' (Update-PlayniteTvPlacementDwell $placement $true ([double]::NaN)) $false
+Assert-Result 'No accumulated dwell after invalid clock' (Update-PlayniteTvPlacementDwell $placement $true 4) $false
 
 $s = New-PlayniteTvStartupObservation
 $d = New-Sample
@@ -105,4 +129,5 @@ Assert-Result 'Expected companion removal uses the same exact Windows alias cons
 Assert-Result 'HotPlug requires the original PaRuX instance throughout observation' (
     $source.Contains("Get-ObservedProcessIdentity " + '$currentPaRuX[0]') -and $source.Contains('parux-hotplug-identity-changed')) $true
 Assert-Result 'Window dwell requires the expected companion observation' (
-    $source.Contains('or ($expectsRemoval -and -not $topology.expectedRemovalObserved)')) $true
+    $source.Contains('($expectsRemoval -and -not $topology.expectedRemovalObserved))') -and
+    $source.Contains('Update-PlayniteTvPlacementDwell $placement $matchesPlacement $elapsed')) $true

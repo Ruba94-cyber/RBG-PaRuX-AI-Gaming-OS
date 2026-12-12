@@ -1,9 +1,29 @@
 # Synthetic-testable observer state. Inputs are observations, never launch or settings commands.
+function New-PlayniteTvPlacementDwell {
+    @{ since = $null; last = $null }
+}
+
+function Update-PlayniteTvPlacementDwell {
+    param([hashtable]$State, [bool]$Matching, [double]$Seconds)
+    if (-not $Matching -or [double]::IsNaN($Seconds) -or [double]::IsInfinity($Seconds) -or $Seconds -lt 0) {
+        $State.since = $null
+        $State.last = $null
+        return $false
+    }
+
+    # The observer polls every 300 ms. A long pause or a non-monotonic sample
+    # cannot prove continuous placement across the unobserved interval.
+    if ($null -eq $State.last -or $Seconds -le $State.last -or $Seconds - $State.last -gt 1) {
+        $State.since = $Seconds
+    }
+    $State.last = $Seconds
+    return ($Seconds - $State.since -ge 3)
+}
 function New-PlayniteTvStartupObservation {
     @{
         paruxIdentity = $null
         fullscreenIdentity = $null
-        placementSince = $null
+        placement = New-PlayniteTvPlacementDwell
         paRuXObserved = $false
         fullscreenObserved = $false
         visibleOnTarget = $false
@@ -53,11 +73,9 @@ function Update-PlayniteTvStartupObservation {
     $State.fullscreenObserved = $true
     $State.fullscreenIdentity = $PlayniteIdentity
     $State.visibleOnTarget = $WindowOnTarget
-    if ($WindowOnTarget) {
-        if ($null -eq $State.placementSince) { $State.placementSince = $Seconds }
-        if ($Seconds - $State.placementSince -ge 3) { return 'PASS:one-fullscreen-window-on-target-after-parux-startup' }
+    if (Update-PlayniteTvPlacementDwell $State.placement $WindowOnTarget $Seconds) {
+        return 'PASS:one-fullscreen-window-on-target-after-parux-startup'
     }
-    else { $State.placementSince = $null }
     if ($Deadline) { return 'FAIL:fullscreen-placement-not-confirmed-after-parux-startup' }
 }
 

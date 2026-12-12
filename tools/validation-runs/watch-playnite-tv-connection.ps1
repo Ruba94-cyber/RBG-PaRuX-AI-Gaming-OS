@@ -239,7 +239,7 @@ public static class ParuxPlayniteTvObservation
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $topology = New-PlayniteTvHotPlugTopology
     $sameProcess = $null
-    $matchSince = $null
+    $placement = New-PlayniteTvPlacementDwell
     while ($clock.Elapsed.TotalSeconds -lt $TimeoutSeconds) {
         Start-Sleep -Milliseconds 300
         $samples = @([ParuxPlayniteTvObservation]::ActiveMonitors())
@@ -277,11 +277,9 @@ public static class ParuxPlayniteTvObservation
         $sameProcess = $identity
         $where = [ParuxPlayniteTvObservation]::WindowMonitor($process.MainWindowHandle, [uint32]$process.Id)
         $report.visibleWindowOnNewMonitor = $where -eq $tv
-        if (-not $report.visibleWindowOnNewMonitor -or ($expectsRemoval -and -not $topology.expectedRemovalObserved)) {
-            $matchSince = $null; continue
-        }
-        if ($null -eq $matchSince) { $matchSince = $elapsed }
-        if ($elapsed - $matchSince -ge 3) {
+        $matchesPlacement = -not (-not $report.visibleWindowOnNewMonitor -or
+            ($expectsRemoval -and -not $topology.expectedRemovalObserved))
+        if (Update-PlayniteTvPlacementDwell $placement $matchesPlacement $elapsed) {
             Complete-Observation 'PASS' 'one-fullscreen-process-with-visible-window-on-new-monitor' 0
         }
     }
