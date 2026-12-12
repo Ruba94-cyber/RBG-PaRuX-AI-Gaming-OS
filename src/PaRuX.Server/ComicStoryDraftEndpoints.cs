@@ -69,7 +69,8 @@ internal static class ComicStoryDraftEndpoints
             : discussion
             ? JsonSerializer.Serialize(new { question = request.Subject, draft = request.DiscussDraft, recentDiscussion = request.RecentDiscussion }, PromptJson)
             : JsonSerializer.Serialize(new { subject = request.Subject }, PromptJson);
-        var stage = panelRevision is not null ? GoalResearchStage.RewriteComicPanel
+        var stage = selectedPanel is not null ? GoalResearchStage.DiscussComicPanel
+            : panelRevision is not null ? GoalResearchStage.RewriteComicPanel
             : request.ReviseNarrative ? GoalResearchStage.RewriteComicNarrative
             : request.ReviseEnding ? GoalResearchStage.RewriteComicEnding
             : discussion ? GoalResearchStage.DiscussComicStory : GoalResearchStage.DraftComicStory;

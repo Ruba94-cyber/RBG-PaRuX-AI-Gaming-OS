@@ -7,7 +7,7 @@ using PaRuX.Server.Orchestration;
 
 namespace PaRuX.Server.Workflow;
 
-internal enum GoalResearchStage { ExtractEvidence, SynthesizeDraft, DesignObject, SynthesizeSocialDraft, DraftComicStory, DiscussComicStory, RewriteComicNarrative, RewriteComicPanel, RewriteComicEnding }
+internal enum GoalResearchStage { ExtractEvidence, SynthesizeDraft, DesignObject, SynthesizeSocialDraft, DraftComicStory, DiscussComicStory, RewriteComicNarrative, RewriteComicPanel, RewriteComicEnding, DiscussComicPanel }
 
 /// <summary>Local text inference for a single research step. No tools, provider fallback or public requests.</summary>
 internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRuntimeService runtime)
@@ -119,7 +119,7 @@ internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRun
             GoalResearchStage.SynthesizeSocialDraft => SocialSchema,
             GoalResearchStage.DesignObject => DesignSchema,
             GoalResearchStage.DraftComicStory => ComicDraftSchema,
-            GoalResearchStage.DiscussComicStory => ComicDiscussionSchema,
+            GoalResearchStage.DiscussComicStory or GoalResearchStage.DiscussComicPanel => ComicDiscussionSchema,
             GoalResearchStage.RewriteComicNarrative => ComicNarrativeSchema,
             GoalResearchStage.RewriteComicPanel => ComicPanelSchema,
             GoalResearchStage.RewriteComicEnding => ComicEndingSchema,
@@ -133,6 +133,7 @@ internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRun
                 GoalResearchStage.ExtractEvidence => 256,
                 GoalResearchStage.RewriteComicPanel => 512,
                 GoalResearchStage.RewriteComicEnding => 1024,
+                GoalResearchStage.DiscussComicPanel => 1536,
                 GoalResearchStage.DesignObject or GoalResearchStage.DraftComicStory => 4096,
                 _ => 2560
             },
@@ -230,7 +231,7 @@ internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRun
 
     private static string ExpectedRole(GoalResearchStage stage) => stage switch
     {
-        GoalResearchStage.ExtractEvidence => "standard",
+        GoalResearchStage.ExtractEvidence or GoalResearchStage.DiscussComicPanel => "standard",
         GoalResearchStage.SynthesizeDraft or GoalResearchStage.SynthesizeSocialDraft
             or GoalResearchStage.DraftComicStory or GoalResearchStage.DiscussComicStory or GoalResearchStage.RewriteComicNarrative
             or GoalResearchStage.RewriteComicPanel or GoalResearchStage.RewriteComicEnding => "reasoning",

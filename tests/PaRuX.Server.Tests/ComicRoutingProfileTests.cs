@@ -31,6 +31,31 @@ public sealed class ComicRoutingProfileTests
         Assert.Null(route.ExactManagedModelFileName);
     }
 
+    [Theory]
+    [InlineData("responsive")]
+    [InlineData("balanced")]
+    [InlineData("max_intelligence")]
+    public void One_panel_uses_a_bounded_standard_route_without_overriding_the_profile(string profile)
+    {
+        Assert.True(Enum.TryParse<GoalResearchStage>("DiscussComicPanel", out var panel));
+        const string question = "What does this panel show?";
+        RouteRequest route = GoalResearchLocalStage.BuildRoute(panel, question, profile);
+        Assert.Equal(RouteMode.Auto, route.Mode);
+        Assert.Equal("standard", route.TaskType);
+        Assert.Equal(question, route.PromptText);
+        Assert.Equal(profile, route.AutoProfile);
+        Assert.Null(route.Role);
+        Assert.Null(route.ExactManagedModelFileName);
+        var body = System.Text.Json.JsonSerializer.SerializeToElement(
+            GoalResearchLocalStage.BuildBody(panel, "model", "Discuss one panel.", question));
+        Assert.Equal(1536, body.GetProperty("max_tokens").GetInt32());
+        Assert.False(body.GetProperty("stream").GetBoolean());
+        var whole = System.Text.Json.JsonSerializer.SerializeToElement(
+            GoalResearchLocalStage.BuildBody(GoalResearchStage.DiscussComicStory, "model", "Discuss the story.", question));
+        Assert.Equal(2560, whole.GetProperty("max_tokens").GetInt32());
+        Assert.Equal(whole.GetProperty("response_format").GetRawText(), body.GetProperty("response_format").GetRawText());
+    }
+
     [Fact]
     public void Independent_workflow_stages_keep_their_previous_default()
     {
