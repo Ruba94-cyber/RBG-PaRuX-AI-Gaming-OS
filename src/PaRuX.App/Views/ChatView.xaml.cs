@@ -471,6 +471,10 @@ namespace PaRuX.Views
                 if (_contentPanels.ContainsKey(message)) return;
                 EmptyState.Visibility = Visibility.Collapsed;
                 AppendMessageElement(message, true);
+                // Literal comic edits can append without entering the busy/inference
+                // lifecycle that ordinarily refreshes the answering-model footer.
+                if (message.Role == "assistant" && ChatCharacterReferencePolicy.IsComicTurn(message))
+                    RefreshSimpleModeAnsweringModel();
                 ScrollToBottom(true);
             });
         }

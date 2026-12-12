@@ -65,6 +65,11 @@ namespace PaRuX.Views
         {
             Conversation conversation = ChatSession.Current.Conversation;
             ChatMessage? lastAssistant = conversation.Messages.LastOrDefault(message => message.Role == "assistant");
+            // The comic stages bypass ordinary Chat's model_routed event. A previous
+            // event cannot explain this reply, even if its own receipt has no basename.
+            if (lastAssistant is not null && ChatCharacterReferencePolicy.IsComicTurn(lastAssistant))
+                return ChatModelRouteInfo.FromComicReply(lastAssistant.ModelId,
+                    lastAssistant.Locality == "local" && ChatCharacterReferencePolicy.IsOwnedBy(conversation, lastAssistant));
             if (lastAssistant?.VerifiedSelectionFor(conversation) is { } receipt) return receipt;
             if (_lastChatModelRoute is not null) return _lastChatModelRoute;
             lastAssistant = conversation.Messages.LastOrDefault(

@@ -7,6 +7,16 @@ namespace PaRuX.Services
     /// <summary>Sanitized per-turn routing evidence emitted by PaRuX Core. No filesystem path.</summary>
     public sealed class ChatModelRouteInfo
     {
+        // This is a presentation projection of the saved reply, not a Core routing event.
+        internal bool IsComicReplyProjection { get; private init; }
+
+        internal static ChatModelRouteInfo FromComicReply(string? modelFile, bool ownLocalReply) => new()
+        {
+            IsComicReplyProjection = true,
+            SelectedModel = ownLocalReply && ComicStoryResponse.IsDisplayModelFile(modelFile)
+                ? modelFile! : string.Empty
+        };
+
         public string SelectedModel { get; set; } = string.Empty;
         public string Mode { get; set; } = string.Empty;
         public string AutoProfile { get; set; } = string.Empty;

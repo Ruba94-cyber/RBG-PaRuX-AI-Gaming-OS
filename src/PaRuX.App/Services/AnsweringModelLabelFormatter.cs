@@ -35,6 +35,26 @@ namespace PaRuX.Services
 
         public static AnsweringModelDisplayInfo Format(ChatModelRouteInfo? route, bool? italian = null)
         {
+            if (route is { IsComicReplyProjection: true })
+            {
+                bool it = italian ?? UiText.IsItalian;
+                string model = route.SelectedModel;
+                string display = model.Length == 0 ? (it ? "non registrato" : "not recorded") : FormatModelDisplayName(model);
+                string badge = (it ? "Modello del fumetto: " : "Comic model: ") + display;
+                string detail = ComicReplyDetail(route, it);
+                return new AnsweringModelDisplayInfo
+                {
+                    ModelName = model,
+                    DisplayName = display,
+                    RoleOrMode = it ? "Testo del fumetto" : "Comic text",
+                    BadgeText = badge,
+                    OneLineReason = detail,
+                    AccessibleName = badge + ". " + detail,
+                    TooltipText = badge + "\n\n" + detail,
+                    HasRoute = model.Length > 0
+                };
+            }
+
             if (route == null || string.IsNullOrWhiteSpace(route.SelectedModel))
             {
                 return new AnsweringModelDisplayInfo
@@ -91,6 +111,13 @@ namespace PaRuX.Services
                 HasRoute = true
             };
         }
+
+        internal static string ComicReplyDetail(ChatModelRouteInfo route, bool italian) =>
+            route.SelectedModel.Length == 0
+                ? italian ? "Questa risposta del fumetto non contiene un modello registrato."
+                    : "This comic reply has no recorded model."
+                : italian ? "Modello locale registrato per questa risposta testuale. Il profilo, il motivo della scelta e la velocità non sono registrati."
+                    : "Local model recorded for this text reply. The profile, selection reason and speed were not recorded.";
 
         /// <summary>
         /// Short per-message label for Simple mode ("Model: Name (Auto|Manual)"), or null when the message

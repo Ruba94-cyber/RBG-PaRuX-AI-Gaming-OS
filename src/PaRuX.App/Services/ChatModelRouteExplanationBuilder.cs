@@ -30,6 +30,17 @@ namespace PaRuX.Services
                 };
             }
 
+            if (route.IsComicReplyProjection)
+                return new ChatModelRouteExplanationLine[]
+                {
+                    new(italian ? "Modello del fumetto" : "Comic model",
+                        route.SelectedModel.Length == 0
+                            ? (italian ? "Non registrato" : "Not recorded")
+                            : SafeModelName(route.SelectedModel)),
+                    new(italian ? "Evidenza della risposta" : "Reply evidence",
+                        AnsweringModelLabelFormatter.ComicReplyDetail(route, italian))
+                };
+
             var lines = new List<ChatModelRouteExplanationLine>
             {
                 new("Selected model", SafeModelName(route.SelectedModel)),
