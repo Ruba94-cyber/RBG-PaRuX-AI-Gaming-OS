@@ -36,6 +36,7 @@ public sealed class QueuedVideoRouteObservationTests
     [InlineData("frame-count")]
     [InlineData("fps")]
     [InlineData("partition")]
+    [InlineData("dimensions")]
     public void Changed_selection_never_inherits_a_queued_start_image_review(string dimension)
     {
         var selected = Checkpoint();
@@ -52,6 +53,7 @@ public sealed class QueuedVideoRouteObservationTests
             "frame-count" => QueuedVideoRouteObservation.Capture(selected, Family, Plan with { RequestedFrames = Plan.RequestedFrames + 1 },
                 MediaContentLanes.Standard, Build),
             "fps" => QueuedVideoRouteObservation.Capture(selected, Family, Plan with { Fps = Plan.Fps + 1 }, MediaContentLanes.Standard, Build),
+            "dimensions" => QueuedVideoRouteObservation.Capture(selected, Family, Plan with { Width = Plan.Width + 32 }, MediaContentLanes.Standard, Build),
             _ => QueuedVideoRouteObservation.Capture(selected, Family, Plan with { ClipFrameCounts = [1, 17] }, MediaContentLanes.Standard, Build)
         };
         Assert.Throws<InvalidDataException>(() => witness.RequireSame(changed));
@@ -162,6 +164,88 @@ public sealed class QueuedVideoRouteObservationTests
         Assert.True(loop >= 0 && callback > loop && observed > callback);
         Assert.Contains("queuedStartImageRoute?.RequireSubmittedCheckpoint(request);", runner[callback..observed]);
         Assert.Contains("RequireQueuedStartImageRoute();", runner[callback..observed]);
+    }
+
+    [Fact]
+    public void Restart_keeps_the_exact_review_in_the_actual_job_store()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "parux-video-review-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var witness = Capture(Checkpoint());
+            var store = new MediaJobStore(directory);
+            store.Save(() => [new MediaJobRecord { Id = "start-image", HasSourceImage = true, VideoStartImageRoute = witness },
+                new MediaJobRecord { Id = "text-only" }, new MediaJobRecord { Id = "older", HasSourceImage = true }]);
+            var saved = new MediaJobStore(directory).Load().ToDictionary(job => job.Id);
+            var recovered = saved["start-image"];
+            var admitted = QueuedVideoRouteObservation.RequireRecoveryReview(recovered.HasSourceImage, recovered.VideoStartImageRoute);
+            Assert.Equal(witness, admitted);
+            Assert.Throws<InvalidDataException>(() => admitted!.RequireSame(
+                QueuedVideoRouteObservation.Capture(Checkpoint(), Family, Plan, MediaContentLanes.Automatic, Build)));
+            Assert.NotNull(admitted!.RuntimeBuild);
+            Assert.Null(QueuedVideoRouteObservation.RequireRecoveryReview(false, saved["text-only"].VideoStartImageRoute));
+            Assert.Throws<InvalidDataException>(() => QueuedVideoRouteObservation.RequireRecoveryReview(true,
+                saved["older"].VideoStartImageRoute));
+            Assert.Throws<InvalidDataException>(() => QueuedVideoRouteObservation.RequireRecoveryReview(false, admitted));
+        }
+        finally
+        {
+            if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Restart_rechecks_the_route_only_for_new_clips_and_keeps_the_existing_loader_guard()
+    {
+        const string relative = "src/PaRuX.Server/ComfyWorkflowRunner.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string runner = File.ReadAllText(Path.Combine(root.FullName, relative));
+        string store = File.ReadAllText(Path.Combine(root.FullName, "src/PaRuX.Server/MediaJobService.cs"));
+        int resume = runner.IndexOf("internal async Task<string> ResumeVideoAfterRestartAsync", StringComparison.Ordinal);
+        int final = runner.IndexOf("return ValidateRecoveredVideoFinalPath(intent.VideoFinalPath);", resume, StringComparison.Ordinal);
+        int remaining = runner.IndexOf("if (paths.Count < intent.VideoClips.Count)", resume, StringComparison.Ordinal);
+        int review = runner.IndexOf("RequireRecoveryReview(intent.HasSourceImage, intent.VideoStartImageRoute)", remaining, StringComparison.Ordinal);
+        int loop = runner.IndexOf("for (int i = paths.Count;", remaining, StringComparison.Ordinal);
+        int upload = runner.IndexOf("string conditioningImage = await UploadImageAsync", loop, StringComparison.Ordinal);
+        int submit = runner.IndexOf("request =>", upload, StringComparison.Ordinal);
+        int end = runner.IndexOf("intent.VideoClips[i].OutputPath", submit, StringComparison.Ordinal);
+        Assert.True(final > resume && remaining > final && review > remaining && loop > review && upload > loop
+            && submit > upload && end > submit);
+        Assert.Contains("effective = ResolveCurrentContinuation();", runner[review..loop]);
+        Assert.Contains("QueuedVideoRouteObservation.Observe(effective, contract, recoveredPlan!)", runner[review..loop]);
+        Assert.Contains("RequireRecoveredRoute();", runner[loop..upload]);
+        Assert.Contains("RequireRecoveredRoute();", runner[submit..end]);
+        Assert.Contains("recoveredRoute?.RequireSubmittedCheckpoint(request);", runner[submit..end]);
+        Assert.Contains("VideoSubmissionModels.RequireSameContinuationLoaders", runner[submit..end]);
+        Assert.Contains("IntentOf(id, owner, type, request, now, storyClip, videoReference?.Route)", store);
+        Assert.Contains("VideoStartImageRoute = intent.VideoStartImageRoute,", store);
+        Assert.Contains("VideoStartImageRoute = record.VideoStartImageRoute,", store);
+        Assert.Contains("entry.Intent.Width = plan.Width;", store);
+        Assert.Contains("entry.Intent.Height = plan.Height;", store);
+        Assert.Contains("entry.Intent.Fps = plan.Fps;", store);
+        Assert.Contains("entry.Intent.VideoRequestedFrames = plan.RequestedFrames;", store);
+    }
+
+    [Fact]
+    public void Restart_rechecks_the_current_model_in_the_original_prompt_context_not_the_frozen_graph_choice()
+    {
+        const string relative = "src/PaRuX.Server/ComfyWorkflowRunner.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string runner = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int resume = runner.IndexOf("internal async Task<string> ResumeVideoAfterRestartAsync", StringComparison.Ordinal);
+        int resolve = runner.IndexOf("MediaCheckpointEffective ResolveCurrentContinuation()", resume, StringComparison.Ordinal);
+        int review = runner.IndexOf("void RequireRecoveredRoute()", resume, StringComparison.Ordinal);
+        int remaining = runner.IndexOf("if (paths.Count < intent.VideoClips.Count)", resume, StringComparison.Ordinal);
+        Assert.True(resolve > resume && review > resolve && remaining > review);
+        Assert.Contains("MediaRoutingContext.Begin(intent.Prompt)", runner[resolve..review]);
+        Assert.Contains("ResolveVideoContinuationCheckpoint(intent.MediaModelId, contract,", runner[resolve..review]);
+        Assert.Contains("MediaJobModelSelection.Resolve(\"video\", id)", runner[resolve..review]);
+        Assert.Contains("MediaCheckpointResolution.ResolveForJob(\"video\")", runner[resolve..review]);
+        Assert.Contains("ResolveCurrentContinuation(), contract, recoveredPlan!", runner[review..remaining]);
     }
 
     private static QueuedVideoRouteObservation Capture(MediaCheckpointEffective effective) =>

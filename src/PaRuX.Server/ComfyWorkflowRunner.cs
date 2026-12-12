@@ -481,6 +481,24 @@ public sealed class ComfyWorkflowRunner
             MediaCheckpointEffective? effective = null;
             RegistryFamily? videoFamily = null;
             VideoSubmissionModels.Checkpoints? continuationLoaders = null;
+            QueuedVideoRouteObservation? recoveredRoute = null;
+            VideoRenderPlan? recoveredPlan = null;
+            MediaCheckpointEffective ResolveCurrentContinuation()
+            {
+                ct.ThrowIfCancellationRequested();
+                // Recreate the same routing context used at queue admission; the refined
+                // video prompt is for generation only and can choose a different route.
+                using var routing = recoveredRoute is null ? null : MediaRoutingContext.Begin(intent.Prompt);
+                return ResolveVideoContinuationCheckpoint(intent.MediaModelId, contract,
+                    id => MediaJobModelSelection.Resolve("video", id),
+                    () => MediaCheckpointResolution.ResolveForJob("video"));
+            }
+            void RequireRecoveredRoute()
+            {
+                if (recoveredRoute is not null)
+                    recoveredRoute.RequireSame(QueuedVideoRouteObservation.Observe(
+                        ResolveCurrentContinuation(), contract, recoveredPlan!));
+            }
             if (paths.Count < intent.VideoClips.Count)
             {
                 // A durable client ID is written before POST; a lost response
@@ -488,10 +506,14 @@ public sealed class ComfyWorkflowRunner
                 // Only recovered output can close that prior attempt.
                 if (intent.VideoClips.Skip(paths.Count).Any(clip => clip.ClientId is not null || clip.PromptId is not null))
                     throw new VideoContinuationAlreadySubmittedException();
+                recoveredRoute = QueuedVideoRouteObservation.RequireRecoveryReview(intent.HasSourceImage, intent.VideoStartImageRoute);
+                if (recoveredRoute is not null)
+                    recoveredPlan = new VideoRenderPlan(intent.Width, intent.Height, intent.Fps, intent.VideoRequestedFrames,
+                        intent.VideoClips.Select(clip => clip.FrameCount).ToArray());
                 continuationLoaders = VideoSubmissionModels.RequireContinuationReceipt(intent.VideoContinuationLoaders, contract);
-                effective = ResolveVideoContinuationCheckpoint(intent.MediaModelId, contract,
-                    id => MediaJobModelSelection.Resolve("video", id),
-                    () => MediaCheckpointResolution.ResolveForJob("video"));
+                effective = ResolveCurrentContinuation();
+                if (recoveredRoute is not null)
+                    recoveredRoute.RequireSame(QueuedVideoRouteObservation.Observe(effective, contract, recoveredPlan!));
                 videoFamily = ResolveVideoRegistryFamily(effective, contract);
             }
             for (int i = paths.Count; i < intent.VideoClips.Count; i++)
@@ -501,6 +523,7 @@ public sealed class ComfyWorkflowRunner
                 await ExtractLastVideoFrameAsync(paths[^1], framePath, ct).ConfigureAwait(false);
                 byte[] frameBytes = await VideoContinuityFrame.ReadAsync(framePath, ct)
                     .ConfigureAwait(false);
+                RequireRecoveredRoute();
                 string conditioningImage = await UploadImageAsync(
                     frameBytes, "parux-continuity-" + Guid.NewGuid().ToString("N") + ".png", ct).ConfigureAwait(false);
                 int clipIndex = i;
@@ -510,7 +533,12 @@ public sealed class ComfyWorkflowRunner
                     intent.VideoClips[i].FrameCount, intent.Steps, intent.Fps, intent.VideoRunId!, clipIndex, conditioningImage);
                 string clipPath = await RunVideoClipAsync(contract, videoFamily!, effective!, clipSettings,
                     ct, clipProgress, clientIds,
-                    request => VideoSubmissionModels.RequireSameContinuationLoaders(request, contract, continuationLoaders!))
+                    request =>
+                    {
+                        RequireRecoveredRoute();
+                        recoveredRoute?.RequireSubmittedCheckpoint(request);
+                        VideoSubmissionModels.RequireSameContinuationLoaders(request, contract, continuationLoaders!);
+                    })
                     .ConfigureAwait(false);
                 intent.VideoClips[i].OutputPath = clipPath;
                 paths.Add(clipPath);

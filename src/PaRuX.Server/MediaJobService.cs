@@ -309,7 +309,7 @@ public sealed class MediaJobService
                 Id = id, Type = type,
                 CreatedUtc = now, UpdatedUtc = now
             },
-            Intent = IntentOf(id, owner, type, request, now, storyClip),
+            Intent = IntentOf(id, owner, type, request, now, storyClip, videoReference?.Route),
             Work = work
         };
         lock (_activityGate)
@@ -707,7 +707,8 @@ public sealed class MediaJobService
     // ---- Durable job state and restart recovery (MediaJobStore, ComfyPromptRecovery) ----
 
     // What was asked, without the source image: that is needed to start a job, never to recover one.
-    private static MediaJobRecord IntentOf(string id, string owner, string type, MediaJobRequest request, DateTime now, StoryCoreClip? storyClip) => new()
+    private static MediaJobRecord IntentOf(string id, string owner, string type, MediaJobRequest request, DateTime now,
+        StoryCoreClip? storyClip, QueuedVideoRouteObservation? videoStartImageRoute) => new()
     {
         Id = id,
         Type = type,
@@ -721,6 +722,7 @@ public sealed class MediaJobService
         MediaModelId = request.MediaModelId,
         HasSourceImage = !string.IsNullOrWhiteSpace(request.SourceImageBase64),
         StoryClip = storyClip,
+        VideoStartImageRoute = videoStartImageRoute,
         Width = MediaGenerationService.NormalizeDimension(request.Width, type == "video" ? 1280 : 1024),
         Height = MediaGenerationService.NormalizeDimension(request.Height, type == "video" ? 720 : 1024),
         DurationSeconds = MediaGenerationService.NormalizeDuration(request.DurationSeconds),
@@ -766,6 +768,7 @@ public sealed class MediaJobService
                 PromptIds = new List<string>(intent.PromptIds),
                 VideoFamilyId = intent.VideoFamilyId,
                 VideoContinuationLoaders = intent.VideoContinuationLoaders,
+                VideoStartImageRoute = intent.VideoStartImageRoute,
                 VideoRunId = intent.VideoRunId,
                 VideoPrompt = intent.VideoPrompt,
                 VideoRequestedFrames = intent.VideoRequestedFrames,
@@ -813,6 +816,7 @@ public sealed class MediaJobService
             PromptIds = new List<string>(record.PromptIds),
             VideoFamilyId = record.VideoFamilyId,
             VideoContinuationLoaders = record.VideoContinuationLoaders,
+            VideoStartImageRoute = record.VideoStartImageRoute,
             VideoRunId = record.VideoRunId,
             VideoPrompt = record.VideoPrompt,
             VideoRequestedFrames = record.VideoRequestedFrames,

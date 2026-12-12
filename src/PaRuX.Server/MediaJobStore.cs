@@ -155,6 +155,9 @@ internal sealed class MediaJobRecord
     // These are not file hashes or a statement about what ComfyUI loaded.
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public VideoSubmissionModels.Checkpoints? VideoContinuationLoaders { get; set; }
+    // Route metadata only: no source image bytes and no claim of native loader identity.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public QueuedVideoRouteObservation? VideoStartImageRoute { get; set; }
     public string? VideoRunId { get; set; }
     public string? VideoPrompt { get; set; }
     public int VideoRequestedFrames { get; set; }

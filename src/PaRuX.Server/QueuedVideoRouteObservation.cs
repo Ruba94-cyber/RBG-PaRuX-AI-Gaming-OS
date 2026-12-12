@@ -9,7 +9,7 @@ namespace PaRuX.Server;
 internal sealed record QueuedVideoRouteObservation(string Lane, string Capability, string? Mode,
     string? ChosenFile, bool UsesOverride, string Family, string Checkpoint, string ResolvedTemplate,
     string StartImageTemplate, string LoaderNode, string LoaderClass, string LoaderInput,
-    bool CheckpointPinned, string? PinnedFile, ComfyBuildIdentity? RuntimeBuild, int Fps,
+    bool CheckpointPinned, string? PinnedFile, ComfyBuildIdentity? RuntimeBuild, int Width, int Height, int Fps,
     int RequestedFrames, string ClipFrames)
 {
     internal static QueuedVideoRouteObservation Observe(MediaCheckpointEffective effective,
@@ -28,7 +28,7 @@ internal sealed record QueuedVideoRouteObservation(string Lane, string Capabilit
             effective.Routing?.UsesOverride ?? false, family.FamilyId, effective.File, effective.TemplateFile,
             family.TemplateFileFor(VideoFamilyContracts.RegistryFamilyOf(family), hasStartImage: true),
             effective.LoaderNode, effective.LoaderClass, effective.LoaderInput, effective.IsCheckpointPinned,
-            effective.PinnedFile, runtime, plan.Fps, plan.RequestedFrames, string.Join(",", plan.ClipFrameCounts));
+            effective.PinnedFile, runtime, plan.Width, plan.Height, plan.Fps, plan.RequestedFrames, string.Join(",", plan.ClipFrameCounts));
     }
 
     internal void RequireSubmittedCheckpoint(JsonObject request)
@@ -38,6 +38,14 @@ internal sealed record QueuedVideoRouteObservation(string Lane, string Capabilit
         if (!string.Equals(Checkpoint, submitted, StringComparison.Ordinal))
             throw new InvalidDataException("The final video workflow did not select the reviewed checkpoint. No clip was submitted.");
     }
+
+    // A legacy review cannot authorize a fresh continuation; already generated outputs can
+    // still be reattached and finalized without rereading the model selection.
+    internal static QueuedVideoRouteObservation? RequireRecoveryReview(bool hasSourceImage,
+        QueuedVideoRouteObservation? saved) => hasSourceImage
+        ? saved ?? throw new InvalidDataException(
+            "The saved start-image route was not recorded. No remaining clips were submitted. Review the start image and start a new job.")
+        : saved is null ? null : throw new InvalidDataException("The saved start-image route does not match the video job.");
 
     internal void RequireSame(QueuedVideoRouteObservation current)
     {
