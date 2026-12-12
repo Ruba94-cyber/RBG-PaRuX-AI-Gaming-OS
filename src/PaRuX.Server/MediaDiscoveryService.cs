@@ -387,12 +387,20 @@ internal sealed class MediaDiscoveryService
             if (ModelNetworkPolicy.IsOffline())
                 return Result("offline_cached", catalog, null, "Offline mode is active; keeping the cached media list.", "offline");
             DateTime now = _utcNow();
-            if (catalog.LastAttemptUtc is { } last && now - last < ManualMinimumInterval)
-                return Result("cooldown", catalog, null, "Media discovery ran moments ago; its list is current.");
+            // The wall clock can move backwards. A pending attempt is evidence of a past
+            // refresh only when its saved UTC timestamp actually precedes this reading.
+            DateTime? observedAttempt = now.Kind == DateTimeKind.Utc
+                && catalog.LastAttemptUtc is { Kind: DateTimeKind.Utc } last && last != default && last <= now
+                ? last : null;
+            if (observedAttempt is { } recent && now - recent < ManualMinimumInterval)
+                return Result("cooldown", catalog, null, "Media discovery ran moments ago.");
             bool needsAccessProof = catalog.LastSuccessUtc is not null && catalog.LastErrorCode is null
                 && !catalog.HasCurrentAccessProof;
-            if (!force && !needsAccessProof && catalog.NextRefreshUtc is { } next && next > now)
-                return Result("cooldown", catalog, null, "Media discovery is up to date; the next automatic check is later.");
+            TimeSpan expectedCooldown = catalog.LastErrorCode is null ? SuccessCooldown : FailureCooldown;
+            if (!force && !needsAccessProof && observedAttempt is { } observed
+                && catalog.NextRefreshUtc is { Kind: DateTimeKind.Utc } next
+                && next > now && next - observed == expectedCooldown)
+                return Result("cooldown", catalog, null, "The next automatic media discovery check is later.");
 
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(TimeSpan.FromMinutes(4));
@@ -524,7 +532,9 @@ internal sealed class MediaDiscoveryService
             bool guidedCutout = tag == CutoutDiscoveryOffer.Pipeline;
             // A stable commit pins bytes, not search-side admission metadata.
             // Reinspect if newly observed rights or an explicit lane signal changed.
-            if (known is not null && known.Revision == repo.Sha && now - known.InspectedUtc < InspectionReuse
+            if (known is not null && known.Revision == repo.Sha
+                && known.InspectedUtc.Kind == DateTimeKind.Utc && known.InspectedUtc != default
+                && known.InspectedUtc <= now && now - known.InspectedUtc < InspectionReuse
                 && ReviewStillMatches(catalog, repo, guidedCutout, known, out var observed))
             {
                 foreach (MediaDiscoveredCandidate c in observed)
