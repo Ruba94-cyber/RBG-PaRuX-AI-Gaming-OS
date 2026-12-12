@@ -187,6 +187,9 @@ def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previ
         result = validate_corporate(report, corporate_zip, revision, cutoff)
         if result["status"] != "PASS":
             return result
+        # A passing, candidate-bound summary already declares this execution.
+        # A missing or mismatched optional wrapper cannot conceal token reuse.
+        lane_tokens[corporate_lane] = report["runId"].rsplit("-", 1)[-1]
         if corporate_wrapper_name is not None:
             wrapper, measured_wrapper_digest = read_report(corporate_wrapper_name, corporate_lane, is_wrapper=True)
             if not corporate_wrapper_matches(wrapper, report, digest, corporate_zip, revision):
@@ -194,7 +197,6 @@ def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previ
                             result["timestampEvidence"])
             wrapper_receipt = "MATCHED SUPPLIED RECEIPT"
             wrapper_sha256 = measured_wrapper_digest
-        lane_tokens[corporate_lane] = report["runId"].rsplit("-", 1)[-1]
         return result
 
     corporate = evaluate(corporate_name, corporate_lane, corporate_zip, check_corporate,

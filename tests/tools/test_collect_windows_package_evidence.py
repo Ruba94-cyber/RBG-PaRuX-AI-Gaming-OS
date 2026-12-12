@@ -165,6 +165,26 @@ class WindowsPackageEvidenceTests(unittest.TestCase):
         self.assertEqual("NOT MATCHED", report["corporateWrapperReceipt"])
         self.assertIsNone(report["corporateWrapperSha256"])
 
+    def test_a_bad_wrapper_cannot_conceal_reuse_by_a_passing_corporate_summary(self):
+        token = "2" * 32
+        self.offline["runId"] = "20200101T120000Z-" + token
+        self.emit("corp.json", self.offline)
+        self.emit("mismatched.json", self.wrapper_receipt() | {"byteIdentity": "FAIL"})
+
+        for wrapper_name in ("missing.json", "mismatched.json"):
+            with self.subTest(wrapper=wrapper_name):
+                code, report = self.run_collector(wrapper=wrapper_name)
+                self.assertEqual(1, code)
+                self.assertEqual("INCONSISTENT", report["collectionStatus"])
+                self.assertEqual("PASS", report["lanes"]["msiClean"]["status"])
+                for key in ("msiUpgrade", "corporateSyntheticPackage"):
+                    self.assertEqual("FAIL", report["lanes"][key]["status"])
+                    self.assertIn("acceptance lanes must be separate Windows runs",
+                                  report["lanes"][key]["reasons"])
+                self.assertEqual("NOT MATCHED", report["corporateWrapperReceipt"])
+                self.assertIsNone(report["corporateWrapperSha256"])
+                self.assertNotIn(token, json.dumps(report))
+
     def test_a_not_run_corporate_report_cannot_disqualify_an_independent_msi_lane(self):
         self.emit("corp.json", self.offline | {"runId": "20200101T120000Z-" + "1" * 32, "status": "NOT RUN"})
         _, report = self.run_collector()
