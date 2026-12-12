@@ -21,7 +21,12 @@ public sealed class CandidateDiscoverSpeedProjectionTests
         WorkloadId = CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadId,
         WorkloadVersion = CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadVersion,
         RecordedUtc = date,
-        Samples = [new() { FinishReason = "stop" }, new() { FinishReason = "stop" }, new() { FinishReason = finish }],
+        Samples =
+        [
+            new() { FinishReason = "stop", GeneratedTokens = 20, DecodeMilliseconds = 20_000 / speed },
+            new() { FinishReason = "stop", GeneratedTokens = 20, DecodeMilliseconds = 20_000 / speed },
+            new() { FinishReason = finish, GeneratedTokens = 20, DecodeMilliseconds = 20_000 / speed }
+        ],
         Metrics = [new() { Name = CandidatePerformanceMetric.DecodeTokensPerSecondId,
             Unit = CandidatePerformanceMetric.TokensPerSecondUnit, Value = speed }]
     };
@@ -54,6 +59,42 @@ public sealed class CandidateDiscoverSpeedProjectionTests
             [Report(Observed.AddMinutes(-2), "length"), Report(Observed.AddMinutes(-1), speed: 80)], Exact, Observed));
         Assert.Equal("measured", recent.Status);
         Assert.Equal(80d, recent.DecodeTokensPerSecond);
+    }
+
+    [Theory]
+    [InlineData(0.00000005)]
+    [InlineData(-0.00000005)]
+    public void Measured_display_uses_weighted_repetitions_not_tolerated_saved_drift(double drift)
+    {
+        var latest = Report(Observed.AddMinutes(-1), speed: 80 + drift);
+        int[] tokens = [10, 20, 50];
+        double[] durations = [100, 100, 800];
+        for (int i = 0; i < latest.Samples.Count; i++)
+        {
+            latest.Samples[i].GeneratedTokens = tokens[i];
+            latest.Samples[i].DecodeMilliseconds = durations[i];
+        }
+
+        var measured = Assert.IsType<CandidateDecodeSpeedObservation>(CandidateEvidenceService.ProjectVerifiedDecodeSpeed(
+            [Report(Observed.AddMinutes(-2)), latest], Exact, Observed));
+        Assert.Equal("measured", measured.Status);
+        Assert.Equal(80d, measured.DecodeTokensPerSecond);
+        Assert.Equal(Observed, measured.VerifiedUtc);
+    }
+
+    [Theory]
+    [InlineData(0, 100)]
+    [InlineData(20, 0)]
+    [InlineData(20, -100)]
+    [InlineData(20, double.PositiveInfinity)]
+    [InlineData(20, double.NaN)]
+    public void Invalid_latest_sample_accounting_is_not_a_capped_or_older_rate(int tokens, double milliseconds)
+    {
+        var latest = Report(Observed.AddMinutes(-1), finish: "length");
+        latest.Samples[1].GeneratedTokens = tokens;
+        latest.Samples[1].DecodeMilliseconds = milliseconds;
+        Assert.Null(CandidateEvidenceService.ProjectVerifiedDecodeSpeed(
+            [Report(Observed.AddMinutes(-2)), latest], Exact, Observed));
     }
 
     [Theory]

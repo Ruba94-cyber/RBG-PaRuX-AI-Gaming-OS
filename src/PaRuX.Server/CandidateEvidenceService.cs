@@ -219,8 +219,16 @@ internal sealed partial class CandidateEvidenceService
             item.Name == CandidatePerformanceMetric.DecodeTokensPerSecondId
             && item.Unit == CandidatePerformanceMetric.TokensPerSecondUnit);
         if (decode is null || !double.IsFinite(decode.Value) || decode.Value <= 0) return null;
+        // The ledger validates the serialized aggregate within a numeric tolerance.
+        // Show the weighted rate from the same admitted repetitions, not that tolerated drift.
+        if (latest.Samples.Any(sample => sample.GeneratedTokens <= 0
+            || !double.IsFinite(sample.DecodeMilliseconds) || sample.DecodeMilliseconds <= 0)) return null;
+        double decodeMilliseconds = latest.Samples.Sum(sample => sample.DecodeMilliseconds);
+        if (!double.IsFinite(decodeMilliseconds)) return null;
+        double rate = 1000d * latest.Samples.Sum(sample => (long)sample.GeneratedTokens) / decodeMilliseconds;
+        if (!double.IsFinite(rate) || rate <= 0) return null;
         bool censored = latest.Samples.Any(sample => sample.FinishReason == "length");
-        return new(identity.CandidateKey, censored ? null : decode.Value,
+        return new(identity.CandidateKey, censored ? null : rate,
             latest.RecordedUtc, latest.WorkloadId, latest.WorkloadVersion,
             identity.ManagedFileName, new(identity.LocalSha256, identity.SizeBytes), observed);
     }
