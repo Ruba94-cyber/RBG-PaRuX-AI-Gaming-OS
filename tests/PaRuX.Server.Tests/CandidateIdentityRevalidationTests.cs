@@ -83,6 +83,97 @@ public sealed class CandidateIdentityRevalidationTests : IDisposable
         Assert.Equal(proof.Challenger.Identity.ManagedFileName, restoredRoute.ManagedFileName);
     }
 
+    [Theory]
+    [InlineData("gaming", "gaming_active", false)]
+    [InlineData("gaming", "gaming_active", true)]
+    [InlineData("manual", "manual_pin_scoped", false)]
+    [InlineData("manual", "manual_pin_scoped", true)]
+    [InlineData("policy", "recommendation_policy_changed", false)]
+    [InlineData("policy", "recommendation_policy_changed", true)]
+    [InlineData("withdrawn", "recommendation_changed_during_identity_check", false)]
+    [InlineData("withdrawn", "recommendation_changed_during_identity_check", true)]
+    [InlineData("repromoted", "recommendation_changed_during_identity_check", false)]
+    [InlineData("repromoted", "recommendation_changed_during_identity_check", true)]
+    public async Task Held_identity_probe_cannot_return_retired_recommendation_or_write_passive_offer(
+        string change, string expected, bool identityChanged)
+    {
+        CandidateUtilityComparisonProof proof = Proof();
+        var store = new CandidateRecommendationStore(_state);
+        bool gaming = false, policy = true;
+        SeedActive(proof);
+        string path = Path.Combine(_state, CandidateRecommendationStore.FileName);
+        // Keep the synthetic documents the same length even if the serializer
+        // emits different numbers of fractional digits for their timestamps.
+        const int matchedLength = 16_384;
+        if (change == "repromoted") PadDocument(path, matchedLength);
+        DateTime stamp = File.GetLastWriteTimeUtc(path);
+        var held = new TaskCompletionSource<CandidateRecommendationEvaluationIdentity?>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var consult = new RecommendationRouteConsult(_state, _ => policy, () => gaming, _root,
+            (_, _) => held.Task);
+
+        Task<(RecommendedRoute? Route, string? SkipReason)> pending = consult.ConsultAsync();
+        Assert.False(pending.IsCompleted);
+
+        switch (change)
+        {
+            case "gaming": gaming = true; break;
+            case "policy": policy = false; break;
+            case "manual":
+                CapabilityRoutingPreferenceStore.Set("standard", "balanced", new SetScopedRoutingOverrideRequest
+                {
+                    Mode = "prefer", CandidateKey = new string('a', 64), Revision = new string('b', 40),
+                    ManagedFileName = "owner.gguf"
+                }, _root);
+                break;
+            default:
+                Assert.True(store.WithdrawActive(store.Load().Generation, () => null, CancellationToken.None).IsCommitted);
+                if (change == "repromoted")
+                {
+                    SeedActive(proof, store.Load().Generation);
+                    PadDocument(path, matchedLength);
+                    File.SetLastWriteTimeUtc(path, stamp);
+                    Assert.Equal(matchedLength, new FileInfo(path).Length);
+                    Assert.Equal(stamp, File.GetLastWriteTimeUtc(path));
+                }
+                break;
+        }
+
+        var identity = CandidateRecommendationEvaluationIdentity.From(proof.QualityEnvironment);
+        held.SetResult(identityChanged
+            ? identity with { HardwareFingerprint = Fingerprint(EvaluationHardwareFingerprint.CurrentPrefix, 'e') }
+            : identity);
+
+        (RecommendedRoute? route, string? reason) = await pending;
+        Assert.Null(route);
+        Assert.Equal(expected, reason);
+        Assert.False(Directory.Exists(Path.Combine(_state, CandidateIdentityRevalidationRequestStore.DirectoryName)));
+
+        static void PadDocument(string path, int length)
+        {
+            long currentLength = new FileInfo(path).Length;
+            Assert.True(currentLength <= length);
+            File.AppendAllText(path, new string(' ', length - (int)currentLength));
+        }
+    }
+
+    [Fact]
+    public async Task Caller_cancellation_after_a_noncooperative_identity_probe_cannot_publish_route()
+    {
+        CandidateUtilityComparisonProof proof = Proof();
+        SeedActive(proof);
+        var held = new TaskCompletionSource<CandidateRecommendationEvaluationIdentity?>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var consult = new RecommendationRouteConsult(_state, _ => true, () => false, _root, (_, _) => held.Task);
+        using var cts = new CancellationTokenSource();
+        Task<(RecommendedRoute? Route, string? SkipReason)> pending = consult.ConsultAsync(cts.Token);
+        Assert.False(pending.IsCompleted);
+        cts.Cancel();
+        held.SetResult(CandidateRecommendationEvaluationIdentity.From(proof.QualityEnvironment));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending);
+        Assert.False(Directory.Exists(Path.Combine(_state, CandidateIdentityRevalidationRequestStore.DirectoryName)));
+    }
+
     [Fact]
     public async Task Router_uses_ordinary_ranker_and_does_not_load_stale_active_winner()
     {
@@ -120,7 +211,7 @@ public sealed class CandidateIdentityRevalidationTests : IDisposable
         new(_state, _ => true, () => false, _root,
             (_, _) => Task.FromResult<CandidateRecommendationEvaluationIdentity?>(current()));
 
-    private void SeedActive(CandidateUtilityComparisonProof proof)
+    private void SeedActive(CandidateUtilityComparisonProof proof, long generation = 0)
     {
         var store = new CandidateRecommendationStore(_state);
         CandidateLaunchAdmission Admission(CandidateProofSide side) => new(RecFx.ActualConfig, "text-cuda",
@@ -131,8 +222,8 @@ public sealed class CandidateIdentityRevalidationTests : IDisposable
                 System.Collections.Immutable.ImmutableArray<string>.Empty, RecFx.ActualConfig, RecFx.PathOf(side)),
             (_, _) => true, _ => true, () => true);
         Guid transaction = Guid.NewGuid();
-        Assert.True(store.TryBeginPending(0, transaction, proof, Admission(proof.Incumbent), Checks(proof.Incumbent)));
-        Assert.True(store.TryCommitPending(1, transaction, Admission(proof.Challenger), Checks(proof.Challenger)));
+        Assert.True(store.TryBeginPending(generation, transaction, proof, Admission(proof.Incumbent), Checks(proof.Incumbent)));
+        Assert.True(store.TryCommitPending(generation + 1, transaction, Admission(proof.Challenger), Checks(proof.Challenger)));
     }
 
     private static CandidateUtilityComparisonProof Proof()

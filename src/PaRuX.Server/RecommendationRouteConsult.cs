@@ -8,7 +8,7 @@ internal sealed record RecommendedRoute(string CandidateKey, string Revision, st
 /// <summary>
 /// Cheap, synchronous routing-time lookup of the Active recommendation for Chat / Standard / Balanced.
 /// Cost model on the ordinary chat route: with no recommendation it is ONE file-metadata probe (no JSON, no ledger,
-/// no model bytes). With a record it re-parses the small document only when the file changed, then applies
+/// no model bytes). With a record it caches the initial small document by file metadata and re-reads after an asynchronous identity probe, then applies
 /// precedence: a Pending transition, any user pin (role override, Manual chat, scoped Force/Prefer, unreadable
 /// state), a changed policy or a Gaming marker all mean "no recommendation" and the ordinary ranker runs. Exact
 /// byte/provenance admission is NOT done here; the router's fresh-exact load does it (and hashes only on a swap).
@@ -45,13 +45,13 @@ internal sealed class RecommendationRouteConsult
     internal (RecommendedRoute? Route, string? SkipReason) Consult()
     {
         if (_currentIdentity is not null) return ConsultAsync().GetAwaiter().GetResult();
-        (CandidateUtilityComparisonProof? proof, string? reason) = ConsultActiveProof();
+        (CandidateUtilityComparisonProof? proof, _, string? reason) = ConsultActiveProof();
         return proof is null ? (null, reason) : (ToRoute(proof), null);
     }
 
     internal async Task<(RecommendedRoute? Route, string? SkipReason)> ConsultAsync(CancellationToken cancellationToken = default)
     {
-        (CandidateUtilityComparisonProof? proof, string? reason) = ConsultActiveProof();
+        (CandidateUtilityComparisonProof? proof, long generation, string? reason) = ConsultActiveProof();
         if (proof is null) return (null, reason);
         if (_currentIdentity is null) return (ToRoute(proof), null);
 
@@ -72,6 +72,13 @@ internal sealed class RecommendationRouteConsult
         {
             return (null, "active_identity_unavailable");
         }
+        cancellationToken.ThrowIfCancellationRequested();
+        // The slow host observation supplies evidence for the original comparison only. Recheck
+        // precedence and the durable generation before using it or leaving a passive offer for it.
+        // Equal file length and timestamp do not prove that the atomic store replacement did not run.
+        (CandidateUtilityComparisonProof? latest, long latestGeneration, string? latestReason) = ConsultActiveProof(readFresh: true);
+        if (latest is null || latestGeneration != generation || latest.ProofSha256 != proof.ProofSha256)
+            return (null, latestReason ?? "recommendation_changed_during_identity_check");
         if (current is not { IsValid: true }) return (null, "active_identity_unavailable");
         if (previous != current)
         {
@@ -91,14 +98,14 @@ internal sealed class RecommendationRouteConsult
         return (ToRoute(proof), null);
     }
 
-    private (CandidateUtilityComparisonProof? Proof, string? SkipReason) ConsultActiveProof()
+    private (CandidateUtilityComparisonProof? Proof, long Generation, string? SkipReason) ConsultActiveProof(bool readFresh = false)
     {
         FileInfo info = new(_path);
-        if (!info.Exists) return (null, null);
+        if (!info.Exists) return (null, 0, null);
         CandidateRecommendationSnapshot? snapshot;
         lock (_gate)
         {
-            if (_cache is not { } cached || cached.Stamp != info.LastWriteTimeUtc || cached.Length != info.Length)
+            if (readFresh || _cache is not { } cached || cached.Stamp != info.LastWriteTimeUtc || cached.Length != info.Length)
             {
                 try
                 {
@@ -109,28 +116,28 @@ internal sealed class RecommendationRouteConsult
                 catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
                 {
                     _cache = null; // retry next time; an unreadable record never selects anything
-                    return (null, "recommendation_store_unreadable");
+                    return (null, 0, "recommendation_store_unreadable");
                 }
             }
             else snapshot = cached.Snapshot;
         }
-        if (snapshot is null) return (null, "recommendation_store_unreadable");
-        if (snapshot.Pending is not null) return (null, "recommendation_transition_pending");
-        if (snapshot.Active is not { } active) return (null, null);
+        if (snapshot is null) return (null, 0, "recommendation_store_unreadable");
+        if (snapshot.Pending is not null) return (null, 0, "recommendation_transition_pending");
+        if (snapshot.Active is not { } active) return (null, 0, null);
         CandidateUtilityComparisonProof proof = active.Proof;
         if (!CandidateEvaluationProfileCatalog.IsCurrentGeneralChatProof(proof))
-            return (null, "policy_requires_current_quality_evidence");
+            return (null, 0, "policy_requires_current_quality_evidence");
         if (proof.RouteRole != CandidateGeneralChatQualitySuite.RouteRole
             || proof.AutoProfile != CandidateGeneralChatQualitySuite.AutoProfile)
-            return (null, "recommendation_scope_mismatch");
-        if (_gaming()) return (null, "gaming_active");
+            return (null, 0, "recommendation_scope_mismatch");
+        if (_gaming()) return (null, 0, "gaming_active");
         if (ManualSelectionGate.GetUserPinReason(proof.RouteRole, proof.AutoProfile, _pinRoot) is { } pin)
-            return (null, pin);
+            return (null, 0, pin);
         // User-owned and legacy role overrides remain authoritative; an auto-assigned starter
         // override must not silently disable an explicitly promoted verified recommendation.
-        if (LocalAiPaths.UserRoleOverridePinReason(proof.RouteRole) is not null) return (null, "manual_pin_role_override");
-        if (!_policyCurrent(proof)) return (null, "recommendation_policy_changed");
-        return (proof, null);
+        if (LocalAiPaths.UserRoleOverridePinReason(proof.RouteRole) is not null) return (null, 0, "manual_pin_role_override");
+        if (!_policyCurrent(proof)) return (null, 0, "recommendation_policy_changed");
+        return (proof, snapshot.Generation, null);
     }
 
     private static RecommendedRoute ToRoute(CandidateUtilityComparisonProof proof)
