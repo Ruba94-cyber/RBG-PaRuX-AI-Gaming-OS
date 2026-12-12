@@ -467,6 +467,18 @@ namespace PaRuX.Views
             AutomationProperties.SetHelpText(filter, GameUi.T(
                 "Search added or removed lines in this verified snapshot. Matching blocks keep their context.",
                 "Cerca nelle righe aggiunte o rimosse di questa istantanea verificata. I blocchi corrispondenti mantengono il contesto."));
+            var sideFilter = new ComboBox
+            {
+                Header = GameUi.T("Changed lines to match", "Righe modificate da cercare")
+            };
+            sideFilter.Items.Add(GameUi.T("Added or removed", "Aggiunte o rimosse"));
+            sideFilter.Items.Add(GameUi.T("Added only", "Solo aggiunte"));
+            sideFilter.Items.Add(GameUi.T("Removed only", "Solo rimosse"));
+            sideFilter.SelectedIndex = 0;
+            AutomationProperties.SetAutomationId(sideFilter, "Chat_CodingTask_FindingDiffSide");
+            AutomationProperties.SetHelpText(sideFilter, GameUi.T(
+                "Filters whole blocks without hiding their other lines or changing the review.",
+                "Filtra blocchi interi senza nascondere le altre righe o modificare la revisione."));
             var lineFilter = new CheckBox
             {
                 Content = new TextBlock
@@ -489,6 +501,7 @@ namespace PaRuX.Views
             AutomationProperties.SetLiveSetting(filterStatus, AutomationLiveSetting.Polite);
             AutomationProperties.SetAutomationId(filterStatus, "Chat_CodingTask_FindingDiffFilterStatus");
             text.Children.Add(filter);
+            text.Children.Add(sideFilter);
             text.Children.Add(lineFilter);
             text.Children.Add(clearFilter);
             text.Children.Add(filterStatus);
@@ -526,15 +539,22 @@ namespace PaRuX.Views
                 if (!isCurrent()) return;
                 int visibleCount = 0;
                 bool onlyReportedLines = lineFilter.IsChecked == true;
+                var side = sideFilter.SelectedIndex switch
+                {
+                    1 => CodingHunkReviewPlanner.ChangedSide.Additions,
+                    2 => CodingHunkReviewPlanner.ChangedSide.Removals,
+                    _ => CodingHunkReviewPlanner.ChangedSide.Both
+                };
                 foreach (var (hunk, block, coversReportedLines) in rows)
                 {
                     bool visible = (!onlyReportedLines || coversReportedLines)
-                        && CodingHunkReviewPlanner.MatchesChangedText(hunk, filter.Text);
+                        && CodingHunkReviewPlanner.MatchesChangedText(hunk, filter.Text, side);
                     block.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
                     if (visible) visibleCount++;
                 }
                 diffScroll.ChangeView(null, 0, null, true);
-                clearFilter.IsEnabled = onlyReportedLines || filter.Text.Length != 0;
+                clearFilter.IsEnabled = onlyReportedLines || filter.Text.Length != 0
+                    || side != CodingHunkReviewPlanner.ChangedSide.Both;
                 filterStatus.Visibility = clearFilter.IsEnabled ? Visibility.Visible : Visibility.Collapsed;
                 filterStatus.Text = visibleCount == 0
                     ? GameUi.T("No blocks in this snapshot match the selected filters. Clear the filters to see all blocks.",
@@ -543,12 +563,14 @@ namespace PaRuX.Views
                         $"Mostrati {visibleCount} blocchi su {rows.Count} nell’istantanea verificata.");
             }
             filter.TextChanged += (_, _) => ApplyFindingDiffFilters();
+            sideFilter.SelectionChanged += (_, _) => ApplyFindingDiffFilters();
             lineFilter.Checked += (_, _) => ApplyFindingDiffFilters();
             lineFilter.Unchecked += (_, _) => ApplyFindingDiffFilters();
             clearFilter.Click += (_, _) =>
             {
                 if (!isCurrent()) return;
                 lineFilter.IsChecked = false;
+                sideFilter.SelectedIndex = 0;
                 filter.Text = string.Empty;
                 filter.Focus(FocusState.Programmatic);
             };

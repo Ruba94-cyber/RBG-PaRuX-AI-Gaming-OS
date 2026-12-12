@@ -180,6 +180,37 @@ public sealed class CodingPublishedFindingDiffTests
         Assert.Contains("contextOnly", hunk.Body);
     }
 
+    [Theory]
+    [InlineData(0, "added", true)]
+    [InlineData(1, "added", true)]
+    [InlineData(1, "removed", false)]
+    [InlineData(2, "added", false)]
+    [InlineData(2, "rEmOvEd", true)]
+    [InlineData(2, "contextOnly", false)]
+    [InlineData(1, "", true)]
+    [InlineData(2, " ", true)]
+    [InlineData(9, "", false)]
+    public void Direction_and_literal_query_apply_to_the_same_changed_line(int side, string query, bool expected)
+    {
+        var hunk = new CodingHunkReviewPlanner.PickerHunkText("@@ -9,2 +9,2 @@",
+            " contextOnly\n-removed\n+added");
+        Assert.Equal(expected, CodingHunkReviewPlanner.MatchesChangedText(hunk, query, (CodingHunkReviewPlanner.ChangedSide)side));
+        Assert.Contains("contextOnly", hunk.Body);
+    }
+
+    [Fact]
+    public void Direction_without_text_requires_a_change_on_the_selected_side()
+    {
+        var onlyRemoved = new CodingHunkReviewPlanner.PickerHunkText("@@ -9 +9,0 @@", "-old");
+        var onlyAdded = new CodingHunkReviewPlanner.PickerHunkText("@@ -9,0 +9 @@", "+new");
+        var both = new CodingHunkReviewPlanner.PickerHunkText("@@ -9 +9 @@", "-old\n+new");
+        var items = new[] { onlyRemoved, onlyAdded, both };
+        Assert.Equal(new[] { onlyAdded, both }, items.Where(h => CodingHunkReviewPlanner.MatchesChangedText(
+            h, "", CodingHunkReviewPlanner.ChangedSide.Additions)).ToArray());
+        Assert.Equal(new[] { onlyRemoved, both }, items.Where(h => CodingHunkReviewPlanner.MatchesChangedText(
+            h, null, CodingHunkReviewPlanner.ChangedSide.Removals)).ToArray());
+    }
+
     [Fact]
     public void Filtering_keeps_original_hunk_order_and_context_and_clear_restores_all()
     {
@@ -226,7 +257,9 @@ public sealed class CodingPublishedFindingDiffTests
         string filter = view[start..end];
         Assert.Contains("if (!isCurrent()) return;", filter);
         Assert.Contains("(!onlyReportedLines || coversReportedLines)", filter);
-        Assert.Contains("MatchesChangedText(hunk, filter.Text)", filter);
+        Assert.Contains("MatchesChangedText(hunk, filter.Text, side)", filter);
+        Assert.Contains("sideFilter.SelectionChanged += (_, _) => ApplyFindingDiffFilters();", filter);
+        Assert.Contains("sideFilter.SelectedIndex = 0;", filter);
         Assert.Contains("lineFilter.Checked += (_, _) => ApplyFindingDiffFilters();", filter);
         Assert.Contains("lineFilter.IsChecked = false;", filter);
         Assert.Contains("finding.CoversReportedLines(repeated.Hunks[i])", view[admission..start]);

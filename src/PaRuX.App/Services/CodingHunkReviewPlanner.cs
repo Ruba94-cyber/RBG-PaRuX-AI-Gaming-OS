@@ -268,14 +268,17 @@ namespace PaRuX.Services
 
         internal const int MaximumChangedTextFilterLength = 120;
 
-        /// <summary>Search only visible added/deleted text, never header or context lines.</summary>
-        internal static bool MatchesChangedText(PickerHunkText hunk, string? query)
+        internal enum ChangedSide { Both, Additions, Removals }
+
+        /// <summary>Search only the requested visible changed lines, never header or context.</summary>
+        internal static bool MatchesChangedText(PickerHunkText hunk, string? query, ChangedSide side = ChangedSide.Both)
         {
-            if (string.IsNullOrEmpty(query)) return true;
-            if (query.Length > MaximumChangedTextFilterLength
-                || query.Any(ch => char.IsControl(ch) || ch is '\u2028' or '\u2029'))
+            if (side is not (ChangedSide.Both or ChangedSide.Additions or ChangedSide.Removals)) return false;
+            if (query is not null && (query.Length > MaximumChangedTextFilterLength
+                || query.Any(ch => char.IsControl(ch) || ch is '\u2028' or '\u2029')))
                 return false;
-            if (string.IsNullOrWhiteSpace(query)) return true;
+            bool unrestrictedText = string.IsNullOrWhiteSpace(query);
+            if (unrestrictedText && side == ChangedSide.Both) return true;
 
             ReadOnlySpan<char> remaining = hunk.Body.AsSpan();
             while (!remaining.IsEmpty)
@@ -283,8 +286,9 @@ namespace PaRuX.Services
                 int newline = remaining.IndexOf('\n');
                 ReadOnlySpan<char> line = newline < 0 ? remaining : remaining[..newline];
                 remaining = newline < 0 ? default : remaining[(newline + 1)..];
-                if (!line.IsEmpty && line[0] is ('+' or '-')
-                    && line[1..].Contains(query.AsSpan(), StringComparison.OrdinalIgnoreCase)) return true;
+                if (!line.IsEmpty && ((line[0] == '+' && side != ChangedSide.Removals)
+                    || (line[0] == '-' && side != ChangedSide.Additions))
+                    && (unrestrictedText || line[1..].Contains(query.AsSpan(), StringComparison.OrdinalIgnoreCase))) return true;
             }
             return false;
         }
