@@ -468,10 +468,36 @@ class WindowsPackageEvidenceTests(unittest.TestCase):
         code, report = self.run_collector(**{"msi-upgrade": "clean.json"})
         self.assertEqual(1, code)
         self.assertEqual("FAIL", report["lanes"]["msiUpgrade"]["status"])
+        self.assertEqual("FAIL", report["lanes"]["msiClean"]["status"])
+        self.assertEqual("PASS", report["lanes"]["corporateSyntheticPackage"]["status"])
         self.emit("clean.json", self.clean | {"statePreservation": "UNCONFIRMED"})
         code, report = self.run_collector()
         self.assertEqual(1, code)
         self.assertEqual("FAIL", report["lanes"]["msiClean"]["status"])
+
+    def test_hard_link_report_alias_cannot_qualify_the_first_claim_either(self):
+        os.link(self.root / "clean.json", self.root / "copy.json")
+        code, report = self.run_collector(**{"msi-upgrade": "copy.json"})
+        self.assertEqual(1, code)
+        self.assertEqual("INCONSISTENT", report["collectionStatus"])
+        for key in ("msiClean", "msiUpgrade"):
+            result = report["lanes"][key]
+            self.assertEqual("FAIL", result["status"])
+            self.assertIn("one report file was supplied for multiple acceptance claims", result["reasons"])
+            self.assertNotIn("reportSha256", result)
+            self.assertEqual("NOT AVAILABLE", result["timestampEvidence"])
+        self.assertEqual("PASS", report["lanes"]["corporateSyntheticPackage"]["status"])
+
+    def test_wrapper_alias_revokes_earlier_msi_claim_but_not_independent_upgrade(self):
+        os.link(self.root / "clean.json", self.root / "wrapper.json")
+        code, report = self.run_collector(wrapper="wrapper.json")
+        self.assertEqual(1, code)
+        for key in ("msiClean", "corporateSyntheticPackage"):
+            self.assertEqual("FAIL", report["lanes"][key]["status"])
+            self.assertNotIn("reportSha256", report["lanes"][key])
+        self.assertEqual("PASS", report["lanes"]["msiUpgrade"]["status"])
+        self.assertEqual("NOT MATCHED", report["corporateWrapperReceipt"])
+        self.assertIsNone(report["corporateWrapperSha256"])
 
     def test_upgrade_must_have_a_strict_product_version_increase(self):
         for pair in (None, {"currentProductVersion": "4.10.0", "previousProductVersion": "4.10.0",

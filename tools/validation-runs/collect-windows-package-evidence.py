@@ -128,7 +128,8 @@ def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previ
     eligible = {entry["distribution"]: checked_input(entry) for entry in inventory["artifacts"]}
     current = eligible["windows-msi"]
     corporate_zip = eligible["corporate-portable"]
-    seen_paths, seen_ids = set(), set()
+    claims_by_path, claims_by_id = {}, {}
+    reused_claims = set()
     observations = []
     lane_tokens = {}
 
@@ -136,10 +137,15 @@ def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previ
         selected = INVENTORY["relative_file"](root, name, ".json")
         _, digest, stamp, raw = INVENTORY["measure"](selected, INVENTORY["MAX_JSON"], collect=True)
         path_key, identity = name.casefold(), stamp[:2]
-        if path_key in seen_paths or identity in seen_ids:
-            raise ValueError("report reused across incompatible acceptance lanes")
-        seen_paths.add(path_key)
-        seen_ids.add(identity)
+        path_claims = claims_by_path.setdefault(path_key, set())
+        identity_claims = claims_by_id.setdefault(identity, set())
+        conflict = bool(path_claims or identity_claims)
+        if conflict:
+            reused_claims.update(path_claims | identity_claims | {lane_key})
+        path_claims.add(lane_key)
+        identity_claims.add(lane_key)
+        if conflict:
+            raise ValueError("report reused across incompatible acceptance claims")
         result = INVENTORY["decode_json"](raw)
         if not isinstance(result, dict):
             raise ValueError("report is not a JSON object")
@@ -208,6 +214,19 @@ def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previ
             lanes[key]["status"] = "FAIL"
             lanes[key]["reasons"].append(reason)
         if corporate_lane in keys and corporate_wrapper_name is not None:
+            wrapper_receipt = "NOT MATCHED"
+            wrapper_sha256 = None
+
+    # Path aliases and hard links disqualify each affected claim, including
+    # the first reader. Otherwise argument order can leave a shared file
+    # presented as independent evidence for one of the selected lanes.
+    for key in sorted(reused_claims):
+        result = lanes[key]
+        result["status"] = "FAIL"
+        result["reasons"].append("one report file was supplied for multiple acceptance claims")
+        result["timestampEvidence"] = "NOT AVAILABLE"
+        result.pop("reportSha256", None)
+        if key == corporate_lane and corporate_wrapper_name is not None:
             wrapper_receipt = "NOT MATCHED"
             wrapper_sha256 = None
 
