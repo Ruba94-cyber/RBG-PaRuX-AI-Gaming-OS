@@ -22,7 +22,7 @@ public sealed class MediaIdleReleaseService
 
     public sealed record IdleReleaseStatus(string State, string Message, DateTime? AtUtc,
         bool? CachedModelsReleased = null, bool? AssistantUnloaded = null,
-        Guid ObservationScope = default, long? Cycle = null);
+        Guid ObservationScope = default, long? Cycle = null, bool? ImageCycle = null);
 
     internal sealed record Hooks(
         Func<bool> GamingActive,
@@ -40,6 +40,7 @@ public sealed class MediaIdleReleaseService
     private CancellationTokenSource? _timer;
     private Task _running = Task.CompletedTask;
     private long _lastJobTransition;
+    private string? _busyOwner;
 
     public MediaIdleReleaseService(LocalRuntimeService runtime, LocalAiProcessManager process)
         : this(new Hooks(
@@ -78,18 +79,21 @@ public sealed class MediaIdleReleaseService
             // transitions. An out-of-order callback may arm cleanup, but cannot certify
             // a cycle whose matching start this observer never saw.
             long? cycle = acquired ? transition :
-                _status.State == "busy" && _status.Cycle == transition - 1 ? _status.Cycle : null;
+                _status.State == "busy" && _status.Cycle == transition - 1 &&
+                string.Equals(_busyOwner, owner, StringComparison.Ordinal) ? _status.Cycle : null;
+            bool? imageCycle = cycle.HasValue ? owner == "media:image" : null;
+            _busyOwner = acquired ? owner : null;
             _lastJobTransition = transition;
             CancelTimerUnderLock();
             if (acquired)
             {
-                _status = new IdleReleaseStatus("busy", "A media job is running.", _hooks.UtcNow(), ObservationScope: _observationScope, Cycle: cycle);
+                _status = new IdleReleaseStatus("busy", "A media job is running.", _hooks.UtcNow(), ObservationScope: _observationScope, Cycle: cycle, ImageCycle: imageCycle);
                 return;
             }
 
             var timer = new CancellationTokenSource();
             _timer = timer;
-            _status = new IdleReleaseStatus("armed", "Cached media models and the media assistant are released after " + (int)_hooks.IdleExpiry.TotalMinutes + " idle minutes.", _hooks.UtcNow(), ObservationScope: _observationScope, Cycle: cycle);
+            _status = new IdleReleaseStatus("armed", "Cached media models and the media assistant are released after " + (int)_hooks.IdleExpiry.TotalMinutes + " idle minutes.", _hooks.UtcNow(), ObservationScope: _observationScope, Cycle: cycle, ImageCycle: imageCycle);
             _running = Task.Run(() => RunAsync(timer, transition));
         }
     }
@@ -128,7 +132,7 @@ public sealed class MediaIdleReleaseService
         {
             if (!ReferenceEquals(_timer, timer)) return;
             _status = new IdleReleaseStatus(state, message, _hooks.UtcNow(), cachedModelsReleased, assistantUnloaded,
-                _observationScope, _status.Cycle);
+                _observationScope, _status.Cycle, _status.ImageCycle);
         }
         Trace.TraceInformation("Media idle release: " + state + " - " + message);
     }

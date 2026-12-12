@@ -107,6 +107,36 @@ public sealed class MediaIdleReleaseServiceTests
         Assert.Equal(next.ObservationScope, released.ObservationScope);
     }
 
+    [Theory]
+    [InlineData("media:image", "media:image", true)]
+    [InlineData("media:video", "media:video", false)]
+    [InlineData("music-generate", "music-generate", false)]
+    [InlineData("media:image", "media:video", null)]
+    public async Task Image_evidence_requires_a_matched_exact_image_owner(string started, string ended, bool? isImage)
+    {
+        var rig = new Rig { AssistantResult = true };
+        Assert.Null(rig.Service.Snapshot().ImageCycle);
+        rig.Service.OnLeaseChanged(started, acquired: true, transition: 1);
+        Assert.Equal(started == "media:image", rig.Service.Snapshot().ImageCycle);
+        rig.Service.OnLeaseChanged(ended, acquired: false, transition: 2);
+        Assert.Equal(isImage, rig.Service.Snapshot().ImageCycle);
+        if (isImage is null) Assert.Null(rig.Service.Snapshot().Cycle);
+        rig.Service.CancelPending();
+        await rig.Service.WhenIdleForTests();
+    }
+
+    [Fact]
+    public async Task Exact_image_evidence_flows_to_the_terminal_receipt()
+    {
+        var rig = new Rig { AssistantResult = true };
+        (await rig.Coordinator.AcquireAsync("media:image", CancellationToken.None)).Dispose();
+        Assert.True(rig.Service.Snapshot().ImageCycle);
+        (await rig.WaitForDelayAsync(0)).SetResult();
+        await rig.Service.WhenIdleForTests();
+        Assert.Equal("released", rig.Service.Snapshot().State);
+        Assert.True(rig.Service.Snapshot().ImageCycle);
+    }
+
     [Fact]
     public void The_initial_owner_observation_serializes_the_scope_and_nullable_cycle()
     {

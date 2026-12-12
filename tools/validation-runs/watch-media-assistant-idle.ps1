@@ -104,10 +104,16 @@ function Test-SameIdleCycle($expected, $observed, [switch]$AllowNoCycle) {
     return $expected.cycle -eq $observed.cycle
 }
 
+function Test-ImageIdleCycle($expected, $observed) {
+    return ((Test-SameIdleCycle $expected $observed) -and
+        $expected.imageCycle -is [bool] -and $expected.imageCycle -and
+        $observed.imageCycle -is [bool] -and $observed.imageCycle)
+}
+
 function Get-ObservedBusyPeak([int]$peak, [int]$used, $busyStamp, $before, $after) {
     # Total adapter VRAM, not memory attributed to the assistant or a specific process.
     if ($null -ne $before -and $before.state -ceq 'busy' -and
-        $null -ne $after -and $after.state -ceq 'busy' -and (Test-SameIdleCycle $before $after) -and
+        $null -ne $after -and $after.state -ceq 'busy' -and (Test-ImageIdleCycle $before $after) -and
         (Test-ExactIdleStamp $busyStamp $before.atUtc) -and (Test-ExactIdleStamp $busyStamp $after.atUtc)) {
         return [Math]::Max($peak, $used)
     }
@@ -118,11 +124,11 @@ function Test-QuiescentBaselinePair($before, $after) {
     if ($null -eq $before -or $null -eq $after -or $before.state -cne $after.state -or
         $before.state -cnotin @('idle', 'released', 'partially-released', 'not-released', 'skipped', 'failed')) { return $false }
     if (-not (Test-SameIdleCycle $before $after -AllowNoCycle)) { return $false }
-    if ($before.assistantUnloaded -cne $after.assistantUnloaded -or
+    if ($before.imageCycle -cne $after.imageCycle -or $before.assistantUnloaded -cne $after.assistantUnloaded -or
         $before.cachedModelsReleased -cne $after.cachedModelsReleased) { return $false }
     if ($before.state -ceq 'idle') {
         return ($null -eq $before.atUtc -and $null -eq $after.atUtc -and
-            $null -eq $before.assistantUnloaded -and $null -eq $before.cachedModelsReleased)
+            $null -eq $before.imageCycle -and $null -eq $before.assistantUnloaded -and $null -eq $before.cachedModelsReleased)
     }
     return (Test-ExactIdleStamp $before.atUtc $after.atUtc)
 }
@@ -133,7 +139,7 @@ function Test-PostReleaseVramSample($receipt, [string]$adapterIdentity, [int]$ad
 
     # A terminal result is not owned by a later transition, even if its memory fits.
     foreach ($status in @($before, $after)) {
-        if ($status.state -cne 'released' -or -not (Test-SameIdleCycle $receipt $status) -or
+        if ($status.state -cne 'released' -or -not (Test-ImageIdleCycle $receipt $status) -or
             -not (Test-ExactIdleStamp $receipt.atUtc $status.atUtc) -or
             $status.assistantUnloaded -isnot [bool] -or -not $status.assistantUnloaded -or
             $status.cachedModelsReleased -isnot [bool] -or -not $status.cachedModelsReleased) { return $false }
@@ -206,10 +212,11 @@ try {
 
     function Read-IdleStatus {
         $json = $client.GetStringAsync($route).GetAwaiter().GetResult() | ConvertFrom-Json
-        if ($null -eq $json -or -not $json.PSObject.Properties['observationScope'] -or -not $json.PSObject.Properties['cycle']) {
+        if ($null -eq $json -or -not $json.PSObject.Properties['observationScope'] -or -not $json.PSObject.Properties['cycle'] -or -not $json.PSObject.Properties['imageCycle']) {
             Complete-Observation 'NOT RUN' 'core-media-cycle-receipts-required' 2
         }
         if ($json.state -cnotin @('idle', 'busy', 'armed', 'released', 'partially-released', 'not-released', 'skipped', 'failed') -or
+            ($null -ne $json.imageCycle -and $json.imageCycle -isnot [bool]) -or
             ($null -ne $json.assistantUnloaded -and $json.assistantUnloaded -isnot [bool]) -or
             ($null -ne $json.cachedModelsReleased -and $json.cachedModelsReleased -isnot [bool])) {
             throw 'Unexpected idle status schema.'
@@ -286,21 +293,21 @@ try {
                 $busyStamp = $state.atUtc
                 $busyReceipt = $state
                 if ($state.observationScope -cne $baselineAnchor.observationScope -or
-                    -not (Test-SameIdleCycle $busyReceipt $state) -or (Test-SameIdleCycle $baselineAnchor $state)) {
+                    -not (Test-ImageIdleCycle $busyReceipt $state) -or (Test-SameIdleCycle $baselineAnchor $state)) {
                     Complete-Observation 'NOT RUN' 'new-media-cycle-unconfirmed' 2
                 }
             }
-            if (-not (Test-SameIdleCycle $busyReceipt $state) -or -not (Test-ExactIdleStamp $busyStamp $state.atUtc)) {
+            if (-not (Test-ImageIdleCycle $busyReceipt $state) -or -not (Test-ExactIdleStamp $busyStamp $state.atUtc)) {
                 Complete-Observation 'NOT RUN' 'busy-event-unavailable-or-replaced' 2
             }
             $afterGpu = Read-IdleStatus
-            if ($afterGpu.state -ceq 'busy' -and (-not (Test-SameIdleCycle $busyReceipt $afterGpu) -or
+            if ($afterGpu.state -ceq 'busy' -and (-not (Test-ImageIdleCycle $busyReceipt $afterGpu) -or
                 -not (Test-ExactIdleStamp $busyStamp $afterGpu.atUtc))) {
                 Complete-Observation 'NOT RUN' 'busy-event-unavailable-or-replaced' 2
             }
             $peak = Get-ObservedBusyPeak $peak $gpu.used $busyStamp $state $afterGpu
         } elseif ($state.state -ceq 'armed' -and $null -ne $busyAt) {
-            if (-not (Test-SameIdleCycle $busyReceipt $state) -or -not (Test-IdleStampAfter $state.atUtc $busyStamp)) {
+            if (-not (Test-ImageIdleCycle $busyReceipt $state) -or -not (Test-IdleStampAfter $state.atUtc $busyStamp)) {
                 Complete-Observation 'NOT RUN' 'idle-window-timestamp-unconfirmed' 2
             }
             if ($null -eq $armedAt) {
@@ -323,7 +330,7 @@ try {
     if ($null -eq $armedAt -or $state.state -cnotin @('failed', 'not-released', 'partially-released', 'released')) {
         Complete-Observation 'NOT RUN' 'release-not-observed' 2
     }
-    if (-not (Test-SameIdleCycle $busyReceipt $state) -or -not (Test-IdleStampAfter $state.atUtc $armedStamp)) {
+    if (-not (Test-ImageIdleCycle $busyReceipt $state) -or -not (Test-IdleStampAfter $state.atUtc $armedStamp)) {
         Complete-Observation 'NOT RUN' 'release-timestamp-unconfirmed' 2
     }
     $elapsed = $seconds - $armedAt

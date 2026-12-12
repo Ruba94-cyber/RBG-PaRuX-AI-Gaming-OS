@@ -6,7 +6,7 @@ $tokens = $null; $errors = $null
 $path = Join-Path $PSScriptRoot 'watch-media-assistant-idle.ps1'
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$errors)
 if ($errors.Count) { throw "Watcher syntax error: $errors" }
-foreach ($name in @('Get-IdleStampTicks', 'Test-ExactIdleStamp', 'Test-IdleStampAfter', 'Get-SharedIdleTiming', 'Select-NvidiaAdapterSample', 'Test-SameIdleCycle', 'Get-ObservedBusyPeak', 'Test-QuiescentBaselinePair', 'Test-PostReleaseVramSample')) {
+foreach ($name in @('Get-IdleStampTicks', 'Test-ExactIdleStamp', 'Test-IdleStampAfter', 'Get-SharedIdleTiming', 'Select-NvidiaAdapterSample', 'Test-SameIdleCycle', 'Test-ImageIdleCycle', 'Get-ObservedBusyPeak', 'Test-QuiescentBaselinePair', 'Test-PostReleaseVramSample')) {
     $definition = $ast.Find({
         param($node)
         $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq $name
@@ -18,7 +18,7 @@ $core = '8890ff32-1345-4bdd-8b42-093468e75074'
 $restart = 'c5b01477-45a3-4f90-bd7a-287a14dd8d86'
 function State([string]$name, $stamp = $null, $cycle = 12, $scope = $core) {
     if ($name -ceq 'idle') { $cycle = $null }
-    return @{ state = $name; atUtc = $stamp; cycle = $cycle; observationScope = $scope; assistantUnloaded = $null; cachedModelsReleased = $null }
+    return @{ state = $name; atUtc = $stamp; cycle = $cycle; observationScope = $scope; imageCycle = $(if ($name -cne 'idle') { $true }); assistantUnloaded = $null; cachedModelsReleased = $null }
 }
 $count = 0
 function Check([string]$label, [int]$expected, [int]$actual) {
@@ -47,6 +47,16 @@ Check 'busy replaced inside bracket' $base (Get-ObservedBusyPeak $base $high $st
 Check 'busy replaced before bracket' $base (Get-ObservedBusyPeak $base $high $stamp (State busy $later) (State busy $later))
 Check 'genuine busy spike' $high (Get-ObservedBusyPeak $base $high $stamp $busy $busy)
 Check 'flat busy bracket' $base (Get-ObservedBusyPeak $base 800 $stamp $busy $busy)
+$video = State busy $stamp
+$video.imageCycle = $false
+$unknown = State busy $stamp
+$unknown.imageCycle = $null
+$truthy = State busy $stamp
+$truthy.imageCycle = 'true'
+Check 'non-image job cannot establish image peak' $base (Get-ObservedBusyPeak $base $high $stamp $video $video)
+Check 'absent job evidence cannot establish image peak' $base (Get-ObservedBusyPeak $base $high $stamp $unknown $busy)
+Check 'non-boolean job evidence cannot establish image peak' $base (Get-ObservedBusyPeak $base $high $stamp $truthy $busy)
+Check 'classification must remain exact around the sample' $base (Get-ObservedBusyPeak $base $high $stamp $busy $video)
 Check 'post-job sample cannot supersede proven peak' $high (Get-ObservedBusyPeak $high 2400 $stamp $released $released)
 $dt = [datetime]::Parse($stamp, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind)
 Check 'parsed UTC busy stamp' $high (Get-ObservedBusyPeak $base $high $dt (State busy $dt) (State busy $dt))
@@ -66,7 +76,7 @@ Check 'exact repeated valid release' 1 ([int](Test-ExactIdleStamp $later $later)
 $gpu = @{ identity = 'test-adapter'; total = 16000; used = 900 }
 function Release($utc, $cache = $true, $assistant = $true, $cycle = 12, $scope = $core) {
     @{ state = 'released'; atUtc = $utc; cachedModelsReleased = $cache; assistantUnloaded = $assistant
-        cycle = $cycle; observationScope = $scope }
+        cycle = $cycle; observationScope = $scope; imageCycle = $true }
 }
 $terminal = Release $later
 function Check-Post([string]$label, [bool]$expected, $before, $sample, $after) {
@@ -81,6 +91,9 @@ Check-Post 'same timestamp is not proof if cache confirmation is withdrawn' $fal
 Check-Post 'null confirmation does not establish settlement' $false $terminal $gpu (Release $later $true $null)
 Check-Post 'truthy malformed confirmation does not establish settlement' $false (Release $later 'true') $gpu $terminal
 Check-Post 'unavailable final read does not establish settlement' $false $terminal $gpu $null
+$differentKind = Release $later
+$differentKind.imageCycle = $false
+Check-Post 'release from a non-image cycle cannot count' $false $differentKind $gpu $terminal
 Check-Post 'different adapter cannot establish settlement' $false $terminal @{ identity = 'changed'; total = 16000 } $terminal
 Check-Post 'changed capacity cannot establish settlement' $false $terminal @{ identity = 'test-adapter'; total = 8000 } $terminal
 function Check-Baseline([string]$label, [bool]$expected, $before, $after) {
