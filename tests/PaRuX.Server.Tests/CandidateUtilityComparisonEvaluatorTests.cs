@@ -269,6 +269,49 @@ public sealed class CandidateUtilityComparisonEvaluatorTests
         Assert.Null(result.DecodeSpeed);
     }
 
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public void Tolerated_stored_latency_drift_cannot_move_a_policy_boundary(bool completion, bool actuallyMeetsMargin)
+    {
+        const double drift = 0.00000001;
+        double completionMs = 427.5 + (completion && !actuallyMeetsMargin ? drift : 0);
+        double ttftMs = 95 + (!completion && !actuallyMeetsMargin ? drift : 0);
+        CandidateUtilityComparisonSubject candidate = Subject(Identity("candidate"), 10000, completionMs);
+        CandidateUtilityComparisonSubject reference = Subject(Identity("reference"), 10000, 450);
+        Ttft(candidate.Performance!, ttftMs);
+        Ttft(reference.Performance!, 100);
+
+        CandidateMeasuredMetric stored = candidate.Performance!.Metrics.Single(metric =>
+            metric.Name == (completion ? CandidatePerformanceMetric.CompletionMillisecondsId
+                : CandidatePerformanceMetric.TimeToFirstTokenMillisecondsId));
+        stored.Value = (completion ? 427.5 : 95) + (actuallyMeetsMargin ? drift : 0);
+
+        CandidateUtilityComparisonResult result = CandidateUtilityComparisonEvaluator.Compare(Policy(), candidate, reference);
+        Assert.Equal(actuallyMeetsMargin ? "candidate_meets_reference_margin" : "candidate_does_not_meet_reference_margin",
+            result.ReasonCode);
+    }
+
+    [Fact]
+    public void Tolerated_stored_throughput_drift_cannot_break_an_exact_tie()
+    {
+        CandidateUtilityComparisonSubject candidate = Subject(Identity("candidate"), 10000, 450);
+        CandidateUtilityComparisonSubject reference = Subject(Identity("reference"), 10000, 450);
+        Decode(candidate.Performance!, 2);
+        Decode(reference.Performance!, 2);
+        CandidateMeasuredMetric stored = candidate.Performance!.Metrics.Single(metric =>
+            metric.Name == CandidatePerformanceMetric.DecodeTokensPerSecondId);
+        stored.Value *= 1 + 1e-10;
+
+        CandidateUtilityComparisonResult result = CandidateUtilityComparisonEvaluator.Compare(
+            Policy(), candidate, reference, DateTimeOffset.UtcNow);
+        CandidateDecodeSpeedComparison speed = Assert.IsType<CandidateDecodeSpeedComparison>(result.DecodeSpeed);
+        Assert.Equal("EqualMeasuredThroughput", speed.Order);
+        Assert.Equal(speed.ReferenceTokensPerSecond, speed.CandidateTokensPerSecond);
+    }
+
     private static void Decode(CandidatePerformanceEvidence evidence, double milliseconds)
     {
         foreach (CandidatePerformanceSample sample in evidence.Samples) sample.DecodeMilliseconds = milliseconds;

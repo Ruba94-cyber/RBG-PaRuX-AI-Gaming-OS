@@ -77,10 +77,12 @@ internal static class CandidateUtilityComparisonEvaluator
             || referenceCandidate.Performance!.Samples.Any(sample => sample.FinishReason != "stop"))
             return NoWinner("completion_latency_censored");
 
-        double candidateMetric = Metric(candidate.Performance!, policy!.PerformanceMetricId, policy.PerformanceMetricUnit);
-        double referenceMetric = Metric(referenceCandidate.Performance!, policy.PerformanceMetricId, policy.PerformanceMetricUnit);
-        double candidateTtft = Metric(candidate.Performance!, policy.TimeToFirstTokenMetricId, policy.TimeToFirstTokenMetricUnit);
-        double referenceTtft = Metric(referenceCandidate.Performance!, policy.TimeToFirstTokenMetricId, policy.TimeToFirstTokenMetricUnit);
+        // The ledger checks the serialized aggregates within a numeric tolerance. Decisions
+        // at the exact margin must use the validated repetitions, not that tolerated drift.
+        double candidateMetric = candidate.Performance!.Samples.Average(sample => sample.CompletionMilliseconds);
+        double referenceMetric = referenceCandidate.Performance!.Samples.Average(sample => sample.CompletionMilliseconds);
+        double candidateTtft = candidate.Performance.Samples.Average(sample => sample.TimeToFirstTokenMilliseconds);
+        double referenceTtft = referenceCandidate.Performance.Samples.Average(sample => sample.TimeToFirstTokenMilliseconds);
         if (!IsComparableMetric(candidateMetric) || !IsComparableMetric(referenceMetric)
             || !IsComparableMetric(candidateTtft) || !IsComparableMetric(referenceTtft))
             return NoWinner("performance_metric_invalid_or_out_of_range");
@@ -92,7 +94,7 @@ internal static class CandidateUtilityComparisonEvaluator
             || !TryExactDecimal(candidateTtft, out decimal candidateTtftValue)
             || !TryExactDecimal(referenceTtft, out decimal referenceTtftValue))
             return NoWinner("performance_metric_invalid_or_out_of_range");
-        decimal margin = policy.MinimumCompletionLatencyMarginBasisPoints!.Value;
+        decimal margin = policy!.MinimumCompletionLatencyMarginBasisPoints!.Value;
         decimal ttftMargin = policy.MinimumTimeToFirstTokenMarginBasisPoints!.Value;
         bool completionMet = candidateValue * 10000m <= referenceValue * (10000m - margin);
         bool ttftMet = candidateTtftValue * 10000m <= referenceTtftValue * (10000m - ttftMargin);
@@ -113,10 +115,8 @@ internal static class CandidateUtilityComparisonEvaluator
         CandidatePerformanceEvidence reference, DateTimeOffset now)
     {
         if (candidate.RecordedUtc > now || reference.RecordedUtc > now) return null;
-        double challenger = Metric(candidate, CandidatePerformanceMetric.DecodeTokensPerSecondId,
-            CandidatePerformanceMetric.TokensPerSecondUnit);
-        double incumbent = Metric(reference, CandidatePerformanceMetric.DecodeTokensPerSecondId,
-            CandidatePerformanceMetric.TokensPerSecondUnit);
+        double challenger = DecodeFromSamples(candidate);
+        double incumbent = DecodeFromSamples(reference);
         if (!IsComparableMetric(challenger) || !IsComparableMetric(incumbent)) return null;
         string order = challenger == incumbent ? "EqualMeasuredThroughput"
             : challenger > incumbent ? "HigherCandidateMeasuredThroughput" : "HigherReferenceMeasuredThroughput";
@@ -182,12 +182,9 @@ internal static class CandidateUtilityComparisonEvaluator
         && environment.ConfigurationFingerprint == policy.ConfigurationFingerprint
         && environment.WorkloadFingerprint == workloadFingerprint;
 
-    private static double Metric(CandidatePerformanceEvidence evidence, string metricId, string unit)
-    {
-        CandidateMeasuredMetric[] matches = evidence.Metrics
-            .Where(metric => metric.Name == metricId && metric.Unit == unit).ToArray();
-        return matches.Length == 1 ? matches[0].Value : double.NaN;
-    }
+    private static double DecodeFromSamples(CandidatePerformanceEvidence evidence) =>
+        1000d * evidence.Samples.Sum(sample => (long)sample.GeneratedTokens)
+            / evidence.Samples.Sum(sample => sample.DecodeMilliseconds);
 
     private static bool IsComparableMetric(double value) => double.IsFinite(value)
         && value > 0 && value <= MaximumComparableMetric;
