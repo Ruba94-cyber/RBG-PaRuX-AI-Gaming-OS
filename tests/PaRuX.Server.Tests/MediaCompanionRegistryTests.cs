@@ -545,14 +545,35 @@ public sealed class MediaCompanionRegistryTests : IDisposable
     }
 
     [Fact]
-    public void Scan_ignores_subfolders_and_empty_files()
+    public void Scan_ignores_subfolders_but_preserves_empty_file_occupancy()
     {
         string root = MakeModels(("vae", "real.safetensors", 7), ("vae", "empty.safetensors", 0));
         Directory.CreateDirectory(Path.Combine(root, "vae", "nested"));
 
         IReadOnlyList<InstalledComfyFile> files = MediaCompanionResolver.ScanFolders(root, new[] { "vae" })["vae"];
 
-        Assert.Equal(new[] { "real.safetensors" }, files.Select(file => file.Name));
+        Assert.Equal(new[] { ("empty.safetensors", 0L), ("real.safetensors", 7L) },
+            files.OrderBy(file => file.Name, StringComparer.Ordinal).Select(file => (file.Name, file.SizeBytes)));
+    }
+
+    [Theory]
+    [InlineData("te.safetensors", "exact")]
+    [InlineData("fixture_encoder.safetensors", "pattern")]
+    public void Empty_unpinned_exact_or_pattern_file_never_satisfies_a_dependency(string file, string matchedBy)
+    {
+        string family = DemoFamily.Replace("\"fileName\":\"te.safetensors\",",
+            "\"fileName\":\"te.safetensors\",\"match\":{\"pattern\":\"fixture_*.safetensors\",\"exclude\":[]},");
+        MediaCompanionRegistry registry = MediaCompanionRegistry.Parse(MakeRegistry(family));
+        string root = MakeModels(("text_encoders", file, 0));
+        MediaCompanionPlan plan = MediaCompanionResolver.BuildPlan("image", "m.safetensors",
+            new("demo", "Demo", "supported", null, false, false, 1), registry,
+            MediaCompanionResolver.ScanFolders(root, ["text_encoders"]));
+
+        MediaCompanionItem item = Assert.Single(plan.Missing);
+        Assert.Equal(matchedBy, item.MatchedBy);
+        Assert.Equal("size_mismatch", item.State);
+        Assert.Equal(0L, item.InstalledSizeBytes);
+        Assert.False(plan.Installable);
     }
 
     [Fact]

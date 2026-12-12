@@ -19,8 +19,9 @@ internal static class MediaCompanionResolver
 {
     internal const string AmbiguousLocalMatch = "ambiguous";
 
-    /// <summary>Lists nonempty files directly inside each ComfyUI models folder. A reparse point is
-    /// recorded by name only, so it cannot hide from the occupancy check or count as installed.</summary>
+    /// <summary>Lists occupied filenames directly inside each ComfyUI models folder. A reparse point is
+    /// recorded by name only, so it cannot hide from the occupancy check or count as installed. Empty ordinary files also
+    /// occupy their names, but do not satisfy a dependency.</summary>
     public static IReadOnlyDictionary<string, IReadOnlyList<InstalledComfyFile>> ScanFolders(
         string modelsRoot, IEnumerable<string> folders)
     {
@@ -38,7 +39,7 @@ internal static class MediaCompanionResolver
                         var info = new FileInfo(path);
                         if ((info.Attributes & FileAttributes.ReparsePoint) != 0)
                             files.Add(new InstalledComfyFile(info.Name, 0, RegularFile: false));
-                        else if (info.Length > 0)
+                        else
                             files.Add(new InstalledComfyFile(info.Name, info.Length));
                     }
                 }
@@ -119,7 +120,7 @@ internal static class MediaCompanionResolver
         }
         else if (blockedBySize.Count > 0)
         {
-            plan.Reason = "Move these aside first, because a file with the same name but another size is already installed: "
+            plan.Reason = "Move these aside first, because a matching file is empty or differs from the pinned size: "
                 + string.Join("; ", blockedBySize.Select(item => item.Folder + "/" + item.FileName)) + ".";
         }
         plan.PlanHash = ComputePlanHash(plan);
@@ -160,7 +161,7 @@ internal static class MediaCompanionResolver
         {
             item.MatchedBy = "exact";
             item.InstalledSizeBytes = exact[0].SizeBytes;
-            item.State = companion.Source.SizeBytes is long pinned && pinned != exact[0].SizeBytes ? "size_mismatch" : "installed";
+            item.State = SizeMatches(exact[0].SizeBytes, companion.Source.SizeBytes) ? "installed" : "size_mismatch";
             if (item.State == "installed") item.FileName = exact[0].Name;
         }
         else if (companion.Match != null)
@@ -176,18 +177,22 @@ internal static class MediaCompanionResolver
                 item.MatchedBy = "pattern";
                 item.InstalledSizeBytes = matches[0].SizeBytes;
                 item.FileName = matches[0].Name;
-                item.State = companion.Source.SizeBytes is long pinnedSize && pinnedSize != matches[0].SizeBytes ? "size_mismatch" : "installed";
+                item.State = SizeMatches(matches[0].SizeBytes, companion.Source.SizeBytes) ? "installed" : "size_mismatch";
             }
         }
 
         item.Why = item.State == "installed"
             ? "Installed as " + (item.FileName) + " (" + item.MatchedBy + " match)."
             : item.State == "size_mismatch"
-                ? "A file with this name is installed, but its size differs from the pinned size."
+                ? item.InstalledSizeBytes == 0 ? "A matching local file is empty."
+                    : "A matching local file differs from the pinned size."
                 : "Needed by " + family.DisplayName + " as its " + companion.Role.Replace('_', ' ')
                   + (companion.ClipType == null ? string.Empty : " (CLIP type " + companion.ClipType + ")") + ".";
         return item;
     }
+
+    private static bool SizeMatches(long observed, long? pinned) =>
+        observed > 0 && (pinned is null || observed == pinned.Value);
 
     private static MediaCompanionItem RefuseAmbiguous(MediaCompanionItem item)
     {
