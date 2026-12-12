@@ -486,8 +486,14 @@ internal sealed class EpubExtractor : StreamExtractor
     {
         using var zip = new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: true);
         if (zip.Entries.Count > 200_000) throw new InvalidDataException("Too many entries.");
-        var byName = new Dictionary<string, ZipArchiveEntry>(StringComparer.OrdinalIgnoreCase);
-        foreach (ZipArchiveEntry e in zip.Entries) byName[e.FullName] = e;
+        var byName = new Dictionary<string, ZipArchiveEntry?>(StringComparer.OrdinalIgnoreCase);
+        foreach (ZipArchiveEntry entry in zip.Entries)
+        {
+            sink.Ct.ThrowIfCancellationRequested();
+            // The archive lookup accepts case-insensitive matches for compatibility.
+            // Neither exact duplicates nor case-equivalent names are authoritative.
+            if (!byName.TryAdd(entry.FullName, entry)) byName[entry.FullName] = null;
+        }
 
         XDocument container = LoadXml(byName, "META-INF/container.xml") ?? throw new InvalidDataException("No container.xml.");
         string opfPath = container.Descendants().FirstOrDefault(e => e.Name.LocalName == "rootfile")?.Attribute("full-path")?.Value
@@ -504,8 +510,10 @@ internal sealed class EpubExtractor : StreamExtractor
         }
 
         var manifest = opf.Descendants().Where(e => e.Name.LocalName == "item")
-            .Where(e => e.Attribute("id") != null && e.Attribute("href") != null)
-            .GroupBy(e => e.Attribute("id")!.Value).ToDictionary(g => g.Key, g => g.First().Attribute("href")!.Value);
+            .Where(e => e.Attribute("id") != null)
+            .GroupBy(e => e.Attribute("id")!.Value, StringComparer.Ordinal)
+            .Where(group => group.Count() == 1 && group.First().Attribute("href") != null)
+            .ToDictionary(group => group.Key, group => group.Single().Attribute("href")!.Value, StringComparer.Ordinal);
         string? outer = sink.Prefix;
         long perEntryCap = Math.Clamp(sink.Limits.MaxCharacters * 8, 4L * 1024 * 1024, 256L * 1024 * 1024);
         int chapter = 0;
@@ -514,12 +522,12 @@ internal sealed class EpubExtractor : StreamExtractor
             sink.Ct.ThrowIfCancellationRequested();
             if (sink.Exhausted) break;
             if (chapter >= MaxChapters) { sink.Truncated = true; break; }
+            chapter++; // Retain the physical spine slot even when its link is skipped.
             string? id = itemref.Attribute("idref")?.Value;
             if (id == null || !manifest.TryGetValue(id, out string? href)) continue;
             string rel = Uri.UnescapeDataString(href.Split('#')[0]).Replace('\\', '/');
             string? path = ArchiveExtractor.Normalize(opfDir.Length > 0 ? opfDir + "/" + rel : rel);
-            if (path == null || !byName.TryGetValue(path, out ZipArchiveEntry? entry)) continue;
-            chapter++;
+            if (path == null || !byName.TryGetValue(path, out ZipArchiveEntry? entry) || entry is null) continue;
             sink.Prefix = (outer == null ? "" : outer + " > ") + "Chapter " + chapter;
             using var bounded = new BoundedReadStream(entry.Open(), perEntryCap);
             using var reader = new StreamReader(bounded, Encoding.UTF8, true, 64 * 1024);
@@ -529,9 +537,9 @@ internal sealed class EpubExtractor : StreamExtractor
         sink.Section(null);
     }
 
-    private static XDocument? LoadXml(Dictionary<string, ZipArchiveEntry> byName, string path)
+    private static XDocument? LoadXml(Dictionary<string, ZipArchiveEntry?> byName, string path)
     {
-        if (!byName.TryGetValue(path, out ZipArchiveEntry? e)) return null;
+        if (!byName.TryGetValue(path, out ZipArchiveEntry? e) || e is null) return null;
         using var bounded = new BoundedReadStream(e.Open(), 8 * 1024 * 1024);
         using XmlReader xr = XmlReader.Create(bounded, XmlExtractor.SecureSettings());
         return XDocument.Load(xr);
