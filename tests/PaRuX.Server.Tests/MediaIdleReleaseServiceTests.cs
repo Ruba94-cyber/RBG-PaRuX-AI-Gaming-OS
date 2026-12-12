@@ -18,7 +18,7 @@ public sealed class MediaIdleReleaseServiceTests
         public Func<bool?>? ReleaseAssistant;
         public readonly MediaIdleReleaseService Service;
 
-        public Rig()
+        public Rig(Func<DateTime>? utcNow = null)
         {
             Service = new MediaIdleReleaseService(new MediaIdleReleaseService.Hooks(
                 () => Gaming,
@@ -35,7 +35,7 @@ public sealed class MediaIdleReleaseServiceTests
                     }
                     return tcs.Task.WaitAsync(ct);
                 },
-                () => DateTime.UtcNow,
+                utcNow ?? (() => DateTime.UtcNow),
                 MediaIdleReleaseService.IdleExpiry));
             Coordinator.MediaLeaseChanged += Service.OnLeaseChanged;
         }
@@ -76,6 +76,65 @@ public sealed class MediaIdleReleaseServiceTests
             () => { cts.Cancel(); return true; }, ownerCancels ? cts.Token : default, cts.Token);
         if (ownerCancels) Assert.ThrowsAny<OperationCanceledException>(() => { Validate(); });
         else Assert.False(Validate());
+    }
+
+    [Fact]
+    public async Task Observation_does_not_splice_cycles_even_when_the_clock_is_unchanged()
+    {
+        var rig = new Rig(() => DateTime.UnixEpoch);
+        var initial = rig.Service.Snapshot();
+        Assert.NotEqual(Guid.Empty, initial.ObservationScope);
+        Assert.NotEqual(initial.ObservationScope, new Rig().Service.Snapshot().ObservationScope);
+        Assert.Null(initial.Cycle);
+
+        var first = await rig.Coordinator.AcquireAsync("media:image", CancellationToken.None);
+        var busy = rig.Service.Snapshot();
+        Assert.True(busy.Cycle > 0);
+        first.Dispose();
+        Assert.Equal(busy.Cycle, rig.Service.Snapshot().Cycle);
+
+        await rig.WaitForDelayAsync(0);
+        using var second = await rig.Coordinator.AcquireAsync("media:image", CancellationToken.None);
+        var next = rig.Service.Snapshot();
+        Assert.Equal(initial.ObservationScope, next.ObservationScope);
+        Assert.True(next.Cycle > busy.Cycle);
+        second.Dispose();
+        (await rig.WaitForDelayAsync(1)).SetResult();
+        await rig.Service.WhenIdleForTests();
+        var released = rig.Service.Snapshot();
+        Assert.Equal("released", released.State);
+        Assert.Equal(next.Cycle, released.Cycle);
+        Assert.Equal(next.ObservationScope, released.ObservationScope);
+    }
+
+    [Fact]
+    public void The_initial_owner_observation_serializes_the_scope_and_nullable_cycle()
+    {
+        var status = new Rig().Service.Snapshot();
+        var options = new System.Text.Json.JsonSerializerOptions
+        {
+            PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase
+        };
+        using var document = System.Text.Json.JsonSerializer.SerializeToDocument(status, options);
+        Assert.Equal(status.ObservationScope, document.RootElement.GetProperty("observationScope").GetGuid());
+        Assert.Equal(System.Text.Json.JsonValueKind.Null, document.RootElement.GetProperty("cycle").ValueKind);
+    }
+
+    [Fact]
+    public async Task A_missing_start_callback_cannot_borrow_the_previous_cycle()
+    {
+        var rig = new Rig();
+        rig.Coordinator.MediaLeaseChanged -= rig.Service.OnLeaseChanged;
+        // A dropped end and then a dropped start may still permit normal maintenance
+        // admission. Neither should certify that the old busy status is its origin.
+        rig.Service.OnLeaseChanged("media:image", true, 1);
+        rig.Service.OnLeaseChanged("media:video", false, 4);
+        rig.Service.OnLeaseChanged("media:video", true, 3);
+
+        Assert.Equal("armed", rig.Service.Snapshot().State);
+        Assert.Null(rig.Service.Snapshot().Cycle);
+        rig.Service.CancelPending();
+        await rig.Service.WhenIdleForTests();
     }
 
     [Fact]

@@ -21,7 +21,8 @@ public sealed class MediaIdleReleaseService
         owner.StartsWith(JobOwnerPrefix, StringComparison.Ordinal) || owner == MusicJobOwner;
 
     public sealed record IdleReleaseStatus(string State, string Message, DateTime? AtUtc,
-        bool? CachedModelsReleased = null, bool? AssistantUnloaded = null);
+        bool? CachedModelsReleased = null, bool? AssistantUnloaded = null,
+        Guid ObservationScope = default, long? Cycle = null);
 
     internal sealed record Hooks(
         Func<bool> GamingActive,
@@ -34,7 +35,8 @@ public sealed class MediaIdleReleaseService
 
     private readonly Hooks _hooks;
     private readonly object _gate = new();
-    private IdleReleaseStatus _status = new("idle", "No media job has finished yet.", null);
+    private readonly Guid _observationScope = Guid.NewGuid();
+    private IdleReleaseStatus _status;
     private CancellationTokenSource? _timer;
     private Task _running = Task.CompletedTask;
     private long _lastJobTransition;
@@ -52,7 +54,11 @@ public sealed class MediaIdleReleaseService
         MediaExecutionCoordinator.Current.MediaLeaseChanged += OnLeaseChanged;
     }
 
-    internal MediaIdleReleaseService(Hooks hooks) => _hooks = hooks;
+    internal MediaIdleReleaseService(Hooks hooks)
+    {
+        _hooks = hooks;
+        _status = new("idle", "No media job has finished yet.", null, ObservationScope: _observationScope);
+    }
 
     public IdleReleaseStatus Snapshot()
     {
@@ -68,17 +74,22 @@ public sealed class MediaIdleReleaseService
         lock (_gate)
         {
             if (transition <= _lastJobTransition) return;
+            // The coordinator records exclusive acquisition and release in consecutive
+            // transitions. An out-of-order callback may arm cleanup, but cannot certify
+            // a cycle whose matching start this observer never saw.
+            long? cycle = acquired ? transition :
+                _status.State == "busy" && _status.Cycle == transition - 1 ? _status.Cycle : null;
             _lastJobTransition = transition;
             CancelTimerUnderLock();
             if (acquired)
             {
-                _status = new IdleReleaseStatus("busy", "A media job is running.", _hooks.UtcNow());
+                _status = new IdleReleaseStatus("busy", "A media job is running.", _hooks.UtcNow(), ObservationScope: _observationScope, Cycle: cycle);
                 return;
             }
 
             var timer = new CancellationTokenSource();
             _timer = timer;
-            _status = new IdleReleaseStatus("armed", "Cached media models and the media assistant are released after " + (int)_hooks.IdleExpiry.TotalMinutes + " idle minutes.", _hooks.UtcNow());
+            _status = new IdleReleaseStatus("armed", "Cached media models and the media assistant are released after " + (int)_hooks.IdleExpiry.TotalMinutes + " idle minutes.", _hooks.UtcNow(), ObservationScope: _observationScope, Cycle: cycle);
             _running = Task.Run(() => RunAsync(timer, transition));
         }
     }
@@ -116,7 +127,8 @@ public sealed class MediaIdleReleaseService
         lock (_gate)
         {
             if (!ReferenceEquals(_timer, timer)) return;
-            _status = new IdleReleaseStatus(state, message, _hooks.UtcNow(), cachedModelsReleased, assistantUnloaded);
+            _status = new IdleReleaseStatus(state, message, _hooks.UtcNow(), cachedModelsReleased, assistantUnloaded,
+                _observationScope, _status.Cycle);
         }
         Trace.TraceInformation("Media idle release: " + state + " - " + message);
     }

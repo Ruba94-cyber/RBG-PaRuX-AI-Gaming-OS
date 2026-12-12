@@ -91,10 +91,23 @@ function Select-NvidiaAdapterSample([string]$output, [int]$index) {
     return $eligible[0]
 }
 
+function Test-SameIdleCycle($expected, $observed, [switch]$AllowNoCycle) {
+    if ($null -eq $expected -or $null -eq $observed -or
+        $expected.observationScope -isnot [string] -or $observed.observationScope -isnot [string] -or
+        $expected.observationScope -cne $observed.observationScope) { return $false }
+    $scope = [guid]::Empty
+    if (-not [guid]::TryParseExact($expected.observationScope, 'D', [ref]$scope) -or $scope -eq [guid]::Empty) { return $false }
+    if ($null -eq $expected.cycle -and $null -eq $observed.cycle) { return [bool]$AllowNoCycle }
+    foreach ($cycle in @($expected.cycle, $observed.cycle)) {
+        if (($cycle -isnot [int] -and $cycle -isnot [long]) -or $cycle -le 0) { return $false }
+    }
+    return $expected.cycle -eq $observed.cycle
+}
+
 function Get-ObservedBusyPeak([int]$peak, [int]$used, $busyStamp, $before, $after) {
     # Total adapter VRAM, not memory attributed to the assistant or a specific process.
     if ($null -ne $before -and $before.state -ceq 'busy' -and
-        $null -ne $after -and $after.state -ceq 'busy' -and
+        $null -ne $after -and $after.state -ceq 'busy' -and (Test-SameIdleCycle $before $after) -and
         (Test-ExactIdleStamp $busyStamp $before.atUtc) -and (Test-ExactIdleStamp $busyStamp $after.atUtc)) {
         return [Math]::Max($peak, $used)
     }
@@ -104,6 +117,7 @@ function Get-ObservedBusyPeak([int]$peak, [int]$used, $busyStamp, $before, $afte
 function Test-QuiescentBaselinePair($before, $after) {
     if ($null -eq $before -or $null -eq $after -or $before.state -cne $after.state -or
         $before.state -cnotin @('idle', 'released', 'partially-released', 'not-released', 'skipped', 'failed')) { return $false }
+    if (-not (Test-SameIdleCycle $before $after -AllowNoCycle)) { return $false }
     if ($before.assistantUnloaded -cne $after.assistantUnloaded -or
         $before.cachedModelsReleased -cne $after.cachedModelsReleased) { return $false }
     if ($before.state -ceq 'idle') {
@@ -113,13 +127,14 @@ function Test-QuiescentBaselinePair($before, $after) {
     return (Test-ExactIdleStamp $before.atUtc $after.atUtc)
 }
 
-function Test-PostReleaseVramSample($releaseStamp, [string]$adapterIdentity, [int]$adapterTotal, $before, $gpu, $after) {
+function Test-PostReleaseVramSample($receipt, [string]$adapterIdentity, [int]$adapterTotal, $before, $gpu, $after) {
     if ($null -eq $before -or $null -eq $after -or $null -eq $gpu -or
         $gpu.identity -cne $adapterIdentity -or $gpu.total -ne $adapterTotal) { return $false }
 
     # A terminal result is not owned by a later transition, even if its memory fits.
     foreach ($status in @($before, $after)) {
-        if ($status.state -cne 'released' -or -not (Test-ExactIdleStamp $releaseStamp $status.atUtc) -or
+        if ($status.state -cne 'released' -or -not (Test-SameIdleCycle $receipt $status) -or
+            -not (Test-ExactIdleStamp $receipt.atUtc $status.atUtc) -or
             $status.assistantUnloaded -isnot [bool] -or -not $status.assistantUnloaded -or
             $status.cachedModelsReleased -isnot [bool] -or -not $status.cachedModelsReleased) { return $false }
     }
@@ -191,6 +206,9 @@ try {
 
     function Read-IdleStatus {
         $json = $client.GetStringAsync($route).GetAwaiter().GetResult() | ConvertFrom-Json
+        if ($null -eq $json -or -not $json.PSObject.Properties['observationScope'] -or -not $json.PSObject.Properties['cycle']) {
+            Complete-Observation 'NOT RUN' 'core-media-cycle-receipts-required' 2
+        }
         if ($json.state -cnotin @('idle', 'busy', 'armed', 'released', 'partially-released', 'not-released', 'skipped', 'failed') -or
             ($null -ne $json.assistantUnloaded -and $json.assistantUnloaded -isnot [bool]) -or
             ($null -ne $json.cachedModelsReleased -and $json.cachedModelsReleased -isnot [bool])) {
@@ -251,6 +269,7 @@ try {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $busyAt = $null
     $busyStamp = $null
+    $busyReceipt = $null
     $armedAt = $null
     $armedStamp = $null
     while ($clock.Elapsed.TotalSeconds -lt 1250) {
@@ -265,17 +284,23 @@ try {
             if ($null -eq $busyAt) {
                 $busyAt = $seconds
                 $busyStamp = $state.atUtc
+                $busyReceipt = $state
+                if ($state.observationScope -cne $baselineAnchor.observationScope -or
+                    -not (Test-SameIdleCycle $busyReceipt $state) -or (Test-SameIdleCycle $baselineAnchor $state)) {
+                    Complete-Observation 'NOT RUN' 'new-media-cycle-unconfirmed' 2
+                }
             }
-            if (-not (Test-ExactIdleStamp $busyStamp $state.atUtc)) {
+            if (-not (Test-SameIdleCycle $busyReceipt $state) -or -not (Test-ExactIdleStamp $busyStamp $state.atUtc)) {
                 Complete-Observation 'NOT RUN' 'busy-event-unavailable-or-replaced' 2
             }
             $afterGpu = Read-IdleStatus
-            if ($afterGpu.state -ceq 'busy' -and -not (Test-ExactIdleStamp $busyStamp $afterGpu.atUtc)) {
+            if ($afterGpu.state -ceq 'busy' -and (-not (Test-SameIdleCycle $busyReceipt $afterGpu) -or
+                -not (Test-ExactIdleStamp $busyStamp $afterGpu.atUtc))) {
                 Complete-Observation 'NOT RUN' 'busy-event-unavailable-or-replaced' 2
             }
             $peak = Get-ObservedBusyPeak $peak $gpu.used $busyStamp $state $afterGpu
         } elseif ($state.state -ceq 'armed' -and $null -ne $busyAt) {
-            if (-not (Test-IdleStampAfter $state.atUtc $busyStamp)) {
+            if (-not (Test-SameIdleCycle $busyReceipt $state) -or -not (Test-IdleStampAfter $state.atUtc $busyStamp)) {
                 Complete-Observation 'NOT RUN' 'idle-window-timestamp-unconfirmed' 2
             }
             if ($null -eq $armedAt) {
@@ -298,7 +323,7 @@ try {
     if ($null -eq $armedAt -or $state.state -cnotin @('failed', 'not-released', 'partially-released', 'released')) {
         Complete-Observation 'NOT RUN' 'release-not-observed' 2
     }
-    if (-not (Test-IdleStampAfter $state.atUtc $armedStamp)) {
+    if (-not (Test-SameIdleCycle $busyReceipt $state) -or -not (Test-IdleStampAfter $state.atUtc $armedStamp)) {
         Complete-Observation 'NOT RUN' 'release-timestamp-unconfirmed' 2
     }
     $elapsed = $seconds - $armedAt
@@ -315,12 +340,12 @@ try {
     }
     if ($timing.state -ceq 'early') { Complete-Observation 'FAIL' 'release-observed-before-shared-timeout' 1 $sample }
     if ($timing.state -cne 'confirmed') { Complete-Observation 'NOT RUN' 'shared-timeout-measurement-unconfirmed' 2 $sample }
-    $releasedStamp = $state.atUtc
+    $releasedReceipt = $state
     $after = @(for ($i = 0; $i -lt 3; $i++) {
         $stateBefore = Read-IdleStatus
         $gpu = Read-Vram
         $stateAfter = Read-IdleStatus
-        if (-not (Test-PostReleaseVramSample $releasedStamp $device $total $stateBefore $gpu $stateAfter)) {
+        if (-not (Test-PostReleaseVramSample $releasedReceipt $device $total $stateBefore $gpu $stateAfter)) {
             Complete-Observation 'NOT RUN' 'post-release-observation-interrupted' 2 $sample
         }
         $gpu.used

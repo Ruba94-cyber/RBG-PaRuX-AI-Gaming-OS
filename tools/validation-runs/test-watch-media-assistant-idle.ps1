@@ -6,7 +6,7 @@ $tokens = $null; $errors = $null
 $path = Join-Path $PSScriptRoot 'watch-media-assistant-idle.ps1'
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$errors)
 if ($errors.Count) { throw "Watcher syntax error: $errors" }
-foreach ($name in @('Get-IdleStampTicks', 'Test-ExactIdleStamp', 'Test-IdleStampAfter', 'Get-SharedIdleTiming', 'Select-NvidiaAdapterSample', 'Get-ObservedBusyPeak', 'Test-QuiescentBaselinePair', 'Test-PostReleaseVramSample')) {
+foreach ($name in @('Get-IdleStampTicks', 'Test-ExactIdleStamp', 'Test-IdleStampAfter', 'Get-SharedIdleTiming', 'Select-NvidiaAdapterSample', 'Test-SameIdleCycle', 'Get-ObservedBusyPeak', 'Test-QuiescentBaselinePair', 'Test-PostReleaseVramSample')) {
     $definition = $ast.Find({
         param($node)
         $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq $name
@@ -14,8 +14,11 @@ foreach ($name in @('Get-IdleStampTicks', 'Test-ExactIdleStamp', 'Test-IdleStamp
     if (-not $definition) { throw "Missing production helper $name" }
     . ([scriptblock]::Create($definition.Extent.Text))
 }
-function State([string]$name, $stamp = $null) {
-    return @{ state = $name; atUtc = $stamp; assistantUnloaded = $null; cachedModelsReleased = $null }
+$core = '8890ff32-1345-4bdd-8b42-093468e75074'
+$restart = 'c5b01477-45a3-4f90-bd7a-287a14dd8d86'
+function State([string]$name, $stamp = $null, $cycle = 12, $scope = $core) {
+    if ($name -ceq 'idle') { $cycle = $null }
+    return @{ state = $name; atUtc = $stamp; cycle = $cycle; observationScope = $scope; assistantUnloaded = $null; cachedModelsReleased = $null }
 }
 $count = 0
 function Check([string]$label, [int]$expected, [int]$actual) {
@@ -61,12 +64,13 @@ Check 'representation switch' 0 ([int](Test-IdleStampAfter $later $dt))
 Check 'malformed identical release stamps' 0 ([int](Test-ExactIdleStamp 'bad' 'bad'))
 Check 'exact repeated valid release' 1 ([int](Test-ExactIdleStamp $later $later))
 $gpu = @{ identity = 'test-adapter'; total = 16000; used = 900 }
-function Release($utc, $cache = $true, $assistant = $true) {
-    @{ state = 'released'; atUtc = $utc; cachedModelsReleased = $cache; assistantUnloaded = $assistant }
+function Release($utc, $cache = $true, $assistant = $true, $cycle = 12, $scope = $core) {
+    @{ state = 'released'; atUtc = $utc; cachedModelsReleased = $cache; assistantUnloaded = $assistant
+        cycle = $cycle; observationScope = $scope }
 }
 $terminal = Release $later
 function Check-Post([string]$label, [bool]$expected, $before, $sample, $after) {
-    Check $label ([int]$expected) ([int](Test-PostReleaseVramSample $later 'test-adapter' 16000 $before $sample $after))
+    Check $label ([int]$expected) ([int](Test-PostReleaseVramSample $terminal 'test-adapter' 16000 $before $sample $after))
 }
 Check-Post 'same confirmed release brackets matching adapter memory' $true $terminal $gpu $terminal
 Check-Post 'busy work starts during final memory read' $false $terminal $gpu $busy
@@ -105,6 +109,15 @@ $memoryAt = $baseline.IndexOf('$gpu = Read-Vram', [StringComparison]::Ordinal)
 $afterAt = $baseline.IndexOf('Test-QuiescentBaselinePair $baselineAnchor $after', [StringComparison]::Ordinal)
 Check 'baseline loop brackets memory with one pinned quiescent phase' 1 ([int]($beforeAt -ge 0 -and
     $beforeAt -lt $memoryAt -and $memoryAt -lt $afterAt))
+Check-Post 'a different cycle cannot settle an identical terminal timestamp' $false $terminal $gpu (Release $later $true $true 14)
+Check-Post 'a restarted Core cannot settle a reused terminal receipt' $false $terminal $gpu (Release $later $true $true 12 $restart)
+Check-Baseline 'Core restart during initial idle invalidates baseline' $false $idle (State idle $null $null $restart)
+Check 'later arm cannot be attributed to an earlier busy cycle' 0 ([int](Test-SameIdleCycle $busy (State armed $later 14)))
+Check 'matching cycle survives Busy to Armed with a changed timestamp' 1 ([int](Test-SameIdleCycle $busy $armed))
+Check 'unknown cycle cannot certify settlement' 0 ([int](Test-SameIdleCycle $busy (State released $later $null)))
+Check 'a numeric string is not a cycle receipt' 0 ([int](Test-SameIdleCycle $busy (State armed $later '12')))
+Check 'equal time on a new busy cycle cannot count toward an old peak' $base (Get-ObservedBusyPeak $base $high $stamp $busy (State busy $stamp 14))
+Check 'identical invalid scope does not certify equality' 0 ([int](Test-SameIdleCycle (State busy $stamp 12 'bad') (State armed $later 12 'bad')))
 function Check-Timing([string]$label, [string]$expected, $armed, $settled, [double]$observed) {
     $result = Get-SharedIdleTiming $armed $settled $observed
     Check $label 1 ([int]($result.state -ceq $expected))
