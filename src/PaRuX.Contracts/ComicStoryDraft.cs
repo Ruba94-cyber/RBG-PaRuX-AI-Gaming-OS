@@ -4,6 +4,19 @@ namespace PaRuX.Contracts;
 
 public enum ComicPanelField { None, Caption, ImagePrompt }
 
+public sealed record ComicRoutingRefusal(string RequestId, string Reason)
+{
+    public const string AlternateLane = "alternate_lane";
+    public const string LaneUnavailable = "lane_unavailable";
+    public const string ManualSelection = "manual_selection";
+    public const string ProfileUnavailable = "profile_unavailable";
+    public const string RoutingChanged = "routing_changed";
+
+    public string? GetExactReason(string requestId) => RequestId == requestId
+        && Reason is AlternateLane or LaneUnavailable or ManualSelection or ProfileUnavailable or RoutingChanged
+        ? Reason : null;
+}
+
 public sealed record ComicStoryPanel(int Number, string Caption, string ImagePrompt);
 
 public sealed record ComicStoryDraft(string Title, string Narrative, string Continuity, ComicStoryPanel[] Panels)

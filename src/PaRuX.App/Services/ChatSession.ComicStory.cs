@@ -176,11 +176,10 @@ public sealed partial class ChatSession
             catch (Exception) { }
         }
         catch (OperationCanceledException) { }
-        catch (ComicAutomaticRoutingUnavailableException)
+        catch (ComicAutomaticRoutingUnavailableException refusal)
         {
             if (MayPublish())
-                RecordStoryNotice(T("Comic text currently needs the Standard lane and an available Automatic Chat profile. No alternative lane or model was substituted.",
-                    "Per il testo del fumetto al momento servono la corsia Standard e un profilo Automatico di Chat disponibile. Non è stata usata un’altra corsia o un altro modello in sostituzione."), error: true);
+                RecordStoryNotice(DescribeComicRoutingRefusal(refusal.Reason), error: true);
         }
         catch (Exception error) when (error is IOException or HttpRequestException or JsonException or InvalidOperationException)
         {
@@ -220,7 +219,31 @@ public sealed partial class ChatSession
             "Scrivi «Parliamo del fumetto» per discutere in locale, «Riscrivi il finale del fumetto:» per cambiare l’ultima frase, «Rielabora il racconto del fumetto:» per riscrivere il racconto o «Cambia la didascalia della vignetta 2:» per modificare una didascalia.")).ToString();
     }
 
-    private sealed class ComicAutomaticRoutingUnavailableException : InvalidOperationException { }
+    private static string DescribeComicRoutingRefusal(string? reason) => reason switch
+    {
+        ComicRoutingRefusal.AlternateLane => T(
+            "Comic text generation is not available in the active alternate lane. No model or lane was changed. You can still edit captions and image descriptions in an existing draft.",
+            "La generazione del testo del fumetto non è disponibile nella corsia alternativa attiva. Né il modello né la corsia sono cambiati. Puoi comunque modificare didascalie e descrizioni delle immagini in una bozza esistente."),
+        ComicRoutingRefusal.LaneUnavailable => T(
+            "PaRuX could not verify the active text lane. Check the local text settings before retrying. No draft was changed.",
+            "PaRuX non ha potuto verificare la corsia di testo attiva. Controlla le impostazioni del testo locale prima di riprovare. Nessuna bozza è stata modificata."),
+        ComicRoutingRefusal.ManualSelection => T(
+            "Comic text generation does not use a locked Chat model yet. Your selection was kept. Use Automatic Chat if you want to retry in the Standard lane.",
+            "La generazione del testo del fumetto non usa ancora il modello di Chat scelto manualmente. La tua selezione è rimasta invariata. Usa Chat automatica se vuoi riprovare nella corsia Standard."),
+        ComicRoutingRefusal.ProfileUnavailable => T(
+            "PaRuX could not verify the Automatic Chat profile. Check your Chat model selection before retrying. No draft was changed.",
+            "PaRuX non ha potuto verificare il profilo automatico di Chat. Controlla la selezione del modello di Chat prima di riprovare. Nessuna bozza è stata modificata."),
+        ComicRoutingRefusal.RoutingChanged => T(
+            "The original Chat model settings could no longer be verified. The result was discarded without changing the draft. Retry when your selection is ready.",
+            "Non è più stato possibile verificare le impostazioni del modello di Chat originali. Il risultato è stato scartato senza modificare la bozza. Riprova quando hai terminato la selezione."),
+        _ => T("Comic text currently needs the Standard lane and an available Automatic Chat profile. No draft was changed.",
+            "Per il testo del fumetto al momento servono la corsia Standard e un profilo automatico di Chat disponibile. Nessuna bozza è stata modificata.")
+    };
+
+    private sealed class ComicAutomaticRoutingUnavailableException(string? reason) : InvalidOperationException
+    {
+        public string? Reason { get; } = reason;
+    }
 
     private static async Task<ComicStoryResponse?> RequestComicStoryAsync(ComicStoryRequest input, CancellationToken ct)
     {
@@ -237,7 +260,29 @@ public sealed partial class ChatSession
         request.Headers.Add("X-PaRuX-Token", core.OwnerToken);
         using var response = await http.SendAsync(request, ct);
         if (PaRuXServerController.TryReadReviewedCoreIdentity() != core) return null;
-        if (response.StatusCode == System.Net.HttpStatusCode.PreconditionFailed) throw new ComicAutomaticRoutingUnavailableException();
+        if (response.StatusCode == System.Net.HttpStatusCode.PreconditionFailed)
+        {
+            // Older Core builds send a bodyless 412. A malformed or unrelated body must
+            // not become a specific diagnosis for this reviewed request.
+            string? reason = null;
+            if (response.Content.Headers.ContentType?.MediaType == "application/json")
+            {
+                try
+                {
+                    var refusal = await response.Content.ReadFromJsonAsync<ComicRoutingRefusal>(
+                        new JsonSerializerOptions(JsonSerializerDefaults.Web)
+                        {
+                            AllowDuplicateProperties = false,
+                            UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow,
+                            MaxDepth = 2
+                        }, ct);
+                    reason = refusal?.GetExactReason(input.RequestId);
+                }
+                catch (JsonException) { }
+            }
+            if (PaRuXServerController.TryReadReviewedCoreIdentity() != core) return null;
+            throw new ComicAutomaticRoutingUnavailableException(reason);
+        }
         if (!response.IsSuccessStatusCode) return null;
         var exact = await response.Content.ReadFromJsonAsync<ComicStoryResponse>(
             new JsonSerializerOptions(JsonSerializerDefaults.Web) { AllowDuplicateProperties = false }, ct);

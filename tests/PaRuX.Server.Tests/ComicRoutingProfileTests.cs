@@ -39,24 +39,41 @@ public sealed class ComicRoutingProfileTests
     }
 
     [Theory]
-    [InlineData(null, false, true)]
-    [InlineData("STANDARD", false, true)]
-    [InlineData(" standard\r\n", true, true)]
-    [InlineData("UNCENSORED", false, false)]
-    [InlineData("future lane", false, false)]
-    [InlineData("", false, false)]
-    [InlineData("STANDARD\nUNCENSORED", false, false)]
+    [InlineData(null, false, "Standard")]
+    [InlineData("STANDARD", false, "Standard")]
+    [InlineData(" standard\r\n", true, "Standard")]
+    [InlineData("UNCENSORED", false, "Alternate")]
+    [InlineData(" uncensored\n", true, "Alternate")]
+    [InlineData("future lane", false, "Unavailable")]
+    [InlineData("", false, "Unavailable")]
+    [InlineData("STANDARD\nUNCENSORED", false, "Unavailable")]
     public void Only_absent_or_exact_standard_text_lane_can_use_comic_reasoning(
-        string? value, bool includeBom, bool expected)
+        string? value, bool includeBom, string expected)
     {
         string directory = Directory.CreateTempSubdirectory("parux-comic-lane").FullName;
         try
         {
             string path = Path.Combine(directory, "text-profile.txt");
             if (value is not null) File.WriteAllText(path, value, new UTF8Encoding(includeBom));
-            Assert.Equal(expected, ComicStoryDraftEndpoints.IsStandardTextLane(path));
+            Assert.Equal(expected, ComicStoryDraftEndpoints.ReadTextLane(path).ToString());
         }
         finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [Theory]
+    [InlineData(true, "alternate_lane", "alternate_lane")]
+    [InlineData(true, "manual_selection", "manual_selection")]
+    [InlineData(true, "lane_unavailable", "lane_unavailable")]
+    [InlineData(true, "profile_unavailable", "profile_unavailable")]
+    [InlineData(true, "routing_changed", "routing_changed")]
+    [InlineData(true, "future_reason", null)]
+    [InlineData(true, "ALTERNATE_LANE", null)]
+    [InlineData(false, "alternate_lane", null)]
+    public void Routing_refusal_exposes_only_known_codes_for_the_same_request(bool sameRequest, string reason, string? expected)
+    {
+        string id = Guid.NewGuid().ToString("N");
+        var refusal = new ComicRoutingRefusal(sameRequest ? id : Guid.NewGuid().ToString("N"), reason);
+        Assert.Equal(expected, refusal.GetExactReason(id));
     }
 
     [Fact]
@@ -67,12 +84,12 @@ public sealed class ComicRoutingProfileTests
         {
             string path = Path.Combine(directory, "text-profile.txt");
             File.WriteAllBytes(path, [0xC0, 0xAF]);
-            Assert.False(ComicStoryDraftEndpoints.IsStandardTextLane(path));
+            Assert.Equal(ComicStoryDraftEndpoints.TextLane.Unavailable, ComicStoryDraftEndpoints.ReadTextLane(path));
             File.WriteAllText(path, "STANDARD" + new string(' ', 128));
-            Assert.False(ComicStoryDraftEndpoints.IsStandardTextLane(path));
+            Assert.Equal(ComicStoryDraftEndpoints.TextLane.Unavailable, ComicStoryDraftEndpoints.ReadTextLane(path));
             File.Delete(path);
             Directory.CreateDirectory(path);
-            Assert.False(ComicStoryDraftEndpoints.IsStandardTextLane(path));
+            Assert.Equal(ComicStoryDraftEndpoints.TextLane.Unavailable, ComicStoryDraftEndpoints.ReadTextLane(path));
         }
         finally { Directory.Delete(directory, recursive: true); }
     }
@@ -87,11 +104,11 @@ public sealed class ComicRoutingProfileTests
         string endpoint = File.ReadAllText(Path.Combine(root.FullName, endpointPath));
         string worker = File.ReadAllText(Path.Combine(root.FullName, "src/PaRuX.Server/Workflow/GoalResearchLocalStage.cs"));
         Assert.Contains("ChatRoutingPreferenceStore.GetStrict()", endpoint);
-        Assert.Contains("if (!IsStandardTextLane(LocalAiPaths.TextProfileFile)) return null;", endpoint);
+        Assert.Contains("if (refusal != ComicRoutingRefusal.ProfileUnavailable) return null;", endpoint);
         Assert.Contains("choice.Mode == RouteMode.Auto", endpoint);
         Assert.Contains(".RunComicAsync(stage, request.Subject, instruction, prompt, profile,", endpoint);
-        Assert.Contains("() => ReadStandardAutomaticProfile() == profile", endpoint);
-        Assert.Contains("if (ReadStandardAutomaticProfile() != profile)", endpoint);
+        Assert.Contains("() => ReadStandardAutomaticProfile(out _) == profile", endpoint);
+        Assert.Contains("if (ReadStandardAutomaticProfile(out _) != profile)", endpoint);
         Assert.Contains("BuildRoute(stage, goal, profile)", worker);
         Assert.Contains("profileIsCurrent?.Invoke() != false", worker);
         Assert.Contains("runtime.UsesExternalProvider", worker);
