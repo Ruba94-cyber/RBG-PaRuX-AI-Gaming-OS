@@ -19,6 +19,8 @@ public static class OllamaCompatibilityEndpoints
     private const int CompatibilitySchemaVersion = 1;
     private const int MaximumImagesPerMessage = 4;
     private const int MaximumImageBase64Characters = 16 * 1024 * 1024;
+    private static readonly IReadOnlyList<string> SupportedSamplingOptions = Array.AsReadOnly(
+        new[] { "temperature", "top_p", "seed", "stop", "num_predict", "frequency_penalty", "presence_penalty" });
 
     public static void MapOllamaCompatibilityEndpoints(this WebApplication app)
     {
@@ -153,7 +155,7 @@ public static class OllamaCompatibilityEndpoints
         embed = true,
         embed_truncate = true,
         ps = true,
-        options = new[] { "temperature", "top_p", "seed", "stop", "num_predict" },
+        options = SupportedSamplingOptions,
         unsupported_status = 400
     };
 
@@ -1007,17 +1009,17 @@ public static class OllamaCompatibilityEndpoints
         if (root["options"] is not JsonObject options)
             throw new OllamaCompatibilityException("'options' must be an object");
 
-        HashSet<string> supported = new(StringComparer.Ordinal)
-            { "temperature", "top_p", "seed", "stop", "num_predict" };
         foreach ((string name, JsonNode? value) in options)
         {
             if (value == null) continue;
-            if (!supported.Contains(name))
+            if (!SupportedSamplingOptions.Contains(name, StringComparer.Ordinal))
                 throw Unsupported("option '" + name + "'");
         }
 
         CopyNumber(options, request, "temperature", "temperature");
         CopyNumber(options, request, "top_p", "top_p");
+        CopyPenalty(options, request, "frequency_penalty");
+        CopyPenalty(options, request, "presence_penalty");
         CopyInteger(options, request, "seed", "seed", allowZero: true);
         CopyInteger(options, request, "num_predict", "max_tokens", allowZero: false);
 
@@ -1038,6 +1040,16 @@ public static class OllamaCompatibilityEndpoints
         if (source[sourceName] is not JsonValue value || !value.TryGetValue(out double number) || !double.IsFinite(number))
             throw new OllamaCompatibilityException("options." + sourceName + " must be a finite number");
         destination[destinationName] = number;
+    }
+
+    // Keep these options in the common downstream chat-completions range.
+    private static void CopyPenalty(JsonObject options, JsonObject request, string name)
+    {
+        if (options[name] is not JsonNode node) return;
+        if (node is not JsonValue value || !value.TryGetValue(out double number)
+            || !double.IsFinite(number) || number is < -2 or > 2)
+            throw new OllamaCompatibilityException("options." + name + " must be a finite number from -2 to 2");
+        request[name] = number;
     }
 
     private static void CopyInteger(JsonObject source, JsonObject destination, string sourceName, string destinationName, bool allowZero)
