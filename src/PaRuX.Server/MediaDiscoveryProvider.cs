@@ -19,6 +19,7 @@ internal sealed class MediaRepoSummary
     public bool Disabled { get; set; }
     public string? License { get; set; }
     public string? LicenseName { get; set; }
+    public bool LicenseUnverified { get; set; }
     public string? PipelineTag { get; set; }
     public List<string> Tags { get; set; } = new();
     public bool TagsUnverified { get; set; }
@@ -345,20 +346,69 @@ internal sealed class HuggingFaceMediaDiscoveryProvider : IMediaDiscoveryProvide
                     && p.Name.Equals("tags", StringComparison.OrdinalIgnoreCase));
                 s.TagsUnverified = aliasedTags || (e.TryGetProperty("tags", out JsonElement tags)
                     && !TryReadCompleteTags(tags, s.Tags));
-                if (e.TryGetProperty("cardData", out JsonElement card) && card.ValueKind == JsonValueKind.Object)
-                {
-                    if (card.TryGetProperty("license", out JsonElement lic))
-                        s.License = lic.ValueKind == JsonValueKind.String ? lic.GetString()
-                            : lic.ValueKind == JsonValueKind.Array && lic.GetArrayLength() > 0 && lic[0].ValueKind == JsonValueKind.String ? lic[0].GetString() : null;
-                    s.LicenseName = Text(card, "license_name");
-                }
-                // Tags also carry "license:<id>"; the card wins when both exist.
-                s.License ??= s.Tags.FirstOrDefault(t => t.StartsWith("license:", StringComparison.Ordinal))?["license:".Length..];
+                try { s.LicenseUnverified = !TryReadLicense(e, s); }
+                catch (InvalidOperationException) { s.LicenseUnverified = true; }
                 list.Add(s);
             }
         }
         return list;
     }
+
+    // Metadata can show a single ID in the card, in tags, or in both. The
+    // downloader reviews one licence, so it cannot interpret competing IDs as
+    // either dual licensing or a first-value choice on the owner's behalf.
+    private static bool TryReadLicense(JsonElement repo, MediaRepoSummary row)
+    {
+        string? id = null;
+        string? name = null;
+        if (HasCaseAlias(repo, "cardData")) return false;
+        if (repo.TryGetProperty("cardData", out JsonElement card) && card.ValueKind != JsonValueKind.Null)
+        {
+            if (card.ValueKind != JsonValueKind.Object || HasCaseAlias(card, "license")
+                || HasCaseAlias(card, "license_name")) return false;
+            if (card.TryGetProperty("license", out JsonElement declaration))
+            {
+                if (declaration.ValueKind == JsonValueKind.Array)
+                {
+                    if (declaration.GetArrayLength() is 0 or > 16) return false;
+                    foreach (JsonElement entry in declaration.EnumerateArray())
+                        if (!AdmitElement(entry)) return false;
+                }
+                else if (!AdmitElement(declaration)) return false;
+            }
+            if (card.TryGetProperty("license_name", out JsonElement named) && named.ValueKind != JsonValueKind.Null)
+            {
+                if (named.ValueKind != JsonValueKind.String) return false;
+                name = named.GetString()?.Trim();
+                if (name is not { Length: > 0 and <= 240 } || name.Any(c => char.IsControl(c)
+                    || char.GetUnicodeCategory(c) is System.Globalization.UnicodeCategory.Format
+                        or System.Globalization.UnicodeCategory.LineSeparator
+                        or System.Globalization.UnicodeCategory.ParagraphSeparator)) return false;
+            }
+        }
+        const string prefix = "license:";
+        foreach (string tag in row.Tags)
+            if (tag.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && !Admit(tag[prefix.Length..]))
+                return false;
+        row.License = id;
+        row.LicenseName = name;
+        return true;
+
+        bool AdmitElement(JsonElement entry) => entry.ValueKind == JsonValueKind.String && Admit(entry.GetString());
+        bool Admit(string? value)
+        {
+            string? observed = value?.Trim();
+            if (observed is not { Length: > 0 and <= 80 } || observed.Any(c =>
+                    !char.IsAsciiLetterOrDigit(c) && c is not ('.' or '+' or '-' or '_'))) return false;
+            if (id is not null) return string.Equals(id, observed, StringComparison.OrdinalIgnoreCase);
+            id = observed;
+            return true;
+        }
+    }
+
+    private static bool HasCaseAlias(JsonElement element, string propertyName) =>
+        element.EnumerateObject().Any(p => p.Name != propertyName
+            && p.Name.Equals(propertyName, StringComparison.OrdinalIgnoreCase));
 
     private static bool TryReadCompleteTags(JsonElement tags, List<string> result)
     {

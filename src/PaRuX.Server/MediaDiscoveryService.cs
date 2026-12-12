@@ -447,8 +447,8 @@ internal sealed class MediaDiscoveryService
         {
             if (!first) await _pause(TimeSpan.FromMilliseconds(250), ct).ConfigureAwait(false);
             first = false;
-            // Older cached pages did not prove complete tag observations. Do not send their
-            // validators or reuse a 304 under the current access and lane admission rules.
+            // Older pages did not prove complete tags and consistent rights. Do not send
+            // their validators or reuse a 304 under the current admission rules.
             string cacheKey = query.CacheKey + "|access-proof-v" + MediaDiscoveryCatalog.CurrentAccessProofVersion;
             MediaSearchCacheEntry? cached = catalog.SearchCache.FirstOrDefault(e => e.Key == cacheKey);
             MediaSearchPage page = await _provider.SearchAsync(query, cached?.ETag, ct).ConfigureAwait(false);
@@ -629,6 +629,7 @@ internal sealed class MediaDiscoveryService
             && string.Equals(left.Sha, right.Sha, StringComparison.OrdinalIgnoreCase)
             && left.Private == right.Private && left.Disabled == right.Disabled
             && left.TagsUnverified == right.TagsUnverified
+            && left.LicenseUnverified == right.LicenseUnverified
             && string.Equals(left.Gated, right.Gated, StringComparison.OrdinalIgnoreCase)
             && string.Equals(left.License?.Trim(), right.License?.Trim(), StringComparison.OrdinalIgnoreCase)
             && string.Equals(left.LicenseName?.Trim(), right.LicenseName?.Trim(), StringComparison.OrdinalIgnoreCase)

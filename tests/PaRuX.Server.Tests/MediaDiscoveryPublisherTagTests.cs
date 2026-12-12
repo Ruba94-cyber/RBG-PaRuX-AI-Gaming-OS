@@ -35,16 +35,18 @@ public sealed class MediaDiscoveryPublisherTagTests : IDisposable
         Assert.Equal("uncensored", MediaLaneClassifier.Classify(row.Tags, null, row.Id).Lane);
     }
 
-    [Fact]
-    public async Task Repository_feed_does_not_reuse_an_old_validator_for_partial_tags()
+    [Theory]
+    [InlineData(2)]
+    [InlineData(3)]
+    public async Task Repository_feed_does_not_reuse_a_validator_created_under_older_admission_rules(int previousVersion)
     {
         string directory = Path.Combine(Path.GetTempPath(), "media-tags-" + Guid.NewGuid().ToString("N"));
         var store = new MediaDiscoveryStore(directory);
         var now = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
-        string previousKey = MediaDiscoveryService.Queries[0].CacheKey + "|access-proof-v2";
+        string previousKey = MediaDiscoveryService.Queries[0].CacheKey + "|access-proof-v" + previousVersion;
         store.Save(new MediaDiscoveryCatalog
         {
-            AccessProofVersion = 2,
+            AccessProofVersion = previousVersion,
             LastSuccessUtc = now.AddDays(-1),
             SearchCache = [new() { Key = previousKey, ETag = "old-validator", FetchedUtc = now.AddDays(-1) }]
         });
