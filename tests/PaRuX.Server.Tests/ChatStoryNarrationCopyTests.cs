@@ -92,6 +92,40 @@ public sealed class ChatStoryNarrationCopyTests
         Assert.NotNull(ChatCharacterReferencePolicy.CaptureNarrationCopy(chat, 1, 2)); // Only a new explicit review can select the new target.
     }
 
+    [Theory]
+    [InlineData(ChatCharacterReferencePolicy.StoryNarration, false)]
+    [InlineData(ChatCharacterReferencePolicy.StoryNarration, true)]
+    [InlineData(ChatCharacterReferencePolicy.StoryNarrationClear, true)]
+    public void Reopened_unresolved_narration_is_not_a_vacant_destination(string action, bool hasReceipt)
+    {
+        var chat = NewBoard();
+        var source = ChatCharacterReferencePolicy.MakeNarrationTarget(chat, 1)!;
+        var destination = ChatCharacterReferencePolicy.MakeNarrationTarget(chat, 2)!;
+        var receipt = new StoryNarrationReceipt(Guid.NewGuid().ToString("N"), new string('A', 64), 46, 1, 24_000, 1);
+        Attach(chat, source, receipt);
+        var pendingCopy = Assert.IsType<ChatCharacterReferencePolicy.NarrationCopy>(
+            ChatCharacterReferencePolicy.CaptureNarrationCopy(chat, 1, 2));
+        Assert.True(ChatCharacterReferencePolicy.MayWriteGeneratedNarration(chat, destination, gaming: false));
+
+        Append(chat, "assistant", action, "Unresolved narration", destination.ScopeId, destination.RevisionId)
+            .CharacterStoryNarration = hasReceipt
+                ? (action == ChatCharacterReferencePolicy.StoryNarration ? receipt with { SizeBytes = 47 } : receipt)
+                : null;
+        Assert.False(ChatCharacterReferencePolicy.MatchesNarrationCopy(chat, pendingCopy));
+        Assert.False(ChatCharacterReferencePolicy.MayWriteGeneratedNarration(chat, destination, gaming: false));
+        var reopened = JsonSerializer.Deserialize<Conversation>(JsonSerializer.Serialize(chat))!;
+        Assert.Null(ChatCharacterReferencePolicy.ActiveNarration(reopened, destination));
+        Assert.Null(ChatCharacterReferencePolicy.CaptureNarrationCopy(reopened, 1, 2));
+        Assert.False(ChatCharacterReferencePolicy.MayWriteGeneratedNarration(reopened, destination, gaming: false));
+        Assert.Null(ChatCharacterReferencePolicy.CaptureNarrationReplacement(reopened, destination));
+
+        // An explicit well-formed detach still makes this exact revision available.
+        Append(reopened, "assistant", ChatCharacterReferencePolicy.StoryNarrationClear, "Detach",
+            destination.ScopeId, destination.RevisionId);
+        Assert.True(ChatCharacterReferencePolicy.MayWriteGeneratedNarration(reopened, destination, gaming: false));
+        Assert.NotNull(ChatCharacterReferencePolicy.CaptureNarrationCopy(reopened, 1, 2));
+    }
+
     private static byte[] Wave()
     {
         byte[] wave = new byte[46];

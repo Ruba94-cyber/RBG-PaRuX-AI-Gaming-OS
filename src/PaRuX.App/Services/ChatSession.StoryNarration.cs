@@ -49,6 +49,12 @@ public sealed partial class ChatSession
                 "Non c’è una narrazione da sostituire. Usa Narra la scena N dello storyboard: <testo> per crearne una."), error: true);
             return;
         }
+        if (!ChatCharacterReferencePolicy.MayWriteGeneratedNarration(owner, target, GamingManager.Current.IsActive, prior))
+        {
+            RecordStoryNotice(T("The current narration state could not be verified. No new track was generated.",
+                "Non è stato possibile verificare lo stato della narrazione corrente. Nessuna nuova traccia è stata generata."), error: true);
+            return;
+        }
         await SaveStoryNarrationAsync(owner, target, generated: true, async token =>
         {
             byte[] wave = await SpeechClient.Current.SynthesizeBytesAsync(text, voice, token);

@@ -1275,7 +1275,7 @@ internal static class ChatCharacterReferencePolicy
         && ReferenceEquals(ActiveNarration(chat, copy.Source), copy.Marker)
         && ReferenceEquals(copy.Marker.CharacterStoryNarration, copy.Receipt)
         // A malformed latest attachment is not an empty scene and cannot be overwritten.
-        && LatestNarrationMarker(chat, copy.Destination)?.CharacterReferenceAction is null or StoryNarrationClear;
+        && IsVacantNarration(chat, copy.Destination);
 
     internal sealed record NarrationReplacement(ChatMessage Marker, StoryNarrationReceipt Receipt);
 
@@ -1291,9 +1291,13 @@ internal static class ChatCharacterReferencePolicy
         if (gaming || !MatchesNarrationTarget(chat, target) || HasActiveStoryJobs(chat)) return false;
         ChatMessage? active = ActiveNarration(chat, target);
         // Keep the old track active until the same marker and immutable receipt are replaced durably.
-        return replacement is null ? active is null
+        return replacement is null ? IsVacantNarration(chat, target)
             : ReferenceEquals(active, replacement.Marker) && ReferenceEquals(active?.CharacterStoryNarration, replacement.Receipt);
     }
+
+    private static bool IsVacantNarration(Conversation chat, NarrationTarget target) =>
+        LatestNarrationMarker(chat, target) is null or
+            { CharacterReferenceAction: StoryNarrationClear, CharacterStoryNarration: null };
 
     internal static ChatMessage? ActiveNarration(Conversation chat, NarrationTarget target)
     {
