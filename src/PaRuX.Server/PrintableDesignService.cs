@@ -133,19 +133,8 @@ public sealed class PrintableDesignService
 
         return await Task.Run(() =>
         {
-            const int referenceParts = 3;
-            if (recipe.Parts.Length <= referenceParts || !IsReferenceGeometry(recipe with { Parts = recipe.Parts[..referenceParts] }))
+            if (recipe.Parts.Length <= ReferencePartCount || !IsReferenceWithPlannedBores(recipe, ct))
                 return NoBore();
-            // A matching name or cylinder is not enough. Every later primitive must be the
-            // exact cutter the existing planner admits on that preceding recipe prefix.
-            for (int i = referenceParts; i < recipe.Parts.Length; i++)
-            {
-                ct.ThrowIfCancellationRequested();
-                var part = recipe.Parts[i];
-                if (part is not { Op: "cut", Shape: "cylinder_z" }
-                    || PrintableStlBuilder.PlanThroughHole(recipe.Parts[..i], new Vector2((float)part.X, (float)part.Y), part.Width) != part)
-                    return NoBore();
-            }
 
             PrintablePart last = recipe.Parts[^1];
             PrintableRecipe revised = recipe with { Parts = recipe.Parts[..^1] };
@@ -215,8 +204,13 @@ public sealed class PrintableDesignService
         return await Task.Run(() =>
         {
             PrintableMesh? current = null;
-            if (relative && !IsReferenceGeometry(recipe))
-                return Fail("unsupported_revision", "A relative height change supports only the reference cable clip or phone stand.");
+            if (relative)
+            {
+                if (!IsReferenceWithPlannedBores(recipe, ct))
+                    return Fail("unsupported_revision", "A relative height change supports only the reference cable clip or phone stand, including verified added through holes.");
+                if (recipe.Parts.Length > ReferencePartCount && !IsStlReceipt(previousStlSha256))
+                    return Fail("revision_receipt_required", "Select an STL with a verified source file before editing.");
+            }
             if (previousStlSha256 is not null || relative)
             {
                 (current, _) = PrintableStlBuilder.Build(recipe.Parts, ct, recipe.HeightScale);
@@ -287,6 +281,27 @@ public sealed class PrintableDesignService
             ct.ThrowIfCancellationRequested();
             return Complete(revised, mesh, string.Empty, ct, "deterministic_revision");
         }, ct).ConfigureAwait(false);
+    }
+
+    private const int ReferencePartCount = 3;
+
+    private static bool IsReferenceWithPlannedBores(PrintableRecipe recipe, CancellationToken ct)
+    {
+        if (recipe.Parts.Length < ReferencePartCount
+            || !IsReferenceGeometry(recipe with { Parts = recipe.Parts[..ReferencePartCount] }))
+            return false;
+        // A matching title or cylinder is not enough. Each later primitive
+        // must be the exact cutter admitted for its preceding recipe prefix.
+        for (int i = ReferencePartCount; i < recipe.Parts.Length; i++)
+        {
+            ct.ThrowIfCancellationRequested();
+            var part = recipe.Parts[i];
+            if (part is not { Op: "cut", Shape: "cylinder_z" }
+                || PrintableStlBuilder.PlanThroughHole(recipe.Parts[..i],
+                    new Vector2((float)part.X, (float)part.Y), part.Width) != part)
+                return false;
+        }
+        return true;
     }
 
     private static bool IsReferenceGeometry(PrintableRecipe recipe)
