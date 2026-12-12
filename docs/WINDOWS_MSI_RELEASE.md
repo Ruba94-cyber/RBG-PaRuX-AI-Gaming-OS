@@ -88,7 +88,7 @@ The script publishes, as one Windows product:
 6. license/notices/provenance files;
 7. Windows-scoped generated CycloneDX SBOM;
 8. verified baseline `llama.cpp b10549` Vulkan payload;
-9. verified baseline `llama.cpp b11871` CUDA 13.4 payload and its NVIDIA CUDA Runtime/cuBLAS DLLs;
+9. verified baseline `llama.cpp b13035` CUDA 13.5 payload and its NVIDIA CUDA Runtime/cuBLAS DLLs;
 10. verified PaRuX-owned `uv 0.12.1` payload;
 11. the WiX x64 MSI.
 
@@ -132,14 +132,16 @@ Second:
 PaRuX.Server\runtime-baseline\baseline-lock.json
 PaRuX.Server\runtime-baseline\staging-manifest.json
 PaRuX.Server\runtime-baseline\llama.cpp-b10549-vulkan\...
-PaRuX.Server\runtime-baseline\llama.cpp-b11871-cuda13.4\...
+PaRuX.Server\runtime-baseline\llama.cpp-b13035-cuda13.5\...
 PaRuX.Server\runtime-tools\uv\uv.exe
 NVIDIA_CUDA_NOTICE.txt
 ```
 
 The CUDA server ZIP and its separate CUDA Runtime/cuBLAS DLL ZIP are hash-locked and co-staged into one folder. The MSI contains `cudart64_13.dll`, `cublas64_13.dll` and `cublasLt64_13.dll`, the Windows CUDA Runtime/cuBLAS redistributables named by Attachment A of [NVIDIA's CUDA EULA](https://docs.nvidia.com/cuda/eula/index.html). `NVIDIA_CUDA_NOTICE.txt` is shipped beside the application. The staging manifest inventories the final extracted payload with file sizes and SHA-256 values. At runtime, bundled llama.cpp and uv are trusted only through that manifest-verification path.
 
-On first Server load, PaRuX selects the bundled CUDA 13.4 runtime only when DXGI identifies an NVIDIA adapter with compute capability 12.0 or newer and the NVIDIA driver is at least 580. Older NVIDIA drivers keep the existing CUDA 12.4 managed-download path; the bootstrap does not route those machines to bundled Vulkan. Non-NVIDIA adapters use the bundled Vulkan baseline. An existing selected or legacy CUDA runtime is preserved.
+On first Server load, the bootstrap stages the bundled Vulkan baseline, including on NVIDIA systems for the media assistant. For NVIDIA text inference, it adds the bundled CUDA 13.5 baseline only when hardware detection establishes compute capability 12.0 or newer and NVIDIA driver 580 or newer. An existing selected or legacy CUDA runtime is preserved. Older or unconfirmed NVIDIA configurations do not get the bundled CUDA 13.5 baseline from this bootstrap and retain the existing CUDA 12.x managed-runtime path; Vulkan staging alone does not select Vulkan for NVIDIA text inference.
+
+For native acceptance, record the executable and build actually serving the request, its backend, the detected adapter and NVIDIA driver version, and the candidate artifact identity. Do not infer the running build from the MSI payload or use an earlier release result as current-candidate evidence. The lifecycle runner does not currently verify MSI repair; track that operation separately as NOT RUN until real repair evidence exists.
 
 ## 3. Android and repository-wide SBOMs
 
