@@ -38,6 +38,8 @@ public static class CSharpDeclarationIndex
         List<DestructorDeclarationSyntax>? finalizers = null;
         List<BaseNamespaceDeclarationSyntax>? namespaces = null;
         List<UsingDirectiveSyntax>? usingAliases = null;
+        List<ExternAliasDirectiveSyntax>? externAliases = null;
+        bool externAliasesOverflow = false;
         List<(TypeDeclarationSyntax Owner, SyntaxToken Parameter)>? primaryParameters = null;
         bool primaryParametersOverflow = false;
         List<(TypeDeclarationSyntax Owner, SyntaxToken Parameter)>? typeParameters = null;
@@ -50,6 +52,13 @@ public static class CSharpDeclarationIndex
                 BasePropertyDeclarationSyntax or BaseFieldDeclarationSyntax)))
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (declaration is ExternAliasDirectiveSyntax alias)
+            {
+                if ((externAliases?.Count ?? 0) < MaxDeclarations) (externAliases ??= new()).Add(alias);
+                else externAliasesOverflow = true;
+                continue;
+            }
+
             if (declaration is UsingDirectiveSyntax { Alias: not null } usingAlias)
             {
                 if ((usingAliases?.Count ?? 0) < MaxDeclarations) (usingAliases ??= new()).Add(usingAlias);
@@ -501,6 +510,47 @@ public static class CSharpDeclarationIndex
                         continue;
                     Add(identifier, label + "." + identifier.Text, name + "." + identifier.ValueText);
                 }
+            }
+        }
+        if (result.Count < MaxDeclarations && !externAliasesOverflow && externAliases is not null)
+        {
+            const string prefix = "extern alias ";
+            var locations = new List<(SyntaxToken Identifier, string Name, string Label)>();
+            var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (ExternAliasDirectiveSyntax directive in externAliases)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                SyntaxToken identifier = directive.Identifier;
+                if (identifier.IsMissing || directive.ContainsDiagnostics
+                    || directive.Parent is not (CompilationUnitSyntax or BaseNamespaceDeclarationSyntax))
+                    continue;
+
+                string name = prefix + identifier.ValueText;
+                string label = prefix + identifier.Text;
+                if (directive.Parent is BaseNamespaceDeclarationSyntax scope)
+                {
+                    // A spelling too large to qualify may normalize to an
+                    // existing declaration, so do not project uncertain aliases.
+                    if (!TryReadNamespaceNames(scope, MaxSignatureCharacters - prefix.Length, out var owner))
+                        return result;
+                    name = prefix + owner.Name + "." + identifier.ValueText;
+                    label = prefix + owner.Label + "." + identifier.Text;
+                }
+                if (name.Length > MaxSignatureCharacters) continue;
+
+                // An overlong display spelling can still conflict with a shorter
+                // spelling of the same identifier. Count it before applying the label cap.
+                counts[name] = counts.GetValueOrDefault(name) + 1;
+                if (label.Length <= MaxSignatureCharacters) locations.Add((identifier, name, label));
+            }
+
+            // Repeated namespace blocks can name different references with the same
+            // alias. Never give either location the ambiguous qualified symbol.
+            foreach (var (identifier, name, label) in locations)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (result.Count == MaxDeclarations) break;
+                if (counts[name] == 1) Add(identifier, label, name);
             }
         }
         cancellationToken.ThrowIfCancellationRequested();
