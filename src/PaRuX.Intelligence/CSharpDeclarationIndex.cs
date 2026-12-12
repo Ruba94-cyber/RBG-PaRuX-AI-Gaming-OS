@@ -42,6 +42,7 @@ public static class CSharpDeclarationIndex
         bool primaryParametersOverflow = false;
         List<(TypeDeclarationSyntax Owner, SyntaxToken Parameter)>? typeParameters = null;
         bool typeParametersOverflow = false;
+        List<MethodDeclarationSyntax>? genericMethods = null;
         List<(TypeDeclarationSyntax Owner, ExplicitInterfaceSpecifierSyntax Scope, SyntaxToken Member, bool Indexer)>? explicitMembers = null;
         List<(TypeDeclarationSyntax Owner, SyntaxToken Member)>? ordinaryMethods = null;
         foreach (SyntaxNode declaration in root.DescendantNodes(
@@ -144,6 +145,10 @@ public static class CSharpDeclarationIndex
                         (typeParameters ??= new()).Add((parameterOwner, parameter.Identifier));
                 }
             }
+
+            if (declaration is MethodDeclarationSyntax
+                { Parent: TypeDeclarationSyntax, ExplicitInterfaceSpecifier: null, TypeParameterList: not null } genericMethod)
+                (genericMethods ??= new()).Add(genericMethod);
 
             if (declaration is MethodDeclarationSyntax { Body: not null, Parent: TypeDeclarationSyntax } owner)
                 (localFunctionOwners ??= new()).Add(owner);
@@ -445,6 +450,57 @@ public static class CSharpDeclarationIndex
                 cancellationToken.ThrowIfCancellationRequested();
                 if (result.Count == MaxDeclarations) break;
                 if (counts[name] == 1) Add(parameter, label, name);
+            }
+        }
+        if (result.Count < MaxDeclarations && genericMethods is not null)
+        {
+            const string prefix = "method type parameter ";
+            var locations = new List<(MethodDeclarationSyntax Method, string Name, string Label)>();
+            var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (MethodDeclarationSyntax method in genericMethods)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                int arity = method.TypeParameterList!.Parameters.Count;
+                if (method.Identifier.IsMissing || arity == 0) continue;
+                // The old method rows already bound this list. Decline the supplemental
+                // projection when an unrepresentable owner could hide a second location.
+                if (!TryReadPrimaryOwner((TypeDeclarationSyntax)method.Parent!, MaxSignatureCharacters, out var owner))
+                    return result;
+                if (arity >= MaxSignatureCharacters) continue;
+
+                string suffix = "<" + new string(',', arity - 1) + ">";
+                string name = prefix + owner.Name + "." + method.Identifier.ValueText + suffix;
+                if (name.Length >= MaxSignatureCharacters - 1) continue;
+                string label = prefix + owner.Label + "." + method.Identifier.Text + suffix;
+                counts[name] = counts.GetValueOrDefault(name) + 1;
+                if (label.Length < MaxSignatureCharacters - 1) locations.Add((method, name, label));
+            }
+
+            // Overloads and partial definitions may even spell their parameters
+            // differently. An owner/method/arity with multiple locations is ambiguous.
+            foreach (var (method, name, label) in locations)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (counts[name] != 1) continue;
+                var parameters = method.TypeParameterList!.Parameters;
+                var distinct = new HashSet<string>(StringComparer.Ordinal);
+                var duplicates = new HashSet<string>(StringComparer.Ordinal);
+                foreach (TypeParameterSyntax parameter in parameters)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (!distinct.Add(parameter.Identifier.ValueText)) duplicates.Add(parameter.Identifier.ValueText);
+                }
+                foreach (TypeParameterSyntax parameter in parameters)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (result.Count == MaxDeclarations) return result;
+                    SyntaxToken identifier = parameter.Identifier;
+                    if (identifier.IsMissing || duplicates.Contains(identifier.ValueText)
+                        || name.Length + 1 + identifier.ValueText.Length > MaxSignatureCharacters
+                        || label.Length + 1 + identifier.Text.Length > MaxSignatureCharacters)
+                        continue;
+                    Add(identifier, label + "." + identifier.Text, name + "." + identifier.ValueText);
+                }
             }
         }
         cancellationToken.ThrowIfCancellationRequested();
