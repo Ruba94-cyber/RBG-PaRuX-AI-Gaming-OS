@@ -51,6 +51,11 @@ internal static class CorporateAuditMiddleware
         ["POST /api/v1/models/library/import"] = "model.library.import.request",
         ["DELETE /api/v1/models/library/{fileName}"] = "model.library.delete.request",
         ["POST /api/v1/models/library/{fileName}/alias"] = "model.library.alias.request",
+        // A stored routing choice is not proof of a launch or an inference result.
+        ["POST /api/v1/chat/model-routing"] = "model.routing.selection.request",
+        ["POST /api/v1/chat/model-routing/reviewed-local"] = "model.routing.reviewed_local.request",
+        ["POST /api/v1/chat/model-routing/tuning"] = "model.routing.tuning.request",
+        ["DELETE /api/v1/chat/model-routing/tuning"] = "model.routing.tuning.reset.request",
         // Runtime lifecycle controls: a request outcome is not evidence that a
         // runtime started, a download finished, or a component was removed.
         ["POST /api/v1/runtime/actions"] = "runtime.action.request",
