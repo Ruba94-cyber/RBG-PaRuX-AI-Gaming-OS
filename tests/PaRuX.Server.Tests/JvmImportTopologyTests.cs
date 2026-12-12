@@ -108,9 +108,72 @@ public sealed class JvmImportTopologyTests : IDisposable
         Assert.Contains(_graph.GetNeighborhood(caller.Id)!.OutgoingRelations, relation => relation.Id == owner.Id);
 
         sql.CommandText = "SELECT epoch FROM semantic_jvm_import_topology WHERE alias='fixture';";
-        Assert.Equal(1L, sql.ExecuteScalar());
+        Assert.Equal(2L, sql.ExecuteScalar());
         Assert.Equal(0, Assert.Single(reopened.Sync(_request).Repositories).ChangedFiles);
         Assert.Empty(projected);
+    }
+
+    [Theory]
+    [InlineData(".java", "import demo.Wanted; // keep")]
+    [InlineData(".kt", "import demo.Wanted as Alias // keep")]
+    public void Full_projection_links_only_complete_explicit_case_exact_imports(string extension, string wantedImport)
+    {
+        string importer = "Caller" + extension;
+        Write(importer, $"import demo.Wildcard.*;\nimport demo.Malformed + nonsense\n"
+            + $"import demo.WrongCase;\n{wantedImport}\nclass Caller {{}}\n");
+        Write("Wanted" + extension, "class Wanted {}");
+        Write("Wildcard" + extension, "class Wildcard {}");
+        Write("Malformed" + extension, "class Malformed {}");
+        Write("wrongCase" + extension, "class wrongCase {}");
+        _service.Sync(_request);
+
+        Assert.Equal(File("Wanted" + extension).Id, Assert.Single(Imports(importer)).ToEntityId);
+    }
+
+    [Theory]
+    [InlineData(".java")]
+    [InlineData(".kt")]
+    public void Prior_epoch_removes_wildcard_prefix_edge_without_touching_explicit_edge_or_projections(string extension)
+    {
+        string importer = "Caller" + extension;
+        string wanted = "Wanted" + extension, wildcard = "Wildcard" + extension;
+        Write(importer, "import demo.Wildcard.*;\nimport demo.Wanted;\nclass Caller {}\n");
+        Write(wanted, "class Wanted {}");
+        Write(wildcard, "class Wildcard {}");
+        Sync();
+
+        ContextEntityDto caller = File(importer);
+        string symbol = Declaration(importer, "Caller").Id;
+        string scope = caller.Source![..^importer.Length];
+        string wildcardId = File(wildcard).Id;
+        string wantedId = File(wanted).Id;
+        ContextRelationDto owner = AddOwnerLink(caller, wildcardId);
+        if (!Imports(importer).Any(edge => edge.ToEntityId == wildcardId))
+            _graph.CreateRelation(new CreateContextRelationRequest
+                { FromEntityId = caller.Id, ToEntityId = wildcardId, Source = scope, RelationType = "DEPENDS_ON" });
+        Assert.Equal(2, Imports(importer).Count);
+
+        using var db = new SqliteConnection(new SqliteConnectionStringBuilder
+            { DataSource = Path.Combine(_state, "semantic-index-v2.db"), Pooling = false }.ToString());
+        db.Open();
+        using var sql = db.CreateCommand();
+        sql.CommandText = "UPDATE semantic_jvm_import_topology SET epoch = 1 WHERE alias='fixture';";
+        Assert.Equal(1, sql.ExecuteNonQuery());
+
+        var projected = new List<string>();
+        _projector.AfterFileProjectedForTest = projected.Add;
+        var reopened = new SemanticIndexV2Service(_state, _projector);
+        var report = Assert.Single(reopened.Sync(_request).Repositories);
+        Assert.False(report.FullRebuild);
+        Assert.Equal(0, report.ChangedFiles);
+        Assert.Empty(projected);
+        Assert.Equal(caller.Id, File(importer).Id);
+        Assert.Equal(symbol, Declaration(importer, "Caller").Id);
+        Assert.Equal(wantedId, Assert.Single(Imports(importer)).ToEntityId);
+        Assert.Contains(_graph.GetNeighborhood(caller.Id)!.OutgoingRelations, relation => relation.Id == owner.Id);
+
+        sql.CommandText = "SELECT epoch FROM semantic_jvm_import_topology WHERE alias='fixture';";
+        Assert.Equal(2L, sql.ExecuteScalar());
     }
 
     private SemanticRepositorySyncResult Sync() => Assert.Single(_service.Sync(_request).Repositories);

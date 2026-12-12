@@ -1270,8 +1270,14 @@ public sealed class RepoIndexService
         "^\\s*require_relative\\s+['\"]([^'\"]+)['\"]", RegexOptions.Compiled, TimeSpan.FromSeconds(1));
     private static readonly Regex RustModule = new(
         @"^\s*(?:pub\s+)?mod\s+([A-Za-z_]\w*)\s*;", RegexOptions.Compiled, TimeSpan.FromSeconds(1));
-    private static readonly Regex JavaKotlinImport = new(
-        @"^\s*import\s+([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+)", RegexOptions.Compiled, TimeSpan.FromSeconds(1));
+    // A package or type wildcard cannot establish a leaf-file dependency.
+    // Admit only an entire simple explicit import, not a matching prefix.
+    private const string JvmExplicitImportPrefix = @"^\s*import\s+([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+)";
+    private static readonly Regex JavaExplicitImport = new(
+        JvmExplicitImportPrefix + @"\s*;\s*(?://.*)?$", RegexOptions.Compiled | RegexOptions.NonBacktracking);
+    private static readonly Regex KotlinExplicitImport = new(
+        JvmExplicitImportPrefix + @"(?:\s+as\s+[A-Za-z_]\w*)?\s*;?\s*(?://.*)?$",
+        RegexOptions.Compiled | RegexOptions.NonBacktracking);
     private static readonly Regex CallIdentifier = new(
         @"\b([A-Za-z_][A-Za-z0-9_]*)\s*(?:<[^>\r\n]{0,120}>)?\s*\(",
         RegexOptions.Compiled, TimeSpan.FromSeconds(1));
@@ -1301,8 +1307,10 @@ public sealed class RepoIndexService
                     match = RubyRelativeRequire.Match(line);
                 else if (extension == ".rs")
                     match = RustModule.Match(line);
-                else if (extension is ".java" or ".kt")
-                    match = JavaKotlinImport.Match(line);
+                else if (extension == ".java")
+                    match = JavaExplicitImport.Match(line);
+                else if (extension == ".kt")
+                    match = KotlinExplicitImport.Match(line);
             }
             catch (RegexMatchTimeoutException) { continue; }
             if (!match.Success || match.Groups.Count < 2) continue;
@@ -1384,7 +1392,7 @@ public sealed class RepoIndexService
         string expectedExtension = extension == ".kt" ? ".kt" : ".java";
         List<string> matches = allPaths.Where(path =>
                 string.Equals(Path.GetExtension(path), expectedExtension, StringComparison.OrdinalIgnoreCase)
-                && string.Equals(Path.GetFileNameWithoutExtension(path), simpleName, StringComparison.OrdinalIgnoreCase))
+                && string.Equals(Path.GetFileNameWithoutExtension(path), simpleName, StringComparison.Ordinal))
             .Take(2).ToList();
         return matches.Count == 1 ? matches[0] : null;
     }
