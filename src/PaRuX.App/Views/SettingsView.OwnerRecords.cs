@@ -31,6 +31,7 @@ namespace PaRuX.Views
         private Button? _auditEarlierButton;
         private TextBlock? _auditEarlierStatus;
         private AuditHistoryCursor? _auditEarlierCursor;
+        private AuditHistoryCategory? _auditEarlierCategory;
         private Expander? _auditCategoryExpander;
         private TextBlock? _auditCategoryText;
         private AuditVerifiedCategorySummary? _auditCategorySummary;
@@ -618,6 +619,7 @@ namespace PaRuX.Views
         {
             _auditEarlierGeneration++;
             _auditEarlierCursor = null;
+            _auditEarlierCategory = null;
             SetAuditCategorySummary(null);
             if (_auditEarlierButton is { } button)
             {
@@ -662,18 +664,24 @@ namespace PaRuX.Views
         private void ShowEarlierAuditPage(StackPanel panel, AuditVerifiedPageFilter page)
         {
             panel.Children.Clear();
+            var categories = page.CategoriesIncluding(_auditEarlierCategory);
 
             var filter = new ComboBox
             {
                 Header = T("Category on this page", "Categoria in questa pagina"),
                 HorizontalAlignment = HorizontalAlignment.Stretch,
-                Visibility = page.Categories.Count > 1 ? Visibility.Visible : Visibility.Collapsed
+                Visibility = categories.Count > 1 || _auditEarlierCategory is not null ? Visibility.Visible : Visibility.Collapsed
             };
             AutomationProperties.SetAutomationId(filter, "Settings_AuditLog_Earlier_Category");
             filter.Items.Add(T("All categories", "Tutte le categorie"));
-            foreach (AuditHistoryCategory category in page.Categories)
-                filter.Items.Add(AuditCategoryLabel(category));
             filter.SelectedIndex = 0;
+            foreach (AuditHistoryCategory category in categories)
+            {
+                string option = AuditCategoryLabel(category);
+                filter.Items.Add(option);
+                if (category == _auditEarlierCategory)
+                    filter.SelectedIndex = filter.Items.Count - 1;
+            }
             panel.Children.Add(filter);
 
             var count = Line(string.Empty, 0.8);
@@ -685,8 +693,9 @@ namespace PaRuX.Views
             void ShowRows()
             {
                 int index = filter.SelectedIndex;
-                if (!panel.Children.Contains(filter) || index < 0 || index > page.Categories.Count) return;
-                var visible = page.RowsFor(index == 0 ? null : page.Categories[index - 1]);
+                if (!panel.Children.Contains(filter) || index < 0 || index > categories.Count) return;
+                _auditEarlierCategory = index == 0 ? null : categories[index - 1];
+                var visible = page.RowsFor(_auditEarlierCategory);
                 count.Text = T($"Showing {visible.Count} of {page.Count} verified entries on this page.",
                     $"Mostrate {visible.Count} di {page.Count} voci verificate in questa pagina.");
                 rows.Children.Clear();

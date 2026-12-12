@@ -144,6 +144,13 @@ internal sealed class AuditVerifiedPageFilter
         return (page with { Rows = rows }).Matches(cursor) ? new(rows) : null;
     }
 
+    // Keep an active selection visible with a zero count on a page that lacks it.
+    // Unobserved categories do not otherwise become filter choices.
+    internal IReadOnlyList<AuditHistoryCategory> CategoriesIncluding(AuditHistoryCategory? selected) =>
+        selected is { } category && Enum.IsDefined(category) && !Categories.Contains(category)
+            ? Array.AsReadOnly(Categories.Append(category).OrderBy(value => value).ToArray())
+            : Categories;
+
     internal IReadOnlyList<AuditVerifiedHistoryRow> RowsFor(AuditHistoryCategory? category) =>
         category is { } selected ? _rows.Where(row => row.Category == selected).ToArray() : _rows;
 }

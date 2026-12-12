@@ -126,6 +126,13 @@ public sealed class CorporateAuditCategorySummaryTests
             ..view.IndexOf("private void ShowEarlierAuditCursor(", StringComparison.Ordinal)];
         Assert.Contains("Settings_AuditLog_Earlier_Category", handler);
         Assert.Contains("panel.Children.Contains(filter)", handler);
+        Assert.Contains("page.CategoriesIncluding(_auditEarlierCategory)", handler);
+        Assert.Contains("filter.SelectedIndex = filter.Items.Count - 1;", handler);
+        Assert.Contains("_auditEarlierCategory = index == 0 ? null : categories[index - 1];", handler);
+        Assert.Contains("page.RowsFor(_auditEarlierCategory)", handler);
+        string reset = view[view.IndexOf("private void ResetEarlierAudit(", StringComparison.Ordinal)
+            ..view.IndexOf("private string AuditCategoryLabel(", StringComparison.Ordinal)];
+        Assert.Contains("_auditEarlierCategory = null;", reset);
         Assert.DoesNotContain("OwnerRecordsClient", handler);
         Assert.DoesNotContain("SetAuditCategorySummary", handler);
     }
@@ -153,6 +160,24 @@ public sealed class CorporateAuditCategorySummaryTests
         rows[1] = rows[1] with { Category = AuditHistoryCategory.Other };
         Assert.Equal(3, Assert.Single(filter.RowsFor(AuditHistoryCategory.Access)).Sequence);
         Assert.Equal(4, filter.Count);
+    }
+
+    [Fact]
+    public void Earlier_category_filter_keeps_active_category_even_when_next_page_has_no_matches()
+    {
+        var cursor = AuditHistoryCursor.FromLatest(Snapshot(205))!;
+        var firstPage = Page(cursor, AuditHistoryCategory.Backup);
+        var first = AuditVerifiedPageFilter.Capture(cursor, firstPage)!;
+        Assert.Same(first.Categories, first.CategoriesIncluding(AuditHistoryCategory.Backup));
+
+        var next = firstPage.Next!;
+        var second = AuditVerifiedPageFilter.Capture(next, Page(next, AuditHistoryCategory.Access))!;
+        Assert.Equal(new[] { AuditHistoryCategory.Access, AuditHistoryCategory.Backup },
+            second.CategoriesIncluding(AuditHistoryCategory.Backup));
+        Assert.Empty(second.RowsFor(AuditHistoryCategory.Backup));
+        Assert.Equal(new[] { AuditHistoryCategory.Access }, second.Categories);
+        Assert.Same(second.Categories, second.CategoriesIncluding(null));
+        Assert.Same(second.Categories, second.CategoriesIncluding((AuditHistoryCategory)42));
     }
 
     [Fact]
