@@ -16,8 +16,9 @@ public sealed class ComicPanelRewriteTests
     [InlineData("provider", false)]
     [InlineData("alias", false)]
     [InlineData("other-stage", false)]
+    [InlineData("discussion", true)]
     [InlineData("no-launch", false)]
-    public void Reviewed_panel_rewrite_requires_an_exact_attested_launch_shape(string variant, bool expected)
+    public void Reviewed_panel_text_requires_an_exact_attested_launch_shape(string variant, bool expected)
     {
         string library = Path.Combine(Path.GetTempPath(), "fixture-library");
         string file = variant == "other-case" ? "Known.gguf" : "known.gguf";
@@ -29,11 +30,12 @@ public sealed class ComicPanelRewriteTests
         var launch = variant == "no-launch" ? null : new TextLaunchBinding(new(100, 200, "fixture"), descriptor);
         var stage = variant switch
         {
-            "other-stage" => GoalResearchStage.DiscussComicPanel,
+            "discussion" => GoalResearchStage.DiscussComicPanel,
+            "other-stage" => GoalResearchStage.DiscussComicStory,
             "matching-description" => GoalResearchStage.RewriteComicPanel,
             _ => GoalResearchStage.RewriteComicCaption
         };
-        Assert.Equal(expected, GoalResearchLocalStage.TryAdmitReviewedPanelRewrite(stage, selected, launch, out string alias));
+        Assert.Equal(expected, GoalResearchLocalStage.TryAdmitReviewedPanelText(stage, selected, launch, out string alias));
         Assert.Equal(expected ? "observed-alias" : string.Empty, alias);
     }
 
@@ -42,12 +44,13 @@ public sealed class ComicPanelRewriteTests
     [InlineData("alternate_lane", false)]
     [InlineData("lane_unavailable", false)]
     [InlineData("profile_unavailable", false)]
-    public void Only_a_standard_manual_single_field_rewrite_can_use_the_reviewed_selection(string reason, bool expected)
+    public void Only_standard_manual_single_panel_text_can_use_the_reviewed_selection(string reason, bool expected)
     {
-        Assert.Equal(expected, ComicStoryDraftEndpoints.CanUseReviewedPanelRewrite(GoalResearchStage.RewriteComicCaption, reason));
-        Assert.Equal(expected, ComicStoryDraftEndpoints.CanUseReviewedPanelRewrite(GoalResearchStage.RewriteComicPanel, reason));
-        Assert.False(ComicStoryDraftEndpoints.CanUseReviewedPanelRewrite(GoalResearchStage.DiscussComicPanel, reason));
-        Assert.False(ComicStoryDraftEndpoints.CanUseReviewedPanelRewrite(GoalResearchStage.DraftComicStory, reason));
+        Assert.Equal(expected, ComicStoryDraftEndpoints.CanUseReviewedPanelText(GoalResearchStage.RewriteComicCaption, reason));
+        Assert.Equal(expected, ComicStoryDraftEndpoints.CanUseReviewedPanelText(GoalResearchStage.RewriteComicPanel, reason));
+        Assert.Equal(expected, ComicStoryDraftEndpoints.CanUseReviewedPanelText(GoalResearchStage.DiscussComicPanel, reason));
+        Assert.False(ComicStoryDraftEndpoints.CanUseReviewedPanelText(GoalResearchStage.DiscussComicStory, reason));
+        Assert.False(ComicStoryDraftEndpoints.CanUseReviewedPanelText(GoalResearchStage.DraftComicStory, reason));
     }
 
     [Theory]
