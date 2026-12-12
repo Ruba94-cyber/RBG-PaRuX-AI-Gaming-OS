@@ -247,6 +247,46 @@ public sealed class ComicDiscussionModeTests
     }
 
     [Theory]
+    [InlineData("Change comic continuity: The captain wears a blue coat.", "The captain wears a blue coat.")]
+    [InlineData("Cambia la continuità del fumetto: Cappotto blu.", "Cappotto blu.")]
+    public void Normal_chat_continuity_change_is_literal_and_saved_draft_only(string text, string notes)
+    {
+        ComicStoryCommand? command = ComicStoryChat.Parse(text);
+        Assert.NotNull(command);
+        Assert.True(command.Valid && command.RevisesSavedDraft);
+        Assert.False(command.Discuss || command.RevisesText || command.EditsPanels);
+        Assert.Equal(notes, command.Text);
+        Assert.Null(ComicStoryChat.Parse("How do I change comic continuity?"));
+    }
+
+    [Theory]
+    [InlineData("Change comic continuity:")]
+    [InlineData("Cambia la continuità del fumetto: One\u2028Two")]
+    [InlineData("Change comic continuity: One\nTwo")]
+    public void Malformed_continuity_edit_stays_owned_locally(string text)
+    {
+        ComicStoryCommand? command = ComicStoryChat.Parse(text);
+        Assert.NotNull(command);
+        Assert.True(command.RevisesSavedDraft);
+        Assert.False(command.Valid);
+    }
+
+    [Fact]
+    public void Continuity_edit_is_consumed_before_any_comic_model_dispatch()
+    {
+        const string relative = "src/PaRuX.App/Services/ChatSession.ComicStory.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string source = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int start = source.IndexOf("if (command.EditContinuity)", StringComparison.Ordinal);
+        int end = source.IndexOf("if (command.EditsPanels)", StringComparison.Ordinal);
+        Assert.True(start >= 0 && end > start);
+        Assert.Contains("ApplyLiteralComicPanelEdit(command, incompatibleInput, discussionMode);", source[start..end]);
+        Assert.Contains("return;", source[start..end]);
+    }
+
+    [Theory]
     [InlineData("Rename the comic: Lanterns over Tide", "Lanterns over Tide")]
     [InlineData("Rinomina il fumetto: L'isola delle maree", "L'isola delle maree")]
     public void Normal_chat_rename_is_an_exact_literal_saved_draft_edit(string text, string title)

@@ -27,6 +27,11 @@ public sealed partial class ChatSession
             ApplyLiteralComicPanelEdit(command, incompatibleInput, discussionMode);
             return;
         }
+        if (command.EditContinuity)
+        {
+            ApplyLiteralComicPanelEdit(command, incompatibleInput, discussionMode);
+            return;
+        }
         if (command.EditsPanels)
         {
             ApplyLiteralComicPanelEdit(command, incompatibleInput, discussionMode);
@@ -255,8 +260,8 @@ public sealed partial class ChatSession
                 "È cambiata solo la frase finale. La bozza precedente, le didascalie, le descrizioni e le eventuali immagini restano invariate."));
         else
             text.AppendLine().AppendLine(T("Text draft only. No images were generated.", "Solo bozza testuale. Non sono state generate immagini."));
-        return text.Append(T("Say “Discuss the comic story” to start a local discussion, “Rewrite the comic ending:” to replace the final sentence, “Rewrite the comic story text:” to rewrite the prose, “Discuss comic panel 2:” to ask about one panel, “Rewrite comic panel 2 caption:” to rewrite a caption, or “Change comic panel 2 caption:” to type its exact text. “Rename the comic:” changes only the title; “Restore the previous comic draft” restores text only.",
-            "Scrivi «Parliamo del fumetto» per discutere in locale, «Riscrivi il finale del fumetto:» per cambiare l’ultima frase, «Rielabora il racconto del fumetto:» per riscrivere il racconto, «Parliamo della vignetta 2:» per fare una domanda, «Riscrivi la didascalia della vignetta 2:» per rielaborare una didascalia o «Cambia la didascalia della vignetta 2:» per inserirne il testo esatto. «Rinomina il fumetto:» cambia solo il titolo; «Ripristina la bozza precedente del fumetto» ripristina solo il testo.")).ToString();
+        return text.Append(T("Say “Discuss the comic story” to start a local discussion, “Rewrite the comic ending:” to replace the final sentence, “Rewrite the comic story text:” to rewrite the prose, “Discuss comic panel 2:” to ask about one panel, “Rewrite comic panel 2 caption:” to rewrite a caption, or “Change comic panel 2 caption:” to type its exact text. “Rename the comic:” changes only the title; “Restore the previous comic draft” restores text only. “Change comic continuity:” updates the shared story notes.",
+            "Scrivi «Parliamo del fumetto» per discutere in locale, «Riscrivi il finale del fumetto:» per cambiare l’ultima frase, «Rielabora il racconto del fumetto:» per riscrivere il racconto, «Parliamo della vignetta 2:» per fare una domanda, «Riscrivi la didascalia della vignetta 2:» per rielaborare una didascalia o «Cambia la didascalia della vignetta 2:» per inserirne il testo esatto. «Rinomina il fumetto:» cambia solo il titolo; «Ripristina la bozza precedente del fumetto» ripristina solo il testo. «Cambia la continuità del fumetto:» aggiorna le note condivise.")).ToString();
     }
 
     private static string DescribeComicRoutingRefusal(string? reason) => reason switch

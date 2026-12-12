@@ -24,6 +24,7 @@ public sealed record ComicStoryDraft(string Title, string Narrative, string Cont
     public const int MaximumPanels = 12;
     public const int MaximumQuestionLength = 600;
     public const int MaximumTitleLength = 96;
+    public const int MaximumContinuityLength = 400;
     public const int MaximumNarrativeLength = 2200;
     public const int MaximumDiscussionReplyLength = 1600;
     public const int MaximumDiscussionTurns = 3;
@@ -34,7 +35,7 @@ public sealed record ComicStoryDraft(string Title, string Narrative, string Cont
 
     public bool IsValid(int count) =>
         count is >= 1 and <= MaximumPanels && Panels is not null && Panels.Length == count
-        && ValidLine(Title, MaximumTitleLength) && ValidLine(Narrative, MaximumNarrativeLength) && ValidLine(Continuity, 400)
+        && ValidLine(Title, MaximumTitleLength) && ValidLine(Narrative, MaximumNarrativeLength) && ValidLine(Continuity, MaximumContinuityLength)
         && Panels.Select((panel, index) => panel is not null && panel.Number == index + 1
             && ValidLine(panel.Caption, 280) && ValidLine(panel.ImagePrompt, 360)).All(valid => valid)
         && Panels.Select(panel => panel.ImagePrompt).Distinct(StringComparer.OrdinalIgnoreCase).Count() == count;
@@ -65,6 +66,14 @@ public sealed record ComicStoryDraft(string Title, string Narrative, string Cont
     public ComicStoryDraft? RenameTitle(string? title) =>
         IsValid(Panels?.Length ?? 0) && ValidReplacementTitle(title) && title != Title
             ? this with { Title = title!, Panels = Panels!.ToArray() } : null;
+
+    public static bool ValidReplacementContinuity(string? continuity) =>
+        ValidLine(continuity, MaximumContinuityLength) && continuity!.IndexOfAny(['\u2028', '\u2029']) < 0;
+
+    /// <summary>Replace only the shared story notes, not the reference attachment or panel descriptions.</summary>
+    public ComicStoryDraft? ReplaceContinuity(string? continuity) =>
+        IsValid(Panels?.Length ?? 0) && ValidReplacementContinuity(continuity) && continuity != Continuity
+            ? this with { Continuity = continuity!, Panels = Panels!.ToArray() } : null;
 
     public static int PanelFieldLimit(ComicPanelField field) => field switch
     {
