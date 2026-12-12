@@ -65,11 +65,19 @@ internal static class ArchivePresentationTextReader
         var relationships = ReadRelationships(relationsXml);
         XNamespace relationshipNs = presentationNs.NamespaceName == StrictPresentation ? StrictRelations : TransitionalRelations;
         var usedIds = new HashSet<string>(StringComparer.Ordinal);
+        var usedSlideNumbers = new HashSet<uint>();
         var usedParts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var slides = new List<ZipArchiveEntry>();
         foreach (var slide in slideIds)
         {
             sink.Ct.ThrowIfCancellationRequested();
+            // The manifest owns two independent identities: the persistent slide
+            // ID and the relationship ID. Distinct targets do not resolve a
+            // repeated persistent slide ID.
+            if (!uint.TryParse((string?)slide.Attribute("id"), NumberStyles.Integer,
+                    CultureInfo.InvariantCulture, out uint slideNumber)
+                || slideNumber is < 256 or >= 2147483648u || !usedSlideNumbers.Add(slideNumber))
+                throw new InvalidDataException("Missing, invalid or repeated presentation slide ID.");
             string? id = (string?)slide.Attribute(relationshipNs + "id");
             if (string.IsNullOrEmpty(id) || !usedIds.Add(id) || !relationships.TryGetValue(id, out var relationship) ||
                 !IsType(relationship, "slide") || !IsInternal(relationship))
