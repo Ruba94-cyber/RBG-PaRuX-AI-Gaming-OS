@@ -55,16 +55,19 @@ public sealed partial class ChatView
         var reset = new Button { Content = T("Reset view", "Reimposta vista") };
         var top = new Button { Content = T("Top view", "Vista dall’alto") };
         AutomationProperties.SetAutomationId(top, "Chat_Printable_TopView");
-        var elevations = new Button { Content = T("Sides", "Lati") };
+        var elevations = new Button { Content = T("Other views", "Altre viste") };
         AutomationProperties.SetAutomationId(elevations, "Chat_Printable_ElevationViews");
-        AutomationProperties.SetName(elevations, T("Front and side views", "Viste frontale e laterale"));
+        AutomationProperties.SetName(elevations, T("Front, side and bottom views", "Viste frontale, laterale e dal basso"));
         var elevationMenu = new MenuFlyout();
         var front = new MenuFlyoutItem { Text = T("Front view (X–Z)", "Vista frontale (X–Z)") };
         var side = new MenuFlyoutItem { Text = T("Side view (Y–Z)", "Vista laterale (Y–Z)") };
+        var bottom = new MenuFlyoutItem { Text = T("Bottom view (X–Y)", "Vista dal basso (X–Y)") };
+        AutomationProperties.SetAutomationId(bottom, "Chat_Printable_BottomView");
         AutomationProperties.SetAutomationId(front, "Chat_Printable_FrontView");
         AutomationProperties.SetAutomationId(side, "Chat_Printable_SideView");
         elevationMenu.Items.Add(front);
         elevationMenu.Items.Add(side);
+        elevationMenu.Items.Add(bottom);
         elevations.Flyout = elevationMenu;
         bool canEdit = PrintableStlViewport.MatchesReceipt(scope.SourceReceipt, actualSha);
         var pick = new Microsoft.UI.Xaml.Controls.Primitives.ToggleButton
@@ -78,8 +81,8 @@ public sealed partial class ChatView
             Content = T("Measure projected distance", "Misura distanza proiettata")
         };
         AutomationProperties.SetAutomationId(ruler, "Chat_Printable_XYRuler");
-        AutomationProperties.SetHelpText(ruler, T("Select two points in Top, Front or Side view. Measures only the visible projection, not the surface.",
-            "Scegli due punti nella vista dall’alto, frontale o laterale. Misura solo la proiezione visibile, non la superficie."));
+        AutomationProperties.SetHelpText(ruler, T("Select two points in Top, Front, Side or Bottom view. Measures only the visible projection, not the surface.",
+            "Scegli due punti nella vista dall’alto, frontale, laterale o dal basso. Misura solo la proiezione visibile, non la superficie."));
         var measurement = new TextBlock { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
         AutomationProperties.SetAutomationId(measurement, "Chat_Printable_XYRuler_Result");
         var move = new Microsoft.UI.Xaml.Controls.Primitives.ToggleButton { Content = T("Move view", "Sposta vista") };
@@ -194,6 +197,7 @@ public sealed partial class ChatView
         top.Click += (_, _) => SetView(0, 0);
         front.Click += (_, _) => SetView(0, -89, resetFraming: false, axis: PrintableStlViewport.AxisView.Front);
         side.Click += (_, _) => SetView(-90, -89, resetFraming: false, axis: PrintableStlViewport.AxisView.Side);
+        bottom.Click += (_, _) => SetView(0, -89, resetFraming: false, axis: PrintableStlViewport.AxisView.Bottom);
         pick.Checked += (_, _) =>
         {
             move.IsChecked = false;

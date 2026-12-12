@@ -89,6 +89,54 @@ public sealed class PrintableStlElevationRulerTests
         Assert.Contains("picked = scene.PickTop(", view);
     }
 
+    [Theory]
+    [InlineData(0.65f)]
+    [InlineData(2.5f)]
+    public void Underside_mirrors_Y_and_places_projected_ruler_points_at_the_rendered_positions(float zoom)
+    {
+        Assert.True(Enum.TryParse<PrintableStlViewport.AxisView>("Bottom", out var bottom));
+        const int width = 203, height = 187;
+        var scene = PrintableStlViewport.Read(Cuboid());
+        var pan = new Vector2(3, -4);
+        var frame = new byte[width * height * 4];
+        scene.RenderAxisInto(bottom, frame, width, height, zoom, pan);
+
+        // The cuboid face diagonal connects (+15,+10) and (-15,-10)
+        // in world coordinates. From the underside its Y axis is reversed.
+        var a = scene.ProjectOrthographic(width, height, zoom, new(3, -2), pan);
+        var b = scene.ProjectOrthographic(width, height, zoom, new(-6, 4), pan);
+        AssertInkNear(a);
+        AssertInkNear(b);
+        var first = scene.PickOrthographicProjected(bottom, width, height, zoom, a.X, a.Y, pan);
+        var second = scene.PickOrthographicProjected(bottom, width, height, zoom, b.X, b.Y, pan);
+        var ruler = new PrintableStlViewport.TopRuler().Add(first!.Value).Add(second!.Value);
+        Assert.InRange(ruler.Measure()!.Value.Distance, 10.8166, 10.8167);
+        var outside = scene.ProjectOrthographic(width, height, zoom, new(0, 10.1f), pan);
+        Assert.Null(scene.PickOrthographicProjected(bottom, width, height, zoom, outside.X, outside.Y, pan));
+
+        void AssertInkNear(Vector2 position)
+        {
+            int x = (int)MathF.Round(position.X), y = (int)MathF.Round(position.Y);
+            Assert.True(Enumerable.Range(-1, 3).Any(dy => Enumerable.Range(-1, 3)
+                .Any(dx => frame[((y + dy) * width + x + dx) * 4] != 28)));
+        }
+    }
+
+    [Fact]
+    public void Underside_is_contextual_and_never_uses_the_hole_picker()
+    {
+        const string relative = "src/PaRuX.App/Views/ChatView.PrintableViewport.cs";
+        DirectoryInfo? directory = new(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, relative)))
+            directory = directory.Parent;
+        Assert.NotNull(directory);
+        string view = File.ReadAllText(Path.Combine(directory.FullName, relative));
+        Assert.Contains("Chat_Printable_BottomView", view);
+        Assert.Contains("axis: PrintableStlViewport.AxisView.Bottom", view);
+        Assert.Contains("if (!IsTopView() && pick.IsChecked == true) pick.IsChecked = false;", view);
+        Assert.Contains("if (!canEdit || !IsTopView() || pick.IsChecked != true) return;", view);
+    }
+
     private static byte[] Cuboid()
     {
         Vector3[] points = [new(-15,-10,-4), new(15,-10,-4), new(15,10,-4), new(-15,10,-4),
