@@ -13,6 +13,7 @@ internal static class ArchiveWordTextReader
     private const int MaxDocumentXmlBytes = 4 * 1024 * 1024;
     private const string TransitionalWordNamespace = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
     private const string StrictWordNamespace = "http://purl.oclc.org/ooxml/wordprocessingml/main";
+    private const string MarkupCompatibilityNamespace = "http://schemas.openxmlformats.org/markup-compatibility/2006";
 
     /// <returns>False if the package part count or XML size/depth exceeds the allowed budget.</returns>
     internal static bool Read(Stream package, ExtractionSink sink, long expandedBytesRemaining)
@@ -47,16 +48,16 @@ internal static class ArchiveWordTextReader
         var paragraphs = new List<string>();
         var paragraph = new StringBuilder();
         string? wordNamespace = null;
-        int paragraphDepth = -1, textDepth = -1, removedRevisionDepth = -1;
-        bool inBody = false, foundBody = false;
+        int paragraphDepth = -1, textDepth = -1, excludedSubtreeDepth = -1;
+        bool inBody = false, foundBody = false, skippedAlternates = false;
         while (reader.Read())
         {
             sink.Ct.ThrowIfCancellationRequested();
             if (reader.Depth > MaxXmlDepth) return false;
-            if (removedRevisionDepth >= 0)
+            if (excludedSubtreeDepth >= 0)
             {
-                if (reader.NodeType == XmlNodeType.EndElement && reader.Depth == removedRevisionDepth)
-                    removedRevisionDepth = -1;
+                if (reader.NodeType == XmlNodeType.EndElement && reader.Depth == excludedSubtreeDepth)
+                    excludedSubtreeDepth = -1;
                 continue;
             }
             if (textDepth >= 0)
@@ -73,6 +74,15 @@ internal static class ArchiveWordTextReader
                     reader.NamespaceURI is not (TransitionalWordNamespace or StrictWordNamespace))
                     throw new InvalidDataException("Not a Word document body.");
                 wordNamespace = reader.NamespaceURI;
+                continue;
+            }
+            // This bounded reader does not resolve compatibility feature requirements.
+            // Neither the preferred nor fallback representation is observed visible text.
+            if (inBody && reader.NodeType == XmlNodeType.Element && reader.LocalName == "AlternateContent"
+                && reader.NamespaceURI == MarkupCompatibilityNamespace)
+            {
+                skippedAlternates |= !reader.IsEmptyElement;
+                if (!reader.IsEmptyElement) excludedSubtreeDepth = reader.Depth;
                 continue;
             }
             if (reader.NamespaceURI != wordNamespace) continue;
@@ -95,7 +105,7 @@ internal static class ArchiveWordTextReader
                 // Keep parsing the subtree so size, depth and cancellation still apply.
                 if (reader.LocalName is "del" or "moveFrom")
                 {
-                    if (!reader.IsEmptyElement) removedRevisionDepth = reader.Depth;
+                    if (!reader.IsEmptyElement) excludedSubtreeDepth = reader.Depth;
                     continue;
                 }
                 if (reader.LocalName == "p" && paragraphDepth < 0 && !reader.IsEmptyElement)
@@ -118,6 +128,7 @@ internal static class ArchiveWordTextReader
             }
         }
         if (!foundBody) throw new InvalidDataException("No Word document body.");
+        if (skippedAlternates) sink.Note ??= "Unresolved Word AlternateContent was omitted.";
         foreach (string text in paragraphs)
         {
             if (sink.Exhausted) break;

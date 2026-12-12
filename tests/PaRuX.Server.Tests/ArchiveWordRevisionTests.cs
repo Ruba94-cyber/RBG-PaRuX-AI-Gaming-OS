@@ -123,6 +123,58 @@ public sealed class ArchiveWordRevisionTests
         Assert.Equal(0L, stopped.ExpandedBytes);
     }
 
+    [Theory]
+    [InlineData("http://schemas.openxmlformats.org/wordprocessingml/2006/main")]
+    [InlineData("http://purl.oclc.org/ooxml/wordprocessingml/main")]
+    public void Alternate_content_is_not_projected_as_multiple_visible_versions(string ns)
+    {
+        using var package = WordPackage(ns, """
+            <w:p><w:r><w:t>Start </w:t></w:r>
+              <mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006">
+                <mc:Choice Requires="w"><w:r><w:t>First version</w:t></w:r></mc:Choice>
+                <mc:Fallback><w:r><w:t>Second version</w:t></w:r></mc:Fallback>
+              </mc:AlternateContent><w:r><w:t>Finish</w:t></w:r>
+            </w:p>
+            <mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006">
+              <mc:Choice Requires="w"><w:p><w:r><w:t>Unresolved block</w:t></w:r></w:p></mc:Choice>
+            </mc:AlternateContent>
+            <w:p><mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"/>
+            <x:AlternateContent xmlns:x="urn:inert-fixture"><w:r><w:t>Unrelated namespace retained</w:t></w:r></x:AlternateContent></w:p>
+            """);
+        var sink = new ExtractionSink(ExtractionLimits.Default, default)
+        {
+            Prefix = "fixture.zip!alt.docx", ArchiveMemberPath = ImmutableArray.Create("alt.docx")
+        };
+        Assert.True(ArchiveWordTextReader.Read(package, sink, package.Length * 4));
+        var doc = sink.Build("fixture.zip", "archive");
+        var segment = Assert.Single(doc.Segments);
+        Assert.Equal("Start Finish\nUnrelated namespace retained", segment.Text);
+        Assert.Equal("fixture.zip!alt.docx", segment.Position.Heading);
+        Assert.Equal(new[] { "alt.docx" }, segment.Position.ArchiveMemberPath.ToArray());
+        Assert.Contains("AlternateContent", sink.Note);
+    }
+
+    [Fact]
+    public void Alternate_content_still_obeys_depth_budget_and_validates_the_entire_part()
+    {
+        const string ns = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+        const string prefix = """
+            <w:p><w:r><w:t>Do not publish partial text</w:t></w:r></w:p>
+            <mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006">
+            <mc:Choice Requires="w">
+            """;
+        using var deep = WordPackage(ns, prefix + string.Concat(Enumerable.Repeat("<w:r>", 140))
+            + string.Concat(Enumerable.Repeat("</w:r>", 140)) + "</mc:Choice></mc:AlternateContent>");
+        var limited = new ExtractionSink(ExtractionLimits.Default, default);
+        Assert.False(ArchiveWordTextReader.Read(deep, limited, deep.Length * 4));
+        Assert.Empty(limited.Build("fixture.zip", "archive").Segments);
+
+        using var malformed = WordPackage(ns, prefix + "<w:r></mc:Choice></mc:AlternateContent>");
+        var invalid = new ExtractionSink(ExtractionLimits.Default, default);
+        Assert.Throws<XmlException>(() => ArchiveWordTextReader.Read(malformed, invalid, malformed.Length * 4));
+        Assert.Empty(invalid.Build("fixture.zip", "archive").Segments);
+    }
+
     private static MemoryStream WordPackage(string ns, string body)
     {
         var bytes = new MemoryStream();
