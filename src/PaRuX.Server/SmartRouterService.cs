@@ -557,8 +557,11 @@ public sealed class SmartRouterService : IRoleRouter
                 RecommendedRoute? recommendedNow = null;
                 if (_recommendation is not null && normalizedTextRole == "standard" && autoProfile == AutoIntelligenceProfile.Balanced)
                     (recommendedNow, memoRecommendationSkip) = await _recommendation.ConsultAsync(ct).ConfigureAwait(false);
-                // Media wait and recommendation consultation can both outlive a profile change.
-                if (recommendedNow is null && memoKey.MatchesExecutionProfile(ExecutionProfileStore.Current.RoutingRevision))
+                // The resident probe and recommendation consultation both await.
+                // Recheck the exact entry and persisted choices before bypassing a fresh route.
+                if (recommendedNow is null
+                    && _memo.IsCurrentAfterProbe(remembered, ComputeRoutingStamp())
+                    && memoKey.MatchesExecutionProfile(ExecutionProfileStore.Current.RoutingRevision))
                 {
                     ChatPhaseTrace.Current?.Mark("r.memo_reuse");
                     memoHit = remembered;

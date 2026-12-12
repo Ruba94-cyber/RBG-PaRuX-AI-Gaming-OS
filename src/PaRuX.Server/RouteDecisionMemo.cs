@@ -112,6 +112,19 @@ internal sealed class RouteDecisionMemo
         }
     }
 
+    // A positive probe can outlive the exact entry it inspected. Do not fetch a
+    // replacement entry here: the caller proved residency only for the old one.
+    internal bool IsCurrentAfterProbe(RouteMemoEntry observed, long currentStamp)
+    {
+        lock (_gate)
+        {
+            return observed.Stamp == currentStamp
+                && _entries.TryGetValue(observed.Key, out RouteMemoEntry? current)
+                && ReferenceEquals(observed, current)
+                && Stopwatch.GetElapsedTime(observed.CreatedTicks, _nowTicks()) < Ttl;
+        }
+    }
+
     internal void Store(RouteMemoEntry entry)
     {
         lock (_gate)

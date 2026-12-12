@@ -107,6 +107,47 @@ public sealed class RouteDecisionMemoTests : IDisposable
         Assert.False(memo.TryGet(Key(), 1, out _));
     }
 
+    [Theory]
+    [InlineData("stable", true)]
+    [InlineData("owner preference changed", false)]
+    [InlineData("invalidated", false)]
+    [InlineData("equivalent replacement", false)]
+    [InlineData("expired", false)]
+    public async Task Warm_probe_can_reuse_only_the_exact_current_entry(string change, bool allowed)
+    {
+        long now = Stopwatch.GetTimestamp();
+        long stamp = 7;
+        var memo = new RouteDecisionMemo(() => now);
+        RouteMemoKey key = Key().WithoutPromptFeatures();
+        memo.Store(Entry(key, stamp, now));
+        Assert.True(memo.TryGet(key, stamp, out RouteMemoEntry? observed));
+        Assert.NotNull(observed);
+        var probe = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task<bool> pending = RecheckAfterProbeAsync();
+        Assert.False(pending.IsCompleted);
+
+        switch (change)
+        {
+            case "owner preference changed": stamp++; break;
+            case "invalidated": memo.Invalidate(); break;
+            case "equivalent replacement": memo.Store(Entry(key, stamp, now)); break;
+            case "expired": now += 10 * Stopwatch.Frequency; break;
+        }
+
+        probe.SetResult();
+        Assert.Equal(allowed, await pending);
+        Assert.Equal(1, memo.Hits);
+        Assert.Equal(0, memo.Misses);
+        if (change == "equivalent replacement")
+            Assert.True(memo.TryGet(key, stamp, out _));
+
+        async Task<bool> RecheckAfterProbeAsync()
+        {
+            await probe.Task;
+            return memo.IsCurrentAfterProbe(observed!, stamp);
+        }
+    }
+
     [Fact]
     public void Memo_stays_bounded_and_evicts_the_oldest_entry()
     {
