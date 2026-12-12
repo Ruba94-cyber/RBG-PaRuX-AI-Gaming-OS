@@ -181,10 +181,15 @@ public sealed partial class ChatView
             AutomationProperties.SetAutomationId(applyLength, "Chat_VideoRange_ApplyLength");
             var applyLengthToStart = VideoReviewButton(T("Set start from length", "Imposta inizio dalla durata"));
             AutomationProperties.SetAutomationId(applyLengthToStart, "Chat_VideoRange_SetStartFromLength");
-            var moveSelection = VideoReviewButton(T("Move selection to playhead", "Sposta selezione alla posizione corrente"));
+            var moveSelection = VideoReviewButton(T("Align start to playhead", "Allinea l’inizio alla posizione corrente"));
             AutomationProperties.SetAutomationId(moveSelection, "Chat_VideoRange_MoveSelection");
             AutomationProperties.SetHelpText(moveSelection, T("Move both marks together without changing clip length.",
                 "Sposta inizio e fine insieme senza cambiare la durata della clip."));
+            var moveSelectionEnd = VideoReviewButton(T("Align end to playhead", "Allinea la fine alla posizione corrente"));
+            AutomationProperties.SetAutomationId(moveSelectionEnd, "Chat_VideoRange_MoveSelectionEnd");
+            AutomationProperties.SetHelpText(moveSelectionEnd, T(
+                "Move both marks together so the selection ends at the current position. Clip length stays the same.",
+                "Sposta insieme inizio e fine così la selezione termina alla posizione corrente. La durata non cambia."));
             var frameField = new TextBox
             {
                 Header = T("Frame position (seconds, optional)", "Posizione del fotogramma (secondi, facoltativa)"),
@@ -211,6 +216,7 @@ public sealed partial class ChatView
             content.Children.Add(applyLength);
             content.Children.Add(applyLengthToStart);
             content.Children.Add(moveSelection);
+            content.Children.Add(moveSelectionEnd);
             content.Children.Add(removeAudio);
             content.Children.Add(frameField);
             content.Children.Add(status);
@@ -285,12 +291,18 @@ public sealed partial class ChatView
                     is not { } selected) return;
                 startField.Text = ChatVideoRangePolicy.FormatMark(selected.Start);
             };
-            moveSelection.Click += (_, _) =>
+            moveSelection.Click += (_, _) => AlignSelectionToPlayhead(false);
+            moveSelectionEnd.Click += (_, _) => AlignSelectionToPlayhead(true);
+            void AlignSelectionToPlayhead(bool alignEnd)
             {
-                if (closed || release || !moveSelection.IsEnabled || GamingManager.Current.IsActive || !StillInChat())
-                    return;
-                if (ChatVideoRangePolicy.MoveSelectionToPlayhead(duration, ReadRange(), player.PlaybackSession.Position)
-                    is not { } moved)
+                if (closed || release || !(alignEnd ? moveSelectionEnd : moveSelection).IsEnabled
+                    || GamingManager.Current.IsActive || !StillInChat()) return;
+                var selected = ReadRange();
+                TimeSpan playhead = player.PlaybackSession.Position;
+                var proposal = alignEnd
+                    ? ChatVideoRangePolicy.MoveSelectionEndToPlayhead(duration, selected, playhead)
+                    : ChatVideoRangePolicy.MoveSelectionToPlayhead(duration, selected, playhead);
+                if (proposal is not { } moved)
                 {
                     status.Text = T("The full selection does not fit here. Both marks are unchanged.",
                         "La selezione intera non entra da qui. Inizio e fine sono invariati.");
@@ -304,7 +316,7 @@ public sealed partial class ChatView
                 }
                 finally { settingMarks = false; }
                 ReviewMarks();
-            };
+            }
             seekStart.Click += (_, _) => SeekToMark(startField.Text);
             seekEnd.Click += (_, _) => SeekToMark(endField.Text);
             play.Click += (_, _) =>
@@ -339,7 +351,7 @@ public sealed partial class ChatView
                 playing = null;
                 first.IsEnabled = last.IsEnabled = play.IsEnabled = startField.IsEnabled = endField.IsEnabled = false;
                 seekStart.IsEnabled = seekEnd.IsEnabled = removeAudio.IsEnabled = frameField.IsEnabled = false;
-                clipLength.IsEnabled = applyLength.IsEnabled = applyLengthToStart.IsEnabled = moveSelection.IsEnabled = false;
+                clipLength.IsEnabled = applyLength.IsEnabled = applyLengthToStart.IsEnabled = moveSelection.IsEnabled = moveSelectionEnd.IsEnabled = false;
                 dialog.IsPrimaryButtonEnabled = dialog.IsSecondaryButtonEnabled = false;
                 status.Text = T("This video could not be decoded locally.", "Non è stato possibile decodificare questo video in locale.");
             });
@@ -450,7 +462,7 @@ public sealed partial class ChatView
                     player.Pause();
                 }
                 ChatVideoRange? selected = ReadRange();
-                play.IsEnabled = moveSelection.IsEnabled = selected.HasValue;
+                play.IsEnabled = moveSelection.IsEnabled = moveSelectionEnd.IsEnabled = selected.HasValue;
                 dialog.IsPrimaryButtonEnabled = canExportSource && selected is { } range && ChatVideoRangePolicy.CanExport(range)
                     && CanSaveCopy();
                 removeAudio.IsEnabled = dialog.IsPrimaryButtonEnabled;
@@ -471,7 +483,7 @@ public sealed partial class ChatView
                 catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
                 first.IsEnabled = last.IsEnabled = play.IsEnabled = startField.IsEnabled = endField.IsEnabled = false;
                 seekStart.IsEnabled = seekEnd.IsEnabled = removeAudio.IsEnabled = frameField.IsEnabled = false;
-                clipLength.IsEnabled = applyLength.IsEnabled = applyLengthToStart.IsEnabled = moveSelection.IsEnabled = false;
+                clipLength.IsEnabled = applyLength.IsEnabled = applyLengthToStart.IsEnabled = moveSelection.IsEnabled = moveSelectionEnd.IsEnabled = false;
                 dialog.IsPrimaryButtonEnabled = dialog.IsSecondaryButtonEnabled = false;
                 if (!closed)
                     status.Text = T("Video preview stopped. Reopen it to continue.",

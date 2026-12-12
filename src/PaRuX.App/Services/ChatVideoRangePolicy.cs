@@ -164,6 +164,21 @@ internal static class ChatVideoRangePolicy
         return Resolve(duration, start, start + range.Length);
     }
 
+    internal static ChatVideoRange? MoveSelectionEndToPlayhead(TimeSpan duration, ChatVideoRange? selected,
+        TimeSpan playhead)
+    {
+        if (selected is not { } range || Resolve(duration, range.Start, range.End) is null
+            || playhead <= TimeSpan.Zero || playhead > duration
+            || range.Start.Ticks % TimeSpan.TicksPerMillisecond != 0
+            || range.End.Ticks % TimeSpan.TicksPerMillisecond != 0)
+            return null;
+
+        // The end may be at the timeline boundary. Keep its display precision,
+        // refuse underflow and never shorten the original reviewed selection.
+        var end = TimeSpan.FromTicks(playhead.Ticks - playhead.Ticks % TimeSpan.TicksPerMillisecond);
+        return Resolve(duration, end - range.Length, end);
+    }
+
     internal static ChatVideoRange? ResolveEdits(TimeSpan duration, string? from, string? to) =>
         Resolve(duration, ParseMark(from), ParseMark(to));
 

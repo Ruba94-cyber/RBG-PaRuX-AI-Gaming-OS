@@ -38,4 +38,29 @@ public sealed class ChatVideoMoveSelectionTests
         Assert.Null(ChatVideoRangePolicy.MoveSelectionToPlayhead(Ms(6000),
             original with { Start = TimeSpan.FromTicks(1) }, Ms(100)));
     }
+
+    [Theory]
+    [InlineData(800, 399)]
+    [InlineData(401, 0)]
+    [InlineData(6000, 5599)]
+    public void Aligning_the_end_keeps_the_exact_duration_at_either_timeline_boundary(int end, int start)
+    {
+        var original = new ChatVideoRange(Ms(1200), Ms(1601));
+        Assert.Equal(new ChatVideoRange(Ms(start), Ms(end)),
+            ChatVideoRangePolicy.MoveSelectionEndToPlayhead(Ms(6000), original, Ms(end)));
+    }
+
+    [Fact]
+    public void End_alignment_uses_display_precision_and_refuses_partial_or_invalid_moves()
+    {
+        var original = new ChatVideoRange(Ms(1200), Ms(1601));
+        Assert.Equal(new ChatVideoRange(Ms(399), Ms(800)),
+            ChatVideoRangePolicy.MoveSelectionEndToPlayhead(Ms(6000), original, Ms(800) + TimeSpan.FromTicks(9999)));
+        Assert.Null(ChatVideoRangePolicy.MoveSelectionEndToPlayhead(Ms(6000), original, Ms(400) + TimeSpan.FromTicks(9999)));
+        Assert.Null(ChatVideoRangePolicy.MoveSelectionEndToPlayhead(Ms(6000), original, Ms(6000) + TimeSpan.FromTicks(1)));
+        Assert.Null(ChatVideoRangePolicy.MoveSelectionEndToPlayhead(Ms(6000), original, TimeSpan.MinValue));
+        Assert.Null(ChatVideoRangePolicy.MoveSelectionEndToPlayhead(Ms(6000), null, Ms(800)));
+        Assert.Null(ChatVideoRangePolicy.MoveSelectionEndToPlayhead(Ms(6000),
+            original with { Start = original.Start + TimeSpan.FromTicks(1) }, Ms(800)));
+    }
 }
