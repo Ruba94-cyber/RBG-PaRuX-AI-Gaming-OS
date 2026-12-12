@@ -174,6 +174,56 @@ public sealed class CandidateIdentityRevalidationTests : IDisposable
         Assert.False(Directory.Exists(Path.Combine(_state, CandidateIdentityRevalidationRequestStore.DirectoryName)));
     }
 
+    [Theory]
+    [InlineData("same", true)]
+    [InlineData("key", false)]
+    [InlineData("revision", false)]
+    [InlineData("file", false)]
+    [InlineData("digest", false)]
+    [InlineData("size", false)]
+    public async Task Active_recommendation_carries_and_matches_the_exact_proof_bytes(string changed, bool expected)
+    {
+        CandidateUtilityComparisonProof proof = Proof();
+        SeedActive(proof);
+        var (route, reason) = await Consult(() =>
+            CandidateRecommendationEvaluationIdentity.From(proof.QualityEnvironment)).ConsultAsync();
+        Assert.Null(reason);
+        Assert.NotNull(route);
+        CandidateProofIdentity winner = proof.Challenger.Identity;
+        Assert.Equal(2, route!.Generation);
+        Assert.Equal(proof.ProofSha256, route.ProofSha256);
+        Assert.Equal(winner.SizeBytes, route.SizeBytes);
+
+        var captured = new CandidateEvidenceIdentity
+        {
+            CandidateKey = winner.CandidateKey, Revision = winner.Revision, ManagedFileName = winner.ManagedFileName,
+            LocalSha256 = winner.LocalSha256, SizeBytes = winner.SizeBytes
+        };
+        switch (changed)
+        {
+            case "key": captured.CandidateKey = new string('f', 64); break;
+            case "revision": captured.Revision = new string('f', 40); break;
+            case "file": captured.ManagedFileName = "other.gguf"; break;
+            case "digest": captured.LocalSha256 = new string('f', 64); break;
+            case "size": captured.SizeBytes++; break;
+        }
+        Assert.Equal(expected, route.MatchesCandidate(captured));
+    }
+
+    [Fact]
+    public async Task Same_model_identity_does_not_make_two_distinct_active_comparisons_interchangeable()
+    {
+        var proof = Proof();
+        SeedActive(proof);
+        RecommendationRouteConsult consult = Consult(() =>
+            CandidateRecommendationEvaluationIdentity.From(proof.QualityEnvironment));
+        RecommendedRoute route = (await consult.ConsultAsync()).Route!;
+        Assert.NotNull(route);
+        Assert.Equal(route, (await consult.ConsultAsync()).Route);
+        Assert.NotEqual(route, route with { Generation = route.Generation + 1 });
+        Assert.NotEqual(route, route with { ProofSha256 = new string('f', 64) });
+    }
+
     [Fact]
     public async Task Router_uses_ordinary_ranker_and_does_not_load_stale_active_winner()
     {

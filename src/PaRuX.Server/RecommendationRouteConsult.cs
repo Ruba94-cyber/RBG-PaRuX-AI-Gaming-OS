@@ -2,8 +2,14 @@ using PaRuX.Contracts;
 
 namespace PaRuX.Server;
 
-/// <summary>The exact managed Candidate a durable Active recommendation names (identity only; nothing is verified here).</summary>
-internal sealed record RecommendedRoute(string CandidateKey, string Revision, string ManagedFileName, string Sha256);
+/// <summary>The exact proof-backed managed Candidate named by a durable Active recommendation.</summary>
+internal sealed record RecommendedRoute(string CandidateKey, string Revision, string ManagedFileName, string Sha256,
+    long SizeBytes, long Generation, string ProofSha256)
+{
+    internal bool MatchesCandidate(CandidateEvidenceIdentity observed) => observed.CandidateKey == CandidateKey
+        && observed.Revision == Revision && observed.ManagedFileName == ManagedFileName
+        && observed.LocalSha256 == Sha256 && observed.SizeBytes == SizeBytes;
+}
 
 /// <summary>
 /// Cheap, synchronous routing-time lookup of the Active recommendation for Chat / Standard / Balanced.
@@ -45,15 +51,15 @@ internal sealed class RecommendationRouteConsult
     internal (RecommendedRoute? Route, string? SkipReason) Consult()
     {
         if (_currentIdentity is not null) return ConsultAsync().GetAwaiter().GetResult();
-        (CandidateUtilityComparisonProof? proof, _, string? reason) = ConsultActiveProof();
-        return proof is null ? (null, reason) : (ToRoute(proof), null);
+        (CandidateUtilityComparisonProof? proof, long generation, string? reason) = ConsultActiveProof();
+        return proof is null ? (null, reason) : (ToRoute(proof, generation), null);
     }
 
     internal async Task<(RecommendedRoute? Route, string? SkipReason)> ConsultAsync(CancellationToken cancellationToken = default)
     {
         (CandidateUtilityComparisonProof? proof, long generation, string? reason) = ConsultActiveProof();
         if (proof is null) return (null, reason);
-        if (_currentIdentity is null) return (ToRoute(proof), null);
+        if (_currentIdentity is null) return (ToRoute(proof, generation), null);
 
         CandidateRecommendationEvaluationIdentity previous = CandidateRecommendationEvaluationIdentity.From(proof.QualityEnvironment);
         if (!previous.IsValid || previous != CandidateRecommendationEvaluationIdentity.From(proof.PerformanceEnvironment))
@@ -95,7 +101,7 @@ internal sealed class RecommendationRouteConsult
             }
             return (null, "active_identity_changed");
         }
-        return (ToRoute(proof), null);
+        return (ToRoute(proof, generation), null);
     }
 
     private (CandidateUtilityComparisonProof? Proof, long Generation, string? SkipReason) ConsultActiveProof(bool readFresh = false)
@@ -140,9 +146,10 @@ internal sealed class RecommendationRouteConsult
         return (proof, snapshot.Generation, null);
     }
 
-    private static RecommendedRoute ToRoute(CandidateUtilityComparisonProof proof)
+    private static RecommendedRoute ToRoute(CandidateUtilityComparisonProof proof, long generation)
     {
         CandidateProofIdentity winner = proof.Challenger.Identity;
-        return new RecommendedRoute(winner.CandidateKey, winner.Revision, winner.ManagedFileName, winner.LocalSha256);
+        return new RecommendedRoute(winner.CandidateKey, winner.Revision, winner.ManagedFileName, winner.LocalSha256,
+            winner.SizeBytes, generation, proof.ProofSha256);
     }
 }

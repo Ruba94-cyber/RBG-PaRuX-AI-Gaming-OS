@@ -631,9 +631,8 @@ public sealed class SmartRouterService : IRoleRouter
                     async Task<bool> SameAsync(CancellationToken token)
                     {
                         (RecommendedRoute? now, _) = await _recommendation.ConsultAsync(token).ConfigureAwait(false);
-                        bool same = now is not null && now.CandidateKey == current.CandidateKey
-                            && now.Revision == current.Revision && now.ManagedFileName == current.ManagedFileName
-                            && now.Sha256 == current.Sha256;
+                        // A newer Active comparison, even for these same bytes, must be consulted afresh.
+                        bool same = now == current;
                         if (!same) changed = true;
                         return same;
                     }
@@ -641,7 +640,7 @@ public sealed class SmartRouterService : IRoleRouter
                     {
                         Role = "standard", Mode = RouteMode.Manual, ExactManagedModelFileName = current.ManagedFileName,
                         ScopedCandidateKey = current.CandidateKey, ScopedCandidateRevision = current.Revision
-                    }, normalizedTextRole, ct, SameAsync).ConfigureAwait(false);
+                    }, normalizedTextRole, ct, SameAsync, current).ConfigureAwait(false);
                     if (attemptResult.Success)
                     {
                         recommended = attemptResult;
@@ -1038,7 +1037,7 @@ public sealed class SmartRouterService : IRoleRouter
 
     private async Task<RuntimeLoadResult> LoadScopedForceAsync(RouteRequest request,
         string? normalizedRole, CancellationToken ct,
-        Func<CancellationToken, Task<bool>>? stillWanted = null)
+        Func<CancellationToken, Task<bool>>? stillWanted = null, RecommendedRoute? recommended = null)
     {
         if (normalizedRole is null || _candidateEvidence is null
             || !ModelDiscoveryIdentity.IsSafeKey(request.ScopedCandidateKey)
@@ -1051,6 +1050,10 @@ public sealed class SmartRouterService : IRoleRouter
             request.ScopedCandidateKey!, file);
         if (initial is null || initial.Revision != request.ScopedCandidateRevision)
             return Failure(normalizedRole, "The scoped Force Candidate is no longer active or exact; no model was substituted.");
+        // The key describes the publisher location, not the current file bytes.
+        // Never load fresh provenance under an older measured comparison.
+        if (recommended is not null && !recommended.MatchesCandidate(initial))
+            return Failure(normalizedRole, "The measured recommendation no longer matches the managed Candidate bytes.");
 
         string path = Path.Combine(_candidateEvidence.ModelsDirectory, file);
         try
