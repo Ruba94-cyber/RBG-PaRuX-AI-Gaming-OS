@@ -89,6 +89,28 @@ public sealed class BackupRestoreUnconfirmedTests
         Assert.Equal(1, handler.Attempts);
     }
 
+    [Theory]
+    [InlineData("\"success\":true,", "\"memory.db\"")]
+    [InlineData("\"Success\":\"true\",", "\"memory.db\"")]
+    [InlineData("\"restored\":{},", "\"memory.db\"")]
+    [InlineData("\"rollbackSnapshotPath\":\"pre-restore-20261210T135959123Z.zip\",", "\"memory.db\"")]
+    [InlineData("", "\"memory.db\",\"Memory.db\"")]
+    public async Task Contradictory_conflict_does_not_offer_another_restore(string extra, string stores)
+    {
+        using var handler = new RestoreHandler(() => new HttpResponseMessage(HttpStatusCode.Conflict)
+        {
+            Content = new StringContent(
+                $$"""{{{extra}}"code":"incomplete-rollback-snapshot","unsnapshottableStores":[{{stores}}],"error":"{{PrivateText}}"}""")
+        });
+        using var transport = new HttpMessageInvoker(handler);
+        using var request = new HttpRequestMessage(HttpMethod.Post, "http://127.0.0.1/api/v2/backup/import");
+
+        var failure = await Assert.ThrowsAsync<BackupRestoreUnconfirmedException>(
+            () => BackupClient.SendImportForReceiptAsync(transport, request, CancellationToken.None));
+        Assert.DoesNotContain(PrivateText, failure.ToString());
+        Assert.Equal(1, handler.Attempts);
+    }
+
     [Fact]
     public async Task Pre_dispatch_cancellation_never_sends_or_reports_lost_receipt()
     {

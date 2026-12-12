@@ -118,25 +118,26 @@ internal static class BackupImportResponsePolicy
         {
             if (!root.TryGetProperty("code", out JsonElement code) || code.ValueKind != JsonValueKind.String
                 || code.GetString() != BackupImportRefusal.IncompleteRollbackSnapshotCode
-                || !root.TryGetProperty("unsnapshottableStores", out JsonElement stores)
-                || stores.ValueKind != JsonValueKind.Array || stores.GetArrayLength() is < 1 or > 100)
+                || ReadSnapshotStoreLabels(root) is not { Count: > 0 } labels
+                || root.EnumerateObject().Any(ContradictsRefusal))
                 return null;
-
-            var labels = new List<string>(stores.GetArrayLength());
-            foreach (JsonElement store in stores.EnumerateArray())
-            {
-                if (store.ValueKind != JsonValueKind.String || store.GetString() is not { } label || !IsStoreLabel(label))
-                    return null;
-                labels.Add(label);
-            }
 
             // Do not retain response text in exceptions or the confirmation UI.
             return new BackupImportRefusal
             {
                 Error = "Core refused to restore without a complete safety snapshot.",
-                UnsnapshottableStores = labels
+                UnsnapshottableStores = labels.ToList()
             };
         });
+
+    // A refusal is the only error response that offers a second import.
+    // Contradictory completion or recovery evidence cannot authorize that UI.
+    private static bool ContradictsRefusal(JsonProperty property) =>
+        string.Equals(property.Name, "success", StringComparison.OrdinalIgnoreCase)
+            ? property.Value.ValueKind != JsonValueKind.False
+            : (string.Equals(property.Name, "restored", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(property.Name, "rollbackSnapshotPath", StringComparison.OrdinalIgnoreCase))
+                && property.Value.ValueKind != JsonValueKind.Null;
 
     private static T? Read<T>(string json, Func<JsonElement, T?> read) where T : class
     {
