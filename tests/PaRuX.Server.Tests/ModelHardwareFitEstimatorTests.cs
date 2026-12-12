@@ -8,6 +8,59 @@ public sealed class ModelHardwareFitEstimatorTests
 {
     private const long GiB = 1024L * 1024 * 1024;
 
+    [Theory]
+    [InlineData(0, ModelHardwareFitTier.NotRecommended, 0)]
+    [InlineData(3, ModelHardwareFitTier.NotRecommended, 3)]
+    [InlineData(6, ModelHardwareFitTier.PartialOffload, 6)]
+    [InlineData(30, ModelHardwareFitTier.PartialOffload, 24)]
+    [InlineData(-1, ModelHardwareFitTier.PartialOffload, 24)]
+    [InlineData(null, ModelHardwareFitTier.PartialOffload, 24)]
+    public void Cpu_capacity_is_bounded_by_observed_ram_not_guessed_from_total(
+        int? availableGiB, ModelHardwareFitTier tier, int expectedBudgetGiB)
+    {
+        RuntimeManagerHardwareStatus hardware = Hardware(32);
+        hardware.RamAvailableBytes = availableGiB * GiB;
+
+        ModelHardwareFitEstimate estimate = ModelHardwareFitEstimator.Estimate(4 * GiB, hardware);
+
+        Assert.Equal(tier, estimate.Tier);
+        Assert.Equal(expectedBudgetGiB * GiB, estimate.UsableSystemRamBytes);
+    }
+
+    [Fact]
+    public void Low_live_ram_refuses_cpu_offload_without_reducing_dedicated_capacity()
+    {
+        RuntimeManagerHardwareStatus hardware = Hardware(32, 8);
+        hardware.RamAvailableBytes = 1 * GiB;
+
+        ModelHardwareFitEstimate offload = ModelHardwareFitEstimator.Estimate(10 * GiB, hardware);
+        ModelHardwareFitEstimate gpuOnly = ModelHardwareFitEstimator.Estimate(4 * GiB, hardware);
+
+        Assert.Equal(ModelHardwareFitTier.NotRecommended, offload.Tier);
+        Assert.Equal(ModelHardwareFitTier.ExcellentFullGpu, gpuOnly.Tier);
+        Assert.Equal(8 * GiB, gpuOnly.PreferredGpuMemoryLimitBytes);
+        Assert.Equal(1 * GiB, offload.UsableSystemRamBytes);
+    }
+
+    [Fact]
+    public void Integrated_accelerator_aperture_cannot_exceed_observed_shared_ram()
+    {
+        RuntimeManagerHardwareStatus hardware = Hardware(32);
+        hardware.RamAvailableBytes = 7 * GiB;
+        hardware.AcceleratorProfile = new RuntimeAcceleratorProfile
+        {
+            GpuPresent = true, AcceleratorEligible = true, SharedMemoryPrimary = true,
+            SharedSystemMemoryLimitBytes = 15 * GiB, UsableSystemRamBytes = 24 * GiB
+        };
+
+        ModelHardwareFitEstimate estimate = ModelHardwareFitEstimator.Estimate(10 * GiB, hardware);
+
+        Assert.Equal(ModelHardwareFitTier.NotRecommended, estimate.Tier);
+        Assert.True(estimate.UsesSharedSystemMemory);
+        Assert.Equal(7 * GiB, estimate.PreferredGpuMemoryLimitBytes);
+        Assert.Equal(7 * GiB, estimate.UsableSystemRamBytes);
+    }
+
     private static RuntimeManagerHardwareStatus Hardware(long ramGiB, params long[] gpuGiB)
     {
         return new RuntimeManagerHardwareStatus

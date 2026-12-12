@@ -176,6 +176,12 @@ namespace PaRuX.Services
             long usableRam = accelerator?.UsableSystemRamBytes is long profileUsableRam
                 ? Math.Max(0, profileUsableRam)
                 : CalculateUsableSystemRam(hardware.RamTotalBytes);
+            // Match Core's first-model advisor: a valid physical-memory observation caps
+            // the conservative budget. Available RAM already includes reclaimable memory;
+            // it is not another reserve, and zero must not become an unknown sample.
+            long? observedRamCap = hardware.RamAvailableBytes is long availableRam && availableRam >= 0
+                && availableRam < usableRam ? availableRam : null;
+            usableRam = observedRamCap ?? usableRam;
             bool sharedMemoryPrimary = accelerator is { AcceleratorEligible: true, SharedMemoryPrimary: true };
             List<GpuAdapterStatus> acceleratorAdapters = adapters;
             GpuAdapterStatus? preferred;
@@ -226,7 +232,7 @@ namespace PaRuX.Services
                     ? 0 : preferredBytes, independent.Bytes);
 
             // No accelerator figure and no RAM figure: the verdict is unknown, never a guessed zero.
-            if (preferredBytes <= 0 && usableRam <= 0)
+            if (preferredBytes <= 0 && usableRam <= 0 && observedRamCap is null)
                 return Unknown(modelFileBytes, "Accelerator and system RAM data are missing, so the fit cannot be judged.");
 
             if (preferredBytes <= 0)
