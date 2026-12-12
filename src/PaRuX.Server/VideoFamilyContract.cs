@@ -135,6 +135,23 @@ internal sealed record VideoFamilyContract(
         if (clip.StartImageName != null) ApplyStartImage(request, clip.StartImageName);
     }
 
+    /// <summary>Require the final graph literals to match the planned clip before sending it.
+    /// This does not verify how the engine interprets those inputs or the encoded result.</summary>
+    internal void RequireSubmittedClipClock(JsonObject request, VideoClipSettings clip)
+    {
+        if (request["prompt"] is not JsonObject graph
+            || !Matches<int>(graph, Width, clip.Width)
+            || !Matches<int>(graph, Height, clip.Height)
+            || !Matches<int>(graph, Length, clip.FrameCount)
+            || !Matches<double>(graph, Fps, NativeFps > 0 ? NativeFps : clip.Fps))
+            throw new InvalidDataException("The final video workflow did not match the planned clip size or timing. No clip was submitted.");
+    }
+
+    private static bool Matches<T>(JsonObject graph, IReadOnlyList<VideoNodeInput> targets, T expected)
+        where T : struct, IEquatable<T> => targets.Count > 0 && targets.All(target =>
+            graph[target.Node] is JsonObject node && node["inputs"] is JsonObject inputs
+            && inputs[target.Input] is JsonValue value && value.TryGetValue<T>(out T actual) && actual.Equals(expected));
+
     /// <summary>Points the loader at the job's checkpoint file.</summary>
     internal void ApplyCheckpoint(JsonObject request, MediaCheckpointEffective effective)
     {

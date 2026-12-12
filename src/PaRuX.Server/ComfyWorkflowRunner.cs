@@ -618,6 +618,7 @@ public sealed class ComfyWorkflowRunner
             submittedClientIds: submittedClientIds, mediaType: "video", videoClipIndex: clip.ClipIndex,
             observeSubmission: request =>
             {
+                contract.RequireSubmittedClipClock(request, clip);
                 if (clip.StartImageName is { } expectedName)
                     VideoSubmissionModels.RequireStartImage(request, contract, expectedName);
                 observeSubmission?.Invoke(request);
