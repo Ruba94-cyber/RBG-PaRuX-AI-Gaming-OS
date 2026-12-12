@@ -67,15 +67,17 @@ internal sealed partial class CandidateEvidenceService
     private readonly CandidateEvidenceStore _ledger;
     private readonly string _modelsDirectory;
     private readonly Func<DateTime> _utcNow;
+    private readonly Func<long> _readRoutingRevision;
     internal string ModelsDirectory => _modelsDirectory;
 
     internal CandidateEvidenceService(ModelDiscoveryCatalogStore catalog, CandidateEvidenceStore ledger,
-        string modelsDirectory, Func<DateTime>? utcNow = null)
+        string modelsDirectory, Func<DateTime>? utcNow = null, Func<long>? readRoutingRevision = null)
     {
         _catalog = catalog;
         _ledger = ledger;
         _modelsDirectory = modelsDirectory;
         _utcNow = utcNow ?? (() => DateTime.UtcNow);
+        _readRoutingRevision = readRoutingRevision ?? (() => ExecutionProfileStore.Current.RoutingRevision);
     }
 
     /// <summary>Evaluation producer calls this before starting work; null means identity is unknown or changed.</summary>
@@ -157,10 +159,11 @@ internal sealed partial class CandidateEvidenceService
             if (lease is null || !SameIdentity(lease.Identity, expected)) return null;
 
             string modelPath = Path.GetFullPath(Path.Combine(_modelsDirectory, managedFileName));
+            long routingRevision = _readRoutingRevision();
             TextQualityRuntimeResolution planned = await runtime.ResolveForModelAsync(modelPath, ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
             TextQualityRuntimeSpec? spec = planned.Spec;
-            if (planned.Refusal is not null || spec is null || spec.Launch is not { } launch
+            if (routingRevision != _readRoutingRevision() || planned.Refusal is not null || spec is null || spec.Launch is not { } launch
                 || !CandidateEvidenceStore.ValidEnvironment(spec.Environment)
                 || spec.Environment.WorkloadFingerprint != profile.PerformanceWorkloadFingerprint
                 || !HasCanonicalDigest(spec.Environment.HardwareFingerprint, EvaluationHardwareFingerprint.CurrentPrefix)
@@ -187,9 +190,14 @@ internal sealed partial class CandidateEvidenceService
                 return CandidateEvidenceStore.WithGate<CandidateDecodeSpeedObservation?>(() =>
                 {
                     ct.ThrowIfCancellationRequested();
-                    return ProjectVerifiedDecodeSpeed(_ledger.Load().Performance.Where(item =>
-                        IsCurrentWorkload(item) && SameEnvironment(item.Environment, spec.Environment)).ToArray(),
-                        lease.Identity, _utcNow());
+                    DateTime observed = _utcNow();
+                    var exactScope = _ledger.Load().Performance.Where(item =>
+                        IsCurrentWorkload(item) && SameEnvironment(item.Environment, spec.Environment)).ToArray();
+                    // A saved speed is only advisory for the launch configuration observed
+                    // in this request, not for a newer local execution-profile revision.
+                    return routingRevision == _readRoutingRevision()
+                        ? ProjectVerifiedDecodeSpeed(exactScope, lease.Identity, observed)
+                        : null;
                 });
             }
         }

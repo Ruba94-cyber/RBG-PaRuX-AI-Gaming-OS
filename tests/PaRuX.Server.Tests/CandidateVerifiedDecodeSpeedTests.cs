@@ -19,6 +19,7 @@ public sealed class CandidateVerifiedDecodeSpeedTests : IDisposable
     private readonly ModelDownloadProvenance _provenance;
     private readonly RuntimeProbe _runtime;
     private Action? _atObservation;
+    private readonly ExecutionProfileStore _profile = new(_ => { });
 
     private string Models => Path.Combine(_root, "models");
     private string ModelPath => Path.Combine(Models, FileName);
@@ -46,7 +47,7 @@ public sealed class CandidateVerifiedDecodeSpeedTests : IDisposable
         {
             _atObservation?.Invoke();
             return Now;
-        });
+        }, () => _profile.RoutingRevision);
         _provenance = new ModelDownloadProvenance
         {
             RepoId = repo, Revision = revision, RepoFilePath = path, PinnedSourceUrl = _candidate.PinnedUrl,
@@ -197,6 +198,26 @@ public sealed class CandidateVerifiedDecodeSpeedTests : IDisposable
             Assert.Null(result);
         else
             Assert.Equal(Now, Assert.IsType<CandidateDecodeSpeedObservation>(result).RecordedUtc);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Profile_revision_change_retires_the_planned_measurement_even_if_restored(bool afterPlan)
+    {
+        AddEvidence(Now);
+        void ChangeProfile()
+        {
+            _profile.SetQuality(ExecutionQualityProfile.Fast);
+            _profile.SetQuality(ExecutionQualityProfile.Balanced);
+        }
+        if (afterPlan) _atObservation = ChangeProfile;
+        else _runtime.DuringPlan = ChangeProfile;
+
+        Assert.Null(await Read());
+        _atObservation = null;
+        _runtime.DuringPlan = null;
+        Assert.NotNull(await Read());
     }
 
     [Theory]
