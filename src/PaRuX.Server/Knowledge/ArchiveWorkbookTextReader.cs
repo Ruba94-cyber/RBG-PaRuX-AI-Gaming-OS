@@ -229,6 +229,22 @@ internal static class ArchiveWorkbookTextReader
         if (hasImplicit && !resolveImplicit)
             AppendNote(sink, "Archive workbook omitted ambiguous cell coordinates.");
 
+        // Observe coordinates before filtering values. An empty or formula
+        // cell can still contradict the same address, so neither occurrence
+        // may give indexed text an apparently exact citation.
+        var seen = new HashSet<(int Row, int Column)>();
+        HashSet<(int Row, int Column)>? duplicates = null;
+        foreach (XElement cell in cells)
+        {
+            sink.Ct.ThrowIfCancellationRequested();
+            string? reference = (string?)cell.Attribute("r");
+            if (reference is not null && TryCellReference(reference, out int column, out int rowIndex)
+                && (declaredRow == 0 || declaredRow == rowIndex) && !seen.Add((rowIndex, column)))
+                (duplicates ??= new()).Add((rowIndex, column));
+        }
+        if (duplicates is not null)
+            AppendNote(sink, "Archive workbook omitted ambiguous cell coordinates.");
+
         int expectedRow = declaredRow, currentColumn = 0, lowColumn = int.MaxValue, highColumn = 0;
         string? low = null, high = null;
         bool withinLimit = true;
@@ -250,7 +266,8 @@ internal static class ArchiveWorkbookTextReader
             // Empty, unresolved, and formula-only cells still occupy their
             // positions; formulas and their cached values remain excluded.
             currentColumn = column;
-            if ((hiddenColumns is not null && hiddenColumns[column] != 0) || cell.Element(ns + "f") != null)
+            if (duplicates?.Contains((rowIndex, column)) == true ||
+                (hiddenColumns is not null && hiddenColumns[column] != 0) || cell.Element(ns + "f") != null)
                 continue;
 
             string? value = LeafText(cell.Element(ns + "v"));
