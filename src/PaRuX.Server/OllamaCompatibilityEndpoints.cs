@@ -1086,6 +1086,9 @@ public static class OllamaCompatibilityEndpoints
             throw new OllamaCompatibilityException("local model returned unreadable buffered assistant text");
         }
 
+        if (OllamaStreamTranslator.IsExplicitFailureReason(doneReason))
+            throw new OllamaCompatibilityException("local model did not complete the buffered response");
+
         JsonElement toolCalls = ReadResponseProperty(message, "tool_calls");
         bool hasToolCalls = toolCalls.ValueKind == JsonValueKind.Array && toolCalls.GetArrayLength() > 0;
         if (toolCalls.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null or JsonValueKind.Array)

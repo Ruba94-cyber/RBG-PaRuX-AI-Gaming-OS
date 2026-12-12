@@ -102,6 +102,27 @@ public sealed class OllamaTerminalEventTests
         Assert.Equal(0, output.Length);
     }
 
+    [Theory]
+    [InlineData(false, "error")]
+    [InlineData(true, "failed")]
+    [InlineData(false, "cancelled")]
+    [InlineData(true, "canceled")]
+    [InlineData(false, "unsupported")]
+    [InlineData(true, "content_filter")]
+    public async Task Explicit_provider_failure_cannot_end_as_success_even_after_visible_text(bool generate, string reason)
+    {
+        using var output = new MemoryStream();
+        using var translator = new OllamaStreamTranslator(output, "local-default", generate);
+        string terminal = $$"""data: {"choices":[{"delta":{"content":"uncommitted failure text"},"finish_reason":"{{reason}}"}]}""";
+        var failure = await Assert.ThrowsAsync<IOException>(() =>
+            FeedAsync(Partial + terminal + "\n\n" + "data: [DONE]\n\n", translator, ollama: true));
+        Assert.Equal("the model reported a streaming error", failure.Message);
+        Assert.True(translator.WroteAnyContent);
+        using var partial = JsonDocument.Parse(Encoding.UTF8.GetString(output.ToArray()).TrimEnd());
+        Assert.False(partial.RootElement.GetProperty("done").GetBoolean());
+        Assert.DoesNotContain("uncommitted failure text", partial.RootElement.GetRawText());
+    }
+
     private static async Task FeedAsync(string data, Stream output, bool ollama)
     {
         using var body = new StringContent(data, Encoding.UTF8, "text/event-stream");

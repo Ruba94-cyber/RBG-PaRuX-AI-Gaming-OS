@@ -335,6 +335,7 @@ internal sealed class OllamaStreamTranslator : Stream
                 EnsureUniqueStructure(choice, allowAmbiguousReason: true);
                 if (includeLogprobs) logprobs = OllamaLogprobs.Read(choice, requestedTopLogprobs);
                 (doneReason, doneReasonInvalid) = ReadFinishReason(choice);
+                if (IsExplicitFailureReason(doneReason)) throw new IOException(ProviderStreamError);
 
                 if (choice.TryGetProperty("delta", out JsonElement delta) && delta.ValueKind == JsonValueKind.Object)
                 {
@@ -376,6 +377,11 @@ internal sealed class OllamaStreamTranslator : Stream
             if (!seen.Add(name)) throw new IOException(ProviderStreamError);
         }
     }
+
+    // A provider can report failure as a terminal reason without an error object.
+    // These are not successful native completions, even after earlier visible text.
+    internal static bool IsExplicitFailureReason(string? reason) =>
+        reason is "error" or "failed" or "cancelled" or "canceled" or "unsupported" or "content_filter";
 
     internal static (string? Value, bool Invalid) ReadFinishReason(JsonElement choice)
     {

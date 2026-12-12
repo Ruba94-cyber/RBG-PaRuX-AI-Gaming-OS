@@ -35,6 +35,21 @@ public sealed class OllamaBufferedAssistantEnvelopeTests
     }
 
     [Theory]
+    [InlineData(false, "error")]
+    [InlineData(true, "failed")]
+    [InlineData(false, "cancelled")]
+    [InlineData(true, "canceled")]
+    [InlineData(false, "unsupported")]
+    [InlineData(true, "content_filter")]
+    public void Explicit_provider_failure_reason_does_not_certify_buffered_text(bool generate, string reason)
+    {
+        string body = $$"""{"choices":[{"message":{"content":"temporary provider text"},"finish_reason":"{{reason}}"}]}""";
+        TargetInvocationException wrapped = Assert.Throws<TargetInvocationException>(() => Render(body, generate));
+        var error = Assert.IsType<OllamaCompatibilityEndpoints.OllamaCompatibilityException>(wrapped.InnerException);
+        Assert.Equal("local model did not complete the buffered response", error.Message);
+    }
+
+    [Theory]
     [InlineData(false, """{"choices":[{"message":{"content":"answer"}}]}""", "answer")]
     [InlineData(false, """{"error":null,"choices":[{"message":{"role":"assistant","content":""},"finish_reason":"stop"}]}""", "")]
     [InlineData(true, """{"choices":[{"message":{"role":"assistant","content":"answer"},"finish_reason":"length"}]}""", "answer")]
