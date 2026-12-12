@@ -77,6 +77,30 @@ public sealed class ChatVideoMoveSelectionTests
             ChatVideoRangePolicy.FormatMark(selected!.Value.Start), ChatVideoRangePolicy.FormatMark(selected!.Value.End)));
     }
 
+    [Theory]
+    [InlineData(0, 100, 50)]
+    [InlineData(300, 450, 375)]
+    [InlineData(5901, 6000, -1)]
+    [InlineData(5900, 6000, 5950)]
+    [InlineData(-1, 450, -1)]
+    [InlineData(5900, 6001, -1)]
+    public void Preview_midpoint_requires_an_exact_valid_selection(int start, int end, int expected)
+    {
+        var selection = new ChatVideoRange(Ms(start), Ms(end));
+        Assert.Equal(expected < 0 ? (TimeSpan?)null : Ms(expected),
+            ChatVideoRangePolicy.ResolveSelectionMidpoint(Ms(6000), selection));
+    }
+
+    [Fact]
+    public void Preview_midpoint_preserves_half_millisecond_precision_and_rejects_missing_duration()
+    {
+        var selection = new ChatVideoRange(Ms(300), Ms(401));
+        Assert.Equal(Ms(350) + TimeSpan.FromTicks(5000),
+            ChatVideoRangePolicy.ResolveSelectionMidpoint(Ms(1000), selection));
+        Assert.Null(ChatVideoRangePolicy.ResolveSelectionMidpoint(Ms(1000), null));
+        Assert.Null(ChatVideoRangePolicy.ResolveSelectionMidpoint(TimeSpan.MaxValue, selection));
+    }
+
     [Fact]
     public void Whole_video_selection_does_not_override_duration_or_clip_export_limits()
     {

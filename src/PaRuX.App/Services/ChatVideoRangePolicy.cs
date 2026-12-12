@@ -134,6 +134,16 @@ internal static class ChatVideoRangePolicy
         return target == duration ? target - TimeSpan.FromTicks(1) : target;
     }
 
+    internal static TimeSpan? ResolveSelectionMidpoint(TimeSpan duration, ChatVideoRange? selected)
+    {
+        if (selected is not { } range || Resolve(duration, range.Start, range.End) is null)
+            return null;
+
+        // Work from the bounded distance, not the sum of absolute positions.
+        // This is a preview position, never a saved selection mark.
+        return range.Start + TimeSpan.FromTicks(range.Length.Ticks / 2);
+    }
+
     internal static ChatVideoRange? ResolveFromStartAndLength(TimeSpan duration, string? start, string? length)
     {
         if (ParseMark(start) is not { } from || ParseMark(length) is not { } span) return null;

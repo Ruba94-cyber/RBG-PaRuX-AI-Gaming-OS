@@ -169,6 +169,9 @@ public sealed partial class ChatView
             endColumn.Children.Add(seekEnd);
             marks.Children.Add(startColumn);
             marks.Children.Add(endColumn);
+            var seekMiddle = VideoReviewButton(T("Preview selection midpoint", "Anteprima a metà selezione"));
+            AutomationProperties.SetAutomationId(seekMiddle, "Chat_VideoRange_SeekMiddle");
+            marks.Children.Add(seekMiddle);
             var wholeVideo = VideoReviewButton(T("Select whole video", "Seleziona tutto il video"));
             AutomationProperties.SetAutomationId(wholeVideo, "Chat_VideoRange_SelectWhole");
             AutomationProperties.SetHelpText(wholeVideo, T("Set both marks to the video bounds at millisecond precision. Longer selections can be previewed but not saved as clips.",
@@ -333,8 +336,9 @@ public sealed partial class ChatView
                 finally { settingMarks = false; }
                 ReviewMarks();
             }
-            seekStart.Click += (_, _) => SeekToMark(startField.Text);
-            seekEnd.Click += (_, _) => SeekToMark(endField.Text);
+            seekStart.Click += (_, _) => SeekToPosition(ChatVideoRangePolicy.ResolvePreviewPosition(duration, startField.Text));
+            seekEnd.Click += (_, _) => SeekToPosition(ChatVideoRangePolicy.ResolvePreviewPosition(duration, endField.Text));
+            seekMiddle.Click += (_, _) => SeekToPosition(ChatVideoRangePolicy.ResolveSelectionMidpoint(duration, ReadRange()));
             play.Click += (_, _) =>
             {
                 if (release || GamingManager.Current.IsActive || !StillInChat()) return;
@@ -448,13 +452,15 @@ public sealed partial class ChatView
                 bool canSeek = !closed && !release && player.PlaybackSession.CanSeek;
                 seekStart.IsEnabled = canSeek && ChatVideoRangePolicy.ResolvePreviewPosition(duration, startField.Text).HasValue;
                 seekEnd.IsEnabled = canSeek && ChatVideoRangePolicy.ResolvePreviewPosition(duration, endField.Text).HasValue;
+                seekMiddle.IsEnabled = canSeek && ChatVideoRangePolicy.ResolveSelectionMidpoint(duration, ReadRange()).HasValue;
             }
 
-            void SeekToMark(string text)
+            void SeekToPosition(TimeSpan? target)
             {
                 if (closed || release || !StillInChat() || GamingManager.Current.IsActive
                     || !player.PlaybackSession.CanSeek
-                    || ChatVideoRangePolicy.ResolvePreviewPosition(duration, text) is not { } position)
+                    || !ChatVideoRangePolicy.SupportsDuration(duration) || target is not { } position
+                    || position < TimeSpan.Zero || position >= duration)
                     return;
                 try
                 {
