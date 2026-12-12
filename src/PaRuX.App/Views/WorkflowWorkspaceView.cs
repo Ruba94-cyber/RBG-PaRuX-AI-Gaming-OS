@@ -1479,12 +1479,28 @@ namespace PaRuX.Views
             var undoMove = new Button { Content = T("Undo step move", "Annulla spostamento passaggio"), IsEnabled = false };
             AutomationProperties.SetAutomationId(undoMove, "Workflows_UndoStepMove_Button");
 
+            WorkflowStepEditor.SplicedStep? lastSplice = null;
+            var undoSplice = new Button
+            {
+                Content = new TextBlock { Text = T("Undo intermediate step", "Annulla passaggio intermedio"), TextWrapping = TextWrapping.Wrap },
+                Visibility = Visibility.Collapsed
+            };
+            AutomationProperties.SetAutomationId(undoSplice, "Workflows_UndoIntermediateStep_Button");
+            void UpdateSpliceUndo()
+            {
+                if (lastSplice is { } splice && !WorkflowStepEditor.MatchesSpliceDraft(steps, splice))
+                    lastSplice = null;
+                undoSplice.IsEnabled = lastSplice is not null;
+                undoSplice.Visibility = lastSplice is null ? Visibility.Collapsed : Visibility.Visible;
+            }
+
             long editorRender = 0;
             void RenderSteps(int focusIndex = -1, int focusDirection = 0, bool focusPosition = false,
                 bool focusGoal = false, int focusDependency = -1)
             {
                 long rendered = ++editorRender;
                 cards.Children.Clear();
+                UpdateSpliceUndo();
                 if (lastRemoval is { } ticket && !WorkflowStepEditor.MatchesRemovalDraft(steps, ticket))
                     lastRemoval = null;
                 undoRemove.IsEnabled = lastRemoval is not null;
@@ -1510,8 +1526,12 @@ namespace PaRuX.Views
                     };
                     AutomationProperties.SetAutomationId(stepName, "Workflows_StepName_" + i);
                     AutomationProperties.SetAutomationId(goal, "Workflows_StepGoal_" + i);
-                    stepName.TextChanged += (_, _) => step.Name = stepName.Text;
-                    goal.TextChanged += (_, _) => step.Goal = goal.Text;
+                    void CheckInsertedDraft()
+                    {
+                        if (lastSplice?.Position == index) UpdateSpliceUndo();
+                    }
+                    stepName.TextChanged += (_, _) => { step.Name = stepName.Text; CheckInsertedDraft(); };
+                    goal.TextChanged += (_, _) => { step.Goal = goal.Text; CheckInsertedDraft(); };
                     if (index == focusIndex && focusGoal)
                         goal.Loaded += (_, _) => goal.Focus(FocusState.Programmatic);
 
@@ -1536,7 +1556,11 @@ namespace PaRuX.Views
                     role.SelectedItem = selectedRole;
                     role.SelectionChanged += (_, _) =>
                     {
-                        if (role.SelectedItem is ComboBoxItem selected) step.Role = selected.Tag as string;
+                        if (role.SelectedItem is ComboBoxItem selected)
+                        {
+                            step.Role = selected.Tag as string;
+                            CheckInsertedDraft();
+                        }
                     };
                     fields.Children.Add(stepName);
                     fields.Children.Add(goal);
@@ -1562,6 +1586,7 @@ namespace PaRuX.Views
                             var priorityActions = new List<(int Predecessor, Button First, Button Earlier, Button Later)>();
                             void UpdatePriorityActions()
                             {
+                                UpdateSpliceUndo();
                                 var selected = step.DependsOnStepIndexes;
                                 order.Visibility = selected.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
                                 order.Text = selected.Count > 1
@@ -1669,12 +1694,13 @@ namespace PaRuX.Views
                                 splice.Click += (_, _) =>
                                 {
                                     if (!OwnsEdgeEditor() || check.IsChecked != true || splice.Visibility != Visibility.Visible) return;
-                                    if (!WorkflowStepEditor.TryInsertBetween(steps, index, dependency, step, predecessor))
+                                    if (WorkflowStepEditor.TryInsertBetweenWithUndo(steps, index, dependency, step, predecessor) is not { } inserted)
                                     {
                                         error.Text = T("The dependency could not be changed. No steps were added.",
                                             "Impossibile modificare la dipendenza. Nessun passaggio aggiunto.");
                                         return;
                                     }
+                                    lastSplice = inserted;
                                     error.Text = T("Intermediate step inserted in the draft. Give it a goal before saving.",
                                         "Passaggio intermedio inserito nella bozza. Aggiungi un obiettivo prima di salvare.");
                                     RenderSteps(index, focusGoal: true);
@@ -1889,6 +1915,21 @@ namespace PaRuX.Views
             }
 
             add.Click += (_, _) => InsertBlankAt(steps.Count);
+            undoSplice.Click += (_, _) =>
+            {
+                if (lastSplice is not { } splice) return;
+                lastSplice = null;
+                if (!WorkflowStepEditor.TryUndoSplice(steps, splice))
+                {
+                    UpdateSpliceUndo();
+                    error.Text = T("The draft changed. No step or dependency was changed.",
+                        "La bozza è cambiata. Nessun passaggio o dipendenza è stato modificato.");
+                    return;
+                }
+                error.Text = T("The direct dependency was restored in the draft.",
+                    "La dipendenza diretta è stata ripristinata nella bozza.");
+                RenderSteps(splice.Position, focusDependency: splice.Predecessor);
+            };
             undoMove.Click += (_, _) =>
             {
                 if (lastMove is not { } ticket) return;
@@ -1957,6 +1998,7 @@ namespace PaRuX.Views
             panel.Children.Add(cards);
             panel.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { add, undoRemove } });
             panel.Children.Add(undoMove);
+            panel.Children.Add(undoSplice);
             RenderSteps();
 
             var scroll = new ScrollViewer

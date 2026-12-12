@@ -345,6 +345,50 @@ internal static class WorkflowStepEditor
         return true;
     }
 
+    internal sealed record SplicedStep(int Position, int Predecessor, int InputOrdinal,
+        IReadOnlyList<WorkflowStepTemplate> CurrentOrder, IReadOnlyList<int>[] CurrentEdges);
+
+    internal static SplicedStep? TryInsertBetweenWithUndo(List<WorkflowStepTemplate> steps, int consumerIndex,
+        int predecessorIndex, WorkflowStepTemplate expectedConsumer, WorkflowStepTemplate expectedPredecessor)
+    {
+        if (!TryInsertBetween(steps, consumerIndex, predecessorIndex, expectedConsumer, expectedPredecessor))
+            return null;
+        return new(consumerIndex, predecessorIndex, expectedConsumer.DependsOnStepIndexes.IndexOf(consumerIndex),
+            Array.AsReadOnly(steps.ToArray()),
+            steps.Select(step => (IReadOnlyList<int>)Array.AsReadOnly(step.DependsOnStepIndexes.ToArray())).ToArray());
+    }
+
+    // Undo must not lose entered work or restore links into a subsequently edited graph.
+    internal static bool MatchesSpliceDraft(IReadOnlyList<WorkflowStepTemplate> steps, SplicedStep splice)
+    {
+        if (!steps.SequenceEqual(splice.CurrentOrder, ReferenceEqualityComparer.Instance)) return false;
+        WorkflowStepTemplate inserted = steps[splice.Position];
+        if (inserted.Name != string.Empty || inserted.Goal != string.Empty || inserted.Role is not null) return false;
+        for (int i = 0; i < steps.Count; i++)
+            if (steps[i].DependsOnStepIndexes is not { } inputs || !inputs.SequenceEqual(splice.CurrentEdges[i]))
+                return false;
+        return true;
+    }
+
+    internal static bool TryUndoSplice(List<WorkflowStepTemplate> steps, SplicedStep splice)
+    {
+        if (!MatchesSpliceDraft(steps, splice)) return false;
+
+        // Compute all final edges before applying. Other cards' text is not restored or replaced.
+        int position = splice.Position;
+        var remapped = new List<int>[steps.Count - 1];
+        for (int current = 0; current < steps.Count; current++)
+        {
+            if (current == position) continue;
+            var inputs = steps[current].DependsOnStepIndexes.Select(index => index > position ? index - 1 : index).ToList();
+            if (current == position + 1) inputs[splice.InputOrdinal] = splice.Predecessor;
+            remapped[current > position ? current - 1 : current] = inputs;
+        }
+        steps.RemoveAt(position);
+        for (int i = 0; i < steps.Count; i++) steps[i].DependsOnStepIndexes = remapped[i];
+        return true;
+    }
+
     // A blank card has no implied dependencies, including on the preceding card.
     internal static bool TryInsertBlank(List<WorkflowStepTemplate> steps, int position) =>
         TryInsert(steps, position, duplicatePrevious: false);
