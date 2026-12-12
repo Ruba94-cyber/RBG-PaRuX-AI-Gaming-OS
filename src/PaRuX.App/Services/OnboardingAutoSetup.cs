@@ -32,6 +32,9 @@ namespace PaRuX.Services
 
     public enum AutoSetupFit { Fits, Tight, TooBig, Unknown }
 
+    /// <summary>One reviewed flat library filename and its publisher byte identity.</summary>
+    public sealed record AutoSetupReviewedDownload(string FileName, long SizeBytes, string Sha256);
+
     /// <summary>Persisted run state. Contains no secrets, only identifiers of the pinned plan.</summary>
     public sealed class AutoSetupState
     {
@@ -54,6 +57,8 @@ namespace PaRuX.Services
         public long TotalBytes { get; set; }
         public bool DownloadAdmissionUnconfirmed { get; set; }
         public List<string> DownloadIds { get; set; } = new();
+        /// <summary>Exact publisher files for a discovery-first transfer. Null identifies legacy/manual state.</summary>
+        public AutoSetupReviewedDownload[]? ReviewedDownloadFiles { get; set; }
         public Dictionary<string, int> Attempts { get; set; } = new();
         public DateTime UpdatedUtc { get; set; } = DateTime.UtcNow;
 
@@ -64,7 +69,7 @@ namespace PaRuX.Services
             RepoId = RepoId, ModelTitle = ModelTitle, Quantization = Quantization, SetName = SetName,
             Directory = Directory, PartCount = PartCount, Revision = Revision, TotalBytes = TotalBytes,
             DownloadAdmissionUnconfirmed = DownloadAdmissionUnconfirmed, DownloadIds = new List<string>(DownloadIds), Attempts = new Dictionary<string, int>(Attempts),
-            UpdatedUtc = UpdatedUtc
+            ReviewedDownloadFiles = ReviewedDownloadFiles?.ToArray(), UpdatedUtc = UpdatedUtc
         };
     }
 
@@ -802,6 +807,8 @@ namespace PaRuX.Services
             _state.PartCount = choice.PartCount;
             _state.Revision = plan.Revision;
             _state.TotalBytes = plan.TotalBytes;
+            _state.ReviewedDownloadFiles = expectedPublisherFiles?.Select(pin =>
+                new AutoSetupReviewedDownload(pin.Path.Split('/')[^1], pin.SizeBytes, pin.Sha256.ToLowerInvariant())).ToArray();
 
             _state.DownloadAdmissionUnconfirmed = true;
             Move(AutoSetupPhase.SelectingModel, "Review the licence for " + candidate.Model.Title + " to start the download...");
@@ -857,6 +864,32 @@ namespace PaRuX.Services
             return true;
         }
 
+        private bool MatchesReviewedDownloadCompletions(IReadOnlyList<ModelDownloadStatus> observations)
+        {
+            if (_state.ReviewedDownloadFiles is not { } expected) return true;
+            if (expected.Length == 0 || expected.Length != _state.PartCount
+                || ModelRevisionIdentity.Normalize(_state.Revision) is not { } revision)
+                return false;
+
+            var byName = new Dictionary<string, AutoSetupReviewedDownload>(StringComparer.OrdinalIgnoreCase);
+            foreach (AutoSetupReviewedDownload pin in expected)
+            {
+                if (pin is null || string.IsNullOrEmpty(pin.FileName) || pin.SizeBytes <= 0
+                    || pin.Sha256 is not { Length: 64 } || !pin.Sha256.All(Uri.IsHexDigit)
+                    || !byName.TryAdd(pin.FileName, pin)) return false;
+            }
+            foreach (ModelDownloadStatus receipt in observations.Where(item => item.Status == "completed"))
+            {
+                if (string.IsNullOrEmpty(receipt.FileName) || !byName.Remove(receipt.FileName, out var file)
+                    || receipt.FileName != file.FileName || receipt.Revision != revision
+                    || receipt.TotalBytes != file.SizeBytes || receipt.BytesDownloaded != file.SizeBytes
+                    || !string.Equals(receipt.Sha256, file.Sha256, StringComparison.OrdinalIgnoreCase))
+                    return false;
+            }
+            // Already-present reviewed shards need no receipt; Core verified them before admission.
+            return true;
+        }
+
         private async Task DownloadAsync(CancellationToken ct)
         {
             if (!TryReadDistinctDownloadIds(_state.DownloadIds, out HashSet<string> expected)
@@ -905,6 +938,9 @@ namespace PaRuX.Services
                     s.Status == "completed" && !string.Equals(s.VerificationStatus, "verified", StringComparison.OrdinalIgnoreCase));
                 if (unverified != null)
                     throw new InvalidOperationException("The downloaded file has no confirmed publisher checksum and cannot be used in setup.");
+
+                if (!MatchesReviewedDownloadCompletions(mine))
+                    throw new InvalidOperationException("The completed download does not match the reviewed publisher file. Check Model Hub > Downloads before retrying.");
 
                 if (mine.Count == expected.Count && mine.All(s => s.Status == "completed"))
                 {

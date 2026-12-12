@@ -291,6 +291,88 @@ namespace PaRuX.Server.Tests
             Assert.Equal(Hash, pin.Sha256);
         }
 
+        [Theory]
+        [InlineData("exact")]
+        [InlineData("file")]
+        [InlineData("revision")]
+        [InlineData("sha")]
+        [InlineData("size")]
+        [InlineData("downloaded")]
+        public async Task DiscoveryFirst_does_not_assign_roles_from_a_different_completed_download(string variant)
+        {
+            var host = new FakeHost { Advice = FreshDiscoveryAdvice() };
+            ModelDownloadStatus completed = ReviewedCompletion(4 * Gb, ModelPath);
+            switch (variant)
+            {
+                case "file": completed.FileName = "another.gguf"; break;
+                case "revision": completed.Revision = new string('b', 40); break;
+                case "sha": completed.Sha256 = new string('c', 64); break;
+                case "size": completed.TotalBytes--; break;
+                case "downloaded": completed.BytesDownloaded--; break;
+            }
+            host.Polls.Enqueue([completed]);
+            var store = new InMemoryAutoSetupStateStore();
+            var service = Make(host, store);
+
+            AutoSetupState outcome = await service.RunAsync(CancellationToken.None);
+
+            if (variant == "exact")
+            {
+                Assert.Equal(AutoSetupPhase.Ready, outcome.Phase);
+                Assert.Equal(1, host.AssignCalls);
+                Assert.Equal(1, host.VerifyCalls);
+                return;
+            }
+
+            Assert.Equal(AutoSetupPhase.Failed, outcome.Phase);
+            Assert.Equal(AutoSetupPhase.Downloading, outcome.FailedPhase);
+            Assert.Contains("does not match the reviewed publisher file", outcome.Message);
+            Assert.Equal(new[] { "dl-1" }, outcome.DownloadIds);
+            Assert.Equal(0, host.AssignCalls);
+            Assert.Equal(0, host.VerifyCalls);
+
+            // Restart does not discard the exact review or requeue when the receipt is still wrong.
+            host.Polls.Enqueue([completed]);
+            OnboardingAutoSetupService resumed = Make(host, store);
+            Assert.True(resumed.TryPrepareRetry());
+            Assert.Equal(AutoSetupPhase.Failed, (await resumed.RunAsync(CancellationToken.None)).Phase);
+            Assert.Equal(1, host.AdmissionCalls);
+            Assert.Equal(0, host.AssignCalls);
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task DiscoveryFirst_requires_distinct_completed_files_but_allows_verified_reused_shards(bool duplicate)
+        {
+            var host = new FakeHost();
+            var store = new InMemoryAutoSetupStateStore();
+            store.Save(new AutoSetupState
+            {
+                Phase = AutoSetupPhase.Downloading, DownloadIds = duplicate ? ["dl-1", "dl-2"] : ["dl-1"],
+                TotalBytes = 4 * Gb, PartCount = 2, Revision = Rev,
+                ReviewedDownloadFiles = [new("part1.gguf", 2 * Gb, Hash), new("part2.gguf", 2 * Gb, Hash)]
+            });
+            var first = ReviewedCompletion(2 * Gb, "part1.gguf");
+            var second = ReviewedCompletion(2 * Gb, "part1.gguf");
+            second.Id = "dl-2";
+            host.Polls.Enqueue(duplicate ? [first, second] : [first]);
+
+            AutoSetupState outcome = await Make(host, store).RunAsync(CancellationToken.None);
+            Assert.Equal(duplicate ? AutoSetupPhase.Failed : AutoSetupPhase.Ready, outcome.Phase);
+            Assert.Equal(duplicate ? 0 : 1, host.AssignCalls);
+            Assert.Equal(0, host.AdmissionCalls);
+        }
+
+        private static ModelDownloadStatus ReviewedCompletion(long size, string publisherPath)
+        {
+            ModelDownloadStatus receipt = Dl("completed", size, size);
+            receipt.FileName = publisherPath.Split('/')[^1];
+            receipt.Revision = Rev;
+            receipt.Sha256 = Hash;
+            return receipt;
+        }
+
         [Fact]
         public async Task DiscoveryFirst_requires_Core_support_for_expected_pins()
         {
@@ -540,7 +622,7 @@ namespace PaRuX.Server.Tests
         {
             var host = new FakeHost();
             host.Polls.Enqueue(new() { Dl("downloading", Gb, 4 * Gb) });
-            host.Polls.Enqueue(new() { Dl("completed", 4 * Gb, 4 * Gb) });
+            host.Polls.Enqueue(new() { ReviewedCompletion(4 * Gb, ModelPath) });
             var service = Make(host);
             var seen = new List<AutoSetupPhase>();
             service.Changed += s => { if (seen.LastOrDefault() != s.State.Phase) seen.Add(s.State.Phase); };
@@ -628,7 +710,7 @@ namespace PaRuX.Server.Tests
             Assert.Contains("disk full", failed.Message);
             Assert.Equal(0, host.VerifyCalls);
 
-            host.Polls.Enqueue(new() { Dl("completed", 4 * Gb, 4 * Gb) });
+            host.Polls.Enqueue(new() { ReviewedCompletion(4 * Gb, ModelPath) });
             Assert.True(service.TryPrepareRetry());
             AutoSetupState ok = await service.RunAsync(CancellationToken.None);
             Assert.Equal(AutoSetupPhase.Ready, ok.Phase);
@@ -672,7 +754,7 @@ namespace PaRuX.Server.Tests
 
             // The user can start again from the top after a cancel.
             host.OnPoll = null;
-            host.Polls.Enqueue(new() { Dl("completed", 4 * Gb, 4 * Gb) });
+            host.Polls.Enqueue(new() { ReviewedCompletion(4 * Gb, ModelPath) });
             service.Start();
             Assert.Equal(AutoSetupPhase.CheckingHardware, service.State.Phase);
             Assert.Equal(AutoSetupPhase.Ready, (await service.RunAsync(CancellationToken.None)).Phase);
@@ -799,7 +881,7 @@ namespace PaRuX.Server.Tests
             // Real first run: the managed runtime updater switched the runtime during the chat check, the check
             // reported "changed during verification" and the whole setup stopped on a transient condition.
             var host = new FakeHost();
-            host.Polls.Enqueue(new() { Dl("completed", 4 * Gb, 4 * Gb) });
+            host.Polls.Enqueue(new() { ReviewedCompletion(4 * Gb, ModelPath) });
             host.VerifyQueue.Enqueue("Your model or runtime changed during verification. Check the current setup and retry.");
             host.VerifyQueue.Enqueue(null);
 
@@ -813,7 +895,7 @@ namespace PaRuX.Server.Tests
         public async Task A_real_wrong_answer_is_not_retried_automatically()
         {
             var host = new FakeHost { VerifyFailure = "The local model did not return the one-time code." };
-            host.Polls.Enqueue(new() { Dl("completed", 4 * Gb, 4 * Gb) });
+            host.Polls.Enqueue(new() { ReviewedCompletion(4 * Gb, ModelPath) });
 
             AutoSetupState result = await Make(host).RunAsync(CancellationToken.None);
 
@@ -843,7 +925,7 @@ namespace PaRuX.Server.Tests
             host.Fit = bytes => bytes <= 3 * Gb ? AutoSetupFit.Fits : AutoSetupFit.TooBig;
             host.ChoicesByRepo["fixture/general"] = new List<ModelQuantChoice> { Choice("Q4_K_M", 9 * Gb, ModelPath), Choice("Q2_K", 5 * Gb) };
             host.ChoicesByRepo["fixture/small"] = new List<ModelQuantChoice> { Choice("Q4_K_M", 2 * Gb, SmallerPath) };
-            host.Polls.Enqueue(new() { Dl("completed", 2 * Gb, 2 * Gb) });
+            host.Polls.Enqueue(new() { ReviewedCompletion(2 * Gb, SmallerPath) });
 
             AutoSetupState result = await Make(host).RunAsync(CancellationToken.None);
 
@@ -930,7 +1012,7 @@ namespace PaRuX.Server.Tests
             // First "process": runs until the download is under way; we keep what it had persisted then.
             var recorder = new SnapshotStore();
             var host = new FakeHost();
-            host.Polls.Enqueue(new() { Dl("completed", 4 * Gb, 4 * Gb) });
+            host.Polls.Enqueue(new() { ReviewedCompletion(4 * Gb, ModelPath) });
             await Make(host, recorder).RunAsync(CancellationToken.None);
             Assert.NotNull(recorder.AtDownloading);
             Assert.Equal(new[] { "dl-1" }, recorder.AtDownloading!.DownloadIds);
@@ -938,10 +1020,11 @@ namespace PaRuX.Server.Tests
 
             // Second process starts from exactly that persisted state.
             var store = new InMemoryAutoSetupStateStore();
-            store.Save(recorder.AtDownloading);
+            store.Save(System.Text.Json.JsonSerializer.Deserialize<AutoSetupState>(
+                System.Text.Json.JsonSerializer.Serialize(recorder.AtDownloading))!);
             var host2 = new FakeHost();
             host2.Polls.Enqueue(new() { Dl("downloading", 2 * Gb, 4 * Gb) });
-            host2.Polls.Enqueue(new() { Dl("completed", 4 * Gb, 4 * Gb) });
+            host2.Polls.Enqueue(new() { ReviewedCompletion(4 * Gb, ModelPath) });
             var resumed = new OnboardingAutoSetupService(host2, store, delay: (_, _) => Task.CompletedTask);
 
             Assert.True(resumed.IsResumable);
@@ -1179,7 +1262,7 @@ namespace PaRuX.Server.Tests
             host.Fit = bytes => bytes <= 3 * Gb ? AutoSetupFit.Fits : AutoSetupFit.TooBig;
             host.ChoicesByRepo["fixture/general"] = new List<ModelQuantChoice> { Choice("IQ1_S", 2 * Gb), Choice("Q4_K_M", 9 * Gb, ModelPath) };
             host.ChoicesByRepo["fixture/small"] = new List<ModelQuantChoice> { Choice("Q4_K_M", 2 * Gb, SmallerPath) };
-            host.Polls.Enqueue(new() { Dl("completed", 2 * Gb, 2 * Gb) });
+            host.Polls.Enqueue(new() { ReviewedCompletion(2 * Gb, SmallerPath) });
 
             AutoSetupState result = await Make(host).RunAsync(CancellationToken.None);
 
