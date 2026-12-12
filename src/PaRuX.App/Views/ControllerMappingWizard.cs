@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Diagnostics;
 using System.Linq;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
@@ -42,9 +43,8 @@ namespace PaRuX.Views
         private WindowsRawGamepadSource? _source;
         private int _index;
         private PaRuX.Server.Orchestration.Gaming.Providers.VirtualPad.RawGamepadState? _baseline;
-        private int _stableTicks;
-        private DetectedControl _candidate;
-        private DateTime _pauseUntil;
+        private RawMappingSampleWindow _sampleWindow = new();
+        private long _stepStarted;
 
         public ControllerMappingWizard(IReadOnlyList<MappingStep> steps)
         {
@@ -134,9 +134,8 @@ namespace PaRuX.Views
             _prompt.Text = step.RequestedDpadDirection is { } direction
                 ? RawMappingWizardModel.DpadGlyph(direction) + " " + prompt : prompt;
             AutomationProperties.SetName(_prompt, prompt);
-            _stableTicks = 0;
-            _candidate = default;
-            _pauseUntil = DateTime.UtcNow.AddMilliseconds(600);   // let the previous press settle before listening again
+            _sampleWindow = new();
+            _stepStarted = Stopwatch.GetTimestamp();
             _baseline = null;
         }
 
@@ -165,23 +164,18 @@ namespace PaRuX.Views
                 Finish(T("The controller was disconnected.", "Il controller è stato scollegato."));
                 return;
             }
-            if (_baseline is null || DateTime.UtcNow < _pauseUntil)
+            TimeSpan elapsed = Stopwatch.GetElapsedTime(_stepStarted);
+            if (_baseline is null || RawMappingSampleWindow.IsSettling(elapsed))
             {
                 _baseline = state;
                 return;
             }
             MappingStep step = _steps[_index];
             DetectedControl hit = RawMappingWizardModel.Detect(step.Control, _baseline, state);
-            if (hit.IsNone || (hit.Kind == DetectedKind.Hat &&
-                (step.RequestedDpadDirection is not { } requested || !RawMappingWizardModel.IsExactDpadHat(requested, hit))))
-            {
-                _stableTicks = 0;
-                _candidate = default;
-                return;
-            }
-            // The same control for three readings in a row (about 120 ms) is a deliberate press, not contact noise.
-            if (RawMappingWizardModel.SameControl(_candidate, hit)) _stableTicks++; else { _candidate = hit; _stableTicks = 1; }
-            if (_stableTicks >= 3) Advance(hit);
+            if (hit.Kind == DetectedKind.Hat &&
+                (step.RequestedDpadDirection is not { } requested || !RawMappingWizardModel.IsExactDpadHat(requested, hit)))
+                hit = default;
+            if (_sampleWindow.Observe(hit, elapsed)) Advance(hit);
         }
     }
 }

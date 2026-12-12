@@ -11,6 +11,34 @@ namespace PaRuX.Server.Tests;
 public sealed class RawPadLayoutMappingTests
 {
     [Theory]
+    [InlineData(720, true)]
+    [InlineData(721, false)]
+    [InlineData(600, false)]
+    [InlineData(590, false)]
+    public void Wizard_requires_consecutive_monotonic_samples_within_the_same_window(int second, bool accepts)
+    {
+        var timing = new RawMappingSampleWindow();
+        var button = new DetectedControl(DetectedKind.Button, 4);
+        Assert.False(timing.Observe(button, TimeSpan.FromMilliseconds(599)));
+        Assert.False(timing.Observe(button, TimeSpan.FromMilliseconds(600)));
+        Assert.False(timing.Observe(button, TimeSpan.FromMilliseconds(second)));
+        Assert.Equal(accepts, timing.Observe(button, TimeSpan.FromMilliseconds(second + 40)));
+    }
+
+    [Fact]
+    public void Wizard_invalid_read_breaks_a_deliberate_press()
+    {
+        var timing = new RawMappingSampleWindow();
+        var button = new DetectedControl(DetectedKind.Button, 4);
+        Assert.False(timing.Observe(button, TimeSpan.FromMilliseconds(600)));
+        Assert.False(timing.Observe(button, TimeSpan.FromMilliseconds(640)));
+        Assert.False(timing.Observe(default, TimeSpan.FromMilliseconds(680)));
+        Assert.False(timing.Observe(button, TimeSpan.FromMilliseconds(720)));
+        Assert.False(timing.Observe(button, TimeSpan.FromMilliseconds(760)));
+        Assert.True(timing.Observe(button, TimeSpan.FromMilliseconds(800)));
+    }
+
+    [Theory]
     [InlineData(DpadDirection.Up, 0, "↑")]
     [InlineData(DpadDirection.Right, 2, "→")]
     [InlineData(DpadDirection.Down, 4, "↓")]

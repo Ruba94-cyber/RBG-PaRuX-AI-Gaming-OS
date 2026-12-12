@@ -18,6 +18,33 @@ namespace PaRuX.Services
 
     public enum DpadDirection { Up, Down, Left, Right }
 
+    /// <summary>Bounded consecutive read evidence for a single wizard step.</summary>
+    internal sealed class RawMappingSampleWindow
+    {
+        private static readonly TimeSpan Settling = TimeSpan.FromMilliseconds(600);
+        private static readonly TimeSpan MaximumSampleGap = TimeSpan.FromMilliseconds(120);
+        private TimeSpan? _previous;
+        private DetectedControl _candidate;
+        private int _count;
+
+        internal static bool IsSettling(TimeSpan elapsed) => elapsed < Settling;
+
+        internal bool Observe(DetectedControl hit, TimeSpan elapsed)
+        {
+            if (_previous is { } previous && (elapsed <= previous || elapsed - previous > MaximumSampleGap))
+                _count = 0;
+            _previous = elapsed;
+            if (IsSettling(elapsed) || hit.IsNone)
+            {
+                _count = 0;
+                return false;
+            }
+            if (_count > 0 && RawMappingWizardModel.SameControl(_candidate, hit)) _count++;
+            else { _candidate = hit; _count = 1; }
+            return _count >= 3;
+        }
+    }
+
     /// <summary>
     /// Pure logic behind the guided mapping wizard, so that any layout (hat or digital-axis D-pad, triggers as axes or buttons,
     /// any VID/PID) can be detected and written into a <see cref="PadMapping"/> without a window or a device. The wizard only
