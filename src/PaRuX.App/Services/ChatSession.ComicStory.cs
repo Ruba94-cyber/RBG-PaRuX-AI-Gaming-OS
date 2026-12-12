@@ -23,10 +23,14 @@ public sealed partial class ChatSession
             return;
         }
         var panelRevision = command.PanelRevision;
+        int? discussionPanel = command.DiscussPanel;
         Conversation owner = Conversation;
         if (owner.IsIncognito || !command.Valid || incompatibleInput)
         {
-            RecordStoryNotice(panelRevision is not null
+            RecordStoryNotice(discussionPanel is not null
+                ? T("In a saved chat, specify one numbered comic panel and a question. Do not attach files.",
+                    "In una chat salvata, indica una vignetta numerata e una domanda. Non allegare file.")
+                : panelRevision is not null
                 ? T("In a saved chat, specify one numbered comic panel, its caption or image description, and what to change. Do not attach files.",
                     "In una chat salvata, indica una vignetta numerata, la didascalia o descrizione da rielaborare e cosa cambiare. Non allegare file.")
                 : T("In a saved chat, ask for a comic about a subject with 1–12 panels. Do not attach files to this draft request.",
@@ -58,13 +62,14 @@ public sealed partial class ChatSession
         }
 
         string? parentId = previous?.MessageId;
-        if (revisesText && !LocalStoryboardRenderArchive.IsCanonicalId(parentId))
+        if ((revisesText || discussionPanel is not null) && !LocalStoryboardRenderArchive.IsCanonicalId(parentId))
         {
             RecordStoryNotice(T("The exact draft could not be confirmed. Nothing was changed.",
                 "Impossibile confermare la bozza esatta. Nessuna modifica effettuata."), error: true);
             return;
         }
-        if (panelRevision is not null && !panelRevision.IsValidFor(draft))
+        if ((panelRevision is not null && !panelRevision.IsValidFor(draft))
+            || (discussionPanel is int panelNumber && (draft is null || panelNumber < 1 || panelNumber > draft.Panels.Length)))
         {
             RecordStoryNotice(T("The selected panel is not in this comic draft. Nothing was changed.",
                 "La vignetta indicata non è nella bozza del fumetto. Nessuna modifica effettuata."), error: true);
@@ -78,7 +83,7 @@ public sealed partial class ChatSession
             return;
         }
 
-        var reviewedPanelText = panelRevision is not null ? draft!.Panels.ToArray() : null;
+        var reviewedPanelText = panelRevision is not null || discussionPanel is not null ? draft!.Panels.ToArray() : null;
         using var work = new CancellationTokenSource(TimeSpan.FromMinutes(5));
         _cts = work;
         IsBusy = true;
@@ -118,7 +123,8 @@ public sealed partial class ChatSession
         {
             if (!MayPublish()) return;
             var request = new ComicStoryRequest(Guid.NewGuid().ToString("N"), command.Text,
-                draft?.Panels?.Length ?? command.Count, draft, command.ReviseEnding, command.Discuss ? discussionMode?.Recent() : null, command.ReviseNarrative, panelRevision);
+                draft?.Panels?.Length ?? command.Count, draft, command.ReviseEnding, command.Discuss && discussionPanel is null ? discussionMode?.Recent() : null,
+                command.ReviseNarrative, panelRevision, discussionPanel);
             ComicStoryResponse? result = await RequestComicStoryAsync(request, work.Token);
             if (!MayPublish()) return;
             if (result is null)
@@ -162,6 +168,8 @@ public sealed partial class ChatSession
                         : T($"Rewrite comic panel {panelRevision.Number} image description: ", $"Riscrivi la descrizione della vignetta {panelRevision.Number}: ")) + command.Text
                     : command.ReviseNarrative ? T("Rewrite the comic story text: ", "Rielabora il racconto del fumetto: ") + command.Text
                     : command.ReviseEnding ? T("Rewrite the comic ending: ", "Riscrivi il finale del fumetto: ") + command.Text
+                    : discussionPanel is int discussed
+                        ? T($"Discuss comic panel {discussed}: ", $"Parliamo della vignetta {discussed}: ") + command.Text
                     : command.Discuss ? T("Discuss the comic story: ", "Parliamo del fumetto: ") + command.Text
                     : T($"Create a comic story about {command.Text} with {command.Count} panels.",
                         $"Crea una storia su {command.Text} con {command.Count} immagini a fumetto."),
@@ -188,7 +196,7 @@ public sealed partial class ChatSession
                 if (revisesText && discussionMode is not null && ReferenceEquals(_comicDiscussion, discussionMode))
                     _comicDiscussion = discussionMode.RebindAfterSavedRevision(owner, answer, pin, pinId, digest);
             }
-            if (command.Discuss && discussionMode is not null && result.Reply is { } reply)
+            if (command.Discuss && discussionPanel is null && discussionMode is not null && result.Reply is { } reply)
                 discussionMode.Remember(command.Text, reply);
             try
             {
@@ -237,8 +245,8 @@ public sealed partial class ChatSession
                 "È cambiata solo la frase finale. La bozza precedente, le didascalie, le descrizioni e le eventuali immagini restano invariate."));
         else
             text.AppendLine().AppendLine(T("Text draft only. No images were generated.", "Solo bozza testuale. Non sono state generate immagini."));
-        return text.Append(T("Say “Discuss the comic story” to start a local discussion, “Rewrite the comic ending:” to replace the final sentence, “Rewrite the comic story text:” to rewrite the prose, “Rewrite comic panel 2 caption:” to rewrite a caption, or “Change comic panel 2 caption:” to type its exact text.",
-            "Scrivi «Parliamo del fumetto» per discutere in locale, «Riscrivi il finale del fumetto:» per cambiare l’ultima frase, «Rielabora il racconto del fumetto:» per riscrivere il racconto, «Riscrivi la didascalia della vignetta 2:» per rielaborare una didascalia o «Cambia la didascalia della vignetta 2:» per inserirne il testo esatto.")).ToString();
+        return text.Append(T("Say “Discuss the comic story” to start a local discussion, “Rewrite the comic ending:” to replace the final sentence, “Rewrite the comic story text:” to rewrite the prose, “Discuss comic panel 2:” to ask about one panel, “Rewrite comic panel 2 caption:” to rewrite a caption, or “Change comic panel 2 caption:” to type its exact text.",
+            "Scrivi «Parliamo del fumetto» per discutere in locale, «Riscrivi il finale del fumetto:» per cambiare l’ultima frase, «Rielabora il racconto del fumetto:» per riscrivere il racconto, «Parliamo della vignetta 2:» per fare una domanda, «Riscrivi la didascalia della vignetta 2:» per rielaborare una didascalia o «Cambia la didascalia della vignetta 2:» per inserirne il testo esatto.")).ToString();
     }
 
     private static string DescribeComicRoutingRefusal(string? reason) => reason switch
@@ -310,7 +318,7 @@ public sealed partial class ChatSession
             new JsonSerializerOptions(JsonSerializerDefaults.Web) { AllowDuplicateProperties = false }, ct);
         if (exact?.RequestId != input.RequestId || PaRuXServerController.TryReadReviewedCoreIdentity() != core) return null;
         if (exact.EndingRevision != input.ReviseEnding || exact.NarrativeRevision != input.ReviseNarrative
-            || exact.PanelRevision != input.PanelRevision) return null;
+            || exact.PanelRevision != input.PanelRevision || exact.DiscussPanel != input.DiscussPanel) return null;
         if (input.PanelRevision is not null)
             return exact.ApplyExactPanelRevision(input) is not null ? exact : null;
         if (input.ReviseNarrative)

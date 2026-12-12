@@ -206,8 +206,14 @@ public sealed record ComicStoryRequest(string RequestId, string Subject, int Pan
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool ReviseEnding = false,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] ComicStoryDiscussionTurn[]? RecentDiscussion = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool ReviseNarrative = false,
-    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] ComicPanelRevision? PanelRevision = null)
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] ComicPanelRevision? PanelRevision = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] int? DiscussPanel = null)
 {
+    public ComicStoryPanel? SelectedDiscussionPanel() => DiscussPanel is int number
+        && !ReviseEnding && !ReviseNarrative && PanelRevision is null && RecentDiscussion is null
+        && DiscussDraft?.Panels is { } panels && number >= 1 && number <= panels.Length
+        && panels[number - 1] is { } panel && panel.Number == number ? panel : null;
+
     public bool HasValidPanelRevision() => PanelRevision is null || (!ReviseEnding && !ReviseNarrative
         && RecentDiscussion is null && PanelRevision.IsValidFor(DiscussDraft));
 
@@ -219,7 +225,8 @@ public sealed record ComicStoryRequest(string RequestId, string Subject, int Pan
 public sealed record ComicStoryResponse(string RequestId, ComicStoryDraft? Draft, string? Reply,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool EndingRevision = false,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool NarrativeRevision = false,
-    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] ComicPanelRevision? PanelRevision = null)
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] ComicPanelRevision? PanelRevision = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] int? DiscussPanel = null)
 {
     public ComicStoryDraft? ApplyExactPanelRevision(ComicStoryRequest request) =>
         request.RequestId == RequestId && request.PanelRevision is { } target && target == PanelRevision

@@ -6,7 +6,7 @@ using PaRuX.Contracts;
 
 namespace PaRuX.Services;
 
-internal sealed record ComicStoryCommand(string Text, int Count, bool Discuss, bool Valid, bool ReviseEnding = false, ComicPanelField EditPanelField = ComicPanelField.None, bool ReviseNarrative = false, int? MovePanelTo = null, bool RemovePanel = false, bool AppendPanel = false, string? AppendImagePrompt = null, ComicPanelRevision? PanelRevision = null)
+internal sealed record ComicStoryCommand(string Text, int Count, bool Discuss, bool Valid, bool ReviseEnding = false, ComicPanelField EditPanelField = ComicPanelField.None, bool ReviseNarrative = false, int? MovePanelTo = null, bool RemovePanel = false, bool AppendPanel = false, string? AppendImagePrompt = null, ComicPanelRevision? PanelRevision = null, int? DiscussPanel = null)
 {
     internal bool RevisesText => ReviseEnding || ReviseNarrative || PanelRevision is not null;
     internal bool EditsPanels => EditPanelField != ComicPanelField.None || MovePanelTo.HasValue || RemovePanel || AppendPanel;
@@ -150,6 +150,22 @@ internal static class ComicStoryChat
                 string guidance = text[prefix.Length..].Trim();
                 return new(guidance, 0, false, ComicStoryDraft.ValidLine(guidance, 600), ReviseEnding: true);
             }
+
+        foreach (var (prefix, words) in new[]
+        {
+            ("Discuss comic panel ", English), ("Parliamo della vignetta ", Italian)
+        })
+        {
+            if (!Starts(prefix) && !text.Equals(prefix.TrimEnd(), StringComparison.OrdinalIgnoreCase)) continue;
+            int colon = text.IndexOf(':');
+            if (colon < prefix.Length || text.Length > 700) return new("", 0, true, false, DiscussPanel: 0);
+            string number = text[prefix.Length..colon].Trim();
+            if (!int.TryParse(number, NumberStyles.None, CultureInfo.InvariantCulture, out int ordinal))
+                ordinal = Array.IndexOf(words, number.ToLowerInvariant()) + 1;
+            string question = text[(colon + 1)..].Trim();
+            return new(question, 0, true, ordinal is >= 1 and <= ComicStoryDraft.MaximumPanels
+                && ComicStoryDraft.ValidLine(question, ComicStoryDraft.MaximumQuestionLength), DiscussPanel: ordinal);
+        }
 
         foreach (var prefix in new[] { "Discuss the comic story:", "Parliamo del fumetto:" })
             if (text.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
