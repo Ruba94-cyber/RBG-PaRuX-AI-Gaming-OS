@@ -29,6 +29,10 @@ namespace PaRuX.Services
 
         public static DetectedControl Detect(WizardControl want, RawGamepadState baseline, RawGamepadState current)
         {
+            // Different sample layouts do not establish which physical control moved.
+            if (baseline.Buttons.Count != current.Buttons.Count || baseline.Axes.Count != current.Axes.Count)
+                return default;
+
             switch (want)
             {
                 case WizardControl.Button:
@@ -44,7 +48,7 @@ namespace PaRuX.Services
                     }
                 case WizardControl.Dpad:
                     {
-                        if (current.HatDirection >= 0 && baseline.HatDirection < 0)
+                        if (current.HatDirection is >= 0 and <= 7 && baseline.HatDirection == -1)
                             return new(DetectedKind.Hat, current.HatDirection, current.HatDirection);
                         DetectedControl axis = MovedAxis(baseline, current);
                         return axis.IsNone ? NewButton(baseline, current) : axis;
@@ -55,10 +59,14 @@ namespace PaRuX.Services
 
         private static DetectedControl NewButton(RawGamepadState baseline, RawGamepadState current)
         {
+            int found = -1;
             for (int i = 0; i < current.Buttons.Count; i++)
-                if (current.Buttons[i] && !(i < baseline.Buttons.Count && baseline.Buttons[i]))
-                    return new(DetectedKind.Button, i);
-            return default;
+            {
+                if (!current.Buttons[i] || baseline.Buttons[i]) continue;
+                if (found >= 0) return default; // More than one new press cannot identify the intended button.
+                found = i;
+            }
+            return found < 0 ? default : new(DetectedKind.Button, found);
         }
 
         private static DetectedControl MovedAxis(RawGamepadState baseline, RawGamepadState current)
@@ -67,13 +75,13 @@ namespace PaRuX.Services
             double bestDelta = AxisDelta;
             for (int i = 0; i < current.Axes.Count; i++)
             {
-                if (!double.IsFinite(current.Axes[i])) continue;
-                double before = i < baseline.Axes.Count && double.IsFinite(baseline.Axes[i]) ? baseline.Axes[i] : 0;
-                double delta = Math.Abs(current.Axes[i] - before);
+                double before = baseline.Axes[i], after = current.Axes[i];
+                if (!double.IsFinite(before) || !double.IsFinite(after)) continue;
+                double delta = Math.Abs(after - before);
                 if (delta >= bestDelta) { best = i; bestDelta = delta; }
             }
             if (best < 0) return default;
-            double rest = best < baseline.Axes.Count && double.IsFinite(baseline.Axes[best]) ? baseline.Axes[best] : 0;
+            double rest = baseline.Axes[best];
             return new(DetectedKind.Axis, best, current.Axes[best] >= rest ? 1 : -1, rest);
         }
 

@@ -160,7 +160,7 @@ namespace PaRuX.Views
 
         private void Poll()
         {
-            if (_source is null || !_source.TryRead(out var state) || state is null)
+            if (_source is null || !_source.TryReadForLearning(out var state) || state is null)
             {
                 Finish(T("The controller was disconnected.", "Il controller è stato scollegato."));
                 return;

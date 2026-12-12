@@ -165,7 +165,12 @@ public sealed class WindowsRawGamepadSource : IRawGamepadSource
         return null;
     }
 
-    public bool TryRead(out RawGamepadState? state)
+    public bool TryRead(out RawGamepadState? state) => TryReadCore(out state, forLearning: false);
+
+    // Keep unavailable samples distinguishable from measured neutral values for the wizard only.
+    internal bool TryReadForLearning(out RawGamepadState? state) => TryReadCore(out state, forLearning: true);
+
+    private bool TryReadCore(out RawGamepadState? state, bool forLearning)
     {
         state = null;
         try
@@ -180,8 +185,11 @@ public sealed class WindowsRawGamepadSource : IRawGamepadSource
             for (int i = 0; i < _axes.Length; i++)
                 normalized[i] = double.IsFinite(_axes[i])
                     ? Math.Clamp(_axes[i] * 2.0 - 1.0, -1.0, 1.0)
-                    : 0;
+                    : forLearning ? double.NaN : 0;
             int hat = _switches.Length > 0 ? Hat(_switches[0]) : -1;
+            if (forLearning && hat == -1 && _switches.Length > 0
+                && _switches[0] != GameControllerSwitchPosition.Center)
+                hat = -2; // An unknown switch position is not observed center.
             state = new RawGamepadState((bool[])_buttons.Clone(), normalized, hat);
             return true;
         }

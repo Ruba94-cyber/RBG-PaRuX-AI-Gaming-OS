@@ -51,6 +51,49 @@ public sealed class RawPadLayoutMappingTests
         Assert.True(RawMappingWizardModel.Detect(WizardControl.Dpad, held, held).IsNone);
     }
 
+    [Theory]
+    [InlineData(WizardControl.Button)]
+    [InlineData(WizardControl.Trigger)]
+    [InlineData(WizardControl.Dpad)]
+    public void Ambiguous_new_presses_are_ignored_but_one_new_press_beside_a_held_button_is_learnable(WizardControl step)
+    {
+        var baseline = State(4, 2, pressed: [0]);
+        Assert.True(RawMappingWizardModel.Detect(step, baseline, State(4, 2, pressed: [0, 1, 3])).IsNone);
+        Assert.Equal(new DetectedControl(DetectedKind.Button, 3),
+            RawMappingWizardModel.Detect(step, baseline, State(4, 2, pressed: [0, 3])));
+    }
+
+    [Theory]
+    [InlineData(WizardControl.Button, 5, 2)]
+    [InlineData(WizardControl.Axis, 4, 3)]
+    [InlineData(WizardControl.Trigger, 4, 1)]
+    [InlineData(WizardControl.Dpad, 3, 2)]
+    public void A_changed_sample_layout_cannot_complete_any_wizard_step(WizardControl step, int buttons, int axes)
+    {
+        var after = State(buttons, axes, hat: 0, pressed: [1], moved: [(0, 0.9)]);
+        Assert.True(RawMappingWizardModel.Detect(step, State(4, 2), after).IsNone);
+    }
+
+    [Theory]
+    [InlineData(double.NaN)]
+    [InlineData(double.PositiveInfinity)]
+    [InlineData(double.NegativeInfinity)]
+    public void Nonfinite_axis_rest_cannot_invent_motion_and_other_observed_axes_still_work(double unknown)
+    {
+        var baseline = State(4, 2, moved: [(0, unknown)]);
+        Assert.True(RawMappingWizardModel.Detect(WizardControl.Trigger, baseline,
+            State(4, 2, moved: [(0, 1.0)])).IsNone);
+        Assert.Equal(new DetectedControl(DetectedKind.Axis, 1, 1, 0),
+            RawMappingWizardModel.Detect(WizardControl.Trigger, baseline,
+                State(4, 2, moved: [(0, 1.0), (1, 0.7)])));
+    }
+
+    [Theory]
+    [InlineData(-2, 0)]
+    [InlineData(-1, 8)]
+    public void An_unknown_switch_sample_is_not_center_and_cannot_complete_a_dpad_step(int before, int after) =>
+        Assert.True(RawMappingWizardModel.Detect(WizardControl.Dpad, State(2, 2, before), State(2, 2, after)).IsNone);
+
     private static RawGamepadState State(int buttons, int axes, int hat = -1, double axisRest = 0, int[]? pressed = null,
         (int Index, double Value)[]? moved = null)
     {
