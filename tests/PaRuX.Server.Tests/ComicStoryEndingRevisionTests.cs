@@ -1,6 +1,7 @@
 using System.Text.Json;
 using PaRuX.Contracts;
 using PaRuX.Services;
+using PaRuX.Server.Workflow;
 using Xunit;
 
 namespace PaRuX.Server.Tests;
@@ -83,6 +84,24 @@ public sealed class ComicStoryEndingRevisionTests
         Assert.Contains("draft!.RewriteEnding(result.Reply)", source);
         Assert.Contains("if (!MayPublish()) return;", source);
         Assert.DoesNotContain("GenerateMediaAsync", source);
+    }
+
+    [Fact]
+    public void Ending_only_stage_keeps_routing_profile_with_a_distinct_bounded_grammar()
+    {
+        Assert.True(Enum.TryParse<GoalResearchStage>("RewriteComicEnding", out var ending));
+        var route = GoalResearchLocalStage.BuildRoute(ending, "Keep the lantern alight.", AutoIntelligenceProfile.Responsive);
+        Assert.Equal("reasoning", route.TaskType);
+        Assert.Equal(AutoIntelligenceProfile.Responsive, route.AutoProfile);
+        var body = JsonSerializer.SerializeToElement(GoalResearchLocalStage.BuildBody(ending, "fixture", "Ending only.", "Keep the lantern alight."));
+        var grammar = body.GetProperty("response_format").GetProperty("json_schema").GetProperty("schema");
+        Assert.Equal(ComicStoryDraft.MaximumEndingLength, grammar.GetProperty("properties").GetProperty("reply").GetProperty("maxLength").GetInt32());
+        Assert.False(grammar.GetProperty("additionalProperties").GetBoolean());
+        Assert.Equal(1024, body.GetProperty("max_tokens").GetInt32());
+        var discussion = JsonSerializer.SerializeToElement(GoalResearchLocalStage.BuildBody(
+            GoalResearchStage.DiscussComicStory, "fixture", "Discussion.", "Why is it dark?"));
+        Assert.Equal(1600, discussion.GetProperty("response_format").GetProperty("json_schema").GetProperty("schema")
+            .GetProperty("properties").GetProperty("reply").GetProperty("maxLength").GetInt32());
     }
 
     private static ComicStoryDraft Draft(string prose) => new("Island", prose, "Same lighthouse and keeper.",
