@@ -40,6 +40,8 @@ public static class CSharpDeclarationIndex
         List<UsingDirectiveSyntax>? usingAliases = null;
         List<(TypeDeclarationSyntax Owner, SyntaxToken Parameter)>? primaryParameters = null;
         bool primaryParametersOverflow = false;
+        List<(TypeDeclarationSyntax Owner, SyntaxToken Parameter)>? typeParameters = null;
+        bool typeParametersOverflow = false;
         List<(TypeDeclarationSyntax Owner, ExplicitInterfaceSpecifierSyntax Scope, SyntaxToken Member, bool Indexer)>? explicitMembers = null;
         List<(TypeDeclarationSyntax Owner, SyntaxToken Member)>? ordinaryMethods = null;
         foreach (SyntaxNode declaration in root.DescendantNodes(
@@ -125,6 +127,21 @@ public static class CSharpDeclarationIndex
                     }
                     if (!parameter.Identifier.IsMissing)
                         (primaryParameters ??= new()).Add((primaryType, parameter.Identifier));
+                }
+            }
+
+            if (!typeParametersOverflow && declaration is TypeDeclarationSyntax { TypeParameterList: { } parametersOfType } parameterOwner)
+            {
+                foreach (TypeParameterSyntax parameter in parametersOfType.Parameters)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if ((typeParameters?.Count ?? 0) == MaxDeclarations)
+                    {
+                        typeParametersOverflow = true;
+                        break;
+                    }
+                    if (!parameter.Identifier.IsMissing)
+                        (typeParameters ??= new()).Add((parameterOwner, parameter.Identifier));
                 }
             }
 
@@ -402,6 +419,32 @@ public static class CSharpDeclarationIndex
                 cancellationToken.ThrowIfCancellationRequested();
                 if (result.Count == MaxDeclarations) break;
                 if (sharedNames.Contains(member.ValueText) && counts[name] == 1) Add(member, label, name);
+            }
+        }
+        if (result.Count < MaxDeclarations && !typeParametersOverflow && typeParameters is not null)
+        {
+            const string prefix = "type parameter ";
+            var locations = new List<(SyntaxToken Parameter, string Name, string Label)>();
+            var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (var (owner, parameter) in typeParameters)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                int remaining = MaxSignatureCharacters - prefix.Length - parameter.ValueText.Length - 1;
+                if (remaining <= 0 || !TryReadPrimaryOwner(owner, remaining, out var type)) continue;
+                string name = prefix + type.Name + "." + parameter.ValueText;
+                string label = prefix + type.Label + "." + parameter.Text;
+                if (name.Length > MaxSignatureCharacters) continue;
+                counts[name] = counts.GetValueOrDefault(name) + 1;
+                if (label.Length <= MaxSignatureCharacters) locations.Add((parameter, name, label));
+            }
+
+            // Do not infer the meaning of a constraint, the type of a parameter or a
+            // single destination for a recurring partial declaration.
+            foreach (var (parameter, name, label) in locations)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (result.Count == MaxDeclarations) break;
+                if (counts[name] == 1) Add(parameter, label, name);
             }
         }
         cancellationToken.ThrowIfCancellationRequested();
