@@ -282,6 +282,16 @@ public sealed record ComicStoryResponse(string RequestId, ComicStoryDraft? Draft
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? ModelFile { get; init; }
 
+    /// <summary>The observed managed text backend for this exact reply. Not device, speed or lane evidence.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? RuntimeBackend { get; init; }
+
+    public const string CudaTextBackend = "text-cuda";
+    public const string VulkanTextBackend = "text-vulkan";
+
+    public static string? VerifiedDisplayBackend(string? modelFile, string? backend) =>
+        IsDisplayModelFile(modelFile) && (backend is CudaTextBackend or VulkanTextBackend) ? backend : null;
+
     /// <summary>A display-safe basename from the admitted managed local runtime, not a lane or hardware certificate.</summary>
     public static bool IsDisplayModelFile(string? file) => file is { Length: > 5 and <= 240 }
         && file.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase) && ComicStoryDraft.ValidLine(file, 240)

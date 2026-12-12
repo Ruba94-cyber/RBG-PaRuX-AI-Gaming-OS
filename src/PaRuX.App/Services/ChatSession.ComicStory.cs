@@ -177,6 +177,7 @@ public sealed partial class ChatSession
             {
                 Role = "assistant",
                 ModelId = observedModel,
+                ComicTextRuntimeBackend = ComicStoryResponse.VerifiedDisplayBackend(observedModel, result.RuntimeBackend),
                 Locality = observedModel is null ? null : "local",
                 Content = updated is { } newDraft ? FormatComicDraft(newDraft, command.ReviseEnding, textOnlyNotice: narrativeNotice) : result.Reply!,
                 MessageId = Guid.NewGuid().ToString("N"),

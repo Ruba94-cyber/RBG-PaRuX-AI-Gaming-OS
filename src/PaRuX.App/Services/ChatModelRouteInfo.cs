@@ -10,9 +10,12 @@ namespace PaRuX.Services
         // This is a presentation projection of the saved reply, not a Core routing event.
         internal bool IsComicReplyProjection { get; private init; }
 
-        internal static ChatModelRouteInfo FromComicReply(string? modelFile, bool ownLocalReply) => new()
+        internal string? ComicTextRuntimeBackend { get; private init; }
+
+        internal static ChatModelRouteInfo FromComicReply(string? modelFile, bool ownLocalReply, string? backend = null) => new()
         {
             IsComicReplyProjection = true,
+            ComicTextRuntimeBackend = ownLocalReply ? ComicStoryResponse.VerifiedDisplayBackend(modelFile, backend) : null,
             SelectedModel = ownLocalReply && ComicStoryResponse.IsDisplayModelFile(modelFile)
                 ? modelFile! : string.Empty
         };

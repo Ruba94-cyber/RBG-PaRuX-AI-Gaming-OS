@@ -80,9 +80,12 @@ internal static class ComicStoryDraftEndpoints
                 draftPanelCount: stage == GoalResearchStage.DraftComicStory ? request.PanelCount : null);
         if (ReadStandardAutomaticProfile(out _) != profile) return Refuse(ComicRoutingRefusal.RoutingChanged);
         if (output is null) return Results.StatusCode(503);
-        string? modelFile = output.Backend is "text-cuda" or "text-vulkan"
-            && ComicStoryResponse.IsDisplayModelFile(output.ModelFile) ? output.ModelFile : null;
-        IResult Ok(ComicStoryResponse response) => Results.Ok(response with { ModelFile = modelFile });
+        string? backend = ComicStoryResponse.VerifiedDisplayBackend(output.ModelFile, output.Backend);
+        IResult Ok(ComicStoryResponse response) => Results.Ok(response with
+        {
+            ModelFile = backend is null ? null : output.ModelFile,
+            RuntimeBackend = backend
+        });
         if (discussion)
         {
             try

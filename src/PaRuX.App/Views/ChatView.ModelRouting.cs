@@ -69,7 +69,8 @@ namespace PaRuX.Views
             // event cannot explain this reply, even if its own receipt has no basename.
             if (lastAssistant is not null && ChatCharacterReferencePolicy.IsComicTurn(lastAssistant))
                 return ChatModelRouteInfo.FromComicReply(lastAssistant.ModelId,
-                    lastAssistant.Locality == "local" && ChatCharacterReferencePolicy.IsOwnedBy(conversation, lastAssistant));
+                    lastAssistant.Locality == "local" && ChatCharacterReferencePolicy.IsOwnedBy(conversation, lastAssistant),
+                    lastAssistant.ComicTextRuntimeBackend);
             if (lastAssistant?.VerifiedSelectionFor(conversation) is { } receipt) return receipt;
             if (_lastChatModelRoute is not null) return _lastChatModelRoute;
             lastAssistant = conversation.Messages.LastOrDefault(

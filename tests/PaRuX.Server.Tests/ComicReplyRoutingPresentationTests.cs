@@ -46,6 +46,32 @@ public sealed class ComicReplyRoutingPresentationTests
         Assert.DoesNotContain("Auto", badge.TooltipText, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("comic-model.gguf", true, "text-cuda", false, "CUDA backend")]
+    [InlineData("comic-model.gguf", true, "text-vulkan", true, "backend Vulkan")]
+    [InlineData("comic-model.gguf", true, "text-cpu", false, null)]
+    [InlineData("comic-model.gguf", false, "text-vulkan", false, null)]
+    [InlineData("private/path.gguf", true, "text-cuda", true, null)]
+    [InlineData(null, true, "text-vulkan", true, null)]
+    public void Only_the_exact_local_reply_displays_its_admitted_backend(
+        string? model, bool owned, string backend, bool italian, string? expected)
+    {
+        var route = ChatModelRouteInfo.FromComicReply(model, owned, backend);
+        var lines = ChatModelRouteExplanationBuilder.Build(route, italian);
+        var badge = AnsweringModelLabelFormatter.Format(route, italian);
+        if (expected is not null)
+        {
+            Assert.Contains(expected, lines[1].Value, StringComparison.Ordinal);
+            Assert.Contains(expected, badge.TooltipText, StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.DoesNotContain("CUDA", lines[1].Value, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("Vulkan", badge.TooltipText, StringComparison.OrdinalIgnoreCase);
+        }
+        Assert.DoesNotContain("tok/s", badge.TooltipText, StringComparison.OrdinalIgnoreCase);
+    }
+
     [Fact]
     public void Scope_guard_projects_latest_comic_before_any_ordinary_or_cached_receipt()
     {
@@ -57,6 +83,7 @@ public sealed class ComicReplyRoutingPresentationTests
         Assert.True(latest >= 0 && comic > latest && ordinary > comic && cached > ordinary);
         Assert.Contains("IsOwnedBy(conversation, lastAssistant)", source[comic..ordinary], StringComparison.Ordinal);
         Assert.Contains("lastAssistant.Locality == \"local\"", source[comic..ordinary], StringComparison.Ordinal);
+        Assert.Contains("lastAssistant.ComicTextRuntimeBackend", source[comic..ordinary], StringComparison.Ordinal);
     }
 
     [Fact]

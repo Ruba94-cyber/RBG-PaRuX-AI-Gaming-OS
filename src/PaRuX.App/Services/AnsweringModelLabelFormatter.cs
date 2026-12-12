@@ -1,3 +1,4 @@
+using PaRuX.Contracts;
 using System;
 using System.Globalization;
 using System.IO;
@@ -112,12 +113,24 @@ namespace PaRuX.Services
             };
         }
 
-        internal static string ComicReplyDetail(ChatModelRouteInfo route, bool italian) =>
-            route.SelectedModel.Length == 0
-                ? italian ? "Questa risposta del fumetto non contiene un modello registrato."
-                    : "This comic reply has no recorded model."
-                : italian ? "Modello locale registrato per questa risposta testuale. Il profilo, il motivo della scelta e la velocità non sono registrati."
-                    : "Local model recorded for this text reply. The profile, selection reason and speed were not recorded.";
+        internal static string ComicReplyDetail(ChatModelRouteInfo route, bool italian)
+        {
+            if (route.SelectedModel.Length == 0)
+                return italian ? "Questa risposta del fumetto non contiene un modello registrato."
+                    : "This comic reply has no recorded model.";
+            string? backend = route.ComicTextRuntimeBackend switch
+            {
+                ComicStoryResponse.CudaTextBackend => "CUDA",
+                ComicStoryResponse.VulkanTextBackend => "Vulkan",
+                _ => null
+            };
+            if (backend is not null)
+                return italian
+                    ? $"Modello locale registrato per questa risposta testuale (backend {backend}). Il profilo, il motivo della scelta e la velocità non sono registrati."
+                    : $"Local model recorded for this text reply ({backend} backend). The profile, selection reason and speed were not recorded.";
+            return italian ? "Modello locale registrato per questa risposta testuale. Il profilo, il motivo della scelta e la velocità non sono registrati."
+                : "Local model recorded for this text reply. The profile, selection reason and speed were not recorded.";
+        }
 
         /// <summary>
         /// Short per-message label for Simple mode ("Model: Name (Auto|Manual)"), or null when the message
