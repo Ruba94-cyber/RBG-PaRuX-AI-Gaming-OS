@@ -50,7 +50,8 @@ internal static class MaintenanceCandidateRanker
 
         var installedFits = installed
             .Where(m => !m.FileName.Contains("mmproj", StringComparison.OrdinalIgnoreCase))
-            .Select(m => (Cap: FirstModelAdvisor.InferCapabilities(m.FileName, m.Alias, m.RepoId),
+            .Select(m => (Lane: ModelLaneClassifier.Assign(m.RepoId, m.FileName, null).Lane,
+                          Cap: FirstModelAdvisor.InferCapabilities(m.FileName, repoId: m.RepoId),
                           Fit: FirstModelAdvisor.Classify(m.SizeBytes, vram, ram)))
             .ToList();
 
@@ -67,17 +68,23 @@ internal static class MaintenanceCandidateRanker
             int rank = FitRank(fit);
             if (rank >= 99) continue; // too large / unknown: never proposed
 
-            string cap = PrimaryCapability(FirstModelAdvisor.InferCapabilities(file, null, c.RepoId));
-            int bestInstalled = installedFits.Where(i => i.Cap.Contains(cap)).Select(i => FitRank(i.Fit)).DefaultIfEmpty(99).Min();
+            ModelLaneAssignment lane = ModelLaneClassifier.Assign(c.RepoId, file, c.DeclaredTags);
+            string cap = PrimaryCapability(FirstModelAdvisor.InferCapabilities(file, repoId: c.RepoId, tags: c.DeclaredTags));
+            // An alternate cannot cover a Standard capability, or vice versa.
+            // A display alias is not metadata about an installed model.
+            ModelSuitability installedFit = installedFits
+                .Where(i => i.Lane == lane.Lane && i.Cap.Contains(cap))
+                .Select(i => i.Fit).OrderBy(FitRank).FirstOrDefault();
+            int bestInstalled = FitRank(installedFit);
             if (rank >= bestInstalled) continue; // does not beat what is installed on the stated criterion
 
             string reason = bestInstalled >= 99
-                ? $"Criterion: hardware fit. No installed model covers {cap}; this candidate is estimated to {Describe(fit)}."
-                : $"Criterion: hardware fit. Estimated to {Describe(fit)}, better than the best installed {cap} model ({Describe(Fit(installedFits, cap))}).";
+                ? $"Criterion: hardware fit. No comparable installed model covers {cap} in this lane; this candidate is estimated to {Describe(fit)}."
+                : $"Criterion: hardware fit. Estimated to {Describe(fit)}, better than the best installed {cap} model ({Describe(installedFit)}).";
             int cohort = c.DiscoveryCohorts.Contains("trending", StringComparer.Ordinal) ? 0
                 : c.DiscoveryCohorts.Any(x => x is "new" or "recently_updated") ? 1 : 2;
             if (cohort == 0) reason += " Listed in Hugging Face Trending, not a local quality or speed result.";
-            scored.Add((c, fit, cap, reason, cohort, ModelLaneClassifier.Assign(c.RepoId, file, c.DeclaredTags)));
+            scored.Add((c, fit, cap, reason, cohort, lane));
         }
 
         var result = new List<MaintenanceProposal>();
@@ -116,9 +123,6 @@ internal static class MaintenanceCandidateRanker
         }
         return result;
     }
-
-    private static ModelSuitability Fit(List<(List<string> Cap, ModelSuitability Fit)> installed, string cap) =>
-        installed.Where(i => i.Cap.Contains(cap)).OrderBy(i => FitRank(i.Fit)).Select(i => i.Fit).FirstOrDefault();
 
     internal static int FitRank(ModelSuitability fit) => fit switch
     {
