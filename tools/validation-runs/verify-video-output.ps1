@@ -5,6 +5,7 @@
   duration against an independently recorded render plan. -RequireAudio also
   checks one decoded audio stream and its encoded start and duration.
   -RequireFrameCadence checks every decoded video presentation timestamp.
+  -ExpectedSha256 also requires the independently recorded clip digest before decoding.
 .EXAMPLE
   pwsh -NoProfile -File tools/validation-runs/verify-video-output.ps1 -VideoPath ./candidate.mp4 -FfprobePath ./ffprobe.exe -Width 640 -Height 352 -Fps 16 -Frames 16 -RequireFrameCadence
 .NOTES
@@ -22,7 +23,8 @@ param(
     [Parameter(Mandatory)][ValidateRange(1, 60)][int]$Fps,
     [Parameter(Mandatory)][ValidateRange(1, 4096)][int]$Frames,
     [switch]$RequireAudio,
-    [switch]$RequireFrameCadence
+    [switch]$RequireFrameCadence,
+    [ValidatePattern('\A[0-9A-Fa-f]{64}\z')][string]$ExpectedSha256
 )
 
 Set-StrictMode -Version Latest
@@ -146,6 +148,8 @@ $report = [ordered]@{
     code = 'inputs_unavailable'
     expected = [ordered]@{ width = $Width; height = $Height; fps = $Fps; frames = $Frames }
 }
+$expectedHash = if ($PSBoundParameters.ContainsKey('ExpectedSha256')) { $ExpectedSha256.ToLowerInvariant() } else { $null }
+if ($null -ne $expectedHash) { $report.expected.sha256 = $expectedHash }
 $stream = $null
 $exitCode = 2
 try {
@@ -157,6 +161,12 @@ try {
     }
     $stream = [IO.File]::Open($media.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
     $hash = (Get-FileHash -InputStream $stream).Hash.ToLowerInvariant()
+    if ($null -ne $expectedHash -and $hash -cne $expectedHash) {
+        $report.status = 'FAIL'
+        $report.code = 'encoded_sha256_mismatch'
+        $exitCode = 1
+        throw 'The input does not match the reviewed digest.'
+    }
     $report.code = 'probe_unavailable_or_invalid'
     $result = Invoke-StreamProbe $probe.FullName $media.FullName $false
     if ($result -isnot [System.Collections.IDictionary]) { throw 'Missing probe result.' }
@@ -249,6 +259,7 @@ try {
         averageRate = ($rate.numerator -eq ($Fps * $rate.denominator))
         duration = ($durationError -le ([decimal]$timeBase.numerator * $Fps))
     }
+    if ($null -ne $expectedHash) { $report.checks.sha256 = $true }
     if ($RequireAudio) {
         $report.observed.audio = $audioEvidence
         $report.checks.audioStream = $audioEvidence.streamCount -eq 1

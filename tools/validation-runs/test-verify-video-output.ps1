@@ -49,11 +49,12 @@ function New-IrregularClip {
 
 function Invoke-Check([string]$File, [int]$ExpectedCode, [string]$ExpectedStatus,
     [string]$ExpectedReason, [int]$ExpectedWidth = 640, [string]$Probe = $FfprobePath,
-    [switch]$RequireAudio, [switch]$RequireFrameCadence) {
+    [switch]$RequireAudio, [switch]$RequireFrameCadence, [string]$ExpectedSha256) {
     $arguments = @('-NoProfile','-File',$verify,'-VideoPath',$File,'-FfprobePath',$Probe,
         '-Width',$ExpectedWidth,'-Height',352,'-Fps',16,'-Frames',16)
     if ($RequireAudio) { $arguments += '-RequireAudio' }
     if ($RequireFrameCadence) { $arguments += '-RequireFrameCadence' }
+    if ($PSBoundParameters.ContainsKey('ExpectedSha256')) { $arguments += @('-ExpectedSha256', $ExpectedSha256) }
     $raw = & $pwsh @arguments
     $code = $LASTEXITCODE
     $output = $raw -join [Environment]::NewLine
@@ -78,6 +79,11 @@ try {
         $pass.observed.frames -ne 16 -or $pass.observed.fpsNumerator -ne 16) {
         throw 'Evidence must describe the unchanged encoded bytes.'
     }
+    $bound = Invoke-Check $good 0 PASS encoded_plan_matches -ExpectedSha256 $hashBefore -RequireFrameCadence
+    if ($bound.expected.sha256 -cne $hashBefore.ToLowerInvariant() -or !$bound.checks.sha256 -or
+        !$bound.checks.frameCadence -or $pass.expected.Contains('sha256') -or $pass.checks.Contains('sha256')) {
+        throw 'The optional reviewed digest must be checked without changing legacy reports.'
+    }
     $wrongWidth = Invoke-Check $good 1 FAIL encoded_plan_mismatch 624
     if ($wrongWidth.checks.dimensions -or !$wrongWidth.checks.frames -or !$wrongWidth.checks.averageRate -or
         !$wrongWidth.checks.duration) { throw 'Only the dimensions should differ.' }
@@ -93,6 +99,10 @@ try {
     $corrupt = Join-Path $root 'invalid.mp4'
     [IO.File]::WriteAllText($corrupt, 'not a video')
     $null = Invoke-Check $corrupt 2 BLOCKED probe_unavailable_or_invalid
+    $wrongBytes = Invoke-Check $corrupt 1 FAIL encoded_sha256_mismatch -ExpectedSha256 $hashBefore
+    if ($wrongBytes.Contains('observed') -or $wrongBytes.Contains('sha256') -or $wrongBytes.Contains('checks')) {
+        throw 'Substituted bytes must fail before decoding or emitting evidence.'
+    }
     $null = Invoke-Check $good 2 BLOCKED inputs_unavailable -Probe (Join-Path $root 'absent/ffprobe')
     $aligned = Invoke-Check (New-AudioClip 'matched.mp4') 0 PASS encoded_plan_matches -RequireAudio
     if (!$aligned.checks.audioStream -or !$aligned.checks.audioStart -or !$aligned.checks.audioDuration -or
@@ -120,7 +130,7 @@ try {
     if (!$combined.checks.frameCadence -or !$combined.checks.audioStream) {
         throw 'Cadence and audio can be checked together.'
     }
-    '16 video, optional audio and per-frame cadence output probe checks PASS.'
+    '18 video, optional audio, cadence and reviewed digest output probe checks PASS.'
 }
 finally {
     Remove-Item -LiteralPath $root -Recurse -Force
