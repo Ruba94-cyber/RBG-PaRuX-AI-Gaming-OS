@@ -134,7 +134,10 @@ internal sealed partial class CandidateEvidenceService
                 CandidateQualityReliabilityCohort cohort = BuildQualityReliabilityCohort(identity, quality,
                     policy!.MinimumQualityPassRateBasisPoints!.Value, policy.MinimumQualityRunCount!.Value, ledger);
                 CandidateQualityEvidence[] attempts = ProofQualityAttempts(ledger, identity, profile, quality);
-                if (!ProofAttemptsMatchCohort(attempts, cohort) || attempts.Any(item => item.RecordedUtc > observed))
+                // Only verify the accounting here. A complete but too-small cohort must reach
+                // the evaluator so its NoWinner can identify exactly which side needs more runs.
+                // Proof construction still requires the separate minimum-run gate.
+                if (!QualityAttemptsAreAccountedFor(attempts, cohort) || attempts.Any(item => item.RecordedUtc > observed))
                     return CandidateMeasuredShortlistResult.Refuse("quality_evidence_incomplete_or_incomparable");
                 var measurement = FindComparisonPerformance(ledger, identity, policy, performance);
                 if (measurement.Evidence is { } record && record.RecordedUtc > observed)

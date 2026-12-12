@@ -653,7 +653,11 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
     [InlineData("tie", "NoWinner", "measured_throughput_tied")]
     [InlineData("latency-miss", "NoWinner", "no_unique_policy_qualified_leader")]
     [InlineData("complete-cohort", "ReviewOnly", "one_meets_policy_for_review")]
-    [InlineData("missing-row", "NoWinner", "quality_evidence_incomplete_or_incomparable")]
+    [InlineData("missing-row", "NoWinner", "quality_insufficient_runs")]
+    [InlineData("quality-challenger", "NoWinner", "quality_insufficient_runs")]
+    [InlineData("quality-incumbent", "NoWinner", "quality_insufficient_runs")]
+    [InlineData("quality-both", "NoWinner", "quality_insufficient_runs")]
+    [InlineData("quality-future", "NoWinner", "quality_evidence_incomplete_or_incomparable")]
     [InlineData("mixed-host", "NoWinner", "comparison_environment_not_exact")]
     [InlineData("scope-changed", "NoWinner", "comparison_scope_changed")]
     [InlineData("future-speed", "NoWinner", "measurement_time_inconsistent")]
@@ -707,11 +711,14 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
             if (identity == challenger && scenario is ("uncensored" or "custom-licence"))
                 ChangeChallengerAdmission(scenario);
             if (identity == second && scenario == "missing-row") continue;
-            for (int run = 1; run <= 5; run++)
+            int runs = scenario == "quality-both" ||
+                (scenario is "quality-challenger" or "quality-future") && identity == challenger ||
+                scenario == "quality-incumbent" && identity == incumbent ? 1 : 5;
+            for (int run = 1; run <= runs; run++)
             {
                 CandidateQualityEvidence attempt = GeneralChatQuality(identity);
                 attempt.Environment = quality;
-                attempt.RecordedUtc = Now.AddSeconds(-run);
+                attempt.RecordedUtc = Now.AddSeconds(scenario == "quality-future" && identity == challenger ? run : -run);
                 _store.AddQuality(attempt);
             }
             CandidatePerformanceEvidence sample = identity == challenger
@@ -821,6 +828,29 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
             Assert.Null(result.ReviewCandidateKey);
             Assert.Empty(result.Items);
             Assert.Null(result.VerifiedUtc);
+            string? affected = scenario switch
+            {
+                "missing-row" or "quality-challenger" => "challenger",
+                "quality-incumbent" => "incumbent",
+                "quality-both" => "both",
+                _ => null
+            };
+            Assert.Equal(affected is null ? null : new CandidateComparisonEvidenceRecovery(affected, "fresh_quality_runs"),
+                result.EvidenceRecovery);
+            Assert.Equal(scenario == "missing-row" ? second!.CandidateKey :
+                affected is "challenger" or "both" ? challenger.CandidateKey : null,
+                result.EvidenceRecoveryChallengerKey);
+            if (affected is not null)
+            {
+                var wire = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+                var desktop = Assert.IsType<PaRuX.Services.CandidateMeasuredShortlistRead>(
+                    JsonSerializer.Deserialize<PaRuX.Services.CandidateMeasuredShortlistRead>(JsonSerializer.Serialize(result, wire), wire));
+                string guidance = PaRuX.Services.ModelDiscoverPolicy.MeasuredShortlistText(desktop, selection, Now, italian: false);
+                Assert.Contains("fresh-process quality runs", guidance);
+                Assert.DoesNotContain("tok/s", guidance);
+                if (affected is "challenger" or "both")
+                    Assert.Contains(scenario == "missing-row" ? second!.ManagedFileName : challenger.ManagedFileName, guidance);
+            }
         }
     }
 

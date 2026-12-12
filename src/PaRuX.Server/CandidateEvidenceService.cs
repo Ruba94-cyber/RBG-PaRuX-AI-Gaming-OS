@@ -1087,8 +1087,11 @@ internal sealed partial class CandidateEvidenceService
         .ToArray();
 
     private static bool ProofAttemptsMatchCohort(CandidateQualityEvidence[] attempts,
-        CandidateQualityReliabilityCohort cohort) => cohort.AccountingComplete
-        && cohort.MeetsMinimumRunCount && attempts.Length == cohort.AttemptCount
+        CandidateQualityReliabilityCohort cohort) => cohort.MeetsMinimumRunCount
+        && QualityAttemptsAreAccountedFor(attempts, cohort);
+
+    private static bool QualityAttemptsAreAccountedFor(CandidateQualityEvidence[] attempts,
+        CandidateQualityReliabilityCohort cohort) => cohort.AccountingComplete && attempts.Length == cohort.AttemptCount
         && attempts.All(item => Guid.TryParseExact(item.InvocationId, "N", out _))
         && attempts.Select(item => item.InvocationId).Distinct(StringComparer.Ordinal).Count() == attempts.Length;
 
