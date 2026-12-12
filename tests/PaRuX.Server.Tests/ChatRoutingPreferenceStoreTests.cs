@@ -127,6 +127,98 @@ public sealed class ChatRoutingPreferenceStoreTests : IDisposable
         Assert.Equal("fixture", File.ReadAllText(file.FullName));
     }
 
+    [Fact]
+    public void Only_the_reviewed_writer_can_issue_a_selection_witness()
+    {
+        var file = WriteFixture("known.gguf");
+        ChatRoutingPreferenceStore.Set(new SetChatRoutingPreferenceRequest
+        {
+            Mode = RouteMode.Manual,
+            ManualModelFileName = file.Name
+        }, _root, _models);
+        Assert.Null(ChatRoutingPreferenceStore.ObserveReviewedLocalSelection(_root, _models));
+
+        var review = new ReviewedLocalChatModel(file.Name, file.Length, file.LastWriteTimeUtc);
+        ChatRoutingPreferenceStore.SetReviewedLocalModel(review, _root, _models);
+        var witness = ChatRoutingPreferenceStore.ObserveReviewedLocalSelection(_root, _models);
+        Assert.NotNull(witness);
+        Assert.Equal(review, witness.Review);
+        Assert.Equal("parux-manual:known.gguf", ChatRoutingPreferenceStore.GetDto(_root).Selector);
+        Assert.Same(witness, ChatRoutingPreferenceStore.ObserveReviewedLocalSelection(_root, _models));
+        Assert.Null(ChatRoutingPreferenceStore.ObserveReviewedLocalSelection(_root, _root));
+
+        ChatRoutingPreferenceStore.SetReviewedLocalModel(review, _root, _models);
+        Assert.NotSame(witness, ChatRoutingPreferenceStore.ObserveReviewedLocalSelection(_root, _models));
+    }
+
+    [Theory]
+    [InlineData("same-pin-write")]
+    [InlineData("auto-then-legacy")]
+    [InlineData("changed-leaf")]
+    [InlineData("missing-sidecar")]
+    [InlineData("restore-same-basename")]
+    [InlineData("restore-missing-mirror")]
+    [InlineData("contradictory-mirror")]
+    public void Reviewed_witness_does_not_reappear_from_the_same_basename(string change)
+    {
+        var file = WriteFixture("known.gguf");
+        var review = new ReviewedLocalChatModel(file.Name, file.Length, file.LastWriteTimeUtc);
+        ChatRoutingPreferenceStore.SetReviewedLocalModel(review, _root, _models);
+        Assert.NotNull(ChatRoutingPreferenceStore.ObserveReviewedLocalSelection(_root, _models));
+        switch (change)
+        {
+            case "auto-then-legacy":
+                ChatRoutingPreferenceStore.Set(new SetChatRoutingPreferenceRequest { Mode = RouteMode.Auto }, _root, _models);
+                ChatRoutingPreferenceStore.ResolveAndPersist("parux-manual:" + file.Name, _root, _models);
+                break;
+            case "same-pin-write":
+                ChatRoutingPreferenceStore.Set(new SetChatRoutingPreferenceRequest
+                {
+                    Mode = RouteMode.Manual, ManualModelFileName = file.Name
+                }, _root, _models);
+                break;
+            case "changed-leaf":
+                File.SetLastWriteTimeUtc(file.FullName, review.LastWriteUtc.AddMinutes(2));
+                break;
+            case "missing-sidecar":
+                File.Delete(Path.Combine(_root, "chat-model-routing.json"));
+                break;
+            case "restore-same-basename":
+                File.Delete(Path.Combine(_root, "chat-model-routing.json"));
+                Assert.Equal(RouteMode.Manual, ChatRoutingPreferenceStore.Get(_root).Mode);
+                Assert.True(File.Exists(Path.Combine(_root, "chat-model-routing.json")));
+                break;
+            case "restore-missing-mirror":
+                File.Delete(Path.Combine(_root, "settings.json"));
+                Assert.Equal(RouteMode.Manual, ChatRoutingPreferenceStore.Get(_root).Mode);
+                Assert.True(File.Exists(Path.Combine(_root, "settings.json")));
+                break;
+            case "contradictory-mirror":
+                RoutingBackupMirror.WritePreference("parux-auto:balanced", AutoIntelligenceProfile.Balanced, _root);
+                break;
+        }
+        Assert.Null(ChatRoutingPreferenceStore.ObserveReviewedLocalSelection(_root, _models));
+
+        File.SetLastWriteTimeUtc(file.FullName, review.LastWriteUtc);
+        ChatRoutingPreferenceStore.Set(new SetChatRoutingPreferenceRequest
+        {
+            Mode = RouteMode.Manual, ManualModelFileName = file.Name
+        }, _root, _models);
+        Assert.Null(ChatRoutingPreferenceStore.ObserveReviewedLocalSelection(_root, _models));
+    }
+
+    [Fact]
+    public void Linked_library_retains_ordinary_review_but_cannot_supply_a_selection_witness()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        var file = WriteFixture("known.gguf");
+        string link = Path.Combine(_root, "library-link");
+        Directory.CreateSymbolicLink(link, _models);
+        var review = new ReviewedLocalChatModel(file.Name, file.Length, file.LastWriteTimeUtc);
+        Assert.Equal(RouteMode.Manual, ChatRoutingPreferenceStore.SetReviewedLocalModel(review, _root, link).Mode);
+        Assert.Null(ChatRoutingPreferenceStore.ObserveReviewedLocalSelection(_root, link));
+    }
+
     [Theory]
     [InlineData("size")]
     [InlineData("time")]

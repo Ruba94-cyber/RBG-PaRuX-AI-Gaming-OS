@@ -24,6 +24,12 @@ public static class ChatRoutingPreferenceStore
     }
 
     private static readonly object Gate = new();
+
+    // Explicit, reviewed owner intent is not implied by a restored/legacy
+    // Manual basename. This bounded witness intentionally expires on restart.
+    internal sealed record ReviewedLocalSelection(string Root, string Directory, ReviewedLocalChatModel Review);
+    private static ReviewedLocalSelection? _reviewedLocalSelection;
+    private static readonly JsonSerializerOptions ReviewedSelectionJson = new() { AllowDuplicateProperties = false, MaxDepth = 8 };
     private static string DefaultRoot => PaRuX.Contracts.PaRuXDataRoot.Path;
 
     private static string FilePath(string? root = null) =>
@@ -193,9 +199,71 @@ public static class ChatRoutingPreferenceStore
                 Mode = RouteMode.Manual,
                 ManualModelFileName = review.FileName
             }, root, modelsDirectory, LoadUnsafe(root));
+            _reviewedLocalSelection = new(Path.GetFullPath(root ?? DefaultRoot),
+                Path.GetFullPath(modelsDirectory ?? ModelDownloadService.ModelsDirectory), review);
             return ToDto(updated);
         }
     }
+
+    /// <summary>
+    /// Return the current in-process reviewed intent only while the same exact
+    /// Manual selection and ordinary managed leaf can still be observed. This
+    /// is metadata evidence, not a lane grant, byte hash or live launch proof.
+    /// </summary>
+    internal static ReviewedLocalSelection? ObserveReviewedLocalSelection(string? root = null,
+        string? modelsDirectory = null, CancellationToken ct = default)
+    {
+        lock (Gate)
+        {
+            if (_reviewedLocalSelection is not { } observed
+                || observed.Root != Path.GetFullPath(root ?? DefaultRoot)
+                || observed.Directory != Path.GetFullPath(modelsDirectory ?? ModelDownloadService.ModelsDirectory))
+                return null;
+            try
+            {
+                ct.ThrowIfCancellationRequested();
+                const FileAttributes unsupportedDirectory = FileAttributes.ReparsePoint | FileAttributes.Offline
+                    | (FileAttributes)0x40000 | (FileAttributes)0x400000;
+                if ((File.GetAttributes(observed.Directory) & unsupportedDirectory) == 0
+                    && ReadReviewedSidecar(root) is { } recorded && MatchesReviewedModel(recorded, observed)
+                    && RoutingBackupMirror.TryReadPreference(root, out string? selector, out _)
+                    && selector == "parux-manual:" + observed.Review.FileName)
+                {
+                    using FileStream held = OpenMatchingReviewedFile(observed.Review, modelsDirectory, ct);
+                    ct.ThrowIfCancellationRequested();
+                    return observed;
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+            {
+                // Refuse rather than reconstruct a reviewed selection from missing state.
+            }
+            _reviewedLocalSelection = null;
+            return null;
+        }
+    }
+
+    private static Preference? ReadReviewedSidecar(string? root)
+    {
+        try
+        {
+            string path = FilePath(root);
+            const FileAttributes unsupported = FileAttributes.Directory | FileAttributes.ReparsePoint | FileAttributes.Offline;
+            if ((File.GetAttributes(path) & unsupported) != 0) return null;
+            using var sidecar = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            Span<byte> bytes = stackalloc byte[4097];
+            int length = sidecar.ReadAtLeast(bytes, bytes.Length, throwOnEndOfStream: false);
+            return length is > 0 and <= 4096
+                ? JsonSerializer.Deserialize<Preference>(bytes[..length], ReviewedSelectionJson) : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static bool MatchesReviewedModel(Preference choice, ReviewedLocalSelection observed) =>
+        choice.Mode == RouteMode.Manual && choice.ManualModelFileName == observed.Review.FileName;
 
     private static FileStream OpenMatchingReviewedFile(ReviewedLocalChatModel review, string? modelsDirectory,
         CancellationToken ct)
@@ -363,11 +431,23 @@ public static class ChatRoutingPreferenceStore
             Preference? mirrored = PreferenceFromMirror(mirroredSelector, mirroredAutoProfile);
             if (mirrored != null)
             {
-                WriteSidecarUnsafe(mirrored, root);
+                // Keep a healthy reviewed selection on an ordinary read. If
+                // the sidecar needs recovery, the write must retire its witness
+                // even when a restored mirror names the same model again.
+                if (_reviewedLocalSelection is not { } observed
+                    || observed.Root != Path.GetFullPath(root ?? DefaultRoot)
+                    || !MatchesReviewedModel(mirrored, observed)
+                    || ReadReviewedSidecar(root) is not { } sidecar
+                    || !MatchesReviewedModel(sidecar, observed)
+                    || sidecar.AutoProfile != mirrored.AutoProfile)
+                    WriteSidecarUnsafe(mirrored, root);
                 return mirrored;
             }
         }
 
+        // A missing or invalid mirror must not be repaired into renewed
+        // review authority from only the runtime-compatible sidecar.
+        RetireReviewedSelection(root);
         try
         {
             string path = FilePath(root);
@@ -393,8 +473,15 @@ public static class ChatRoutingPreferenceStore
         RoutingBackupMirror.WritePreference(SelectorFor(value), value.AutoProfile, root);
     }
 
+    private static void RetireReviewedSelection(string? root)
+    {
+        if (_reviewedLocalSelection?.Root == Path.GetFullPath(root ?? DefaultRoot))
+            _reviewedLocalSelection = null;
+    }
+
     private static void WriteSidecarUnsafe(Preference value, string? root)
     {
+        RetireReviewedSelection(root);
         string path = FilePath(root);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         string temp = path + ".tmp";
