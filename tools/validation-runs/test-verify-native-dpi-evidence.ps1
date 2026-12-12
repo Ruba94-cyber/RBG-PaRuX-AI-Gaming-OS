@@ -13,7 +13,7 @@ $cases = @(
     @{ Method = 'Corporate_workspaces_are_reachable_in_the_same_window_matrix'
         Bounds = $regular; Phases = @('after Corporate resize', 'after Corporate keyboard traversal') }
 )
-function New-Fixture([string]$Name, [int]$Dpi, [string]$Defect = '') {
+function New-Fixture([string]$Name, [int]$Dpi, [string]$Defect = '', [string]$RunId = ([Guid]::NewGuid().ToString('D'))) {
     $rows = [Collections.Generic.List[string]]::new()
     foreach ($case in $cases) {
         foreach ($label in $case.Bounds.Keys) {
@@ -48,13 +48,15 @@ function New-Fixture([string]$Name, [int]$Dpi, [string]$Defect = '') {
         }
     }
     $path = Join-Path $temp $Name
-    $xml = '<TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010"><Results>' + ($rows -join '') +
+    $idAttribute = if ($RunId -cne '') { ' id="' + $RunId + '"' } else { '' }
+    $xml = '<TestRun' + $idAttribute + ' xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010"><Results>' + ($rows -join '') +
         '</Results><ResultSummary outcome="Completed"><Counters total="8" executed="8" passed="8" failed="0" error="0" timeout="0" aborted="0" inconclusive="0" notExecuted="0"/></ResultSummary></TestRun>'
     [IO.File]::WriteAllText($path, $xml)
     return $path
 }
 try {
-    $a = New-Fixture '100.trx' 96
+    $runId = [Guid]::NewGuid().ToString('D')
+    $a = New-Fixture '100.trx' 96 -RunId $runId
     $b = New-Fixture '125.trx' 120
     $c = New-Fixture '150.trx' 144
     $proof = (& $checker $a $b $c) | ConvertFrom-Json
@@ -73,6 +75,18 @@ try {
         $refused = $false
         try { $null = & $checker $a $path $c } catch { $refused = $true }
         if (-not $refused) { $failures.Add($bad) }
+        $checked++
+    }
+    if (($proof | ConvertTo-Json -Depth 4).Contains($runId)) { throw 'Private run identity escaped the evidence summary.' }
+    foreach ($fault in @(
+        @{ Name = 'duplicate-run'; Id = $runId.ToUpperInvariant() },
+        @{ Name = 'missing-run'; Id = '' },
+        @{ Name = 'empty-run'; Id = [Guid]::Empty.ToString('D') },
+        @{ Name = 'invalid-run'; Id = 'not-a-guid' })) {
+        $path = New-Fixture ($fault.Name + '.trx') 120 -RunId $fault.Id
+        $refused = $false
+        try { $null = & $checker $a $path $c } catch { $refused = $true }
+        if (-not $refused) { $failures.Add($fault.Name) }
         $checked++
     }
     $tooLarge = Join-Path $temp 'too-large.trx'

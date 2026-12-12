@@ -26,7 +26,8 @@ $expectedCases = @{
 $boundedTrxBytes = 2MB
 $numberOfCases = 8
 
-function Read-ScaleDpiEvidence([string]$Path, [int]$Scale, [int]$ExpectedDpi) {
+function Read-ScaleDpiEvidence([string]$Path, [int]$Scale, [int]$ExpectedDpi,
+    [Collections.Generic.HashSet[Guid]]$SeenRuns) {
     $file = Get-Item -LiteralPath $Path
     if ($file.PSProvider.Name -cne 'FileSystem' -or $file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
         $file.Length -lt 1 -or $file.Length -gt $boundedTrxBytes) { throw 'Invalid bounded TRX input.' }
@@ -67,6 +68,15 @@ function Read-ScaleDpiEvidence([string]$Path, [int]$Scale, [int]$ExpectedDpi) {
 
     $ns = [Xml.XmlNamespaceManager]::new($doc.NameTable)
     $ns.AddNamespace('trx', 'http://microsoft.com/schemas/VisualStudio/TeamTest/2010')
+    # Correlate three declared test executions, not just three files. Rewriting
+    # scale output in a copied report cannot make its execution ID independent.
+    # This evidence is self-reported: do not expose the ID or attest the host.
+    $run = $doc.SelectSingleNode('/trx:TestRun', $ns)
+    $id = [Guid]::Empty
+    if ($null -eq $run -or ![Guid]::TryParseExact($run.GetAttribute('id'), 'D', [ref]$id) -or
+        $id -eq [Guid]::Empty -or !$SeenRuns.Add($id)) {
+        throw 'Missing, invalid or reused native DPI test run identity.'
+    }
     $records = $doc.SelectNodes('/trx:TestRun/trx:Results/trx:UnitTestResult[@outcome="Passed"]', $ns)
     $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     # The pinned xUnit adapter includes the theory argument names and values.
@@ -106,10 +116,11 @@ function Read-ScaleDpiEvidence([string]$Path, [int]$Scale, [int]$ExpectedDpi) {
 }
 
 try {
+    $seenRuns = [Collections.Generic.HashSet[Guid]]::new()
     $records = @(
-        Read-ScaleDpiEvidence -Path $Scale100Trx -Scale 100 -ExpectedDpi 96
-        Read-ScaleDpiEvidence -Path $Scale125Trx -Scale 125 -ExpectedDpi 120
-        Read-ScaleDpiEvidence -Path $Scale150Trx -Scale 150 -ExpectedDpi 144
+        Read-ScaleDpiEvidence -Path $Scale100Trx -Scale 100 -ExpectedDpi 96 -SeenRuns $seenRuns
+        Read-ScaleDpiEvidence -Path $Scale125Trx -Scale 125 -ExpectedDpi 120 -SeenRuns $seenRuns
+        Read-ScaleDpiEvidence -Path $Scale150Trx -Scale 150 -ExpectedDpi 144 -SeenRuns $seenRuns
     )
     [ordered]@{
         schemaVersion = 1
