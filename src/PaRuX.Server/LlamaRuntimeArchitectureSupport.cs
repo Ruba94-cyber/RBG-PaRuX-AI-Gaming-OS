@@ -41,16 +41,29 @@ public static class LlamaRuntimeArchitectureSupport
         }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException or IOException) { return RuntimeArchitectureSupport.Unknown; }
 
-        bool scanned = false;
+        bool scanned = false, incomplete = false;
         foreach (string file in CandidateFiles(directory))
         {
             string? identity = Identity(file);
-            if (identity is null) continue;
+            if (identity is null) { incomplete = true; continue; }
+            string cacheKey = identity + "|" + name;
+            if (!Cache.TryGetValue(cacheKey, out bool found))
+            {
+                bool? observed = ContainsName(file, name);
+                // Failed reads cannot rule out support and must not poison
+                // the memo for the same binary after access is restored.
+                if (observed is not bool complete || Identity(file) != identity)
+                {
+                    incomplete = true;
+                    continue;
+                }
+                found = complete;
+                Cache.TryAdd(cacheKey, found);
+            }
             scanned = true;
-            bool found = Cache.GetOrAdd(identity + "|" + name, _ => ContainsName(file, name));
             if (found) return RuntimeArchitectureSupport.Listed;
         }
-        return scanned ? RuntimeArchitectureSupport.NotListed : RuntimeArchitectureSupport.Unknown;
+        return scanned && !incomplete ? RuntimeArchitectureSupport.NotListed : RuntimeArchitectureSupport.Unknown;
     }
 
     public static void InvalidateCache() => Cache.Clear();
@@ -80,7 +93,7 @@ public static class LlamaRuntimeArchitectureSupport
     private static bool IsNameByte(byte b) => b is >= (byte)'a' and <= (byte)'z' or >= (byte)'0' and <= (byte)'9' or (byte)'.' or (byte)'_' or (byte)'-';
 
     /// <summary>True when the exact name occurs as a whole token (not as part of a longer name such as "qwen4exp2").</summary>
-    internal static bool ContainsName(string file, string name)
+    internal static bool? ContainsName(string file, string name)
     {
         byte[] needle = Encoding.ASCII.GetBytes(name);
         try
@@ -113,6 +126,6 @@ public static class LlamaRuntimeArchitectureSupport
                 carry = keep;
             }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
     }
 }

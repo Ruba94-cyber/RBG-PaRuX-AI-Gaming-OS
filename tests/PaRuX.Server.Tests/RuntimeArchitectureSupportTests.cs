@@ -37,6 +37,34 @@ public sealed class RuntimeArchitectureSupportTests : IDisposable
         Assert.Equal(RuntimeArchitectureSupport.NotListed, LlamaRuntimeArchitectureSupport.Check(_dir, "qwen4exp"));
     }
 
+    [Theory]
+    [InlineData(false, RuntimeArchitectureSupport.NotListed)]
+    [InlineData(true, RuntimeArchitectureSupport.Listed)]
+    public void A_temporarily_unreadable_binary_does_not_prove_absence_or_poison_the_retry(
+        bool contains, RuntimeArchitectureSupport expected)
+    {
+        WriteBinary("llama-base.dll", "\0another-family\0");
+        string path = WriteBinary("llama-addon.dll", contains ? "\0fixturearch\0" : "\0other-family\0");
+        using (var locked = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            Assert.Equal(RuntimeArchitectureSupport.Unknown, LlamaRuntimeArchitectureSupport.Check(_dir, "fixturearch"));
+            ModelRuntimeAssessment assessment = ModelRuntimeRequirements.Evaluate(
+                "fixture/model", "fixturearch", "b11827", ComponentOwnership.PARUX_MANAGED, _dir);
+            Assert.Equal(RuntimeRequirementVerdict.NotApplicable, assessment.Verdict);
+            Assert.False(assessment.CanProposeManagedUpdate);
+        }
+        Assert.Equal(expected, LlamaRuntimeArchitectureSupport.Check(_dir, "fixturearch"));
+    }
+
+    [Fact]
+    public void A_positive_observation_is_not_erased_by_another_unreadable_binary()
+    {
+        string blocked = WriteBinary("llama-addon.dll", "\0unknown\0");
+        WriteBinary("llama-base.dll", "\0fixturearch\0");
+        using var locked = new FileStream(blocked, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        Assert.Equal(RuntimeArchitectureSupport.Listed, LlamaRuntimeArchitectureSupport.Check(_dir, "fixturearch"));
+    }
+
     [Fact]
     public void A_name_that_is_only_part_of_a_longer_name_does_not_count()
     {
