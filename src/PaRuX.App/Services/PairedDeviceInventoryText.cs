@@ -1,9 +1,56 @@
+using System;
+using System.Collections.Generic;
 using PaRuX.Contracts;
 
 namespace PaRuX.Services;
 
 internal static class PairedDeviceInventoryText
 {
+    // Three owner reads can observe different registry/policy versions. Equal
+    // role/expiry counts are a consistency check, not an identity witness.
+    internal static bool MatchesCorporateRoleInventory(IReadOnlyList<PairedDeviceInfo> devices,
+        PrincipalRolePolicyStatus policy, IReadOnlyList<PrincipalRoleEntry> roles)
+    {
+        if (!policy.Corporate) return true;
+        if (policy.PairedDeviceRoles is not { } expected
+            || policy.DefaultRole != PrincipalRoles.Blocked
+            || devices.Count > CorporateExpiredPairingInventory.MaxPairings
+            || roles.Count > CorporateExpiredPairingInventory.MaxPairings)
+            return false;
+
+        var deviceRoles = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (policy.StoreHealthy)
+            foreach (var role in roles)
+            {
+                if (role is null || string.IsNullOrEmpty(role.PrincipalId)) return false;
+                if (role.PrincipalId.StartsWith("device:", StringComparison.Ordinal)
+                    && (!PrincipalRoles.IsValid(role.Role) || !deviceRoles.TryAdd(role.PrincipalId, role.Role)))
+                    return false;
+            }
+
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        int operators = 0, viewers = 0, blocks = 0, expired = 0;
+        foreach (var device in devices)
+        {
+            if (device is null || !CorporateExpiredPairingInventory.IsCanonicalIdentifier(device.Id) || !ids.Add(device.Id))
+                return false;
+            if (device.Expired)
+            {
+                expired++;
+                continue;
+            }
+
+            switch (deviceRoles.GetValueOrDefault("device:" + device.Id, PrincipalRoles.Blocked))
+            {
+                case PrincipalRoles.Operator: operators++; break;
+                case PrincipalRoles.Viewer: viewers++; break;
+                case PrincipalRoles.Blocked: blocks++; break;
+            }
+        }
+
+        return expected == new PairedDeviceRoleSummary(operators, viewers, blocks, expired);
+    }
+
     internal static string DescribeStoredRules(PairedDevicePolicySummary? summary, bool italian)
     {
         if (summary is null)

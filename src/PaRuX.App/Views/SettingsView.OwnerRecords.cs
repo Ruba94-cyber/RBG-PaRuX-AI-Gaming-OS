@@ -173,6 +173,13 @@ namespace PaRuX.Views
                     AutomationProperties.SetAutomationId(policyInventory, "Settings_Roles_PolicyInventory");
                     _rolesList.Children.Add(policyInventory);
                 }
+                if (!PairedDeviceInventoryText.MatchesCorporateRoleInventory(remote.Devices, policy, roles))
+                {
+                    _rolesList.Children.Add(Line(T(
+                        "The paired device list and role summary do not agree. No role controls are available until you refresh.",
+                        "L’elenco dei dispositivi abbinati e il riepilogo dei ruoli non coincidono. Aggiorna per rendere disponibili i controlli dei ruoli."), 0.8));
+                    return;
+                }
                 if (PairedDeviceInventoryText.DescribeEmptyList(remote.Devices.Count, policy.Corporate,
                     policy.PairedDeviceRoles, UiText.IsItalian) is { } emptyList)
                     _rolesList.Children.Add(Line(emptyList, 0.7));
