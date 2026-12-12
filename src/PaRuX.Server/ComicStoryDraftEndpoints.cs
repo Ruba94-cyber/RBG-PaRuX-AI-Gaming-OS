@@ -146,6 +146,11 @@ internal static class ComicStoryDraftEndpoints
     {
         try
         {
+            // The marker is local routing state, not a redirected text source.
+            // Check the leaf before opening it so a dangling link cannot become
+            // the absent-marker case that deliberately defaults to Standard.
+            const FileAttributes unsupported = FileAttributes.Directory | FileAttributes.ReparsePoint;
+            if ((File.GetAttributes(path) & unsupported) != 0) return TextLane.Unavailable;
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
             const int maxBytes = 32;
             Span<byte> buffer = stackalloc byte[maxBytes + 1];

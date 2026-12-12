@@ -148,6 +148,32 @@ public sealed class ComicRoutingProfileTests
         finally { Directory.Delete(directory, recursive: true); }
     }
 
+    private sealed class LinuxLaneMarkerTheoryAttribute : TheoryAttribute
+    {
+        public LinuxLaneMarkerTheoryAttribute()
+        {
+            if (!OperatingSystem.IsLinux()) Skip = "Requires Linux symlink fixtures; Windows NTFS acceptance is separate.";
+        }
+    }
+
+    [LinuxLaneMarkerTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Linked_lane_marker_is_not_an_owner_selection_or_a_fresh_default(bool targetExists)
+    {
+        string directory = Directory.CreateTempSubdirectory("parux-comic-lane-link").FullName;
+        try
+        {
+            string marker = Path.Combine(directory, "text-profile.txt");
+            string target = Path.Combine(directory, "separate-profile.txt");
+            if (targetExists) File.WriteAllText(target, "STANDARD");
+            File.CreateSymbolicLink(marker, target);
+            Assert.Equal(ComicStoryDraftEndpoints.TextLane.Unavailable, ComicStoryDraftEndpoints.ReadTextLane(marker));
+            if (targetExists) Assert.Equal("STANDARD", File.ReadAllText(target));
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
     [Fact]
     public void Endpoint_binds_the_saved_profile_and_has_no_override_from_the_request()
     {
