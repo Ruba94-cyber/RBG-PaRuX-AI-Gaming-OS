@@ -64,6 +64,54 @@ public sealed class ComicPanelAppendTests
         Assert.DoesNotContain("SendAsync", editor);
     }
 
+    [Theory]
+    [InlineData("Insert a comic panel after 2: A new clue | An empty tram")]
+    [InlineData("Inserisci una vignetta del fumetto dopo la vignetta 2: A new clue | An empty tram")]
+    public void Normal_chat_inserts_one_literal_panel_at_the_reviewed_position(string prompt)
+    {
+        ComicStoryCommand command = Assert.IsType<ComicStoryCommand>(ComicStoryChat.Parse(prompt));
+        Assert.True(command.Valid);
+        Assert.True(command.EditsPanels);
+        Assert.False(command.RevisesText);
+        Assert.Equal(2, command.InsertAfter);
+        ComicStoryDraft before = Draft(3);
+        ComicStoryDraft next = Assert.IsType<ComicStoryDraft>(
+            before.InsertPanelAfter(command.InsertAfter!.Value, command.Text, command.AppendImagePrompt));
+        Assert.Equal(before.Title, next.Title);
+        Assert.Equal(before.Continuity, next.Continuity);
+        Assert.Equal(before.Narrative, next.Narrative);
+        Assert.Equal(new[] { "Image 1", "Image 2", "An empty tram", "Image 3" }, next.Panels.Select(row => row.ImagePrompt));
+        Assert.Equal(new[] { 1, 2, 3, 4 }, next.Panels.Select(row => row.Number));
+        Assert.Same(before.Panels[0], next.Panels[0]);
+        Assert.Same(before.Panels[1], next.Panels[1]);
+        Assert.Equal(3, before.Panels[2].Number);
+    }
+
+    [Theory]
+    [InlineData("Insert a comic panel after")]
+    [InlineData("Insert a comic panel after: a | b")]
+    [InlineData("Inserisci una vignetta del fumetto dopo la vignetta: a | b")]
+    [InlineData("Insert a comic panel after 0: a | b")]
+    [InlineData("Insert a comic panel after 13: a | b")]
+    [InlineData("Insert a comic panel after 1: a | b | c")]
+    [InlineData("Inserisci una vignetta del fumetto dopo la vignetta 1: a | \nb")]
+    public void Invalid_insert_command_is_consumed_without_inference(string prompt)
+    {
+        ComicStoryCommand command = Assert.IsType<ComicStoryCommand>(ComicStoryChat.Parse(prompt));
+        Assert.True(command.EditsPanels);
+        Assert.False(command.Valid);
+    }
+
+    [Fact]
+    public void Insert_rejects_missing_anchors_duplicate_descriptions_and_panel_overflow()
+    {
+        Assert.Null(Draft(1).InsertPanelAfter(0, "Test", "New image"));
+        Assert.Null(Draft(1).InsertPanelAfter(2, "Test", "New image"));
+        Assert.Null(Draft(2).InsertPanelAfter(1, "Test", "IMAGE 2"));
+        Assert.Null(Draft(12).InsertPanelAfter(3, "Test", "New image"));
+        Assert.NotNull(Draft(11).InsertPanelAfter(11, "Test", "New image"));
+    }
+
     private static ComicStoryDraft Draft(int count) => new("Title", "A paragraph.", "Continuous.",
         Enumerable.Range(1, count).Select(i => new ComicStoryPanel(i, "Caption", "Image " + i)).ToArray());
 }

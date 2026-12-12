@@ -110,14 +110,24 @@ public sealed record ComicStoryDraft(string Title, string Narrative, string Cont
     }
 
     /// <summary>Append a single text panel without modifying the existing story or illustrations.</summary>
-    public ComicStoryDraft? AppendPanel(string? caption, string? imagePrompt)
+    public ComicStoryDraft? AppendPanel(string? caption, string? imagePrompt) =>
+        InsertPanelAfter(Panels?.Length ?? 0, caption, imagePrompt);
+
+    /// <summary>Insert one literal text panel immediately after the specified existing panel.</summary>
+    public ComicStoryDraft? InsertPanelAfter(int number, string? caption, string? imagePrompt)
     {
         if (!IsValid(Panels?.Length ?? 0) || Panels!.Length >= MaximumPanels
+            || number < 1 || number > Panels.Length
             || !ValidLine(caption, PanelFieldLimit(ComicPanelField.Caption))
             || !ValidLine(imagePrompt, PanelFieldLimit(ComicPanelField.ImagePrompt))
             || Panels.Any(panel => string.Equals(panel.ImagePrompt, imagePrompt, StringComparison.OrdinalIgnoreCase)))
             return null;
-        return this with { Panels = [.. Panels, new(Panels.Length + 1, caption!, imagePrompt!)] };
+        ComicStoryPanel[] next = new ComicStoryPanel[Panels.Length + 1];
+        Array.Copy(Panels, next, number);
+        next[number] = new(number + 1, caption!, imagePrompt!);
+        for (int i = number; i < Panels.Length; i++)
+            next[i + 1] = Panels[i] with { Number = i + 2 };
+        return this with { Panels = next };
     }
 
     /// <summary>Remove one panel from a new text draft without changing its narrative or the original draft.</summary>
