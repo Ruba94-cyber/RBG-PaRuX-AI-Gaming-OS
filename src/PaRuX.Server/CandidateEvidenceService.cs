@@ -1023,7 +1023,6 @@ internal sealed partial class CandidateEvidenceService
         { return false; }
     }
 
-    /// <summary>Synchronous: the side's managed file, size and provenance (catalog + manifest) still match the proof.</summary>
     /// <summary>
     /// Tri-state: true (still current), false (a DEFINITIVE negative: metadata and manifest were read successfully
     /// and differ, or the file is gone) and null (unknown: any transient read/lock/IO failure). Callers must not
@@ -1043,21 +1042,41 @@ internal sealed partial class CandidateEvidenceService
         {
             lock (CandidateEvidenceMetadataGate.SyncRoot)
             {
-                // Probe the sources first: if any cannot be read, the answer is unknown, never "changed".
-                _ = _catalog.Load();
-                _ = ModelDownloadProvenanceManifestStore.Get(_modelsDirectory, identity.ManagedFileName);
-                string path = Path.Combine(_modelsDirectory, identity.ManagedFileName);
-                if (File.Exists(path))
+                // File.Exists and DirectoryInfo.Exists hide access failures. Observe
+                // the ordinary library and leaf before interpreting provenance loss.
+                string directory = Path.GetFullPath(_modelsDirectory);
+                if (!ModelDownloadProvenanceManifestStore.IsSafeFileName(identity.ManagedFileName)
+                    || identity.SizeBytes <= 0) return false;
+                string path = Path.GetFullPath(Path.Combine(directory, identity.ManagedFileName));
+                if (!PaRuXPathSafety.IsWithin(directory, path) || PaRuXPathSafety.SamePath(directory, path))
+                    return false;
+                const FileAttributes unavailableLocal = FileAttributes.Offline
+                    | (FileAttributes)0x40000 | (FileAttributes)0x400000; // Recall-on-access attributes.
+                var ancestors = new Stack<string>();
+                for (DirectoryInfo? parent = new(directory); parent is not null; parent = parent.Parent)
+                    ancestors.Push(parent.FullName);
+                foreach (string ancestor in ancestors)
                 {
-                    using var probe = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                    FileAttributes attributes = File.GetAttributes(ancestor);
+                    if ((attributes & unavailableLocal) != 0) return null;
+                    if ((attributes & FileAttributes.ReparsePoint) != 0
+                        || (attributes & FileAttributes.Directory) == 0) return false;
                 }
+                FileAttributes leaf;
+                try { leaf = File.GetAttributes(path); }
+                catch (FileNotFoundException) { return false; } // Confirmed missing under the observed library.
+                if ((leaf & unavailableLocal) != 0) return null;
+                if ((leaf & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0) return false;
+                using var probe = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+                if (probe.Length != identity.SizeBytes) return false;
+                _ = _catalog.Load();
+                _ = ModelDownloadProvenanceManifestStore.Get(directory, identity.ManagedFileName);
                 return TryCaptureProofProvenanceDigest(identity) == side.SourceProvenanceSha256
-                    && IsProvenanceSnapshotCurrent(identity)
-                    && IsManagedFilePathCurrent(identity.ManagedFileName, identity.SizeBytes);
+                    && IsProvenanceSnapshotCurrent(identity);
             }
         }
         catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException
-            or System.Text.Json.JsonException)
+            or System.Text.Json.JsonException or ArgumentException or NotSupportedException)
         { return null; }
     }
 

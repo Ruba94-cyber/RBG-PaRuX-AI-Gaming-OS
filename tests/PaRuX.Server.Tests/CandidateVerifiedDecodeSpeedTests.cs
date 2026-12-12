@@ -62,6 +62,46 @@ public sealed class CandidateVerifiedDecodeSpeedTests : IDisposable
         _runtime = new RuntimeProbe(Plan(ModelPath));
     }
 
+    [Theory]
+    [InlineData("model_present", true)]
+    [InlineData("model_missing_from_observed_library", false)]
+    [InlineData("model_changed_size", false)]
+    [InlineData("library_temporarily_unavailable", null)]
+    public void Recommendation_recovery_distinguishes_absence_from_an_unavailable_library(string condition, bool? expected)
+    {
+        CandidateProofSide side = CurrentModelProofSide();
+        switch (condition)
+        {
+            case "model_missing_from_observed_library": File.Delete(ModelPath); break;
+            case "model_changed_size": File.AppendAllText(ModelPath, "!"); break;
+            case "library_temporarily_unavailable": Directory.Move(Models, Models + "-unavailable"); break;
+        }
+        Assert.Equal(expected, _service.IsProofSideCurrent(side));
+    }
+
+    [Fact]
+    public void Recommendation_recovery_does_not_withdraw_a_model_from_an_unsearchable_library()
+    {
+        // The ACL analogue is a native Windows acceptance case.
+        if (OperatingSystem.IsWindows()) return;
+        CandidateProofSide side = CurrentModelProofSide();
+        UnixFileMode original = File.GetUnixFileMode(Models);
+        try
+        {
+            File.SetUnixFileMode(Models, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            // Privileged runs can use the separate portable missing-library case.
+            if (File.Exists(ModelPath)) return;
+            Assert.Null(_service.IsProofSideCurrent(side));
+        }
+        finally { File.SetUnixFileMode(Models, original); }
+        Assert.True(_service.IsProofSideCurrent(side));
+    }
+
+    private CandidateProofSide CurrentModelProofSide() => new(
+        new(_candidate.Provider, _candidate.Key, _candidate.RepoId, _candidate.Revision, _candidate.RepoFilePath!,
+            _candidate.PinnedUrl, FileName, _provenance.SizeBytes, _provenance.ExpectedSha256!),
+        CandidateUtilityProofDigest.Provenance(_candidate, _provenance), [], "", "");
+
     [Fact]
     public async Task Returns_only_the_latest_verified_scope_matched_decode_observation()
     {
