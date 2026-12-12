@@ -34,8 +34,14 @@ public sealed class ChatReplyStreamReader(TextReader source)
         get
         {
             if (!_terminated || _failed || _usageContradiction || _pendingUsage == null) return null;
-            if (!_reportedUsage.HasCounts) return _reportedCacheConflict
-                ? _pendingUsage with { CachedPromptTokens = null } : _pendingUsage;
+            if (!_reportedUsage.HasCounts)
+            {
+                if (!_reportedCacheConflict) return _pendingUsage;
+                // An earlier timing-derived prompt depends on a valid cache
+                // prefix too. Preserve independent output counts and timings.
+                var remaining = _pendingUsage with { PromptTokens = null, CachedPromptTokens = null };
+                return remaining.HasAnyData ? remaining : null;
+            }
             // Do not fill missing explicit provider counts with another
             // timing frame and present the combination as a provider total.
             var result = _pendingUsage with

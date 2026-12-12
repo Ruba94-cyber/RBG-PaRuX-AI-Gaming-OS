@@ -7,6 +7,57 @@ public sealed class ChatReplyStreamReaderTests
 {
     private const string Usage = """{"usage":{"prompt_tokens":12,"completion_tokens":3,"total_tokens":15}}""";
 
+    [Theory]
+    [InlineData("-1")]
+    [InlineData("null")]
+    [InlineData("\"12\"")]
+    [InlineData("2147483648")]
+    public async Task Present_malformed_cache_never_certifies_an_uncached_prompt_total(string cache)
+    {
+        string frame = "{\"timings\":{\"prompt_n\":10,\"cache_n\":" + cache
+            + ",\"predicted_n\":3,\"predicted_per_second\":4.5}}";
+        ChatTokenUsage? parsed = ChatTokenUsageParser.TryParse(frame);
+        Assert.NotNull(parsed);
+        Assert.Null(parsed.PromptTokens);
+        Assert.Null(parsed.CachedPromptTokens);
+        Assert.Equal(3, parsed.CompletionTokens);
+        Assert.Equal(4.5, parsed.CompletionTokensPerSecond);
+
+        const string earlier = """{"timings":{"prompt_n":10,"cache_n":2}}""";
+        using var source = new StringReader($"data: {earlier}\n\ndata: {frame}\n\ndata: [DONE]\n\n");
+        var stream = new ChatReplyStreamReader(source);
+        while (await stream.ReadPayloadAsync(CancellationToken.None) is not null) { }
+        ChatTokenUsage? usage = stream.CompletedUsage;
+        Assert.NotNull(usage);
+        Assert.Null(usage.PromptTokens);
+        Assert.Null(usage.CachedPromptTokens);
+        Assert.Equal(3, usage.CompletionTokens);
+        Assert.Equal(4.5, usage.CompletionTokensPerSecond);
+    }
+
+    [Fact]
+    public async Task Malformed_cache_does_not_remove_verified_explicit_totals()
+    {
+        const string frame = """{"timings":{"prompt_n":10,"cache_n":null,"predicted_per_second":4.5}}""";
+        using var source = new StringReader($"data: {Usage}\n\ndata: {frame}\n\ndata: [DONE]\n\n");
+        var stream = new ChatReplyStreamReader(source);
+        while (await stream.ReadPayloadAsync(CancellationToken.None) is not null) { }
+        Assert.Equal(15, stream.CompletedUsage?.TotalTokens);
+        Assert.Null(stream.CompletedUsage?.CachedPromptTokens);
+        Assert.Equal(4.5, stream.CompletedUsage?.CompletionTokensPerSecond);
+    }
+
+    [Fact]
+    public async Task Malformed_cache_retires_an_earlier_timing_total_without_inventing_usage()
+    {
+        const string earlier = """{"timings":{"prompt_n":10,"cache_n":2}}""";
+        const string frame = """{"timings":{"cache_n":null}}""";
+        using var source = new StringReader($"data: {earlier}\n\ndata: {frame}\n\ndata: [DONE]\n\n");
+        var stream = new ChatReplyStreamReader(source);
+        while (await stream.ReadPayloadAsync(CancellationToken.None) is not null) { }
+        Assert.Null(stream.CompletedUsage);
+    }
+
     [Fact]
     public async Task Incremental_usage_is_only_observable_after_framed_done_and_closed_transport()
     {

@@ -106,7 +106,8 @@ public static class ChatTokenUsageParser
                     || (explicitCache is int stated && cached is int measured && stated != measured))
                     cacheInvalid = true;
             }
-            else cached = ReadCount(timings, "cache_n");
+            else if (!TryReportedCount(timings, "cache_n", out cached))
+                cacheInvalid = true; // An invalid present counter is not an omitted cache prefix.
             // llama.cpp reports only the freshly evaluated prompt tokens in prompt_n; the cached prefix is separate.
             if (!cacheInvalid && promptN is int p && (long)p + (cached ?? 0) <= int.MaxValue)
                 timingsPrompt = p + (cached ?? 0);

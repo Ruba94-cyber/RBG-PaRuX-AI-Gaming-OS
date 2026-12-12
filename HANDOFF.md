@@ -1,3 +1,5 @@
+- **BIC-11 — Keep timing-derived prompt counts unknown when the cache counter is malformed.** A present invalid managed cache counter cannot certify that the freshly evaluated tokens are the whole prompt. Completion also withholds earlier timing-derived input and cache figures after an ambiguous report, without removing independent output counts, rates or validated explicit totals. Genuinely absent cache counters retain compatibility. Verified 55/55 direct compiled parser and streamed completion cases (50/55 with the exact parent sources). Native Windows and live provider inference remain NOT RUN.
+
 # PaRuX Windows handoff
 
 The [execution plan](PARUX_EXECUTION_PLAN.md) remains the sole active backlog and acceptance record. This handoff retains recent integrated slices. The complete [prior handoff at 72eeaa5](https://github.com/Ruba94-cyber/RBG-PaRuX-AI-Gaming-OS/blob/72eeaa5a234f7533b2a076d9bed5f66395832979/HANDOFF.md) remains intact, including older results, commands and limitations. Do not treat historical evidence as validation of a newer build.
