@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using PaRuX.Contracts;
 
 namespace PaRuX.Services;
@@ -120,4 +121,29 @@ internal sealed class AuditVerifiedCategorySummary
 
     private static void Count(Dictionary<AuditHistoryCategory, int> counts, AuditHistoryCategory category) =>
         counts[category] = counts.GetValueOrDefault(category) + 1;
+}
+
+/// <summary>Read-only projection of one already verified redacted page.</summary>
+internal sealed class AuditVerifiedPageFilter
+{
+    private readonly IReadOnlyList<AuditVerifiedHistoryRow> _rows;
+
+    internal int Count => _rows.Count;
+    internal IReadOnlyList<AuditHistoryCategory> Categories { get; }
+
+    private AuditVerifiedPageFilter(AuditVerifiedHistoryRow[] rows)
+    {
+        _rows = Array.AsReadOnly(rows);
+        Categories = Array.AsReadOnly(rows.Select(row => row.Category).Distinct().OrderBy(category => category).ToArray());
+    }
+
+    internal static AuditVerifiedPageFilter? Capture(AuditHistoryCursor cursor, AuditVerifiedHistoryPage page)
+    {
+        if (page.Rows is not { Count: > 0 and <= AuditHistoryCursor.PageSize }) return null;
+        var rows = page.Rows.ToArray();
+        return (page with { Rows = rows }).Matches(cursor) ? new(rows) : null;
+    }
+
+    internal IReadOnlyList<AuditVerifiedHistoryRow> RowsFor(AuditHistoryCategory? category) =>
+        category is { } selected ? _rows.Where(row => row.Category == selected).ToArray() : _rows;
 }

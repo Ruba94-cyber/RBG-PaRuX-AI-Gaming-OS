@@ -114,6 +114,57 @@ public sealed class CorporateAuditCategorySummaryTests
         Assert.DoesNotContain("Detail", summary);
     }
 
+    [Fact]
+    public void Earlier_category_filter_reads_only_its_displayed_verified_page()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Views", "SettingsView.OwnerRecords.cs"));
+        Assert.Contains("AuditVerifiedPageFilter.Capture(cursor, page)", view);
+        string handler = view[view.IndexOf("private void ShowEarlierAuditPage(", StringComparison.Ordinal)
+            ..view.IndexOf("private void ShowEarlierAuditCursor(", StringComparison.Ordinal)];
+        Assert.Contains("Settings_AuditLog_Earlier_Category", handler);
+        Assert.Contains("panel.Children.Contains(filter)", handler);
+        Assert.DoesNotContain("OwnerRecordsClient", handler);
+        Assert.DoesNotContain("SetAuditCategorySummary", handler);
+    }
+
+    [Fact]
+    public void Earlier_page_filter_keeps_sequence_order_totals_and_an_immutable_snapshot()
+    {
+        var snapshot = Snapshot(104);
+        var cursor = AuditHistoryCursor.FromLatest(snapshot)!;
+        var category = AuditHistoryCategory.Backup;
+        var page = Page(cursor, category);
+        var rows = page.Rows.ToArray();
+        rows[1] = rows[1] with { Category = AuditHistoryCategory.Access };
+        page = page with { Rows = rows };
+        var filter = Assert.IsType<AuditVerifiedPageFilter>(AuditVerifiedPageFilter.Capture(cursor, page));
+        Assert.Equal(new[] { AuditHistoryCategory.Access, category }, filter.Categories);
+        Assert.Equal(new[] { 4, 3, 2, 1 }, filter.RowsFor(null).Select(row => row.Sequence));
+        Assert.Equal(new[] { 4, 2, 1 }, filter.RowsFor(category).Select(row => row.Sequence));
+        Assert.Equal(3, Assert.Single(filter.RowsFor(AuditHistoryCategory.Access)).Sequence);
+        Assert.Empty(filter.RowsFor(AuditHistoryCategory.Documents));
+
+        var summary = AuditVerifiedCategorySummary.FromLatest(snapshot)!.Append(cursor, page)!;
+        Assert.Equal(104, summary.ReviewedCount);
+        Assert.Contains(summary.CategoryTotals(), item => item.Category == category && item.Count == 3);
+        rows[1] = rows[1] with { Category = AuditHistoryCategory.Other };
+        Assert.Equal(3, Assert.Single(filter.RowsFor(AuditHistoryCategory.Access)).Sequence);
+        Assert.Equal(4, filter.Count);
+    }
+
+    [Fact]
+    public void Earlier_page_filter_rejects_an_invalid_page()
+    {
+        var cursor = AuditHistoryCursor.FromLatest(Snapshot(205))!;
+        var page = Page(cursor, AuditHistoryCategory.Access);
+        Assert.Null(AuditVerifiedPageFilter.Capture(cursor, page with { Rows = page.Rows.Reverse().ToArray() }));
+        Assert.Null(AuditVerifiedPageFilter.Capture(cursor, page with { Next = page.Next! with { HeadHash = new string('b', 64) } }));
+        Assert.Null(AuditVerifiedPageFilter.Capture(cursor, Page(cursor, (AuditHistoryCategory)42)));
+    }
+
     private static AuditReviewedSnapshot Snapshot(int head) =>
         new(new AuditVerification { Intact = true, Checkpointed = true, Entries = head },
             Enumerable.Range(0, Math.Min(head, 100)).Select(i => new AuditEntry

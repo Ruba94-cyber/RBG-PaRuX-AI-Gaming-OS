@@ -659,6 +659,45 @@ namespace PaRuX.Views
             expander.Visibility = Visibility.Visible;
         }
 
+        private void ShowEarlierAuditPage(StackPanel panel, AuditVerifiedPageFilter page)
+        {
+            panel.Children.Clear();
+
+            var filter = new ComboBox
+            {
+                Header = T("Category on this page", "Categoria in questa pagina"),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                Visibility = page.Categories.Count > 1 ? Visibility.Visible : Visibility.Collapsed
+            };
+            AutomationProperties.SetAutomationId(filter, "Settings_AuditLog_Earlier_Category");
+            filter.Items.Add(T("All categories", "Tutte le categorie"));
+            foreach (AuditHistoryCategory category in page.Categories)
+                filter.Items.Add(AuditCategoryLabel(category));
+            filter.SelectedIndex = 0;
+            panel.Children.Add(filter);
+
+            var count = Line(string.Empty, 0.8);
+            AutomationProperties.SetLiveSetting(count, AutomationLiveSetting.Polite);
+            panel.Children.Add(count);
+            var rows = new StackPanel { Spacing = 6 };
+            panel.Children.Add(rows);
+
+            void ShowRows()
+            {
+                int index = filter.SelectedIndex;
+                if (!panel.Children.Contains(filter) || index < 0 || index > page.Categories.Count) return;
+                var visible = page.RowsFor(index == 0 ? null : page.Categories[index - 1]);
+                count.Text = T($"Showing {visible.Count} of {page.Count} verified entries on this page.",
+                    $"Mostrate {visible.Count} di {page.Count} voci verificate in questa pagina.");
+                rows.Children.Clear();
+                foreach (AuditVerifiedHistoryRow row in visible)
+                    rows.Children.Add(Line($"#{row.Sequence} · {row.TimestampUtc.ToLocalTime():g} · {AuditCategoryLabel(row.Category)}", 0.9));
+            }
+
+            filter.SelectionChanged += (_, _) => ShowRows();
+            ShowRows();
+        }
+
         private void ShowEarlierAuditCursor(AuditHistoryCursor? cursor)
         {
             _auditEarlierCursor = cursor;
@@ -682,13 +721,8 @@ namespace PaRuX.Views
             {
                 AuditVerifiedHistoryPage page = await OwnerRecordsClient.Current.ReviewEarlierAuditAsync(cursor, CancellationToken.None);
                 if (!IsCurrent()) return;
-                if (!page.Matches(cursor)) throw new InvalidOperationException();
-                panel.Children.Clear();
-                foreach (AuditVerifiedHistoryRow row in page.Rows)
-                {
-                    string category = AuditCategoryLabel(row.Category);
-                    panel.Children.Add(Line($"#{row.Sequence} · {row.TimestampUtc.ToLocalTime():g} · {category}", 0.9));
-                }
+                if (AuditVerifiedPageFilter.Capture(cursor, page) is not { } reviewed) throw new InvalidOperationException();
+                ShowEarlierAuditPage(panel, reviewed);
                 status.Text = T("Earlier entries from the same verified local checkpoint. Only event categories are shown.",
                     "Voci precedenti dallo stesso checkpoint locale verificato. Sono mostrate solo le categorie degli eventi.");
                 if (_auditCategorySummary?.Append(cursor, page) is { } updated)
