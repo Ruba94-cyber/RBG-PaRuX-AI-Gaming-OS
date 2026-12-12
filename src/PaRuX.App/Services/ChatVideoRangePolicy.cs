@@ -179,6 +179,14 @@ internal static class ChatVideoRangePolicy
         return Resolve(duration, end - range.Length, end);
     }
 
+    internal static ChatVideoRange? ResolveWholeTimeline(TimeSpan duration)
+    {
+        if (!SupportsDuration(duration)) return null;
+        // Match the visible mark precision without rounding past the decoded end.
+        var end = TimeSpan.FromTicks(duration.Ticks - duration.Ticks % TimeSpan.TicksPerMillisecond);
+        return Resolve(duration, TimeSpan.Zero, end);
+    }
+
     internal static ChatVideoRange? ResolveEdits(TimeSpan duration, string? from, string? to) =>
         Resolve(duration, ParseMark(from), ParseMark(to));
 

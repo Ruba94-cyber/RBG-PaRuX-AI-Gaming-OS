@@ -63,4 +63,48 @@ public sealed class ChatVideoMoveSelectionTests
         Assert.Null(ChatVideoRangePolicy.MoveSelectionEndToPlayhead(Ms(6000),
             original with { Start = original.Start + TimeSpan.FromTicks(1) }, Ms(800)));
     }
+
+    [Theory]
+    [InlineData(100, 0)]
+    [InlineData(1234, 9999)]
+    [InlineData(7200000, 0)]
+    public void Whole_video_selection_uses_the_largest_representable_endpoint(int milliseconds, int extraTicks)
+    {
+        TimeSpan duration = Ms(milliseconds) + TimeSpan.FromTicks(extraTicks);
+        var selected = ChatVideoRangePolicy.ResolveWholeTimeline(duration);
+        Assert.Equal(new ChatVideoRange(TimeSpan.Zero, Ms(milliseconds)), selected);
+        Assert.Equal(selected, ChatVideoRangePolicy.ResolveEdits(duration,
+            ChatVideoRangePolicy.FormatMark(selected!.Value.Start), ChatVideoRangePolicy.FormatMark(selected!.Value.End)));
+    }
+
+    [Fact]
+    public void Whole_video_selection_does_not_override_duration_or_clip_export_limits()
+    {
+        Assert.Null(ChatVideoRangePolicy.ResolveWholeTimeline(Ms(100) - TimeSpan.FromTicks(1)));
+        Assert.Null(ChatVideoRangePolicy.ResolveWholeTimeline(TimeSpan.FromHours(2) + TimeSpan.FromTicks(1)));
+        var actual = ChatVideoRangePolicy.ResolveWholeTimeline(TimeSpan.FromMinutes(3));
+        Assert.NotNull(actual);
+        Assert.Null(ChatVideoRangePolicy.ResolveClipRequest(actual, removeAudio: false));
+        Assert.NotNull(ChatVideoRangePolicy.ResolveClipRequest(ChatVideoRangePolicy.ResolveWholeTimeline(Ms(300)),
+            removeAudio: false));
+    }
+
+    [Fact]
+    public void Whole_video_control_is_review_only_and_checks_the_current_view()
+    {
+        const string relative = "src/PaRuX.App/Views/ChatView.VideoRange.cs";
+        DirectoryInfo? directory = new(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, relative)))
+            directory = directory.Parent;
+        Assert.NotNull(directory);
+        string view = File.ReadAllText(Path.Combine(directory.FullName, relative));
+        Assert.Contains("wholeVideo.Click += (_, _) =>", view);
+        string handler = view.Split("wholeVideo.Click += (_, _) =>", StringSplitOptions.None)[1]
+            .Split("moveSelection.Click +=", StringSplitOptions.None)[0];
+        Assert.Contains("GamingManager.Current.IsActive || !StillInChat()", handler);
+        Assert.Contains("!wholeVideo.IsEnabled", handler);
+        Assert.Contains("SetRangeMarks(range);", handler);
+        Assert.DoesNotContain("Export", handler);
+        Assert.DoesNotContain("PlaybackSession", handler);
+    }
 }

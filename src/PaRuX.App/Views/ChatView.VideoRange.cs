@@ -169,6 +169,10 @@ public sealed partial class ChatView
             endColumn.Children.Add(seekEnd);
             marks.Children.Add(startColumn);
             marks.Children.Add(endColumn);
+            var wholeVideo = VideoReviewButton(T("Select whole video", "Seleziona tutto il video"));
+            AutomationProperties.SetAutomationId(wholeVideo, "Chat_VideoRange_SelectWhole");
+            AutomationProperties.SetHelpText(wholeVideo, T("Set both marks to the video bounds at millisecond precision. Longer selections can be previewed but not saved as clips.",
+                "Imposta i due punti ai limiti del video al millisecondo. Le selezioni più lunghe si possono riprodurre in anteprima, ma non salvare come clip."));
             var clipLength = new TextBox
             {
                 Header = T("Clip length (seconds, optional)", "Durata clip (secondi, facoltativa)"),
@@ -212,6 +216,7 @@ public sealed partial class ChatView
             content.Children.Add(video);
             content.Children.Add(toolbar);
             content.Children.Add(marks);
+            content.Children.Add(wholeVideo);
             content.Children.Add(clipLength);
             content.Children.Add(applyLength);
             content.Children.Add(applyLengthToStart);
@@ -291,6 +296,12 @@ public sealed partial class ChatView
                     is not { } selected) return;
                 startField.Text = ChatVideoRangePolicy.FormatMark(selected.Start);
             };
+            wholeVideo.Click += (_, _) =>
+            {
+                if (closed || release || !wholeVideo.IsEnabled || GamingManager.Current.IsActive || !StillInChat()
+                    || ChatVideoRangePolicy.ResolveWholeTimeline(duration) is not { } range) return;
+                SetRangeMarks(range);
+            };
             moveSelection.Click += (_, _) => AlignSelectionToPlayhead(false);
             moveSelectionEnd.Click += (_, _) => AlignSelectionToPlayhead(true);
             void AlignSelectionToPlayhead(bool alignEnd)
@@ -308,11 +319,16 @@ public sealed partial class ChatView
                         "La selezione intera non entra da qui. Inizio e fine sono invariati.");
                     return;
                 }
+                SetRangeMarks(moved);
+            }
+
+            void SetRangeMarks(ChatVideoRange range)
+            {
                 settingMarks = true;
                 try
                 {
-                    startField.Text = ChatVideoRangePolicy.FormatMark(moved.Start);
-                    endField.Text = ChatVideoRangePolicy.FormatMark(moved.End);
+                    startField.Text = ChatVideoRangePolicy.FormatMark(range.Start);
+                    endField.Text = ChatVideoRangePolicy.FormatMark(range.End);
                 }
                 finally { settingMarks = false; }
                 ReviewMarks();
@@ -333,6 +349,7 @@ public sealed partial class ChatView
                 duration = player.PlaybackSession.NaturalDuration;
                 bool supported = ChatVideoRangePolicy.SupportsDuration(duration);
                 first.IsEnabled = last.IsEnabled = startField.IsEnabled = endField.IsEnabled = clipLength.IsEnabled = supported;
+                wholeVideo.IsEnabled = supported && StillInChat() && !GamingManager.Current.IsActive;
                 RefreshLengthButton();
                 frameField.IsEnabled = supported && canExportSource;
                 RefreshFrameButton();
@@ -350,7 +367,7 @@ public sealed partial class ChatView
                 duration = TimeSpan.Zero;
                 playing = null;
                 first.IsEnabled = last.IsEnabled = play.IsEnabled = startField.IsEnabled = endField.IsEnabled = false;
-                seekStart.IsEnabled = seekEnd.IsEnabled = removeAudio.IsEnabled = frameField.IsEnabled = false;
+                seekStart.IsEnabled = seekEnd.IsEnabled = removeAudio.IsEnabled = frameField.IsEnabled = wholeVideo.IsEnabled = false;
                 clipLength.IsEnabled = applyLength.IsEnabled = applyLengthToStart.IsEnabled = moveSelection.IsEnabled = moveSelectionEnd.IsEnabled = false;
                 dialog.IsPrimaryButtonEnabled = dialog.IsSecondaryButtonEnabled = false;
                 status.Text = T("This video could not be decoded locally.", "Non è stato possibile decodificare questo video in locale.");
@@ -482,7 +499,7 @@ public sealed partial class ChatView
                 try { player.Source = null; }
                 catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
                 first.IsEnabled = last.IsEnabled = play.IsEnabled = startField.IsEnabled = endField.IsEnabled = false;
-                seekStart.IsEnabled = seekEnd.IsEnabled = removeAudio.IsEnabled = frameField.IsEnabled = false;
+                seekStart.IsEnabled = seekEnd.IsEnabled = removeAudio.IsEnabled = frameField.IsEnabled = wholeVideo.IsEnabled = false;
                 clipLength.IsEnabled = applyLength.IsEnabled = applyLengthToStart.IsEnabled = moveSelection.IsEnabled = moveSelectionEnd.IsEnabled = false;
                 dialog.IsPrimaryButtonEnabled = dialog.IsSecondaryButtonEnabled = false;
                 if (!closed)
