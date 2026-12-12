@@ -133,6 +133,51 @@ public sealed class ComicReplyRoutingPresentationTests
         Assert.DoesNotContain("tok/s", detail, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("responsive", false, "Automatic profile: Responsive. Standard lane.")]
+    [InlineData("balanced", true, "Profilo automatico: Bilanciato. Corsia Standard.")]
+    [InlineData("max_intelligence", false, "Automatic profile: Max intelligence. Standard lane.")]
+    [InlineData("custom", true, "Profilo automatico: Personalizzato. Corsia Standard.")]
+    [InlineData("UNCENSORED", false, null)]
+    [InlineData(" BALANCED ", false, null)]
+    [InlineData(null, false, null)]
+    public void Exact_owned_reply_displays_only_closed_automatic_profile_evidence(string? profile, bool italian, string? expected)
+    {
+        // Deserialize the same optional receipt member used in Core responses and saved chat.
+        var receipt = System.Text.Json.JsonSerializer.Deserialize<ComicTextRoleReceipt>(
+            System.Text.Json.JsonSerializer.Serialize(new { RequestedRole = "reasoning", ResolvedRole = "standard",
+                UsedStandardFallback = true, AutomaticProfile = profile }))!;
+        var reply = ChatModelRouteInfo.FromComicReply("comic.gguf", true, "text-cuda", receipt);
+        string detail = ChatModelRouteExplanationBuilder.Build(reply, italian)[1].Value;
+        if (expected is not null)
+        {
+            Assert.Contains(expected, detail, StringComparison.Ordinal);
+            Assert.Contains(expected, AnsweringModelLabelFormatter.Format(reply, italian).TooltipText, StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.Contains("Profile and speed were not recorded.", detail, StringComparison.Ordinal);
+            Assert.DoesNotContain("Standard lane", detail, StringComparison.Ordinal);
+        }
+        Assert.DoesNotContain("tok/s", detail, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(false, "text-cuda", null)]
+    [InlineData(true, "text-cpu", null)]
+    [InlineData(true, "text-cuda", "reviewed_resident_standard")]
+    public void Unowned_incomplete_or_conflicting_evidence_does_not_explain_the_automatic_profile(
+        bool owned, string backend, string? selection)
+    {
+        var roles = new ComicTextRoleReceipt("reasoning", "standard", true);
+        roles = System.Text.Json.JsonSerializer.Deserialize<ComicTextRoleReceipt>(
+            """{"RequestedRole":"reasoning","ResolvedRole":"standard","UsedStandardFallback":true,"AutomaticProfile":"balanced"}""") ?? roles;
+        var reply = ChatModelRouteInfo.FromComicReply("comic.gguf", owned, backend, roles, selection);
+        string detail = ChatModelRouteExplanationBuilder.Build(reply)[1].Value;
+        Assert.DoesNotContain("Automatic profile:", detail, StringComparison.Ordinal);
+        Assert.DoesNotContain("Standard lane", detail, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Scope_guard_projects_latest_comic_before_any_ordinary_or_cached_receipt()
     {

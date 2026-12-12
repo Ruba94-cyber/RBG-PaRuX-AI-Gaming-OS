@@ -200,7 +200,7 @@ public sealed partial class ChatSession
                     result.TextSelection, result.TextRoleReceipt),
                 ComicTextRoles = result.TextRoleReceipt?.RequestedRole == (request.DiscussPanel is not null
                     || request.PanelRevision?.Field == ComicPanelField.Caption ? "standard" : "reasoning")
-                    ? ComicStoryResponse.VerifiedDisplayRoles(observedModel, result.RuntimeBackend, result.TextRoleReceipt)
+                    ? ComicStoryResponse.VerifiedDisplayRoles(observedModel, result.RuntimeBackend, result.TextRoleReceipt, result.TextSelection)
                     : null,
                 Locality = observedModel is null ? null : "local",
                 Content = updated is { } newDraft ? FormatComicDraft(newDraft, command.ReviseEnding, textOnlyNotice: narrativeNotice) : result.Reply!,

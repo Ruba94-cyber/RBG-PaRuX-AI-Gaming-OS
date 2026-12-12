@@ -134,9 +134,22 @@ namespace PaRuX.Services
                 string resolved = ComicRoleLabel(roles.ResolvedRole, italian);
                 string fallback = roles.UsedStandardFallback != true ? string.Empty
                     : italian ? " (ripiego sul ruolo Standard)" : " (Standard role fallback)";
+                string? profile = roles.AutomaticProfile switch
+                {
+                    AutoIntelligenceProfile.Responsive => italian ? "Reattivo" : "Responsive",
+                    AutoIntelligenceProfile.Balanced => italian ? "Bilanciato" : "Balanced",
+                    AutoIntelligenceProfile.MaxIntelligence => italian ? "Massima intelligenza" : "Max intelligence",
+                    AutoIntelligenceProfile.Custom => italian ? "Personalizzato" : "Custom",
+                    _ => null
+                };
+                string evidence = italian
+                    ? profile is null ? "Profilo e velocità non registrati."
+                        : $"Profilo automatico: {profile}. Corsia Standard. Velocità non registrata."
+                    : profile is null ? "Profile and speed were not recorded."
+                        : $"Automatic profile: {profile}. Standard lane. Speed was not recorded.";
                 return italian
-                    ? $"Modello locale registrato per questa risposta testuale (backend {backend}). Ruolo richiesto: {requested}; ruolo usato: {resolved}{fallback}. Profilo e velocità non registrati."
-                    : $"Local model recorded for this text reply ({backend} backend). Requested role: {requested}; used role: {resolved}{fallback}. Profile and speed were not recorded.";
+                    ? $"Modello locale registrato per questa risposta testuale (backend {backend}). Ruolo richiesto: {requested}; ruolo usato: {resolved}{fallback}. {evidence}"
+                    : $"Local model recorded for this text reply ({backend} backend). Requested role: {requested}; used role: {resolved}{fallback}. {evidence}";
             }
             if (backend is not null)
                 return italian

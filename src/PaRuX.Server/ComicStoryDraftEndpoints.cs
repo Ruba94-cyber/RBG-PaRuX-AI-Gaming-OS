@@ -123,7 +123,7 @@ internal static class ComicStoryDraftEndpoints
             TextSelection = reviewed is null ? null : ComicStoryResponse.VerifiedDisplaySelection(
                 output.ModelFile, backend, ComicStoryResponse.ReviewedResidentStandard),
             TextRoleReceipt = route is null ? null : ComicStoryResponse.VerifiedDisplayRoles(output.ModelFile, backend,
-                new(route.RequestedRole, route.ResolvedRole, output.UsedStandardFallback))
+                new(route.RequestedRole, route.ResolvedRole, output.UsedStandardFallback) { AutomaticProfile = profile })
         });
         if (discussion)
         {

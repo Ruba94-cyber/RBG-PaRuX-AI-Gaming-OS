@@ -21,7 +21,7 @@ namespace PaRuX.Services
         {
             IsComicReplyProjection = true,
             ComicTextRuntimeBackend = ownLocalReply ? ComicStoryResponse.VerifiedDisplayBackend(modelFile, backend) : null,
-            ComicTextRoles = ownLocalReply ? ComicStoryResponse.VerifiedDisplayRoles(modelFile, backend, roles) : null,
+            ComicTextRoles = ownLocalReply ? ComicStoryResponse.VerifiedDisplayRoles(modelFile, backend, roles, selection) : null,
             ComicTextSelection = ownLocalReply ? ComicStoryResponse.VerifiedDisplaySelection(modelFile, backend, selection, roles) : null,
             SelectedModel = ownLocalReply && ComicStoryResponse.IsDisplayModelFile(modelFile)
                 ? modelFile! : string.Empty

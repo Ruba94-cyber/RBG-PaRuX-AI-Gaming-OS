@@ -298,6 +298,10 @@ public sealed record ComicStoryRequest(string RequestId, string Subject, int Pan
 /// <summary>Display-only role evidence for an admitted comic text stage, not lane or model authority.</summary>
 public sealed record ComicTextRoleReceipt(string RequestedRole, string ResolvedRole, bool? UsedStandardFallback)
 {
+    /// <summary>Observed Automatic settings profile, not a lane grant or performance measurement.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? AutomaticProfile { get; init; }
+
     public bool IsValid() => RequestedRole is "reasoning" or "standard"
         && ResolvedRole is "standard" or "reasoning" or "coding" or "fast"
         && UsedStandardFallback is not null
@@ -326,8 +330,15 @@ public sealed record ComicStoryResponse(string RequestId, ComicStoryDraft? Draft
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public ComicTextRoleReceipt? TextRoleReceipt { get; init; }
 
-    public static ComicTextRoleReceipt? VerifiedDisplayRoles(string? modelFile, string? backend, ComicTextRoleReceipt? receipt)
-        => VerifiedDisplayBackend(modelFile, backend) is not null && receipt?.IsValid() == true ? receipt : null;
+    public static ComicTextRoleReceipt? VerifiedDisplayRoles(string? modelFile, string? backend, ComicTextRoleReceipt? receipt,
+        string? selection = null)
+    {
+        if (VerifiedDisplayBackend(modelFile, backend) is null || receipt?.IsValid() != true) return null;
+        return receipt.AutomaticProfile is null || (selection is null
+            && receipt.AutomaticProfile is (AutoIntelligenceProfile.Responsive or AutoIntelligenceProfile.Balanced
+                or AutoIntelligenceProfile.MaxIntelligence or AutoIntelligenceProfile.Custom))
+            ? receipt : receipt with { AutomaticProfile = null };
+    }
 
     public const string ReviewedResidentStandard = "reviewed_resident_standard";
 
