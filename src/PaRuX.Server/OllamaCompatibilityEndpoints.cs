@@ -1020,8 +1020,15 @@ public static class OllamaCompatibilityEndpoints
         CopyNumber(options, request, "top_p", "top_p");
         CopyPenalty(options, request, "frequency_penalty");
         CopyPenalty(options, request, "presence_penalty");
-        CopyInteger(options, request, "seed", "seed", allowZero: true);
-        CopyInteger(options, request, "num_predict", "max_tokens", allowZero: false);
+        // Ollama and llama-server both use -1 for a random seed. Keep it
+        // explicit instead of relying on the provider's configured seed default.
+        if (options["seed"] is JsonNode seedNode)
+        {
+            if (seedNode is not JsonValue seedValue || !seedValue.TryGetValue(out int seed) || seed < -1)
+                throw new OllamaCompatibilityException("options.seed must be -1 or a non-negative integer");
+            request["seed"] = seed;
+        }
+        CopyPositiveInteger(options, request, "num_predict", "max_tokens");
 
         if (options["stop"] is JsonNode stop)
         {
@@ -1052,11 +1059,11 @@ public static class OllamaCompatibilityEndpoints
         request[name] = number;
     }
 
-    private static void CopyInteger(JsonObject source, JsonObject destination, string sourceName, string destinationName, bool allowZero)
+    private static void CopyPositiveInteger(JsonObject source, JsonObject destination, string sourceName, string destinationName)
     {
         if (source[sourceName] == null) return;
-        if (source[sourceName] is not JsonValue value || !value.TryGetValue(out int number) || (allowZero ? number < 0 : number <= 0))
-            throw new OllamaCompatibilityException("options." + sourceName + (allowZero ? " must be a non-negative integer" : " must be a positive integer"));
+        if (source[sourceName] is not JsonValue value || !value.TryGetValue(out int number) || number <= 0)
+            throw new OllamaCompatibilityException("options." + sourceName + " must be a positive integer");
         destination[destinationName] = number;
     }
 

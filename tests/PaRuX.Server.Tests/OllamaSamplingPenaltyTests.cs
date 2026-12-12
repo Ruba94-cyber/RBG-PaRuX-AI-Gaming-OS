@@ -58,6 +58,44 @@ public sealed class OllamaSamplingPenaltyTests
         Assert.False(capability.GetProperty("chat").GetProperty("keep_alive").GetBoolean());
     }
 
+    [Theory]
+    [InlineData(false, -1, false)]
+    [InlineData(true, -1, true)]
+    [InlineData(false, 0, true)]
+    [InlineData(true, 42, false)]
+    [InlineData(false, int.MaxValue, false)]
+    public void Native_seed_preserves_random_sentinel_and_deterministic_integers(bool generate, int seed, bool stream)
+    {
+        string body = Body(JsonSerializer.Serialize(new { seed, num_predict = 12 }), generate);
+        body = body.Insert(1, stream ? "\"stream\":true," : "\"stream\":false,");
+        using var request = JsonDocument.Parse(OllamaCompatibilityEndpoints.ToOpenAiRequest(body, "local-model", generate));
+        Assert.Equal(seed, request.RootElement.GetProperty("seed").GetInt32());
+        Assert.Equal(12, request.RootElement.GetProperty("max_tokens").GetInt32());
+        Assert.False(request.RootElement.GetProperty("stream").GetBoolean()); // Dispatch sets streaming separately.
+    }
+
+    [Theory]
+    [InlineData("-2")]
+    [InlineData("2147483648")]
+    [InlineData("-1.25")]
+    [InlineData("\"-1\"")]
+    [InlineData("true")]
+    public void Invalid_native_seed_is_rejected_without_coercion(string seed)
+    {
+        string body = Body($$"""{"seed":{{seed}}}""", generate: false);
+        var error = Assert.ThrowsAny<Exception>(() =>
+            OllamaCompatibilityEndpoints.ToOpenAiRequest(body, "local-model", generate: false));
+        Assert.Contains("options.seed", error.Message);
+    }
+
+    [Fact]
+    public void Null_native_seed_does_not_override_provider_default()
+    {
+        using var request = JsonDocument.Parse(OllamaCompatibilityEndpoints.ToOpenAiRequest(
+            Body("""{"seed":null}""", generate: true), "local-model", generate: true));
+        Assert.False(request.RootElement.TryGetProperty("seed", out _));
+    }
+
     private static string Body(string options, bool generate) => generate
         ? $$"""{"prompt":"A greeting","options":{{options}}}"""
         : $$"""{"messages":[{"role":"user","content":"A greeting"}],"options":{{options}}}""";
