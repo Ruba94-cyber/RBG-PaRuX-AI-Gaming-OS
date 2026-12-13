@@ -861,14 +861,15 @@ namespace PaRuX.Views
                 {
                     DiscoverSpeedObservation observation = response.Observation!;
                     string speed = ModelDiscoverPolicy.SpeedText(observation.DecodeTokensPerSecond, true, StartItalian);
-                    card.SpeedStatus = speed + " · " + T("Fixed chat test, measured ", "Test chat fisso, misurato il ")
-                        + observation.RecordedUtc.ToLocalTime().ToString("g")
-                        + T("; checked ", "; verificato il ") + observation.VerifiedUtc!.Value.ToLocalTime().ToString("g");
+                    card.SpeedStatus = speed + " · " + ModelDiscoverPolicy.SpeedEvidenceDatesText(
+                        observation.RecordedUtc, observation.VerifiedUtc!.Value, StartItalian);
                 }
                 else if (ModelDiscoverPolicy.IsCensoredSpeedFor(target, response, requestedUtc, receivedUtc))
                 {
                     card.SpeedStatus = T("The latest matching fixed chat test reached the answer limit. No comparable speed is shown.",
-                        "L’ultimo test chat fisso corrispondente ha raggiunto il limite della risposta. Nessuna velocità comparabile disponibile.");
+                        "L’ultimo test chat fisso corrispondente ha raggiunto il limite della risposta. Nessuna velocità comparabile disponibile.")
+                        + " · " + ModelDiscoverPolicy.SpeedEvidenceDatesText(response.Observation!.RecordedUtc,
+                            response.Observation.VerifiedUtc!.Value, StartItalian);
                 }
                 else
                 {

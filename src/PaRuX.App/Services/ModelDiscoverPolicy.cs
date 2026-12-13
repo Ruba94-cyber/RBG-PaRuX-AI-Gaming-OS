@@ -633,9 +633,20 @@ public static class ModelDiscoverPolicy
     {
         if (!measured || tokensPerSecond is not double v || !double.IsFinite(v) || v <= 0)
             return italian ? "Nessuna velocità verificata per questo file su questo PC" : "No verified speed for this file on this PC";
-        string number = v >= 100 ? Math.Round(v).ToString("0", CultureInfo.InvariantCulture)
-            : v.ToString("0.0", CultureInfo.InvariantCulture);
-        return number + (italian ? " token/s misurati su questo PC" : " tokens/s measured on this PC");
+        CultureInfo culture = CultureInfo.GetCultureInfo(italian ? "it-IT" : "en-US");
+        string number = v.ToString("G4", culture);
+        return (italian ? "Velocità di generazione: " : "Decode speed: ")
+            + number + (italian ? " token/s misurati su questo PC" : " tokens/s measured on this PC");
+    }
+
+    // Only call for an observation that passed the matching file, workload and clock checks.
+    public static string SpeedEvidenceDatesText(DateTime recordedUtc, DateTime verifiedUtc, bool italian)
+    {
+        CultureInfo culture = CultureInfo.GetCultureInfo(italian ? "it-IT" : "en-US");
+        string stamp = recordedUtc.ToString("g", culture) + " UTC";
+        string check = verifiedUtc.ToString("g", culture) + " UTC";
+        return italian ? "Test chat fisso, misurato il " + stamp + "; verificato il " + check
+            : "Fixed chat test, measured " + stamp + "; checked " + check;
     }
 
     public static string ConfidenceLabel(string? confidence, bool italian) => (confidence ?? string.Empty).ToLowerInvariant() switch
