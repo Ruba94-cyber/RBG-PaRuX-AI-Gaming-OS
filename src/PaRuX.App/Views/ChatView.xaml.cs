@@ -1608,6 +1608,11 @@ namespace PaRuX.Views
                 copyBrief.Click += async (_, _) => await ShowComicBriefAsync(message);
                 actions.Children.Add(copyBrief);
 
+                Button copyToScene = BuildActionButton("\uE8C8", T("Use a panel description in the storyboard", "Usa la descrizione di una vignetta nello storyboard"));
+                AutomationProperties.SetAutomationId(copyToScene, "Chat_Comic_CopyDescriptionToScene");
+                copyToScene.Click += async (_, _) => await ShowComicStoryboardCopyAsync(message);
+                actions.Children.Add(copyToScene);
+
                 if (LocalStoryboardRenderArchive.IsCanonicalId(message.CharacterStoryPromptEditId))
                 {
                     Button restore = BuildActionButton("\uE7A7", T("Restore previous draft text", "Ripristina il testo della bozza precedente"));

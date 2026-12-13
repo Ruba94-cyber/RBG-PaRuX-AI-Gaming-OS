@@ -1,0 +1,103 @@
+using System;
+using System.Linq;
+using PaRuX.Contracts;
+using PaRuX.Models;
+using static PaRuX.Services.ChatCharacterReferencePolicy;
+
+namespace PaRuX.Services;
+
+public sealed partial class ChatSession
+{
+    internal sealed record ComicStoryboardSelection(Conversation Owner, ChatMessage DraftMessage, ComicDiscussionMode Comic,
+        ComicStoryDraft Draft, Storyboard Board, ChatMessage PinEvent, string PinEventId, int? PinIndex,
+        string AttachmentId, string Name, string Path, string MediaType, long Size, string Digest);
+
+    internal ComicStoryboardSelection? PrepareComicStoryboardCopy(ChatMessage message)
+    {
+        lock (_persistGate)
+        {
+            var owner = Conversation;
+            if (_comicDiscussion is not null || CaptureComicDraft(message) is not { } comic
+                || message.ComicStory is not { } draft || ReadStoryboard(owner) is not { Scenes.Count: > 0 } board
+                || CurrentComicPin(owner) is not { MessageId: { } pinEventId } pinEvent)
+                return null;
+            var (pin, digest) = ChooseEditSource(owner, null, CharacterImageLimit);
+            if (pin is null || digest is null || !IsManagedCharacterImage(pin)
+                || !ComicStoryboardBridge.ShareCurrentPin(owner, message, pinEvent, board, pin.Id, digest)
+                || AdmitIdleStoryboardChange(owner, board, pin, digest, HistoryStore.ReadStoryRenderResume(owner))
+                    != StoryboardChangeAdmission.Allowed) return null;
+
+            return new(owner, message, comic, draft with { Panels = draft.Panels.ToArray() },
+                board with { Scenes = board.Scenes.ToArray() }, pinEvent, pinEventId, pinEvent.CharacterReferenceIndex, pin.Id, pin.FileName, pin.LocalPath, pin.MediaType, pin.SizeBytes, digest);
+        }
+    }
+
+    internal bool SaveComicStoryboardCopy(ComicStoryboardSelection selection, ComicStoryboardBridge.Review review,
+        Func<bool> stillCurrent)
+    {
+        var owner = selection.Owner;
+        ChatMessage edit, notice;
+        lock (_persistGate)
+        {
+            if (!stillCurrent() || !ReferenceEquals(owner, Conversation) || _comicDiscussion is not null
+                || CaptureComicDraft(selection.DraftMessage, selection.Comic) is null
+                || selection.DraftMessage.ComicStory is not { } draft
+                || ComicStoryboardBridge.Select(draft, selection.Board, review.PanelNumber, review.SceneNumber) != review
+                || !ComicStoryboardBridge.MatchesBoard(selection.Board, ReadStoryboard(owner))
+                || !ReferenceEquals(selection.PinEvent, CurrentComicPin(owner))
+                || selection.PinEvent.MessageId != selection.PinEventId
+                || selection.PinEvent.CharacterReferenceIndex != selection.PinIndex) return false;
+
+            var (pin, digest) = ChooseEditSource(owner, null, CharacterImageLimit);
+            if (pin is null || pin.Id != selection.AttachmentId
+                || pin.FileName != selection.Name || pin.LocalPath != selection.Path || pin.MediaType != selection.MediaType
+                || pin.SizeBytes != selection.Size || digest != selection.Digest || !IsManagedCharacterImage(pin)
+                || !ComicStoryboardBridge.ShareCurrentPin(owner, selection.DraftMessage, selection.PinEvent,
+                    selection.Board, selection.AttachmentId, selection.Digest))
+                return false;
+
+            var command = new StoryCommand("edit-still", review.Panel.ImagePrompt, review.SceneNumber);
+            var (admission, fields) = PrepareScenePromptChange(owner, selection.Board, command, pin, digest,
+                HistoryStore.ReadStoryRenderResume(owner));
+            if (admission != SceneDuplicateAdmission.Allowed || fields is null || !ReferenceEquals(owner, Conversation)
+                || owner.IsIncognito || IsBusy || _characterIntake || GamingManager.Current.IsActive || !stillCurrent()) return false;
+
+            edit = new ChatMessage
+            {
+                Role = "user", MessageId = Guid.NewGuid().ToString("N"), Content = fields,
+                CharacterReferenceAction = StoryEdit, CharacterReferenceOwnerId = owner.Id,
+                CharacterStorySceneId = review.Scene.Id, CharacterStoryScopeId = selection.Board.ScopeId
+                // No parent still or media fields: the new scene cannot inherit any old output.
+            };
+            notice = new ChatMessage
+            {
+                Role = "assistant", CharacterReferenceAction = StorySummary, CharacterReferenceOwnerId = owner.Id,
+                Content = T(
+                    $"Copied panel {review.PanelNumber}'s image description into scene {review.SceneNumber}. Its title and motion were kept. No media was copied or created. Say “Undo the last storyboard prompt edit” to restore the previous prompt.",
+                    $"Copiata la descrizione della vignetta {review.PanelNumber} nella scena {review.SceneNumber}. Titolo e movimento sono invariati. Nessun media copiato o creato. Scrivi «Annulla l’ultima modifica dei prompt dello storyboard» per ripristinare la descrizione.")
+            };
+            owner.Messages.Add(edit);
+            bool saved = false;
+            try
+            {
+                if (!ComicStoryboardBridge.MatchesBoard(ComicStoryboardBridge.ExpectedAfterCopy(selection.Board, review,
+                        edit.MessageId!), ReadStoryboard(owner)) || !stillCurrent()) return false;
+                owner.Messages.Add(notice);
+                saved = HistoryStore.Save(owner, localCheckpoint: true);
+            }
+            finally
+            {
+                if (!saved) { owner.Messages.Remove(notice); owner.Messages.Remove(edit); }
+            }
+            if (!saved) return false;
+        }
+
+        try
+        {
+            if (ReferenceEquals(owner, Conversation)) MessageAdded?.Invoke(edit);
+            if (ReferenceEquals(owner, Conversation)) MessageAdded?.Invoke(notice);
+        }
+        catch (Exception) { } // View observers do not roll back a committed local change.
+        return true;
+    }
+}
