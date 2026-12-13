@@ -62,9 +62,18 @@ internal sealed class ComicPanelRenderCoordinator
             if (panels.Length is < 1 or > MaximumPanels ||
                 panels.Select(i => i.Panel.PanelId).Distinct(StringComparer.Ordinal).Count() != panels.Length ||
                 panels.Select(i => i.State.JobId).OfType<string>().GroupBy(id => id).Any(group => group.Count() > 1) ||
+                panels.Select(i => i.State.AttemptId).OfType<string>().GroupBy(id => id).Any(group => group.Count() > 1) ||
                 panels.Where((item, index) => !ValidPanel(item, index + 1) || (item.State.Phase != ComicPanelPhase.NotStarted && item.State.Reference != reference)).Any())
                 return ComicPanelRunResult.Invalid;
             var knownJobs = new HashSet<string>(panels.Select(i => i.State.JobId).OfType<string>(), StringComparer.Ordinal);
+            // One attachment ID can belong to only one panel output. A reference is
+            // an input, never a reusable output receipt, even for an edit.
+            var occupiedAttachments = new HashSet<string>(StringComparer.Ordinal);
+            if (reference is not null) occupiedAttachments.Add(reference.AttachmentId);
+            foreach (ComicPanelItem item in panels)
+                if (item.State.Asset is { } asset && !occupiedAttachments.Add(asset.AttachmentId))
+                    return ComicPanelRunResult.Invalid;
+
             string expectedKind = reference is null ? "image" : "edit";
 
             foreach (ComicPanelItem item in panels)
@@ -130,7 +139,8 @@ internal sealed class ComicPanelRenderCoordinator
                         return await MarkUnconfirmed(scope, item.Panel, state, port, ct).ConfigureAwait(false);
                     ComicPanelState? next = observation.Phase switch
                     {
-                        ComicPanelRemotePhase.Completed when ValidAsset(observation.Asset) =>
+                        ComicPanelRemotePhase.Completed when ValidAsset(observation.Asset) &&
+                            occupiedAttachments.Add(observation.Asset!.AttachmentId) =>
                             state with { Phase = ComicPanelPhase.Completed, Asset = observation.Asset },
                         ComicPanelRemotePhase.Failed when observation.Asset is null =>
                             state with { Phase = ComicPanelPhase.Failed },

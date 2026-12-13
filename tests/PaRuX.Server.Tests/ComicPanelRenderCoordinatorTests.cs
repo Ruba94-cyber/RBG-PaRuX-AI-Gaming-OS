@@ -98,6 +98,46 @@ public sealed class ComicPanelRenderCoordinatorTests
         Assert.Equal(new[] { "1:Submitting", "1:POST", "1:Accepted", "1:GET", "1:Unconfirmed" }, port.Events);
     }
 
+    [Fact]
+    public async Task Reopened_panels_cannot_claim_the_same_attempt_even_with_distinct_jobs()
+    {
+        var port = new FakePort();
+        string attempt = Guid.NewGuid().ToString("N");
+        for (int i = 0; i < 2; i++)
+            port.Items[i] = port.Items[i] with { State = new(ComicPanelPhase.Accepted,
+                attempt, port.Items[i].Panel.PanelId) };
+        Assert.Equal(ComicPanelRunResult.Invalid, await Run(port, review: true));
+        Assert.Empty(port.Events);
+    }
+
+    [Fact]
+    public async Task Reopened_completed_panels_cannot_share_one_attachment()
+    {
+        var port = new FakePort();
+        for (int i = 0; i < 2; i++)
+            port.Items[i] = port.Items[i] with { State = new(ComicPanelPhase.Completed,
+                Guid.NewGuid().ToString("N"), port.Items[i].Panel.PanelId,
+                new("same-output", new string('a', 64), 100, "image/png")) };
+        Assert.Equal(ComicPanelRunResult.Invalid, await Run(port));
+        Assert.Empty(port.Events);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_new_observation_cannot_return_the_reference_or_reuse_another_panels_attachment(bool referenceAlias)
+    {
+        var port = new FakePort { OverrideSecondAttachment = "attachment-1" };
+        ComicPanelReference? reference = referenceAlias
+            ? new("chat", "attachment-1", new string('a', 64)) : null;
+        Assert.Equal(ComicPanelRunResult.NeedsReview, await Run(port, reference: reference));
+        int target = referenceAlias ? 0 : 1;
+        Assert.Equal(ComicPanelPhase.Unconfirmed, port.Items[target].State.Phase);
+        Assert.Null(port.Items[target].State.Asset);
+        Assert.Equal(ComicPanelPhase.NotStarted, port.Items[target + 1].State.Phase);
+        Assert.DoesNotContain($"{target + 1}:Completed", port.Events);
+    }
+
     private static Task<ComicPanelRunResult> Run(FakePort port, bool review = false, CancellationToken ct = default,
         ComicPanelReference? reference = null) =>
         new ComicPanelRenderCoordinator().RunAsync(Scope, port.Items.ToArray(), reference, port, review, ct);
@@ -112,6 +152,7 @@ public sealed class ComicPanelRenderCoordinatorTests
         internal CancellationTokenSource? CancelDuringSecond;
         internal bool AllowCommit = true;
         internal ComicPanelRequest? LastRequest;
+        internal string? OverrideSecondAttachment;
         public bool IsCurrent(ComicPanelScope scope) => scope == Scope;
         public Task<bool> CommitAsync(ComicPanelScope scope, ComicPanelPlan panel, ComicPanelState expected,
             ComicPanelState replacement, CancellationToken ct)
@@ -140,7 +181,8 @@ public sealed class ComicPanelRenderCoordinatorTests
             }
             if (request.Panel.Number == WrongObservationPanel) job = job with { Id = Guid.NewGuid().ToString("N") };
             return Task.FromResult<ComicPanelObservation?>(new(job, ComicPanelRemotePhase.Completed,
-                new("attachment-" + request.Panel.Number, new string('a', 64), 100, "image/png")));
+                new(request.Panel.Number == 2 && OverrideSecondAttachment is { } alias ? alias : "attachment-" + request.Panel.Number,
+                    new string('a', 64), 100, "image/png")));
         }
         public Task CancelOwnedAsync(ComicPanelRequest request, ComicPanelJob job, CancellationToken ct)
         {
