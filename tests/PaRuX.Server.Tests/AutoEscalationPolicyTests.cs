@@ -174,6 +174,61 @@ public sealed class AutoEscalationPolicyTests
     }
 
     [Theory]
+    [InlineData(0L, 3L)]
+    [InlineData(14L, 0L)]
+    [InlineData(-1L, 3L)]
+    public void A_gpu_resident_is_not_replaced_when_model_file_sizes_cannot_be_compared(long candidateGb, long residentGb)
+    {
+        CandidateEvidenceDto loaded = Model("resident.gguf", 0.40, residentGb, loaded: true);
+        CandidateEvidenceDto big = Model("challenger.gguf", 0.99, candidateGb, loaded: false, need: 6_000, available: 24_000);
+
+        var route = Route(AutoIntelligenceProfile.MaxIntelligence, false, loaded, big);
+
+        Assert.Same(loaded, route.Selected);
+        Assert.Contains("cannot compare unobserved model file sizes", route.Reason);
+    }
+
+    [Theory]
+    [InlineData(null, 24_000d)]
+    [InlineData(6_000d, null)]
+    [InlineData(6_000d, double.PositiveInfinity)]
+    [InlineData(double.NaN, 24_000d)]
+    [InlineData(-1d, 24_000d)]
+    [InlineData(0d, 24_000d)]
+    public void A_larger_replacement_cannot_use_partial_or_invalid_memory_figures(double? need, double? available)
+    {
+        CandidateEvidenceDto loaded = Model("resident.gguf", 0.40, 3, loaded: true);
+        CandidateEvidenceDto big = Model("challenger.gguf", 0.99, 14, loaded: false, need: need, available: available);
+
+        var route = Route(AutoIntelligenceProfile.MaxIntelligence, false, loaded, big);
+
+        Assert.Same(loaded, route.Selected);
+        Assert.Contains("memory fit is unconfirmed or invalid", route.Reason);
+    }
+
+    [Fact]
+    public void A_larger_replacement_without_live_fit_does_not_displace_a_gpu_resident()
+    {
+        CandidateEvidenceDto loaded = Model("resident.gguf", 0.40, 3, loaded: true);
+        CandidateEvidenceDto big = Model("challenger.gguf", 0.99, 14, loaded: false);
+        big.HardwareCompatible = null;
+
+        var route = Route(AutoIntelligenceProfile.MaxIntelligence, false, loaded, big);
+
+        Assert.Same(loaded, route.Selected);
+        Assert.Contains("memory fit is unconfirmed or invalid", route.Reason);
+    }
+
+    [Fact]
+    public void Known_smaller_replacements_keep_the_existing_rank_on_a_gpu_host()
+    {
+        CandidateEvidenceDto loaded = Model("resident.gguf", 0.40, 14, loaded: true);
+        CandidateEvidenceDto smaller = Model("smaller.gguf", 0.99, 8, loaded: false);
+
+        Assert.Same(smaller, Route(AutoIntelligenceProfile.MaxIntelligence, false, loaded, smaller).Selected);
+    }
+
+    [Theory]
     [InlineData(RouteMode.Auto, true)]
     [InlineData(RouteMode.Manual, false)]
     [InlineData(RouteMode.Quality, false)]

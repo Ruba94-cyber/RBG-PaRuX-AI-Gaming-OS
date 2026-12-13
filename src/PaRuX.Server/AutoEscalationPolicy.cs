@@ -11,8 +11,9 @@ namespace PaRuX.Server;
 ///
 /// Rules, in order. An escalation target is an unloaded candidate that needs more memory than the loaded one.
 /// 1. Corporate or CPU-only hosts never escalate: a swap there costs a long CPU load and extra RAM for little gain.
-/// 2. A target whose estimated need exceeds the memory budget (with headroom) is dropped. The estimate is the router's
-///    existing hardware-fit estimate; the live admission check at load time stays the final authority.
+/// 2. Do not replace a resident if either file size is unobserved. A larger target with unconfirmed fit,
+///    malformed or incomplete memory figures, or need above the budget with headroom is also dropped.
+///    The live admission check at load time stays the final authority.
 /// 3. Staying wins when the loaded model is within <see cref="MarginalGain"/> of the best remaining candidate, unless the
 ///    user chose the Max intelligence or Custom auto profile (those mean "pay for quality").
 /// Every narrowing is reported in a sentence that the router appends to the decision's selection reason.
@@ -76,12 +77,28 @@ public static class AutoEscalationPolicy
             return new Outcome(pool, loaded, notes);
         }
 
+        if (pool.RemoveAll(c => !SamePath(c, loaded) && (c.SizeBytes <= 0 || loaded.SizeBytes <= 0)) > 0)
+            notes.Add("Kept " + loaded.FileName + " eligible: cannot compare unobserved model file sizes.");
+
         List<CandidateEvidenceDto> targets = pool.Where(c => !SamePath(c, loaded) && IsEscalation(c, loaded)).ToList();
-        if (targets.Count == 0) return new Outcome(candidates, loaded, notes);
+        if (targets.Count == 0) return new Outcome(pool, loaded, notes);
 
         foreach (CandidateEvidenceDto target in targets)
         {
-            if (target.EstimatedNeededMib is { } need && target.AvailableMib is { } have && need > have * MemoryHeadroom)
+            double? needed = target.EstimatedNeededMib;
+            double? available = target.AvailableMib;
+            if (target.HardwareCompatible != true || needed.HasValue != available.HasValue
+                || (needed is { } n && (!double.IsFinite(n) || n <= 0))
+                || (available is { } a && (!double.IsFinite(a) || a < 0)))
+            {
+                pool.Remove(target);
+                notes.Add("Skipped " + target.FileName + ": larger-model memory fit is unconfirmed or invalid.");
+                continue;
+            }
+
+            // Keep the existing confirmed-fit-only path if the estimate provider omits
+            // both figures; the live loader still checks the exact launch.
+            if (needed is { } need && available is { } have && need > have * MemoryHeadroom)
             {
                 pool.Remove(target);
                 notes.Add("Skipped " + target.FileName + ": needs about " + need.ToString("0") + " MiB, only "
