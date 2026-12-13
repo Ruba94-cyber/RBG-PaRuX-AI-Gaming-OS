@@ -17,6 +17,8 @@ namespace PaRuX.Services;
 public sealed class ConsoleRawPadNavigator : IDisposable
 {
     private const int ScanEveryTicks = 60;
+    // Match the existing Windows setup inventory bound, even for an injected source.
+    private const int MaximumRawScanCandidates = 16;
 
     private readonly Func<bool> _gameActive;
     private readonly Func<IReadOnlyList<RawGamepadDeviceInfo>> _list;
@@ -224,29 +226,71 @@ public sealed class ConsoleRawPadNavigator : IDisposable
 
     private void TryConnect()
     {
-        RawGamepadDeviceInfo? pick = null;
-        try
-        {
-            // Xbox-family pads are read through XInput above; only non-XInput raw pads reach this path.
-            pick = _list().FirstOrDefault(d => !PadMappingPresets.IsXInputFamily(d.VendorId, d.ProductId));
-        }
-        catch (Exception) { }
-        if (pick is null) return;
+        if (_source is not null || _winUiKeysSeen || SafeGameActive() || _xinputConnected.Any(c => c))
+            return;
 
-        var (mapping, source) = _resolveMapping(pick);
-        if (mapping is null || mapping.Validate() is not null)
+        RawGamepadDeviceInfo[] snapshot;
+        try { snapshot = _list().Take(MaximumRawScanCandidates).ToArray(); }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { return; }
+
+        var identities = new HashSet<string>(StringComparer.Ordinal);
+        var duplicate = new HashSet<string>(StringComparer.Ordinal);
+        foreach (RawGamepadDeviceInfo device in snapshot)
+            if (device is not null && !string.IsNullOrWhiteSpace(device.Id) && !identities.Add(device.Id))
+                duplicate.Add(device.Id);
+
+        bool mappedCandidate = false, refusedMapping = false, readFault = false;
+        foreach (RawGamepadDeviceInfo pick in snapshot)
         {
-            Log.Write($"ConsoleRawPad: found {Describe(pick)} but no usable mapping ({source}); not polling it.");
-            _ticksToScan = ScanEveryTicks * 10; // do not spam the log every second
+            // Read only one raw device, but do not let an unmapped, busy,
+            // or disconnected sibling starve an otherwise eligible one.
+            if (pick is null || string.IsNullOrWhiteSpace(pick.Id) || duplicate.Contains(pick.Id)
+                || PadMappingPresets.IsXInputFamily(pick.VendorId, pick.ProductId))
+                continue;
+            if (_winUiKeysSeen || SafeGameActive()) return;
+
+            PadMapping? mapping;
+            string source;
+            IRawGamepadSource? opened;
+            try
+            {
+                (mapping, source) = _resolveMapping(pick);
+                if (mapping is null || mapping.Validate() is not null)
+                {
+                    refusedMapping = true;
+                    continue;
+                }
+
+                mappedCandidate = true;
+                if (_winUiKeysSeen || SafeGameActive()) return;
+                opened = _open(pick.Id);
+                if (opened is null || !string.Equals(opened.DeviceId, pick.Id, StringComparison.Ordinal)) continue;
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                // Do not starve a healthy sibling; if nobody can be opened,
+                // preserve the existing backoff for a throwing reader.
+                readFault = true;
+                continue;
+            }
+
+            if (_winUiKeysSeen || SafeGameActive()) return;
+            _mapping = mapping;
+            _source = opened;
+            _translator.Reset();
+            Log.Write($"ConsoleRawPad: navigating with {Describe(pick)}; mapping source: {source}.");
             return;
         }
-        IRawGamepadSource? opened = _open(pick.Id);
-        if (opened is null) return;
 
-        _mapping = mapping;
-        _source = opened;
-        _translator.Reset();
-        Log.Write($"ConsoleRawPad: navigating with {Describe(pick)}; mapping source: {source}.");
+        if (readFault)
+        {
+            _ticksToScan = ScanEveryTicks * 30;
+        }
+        else if (refusedMapping && !mappedCandidate)
+        {
+            Log.Write("ConsoleRawPad: no usable mapping in the observed raw controller list.");
+            _ticksToScan = ScanEveryTicks * 10; // retain the unmapped-list backoff
+        }
     }
 
     private void PollXInputSlots()

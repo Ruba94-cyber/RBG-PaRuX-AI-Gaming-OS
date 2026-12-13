@@ -22,6 +22,27 @@ public sealed class RawPadEdgeTranslatorTests
         e.Where(x => !x.IsAccept).Select(x => x.Action).ToArray();
 
     [Fact]
+    public void Console_raw_admission_walks_the_bounded_inventory_without_changing_xinput_precedence()
+    {
+        const string relative = "src/PaRuX.App/Services/ConsoleRawPadNavigator.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        string poll = view[view.IndexOf("internal void Poll()", StringComparison.Ordinal)
+            ..view.IndexOf("private void TryConnect()", StringComparison.Ordinal)];
+        string connect = view[view.IndexOf("private void TryConnect()", StringComparison.Ordinal)
+            ..view.IndexOf("private void PollXInputSlots()", StringComparison.Ordinal)];
+        int xinput = poll.IndexOf("PollXInputSlots();", StringComparison.Ordinal);
+        Assert.True(xinput >= 0 && xinput < poll.IndexOf("TryConnect();", StringComparison.Ordinal));
+        Assert.Contains("_list().Take(MaximumRawScanCandidates)", connect);
+        Assert.Contains("duplicate.Contains(pick.Id)", connect);
+        Assert.Contains("opened.DeviceId, pick.Id, StringComparison.Ordinal", connect);
+        Assert.Contains("_translator.Reset();", connect);
+        Assert.DoesNotContain("FirstOrDefault(", connect);
+    }
+
+    [Fact]
     public void FirstFrameIsOnlyABaseline()
     {
         var t = new RawPadEdgeTranslator();
