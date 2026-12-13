@@ -53,10 +53,15 @@ internal static class ComicStoryDraftEndpoints
         using IDisposable? operation = Operations.TryBegin(Guid.ParseExact(requestId, "N"));
         if (operation is null) return Refuse(ComicRoutingRefusal.OperationNotFresh);
 
+        // Take this witness before the worker awaits an inference lease. An exact filename
+        // does not make a later process launched for that file the launch admitted here.
+        TextLaunchBinding? reviewedLaunch = reviewed is null ? null : LocalAiProcessManager.GetVerifiedTextLaunchBinding();
         bool ReviewedIsCurrent() => laneWrites.IsCurrent(lane)
+            && reviewedLaunch is not null
             && reviewed is not null
             && TextProfileWriteFence.ReadTextLane(LocalAiPaths.TextProfileFile) == TextProfileWriteFence.TextLane.Standard
             && ReferenceEquals(reviewed, ChatRoutingPreferenceStore.ObserveReviewedLocalSelection(ct: context.RequestAborted))
+            && ReferenceEquals(reviewedLaunch, LocalAiProcessManager.GetVerifiedTextLaunchBinding())
             && laneWrites.IsCurrent(lane);
         bool AutomaticIsCurrent() => laneWrites.IsCurrent(lane)
             && ReadStandardAutomaticProfile(out _) == profile && laneWrites.IsCurrent(lane);
@@ -95,9 +100,13 @@ internal static class ComicStoryDraftEndpoints
         GoalResearchStageOutput? output;
         if (reviewed is not null)
         {
-            output = await worker.RunReviewedComicTextAsync(stage, reviewed, request.Subject, instruction, prompt,
-                ReviewedIsCurrent, context.RequestAborted, draftPanelCount);
-            if (!ReviewedIsCurrent()) return Refuse(ComicRoutingRefusal.RoutingChanged);
+            output = null;
+            if (reviewedLaunch is not null)
+            {
+                output = await worker.RunReviewedComicTextAsync(stage, reviewed, request.Subject, instruction, prompt,
+                    ReviewedIsCurrent, context.RequestAborted, draftPanelCount);
+                if (!ReviewedIsCurrent()) return Refuse(ComicRoutingRefusal.RoutingChanged);
+            }
         }
         else
         {

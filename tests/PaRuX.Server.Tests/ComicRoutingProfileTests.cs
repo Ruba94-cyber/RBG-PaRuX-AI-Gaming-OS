@@ -209,6 +209,9 @@ public sealed class ComicRoutingProfileTests
         Assert.Contains("AutomaticIsCurrent, context.RequestAborted", endpoint);
         Assert.Contains("if (!AutomaticIsCurrent()) return Refuse(ComicRoutingRefusal.RoutingChanged)", endpoint);
         Assert.Contains("if (!ReviewedIsCurrent()) return Refuse(ComicRoutingRefusal.RoutingChanged)", endpoint);
+        Assert.Contains("reviewed is null ? null : LocalAiProcessManager.GetVerifiedTextLaunchBinding()", endpoint);
+        Assert.Contains("ReferenceEquals(reviewedLaunch, LocalAiProcessManager.GetVerifiedTextLaunchBinding())", endpoint);
+        Assert.Contains("if (reviewedLaunch is not null)", endpoint);
         Assert.Contains("ReferenceEquals(reviewed, ChatRoutingPreferenceStore.ObserveReviewedLocalSelection", endpoint);
         Assert.Contains("CanUseReviewedComicText(stage, refusal)", endpoint);
         Assert.Contains("else if (route is null || !TryAdmit", worker);
