@@ -49,6 +49,7 @@ public static class CSharpDeclarationIndex
         List<(TypeDeclarationSyntax Owner, SyntaxToken Member)>? ordinaryMethods = null;
         List<(TypeDeclarationSyntax Owner, SyntaxToken Member)>? ordinaryProperties = null;
         List<(TypeDeclarationSyntax Owner, SyntaxToken Member)>? ordinaryEvents = null;
+        List<(TypeDeclarationSyntax Owner, SyntaxToken Member)>? ordinaryFields = null;
         foreach (SyntaxNode declaration in root.DescendantNodes(
             descendIntoChildren: node => node is not (BaseMethodDeclarationSyntax or
                 BasePropertyDeclarationSyntax or BaseFieldDeclarationSyntax)))
@@ -110,6 +111,9 @@ public static class CSharpDeclarationIndex
                     if (field is EventFieldDeclarationSyntax { Parent: TypeDeclarationSyntax fieldEventOwner }
                         && !variable.Identifier.IsMissing)
                         (ordinaryEvents ??= new()).Add((fieldEventOwner, variable.Identifier));
+                    else if (field is FieldDeclarationSyntax { Parent: TypeDeclarationSyntax fieldOwner }
+                        && !variable.Identifier.IsMissing)
+                        (ordinaryFields ??= new()).Add((fieldOwner, variable.Identifier));
                     Add(variable.Identifier, prefix + " " + variable.Identifier.Text);
                     if (result.Count == MaxDeclarations) return result;
                 }
@@ -537,6 +541,8 @@ public static class CSharpDeclarationIndex
             AddSharedOwnerLocations(ordinaryProperties, "property ");
         if (result.Count < MaxDeclarations && ordinaryEvents is not null)
             AddSharedOwnerLocations(ordinaryEvents, "event ");
+        if (result.Count < MaxDeclarations && ordinaryFields is not null)
+            AddSharedOwnerLocations(ordinaryFields, "field ");
         cancellationToken.ThrowIfCancellationRequested();
         return result;
 
