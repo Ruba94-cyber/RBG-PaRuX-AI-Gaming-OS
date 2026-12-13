@@ -121,6 +121,33 @@ public sealed class ComicPanelMoveTests
         Assert.DoesNotContain("RequestComicStoryAsync", operation);
     }
 
+    [Fact]
+    public void Contextual_editor_inserts_before_the_captured_panel_with_two_literal_fields()
+    {
+        const string editorPath = "src/PaRuX.App/Views/ChatView.ComicPanelEditor.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName, editorPath))) root = root.Parent;
+        Assert.NotNull(root);
+        string editor = File.ReadAllText(Path.Combine(root.FullName, editorPath));
+        Assert.Contains("int insertionAction = canAppend ? field.Items.Count : -1", editor);
+        Assert.Contains("if (canAppend) field.Items.Add(T(\"Insert before this panel\"", editor);
+        Assert.Contains("bool adding = appending || Inserting()", editor);
+        Assert.Contains("draft.InsertPanelBefore(panel.SelectedIndex + 1, box.Text.Trim(), appendedImage.Text.Trim()) is not null", editor);
+        int confirmed = editor.IndexOf("ContentDialogResult.Primary && XamlRoot == root", StringComparison.Ordinal);
+        int insert = editor.IndexOf("session.SavePreparedComicPanelInsertionBefore(selection, panel.SelectedIndex + 1, box.Text, appendedImage.Text)", StringComparison.Ordinal);
+        Assert.True(confirmed >= 0 && insert > confirmed);
+
+        string session = File.ReadAllText(Path.Combine(root.FullName, "src/PaRuX.App/Services/ChatSession.ComicPanelEdit.cs"));
+        int entry = session.IndexOf("internal bool SavePreparedComicPanelInsertionBefore", StringComparison.Ordinal);
+        int next = session.IndexOf("internal bool SavePreparedComicPanelMove", StringComparison.Ordinal);
+        Assert.True(entry >= 0 && next > entry);
+        string operation = session[entry..next];
+        Assert.Contains("InsertBefore: number", operation);
+        Assert.Contains("AppendImagePrompt: imagePrompt.Trim()", operation);
+        Assert.Contains("expectedDraft: selection", operation);
+        Assert.DoesNotContain("RequestComicStoryAsync", operation);
+    }
+
     internal static ComicStoryDraft Draft() => new("A lantern", "The light fades. She heads home.", "Use the same blue coat.",
         [new(1, "A", "Picture A."), new(2, "B", "Picture B."), new(3, "C", "Picture C.")]);
 }

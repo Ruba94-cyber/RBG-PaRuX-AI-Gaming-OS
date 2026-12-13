@@ -34,6 +34,8 @@ public sealed partial class ChatView
         bool canMove = draft.Panels.Length > 1;
         if (canMove) field.Items.Add(T("Move to another position", "Sposta in un’altra posizione"));
         if (canMove) field.Items.Add(T("Remove from this draft", "Rimuovi da questa bozza"));
+        int insertionAction = canAppend ? field.Items.Count : -1;
+        if (canAppend) field.Items.Add(T("Insert before this panel", "Inserisci prima di questa vignetta"));
         var position = new ComboBox
         {
             Header = T("New position", "Nuova posizione"), HorizontalAlignment = HorizontalAlignment.Stretch,
@@ -90,6 +92,8 @@ public sealed partial class ChatView
 
         bool Appending() => canAppend && panel.SelectedIndex == draft.Panels.Length;
 
+        bool Inserting() => canAppend && !Appending() && field.SelectedIndex == insertionAction;
+
         bool EditingBoth() => !Appending() && field.SelectedIndex == 2;
 
         bool Moving() => !Appending() && canMove && field.SelectedIndex == 3;
@@ -99,18 +103,21 @@ public sealed partial class ChatView
         void UpdateCanSave() =>
             dialog.IsPrimaryButtonEnabled = Appending()
                 ? draft.AppendPanel(box.Text.Trim(), appendedImage.Text.Trim()) is not null
-                : Removing()
-                    ? draft.RemovePanel(panel.SelectedIndex + 1) is not null
-                    : Moving()
-                        ? draft.MovePanel(panel.SelectedIndex + 1, position.SelectedIndex + 1) is not null
-                        : EditingBoth()
-                            ? draft.EditPanelText(panel.SelectedIndex + 1, box.Text.Trim(), appendedImage.Text.Trim()) is not null
-                            : draft.EditPanel(panel.SelectedIndex + 1, SelectedField(), box.Text.Trim()) is not null;
+                : Inserting()
+                    ? draft.InsertPanelBefore(panel.SelectedIndex + 1, box.Text.Trim(), appendedImage.Text.Trim()) is not null
+                    : Removing()
+                        ? draft.RemovePanel(panel.SelectedIndex + 1) is not null
+                        : Moving()
+                            ? draft.MovePanel(panel.SelectedIndex + 1, position.SelectedIndex + 1) is not null
+                            : EditingBoth()
+                                ? draft.EditPanelText(panel.SelectedIndex + 1, box.Text.Trim(), appendedImage.Text.Trim()) is not null
+                                : draft.EditPanel(panel.SelectedIndex + 1, SelectedField(), box.Text.Trim()) is not null;
 
         void RefreshOriginal()
         {
             bool appending = Appending();
             field.Visibility = appending ? Visibility.Collapsed : Visibility.Visible;
+            bool adding = appending || Inserting();
             bool editingBoth = EditingBoth();
             bool moving = Moving();
             position.Visibility = moving ? Visibility.Visible : Visibility.Collapsed;
@@ -124,15 +131,15 @@ public sealed partial class ChatView
                 : string.Empty;
             dialog.PrimaryButtonText = removing ? T("Remove and save draft", "Rimuovi e salva bozza")
                 : T("Save draft", "Salva bozza");
-            appendedImage.Visibility = appending || editingBoth ? Visibility.Visible : Visibility.Collapsed;
-            box.Header = appending || editingBoth ? T("Caption", "Didascalia") : T("Replacement text", "Testo sostitutivo");
+            appendedImage.Visibility = adding || editingBoth ? Visibility.Visible : Visibility.Collapsed;
+            box.Header = adding || editingBoth ? T("Caption", "Didascalia") : T("Replacement text", "Testo sostitutivo");
             position.SelectedIndex = -1;
             if (moving || removing)
             {
                 UpdateCanSave();
                 return;
             }
-            if (appending)
+            if (adding)
             {
                 box.MaxLength = ComicStoryDraft.PanelFieldLimit(ComicPanelField.Caption);
                 box.Text = string.Empty;
@@ -172,13 +179,15 @@ public sealed partial class ChatView
         {
             bool saved = Appending()
                 ? session.SavePreparedComicPanelAppend(selection, box.Text, appendedImage.Text)
-                : Removing()
-                    ? session.SavePreparedComicPanelRemoval(selection, panel.SelectedIndex + 1)
-                    : Moving()
-                        ? session.SavePreparedComicPanelMove(selection, panel.SelectedIndex + 1, position.SelectedIndex + 1)
-                        : EditingBoth()
-                            ? session.SavePreparedComicPanelText(selection, panel.SelectedIndex + 1, box.Text, appendedImage.Text)
-                            : session.SavePreparedComicPanelEdit(selection, panel.SelectedIndex + 1, SelectedField(), box.Text);
+                : Inserting()
+                    ? session.SavePreparedComicPanelInsertionBefore(selection, panel.SelectedIndex + 1, box.Text, appendedImage.Text)
+                    : Removing()
+                        ? session.SavePreparedComicPanelRemoval(selection, panel.SelectedIndex + 1)
+                        : Moving()
+                            ? session.SavePreparedComicPanelMove(selection, panel.SelectedIndex + 1, position.SelectedIndex + 1)
+                            : EditingBoth()
+                                ? session.SavePreparedComicPanelText(selection, panel.SelectedIndex + 1, box.Text, appendedImage.Text)
+                                : session.SavePreparedComicPanelEdit(selection, panel.SelectedIndex + 1, SelectedField(), box.Text);
             if (!saved) ShowTransientStatus(T("The draft could not be saved. Check that the selected story and its reference are still current.",
                 "Impossibile salvare la bozza. Verifica che la storia selezionata e il suo riferimento siano ancora attuali."));
         }
