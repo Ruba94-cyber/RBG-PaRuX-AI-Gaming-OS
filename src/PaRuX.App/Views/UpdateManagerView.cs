@@ -44,7 +44,10 @@ namespace PaRuX.Views
         private readonly StackPanel _app = new StackPanel { Spacing = 8 };
         private readonly StackPanel _components = new StackPanel { Spacing = 10 };
         private readonly StackPanel _models = new StackPanel { Spacing = 8 };
+        private readonly UpdateManagerSession _session = new();
         private CancellationTokenSource? _operation;
+        private CancellationTokenSource? _msiDownload;
+        private CancellationTokenSource? _cancelPending;
         private string? _activeInstallId;
 
         public UpdateManagerView()
@@ -52,7 +55,21 @@ namespace PaRuX.Views
             _dispatcher = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
             Content = BuildUi();
             Loaded += async (_, _) => { if (Visibility == Visibility.Visible) await RefreshAsync(); };
-            Unloaded += (_, _) => _operation?.Cancel();
+            RegisterPropertyChangedCallback(VisibilityProperty, (_, _) =>
+            {
+                if (Visibility != Visibility.Visible) RetireView();
+            });
+            Unloaded += (_, _) =>
+            {
+                RetireView();
+                _operation?.Cancel();
+            };
+        }
+
+        private void RetireView()
+        {
+            _session.Hide();
+            _msiDownload?.Cancel();
         }
 
         public async void OnShown() => await RefreshAsync();
@@ -120,21 +137,40 @@ namespace PaRuX.Views
 
         private async Task RefreshAsync()
         {
+            if (Visibility != Visibility.Visible || _session.BeginRefresh() is not { } revision) return;
+            _app.Children.Clear();
+            _components.Children.Clear();
+            _models.Children.Clear();
             SetBusy(true, "Checking update state…");
             try
             {
-                await RefreshAppAsync();
-                await RefreshComponentsAsync();
-                await RefreshModelsAsync();
-                _status.Text = T("Update state refreshed. No update is applied without an explicit action.", "Stato degli aggiornamenti aggiornato. Nessun aggiornamento viene applicato senza un'azione esplicita.");
+                await RefreshAppAsync(revision);
+                if (!_session.IsCurrent(revision)) return;
+                await RefreshComponentsAsync(revision);
+                if (!_session.IsCurrent(revision)) return;
+                await RefreshModelsAsync(revision);
+                if (_session.IsCurrent(revision))
+                    _status.Text = T("Update state refreshed. No update is applied without an explicit action.", "Stato degli aggiornamenti aggiornato. Nessun aggiornamento viene applicato senza un'azione esplicita.");
             }
-            catch (Exception ex) { _status.Text = T("Update state refresh failed: ", "Aggiornamento dello stato degli aggiornamenti non riuscito: ") + ex.Message; }
-            finally { SetBusy(false); }
+            catch (Exception ex)
+            {
+                if (_session.IsCurrent(revision))
+                    _status.Text = T("Update state refresh failed: ", "Aggiornamento dello stato degli aggiornamenti non riuscito: ") + ex.Message;
+            }
+            finally
+            {
+                if (_session.IsCurrent(revision))
+                {
+                    _session.EndRefresh(revision);
+                    SetBusy(false);
+                }
+            }
         }
 
-        private async Task RefreshAppAsync()
+        private async Task RefreshAppAsync(object revision)
         {
             AppReleaseStatus release = await AppUpdateClient.Current.CheckLatestAsync(CancellationToken.None);
+            if (!_session.IsCurrent(revision)) return;
             _app.Children.Clear();
             _app.Children.Add(new TextBlock
             {
@@ -155,10 +191,10 @@ namespace PaRuX.Views
                 _app.Children.Add(new TextBlock { Text = T("Published ", "Pubblicata ") + release.PublishedUtc.Value.ToLocalTime().ToString("g"), FontSize = 12, Opacity = 0.68 });
 
             var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-            if (release.UpdateAvailable && release.SecureInstallerReady)
+            if (ReviewedMsiUpdate.Capture(release) is { } reviewed)
             {
                 var install = new Button { Content = T("Download & install verified MSI", "Scarica e installa l'MSI verificato") };
-                install.Click += async (_, _) => await InstallAppUpdateAsync(release);
+                install.Click += async (_, _) => await RunReviewedActionAsync(revision, action => InstallAppUpdateAsync(reviewed, action));
                 actions.Children.Add(install);
             }
             if (release.UpdateAvailable && Uri.TryCreate(release.ReleaseUrl, UriKind.Absolute, out Uri? releaseUri))
@@ -179,19 +215,28 @@ namespace PaRuX.Views
             });
         }
 
-        private async Task InstallAppUpdateAsync(AppReleaseStatus release)
+        private async Task RunReviewedActionAsync(object revision, Func<UpdateManagerSession.ActionLease, Task> run)
         {
-            if (!release.SecureInstallerReady || release.SignedManifest == null
-                || string.IsNullOrWhiteSpace(release.SignedEnvelopeJson))
+            if (_session.BeginAction(revision) is not { } action) return;
+            try { await run(action); }
+            catch (Exception ex)
             {
-                _status.Text = T("This release is not eligible for secure in-app installation.", "Questa release non è idonea all'installazione sicura in-app.");
-                return;
+                if (_session.IsCurrent(action))
+                    _status.Text = T("Update action did not complete: ", "Operazione di aggiornamento non completata: ") + ex.Message;
             }
+            finally
+            {
+                SetBusy(false);
+                if (_session.EndAction(action)) await RefreshAsync();
+            }
+        }
 
+        private async Task InstallAppUpdateAsync(ReviewedMsiUpdate reviewed, UpdateManagerSession.ActionLease action)
+        {
             var confirmation = new StackPanel { Spacing = 8 };
             confirmation.Children.Add(new TextBlock
             {
-                Text = T("PaRuX ", "PaRuX ") + release.SignedManifest.Version + T(" will be downloaded from the exact signed GitHub Release asset. Its signed envelope and MSI hash are checked before elevation and independently checked again by the installed Update Helper after UAC.", " verrà scaricato dall'asset firmato esatto della GitHub Release. La busta firmata e l'hash dell'MSI vengono controllati prima dell'elevazione e controllati di nuovo in modo indipendente dall'Update Helper installato dopo l'UAC."),
+                Text = T("PaRuX ", "PaRuX ") + reviewed.Version + T(" will be downloaded from the exact signed GitHub Release asset. Its signed envelope and MSI hash are checked before elevation and independently checked again by the installed Update Helper after UAC.", " verrà scaricato dall'asset firmato esatto della GitHub Release. La busta firmata e l'hash dell'MSI vengono controllati prima dell'elevazione e controllati di nuovo in modo indipendente dall'Update Helper installato dopo l'UAC."),
                 TextWrapping = TextWrapping.Wrap
             });
             confirmation.Children.Add(new TextBlock
@@ -210,12 +255,12 @@ namespace PaRuX.Views
                 DefaultButton = ContentDialogButton.Close,
                 XamlRoot = XamlRoot
             };
-            if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+            if (await dialog.ShowAsync() != ContentDialogResult.Primary || !_session.AcceptConsent(action)) return;
 
-            _operation?.Cancel();
-            _operation?.Dispose();
-            _operation = new CancellationTokenSource();
-            CancellationToken ct = _operation.Token;
+            AppReleaseStatus release = reviewed.ToDownloadRequest();
+            using var download = new CancellationTokenSource();
+            _operation = _msiDownload = download;
+            CancellationToken ct = download.Token;
             SetBusy(true, "Downloading verified PaRuX MSI…");
 
             try
@@ -224,6 +269,7 @@ namespace PaRuX.Views
                 {
                     _dispatcher.TryEnqueue(() =>
                     {
+                        if (!_session.IsCurrent(action) || _msiDownload != download || ct.IsCancellationRequested) return;
                         var presentation = InstallProgressPresenter.Present(p.BytesDownloaded, p.TotalBytes, "downloading", prefix: "Downloading PaRuX MSI");
                         _busy.IsIndeterminate = presentation.IsIndeterminate;
                         if (presentation.Fraction.HasValue)
@@ -238,12 +284,12 @@ namespace PaRuX.Views
 
                 string msiPath = await AppUpdateClient.Current.DownloadVerifiedMsiAsync(release, progress, ct);
                 ct.ThrowIfCancellationRequested();
+                if (!_session.IsCurrent(action)) return;
                 string envelopePath = await PersistVerifiedEnvelopeForHandoffAsync(release, msiPath, ct);
                 ct.ThrowIfCancellationRequested();
+                if (!_session.IsCurrent(action)) return;
 
-                string helperPath = Path.Combine(AppContext.BaseDirectory, "UpdateHelper", "PaRuX.UpdateHelper.exe");
-                if (!File.Exists(helperPath))
-                    throw new FileNotFoundException("The installed PaRuX Update Helper is missing. Repair/reinstall PaRuX before using in-app upgrades.", helperPath);
+                string helperPath = AppUpdateInstallBoundary.ResolveProtectedHelperPath();
 
                 _status.Text = T("MSI + signed envelope verified. Requesting protected updater elevation…", "MSI e busta firmata verificati. Richiesta di elevazione protetta dell'updater…");
                 var helperInfo = new ProcessStartInfo
@@ -260,6 +306,11 @@ namespace PaRuX.Views
                 helperInfo.ArgumentList.Add("--wait-pid");
                 helperInfo.ArgumentList.Add(Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture));
 
+                // After this boundary, cancellation only hides a view; it cannot undo elevation.
+                _operation = _msiDownload = null;
+                SetBusy(true);
+                ct.ThrowIfCancellationRequested();
+                if (!_session.IsCurrent(action)) return;
                 using Process? bootstrap = Process.Start(helperInfo);
                 if (bootstrap == null)
                     throw new InvalidOperationException("PaRuX Update Helper did not start.");
@@ -278,18 +329,20 @@ namespace PaRuX.Views
             }
             catch (OperationCanceledException)
             {
-                _status.Text = T("Application update download cancelled. Nothing was installed.", "Download dell'aggiornamento dell'applicazione annullato. Nulla è stato installato.");
-                SetBusy(false);
+                if (_session.IsCurrent(action)) _status.Text = T("Application update download cancelled. Nothing was installed.", "Download dell'aggiornamento dell'applicazione annullato. Nulla è stato installato.");
             }
             catch (Win32Exception ex) when (ex.NativeErrorCode == 1223)
             {
-                _status.Text = T("Administrator approval was cancelled. PaRuX remains unchanged.", "Approvazione dell'amministratore annullata. PaRuX resta invariato.");
-                SetBusy(false);
+                if (_session.IsCurrent(action)) _status.Text = T("Administrator approval was cancelled. PaRuX remains unchanged.", "Approvazione dell'amministratore annullata. PaRuX resta invariato.");
             }
             catch (Exception ex)
             {
-                _status.Text = T("Application update was not installed: ", "Aggiornamento dell'applicazione non installato: ") + ex.Message;
-                SetBusy(false);
+                if (_session.IsCurrent(action)) _status.Text = T("Application update was not installed: ", "Aggiornamento dell'applicazione non installato: ") + ex.Message;
+            }
+            finally
+            {
+                if (_operation == download) _operation = null;
+                if (_msiDownload == download) _msiDownload = null;
             }
         }
 
@@ -336,9 +389,10 @@ namespace PaRuX.Views
             }
         }
 
-        private async Task RefreshComponentsAsync()
+        private async Task RefreshComponentsAsync(object revision)
         {
             List<ComponentStatus> components = await RuntimeManagerClient.Current.GetComponentsAsync(CancellationToken.None);
+            if (!_session.IsCurrent(revision)) return;
             _components.Children.Clear();
             foreach (ComponentStatus component in components)
             {
@@ -364,12 +418,12 @@ namespace PaRuX.Views
                 {
                     var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
                     var update = new Button { Content = T("Check / update…", "Controlla / aggiorna…") };
-                    update.Click += async (_, _) => await RunButtonBusyAsync(update, T("Checking…", "Controllo…"), () => CheckRuntimeBuildsAsync(component, backend));
+                    update.Click += async (_, _) => await RunButtonBusyAsync(update, T("Checking…", "Controllo…"), () => RunReviewedActionAsync(revision, action => CheckRuntimeBuildsAsync(component, backend, action)));
                     if (PaRuX.Contracts.StoreEditionPolicy.AllowsExecutableDownloads) actions.Children.Add(update);
                     if (component.Actions.Contains("rollback"))
                     {
                         var rollback = new Button { Content = T("Rollback…", "Ripristina la versione precedente…") };
-                        rollback.Click += async (_, _) => await RunButtonBusyAsync(rollback, T("Checking…", "Controllo…"), () => RollbackAsync(component, backend));
+                        rollback.Click += async (_, _) => await RunButtonBusyAsync(rollback, T("Checking…", "Controllo…"), () => RunReviewedActionAsync(revision, action => RollbackAsync(component, backend, action)));
                         actions.Children.Add(rollback);
                     }
                     body.Children.Add(actions);
@@ -394,12 +448,13 @@ namespace PaRuX.Views
             }
         }
 
-        private async Task CheckRuntimeBuildsAsync(ComponentStatus component, string backend)
+        private async Task CheckRuntimeBuildsAsync(ComponentStatus component, string backend, UpdateManagerSession.ActionLease action)
         {
             try
             {
                 SetBusy(true, "Loading verified builds for " + component.DisplayName + "…");
                 List<RuntimeBuildOption> available = await RuntimeManagerClient.Current.GetAvailableBuildsAsync(backend, CancellationToken.None);
+                if (!_session.IsCurrent(action)) return;
                 if (available.Count == 0) throw new InvalidOperationException("No compatible verified build is currently advertised.");
 
                 var combo = new ComboBox { MinWidth = 560 };
@@ -427,27 +482,27 @@ namespace PaRuX.Views
                 };
                 if (await dialog.ShowAsync() != ContentDialogResult.Primary) { SetBusy(false); return; }
                 if (combo.SelectedItem is not ComboBoxItem item || item.Tag is not RuntimeBuildOption selected) { SetBusy(false); return; }
-                await InstallRuntimeAsync(component, selected);
+                if (_session.AcceptConsent(action)) await InstallRuntimeAsync(component, selected, action);
             }
-            catch (Exception ex) { _status.Text = T("Runtime update failed: ", "Aggiornamento del runtime non riuscito: ") + ex.Message; SetBusy(false); }
+            catch (Exception ex) { if (_session.IsCurrent(action)) _status.Text = T("Runtime update failed: ", "Aggiornamento del runtime non riuscito: ") + ex.Message; SetBusy(false); }
         }
 
-        private async Task InstallRuntimeAsync(ComponentStatus component, RuntimeBuildOption build)
+        private async Task InstallRuntimeAsync(ComponentStatus component, RuntimeBuildOption build, UpdateManagerSession.ActionLease action)
         {
-            _operation?.Cancel();
-            _operation?.Dispose();
-            _operation = new CancellationTokenSource();
-            CancellationToken ct = _operation.Token;
+            using var operation = new CancellationTokenSource();
+            _operation = operation;
+            CancellationToken ct = operation.Token;
             SetBusy(true, T("Unloading active model before updating runtime…", "Scaricamento del modello attivo prima dell'aggiornamento del runtime…"));
-            RuntimeInstallStatus started = await RuntimeManagerClient.Current.StartInstallAsync(build.Backend, build.Tag, build.Variant ?? string.Empty, ct, autoUnload: true);
-            _activeInstallId = started.Id;
-            SetBusy(true);
             try
             {
+                RuntimeInstallStatus started = await RuntimeManagerClient.Current.StartInstallAsync(build.Backend, build.Tag, build.Variant ?? string.Empty, ct, autoUnload: true);
+                _activeInstallId = started.Id;
+                SetBusy(true);
                 RuntimeInstallStatus final = await RuntimeManagerClient.Current.WaitForInstallAsync(started.Id, progress =>
                 {
                     _dispatcher.TryEnqueue(() =>
                     {
+                        if (!_session.IsCurrent(action) || _operation != operation) return;
                         var presentation = InstallProgressPresenter.Present(progress, component.DisplayName);
                         _busy.IsIndeterminate = presentation.IsIndeterminate;
                         if (presentation.Fraction.HasValue)
@@ -460,21 +515,22 @@ namespace PaRuX.Views
                     });
                 }, ct);
                 if (final.Stage != "completed") throw new InvalidOperationException(final.Error ?? "Update ended as " + final.Stage + ".");
-                _status.Text = component.DisplayName + T(" updated to ", " aggiornato a ") + final.Tag + ".";
+                if (_session.IsCurrent(action)) _status.Text = component.DisplayName + T(" updated to ", " aggiornato a ") + final.Tag + ".";
             }
             finally
             {
                 _activeInstallId = null;
-                SetBusy(false);
-                await RefreshComponentsAsync();
+                _operation = null;
+                if (_session.IsCurrent(action)) await RefreshComponentsAsync(action.ViewRevision);
             }
         }
 
-        private async Task RollbackAsync(ComponentStatus component, string backend)
+        private async Task RollbackAsync(ComponentStatus component, string backend, UpdateManagerSession.ActionLease action)
         {
             try
             {
                 List<RuntimeBuildOption> installed = await RuntimeManagerClient.Current.GetInstalledBuildsAsync(backend, CancellationToken.None);
+                if (!_session.IsCurrent(action)) return;
                 bool cuda = backend == "text-cuda";
                 List<RuntimeBuildOption> targets = installed.Where(x => !x.IsActive
                     && (!cuda || !string.IsNullOrWhiteSpace(x.CudaToolkit))).ToList();
@@ -499,20 +555,23 @@ namespace PaRuX.Views
                 };
                 if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
                 if (combo.SelectedItem is not ComboBoxItem item || item.Tag is not RuntimeBuildOption selected) return;
+                if (!_session.AcceptConsent(action)) return;
                 SetBusy(true, T("Unloading active model before updating runtime…", "Scaricamento del modello attivo prima dell'aggiornamento del runtime…"));
                 await RuntimeManagerClient.Current.RollbackAsync(backend, selected.Tag, selected.Variant ?? string.Empty, CancellationToken.None,
                     cudaToolkit: cuda ? selected.CudaToolkit : null, autoUnload: true);
+                if (!_session.IsCurrent(action)) return;
                 _status.Text = component.DisplayName + T(" rolled back to ", " ripristinato a ") + selected.Tag
                     + (cuda ? " / CUDA " + selected.CudaToolkit : string.Empty) + ".";
-                await RefreshComponentsAsync();
+                await RefreshComponentsAsync(action.ViewRevision);
             }
-            catch (Exception ex) { _status.Text = T("Rollback failed: ", "Ripristino non riuscito: ") + ex.Message; }
+            catch (Exception ex) { if (_session.IsCurrent(action)) _status.Text = T("Rollback failed: ", "Ripristino non riuscito: ") + ex.Message; }
             finally { SetBusy(false); }
         }
 
-        private async Task RefreshModelsAsync()
+        private async Task RefreshModelsAsync(object revision)
         {
             List<ManagedModelInfo> models = await ModelDownloadClient.Current.ListManagedModelsAsync(CancellationToken.None);
+            if (!_session.IsCurrent(revision)) return;
             _models.Children.Clear();
             _models.Children.Add(new TextBlock
             {
@@ -572,17 +631,24 @@ namespace PaRuX.Views
 
         private async Task CancelActiveOperationAsync()
         {
+            CancellationTokenSource? operation = _operation;
+            string? installId = _activeInstallId;
+            if (operation is null || _cancelPending == operation) return;
+            _cancelPending = operation;
             try
             {
-                if (_activeInstallId != null)
-                    await RuntimeManagerClient.Current.CancelInstallAsync(_activeInstallId, CancellationToken.None);
-                _operation?.Cancel();
+                if (installId != null)
+                    await RuntimeManagerClient.Current.CancelInstallAsync(installId, CancellationToken.None);
+                if (_operation != operation) return;
+                operation.Cancel();
                 _status.Text = T("Cancellation requested.", "Annullamento richiesto.");
             }
             catch (Exception ex)
             {
-                _status.Text = T("Cancellation failed: ", "Annullamento non riuscito: ") + ex.Message;
+                if (_operation == operation)
+                    _status.Text = T("Cancellation failed: ", "Annullamento non riuscito: ") + ex.Message;
             }
+            finally { if (_cancelPending == operation) _cancelPending = null; }
         }
 
         private static async Task RunButtonBusyAsync(Button button, string busyText, Func<Task> action)
