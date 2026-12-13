@@ -199,6 +199,15 @@ public sealed record ComicStoryDraft(string Title, string Narrative, string Cont
         return this with { Panels = panels };
     }
 
+    /// <summary>Reuse literal dialogue while keeping the destination's distinct visual prompt.</summary>
+    public ComicStoryDraft? CopyPanelCaption(int source, int destination)
+    {
+        if (!IsValid(Panels?.Length ?? 0) || source < 1 || source > Panels!.Length
+            || destination < 1 || destination > Panels.Length || source == destination)
+            return null;
+        return EditPanel(destination, ComicPanelField.Caption, Panels[source - 1].Caption);
+    }
+
     /// <summary>Append a single text panel without modifying the existing story or illustrations.</summary>
     public ComicStoryDraft? AppendPanel(string? caption, string? imagePrompt) =>
         InsertPanelAfter(Panels?.Length ?? 0, caption, imagePrompt);

@@ -6,10 +6,10 @@ using PaRuX.Contracts;
 
 namespace PaRuX.Services;
 
-internal sealed record ComicStoryCommand(string Text, int Count, bool Discuss, bool Valid, bool ReviseEnding = false, ComicPanelField EditPanelField = ComicPanelField.None, bool ReviseNarrative = false, int? MovePanelTo = null, bool RemovePanel = false, bool AppendPanel = false, string? AppendImagePrompt = null, ComicPanelRevision? PanelRevision = null, int? DiscussPanel = null, bool RestorePreviousDraft = false, bool RenameTitle = false, bool EditContinuity = false, int? InsertAfter = null, bool ReplaceNarrative = false, int? SwapPanelWith = null, int? InsertBefore = null)
+internal sealed record ComicStoryCommand(string Text, int Count, bool Discuss, bool Valid, bool ReviseEnding = false, ComicPanelField EditPanelField = ComicPanelField.None, bool ReviseNarrative = false, int? MovePanelTo = null, bool RemovePanel = false, bool AppendPanel = false, string? AppendImagePrompt = null, ComicPanelRevision? PanelRevision = null, int? DiscussPanel = null, bool RestorePreviousDraft = false, bool RenameTitle = false, bool EditContinuity = false, int? InsertAfter = null, bool ReplaceNarrative = false, int? SwapPanelWith = null, int? InsertBefore = null, int? CopyCaptionTo = null)
 {
     internal bool RevisesText => ReviseEnding || ReviseNarrative || PanelRevision is not null;
-    internal bool EditsPanels => EditPanelField != ComicPanelField.None || MovePanelTo.HasValue || SwapPanelWith.HasValue || RemovePanel || AppendPanel;
+    internal bool EditsPanels => EditPanelField != ComicPanelField.None || MovePanelTo.HasValue || SwapPanelWith.HasValue || CopyCaptionTo.HasValue || RemovePanel || AppendPanel;
     internal bool RevisesSavedDraft => RevisesText || EditsPanels || RestorePreviousDraft || RenameTitle || EditContinuity || ReplaceNarrative;
 }
 
@@ -27,6 +27,10 @@ internal static class ComicStoryChat
 
     private static readonly Regex SwapPanels = new(
         @"\A(?:swap comic panels (?<first>[1-9][0-9]?) and (?<second>[1-9][0-9]?)|scambia le vignette (?<first>[1-9][0-9]?) e (?<second>[1-9][0-9]?) del fumetto)\.?\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
+    private static readonly Regex CopyCaption = new(
+        @"\A(?:copy the caption from comic panel (?<from>[1-9][0-9]?) to panel (?<to>[1-9][0-9]?)|copia la didascalia della vignetta (?<from>[1-9][0-9]?) del fumetto nella vignetta (?<to>[1-9][0-9]?))\.?\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     private static readonly Regex RemovePanel = new(
@@ -125,6 +129,20 @@ internal static class ComicStoryChat
         {
             if (!text.Equals(prefix, StringComparison.OrdinalIgnoreCase) && !Starts(prefix + ":")) continue;
             return ParsePanelAddition(text, prefix.Length, after: null);
+        }
+
+        foreach (string prefix in new[] { "Copy the caption from comic panel", "Copia la didascalia della vignetta" })
+        {
+            if (!exact.Equals(prefix, StringComparison.OrdinalIgnoreCase) && !Starts(prefix + " ")) continue;
+            if (prefix.StartsWith("Copia", StringComparison.Ordinal) && !text.Contains(" del fumetto", StringComparison.OrdinalIgnoreCase))
+                continue;
+            Match? positions = text.Length <= 128 ? CopyCaption.Match(text) : null;
+            if (positions?.Success != true)
+                return new(string.Empty, 0, false, false, CopyCaptionTo: 0);
+            int from = int.Parse(positions.Groups["from"].Value, CultureInfo.InvariantCulture);
+            int to = int.Parse(positions.Groups["to"].Value, CultureInfo.InvariantCulture);
+            return new(string.Empty, from, false, from <= ComicStoryDraft.MaximumPanels
+                && to <= ComicStoryDraft.MaximumPanels && from != to, CopyCaptionTo: to);
         }
 
         if (Starts("Swap comic panels ") || exact.Equals("Swap comic panels", StringComparison.OrdinalIgnoreCase)

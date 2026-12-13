@@ -141,6 +141,7 @@ public sealed partial class ChatSession
         Conversation owner = Conversation;
         int? moveTo = command.MovePanelTo;
         int? swapWith = command.SwapPanelWith;
+        int? copyCaptionTo = command.CopyCaptionTo;
         if (IsBusy || _characterIntake || GamingManager.Current.IsActive) return false;
         bool DiscussionMatches() => discussionMode is null ? _comicDiscussion is null : MatchesComicDiscussion(discussionMode);
         if (owner.IsIncognito || incompatibleInput || !command.Valid || !DiscussionMatches())
@@ -166,6 +167,9 @@ public sealed partial class ChatSession
                 : command.RemovePanel
                 ? T("In a saved chat, use “Remove comic panel 2” without attachments or a skill.",
                     "In una chat salvata, usa «Rimuovi la vignetta 2 dal fumetto» senza allegati o skill.")
+                : copyCaptionTo.HasValue
+                ? T("In a saved chat, use “Copy the caption from comic panel 2 to panel 3” without attachments or a skill.",
+                    "In una chat salvata, usa «Copia la didascalia della vignetta 2 del fumetto nella vignetta 3» senza allegati o skill.")
                 : swapWith.HasValue
                 ? T("In a saved chat, use “Swap comic panels 1 and 3” without attachments or a skill.",
                     "In una chat salvata, usa «Scambia le vignette 1 e 3 del fumetto» senza allegati o skill.")
@@ -190,6 +194,7 @@ public sealed partial class ChatSession
             : command.InsertAfter is { } anchor ? draft?.InsertPanelAfter(anchor, command.Text, command.AppendImagePrompt)
             : command.AppendPanel ? draft?.AppendPanel(command.Text, command.AppendImagePrompt)
             : command.RemovePanel ? draft?.RemovePanel(command.Count)
+            : copyCaptionTo is { } copyTarget ? draft?.CopyPanelCaption(command.Count, copyTarget)
             : swapWith is { } other ? draft?.SwapPanels(command.Count, other)
             : moveTo is { } position
             ? draft?.MovePanel(command.Count, position)
@@ -222,6 +227,9 @@ public sealed partial class ChatSession
                 : command.RemovePanel
                 ? T("Use a panel from the current draft with at least two panels and an unchanged reference. Nothing was removed.",
                     "Serve una vignetta della bozza corrente, con almeno due vignette e un riferimento invariato. Non è stato rimosso nulla.")
+                : copyCaptionTo.HasValue
+                ? T("Both panels must be in the current draft with different captions and an unchanged reference. Nothing was copied.",
+                    "Le due vignette devono essere nella bozza corrente, con didascalie diverse e un riferimento invariato. Non è stato copiato nulla.")
                 : swapWith.HasValue
                 ? T("The current draft does not have both distinct panels, or its reference changed. Nothing was swapped.",
                     "La bozza corrente non contiene entrambe le vignette distinte o il suo riferimento è cambiato. Nessuno scambio effettuato.")
@@ -255,6 +263,9 @@ public sealed partial class ChatSession
             : command.RemovePanel
             ? T($"Removed panel {command.Count} from a new text draft. The narrative still may mention that panel. The previous draft and images were kept.",
                 $"Vignetta {command.Count} rimossa da una nuova bozza testuale. Il racconto potrebbe ancora citarla. La bozza precedente e le immagini sono rimaste invariate.")
+            : copyCaptionTo is { } copiedTo
+            ? T($"Copied only the caption from panel {command.Count} to panel {copiedTo}. The image descriptions and previous draft were kept. No image was reused or generated.",
+                $"È stata copiata solo la didascalia dalla vignetta {command.Count} alla vignetta {copiedTo}. Le descrizioni e la bozza precedente sono rimaste invariate. Nessuna immagine è stata riutilizzata o generata.")
             : swapWith is { } swapped
             ? T($"Swapped text panels {command.Count} and {swapped} in a new draft. All other panel positions and images were kept.",
                 $"Vignette testuali {command.Count} e {swapped} scambiate in una nuova bozza. Le altre posizioni e le immagini sono rimaste invariate.")
@@ -282,6 +293,9 @@ public sealed partial class ChatSession
                 ? T("Add a comic panel: ", "Aggiungi una vignetta al fumetto: ") + command.Text + " | " + command.AppendImagePrompt
                 : command.RemovePanel
                 ? T($"Remove comic panel {command.Count}.", $"Rimuovi la vignetta {command.Count} dal fumetto.")
+                : copyCaptionTo is { } captionTarget
+                ? T($"Copy the caption from comic panel {command.Count} to panel {captionTarget}.",
+                    $"Copia la didascalia della vignetta {command.Count} del fumetto nella vignetta {captionTarget}.")
                 : swapWith is { } second
                 ? T($"Swap comic panels {command.Count} and {second}.",
                     $"Scambia le vignette {command.Count} e {second} del fumetto.")
@@ -309,7 +323,7 @@ public sealed partial class ChatSession
                 || !DiscussionMatches() || !ReferenceEquals(parent, LatestComicDraft(owner))
                 || (expectedDraft is not null && !expectedDraft.Matches(owner, parent, pin, currentImage?.Id, currentDigest))
                 || parent.MessageId != parentId || !ReferenceEquals(parent.ComicStory, draft)
-                || ((moveTo.HasValue || swapWith.HasValue || command.RemovePanel || command.AppendPanel || command.RenameTitle || command.EditContinuity
+                || ((moveTo.HasValue || swapWith.HasValue || copyCaptionTo.HasValue || command.RemovePanel || command.AppendPanel || command.RenameTitle || command.EditContinuity
                     || command.ReplaceNarrative || pairedImagePrompt is not null)
                     && owner.Messages.Count(message => message.MessageId == parentId) != 1)
                 || !ReferenceEquals(pin, ChatCharacterReferencePolicy.CurrentComicPin(owner))
