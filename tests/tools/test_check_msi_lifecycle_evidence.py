@@ -206,6 +206,27 @@ class CheckMsiLifecycleEvidenceTests(unittest.TestCase):
                     self.assertEqual("", result.stdout)
                     self.assertIn(expected, result.stderr)
 
+    def test_cli_names_missing_lane_without_disclosing_the_local_report_path(self):
+        with tempfile.TemporaryDirectory() as root:
+            clean = Path(root) / "clean.json"
+            upgrade = Path(root) / "upgrade.json"
+            clean.write_text(json.dumps(self.clean), encoding="utf-8")
+            upgrade.write_text(json.dumps(self.upgrade), encoding="utf-8")
+            missing = Path(root) / "private-report-placeholder.json"
+
+            for lane, clean_input, upgrade_input, options in (
+                ("clean", missing, upgrade, {}),
+                ("upgrade", clean, missing, {}),
+                ("repair", clean, upgrade, {"repair": missing, "repair_lane": "clean"}),
+            ):
+                with self.subTest(lane=lane):
+                    result = self.run_cli(clean_input, upgrade_input, **options)
+                    self.assertEqual(2, result.returncode)
+                    self.assertEqual("", result.stdout)
+                    self.assertIn(f"{lane}: report is missing or unreadable", result.stderr)
+                    self.assertNotIn(str(root), result.stderr)
+                    self.assertNotIn(missing.name, result.stderr)
+
     def test_cli_rejects_linked_summary(self):
         with tempfile.TemporaryDirectory() as root:
             clean = Path(root) / "clean.json"

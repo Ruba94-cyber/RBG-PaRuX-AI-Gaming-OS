@@ -192,7 +192,11 @@ def evaluate_report_files(current, previous, clean_path, upgrade_path, not_befor
     if repair_path is not None:
         inputs.append(("repair", repair_path))
     for label, path in inputs:
-        size, digest, stamp, raw = reader["measure"](path, reader["MAX_JSON"], collect=True)
+        try:
+            size, digest, stamp, raw = reader["measure"](path, reader["MAX_JSON"], collect=True)
+        except OSError:
+            # An OS error can contain the operator's complete private evidence path.
+            raise ValueError(f"{label}: report is missing or unreadable") from None
         # Size and times are observations, not identity. A rewrite does not turn
         # one inode (including distinct hardlink paths) into a separate report.
         identity = stamp[:2]
