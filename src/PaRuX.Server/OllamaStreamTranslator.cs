@@ -330,7 +330,10 @@ internal sealed class OllamaStreamTranslator : Stream
                 if (includeLogprobs) throw new IOException(OllamaLogprobs.Unavailable);
                 return null;
             }
-            EnsureUniqueStructure(root, allowAmbiguousReason: false);
+            // Exact duplicate usage can invalidate accounting without invalidating the
+            // assistant's text. The usage reader below marks the whole completion
+            // conflicted; opted-in logprob parsing still rejects all duplicates.
+            EnsureUniqueStructure(root, allowAmbiguousReason: false, allowAmbiguousUsage: !includeLogprobs);
             if (root.TryGetProperty("error", out JsonElement error) && error.ValueKind != JsonValueKind.Null)
                 throw new IOException(ProviderStreamError);
             root.TryGetProperty("choices", out JsonElement choices);
@@ -382,7 +385,7 @@ internal sealed class OllamaStreamTranslator : Stream
         catch (InvalidOperationException) { throw new IOException(ProviderStreamError); }
     }
 
-    private static void EnsureUniqueStructure(JsonElement value, bool allowAmbiguousReason)
+    private static void EnsureUniqueStructure(JsonElement value, bool allowAmbiguousReason, bool allowAmbiguousUsage = false)
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (JsonProperty property in value.EnumerateObject())
@@ -390,6 +393,7 @@ internal sealed class OllamaStreamTranslator : Stream
             string name = property.Name;
             if (allowAmbiguousReason && string.Equals(name, "finish_reason", StringComparison.OrdinalIgnoreCase))
                 continue;
+            if (allowAmbiguousUsage && name == "usage") continue;
             if (!seen.Add(name)) throw new IOException(ProviderStreamError);
         }
     }

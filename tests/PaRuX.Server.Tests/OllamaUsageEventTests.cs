@@ -73,6 +73,40 @@ public sealed class OllamaUsageEventTests
         AssertTerminal(frames, haveUsage: false);
     }
 
+    [Theory]
+    [InlineData("""data: {"choices":[{"delta":{"content":"second"}}],"usage":{"completion_tokens":2},"usage":{"completion_tokens":9}}""", true)]
+    [InlineData("""data: {"choices":[],"usage":{"completion_tokens":2},"usage":{"completion_tokens":2}}""", false)]
+    [InlineData("""data: {"choices":[],"usage":null,"usage":{"completion_tokens":2}}""", false)]
+    public async Task Exact_duplicate_usage_suppresses_counts_without_erasing_assistant_text(string ambiguous, bool visible)
+    {
+        var frames = await TranslateAsync(Answer + "\n\n" + ambiguous + "\n\n" + Finish + "\n\n" + Usage + "\n\n");
+        Assert.Equal(visible ? 3 : 2, frames.Length);
+        Assert.Equal("first", frames[0].GetProperty("message").GetProperty("content").GetString());
+        if (visible) Assert.Equal("second", frames[1].GetProperty("message").GetProperty("content").GetString());
+        AssertTerminal(frames, haveUsage: false);
+    }
+
+    [Fact]
+    public async Task Duplicate_structural_fields_still_fail_without_forwarding_ambiguous_text()
+    {
+        const string frame = """data: {"choices":[],"choices":[{"delta":{"content":"ambiguous"}}]}""";
+        using var output = new MemoryStream();
+        using var translator = new OllamaStreamTranslator(output, "example-model", generate: false);
+        await Assert.ThrowsAsync<IOException>(() => translator.WriteAsync(Encoding.UTF8.GetBytes(frame + "\n\n")).AsTask());
+        Assert.Empty(ReadFrames(output));
+    }
+
+    [Fact]
+    public async Task Duplicate_usage_remains_invalid_when_strict_logprobs_are_requested()
+    {
+        const string frame = """data: {"choices":[],"usage":null,"usage":{"completion_tokens":2}}""";
+        using var output = new MemoryStream();
+        using var translator = new OllamaStreamTranslator(output, "example-model", generate: false,
+            includeThinking: false, includeLogprobs: true, requestedTopLogprobs: null);
+        await Assert.ThrowsAsync<IOException>(() => translator.WriteAsync(Encoding.UTF8.GetBytes(frame + "\n\n")).AsTask());
+        Assert.Empty(ReadFrames(output));
+    }
+
     [Fact]
     public async Task Final_dispatched_partial_usage_keeps_its_exact_direction_without_inference()
     {
