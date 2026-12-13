@@ -51,6 +51,83 @@ public sealed class GlbTargetSizeTests
     }
 
     [Theory]
+    [InlineData(30, 0, 0, 1f)]
+    [InlineData(-30, 37, 46, 1.15f)]
+    public void Placement_comparison_preserves_translation_at_one_shared_scale(
+        int offsetMm, int yaw, int pitch, float zoom)
+    {
+        byte[] source = CableLabelBlank(false), sourceSnapshot = source.ToArray();
+        byte[] copy = LocalGlbOrientation.TransformCopy(source, 0, 0, LocalGlbScalePercent.Uniform(100), 0,
+            default, false, new LocalGlbOffset(offsetMm, 0, 0), out LocalGlbPlacement placement);
+        byte[] copySnapshot = copy.ToArray();
+        var original = LocalGlbPreview.Read(source);
+        var revised = LocalGlbPreview.Read(copy);
+        const int width = 180, height = 152;
+        Vector2 pan = new(7, -5);
+
+        var centeredBefore = WireBounds(Frame(original, revised, false), width);
+        var centeredAfter = WireBounds(Frame(revised, original, false), width);
+        Assert.InRange(Vector2.Distance(centeredBefore.Center, centeredAfter.Center), 0, 1.5f);
+
+        var before = WireBounds(Frame(original, revised, true), width);
+        var after = WireBounds(Frame(revised, original, true), width);
+        const float radians = MathF.PI / 180;
+        Matrix4x4 rotation = Matrix4x4.CreateRotationZ(yaw * radians) * Matrix4x4.CreateRotationX(pitch * radians);
+        Vector3 delta = Vector3.Transform(new Vector3(offsetMm / 1000f, 0, 0), rotation);
+        Vector3 jointExtent = Vector3.Max(placement.BeforeMax, placement.AfterMax)
+            - Vector3.Min(placement.BeforeMin, placement.AfterMin);
+        float scale = Math.Min(width, height) * 0.67f / jointExtent.Length() * zoom;
+        var expected = new Vector2(delta.X, -delta.Y) * scale;
+        Assert.InRange(Vector2.Distance(expected, after.Center - before.Center), 0, 2f);
+        Assert.InRange(Math.Abs(after.Width - before.Width), 0, 1);
+        Assert.InRange(Math.Abs(after.Height - before.Height), 0, 1);
+        Assert.True(before.MinX > 0 && after.MinX > 0 && before.MaxX < width - 1 && after.MaxX < width - 1);
+        Assert.Equal(sourceSnapshot, source);
+        Assert.Equal(copySnapshot, copy);
+
+        byte[] Frame(PrintableStlViewport active, PrintableStlViewport other, bool keepModelPositions)
+        {
+            var bytes = new byte[width * height * 4];
+            active.RenderComparisonInto(other, bytes, width, height, yaw, pitch, zoom, pan, keepModelPositions);
+            return bytes;
+        }
+    }
+
+    [Fact]
+    public void Shared_position_is_an_optional_comparison_in_both_toggle_directions()
+    {
+        const string relative = "src/PaRuX.App/Services/LocalGlbPreviewPanel.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int comparison = view.IndexOf("if (comparisonOriginal != null)", StringComparison.Ordinal);
+        int control = view.IndexOf("automationPrefix + \"_KeepModelPositions\"", StringComparison.Ordinal);
+        Assert.True(comparison >= 0 && control > comparison);
+        Assert.Contains("bool keepModelPositions = false;", view);
+        Assert.Contains("keepPositions.Checked += (_, _) => { keepModelPositions = true; Invalidate(); };", view);
+        Assert.Contains("keepPositions.Unchecked += (_, _) => { keepModelPositions = false; Invalidate(); };", view);
+        Assert.Contains("comparisonOriginal.RenderComparisonInto(scene, frame, width, height, cameraYaw, cameraPitch, cameraZoom, pan, keepModelPositions);", view);
+        Assert.Contains("scene.RenderComparisonInto(comparisonOriginal, frame, width, height, cameraYaw, cameraPitch, cameraZoom, pan, keepModelPositions);", view);
+    }
+
+    private static (int MinX, int MaxX, int Width, int Height, Vector2 Center) WireBounds(byte[] frame, int width)
+    {
+        int minX = width, minY = frame.Length / (width * 4), maxX = -1, maxY = -1;
+        for (int i = 0; i < frame.Length; i += 4)
+        {
+            if (frame[i] == 0x1c && frame[i + 1] == 0x15 && frame[i + 2] == 0x10) continue;
+            int pixel = i / 4, x = pixel % width, y = pixel / width;
+            minX = Math.Min(minX, x);
+            minY = Math.Min(minY, y);
+            maxX = Math.Max(maxX, x);
+            maxY = Math.Max(maxY, y);
+        }
+        Assert.True(maxX >= minX && maxY >= minY);
+        return (minX, maxX, maxX - minX, maxY - minY, new((maxX + minX) * 0.5f, (maxY + minY) * 0.5f));
+    }
+
+    [Theory]
     [InlineData(0)]
     [InlineData(9)]  // Below the existing 25% transform floor.
     [InlineData(161)] // Above the existing 400% transform ceiling.

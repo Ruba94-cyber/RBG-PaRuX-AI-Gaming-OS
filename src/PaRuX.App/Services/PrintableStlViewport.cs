@@ -21,6 +21,8 @@ internal sealed class PrintableStlViewport
     private const int TriangleBytes = 50;
     private readonly Vector3[] _triangles;
     private readonly Vector3 _center;
+    private readonly Vector3 _min;
+    private readonly Vector3 _max;
     private readonly float _span;
     private readonly int[]? _wireColors;
     internal bool HasPreviewColors => _wireColors?.Any(rgb => rgb >= 0) == true;
@@ -37,6 +39,8 @@ internal sealed class PrintableStlViewport
         BedFaceProjectionMm2 = bedFaceProjectionMm2;
         _triangles = triangles;
         _wireColors = wireColors;
+        _min = min;
+        _max = max;
         _center = (min + max) / 2;
         SizeMm = max - min;
         _span = Math.Max(SizeMm.X, Math.Max(SizeMm.Y, SizeMm.Z));
@@ -393,13 +397,27 @@ internal sealed class PrintableStlViewport
         RenderWithSpan(frame, width, height, 0, 0, zoom, pan, _span, projection);
     }
 
-    // Keep scale identical whichever version is visible. The diagonal fits both centered
-    // models under arbitrary camera rotation with the same zoom and pan.
+    // Keep scale identical whichever version is visible. A centered
+    // comparison is useful for shape; a joint frame also shows placement.
     internal void RenderComparisonInto(PrintableStlViewport other, byte[] frame, int width, int height,
-        float yaw, float pitch, float zoom, Vector2 pan = default)
-        => RenderWithSpan(frame, width, height, yaw, pitch, zoom, pan, Math.Max(SizeMm.Length(), other.SizeMm.Length()));
+        float yaw, float pitch, float zoom, Vector2 pan = default, bool keepModelPositions = false)
+    {
+        if (!keepModelPositions)
+        {
+            RenderWithSpan(frame, width, height, yaw, pitch, zoom, pan, Math.Max(SizeMm.Length(), other.SizeMm.Length()));
+            return;
+        }
 
-    private void RenderWithSpan(byte[] frame, int width, int height, float yaw, float pitch, float zoom, Vector2 pan, float fitSpan, Matrix4x4? projection = null)
+        // Use the full indexed bounds, not only the drawn sample. A joint
+        // diagonal fits both versions under arbitrary camera rotation.
+        Vector3 min = Vector3.Min(_min, other._min);
+        Vector3 extent = Vector3.Max(_max, other._max) - min;
+        RenderWithSpan(frame, width, height, yaw, pitch, zoom, pan, extent.Length(),
+            frameCenter: min + extent * 0.5f);
+    }
+
+    private void RenderWithSpan(byte[] frame, int width, int height, float yaw, float pitch, float zoom, Vector2 pan, float fitSpan,
+        Matrix4x4? projection = null, Vector3? frameCenter = null)
     {
         if (width is < 32 or > 512 || height is < 32 or > 512)
             throw new ArgumentOutOfRangeException(nameof(width));
@@ -412,6 +430,10 @@ internal sealed class PrintableStlViewport
         const float radians = MathF.PI / 180;
         Matrix4x4 rotation = projection ?? (Matrix4x4.CreateRotationZ(yaw % 360 * radians)
             * Matrix4x4.CreateRotationX(Math.Clamp(pitch, -89, 89) * radians));
+        // Position the model in the common camera, without changing its
+        // local wire shading or re-transforming the geometry.
+        Vector3 positioned = frameCenter is Vector3 center
+            ? Vector3.Transform(_center - center, rotation) : default;
         const uint bgra = 0xff10151c;
         MemoryMarshal.Cast<byte, uint>(frame.AsSpan()).Fill(
             BitConverter.IsLittleEndian ? bgra : BinaryPrimitives.ReverseEndianness(bgra));
@@ -436,7 +458,8 @@ internal sealed class PrintableStlViewport
 
         void Draw(Vector3 from, Vector3 to, byte blue, byte green, byte red)
         {
-            float x = width * 0.5f + pan.X + from.X * scale, y = height * 0.5f + pan.Y - from.Y * scale;
+            float x = width * 0.5f + pan.X + (from.X + positioned.X) * scale,
+                y = height * 0.5f + pan.Y - (from.Y + positioned.Y) * scale;
             float dx = (to.X - from.X) * scale, dy = (from.Y - to.Y) * scale;
             int steps = Math.Clamp((int)MathF.Ceiling(Math.Max(Math.Abs(dx), Math.Abs(dy))), 1, 1200);
             int first = 0, last = steps;

@@ -40,6 +40,7 @@ internal static class LocalGlbPreviewPanel
         result.Children.Add(viewport);
         result.Children.Add(buttons);
         bool showOriginal = false;
+        bool keepModelPositions = false;
         if (comparisonOriginal != null)
         {
             var compare = new Microsoft.UI.Xaml.Controls.Primitives.ToggleButton
@@ -52,6 +53,18 @@ internal static class LocalGlbPreviewPanel
             compare.Checked += (_, _) => { showOriginal = true; Invalidate(); };
             compare.Unchecked += (_, _) => { showOriginal = false; Invalidate(); };
             result.Children.Add(compare);
+
+            var keepPositions = new Microsoft.UI.Xaml.Controls.Primitives.ToggleButton
+            {
+                Content = translate("Keep model positions", "Mantieni le posizioni dei modelli")
+            };
+            AutomationProperties.SetAutomationId(keepPositions, automationPrefix + "_KeepModelPositions");
+            AutomationProperties.SetHelpText(keepPositions,
+                translate("Use a shared frame to see where the copy moved. Turn off to center each version separately.",
+                    "Usa un’inquadratura comune per vedere lo spostamento della copia. Disattiva per centrare ogni versione separatamente."));
+            keepPositions.Checked += (_, _) => { keepModelPositions = true; Invalidate(); };
+            keepPositions.Unchecked += (_, _) => { keepModelPositions = false; Invalidate(); };
+            result.Children.Add(keepPositions);
         }
         result.Children.Add(yaw); result.Children.Add(pitch); result.Children.Add(zoom);
         result.Children.Add(new TextBlock
@@ -150,9 +163,9 @@ internal static class LocalGlbPreviewPanel
             if (comparisonOriginal == null)
                 scene.RenderInto(frame, width, height, cameraYaw, cameraPitch, cameraZoom, pan);
             else if (showOriginal)
-                comparisonOriginal.RenderComparisonInto(scene, frame, width, height, cameraYaw, cameraPitch, cameraZoom, pan);
+                comparisonOriginal.RenderComparisonInto(scene, frame, width, height, cameraYaw, cameraPitch, cameraZoom, pan, keepModelPositions);
             else
-                scene.RenderComparisonInto(comparisonOriginal, frame, width, height, cameraYaw, cameraPitch, cameraZoom, pan);
+                scene.RenderComparisonInto(comparisonOriginal, frame, width, height, cameraYaw, cameraPitch, cameraZoom, pan, keepModelPositions);
             using Stream pixels = bitmap.PixelBuffer.AsStream();
             pixels.Write(frame, 0, frame.Length);
             bitmap.Invalidate();

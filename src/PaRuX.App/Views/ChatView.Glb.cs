@@ -286,8 +286,8 @@ public sealed partial class ChatView
                             "Coordinate del modello (X, Y, Z in metri), originale → copia:")
                         + "\n" + T("Minimum: ", "Minimo: ") + Coordinates(placement.BeforeMin) + " → " + Coordinates(placement.AfterMin)
                         + "\n" + T("Maximum: ", "Massimo: ") + Coordinates(placement.BeforeMax) + " → " + Coordinates(placement.AfterMax)
-                        + "\n" + T("The view centers each model; check the coordinates to review position.",
-                            "La vista centra ogni modello; controlla le coordinate per verificare la posizione.")
+                        + "\n" + T("Use Keep model positions and switch versions to see the move. The coordinates above report both models’ verified bounds.",
+                            "Attiva Mantieni le posizioni dei modelli e alterna le versioni per vedere lo spostamento. Le coordinate sopra riportano gli ingombri verificati dei due modelli.")
                         + "\n" + T("Save a new copy in this chat.", "Salva una nuova copia in questa chat.");
                 }
                 catch (OperationCanceledException) when (editToken.IsCancellationRequested) { }
