@@ -187,6 +187,24 @@ public sealed class PlayniteConsoleReturnTests
         Assert.DoesNotContain("BeginPlayniteReturnWatch()", action);
     }
 
+    [Fact]
+    public void Controller_switch_wires_the_exact_receipt_and_fences_both_awaits()
+    {
+        string view = Src("src", "PaRuX.App", "MainWindow.PlayniteStartup.cs");
+        int from = view.IndexOf("private async Task PadSwitchPlayniteAsync()", StringComparison.Ordinal);
+        int to = view.IndexOf("\n    }", from, StringComparison.Ordinal);
+        string action = view[from..to];
+        Assert.Contains("consoleEpoch == Volatile.Read(ref _playniteConsoleEpoch)", action);
+        Assert.Contains("!GamingManager.Current.IsActive && !LocalAiController.Current.IsGameActive()", action);
+        Assert.Contains("GetLiveStatusAsync();\n        if (!IsCurrent()) return;", action);
+        Assert.Contains("!string.Equals(displayId, PlayniteDisplayId(), StringComparison.Ordinal)", action);
+        Assert.Contains("SwitchAsync(displayId);\n        if (!IsCurrent()) return;", action);
+        Assert.Contains("ConfirmSwitchReturn(before.Value, result.Value)", action);
+        Assert.Contains("if (anchor is null)", action);
+        Assert.Contains("BeginPlayniteReturnWatch(anchor.BeforeCloseCounter, expectedLauncherEpoch: anchor.LauncherEpoch)", action);
+        Assert.Equal(1, action.Split("SwitchAsync(displayId)", StringSplitOptions.None).Length - 1);
+    }
+
     private static PlayniteStatusDto OwnedSwitchStatus(Guid epoch, string mode, long counter)
     {
         var status = Status(counter, ownedAlive: true, running: true, mode: mode);

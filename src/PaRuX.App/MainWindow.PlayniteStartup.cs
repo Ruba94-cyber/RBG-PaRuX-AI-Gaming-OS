@@ -176,19 +176,40 @@ public sealed partial class MainWindow
     /// <summary>Pad action: Console &lt;-&gt; Desktop for a Playnite PaRuX started. A refusal is shown as a short toast.</summary>
     private async Task PadSwitchPlayniteAsync()
     {
+        long consoleEpoch = Volatile.Read(ref _playniteConsoleEpoch);
+        bool IsCurrent() => !App.IsShuttingDown && consoleEpoch == Volatile.Read(ref _playniteConsoleEpoch)
+            && !GamingManager.Current.IsActive && !LocalAiController.Current.IsGameActive();
+        if (!IsCurrent()) return;
+
+        string? displayId = PlayniteDisplayId();
         var before = await PlayniteClient.Current.GetLiveStatusAsync();
+        if (!IsCurrent()) return;
+        if (!string.Equals(displayId, PlayniteDisplayId(), StringComparison.Ordinal))
+        {
+            PadToast(PadT("The selected display changed. Check Playnite status before switching again.",
+                "Lo schermo scelto è cambiato. Controlla lo stato di Playnite prima di riprovare."));
+            return;
+        }
         if (!before.Succeeded || !PlayniteLauncherAvailability.FromStatus(before.Value).CanSwitch)
         {
-            PadToast(PadT("Switching requires a known PaRuX-started mode and the other Playnite mode.",
+            PadToast(before.Error ?? PadT("Switching requires a known PaRuX-started mode and the other Playnite mode.",
                 "Per cambiare modalità, PaRuX deve aver avviato quella attuale e l’altra deve essere disponibile."));
             return;
         }
-        var result = await PlayniteClient.Current.SwitchAsync(PlayniteDisplayId());
-        if (result.Error is { } error) { PadToast(error); return; }
-        string mode = result.Value?.Mode == PlayniteModes.Console ? "Playnite Console" : "Playnite Desktop";
-        PadToast(result.Value?.Ok == true ? mode : (result.Value?.Message ?? PadT("Playnite was not switched.", "Playnite non è stato cambiato.")));
-        if (result.Succeeded && result.Value is { Ok: true })
-            BeginPlayniteReturnWatch(before.Value?.Session.PaRuXLaunchedClosedCounter);
+
+        var result = await PlayniteClient.Current.SwitchAsync(displayId);
+        if (!IsCurrent()) return;
+        var anchor = result.Succeeded ? PlayniteLauncherAvailability.ConfirmSwitchReturn(before.Value, result.Value) : null;
+        if (anchor is null)
+        {
+            PadToast(result.Error ?? (result.Value is { Ok: false, Outcome: "refused" } refusal ? refusal.Message : null)
+                ?? PadT("The switch was not confirmed. Check Playnite status before trying again.",
+                    "Il cambio modalità non è confermato. Controlla lo stato di Playnite prima di riprovare."));
+            return;
+        }
+
+        BeginPlayniteReturnWatch(anchor.BeforeCloseCounter, expectedLauncherEpoch: anchor.LauncherEpoch);
+        PadToast(result.Value?.Mode == PlayniteModes.Console ? "Playnite Console" : "Playnite Desktop");
     }
 
     /// <summary>
