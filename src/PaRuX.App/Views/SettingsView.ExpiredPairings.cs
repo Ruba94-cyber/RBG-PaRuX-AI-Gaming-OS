@@ -13,6 +13,57 @@ public sealed partial class SettingsView
 {
     private CancellationTokenSource? _expiredPairingReview;
 
+    private Button BuildExpiredGrantBlockButton(string displayedId, CorporateExpiredGrantRevocation reviewed,
+        Func<bool> isCurrentRow, Action<bool>? fenceExplanation)
+    {
+        var block = new Button { Content = T("Block saved grant", "Blocca il permesso salvato") };
+        AutomationProperties.SetAutomationId(block, "Settings_Roles_BlockExpiredGrant_" + displayedId);
+        AutomationProperties.SetHelpText(block, T(
+            "Block the saved role without renewing or removing this expired pairing.",
+            "Blocca il ruolo salvato senza rinnovare o rimuovere l’abbinamento scaduto."));
+        CancellationTokenSource? active = null;
+        void Retire() => active?.Cancel();
+        _retireDeviceExplanations.Add(Retire);
+        block.Unloaded += (_, _) => Retire();
+
+        block.Click += async (_, _) =>
+        {
+            if (!block.IsEnabled || !block.IsLoaded || !isCurrentRow()
+                || _rolesSection is not { Visibility: Visibility.Visible } section
+                || block.XamlRoot is not XamlRoot root || !ReferenceEquals(XamlRoot, root))
+                return;
+            using var lifetime = new CancellationTokenSource();
+            active = lifetime;
+            long generation = _rolesExplanationGeneration;
+            bool IsCurrent() => !lifetime.IsCancellationRequested && isCurrentRow() && block.IsLoaded && IsLoaded
+                && generation == _rolesExplanationGeneration && ReferenceEquals(_rolesSection, section)
+                && section.Visibility == Visibility.Visible && ReferenceEquals(XamlRoot, root)
+                && ReferenceEquals(block.XamlRoot, root);
+
+            // Never re-enable a consumed button. A fresh row owns any next action.
+            block.IsEnabled = false;
+            fenceExplanation?.Invoke(true);
+            bool confirmed = false;
+            try
+            {
+                confirmed = await reviewed.BlockAsync(OwnerRecordsClient.Current.ReviewCorporateDeviceAsync,
+                    OwnerRecordsClient.Current.SetRoleAsync, IsCurrent, lifetime.Token);
+            }
+            catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { return; }
+            catch (Exception) { /* A lost or refused response cannot certify a block. */ }
+            finally { active = null; }
+            if (!IsCurrent()) return;
+            await RefreshRolesAsync(confirmed ? null : DescribeExpiredGrantBlock(false), reviewed);
+        };
+        return block;
+    }
+
+    private static string DescribeExpiredGrantBlock(bool confirmed) => confirmed
+        ? T("The saved rule for the reviewed expired pairing is explicitly blocked.",
+            "La regola salvata dell’abbinamento scaduto verificato è bloccata esplicitamente.")
+        : T("Could not confirm the stored block for the reviewed expired pairing.",
+            "Impossibile confermare il blocco salvato per l’abbinamento scaduto verificato.");
+
     private Button BuildExpiredPairingReviewButton(StackPanel section)
     {
         var review = new Button { Content = T("Review expired pairings", "Rivedi gli abbinamenti scaduti") };

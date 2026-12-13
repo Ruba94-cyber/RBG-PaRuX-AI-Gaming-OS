@@ -136,14 +136,22 @@ namespace PaRuX.Views
             : T($"Paired devices by role: Operator {summary.Operator}, Viewer {summary.Viewer}, Blocked {summary.Blocked}, expired pairing {summary.Expired}. This is not a connection check.",
                 $"Dispositivi abbinati per ruolo: Operator {summary.Operator}, Viewer {summary.Viewer}, Bloccati {summary.Blocked}, abbinamento scaduto {summary.Expired}. Non è una verifica della connessione.");
 
-        private async Task RefreshRolesAsync(string? currentNotice = null)
+        private async Task RefreshRolesAsync(string? currentNotice = null,
+            CorporateExpiredGrantRevocation? reviewedExpiredBlock = null)
         {
             if (_rolesList == null || _rolesStatus == null) return;
             long revision = Interlocked.Increment(ref _rolesViewRevision);
-            bool IsCurrent() => revision == Interlocked.Read(ref _rolesViewRevision);
             // Old controls no longer represent the permission view being refreshed.
             RetireDeviceExplanations();
             _retireDeviceExplanations.Clear();
+            long view = _rolesExplanationGeneration;
+            StackPanel? section = _rolesSection;
+            XamlRoot? root = XamlRoot;
+            bool IsCurrent() => revision == Interlocked.Read(ref _rolesViewRevision)
+                && (reviewedExpiredBlock is null || (view == _rolesExplanationGeneration
+                    && section is { IsLoaded: true, Visibility: Visibility.Visible }
+                    && ReferenceEquals(_rolesSection, section) && root is not null
+                    && ReferenceEquals(XamlRoot, root) && ReferenceEquals(section.XamlRoot, root)));
             _rolesList.Children.Clear();
             _rolesStatus.Text = T("Reading device access…", "Lettura dell’accesso dei dispositivi…");
             try
@@ -161,6 +169,9 @@ namespace PaRuX.Views
                         ? T("Corporate: remote principals are blocked until explicitly authorized. Viewer can read basic status only.",
                             "Corporate: accessi remoti bloccati fino ad autorizzazione esplicita. Viewer può leggere solo lo stato di base.")
                         : T("Standard: existing device permissions remain the default.", "Standard: i permessi esistenti dei dispositivi restano predefiniti.");
+                if (reviewedExpiredBlock is not null && currentNotice is null)
+                    currentNotice = DescribeExpiredGrantBlock(
+                        reviewedExpiredBlock.ConfirmsRefreshedInventory(remote.Devices, policy, roles));
                 if (currentNotice != null) _rolesStatus.Text = currentNotice + " " + _rolesStatus.Text;
                 TextBlock? inventory = null;
                 TextBlock? policyInventory = null;
@@ -196,6 +207,18 @@ namespace PaRuX.Views
                     row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                     string? expiry = UiText.PairedDeviceExpiryNotice(device.Expired);
                     row.Children.Add(Line(expiry == null ? device.Name : device.Name + " · " + expiry));
+                    if (policy.Corporate && device.Expired)
+                    {
+                        var expiredControls = new StackPanel { Spacing = 4 };
+                        Action<bool>? fenceExpiredExplanation = AddDeviceAccessExplanation(expiredControls, device, IsCurrent);
+                        if (CorporateExpiredGrantRevocation.TryCreate(device, policy, savedRole) is { } reviewed)
+                            expiredControls.Children.Add(BuildExpiredGrantBlockButton(device.Id, reviewed, IsCurrent,
+                                fenceExpiredExplanation));
+                        Grid.SetColumn(expiredControls, 1);
+                        row.Children.Add(expiredControls);
+                        _rolesList.Children.Add(row);
+                        continue; // An expired Corporate pairing never offers an allow-grant selector.
+                    }
                     var choice = new ComboBox { MinWidth = 180, IsEnabled = policy.StoreHealthy };
                     AutomationProperties.SetName(choice, T("Access for ", "Accesso per ") + device.Name);
                     if (expiry != null) AutomationProperties.SetHelpText(choice, expiry);
@@ -309,6 +332,7 @@ namespace PaRuX.Views
             {
                 if (!IsCurrent()) return;
                 _rolesList.Children.Clear();
+                if (reviewedExpiredBlock is not null) currentNotice = DescribeExpiredGrantBlock(false);
                 string failure = T("Could not read device access.", "Impossibile leggere l’accesso dei dispositivi.");
                 _rolesStatus.Text = currentNotice == null ? failure : currentNotice + " " + failure;
             }
