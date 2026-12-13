@@ -77,5 +77,96 @@ public sealed class VideoContinuityFrameTests : IDisposable
         Assert.Equal(cancelled.Token, error.CancellationToken);
     }
 
+    [Theory]
+    [InlineData(5, 4)]
+    [InlineData(49, 48)]
+    [InlineData(97, 96)]
+    public async Task Extraction_uses_the_planned_decoded_frame_and_a_bounded_overrun_probe(int planned, int zeroBased)
+    {
+        string percentPath = Path.Combine(_scratch, "Vidéos 100%");
+        byte[] png = Png();
+        byte[] found = await VideoContinuityFrame.ExtractAsync("previous.mp4", percentPath, planned,
+            async (arguments, output, ct) =>
+            {
+                Assert.Contains("select=gte(n\\," + zeroBased.ToString(System.Globalization.CultureInfo.InvariantCulture) + ")", arguments);
+                Assert.Contains("0:V:0", arguments);
+                Assert.Contains("passthrough", arguments);
+                Assert.DoesNotContain("reverse", arguments);
+                Assert.Contains("file", arguments);
+                Assert.Contains("-max_pixels", arguments);
+                Assert.Equal("2", arguments[Array.IndexOf(arguments.ToArray(), "-frames:v") + 1]);
+                Assert.Contains("100%%", arguments[^1]);
+                Assert.EndsWith("frame-%d.png", arguments[^1]);
+                await File.WriteAllBytesAsync(output, png, ct);
+            }, default);
+        Assert.Equal(png, found);
+        Assert.Empty(Directory.EnumerateFileSystemEntries(percentPath));
+    }
+
+    [Theory]
+    [InlineData("short")]
+    [InlineData("overlong")]
+    [InlineData("malformed-image")]
+    public async Task Extraction_never_returns_a_reference_when_the_clip_does_not_match(string condition)
+    {
+        var error = await Assert.ThrowsAsync<InvalidDataException>(() =>
+            VideoContinuityFrame.ExtractAsync("previous.mp4", _scratch, 49, async (_, output, ct) =>
+            {
+                if (condition == "short") return;
+                await File.WriteAllBytesAsync(output, condition == "malformed-image" ? [1] : Png(), ct);
+                if (condition == "overlong")
+                    await File.WriteAllBytesAsync(Path.Combine(Path.GetDirectoryName(output)!, "frame-2.png"), Png(), ct);
+            }, default));
+        Assert.Contains("No next clip was submitted", error.Message);
+        Assert.Empty(Directory.EnumerateFileSystemEntries(_scratch));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(98)]
+    [InlineData(int.MaxValue)]
+    public async Task Invalid_frame_count_does_not_allocate_or_launch(int planned)
+    {
+        bool launched = false;
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            VideoContinuityFrame.ExtractAsync("previous.mp4", _scratch, planned, (_, _, _) =>
+            {
+                launched = true;
+                return Task.CompletedTask;
+            }, default));
+        Assert.False(launched);
+        Assert.Empty(Directory.EnumerateFileSystemEntries(_scratch));
+    }
+
+    [Fact]
+    public async Task Cancellation_discards_a_decoded_reference_before_it_can_be_uploaded()
+    {
+        using var cts = new CancellationTokenSource();
+        var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            VideoContinuityFrame.ExtractAsync("previous.mp4", _scratch, 49, async (_, output, ct) =>
+            {
+                await File.WriteAllBytesAsync(output, Png(), ct);
+                cts.Cancel();
+            }, cts.Token));
+        Assert.Equal(cts.Token, error.CancellationToken);
+        Assert.Empty(Directory.EnumerateFileSystemEntries(_scratch));
+    }
+
+    [Fact]
+    public void Both_live_and_restarted_paths_require_their_preceding_frame_count_before_upload()
+    {
+        const string relative = "src/PaRuX.Server/ComfyWorkflowRunner.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string source = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int live = source.IndexOf("clipPath, frameTempDir, clipFrameCounts[i], RunMediaCommandAsync, ct)", StringComparison.Ordinal);
+        int recovered = source.IndexOf("paths[^1], tempDir, intent.VideoClips[i - 1].FrameCount, RunMediaCommandAsync, ct)", StringComparison.Ordinal);
+        Assert.True(live >= 0);
+        Assert.True(recovered > live);
+        Assert.Contains("RequireQueuedStartImageRoute();", source[live..source.IndexOf("previousImageName = await UploadImageAsync", live, StringComparison.Ordinal)]);
+        Assert.Contains("RequireRecoveredRoute();", source[recovered..source.IndexOf("string conditioningImage = await UploadImageAsync", recovered, StringComparison.Ordinal)]);
+    }
+
     public void Dispose() => Directory.Delete(_scratch, recursive: true);
 }
