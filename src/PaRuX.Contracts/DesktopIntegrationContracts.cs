@@ -37,6 +37,32 @@ public sealed class SetLocalSourceReadPolicyRequest
 
 public sealed record LocalSourceReadPolicyResult(string SourceId, Guid SelectionRevision, bool ReadsPaused);
 
+/// <summary>Remove only the reviewed saved local selection, not the underlying files.</summary>
+public sealed record LocalSourceRemovalRequest(Guid SelectionRevision)
+{
+    public const string Route = "/api/v2/connectors/local/{id}/selection/remove";
+}
+
+public sealed record LocalSourceRemovalReceipt(string SourceId, Guid RemovedRevision)
+{
+    public bool Matches(string id, Guid revision) => revision != Guid.Empty
+        && RemovedRevision == revision && string.Equals(SourceId, id, StringComparison.Ordinal);
+
+    public bool ConfirmsCurrentAbsence(IReadOnlyList<DesktopIntegrationStatus> statuses)
+    {
+        if (RemovedRevision == Guid.Empty || string.IsNullOrEmpty(SourceId)) return false;
+        DesktopIntegrationStatus? exact = null;
+        foreach (DesktopIntegrationStatus row in statuses)
+        {
+            if (row is null) return false;
+            if (!string.Equals(row.Id, SourceId, StringComparison.OrdinalIgnoreCase)) continue;
+            if (exact is not null || !string.Equals(row.Id, SourceId, StringComparison.Ordinal)) return false;
+            exact = row;
+        }
+        return exact is { Connected: false, ReadsPaused: false, SelectionRevision: null, ConnectedPath: null };
+    }
+}
+
 public sealed class DesktopIntegrationItem
 {
     public string SourceId { get; set; } = string.Empty;

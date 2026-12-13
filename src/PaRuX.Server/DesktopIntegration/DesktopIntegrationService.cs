@@ -145,6 +145,29 @@ public sealed class DesktopIntegrationService
         }
     }
 
+    internal LocalSourceRemovalReceipt? RemoveReviewedSelection(string id, Guid expected)
+    {
+        if (DesktopIntegrationCatalog.Find(id) is not { } definition || definition.Id != id) return null;
+        lock (_gate)
+            return RemoveCurrentSelection(LoadUnsafe(), definition.Id, expected, SaveUnsafe);
+    }
+
+    internal static LocalSourceRemovalReceipt? RemoveCurrentSelection(
+        Dictionary<string, ConnectedSource> retained, string id, Guid expected,
+        Action<Dictionary<string, ConnectedSource>> persist)
+    {
+        if (expected == Guid.Empty || GetSelection(retained, id, out _) is not { } selected
+            || selected.Revision != expected) return null;
+
+        var next = new Dictionary<string, ConnectedSource>(retained, retained.Comparer);
+        // A retained pause takes precedence over any legacy active shadow. If
+        // removal left the shadow behind it would silently start reading again.
+        next.Remove(id);
+        next.Remove(PausedKey(id));
+        persist(next);
+        return new(id, expected);
+    }
+
     internal LocalSourceReadPolicyResult? SetReadsPaused(string id, Guid expected, bool paused)
     {
         if (DesktopIntegrationCatalog.Find(id) is not { } definition) return null;

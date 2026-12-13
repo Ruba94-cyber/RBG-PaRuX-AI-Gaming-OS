@@ -37,7 +37,7 @@ public sealed class LocalSourceSettingsContractTests
         string localSources = source[..end];
         Assert.Contains("ShowLocalSourceFailure(\"Could not read the local source list.", localSources);
         Assert.Contains("ShowLocalSourceFailure(\"Could not confirm the local source selection.", localSources);
-        Assert.Contains("ShowLocalSourceFailure(\"Could not confirm removal of the local source selection.", localSources);
+        Assert.Contains("ShowLocalSourceFailure(\"Could not confirm removal of the reviewed local selection.", localSources);
         Assert.Contains("ShowLocalSourceFailure(\"Could not open the local file or folder picker.", localSources);
         Assert.Contains("ShowLocalSourceFailure(\"Could not preview the local source.", localSources);
         Assert.Contains("Log.Write(english);", localSources);
@@ -55,10 +55,10 @@ public sealed class LocalSourceSettingsContractTests
     {
         string source = File.ReadAllText(View("SettingsView.DesktopIntegrations.cs"));
         Assert.Contains("LocalSourceViewRevision.Refresh refresh = _localSourceView.BeginRefresh();", source);
-        Assert.Contains("if (IsCurrent()) RenderDesktopIntegrations(statuses);", source);
+        Assert.Contains("if (!IsCurrent()) return;\n                RenderDesktopIntegrations(statuses, refresh);", source);
         Assert.Contains("if (_localSourceView.BeginPreview() is not long selection) return;", source);
         Assert.Contains("if (!IsCurrent()) return; // the response belongs to a prior local selection", source);
-        foreach (string mutation in new[] { "ConnectAsync(id, path", "DisconnectAsync(id" })
+        foreach (string mutation in new[] { "ConnectAsync(id, path", "RemoveReviewedSelectionAsync(" })
         {
             int call = source.IndexOf(mutation, StringComparison.Ordinal);
             int start = source.LastIndexOf("private async Task", call, StringComparison.Ordinal);
@@ -68,6 +68,24 @@ public sealed class LocalSourceSettingsContractTests
             Assert.Equal(2, method.Split("_localSourceView.ObserveMutationResult();").Length - 1);
             Assert.Contains("_localSourceView.EndMutation();", method);
         }
+    }
+
+    [Fact]
+    public void Local_removal_has_no_legacy_retry_and_requires_the_same_row_and_fresh_receipt()
+    {
+        string source = File.ReadAllText(View("SettingsView.DesktopIntegrations.cs"));
+        Assert.Contains("!disconnect.IsLoaded || !_localSourceView.IsCurrent(rendered)", source);
+        Assert.Contains("DisconnectDesktopIntegrationAsync(id, reviewed)", source);
+        Assert.Contains("_localSourceView.IsCurrentSelection(mutation)", source);
+        Assert.Contains("if (receipt.Matches(id, reviewed))", source);
+        Assert.Contains("if (!removal.ConfirmsCurrentAbsence(statuses))", source);
+        Assert.DoesNotContain("DesktopIntegrationClient.Current.DisconnectAsync", source);
+
+        string root = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(View("SettingsView.DesktopIntegrations.cs"))!, "..", "..", ".."));
+        string client = File.ReadAllText(Path.Combine(root, "src", "PaRuX.App", "Services", "DesktopIntegrationClient.cs"));
+        Assert.Contains("new LocalSourceRemovalRequest(revision)", client);
+        Assert.Contains("HttpMethod.Post, LocalSourceRemovalRequest.Route", client);
+        Assert.DoesNotContain("DisconnectAsync", client);
     }
 
     [Fact]

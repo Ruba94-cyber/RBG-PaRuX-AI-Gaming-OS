@@ -21,10 +21,10 @@ internal sealed class LocalSourceViewRevision
         return Volatile.Read(ref _pendingMutations) != 0 ? null : selection;
     }
 
-    internal void BeginMutation()
+    internal long BeginMutation()
     {
         Interlocked.Increment(ref _pendingMutations);
-        ObserveMutationResult();
+        return Interlocked.Increment(ref _selection);
     }
 
     internal void ObserveMutationResult() => Interlocked.Increment(ref _selection);

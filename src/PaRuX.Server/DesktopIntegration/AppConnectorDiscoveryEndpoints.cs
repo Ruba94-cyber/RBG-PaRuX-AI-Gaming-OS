@@ -11,6 +11,26 @@ internal static class AppConnectorDiscoveryEndpoints
             context.Response.Headers.CacheControl = "no-store";
             return TypedResults.Ok(AppConnectorDiscoveryCatalog.Describe(sources));
         }).RequireDesktopOwner();
+
+        app.MapPost(LocalSourceRemovalRequest.Route, RemoveLocalSelection).RequireDesktopOwner();
+    }
+
+    internal static IResult RemoveLocalSelection(string id, LocalSourceRemovalRequest? request,
+        DesktopIntegrationService sources, HttpContext context)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        if (request is null || request.SelectionRevision == Guid.Empty)
+            return Results.BadRequest(new { error = "An exact local source selection is required." });
+        try
+        {
+            return sources.RemoveReviewedSelection(id, request.SelectionRevision) is { } removed
+                ? Results.Ok(removed)
+                : Results.Conflict(new { error = "The local source selection changed. Refresh before trying again." });
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return Results.Problem("The local source removal could not be saved.");
+        }
     }
 }
 

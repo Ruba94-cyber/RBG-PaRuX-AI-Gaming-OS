@@ -25,7 +25,7 @@ namespace PaRuX.Views
     {
         private readonly LocalSourceViewRevision _localSourceView = new();
 
-        private async Task RefreshDesktopIntegrationsAsync()
+        private async Task RefreshDesktopIntegrationsAsync(LocalSourceRemovalReceipt? removal = null)
         {
             if (DesktopIntegrationsList == null) return;
             LocalSourceViewRevision.Refresh refresh = _localSourceView.BeginRefresh();
@@ -34,17 +34,29 @@ namespace PaRuX.Views
             {
                 List<DesktopIntegrationStatus> statuses =
                     await DesktopIntegrationClient.Current.GetStatusesAsync(CancellationToken.None);
-                if (IsCurrent()) RenderDesktopIntegrations(statuses);
+                if (!IsCurrent()) return;
+                RenderDesktopIntegrations(statuses, refresh);
+                if (removal is not null)
+                {
+                    if (!removal.ConfirmsCurrentAbsence(statuses))
+                        ShowLocalRemovalUnconfirmed();
+                    else if (DesktopIntegrationsStatusText != null)
+                        DesktopIntegrationsStatusText.Text = T(
+                            "Local selection removed. The source files were not changed.",
+                            "Selezione locale rimossa. I file della fonte non sono stati modificati.")
+                            + " " + DesktopIntegrationsStatusText.Text;
+                }
             }
             catch (Exception)
             {
                 if (!IsCurrent()) return;
-                ShowLocalSourceFailure("Could not read the local source list. Try scanning this PC again.",
+                if (removal is not null) ShowLocalRemovalUnconfirmed();
+                else ShowLocalSourceFailure("Could not read the local source list. Try scanning this PC again.",
                     "Impossibile leggere l’elenco delle fonti locali. Prova a eseguire di nuovo la scansione del PC.");
             }
         }
 
-        private void RenderDesktopIntegrations(List<DesktopIntegrationStatus> statuses)
+        private void RenderDesktopIntegrations(List<DesktopIntegrationStatus> statuses, LocalSourceViewRevision.Refresh rendered)
         {
             if (DesktopIntegrationsList == null) return;
             DesktopIntegrationsList.Children.Clear();
@@ -70,11 +82,11 @@ namespace PaRuX.Views
                 .ThenBy(s => s.Kind, StringComparer.Ordinal)
                 .ThenBy(s => s.DisplayName, StringComparer.Ordinal))
             {
-                DesktopIntegrationsList.Children.Add(BuildIntegrationRow(status));
+                DesktopIntegrationsList.Children.Add(BuildIntegrationRow(status, rendered));
             }
         }
 
-        private Border BuildIntegrationRow(DesktopIntegrationStatus status)
+        private Border BuildIntegrationRow(DesktopIntegrationStatus status, LocalSourceViewRevision.Refresh rendered)
         {
             var panel = new StackPanel { Spacing = 4 };
 
@@ -180,9 +192,17 @@ namespace PaRuX.Views
                     panel.Children.Add(readPolicy);
                 }
 
-                var disconnect = new Button { Content = T("Remove local selection", "Rimuovi selezione locale") };
-                disconnect.Click += async (_, _) => await DisconnectDesktopIntegrationAsync(id);
-                buttons.Children.Add(disconnect);
+                if (status.SelectionRevision is Guid reviewed && reviewed != Guid.Empty)
+                {
+                    var disconnect = new Button { Content = T("Remove local selection", "Rimuovi selezione locale") };
+                    disconnect.Click += async (_, _) =>
+                    {
+                        if (!disconnect.IsEnabled || !disconnect.IsLoaded || !_localSourceView.IsCurrent(rendered)) return;
+                        disconnect.IsEnabled = false; // A refreshed row, not this consumed button, can offer another action.
+                        await DisconnectDesktopIntegrationAsync(id, reviewed);
+                    };
+                    buttons.Children.Add(disconnect);
+                }
             }
             else
             {
@@ -232,26 +252,35 @@ namespace PaRuX.Views
             }
         }
 
-        private async Task DisconnectDesktopIntegrationAsync(string id)
+        private async Task DisconnectDesktopIntegrationAsync(string id, Guid reviewed)
         {
-            _localSourceView.BeginMutation();
+            long mutation = _localSourceView.BeginMutation();
             try
             {
-                await DesktopIntegrationClient.Current.DisconnectAsync(id, CancellationToken.None);
+                LocalSourceRemovalReceipt receipt = await DesktopIntegrationClient.Current.RemoveReviewedSelectionAsync(
+                    id, reviewed, CancellationToken.None);
+                if (!_localSourceView.IsCurrentSelection(mutation)) return;
                 _localSourceView.ObserveMutationResult();
-                await RefreshDesktopIntegrationsAsync();
+                if (receipt.Matches(id, reviewed))
+                    await RefreshDesktopIntegrationsAsync(receipt);
+                else
+                    ShowLocalRemovalUnconfirmed();
             }
             catch (Exception)
             {
+                if (!_localSourceView.IsCurrentSelection(mutation)) return;
                 _localSourceView.ObserveMutationResult();
-                ShowLocalSourceFailure("Could not confirm removal of the local source selection. Scan this PC again to check.",
-                    "Impossibile confermare la rimozione della selezione della fonte locale. Ripeti la scansione del PC per verificare.");
+                ShowLocalRemovalUnconfirmed();
             }
             finally
             {
                 _localSourceView.EndMutation();
             }
         }
+
+        private void ShowLocalRemovalUnconfirmed() =>
+            ShowLocalSourceFailure("Could not confirm removal of the reviewed local selection. Scan this PC again to check.",
+                "Impossibile confermare la rimozione della selezione locale verificata. Ripeti la scansione del PC per verificare.");
 
         private async Task SetLocalSourceReadPolicyAsync(string id, Guid revision, bool paused)
         {

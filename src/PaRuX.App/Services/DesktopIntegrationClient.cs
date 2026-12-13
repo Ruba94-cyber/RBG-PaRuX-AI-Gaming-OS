@@ -28,12 +28,11 @@ namespace PaRuX.Services
                 HttpMethod.Post, "/api/v1/desktop/integrations/" + Uri.EscapeDataString(id) + "/connect",
                 new ConnectDesktopIntegrationRequest { Path = path }, ct);
 
-        public async Task<List<DesktopIntegrationStatus>> DisconnectAsync(string id, CancellationToken ct)
-        {
-            await SendNoContentAsync(
-                HttpMethod.Delete, "/api/v1/desktop/integrations/" + Uri.EscapeDataString(id), ct).ConfigureAwait(false);
-            return await GetStatusesAsync(ct).ConfigureAwait(false);
-        }
+        public Task<LocalSourceRemovalReceipt> RemoveReviewedSelectionAsync(
+            string id, Guid revision, CancellationToken ct) =>
+            SendAsync<LocalSourceRemovalReceipt>(
+                HttpMethod.Post, LocalSourceRemovalRequest.Route.Replace("{id}", Uri.EscapeDataString(id), StringComparison.Ordinal),
+                new LocalSourceRemovalRequest(revision), ct);
 
         public Task<LocalSourceReadPolicyResult> SetReadsPausedAsync(
             string id, Guid revision, bool paused, CancellationToken ct) =>
