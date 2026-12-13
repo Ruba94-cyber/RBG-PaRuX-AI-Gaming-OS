@@ -54,6 +54,26 @@ internal fun ResearchScheduleOverviewDto.canRefreshDetails(): Boolean =
 internal fun ResearchScheduleOverviewDto.canCheckRun(): Boolean =
     running && !activeRunId.isNullOrBlank()
 
+internal enum class StopReadback { SAME_ACTIVE, SETTLED, ACCESS_CHANGED, UNCONFIRMED }
+
+/** Only Core's exact interrupted and fully settled run confirms the acknowledged Stop. */
+internal fun MobileResearchDetailsDto.classifyStopReadback(
+    latest: MobileResearchDetailsDto,
+    revision: String,
+    runId: String,
+): StopReadback {
+    val schedule = latest.overview.schedule
+    if (schedule.approval.revision != revision) return StopReadback.UNCONFIRMED
+    if (latest.overview.canChangeSchedule != overview.canChangeSchedule ||
+        latest.overview.canReadDraft != overview.canReadDraft) return StopReadback.ACCESS_CHANGED
+    if (!schedule.running && schedule.activeRunId == null && !schedule.stopRequested &&
+        !schedule.waitingToResume && schedule.lastSettledRunId == runId && schedule.lastOutcome == "interrupted")
+        return StopReadback.SETTLED
+    if (schedule.running && schedule.activeRunId == runId && schedule.lastSettledRunId == null &&
+        schedule.lastOutcome == null) return StopReadback.SAME_ACTIVE
+    return StopReadback.UNCONFIRMED
+}
+
 internal enum class SavedCollectionOrigin { LATEST_SETTLED, PREVIOUS, UNVERIFIED }
 
 private val canonicalRunId = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")

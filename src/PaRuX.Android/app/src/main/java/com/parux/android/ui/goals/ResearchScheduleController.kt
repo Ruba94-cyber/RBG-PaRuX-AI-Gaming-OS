@@ -108,14 +108,21 @@ internal class ResearchScheduleController(
         if (!allowed) return
         val revision = reviewed.overview.schedule.approval.revision
         val selected = ReviewedSelection(owner, client) { state -> state.details === reviewed && state.reviewNonce === reviewNonce }
+        val pendingStop = reviewed.overview.schedule.takeIf { activeRun && it.stopRequested }?.activeRunId
         start(mutation = false, detailsCall = true, reviewedSelection = selected) { client ->
-            val detail = client.api.getResearchSchedule(revision)
-            check(detail.overview.schedule.approval.revision == revision)
-            _state.value.copy(
-                entries = _state.value.entries.map { if (it.schedule.approval.revision == revision) detail.overview else it },
-                details = detail,
-                reviewNonce = Any()
-            )
+            if (pendingStop == null) {
+                val detail = client.api.getResearchSchedule(revision)
+                check(detail.overview.schedule.approval.revision == revision)
+                _state.value.withScheduleDetail(revision, detail, null)
+            } else {
+                val detail = withTimeoutOrNull(4_000) { client.api.getResearchSchedule(revision) }
+                val state = _state.value
+                when (detail?.let { reviewed.classifyStopReadback(it, revision, pendingStop) }) {
+                    StopReadback.SETTLED -> state.withScheduleDetail(revision, requireNotNull(detail), R.string.research_schedule_stop_confirmed)
+                    StopReadback.ACCESS_CHANGED -> state.withoutScheduleAccess()
+                    else -> state.copy(message = getString(R.string.research_schedule_stop_unconfirmed))
+                }
+            }
         }
     }
 
@@ -153,8 +160,15 @@ internal class ResearchScheduleController(
         start(mutation = true, detailsCall = true, afterSuccess = { client ->
             observeExactStop(client, revision, runId)
         }, reviewedSelection = selected) { client ->
-            val receipt = client.api.stopResearchRun(revision, StopMobileResearchRunDto(runId))
-            check(receipt.runId == runId && receipt.status == "requested")
+            val response = withTimeoutOrNull(12_000) {
+                client.api.stopResearchRun(revision, StopMobileResearchRunDto(runId))
+            } ?: error("No Stop acknowledgement")
+            if (!response.isSuccessful) {
+                response.errorBody()?.close()
+                throw HttpException(response)
+            }
+            val receipt = response.body()
+            check(response.code() == 202 && receipt != null && receipt.runId == runId && receipt.status == "requested")
             val pending = reviewed.overview.copy(schedule = schedule.copy(stopRequested = true))
             _state.value.copy(
                 entries = _state.value.entries.map { if (it.schedule.approval.revision == revision) pending else it },
@@ -173,13 +187,15 @@ internal class ResearchScheduleController(
             _state.value.reviewNonce === review && _state.value.details === pending && !_state.value.busy
         fun mayObserve(): Boolean {
             if (!sameReview()) return false
-            if (ownsPersistedClient(client)) return true
-            _state.value = ResearchScheduleUiState()
+            if (ownsPersistedClient(client)) return sameReview()
+            if (sameReview()) _state.value = ResearchScheduleUiState()
             return false
         }
         fun loseAccess() {
-            if (mayObserve()) _state.value = _state.value.copy(loaded = false, entries = emptyList(),
-                details = null, message = getString(R.string.research_schedule_access))
+            if (mayObserve()) _state.value = _state.value.withoutScheduleAccess()
+        }
+        fun unconfirmed() {
+            if (mayObserve()) _state.value = _state.value.copy(message = getString(R.string.research_schedule_stop_unconfirmed))
         }
 
         stopObservation = scope.launch {
@@ -192,35 +208,38 @@ internal class ResearchScheduleController(
                     throw e
                 } catch (e: HttpException) {
                     if (e.code() == 401 || e.code() == 403 || e.code() == 404) loseAccess()
-                    else mayObserve()
+                    else unconfirmed()
                     return@launch
                 } catch (_: Exception) {
-                    // Unknown observation outcome: keep pending only for a still-current owner.
-                    mayObserve()
+                    unconfirmed()
                     return@launch
                 }
                 currentCoroutineContext().ensureActive()
                 if (!mayObserve()) return@launch
                 if (latest == null) return@repeat
-                val status = latest.overview.schedule
-                if (status.approval.revision != revision) return@launch
-                if (latest.overview.canChangeSchedule != pending.overview.canChangeSchedule ||
-                    latest.overview.canReadDraft != pending.overview.canReadDraft) {
-                    loseAccess()
-                    return@launch
+                when (pending.classifyStopReadback(latest, revision, runId)) {
+                    StopReadback.SETTLED -> {
+                        _state.value = _state.value.withScheduleDetail(revision, latest, R.string.research_schedule_stop_confirmed)
+                        return@launch
+                    }
+                    StopReadback.ACCESS_CHANGED -> { loseAccess(); return@launch }
+                    StopReadback.UNCONFIRMED -> { unconfirmed(); return@launch }
+                    StopReadback.SAME_ACTIVE -> Unit
                 }
-                if (!status.running && status.activeRunId == null && status.lastSettledRunId == runId) {
-                    _state.value = _state.value.copy(
-                        entries = _state.value.entries.map { if (it.schedule.approval.revision == revision) latest.overview else it },
-                        details = latest, message = null, reviewNonce = Any()
-                    )
-                    return@launch
-                }
-                // A different claim (or unbound idle response) is not evidence that this run settled.
-                if (!status.running || status.activeRunId != runId) return@launch
             }
+            unconfirmed()
         }
     }
+
+    private fun ResearchScheduleUiState.withScheduleDetail(revision: String, detail: MobileResearchDetailsDto,
+        messageResource: Int?) = copy(
+        entries = entries.map { if (it.schedule.approval.revision == revision) detail.overview else it },
+        details = detail, message = messageResource?.let(getString), reviewNonce = Any()
+    )
+
+    private fun ResearchScheduleUiState.withoutScheduleAccess() = copy(
+        loaded = false, entries = emptyList(), details = null, message = getString(R.string.research_schedule_access)
+    )
 
     fun submitProposal(pcNonce: Any, form: ResearchProposalForm) {
         if (_state.value.pcNonce !== pcNonce) return

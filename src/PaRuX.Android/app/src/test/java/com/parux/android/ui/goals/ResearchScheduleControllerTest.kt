@@ -1,5 +1,6 @@
 package com.parux.android.ui.goals
 
+import com.parux.android.R
 import com.parux.android.core.network.MobileEndpointBoundary
 import com.parux.android.core.network.ResearchProposalRequiresLan
 import com.parux.android.core.network.MobileResearchDetailsDto
@@ -29,6 +30,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import retrofit2.Response
 import java.lang.reflect.Proxy
 import java.util.UUID
 import kotlin.coroutines.Continuation
@@ -202,7 +204,7 @@ class ResearchScheduleControllerTest {
         try {
             val active = running()
             val terminal = active.copy(overview = active.overview.copy(schedule = active.overview.schedule.copy(
-                running = false, activeRunId = null, stopRequested = false, lastSettledRunId = "run-one"
+                running = false, activeRunId = null, stopRequested = false, lastSettledRunId = "run-one", lastOutcome = "interrupted"
             )))
             var reads = 0
             var stops = 0
@@ -223,9 +225,84 @@ class ResearchScheduleControllerTest {
             assertFalse(state.state.value.busy)
             await { state.state.value.details === terminal }
             assertEquals(terminal.overview, state.state.value.entries.single())
-            assertNull(state.state.value.message)
+            assertEquals(R.string.research_schedule_stop_confirmed.toString(), state.state.value.message)
             assertEquals(1, stops)
             assertEquals(3, reads)
+        } finally { scope.cancel() }
+    }
+
+    @Test fun exactLooking200And206AndForeign202CannotAdmitStop() = runBlocking {
+        for ((code, runId) in listOf(200 to "run-one", 206 to "run-one", 202 to "different-run")) {
+            val scope = SupervisorJob(coroutineContext[Job])
+            try {
+                val active = running()
+                var stops = 0
+                var reads = 0
+                val pc = client("pc-a", active, stop = {
+                    stops++
+                    Response.success(code, StopMobileResearchRunReceiptDto(runId, "requested"))
+                }, read = { reads++; active }) { error("Stop must not alter scheduling") }
+                val state = ResearchScheduleController(MutableStateFlow<PaRuXHttpClient.AuthenticatedClient?>(pc),
+                    { it.toString() }, CoroutineScope(coroutineContext + scope)) { true }
+                await { state.state.value.loaded }
+                state.openFixture("revision-a")
+                await { state.state.value.details === active }
+                state.stopActiveRun(active, state.state.value.reviewNonce)
+                await { !state.state.value.busy }
+                assertEquals(R.string.research_schedule_change_unknown.toString(), state.state.value.message)
+                assertNull(state.state.value.details)
+                assertEquals(1, stops)
+                assertEquals(1, reads)
+            } finally { scope.cancel() }
+        }
+    }
+
+    @Test fun contradictoryExactTerminalCannotConfirmStopAndManualReadNeverResendsIt() = runBlocking {
+        val scope = SupervisorJob(coroutineContext[Job])
+        try {
+            val active = running()
+            val contradictory = active.copy(overview = active.overview.copy(schedule = active.overview.schedule.copy(
+                running = false, activeRunId = null, stopRequested = true, lastOutcome = "interrupted",
+                lastSettledRunId = "run-one"
+            )))
+            val otherOutcome = contradictory.copy(overview = contradictory.overview.copy(
+                schedule = contradictory.overview.schedule.copy(stopRequested = false, lastOutcome = "collected")))
+            val settled = contradictory.copy(overview = contradictory.overview.copy(
+                schedule = contradictory.overview.schedule.copy(stopRequested = false)))
+            var reads = 0
+            var stops = 0
+            val pc = client("pc-a", active, stop = {
+                stops++
+                StopMobileResearchRunReceiptDto("run-one", "requested")
+            }, read = {
+                when (++reads) {
+                    1 -> active
+                    2 -> contradictory
+                    3 -> otherOutcome
+                    else -> settled
+                }
+            }) { error("Stop must not alter scheduling") }
+            val state = ResearchScheduleController(MutableStateFlow<PaRuXHttpClient.AuthenticatedClient?>(pc),
+                { it.toString() }, CoroutineScope(coroutineContext + scope)) { true }
+            await { state.state.value.loaded }
+            state.openFixture("revision-a")
+            await { state.state.value.details === active }
+            state.stopActiveRun(active, state.state.value.reviewNonce)
+            await { reads == 2 }
+            await { state.state.value.message != R.string.research_schedule_stop_requested.toString() }
+            val pending = state.state.value.details!!
+            assertTrue(pending.overview.schedule.running)
+            assertTrue(pending.overview.schedule.stopRequested)
+            assertEquals(R.string.research_schedule_stop_unconfirmed.toString(), state.state.value.message)
+            state.checkRun(pending, state.state.value.reviewNonce)
+            await { !state.state.value.busy }
+            assertTrue(state.state.value.details === pending)
+            assertEquals(R.string.research_schedule_stop_unconfirmed.toString(), state.state.value.message)
+            state.checkRun(pending, state.state.value.reviewNonce)
+            await { state.state.value.details === settled }
+            assertEquals(R.string.research_schedule_stop_confirmed.toString(), state.state.value.message)
+            assertEquals(1, stops)
+            assertEquals(4, reads)
         } finally { scope.cancel() }
     }
 
@@ -319,7 +396,9 @@ class ResearchScheduleControllerTest {
     @Test fun observationBudgetKeepsTheSamePendingRunWithoutMoreMutations() = runBlocking {
         val scope = SupervisorJob(coroutineContext[Job])
         try {
-            val active = running()
+            val run = running()
+            val active = run.copy(overview = run.overview.copy(schedule =
+                run.overview.schedule.copy(waitingToResume = true)))
             var reads = 0
             var stops = 0
             val pc = client("pc-a", active, stop = {
@@ -338,6 +417,7 @@ class ResearchScheduleControllerTest {
             assertEquals(1, stops)
             assertTrue(state.state.value.details!!.overview.schedule.stopRequested)
             assertFalse(state.state.value.busy)
+            assertEquals(R.string.research_schedule_stop_unconfirmed.toString(), state.state.value.message)
         } finally { scope.cancel() }
     }
 
@@ -764,7 +844,10 @@ class ResearchScheduleControllerTest {
                 "listResearchSchedules" -> listOf(detail.overview)
                 "getResearchSchedule" -> read(args)
                 "updateResearchSchedule" -> update(args)
-                "stopResearchRun" -> stop(args)
+                "stopResearchRun" -> when (val result = stop(args)) {
+                    is StopMobileResearchRunReceiptDto -> Response.success(202, result)
+                    else -> result
+                }
                 "submitResearchProposal" -> proposal(args)
                 else -> error("Unexpected API call: ${method.name}")
             }

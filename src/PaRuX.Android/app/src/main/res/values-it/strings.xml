@@ -720,6 +720,8 @@
     <string name="research_schedule_unavailable">Impossibile caricare le ricerche. Controlla la connessione al PC e aggiorna.</string>
     <string name="research_schedule_stop">Ferma la ricerca in corso</string>
     <string name="research_schedule_stop_requested">Stop richiesto. In attesa che il PC termini la ricerca. La pianificazione non cambia.</string>
+    <string name="research_schedule_stop_confirmed">Il PC associato indica che questa ricerca si è conclusa con lo stato interrotto.</string>
+    <string name="research_schedule_stop_unconfirmed">Lo Stop è stato richiesto, ma l’esito di questa ricerca non è confermato. Controlla di nuovo senza reinviare lo Stop.</string>
     <string name="research_schedule_check_run">Controlla stato della ricerca</string>
     <string name="research_schedule_publication_declared">Data dichiarata dalla fonte (non verificata): %1$s</string>
     <string name="research_schedule_publication_unknown">Data di pubblicazione non dichiarata o ambigua.</string>

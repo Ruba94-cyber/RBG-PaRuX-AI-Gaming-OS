@@ -725,6 +725,8 @@
     <string name="research_schedule_unavailable">Could not load research schedules. Check the PC connection and refresh.</string>
     <string name="research_schedule_stop">Stop current research</string>
     <string name="research_schedule_stop_requested">Stop requested; waiting for the PC to finish. The schedule is unchanged.</string>
+    <string name="research_schedule_stop_confirmed">The paired PC reports that this research run ended with an interrupted status.</string>
+    <string name="research_schedule_stop_unconfirmed">Stop was requested, but the result for this run is unconfirmed. Check this run again without resending Stop.</string>
     <string name="research_schedule_check_run">Check run status</string>
     <string name="research_schedule_publication_declared">Publication date declared by source (unverified): %1$s</string>
     <string name="research_schedule_publication_unknown">Publication date not declared or ambiguous.</string>
