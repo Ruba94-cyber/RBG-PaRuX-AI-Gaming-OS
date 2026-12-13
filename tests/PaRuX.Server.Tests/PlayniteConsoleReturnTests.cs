@@ -266,6 +266,42 @@ public sealed class PlayniteConsoleReturnTests
     }
 
     [Theory]
+    [InlineData(10, false, true)]
+    [InlineData(9, false, true)]
+    [InlineData(0, false, true)]
+    [InlineData(-1, false, true)]
+    [InlineData(10, true, true)]
+    [InlineData(10, false, false)]
+    public async Task Cached_or_regressed_snapshot_cannot_settle_a_close(long sequence, bool external, bool bringForward)
+    {
+        var before = Status(5, ownedAlive: !external, running: true);
+        before.Session.ProcessObservationSequence = 10;
+        var staleClose = Status(6, returnPref: bringForward);
+        staleClose.Session.ProcessObservationSequence = sequence;
+        var stillPlaying = Status(6, games: 1, returnPref: bringForward);
+        stillPlaying.Session.ProcessObservationSequence = 11;
+        var freshClose = Status(6, returnPref: bringForward);
+        freshClose.Session.ProcessObservationSequence = 12;
+        var s = new Script(before, staleClose, stillPlaying, freshClose) { UseExplicitObservations = true };
+        Assert.Equal(external || !bringForward ? PlayniteReturnWatchOutcome.SettledNoReturn : PlayniteReturnWatchOutcome.Returned,
+            await Run(s, 5, force: false, external: external));
+        Assert.Equal(4, s.Polls);
+    }
+
+    [Fact]
+    public async Task Repeated_process_observation_never_turns_a_close_into_proof()
+    {
+        var before = Status(5, ownedAlive: true, running: true);
+        before.Session.ProcessObservationSequence = 10;
+        var closed = Status(6);
+        closed.Session.ProcessObservationSequence = 10;
+        var s = new Script(before, closed) { UseExplicitObservations = true };
+        Assert.Equal(PlayniteReturnWatchOutcome.TimedOut, await Run(s, 5, maxIdle: 5));
+        Assert.Equal(6, s.Polls);
+        Assert.Empty(s.Log);
+    }
+
+    [Theory]
     [InlineData(false, 3)]
     [InlineData(true, 5)]
     public async Task Early_cleanup_waits_for_a_distinct_process_observation(bool interrupted, int expectedReleasePoll)
@@ -276,9 +312,11 @@ public sealed class PlayniteConsoleReturnTests
             status.Session.ProcessObservationSequence = observed;
             return status;
         }
+        var closed = Status(7);
+        closed.Session.ProcessObservationSequence = 13;
         var s = interrupted
-            ? new Script(Desktop(10), null, Desktop(10), Desktop(11), Desktop(12), Status(7))
-            : new Script(Desktop(10), Desktop(10), Desktop(11), Status(7));
+            ? new Script(Desktop(10), null, Desktop(10), Desktop(11), Desktop(12), closed)
+            : new Script(Desktop(10), Desktop(10), Desktop(11), closed);
         s.UseExplicitObservations = true;
         var releasePolls = new List<int>();
         Assert.Equal(PlayniteReturnWatchOutcome.Returned, await Run(s, 5, release: () =>

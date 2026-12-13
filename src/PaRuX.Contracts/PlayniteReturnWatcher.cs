@@ -102,20 +102,22 @@ public static class PlayniteReturnWatcher
             // unavailable sample. Treat it as a missing reply, within the same idle bound.
             if (status is not null && !status.Session.ProcessSnapshotUnavailable)
             {
+                var session = status.Session;
+                if (observationEpoch != session.LauncherEpoch)
+                {
+                    observationEpoch = session.LauncherEpoch;
+                    latestObservation = 0;
+                    lastIdleDesktopCounter = null;
+                }
+                long sequence = session.ProcessObservationSequence;
+                bool freshObservation = sequence > latestObservation;
+                bool legacyObservation = sequence == 0 && latestObservation == 0;
+                if (freshObservation) latestObservation = sequence;
+
                 if (!desktopReleaseHandled && releaseOnOwnedDesktopReplacement is not null &&
                     fullscreenBaseline is { } knownCounter)
                 {
-                    PlayniteSessionDto session = status.Session;
                     long counter = session.PaRuXLaunchedClosedCounter;
-                    if (observationEpoch != session.LauncherEpoch)
-                    {
-                        observationEpoch = session.LauncherEpoch;
-                        latestObservation = 0;
-                        lastIdleDesktopCounter = null;
-                    }
-
-                    bool freshObservation = session.ProcessObservationSequence > latestObservation;
-                    if (freshObservation) latestObservation = session.ProcessObservationSequence;
                     if (counter > knownCounter && session.PaRuXLaunchedPlaynite && session.PlayniteRunning &&
                         session.LaunchedMode == PlayniteModes.Desktop && session.TrackedProcessCount == 0 &&
                         string.IsNullOrEmpty(session.GameProcessName) && session.ProcessObservationSequence > 0 &&
@@ -133,30 +135,37 @@ public static class PlayniteReturnWatcher
                     }
                     else lastIdleDesktopCounter = null;
                 }
-                baseline ??= status.Session.PaRuXLaunchedClosedCounter;
-                if (externalOwned) observedExternalRunning |= status.Session.PlayniteRunning || status.Component.Running;
-                switch (PlayniteConsoleReturnPolicy.Decide(baseline, status, forceReturn, externalOwned, observedExternalRunning))
+                // The live ownership counter can change between reads of the same
+                // process snapshot. Do not settle or move the close anchor until
+                // a new observation also covers the tracked game state.
+                if (freshObservation || legacyObservation)
                 {
-                    case PlayniteReturnDecision.ReturnToPaRuX:
-                        log(returnLogLine);
-                        return PlayniteReturnWatchOutcome.Returned;
-                    case PlayniteReturnDecision.SettledNoReturn:
-                        log(externalOwned
-                            ? "Playnite closed (started by the user): PaRuX stays where it is."
-                            : "Playnite closed: PaRuX stays where it is (return preference is off).");
-                        return PlayniteReturnWatchOutcome.SettledNoReturn;
-                    case PlayniteReturnDecision.WaitForGame:
-                        if (!waitingLogged) { log("Playnite closed while a game is still running: waiting for the game before returning to PaRuX."); waitingLogged = true; }
-                        break;
-                    default:
-                        // A mode switch closes one owned Playnite and starts another: follow the new counter only while the replacement is
-                        // alive. Never advance it merely because the counter moved: the close may still be settling (a stale process
-                        // snapshot) and swallowing that bump is exactly what silently cancelled the return.
-                        if (!externalOwned && status.Session.PaRuXLaunchedPlaynite)
-                            baseline = status.Session.PaRuXLaunchedClosedCounter;
-                        break;
+                    baseline ??= status.Session.PaRuXLaunchedClosedCounter;
+                    if (externalOwned) observedExternalRunning |= status.Session.PlayniteRunning || status.Component.Running;
+                    switch (PlayniteConsoleReturnPolicy.Decide(baseline, status, forceReturn, externalOwned, observedExternalRunning))
+                    {
+                        case PlayniteReturnDecision.ReturnToPaRuX:
+                            log(returnLogLine);
+                            return PlayniteReturnWatchOutcome.Returned;
+                        case PlayniteReturnDecision.SettledNoReturn:
+                            log(externalOwned
+                                ? "Playnite closed (started by the user): PaRuX stays where it is."
+                                : "Playnite closed: PaRuX stays where it is (return preference is off).");
+                            return PlayniteReturnWatchOutcome.SettledNoReturn;
+                        case PlayniteReturnDecision.WaitForGame:
+                            if (!waitingLogged) { log("Playnite closed while a game is still running: waiting for the game before returning to PaRuX."); waitingLogged = true; }
+                            break;
+                        default:
+                            // A mode switch closes one owned Playnite and starts another: follow the new counter only while the replacement is
+                            // alive. Never advance it merely because the counter moved: the close may still be settling (a stale process
+                            // snapshot) and swallowing that bump is exactly what silently cancelled the return.
+                            if (!externalOwned && status.Session.PaRuXLaunchedPlaynite)
+                                baseline = status.Session.PaRuXLaunchedClosedCounter;
+                            break;
+                    }
+                    idle = PlayniteReturnWatchPolicy.HasActiveFrontendOrGames(status) ? 0 : idle + 1;
                 }
-                idle = PlayniteReturnWatchPolicy.HasActiveFrontendOrGames(status) ? 0 : idle + 1;
+                else idle++;
             }
             else
             {
