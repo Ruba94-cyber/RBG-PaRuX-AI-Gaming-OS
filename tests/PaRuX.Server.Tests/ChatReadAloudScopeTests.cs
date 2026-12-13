@@ -215,7 +215,11 @@ public sealed class ChatReadAloudScopeTests
         Assert.Contains("RetireReadAloudForUi(Volatile.Read(ref _readAloudAttempt))", view);
         Assert.Contains("attempt.Matches(ChatSession.Current.Conversation)", view);
         Assert.Contains("SpeechClient.Current.SynthesizeBytesAsync(value, null, ct)", view);
-        Assert.Contains("attempt.RunReplyAsync(text, Owns", view);
+        Assert.Contains("var prepared = SpeechTextPreparer.PrepareForPlayback(attempt.Text);", view);
+        Assert.Contains("attempt.RunReplyAsync(prepared.Text, Owns", view);
+        Assert.Contains("ShowTransientStatus(prepared.Truncated", view);
+        Assert.Contains("Preparazione della voce in locale…\"), Owns)", view);
+        Assert.Contains("if (stillCurrent?.Invoke() == false) return;", view);
         Assert.Contains("attempt.RunWaveAsync(ExactScene", narration);
         Assert.Contains("ReadStoryNarrationAsync(marker, ct)", narration);
         Assert.Contains("ToggleReadAloudAsync(button, owner, message)", view);

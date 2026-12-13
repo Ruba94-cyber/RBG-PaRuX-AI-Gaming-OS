@@ -13,7 +13,6 @@ namespace PaRuX.Services
     {
         public const int DefaultMaxChars = 1500;
 
-        private static readonly Regex FencedBlock = new Regex(@"(```|~~~).*?(\1|\z)", RegexOptions.Singleline | RegexOptions.Compiled);
         private static readonly Regex Thinking = new Regex(@"<think>.*?(</think>|\z)", RegexOptions.Singleline | RegexOptions.IgnoreCase | RegexOptions.Compiled);
         private static readonly Regex InlineCode = new Regex(@"`([^`\n]*)`", RegexOptions.Compiled);
         private static readonly Regex Image = new Regex(@"!\[([^\]]*)\]\([^)]*\)", RegexOptions.Compiled);
@@ -26,14 +25,19 @@ namespace PaRuX.Services
         private static readonly Regex Spaces = new Regex(@"[ \t]+", RegexOptions.Compiled);
 
         /// <summary>Returns speakable text, or an empty string when nothing speakable remains.</summary>
-        public static string Prepare(string? markdown, int maxChars = DefaultMaxChars)
+        public static string Prepare(string? markdown, int maxChars = DefaultMaxChars) =>
+            PrepareForPlayback(markdown, maxChars).Text;
+
+        internal readonly record struct PreparedSpeech(string Text, bool Truncated);
+
+        internal static PreparedSpeech PrepareForPlayback(string? markdown, int maxChars = DefaultMaxChars)
         {
-            if (string.IsNullOrWhiteSpace(markdown)) return string.Empty;
+            if (string.IsNullOrWhiteSpace(markdown)) return new(string.Empty, false);
             if (maxChars < 20) maxChars = 20;
 
             string t = markdown.Replace("\r\n", "\n").Replace('\r', '\n');
+            t = StripFencedBlocks(t);
             t = Thinking.Replace(t, " ");
-            t = FencedBlock.Replace(t, "\n");
             t = Rules.Replace(t, string.Empty);
             t = Image.Replace(t, "$1");
             t = Link.Replace(t, "$1");
@@ -55,26 +59,79 @@ namespace PaRuX.Services
                 char last = line[line.Length - 1];
                 if (last != '.' && last != '!' && last != '?' && last != ':' && last != ';' && last != '…') sb.Append('.');
             }
-            return Truncate(Spaces.Replace(sb.ToString(), " ").Trim(), maxChars);
+            string spoken = Spaces.Replace(sb.ToString(), " ").Trim();
+            return spoken.Length > maxChars ? new(Truncate(spoken, maxChars), true) : new(spoken, false);
+        }
+
+        // A fence is a line marker; a run in prose or a shorter run inside
+        // a code example cannot close the block and expose later code to TTS.
+        private static string StripFencedBlocks(string text)
+        {
+            if (!text.Contains('`') && !text.Contains('~')) return text;
+            var spoken = new StringBuilder();
+            char marker = '\0';
+            int minimum = 0;
+            bool thinking = false;
+            ReadOnlySpan<char> remaining = text.AsSpan();
+            while (!remaining.IsEmpty)
+            {
+                int newline = remaining.IndexOf('\n');
+                ReadOnlySpan<char> line = newline < 0 ? remaining : remaining[..newline];
+                remaining = newline < 0 ? default : remaining[(newline + 1)..];
+                ReadOnlySpan<char> markerLine = line.TrimStart();
+                while (!markerLine.IsEmpty && markerLine[0] == '>')
+                    markerLine = markerLine[1..].TrimStart();
+
+                int run = 0;
+                char candidate = markerLine.IsEmpty ? '\0' : markerLine[0];
+                if (candidate is '`' or '~')
+                    while (run < markerLine.Length && markerLine[run] == candidate) run++;
+
+                if (minimum > 0)
+                {
+                    if (candidate == marker && run >= minimum && markerLine[run..].Trim().IsEmpty)
+                        minimum = 0;
+                    continue;
+                }
+
+                if (!thinking && run >= 3 && (candidate != '`' || !markerLine[run..].Contains('`')))
+                {
+                    marker = candidate;
+                    minimum = run;
+                    continue;
+                }
+
+                spoken.Append(line);
+                if (newline >= 0) spoken.Append('\n');
+                // A fence in suppressed reasoning must not swallow a visible
+                // answer after </think>. A tag inside a real fence is ignored.
+                ReadOnlySpan<char> tags = line;
+                while (true)
+                {
+                    ReadOnlySpan<char> tag = thinking ? "</think>" : "<think>";
+                    int at = tags.IndexOf(tag, StringComparison.OrdinalIgnoreCase);
+                    if (at < 0) break;
+                    thinking = !thinking;
+                    tags = tags[(at + tag.Length)..];
+                }
+            }
+            return spoken.ToString();
         }
 
         private static string Truncate(string text, int maxChars)
         {
-            if (text.Length <= maxChars) return text;
-            string head = text.Substring(0, maxChars);
-            int cut = -1;
-            for (int i = head.Length - 1; i >= 0; i--)
+            for (int i = maxChars - 1; i >= maxChars / 3 - 1; i--)
             {
-                char c = head[i];
-                if ((c == '.' || c == '!' || c == '?' || c == '…') && (i + 1 == head.Length || char.IsWhiteSpace(head[i + 1])))
-                {
-                    cut = i + 1;
-                    break;
-                }
+                char c = text[i];
+                if ((c == '.' || c == '!' || c == '?' || c == '…') && char.IsWhiteSpace(text[i + 1]))
+                    return text[..(i + 1)].Trim();
             }
-            if (cut >= maxChars / 3) return head.Substring(0, cut).Trim();
-            int space = head.LastIndexOf(' ');
-            return (space > 0 ? head.Substring(0, space) : head).TrimEnd() + "…";
+
+            // Reserve room for the ellipsis and never cut a surrogate pair.
+            int budget = maxChars - 1;
+            if (char.IsHighSurrogate(text[budget - 1]) && char.IsLowSurrogate(text[budget])) budget--;
+            int space = text.AsSpan(0, budget).LastIndexOf(' ');
+            return text[..(space > 0 ? space : budget)].TrimEnd() + "…";
         }
     }
 }

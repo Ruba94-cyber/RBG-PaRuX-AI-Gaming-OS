@@ -3090,8 +3090,8 @@ namespace PaRuX.Views
             if (GamingManager.Current.IsActive) { ShowTransientStatus(VoiceMessages.GamingMode(T("Read aloud", "Leggi ad alta voce"))); return; }
             var attempt = new ChatReadAloudAttempt(owner, message);
             if (!attempt.Matches(ChatSession.Current.Conversation)) { attempt.Dispose(); return; }
-            string text = SpeechTextPreparer.Prepare(attempt.Text);
-            if (text.Length == 0) { attempt.Dispose(); ShowTransientStatus(VoiceMessages.NothingToRead()); return; }
+            var prepared = SpeechTextPreparer.PrepareForPlayback(attempt.Text);
+            if (prepared.Text.Length == 0) { attempt.Dispose(); ShowTransientStatus(VoiceMessages.NothingToRead()); return; }
             if (!attempt.Matches(ChatSession.Current.Conversation)) { attempt.Dispose(); return; }
 
             StopReadAloud();
@@ -3102,11 +3102,14 @@ namespace PaRuX.Views
 
             try
             {
-                var outcome = await attempt.RunReplyAsync(text, Owns,
+                var outcome = await attempt.RunReplyAsync(prepared.Text, Owns,
                     async ct => (await SpeechClient.Current.GetStatusAsync(ct)).TtsInstalled,
                     (value, ct) => SpeechClient.Current.SynthesizeBytesAsync(value, null, ct),
                     (wave, ct) => _wavPlayer.PlayVerifiedAsync(wave, ct, ReadAloudCompletionFor(attempt)),
-                    () => ShowTransientStatus(T("Preparing speech locally…", "Preparazione della voce in locale…")));
+                    () => ShowTransientStatus(prepared.Truncated
+                        ? T("This message is long. Only the beginning will be read aloud.",
+                            "Il messaggio è lungo. Verrà letto ad alta voce solo l’inizio.")
+                        : T("Preparing speech locally…", "Preparazione della voce in locale…"), Owns));
                 if (outcome == ChatReadAloudOutcome.PlaybackStarted) return;
                 if (Owns())
                 {
@@ -3596,11 +3599,14 @@ namespace PaRuX.Views
             }
         }
 
-        public void ShowTransientStatus(string text)
+        public void ShowTransientStatus(string text) => ShowTransientStatus(text, null);
+
+        private void ShowTransientStatus(string text, Func<bool>? stillCurrent)
         {
             if (string.IsNullOrWhiteSpace(text)) return;
             _dispatcher.TryEnqueue(() =>
             {
+                if (stillCurrent?.Invoke() == false) return;
                 ShowStatus(text, false);
                 _statusTimer.Stop();
                 _statusTimer.Interval = TimeSpan.FromSeconds(7);
