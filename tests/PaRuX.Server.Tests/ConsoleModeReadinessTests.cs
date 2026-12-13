@@ -13,6 +13,24 @@ public sealed class ConsoleModeReadinessTests
         Version = "10.0"
     };
 
+    [Fact]
+    public void Settings_console_test_is_bound_to_its_card_and_reports_only_classified_fullscreen()
+    {
+        const string relative = "src/PaRuX.App/Views/SettingsView.Playnite.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        string method = view[view.IndexOf("private async Task TestConsoleModeAsync(", StringComparison.Ordinal)
+            ..view.IndexOf("// Streaming screen, mode and consent", StringComparison.Ordinal)];
+        Assert.Contains("TestConsoleModeAsync(consoleTestOutput)", view);
+        Assert.Contains("ReferenceEquals(output, _plConsoleTestStatus)", method);
+        Assert.Contains("ConsoleModeReadiness.ClassifyStart(result.Value)", method);
+        Assert.Contains("ConsolePlayniteStartResult.DesktopFallback", method);
+        Assert.Contains("BeginPlayniteReturnWatch(counter, forceReturn: true, expectedLauncherEpoch: epoch)", method);
+        Assert.DoesNotContain("SetPlayniteStatus", method);
+    }
+
     private static string T(string en, string it) => en;
 
     private const string TvId = "ABC1234-010203040506";

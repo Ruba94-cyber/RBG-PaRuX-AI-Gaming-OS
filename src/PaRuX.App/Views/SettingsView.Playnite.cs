@@ -27,6 +27,9 @@ namespace PaRuX.Views
         private ToggleSwitch? _plConsoleStarts, _plStartConsole;
         private ConsoleComponentsPanel? _plTheme;
         private TextBlock? _plReadiness;
+        private TextBlock? _plConsoleTestStatus;
+        private int _plConsoleTestVisit;
+        private bool _plConsoleTestBusy;
         private PlayniteStatusDto? _plState;
         private PlayniteInstallPlanDto? _plPlan;
         private bool _plLoading, _plApplying;
@@ -35,6 +38,8 @@ namespace PaRuX.Views
 
         private StackPanel BuildPlayniteSection()
         {
+            var consoleTestOutput = new TextBlock { TextWrapping = TextWrapping.Wrap, Opacity = 0.85 };
+            _plConsoleTestStatus = consoleTestOutput;
             _plReviewedPreferences = null;
             StackPanel section = OwnerSection("Gaming & AI Sharing", T("PLAYNITE CONSOLE MODE", "PLAYNITE MODALITÀ CONSOLE"),
                 T("Playnite is optional and stays yours: PaRuX finds it, can open it as Desktop or Fullscreen (Console) on the TV you chose, and while a Playnite game runs it stops PaRuX's own AI and frees the graphics card, then gives AI back when the game ends. PaRuX never changes your Playnite library; it only installs or selects the optional Aniki ReMake theme after your explicit confirmation and can restore the previous choice. It never closes programs it did not start.",
@@ -47,7 +52,7 @@ namespace PaRuX.Views
                 (T("Skip Playnite", "Salta Playnite"), () => _ = TogglePlayniteSkipAsync()),
                 (T("Install Playnite (official release)", "Installa Playnite (versione ufficiale)"), () => _ = PlayniteInstallPlanAsync()),
                 (T("Open the Console Mode launcher", "Apri il launcher Console Mode"), () => App.MainWin?.ShowPlayniteLauncher(PlayniteLauncherAction.Open)),
-                (T("Test console mode", "Prova la modalità console"), () => _ = TestConsoleModeAsync()),
+                (T("Test console mode", "Prova la modalità console"), () => _ = TestConsoleModeAsync(consoleTestOutput)),
                 (T("Open controller button settings", "Apri impostazioni pulsanti del controller"), () =>
                 {
                     ShowPadButtons();
@@ -125,6 +130,9 @@ namespace PaRuX.Views
                          "La modalità Console avvia Playnite Fullscreen con il tema che hai selezionato in Playnite, sulla TV scelta, per qualsiasi controller.") };
             AutomationProperties.SetAutomationId(_plReadiness, PlayniteIdPrefix + "_ConsoleFlow_Text");
             card.Children.Insert(card.Children.Count - 1, _plReadiness);
+            AutomationProperties.SetAutomationId(consoleTestOutput, PlayniteIdPrefix + "_ConsoleTest_Status");
+            AutomationProperties.SetLiveSetting(consoleTestOutput, AutomationLiveSetting.Polite);
+            card.Children.Insert(card.Children.Count - 1, consoleTestOutput);
             _plTheme = new ConsoleComponentsPanel(PlayniteIdPrefix + "_Theme", includePlaynite: false);
             _plTheme.StateChanged += () => _ = RefreshPlayniteAsync();
             card.Children.Insert(card.Children.Count - 1, _plTheme.Root);
@@ -149,6 +157,8 @@ namespace PaRuX.Views
                 if (!ReferenceEquals(reviewedRows, _plRows)) return;
                 _plSaveRevision++;
                 _plReviewedPreferences = null;
+                _plConsoleTestVisit++;
+                if (_plConsoleTestStatus is { } testStatus) testStatus.Text = string.Empty;
             };
             section.Loaded += (_, _) =>
             {
@@ -401,24 +411,67 @@ namespace PaRuX.Views
         }
 
         // One button: start Playnite Fullscreen exactly as Console mode would, and come back to PaRuX when it closes.
-        private async Task TestConsoleModeAsync()
+        private async Task TestConsoleModeAsync(TextBlock output)
         {
-            var status = await PlayniteClient.Current.GetStatusAsync();
-            if (!status.Succeeded || status.Value is null) { SetPlayniteStatus(status.Error ?? T("PaRuX could not read the Playnite state.", "PaRuX non ha potuto leggere lo stato di Playnite.")); return; }
-            if (!ConsoleModeReadiness.CanTest(status.Value.Component))
+            if (_plConsoleTestBusy || !IsLoaded || !output.IsLoaded || App.IsShuttingDown
+                || !ReferenceEquals(output, _plConsoleTestStatus)) return;
+            int visit = _plConsoleTestVisit;
+            string? display = MainWindow.PlayniteDisplayId();
+            bool IsCurrent() => IsLoaded && output.IsLoaded && !App.IsShuttingDown
+                && visit == _plConsoleTestVisit && ReferenceEquals(output, _plConsoleTestStatus);
+            bool SameDisplay() => string.Equals(display, MainWindow.PlayniteDisplayId(), StringComparison.Ordinal);
+
+            _plConsoleTestBusy = true;
+            try
             {
-                SetPlayniteStatus(T("Playnite with its Fullscreen app is needed first: locate it or install it above.", "Serve prima Playnite con la sua app Fullscreen: indicalo o installalo qui sopra."));
-                return;
+                var status = await PlayniteClient.Current.GetLiveStatusAsync();
+                if (!IsCurrent()) return;
+                if (!SameDisplay())
+                {
+                    output.Text = T("The selected display changed. Run the Console test again for that display.",
+                        "Lo schermo scelto è cambiato. Ripeti la prova Console per quello schermo.");
+                    return;
+                }
+                if (!status.Succeeded || status.Value?.Component is not { } component)
+                {
+                    output.Text = T("PaRuX could not read the Playnite state.", "PaRuX non ha potuto leggere lo stato di Playnite.");
+                    return;
+                }
+                if (!ConsoleModeReadiness.CanTest(component))
+                {
+                    output.Text = T("Playnite with its Fullscreen app is needed first: locate it or install it above.",
+                        "Serve prima Playnite con la sua app Fullscreen: indicalo o installalo qui sopra.");
+                    return;
+                }
+
+                output.Text = T("Requesting Playnite Fullscreen…", "Richiesta di Playnite Fullscreen…");
+                var result = await PlayniteClient.Current.LaunchAsync(PlayniteModes.Console, display, default, explicitRequest: true);
+                if (!IsCurrent()) return;
+                var classification = result.Succeeded && SameDisplay()
+                    ? ConsoleModeReadiness.ClassifyStart(result.Value) : ConsolePlayniteStartResult.Unavailable;
+                output.Text = classification switch
+                {
+                    ConsolePlayniteStartResult.Fullscreen when result.Value?.Outcome == "started" =>
+                        T("Playnite Fullscreen started. Use Playnite menu > Exit to close it.",
+                            "Playnite Fullscreen avviato. Per chiuderlo, usa il menu di Playnite > Esci."),
+                    ConsolePlayniteStartResult.Fullscreen =>
+                        T("Playnite Fullscreen was already running. The test did not start another copy.",
+                            "Playnite Fullscreen era già in esecuzione. La prova non ne ha avviato un’altra copia."),
+                    ConsolePlayniteStartResult.DesktopFallback =>
+                        T("Core reported Playnite Desktop, not Fullscreen. The Console test did not confirm Fullscreen.",
+                            "Core ha riportato Playnite Desktop, non Fullscreen. La prova Console non ha confermato Fullscreen."),
+                    _ => SameDisplay() && result is { Succeeded: true, Value: { Ok: false, Outcome: "refused", Message: { Length: > 0 } reason } }
+                        ? reason
+                        : T("PaRuX could not confirm the Console test. Check Playnite before trying again.",
+                            "PaRuX non ha potuto confermare la prova Console. Controlla Playnite prima di riprovare.")
+                };
+                if (classification == ConsolePlayniteStartResult.Fullscreen && result.Value?.Outcome == "started"
+                    && status.Value.Session is { ProcessSnapshotUnavailable: false, LauncherEpoch: var epoch,
+                        PaRuXLaunchedClosedCounter: >= 0 and var counter } && epoch != Guid.Empty)
+                    App.MainWin?.BeginPlayniteReturnWatch(counter, forceReturn: true, expectedLauncherEpoch: epoch);
+                await RefreshPlayniteAsync();
             }
-            SetPlayniteStatus(T("Starting Playnite Fullscreen. Close it (Playnite menu > Exit) and PaRuX comes back.", "Avvio Playnite Fullscreen. Chiudilo (menu di Playnite > Esci) e PaRuX torna in primo piano."));
-            var result = await PlayniteClient.Current.LaunchAsync(PlayniteModes.Console, MainWindow.PlayniteDisplayId(), default, explicitRequest: true);
-            if (result.Error is { } error) { SetPlayniteStatus(error); return; }
-            SetPlayniteStatus(result.Value?.Message ?? (result.Value?.Outcome == "started"
-                ? T("Playnite Fullscreen started. Close it and PaRuX comes back.", "Playnite Fullscreen avviato. Chiudilo e PaRuX torna in primo piano.")
-                : T("Playnite was already running; nothing was started twice.", "Playnite era già in esecuzione; non è stato avviato due volte.")));
-            if (result.Value is { Ok: true, Outcome: "started" })
-                App.MainWin?.BeginPlayniteReturnWatch(status.Value.Session.PaRuXLaunchedClosedCounter, forceReturn: true);
-            await RefreshPlayniteAsync();
+            finally { _plConsoleTestBusy = false; }
         }
 
         // Streaming screen, mode and consent are persisted in AppSettings (off / unchanged by default).
