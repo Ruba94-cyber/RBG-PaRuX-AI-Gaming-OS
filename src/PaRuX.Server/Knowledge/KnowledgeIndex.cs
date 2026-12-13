@@ -1312,7 +1312,7 @@ WHERE k.ord>0 AND (f.duplicate_of IS NULL OR NOT EXISTS (
         // are kept as exact terms only for a short lookup such as the bare name of a file.
         bool isQuestion = rest.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length >= 4;
         foreach (Match m in IdentifierPattern.Matches(rest))
-            if (!(isQuestion && FileNameLike.IsMatch(m.Value))) terms.Add(m.Value);
+            if (!(isQuestion && FileNameLike.IsMatch(m.Value.TrimEnd('.')))) terms.Add(m.Value);
         return terms.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
     }
 

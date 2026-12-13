@@ -131,7 +131,10 @@ public static class DocumentChatPlanner
         // A file-name metadata record is useful for locating a manual, but it
         // contains no verified facts or clauses. Do not send it to the model
         // as purported evidence about a contract, invoice, diagnosis or procedure.
-        hits = hits.Where(DocumentExactEvidence.IsPassage).ToList();
+        var namedFiles = FindNamedFiles(query, hits);
+        bool namesFile = namedFiles.Count > 0;
+        hits = hits.Where(hit => (!namesFile || namedFiles.Contains(hit.FileName))
+            && DocumentExactEvidence.IsPassage(hit)).ToList();
         if (hits.Count == 0) return false;
         IReadOnlyList<string> exact = KnowledgeIndex.ExactTerms(query);
         // A search label, filename, heading or similar identifier alone
@@ -157,16 +160,14 @@ public static class DocumentChatPlanner
             return false;
         // The cross-encoder's own "relevant" boundary is a score of 0. A clearly positive score means a passage answers the question even when
         // it shares no word with it (an Italian question over English evidence); a question that names an indexed file needs only a non-negative one.
-        bool namesIndexedFile = hits.Any(h => h.FileName.Length >= 4 && query.Contains(h.FileName, StringComparison.OrdinalIgnoreCase));
-        if (hits.Any(h => h.Relevance is >= 1.0) || (namesIndexedFile && hits.Any(h => h.Relevance is >= 0.0))) return true;
+        if (hits.Any(h => h.Relevance is >= 1.0) || (namesFile && hits.Any(h => h.Relevance is >= 0.0))) return true;
         IReadOnlyList<string> terms = ContentTerms(query);
         // A question that names an indexed file is directed at it: the file name always matches, so it is not evidence of coverage,
         // and one real content word in common is enough (the words of an Italian question rarely equal those of English evidence).
-        bool namesFile = hits.Any(h => h.FileName.Length >= 4 && query.Contains(h.FileName, StringComparison.OrdinalIgnoreCase));
         if (namesFile)
             // Words that only say "this recording/file" are the name of the thing, not what is asked about it (and "trace"
             // appears in every chunk of a trace, so counting it would make any question about the file look covered).
-            terms = terms.Where(t => !hits.Any(h => h.FileName.Contains(t, StringComparison.OrdinalIgnoreCase)) && !FileNounWords.Contains(t)).ToList();
+            terms = terms.Where(t => !namedFiles.Any(name => name.Contains(t, StringComparison.OrdinalIgnoreCase)) && !FileNounWords.Contains(t)).ToList();
         if (terms.Count == 0) return false;
         double best = 0;
         foreach (KnowledgeHit h in hits)
@@ -258,6 +259,7 @@ public static class DocumentChatPlanner
 
     public static DocumentChatPlan Plan(string query, IReadOnlyList<KnowledgeHit> hits)
     {
+        hits = KeepNamedFiles(query, hits);
         if (!IsSufficient(query, hits))
             return new(DocumentChatKind.NotEnoughInformation, NotEnoughInformationText, Array.Empty<string>(), Array.Empty<KnowledgeHit>());
         hits = hits.Where(DocumentExactEvidence.IsPassage).ToList();
@@ -432,8 +434,33 @@ public static class DocumentChatPlanner
     internal static IReadOnlyList<KnowledgeHit> KeepNamedFiles(string query, IReadOnlyList<KnowledgeHit> hits)
     {
         if (hits.Count == 0) return hits;
-        var named = hits.Where(h => h.FileName.Length >= 4 && query.Contains(h.FileName, StringComparison.OrdinalIgnoreCase)).ToList();
-        return named.Count > 0 ? named : hits;
+        var named = FindNamedFiles(query, hits);
+        return named.Count > 0 ? hits.Where(hit => named.Contains(hit.FileName)).ToList() : hits;
+    }
+
+    private static HashSet<string> FindNamedFiles(string query, IReadOnlyList<KnowledgeHit> hits)
+    {
+        var named = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // Keep this optional filename hint bounded; oversized/free-form queries
+        // still use ordinary scoped retrieval without inferred filename scope.
+        if (query.Length > 16 * 1024 || hits.Count == 0) return named;
+        bool[]? used = null;
+        foreach (string file in hits.Select(hit => hit.FileName).Where(name => name.Length >= 4 && name.Length <= query.Length)
+            .Distinct(StringComparer.OrdinalIgnoreCase).OrderByDescending(name => name.Length))
+        {
+            int from = 0;
+            while (from < query.Length)
+            {
+                int start = DocumentExactEvidence.FindWholeTerm(query, file, from, query.Length);
+                if (start < 0) break;
+                from = start + 1;
+                Span<bool> occurrence = (used ??= new bool[query.Length]).AsSpan(start, file.Length);
+                if (occurrence.Contains(true)) continue;
+                occurrence.Fill(true);
+                named.Add(file);
+            }
+        }
+        return named;
     }
 
     /// <summary>True when the question asks for file-level metadata (duration, channels, frame count, time range) rather than a content fact.</summary>
@@ -447,8 +474,10 @@ public static class DocumentChatPlanner
     internal static IReadOnlyList<KnowledgeHit> WithFileOverview(string query, IReadOnlyList<KnowledgeHit> hits, KnowledgeIndex index, IReadOnlyCollection<string>? allowed)
     {
         if (hits.Count == 0 || !AsksFileMetadata(query)) return hits;
-        KnowledgeHit? first = hits.FirstOrDefault(h => h.FileName.Length >= 4 && query.Contains(h.FileName, StringComparison.OrdinalIgnoreCase));
-        if (first == null) return hits;
+        var named = FindNamedFiles(query, hits);
+        // Two separately named files are not permission to promote one arbitrarily.
+        if (named.Count != 1) return hits;
+        KnowledgeHit first = hits.First(h => named.Contains(h.FileName));
         bool SameVersion(KnowledgeHit hit) => hit.IndexedFileId == first.IndexedFileId
             && string.Equals(hit.FilePath, first.FilePath, StringComparison.Ordinal)
             && string.Equals(hit.IndexedFileHash, first.IndexedFileHash, StringComparison.Ordinal)
