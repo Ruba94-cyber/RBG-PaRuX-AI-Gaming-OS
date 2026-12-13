@@ -81,7 +81,7 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
         // others; each repository's details are fetched once and the resulting candidate keeps ONE
         // identity (repo+revision+file) with every cohort label that listed it.
         var byKey = new Dictionary<string, ModelDiscoveryCandidate>(StringComparer.Ordinal);
-        var detailsByRepo = new Dictionary<string, List<ModelDiscoveryCandidate>>(StringComparer.Ordinal);
+        var detailsByRepo = new Dictionary<string, List<ModelDiscoveryCandidate>>(StringComparer.OrdinalIgnoreCase);
         var cohortRepositories = new List<List<string>>(Cohorts.Length);
         ModelDiscoveryFetchException? firstFailure = null;
         int succeededCohorts = 0;
@@ -98,7 +98,7 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
                 if (feed.RootElement.ValueKind != JsonValueKind.Array)
                     throw new ModelDiscoveryFetchException("invalid_feed");
 
-                var seenRepositories = new HashSet<string>(StringComparer.Ordinal);
+                var seenRepositories = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 foreach (JsonElement item in feed.RootElement.EnumerateArray().Take(limit))
                 {
                     cancellationToken.ThrowIfCancellationRequested();
@@ -153,7 +153,7 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
         // downloads feed must not crowd out the first Trending/New/Updated offers,
         // and a capacity boundary must never cut through a repository's shard set.
         int maxRank = cohortRepositories.Max(repos => repos.Count);
-        var visited = new HashSet<string>(StringComparer.Ordinal);
+        var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         for (int rank = 0; rank < maxRank; rank++)
         foreach (List<string> repositories in cohortRepositories)
         {
@@ -183,11 +183,14 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
             throw new ModelDiscoveryFetchException("invalid_feed");
 
         string? actualId = ReadString(root, "id", 193);
-        if (root.ValueKind != JsonValueKind.Object || !string.Equals(actualId, repoId, StringComparison.OrdinalIgnoreCase))
+        if (root.ValueKind != JsonValueKind.Object || !ModelDiscoveryIdentity.IsSafeRepoId(actualId)
+            || !string.Equals(actualId, repoId, StringComparison.OrdinalIgnoreCase))
         {
             if (required) throw new ModelDiscoveryFetchException("invalid_repository_details");
             return;
         }
+        // The API id is the stable publisher spelling, not a feed or user alias.
+        string publisherId = actualId!;
         if (IsBoolTrue(root, "private") || IsBoolTrue(root, "disabled"))
         {
             if (required) throw new ModelDiscoveryFetchException("repository_unavailable");
@@ -286,9 +289,9 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
             long? size = entrySize ?? lfsSize;
             candidates.Add(new ModelDiscoveryCandidate
             {
-                Key = ModelDiscoveryIdentity.Key(repoId, revision, path),
-                RepoId = repoId, Revision = revision, RepoFilePath = path,
-                PinnedUrl = ModelDiscoveryIdentity.PinnedUrl(repoId, revision, path),
+                Key = ModelDiscoveryIdentity.Key(publisherId, revision, path),
+                RepoId = publisherId, Revision = revision, RepoFilePath = path,
+                PinnedUrl = ModelDiscoveryIdentity.PinnedUrl(publisherId, revision, path),
                 DeclaredLicense = license, DeclaredPipelineTag = pipeline, DeclaredArchitecture = architecture, DeclaredTags = storedTags.ToList(),
                 DeclaredSizeBytes = size, DeclaredSha256 = sha256 ?? oid,
                 PublisherUpdatedUtc = publisherUpdated, PublisherDownloads = publisherDownloads,

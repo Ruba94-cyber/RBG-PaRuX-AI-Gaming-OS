@@ -71,6 +71,43 @@ public sealed class ModelDiscoveryMalformedUnicodeTests
         Assert.Equal(Hash, row.DeclaredSha256);
     }
 
+    [Fact]
+    public async Task Case_aliases_share_publisher_identity_and_cohort_membership()
+    {
+        int detailCalls = 0;
+        using var http = new HttpClient(new InertHandler(uri =>
+        {
+            if (uri.AbsolutePath == "/api/models")
+                return uri.Query.Contains("downloads", StringComparison.Ordinal)
+                    ? """[{"id":"ORG/Real"},{"id":"org/real"}]"""
+                    : """[{"id":"org/real"}]""";
+            detailCalls++;
+            return Details("Org/Real", Candidate);
+        }));
+        var provider = new HuggingFaceModelDiscoveryProvider(http);
+
+        var broad = Assert.Single(await provider.DiscoverAsync(CancellationToken.None));
+        Assert.Equal(1, detailCalls);
+        Assert.Equal("Org/Real", broad.RepoId);
+        Assert.Contains("trending", broad.DiscoveryCohorts);
+        Assert.Contains("popular", broad.DiscoveryCohorts);
+        Assert.StartsWith("https://huggingface.co/Org/Real/resolve/", broad.PinnedUrl);
+        var exact = Assert.Single(await provider.DiscoverExplicitAsync(["org/REAL"], CancellationToken.None));
+        Assert.Equal(broad.Key, exact.Key);
+        Assert.Equal(broad.PinnedUrl, exact.PinnedUrl);
+        Assert.Equal(Hash, exact.DeclaredSha256);
+    }
+
+    [Fact]
+    public async Task Case_alias_lookup_does_not_accept_a_different_publisher_repository()
+    {
+        using var http = new HttpClient(new InertHandler(_ => Details("Other/Real", Candidate)));
+        var provider = new HuggingFaceModelDiscoveryProvider(http);
+        var failure = await Assert.ThrowsAsync<ModelDiscoveryFetchException>(() =>
+            provider.DiscoverExplicitAsync(["org/real"], CancellationToken.None));
+        Assert.Equal("invalid_repository_details", failure.Code);
+    }
+
     public enum CorruptMember { FileName, FileHash, AccessFlag }
 
     private static string BadDetails(CorruptMember member) => member switch
