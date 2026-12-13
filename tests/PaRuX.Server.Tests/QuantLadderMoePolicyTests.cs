@@ -133,28 +133,62 @@ public sealed class QuantLadderMoePolicyTests
     public void Mixture_of_experts_is_recognised_from_the_publishers_own_naming(string? repo, bool expected) =>
         Assert.Equal(expected, ModelHubQuantAdvice.LooksLikeMixtureOfExperts(repo));
 
-    [Fact]
-    public void A_block_identical_in_at_least_three_quantisations_is_treated_as_an_on_demand_table()
+    [Theory]
+    [InlineData(false, "includes every file")]
+    [InlineData(true, "include tutti i file")]
+    public void A_shared_shard_does_not_make_an_over_budget_split_set_fit(bool italian, string explanation)
     {
-        string sharedHash = new('a', 64);
-        ModelQuantChoice Set(string quant, long weights, string weightsHash, bool shared = true) => new()
+        var options = RepeatedShardOptions();
+        var advice = ModelHubQuantAdvice.Build(options, Hardware(16, 15, 4), QuantTask.General, italian,
+            kind: QuantModelKind.MixtureOfExperts);
+
+        Assert.Null(advice.PreferredIndex);
+        Assert.Equal(QuantDecisionStatus.NothingFitsAtFloor, advice.Decision.Status);
+        Assert.Contains(explanation, advice.Text, StringComparison.Ordinal);
+
+        // A manual pin remains selected, with the full-size budget warning.
+        var pinned = ModelHubQuantAdvice.Build(options, Hardware(16, 15, 4), QuantTask.General, italian,
+            pinnedSetName: options[0].Choice.SetName, kind: QuantModelKind.MixtureOfExperts);
+        Assert.Equal(0, pinned.PreferredIndex);
+        Assert.Equal(QuantDecisionStatus.UserChoice, pinned.Decision.Status);
+        Assert.Equal(options[0].Choice.SizeBytes, pinned.Decision.Selected!.ResidentBytes);
+        Assert.True(pinned.Decision.ExceedsBudget);
+    }
+
+    [Fact]
+    public void A_split_set_that_fits_at_its_full_size_remains_recommendable()
+    {
+        var advice = ModelHubQuantAdvice.Build(RepeatedShardOptions(), Hardware(32, 30, 12), QuantTask.General,
+            italian: false, kind: QuantModelKind.MixtureOfExperts);
+        Assert.NotNull(advice.PreferredIndex);
+        Assert.Equal(QuantPlacementPlan.FullGpu, advice.Decision.Placement);
+        Assert.Equal(advice.Decision.Selected!.SizeBytes, advice.Decision.Selected.ResidentBytes);
+        Assert.Contains("includes every file", advice.Text);
+        Assert.DoesNotContain("read on demand", advice.Text);
+    }
+
+    private static RuntimeManagerHardwareStatus Hardware(int capacity, int free, int usableRam) => new()
+    {
+        GpuDetected = true, VramTotalMib = capacity * 1024, VramFreeMib = free * 1024, RamTotalBytes = 32 * GiB,
+        AcceleratorProfile = new RuntimeAcceleratorProfile
+        {
+            GpuPresent = true, AcceleratorEligible = true, DedicatedVideoMemoryBytes = capacity * GiB,
+            Backend = "cuda", UsableSystemRamBytes = usableRam * GiB
+        }
+    };
+
+    private static List<ModelHubSplitSetPresentation.QuantChoiceOption> RepeatedShardOptions()
+    {
+        string shared = new('a', 64);
+        ModelQuantChoice Set(string quant, long weights, char digest) => new()
         {
             Quantization = quant, SetName = "UD-" + quant, IsSplit = true, PartCount = 2, Complete = true,
-            SizeBytes = weights + TableBytes,
-            FilePaths = { quant + "-1.gguf", quant + "-2.gguf" },
-            PartSizeBytes = { weights, TableBytes },
-            PartSha256 = { weightsHash, shared ? sharedHash : new string('b', 64) }
+            SizeBytes = weights + 10 * GiB, FilePaths = { quant + "-1.gguf", quant + "-2.gguf" },
+            PartSizeBytes = { weights, 10 * GiB }, PartSha256 = { new string(digest, 64), shared }
         };
-        var options = new[]
+        return new[]
         {
-            Set("IQ2_M", 14 * GiB, new string('1', 64)), Set("IQ3_XXS", 16 * GiB, new string('2', 64)),
-            Set("Q3_K_XL", 18 * GiB, new string('3', 64)), Set("Q4_K_M", 22 * GiB, new string('4', 64), shared: false)
+            Set("IQ2_M", 14 * GiB, '1'), Set("IQ3_XXS", 16 * GiB, '2'), Set("Q3_K_XL", 18 * GiB, '3')
         }.Select(c => new ModelHubSplitSetPresentation.QuantChoiceOption(c, c.SetName, true)).ToList();
-
-        long[] onDemand = ModelHubQuantAdvice.OnDemandBytesPerOption(options);
-        Assert.Equal(new[] { TableBytes, TableBytes, TableBytes, 0L }, onDemand);
-
-        // Two matching sets are a coincidence, not evidence: nothing is treated as on-demand.
-        Assert.All(ModelHubQuantAdvice.OnDemandBytesPerOption(options.Take(2).ToList()), v => Assert.Equal(0L, v));
     }
 }

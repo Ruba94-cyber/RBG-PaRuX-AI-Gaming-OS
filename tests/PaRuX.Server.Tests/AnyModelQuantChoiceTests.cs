@@ -90,7 +90,7 @@ public sealed class AnyModelQuantChoiceTests
     }
 
     [Fact]
-    public void A_block_identical_in_three_sets_is_found_as_an_on_demand_table_from_the_listing()
+    public void A_repeated_shard_in_three_sets_does_not_reduce_the_published_fit_size()
     {
         string shared = new('a', 64);
         var entries = new List<GgufSplitSetGrouper.Entry>();
@@ -101,7 +101,10 @@ public sealed class AnyModelQuantChoiceTests
         }
         List<RecommendedModelQuantVariant> variants = QuantVariantBuilder.FromListing(entries);
         Assert.Equal(3, variants.Count);
-        Assert.All(variants, v => Assert.Equal(11 * Gb, v.OnDemandBytes));
+        Assert.All(variants, v => Assert.Equal(0L, v.OnDemandBytes));
+        Assert.Equal(25 * Gb, variants.Single(v => v.Label == "IQ2_M").TotalBytes);
+        Assert.Equal(27 * Gb, variants.Single(v => v.Label == "IQ3_XXS").TotalBytes);
+        Assert.Equal(29 * Gb, variants.Single(v => v.Label == "Q3_K_XL").TotalBytes);
     }
 
     [Fact]

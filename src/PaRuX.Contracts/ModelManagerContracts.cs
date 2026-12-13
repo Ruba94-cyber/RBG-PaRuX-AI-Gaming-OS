@@ -52,8 +52,8 @@ public sealed class ModelQuantChoice
     public List<string> FilePaths { get; set; } = new();
     /// <summary>Published size of each part, in the same order as <see cref="FilePaths"/>; empty when not known.</summary>
     public List<long> PartSizeBytes { get; set; } = new();
-    /// <summary>Published SHA-256 of each part (lower-case hex), same order; null entries when not published. A block whose hash is
-    /// identical in every quantisation of the model is quantisation-independent (for example an embedding table).</summary>
+    /// <summary>Published SHA-256 of each part (lower-case hex), same order; null when not published.
+    /// Matching hashes establish the bytes' identity, not their tensor role or runtime memory placement.</summary>
     public List<string?> PartSha256 { get; set; } = new();
 }
 

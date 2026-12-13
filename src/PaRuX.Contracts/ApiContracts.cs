@@ -439,7 +439,8 @@ public sealed class RecommendedModelQuantVariant
     /// <summary>The repository set name, which also carries the Unsloth Dynamic marker.</summary>
     public string SetName { get; set; } = string.Empty;
     public long TotalBytes { get; set; }
-    /// <summary>Bytes of this variant that are a table read on demand from disk (identical in the sibling quantisations).</summary>
+    /// <summary>Separate catalog assumption for bytes read on demand from disk.
+    /// A remote file listing and repeated hashes alone cannot supply this value.</summary>
     public long OnDemandBytes { get; set; }
 }
 
