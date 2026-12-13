@@ -166,7 +166,7 @@ internal sealed class PlayniteThemeService
     private static bool IsAnikiFolderName(string name) =>
         name.StartsWith("Aniki_ReMake_", StringComparison.OrdinalIgnoreCase) && PlayniteThemeConfig.IsSafeThemeName(name);
 
-    private static (string Name, string Version)? ReadYaml(string folder)
+    private static (string Name, string Version, string? ManifestDigest)? ReadYaml(string folder, bool includeDigest = false)
     {
         try
         {
@@ -182,7 +182,8 @@ internal sealed class PlayniteThemeService
             if (meta is null || !string.Equals(meta.Value.Mode, "Fullscreen", StringComparison.OrdinalIgnoreCase) ||
                 !string.Equals(meta.Value.Id, Path.GetFileName(Path.TrimEndingDirectorySeparator(folder)), StringComparison.OrdinalIgnoreCase) ||
                 !PlayniteThemeArchive.IsAnikiMetadata(meta.Value.Id, meta.Value.Name)) return null;
-            return (meta.Value.Name, meta.Value.Version);
+            return (meta.Value.Name, meta.Value.Version,
+                includeDigest ? Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant() : null);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
     }
@@ -269,18 +270,19 @@ internal sealed class PlayniteThemeService
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
 
-        if (folder is not null)
+        if (folder is not null && ReadYaml(folder, includeDigest: true) is { } manifest)
         {
             string name = Path.GetFileName(folder);
             c.Detected = true;
             c.ThemeFolder = folder;
             c.ThemeFolderName = name;
-            c.Version = ReadYaml(folder)?.Version;
+            c.Version = manifest.Version;
             c.Ownership = SameDataFolder(data, st.ManagedDataFolder) &&
                 string.Equals(name, st.ManagedFolderName, StringComparison.OrdinalIgnoreCase)
                     ? ComponentOwnership.PARUX_MANAGED : ComponentOwnership.USER_MANAGED;
             c.LicenseFile = FindLicense(folder);
             c.Selected = string.Equals(selected, name, StringComparison.OrdinalIgnoreCase);
+            c.SelectionReview = SelectionReview(c, manifest.ManifestDigest);
         }
         c.PreviousTheme = st.PreviousTheme;
         c.CanRestoreSelection = SameDataFolder(data, st.SelectionDataFolder) &&
@@ -307,6 +309,25 @@ internal sealed class PlayniteThemeService
             ? "Playnite has not created its data folder yet. Start Playnite once, then check again."
             : c.Detected ? null : "The Aniki ReMake theme is not installed in this Playnite.";
         return c;
+    }
+
+    private static string? SelectionReview(PlayniteThemeComponentDto component, string? manifestDigest)
+    {
+        if (!component.Detected || !component.PlayniteDataFolderFound || component.PlayniteRunning
+            || !component.ConfigReadable || component.Selected || component.Skipped
+            || component.PlayniteDataFolder is not { Length: > 0 and <= 32768 } profile
+            || component.SelectedTheme is not { Length: > 0 } previous || !PlayniteThemeConfig.IsSafeThemeName(previous)
+            || component.ThemeFolderName is not { } target || !IsAnikiFolderName(target)
+            || !PlayniteThemeReviewedSelectionRequest.IsWellFormed(manifestDigest))
+            return null;
+
+        // Bind exact observations only. Do not send more profile paths or certify the theme's full contents.
+        byte[] receipt = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            Scope = "playnite-aniki-select-v1", Profile = profile, Previous = previous, Target = target,
+            component.Ownership, Manifest = manifestDigest
+        });
+        return Convert.ToHexString(SHA256.HashData(receipt)).ToLowerInvariant();
     }
 
     public bool SetSkipped(bool skipped) => _store.Update(s => s.Skipped = skipped);
@@ -790,16 +811,31 @@ internal sealed class PlayniteThemeService
 
     // ---- selecting the theme in Playnite (single consented, backed-up, reversible config change) ----
 
-    public PlayniteThemeActionResultDto Select(bool consent)
+    public PlayniteThemeActionResultDto Select(bool consent) => SelectCore(consent, null);
+
+    internal PlayniteThemeActionResultDto SelectReviewed(PlayniteThemeReviewedSelectionRequest? request)
+    {
+        if (request?.Consent != true) return Refused("Changing Playnite's selected theme needs your explicit confirmation.");
+        if (!PlayniteThemeReviewedSelectionRequest.IsWellFormed(request.SelectionReview)) return SelectionReviewExpired();
+        return SelectCore(true, request.SelectionReview);
+    }
+
+    private static PlayniteThemeActionResultDto SelectionReviewExpired() =>
+        Refused("The reviewed Playnite profile, theme or setting is no longer available. Refresh and review it again; nothing was changed.");
+
+    private PlayniteThemeActionResultDto SelectCore(bool consent, string? review)
     {
         if (!consent) return Refused("Changing Playnite's selected theme needs your explicit confirmation.");
         PlayniteThemeComponentDto c = Detect();
+        if (review is not null && !string.Equals(c.SelectionReview, review, StringComparison.Ordinal))
+            return SelectionReviewExpired();
         if (!c.Detected || c.ThemeFolderName is null) return Refused("The Aniki ReMake theme is not installed in Playnite.");
         if (c.PlayniteRunning)
             return Refused("Playnite is running, so PaRuX will not edit its configuration. Close Playnite (Desktop and Fullscreen), or choose the Aniki ReMake theme yourself in Playnite Fullscreen > Settings > Theme.");
         if (!c.ConfigReadable) return Refused("Playnite's Fullscreen configuration has no readable Theme setting. Start Playnite Fullscreen once, or choose the theme in Playnite yourself.");
         if (c.Selected) return new PlayniteThemeActionResultDto { Ok = true, Outcome = "already-selected", Message = "Aniki ReMake is already the selected Fullscreen theme." };
-        return ChangeTheme(c.PlayniteDataFolder!, c.SelectedTheme, c.ThemeFolderName, "selected", previous => _store.Update(s => { s.SelectedByPaRuX = c.ThemeFolderName; s.SelectionDataFolder = c.PlayniteDataFolder; s.PreviousTheme = previous; }));
+        return ChangeTheme(c.PlayniteDataFolder!, c.SelectedTheme, c.ThemeFolderName, "selected", previous => _store.Update(s => { s.SelectedByPaRuX = c.ThemeFolderName; s.SelectionDataFolder = c.PlayniteDataFolder; s.PreviousTheme = previous; }),
+            review is null ? null : () => string.Equals(Detect().SelectionReview, review, StringComparison.Ordinal));
     }
 
     /// <summary>Puts the previously selected theme back, but only if PaRuX made the change and nothing has changed it since.</summary>
@@ -816,7 +852,7 @@ internal sealed class PlayniteThemeService
     }
 
     private PlayniteThemeActionResultDto ChangeTheme(string dataFolder, string? expectedTheme, string newTheme,
-        string outcome, Func<string?, bool> record)
+        string outcome, Func<string?, bool> record, Func<bool>? stillReviewed = null)
     {
         if (!_single.Wait(0)) return Refused("A theme operation is already running.");
         try
@@ -837,13 +873,17 @@ internal sealed class PlayniteThemeService
             byte[]? changed = PlayniteThemeConfig.WithTheme(original, newTheme);
             if (changed is null) return Refused("The configuration could not be edited safely; nothing was changed.");
 
+            // The final profile/config checks remain in place. Recheck the reviewed target before creating any backup.
+            if (stillReviewed is not null && !stillReviewed()) return SelectionReviewExpired();
             Directory.CreateDirectory(_backupFolder);
             backup = Path.Combine(_backupFolder, "fullscreenConfig." + DateTime.UtcNow.ToString("yyyyMMddHHmmssfff") +
                 "." + Guid.NewGuid().ToString("N") + ".json");
             using (var copy = new FileStream(backup, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 copy.Write(original);
-            if (!ReplaceConfigIfCurrent(config, original, changed))
-                return Refused("Playnite started or its configuration changed before replacement; PaRuX left it untouched.", backup);
+            if (!ReplaceConfigIfCurrent(config, original, changed, stillReviewed))
+                return Refused(stillReviewed is null
+                    ? "Playnite started or its configuration changed before replacement; PaRuX left it untouched."
+                    : "Playnite started or its reviewed state changed before replacement; PaRuX left the configuration untouched.", backup);
             published = true;
             if (PlayniteThemeConfig.ReadSnapshot(config) is not { } after || !after.AsSpan().SequenceEqual(changed))
                 return Refused("The change could not be verified. PaRuX did not overwrite the current file again; the backup is available.", backup);
@@ -873,7 +913,7 @@ internal sealed class PlayniteThemeService
         finally { _single.Release(); }
     }
 
-    private bool ReplaceConfigIfCurrent(string config, byte[] expected, byte[] replacement)
+    private bool ReplaceConfigIfCurrent(string config, byte[] expected, byte[] replacement, Func<bool>? stillReviewed = null)
     {
         string temp = config + ".parux-" + Guid.NewGuid().ToString("N") + ".tmp";
         try
@@ -881,7 +921,8 @@ internal sealed class PlayniteThemeService
             using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 output.Write(replacement);
             // This checks a fresh snapshot, not an OS-level lease spanning a third-party writer.
-            if (PlayniteRunning() || PlayniteThemeConfig.ReadSnapshot(config) is not { } found || !found.AsSpan().SequenceEqual(expected))
+            if ((stillReviewed is not null && !stillReviewed()) || PlayniteRunning()
+                || PlayniteThemeConfig.ReadSnapshot(config) is not { } found || !found.AsSpan().SequenceEqual(expected))
                 return false;
             File.Move(temp, config, overwrite: true);
             return true;

@@ -30,6 +30,8 @@ public sealed class PlayniteThemeComponentDto
     public string? LicenseFile { get; set; }
     /// <summary>True when PaRuX can undo its own theme selection (it changed it earlier and nothing changed it since).</summary>
     public bool CanRestoreSelection { get; set; }
+    /// <summary>Opaque point-in-time review of the profile, current setting and selected Aniki manifest. Not consent or an OS lease.</summary>
+    public string? SelectionReview { get; set; }
     public string? PreviousTheme { get; set; }
     /// <summary>True when PaRuX holds a backup of a theme folder it replaced, or can remove a theme it installed.</summary>
     public bool CanRollback { get; set; }
@@ -87,6 +89,15 @@ public sealed class PlayniteThemeLocateRequest { public string Path { get; set; 
 public sealed class PlayniteThemeConsentRequest
 {
     public bool Consent { get; set; }
+}
+
+public sealed class PlayniteThemeReviewedSelectionRequest
+{
+    public bool Consent { get; set; }
+    public string? SelectionReview { get; set; }
+
+    public static bool IsWellFormed(string? token) => token is { Length: 64 }
+        && token.All(static value => value is >= '0' and <= '9' or >= 'a' and <= 'f');
 }
 
 public sealed class PlayniteThemeActionResultDto

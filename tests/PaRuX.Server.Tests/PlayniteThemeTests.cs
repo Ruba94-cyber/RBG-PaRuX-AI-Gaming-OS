@@ -913,6 +913,182 @@ public sealed class PlayniteThemeServiceTests : IDisposable
     }
 
     [Fact]
+    public void Reviewed_selection_splices_exact_bytes_records_ownership_and_restores_original()
+    {
+        var (svc, _) = Make([]);
+        WriteSyntheticSelectableProfile(Data);
+        WriteConfig("SyntheticOriginal");
+        byte[] before = File.ReadAllBytes(Config);
+        PlayniteThemeComponentDto reviewed = svc.Detect();
+        var request = new PlayniteThemeReviewedSelectionRequest
+        {
+            Consent = true, SelectionReview = Assert.IsType<string>(reviewed.SelectionReview)
+        };
+
+        PlayniteThemeActionResultDto selected = svc.SelectReviewed(request);
+        Assert.True(selected.Ok, selected.Message);
+        Assert.Equal("selected", selected.Outcome);
+        Assert.Equal(before, File.ReadAllBytes(Assert.IsType<string>(selected.BackupFile)));
+        byte[] expected = Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(before)
+            .Replace("\"SyntheticOriginal\"", "\"" + Folder + "\"", StringComparison.Ordinal));
+        Assert.Equal(expected, File.ReadAllBytes(Config));
+        string journalPath = Path.Combine(_root, "state", "theme.json");
+        var stored = new PlayniteThemeStore(journalPath).Get();
+        Assert.Equal(Folder, stored.SelectedByPaRuX);
+        Assert.Equal("SyntheticOriginal", stored.PreviousTheme);
+        Assert.Equal(Data, stored.SelectionDataFolder);
+        Assert.True(svc.Detect().CanRestoreSelection);
+        Assert.False(svc.SelectReviewed(request).Ok); // The same old review cannot reapply itself.
+
+        PlayniteThemeActionResultDto restored = svc.RestoreSelection(consent: true);
+        Assert.True(restored.Ok, restored.Message);
+        Assert.Equal("restored", restored.Outcome);
+        Assert.Equal(before, File.ReadAllBytes(Config));
+        Assert.Equal(expected, File.ReadAllBytes(Assert.IsType<string>(restored.BackupFile)));
+        var cleared = new PlayniteThemeStore(journalPath).Get();
+        Assert.Null(cleared.SelectedByPaRuX);
+        Assert.Null(cleared.PreviousTheme);
+        Assert.Null(cleared.SelectionDataFolder);
+        Assert.False(svc.Detect().CanRestoreSelection);
+        Assert.Empty(Directory.EnumerateFiles(Data, "fullscreenConfig.json.parux-*.tmp"));
+    }
+
+    [Fact]
+    public void Reviewed_selection_rolls_back_the_exact_original_when_its_journal_cannot_be_saved()
+    {
+        var (svc, _) = Make([]);
+        WriteSyntheticSelectableProfile(Data);
+        WriteConfig("SyntheticOriginal");
+        byte[] before = File.ReadAllBytes(Config);
+        string review = Assert.IsType<string>(svc.Detect().SelectionReview);
+        // Keep this obstacle inside the owned fixture; no real machine configuration is involved.
+        Directory.CreateDirectory(Path.Combine(_root, "state", "theme.json"));
+
+        bool sawSelectedBytes = false;
+        _env.OnProcessSnapshot = () =>
+            sawSelectedBytes |= PlayniteThemeConfig.Read(Config).Theme == Folder;
+
+        PlayniteThemeActionResultDto result = svc.SelectReviewed(new() { Consent = true, SelectionReview = review });
+        Assert.True(sawSelectedBytes); // Proves the guarded path reached the existing write and compensation.
+        Assert.False(result.Ok);
+        Assert.Contains("original Playnite configuration was restored", result.Message);
+        Assert.Equal(before, File.ReadAllBytes(Config));
+        Assert.Equal(before, File.ReadAllBytes(Assert.IsType<string>(result.BackupFile)));
+        Assert.Null(_store.Get().SelectedByPaRuX);
+        Assert.Null(_store.Get().PreviousTheme);
+        Assert.Null(_store.Get().SelectionDataFolder);
+        Assert.False(svc.Detect().CanRestoreSelection);
+        Assert.Empty(Directory.EnumerateFiles(Data, "fullscreenConfig.json.parux-*.tmp"));
+    }
+
+    [Theory]
+    [InlineData("profile")]
+    [InlineData("current-theme")]
+    [InlineData("same-version-manifest")]
+    [InlineData("target-removed")]
+    [InlineData("skipped")]
+    public void Reviewed_selection_refuses_changed_observation_before_any_config_write(string change)
+    {
+        var (svc, _) = Make([]);
+        string observedConfig = Config;
+        WriteSyntheticSelectableProfile(Data);
+        string review = Assert.IsType<string>(svc.Detect().SelectionReview);
+        Assert.True(PlayniteThemeReviewedSelectionRequest.IsWellFormed(review));
+        Assert.Equal(review, svc.Detect().SelectionReview);
+        switch (change)
+        {
+            case "profile":
+                string other = Path.Combine(_root, "Other");
+                WriteSyntheticSelectableProfile(other);
+                Assert.True(_store.Update(s => s.DataFolder = other));
+                observedConfig = Path.Combine(other, "fullscreenConfig.json");
+                break;
+            case "current-theme": WriteConfig("AnotherTheme"); break;
+            case "same-version-manifest":
+                File.AppendAllText(SyntheticManifest(Data), "\n# changed without relabeling version");
+                Assert.Equal("3.6.0", svc.Detect().Version);
+                break;
+            case "target-removed": File.Delete(SyntheticManifest(Data)); break;
+            case "skipped": Assert.True(svc.SetSkipped(true)); break;
+        }
+        byte[] before = File.ReadAllBytes(observedConfig);
+        PlayniteThemeActionResultDto result = svc.SelectReviewed(new() { Consent = true, SelectionReview = review });
+        Assert.False(result.Ok);
+        Assert.Null(result.BackupFile);
+        Assert.False(Directory.Exists(Path.Combine(_root, "cfgbackup")));
+        Assert.Equal(before, File.ReadAllBytes(observedConfig));
+        Assert.Empty(Directory.EnumerateFiles(Path.GetDirectoryName(observedConfig)!, "fullscreenConfig.json.parux-*.tmp"));
+    }
+
+    [Fact]
+    public void Reviewed_selection_checks_again_inside_the_write_gate_before_backup()
+    {
+        var (svc, _) = Make([]);
+        WriteSyntheticSelectableProfile(Data);
+        Assert.True(_store.Update(s => s.DataFolder = Data));
+        byte[] before = File.ReadAllBytes(Config);
+        string review = Assert.IsType<string>(svc.Detect().SelectionReview);
+        int reads = 0;
+        _env.OnProcessSnapshot = () =>
+        {
+            if (++reads == 3)
+                File.AppendAllText(SyntheticManifest(Data), "\n# changed during final review");
+        };
+        var result = svc.SelectReviewed(new() { Consent = true, SelectionReview = review });
+        Assert.False(result.Ok);
+        Assert.Equal(3, reads);
+        Assert.False(Directory.Exists(Path.Combine(_root, "cfgbackup")));
+        Assert.Equal(before, File.ReadAllBytes(Config));
+    }
+
+    [Fact]
+    public void Reviewed_selection_refuses_replacement_if_manifest_changes_after_synthetic_staging()
+    {
+        var (svc, _) = Make([]);
+        WriteSyntheticSelectableProfile(Data);
+        Assert.True(_store.Update(s => s.DataFolder = Data));
+        byte[] before = File.ReadAllBytes(Config);
+        string review = Assert.IsType<string>(svc.Detect().SelectionReview);
+        bool changed = false;
+        _env.OnProcessSnapshot = () =>
+        {
+            if (!changed && Directory.EnumerateFiles(Data, "fullscreenConfig.json.parux-*.tmp").Any())
+            {
+                changed = true;
+                File.AppendAllText(SyntheticManifest(Data), "\n# changed after staging");
+            }
+        };
+        var result = svc.SelectReviewed(new() { Consent = true, SelectionReview = review });
+        Assert.True(changed);
+        Assert.False(result.Ok);
+        Assert.Equal(before, File.ReadAllBytes(Config));
+        Assert.Equal(before, File.ReadAllBytes(Assert.IsType<string>(result.BackupFile)));
+        Assert.Empty(Directory.EnumerateFiles(Data, "fullscreenConfig.json.parux-*.tmp"));
+    }
+
+    [Fact]
+    public void Missing_review_or_consent_does_not_observe_or_write_config()
+    {
+        var (svc, _) = Make([]);
+        _env.OnProcessSnapshot = () => throw new InvalidOperationException("No read expected");
+        Assert.False(svc.SelectReviewed(new() { Consent = true }).Ok);
+        Assert.False(svc.SelectReviewed(new() { Consent = true, SelectionReview = new string('A', 64) }).Ok);
+        Assert.False(svc.SelectReviewed(new() { SelectionReview = new string('a', 64) }).Ok);
+        Assert.False(Directory.Exists(Path.Combine(_root, "cfgbackup")));
+        Assert.False(File.Exists(Config));
+    }
+
+    private static string SyntheticManifest(string path) => Path.Combine(path, "Themes", "Fullscreen", Folder, "theme.yaml");
+
+    private static void WriteSyntheticSelectableProfile(string path)
+    {
+        string manifest = SyntheticManifest(path);
+        Directory.CreateDirectory(Path.GetDirectoryName(manifest)!);
+        File.WriteAllText(manifest, "Mode: Fullscreen\nId: " + Folder + "\nName: Aniki ReMake\nVersion: 3.6.0");
+        File.WriteAllText(Path.Combine(path, "fullscreenConfig.json"), """{"Theme":"SyntheticOriginal","Monitor":2}""");
+    }
+
+    [Fact]
     public async Task A_second_Playnite_profile_cannot_inherit_Aniki_selection_restore_rights()
     {
         PlayniteThemeService svc = await Installed();

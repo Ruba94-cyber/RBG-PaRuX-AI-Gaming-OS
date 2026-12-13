@@ -107,6 +107,10 @@ namespace PaRuX.Services
         public Task<GamingCallResult<PlayniteThemeActionResultDto>> SelectThemeAsync(CancellationToken ct = default) =>
             SendAsync<PlayniteThemeActionResultDto>(HttpMethod.Post, Root + "/theme/select", new PlayniteThemeConsentRequest { Consent = true }, ct);
 
+        public Task<GamingCallResult<PlayniteThemeActionResultDto>> SelectReviewedThemeAsync(string review, CancellationToken ct = default) =>
+            SendAsync<PlayniteThemeActionResultDto>(HttpMethod.Post, Root + "/theme/select-reviewed",
+                new PlayniteThemeReviewedSelectionRequest { Consent = true, SelectionReview = review }, ct, HttpStatusCode.OK);
+
         public Task<GamingCallResult<PlayniteThemeActionResultDto>> RestoreThemeSelectionAsync(CancellationToken ct = default) =>
             SendAsync<PlayniteThemeActionResultDto>(HttpMethod.Post, Root + "/theme/restore-selection", new PlayniteThemeConsentRequest { Consent = true }, ct);
 

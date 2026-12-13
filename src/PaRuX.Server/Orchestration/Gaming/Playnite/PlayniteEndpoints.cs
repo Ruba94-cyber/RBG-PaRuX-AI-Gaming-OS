@@ -218,6 +218,12 @@ public static class PlayniteEndpoints
             return result.Ok ? Results.Ok(result) : Results.Conflict(result);
         }).RequireDesktopOwner();
 
+        app.MapPost(theme + "/select-reviewed", (PlayniteThemeReviewedSelectionRequest? request, PlayniteThemeService svc) =>
+        {
+            PlayniteThemeActionResultDto result = svc.SelectReviewed(request);
+            return result.Ok ? Results.Ok(result) : Results.Conflict(result);
+        }).RequireDesktopOwner();
+
         app.MapPost(theme + "/restore-selection", (PlayniteThemeConsentRequest? request, PlayniteThemeService svc) =>
         {
             PlayniteThemeActionResultDto result = svc.RestoreSelection(request?.Consent == true);

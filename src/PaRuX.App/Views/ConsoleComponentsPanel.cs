@@ -79,7 +79,7 @@ namespace PaRuX.Views
             }
             _buttons.Children.Add(Button(T("Install Aniki ReMake theme (official release)", "Installa il tema Aniki ReMake (versione ufficiale)"), "InstallTheme_Button", () => _ = ThemePlanAsync()));
             _buttons.Children.Add(Button(T("Use Aniki ReMake in Playnite", "Usa Aniki ReMake in Playnite"), "SelectTheme_Button",
-                () => Ask(PlayniteThemeSetupFlow.SelectConsentText(), T("Confirm and change the theme", "Conferma e cambia il tema"), SelectAsync)));
+                ReviewThemeSelection));
             _buttons.Children.Add(Button(T("Restore the previous theme", "Ripristina il tema precedente"), "RestoreTheme_Button",
                 () => Ask(PlayniteThemeSetupFlow.RestoreConsentText(), T("Confirm and restore", "Conferma e ripristina"), RestoreAsync)));
             _buttons.Children.Add(Button(T("Roll back the theme install", "Annulla l'installazione del tema"), "RollbackTheme_Button",
@@ -275,7 +275,14 @@ namespace PaRuX.Views
             string[] actions = t?.Actions ?? Array.Empty<string>();
             bool Has(string a) => actions.Contains(a);
             Show("InstallTheme_Button", t is not null && Has("install"));
-            Show("SelectTheme_Button", t is not null && Has("select"));
+            bool canReviewSelection = t is not null && Has("select")
+                && PlayniteThemeReviewedSelectionRequest.IsWellFormed(t.SelectionReview);
+            Show("SelectTheme_Button", canReviewSelection);
+            if (t is { Detected: true, Selected: false, Skipped: false } && !canReviewSelection)
+                Row("ThemeSelectionNote", t.PlayniteRunning
+                    ? T("Close Playnite and refresh to review this selection.", "Chiudi Playnite e aggiorna per verificare la selezione.")
+                    : T("PaRuX cannot verify the current theme and target for this selection. Refresh or choose the theme in Playnite Fullscreen > Settings > Theme.",
+                        "PaRuX non può verificare il tema corrente e quello di destinazione. Aggiorna o scegli il tema in Playnite Fullscreen > Impostazioni > Tema."));
             Show("RestoreTheme_Button", t is not null && Has("restore-selection"));
             Show("RollbackTheme_Button", t is not null && Has("rollback"));
             if (Find("SkipTheme_Button") is { } skip) skip.Content = t?.Skipped == true ? T("Use the theme again", "Usa di nuovo il tema") : T("Skip the theme", "Salta il tema");
@@ -343,7 +350,18 @@ namespace PaRuX.Views
             if (IsVisitCurrent(visit)) SetStatus(text);
         }
 
-        private Task SelectAsync() => ReportAsync(() => PlayniteClient.Current.SelectThemeAsync());
+        private void ReviewThemeSelection()
+        {
+            if (!CanReview() || _theme is not { SelectionReview: string review, SelectedTheme: string current, ThemeFolderName: string target }
+                || !PlayniteThemeReviewedSelectionRequest.IsWellFormed(review)
+                || !_theme.Actions.Contains("select", StringComparer.Ordinal))
+                return;
+            string description = T($"Change the Fullscreen theme from {current} to {target} in this Playnite profile.",
+                $"Cambia il tema Fullscreen da {current} a {target} in questo profilo Playnite.");
+            Ask(description + "\n\n" + PlayniteThemeSetupFlow.SelectConsentText(),
+                T("Confirm and change the theme", "Conferma e cambia il tema"),
+                () => ReportAsync(() => PlayniteClient.Current.SelectReviewedThemeAsync(review)));
+        }
         private Task RestoreAsync() => ReportAsync(() => PlayniteClient.Current.RestoreThemeSelectionAsync());
         private Task RollbackAsync() => ReportAsync(() => PlayniteClient.Current.RollbackThemeAsync());
 
