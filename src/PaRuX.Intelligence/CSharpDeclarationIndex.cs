@@ -50,6 +50,7 @@ public static class CSharpDeclarationIndex
         List<(TypeDeclarationSyntax Owner, SyntaxToken Member)>? ordinaryProperties = null;
         List<(TypeDeclarationSyntax Owner, SyntaxToken Member)>? ordinaryEvents = null;
         List<(TypeDeclarationSyntax Owner, SyntaxToken Member)>? ordinaryFields = null;
+        List<(TypeDeclarationSyntax Owner, SyntaxToken Member)>? nestedTypes = null;
         foreach (SyntaxNode declaration in root.DescendantNodes(
             descendIntoChildren: node => node is not (BaseMethodDeclarationSyntax or
                 BasePropertyDeclarationSyntax or BaseFieldDeclarationSyntax)))
@@ -207,6 +208,11 @@ public static class CSharpDeclarationIndex
 
             if (declaration is EventDeclarationSyntax { ExplicitInterfaceSpecifier: null, Parent: TypeDeclarationSyntax accessorEventOwner })
                 (ordinaryEvents ??= new()).Add((accessorEventOwner, identifier));
+
+            // Non-generic nested declarations can share the same search name across
+            // types. Keep generic nested arities on their existing projection.
+            if (declaration is TypeDeclarationSyntax { TypeParameterList: null, Parent: TypeDeclarationSyntax containingType })
+                (nestedTypes ??= new()).Add((containingType, identifier));
 
             Add(identifier, Signature(declaration, end, redactMemberDetails: declaration is BasePropertyDeclarationSyntax),
                 declaration is IndexerDeclarationSyntax ? "this[]" : null);
@@ -543,6 +549,8 @@ public static class CSharpDeclarationIndex
             AddSharedOwnerLocations(ordinaryEvents, "event ");
         if (result.Count < MaxDeclarations && ordinaryFields is not null)
             AddSharedOwnerLocations(ordinaryFields, "field ");
+        if (result.Count < MaxDeclarations && nestedTypes is not null)
+            AddSharedOwnerLocations(nestedTypes, "nested type ");
         cancellationToken.ThrowIfCancellationRequested();
         return result;
 
