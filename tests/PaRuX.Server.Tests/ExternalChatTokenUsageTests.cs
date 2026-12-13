@@ -49,6 +49,49 @@ public sealed class ExternalChatTokenUsageTests
         Assert.Null(downstream.CachedPromptTokens);
     }
 
+    [Theory]
+    [InlineData("\"Usage\":{},", true)]
+    [InlineData("\"Choices\":[{\"index\":1}],", true)]
+    [InlineData("\"ID\":\"foreign\",", true)]
+    [InlineData("\"Model\":\"foreign\",", true)]
+    [InlineData("\"Prompt_tokens\":90,", false)]
+    [InlineData("\"COMPLETION_TOKENS\":4,", false)]
+    [InlineData("\"Total_Tokens\":94,", false)]
+    public void Alternate_casing_of_required_evidence_cannot_certify_any_usage(string injected, bool root)
+    {
+        string report = Report("{\"cached_tokens\":7}");
+        int offset = root ? 1 : report.IndexOf("\"prompt_tokens\"", StringComparison.Ordinal);
+        Assert.Null(ExternalChatTokenUsage.ReadFinalReport(report.Insert(offset, injected)));
+    }
+
+    [Theory]
+    [InlineData("{\"cached_tokens\":7,\"Cached_Tokens\":9}", "")]
+    [InlineData("{\"cached_tokens\":7}", "\"Prompt_Tokens_Details\":{},")]
+    public void Ambiguous_optional_cache_keeps_independent_totals(string details, string alias)
+    {
+        string report = Report(details);
+        var counts = Assert.IsType<ExternalChatTokenUsage>(ExternalChatTokenUsage.ReadFinalReport(
+            report.Insert(report.IndexOf("\"prompt_tokens_details\"", StringComparison.Ordinal), alias)));
+        Assert.Equal(24, counts.Prompt);
+        Assert.Equal(3, counts.Completion);
+        Assert.Null(counts.CachedPrompt);
+    }
+
+    [Theory]
+    [InlineData("""{"choices":[{"index":0,"Index":1}]}""")]
+    [InlineData("""{"choices":[{"index":0}],"Choices":[{"index":1}]}""")]
+    [InlineData("""{"choices":[{"index":0}],"ID":"foreign"}""")]
+    [InlineData("""{"choices":[{"index":0}],"Model":"foreign"}""")]
+    [InlineData("""{"choices":[{"index":0}],"Usage":{}}""")]
+    public void Alternate_evidence_on_an_earlier_frame_blocks_recertification(string ambiguous)
+    {
+        var seen = new ExternalChatUsageIdentity();
+        seen.Observe(JsonNode.Parse(ambiguous)!.AsObject(), false);
+        seen.Observe(JsonNode.Parse("""{"choices":[{"index":0,"finish_reason":"stop"}]}""")!.AsObject(), false);
+        seen.Observe(JsonNode.Parse(Report("{\"cached_tokens\":7}"))!.AsObject(), true);
+        Assert.False(seen.CanPublish);
+    }
+
     [Fact]
     public void Duplicated_or_inconsistent_report_cannot_certify_any_usage()
     {

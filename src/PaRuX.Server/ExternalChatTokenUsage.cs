@@ -14,8 +14,10 @@ internal sealed record ExternalChatTokenUsage(int Prompt, int Completion, int? C
             using JsonDocument document = JsonDocument.Parse(data, new JsonDocumentOptions
             { MaxDepth = 12, AllowDuplicateProperties = false });
             JsonElement root = document.RootElement;
-            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("usage", out var usage)
+            if (root.ValueKind != JsonValueKind.Object || HasCaseAlias(root, "usage", "choices", "id", "model")
+                || !root.TryGetProperty("usage", out var usage)
                 || usage.ValueKind != JsonValueKind.Object
+                || HasCaseAlias(usage, "prompt_tokens", "completion_tokens", "total_tokens")
                 || !Count(usage, "prompt_tokens", out int prompt) || prompt == 0
                 || !Count(usage, "completion_tokens", out int completion)
                 || !Count(usage, "total_tokens", out int total)
@@ -23,13 +25,14 @@ internal sealed record ExternalChatTokenUsage(int Prompt, int Completion, int? C
 
             // Cache usage is optional. Only accept the provider's same-report prompt subset;
             // bad cache detail must not erase the otherwise validated independent totals.
-            int? cached = usage.TryGetProperty("prompt_tokens_details", out var details)
-                && details.ValueKind == JsonValueKind.Object
+            int? cached = !HasCaseAlias(usage, "prompt_tokens_details")
+                && usage.TryGetProperty("prompt_tokens_details", out var details)
+                && details.ValueKind == JsonValueKind.Object && !HasCaseAlias(details, "cached_tokens")
                 && Count(details, "cached_tokens", out int count) && count <= prompt
                 ? count : null;
             return new(prompt, completion, cached);
         }
-        catch (JsonException) { return null; }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException) { return null; }
 
         static bool Count(JsonElement usage, string name, out int value)
         {
@@ -37,6 +40,21 @@ internal sealed record ExternalChatTokenUsage(int Prompt, int Completion, int? C
             return usage.TryGetProperty(name, out var property) && property.ValueKind == JsonValueKind.Number
                 && property.TryGetInt32(out value) && value >= 0;
         }
+    }
+
+    private static bool HasCaseAlias(JsonElement element, params string[] names)
+    {
+        foreach (JsonProperty property in element.EnumerateObject())
+            if (IsCaseAlias(property.Name, names)) return true;
+        return false;
+    }
+
+    internal static bool IsCaseAlias(string name, string[] canonicalNames)
+    {
+        foreach (string canonical in canonicalNames)
+            if (name != canonical && string.Equals(name, canonical, StringComparison.OrdinalIgnoreCase))
+                return true;
+        return false;
     }
 
     internal string ToUsageFrame()
@@ -58,6 +76,8 @@ internal sealed record ExternalChatTokenUsage(int Prompt, int Completion, int? C
 internal sealed class ExternalChatUsageIdentity
 {
     private const int MaximumIdCharacters = 256;
+    private static readonly string[] FrameEvidenceFields = ["usage", "choices", "id", "model"];
+    private static readonly string[] ChoiceEvidenceFields = ["index"];
     private string? _replyId;
     private string? _usageId;
     private bool _replyFrameWithoutId;
@@ -73,6 +93,12 @@ internal sealed class ExternalChatUsageIdentity
 
         try
         {
+            if (frame.Any(property => ExternalChatTokenUsage.IsCaseAlias(property.Key, FrameEvidenceFields)))
+            {
+                _ambiguous = true;
+                return;
+            }
+
             if (!usageReport)
             {
                 // Only the terminal usage envelope can certify a count. An explicit
@@ -85,6 +111,7 @@ internal sealed class ExternalChatUsageIdentity
                 if (!frame.TryGetPropertyValue("choices", out JsonNode? choices)) return;
                 if (choices is JsonArray { Count: 0 }) return; // Compatible heartbeat.
                 if (choices is not JsonArray { Count: 1 } only || only[0] is not JsonObject visible
+                    || visible.Any(property => ExternalChatTokenUsage.IsCaseAlias(property.Key, ChoiceEvidenceFields))
                     || (visible.TryGetPropertyValue("index", out JsonNode? index)
                         && (index is not JsonValue literal || !literal.TryGetValue<int>(out int number) || number != 0)))
                 {
