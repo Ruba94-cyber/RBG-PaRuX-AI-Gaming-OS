@@ -94,17 +94,33 @@ public sealed partial class ChatSession
             replacement: prior, trim: !silence, silence: silence);
     }
 
+    private async Task ReduceStoryNarrationAsync(int scene, int percent)
+    {
+        Conversation owner = Conversation;
+        if (IsBusy || _characterIntake) return;
+        if (GamingManager.Current.IsActive || ChatCharacterReferencePolicy.CaptureNarrationGain(owner, scene, percent) is not { } gain)
+        {
+            RecordStoryNotice(T("Choose a saved scene with current local narration, outside Gaming Mode and after other scene work stops.",
+                "Scegli una scena salvata con narrazione locale, fuori dalla modalità Gaming e dopo la fine degli altri lavori sulle scene."), error: true);
+            return;
+        }
+        await SaveStoryNarrationAsync(owner, gain.Target, generated: false, token =>
+            StoryNarrationWav.ReadVerifiedGainAsync(StoryNarrationRoot, owner, gain, token),
+            replacement: gain.Replacement, gain: gain);
+    }
+
     private async Task SaveStoryNarrationAsync(Conversation owner,
         ChatCharacterReferencePolicy.NarrationTarget target, bool generated,
         Func<CancellationToken, Task<StoryNarrationWav.Audio>> intake, string? voice = null,
         ChatCharacterReferencePolicy.NarrationReplacement? replacement = null, ChatCharacterReferencePolicy.NarrationCopy? copy = null,
-        bool trim = false, bool silence = false)
+        bool trim = false, bool silence = false, ChatCharacterReferencePolicy.NarrationGain? gain = null)
     {
         var gaming = GamingManager.Current;
-        bool fenceReplacement = generated || trim || silence;
+        bool fenceReplacement = generated || trim || silence || gain is not null;
         bool StillOwnsScene() => ReferenceEquals(owner, Conversation)
             && ChatCharacterReferencePolicy.MatchesNarrationTarget(owner, target)
             && (copy is null || (copy.Destination == target && ChatCharacterReferencePolicy.MatchesNarrationCopy(owner, copy)))
+            && (gain is null || (gain.Target == target && ChatCharacterReferencePolicy.MatchesNarrationGain(owner, gain, gaming.IsActive)))
             && (!fenceReplacement || ChatCharacterReferencePolicy.MayWriteGeneratedNarration(owner, target, gaming.IsActive, replacement));
         if (IsBusy || _characterIntake || !StillOwnsScene()) return;
         using var cts = new CancellationTokenSource();
@@ -117,7 +133,14 @@ public sealed partial class ChatSession
         {
             if (gaming.IsActive) cts.Cancel();
         }
+        void StopForRetiredGain()
+        {
+            try { cts.Cancel(); }
+            catch (ObjectDisposedException) { }
+            catch (AggregateException) { } // A retired owner must not block other chat-change handlers.
+        }
         if (fenceReplacement) gaming.StateChanged += StopForGaming;
+        if (gain is not null) ConversationChanged += StopForRetiredGain;
         try
         {
             RaiseState();
@@ -126,15 +149,28 @@ public sealed partial class ChatSession
             cts.Token.ThrowIfCancellationRequested();
             if (!ReferenceEquals(_cts, cts) || !StillOwnsScene()) return;
             StorageQuotaService.EnsureCapacity(audio.Bytes.LongLength);
+            if (gain is not null)
+            {
+                cts.Token.ThrowIfCancellationRequested();
+                if (!ReferenceEquals(_cts, cts) || !StillOwnsScene()) return;
+            }
             string directory = StoryNarrationWav.ScopedDirectory(StoryNarrationRoot, target);
             var saved = await StoryNarrationWav.SaveAsync(directory, audio, cts.Token);
             pendingPath = saved.FullPath;
             if (replacement is not null || copy is not null)
                 await StoryNarrationWav.ReadVerifiedAsync(directory, saved.Receipt, cts.Token);
+            if (gain is not null)
+            {
+                if (!ReferenceEquals(_cts, cts) || !StillOwnsScene()) return;
+                await StoryNarrationWav.VerifyGainSourceAsync(StoryNarrationRoot, owner, gain, cts.Token);
+            }
             cts.Token.ThrowIfCancellationRequested();
             if (!ReferenceEquals(_cts, cts) || !StillOwnsScene()) return;
             string duration = audio.DurationSeconds.ToString("0.00", System.Globalization.CultureInfo.CurrentUICulture);
-            string notice = silence
+            string notice = gain is not null
+                ? T($"Narration reduced to {gain.Percent}% of its previous level. Duration remains {duration} s. The previous WAV and scene clip are unchanged.",
+                    $"Narrazione ridotta al {gain.Percent}% del livello precedente. La durata resta {duration} s. Il WAV precedente e la clip non cambiano.")
+                : silence
                 ? T($"Narration interval silenced. Duration remains {duration} s. The previous WAV and scene clip are unchanged.",
                     $"Intervallo di narrazione silenziato. La durata resta {duration} s. Il WAV precedente e la clip non cambiano.")
                 : trim
@@ -152,7 +188,7 @@ public sealed partial class ChatSession
                 : T($"Local narration attached ({duration} s). Play it here or use /character story assemble-narrated to include it in the export.",
                     $"Narrazione locale associata ({duration} s). Puoi ascoltarla qui o includerla nel filmato con /character story assemble-narrated.");
             if (voice != null) notice += T($" Voice preset: {voice}.", $" Preset voce: {voice}.");
-            if (!PersistStoryNarrationMarker(owner, target, saved.Receipt, notice, fenceReplacement, replacement, cts, copy))
+            if (!PersistStoryNarrationMarker(owner, target, saved.Receipt, notice, fenceReplacement, replacement, cts, copy, gain: gain))
             {
                 RecordStoryNotice(T("The narration could not be linked to this scene. The new copy was not kept.",
                     "Non è stato possibile associare la narrazione a questa scena. La nuova copia non è stata conservata."), error: true);
@@ -163,17 +199,22 @@ public sealed partial class ChatSession
         catch (OperationCanceledException)
         {
             if (ReferenceEquals(owner, Conversation))
-                RecordStoryNotice(silence ? T("Narration silencing stopped.", "Silenziamento della narrazione interrotto.")
+                RecordStoryNotice(gain is not null ? T("Narration volume change stopped.", "Modifica del volume della narrazione interrotta.")
+                    : silence ? T("Narration silencing stopped.", "Silenziamento della narrazione interrotto.")
                     : trim ? T("Narration trim stopped.", "Taglio della narrazione interrotto.") : generated
                     ? T("Narration generation stopped.", "Generazione della narrazione interrotta.")
                     : T("Narration attachment stopped.", "Associazione della narrazione interrotta."));
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or NotSupportedException
             or UnauthorizedAccessException or System.Security.SecurityException or LocalAiException
-            or FormatException or System.Net.Http.HttpRequestException)
+            or FormatException or System.Net.Http.HttpRequestException
+            || (gain is not null && ex is InvalidOperationException))
         {
             if (ReferenceEquals(owner, Conversation))
-                RecordStoryNotice(silence
+                RecordStoryNotice(gain is not null
+                    ? T("Choose an unchanged, non-silent verified WAV. The previous narration was kept.",
+                        "Scegli un WAV verificato, invariato e non silenzioso. La narrazione precedente è stata conservata.")
+                    : silence
                     ? T("Choose a non-silent interval within the unchanged verified narration. The current track was kept.",
                         "Scegli un intervallo non già silenzioso nella narrazione verificata e invariata. La traccia corrente è stata conservata.")
                     : trim
@@ -187,6 +228,7 @@ public sealed partial class ChatSession
         }
         finally
         {
+            if (gain is not null) ConversationChanged -= StopForRetiredGain;
             if (fenceReplacement) gaming.StateChanged -= StopForGaming;
             if (pendingPath != null) { try { File.Delete(pendingPath); } catch { } }
             if (ReferenceEquals(_cts, cts))
@@ -328,7 +370,8 @@ public sealed partial class ChatSession
     private bool PersistStoryNarrationMarker(Conversation owner, ChatCharacterReferencePolicy.NarrationTarget target,
         StoryNarrationReceipt? receipt, string text, bool fenceReplacement = false,
         ChatCharacterReferencePolicy.NarrationReplacement? replacement = null, CancellationTokenSource? writeOperation = null,
-        ChatCharacterReferencePolicy.NarrationCopy? copy = null, ChatCharacterReferencePolicy.NarrationRestore? restore = null)
+        ChatCharacterReferencePolicy.NarrationCopy? copy = null, ChatCharacterReferencePolicy.NarrationRestore? restore = null,
+        ChatCharacterReferencePolicy.NarrationGain? gain = null)
     {
         var marker = new ChatMessage
         {
@@ -345,6 +388,7 @@ public sealed partial class ChatSession
             if (writeOperation is not null && (!ReferenceEquals(_cts, writeOperation) || writeOperation.IsCancellationRequested)
                 || !ReferenceEquals(owner, Conversation) || !ChatCharacterReferencePolicy.MatchesNarrationTarget(owner, target)
                 || (copy is not null && (copy.Destination != target || !ChatCharacterReferencePolicy.MatchesNarrationCopy(owner, copy)))
+                || (gain is not null && (gain.Target != target || !ChatCharacterReferencePolicy.MatchesNarrationGain(owner, gain, GamingManager.Current.IsActive)))
                 || (restore is not null && (restore.Target != target || !ReferenceEquals(restore.Receipt, receipt)
                     || !ChatCharacterReferencePolicy.MatchesNarrationRestore(owner, restore)))
                 || (fenceReplacement && !ChatCharacterReferencePolicy.MayWriteGeneratedNarration(owner, target, GamingManager.Current.IsActive, replacement)))

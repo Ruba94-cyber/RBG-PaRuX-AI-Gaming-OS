@@ -191,6 +191,57 @@ internal static class StoryNarrationWav
             : TrimCanonicalPrefix(bytes, milliseconds, ct);
     }
 
+    internal static async Task<Audio> ReadVerifiedGainAsync(string managedRoot, Conversation owner,
+        ChatCharacterReferencePolicy.NarrationGain selection, CancellationToken ct)
+    {
+        byte[] bytes = await ReadGainSourceAsync(managedRoot, owner, selection, ct).ConfigureAwait(false);
+        var result = await Task.Run(() => AttenuateCanonical(bytes, selection.Percent, ct), ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        if (!ChatCharacterReferencePolicy.MatchesNarrationGain(owner, selection, gaming: false)) throw Invalid();
+        return result;
+    }
+
+    internal static async Task VerifyGainSourceAsync(string managedRoot, Conversation owner,
+        ChatCharacterReferencePolicy.NarrationGain selection, CancellationToken ct)
+    {
+        _ = await ReadGainSourceAsync(managedRoot, owner, selection, ct).ConfigureAwait(false);
+    }
+
+    private static async Task<byte[]> ReadGainSourceAsync(string managedRoot, Conversation owner,
+        ChatCharacterReferencePolicy.NarrationGain selection, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (!ChatCharacterReferencePolicy.MatchesNarrationGain(owner, selection, gaming: false)) throw Invalid();
+        string source = ScopedDirectory(managedRoot, selection.Target);
+        byte[] bytes = await ReadVerifiedAsync(source, selection.Replacement.Receipt, ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        if (!ChatCharacterReferencePolicy.MatchesNarrationGain(owner, selection, gaming: false)) throw Invalid();
+        return bytes;
+    }
+
+    internal static Audio AttenuateCanonical(ReadOnlySpan<byte> original, int percent, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (percent is < 1 or > 99 || !StoryCanonicalPcm.TryInspect(original, out var witness)) throw Invalid();
+
+        byte[] copy = original.ToArray();
+        bool changed = false;
+        for (int offset = 44; offset < copy.Length; offset += 2)
+        {
+            if (((offset - 44) & 0x7fff) == 0) ct.ThrowIfCancellationRequested();
+            Span<byte> field = copy.AsSpan(offset, 2);
+            short value = BinaryPrimitives.ReadInt16LittleEndian(field);
+            if (value == 0) continue;
+            // Percent of PCM amplitude, rounded toward zero. Attenuation cannot clip,
+            // exceed the original magnitude, change frame order, or alter the RIFF header.
+            BinaryPrimitives.WriteInt16LittleEndian(field, (short)(value * percent / 100));
+            changed = true;
+        }
+        ct.ThrowIfCancellationRequested();
+        if (!changed) throw Invalid();
+        return new(copy, witness.Frames, witness.Rate, witness.Channels);
+    }
+
     internal static Audio TrimCanonicalPrefix(ReadOnlySpan<byte> original, int milliseconds, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();

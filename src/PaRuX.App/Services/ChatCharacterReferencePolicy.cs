@@ -1,6 +1,7 @@
 using PaRuX.Contracts;
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
@@ -109,6 +110,7 @@ internal static class ChatCharacterReferencePolicy
         if (TryStoryboardNarrationFollowUp(trimmed) is { } narration) return (Story, narration);
         if (TryNarrationCopyFollowUp(trimmed) is { } copyNarration) return (Story, copyNarration);
         if (TryScenePromptCopyFollowUp(trimmed) is { } copyPrompt) return (Story, copyPrompt);
+        if (TryNarrationGainFollowUp(trimmed) is { } gainNarration) return (Story, gainNarration);
         if (TryNarrationTrimFollowUp(trimmed) is { } trimNarration) return (Story, trimNarration);
         if (TryNarrationRangeFollowUp(trimmed) is { } rangeNarration) return (Story, rangeNarration);
         if (TryStoryboardRenameFollowUp(trimmed) is { } rename) return (Story, rename);
@@ -309,6 +311,33 @@ internal static class ChatCharacterReferencePolicy
         return TrySceneNumber(match.Groups["from"].Value, out int from)
             && TrySceneNumber(match.Groups["to"].Value, out int to) && from != to
             ? FormattableString.Invariant($"narration-copy {from} {to}") : "invalid";
+    }
+
+    private static readonly Regex NarrationGainFollowUp = new(
+        @"\A(?:reduce narration for storyboard scene (?<scene>[0-9]{1,2}) to (?<percent>[0-9]{1,2})%|riduci la narrazione della scena (?<scene>[0-9]{1,2}) dello storyboard al (?<percent>[0-9]{1,2})%)\.?\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
+    internal static string? TryNarrationGainFollowUp(string text)
+    {
+        const string english = "reduce narration for storyboard scene";
+        const string italian = "riduci la narrazione della scena";
+        bool explicitEnglish = text.Equals(english, StringComparison.OrdinalIgnoreCase)
+            || text.StartsWith(english + " ", StringComparison.OrdinalIgnoreCase);
+        bool explicitItalian = text.StartsWith(italian + " ", StringComparison.OrdinalIgnoreCase)
+            && text.Contains(" dello storyboard", StringComparison.OrdinalIgnoreCase);
+        if (!explicitEnglish && !explicitItalian) return null;
+        if (text.Length > 120 || text.Any(char.IsControl)) return "invalid";
+        Match match = NarrationGainFollowUp.Match(text);
+        return match.Success && TrySceneNumber(match.Groups["scene"].Value, out int scene)
+            && TryNarrationGainPercent(match.Groups["percent"].Value, out int percent)
+            ? FormattableString.Invariant($"narration-gain {scene} {percent}") : "invalid";
+    }
+
+    private static bool TryNarrationGainPercent(string text, out int percent)
+    {
+        percent = 0;
+        return text.Length is 1 or 2 && text[0] is >= '1' and <= '9'
+            && text.All(char.IsAsciiDigit) && int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out percent);
     }
 
     private static readonly Regex NarrationTrimFollowUp = new(
@@ -904,7 +933,7 @@ internal static class ChatCharacterReferencePolicy
         internal string? ReopenedById { get; init; }
     }
     internal sealed record ClosedStoryboard(string ScopeId, string CloseId, string PinDigest);
-    internal sealed record StoryCommand(string Operation, string Text, int Number = 0, int Destination = 0, string? Voice = null, int Milliseconds = 0, int StartMilliseconds = 0);
+    internal sealed record StoryCommand(string Operation, string Text, int Number = 0, int Destination = 0, string? Voice = null, int Milliseconds = 0, int StartMilliseconds = 0, int GainPercent = 0);
 
     internal static StoryCommand ParseStoryCommand(string input)
     {
@@ -953,6 +982,13 @@ internal static class ChatCharacterReferencePolicy
             return !input.Any(char.IsControl) && exact.Length == 2 && TrySceneNumber(exact[0], out int first)
                 && TrySceneNumber(exact[1], out int last) && first < last
                 ? new(command, string.Empty, first, last) : new("invalid", string.Empty);
+        }
+        if (command == "narration-gain")
+        {
+            string[] exact = value.Split(' ');
+            return !input.Any(char.IsControl) && exact.Length == 2 && TrySceneNumber(exact[0], out int scene)
+                && TryNarrationGainPercent(exact[1], out int percent)
+                ? new(command, string.Empty, scene, GainPercent: percent) : new("invalid", string.Empty);
         }
         if (command is "narration-range" or "narration-silence")
         {
@@ -1376,6 +1412,25 @@ internal static class ChatCharacterReferencePolicy
         ChatMessage? marker = ActiveNarration(chat, target);
         return marker?.CharacterStoryNarration is { } receipt ? new(marker, receipt) : null;
     }
+
+    internal sealed record NarrationGain(NarrationTarget Target, NarrationReplacement Replacement,
+        int Number, int Percent, ChatMessage Pin, string Digest);
+
+    internal static NarrationGain? CaptureNarrationGain(Conversation chat, int number, int percent)
+    {
+        if (percent is < 1 or > 99 || MakeNarrationTarget(chat, number) is not { } target
+            || LastPin(chat) is not { CharacterReferenceDigest: { } digest } pin || !IsDigest(digest)
+            || CaptureNarrationReplacement(chat, target) is not { } replacement)
+            return null;
+        var gain = new NarrationGain(target, replacement, number, percent, pin, digest);
+        return MatchesNarrationGain(chat, gain, gaming: false) ? gain : null;
+    }
+
+    internal static bool MatchesNarrationGain(Conversation chat, NarrationGain gain, bool gaming) =>
+        !gaming && gain.Percent is >= 1 and <= 99
+        && ReferenceEquals(LastPin(chat), gain.Pin) && gain.Pin.CharacterReferenceDigest == gain.Digest
+        && IsDigest(gain.Digest) && MakeNarrationTarget(chat, gain.Number) == gain.Target
+        && MayWriteGeneratedNarration(chat, gain.Target, gaming: false, gain.Replacement);
 
     internal static bool MayWriteGeneratedNarration(Conversation chat, NarrationTarget target, bool gaming,
         NarrationReplacement? replacement = null)
