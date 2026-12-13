@@ -73,25 +73,38 @@ public sealed class DiscreteGpuMemoryAcceptanceTests(ITestOutputHelper output)
     {
         // Check inventory independently: the sampler omits adapters whose DXGI local query fails.
         GpuInventoryStatus inventory = new GpuInventoryService().GetStatus();
+        GpuAdapterStatus target = SelectEligibleTarget(inventory, vendor, vendorId);
+        DateTime startedUtc = DateTime.UtcNow;
+        IReadOnlyList<GpuAdapterMemorySample> samples = sampler.Sample();
+        return ConfirmObservation(target, vendor, samples, startedUtc, DateTime.UtcNow);
+    }
+
+    private static GpuAdapterStatus SelectEligibleTarget(GpuInventoryStatus inventory, string vendor, uint vendorId)
+    {
         Assert.True(inventory.Available && inventory.Source == "dxgi", "BLOCKED: native DXGI inventory is unavailable.");
         GpuAdapterStatus[] eligible = inventory.Adapters.Where(a => !a.IsSoftware
-            && a.VendorId == vendorId && a.DedicatedVideoMemoryBytes > 2L * 1024 * 1024 * 1024).ToArray();
+            && a.VendorId == vendorId && a.DedicatedVideoMemoryBytes > 2L * 1024 * 1024 * 1024).Take(2).ToArray();
         Assert.True(eligible.Length == 1,
-            $"BLOCKED: expected exactly one eligible {vendor} adapter with more than 2 GiB of dedicated VRAM; found {eligible.Length}.");
+            $"BLOCKED: expected exactly one eligible {vendor} adapter with more than 2 GiB of dedicated VRAM.");
         GpuAdapterStatus target = eligible[0];
+        Assert.True(target.DxgiLuid is long luid && luid != 0
+            && inventory.Adapters.Count(adapter => adapter.DxgiLuid == luid) == 1,
+            "BLOCKED: the requested adapter does not have a unique DXGI inventory LUID.");
+        return target;
+    }
 
-        DateTime startedUtc = DateTime.UtcNow;
-        GpuAdapterMemorySample[] samples = sampler.Sample().Where(s => MatchesEligibleSample(target, s)).ToArray();
-        Assert.True(samples.Length == 1, "BLOCKED: the requested adapter did not produce an unambiguous DXGI local memory sample.");
-        GpuAdapterMemorySample sample = samples[0];
-        DateTime now = DateTime.UtcNow;
+    private static GpuAdapterMemorySample ConfirmObservation(GpuAdapterStatus target, string vendor,
+        IReadOnlyList<GpuAdapterMemorySample> samples, DateTime startedUtc, DateTime now)
+    {
+        GpuAdapterMemorySample[] matchingLuid = samples.Where(s => s.Luid == target.DxgiLuid).Take(2).ToArray();
+        Assert.True(matchingLuid.Length == 1 && MatchesEligibleSample(target, matchingLuid[0]),
+            "BLOCKED: the requested adapter did not produce an unambiguous DXGI local memory sample.");
+        GpuAdapterMemorySample sample = matchingLuid[0];
         Assert.True(sample.SampledUtc >= startedUtc && sample.SampledUtc <= now
             && now - sample.SampledUtc <= CachedGpuPerformanceTelemetrySnapshotProvider.MaximumSampleAge,
             "BLOCKED: the native sample is stale or has an invalid timestamp.");
-        Assert.True(sample.Luid != 0 && sample.DeviceId == target.DeviceId
-            && sample.Name == target.Name.TrimEnd('\0', ' ') && !string.IsNullOrWhiteSpace(sample.Name)
-            && sample.DedicatedBytes == target.DedicatedVideoMemoryBytes,
-            "BLOCKED: the native sample cannot be matched to the requested dedicated adapter.");
+        Assert.False(string.IsNullOrWhiteSpace(sample.Name),
+            "BLOCKED: the native sample did not identify the requested dedicated adapter.");
         Assert.True(sample.BudgetBytes > 0 && sample.CurrentUsageBytes >= 0,
             "BLOCKED: local DXGI budget or process usage is invalid.");
         Assert.True(sample.SystemDedicatedUsageBytes is >= 0,
@@ -102,6 +115,7 @@ public sealed class DiscreteGpuMemoryAcceptanceTests(ITestOutputHelper output)
         {
             SelectedDxgiLuid = target.DxgiLuid, SelectedDxgiDeviceId = target.DeviceId
         };
+        // Keep every sample so production checks the original evidence, not a preselected singleton.
         var snapshot = new GpuPerformanceTelemetrySnapshot(now, Array.Empty<GpuPerformanceTelemetryDto>(), samples);
         long? headroom = RuntimeGpuMemoryBudget.TryResolveAvailableDedicatedGpuBytes(hardware, snapshot, now);
         Assert.True(headroom is >= 0 && headroom <= sample.DedicatedBytes && headroom <= sample.BudgetBytes,
@@ -133,5 +147,60 @@ public sealed class DiscreteGpuMemoryAcceptanceTests(ITestOutputHelper output)
         Assert.False(MatchesEligibleSample(target, matching with { Luid = 1 }));
         Assert.True(MatchesEligibleSample(target, matching));
     }
+
+    [Theory]
+    [InlineData("amd", 0x1002u)]
+    [InlineData("intel", 0x8086u)]
+    public void Acceptance_refuses_competing_inventory_Luid_even_outside_vendor_eligibility(
+        string vendor, uint vendorId)
+    {
+        GpuAdapterStatus target = MakeTarget(vendorId);
+        var other = new GpuAdapterStatus
+        {
+            DxgiLuid = target.DxgiLuid, VendorId = 0x10DE, DeviceId = 987,
+            Name = "Unrelated fixture", IsSoftware = true
+        };
+        var inventory = new GpuInventoryStatus { Available = true, Source = "dxgi", Adapters = [other, target] };
+        Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => SelectEligibleTarget(inventory, vendor, vendorId));
+        inventory.Adapters[0] = new GpuAdapterStatus { DxgiLuid = 2, VendorId = 0x10DE, DeviceId = 987 };
+        Assert.Same(target, SelectEligibleTarget(inventory, vendor, vendorId));
+    }
+
+    [Theory]
+    [InlineData("amd", 0x1002u)]
+    [InlineData("intel", 0x8086u)]
+    public void Acceptance_refuses_competing_raw_sample_Luid_with_a_conflicting_tuple(
+        string vendor, uint vendorId)
+    {
+        GpuAdapterStatus target = MakeTarget(vendorId);
+        var sample = MakeSample(target);
+        var other = sample with { VendorId = 0x10DE, DeviceId = 987, Name = "Unrelated fixture", DedicatedBytes = 1 };
+        Assert.ThrowsAny<Xunit.Sdk.XunitException>(() =>
+            ConfirmObservation(target, vendor, [other, sample], sample.SampledUtc, sample.SampledUtc));
+        Assert.ThrowsAny<Xunit.Sdk.XunitException>(() =>
+            ConfirmObservation(target, vendor, [sample, other], sample.SampledUtc, sample.SampledUtc));
+    }
+
+    [Theory]
+    [InlineData("amd", 0x1002u)]
+    [InlineData("intel", 0x8086u)]
+    public void Acceptance_preserves_measured_zero_headroom_and_other_Luids(
+        string vendor, uint vendorId)
+    {
+        GpuAdapterStatus target = MakeTarget(vendorId);
+        var sample = MakeSample(target) with { SystemDedicatedUsageBytes = target.DedicatedVideoMemoryBytes };
+        Assert.Same(sample, ConfirmObservation(target, vendor,
+            [sample with { Luid = 2 }, sample], sample.SampledUtc, sample.SampledUtc));
+    }
+
+    private static GpuAdapterStatus MakeTarget(uint vendorId) => new()
+    {
+        DxgiLuid = 1, VendorId = vendorId, DeviceId = 123, Name = "Fixture ",
+        DedicatedVideoMemoryBytes = 8L * 1024 * 1024 * 1024
+    };
+
+    private static GpuAdapterMemorySample MakeSample(GpuAdapterStatus target) =>
+        new(target.VendorId, target.DeviceId, target.Name.TrimEnd(), target.DedicatedVideoMemoryBytes,
+            target.DedicatedVideoMemoryBytes, 0, DateTime.UnixEpoch, target.DxgiLuid!.Value, 0);
 
 }
