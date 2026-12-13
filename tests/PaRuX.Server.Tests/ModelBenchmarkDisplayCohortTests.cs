@@ -1,0 +1,83 @@
+using PaRuX.Contracts;
+using PaRuX.Server;
+using Xunit;
+
+namespace PaRuX.Server.Tests;
+
+public sealed class ModelBenchmarkDisplayCohortTests
+{
+    private static readonly DateTime Start = new(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
+    private static readonly string Path = System.IO.Path.GetFullPath("synthetic-cable-label.gguf");
+
+    private static ModelBenchmarkRun Observation(int hour, double rate, int tokens = 128, int repeats = 3,
+        string key = "CUDA | fixture", string status = "completed", string? path = null) => new()
+    {
+        ModelPath = path ?? Path, Id = hour.ToString(), StartedUtc = Start.AddHours(hour),
+        CompletedUtc = Start.AddHours(hour).AddMinutes(1), Backend = "CUDA", HardwareKey = key,
+        GeneratedTokens = tokens, Repetitions = repeats, Status = status, TokensPerSecond = rate
+    };
+
+    [Fact]
+    public void Display_uses_latest_completed_comparable_workload_not_latest_attempt()
+    {
+        var failed = Observation(9, 900, status: "failed");
+        var expectedLatest = Observation(6, 32);
+        var summary = ModelBenchmarkService.DescribeSavedSpeed(Path, "Synthetic", 16, Start, Start.AddHours(10),
+            [failed, expectedLatest, Observation(5, 400, tokens: 64), Observation(4, 800, repeats: 5),
+             Observation(3, 300, key: "CUDA | other"), Observation(2, 28), Observation(1, 500, path: Path + ".copy")]);
+        Assert.Same(failed, summary.LastRun);
+        Assert.Equal(expectedLatest.CompletedUtc, summary.LastMeasuredUtc);
+        Assert.Equal(30, summary.AverageTokensPerSecond);
+        Assert.Equal(2, summary.CompletedRunCount);
+        Assert.Equal(128, summary.MeasuredGeneratedTokens);
+        Assert.Equal(3, summary.MeasuredRepetitions);
+        Assert.Equal("CUDA | fixture", summary.HardwareKey);
+    }
+
+    [Theory]
+    [InlineData("before-file")]
+    [InlineData("equal-observation")]
+    [InlineData("future-report")]
+    [InlineData("regressed-finish")]
+    [InlineData("non-utc")]
+    [InlineData("missing-device")]
+    [InlineData("empty-device")]
+    [InlineData("nonfinite")]
+    public void Unconfirmed_evidence_remains_visible_as_attempt_but_not_measured_speed(string boundary)
+    {
+        var run = Observation(1, 30);
+        DateTime wrote = Start;
+        switch (boundary)
+        {
+            case "before-file": wrote = Start.AddHours(1).AddTicks(1); break;
+            case "equal-observation": wrote = Start.AddHours(1); break;
+            case "future-report": run.CompletedUtc = Start.AddHours(3); break;
+            case "regressed-finish": run.CompletedUtc = run.StartedUtc.AddTicks(-1); break;
+            case "non-utc": run.StartedUtc = DateTime.SpecifyKind(run.StartedUtc, DateTimeKind.Unspecified); break;
+            case "missing-device": run.HardwareKey = "CUDA | unknown"; break;
+            case "empty-device": run.HardwareKey = "CUDA | "; break;
+            case "nonfinite": run.TokensPerSecond = double.PositiveInfinity; break;
+        }
+        var summary = ModelBenchmarkService.DescribeSavedSpeed(Path, "Synthetic", 16, wrote, Start.AddHours(2), [run]);
+        Assert.Same(run, summary.LastRun);
+        Assert.Null(summary.LastMeasuredUtc);
+        Assert.Null(summary.AverageTokensPerSecond);
+        Assert.Equal(0, summary.CompletedRunCount);
+    }
+
+    [Theory]
+    [InlineData("exact", true)]
+    [InlineData("different-size", false)]
+    [InlineData("different-write", false)]
+    [InlineData("wrong-file", false)]
+    public void Installed_list_reuses_only_an_agreeing_file_observation(string variation, bool expected)
+    {
+        var summary = ModelBenchmarkService.DescribeSavedSpeed(Path, "Synthetic", 16, Start, Start.AddHours(2), [Observation(1, 25)]);
+        var installed = new ManagedModelInfo {
+            FilePath = variation == "wrong-file" ? Path + ".copy" : Path,
+            SizeBytes = variation == "different-size" ? 17 : 16,
+            LastWriteTimeUtc = variation == "different-write" ? Start.AddTicks(1) : Start
+        };
+        Assert.Equal(expected, ModelBenchmarkService.MatchesInstalledSpeedObservation(installed, summary));
+    }
+}

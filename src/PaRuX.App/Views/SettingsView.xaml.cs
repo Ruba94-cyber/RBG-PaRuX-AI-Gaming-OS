@@ -5103,10 +5103,14 @@ namespace PaRuX.Views
                     row.Children.Add(button);
                     card.Children.Add(row);
 
-                    string result = model.AverageTokensPerSecond.HasValue
-                        ? "Average: " + model.AverageTokensPerSecond.Value.ToString("0.00") + " token/s · "
-                          + model.CompletedRunCount + " completed run(s) · " + (model.HardwareKey ?? model.Backend ?? "unknown hardware")
-                        : "Not benchmarked yet.";
+                    string result = model.AverageTokensPerSecond is double rate && double.IsFinite(rate) && rate > 0
+                        && model.LastMeasuredUtc is DateTime measured && measured.Kind == DateTimeKind.Utc
+                        && model.MeasuredGeneratedTokens is int tokens && model.MeasuredRepetitions is int repetitions
+                        ? T("Saved decode average: ", "Media di generazione salvata: ") + rate.ToString(rate >= 0.01 ? "0.00" : "G3") + " token/s · "
+                          + model.CompletedRunCount + T(" comparable run(s)", " prove confrontabili") + " · "
+                          + (model.HardwareKey ?? model.Backend) + " · "
+                          + tokens + T(" tokens × ", " token × ") + repetitions + " · " + measured.ToString("yyyy-MM-dd HH:mm 'UTC'", System.Globalization.CultureInfo.InvariantCulture)
+                        : T("No comparable saved speed for this file.", "Nessuna velocità salvata confrontabile per questo file.");
                     if (active && model.LastRun != null) result += "  ·  " + model.LastRun.Stage;
                     else if (model.LastRun?.Status == "failed") result += "  ·  Last run failed: " + model.LastRun.Error;
                     var status = new TextBlock { Text = result, TextWrapping = TextWrapping.Wrap };

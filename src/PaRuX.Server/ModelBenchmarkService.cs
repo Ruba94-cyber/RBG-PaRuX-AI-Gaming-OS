@@ -175,25 +175,66 @@ public sealed class ModelBenchmarkService : IModelDownloadCompletionHandler
 
     public IReadOnlyList<ModelBenchmarkSummary> ListModels()
     {
-        var paths = new Dictionary<string, (string Label, long Size)>(StringComparer.OrdinalIgnoreCase);
+        var paths = new Dictionary<string, (string Label, long Size, DateTime WriteUtc)>(StringComparer.OrdinalIgnoreCase);
         AddModels(paths, LocalAiPaths.ModelsPath);
         AddModels(paths, ModelDownloadService.ModelsDirectory);
         var results = new List<ModelBenchmarkSummary>();
-        foreach ((string path, (string label, long size)) in paths)
-        {
-            (int count, double? average, ModelBenchmarkRun? last) = _store.GetSummary(path);
-            ModelBenchmarkRun? latestCompleted = _store.List(path)
-                .FirstOrDefault(r => r.Status == "completed" && r.TokensPerSecond.HasValue);
-            results.Add(new ModelBenchmarkSummary
-            {
-                ModelPath = path, Label = label, Usage = DescribeUsage(path), SizeBytes = size, CompletedRunCount = count,
-                AverageTokensPerSecond = average, Backend = latestCompleted?.Backend,
-                HardwareKey = latestCompleted?.HardwareKey, LastRun = last
-            });
-        }
+        DateTime observedUtc = DateTime.UtcNow;
+        foreach ((string path, (string label, long size, DateTime writeUtc)) in paths)
+            results.Add(DescribeSavedSpeed(path, label, size, writeUtc, observedUtc, _store.List(path)));
         return results.OrderBy(r => UsagePriority(r.Usage))
             .ThenBy(r => r.Label, StringComparer.OrdinalIgnoreCase).ToList();
     }
+
+    // Display evidence only. Keep the existing routing history accessor separate.
+    internal static ModelBenchmarkSummary DescribeSavedSpeed(string path, string label, long size,
+        DateTime writeUtc, DateTime observedUtc, IReadOnlyList<ModelBenchmarkRun> runs)
+    {
+        var summary = new ModelBenchmarkSummary
+        {
+            ModelPath = path, Label = label, Usage = DescribeUsage(path), SizeBytes = size,
+            LastRun = runs.FirstOrDefault(), ObservedModelWriteUtc = writeUtc
+        };
+        if (size <= 0 || !IsUtc(writeUtc) || !IsUtc(observedUtc) || writeUtc > observedUtc) return summary;
+        bool Measured(ModelBenchmarkRun run) => string.Equals(run.ModelPath, path, StringComparison.OrdinalIgnoreCase)
+            && run.Status == "completed" && run.TokensPerSecond is double speed && double.IsFinite(speed) && speed > 0
+            && run.GeneratedTokens > 0 && run.Repetitions > 0 && Known(run.Backend) && Known(run.HardwareKey)
+            && IsUtc(run.StartedUtc) && run.StartedUtc > writeUtc && run.CompletedUtc is DateTime completed
+            && IsUtc(completed) && completed >= run.StartedUtc && completed <= observedUtc;
+        ModelBenchmarkRun? latest = runs.Where(Measured).OrderByDescending(run => run.CompletedUtc)
+            .ThenByDescending(run => run.StartedUtc).ThenBy(run => run.Id, StringComparer.Ordinal).FirstOrDefault();
+        if (latest is null) return summary;
+
+        // Only these workload/device fields were actually captured. Do not treat
+        // them as proof of the current driver, executable or file contents.
+        double mean = 0;
+        foreach (var run in runs)
+        {
+            if (!Measured(run) || run.Backend != latest.Backend || run.HardwareKey != latest.HardwareKey
+                || run.GeneratedTokens != latest.GeneratedTokens || run.Repetitions != latest.Repetitions) continue;
+            mean += (run.TokensPerSecond!.Value - mean) / ++summary.CompletedRunCount;
+        }
+        summary.AverageTokensPerSecond = mean;
+        summary.Backend = latest.Backend;
+        summary.HardwareKey = latest.HardwareKey;
+        summary.LastMeasuredUtc = latest.CompletedUtc;
+        summary.MeasuredGeneratedTokens = latest.GeneratedTokens;
+        summary.MeasuredRepetitions = latest.Repetitions;
+        return summary;
+
+        static bool IsUtc(DateTime time) => time.Kind == DateTimeKind.Utc && time.Ticks > 0;
+        static bool Known(string? value) => value is { Length: > 0 and <= 256 }
+            && !string.IsNullOrWhiteSpace(value) && !value.Any(char.IsControl)
+            && !string.Equals(value.Trim(), "unknown", StringComparison.OrdinalIgnoreCase)
+            && !value.TrimEnd().EndsWith("| unknown", StringComparison.OrdinalIgnoreCase)
+            && !value.TrimEnd().EndsWith('|');
+    }
+
+    internal static bool MatchesInstalledSpeedObservation(ManagedModelInfo model, ModelBenchmarkSummary? summary) =>
+        summary is { LastMeasuredUtc: not null, AverageTokensPerSecond: > 0 }
+        && string.Equals(model.FilePath, summary.ModelPath, StringComparison.OrdinalIgnoreCase)
+        && model.SizeBytes == summary.SizeBytes && model.LastWriteTimeUtc.Kind == DateTimeKind.Utc
+        && model.LastWriteTimeUtc == summary.ObservedModelWriteUtc;
 
     internal double? GetAverageTokensPerSecond(string modelPath) => _store.GetSummary(modelPath).Average;
 
@@ -261,7 +302,7 @@ public sealed class ModelBenchmarkService : IModelDownloadCompletionHandler
         return path.StartsWith(root, StringComparison.OrdinalIgnoreCase);
     }
 
-    private static void AddModels(Dictionary<string, (string Label, long Size)> paths, string directory)
+    private static void AddModels(Dictionary<string, (string Label, long Size, DateTime WriteUtc)> paths, string directory)
     {
         if (!Directory.Exists(directory)) return;
         try
@@ -269,7 +310,8 @@ public sealed class ModelBenchmarkService : IModelDownloadCompletionHandler
             foreach (string file in Directory.EnumerateFiles(directory, "*.gguf", SearchOption.TopDirectoryOnly))
             {
                 string full = Path.GetFullPath(file);
-                paths.TryAdd(full, (Path.GetFileNameWithoutExtension(full), new FileInfo(full).Length));
+                var info = new FileInfo(full);
+                paths.TryAdd(full, (Path.GetFileNameWithoutExtension(full), info.Length, info.LastWriteTimeUtc));
             }
         }
         catch { }

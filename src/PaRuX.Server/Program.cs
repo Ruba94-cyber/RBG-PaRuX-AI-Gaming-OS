@@ -3763,9 +3763,10 @@ app.MapGet("/api/v1/models/library", (ModelDownloadService models, ModelBenchmar
         .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
     foreach (ManagedModelInfo model in library)
     {
-        if (!byPath.TryGetValue(model.FilePath, out ModelBenchmarkSummary? summary)) continue;
+        if (!byPath.TryGetValue(model.FilePath, out ModelBenchmarkSummary? summary)
+            || !ModelBenchmarkService.MatchesInstalledSpeedObservation(model, summary)) continue;
         model.LastBenchmarkTokensPerSecond = summary.AverageTokensPerSecond;
-        model.LastBenchmarkUtc = summary.LastRun?.CompletedUtc;
+        model.LastBenchmarkUtc = summary.LastMeasuredUtc;
     }
     return Results.Ok(library);
 });

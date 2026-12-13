@@ -165,8 +165,8 @@ public sealed class ManagedModelInfo
     /// ModelDownloadService.SetAlias. Purely cosmetic; every action still addresses the file by
     /// its real FileName, never by alias.</summary>
     public string? Alias { get; set; }
-    /// <summary>Cross-referenced from ModelBenchmarkService's own history by exact file path -
-    /// null when this file has never been benchmarked. Not duplicated storage: this is populated
+    /// <summary>Historical display estimate from ModelBenchmarkService's saved comparable cohort -
+    /// null when no observation qualifies for the listed file metadata. Not duplicated storage: this is populated
     /// at read time from ModelBenchmarkStore, the Managed Model Library never persists its own
     /// copy of benchmark results.</summary>
     public double? LastBenchmarkTokensPerSecond { get; set; }
@@ -496,6 +496,13 @@ public sealed class ModelBenchmarkSummary
     public double? AverageTokensPerSecond { get; set; }
     public string? Backend { get; set; }
     public string? HardwareKey { get; set; }
+    /// <summary>Completion time of the newest observation contributing to the displayed historic average,
+    /// not the status of the latest attempt and not current runtime evidence.</summary>
+    public DateTime? LastMeasuredUtc { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public DateTime ObservedModelWriteUtc { get; set; }
+    public int? MeasuredGeneratedTokens { get; set; }
+    public int? MeasuredRepetitions { get; set; }
     public ModelBenchmarkRun? LastRun { get; set; }
 }
 

@@ -223,7 +223,8 @@ public static class MobileControlEndpoints
                     model.SizeBytes,
                     model.Quantization,
                     model.Alias,
-                    LastBenchmarkTokensPerSecond = benchmark?.AverageTokensPerSecond
+                    LastBenchmarkTokensPerSecond = ModelBenchmarkService.MatchesInstalledSpeedObservation(model, benchmark)
+                        ? benchmark?.AverageTokensPerSecond : null
                 };
             }).ToList();
             return Results.Ok(safe);
