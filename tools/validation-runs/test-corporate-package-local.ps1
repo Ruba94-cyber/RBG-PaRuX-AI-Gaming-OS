@@ -57,6 +57,23 @@ try {
     Check ($verified.runId -ceq $id -and $verified.stages.Count -eq 4) 'exact verified receipt'
     Check ($verified.summarySha256 -ceq (Get-FileHash -LiteralPath $file).Hash.ToLowerInvariant()) 'summary digest of actual parsed bytes'
 
+    # Use raw JSON so a property rename does not go through PowerShell's
+    # case-insensitive property API before the production reader sees it.
+    foreach ($key in @('schemaVersion', 'runId', 'scope', 'status', 'acceptanceFailureCount', 'package', 'stages',
+        'bindingStatus', 'exactArtifactVerified', 'sha256', 'manifestSourceCommit', 'memberHashesVerified',
+        'portable_stage_killrecovery', 'portable_stage_unicode', 'portable_stage_readonly', 'portable_stage_lowmemory')) {
+        $aliased = $canonical.Replace('"' + $key + '"', '"' + $key.ToUpperInvariant() + '"')
+        [IO.File]::WriteAllText($file, $aliased)
+        Check-Rejected { Read-Fixture } "noncanonical evidence field: $key"
+    }
+    # Canonical spelling is tested after JSON string decoding. Ordinary
+    # unrelated extension fields are compatible.
+    $escaped = $canonical.Replace('"status"', '"st\u0061tus"').TrimEnd()
+    $extended = $escaped.Substring(0, $escaped.Length - 1) + ', "future": {"version": 1}}'
+    [IO.File]::WriteAllText($file, $extended)
+    Check ((Read-Fixture).runId -ceq $id) 'decoded canonical name and independent extension accepted'
+    $canonical | Set-Content -LiteralPath $file -Encoding UTF8
+
     $extra = Join-Path $base 'corporate-lite-measurements-extra.json'
     $canonical | Set-Content -LiteralPath $extra -Encoding UTF8
     Check-Rejected { Read-Fixture } 'ambiguous summaries rejected'

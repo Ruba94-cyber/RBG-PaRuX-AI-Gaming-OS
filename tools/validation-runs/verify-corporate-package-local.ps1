@@ -59,6 +59,16 @@ function Test-PaRuXExactCorporateText($Actual, [string]$Expected) {
     return $Actual -is [string] -and $Actual -ceq $Expected
 }
 
+function Test-PaRuXCanonicalCorporateKeys($Actual, [string[]]$Required) {
+    if ($Actual -isnot [pscustomobject]) { return $false }
+    # PowerShell's member/property lookup ignores case. Establish the exact
+    # decoded names first so that a differently spelled field cannot count.
+    $names = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($property in $Actual.PSObject.Properties) { $null = $names.Add($property.Name) }
+    foreach ($key in $Required) { if (-not $names.Contains($key)) { return $false } }
+    return $true
+}
+
 function Read-PaRuXCorporateLaneReceipt([string]$Directory, [string]$Sha, [string]$Commit,
     [DateTime]$StartedUtc, [DateTime]$FinishedUtc, [bool]$Windows) {
     $folder = Get-PaRuXPlainCorporatePath $Directory $true $Windows
@@ -82,7 +92,8 @@ function Read-PaRuXCorporateLaneReceipt([string]$Directory, [string]$Sha, [strin
     finally { $shaEngine.Dispose() }
     $raw = [Text.UTF8Encoding]::new($false, $true).GetString($buffer).TrimStart([char]0xfeff)
     $item = ConvertFrom-Json -InputObject $raw -ErrorAction Stop
-    if ($item -isnot [pscustomobject] -or ($item.schemaVersion -isnot [int] -and $item.schemaVersion -isnot [long]) -or
+    if (-not (Test-PaRuXCanonicalCorporateKeys $item @('schemaVersion', 'runId', 'scope', 'status', 'acceptanceFailureCount', 'package', 'stages')) -or
+        ($item.schemaVersion -isnot [int] -and $item.schemaVersion -isnot [long]) -or
         $item.schemaVersion -ne 1 -or
         -not (Test-PaRuXExactCorporateText $item.scope 'synthetic-corpus offline package; clean-machine certification is separate')) {
         throw 'Corporate harness summary schema or scope is not recognized.'
@@ -97,7 +108,7 @@ function Read-PaRuXCorporateLaneReceipt([string]$Directory, [string]$Sha, [strin
         $declared -lt $StartedUtc.AddSeconds(-1) -or $declared -gt $FinishedUtc.AddSeconds(1)) {
         throw 'Corporate harness summary is stale or outside the current run window.'
     }
-    if ($item.package -isnot [pscustomobject] -or
+    if (-not (Test-PaRuXCanonicalCorporateKeys $item.package @('bindingStatus', 'exactArtifactVerified', 'sha256', 'manifestSourceCommit', 'memberHashesVerified')) -or
         -not (Test-PaRuXExactCorporateText $item.package.bindingStatus 'PASS') -or
         $item.package.exactArtifactVerified -isnot [bool] -or -not $item.package.exactArtifactVerified -or
         -not (Test-PaRuXExactCorporateText $item.package.sha256 $Sha) -or
@@ -112,10 +123,12 @@ function Read-PaRuXCorporateLaneReceipt([string]$Directory, [string]$Sha, [strin
         ($item.acceptanceFailureCount -isnot [int] -and $item.acceptanceFailureCount -isnot [long]) -or
         $item.acceptanceFailureCount -ne 0) { throw 'The strict Corporate harness did not pass.' }
     $stages = [ordered]@{}
-    foreach ($key in @('portable_stage_killrecovery', 'portable_stage_unicode', 'portable_stage_readonly', 'portable_stage_lowmemory')) {
-        $stateProperty = if ($item.stages -is [pscustomobject]) { $item.stages.PSObject.Properties[$key] } else { $null }
-        $state = $null
-        if ($null -ne $stateProperty) { $state = $stateProperty.Value }
+    $requiredStages = @('portable_stage_killrecovery', 'portable_stage_unicode', 'portable_stage_readonly', 'portable_stage_lowmemory')
+    if (-not (Test-PaRuXCanonicalCorporateKeys $item.stages $requiredStages)) {
+        throw 'Corporate harness summary does not contain the exact required stage names.'
+    }
+    foreach ($key in $requiredStages) {
+        $state = $item.stages.PSObject.Properties[$key].Value
         if (-not (Test-PaRuXExactCorporateText $state 'PASS')) { throw "Required Corporate stage did not pass: $key." }
         $stages[$key] = 'PASS'
     }
