@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using PaRuX.Contracts;
 using PaRuX.Services;
 
@@ -30,11 +31,11 @@ namespace PaRuX.Views
         private readonly Button _confirm = new() { Visibility = Visibility.Collapsed };
         private readonly Button _cancel = new() { Visibility = Visibility.Collapsed };
         private Func<Task>? _pending;
-        private bool _busy;
+        private bool _busy, _checkingReview;
+        private int _reviewRevision, _visitRevision;
+        private readonly List<(UIElement Element, long Token)> _visibilityWatches = new();
         private PlayniteComponentDto? _playnite;
         private PlayniteThemeComponentDto? _theme;
-        private PlayniteThemePlanDto? _plan;
-        private PlayniteInstallPlanDto? _playnitePlan;
 
         public StackPanel Root { get; } = new() { Spacing = 8 };
 
@@ -66,7 +67,7 @@ namespace PaRuX.Views
 
             _path.PlaceholderText = T(@"Folder, e.g. D:\Apps\Playnite", @"Cartella, es. D:\Apps\Playnite");
             Tag(_path, "LocatePath_TextBox");
-            var locate = Button(T("Use this folder", "Usa questa cartella"), "Locate_Button", () => _ = LocateAsync());
+            var locate = Button(T("Use this folder", "Usa questa cartella"), "Locate_Button", () => _ = RunImmediateAsync(LocateAsync));
             _locateRow.Children.Add(_path);
             _locateRow.Children.Add(locate);
             Root.Children.Add(_locateRow);
@@ -74,7 +75,7 @@ namespace PaRuX.Views
             if (_includePlaynite)
             {
                 _buttons.Children.Add(Button(T("Install Playnite (official release)", "Installa Playnite (versione ufficiale)"), "InstallPlaynite_Button", () => _ = PlaynitePlanAsync()));
-                _buttons.Children.Add(Button(T("Skip Playnite", "Salta Playnite"), "SkipPlaynite_Button", () => _ = TogglePlayniteSkipAsync()));
+                _buttons.Children.Add(Button(T("Skip Playnite", "Salta Playnite"), "SkipPlaynite_Button", () => _ = RunImmediateAsync(TogglePlayniteSkipAsync)));
             }
             _buttons.Children.Add(Button(T("Install Aniki ReMake theme (official release)", "Installa il tema Aniki ReMake (versione ufficiale)"), "InstallTheme_Button", () => _ = ThemePlanAsync()));
             _buttons.Children.Add(Button(T("Use Aniki ReMake in Playnite", "Usa Aniki ReMake in Playnite"), "SelectTheme_Button",
@@ -83,7 +84,7 @@ namespace PaRuX.Views
                 () => Ask(PlayniteThemeSetupFlow.RestoreConsentText(), T("Confirm and restore", "Conferma e ripristina"), RestoreAsync)));
             _buttons.Children.Add(Button(T("Roll back the theme install", "Annulla l'installazione del tema"), "RollbackTheme_Button",
                 () => Ask(PlayniteThemeSetupFlow.RollbackConsentText(false), T("Confirm and roll back", "Conferma e annulla"), RollbackAsync)));
-            _buttons.Children.Add(Button(T("Skip the theme", "Salta il tema"), "SkipTheme_Button", () => _ = ToggleThemeSkipAsync()));
+            _buttons.Children.Add(Button(T("Skip the theme", "Salta il tema"), "SkipTheme_Button", () => _ = RunImmediateAsync(ToggleThemeSkipAsync)));
             _buttons.Children.Add(Button(T("Refresh", "Aggiorna"), "Refresh_Button", () => _ = RefreshAsync()));
             Root.Children.Add(new ScrollViewer { Content = _buttons, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled });
 
@@ -91,7 +92,14 @@ namespace PaRuX.Views
             Tag(_confirm, "Confirm_Button");
             _cancel.Content = T("Cancel", "Annulla");
             Tag(_cancel, "Cancel_Button");
-            _cancel.Click += async (_, _) => await CancelAsync();
+            _cancel.Click += (_, _) => CancelReview();
+            _path.TextChanged += (_, _) => ClearAsk();
+            Root.Loaded += (_, _) => WatchVisibility();
+            Root.Unloaded += (_, _) =>
+            {
+                StopWatchingVisibility();
+                RetireVisit();
+            };
             var confirmRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
             confirmRow.Children.Add(_confirm);
             confirmRow.Children.Add(_cancel);
@@ -116,8 +124,39 @@ namespace PaRuX.Views
 
         private void SetStatus(string text) => _status.Text = text;
 
+        private bool PanelVisible() => Root.IsLoaded && Root.Visibility == Visibility.Visible
+            && _visibilityWatches.All(watch => watch.Element.Visibility == Visibility.Visible);
+
+        private bool CanReview() => PanelVisible() && !_busy;
+        private bool IsVisitCurrent(int visit) => PanelVisible() && visit == _visitRevision;
+
+        private void WatchVisibility()
+        {
+            StopWatchingVisibility();
+            // The component panel is hosted inside an Expander/workspace.
+            // Collapsing an ancestor can leave its child loaded.
+            for (DependencyObject? node = Root; node is not null; node = VisualTreeHelper.GetParent(node))
+            {
+                if (node is not UIElement element) continue;
+                long token = element.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (sender, _) =>
+                {
+                    if (sender is UIElement { Visibility: not Visibility.Visible }) RetireVisit();
+                });
+                _visibilityWatches.Add((element, token));
+            }
+        }
+
+        private void StopWatchingVisibility()
+        {
+            foreach (var (element, token) in _visibilityWatches)
+                element.UnregisterPropertyChangedCallback(UIElement.VisibilityProperty, token);
+            _visibilityWatches.Clear();
+        }
+
         private void Ask(string text, string confirmLabel, Func<Task> action)
         {
+            if (!CanReview()) return;
+            ClearAsk();
             _pending = action;
             _confirm.Content = confirmLabel;
             _confirm.Visibility = Visibility.Visible;
@@ -125,48 +164,73 @@ namespace PaRuX.Views
             SetStatus(text);
         }
 
-        private void ClearAsk()
+        private int ClearAsk()
         {
+            _reviewRevision++;
+            if (_pending is not null || _checkingReview) SetStatus(string.Empty);
             _pending = null;
+            _checkingReview = false;
             _confirm.Visibility = Visibility.Collapsed;
             _cancel.Visibility = Visibility.Collapsed;
+            return _reviewRevision;
         }
 
-        private async Task RunPendingAsync()
+        private void RetireVisit()
         {
-            Func<Task>? action = _pending;
+            _visitRevision++;
             ClearAsk();
-            if (action is null || _busy) return;
+            SetStatus(string.Empty);
+        }
+
+        private Task RunPendingAsync() => CanReview() && _pending is { } action
+            ? RunImmediateAsync(action) : Task.CompletedTask;
+
+        private async Task RunImmediateAsync(Func<Task> action)
+        {
+            if (!CanReview()) return;
+            int visit = _visitRevision;
+            ClearAsk();
             _busy = true;
             try { await action(); }
-            catch (Exception ex) { SetStatus(T("Not completed: ", "Non completato: ") + ex.Message); }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                if (IsVisitCurrent(visit)) SetStatus(T("Not completed: ", "Non completato: ") + ex.Message);
+            }
             finally { _busy = false; }
+            if (!IsVisitCurrent(visit)) return;
             await RefreshAsync();
-            StateChanged?.Invoke();
+            if (IsVisitCurrent(visit)) StateChanged?.Invoke();
         }
 
-        private async Task CancelAsync()
+        private void CancelReview()
         {
+            if (!CanReview() || (_pending is null && !_checkingReview)) return;
+            // This button dismisses a review, not another panel's install.
             ClearAsk();
-            if (_busy) { await PlayniteClient.Current.CancelThemeInstallAsync(); SetStatus(T("Cancelling...", "Annullamento...")); }
-            else SetStatus(T("Nothing was changed.", "Non è stato cambiato nulla."));
+            SetStatus(T("Nothing was changed.", "Non è stato cambiato nulla."));
         }
 
         public async Task RefreshAsync()
         {
+            int revision = ClearAsk();
+            int visit = _visitRevision;
             try
             {
                 var theme = await PlayniteClient.Current.GetThemeStatusAsync();
-                _theme = theme.Value?.Component;
+                PlayniteComponentDto? playnite = null;
                 if (_includePlaynite)
-                {
-                    var pl = await PlayniteClient.Current.GetStatusAsync();
-                    _playnite = pl.Value?.Component;
-                }
+                    playnite = (await PlayniteClient.Current.GetStatusAsync()).Value?.Component;
+                if (visit != _visitRevision || revision != _reviewRevision) return;
+                _theme = theme.Value?.Component;
+                if (_includePlaynite) _playnite = playnite;
                 if (!theme.Succeeded) SetStatus(T("PaRuX could not read the theme state: ", "PaRuX non ha potuto leggere lo stato del tema: ") + theme.Error);
                 Render();
             }
-            catch (Exception ex) { SetStatus(T("PaRuX could not read the component state: ", "PaRuX non ha potuto leggere lo stato dei componenti: ") + ex.Message); }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                if (visit == _visitRevision && revision == _reviewRevision)
+                    SetStatus(T("PaRuX could not read the component state: ", "PaRuX non ha potuto leggere lo stato dei componenti: ") + ex.Message);
+            }
         }
 
         private void Row(string name, string text)
@@ -228,70 +292,110 @@ namespace PaRuX.Views
 
         private async Task LocateAsync()
         {
+            int visit = _visitRevision;
             string path = _path.Text?.Trim() ?? string.Empty;
             if (path.Length == 0) { SetStatus(T("Type or paste the folder first.", "Scrivi o incolla prima la cartella.")); return; }
             // The folder decides what it is: a theme folder or Playnite data folder is the theme; otherwise it is tried as Playnite itself.
             var theme = await PlayniteClient.Current.LocateThemeAsync(path);
+            if (!IsVisitCurrent(visit)) return;
             if (theme.Succeeded) { SetStatus(T("Your Aniki ReMake was found. PaRuX will only read it.", "Il tuo Aniki ReMake è stato trovato. PaRuX lo leggerà soltanto.")); }
             else if (_includePlaynite)
             {
                 var pl = await PlayniteClient.Current.LocateAsync(path);
+                if (!IsVisitCurrent(visit)) return;
                 SetStatus(pl.Succeeded ? T("Your Playnite was found. PaRuX will only read and start it.", "Il tuo Playnite è stato trovato. PaRuX lo leggerà e avvierà soltanto.") : pl.Error ?? theme.Error ?? string.Empty);
             }
             else SetStatus(theme.Error ?? string.Empty);
-            await RefreshAsync();
-            StateChanged?.Invoke();
         }
 
         private async Task ThemePlanAsync()
         {
+            if (!CanReview()) return;
+            int revision = ClearAsk();
+            _checkingReview = true;
+            _cancel.Visibility = Visibility.Visible;
             SetStatus(T("Checking the latest official Aniki ReMake release...", "Controllo l'ultima versione ufficiale di Aniki ReMake..."));
-            (PlayniteThemePlanDto? plan, string text) = PlayniteThemeSetupFlow.Describe(await PlayniteClient.Current.GetThemePlanAsync());
-            _plan = plan;
+            var result = await PlayniteClient.Current.GetThemePlanAsync();
+            if (!CanReview() || revision != _reviewRevision) return;
+            ClearAsk();
+            PlayniteThemePlanDto? reviewed = result.Value is { } current ? CopyThemePlan(current) : null;
+            (PlayniteThemePlanDto? plan, string text) = PlayniteThemeSetupFlow.Describe(result.Succeeded
+                ? GamingCallResult<PlayniteThemePlanDto>.Ok(reviewed) : result);
             if (plan is null) { SetStatus(text); return; }
-            Ask(text, plan.ExistingFolder ? T("Confirm: replace and keep a backup", "Conferma: sostituisci e conserva un backup") : T("Confirm and install", "Conferma e installa"), InstallThemeAsync);
+            Ask(text, plan.ExistingFolder ? T("Confirm: replace and keep a backup", "Conferma: sostituisci e conserva un backup")
+                : T("Confirm and install", "Conferma e installa"), () => InstallThemeAsync(plan));
         }
 
-        private async Task InstallThemeAsync()
+        private static PlayniteThemePlanDto CopyThemePlan(PlayniteThemePlanDto plan) => new()
         {
-            if (_plan is not { Available: true } plan) return;
-            (string text, bool _) = await PlayniteThemeSetupFlow.InstallAsync(plan, SetStatus);
-            SetStatus(text);
+            Available = plan.Available, Version = plan.Version, AssetName = plan.AssetName,
+            DownloadUrl = plan.DownloadUrl, SizeBytes = plan.SizeBytes, Sha256 = plan.Sha256,
+            SourceUrl = plan.SourceUrl, License = plan.License, ThemeFolderName = plan.ThemeFolderName,
+            TargetFolder = plan.TargetFolder, ExistingFolder = plan.ExistingFolder, ExistingVersion = plan.ExistingVersion,
+            PlayniteRunning = plan.PlayniteRunning, Message = plan.Message
+        };
+
+        private async Task InstallThemeAsync(PlayniteThemePlanDto plan)
+        {
+            int visit = _visitRevision;
+            (string text, bool _) = await PlayniteThemeSetupFlow.InstallAsync(plan,
+                message => { if (IsVisitCurrent(visit)) SetStatus(message); });
+            if (IsVisitCurrent(visit)) SetStatus(text);
         }
 
-        private async Task SelectAsync() => Report(await PlayniteClient.Current.SelectThemeAsync());
-        private async Task RestoreAsync() => Report(await PlayniteClient.Current.RestoreThemeSelectionAsync());
-        private async Task RollbackAsync() => Report(await PlayniteClient.Current.RollbackThemeAsync());
+        private Task SelectAsync() => ReportAsync(() => PlayniteClient.Current.SelectThemeAsync());
+        private Task RestoreAsync() => ReportAsync(() => PlayniteClient.Current.RestoreThemeSelectionAsync());
+        private Task RollbackAsync() => ReportAsync(() => PlayniteClient.Current.RollbackThemeAsync());
 
-        private void Report(GamingCallResult<PlayniteThemeActionResultDto> result) =>
-            SetStatus(result.Error ?? result.Value?.Message ?? T("Done.", "Fatto."));
+        private async Task ReportAsync(Func<Task<GamingCallResult<PlayniteThemeActionResultDto>>> request)
+        {
+            int visit = _visitRevision;
+            var result = await request();
+            if (IsVisitCurrent(visit)) SetStatus(result.Error ?? result.Value?.Message ?? T("Done.", "Fatto."));
+        }
 
         private async Task ToggleThemeSkipAsync()
         {
+            int visit = _visitRevision;
             var r = await PlayniteClient.Current.SkipThemeAsync(_theme?.Skipped != true);
-            if (!r.Succeeded) SetStatus(r.Error ?? string.Empty);
-            await RefreshAsync();
-            StateChanged?.Invoke();
+            if (IsVisitCurrent(visit) && !r.Succeeded) SetStatus(r.Error ?? string.Empty);
         }
 
         private async Task TogglePlayniteSkipAsync()
         {
+            int visit = _visitRevision;
             var r = await PlayniteClient.Current.SkipAsync(_playnite?.Skipped != true);
-            if (!r.Succeeded) SetStatus(r.Error ?? string.Empty);
-            await RefreshAsync();
-            StateChanged?.Invoke();
+            if (IsVisitCurrent(visit) && !r.Succeeded) SetStatus(r.Error ?? string.Empty);
         }
 
         private async Task PlaynitePlanAsync()
         {
+            if (!CanReview()) return;
+            int revision = ClearAsk();
+            _checkingReview = true;
+            _cancel.Visibility = Visibility.Visible;
             SetStatus(T("Checking the latest official Playnite release...", "Controllo l'ultima versione ufficiale di Playnite..."));
-            (PlayniteInstallPlanDto? plan, string text) = PlayniteSetupFlow.Describe(await PlayniteClient.Current.GetInstallPlanAsync());
-            _playnitePlan = plan;
+            var result = await PlayniteClient.Current.GetInstallPlanAsync();
+            if (!CanReview() || revision != _reviewRevision) return;
+            ClearAsk();
+            PlayniteInstallPlanDto? reviewed = result.Value is { } current ? CopyPlaynitePlan(current) : null;
+            (PlayniteInstallPlanDto? plan, string text) = PlayniteSetupFlow.Describe(result.Succeeded
+                ? GamingCallResult<PlayniteInstallPlanDto>.Ok(reviewed) : result);
             if (plan is null) { SetStatus(text); return; }
             Ask(text, T("Confirm and install per user", "Conferma e installa per l'utente"), async () =>
             {
-                if (_playnitePlan is { Available: true } p) SetStatus(await PlayniteSetupFlow.InstallAsync(p, SetStatus));
+                int visit = _visitRevision;
+                string outcome = await PlayniteSetupFlow.InstallAsync(plan,
+                    message => { if (IsVisitCurrent(visit)) SetStatus(message); });
+                if (IsVisitCurrent(visit)) SetStatus(outcome);
             });
         }
+
+        private static PlayniteInstallPlanDto CopyPlaynitePlan(PlayniteInstallPlanDto plan) => new()
+        {
+            Available = plan.Available, Version = plan.Version, AssetName = plan.AssetName,
+            DownloadUrl = plan.DownloadUrl, SizeBytes = plan.SizeBytes, Sha256 = plan.Sha256,
+            TargetFolder = plan.TargetFolder, Message = plan.Message
+        };
     }
 }
