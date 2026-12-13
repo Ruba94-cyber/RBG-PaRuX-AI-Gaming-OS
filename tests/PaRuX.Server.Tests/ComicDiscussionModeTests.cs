@@ -41,6 +41,29 @@ public sealed class ComicDiscussionModeTests
         Assert.False(scope.Matches(owner, message, pin, "pin id", "fixture digest"));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Existing_discussion_or_contextual_preview_does_not_inherit_changed_panel_text(bool caption)
+    {
+        var owner = new Conversation();
+        var draft = Draft();
+        var message = OwnedDraft(owner, draft);
+        owner.Messages.Add(message);
+        var scope = new ComicDiscussionMode(owner, message, draft, null, null, null);
+        var panel = draft.Panels[0];
+        scope.Remember("Who lights the lamp?", "The keeper lights it.");
+        draft.Panels[0] = panel with { };
+        Assert.True(scope.Matches(owner, message, null, null, null));
+        draft.Panels[0] = caption ? panel with { Caption = "The lamp stays dark." }
+            : panel with { ImagePrompt = "An unlit lamp." };
+
+        Assert.False(scope.Matches(owner, message, null, null, null));
+        var current = new ComicDiscussionMode(owner, message, draft, null, null, null);
+        Assert.True(current.Matches(owner, message, null, null, null));
+        Assert.Empty(current.Recent());
+    }
+
     [Fact]
     public void Only_the_last_three_accepted_pairs_are_carried_and_a_fresh_mode_has_none()
     {

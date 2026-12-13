@@ -12,11 +12,17 @@ internal sealed class ComicDiscussionMode(Conversation owner, ChatMessage draftM
 {
     private readonly string _ownerId = owner.Id;
     private readonly string? _draftId = draftMessage.MessageId;
+    // Discussions and contextual edit previews can outlive a send. A mutable panel
+    // slot must not inherit the previous text's discussion or approval just because
+    // the outer draft record has not changed.
+    private readonly ComicStoryPanel[]? _reviewedPanels = draft.Panels?.ToArray();
     private readonly List<ComicStoryDiscussionTurn> _recent = [];
 
     internal bool Matches(Conversation live, ChatMessage? latestDraft, ChatMessage? livePin, string? attachmentId, string? digest) =>
         ReferenceEquals(owner, live) && owner.Id == _ownerId && !live.IsIncognito
         && latestDraft is not null && ReferenceEquals(draftMessage, latestDraft) && ReferenceEquals(draft, latestDraft.ComicStory)
+        && _reviewedPanels is not null && draft.Panels is { } currentPanels
+        && currentPanels.SequenceEqual(_reviewedPanels)
         && latestDraft.MessageId == _draftId && ChatCharacterReferencePolicy.IsOwnedBy(live, latestDraft)
         && ReferenceEquals(pin, livePin) && attachmentId == pinAttachmentId && digest == pinDigest
         && latestDraft.CharacterStoryLifecycleParentId == pinAttachmentId && latestDraft.CharacterReferenceDigest == pinDigest;
