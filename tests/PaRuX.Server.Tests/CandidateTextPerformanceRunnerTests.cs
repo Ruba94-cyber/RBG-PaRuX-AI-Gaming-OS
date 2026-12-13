@@ -524,7 +524,14 @@ public sealed class CandidateTextPerformanceRunnerTests : IDisposable
         string earlier = """data: {"timings":{"prompt_n":43,"prompt_ms":56.027,"predicted_n":49,"predicted_ms":243.787}}""";
         if (!matches) earlier = earlier.Replace("243.787", "2", StringComparison.Ordinal);
         return ParseCapture("qwen3-4b-q4km-b10549-stop.sse",
-            text => text.Replace(terminal, earlier + "\n\n" + terminal, StringComparison.Ordinal));
+            text =>
+            {
+                int idStart = text.IndexOf("\"id\":", StringComparison.Ordinal);
+                int idEnd = text.IndexOf(',', idStart);
+                string identity = text[idStart..idEnd];
+                return text.Replace(terminal, earlier.Insert("data: {".Length, identity + ",")
+                    + "\n\n" + terminal, StringComparison.Ordinal);
+            });
     }
 
     [Fact]

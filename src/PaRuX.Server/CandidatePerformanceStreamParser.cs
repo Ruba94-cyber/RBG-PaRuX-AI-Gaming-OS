@@ -34,6 +34,7 @@ internal sealed class CandidatePerformanceStreamParser
     private int _generatedTokens;
     private double _decodeMilliseconds;
     private bool _finished;
+    private bool _sawFinishedTiming;
     private bool _sawTerminalUsageCompletionTokens;
     private bool _done;
     private bool _sawModel;
@@ -77,7 +78,7 @@ internal sealed class CandidatePerformanceStreamParser
         // custom event look like a dispatched completion.
         if (IsMessage && _data.Count == 1 && _data[0] == "[DONE]")
             ProcessEvent(completionMilliseconds);
-        if (_data.Count > 0 || !_done || !_finished || !_sawModel || _firstVisibleMilliseconds is not double first
+        if (_data.Count > 0 || !_done || !_finished || !_sawFinishedTiming || !_sawModel || _firstVisibleMilliseconds is not double first
             || !double.IsFinite(first) || first < 0
             || _promptTokens <= 0 || _generatedTokens <= 0
             || !Positive(_promptMilliseconds) || !Positive(_decodeMilliseconds)
@@ -220,6 +221,9 @@ internal sealed class CandidatePerformanceStreamParser
                 || !PositiveInt(timings, "predicted_n", out int generatedTokens)
                 || !PositiveDouble(timings, "predicted_ms", out double decodeMilliseconds))
                 throw new InvalidDataException("Invalid local performance stream timings.");
+            // Interim timing evidence cannot certify the eventual completion on its own.
+            // Accept timing on the finish frame (processed above) or a later message.
+            _sawFinishedTiming |= _finished;
             // A second frame may repeat the exact snapshot but cannot rewrite any metric used
             // in the comparison. Keep the first coherent tuple instead of last-frame-wins.
             if (_promptTokens != 0 && (_promptTokens != promptTokens || _promptMilliseconds != promptMilliseconds

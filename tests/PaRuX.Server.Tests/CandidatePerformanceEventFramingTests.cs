@@ -186,6 +186,26 @@ public sealed class CandidatePerformanceEventFramingTests
             Assert.Throws<InvalidDataException>(() => Parse(crossed))));
     }
 
+    [Theory]
+    [InlineData(Stop)]
+    [InlineData(Length)]
+    public void Interim_timings_without_a_finished_snapshot_cannot_certify_completion(string file)
+    {
+        string captured = Capture(file);
+        int start = captured.IndexOf(",\"timings\":", StringComparison.Ordinal);
+        int end = captured.IndexOf('\n', start);
+        string timings = captured[start..end].TrimEnd('\r')[..^1];
+        string missingFinishedTimings = captured.Remove(start, timings.Length);
+        int firstEnd = missingFinishedTimings.IndexOf('\n');
+        int firstClosingBrace = missingFinishedTimings.LastIndexOf('}', firstEnd);
+        string interimOnly = missingFinishedTimings.Insert(firstClosingBrace, timings);
+
+        Assert.Equal("stream_incomplete", PerformanceStreamException.CodeOf(
+            Assert.Throws<InvalidDataException>(() => Parse(interimOnly))));
+        Assert.Equal(Parse(captured).DecodeMilliseconds,
+            Parse(captured.Insert(captured.LastIndexOf('}', firstEnd), timings)).DecodeMilliseconds);
+    }
+
     private static string WithFinishUsage(string file, string finishReason, string usage) =>
         Capture(file).Replace("data: {\"choices\":[{\"finish_reason\":\"" + finishReason + "\"",
             "data: {\"usage\":" + usage + ",\"choices\":[{\"finish_reason\":\"" + finishReason + "\"",
