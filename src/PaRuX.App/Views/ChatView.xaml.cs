@@ -158,6 +158,7 @@ namespace PaRuX.Views
             LocalAiController.Current.StateChanged += OnLocalAiStateChanged;
 
             Loaded += OnLoaded;
+            Unloaded += (_, _) => StopReadAloud();
             SizeChanged += OnChatViewSizeChanged;
         }
 
@@ -438,10 +439,12 @@ namespace PaRuX.Views
 
         private void OnConversationChanged()
         {
+            // Revoke the request immediately, including when a chat changes on
+            // another thread. Only that retired attempt may own the queued UI stop.
+            RetireReadAloudForUi(Volatile.Read(ref _readAloudAttempt));
             _dispatcher.TryEnqueue(() =>
             {
                 RefreshComicDiscussionMode();
-                if (_activeNarrationPlayback != null) StopReadAloud();
                 _lastChatModelRoute = null;
                 RefreshSimpleModeAnsweringModel();
                 ToolTipService.SetToolTip(
@@ -494,6 +497,8 @@ namespace PaRuX.Views
 
         private void OnMessageUpdated(ChatMessage message)
         {
+            var reading = Volatile.Read(ref _readAloudAttempt);
+            if (reading?.IsChangedReply(message) == true) RetireReadAloudForUi(reading);
             // Token-rate producer: mark dirty and let the render timer flush. Only the first update of a burst
             // posts a dispatcher item, instead of one per token.
             lock (_dirtyGate)
@@ -2550,7 +2555,7 @@ namespace PaRuX.Views
 
         private readonly WavPlayer _wavPlayer = new WavPlayer();
         // Keep the exact attempt as the completion identity even after intake disposes its token source.
-        private CancellationTokenSource? _readAloudCts;
+        private ChatReadAloudAttempt? _readAloudAttempt;
         private Button? _readAloudButton;
 
         // Push-to-talk: press-and-hold on the microphone (or Ctrl+Space in the chat) records while held and transcribes on release;
@@ -3012,7 +3017,8 @@ namespace PaRuX.Views
         {
             AutomationProperties.SetAutomationId(button, "Chat_ReadAloud_Button");
             SetReadAloudButtonState(button, active: false);
-            button.Click += async (s, e) => await ToggleReadAloudAsync(button, message);
+            Conversation owner = ChatSession.Current.Conversation;
+            button.Click += async (s, e) => await ToggleReadAloudAsync(button, owner, message);
         }
 
         private static void SetReadAloudButtonState(Button button, bool active)
@@ -3025,8 +3031,7 @@ namespace PaRuX.Views
 
         private void StopReadAloud()
         {
-            try { _readAloudCts?.Cancel(); } catch { }
-            _readAloudCts = null;
+            Interlocked.Exchange(ref _readAloudAttempt, null)?.Dispose();
             _wavPlayer.Stop();
             if (_readAloudButton != null)
             {
@@ -3037,49 +3042,70 @@ namespace PaRuX.Views
             _readAloudButton = null;
         }
 
-        private async Task ToggleReadAloudAsync(Button button, ChatMessage message)
+        private async Task ToggleReadAloudAsync(Button button, Conversation owner, ChatMessage message)
         {
             if (ReferenceEquals(_readAloudButton, button)) { StopReadAloud(); return; }
-            StopReadAloud();
-
+            if (!IsLoaded || XamlRoot is not { } root) return;
             if (GamingManager.Current.IsActive) { ShowTransientStatus(VoiceMessages.GamingMode(T("Read aloud", "Leggi ad alta voce"))); return; }
-            string text = SpeechTextPreparer.Prepare(message.Content);
-            if (text.Length == 0) { ShowTransientStatus(VoiceMessages.NothingToRead()); return; }
+            var attempt = new ChatReadAloudAttempt(owner, message);
+            if (!attempt.Matches(ChatSession.Current.Conversation)) { attempt.Dispose(); return; }
+            string text = SpeechTextPreparer.Prepare(attempt.Text);
+            if (text.Length == 0) { attempt.Dispose(); ShowTransientStatus(VoiceMessages.NothingToRead()); return; }
+            if (!attempt.Matches(ChatSession.Current.Conversation)) { attempt.Dispose(); return; }
 
-            using var cts = new CancellationTokenSource();
-            _readAloudCts = cts;
+            StopReadAloud();
+            Volatile.Write(ref _readAloudAttempt, attempt);
             _readAloudButton = button;
             SetReadAloudButtonState(button, active: true);
+            bool Owns() => OwnsReadAloud(attempt, root);
 
             try
             {
-                SpeechEngineStatus engine = await SpeechClient.Current.GetStatusAsync(cts.Token);
-                if (!engine.TtsInstalled) { ShowTransientStatus(VoiceMessages.TtsNotInstalled()); StopReadAloudIf(cts); return; }
-                ShowTransientStatus(T("Preparing speech locally…", "Preparazione della voce in locale…"));
-                byte[] wav = await SpeechClient.Current.SynthesizeBytesAsync(text, null, cts.Token);
-                cts.Token.ThrowIfCancellationRequested();
-                await _wavPlayer.PlayVerifiedAsync(wav, cts.Token, ReadAloudCompletionFor(cts));
+                var outcome = await attempt.RunReplyAsync(text, Owns,
+                    async ct => (await SpeechClient.Current.GetStatusAsync(ct)).TtsInstalled,
+                    (value, ct) => SpeechClient.Current.SynthesizeBytesAsync(value, null, ct),
+                    (wave, ct) => _wavPlayer.PlayVerifiedAsync(wave, ct, ReadAloudCompletionFor(attempt)),
+                    () => ShowTransientStatus(T("Preparing speech locally…", "Preparazione della voce in locale…")));
+                if (outcome == ChatReadAloudOutcome.PlaybackStarted) return;
+                if (Owns())
+                {
+                    if (outcome == ChatReadAloudOutcome.EngineUnavailable) ShowTransientStatus(VoiceMessages.TtsNotInstalled());
+                    else if (outcome == ChatReadAloudOutcome.NoWave)
+                        ShowTransientStatus(T("The local speech engine returned no audio.", "Il motore vocale locale non ha restituito audio."));
+                }
+                StopReadAloudIf(attempt);
             }
-            catch (OperationCanceledException) { StopReadAloudIf(cts); }
+            catch (OperationCanceledException) { StopReadAloudIf(attempt); }
             catch (Exception ex)
             {
-                Log.Write("Read aloud failed: " + ex.GetType().Name + ": " + ex.Message);
-                if (ex.Message.IndexOf("not installed", StringComparison.OrdinalIgnoreCase) >= 0)
-                    ShowTransientStatus(VoiceMessages.TtsNotInstalled());
-                else if (GamingManager.Current.IsActive) ShowTransientStatus(VoiceMessages.GamingMode(T("Read aloud", "Leggi ad alta voce")));
-                else ShowTransientStatus(T("Couldn't read this message aloud: ", "Impossibile leggere questo messaggio ad alta voce: ") + ex.Message);
-                StopReadAloudIf(cts);
+                if (Owns())
+                {
+                    Log.Write("Read aloud failed: " + ex.GetType().Name);
+                    if (ex is LocalTtsFilesUnavailableException || ex.Message.IndexOf("not installed", StringComparison.OrdinalIgnoreCase) >= 0)
+                        ShowTransientStatus(VoiceMessages.TtsNotInstalled());
+                    else ShowTransientStatus(T("Couldn't read this message aloud.", "Impossibile leggere questo messaggio ad alta voce."));
+                }
+                StopReadAloudIf(attempt);
             }
         }
 
-        private Action ReadAloudCompletionFor(CancellationTokenSource attempt) =>
-            ChatReadAloudCompletion.ForAttempt(attempt, () => _readAloudCts,
+        private bool OwnsReadAloud(ChatReadAloudAttempt attempt, XamlRoot root) =>
+            ReferenceEquals(Volatile.Read(ref _readAloudAttempt), attempt) && IsLoaded
+            && ReferenceEquals(XamlRoot, root) && !GamingManager.Current.IsActive
+            && attempt.Matches(ChatSession.Current.Conversation);
+
+        private Action ReadAloudCompletionFor(ChatReadAloudAttempt attempt) =>
+            ChatReadAloudCompletion.ForAttempt(attempt, () => Volatile.Read(ref _readAloudAttempt),
                 work => _dispatcher.TryEnqueue(() => work()), StopReadAloud);
 
-        /// <summary>Resets the Read aloud state only if this attempt is still the current one.</summary>
-        private void StopReadAloudIf(CancellationTokenSource cts)
+        private void RetireReadAloudForUi(ChatReadAloudAttempt? attempt)
         {
-            if (ReferenceEquals(_readAloudCts, cts)) StopReadAloud();
+            if (attempt is not null && attempt.RetireForUi()) ReadAloudCompletionFor(attempt)();
+        }
+
+        private void StopReadAloudIf(ChatReadAloudAttempt attempt)
+        {
+            if (ReferenceEquals(Volatile.Read(ref _readAloudAttempt), attempt)) StopReadAloud();
         }
 
         private readonly Dictionary<string, TimeSpan?> _audioDurations = new Dictionary<string, TimeSpan?>();

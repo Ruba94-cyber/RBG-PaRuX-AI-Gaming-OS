@@ -63,44 +63,63 @@ public sealed partial class ChatView
     {
         Button play = BuildActionButton("", T("Play local narration", "Ascolta la narrazione locale"));
         AutomationProperties.SetAutomationId(play, "StoryNarrationPreview");
-        play.Click += async (s, e) => await ToggleStoryNarrationAsync(play, marker);
+        Conversation owner = ChatSession.Current.Conversation;
+        play.Click += async (s, e) => await ToggleStoryNarrationAsync(play, owner, marker);
         return play;
     }
 
-    private async Task ToggleStoryNarrationAsync(Button button, ChatMessage marker)
+    private async Task ToggleStoryNarrationAsync(Button button, Conversation owner, ChatMessage marker)
     {
         if (ReferenceEquals(_readAloudButton, button)) { StopReadAloud(); return; }
-        StopReadAloud();
+        if (!IsLoaded || XamlRoot is not { } root) return;
         if (GamingManager.Current.IsActive)
         {
             ShowTransientStatus(T("Local narration preview is paused during Gaming Mode.", "L’ascolto della narrazione è in pausa durante Gaming."));
             return;
         }
 
-        using var cts = new CancellationTokenSource();
-        _readAloudCts = cts;
+        var attempt = new ChatReadAloudAttempt(owner, marker);
+        if (!attempt.Matches(ChatSession.Current.Conversation)) { attempt.Dispose(); return; }
+        if (ChatCharacterReferencePolicy.TargetForNarrationMessage(owner, marker) is null)
+        {
+            attempt.Dispose();
+            ShowStaleNarration();
+            return;
+        }
+        StopReadAloud();
+        Volatile.Write(ref _readAloudAttempt, attempt);
         _readAloudButton = button;
         _activeNarrationPlayback = marker;
         SetStoryNarrationButtonState(button, active: true);
+        bool Owns() => OwnsReadAloud(attempt, root);
+        bool ExactScene() => Owns() && ChatCharacterReferencePolicy.TargetForNarrationMessage(owner, marker) is not null;
 
         try
         {
-            byte[]? exact = await ChatSession.Current.ReadStoryNarrationAsync(marker, cts.Token);
-            if (exact == null)
+            if (!ExactScene())
             {
-                ShowTransientStatus(T("This narration is no longer linked to the active scene revision in this chat.",
-                    "Questa narrazione non è più associata alla revisione corrente della scena in questa chat."));
-                StopReadAloudIf(cts);
+                if (Owns()) ShowStaleNarration();
+                StopReadAloudIf(attempt);
                 return;
             }
-            await _wavPlayer.PlayVerifiedAsync(exact, cts.Token, ReadAloudCompletionFor(cts));
+            var outcome = await attempt.RunWaveAsync(ExactScene,
+                ct => ChatSession.Current.ReadStoryNarrationAsync(marker, ct),
+                (wave, ct) => _wavPlayer.PlayVerifiedAsync(wave, ct, ReadAloudCompletionFor(attempt)));
+            if (outcome == ChatReadAloudOutcome.PlaybackStarted) return;
+            if (Owns() && outcome == ChatReadAloudOutcome.NoWave) ShowStaleNarration();
+            StopReadAloudIf(attempt);
         }
-        catch (OperationCanceledException) { StopReadAloudIf(cts); }
+        catch (OperationCanceledException) { StopReadAloudIf(attempt); }
         catch (Exception)
         {
-            ShowTransientStatus(T("Could not verify or play this local WAV.", "Non è stato possibile verificare o riprodurre questo WAV locale."));
-            StopReadAloudIf(cts);
+            if (Owns())
+                ShowTransientStatus(T("Could not verify or play this local WAV.", "Non è stato possibile verificare o riprodurre questo WAV locale."));
+            StopReadAloudIf(attempt);
         }
+
+        void ShowStaleNarration() => ShowTransientStatus(T(
+            "This narration is no longer linked to the active scene revision in this chat.",
+            "Questa narrazione non è più associata alla revisione corrente della scena in questa chat."));
     }
 
     private static void SetStoryNarrationButtonState(Button button, bool active)

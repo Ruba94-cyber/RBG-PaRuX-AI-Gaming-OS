@@ -214,7 +214,12 @@ namespace PaRuX.Services
                 return;
             }
 
-            try { player.Play(); }
+            try
+            {
+                ct.ThrowIfCancellationRequested();
+                player.Play();
+                ct.ThrowIfCancellationRequested();
+            }
             catch
             {
                 // Stop may have detached the player before its startup returned.
