@@ -374,6 +374,14 @@ internal sealed class OpenDocumentExtractor : StreamExtractor
                 if (!xr.IsEmptyElement) excludedSubtreeDepth = xr.Depth;
                 continue;
             }
+            if (xr.NodeType == XmlNodeType.Element && xr.NamespaceURI == NsText
+                && xr.LocalName == "tracked-changes")
+            {
+                // ODF 1.3 §5.5: the change log can hold deleted paragraphs and headings.
+                // Keep body text between change markers, not the revisions stored in this container.
+                if (!xr.IsEmptyElement) excludedSubtreeDepth = xr.Depth;
+                continue;
+            }
             if (presentation && xr.NodeType == XmlNodeType.Element
                 && xr.NamespaceURI == NsPresentation && xr.LocalName == "notes")
             {
