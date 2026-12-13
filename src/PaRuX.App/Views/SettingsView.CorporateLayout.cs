@@ -1,6 +1,8 @@
+using System;
 using System.Collections.Generic;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using PaRuX.Contracts;
 
@@ -38,8 +40,8 @@ namespace PaRuX.Views
             panel.Children.Add(new TextBlock
             {
                 Text = it
-                    ? "Il motore CPU è già pronto. Da qui puoi importare modelli GGUF, scegliere quale usare per Chat e controllare i download autorizzati. Non serve installare altri runtime."
-                    : "The CPU engine is already ready. Import GGUF models, choose the Chat model and review approved downloads. No additional runtime installation is needed.",
+                    ? "Corporate include un motore CPU nel pacchetto. Controlla i file offline prima di usarlo. Puoi importare modelli GGUF locali e scegliere il modello per Chat."
+                    : "Corporate includes a CPU engine in the package. Check the offline files before relying on it. You can import local GGUFs and choose the model for Chat.",
                 TextWrapping = TextWrapping.Wrap
             });
             panel.Children.Add(new TextBlock
@@ -51,13 +53,37 @@ namespace PaRuX.Views
                           : "Offline: you can still import and use models already on this PC."),
                 TextWrapping = TextWrapping.Wrap, Opacity = 0.8
             });
+            string notChecked = it ? "File offline non ancora controllati in questa schermata."
+                : "Offline files have not been checked in this view.";
+            var checkStatus = new TextBlock { Text = notChecked, TextWrapping = TextWrapping.Wrap, Opacity = 0.9 };
+            AutomationProperties.SetAutomationId(checkStatus, "Settings_Corporate_OfflineCheck_Status");
+            AutomationProperties.SetLiveSetting(checkStatus, AutomationLiveSetting.Polite);
+            var check = new Button
+            {
+                Content = it ? "Controlla i file offline" : "Check offline files",
+                MinHeight = 44, HorizontalAlignment = HorizontalAlignment.Left
+            };
+            AutomationProperties.SetAutomationId(check, "Settings_Corporate_OfflineCheck_Button");
+            check.Click += (_, _) =>
+            {
+                if (!CorporateMode.IsActive || !panel.IsLoaded) return;
+                checkStatus.Text = ReadCorporateOfflineFileStatus(
+                    () => CorporateOfflineReadiness.Inspect(PaRuXDataRoot.Path), it);
+            };
+            panel.Unloaded += (_, _) => checkStatus.Text = notChecked;
+            panel.Children.Add(check);
+            panel.Children.Add(checkStatus);
+
             var manage = new Button
             {
                 Content = it ? "Apri libreria modelli" : "Open model library",
                 MinHeight = 44, HorizontalAlignment = HorizontalAlignment.Left
             };
             AutomationProperties.SetAutomationId(manage, "Settings_Corporate_OpenModelHub_Button");
-            manage.Click += (_, _) => App.MainWin?.ShowModelHub();
+            manage.Click += (_, _) =>
+            {
+                if (CorporateMode.IsActive && panel.IsLoaded) App.MainWin?.ShowCorporateLocalModels();
+            };
             panel.Children.Add(manage);
             SettingsContentPanel.Children.Add(panel);
 
@@ -85,6 +111,17 @@ namespace PaRuX.Views
                 TextWrapping = TextWrapping.Wrap, Opacity = 0.8
             });
             SettingsContentPanel.Children.Add(privacy);
+        }
+        private static string ReadCorporateOfflineFileStatus(Func<CorporateOfflineReadiness> observe, bool italian)
+        {
+            try { return observe().ToStatusText(italian); }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                // Storage lookup can fail before the offline preflight receives
+                // a root. Do not invent missing files or show raw local paths.
+                return italian ? "Controllo dei file offline non disponibile. La prontezza non è confermata."
+                    : "The offline file check is unavailable. Readiness is not confirmed.";
+            }
         }
     }
 }

@@ -67,6 +67,23 @@ public sealed class ProfileSurfaceUiContractTests
     }
 
     [Fact]
+    public void Corporate_settings_offline_files_are_explicit_and_models_open_at_local_start()
+    {
+        string settings = Read("src", "PaRuX.App", "Views", "SettingsView.CorporateLayout.cs");
+        string shell = Read("src", "PaRuX.App", "MainWindow.Workspaces.cs");
+        Assert.DoesNotContain("The CPU engine is already ready", settings, StringComparison.Ordinal);
+        Assert.Contains("Settings_Corporate_OfflineCheck_Button", settings, StringComparison.Ordinal);
+        Assert.Contains("Settings_Corporate_OfflineCheck_Status", settings, StringComparison.Ordinal);
+        int click = settings.IndexOf("check.Click +=", StringComparison.Ordinal);
+        int inspect = settings.IndexOf("CorporateOfflineReadiness.Inspect(PaRuXDataRoot.Path)", StringComparison.Ordinal);
+        int next = settings.IndexOf("panel.Unloaded +=", StringComparison.Ordinal);
+        Assert.True(click >= 0 && inspect > click && next > inspect);
+        Assert.Contains("App.MainWin?.ShowCorporateLocalModels()", settings, StringComparison.Ordinal);
+        Assert.Contains("internal void ShowCorporateLocalModels()", shell, StringComparison.Ordinal);
+        Assert.Contains("ModelHubPage.OnShownCorporateLocalModels();", shell, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Corporate_home_is_generic_and_does_not_override_the_local_only_message_on_load()
     {
         string home = Read("src", "PaRuX.App", "Views", "ChatView.HomeLocalization.cs");

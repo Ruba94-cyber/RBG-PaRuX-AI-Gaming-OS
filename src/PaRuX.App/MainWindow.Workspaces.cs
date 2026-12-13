@@ -80,6 +80,14 @@ namespace PaRuX
             ModelHubPage.OnShown();
         }
 
+        /// <summary>Open Corporate's local model card directly, without resuming a retained search or tab.</summary>
+        internal void ShowCorporateLocalModels()
+        {
+            if (!CorporateMode.IsActive) return;
+            ShowStudioWorkspace(StudioWorkspace.ModelHub);
+            ModelHubPage.OnShownCorporateLocalModels();
+        }
+
         /// <summary>Opens the Model Hub straight on the Discover tab (used by the Chat model picker).</summary>
         public void ShowModelHubDiscover()
         {
