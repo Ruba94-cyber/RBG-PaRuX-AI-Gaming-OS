@@ -413,6 +413,18 @@ internal sealed class OpenDocumentExtractor : StreamExtractor
                             rowCells.Clear(); colIndex = 0; rowMinCol = int.MaxValue; rowMaxCol = 0;
                             if (sheetMode && !Repeat(xr.GetAttribute("number-rows-repeated", NsTable), out rowRepeat))
                             { StopSpreadsheetCoordinates(); return; }
+                            if (sheetMode && xr.GetAttribute("visibility", NsTable) is { } visibility
+                                && visibility != "visible")
+                            {
+                                // ODF 1.3 §19.754: collapse/filter rows are not displayed. An
+                                // unrecognized declaration cannot supply visible cell text either.
+                                // Advance the stored row run without charging the visible row budget.
+                                // Never cite a block that bridges an excluded row.
+                                FlushSheet();
+                                if (!SheetRow()) return;
+                                if (!empty) excludedSubtreeDepth = xr.Depth;
+                                continue;
+                            }
                             if (sheetMode && empty && !SheetRow()) return;
                         }
                         else if (ln == "table-cell" || ln == "covered-table-cell")
