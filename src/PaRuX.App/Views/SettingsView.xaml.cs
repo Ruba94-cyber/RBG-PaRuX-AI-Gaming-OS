@@ -40,6 +40,8 @@ namespace PaRuX.Views
         private readonly HashSet<ToggleSwitch> _switchesBeingReverted = new();
         private bool _remoteAccessEnabled;
         private bool _benchmarkPollActive;
+        private int _benchmarkReviewVisit, _benchmarkRefreshRequest;
+        private readonly HashSet<string> _recoveredBenchmarkCancels = new(StringComparer.Ordinal);
         private readonly VoicePreviewSession _voicePreview = new();
         private int _voicePreviewGeneration;
 
@@ -336,6 +338,7 @@ namespace PaRuX.Views
             if (_selectedSettingsCategory == "Media Generation" && category != "Media Generation") ResetVoicePreview();
             if (_selectedSettingsCategory == "Gaming & AI Sharing" && category != _selectedSettingsCategory)
                 _consoleCurrentMonitorRevision++;
+            if (_selectedSettingsCategory != category) _benchmarkReviewVisit++;
             _selectedSettingsCategory = category;
 
             if (SettingsCompactCategoryPicker != null)
@@ -5067,16 +5070,22 @@ namespace PaRuX.Views
 
         private async Task RefreshModelBenchmarksAsync()
         {
-            if (ModelBenchmarksList == null) return;
+            if (ModelBenchmarksList is not { } list || !CanReviewModelBenchmarks()) return;
+            int visit = _benchmarkReviewVisit, request = ++_benchmarkRefreshRequest;
+            bool viewRetired = false;
+            RoutedEventHandler retireView = (_, _) => viewRetired = true;
+            Unloaded += retireView;
             try
             {
                 List<ModelBenchmarkSummary> models = await ModelDownloadClient.Current.ListBenchmarkModelsAsync(CancellationToken.None);
-                ModelBenchmarksList.Children.Clear();
+                if (viewRetired || !CanReviewModelBenchmarks() || visit != _benchmarkReviewVisit || request != _benchmarkRefreshRequest
+                    || !ReferenceEquals(ModelBenchmarksList, list)) return;
+                list.Children.Clear();
                 if (models.Count == 0)
                 {
                     var empty = new TextBlock { Text = T("No installed GGUF text models found.", "Nessun modello di testo GGUF installato trovato.") };
                     ApplyCaptionStyle(empty);
-                    ModelBenchmarksList.Children.Add(empty);
+                    list.Children.Add(empty);
                     return;
                 }
 
@@ -5117,20 +5126,93 @@ namespace PaRuX.Views
                     ApplyCaptionStyle(status);
                     card.Children.Add(status);
 
-                    // Shown only while this model's benchmark runs; the run id it cancels is kept in its Tag.
-                    var cancelRun = new Button { Content = T("Cancel benchmark", "Annulla il benchmark"), FontSize = 12, Padding = new Thickness(8, 2, 8, 2), Visibility = Visibility.Collapsed };
+                    var recovered = CaptureRecoveredBenchmark(model);
+                    bool cardRetired = false;
+                    card.Unloaded += (_, _) => cardRetired = true;
+                    bool OwnsCard() => !cardRetired && CanReviewModelBenchmarks() && visit == _benchmarkReviewVisit
+                        && ReferenceEquals(ModelBenchmarksList, list) && list.Children.Contains(card);
+
+                    var cancelRun = new Button
+                    {
+                        Content = T("Cancel benchmark", "Annulla il benchmark"), FontSize = 12,
+                        Padding = new Thickness(8, 2, 8, 2),
+                        Visibility = recovered is null ? Visibility.Collapsed : Visibility.Visible
+                    };
                     card.Children.Add(cancelRun);
-                    cancelRun.Click += async (s, e) => await CancelModelBenchmarkAsync(cancelRun, status);
+                    cancelRun.Click += async (s, e) =>
+                    {
+                        if (!OwnsCard() || !cancelRun.IsEnabled) return;
+                        if (recovered is not null) await CancelRecoveredBenchmarkAsync(recovered, cancelRun, status, OwnsCard);
+                        else await CancelModelBenchmarkAsync(cancelRun, status);
+                    };
 
                     string capturedPath = model.ModelPath, capturedLabel = model.Label;
-                    button.Click += async (s, e) => await RunModelBenchmarkAsync(capturedPath, capturedLabel, button, cancelRun, status);
-                    ModelBenchmarksList.Children.Add(card);
+                    button.Click += async (s, e) =>
+                    {
+                        if (OwnsCard() && button.IsEnabled)
+                            await RunModelBenchmarkAsync(capturedPath, capturedLabel, button, cancelRun, status);
+                    };
+                    list.Children.Add(card);
                 }
             }
             catch (Exception ex)
             {
                 Log.Write("RefreshModelBenchmarksAsync failed: " + ex.Message);
             }
+            finally { Unloaded -= retireView; }
+        }
+
+        private bool CanReviewModelBenchmarks() =>
+            IsLoaded && _selectedSettingsCategory == "Models" && !CorporateMode.IsActive;
+
+        private sealed record RecoveredBenchmarkCancellation(string RunId, string ModelPath);
+
+        private static RecoveredBenchmarkCancellation? CaptureRecoveredBenchmark(ModelBenchmarkSummary model)
+        {
+            if (model.LastRun is not { Status: "queued" or "running", CompletedUtc: null } run
+                || !Guid.TryParseExact(run.Id, "N", out var id) || id == Guid.Empty || run.Id != id.ToString("N")
+                || string.IsNullOrWhiteSpace(model.ModelPath)
+                || !string.Equals(run.ModelPath, model.ModelPath, StringComparison.OrdinalIgnoreCase)) return null;
+            return new(run.Id, model.ModelPath);
+        }
+
+        private async Task CancelRecoveredBenchmarkAsync(RecoveredBenchmarkCancellation reviewed, Button button,
+            TextBlock status, Func<bool> ownsCard)
+        {
+            if (!ownsCard() || !_recoveredBenchmarkCancels.Add(reviewed.RunId)) return;
+            button.IsEnabled = false;
+            bool submitted = false;
+            try
+            {
+                ModelBenchmarkRun live = await ModelDownloadClient.Current.GetBenchmarkAsync(reviewed.RunId, CancellationToken.None);
+                if (!ownsCard()) return;
+                if (live.Id != reviewed.RunId || !string.Equals(live.ModelPath, reviewed.ModelPath, StringComparison.OrdinalIgnoreCase)
+                    || live.Status is not ("queued" or "running") || live.CompletedUtc.HasValue)
+                {
+                    status.Text = T("This benchmark no longer matches the active run. Refresh its status before taking action.",
+                        "Questo benchmark non corrisponde più alla prova attiva. Aggiorna lo stato prima di intervenire.");
+                    return;
+                }
+
+                submitted = true;
+                await ModelDownloadClient.Current.CancelBenchmarkAsync(reviewed.RunId, CancellationToken.None);
+                if (ownsCard())
+                    status.Text = T("Cancellation requested. Refresh to confirm the final status.",
+                        "Annullamento richiesto. Aggiorna per confermare lo stato finale.");
+            }
+            catch (Exception ex)
+            {
+                Log.Write("Recovered benchmark cancellation: " + ex.GetType().Name);
+                if (ownsCard())
+                {
+                    status.Text = submitted
+                        ? T("Cancellation could not be confirmed. Refresh before trying again.",
+                            "Non è stato possibile confermare l’annullamento. Aggiorna prima di riprovare.")
+                        : T("The active benchmark could not be confirmed. Refresh its status.",
+                            "Non è stato possibile confermare il benchmark attivo. Aggiorna lo stato.");
+                }
+            }
+            finally { _recoveredBenchmarkCancels.Remove(reviewed.RunId); }
         }
 
         private async Task RunModelBenchmarkAsync(string path, string label, Button button, Button cancelRun, TextBlock statusText)
