@@ -155,12 +155,14 @@ public sealed class RuntimeUpdateRegressionGuard
             LocalAiPaths.SetActiveRuntimeBuildTag(backend, originalTag);
             RuntimeBuildPerformanceMeasurement original = await _probe.RunAsync(
                 modelPath, "chat", profile, sustainedValidation: true, ct).ConfigureAwait(false);
+            RuntimeBuildPromotionEvidence.RequireRequestedBackend(backend, original);
             ApplyOriginal(evidence, original);
 
             ct.ThrowIfCancellationRequested();
             LocalAiPaths.SetActiveRuntimeBuildTag(backend, candidateTag);
             RuntimeBuildPerformanceMeasurement candidate = await _probe.RunAsync(
                 modelPath, "chat", profile, sustainedValidation: true, ct).ConfigureAwait(false);
+            RuntimeBuildPromotionEvidence.RequireRequestedBackend(backend, candidate);
             ApplyCandidate(evidence, candidate);
 
             RuntimeCandidateEvidence baselineEvidence = RuntimeBuildPromotionEvidence.From(

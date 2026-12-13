@@ -92,6 +92,20 @@ internal sealed class LegacyLlamaBenchRuntimeBuildPerformanceProbe : IRuntimeBui
 
 internal static class RuntimeBuildPromotionEvidence
 {
+    internal const string BackendMismatchReason = "The serving probe did not measure the requested runtime backend.";
+
+    // The isolated probe chooses its serving backend from the machine, not from the
+    // build race's selected tag. Do not treat another backend's run as this build.
+    internal static bool MatchesRequestedBackend(string requestedBackend, RuntimeBuildPerformanceMeasurement measurement) =>
+        (requestedBackend is "text-cuda" or "text-vulkan")
+        && string.Equals(requestedBackend, measurement.Backend, StringComparison.Ordinal);
+
+    internal static void RequireRequestedBackend(string requestedBackend, RuntimeBuildPerformanceMeasurement measurement)
+    {
+        if (!MatchesRequestedBackend(requestedBackend, measurement))
+            throw new InvalidDataException(BackendMismatchReason);
+    }
+
     public static RuntimeCandidateEvidence From(
         string tag,
         string modelPath,

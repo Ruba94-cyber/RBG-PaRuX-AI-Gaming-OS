@@ -176,6 +176,15 @@ public sealed class RuntimeBuildRaceService
                         profile,
                         sustainedValidation,
                         gaming.Token).ConfigureAwait(false);
+                    if (!RuntimeBuildPromotionEvidence.MatchesRequestedBackend(entry.Status.Backend, measurement))
+                    {
+                        candidate.Status = "failed";
+                        candidate.Error = candidate.DecisionReason = RuntimeBuildPromotionEvidence.BackendMismatchReason;
+                        candidate.EligibleForPromotion = false;
+                        // No challenger can contribute a paired result without this baseline.
+                        if (string.Equals(candidate.Tag, original, StringComparison.Ordinal)) break;
+                        continue;
+                    }
                     measurements[candidate.Tag] = measurement;
                     ApplyMeasurement(candidate, measurement);
                     candidate.Status = "completed";
