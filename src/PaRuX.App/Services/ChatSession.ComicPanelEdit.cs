@@ -27,6 +27,10 @@ public sealed partial class ChatSession
         ApplyLiteralComicPanelEdit(new(string.Empty, number, Discuss: false, Valid: true, MovePanelTo: position),
             incompatibleInput: false, discussionMode: _comicDiscussion, expectedDraft: selection);
 
+    internal bool SavePreparedComicPanelRemoval(ComicDiscussionMode selection, int number) =>
+        ApplyLiteralComicPanelEdit(new(string.Empty, number, Discuss: false, Valid: true, RemovePanel: true),
+            incompatibleInput: false, discussionMode: _comicDiscussion, expectedDraft: selection);
+
     internal bool RestorePreviousComicDraftFromChat(bool incompatibleInput, ComicDiscussionMode? expectedDiscussion)
     {
         if (incompatibleInput)

@@ -95,6 +95,32 @@ public sealed class ComicPanelMoveTests
         Assert.DoesNotContain("RequestComicStoryAsync", operation);
     }
 
+    [Fact]
+    public void Contextual_editor_previews_exact_panel_and_removes_only_after_primary_confirmation()
+    {
+        const string editorPath = "src/PaRuX.App/Views/ChatView.ComicPanelEditor.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName, editorPath))) root = root.Parent;
+        Assert.NotNull(root);
+        string editor = File.ReadAllText(Path.Combine(root.FullName, editorPath));
+        Assert.Contains("if (canMove) field.Items.Add(T(\"Remove from this draft\"", editor);
+        Assert.Contains("draft.Panels[panel.SelectedIndex].Caption", editor);
+        Assert.Contains("draft.RemovePanel(panel.SelectedIndex + 1) is not null", editor);
+        Assert.Contains("DefaultButton = ContentDialogButton.Close", editor);
+        int confirmed = editor.IndexOf("ContentDialogResult.Primary && XamlRoot == root", StringComparison.Ordinal);
+        int remove = editor.IndexOf("session.SavePreparedComicPanelRemoval(selection, panel.SelectedIndex + 1)", StringComparison.Ordinal);
+        Assert.True(confirmed >= 0 && remove > confirmed);
+
+        string session = File.ReadAllText(Path.Combine(root.FullName, "src/PaRuX.App/Services/ChatSession.ComicPanelEdit.cs"));
+        int entry = session.IndexOf("internal bool SavePreparedComicPanelRemoval", StringComparison.Ordinal);
+        int next = session.IndexOf("internal bool RestorePreviousComicDraftFromChat", StringComparison.Ordinal);
+        Assert.True(entry >= 0 && next > entry);
+        string operation = session[entry..next];
+        Assert.Contains("RemovePanel: true", operation);
+        Assert.Contains("expectedDraft: selection", operation);
+        Assert.DoesNotContain("RequestComicStoryAsync", operation);
+    }
+
     internal static ComicStoryDraft Draft() => new("A lantern", "The light fades. She heads home.", "Use the same blue coat.",
         [new(1, "A", "Picture A."), new(2, "B", "Picture B."), new(3, "C", "Picture C.")]);
 }

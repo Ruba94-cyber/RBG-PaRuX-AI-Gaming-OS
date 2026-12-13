@@ -33,6 +33,7 @@ public sealed partial class ChatView
         field.Items.Add(T("Caption and image description", "Didascalia e descrizione dell’immagine"));
         bool canMove = draft.Panels.Length > 1;
         if (canMove) field.Items.Add(T("Move to another position", "Sposta in un’altra posizione"));
+        if (canMove) field.Items.Add(T("Remove from this draft", "Rimuovi da questa bozza"));
         var position = new ComboBox
         {
             Header = T("New position", "Nuova posizione"), HorizontalAlignment = HorizontalAlignment.Stretch,
@@ -41,6 +42,11 @@ public sealed partial class ChatView
         foreach (ComicStoryPanel item in draft.Panels)
             position.Items.Add(item.Number.ToString(System.Globalization.CultureInfo.CurrentCulture));
         AutomationProperties.SetAutomationId(position, "Chat_ComicPanel_Move_Position");
+        var removalPreview = new TextBlock
+        {
+            TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed
+        };
+        AutomationProperties.SetAutomationId(removalPreview, "Chat_ComicPanel_Remove_Preview");
         var box = new TextBox { Header = T("Replacement text", "Testo sostitutivo"), TextWrapping = TextWrapping.Wrap };
         var appendedImage = new TextBox
         {
@@ -62,7 +68,7 @@ public sealed partial class ChatView
                 Content = new StackPanel
                 {
                     Spacing = 8,
-                    Children = { panel, field, position, box, appendedImage,
+                    Children = { panel, field, position, removalPreview, box, appendedImage,
                         new TextBlock { TextWrapping = TextWrapping.Wrap,
                             Text = T("Saves a new draft. Does not generate or change images.",
                                 "Salva una nuova bozza. Non genera né modifica immagini.") } }
@@ -88,14 +94,18 @@ public sealed partial class ChatView
 
         bool Moving() => !Appending() && canMove && field.SelectedIndex == 3;
 
+        bool Removing() => !Appending() && canMove && field.SelectedIndex == 4;
+
         void UpdateCanSave() =>
             dialog.IsPrimaryButtonEnabled = Appending()
                 ? draft.AppendPanel(box.Text.Trim(), appendedImage.Text.Trim()) is not null
-                : Moving()
-                    ? draft.MovePanel(panel.SelectedIndex + 1, position.SelectedIndex + 1) is not null
-                    : EditingBoth()
-                        ? draft.EditPanelText(panel.SelectedIndex + 1, box.Text.Trim(), appendedImage.Text.Trim()) is not null
-                        : draft.EditPanel(panel.SelectedIndex + 1, SelectedField(), box.Text.Trim()) is not null;
+                : Removing()
+                    ? draft.RemovePanel(panel.SelectedIndex + 1) is not null
+                    : Moving()
+                        ? draft.MovePanel(panel.SelectedIndex + 1, position.SelectedIndex + 1) is not null
+                        : EditingBoth()
+                            ? draft.EditPanelText(panel.SelectedIndex + 1, box.Text.Trim(), appendedImage.Text.Trim()) is not null
+                            : draft.EditPanel(panel.SelectedIndex + 1, SelectedField(), box.Text.Trim()) is not null;
 
         void RefreshOriginal()
         {
@@ -104,11 +114,20 @@ public sealed partial class ChatView
             bool editingBoth = EditingBoth();
             bool moving = Moving();
             position.Visibility = moving ? Visibility.Visible : Visibility.Collapsed;
-            box.Visibility = moving ? Visibility.Collapsed : Visibility.Visible;
+            bool removing = Removing();
+            box.Visibility = moving || removing ? Visibility.Collapsed : Visibility.Visible;
+            removalPreview.Visibility = removing ? Visibility.Visible : Visibility.Collapsed;
+            removalPreview.Text = removing && panel.SelectedIndex >= 0 && panel.SelectedIndex < draft.Panels.Length
+                ? T("This panel will be removed from the new draft. You can restore the previous draft.",
+                    "Questa vignetta verrà rimossa dalla nuova bozza. Potrai ripristinare la bozza precedente.")
+                    + "\n" + draft.Panels[panel.SelectedIndex].Caption
+                : string.Empty;
+            dialog.PrimaryButtonText = removing ? T("Remove and save draft", "Rimuovi e salva bozza")
+                : T("Save draft", "Salva bozza");
             appendedImage.Visibility = appending || editingBoth ? Visibility.Visible : Visibility.Collapsed;
             box.Header = appending || editingBoth ? T("Caption", "Didascalia") : T("Replacement text", "Testo sostitutivo");
             position.SelectedIndex = -1;
-            if (moving)
+            if (moving || removing)
             {
                 UpdateCanSave();
                 return;
@@ -153,11 +172,13 @@ public sealed partial class ChatView
         {
             bool saved = Appending()
                 ? session.SavePreparedComicPanelAppend(selection, box.Text, appendedImage.Text)
-                : Moving()
-                    ? session.SavePreparedComicPanelMove(selection, panel.SelectedIndex + 1, position.SelectedIndex + 1)
-                    : EditingBoth()
-                        ? session.SavePreparedComicPanelText(selection, panel.SelectedIndex + 1, box.Text, appendedImage.Text)
-                        : session.SavePreparedComicPanelEdit(selection, panel.SelectedIndex + 1, SelectedField(), box.Text);
+                : Removing()
+                    ? session.SavePreparedComicPanelRemoval(selection, panel.SelectedIndex + 1)
+                    : Moving()
+                        ? session.SavePreparedComicPanelMove(selection, panel.SelectedIndex + 1, position.SelectedIndex + 1)
+                        : EditingBoth()
+                            ? session.SavePreparedComicPanelText(selection, panel.SelectedIndex + 1, box.Text, appendedImage.Text)
+                            : session.SavePreparedComicPanelEdit(selection, panel.SelectedIndex + 1, SelectedField(), box.Text);
             if (!saved) ShowTransientStatus(T("The draft could not be saved. Check that the selected story and its reference are still current.",
                 "Impossibile salvare la bozza. Verifica che la storia selezionata e il suo riferimento siano ancora attuali."));
         }
