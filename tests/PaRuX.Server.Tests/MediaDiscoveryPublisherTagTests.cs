@@ -39,6 +39,7 @@ public sealed class MediaDiscoveryPublisherTagTests : IDisposable
     [InlineData(2)]
     [InlineData(3)]
     [InlineData(4)]
+    [InlineData(5)]
     public async Task Repository_feed_does_not_reuse_a_validator_created_under_older_admission_rules(int previousVersion)
     {
         string directory = Path.Combine(Path.GetTempPath(), "media-tags-" + Guid.NewGuid().ToString("N"));

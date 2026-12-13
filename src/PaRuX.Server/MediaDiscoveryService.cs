@@ -531,17 +531,25 @@ internal sealed class MediaDiscoveryService
             }
             if (MediaDiscoveryPolicy.CapabilitiesForPipelineTag(f.Tag).Count == 0
                 || IsDedicatedGuidedTag(f.Tag) && !IsDedicatedGuidedPublisher(f.Repo, f.Tag))
-            { counters.Rejected++; continue; }
+            {
+                counters.Rejected++;
+                RetractReviewedOffers(catalog, f.Repo, "unsupported_repository_pipeline", now);
+                continue;
+            }
             // Withdraw stale admission metadata before allocating bounded inspection
             // slots. A popular cohort must not hide a changed existing offer.
             var prior = catalog.Inspected.FirstOrDefault(i =>
                 string.Equals(i.RepoId, f.Repo.Id, StringComparison.OrdinalIgnoreCase));
             if (prior is { Outcome: "accepted" } && prior.Revision == f.Repo.Sha
-                && !ReviewStillMatches(catalog, f.Repo, f.Tag == CutoutDiscoveryOffer.Pipeline, prior, out _))
+                && !ReviewStillMatches(catalog, f.Repo, f.Tag, prior, out _))
                 RetractReviewedOffers(catalog, f.Repo, "changed_repository_admission", now);
             eligible.Add(f);
         }
         var candidatesToInspect = SelectFeedInspections(eligible);
+
+        // Timestamps can repeat after wall-clock adjustment or an earlier keyword query.
+        // Track the exact rows admitted by this traversal before publishing its batch date.
+        var observedThisBatch = new HashSet<MediaDiscoveredCandidate>();
 
         // 3. Inspect each repository once per commit.
         foreach ((MediaRepoSummary repo, string tag) in candidatesToInspect)
@@ -554,10 +562,16 @@ internal sealed class MediaDiscoveryService
             if (known is not null && known.Revision == repo.Sha
                 && known.InspectedUtc.Kind == DateTimeKind.Utc && known.InspectedUtc != default
                 && known.InspectedUtc <= now && now - known.InspectedUtc < InspectionReuse
-                && ReviewStillMatches(catalog, repo, guidedCutout, known, out var observed))
+                && ReviewStillMatches(catalog, repo, tag, known, out var observed))
             {
                 foreach (MediaDiscoveredCandidate c in observed)
-                { c.Downloads = repo.Downloads; c.Likes = repo.Likes; c.LastModifiedUtc = repo.LastModifiedUtc ?? c.LastModifiedUtc; c.LastSeenUtc = now; }
+                {
+                    c.Downloads = repo.Downloads;
+                    c.Likes = repo.Likes;
+                    c.LastModifiedUtc = repo.LastModifiedUtc ?? c.LastModifiedUtc;
+                    c.LastSeenUtc = now;
+                    observedThisBatch.Add(c);
+                }
                 if (known.Outcome != "accepted") counters.Rejected++;
                 continue;
             }
@@ -573,9 +587,15 @@ internal sealed class MediaDiscoveryService
                 catalog.Candidates.RemoveAll(c => string.Equals(c.RepoId, repo.Id, StringComparison.OrdinalIgnoreCase));
                 catalog.Candidates.AddRange(accepted);
             }
+            observedThisBatch.UnionWith(accepted);
             if (accepted.Count == 0) counters.Rejected++;
-            Remember(catalog, repo, outcome, now);
+            Remember(catalog, repo, tag, outcome, now);
         }
+        // Keep ordinary earlier rows for offline review. A row already bearing this
+        // exact timestamp cannot safely be retained as history without looking current.
+        catalog.Candidates.RemoveAll(c => c.LastSeenUtc == now && !observedThisBatch.Contains(c));
+        if (catalog.ReviewedCutout is { } cutout && cutout.LastSeenUtc == now && !observedThisBatch.Contains(cutout))
+            catalog.ReviewedCutout = null;
     }
 
     private static bool IsDedicatedGuidedTag(string tag) => tag is "text-to-audio" or CutoutDiscoveryOffer.Pipeline;
@@ -630,16 +650,21 @@ internal sealed class MediaDiscoveryService
         return candidatesToInspect;
     }
 
-    private static bool ReviewStillMatches(MediaDiscoveryCatalog catalog, MediaRepoSummary repo,
-        bool guidedCutout, MediaInspectedRepo known, out IReadOnlyList<MediaDiscoveredCandidate> reviewed)
+    private bool ReviewStillMatches(MediaDiscoveryCatalog catalog, MediaRepoSummary repo,
+        string pipelineTag, MediaInspectedRepo known, out IReadOnlyList<MediaDiscoveredCandidate> reviewed)
     {
         reviewed = Array.Empty<MediaDiscoveredCandidate>();
-        if (guidedCutout)
+        if (pipelineTag == CutoutDiscoveryOffer.Pipeline)
         {
             if (catalog.ReviewedCutout is not { } saved || !CutoutDiscoveryOffer.CanReuse(saved, repo)) return false;
             reviewed = new[] { saved };
             return true;
         }
+
+        // An immutable revision pins file bytes. It neither pins the search-side
+        // pipeline declaration nor makes a rejected review relevant to a new pipeline.
+        if (known.PipelineTag != pipelineTag || known.PublisherDeclaredPipeline != (repo.PipelineTag is not null))
+            return false;
 
         reviewed = catalog.Candidates.Where(c => string.Equals(c.RepoId, repo.Id, StringComparison.OrdinalIgnoreCase)
             && c.Revision == repo.Sha).ToArray();
@@ -648,7 +673,11 @@ internal sealed class MediaDiscoveryService
         if (license.Length > 256) license = license[..256];
         bool restrictedLane = MediaLaneClassifier.Classify(repo.Tags, null, repo.Id).Lane == "uncensored";
         return reviewed.All(candidate => string.Equals(candidate.License, license, StringComparison.OrdinalIgnoreCase)
-            && (!restrictedLane || candidate.Lane == "uncensored"));
+            && (!restrictedLane || candidate.Lane == "uncensored")
+            && (pipelineTag == "text-to-audio"
+                ? MusicDiscoveryOffer.IsEligible(candidate)
+                : _registry.FindFamily(candidate.RegistryFamilyId) is { IsSupported: true } family
+                    && MediaDiscoveryPolicy.ResolveCapability(family, pipelineTag) == candidate.Capability));
     }
 
     private static bool SameAdmissionObservation(MediaRepoSummary left, string leftTag, MediaRepoSummary right, string rightTag)
@@ -678,10 +707,15 @@ internal sealed class MediaDiscoveryService
         });
     }
 
-    private static void Remember(MediaDiscoveryCatalog catalog, MediaRepoSummary repo, string outcome, DateTime now)
+    private static void Remember(MediaDiscoveryCatalog catalog, MediaRepoSummary repo, string pipelineTag, string outcome, DateTime now)
     {
         catalog.Inspected.RemoveAll(i => string.Equals(i.RepoId, repo.Id, StringComparison.OrdinalIgnoreCase));
-        catalog.Inspected.Add(new MediaInspectedRepo { RepoId = repo.Id, Revision = repo.Sha ?? string.Empty, InspectedUtc = now, Outcome = outcome });
+        catalog.Inspected.Add(new MediaInspectedRepo
+        {
+            RepoId = repo.Id, Revision = repo.Sha ?? string.Empty, PipelineTag = pipelineTag,
+            PublisherDeclaredPipeline = repo.PipelineTag is not null,
+            InspectedUtc = now, Outcome = outcome
+        });
     }
 
     private async Task<(List<MediaDiscoveredCandidate> Accepted, string Outcome)> InspectAsync(

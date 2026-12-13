@@ -45,6 +45,9 @@ internal sealed class MediaInspectedRepo
     public string RepoId { get; set; } = string.Empty;
     public string Revision { get; set; } = string.Empty;
     public DateTime InspectedUtc { get; set; }
+    // Older reviews did not record the publisher pipeline and must be inspected again.
+    public string? PipelineTag { get; set; }
+    public bool PublisherDeclaredPipeline { get; set; }
     /// <summary>accepted or rejected:&lt;reason&gt;.</summary>
     public string Outcome { get; set; } = string.Empty;
 }
@@ -60,7 +63,7 @@ internal sealed class MediaSearchCacheEntry
 
 internal sealed class MediaDiscoveryCatalog
 {
-    internal const int CurrentAccessProofVersion = 5;
+    internal const int CurrentAccessProofVersion = 6;
     public int SchemaVersion { get; set; } = 1;
     public int AccessProofVersion { get; set; }
     internal bool HasCurrentAccessProof => AccessProofVersion == CurrentAccessProofVersion;
