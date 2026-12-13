@@ -123,6 +123,31 @@ namespace PaRuX.Services
             Estimate(modelFileBytes, hardware, null, 0, LaunchCacheType);
 
         /// <summary>
+        /// The first-use transfer gate uses only the normalized local accelerator decision and
+        /// requires a current, coherent RAM observation before considering any exact file.
+        /// Physical capacity does not certify a later model load.
+        /// </summary>
+        internal static ModelFitVerdict EstimateForOnboarding(long modelFileBytes, RuntimeManagerHardwareStatus? hardware)
+        {
+            if (hardware is not { AcceleratorProfile: not null } || hardware.GamingActive
+                || hardware.GamingShutdownPending || hardware.RamAvailableBytes is not long available
+                || hardware.RamTotalBytes <= 0 || available < 0 || available > hardware.RamTotalBytes)
+                return ModelFitVerdict.Unknown;
+            if (available == 0)
+                return ModelFitVerdict.Big;
+
+            ModelHardwareFitEstimate fit = Estimate(modelFileBytes, hardware);
+            if (fit.RequiresExplicitMultiGpuSplit)
+                return ModelFitVerdict.Big;
+
+            // Unlike the category verdict used in general Model Hub browsing, a positive
+            // single-accelerator offload estimate (not a sum of GPU pools) is admissible here.
+            return fit.Tier == ModelHardwareFitTier.PartialOffload && fit.Verdict == ModelFitVerdict.Big
+                ? ModelFitVerdict.Tight
+                : fit.Verdict;
+        }
+
+        /// <summary>
         /// Same estimate, but with the KV cache computed from the model's own declared attention
         /// geometry at the context the runtime will actually be launched with, instead of folded
         /// into a flat percentage of file size.

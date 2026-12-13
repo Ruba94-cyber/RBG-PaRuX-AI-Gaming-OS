@@ -184,7 +184,6 @@ namespace PaRuX.Views
         private sealed class AutoSetupHost : IAutoSetupHost
         {
             private readonly OnboardingView _view;
-            private RuntimeManagerHardwareStatus? _hardware;
             public AutoSetupHost(OnboardingView view) => _view = view;
 
             private FirstModelAdvice? _lastAdvice;
@@ -292,8 +291,17 @@ namespace PaRuX.Views
 
             public async Task<AutoSetupFit> EstimateFitAsync(long totalBytes, CancellationToken ct)
             {
-                ModelHardwareFitEstimate fit = ModelHardwareFitEstimator.Estimate(totalBytes, await TryHardwareAsync(ct));
-                return fit.Verdict switch
+                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                deadline.CancelAfter(TimeSpan.FromSeconds(10));
+                RuntimeManagerHardwareStatus? hardware;
+                try { hardware = await TryHardwareAsync(deadline.Token); }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                {
+                    return AutoSetupFit.Unknown;
+                }
+                ct.ThrowIfCancellationRequested();
+                if (deadline.IsCancellationRequested) return AutoSetupFit.Unknown;
+                return ModelHardwareFitEstimator.EstimateForOnboarding(totalBytes, hardware) switch
                 {
                     ModelFitVerdict.Fits => AutoSetupFit.Fits,
                     ModelFitVerdict.Tight => AutoSetupFit.Tight,
@@ -309,7 +317,7 @@ namespace PaRuX.Views
 
             public Task<IReadOnlyList<string>?> ReviewLicenceAndStartAsync(
                 ModelDownloadPlan plan, ModelQuantChoice choice, IReadOnlyList<RecommendedModelPublisherFile>? expectedPublisherFiles,
-                Action ensureAdmission, CancellationToken ct) =>
+                Func<Task> ensureAdmissionAsync, CancellationToken ct) =>
                 _view.OnUiAsync<IReadOnlyList<string>?>(async () =>
                 {
                     if (_view.XamlRoot == null) throw new InvalidOperationException("The setup window is not visible.");
@@ -336,8 +344,8 @@ namespace PaRuX.Views
                         decision, plan.Revision,
                         async (_, evidence) =>
                         {
+                            await ensureAdmissionAsync();
                             ct.ThrowIfCancellationRequested();
-                            ensureAdmission();
                             List<ModelDownloadStatus> started = await ModelDownloadClient.Current.StartDownloadPlanAsync(
                                 new ModelDownloadPlanRequest
                                 {
@@ -390,14 +398,13 @@ namespace PaRuX.Views
 
             private async Task<RuntimeManagerHardwareStatus?> TryHardwareAsync(CancellationToken ct)
             {
-                if (_hardware != null) return _hardware;
-                try { _hardware = await RuntimeManagerClient.Current.GetStatusAsync(ct); }
+                try { return await RuntimeManagerClient.Current.GetStatusAsync(ct); }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     Log.Write("Auto setup hardware read failed: " + ex.Message);
                 }
 
-                return _hardware;
+                return null;
             }
         }
     }

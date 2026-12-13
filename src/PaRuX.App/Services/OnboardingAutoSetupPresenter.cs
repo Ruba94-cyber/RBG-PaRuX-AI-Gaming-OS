@@ -97,8 +97,11 @@ namespace PaRuX.Services
                     "Apri la chat", true, false, false, false, false),
                 AutoSetupPhase.NoModelFits => new AutoSetupViewModel(
                     "Nessun modello consigliato è adatto a questo PC",
-                    "PaRuX non forzerà il download di un modello troppo grande. "
-                    + "Apri le opzioni manuali, valuta un modello più piccolo o verifica RAM, GPU e runtime.",
+                    state.Message == OnboardingAutoSetupService.HardwareFitUnavailableMessage
+                        ? "Non è più possibile confermare che questo file sia adatto all’hardware del PC. "
+                          + "Nessun download è partito. Riprova o scegli un modello manualmente nel Model Hub."
+                        : "PaRuX non forzerà il download di un modello troppo grande. "
+                          + "Apri le opzioni manuali, valuta un modello più piccolo o verifica RAM, GPU e runtime.",
                     "Riprova", true, false, false, true, false),
                 AutoSetupPhase.Failed => new AutoSetupViewModel(
                     "Configurazione interrotta",

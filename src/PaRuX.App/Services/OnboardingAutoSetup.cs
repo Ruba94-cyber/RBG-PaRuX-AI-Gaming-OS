@@ -177,7 +177,7 @@ namespace PaRuX.Services
         /// agrees, starts the pinned plan. Call ensureAdmission after consent and before queuing.
         /// Returns the download ids, or null when the user declined.</summary>
         Task<IReadOnlyList<string>?> ReviewLicenceAndStartAsync(ModelDownloadPlan plan, ModelQuantChoice choice,
-            IReadOnlyList<RecommendedModelPublisherFile>? expectedPublisherFiles, Action ensureAdmission, CancellationToken ct);
+            IReadOnlyList<RecommendedModelPublisherFile>? expectedPublisherFiles, Func<Task> ensureAdmissionAsync, CancellationToken ct);
         Task<IReadOnlyList<ModelDownloadStatus>> ListDownloadsAsync(CancellationToken ct);
         Task CancelDownloadsAsync(IReadOnlyList<string> ids);
         Task<RoleAutoAssignResponse> AutoAssignRolesAsync(CancellationToken ct);
@@ -376,6 +376,9 @@ namespace PaRuX.Services
             && plan.Projector == null
             && MatchesPublisherInventory(model, plan.Parts.Select(part => (part.RepoFilePath, part.SizeBytes, part.Sha256)));
 
+        internal static bool CanAdmitMeasuredFit(AutoSetupFit fit) =>
+            fit is AutoSetupFit.Fits or AutoSetupFit.Tight;
+
         private static int TierOf(string suitability) => suitability switch
         {
             "FitsOnGpu" => 0, "SplitWithRam" => 1, "CpuOnly" => 2, _ => 3
@@ -397,11 +400,7 @@ namespace PaRuX.Services
                     && (!requirePublisherInventory || QuantMatchesPublisherPaths(candidate.Model, choice))).Take(2).ToArray();
                 if (exact.Length != 1) return null;
                 AutoSetupFit estimate = await estimateFit(exact[0].SizeBytes).ConfigureAwait(false);
-                // The Core's current exact CPU/offload fit can be tighter than the
-                // desktop estimator, which does not know the resident byte discount.
-                bool acceptable = estimate is AutoSetupFit.Fits or AutoSetupFit.Tight
-                    || (estimate == AutoSetupFit.TooBig && candidate.Suitability is "CpuOnly" or "SplitWithRam");
-                return acceptable ? exact[0] : null;
+                return CanAdmitMeasuredFit(estimate) ? exact[0] : null;
             }
 
             var scored = new List<(ModelQuantChoice Choice, int Tier)>();
@@ -617,6 +616,10 @@ namespace PaRuX.Services
             "The current download plan does not match the discovered publisher revision and files; no download was attempted. "
             + "Refresh public model metadata or choose a model manually in Model Hub.";
 
+        internal const string HardwareFitUnavailableMessage =
+            "The exact file no longer has a confirmed hardware fit; no download was attempted. "
+            + "Try setup again or choose a model manually in Model Hub.";
+
         private sealed class DiscoveryAdmissionException : Exception
         {
             public DiscoveryAdmissionException(string message) : base(message) { }
@@ -799,6 +802,14 @@ namespace PaRuX.Services
                     { Path = part.RepoFilePath, SizeBytes = part.SizeBytes, Sha256 = part.Sha256! }).ToList()
                 : null;
 
+            long reviewedBytes = choice.SizeBytes;
+            string? reviewedRevision = plan.Revision;
+            string reviewedSetName = choice.SetName;
+            string? reviewedDirectory = choice.Directory;
+            string reviewedQuantization = choice.Quantization;
+            var reviewedFiles = expectedPublisherFiles?
+                .Select(file => (file.Path, file.SizeBytes, file.Sha256)).ToArray();
+
             _state.RepoId = repoId;
             _state.ModelTitle = candidate.Model.Title;
             _state.Quantization = choice.Quantization;
@@ -815,13 +826,36 @@ namespace PaRuX.Services
             IReadOnlyList<string>? ids;
             try
             {
-                ids = await _host.ReviewLicenceAndStartAsync(plan, choice, expectedPublisherFiles, () =>
+                ids = await _host.ReviewLicenceAndStartAsync(plan, choice, expectedPublisherFiles, async () =>
                 {
+                    // This callback runs after any owner review but before contacting the
+                    // download endpoint. A paused review cannot carry a prior fit into admission.
+                    AutoSetupFit fit;
+                    try
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        fit = await _host.EstimateFitAsync(reviewedBytes, ct).ConfigureAwait(false);
+                        ct.ThrowIfCancellationRequested();
+                    }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                    {
+                        _state.DownloadAdmissionUnconfirmed = false;
+                        throw;
+                    }
+                    if (!AutoSetupModelPicker.CanAdmitMeasuredFit(fit))
+                        throw new DiscoveryAdmissionException(HardwareFitUnavailableMessage);
                     if (!AutoSetupModelPicker.CanUseDiscoveryEvidence(advice, candidate, _now()))
                         throw new DiscoveryAdmissionException(DiscoveryEvidenceUnavailableMessage);
                     if (advice.DiscoveryFirst && !plan.SupportsExpectedPublisherFiles)
                         throw new DiscoveryAdmissionException(DiscoveryPinUnsupportedMessage);
-                    if (advice.DiscoveryFirst && !AutoSetupModelPicker.PlanMatchesPublisherInventory(candidate.Model, choice, plan))
+                    if (advice.DiscoveryFirst && (choice.SizeBytes != reviewedBytes || plan.RepoId != repoId
+                        || plan.Revision != reviewedRevision
+                        || choice.SetName != reviewedSetName || choice.Directory != reviewedDirectory
+                        || choice.Quantization != reviewedQuantization
+                        || !AutoSetupModelPicker.PlanMatchesPublisherInventory(candidate.Model, choice, plan)
+                        || reviewedFiles == null
+                        || !reviewedFiles.SequenceEqual(plan.Parts.OrderBy(part => part.Index)
+                            .Select(part => (part.RepoFilePath, part.SizeBytes, part.Sha256!)))))
                         throw new DiscoveryAdmissionException(DiscoveryPlanChangedMessage);
                 }, ct).ConfigureAwait(false);
             }

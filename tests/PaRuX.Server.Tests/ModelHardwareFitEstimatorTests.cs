@@ -9,6 +9,62 @@ public sealed class ModelHardwareFitEstimatorTests
     private const long GiB = 1024L * 1024 * 1024;
 
     [Theory]
+    [InlineData("cpu-fits", ModelFitVerdict.Fits)]
+    [InlineData("same-file-zero", ModelFitVerdict.Big)]
+    [InlineData("dedicated-zero", ModelFitVerdict.Big)]
+    [InlineData("offload-fits", ModelFitVerdict.Tight)]
+    [InlineData("offload-short", ModelFitVerdict.Big)]
+    [InlineData("dedicated-fits", ModelFitVerdict.Fits)]
+    [InlineData("multi-gpu", ModelFitVerdict.Big)]
+    [InlineData("shared-not-additive", ModelFitVerdict.Big)]
+    [InlineData("missing-available", ModelFitVerdict.Unknown)]
+    [InlineData("negative-available", ModelFitVerdict.Unknown)]
+    [InlineData("over-total", ModelFitVerdict.Unknown)]
+    [InlineData("missing-profile", ModelFitVerdict.Unknown)]
+    [InlineData("gaming", ModelFitVerdict.Unknown)]
+    [InlineData("gaming-pending", ModelFitVerdict.Unknown)]
+    public void Onboarding_exact_size_requires_observed_capacity(string scenario, ModelFitVerdict expected)
+    {
+        RuntimeManagerHardwareStatus hardware = scenario == "multi-gpu" ? Hardware(16, 4, 4) : Hardware(16, 16);
+        hardware.RamAvailableBytes = 6 * GiB;
+        hardware.AcceleratorProfile = new RuntimeAcceleratorProfile
+        {
+            GpuPresent = true, AcceleratorEligible = false, AdapterName = "GPU 0",
+            Vendor = "other", Backend = "cpu", SystemRamBytes = 16 * GiB, UsableSystemRamBytes = 8 * GiB
+        };
+        switch (scenario)
+        {
+            case "same-file-zero": hardware.RamAvailableBytes = 0; break;
+            case "dedicated-zero":
+            case "dedicated-fits":
+            case "offload-fits":
+            case "offload-short":
+            case "multi-gpu":
+                hardware.AcceleratorProfile.AcceleratorEligible = true;
+                hardware.AcceleratorProfile.Backend = "text-vulkan";
+                hardware.AcceleratorProfile.DedicatedVideoMemoryBytes =
+                    (scenario is "dedicated-fits" or "dedicated-zero" ? 16 : 4) * GiB;
+                if (scenario == "offload-short") hardware.RamAvailableBytes = GiB;
+                if (scenario == "dedicated-zero") hardware.RamAvailableBytes = 0;
+                break;
+            case "shared-not-additive":
+                hardware.AcceleratorProfile.AcceleratorEligible = true;
+                hardware.AcceleratorProfile.SharedMemoryPrimary = true;
+                hardware.AcceleratorProfile.SharedSystemMemoryLimitBytes = 4 * GiB;
+                hardware.RamAvailableBytes = 4 * GiB;
+                break;
+            case "missing-available": hardware.RamAvailableBytes = null; break;
+            case "negative-available": hardware.RamAvailableBytes = -1; break;
+            case "over-total": hardware.RamAvailableBytes = 17 * GiB; break;
+            case "missing-profile": hardware.AcceleratorProfile = null; break;
+            case "gaming": hardware.GamingActive = true; break;
+            case "gaming-pending": hardware.GamingShutdownPending = true; break;
+        }
+
+        Assert.Equal(expected, ModelHardwareFitEstimator.EstimateForOnboarding(4 * GiB, hardware));
+    }
+
+    [Theory]
     [InlineData(0, ModelHardwareFitTier.NotRecommended, 0)]
     [InlineData(3, ModelHardwareFitTier.NotRecommended, 3)]
     [InlineData(6, ModelHardwareFitTier.PartialOffload, 6)]

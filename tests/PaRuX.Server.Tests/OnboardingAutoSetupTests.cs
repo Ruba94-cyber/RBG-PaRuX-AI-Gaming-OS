@@ -26,6 +26,8 @@ namespace PaRuX.Server.Tests
             {
                 Choice("Q8_0", 8 * Gb), Choice("Q4_K_M", 4 * Gb, ModelPath), Choice("Q2_K", 2 * Gb)
             };
+            public Func<long, CancellationToken, Task<AutoSetupFit>>? OnFit;
+            public List<long> FitReadSizes = new();
             public Func<long, AutoSetupFit> Fit = bytes => bytes <= 6 * Gb ? AutoSetupFit.Fits : AutoSetupFit.TooBig;
             public bool VerifiedAlreadyInstalled;
             public IReadOnlyList<string>? AdmissionIds;
@@ -43,6 +45,7 @@ namespace PaRuX.Server.Tests
             public RoleAutoAssignResponse Roles = new() { Success = true, Summary = "ok" };
             public string? VerifyFailure;
             public ModelQuantChoice? ChosenForPlan;
+            public ModelDownloadPlan? ReturnedPlan;
             public Action<ModelDownloadPlan>? AlterPlan;
             public IReadOnlyList<RecommendedModelPublisherFile>? AdmittedPublisherFiles;
 
@@ -68,7 +71,11 @@ namespace PaRuX.Server.Tests
                 if (FailQuantLookup) throw new InvalidOperationException("offline");
                 return Task.FromResult<IReadOnlyList<ModelQuantChoice>>(ChoicesByRepo.TryGetValue(repoId, out var list) ? list : Choices);
             }
-            public Task<AutoSetupFit> EstimateFitAsync(long totalBytes, CancellationToken ct) => Task.FromResult(Fit(totalBytes));
+            public Task<AutoSetupFit> EstimateFitAsync(long totalBytes, CancellationToken ct)
+            {
+                FitReadSizes.Add(totalBytes);
+                return OnFit?.Invoke(totalBytes, ct) ?? Task.FromResult(Fit(totalBytes));
+            }
             public Task<ModelDownloadPlan> GetPlanAsync(string repoId, ModelQuantChoice choice, CancellationToken ct)
             {
                 PlanCalls++;
@@ -84,15 +91,16 @@ namespace PaRuX.Server.Tests
                     }
                 };
                 AlterPlan?.Invoke(plan);
+                ReturnedPlan = plan;
                 return Task.FromResult(plan);
             }
             public async Task<IReadOnlyList<string>?> ReviewLicenceAndStartAsync(ModelDownloadPlan plan, ModelQuantChoice choice,
-                IReadOnlyList<RecommendedModelPublisherFile>? expectedPublisherFiles, Action ensureAdmission, CancellationToken ct)
+                IReadOnlyList<RecommendedModelPublisherFile>? expectedPublisherFiles, Func<Task> ensureAdmissionAsync, CancellationToken ct)
             {
                 LicenceCalls++;
                 if (OnStart is not null) await OnStart(ct);
                 if (!LicenceAccepted) return null;
-                ensureAdmission();
+                await ensureAdmissionAsync();
                 AdmissionCalls++;
                 AdmittedPublisherFiles = expectedPublisherFiles;
                 return VerifiedAlreadyInstalled ? Array.Empty<string>() : AdmissionIds ?? new[] { "dl-1" };
@@ -933,6 +941,135 @@ namespace PaRuX.Server.Tests
             Assert.Equal("fixture/small", result.RepoId);
             Assert.Equal("Fixture 8B", result.ModelTitle);
             Assert.Contains("Fixture 7B", result.ModelNote);
+        }
+
+        [Theory]
+        [InlineData("CpuOnly", AutoSetupFit.TooBig, false)]
+        [InlineData("SplitWithRam", AutoSetupFit.TooBig, false)]
+        [InlineData("CpuOnly", AutoSetupFit.Unknown, false)]
+        [InlineData("SplitWithRam", AutoSetupFit.Unknown, false)]
+        [InlineData("CpuOnly", AutoSetupFit.Fits, true)]
+        [InlineData("SplitWithRam", AutoSetupFit.Tight, true)]
+        public async Task Fresh_exact_fit_overrides_old_ram_or_offload_advice(
+            string advised, AutoSetupFit result, bool expectedAdmission)
+        {
+            var host = new FakeHost { Fit = _ => result, VerifiedAlreadyInstalled = true };
+            host.Advice.Candidates[0].Suitability = advised;
+            AutoSetupState outcome = await Make(host).RunAsync(CancellationToken.None);
+            Assert.Equal(expectedAdmission ? AutoSetupPhase.Ready : AutoSetupPhase.NoModelFits, outcome.Phase);
+            Assert.Equal(expectedAdmission ? new[] { 4 * Gb, 4 * Gb } : new[] { 4 * Gb }, host.FitReadSizes);
+            Assert.Equal(expectedAdmission ? 1 : 0, host.PlanCalls);
+            Assert.Equal(expectedAdmission ? 1 : 0, host.AdmissionCalls);
+            Assert.Equal(0, host.RuntimeInstallCalls);
+        }
+
+        [Theory]
+        [InlineData(AutoSetupFit.Fits, true)]
+        [InlineData(AutoSetupFit.Tight, true)]
+        [InlineData(AutoSetupFit.TooBig, false)]
+        [InlineData(AutoSetupFit.Unknown, false)]
+        public async Task Review_admits_only_the_same_pin_with_current_positive_fit(
+            AutoSetupFit afterReview, bool expectedAdmission)
+        {
+            var host = new FakeHost { VerifiedAlreadyInstalled = true };
+            host.OnStart = _ =>
+            {
+                Assert.Single(host.FitReadSizes);
+                host.Fit = _ => afterReview;
+                return Task.CompletedTask;
+            };
+            var store = new InMemoryAutoSetupStateStore();
+            var service = new OnboardingAutoSetupService(host, store, now: () => DiscoveryNow);
+            AutoSetupState outcome = await service.RunAsync(CancellationToken.None);
+
+            Assert.Equal(expectedAdmission ? AutoSetupPhase.Ready : AutoSetupPhase.NoModelFits, outcome.Phase);
+            Assert.Equal(1, host.LicenceCalls);
+            Assert.Equal(1, host.PlanCalls);
+            Assert.Equal(new[] { 4 * Gb, 4 * Gb }, host.FitReadSizes);
+            Assert.False(outcome.DownloadAdmissionUnconfirmed);
+            Assert.False(store.Load()!.DownloadAdmissionUnconfirmed);
+            Assert.Equal(expectedAdmission ? 1 : 0, host.AdmissionCalls);
+            Assert.Equal(expectedAdmission ? ModelPath : null, host.AdmittedPublisherFiles?.Single().Path);
+            Assert.Equal(expectedAdmission ? Hash : null, host.AdmittedPublisherFiles?.Single().Sha256);
+            Assert.Equal(expectedAdmission ? 1 : 0, host.AssignCalls);
+        }
+
+        [Fact]
+        public async Task A_real_estimate_over_synthetic_RAM_falls_closed_after_review_and_explains_why()
+        {
+            var hardware = new RuntimeManagerHardwareStatus
+            {
+                RamTotalBytes = 16 * Gb, RamAvailableBytes = 6 * Gb,
+                AcceleratorProfile = new RuntimeAcceleratorProfile { Backend = "cpu", UsableSystemRamBytes = 8 * Gb }
+            };
+            var host = new FakeHost { VerifiedAlreadyInstalled = true };
+            host.Advice.Candidates[0].Suitability = "CpuOnly";
+            host.Fit = bytes => ModelHardwareFitEstimator.EstimateForOnboarding(bytes, hardware) switch
+            {
+                ModelFitVerdict.Fits => AutoSetupFit.Fits,
+                ModelFitVerdict.Tight => AutoSetupFit.Tight,
+                ModelFitVerdict.Big => AutoSetupFit.TooBig,
+                _ => AutoSetupFit.Unknown
+            };
+            host.OnStart = _ =>
+            {
+                hardware.RamAvailableBytes = 0;
+                return Task.CompletedTask;
+            };
+            AutoSetupState outcome = await Make(host).RunAsync(CancellationToken.None);
+            Assert.Equal(AutoSetupPhase.NoModelFits, outcome.Phase);
+            Assert.Equal(0, host.AdmissionCalls);
+            Assert.Contains("no download was attempted", OnboardingAutoSetupPresenter.Present(outcome, italian: false).Detail);
+            Assert.Contains("Nessun download è partito", OnboardingAutoSetupPresenter.Present(outcome, italian: true).Detail);
+        }
+
+        [Fact]
+        public async Task A_replaced_publisher_pin_during_the_final_fit_read_is_not_submitted()
+        {
+            const string replacement = "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff";
+            var host = new FakeHost { VerifiedAlreadyInstalled = true };
+            host.OnFit = (_, _) =>
+            {
+                if (host.FitReadSizes.Count == 2)
+                {
+                    host.ReturnedPlan!.Parts[0].Sha256 = replacement;
+                    host.Advice.Candidates[0].Model.ProviderFiles[0].Sha256 = replacement;
+                }
+                return Task.FromResult(AutoSetupFit.Fits);
+            };
+            AutoSetupState outcome = await Make(host).RunAsync(CancellationToken.None);
+            Assert.Equal(AutoSetupPhase.NoModelFits, outcome.Phase);
+            Assert.Equal(OnboardingAutoSetupService.DiscoveryPlanChangedMessage, outcome.Message);
+            Assert.False(outcome.DownloadAdmissionUnconfirmed);
+            Assert.Equal(0, host.AdmissionCalls);
+            Assert.Equal(0, host.AssignCalls);
+        }
+
+        [Fact]
+        public async Task Cancel_during_the_final_fit_read_leaves_no_uncertain_admission()
+        {
+            using var cancellation = new CancellationTokenSource();
+            var host = new FakeHost { VerifiedAlreadyInstalled = true };
+            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var lateFit = new TaskCompletionSource<AutoSetupFit>(TaskCreationOptions.RunContinuationsAsynchronously);
+            host.OnFit = (_, _) =>
+            {
+                if (host.FitReadSizes.Count != 2) return Task.FromResult(AutoSetupFit.Fits);
+                entered.SetResult(true);
+                return lateFit.Task; // The hardware host can return despite cancellation.
+            };
+            Task<AutoSetupState> run = Make(host).RunAsync(cancellation.Token);
+            await Task.WhenAny(entered.Task, run).WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.True(entered.Task.IsCompletedSuccessfully);
+            Assert.False(run.IsCompleted);
+            cancellation.Cancel();
+            lateFit.SetResult(AutoSetupFit.Fits);
+            AutoSetupState outcome = await run.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(AutoSetupPhase.Cancelled, outcome.Phase);
+            Assert.Equal(2, host.FitReadSizes.Count);
+            Assert.False(outcome.DownloadAdmissionUnconfirmed);
+            Assert.Equal(0, host.AdmissionCalls);
+            Assert.Equal(0, host.CancelCalls);
         }
 
         [Fact]
