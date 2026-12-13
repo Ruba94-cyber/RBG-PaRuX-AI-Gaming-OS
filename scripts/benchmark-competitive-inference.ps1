@@ -375,12 +375,59 @@ if($PauseBetweenStacks){
 }
 $all += Invoke-StackMatrixChecked 'Competitor' $competitor $CompetitorAuthHeader $CompetitorToken $CompetitorModel
 
+# Mandatory cells are paired by their own exact scheduled round/request slots.
+# Keep diagnostics for incomplete cells, but never award a win from a favorable subset.
+function Test-PositiveFiniteMetric($value) {
+    return $null -ne $value -and [double]$value -gt 0 -and
+        -not [double]::IsInfinity([double]$value)
+}
+
+function Test-PairedCellEvidence($left, $right, [int]$runs, [int]$parallel) {
+    if ($runs -le 0 -or $parallel -le 0) { return $false }
+    $expected = [long]$runs * $parallel
+    if ($left.Count -ne $expected -or $right.Count -ne $expected) { return $false }
+    $slots = @{}
+    $leftBatch = @{}
+    $rightBatch = @{}
+    foreach ($row in $left) {
+        if (-not (Test-ComparableCellRow $row $runs $parallel)) { return $false }
+        $slot = '{0}/{1}' -f $row.run,$row.requestIndex
+        if ($slots.ContainsKey($slot)) { return $false }
+        $slots.Add($slot, $row)
+        if ($leftBatch.ContainsKey($row.run) -and $leftBatch[$row.run] -ne $row.aggregateBatchTokensPerSecond) { return $false }
+        $leftBatch[$row.run] = $row.aggregateBatchTokensPerSecond
+    }
+    foreach ($row in $right) {
+        if (-not (Test-ComparableCellRow $row $runs $parallel)) { return $false }
+        $slot = '{0}/{1}' -f $row.run,$row.requestIndex
+        if (-not $slots.ContainsKey($slot)) { return $false }
+        $matched = $slots[$slot]
+        if ($matched.promptTokens -ne $row.promptTokens -or $matched.completionTokens -ne $row.completionTokens) { return $false }
+        $slots.Remove($slot)
+        if ($rightBatch.ContainsKey($row.run) -and $rightBatch[$row.run] -ne $row.aggregateBatchTokensPerSecond) { return $false }
+        $rightBatch[$row.run] = $row.aggregateBatchTokensPerSecond
+    }
+    return $slots.Count -eq 0
+}
+
+function Test-ComparableCellRow($row, [int]$runs, [int]$parallel) {
+    return $row.success -and $row.comparable -and
+        $row.run -ge 1 -and $row.run -le $runs -and
+        $row.requestIndex -ge 1 -and $row.requestIndex -le $parallel -and
+        $row.tokenSource -ceq 'openai-usage' -and $row.promptTokens -gt 0 -and $row.completionTokens -gt 1 -and
+        (Test-PositiveFiniteMetric $row.ttftMs) -and
+        (Test-PositiveFiniteMetric $row.decodeTokensPerSecond) -and
+        (Test-PositiveFiniteMetric $row.aggregateBatchTokensPerSecond)
+}
+
 $cells=New-Object System.Collections.Generic.List[object]
 foreach($context in $ContextTargets){
     foreach($c in $Concurrency){
         $stats=@{}
+        $samples=@{}
         foreach($stack in @('PaRuX','Competitor')){
             $sample=@($all|Where-Object{$_.stack -eq $stack -and $_.contextTargetTokens -eq $context -and $_.concurrency -eq $c})
+            $samples[$stack] = $sample
             $transportOk=@($sample|Where-Object{$_.success})
             $ok=@($sample|Where-Object{$_.success -and $_.comparable})
             $stats[$stack]=[pscustomobject]@{
@@ -396,13 +443,11 @@ foreach($context in $ContextTargets){
             }
         }
         $p=$stats['PaRuX'];$x=$stats['Competitor']
-        $win=$p.comparableRatePercent -ge 99 -and $x.comparableRatePercent -ge 99 -and
-            $null -ne $p.p50DecodeTps -and $null -ne $x.p50DecodeTps -and
-            $null -ne $p.p50TtftMs -and $null -ne $x.p50TtftMs -and
-            $null -ne $p.meanAggregateTps -and $null -ne $x.meanAggregateTps -and
+        $paired = Test-PairedCellEvidence $samples['PaRuX'] $samples['Competitor'] $RunsPerCell $c
+        $inconclusive = -not $paired
+        $win=$paired -and
             $p.p50DecodeTps -ge $x.p50DecodeTps -and $p.p50TtftMs -le $x.p50TtftMs -and
             $p.meanAggregateTps -ge $x.meanAggregateTps
-        $inconclusive=$p.comparableRatePercent -lt 99 -or $x.comparableRatePercent -lt 99
         $cells.Add([pscustomobject]@{contextTargetTokens=$context;concurrency=$c;parux=$p;competitor=$x;paRuXWin=$win;inconclusive=$inconclusive})
     }
 }
@@ -424,11 +469,11 @@ $summary=[pscustomobject]@{
         contextTargets=$ContextTargets;concurrency=$Concurrency;maxOutputTokens=$MaxOutputTokens;
         runsPerCell=$RunsPerCell;warmupRuns=$WarmupRuns;
         paRuXAuthHeader=$PaRuXAuthHeader;competitorAuthHeader=$CompetitorAuthHeader;
-        note='Before publication verify same physical GPU/driver and equivalent model weights/quantization/quality. Effective prompt tok/s is client-observed exact prompt usage divided by visible TTFT, not a server-kernel-only timing. Empty output, missing usage, hidden reasoning and finish_reason=length are inconclusive and cannot win.'
+        note='Before publication verify same physical GPU/driver and equivalent model weights/quantization/quality. Effective prompt tok/s is client-observed exact prompt usage divided by visible TTFT, not a server-kernel-only timing. Empty output, missing usage, hidden reasoning and finish_reason=length are inconclusive. A win requires every scheduled slot on both stacks, matching positive reported prompt and completion counts, and positive finite latency and throughput evidence.'
     };
     mandatoryCells=$cells.Count;paRuXWins=@($cells|Where-Object{$_.paRuXWin}).Count;paRuXLosses=$losses.Count;
     inconclusiveCells=$inconclusive.Count;
-    bestInClassRuntimeGatePassed=($losses.Count -eq 0 -and $inconclusive.Count -eq 0);
+    bestInClassRuntimeGatePassed=($cells.Count -gt 0 -and $losses.Count -eq 0 -and $inconclusive.Count -eq 0);
     caveat='Runtime speed alone never proves overall product best-in-class; agent task completion and quality gates are independent mandatory gates.';
     cells=$cells.ToArray()
 }
@@ -443,4 +488,4 @@ Write-Host ("PaRuX won {0}/{1} mandatory runtime cells; {2} cell(s) inconclusive
 Write-Host "JSON: $json"
 Write-Host "CSV : $csv"
 if($losses.Count -gt 0){Write-Warning("PaRuX did not win {0} mandatory cell(s). Do not claim runtime best-in-class from this run." -f $losses.Count)}
-if($FailIfPaRuXLosesMandatoryCell -and $losses.Count -gt 0){throw 'Competitive runtime gate failed or was inconclusive: PaRuX did not beat the competitor with valid evidence in every mandatory context/concurrency cell.'}
+if($FailIfPaRuXLosesMandatoryCell -and -not $summary.bestInClassRuntimeGatePassed){throw 'Competitive runtime gate failed or was inconclusive: PaRuX did not beat the competitor with valid evidence in every mandatory context/concurrency cell.'}
