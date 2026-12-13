@@ -61,13 +61,10 @@ class CompetitiveCoverageTest(unittest.TestCase):
                     row["results"][provider] = self.record() | {"native": status}
                 elif status == "BLOCKED":
                     row["results"][provider] = {"implementation": "UNKNOWN", "native": status}
-            if peer in {"PASS", "FAIL"}:
-                payload = f"synthetic independent peer receipt {index}".encode()
-                name = f"peer-{index}.txt"
-                (self.root / name).write_bytes(payload)
-                row["results"]["reference"]["evidence"] = {
-                    "file": name, "sha256": hashlib.sha256(payload).hexdigest(),
-                }
+            for provider in ("parux", "reference"):
+                cell = row["results"].get(provider)
+                if cell is not None and cell["native"] in {"PASS", "FAIL"}:
+                    cell["evidence"] = self.native_receipt(f"{provider}-{index}")
             self.manifest["scenarios"].append(row)
         before = self.report()
         measured = before["pairedNative"]["reference"]
@@ -133,6 +130,97 @@ class CompetitiveCoverageTest(unittest.TestCase):
         self.assertEqual(0, reference["total"]["bothPass"])
         self.assertEqual(0, independent["sharedEvidenceCount"])
         self.assertEqual(1, independent["total"]["bothPass"])
+
+    def native_receipt(self, tag, *, payload_tag=None):
+        payload = f"synthetic native receipt {payload_tag if payload_tag is not None else tag}".encode()
+        name = f"{tag}.txt"
+        (self.root / name).write_bytes(payload)
+        return {"file": name, "sha256": hashlib.sha256(payload).hexdigest()}
+
+    def test_provider_reusing_native_receipt_withholds_only_its_affected_workloads(self):
+        self.manifest["providers"]["independent"] = "1.0"
+        duplicate, other = self.manifest["scenarios"][0], self.manifest["scenarios"][2]
+        clean = copy.deepcopy(duplicate)
+        clean["id"] = "media.other"
+        clean["workloadSha256"] = "4" * 64
+        clean["acceptance"] = "Use another independent model and input"
+        self.manifest["scenarios"].append(clean)
+        for i, row in enumerate((duplicate, other, clean)):
+            for provider in ("parux", "reference", "independent"):
+                cell = self.record()
+                digest_tag = "same-native" if provider == "reference" and i < 2 else None
+                cell["evidence"] = self.native_receipt(f"{provider}-{i}", payload_tag=digest_tag)
+                row["results"][provider] = cell
+        other["results"]["reference"]["native"] = "FAIL"
+        report = self.report()
+        measured = report["pairedNative"]["reference"]
+        self.assertEqual(1, measured["total"]["bothPass"])
+        self.assertEqual(0, measured["total"]["paruxPassPeerFail"])
+        self.assertEqual(0, measured["sharedEvidenceCount"])
+        self.assertEqual(2, measured["reusedEvidenceCount"])
+        self.assertEqual(1, measured["byArea"]["coding"]["unpaired"])
+        self.assertEqual(3, report["pairedNative"]["independent"]["total"]["bothPass"])
+        self.assertEqual(2, report["coverage"]["reference"]["total"]["nativePasses"])
+        self.assertEqual(1, report["coverage"]["reference"]["total"]["nativeFailures"])
+        self.assertNotIn("reference-0.txt", json.dumps(report))
+        self.assertNotIn(duplicate["results"]["reference"]["evidence"]["sha256"], json.dumps(report))
+        self.manifest["scenarios"].reverse()
+        self.assertEqual(report, self.report())
+
+    def test_pa_ru_x_reusing_native_receipt_on_excluded_workload_taints_all_affected_pairs(self):
+        self.manifest["providers"]["independent"] = "1.0"
+        paired, excluded = self.manifest["scenarios"][:2]
+        excluded["results"]["independent"] = copy.deepcopy(excluded["results"]["reference"])
+        for row in (paired, excluded):
+            row["results"]["parux"] = self.record() | {"evidence": self.native_receipt("same-run")}
+        for provider in ("reference", "independent"):
+            paired["results"][provider] = self.record() | {"evidence": self.native_receipt(provider)}
+        report = self.report()
+        for provider in ("reference", "independent"):
+            with self.subTest(provider=provider):
+                self.assertEqual(0, report["pairedNative"][provider]["total"]["bothPass"])
+                self.assertEqual(1, report["pairedNative"][provider]["reusedEvidenceCount"])
+        self.assertEqual(2, report["coverage"]["parux"]["total"]["nativePasses"])
+
+    def test_native_and_implementation_receipts_do_not_create_cross_scenario_native_reuse(self):
+        rows = [self.manifest["scenarios"][0], self.manifest["scenarios"][2]]
+        for i, row in enumerate(rows):
+            for provider in ("parux", "reference"):
+                row["results"][provider] = self.record() | {"evidence": self.native_receipt(f"{provider}-{i}")}
+        rows[0]["results"]["parux"]["implementationEvidence"] = rows[1]["results"]["parux"]["evidence"]
+        report = self.report()
+        pair = report["pairedNative"]["reference"]
+        self.assertEqual(2, pair["total"]["bothPass"])
+        self.assertEqual(0, pair["sharedEvidenceCount"])
+        self.assertEqual(0, pair.get("reusedEvidenceCount", 0))
+
+    def test_taint_reasons_may_overlap_but_the_cli_counts_each_paired_row_only_once(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        from unittest.mock import patch
+        frozen = self.report()["cohortSha256"]
+        first, second = [self.manifest["scenarios"][i] for i in (0, 2)]
+        for row in (first, second):
+            row["results"]["parux"] = self.record() | {"evidence": self.native_receipt("parux-shared")}
+        first["results"]["reference"] = self.record() | {
+            "evidence": self.native_receipt("copy-name", payload_tag="parux-shared")}
+        second["results"]["reference"] = self.record() | {"evidence": self.native_receipt("peer-clean")}
+
+        manifest = self.root / "manifest.json"
+        manifest.write_text(json.dumps(self.manifest), encoding="utf-8")
+        out = StringIO()
+        with patch("sys.argv", ["coverage", str(manifest), "--evidence-root", str(self.root),
+                                "--expected-cohort", frozen]), redirect_stdout(out):
+            self.assertEqual(0, mod.main())
+        report = json.loads(out.getvalue())
+        pair = report["pairedNative"]["reference"]
+        self.assertEqual(2, pair["total"]["unpaired"])
+        self.assertEqual(2, sum(pair["total"].values()))
+        self.assertEqual(2, pair["sharedEvidenceCount"])
+        self.assertEqual(2, pair.get("reusedEvidenceCount", 0))
+        self.assertEqual(frozen, report["cohortSha256"])
+        self.assertNotIn("parux-shared", out.getvalue())
+        self.assertNotIn(str(self.root), out.getvalue())
 
     def test_changing_acceptance_or_exclusion_changes_the_cohort(self):
         expected = self.report()["cohortSha256"]

@@ -11,10 +11,14 @@ IMPLEMENTED requires an implementationEvidence receipt, and PASS or FAIL require
 an evidence receipt; each receipt has a relative file and its SHA-256. A verified
 hash binds reported evidence bytes; it does not independently attest a Windows run.
 Native evidence bytes claimed by PaRuX and a peer anywhere in the cohort do not
-form an independent pair for those two providers.
+form an independent pair for those two providers. Reusing the same native
+receipt for distinct scenarios within one provider also withholds those pairs:
+schema v1 has no per-case binding inside a multi-case receipt. Individual
+operator-reported observations and reusable implementation evidence stay intact.
 Freeze the cohort SHA-256 before running the comparisons.
 """
 import argparse
+from collections import Counter
 import hashlib
 import json
 from pathlib import Path
@@ -185,16 +189,21 @@ def summarize(manifest, root):
                for p in providers if p != "parux"}
     # A receipt is not independent if both compared providers claim its bytes,
     # even under different scenario IDs or where the other provider is excluded.
-    native_receipts = {p: {cells[p][3] for _, cells in matrix.values() if cells[p][3] is not None}
+    native_receipts = {p: Counter(cells[p][3] for _, cells in matrix.values() if cells[p][3] is not None)
                        for p in providers}
-    shared_receipts = {p: native_receipts["parux"] & native_receipts[p] for p in overlap}
+    shared_receipts = {p: native_receipts["parux"].keys() & native_receipts[p].keys() for p in overlap}
+    reused_receipts = {p: {digest for digest, claims in receipts.items() if claims > 1}
+                        for p, receipts in native_receipts.items()}
 
     def shared_native_receipt(cells, provider):
         shared = shared_receipts[provider]
         return cells["parux"][3] in shared or cells[provider][3] in shared
 
+    def reused_native_receipt(cells, provider):
+        return cells["parux"][3] in reused_receipts["parux"] or cells[provider][3] in reused_receipts[provider]
+
     def native_pair(cells, provider):
-        if shared_native_receipt(cells, provider):
+        if shared_native_receipt(cells, provider) or reused_native_receipt(cells, provider):
             return "NOT RUN", "NOT RUN"  # Count only as unpaired; reported individual outcomes remain intact.
         return cells["parux"][1], cells[provider][1]
 
@@ -213,6 +222,8 @@ def summarize(manifest, root):
         "pairedNative": {p: {
             "total": paired_native_counts(native_pair(cells, p) for _, cells in rows),
             "sharedEvidenceCount": sum(shared_native_receipt(cells, p) for _, cells in rows),
+            # Reasons can overlap for the same unpaired row; never add the two counts.
+            "reusedEvidenceCount": sum(reused_native_receipt(cells, p) for _, cells in rows),
             "byArea": {area: paired_native_counts(native_pair(cells, p)
                                                   for seen, cells in rows if seen == area)
                        for area in areas}
