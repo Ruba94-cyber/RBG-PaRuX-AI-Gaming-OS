@@ -170,6 +170,9 @@ public sealed partial class ChatSession
                 : copyCaptionTo.HasValue
                 ? T("In a saved chat, use “Copy the caption from comic panel 2 to panel 3” without attachments or a skill.",
                     "In una chat salvata, usa «Copia la didascalia della vignetta 2 del fumetto nella vignetta 3» senza allegati o skill.")
+                : command.SwapOnlyImagePrompts
+                ? T("In a saved chat, use “Swap image descriptions for comic panels 1 and 3” without attachments or a skill.",
+                    "In una chat salvata, usa «Scambia le descrizioni delle vignette 1 e 3 del fumetto» senza allegati o skill.")
                 : swapWith.HasValue
                 ? T("In a saved chat, use “Swap comic panels 1 and 3” without attachments or a skill.",
                     "In una chat salvata, usa «Scambia le vignette 1 e 3 del fumetto» senza allegati o skill.")
@@ -195,7 +198,10 @@ public sealed partial class ChatSession
             : command.AppendPanel ? draft?.AppendPanel(command.Text, command.AppendImagePrompt)
             : command.RemovePanel ? draft?.RemovePanel(command.Count)
             : copyCaptionTo is { } copyTarget ? draft?.CopyPanelCaption(command.Count, copyTarget)
-            : swapWith is { } other ? draft?.SwapPanels(command.Count, other)
+            : swapWith is { } other
+            ? (command.SwapOnlyImagePrompts
+                ? draft?.SwapPanelImagePrompts(command.Count, other)
+                : draft?.SwapPanels(command.Count, other))
             : moveTo is { } position
             ? draft?.MovePanel(command.Count, position)
             : pairedImagePrompt is not null ? draft?.EditPanelText(command.Count, command.Text, pairedImagePrompt)
@@ -266,6 +272,9 @@ public sealed partial class ChatSession
             : copyCaptionTo is { } copiedTo
             ? T($"Copied only the caption from panel {command.Count} to panel {copiedTo}. The image descriptions and previous draft were kept. No image was reused or generated.",
                 $"È stata copiata solo la didascalia dalla vignetta {command.Count} alla vignetta {copiedTo}. Le descrizioni e la bozza precedente sono rimaste invariate. Nessuna immagine è stata riutilizzata o generata.")
+            : swapWith is { } descriptions && command.SwapOnlyImagePrompts
+            ? T($"Swapped only the image descriptions for panels {command.Count} and {descriptions}. Captions and the previous draft were kept. No image was moved or generated.",
+                $"Scambiate solo le descrizioni delle immagini delle vignette {command.Count} e {descriptions}. Le didascalie e la bozza precedente sono rimaste invariate. Nessuna immagine è stata spostata o generata.")
             : swapWith is { } swapped
             ? T($"Swapped text panels {command.Count} and {swapped} in a new draft. All other panel positions and images were kept.",
                 $"Vignette testuali {command.Count} e {swapped} scambiate in una nuova bozza. Le altre posizioni e le immagini sono rimaste invariate.")
@@ -296,6 +305,9 @@ public sealed partial class ChatSession
                 : copyCaptionTo is { } captionTarget
                 ? T($"Copy the caption from comic panel {command.Count} to panel {captionTarget}.",
                     $"Copia la didascalia della vignetta {command.Count} del fumetto nella vignetta {captionTarget}.")
+                : swapWith is { } descriptionTarget && command.SwapOnlyImagePrompts
+                ? T($"Swap image descriptions for comic panels {command.Count} and {descriptionTarget}.",
+                    $"Scambia le descrizioni delle vignette {command.Count} e {descriptionTarget} del fumetto.")
                 : swapWith is { } second
                 ? T($"Swap comic panels {command.Count} and {second}.",
                     $"Scambia le vignette {command.Count} e {second} del fumetto.")

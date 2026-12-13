@@ -199,6 +199,17 @@ public sealed record ComicStoryDraft(string Title, string Narrative, string Cont
         return this with { Panels = panels };
     }
 
+    /// <summary>Exchange exactly two distinct visual prompts while keeping the dialogue in place.</summary>
+    public ComicStoryDraft? SwapPanelImagePrompts(int first, int second)
+    {
+        if (!IsValid(Panels?.Length ?? 0) || first < 1 || first > Panels!.Length
+            || second < 1 || second > Panels.Length || first == second) return null;
+        var panels = Panels.ToArray();
+        panels[first - 1] = Panels[first - 1] with { ImagePrompt = Panels[second - 1].ImagePrompt };
+        panels[second - 1] = Panels[second - 1] with { ImagePrompt = Panels[first - 1].ImagePrompt };
+        return this with { Panels = panels };
+    }
+
     /// <summary>Reuse literal dialogue while keeping the destination's distinct visual prompt.</summary>
     public ComicStoryDraft? CopyPanelCaption(int source, int destination)
     {

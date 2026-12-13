@@ -6,7 +6,7 @@ using PaRuX.Contracts;
 
 namespace PaRuX.Services;
 
-internal sealed record ComicStoryCommand(string Text, int Count, bool Discuss, bool Valid, bool ReviseEnding = false, ComicPanelField EditPanelField = ComicPanelField.None, bool ReviseNarrative = false, int? MovePanelTo = null, bool RemovePanel = false, bool AppendPanel = false, string? AppendImagePrompt = null, ComicPanelRevision? PanelRevision = null, int? DiscussPanel = null, bool RestorePreviousDraft = false, bool RenameTitle = false, bool EditContinuity = false, int? InsertAfter = null, bool ReplaceNarrative = false, int? SwapPanelWith = null, int? InsertBefore = null, int? CopyCaptionTo = null)
+internal sealed record ComicStoryCommand(string Text, int Count, bool Discuss, bool Valid, bool ReviseEnding = false, ComicPanelField EditPanelField = ComicPanelField.None, bool ReviseNarrative = false, int? MovePanelTo = null, bool RemovePanel = false, bool AppendPanel = false, string? AppendImagePrompt = null, ComicPanelRevision? PanelRevision = null, int? DiscussPanel = null, bool RestorePreviousDraft = false, bool RenameTitle = false, bool EditContinuity = false, int? InsertAfter = null, bool ReplaceNarrative = false, int? SwapPanelWith = null, int? InsertBefore = null, int? CopyCaptionTo = null, bool SwapOnlyImagePrompts = false)
 {
     internal bool RevisesText => ReviseEnding || ReviseNarrative || PanelRevision is not null;
     internal bool EditsPanels => EditPanelField != ComicPanelField.None || MovePanelTo.HasValue || SwapPanelWith.HasValue || CopyCaptionTo.HasValue || RemovePanel || AppendPanel;
@@ -28,6 +28,10 @@ internal static class ComicStoryChat
 
     private static readonly Regex SwapPanels = new(
         @"\A(?:swap comic panels (?<first>[1-9][0-9]?) and (?<second>[1-9][0-9]?)|scambia le vignette (?<first>[1-9][0-9]?) e (?<second>[1-9][0-9]?) del fumetto)\.?\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
+    private static readonly Regex SwapImagePrompts = new(
+        @"\A(?:swap image descriptions for comic panels (?<first>[1-9][0-9]?) and (?<second>[1-9][0-9]?)|scambia le descrizioni delle vignette (?<first>[1-9][0-9]?) e (?<second>[1-9][0-9]?) del fumetto)\.?\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     private static readonly Regex CopyCaption = new(
@@ -156,16 +160,20 @@ internal static class ComicStoryChat
                 && to <= ComicStoryDraft.MaximumPanels && from != to, CopyCaptionTo: to);
         }
 
-        if (Starts("Swap comic panels ") || exact.Equals("Swap comic panels", StringComparison.OrdinalIgnoreCase)
+        const string swapDescriptions = "Swap image descriptions for comic panels";
+        bool swapOnlyImagePrompts = Starts(swapDescriptions + " ") ||
+            exact.Equals(swapDescriptions, StringComparison.OrdinalIgnoreCase) ||
+            (Starts("Scambia le descrizioni delle vignette ") && text.Contains(" del fumetto", StringComparison.OrdinalIgnoreCase));
+        if (swapOnlyImagePrompts || Starts("Swap comic panels ") || exact.Equals("Swap comic panels", StringComparison.OrdinalIgnoreCase)
             || (Starts("Scambia le vignette ") && text.Contains(" del fumetto", StringComparison.OrdinalIgnoreCase)))
         {
-            Match? pair = text.Length <= 96 ? SwapPanels.Match(text) : null;
+            Match? pair = text.Length <= (swapOnlyImagePrompts ? 128 : 96) ? (swapOnlyImagePrompts ? SwapImagePrompts : SwapPanels).Match(text) : null;
             if (pair?.Success != true)
-                return new(string.Empty, 0, false, false, SwapPanelWith: 0);
+                return new(string.Empty, 0, false, false, SwapPanelWith: 0, SwapOnlyImagePrompts: swapOnlyImagePrompts);
             int first = int.Parse(pair.Groups["first"].Value, CultureInfo.InvariantCulture);
             int second = int.Parse(pair.Groups["second"].Value, CultureInfo.InvariantCulture);
             return new(string.Empty, first, false, first <= ComicStoryDraft.MaximumPanels
-                && second <= ComicStoryDraft.MaximumPanels && first != second, SwapPanelWith: second);
+                && second <= ComicStoryDraft.MaximumPanels && first != second, SwapPanelWith: second, SwapOnlyImagePrompts: swapOnlyImagePrompts);
         }
 
         if (Starts("Move comic panel ") || (Starts("Sposta la vignetta ")
