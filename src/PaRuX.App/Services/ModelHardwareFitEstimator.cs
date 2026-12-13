@@ -162,9 +162,18 @@ namespace PaRuX.Services
             // proportional guess. The reserve stays: activation and compute buffers are not
             // derivable from the header, and pretending otherwise would swap one invented number
             // for another.
-            long runtimeBytes = kvBytes.HasValue
-                ? checked(modelFileBytes + kvBytes.Value + FixedRuntimeReserveBytes)
-                : checked((long)Math.Ceiling(modelFileBytes * WeightOverheadFactor) + FixedRuntimeReserveBytes);
+            long runtimeBytes;
+            try
+            {
+                runtimeBytes = kvBytes.HasValue
+                    ? checked(modelFileBytes + kvBytes.Value + FixedRuntimeReserveBytes)
+                    : checked((long)Math.Ceiling(modelFileBytes * WeightOverheadFactor) + FixedRuntimeReserveBytes);
+            }
+            catch (OverflowException)
+            {
+                return Unknown(modelFileBytes, "The model footprint exceeds the range this estimate can represent.");
+            }
+
             string basis = kvBytes.HasValue ? "measured-kv-cache" : "file-size-heuristic";
             long? reducedContextThatFits = null;
             List<GpuAdapterStatus> adapters = (hardware.GpuAdapters ?? new List<GpuAdapterStatus>())
@@ -180,7 +189,7 @@ namespace PaRuX.Services
             // the conservative budget. Available RAM already includes reclaimable memory;
             // it is not another reserve, and zero must not become an unknown sample.
             long? observedRamCap = hardware.RamAvailableBytes is long availableRam && availableRam >= 0
-                && availableRam < usableRam ? availableRam : null;
+                && availableRam <= usableRam ? availableRam : null;
             usableRam = observedRamCap ?? usableRam;
             bool sharedMemoryPrimary = accelerator is { AcceleratorEligible: true, SharedMemoryPrimary: true };
             List<GpuAdapterStatus> acceleratorAdapters = adapters;

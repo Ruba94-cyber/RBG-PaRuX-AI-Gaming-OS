@@ -27,6 +27,43 @@ public sealed class ModelHardwareFitEstimatorTests
         Assert.Equal(expectedBudgetGiB * GiB, estimate.UsableSystemRamBytes);
     }
 
+    [Theory]
+    [InlineData(0L, ModelHardwareFitTier.NotRecommended)]
+    [InlineData(null, ModelHardwareFitTier.Unknown)]
+    [InlineData(-1L, ModelHardwareFitTier.Unknown)]
+    public void Exhausted_available_ram_remains_known_without_a_reported_total(
+        long? observedBytes, ModelHardwareFitTier tier)
+    {
+        RuntimeManagerHardwareStatus hardware = Hardware(0);
+        hardware.RamAvailableBytes = observedBytes;
+
+        var estimate = ModelHardwareFitEstimator.Estimate(4 * GiB, hardware);
+
+        Assert.Equal(tier, estimate.Tier);
+        Assert.Equal(0, estimate.UsableSystemRamBytes);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void An_unrepresentable_runtime_footprint_returns_unknown_without_losing_the_size(bool exact)
+    {
+        var header = exact ? new PaRuX.Intelligence.GgufModelInfo
+        {
+            ContextLength = 4096,
+            BlockCount = 12,
+            EmbeddingLength = 120,
+            AttentionHeadCount = 12,
+            KeyValueHeadCount = 12
+        } : null;
+
+        var estimate = ModelHardwareFitEstimator.Estimate(long.MaxValue, Hardware(32, 16), header, 4096, "q8_0");
+
+        Assert.Equal(ModelHardwareFitTier.Unknown, estimate.Tier);
+        Assert.Equal(long.MaxValue, estimate.ModelFileBytes);
+        Assert.Contains("exceeds the range", estimate.Detail);
+    }
+
     [Fact]
     public void Low_live_ram_refuses_cpu_offload_without_reducing_dedicated_capacity()
     {
