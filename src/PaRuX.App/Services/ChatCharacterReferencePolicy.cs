@@ -125,6 +125,7 @@ internal static class ChatCharacterReferencePolicy
         if (TrySceneSwapFollowUp(trimmed) is { } swap) return (Story, swap);
         if (TryScenePromptFollowUp(trimmed) is { } scenePrompt) return (Story, scenePrompt);
         if (IsReopenStoryFollowUp(trimmed)) return (Story, "reopen");
+        if (TryStoryboardSceneRangeFollowUp(trimmed) is { } inspection) return (Story, inspection);
         if (IsStoryboardChecklistFollowUp(trimmed)) return (Story, "checklist");
         if (hasPin && TryExplicitStoryFollowUp(trimmed) is { } operation) return (Story, operation);
 
@@ -612,6 +613,38 @@ internal static class ChatCharacterReferencePolicy
         if (text.EndsWith('.')) text = text[..^1].TrimEnd();
         return text.Equals("reopen the character storyboard", StringComparison.OrdinalIgnoreCase)
             || text.Equals("riapri lo storyboard del personaggio", StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static bool IsStoryboardSceneRangeCommand(string command)
+    {
+        const string operation = "show-scenes";
+        return command.StartsWith(operation, StringComparison.OrdinalIgnoreCase)
+            && (command.Length == operation.Length || char.IsWhiteSpace(command[operation.Length]));
+    }
+
+    private static string? TryStoryboardSceneRangeFollowUp(string text)
+    {
+        const string english = "show storyboard scenes";
+        const string italian = "mostra le scene dalla";
+        int prefix = PrefixLength(text, english, italian);
+        if (prefix == 0 || (text.Length > prefix && !char.IsWhiteSpace(text[prefix]) && text[prefix] != '.'))
+            return null;
+        bool isItalian = prefix == italian.Length;
+        const string suffix = " dello storyboard";
+        if (text.EndsWith('?')) return null;
+        ReadOnlySpan<char> tail = text.AsSpan(prefix).TrimStart(' ');
+        // Do not claim ordinary prose about storyboard scenes.
+        if (!tail.IsEmpty && tail[0] != '.' && tail[0] is not ('+' or '-')
+            && !char.IsDigit(tail[0]) && !char.IsControl(tail[0]))
+            return null;
+        if (!IsBoundedLine(text, 96)) return "show-scenes";
+        if (text.EndsWith('.')) text = text[..^1].TrimEnd();
+        if (isItalian && !text.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)) return "show-scenes";
+        string argument = (isItalian ? text[prefix..^suffix.Length] : text[prefix..]).Trim();
+        string[] fields = argument.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        return fields.Length == 3 && fields[1].Equals(isItalian ? "alla" : "to", StringComparison.OrdinalIgnoreCase)
+            && TrySceneNumber(fields[0], out int first) && TrySceneNumber(fields[2], out int last) && first < last
+            ? FormattableString.Invariant($"show-scenes {first} {last}") : "show-scenes";
     }
 
     private static bool IsStoryboardChecklistFollowUp(string text)
@@ -1130,6 +1163,12 @@ internal static class ChatCharacterReferencePolicy
                 && IsBoundedLine(narration[1].Trim(), MaximumNarrationTextLength))
                 return new(command, narration[1].Trim(), scene);
             return new("invalid", string.Empty);
+        }
+        if (command == "show-scenes" && !input.Any(char.IsControl))
+        {
+            string[] range = value.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (range.Length == 2 && TrySceneNumber(range[0], out int first) && TrySceneNumber(range[1], out int last) && first < last)
+                return new(command, string.Empty, first, last);
         }
         if ((command is "show-scene" or "check-scene" or "assemble-narrated-except") && !input.Any(char.IsControl) && TrySceneNumber(value, out int sceneToShow))
             return new(command, string.Empty, sceneToShow);

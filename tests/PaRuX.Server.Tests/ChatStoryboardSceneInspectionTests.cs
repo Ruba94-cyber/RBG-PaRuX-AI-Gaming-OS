@@ -91,4 +91,63 @@ public sealed class ChatStoryboardSceneInspectionTests
         Assert.DoesNotContain("await ", inspect);
         Assert.DoesNotContain("AddCharacterMessage", inspect);
     }
+
+    [Theory]
+    [InlineData("Show storyboard scenes 2 to 4.", "show-scenes", 2, 4)]
+    [InlineData("Mostra le scene dalla 2 alla 4 dello storyboard.", "show-scenes", 2, 4)]
+    [InlineData("/character story show-scenes 1 12", "show-scenes", 1, 12)]
+    [InlineData("Show storyboard scenes 0 to 4", "invalid", 0, 0)]
+    [InlineData("Show storyboard scenes 2 to 13", "invalid", 0, 0)]
+    [InlineData("Show storyboard scenes 3 to 2", "invalid", 0, 0)]
+    [InlineData("Show storyboard scenes 2 to 2", "invalid", 0, 0)]
+    [InlineData("Show storyboard scenes 2", "invalid", 0, 0)]
+    [InlineData("Mostra le scene dalla 2 alla 4", "invalid", 0, 0)]
+    [InlineData("Mostra le scene dalla -2 alla 4 dello storyboard", "invalid", 0, 0)]
+    [InlineData("Show storyboard scenes 2\tto 4", "invalid", 0, 0)]
+    [InlineData("/character story show-scenes 2\t4", "invalid", 0, 0)]
+    public void Read_only_range_is_exact_and_stays_local_with_or_without_a_pin(
+        string input, string operation, int first, int last)
+    {
+        foreach (bool hasPin in new[] { false, true })
+        {
+            var (action, command) = ChatCharacterReferencePolicy.Parse(input, RouteKind.ChatNormal, hasPin);
+            Assert.Equal(ChatCharacterReferencePolicy.Story, action);
+            var parsed = ChatCharacterReferencePolicy.ParseStoryCommand(command);
+            Assert.Equal((operation, first, last), (parsed.Operation, parsed.Number, parsed.Destination));
+        }
+    }
+
+    [Theory]
+    [InlineData("Can you show storyboard scenes 2 to 4?")]
+    [InlineData("Show storyboard scenes 2 to 4?")]
+    [InlineData("Show storyboard scenes visually in a design critique")]
+    [InlineData("Mostra le scene dalla prospettiva del protagonista")]
+    public void Questions_and_prose_about_ranges_stay_ordinary_chat(string input) =>
+        Assert.Null(ChatCharacterReferencePolicy.Parse(input, RouteKind.ChatNormal, true).Action);
+
+    [Fact]
+    public void Desktop_keeps_range_review_local_and_read_only()
+    {
+        DirectoryInfo? directory = new(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "PaRuX.sln")))
+            directory = directory.Parent;
+        Assert.NotNull(directory);
+        string view = File.ReadAllText(Path.Combine(directory.FullName, "src", "PaRuX.App", "Services", "ChatSession.cs"));
+        int entry = view.IndexOf("&& ChatCharacterReferencePolicy.IsStoryboardSceneRangeCommand(character.Prompt)", StringComparison.Ordinal);
+        Assert.True(entry >= 0);
+        int next = view.IndexOf("const string narrationGain", entry, StringComparison.Ordinal);
+        Assert.Contains("Conversation.IsIncognito || hasAttachments || !string.IsNullOrEmpty(oneShotSkillId)", view[entry..next]);
+        Assert.Contains("return Task.CompletedTask;", view[entry..next]);
+        int begin = view.IndexOf("if (command.Operation == \"show-scenes\")", StringComparison.Ordinal);
+        Assert.True(begin >= 0);
+        int end = view.IndexOf("if (command.Operation == \"show-scene\")", begin, StringComparison.Ordinal);
+        Assert.True(end > begin);
+        string inspect = view[begin..end];
+        Assert.Contains("command.Destination > board.Scenes.Count", inspect);
+        Assert.Contains("DescribeStoryboardScene(board, board.Scenes[number - 1], number)", inspect);
+        Assert.Contains("RecordStoryNotice", inspect);
+        Assert.Contains("return;", inspect);
+        Assert.DoesNotContain("await ", inspect);
+        Assert.DoesNotContain("AddCharacterMessage", inspect);
+    }
 }
