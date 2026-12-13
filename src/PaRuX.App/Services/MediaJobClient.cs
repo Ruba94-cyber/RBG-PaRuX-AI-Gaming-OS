@@ -45,12 +45,13 @@ namespace PaRuX.Services
         }
 
         public async Task<MediaAsset> RunAsync(MediaJobRequest? request, IProgress<MediaJobStatus> progress, CancellationToken ct,
-            Action<string>? onJobCreated, string? existingJobId = null) =>
-            (await RunCoreAsync(request, progress, ct, onJobCreated, existingJobId).ConfigureAwait(false)).Asset;
+            Action<string>? onJobCreated, string? existingJobId = null, Action? verifyBeforeCreate = null) =>
+            (await RunCoreAsync(request, progress, ct, onJobCreated, existingJobId, verifyBeforeCreate: verifyBeforeCreate).ConfigureAwait(false)).Asset;
 
         private async Task<(MediaAsset Asset, MediaJobProvenance? Provenance)> RunCoreAsync(
             MediaJobRequest? request, IProgress<MediaJobStatus> progress, CancellationToken ct,
-            Action<string>? onJobCreated, string? existingJobId, string? expectedType = null)
+            Action<string>? onJobCreated, string? existingJobId, string? expectedType = null,
+            Action? verifyBeforeCreate = null)
         {
             if (existingJobId is not null && !MediaJobReceiptPolicy.IsJobId(existingJobId))
                 throw new LocalAiException("The saved media job identifier is unreadable.");
@@ -65,6 +66,8 @@ namespace PaRuX.Services
                     using var create = new HttpRequestMessage(HttpMethod.Post, root + "/api/v1/jobs");
                     create.Headers.Add("X-PaRuX-Token", server.Token);
                     create.Content = JsonContent.Create(request);
+                    verifyBeforeCreate?.Invoke();
+                    ct.ThrowIfCancellationRequested();
                     using HttpResponseMessage accepted = await Http.SendAsync(create, ct).ConfigureAwait(false);
                     MediaJobStatus? created = await accepted.Content.ReadFromJsonAsync<MediaJobStatus>(cancellationToken: ct).ConfigureAwait(false);
                     if (accepted.StatusCode == System.Net.HttpStatusCode.BadRequest

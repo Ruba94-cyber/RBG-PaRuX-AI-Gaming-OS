@@ -461,8 +461,22 @@ namespace PaRuX.Services
 
             RouteKind ordinaryRoute = RouterService.Classify(text);
             var character = ChatCharacterReferencePolicy.Parse(text, ordinaryRoute, ChatCharacterReferencePolicy.HasPin(Conversation));
+            if (Conversation.IsIncognito && character.Action == ChatCharacterReferencePolicy.AnimatePinnedReference)
+            {
+                RecordCharacterNotice(T("Pinned character references are unavailable in private chats. No video was started.",
+                    "I riferimenti fissati dei personaggi non sono disponibili nelle chat in incognito. Non è stato avviato alcun video."), error: true);
+                return Task.CompletedTask;
+            }
             if (!Conversation.IsIncognito && character.Action != null)
+            {
+                if (character.Action == ChatCharacterReferencePolicy.AnimatePinnedReference && !string.IsNullOrEmpty(oneShotSkillId))
+                {
+                    RecordCharacterNotice(T("Animate the pinned reference without a one-time skill.",
+                        "Anima il riferimento fissato senza una skill per questo invio."), error: true);
+                    return Task.CompletedTask;
+                }
                 return SendCharacterTurnAsync(character.Action, character.Prompt, attachments);
+            }
 
             RouteKind route = hasAttachments ? RouterService.ClassifyWithAttachment(text) : ordinaryRoute;
             if (RouterService.UsesPriorGeneratedImage(route) && !hasAttachments
@@ -590,6 +604,37 @@ namespace PaRuX.Services
                 }
                 AddCharacterMessage("user", ChatCharacterReferencePolicy.Clear, "/character clear");
                 RecordCharacterNotice(T("Character reference cleared in this chat.", "Riferimento del personaggio rimosso da questa chat."));
+                return;
+            }
+            if (action == ChatCharacterReferencePolicy.AnimatePinnedReference)
+            {
+                if (string.IsNullOrWhiteSpace(prompt) || input is { Count: > 0 })
+                {
+                    RecordCharacterNotice(T("Say Animate the pinned character reference: followed by the movement, without attachments.",
+                        "Scrivi Anima il riferimento fissato del personaggio: seguito dal movimento, senza allegati."), error: true);
+                    return;
+                }
+                var pinned = ChatCharacterReferencePolicy.ChoosePinnedVideoReference(owner, CharacterImageLimit);
+                if (pinned is null || !IsManagedCharacterImage(pinned.Image))
+                {
+                    RecordCharacterNotice(T("Pin a supported local PNG, JPEG or WebP character image in this chat first. No video was started.",
+                        "Fissa prima in questa chat un’immagine locale PNG, JPEG o WebP del personaggio. Non è stato avviato alcun video."), error: true);
+                    return;
+                }
+                // Older saved pins may not yet have a message ID. Assign one to
+                // this exact event, never reuse another event with the same digest.
+                string pinId = ConversationBranching.EnsureMessageId(pinned.Pin);
+                if (!LocalStoryboardRenderArchive.IsCanonicalId(pinId)
+                    || owner.Messages.Count(message => message.MessageId == pinId) != 1)
+                {
+                    RecordCharacterNotice(T("This pinned reference is ambiguous. Pin it again explicitly before animating.",
+                        "Il riferimento fissato è ambiguo. Fissalo di nuovo esplicitamente prima di animarlo."), error: true);
+                    return;
+                }
+                LastRoute = RouteKind.Video;
+                AddCharacterMessage("user", ChatCharacterReferencePolicy.Video, prompt, pinned.Image, pinned.Digest,
+                    storyLifecycleParentId: pinId);
+                await RunTurnAsync(RouteKind.Video, oneShotSkillId: null, forcedModelRoute: null);
                 return;
             }
             if (action == ChatCharacterReferencePolicy.Video)
@@ -1994,8 +2039,8 @@ namespace PaRuX.Services
         private void RecordCharacterPin(ChatAttachment image, string digest)
         {
             AddCharacterMessage("user", ChatCharacterReferencePolicy.Pin, "/character pin", image, digest);
-            RecordCharacterNotice(T("Character reference pinned for this chat. Use /character followed by a new scene, or ask to draw the same character. To animate the scene, use /character video followed by the movement. Use /character clear to remove it.",
-                "Riferimento fissato per questa chat. Usa /character seguito da una nuova scena, oppure chiedi di disegnare lo stesso personaggio. Per animare la scena, usa /character video seguito dal movimento. Per rimuoverlo, usa /character clear."));
+            RecordCharacterNotice(T("Character reference pinned for this chat. Use /character followed by a new scene, or ask to draw the same character. To animate the scene, use /character video followed by the movement. To animate the pinned image itself, say Animate the pinned character reference: followed by the movement. Use /character clear to remove it.",
+                "Riferimento fissato per questa chat. Usa /character seguito da una nuova scena, oppure chiedi di disegnare lo stesso personaggio. Per animare la scena, usa /character video seguito dal movimento. Per animare direttamente l’immagine fissata, scrivi Anima il riferimento fissato del personaggio: seguito dal movimento. Per rimuoverlo, usa /character clear."));
         }
 
         private void RecordCharacterNotice(string text, bool error = false)
@@ -2027,6 +2072,8 @@ namespace PaRuX.Services
                 or ChatCharacterReferencePolicy.StoryEdit or ChatCharacterReferencePolicy.StoryRemove
                 or ChatCharacterReferencePolicy.StoryRestore or ChatCharacterReferencePolicy.StoryMove
                 or ChatCharacterReferencePolicy.StoryUndoMove or ChatCharacterReferencePolicy.StoryUndoPromptEdit)
+                ConversationBranching.EnsureMessageId(message);
+            if (action == ChatCharacterReferencePolicy.Video && storyLifecycleParentId is not null)
                 ConversationBranching.EnsureMessageId(message);
             if (image != null) message.Attachments.Add(image);
             Conversation.Messages.Add(message);
@@ -2699,14 +2746,28 @@ namespace PaRuX.Services
                 reply.CharacterReferenceOwnerId = turnConversation.Id;
                 reply.CharacterStorySceneId = turnUser?.CharacterStorySceneId;
                 reply.CharacterStoryScopeId = turnUser?.CharacterStoryScopeId;
+                reply.CharacterStoryLifecycleParentId = turnUser?.CharacterStoryLifecycleParentId;
                 reply.MediaJobKind = "video";
             }
             Conversation.Messages.Add(reply);
+            bool pinsVideo = ChatCharacterReferencePolicy.HasPinnedVideoBinding(turnConversation, reply);
+            if (pinsVideo) ConversationBranching.EnsureMessageId(reply);
+            var pinnedSnapshot = pinsVideo ? ChatCharacterReferencePolicy.CapturePinnedVideo(turnConversation, reply, CharacterImageLimit) : null;
             Action<ChatMessage>? addedReply = MessageAdded;
             if (addedReply != null) addedReply(reply);
 
             var cts = storyCancellation.CanBeCanceled
                 ? CancellationTokenSource.CreateLinkedTokenSource(storyCancellation) : new CancellationTokenSource();
+            void RequireCurrentPinnedVideo()
+            {
+                if (!pinsVideo) return;
+                cts.Token.ThrowIfCancellationRequested();
+                if (!ReferenceEquals(turnConversation, Conversation))
+                    throw new OperationCanceledException(cts.Token);
+                if (pinnedSnapshot is null || pinnedSnapshot != ChatCharacterReferencePolicy.CapturePinnedVideo(turnConversation, reply, CharacterImageLimit))
+                    throw new LocalAiException(T("The selected character reference changed. The pinned-image video cannot continue.",
+                        "Il riferimento del personaggio selezionato è cambiato. Non è possibile proseguire con il video dall’immagine fissata."));
+            }
             _cts = cts;
             IsBusy = true;
             RaiseState();
@@ -2729,6 +2790,7 @@ namespace PaRuX.Services
                     RaiseState();
                 });
 
+                RequireCurrentPinnedVideo();
                 await PaRuXServerController.Current.EnsureRunningAsync(progress, cts.Token).ConfigureAwait(false);
 
                 Status = null;
@@ -2796,11 +2858,12 @@ namespace PaRuX.Services
                     AppSettings settings = SettingsStore.Current.Data;
                     string videoSourceBase64 = chainedVideoSourceBase64 ?? string.Empty;
                     bool characterVideo = reply.CharacterReferenceAction == ChatCharacterReferencePolicy.VideoRender;
+                    RequireCurrentPinnedVideo();
                     if (characterVideo)
                     {
                         if (!ReferenceEquals(turnConversation, Conversation))
                             throw new OperationCanceledException(cts.Token);
-                        ChatAttachment? scene = ChatCharacterReferencePolicy.SingleVideoStill(request.Attachments, CharacterImageLimit);
+                        ChatAttachment? scene = pinnedSnapshot?.CopySource() ?? ChatCharacterReferencePolicy.SingleVideoStill(request.Attachments, CharacterImageLimit);
                         if (request.CharacterReferenceAction != ChatCharacterReferencePolicy.Video
                             || !ChatCharacterReferencePolicy.IsOwnedBy(turnConversation, request)
                             || scene == null || !IsManagedCharacterImage(scene))
@@ -2815,7 +2878,7 @@ namespace PaRuX.Services
                         try
                         {
                             videoSourceBase64 = await ChatCharacterReferencePolicy.ReadSourceAsync(scene,
-                                request.CharacterReferenceDigest, CharacterImageLimit, cts.Token).ConfigureAwait(false);
+                                pinnedSnapshot?.Digest ?? request.CharacterReferenceDigest, CharacterImageLimit, cts.Token).ConfigureAwait(false);
                         }
                         catch (Exception ex) when (ex is IOException or ArgumentException or NotSupportedException or UnauthorizedAccessException)
                         {
@@ -2851,6 +2914,7 @@ namespace PaRuX.Services
                         Status = job.Stage + " · " + job.ProgressPercent + "%" + eta;
                         RaiseState();
                     });
+                    RequireCurrentPinnedVideo();
                     PaRuX.Contracts.MediaAsset video = await RunTrackedMediaJobAsync(reply, "video", chainedVideoSourceBase64 != null,
                         new PaRuX.Contracts.MediaJobRequest
                         {
@@ -2860,28 +2924,40 @@ namespace PaRuX.Services
                             Width = settings.GeneratedVideoWidth, Height = settings.GeneratedVideoHeight,
                             DurationSeconds = settings.GeneratedVideoDurationSeconds,
                             Fps = settings.GeneratedVideoFps, Steps = settings.GeneratedVideoSteps, Seed = -1
-                        }, mediaProgress, cts.Token).ConfigureAwait(false);
+                        }, mediaProgress, cts.Token, pinsVideo ? RequireCurrentPinnedVideo : null).ConfigureAwait(false);
+                    RequireCurrentPinnedVideo();
                     if (characterVideo && !ChatCharacterReferencePolicy.IsVideoOutput(video.MediaType))
                         throw new LocalAiException(T("The local engine did not return a video for this scene.",
                             "Il motore locale non ha restituito un video per questa scena."));
-                    byte[] bytes = Convert.FromBase64String(video.Base64Data);
-                    // Batch scenes use the managed destination required by their exact clip receipts.
-                    string outputFolder = storyCancellation.CanBeCanceled || string.IsNullOrWhiteSpace(settings.GeneratedVideosFolder)
-                        ? AppPaths.GeneratedVideosDir : settings.GeneratedVideosFolder;
-                    if (StorageQuotaService.IsManagedPath(outputFolder)) StorageQuotaService.EnsureCapacity(bytes.LongLength);
-                    Directory.CreateDirectory(outputFolder);
-                    string extension = video.MediaType == "video/webm" ? ".webm" : ".mp4";
-                    string path = Path.Combine(outputFolder, Guid.NewGuid().ToString("N") + extension);
-                    File.WriteAllBytes(path, bytes);
-                    if (characterVideo && reply.CharacterStorySceneId != null)
-                        reply.CharacterReferenceDigest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
-                    ChatMediaJobReconciler.ApplyCompleted(reply, new ChatAttachment
+                    if (pinsVideo)
                     {
-                        FileName = video.FileName, LocalPath = path,
-                        MediaType = video.MediaType, SizeBytes = bytes.LongLength
-                    }, reply.MediaJobId ?? Guid.NewGuid().ToString("N"), T("Generated locally · ", "Generato localmente · ") + video.Width + "×" + video.Height
-                        + " · " + video.DurationSeconds.ToString("0.0") + "s · " + video.Fps
-                        + " fps · " + video.Steps + " steps · seed " + video.Seed);
+                        ChatMediaJobReconciler.ApplyCompleted(reply,
+                            SaveMediaAsset(video, true, reply, RequireCurrentPinnedVideo),
+                            reply.MediaJobId ?? Guid.NewGuid().ToString("N"),
+                            T("Used the pinned image as the starting frame · ", "Immagine fissata usata come fotogramma iniziale · ")
+                            + DescribeAsset(video, video: true, edited: false));
+                    }
+                    else
+                    {
+                        byte[] bytes = Convert.FromBase64String(video.Base64Data);
+                        // Batch scenes use the managed destination required by their exact clip receipts.
+                        string outputFolder = storyCancellation.CanBeCanceled || string.IsNullOrWhiteSpace(settings.GeneratedVideosFolder)
+                            ? AppPaths.GeneratedVideosDir : settings.GeneratedVideosFolder;
+                        if (StorageQuotaService.IsManagedPath(outputFolder)) StorageQuotaService.EnsureCapacity(bytes.LongLength);
+                        Directory.CreateDirectory(outputFolder);
+                        string extension = video.MediaType == "video/webm" ? ".webm" : ".mp4";
+                        string path = Path.Combine(outputFolder, Guid.NewGuid().ToString("N") + extension);
+                        File.WriteAllBytes(path, bytes);
+                        if (characterVideo && reply.CharacterStorySceneId != null)
+                            reply.CharacterReferenceDigest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
+                        ChatMediaJobReconciler.ApplyCompleted(reply, new ChatAttachment
+                        {
+                            FileName = video.FileName, LocalPath = path,
+                            MediaType = video.MediaType, SizeBytes = bytes.LongLength
+                        }, reply.MediaJobId ?? Guid.NewGuid().ToString("N"), T("Generated locally · ", "Generato localmente · ") + video.Width + "×" + video.Height
+                            + " · " + video.DurationSeconds.ToString("0.0") + "s · " + video.Fps
+                            + " fps · " + video.Steps + " steps · seed " + video.Seed);
+                    }
                 }
                 else if (route == RouteKind.ImageEdit)
                 {

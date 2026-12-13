@@ -60,9 +60,10 @@ namespace PaRuX.Views
             visuals.MediaCancelled.Text = p.CancelledText ?? string.Empty;
             visuals.MediaCancelled.Visibility = p.CancelledText != null ? Visibility.Visible : Visibility.Collapsed;
             visuals.MediaRetry.Content = p.RetryLabel;
-            visuals.MediaRetry.Visibility = p.ShowRetry ? Visibility.Visible : Visibility.Collapsed;
-            if (p.ShowRetry) visuals.MediaRetry.IsEnabled = !ChatSession.Current.IsBusy;
-            visuals.MediaPanel.Visibility = p.ShowProgress || p.ShowRetry || p.CancelledText != null
+            bool showRetry = p.ShowRetry && message.MediaProgressStage != ChatCharacterReferencePolicy.UnconfirmedPinnedVideoStage;
+            visuals.MediaRetry.Visibility = showRetry ? Visibility.Visible : Visibility.Collapsed;
+            if (showRetry) visuals.MediaRetry.IsEnabled = !ChatSession.Current.IsBusy;
+            visuals.MediaPanel.Visibility = p.ShowProgress || showRetry || p.CancelledText != null
                 ? Visibility.Visible : Visibility.Collapsed;
         }
     }

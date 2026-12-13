@@ -18,7 +18,7 @@ namespace PaRuX.Services
         private ChatMessage? _retryingMediaReply;
 
         private async Task<MediaAsset> RunTrackedMediaJobAsync(ChatMessage reply, string kind, bool chainVideoPending,
-            MediaJobRequest request, IProgress<MediaJobStatus> progress, CancellationToken ct)
+            MediaJobRequest request, IProgress<MediaJobStatus> progress, CancellationToken ct, Action? verifyBeforeCreate = null)
         {
             ChatMediaJobReconciler.BeginStep(reply, kind, chainVideoPending);
             Persist();
@@ -33,7 +33,7 @@ namespace PaRuX.Services
                 {
                     ChatMediaJobReconciler.SetJobId(reply, id);
                     Persist();
-                }).ConfigureAwait(false);
+                }, verifyBeforeCreate: verifyBeforeCreate).ConfigureAwait(false);
             }
             catch (LocalAiException ex) when (reply.CharacterReferenceAction == ChatCharacterReferencePolicy.VideoRender
                 && string.IsNullOrEmpty(reply.MediaJobId))
@@ -43,15 +43,16 @@ namespace PaRuX.Services
             }
         }
 
-        private static ChatAttachment SaveMediaAsset(MediaAsset asset, bool video, ChatMessage? trackedReply = null)
+        private static ChatAttachment SaveMediaAsset(MediaAsset asset, bool video, ChatMessage? trackedReply = null,
+            Action? verifyPinnedVideo = null)
         {
             AppSettings settings = SettingsStore.Current.Data;
             byte[] bytes = !string.IsNullOrEmpty(asset.Base64Data)
                 ? Convert.FromBase64String(asset.Base64Data)
-                : !string.IsNullOrWhiteSpace(asset.FilePath) && File.Exists(asset.FilePath)
+                : verifyPinnedVideo is null && !string.IsNullOrWhiteSpace(asset.FilePath) && File.Exists(asset.FilePath)
                     ? File.ReadAllBytes(asset.FilePath)
                     : throw new LocalAiException("The media job returned no readable file.");
-            string folder = video
+            string folder = verifyPinnedVideo is not null ? AppPaths.GeneratedVideosDir : video
                 ? (string.IsNullOrWhiteSpace(settings.GeneratedVideosFolder) ? AppPaths.GeneratedVideosDir : settings.GeneratedVideosFolder)
                 : (string.IsNullOrWhiteSpace(settings.GeneratedImagesFolder) ? AppPaths.GeneratedImagesDir : settings.GeneratedImagesFolder);
             string extension = video ? (asset.MediaType == "video/webm" ? ".webm" : ".mp4")
@@ -59,7 +60,35 @@ namespace PaRuX.Services
             if (StorageQuotaService.IsManagedPath(folder)) StorageQuotaService.EnsureCapacity(bytes.LongLength);
             Directory.CreateDirectory(folder);
             string path = Path.Combine(folder, Guid.NewGuid().ToString("N") + extension);
-            File.WriteAllBytes(path, bytes);
+            if (verifyPinnedVideo is null) File.WriteAllBytes(path, bytes);
+            else
+            {
+                string partial = path + ".partial";
+                bool ownsCopy = false;
+                bool published = false;
+                try
+                {
+                    verifyPinnedVideo();
+                    using (var file = new FileStream(partial, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    {
+                        ownsCopy = true;
+                        file.Write(bytes);
+                    }
+                    verifyPinnedVideo();
+                    File.Move(partial, path, overwrite: false);
+                    published = true;
+                    verifyPinnedVideo();
+                }
+                catch
+                {
+                    if (ownsCopy)
+                    {
+                        try { File.Delete(published ? path : partial); }
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+                    }
+                    throw;
+                }
+            }
             if (trackedReply?.CharacterReferenceAction == ChatCharacterReferencePolicy.Render
                 || (trackedReply?.CharacterReferenceAction == ChatCharacterReferencePolicy.VideoRender
                     && trackedReply.CharacterStorySceneId != null))
@@ -83,19 +112,35 @@ namespace PaRuX.Services
         /// job state. Safe to call repeatedly: a reply already being followed is skipped.</summary>
         public void ReconcileMediaJobs(ChatMessage? activeReply = null)
         {
-            foreach (ChatMessage m in Conversation.Messages.Where(ChatMediaJobReconciler.NeedsReconcile).ToList())
+            Conversation owner = Conversation;
+            bool pinnedInterrupted = false;
+            foreach (ChatMessage m in owner.Messages.Where(ChatMediaJobReconciler.NeedsReconcile).ToList())
             {
-                if (!ChatCharacterReferencePolicy.CanRecoverMedia(Conversation, m)
-                    || ReferenceEquals(m, activeReply) || ReferenceEquals(m, _retryingMediaReply) || m.IsStreaming) continue;
+                if (!ReferenceEquals(owner, Conversation)) break;
+                if (ReferenceEquals(m, activeReply) || ReferenceEquals(m, _retryingMediaReply) || m.IsStreaming) continue;
+                if (!owner.IsIncognito && ChatCharacterReferencePolicy.IsOwnedBy(owner, m)
+                    && ChatCharacterReferencePolicy.HasPinnedVideoBinding(owner, m))
+                {
+                    // Core's ordinary video status does not return the exact input
+                    // receipt needed to re-adopt a pin-bound result after reopening.
+                    ChatMediaJobReconciler.ApplyFailure(m, T(
+                        "The pinned-image video could not be verified after reopening this chat. No result was attached or restarted.",
+                        "Non è stato possibile verificare il video dall’immagine fissata dopo la riapertura di questa chat. Nessun risultato è stato allegato né riavviato."));
+                    m.MediaProgressStage = ChatCharacterReferencePolicy.UnconfirmedPinnedVideoStage;
+                    pinnedInterrupted = true;
+                    NotifyMediaChanged(m);
+                    continue;
+                }
+                if (!ChatCharacterReferencePolicy.CanRecoverMedia(owner, m)) continue;
                 var cts = new CancellationTokenSource();
                 lock (_mediaGate)
                 {
                     if (_mediaAttached.ContainsKey(m)) { cts.Dispose(); continue; }
                     _mediaAttached[m] = cts;
                 }
-                Conversation owner = Conversation;
                 _ = Task.Run(() => ReattachAsync(owner, m, cts));
             }
+            if (pinnedInterrupted) PersistConversation(owner, localCheckpoint: false);
         }
 
         public bool IsMediaReattached(ChatMessage m)
@@ -199,11 +244,13 @@ namespace PaRuX.Services
             if (IsBusy) return;
             Conversation owner = Conversation;
             bool character = ChatCharacterReferencePolicy.IsLocalTurn(reply);
+            bool pinsVideo = ChatCharacterReferencePolicy.HasPinnedVideoBinding(owner, reply);
             if (!ChatCharacterReferencePolicy.CanRecoverMedia(owner, reply)) return;
             var (characterPlan, characterSource, digest) = character
                 ? ChatCharacterReferencePolicy.PlanRenderRetry(owner, reply, CharacterImageLimit) : default;
             ChatMediaRetryPlan? plan = character ? characterPlan : ChatMediaRetryPlanner.Plan(owner.Messages, reply);
             if (plan == null) return;
+            var pinnedSnapshot = pinsVideo ? ChatCharacterReferencePolicy.CapturePinnedVideo(owner, reply, CharacterImageLimit) : null;
 
             var cts = new CancellationTokenSource();
             _cts = cts;
@@ -211,11 +258,26 @@ namespace PaRuX.Services
             reply.IsStreaming = false;
             _retryingMediaReply = reply;
             RaiseState();
+            void RequirePinnedRetryScope()
+            {
+                if (!pinsVideo) return;
+                cts.Token.ThrowIfCancellationRequested();
+                if (!ReferenceEquals(owner, Conversation)) throw new OperationCanceledException(cts.Token);
+                if (pinnedSnapshot is null || pinnedSnapshot != ChatCharacterReferencePolicy.CapturePinnedVideo(owner, reply, CharacterImageLimit))
+                    throw new LocalAiException(T("The selected character reference changed; the video was not adopted.",
+                        "Il riferimento del personaggio selezionato è cambiato; il video non è stato adottato."));
+            }
             try
             {
+                RequirePinnedRetryScope();
                 string? sourceBase64 = null;
                 if (character)
                 {
+                    if (pinnedSnapshot is not null)
+                    {
+                        characterSource = pinnedSnapshot.CopySource();
+                        digest = pinnedSnapshot.Digest;
+                    }
                     if (characterSource == null || !IsManagedCharacterImage(characterSource))
                         throw new LocalAiException(T("The original character reference is no longer available.",
                             "Il riferimento originale del personaggio non è più disponibile."));
@@ -281,11 +343,13 @@ namespace PaRuX.Services
                             Width = settings.GeneratedVideoWidth, Height = settings.GeneratedVideoHeight,
                             DurationSeconds = settings.GeneratedVideoDurationSeconds,
                             Fps = settings.GeneratedVideoFps, Steps = settings.GeneratedVideoSteps, Seed = plan.Seed
-                        }, StatusProgress(reply), cts.Token).ConfigureAwait(false);
+                        }, StatusProgress(reply), cts.Token, pinsVideo ? RequirePinnedRetryScope : null).ConfigureAwait(false);
+                    RequirePinnedRetryScope();
                     if (character && !ChatCharacterReferencePolicy.IsVideoOutput(video.MediaType))
                         throw new LocalAiException(T("The local engine did not return a video for this scene.",
                             "Il motore locale non ha restituito un video per questa scena."));
-                    ChatMediaJobReconciler.ApplyCompleted(reply, SaveMediaAsset(video, true, reply),
+                    ChatMediaJobReconciler.ApplyCompleted(reply,
+                        SaveMediaAsset(video, true, reply, pinsVideo ? RequirePinnedRetryScope : null),
                         reply.MediaJobId ?? Guid.NewGuid().ToString("N"), DescribeAsset(video, true, false));
                 }
 

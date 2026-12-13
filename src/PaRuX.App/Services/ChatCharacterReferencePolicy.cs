@@ -25,6 +25,10 @@ internal static class ChatCharacterReferencePolicy
     internal const string Notice = "notice";
     internal const string Render = "render";
     internal const string Video = "video";
+    internal const string AnimatePinnedReference = "animate-pinned-reference";
+    internal const string AnimatePinnedEnglish = "Animate the pinned character reference";
+    internal const string AnimatePinnedItalian = "Anima il riferimento fissato del personaggio";
+    internal const string UnconfirmedPinnedVideoStage = "pinned-reference-video-restart-unconfirmed";
     internal const string VideoRender = "video-render";
     internal const string Story = "story";
     internal const string StoryStart = "story-start";
@@ -98,6 +102,7 @@ internal static class ChatCharacterReferencePolicy
         if (IsExplicitAttachmentPin(trimmed)) return (Pin, FirstAttachedPin);
         if (ParseNumberedAttachmentPin(trimmed) is { } numberedPin) return (Pin, numberedPin);
         if (ParseReferenceSetTurn(trimmed) is { } referenceTurn) return referenceTurn;
+        if (ParsePinnedVideo(trimmed) is { } motion) return (AnimatePinnedReference, motion);
         // An explicitly addressed scene is never a generic media prompt. The storyboard handler
         // refuses it in an unpinned chat instead of falling back to an unrelated image or video job.
         if (TryStoryboardMediaFollowUp(trimmed) is { } mediaOperation) return (Story, mediaOperation);
@@ -120,6 +125,19 @@ internal static class ChatCharacterReferencePolicy
 
         return ((ordinaryRoute is RouteKind.Image or RouteKind.ImageEdit) && SameCharacter.IsMatch(trimmed))
             || (hasPin && ShortCharacterEdit.IsMatch(trimmed)) ? (Edit, trimmed) : (null, trimmed);
+    }
+
+    private static string? ParsePinnedVideo(string text)
+    {
+        foreach (string prefix in new[] { AnimatePinnedEnglish, AnimatePinnedItalian })
+        {
+            if (text.Equals(prefix, StringComparison.OrdinalIgnoreCase)) return string.Empty;
+            if (text.Length <= prefix.Length || text[prefix.Length] != ':' ||
+                !text.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
+            string motion = text[(prefix.Length + 1)..].Trim();
+            return IsBoundedLine(motion, 1600) ? motion : string.Empty;
+        }
+        return null;
     }
 
     private static bool IsExplicitAttachmentPin(string text)
@@ -611,13 +629,85 @@ internal static class ChatCharacterReferencePolicy
         !IsLocalTurn(reply) || (reply.Role == "assistant" && IsOwnedBy(chat, reply)
             && ((reply.CharacterReferenceAction == Render && reply.MediaJobKind == "edit")
                 || (reply.CharacterReferenceAction == VideoRender && reply.MediaJobKind == "video"))
-            && !reply.MediaChainVideoPending && chat.Messages.Contains(reply));
+            && !reply.MediaChainVideoPending && chat.Messages.Contains(reply)
+            && (reply.CharacterReferenceAction != VideoRender || VideoReplyKeepsPinnedReference(chat, reply, MaximumBytes)));
+
+    internal sealed record PinnedVideoReference(ChatMessage Pin, ChatAttachment Image, string Digest);
+
+    internal static PinnedVideoReference? ChoosePinnedVideoReference(Conversation chat, long limit)
+    {
+        if (chat.IsIncognito || LastPin(chat) is not { } marker) return null;
+        var (image, digest) = ChooseEditSource(chat, null, limit);
+        if (!IsDigest(digest) || image is null || string.IsNullOrEmpty(image.Id)
+            || SingleVideoStill([image], limit) is null) return null;
+        return new(marker, image, digest!);
+    }
+
+    internal static bool MatchesPinnedVideoRequest(Conversation chat, ChatMessage request, long limit)
+    {
+        if (request.CharacterReferenceAction != Video || request.Role != "user" || !IsOwnedBy(chat, request)
+            || request.CharacterStorySceneId is not null || request.CharacterStoryScopeId is not null
+            || !LocalStoryboardRenderArchive.IsCanonicalId(request.CharacterStoryLifecycleParentId)
+            || ChoosePinnedVideoReference(chat, limit) is not { } current
+            || request.CharacterStoryLifecycleParentId != current.Pin.MessageId
+            || !string.Equals(request.CharacterReferenceDigest, current.Digest, StringComparison.OrdinalIgnoreCase)
+            || SingleVideoStill(request.Attachments, limit) is not { } image
+            || image.Id != current.Image.Id || image.LocalPath != current.Image.LocalPath
+            || image.MediaType != current.Image.MediaType || image.SizeBytes != current.Image.SizeBytes)
+            return false;
+        int pinIndex = chat.Messages.IndexOf(current.Pin);
+        return pinIndex >= 0 && chat.Messages.IndexOf(request) > pinIndex
+            && chat.Messages.Count(m => m.MessageId == current.Pin.MessageId) == 1;
+    }
+
+    internal static bool HasPinnedVideoBinding(Conversation chat, ChatMessage reply)
+    {
+        if (reply.CharacterReferenceAction != VideoRender) return false;
+        int position = chat.Messages.IndexOf(reply);
+        return reply.CharacterStoryLifecycleParentId is not null
+            || (position > 0 && chat.Messages[position - 1] is { CharacterReferenceAction: Video, CharacterStoryLifecycleParentId: not null });
+    }
+
+    internal static bool VideoReplyKeepsPinnedReference(Conversation chat, ChatMessage reply, long limit)
+    {
+        if (!HasPinnedVideoBinding(chat, reply)) return true;
+        int position = chat.Messages.IndexOf(reply);
+        ChatMessage? request = position > 0 ? chat.Messages[position - 1] : null;
+        return request is not null && reply.Role == "assistant" && reply.CharacterReferenceAction == VideoRender
+            && IsOwnedBy(chat, reply) && reply.CharacterStorySceneId is null && reply.CharacterStoryScopeId is null
+            && request.CharacterStoryLifecycleParentId == reply.CharacterStoryLifecycleParentId
+            && MatchesPinnedVideoRequest(chat, request, limit);
+    }
+
+    internal sealed record PinnedVideoSnapshot(Conversation Owner, ChatMessage Pin, ChatMessage Request, ChatMessage Reply,
+        string OwnerId, string? PinId, string? RequestId, string? ReplyId, int? SelectedIndex,
+        string SourceId, string SourcePath, string MediaType, long Size, string Digest)
+    {
+        internal ChatAttachment CopySource() => new()
+        {
+            Id = SourceId, LocalPath = SourcePath, MediaType = MediaType, SizeBytes = Size
+        };
+    }
+
+    internal static PinnedVideoSnapshot? CapturePinnedVideo(Conversation chat, ChatMessage reply, long limit)
+    {
+        if (!HasPinnedVideoBinding(chat, reply) || !VideoReplyKeepsPinnedReference(chat, reply, limit)
+            || ChoosePinnedVideoReference(chat, limit) is not { } current) return null;
+        int position = chat.Messages.IndexOf(reply);
+        if (position <= 0) return null;
+        ChatMessage request = chat.Messages[position - 1];
+        return new(chat, current.Pin, request, reply, chat.Id, current.Pin.MessageId, request.MessageId, reply.MessageId,
+            current.Pin.CharacterReferenceIndex, current.Image.Id, current.Image.LocalPath, current.Image.MediaType,
+            current.Image.SizeBytes, current.Digest);
+    }
 
     internal static (ChatMediaRetryPlan? Plan, ChatAttachment? Source, string? Digest) PlanRenderRetry(
         Conversation chat, ChatMessage reply, long limit)
     {
         bool video = reply.CharacterReferenceAction == VideoRender;
         if ((!video && reply.CharacterReferenceAction != Render) || !CanRecoverMedia(chat, reply)
+            || (video && (reply.MediaProgressStage == UnconfirmedPinnedVideoStage
+                || !VideoReplyKeepsPinnedReference(chat, reply, limit)))
             || reply.MediaJobState is not (ChatMediaJobReconciler.Failed or ChatMediaJobReconciler.Cancelled))
             return default;
 
