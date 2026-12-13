@@ -95,7 +95,7 @@ internal static partial class VulkanDeviceSelector
     internal static string Choose(IReadOnlyList<VulkanDevice> devices, GpuInventoryStatus? inventory) =>
         Select(devices, inventory).Device ?? DefaultDevice;
 
-    private sealed record Ranked(VulkanDevice Device, bool Integrated, long DedicatedMib);
+    private sealed record Ranked(VulkanDevice Device, bool Integrated, long DedicatedMib, bool Matched);
 
     /// <summary>
     /// Chooses the llama.cpp device. Precedence: an explicit user device; then, among devices that pass the health probe and
@@ -141,7 +141,8 @@ internal static partial class VulkanDeviceSelector
             .ThenByDescending(r => FreeOrTotal(r.Device))
             .ThenBy(r => r.Device.Index)
             .First();
-        string reason = best.Device.Id + " (" + best.Device.Name + ", " + (best.Integrated ? "integrated" : "discrete") + ") chosen from "
+        string memoryClass = !best.Matched ? "adapter memory class unconfirmed" : best.Integrated ? "integrated" : "discrete";
+        string reason = best.Device.Id + " (" + best.Device.Name + ", " + memoryClass + ") chosen from "
             + string.Join(", ", ranked.Select(r => r.Device.Id + " " + r.Device.Name))
             + (noneFits ? "; no device reports enough free memory for the model, so the best device is used and layers are fitted" : "")
             + (healthy.Count < ranked.Count ? "; devices that failed the health probe were skipped" : "") + ".";
@@ -181,30 +182,98 @@ internal static partial class VulkanDeviceSelector
 
     private static List<Ranked> Rank(IReadOnlyList<VulkanDevice> devices, GpuInventoryStatus inventory)
     {
-        List<GpuAdapterStatus> adapters = inventory.Adapters.Where(a => !a.IsSoftware && !string.IsNullOrWhiteSpace(a.Name)).ToList();
+        const int maxRows = 64;
+        if (devices.Count > maxRows || inventory.Adapters.Count > maxRows)
+            return devices.Select(d => new Ranked(d, Integrated: true, DedicatedMib: 0, Matched: false)).ToList();
+
+        var allDeviceRows = devices.Select(d => (Device: d, Label: Plain(d.Name))).ToArray();
+        var deviceRows = allDeviceRows.GroupBy(row => row.Device.Index)
+            .Where(group => group.Count() == 1)
+            .Select(group => group.Single()).ToArray();
+        var adapterRows = inventory.Adapters
+            .Where(a => a is { IsSoftware: false } && !string.IsNullOrWhiteSpace(a.Name))
+            .Select(a => (Adapter: a, Label: Plain(a.Name))).ToArray();
+        var deviceLabels = allDeviceRows.Select(row => row.Label).ToHashSet(StringComparer.Ordinal);
+        var adapterLabels = adapterRows.Select(row => row.Label).ToHashSet(StringComparer.Ordinal);
+        var unconfirmedDedicatedLabels = adapterRows.Where(row => !HasDedicatedObservation(row.Adapter))
+            .Select(row => row.Label).ToHashSet(StringComparer.Ordinal);
+        var mixedVendorLabels = adapterRows.Where(row => row.Adapter.VendorId != 0)
+            .GroupBy(row => row.Label, StringComparer.Ordinal)
+            .Where(group => group.Select(row => row.Adapter.VendorId).Distinct().Skip(1).Any())
+            .Select(group => group.Key).ToHashSet(StringComparer.Ordinal);
         var matched = new Dictionary<int, GpuAdapterStatus>();
         var used = new HashSet<GpuAdapterStatus>();
-        foreach (VulkanDevice d in devices)
+
+        static bool ExactName(string first, string second) => first.Length > 0 && first == second;
+        static uint VendorHint(string label) => label switch
         {
-            GpuAdapterStatus? a = adapters.FirstOrDefault(x => !used.Contains(x) && NamesMatch(d.Name, x.Name));
-            if (a != null) { matched[d.Index] = a; used.Add(a); }
-        }
-        // No name matched: the device whose memory is closest to a still-unmatched adapter's dedicated memory (within 15%) is the same card.
-        foreach (GpuAdapterStatus a in adapters.Where(x => !used.Contains(x) && x.DedicatedVideoMemoryBytes > 0))
-        {
-            long wanted = a.DedicatedVideoMemoryBytes / (1024 * 1024);
-            VulkanDevice? close = devices
-                .Where(d => !matched.ContainsKey(d.Index) && d.TotalMib > 0 && Math.Abs(d.TotalMib - wanted) <= wanted * 0.15)
-                .OrderBy(d => Math.Abs(d.TotalMib - wanted)).Cast<VulkanDevice?>().FirstOrDefault();
-            if (close is { } c) { matched[c.Index] = a; used.Add(a); }
-        }
+            _ when label.StartsWith("amd", StringComparison.Ordinal) || label.StartsWith("radeon", StringComparison.Ordinal) => 0x1002,
+            _ when label.StartsWith("intel", StringComparison.Ordinal) => 0x8086,
+            _ when label.StartsWith("nvidia", StringComparison.Ordinal) || label.StartsWith("geforce", StringComparison.Ordinal) => 0x10DE,
+            _ => 0
+        };
+        static bool HasDedicatedObservation(GpuAdapterStatus adapter) =>
+            adapter.DedicatedVideoMemoryBytes > IntegratedDedicatedCeilingBytes && !GpuMemoryTopology.IsSharedMemoryPrimary(adapter);
+        static bool ExactDedicatedMib(VulkanDevice device, GpuAdapterStatus adapter) =>
+            device.TotalMib > 0 && device.TotalMib == adapter.DedicatedVideoMemoryBytes / (1024L * 1024L);
+
+        // Reserve exact names before considering aliases. A bare "RX 7600"
+        // must not take the "RX 7600 XT" device just because it was listed first.
+        MatchMutuallyUnique((d, a) => ExactName(d.Label, a.Label));
+
+        // Identical labels can describe different VRAM variants. Only an exact
+        // dedicated-memory observation from both views can disambiguate them.
+        // A shared aperture may equal a different GPU's dedicated capacity;
+        // never infer that equality within a mixed or unconfirmed memory group.
+        MatchMutuallyUnique((d, a) => ExactName(d.Label, a.Label) && !mixedVendorLabels.Contains(d.Label)
+            && !unconfirmedDedicatedLabels.Contains(d.Label) && ExactDedicatedMib(d.Device, a.Adapter));
+
+        // Unresolved exact labels must not fall through to a weaker, different
+        // match. Preserve unambiguous aliases when neither side has an exact label.
+        MatchMutuallyUnique((d, a) => NamesMatch(d.Label, a.Label)
+            && !adapterLabels.Contains(d.Label) && !deviceLabels.Contains(a.Label));
+
+        // Unrelated labels are never paired by capacity alone. The fallback can
+        // still rank Vulkan's own memory observations without claiming discrete VRAM.
+
         return devices.Select(d =>
         {
-            matched.TryGetValue(d.Index, out GpuAdapterStatus? a);
-            // An unmatched device has no known dedicated memory; it ranks as integrated so a known discrete card always wins.
-            bool integrated = a == null || a.DedicatedVideoMemoryBytes < IntegratedDedicatedCeilingBytes;
-            return new Ranked(d, integrated, a == null ? 0 : a.DedicatedVideoMemoryBytes / (1024 * 1024));
+            if (!matched.TryGetValue(d.Index, out GpuAdapterStatus? a))
+                return new Ranked(d, Integrated: true, DedicatedMib: 0, Matched: false);
+            bool sharedMemory = GpuMemoryTopology.IsSharedMemoryPrimary(a);
+            if (a.DedicatedVideoMemoryBytes <= 0 && !sharedMemory)
+                return new Ranked(d, Integrated: true, DedicatedMib: 0, Matched: false);
+            bool integrated = a.DedicatedVideoMemoryBytes < IntegratedDedicatedCeilingBytes || sharedMemory;
+            return new Ranked(d, integrated, integrated ? 0 : a.DedicatedVideoMemoryBytes / (1024L * 1024L), Matched: true);
         }).ToList();
+
+        void MatchMutuallyUnique(Func<(VulkanDevice Device, string Label), (GpuAdapterStatus Adapter, string Label), bool> matches)
+        {
+            var possible = new Dictionary<int, GpuAdapterStatus>();
+            var observations = new Dictionary<GpuAdapterStatus, int>();
+            foreach (var device in deviceRows)
+            {
+                if (matched.ContainsKey(device.Device.Index)) continue;
+                GpuAdapterStatus? candidate = null;
+                int count = 0;
+                uint vendorHint = VendorHint(device.Label);
+                foreach (var adapter in adapterRows)
+                {
+                    if (used.Contains(adapter.Adapter) || (vendorHint != 0 && adapter.Adapter.VendorId != 0
+                        && vendorHint != adapter.Adapter.VendorId) || !matches(device, adapter)) continue;
+                    observations[adapter.Adapter] = observations.GetValueOrDefault(adapter.Adapter) + 1;
+                    candidate = adapter.Adapter;
+                    count++;
+                }
+                if (count == 1) possible.Add(device.Device.Index, candidate!);
+            }
+            foreach (var (index, adapter) in possible)
+            {
+                if (observations[adapter] != 1) continue;
+                matched.Add(index, adapter);
+                used.Add(adapter);
+            }
+        }
     }
 
     /// <summary>Windows names carry trademark marks the Vulkan driver omits ("Radeon(TM) RX 7900" vs "Radeon RX 7900"), so both are
@@ -217,11 +286,8 @@ internal static partial class VulkanDeviceSelector
         return sb.ToString();
     }
 
-    private static bool NamesMatch(string vulkanName, string adapterName)
-    {
-        string a = Plain(vulkanName), b = Plain(adapterName);
-        return a.Length > 0 && b.Length > 0 && (a.Contains(b, StringComparison.Ordinal) || b.Contains(a, StringComparison.Ordinal));
-    }
+    private static bool NamesMatch(string a, string b) =>
+        a.Length > 0 && b.Length > 0 && (a.Contains(b, StringComparison.Ordinal) || b.Contains(a, StringComparison.Ordinal));
 
     // The listing (names, indices and the free memory the driver reports) is trusted for a short time only: free memory changes with every
     // game or app, and a removed eGPU or an upgraded runtime must not leave a stale --device VulkanN. The key includes the runtime file's

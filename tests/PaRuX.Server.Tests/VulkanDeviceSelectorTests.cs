@@ -62,13 +62,18 @@ public sealed class VulkanDeviceSelectorTests
         Assert.Equal("Vulkan1", VulkanDeviceSelector.Choose(devices, inventory));
     }
 
-    [Fact]
-    public void When_no_name_matches_the_device_with_the_same_memory_is_chosen()
+    [Theory]
+    [InlineData(16193)]
+    [InlineData(16384)]
+    public void Unrelated_labels_cannot_certify_a_discrete_card_from_nearby_or_equal_memory(int totalMib)
     {
         var devices = VulkanDeviceSelector.ParseDevices(
             "  Vulkan0: Foo iGPU (19359 MiB, 18391 MiB free)\r\n" +
-            "  Vulkan1: Bar discrete (16193 MiB, 15424 MiB free)\r\n");
-        Assert.Equal("Vulkan1", VulkanDeviceSelector.Choose(devices, Inventory(("Unrelated Name", 16L << 30))));
+            $"  Vulkan1: Bar discrete ({totalMib} MiB, 15424 MiB free)\r\n");
+        var choice = VulkanDeviceSelector.Select(devices, Inventory(("Unrelated Name", 16L << 30)));
+        Assert.Equal("Vulkan0", choice.Device);
+        Assert.False(choice.Discrete);
+        Assert.Contains("adapter memory class unconfirmed", choice.Reason);
     }
 
     [Fact]
