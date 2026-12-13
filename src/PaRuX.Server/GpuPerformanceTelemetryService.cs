@@ -55,13 +55,22 @@ public sealed class GpuPerformanceTelemetryService
         bool hasComputeCapability,
         DateTime sampledUtc)
     {
-        var rows = new List<GpuPerformanceTelemetryDto>();
+        // An index identifies one row within a single tool snapshot. Reserve it
+        // even for malformed rows so a second row cannot make a conflicting
+        // observation look unique. A third row cannot rehabilitate the index.
+        var rows = new Dictionary<int, GpuPerformanceTelemetryDto?>();
+        int expected = hasComputeCapability ? 10 : 9;
         foreach (string raw in output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
             string[] columns = raw.Split(',').Select(value => value.Trim()).ToArray();
-            int expected = hasComputeCapability ? 10 : 9;
-            if (columns.Length != expected || string.IsNullOrWhiteSpace(columns[1])
-                || !int.TryParse(columns[0], NumberStyles.None, CultureInfo.InvariantCulture, out int index))
+            if (!int.TryParse(columns[0], NumberStyles.None, CultureInfo.InvariantCulture, out int index))
+                continue;
+            if (!rows.TryAdd(index, null))
+            {
+                rows[index] = null;
+                continue;
+            }
+            if (columns.Length != expected || string.IsNullOrWhiteSpace(columns[1]))
                 continue;
 
             // Reserved VRAM and rounding mean used plus free need not equal total.
@@ -70,7 +79,7 @@ public sealed class GpuPerformanceTelemetryService
             int? used = ParseMemoryCounter(columns[3], total);
             int? free = ParseMemoryCounter(columns[4], total);
 
-            rows.Add(new GpuPerformanceTelemetryDto
+            rows[index] = new GpuPerformanceTelemetryDto
             {
                 Index = index,
                 Name = columns[1],
@@ -83,9 +92,9 @@ public sealed class GpuPerformanceTelemetryService
                 SmClockMhz = ParseInt(columns[8]),
                 ComputeCapability = hasComputeCapability ? ParseDouble(columns[9]) : null,
                 SampledUtc = sampledUtc
-            });
+            };
         }
-        return rows.OrderBy(row => row.Index).ToList();
+        return rows.Values.OfType<GpuPerformanceTelemetryDto>().OrderBy(row => row.Index).ToList();
     }
 
     /// <summary>
