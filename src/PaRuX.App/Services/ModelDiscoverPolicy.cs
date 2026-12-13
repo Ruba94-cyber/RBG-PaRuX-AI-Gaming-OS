@@ -85,8 +85,12 @@ public sealed record DiscoverSpeedObservation(string CandidateKey, double? Decod
 
 public sealed record DiscoverSpeedRead(string Status, DiscoverSpeedObservation? Observation = null);
 
-internal sealed record DiscoverMeasuredReviewReceipt(DiscoverSpeedTarget Target, string EvaluationJobId,
-    DateTime? EvaluationCompletedUtc);
+internal sealed record DiscoverMeasuredReviewReceipt(DiscoverSpeedTarget Target, string? EvaluationJobId,
+    DateTime? EvaluationCompletedUtc)
+{
+    internal GeneralChatCandidateReview? PinnedObservation { get; init; }
+    internal string? EvaluationStatus { get; init; }
+}
 
 /// <summary>Local owner-review identities observed when the shortlisted measurements were requested.
 /// This receipt cannot refresh Core evidence or authorize any model action.</summary>
@@ -124,7 +128,7 @@ internal sealed class DiscoverMeasuredShortlistScope
     private DiscoverMeasuredShortlistScope(DiscoverMeasuredReviewReceipt[] reviewed) => _reviewed = reviewed;
 
     internal static DiscoverMeasuredShortlistScope? Capture(IReadOnlyList<DiscoverSpeedTarget> target,
-        Func<string, DiscoverMeasuredReviewReceipt?> read)
+        Func<string, DiscoverMeasuredReviewReceipt?> read, bool allowWithoutJob = false)
     {
         if (target.Count is < 1 or > 2 || (target.Count == 2
             && (target[0].CandidateKey == target[1].CandidateKey || !AreDistinctFiles(target[0], target[1]))))
@@ -134,7 +138,7 @@ internal sealed class DiscoverMeasuredShortlistScope
         {
             DiscoverSpeedTarget expected = target[index];
             if (read(expected.CandidateKey) is not { } current || current.Target != expected
-                || string.IsNullOrEmpty(current.EvaluationJobId))
+                || (allowWithoutJob ? current.PinnedObservation?.File != expected : string.IsNullOrEmpty(current.EvaluationJobId)))
                 return null;
             receipts[index] = current;
         }
@@ -446,7 +450,12 @@ public static class ModelDiscoverPolicy
         string unavailable = Text(" Comparable verified evidence is unavailable.", " Non sono disponibili prove verificate comparabili.");
         string reason = response.ReasonCode switch
         {
-            "active_reference_unavailable" => Text(" The active model has no matching evidence.", " Il modello attivo non ha prove corrispondenti."),
+            "active_reference_unavailable" => Text(" There is no verified active comparison reference.",
+                " Non c’è un riferimento attivo verificato per il confronto."),
+            "policy_not_configured" => Text(" No explicit comparison policy is configured.",
+                " Non sono configurati criteri espliciti di confronto."),
+            "comparison_core_changed" => Text(" The local Core that supplied the reviewed inventory changed. Refresh Model Hub before trying again.",
+                " Il Core locale che ha fornito l’inventario esaminato è cambiato. Aggiorna il Centro modelli prima di riprovare."),
             "quality_insufficient_runs" => Text(" The comparison lacks enough matching quality runs.",
                 " Il confronto non dispone di abbastanza prove di qualità comparabili."),
             "performance_evidence_incomplete_or_incomparable" => Text(" The comparison lacks a complete comparable performance result.",
@@ -494,7 +503,13 @@ public static class ModelDiscoverPolicy
             string? recovery = appropriateSide
                 ? ComparisonEvidenceRecoveryText(response.ReasonCode, response.EvidenceRecovery, affected?.ManagedFileName, italian)
                 : null;
-            return noWinner + (recovery is null ? reason : " " + recovery) + noChange;
+            string guidance = response is { ReasonCode: "active_reference_unavailable" or "policy_not_configured",
+                    VerifiedUtc: null, WorkloadId: null, WorkloadVersion: null, EvidenceRecovery: null,
+                    EvidenceRecoveryChallengerKey: null }
+                ? Text(" To check one installed file separately, open its Discover card and choose Check measured speed.",
+                    " Per verificare separatamente un file installato, apri la scheda in Scopri e scegli Verifica velocità misurata.")
+                : string.Empty;
+            return noWinner + (recovery is null ? reason : " " + recovery) + guidance + noChange;
         }
         if (response.Disposition is not ("NoWinner" or "ReviewOnly") || response.Items is not { } rows
             || rows.Count != challengers.Count + 1

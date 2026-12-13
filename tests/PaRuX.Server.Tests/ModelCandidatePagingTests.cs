@@ -107,7 +107,80 @@ public sealed class ModelCandidatePagingTests
         Assert.Contains("options.SelectedItem = choiceInvalidated ? null : noSecond", view);
         Assert.Contains("if (await dialog.ShowAsync() != ContentDialogResult.Primary || !isCurrent()) return null", view);
         Assert.Contains("scope?.MatchesCurrent(ReadMeasuredShortlistReceipt) == true", view);
-        Assert.Contains("ReadMeasuredShortlistAsync(requests, ct, trendingShortlist)", view);
+        Assert.Contains("ReadMeasuredShortlistAsync(requests, reviewedCore, ct, trendingShortlist)", view);
+    }
+
+    [Fact]
+    public void Shortlist_uses_only_the_reviewed_running_core_and_never_dispatches_a_fallback_speed_read()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        var app = Path.Combine(root.FullName, "src", "PaRuX.App");
+        string view = File.ReadAllText(Path.Combine(app, "Views", "ModelHubView.cs"));
+        int viewStart = view.IndexOf("private async Task CompareCandidateUtilityAsync(", StringComparison.Ordinal);
+        Assert.True(viewStart >= 0);
+        int viewEnd = view.IndexOf("#if DEBUG", viewStart, StringComparison.Ordinal);
+        Assert.True(viewEnd > viewStart);
+        string review = view[viewStart..viewEnd];
+        Assert.Contains("TryGetShortlistInventoryPeer() == reviewedCore", review);
+        Assert.Contains("ReadMeasuredShortlistAsync(requests, reviewedCore, ct, trendingShortlist)", review);
+        Assert.DoesNotContain("ReadVerifiedCandidateSpeedAsync", review);
+
+        string client = File.ReadAllText(Path.Combine(app, "Services", "ModelDownloadClient.cs"));
+        int start = client.IndexOf("internal async Task<CandidateMeasuredShortlistRead> ReadMeasuredShortlistAsync", StringComparison.Ordinal);
+        Assert.True(start >= 0);
+        int end = client.IndexOf("ReadRunningCandidateRecommendationStatusAsync", start, StringComparison.Ordinal);
+        Assert.True(end > start);
+        string read = client[start..end];
+        int before = read.IndexOf("TryReadReviewedCoreIdentity() != reviewedCore", StringComparison.Ordinal);
+        int send = read.IndexOf("MediaCheckpointsClient.SendReviewedAsync", StringComparison.Ordinal);
+        int after = read.IndexOf("TryReadReviewedCoreIdentity() == reviewedCore", StringComparison.Ordinal);
+        Assert.True(before >= 0 && send > before && after > send);
+        Assert.Contains("maximumResponseBytes: 16 * 1024", read);
+        Assert.DoesNotContain("EnsureRunningAsync", read);
+        Assert.DoesNotContain("verified-speed", read);
+    }
+
+    [Theory]
+    [InlineData("active_reference_unavailable", true)]
+    [InlineData("policy_not_configured", true)]
+    [InlineData("comparison_core_changed", false)]
+    [InlineData("quality_insufficient_runs", false)]
+    public void Typed_no_winner_never_invents_speed_and_limits_separate_check_guidance(string reason, bool guidance)
+    {
+        var exact = new CandidateUtilityComparisonRequest(new string('e', 64), "model.gguf")
+        {
+            ReviewedPublisherSha256 = new string('f', 64), ReviewedPublisherSizeBytes = 512
+        };
+        var refusal = new CandidateMeasuredShortlistRead("NoWinner", reason, [], null, null, null, null);
+        string text = ModelDiscoverPolicy.MeasuredShortlistText(refusal, [exact], DateTimeOffset.UtcNow, false);
+        Assert.StartsWith("No winner.", text);
+        Assert.DoesNotContain("tok/s", text);
+        Assert.Equal(guidance, text.Contains("choose Check measured speed", StringComparison.Ordinal));
+        var inconsistent = refusal with { ReviewCandidateKey = exact.CandidateKey };
+        Assert.DoesNotContain("Check measured speed",
+            ModelDiscoverPolicy.MeasuredShortlistText(inconsistent, [exact], DateTimeOffset.UtcNow, false));
+    }
+
+    [Fact]
+    public void Read_only_shortlist_without_a_job_still_requires_a_current_exact_publisher_observation()
+    {
+        DateTime observed = new(2026, 12, 12, 12, 0, 0, DateTimeKind.Utc);
+        var target = new DiscoverSpeedTarget(new string('e', 64), new("model.gguf", @"C:\managed\model.gguf", 512, observed),
+            "publisher/model", new string('a', 40), "models/model.gguf", "synthetic", new string('f', 64));
+        var pin = new GeneralChatCandidateReview(target, observed, "apache-2.0", "verified", "apache-2.0",
+            observed, false, false, null);
+        var current = new DiscoverMeasuredReviewReceipt(target, null, null) { PinnedObservation = pin };
+        DiscoverMeasuredReviewReceipt Read(string _) => current;
+        Assert.Null(DiscoverMeasuredShortlistScope.Capture([target], Read));
+        var prepared = Assert.IsType<DiscoverMeasuredShortlistScope>(
+            DiscoverMeasuredShortlistScope.Capture([target], Read, allowWithoutJob: true));
+        Assert.True(prepared.MatchesCurrent(Read));
+        current = current with { PinnedObservation = pin with { CandidateObservedUtc = observed.AddTicks(1) } };
+        Assert.False(prepared.MatchesCurrent(Read));
+        current = current with { PinnedObservation = null };
+        Assert.Null(DiscoverMeasuredShortlistScope.Capture([target], Read, allowWithoutJob: true));
     }
 
     private static ModelDiscoveryCandidate[] Rows(int count) =>

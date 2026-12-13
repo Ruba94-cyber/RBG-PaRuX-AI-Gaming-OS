@@ -138,7 +138,7 @@ namespace PaRuX.Views
 #endif
         private readonly Dictionary<string, long> _candidateUtilityCompareInFlight = new Dictionary<string, long>(StringComparer.Ordinal);
         private readonly Dictionary<string, DiscoverSpeedTarget> _candidateUtilityPairTargets = new(StringComparer.Ordinal);
-        private readonly Dictionary<string, DiscoverMeasuredShortlistScope> _candidateMeasuredShortlistScopes = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, (DiscoverMeasuredShortlistScope Scope, WorkflowQueueIdentity Peer)> _candidateMeasuredShortlistScopes = new(StringComparer.Ordinal);
         private readonly Dictionary<string, string> _candidateUtilityResultMessages = new Dictionary<string, string>(StringComparer.Ordinal);
         private bool _candidateJobHistoryRefreshFailed;
         private readonly ModelHubRefreshRequest _refreshRequest = new();
@@ -2475,12 +2475,17 @@ namespace PaRuX.Views
                     var shortlist = new Button
                     {
                         Content = StartItalian ? "Esamina velocità misurate…" : "Review measured speeds…",
-                        IsEnabled = compare.IsEnabled && GetShortlistChallenger(candidate.Key) is not null
+                        IsEnabled = TryGetShortlistInventoryPeer() is not null
+                            && GetPinnedShortlistChallenger(candidate.Key) is not null
+                            && !candidateEvaluationActive && !candidateEvaluationUncertain && !anotherJobActive
+                            && !anyCandidateUtilityComparisonInFlight
                     };
                     AutomationProperties.SetAutomationId(shortlist, "ModelHub_CandidateMeasuredShortlist_" + candidate.Key);
-                    AutomationProperties.SetHelpText(shortlist, StartItalian
-                        ? "Cerca anche nelle altre pagine del filtro e della coorte correnti."
-                        : "Also looks across other pages of the current filter and cohort.");
+                    AutomationProperties.SetHelpText(shortlist, TryGetShortlistInventoryPeer() is null
+                        ? (StartItalian ? "Aggiorna il Centro modelli per verificare l’inventario dal Core in esecuzione."
+                            : "Refresh Model Hub to verify inventory from the running Core.")
+                        : (StartItalian ? "Cerca anche nelle altre pagine del filtro e della coorte correnti."
+                            : "Also looks across other pages of the current filter and cohort."));
                     bool trendingShortlist = _cohortFilter == ModelCohortFilter.Trending;
                     shortlist.Click += async (_, _) =>
                     {
@@ -2868,10 +2873,37 @@ namespace PaRuX.Views
                 || job.Eligibility != "EligibleForFurtherReview"
                 || job.ErrorCode is "start_unconfirmed" or "invalid_job_identity")
                 return null;
+            return BindShortlistFile(candidateKey, needsCurrentPublisherObservation: false);
+        }
+
+        private WorkflowQueueIdentity? TryGetShortlistInventoryPeer() =>
+            _discoverReviewedInventory is { } reviewed && ReferenceEquals(reviewed.Models, _managedModels)
+                ? reviewed.Peer : null;
+
+        // This is read admission only; it does not treat an evaluation job, fit
+        // estimate or a previous view as a current comparison or promotion proof.
+        private DiscoverSpeedTarget? GetPinnedShortlistChallenger(string candidateKey)
+        {
+            if (_catalogStale || CorporateMode.IsActive || _recommendationTransitionInFlight
+                || _candidateUtilityPolicyMutationInFlight || _candidateEvaluationStartInFlight
+                || _candidateIgnoreInFlight.Count > 0 || _candidateDownloadUnknown.Contains(candidateKey)
+                || _candidateDownloadInFlight.Contains(candidateKey)
+                || (_candidateJobStatuses.TryGetValue(candidateKey, out var currentJob)
+                    && (currentJob.CandidateKey != candidateKey
+                        || NormalizeCandidateJobValue(currentJob.Status) is "queued" or "running" or "cancelling"
+                        || currentJob.ErrorCode is "start_unconfirmed" or "invalid_job_identity")))
+                return null;
+            return BindShortlistFile(candidateKey, needsCurrentPublisherObservation: true);
+        }
+
+        private DiscoverSpeedTarget? BindShortlistFile(string candidateKey, bool needsCurrentPublisherObservation)
+        {
             ModelDiscoveryCandidate[] matches = _discoveryCatalog?.Candidates
                 .Where(item => item.Key == candidateKey).Take(2).ToArray() ?? Array.Empty<ModelDiscoveryCandidate>();
             if (matches.Length != 1 || CandidateManagedFileName(matches[0]) is not { } managedFileName
                 || !IsCandidatePinnedSourceValid(matches[0], managedFileName)
+                || (needsCurrentPublisherObservation
+                    && ModelDiscoveryObservation.CandidateMetadataUtc(_discoveryCatalog, matches[0], DateTime.UtcNow) is null)
                 || _downloadJobs.Any(download => IsActive(download)
                     && string.Equals(download.FileName, managedFileName, StringComparison.OrdinalIgnoreCase)))
                 return null;
@@ -2881,7 +2913,7 @@ namespace PaRuX.Views
         private async Task<DiscoverSpeedTarget[]?> ChooseShortlistAsync(string candidateKey,
             IReadOnlyList<string> matchingKeys, Func<bool> isCurrent)
         {
-            if (!isCurrent() || GetShortlistChallenger(candidateKey) is not { } first) return null;
+            if (!isCurrent() || GetPinnedShortlistChallenger(candidateKey) is not { } first) return null;
             var options = new ComboBox
             {
                 Header = StartItalian ? "Secondo candidato (facoltativo)" : "Second challenger (optional)",
@@ -2889,7 +2921,7 @@ namespace PaRuX.Views
             };
             AutomationProperties.SetAutomationId(options, "ModelHub_MeasuredShortlist_Second");
             DiscoverSpeedTarget[] otherChoices = DiscoverMeasuredShortlistScope.AdditionalChoices(first,
-                matchingKeys, key => GetShortlistChallenger(key));
+                matchingKeys, key => GetPinnedShortlistChallenger(key));
             var secondFilter = new TextBox
             {
                 Header = StartItalian ? "Filtra secondo candidato per repository o file" : "Filter second challenger by repository or file",
@@ -2951,8 +2983,8 @@ namespace PaRuX.Views
                         new TextBlock
                         {
                             Text = StartItalian
-                                ? "Puoi scegliere il secondo candidato anche da un’altra pagina del filtro e della coorte correnti. Core verifica entrambi rispetto allo stesso modello attivo. Non avvia test, non cambia modello e non effettua promozioni."
-                                : "The second challenger may come from another page of the current filter and cohort. Core checks both against the same active model. This does not start benchmarks, switch models or promote anything.",
+                                ? "Puoi scegliere il secondo candidato anche da un’altra pagina del filtro e della coorte correnti. Core confronta i modelli solo quando c’è un riferimento verificato. Altrimenti indica che il confronto non ha un vincitore. Non avvia test, non cambia modello e non effettua promozioni."
+                                : "The second challenger may come from another page of the current filter and cohort. Core compares only against a verified active reference. Otherwise it reports no comparison winner. This does not start benchmarks, switch models or promote anything.",
                             TextWrapping = TextWrapping.Wrap
                         },
                         secondFilter, options, choiceStatus
@@ -2978,18 +3010,24 @@ namespace PaRuX.Views
 
         private DiscoverMeasuredReviewReceipt? ReadMeasuredShortlistReceipt(string candidateKey)
         {
-            if (_candidateStatusRefreshFailures.Contains(candidateKey)
-                || GetShortlistChallenger(candidateKey, requireNewReviewAdmission: false) is not { } target
-                || !_candidateJobStatuses.TryGetValue(candidateKey, out CandidateEvaluationJobStatus? job))
+            if (GetPinnedShortlistChallenger(candidateKey) is not { } target || _discoveryCatalog is not { } catalog
+                || ModelDiscoverPolicy.BindGeneralChatReview(candidateKey, target.LocalFile.FileName,
+                    catalog.Candidates, _managedModels) is not { } reviewed || reviewed.File != target)
                 return null;
-            return new(target, job.JobId, job.CompletedUtc);
+            _candidateJobStatuses.TryGetValue(candidateKey, out CandidateEvaluationJobStatus? job);
+            return new(target, job?.JobId, job?.CompletedUtc)
+            {
+                EvaluationStatus = job?.Status,
+                PinnedObservation = reviewed
+            };
         }
 
         private bool IsUtilityComparisonDisplayCurrent(string candidateKey)
         {
-            if (_candidateMeasuredShortlistScopes.TryGetValue(candidateKey, out DiscoverMeasuredShortlistScope? shortlist)
-                && !shortlist.MatchesCurrent(ReadMeasuredShortlistReceipt))
+            if (_candidateMeasuredShortlistScopes.TryGetValue(candidateKey, out var shortlist))
             {
+                if (TryGetShortlistInventoryPeer() == shortlist.Peer
+                    && shortlist.Scope.MatchesCurrent(ReadMeasuredShortlistReceipt)) return true;
                 // Do not let a stale review reappear if the old target later comes back.
                 _candidateMeasuredShortlistScopes.Remove(candidateKey);
                 _candidateUtilityResultMessages.Remove(candidateKey);
@@ -3003,15 +3041,16 @@ namespace PaRuX.Views
         private async Task CompareCandidateUtilityAsync(string candidateKey, IReadOnlyList<string>? shortlistMatchingKeys = null,
             bool trendingShortlist = false, DiscoverSpeedTarget? reviewedPairTarget = null)
         {
-            if (!IsLoaded || _candidateUtilityCompareInFlight.Count > 0 || _candidateUtilityPolicyUnavailable
-                || _candidateUtilityPolicyMutationInFlight
-                || (shortlistMatchingKeys is null && (reviewedPairTarget is null
-                    || GetShortlistChallenger(candidateKey) != reviewedPairTarget))) return;
+            if (!IsLoaded || Visibility != Visibility.Visible || _candidateUtilityCompareInFlight.Count > 0 || _candidateUtilityPolicyMutationInFlight
+                || (shortlistMatchingKeys is null
+                    ? _candidateUtilityPolicyUnavailable || reviewedPairTarget is null
+                        || GetShortlistChallenger(candidateKey) != reviewedPairTarget
+                    : GetPinnedShortlistChallenger(candidateKey) is null)) return;
             long requestId = ++_candidateUtilityRequestId;
             long stateVersion = _candidateUtilityStateVersion;
             CancellationToken originalScope = _refreshCts?.Token ?? CancellationToken.None;
             _candidateUtilityCompareInFlight[candidateKey] = requestId;
-            bool IsCurrentComparison() => IsLoaded && !originalScope.IsCancellationRequested &&
+            bool IsCurrentComparison() => IsLoaded && Visibility == Visibility.Visible && !originalScope.IsCancellationRequested &&
                 stateVersion == _candidateUtilityStateVersion &&
                 _candidateUtilityCompareInFlight.TryGetValue(candidateKey, out long activeRequest) &&
                 activeRequest == requestId &&
@@ -3025,6 +3064,42 @@ namespace PaRuX.Views
             RenderCandidateUtilityPolicyStatus();
             try
             {
+                if (shortlistMatchingKeys is not null)
+                {
+                    if (TryGetShortlistInventoryPeer() is not { } reviewedCore) return;
+                    bool ReviewIsCurrent() => IsCurrentComparison() && TryGetShortlistInventoryPeer() == reviewedCore;
+                    DiscoverSpeedTarget[]? chosen = await ChooseShortlistAsync(candidateKey, shortlistMatchingKeys, ReviewIsCurrent);
+                    if (chosen is null) return;
+                    DiscoverMeasuredShortlistScope? scope =
+                        DiscoverMeasuredShortlistScope.Capture(chosen, ReadMeasuredShortlistReceipt, allowWithoutJob: true);
+                    bool SelectionIsCurrent() => ReviewIsCurrent()
+                        && scope?.MatchesCurrent(ReadMeasuredShortlistReceipt) == true;
+                    if (!SelectionIsCurrent())
+                    {
+                        if (IsCurrentComparison())
+                            _candidateUtilityResultMessages[candidateKey] = StartItalian
+                                ? "La selezione è cambiata. Riapri il confronto."
+                                : "The selection changed. Open the comparison again.";
+                        return;
+                    }
+                    var requests = chosen.Select(item => new CandidateUtilityComparisonRequest(
+                        item.CandidateKey, item.LocalFile.FileName)
+                    {
+                        ReviewedPublisherSha256 = item.Sha256,
+                        ReviewedPublisherSizeBytes = item.LocalFile.SizeBytes
+                    }).ToArray();
+                    CandidateMeasuredShortlistRead? review = await CandidateUtilityReadFence.ReadAsync(
+                        ct => ModelDownloadClient.Current.ReadMeasuredShortlistAsync(requests, reviewedCore, ct, trendingShortlist),
+                        originalScope, SelectionIsCurrent);
+                    if (review is not null && scope is not null && SelectionIsCurrent())
+                    {
+                        _candidateMeasuredShortlistScopes[candidateKey] = (scope, reviewedCore);
+                        _candidateUtilityResultMessages[candidateKey] =
+                            ModelDiscoverPolicy.MeasuredShortlistText(review, requests, DateTimeOffset.UtcNow, StartItalian);
+                    }
+                    return;
+                }
+
                 ModelDiscoveryCandidate? candidate = _discoveryCatalog?.Candidates.FirstOrDefault(item =>
                     string.Equals(item.Key, candidateKey, StringComparison.Ordinal)
                     && item.Lifecycle == "Candidate" && item.Disposition == "active");
@@ -3045,40 +3120,6 @@ namespace PaRuX.Views
                         _candidateUtilityResultMessages[candidateKey] = StartItalian
                             ? "Confronto non disponibile: la provenienza gestita corrente, l'evidenza di valutazione idonea o la disponibilità dei criteri espliciti non hanno potuto essere confermate. Nessuna azione sui modelli."
                             : "Comparison unavailable: current managed provenance, eligible evaluation evidence or explicit policy readiness could not be confirmed. No model action occurred.";
-                    return;
-                }
-
-                if (shortlistMatchingKeys is not null)
-                {
-                    DiscoverSpeedTarget[]? chosen = await ChooseShortlistAsync(candidateKey, shortlistMatchingKeys, IsCurrentComparison);
-                    if (chosen is null) return;
-                    DiscoverMeasuredShortlistScope? scope =
-                        DiscoverMeasuredShortlistScope.Capture(chosen, ReadMeasuredShortlistReceipt);
-                    bool SelectionIsCurrent() => IsCurrentComparison()
-                        && scope?.MatchesCurrent(ReadMeasuredShortlistReceipt) == true;
-                    if (!SelectionIsCurrent())
-                    {
-                        if (IsCurrentComparison())
-                            _candidateUtilityResultMessages[candidateKey] = StartItalian
-                                ? "La selezione è cambiata. Riapri il confronto."
-                                : "The selection changed. Open the comparison again.";
-                        return;
-                    }
-                    var requests = chosen.Select(item => new CandidateUtilityComparisonRequest(
-                        item.CandidateKey, item.LocalFile.FileName)
-                    {
-                        ReviewedPublisherSha256 = item.Sha256,
-                        ReviewedPublisherSizeBytes = item.LocalFile.SizeBytes
-                    }).ToArray();
-                    CandidateMeasuredShortlistRead? review = await CandidateUtilityReadFence.ReadAsync(
-                        ct => ModelDownloadClient.Current.ReadMeasuredShortlistAsync(requests, ct, trendingShortlist),
-                        originalScope, SelectionIsCurrent);
-                    if (review is not null && scope is not null && SelectionIsCurrent())
-                    {
-                        _candidateMeasuredShortlistScopes[candidateKey] = scope;
-                        _candidateUtilityResultMessages[candidateKey] =
-                            ModelDiscoverPolicy.MeasuredShortlistText(review, requests, DateTimeOffset.UtcNow, StartItalian);
-                    }
                     return;
                 }
 

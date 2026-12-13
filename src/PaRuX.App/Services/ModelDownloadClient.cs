@@ -277,10 +277,22 @@ namespace PaRuX.Services
             SendAsync<CandidateUtilityComparisonResponse>(HttpMethod.Post,
                 "/api/v1/models/candidate-utility/compare", request, ct);
 
-        public Task<CandidateMeasuredShortlistRead> ReadMeasuredShortlistAsync(
-            IReadOnlyList<CandidateUtilityComparisonRequest> challengers, CancellationToken ct, bool trending = false) =>
-            SendAsync<CandidateMeasuredShortlistRead>(HttpMethod.Post,
-                "/api/v1/models/candidate-utility/measured-shortlist" + (trending ? "?cohort=trending" : string.Empty), challengers, ct);
+        internal async Task<CandidateMeasuredShortlistRead> ReadMeasuredShortlistAsync(
+            IReadOnlyList<CandidateUtilityComparisonRequest> challengers, WorkflowQueueIdentity reviewedCore,
+            CancellationToken ct, bool trending = false)
+        {
+            // Do not probe with another peer or start Core. The inventory, request
+            // transport and accepted response must belong to one reviewed process.
+            ct.ThrowIfCancellationRequested();
+            if (PaRuXServerController.TryReadReviewedCoreIdentity() != reviewedCore)
+                return new("NoWinner", "comparison_core_changed", [], null, null, null, null);
+            CandidateMeasuredShortlistRead response = await MediaCheckpointsClient.SendReviewedAsync<CandidateMeasuredShortlistRead>(
+                reviewedCore, "/api/v1/models/candidate-utility/measured-shortlist" + (trending ? "?cohort=trending" : string.Empty),
+                challengers, ct, maximumResponseBytes: 16 * 1024, timeout: TimeSpan.FromSeconds(35)).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            return PaRuXServerController.TryReadReviewedCoreIdentity() == reviewedCore
+                ? response : new("NoWinner", "comparison_core_changed", [], null, null, null, null);
+        }
 
         /// <summary>Read-only status of the scoped recommendation; reading it changes nothing.</summary>
         internal async Task<CandidateRecommendationStatusResponse?> ReadRunningCandidateRecommendationStatusAsync()
