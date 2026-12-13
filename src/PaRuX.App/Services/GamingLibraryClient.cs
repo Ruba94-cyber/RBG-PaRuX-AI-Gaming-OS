@@ -156,6 +156,14 @@ namespace PaRuX.Services
             SendAsync<PlayniteImportResultDto>(HttpMethod.Post, "/api/v1/gaming/library/playnite/import",
                 new PlayniteImportRequest(null, null, consent), ct);
 
+        internal Task<GamingCallResult<PlayniteReviewedLibraryPreview>> PreviewReviewedPlayniteLibraryAsync(CancellationToken ct = default) =>
+            SendAsync<PlayniteReviewedLibraryPreview>(HttpMethod.Post, "/api/v1/gaming/library/playnite/preview-reviewed", null, ct);
+
+        internal Task<GamingCallResult<PlayniteImportResultDto>> ImportReviewedPlayniteLibraryAsync(
+            string receipt, CancellationToken ct = default) =>
+            SendAsync<PlayniteImportResultDto>(HttpMethod.Post, "/api/v1/gaming/library/playnite/import-reviewed",
+                new PlayniteReviewedImportRequest(receipt, Consent: true), ct);
+
         public Task<GamingCallResult<List<ExternalLibraryGamePreviewDto>>> GetImportedLibraryAsync(
             CancellationToken ct = default) =>
             SendAsync<List<ExternalLibraryGamePreviewDto>>(HttpMethod.Get,

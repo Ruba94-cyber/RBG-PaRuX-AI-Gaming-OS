@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
@@ -26,7 +25,16 @@ internal sealed class PlayniteImportPanel : StackPanel
     private readonly Button _import = new() { MinHeight = 44, Visibility = Visibility.Collapsed };
     private readonly TextBlock _summary = new() { TextWrapping = TextWrapping.Wrap };
     private readonly StackPanel _list = new() { Spacing = 2 };
+    private const int PageSize = 60;
+    private readonly StackPanel _pager = new() { Visibility = Visibility.Collapsed, Spacing = 4 };
+    private readonly Button _previous = new() { MinHeight = 44 };
+    private readonly Button _next = new() { MinHeight = 44 };
+    private readonly TextBlock _range = new() { TextWrapping = TextWrapping.Wrap };
+    private PlayniteGamePreviewDto[] _previewRows = [];
+    private int _page;
     private bool _busy;
+    private int _visit;
+    private string? _reviewedReceipt;
 
     internal PlayniteImportPanel(Func<Task> refreshLibrary)
     {
@@ -53,6 +61,12 @@ internal sealed class PlayniteImportPanel : StackPanel
         _look.Click += async (_, _) => await LookAsync();
         _import.Style = GameUi.AccentButtonStyle;
         AutomationProperties.SetAutomationId(_import, "GameImport_Playnite_Import_Button");
+        Unloaded += (_, _) =>
+        {
+            _visit++;
+            ClearPreview();
+            _summary.Text = string.Empty;
+        };
         _import.Click += async (_, _) => await ImportAsync();
         AutomationProperties.SetAutomationId(_summary, "GameImport_Playnite_Summary");
         AutomationProperties.SetLiveSetting(_summary, AutomationLiveSetting.Polite);
@@ -60,50 +74,116 @@ internal sealed class PlayniteImportPanel : StackPanel
         Children.Add(intro);
         Children.Add(_look);
         Children.Add(_summary);
+        _previous.Content = T("Previous games", "Giochi precedenti");
+        _next.Content = T("Next games", "Giochi successivi");
+        AutomationProperties.SetAutomationId(_previous, "GameImport_Playnite_PreviousPage");
+        AutomationProperties.SetAutomationId(_next, "GameImport_Playnite_NextPage");
+        AutomationProperties.SetAutomationId(_range, "GameImport_Playnite_PageRange");
+        AutomationProperties.SetLiveSetting(_range, AutomationLiveSetting.Polite);
+        _previous.Click += (_, _) => MovePage(-1);
+        _next.Click += (_, _) => MovePage(1);
+        var pageButtons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+        pageButtons.Children.Add(_previous);
+        pageButtons.Children.Add(_next);
+        _pager.Children.Add(_range);
+        _pager.Children.Add(pageButtons);
+        Children.Add(_pager);
         Children.Add(_list);
         Children.Add(_import);
     }
 
-    private int _importable;
+    private void ClearPreview()
+    {
+        _reviewedReceipt = null;
+        _previewRows = [];
+        _page = 0;
+        _import.Visibility = Visibility.Collapsed;
+        _list.Children.Clear();
+        _pager.Visibility = Visibility.Collapsed;
+        _range.Text = string.Empty;
+        _previous.IsEnabled = false;
+        _next.IsEnabled = false;
+    }
+
+    private void MovePage(int delta)
+    {
+        if (!IsLoaded || _previewRows.Length == 0) return;
+        int target = _page + delta;
+        if (target < 0 || target > (_previewRows.Length - 1) / PageSize) return;
+        _page = target;
+        RenderPage();
+    }
+
+    private void RenderPage()
+    {
+        _list.Children.Clear();
+        if (_previewRows.Length == 0) return;
+        int start = _page * PageSize;
+        int end = Math.Min(start + PageSize, _previewRows.Length);
+        for (int i = start; i < end; i++)
+        {
+            PlayniteGamePreviewDto game = _previewRows[i];
+            string state = game.Importable ? T("will be imported", "sarà importato") : game.SkipReason;
+            string platform = string.IsNullOrWhiteSpace(game.Platform) ? string.Empty : " · " + game.Platform;
+            _list.Children.Add(new TextBlock
+            {
+                Text = game.Name + platform + " · " + state,
+                TextWrapping = TextWrapping.Wrap,
+                Opacity = game.Importable ? 1 : 0.65,
+            });
+        }
+        _range.Text = T($"Showing games {start + 1}–{end} of {_previewRows.Length}.",
+            $"Giochi mostrati: {start + 1}–{end} di {_previewRows.Length}.");
+        _pager.Visibility = Visibility.Visible;
+        _previous.IsEnabled = _page > 0;
+        _next.IsEnabled = end < _previewRows.Length;
+    }
 
     private async Task LookAsync()
     {
-        if (_busy) return;
+        if (_busy || !IsLoaded) return;
+        int visit = _visit;
+        ClearPreview();
         _busy = true;
         _look.IsEnabled = false;
-        _import.Visibility = Visibility.Collapsed;
-        _list.Children.Clear();
         _summary.Text = T("Looking…", "Ricerca in corso…");
         try
         {
-            var response = await GamingLibraryClient.Current.PreviewPlayniteLibraryAsync();
-            if (!response.Succeeded || response.Value is null)
+            var response = await GamingLibraryClient.Current.PreviewReviewedPlayniteLibraryAsync();
+            if (!IsLoaded || visit != _visit) return;
+            if (!response.Succeeded || response.Value is not { Games: { } games })
             {
-                _summary.Text = T("No Playnite library could be read on this PC. Nothing was changed.",
-                    "Non è stato possibile leggere una libreria Playnite su questo PC. Non è stato modificato nulla.");
+                _summary.Text = T("A reviewable Playnite library could not be read. Use a matching PaRuX Desktop and Core and look again. Nothing was changed.",
+                    "Non è stato possibile leggere una libreria Playnite verificabile. Usa Desktop e Core PaRuX della stessa versione e cerca di nuovo. Non è stato modificato nulla.");
                 return;
             }
-            List<PlayniteGamePreviewDto> games = response.Value;
-            _importable = games.Count(g => g.Importable);
-            int stores = games.Count(g => !g.Importable && g.Kind == "store");
-            int other = games.Count - _importable - stores;
-            _summary.Text = T(
-                $"Found {games.Count} games: {_importable} can be imported, {stores} come from store libraries that PaRuX finds itself, {other} cannot be started from PaRuX.",
-                $"Trovati {games.Count} giochi: {_importable} importabili, {stores} provengono da store che PaRuX trova da solo, {other} non avviabili da PaRuX.");
-            foreach (PlayniteGamePreviewDto game in games.OrderByDescending(g => g.Importable).ThenBy(g => g.Name, StringComparer.CurrentCultureIgnoreCase).Take(60))
+            if (games.Count > PlayniteReviewedLibraryPreview.MaximumGames
+                || games.Any(game => game is null || string.IsNullOrWhiteSpace(game.Name)))
             {
-                string state = game.Importable ? T("will be imported", "sarà importato") : game.SkipReason;
-                _list.Children.Add(new TextBlock
-                {
-                    Text = game.Name + " · " + state,
-                    TextWrapping = TextWrapping.Wrap,
-                    Opacity = game.Importable ? 1 : 0.65,
-                });
+                _summary.Text = T("The complete Playnite preview could not be displayed; no games can be imported from this result.",
+                    "Non è stato possibile mostrare l’anteprima Playnite completa; non si possono importare giochi da questo risultato.");
+                return;
             }
-            if (_importable > 0)
+
+            _previewRows = games.OrderByDescending(g => g.Importable)
+                .ThenBy(g => g.Name, StringComparer.CurrentCultureIgnoreCase).ToArray();
+            int importable = _previewRows.Count(g => g.Importable);
+            int stores = _previewRows.Count(g => !g.Importable && g.Kind == "store");
+            int other = _previewRows.Length - importable - stores;
+            _summary.Text = T(
+                $"Found {_previewRows.Length} games: {importable} can be imported, {stores} come from store libraries that PaRuX finds itself, {other} cannot be started from PaRuX.",
+                $"Trovati {_previewRows.Length} giochi: {importable} importabili, {stores} provengono da store che PaRuX trova da solo, {other} non avviabili da PaRuX.");
+            RenderPage();
+            if (importable > 0 && PlayniteReviewedImportRequest.IsCanonicalReceipt(response.Value.Receipt))
             {
-                _import.Content = T($"Import {_importable} games into PaRuX", $"Importa {_importable} giochi in PaRuX");
+                _reviewedReceipt = response.Value.Receipt;
+                _import.Content = T($"Import all {importable} importable games into PaRuX", $"Importa tutti i {importable} giochi importabili in PaRuX");
                 _import.Visibility = Visibility.Visible;
+            }
+            else if (importable > 0)
+            {
+                _summary.Text += "\n" + T("The import batch could not be verified. Look again before importing.",
+                    "Non è stato possibile verificare il gruppo da importare. Cerca di nuovo prima di importare.");
             }
         }
         finally { _busy = false; _look.IsEnabled = true; }
@@ -111,15 +191,20 @@ internal sealed class PlayniteImportPanel : StackPanel
 
     private async Task ImportAsync()
     {
-        if (_busy || _importable == 0) return;
+        if (_busy || !IsLoaded || _reviewedReceipt is not { } receipt) return;
+        int visit = _visit;
         _busy = true;
+        _reviewedReceipt = null;
         _import.IsEnabled = false;
+        _import.Visibility = Visibility.Collapsed;
         try
         {
-            var response = await GamingLibraryClient.Current.ImportPlayniteLibraryAsync(consent: true);
+            var response = await GamingLibraryClient.Current.ImportReviewedPlayniteLibraryAsync(receipt);
+            if (!IsLoaded || visit != _visit) return;
             if (!response.Succeeded || response.Value is not { } result)
             {
-                _summary.Text = T("The import failed; nothing was added.", "Importazione non riuscita; non è stato aggiunto nulla.");
+                _summary.Text = T("The import could not be confirmed. Check your PaRuX library and look for the Playnite library again before retrying.",
+                    "Non è stato possibile confermare l'importazione. Controlla la libreria PaRuX e cerca di nuovo la libreria Playnite prima di riprovare.");
                 return;
             }
             int covers = 0;
@@ -128,8 +213,7 @@ internal sealed class PlayniteImportPanel : StackPanel
             _summary.Text = T(
                 $"Imported {result.Imported} games with {covers} covers ({result.AlreadyInLibrary} were already in PaRuX, {result.Skipped} skipped). Playnite was not changed and nothing was started.",
                 $"Importati {result.Imported} giochi con {covers} copertine ({result.AlreadyInLibrary} erano già in PaRuX, {result.Skipped} saltati). Playnite non è stato modificato e nulla è stato avviato.");
-            _import.Visibility = Visibility.Collapsed;
-            _list.Children.Clear();
+            ClearPreview();
             await _refreshLibrary();
         }
         finally { _busy = false; _import.IsEnabled = true; }

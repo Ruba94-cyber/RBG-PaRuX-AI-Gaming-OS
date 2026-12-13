@@ -536,7 +536,9 @@ DENY POST /api/v1/gaming/library/import
 DENY POST /api/v1/gaming/library/import-preview
 DENY POST /api/v1/gaming/library/inspect-folder
 DENY POST /api/v1/gaming/library/playnite/import
+DENY POST /api/v1/gaming/library/playnite/import-reviewed
 DENY POST /api/v1/gaming/library/playnite/preview
+DENY POST /api/v1/gaming/library/playnite/preview-reviewed
 DENY POST /api/v1/gaming/library/{id}/launch
 DENY POST /api/v1/gaming/mods/assets/export
 DENY POST /api/v1/gaming/mods/assets/generate

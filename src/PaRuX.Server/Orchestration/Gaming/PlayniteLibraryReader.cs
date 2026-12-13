@@ -1,4 +1,5 @@
 using LiteDB;
+using PaRuX.Contracts;
 using PaRuX.Server.Orchestration.Gaming.Emulators;
 
 namespace PaRuX.Server.Orchestration.Gaming;
@@ -34,7 +35,7 @@ public sealed record PlayniteImportGame(
 /// </summary>
 public static class PlayniteLibraryReader
 {
-    public const int MaxGames = 10_000;
+    public const int MaxGames = PlayniteReviewedLibraryPreview.MaximumGames;
     private const long MaxDbBytes = 256L * 1024 * 1024;
 
     public static string? DefaultFolder()
