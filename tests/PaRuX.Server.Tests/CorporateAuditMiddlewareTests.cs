@@ -434,6 +434,47 @@ public sealed class CorporateAuditMiddlewareTests
     }
 
     [Theory]
+    [InlineData("POST", "/api/v1/models/roles/{role}", "set", 200, "success http=200")]
+    [InlineData("POST", "/api/v1/models/roles/{role}/reset", "reset", 409, "rejected http=409")]
+    [InlineData("POST", "/api/v1/models/roles/{role}/adapter", "adapter_set", 400, "rejected http=400")]
+    [InlineData("DELETE", "/api/v1/models/roles/{role}/adapter", "adapter_clear", 403, "denied http=403")]
+    public async Task Model_role_binding_audits_only_the_http_outcome(
+        string method, string route, string action, int status, string outcome)
+    {
+        var ctx = Context(method, route);
+        ctx.Request.RouteValues["role"] = "synthetic-private-role";
+        var entries = new List<(string Action, string Actor, string Detail)>();
+        await CorporateAuditMiddleware.InvokeAsync(ctx, c =>
+        {
+            c.Response.StatusCode = status;
+            return c.Response.WriteAsync("private result with adapter id or path");
+        }, (a, s, d) => entries.Add((a, s, d)));
+
+        var entry = Assert.Single(entries);
+        Assert.Equal(("http.model.role_binding." + action + ".request", "desktop", outcome), entry);
+        Assert.Equal(AuditHistoryCategory.Models, AuditHistoryCategoryClassifier.Classify(entry.Action));
+        Assert.Equal(0, ctx.Request.Body.Position);
+    }
+
+    [Theory]
+    [InlineData("GET", "/api/v1/models/roles")]
+    [InlineData("POST", "/api/v1/models/roles/auto-assign")]
+    [InlineData("DELETE", "/api/v1/models/roles/{role}")]
+    [InlineData("POST", "/api/v1/models/roles/standard")]
+    public async Task No_model_role_binding_audit_for_preview_or_unregistered_shapes(string method, string route)
+    {
+        var ctx = Context(method, route);
+        int writes = 0, reached = 0;
+        await CorporateAuditMiddleware.InvokeAsync(ctx, _ =>
+        {
+            reached++;
+            return Task.CompletedTask;
+        }, (_, _, _) => writes++);
+        Assert.Equal(1, reached);
+        Assert.Equal(0, writes);
+    }
+
+    [Theory]
     [InlineData(200, "success http=200")]
     [InlineData(400, "rejected http=400")]
     [InlineData(403, "denied http=403")]

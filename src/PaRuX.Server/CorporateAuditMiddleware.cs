@@ -56,6 +56,11 @@ internal static class CorporateAuditMiddleware
         ["POST /api/v1/chat/model-routing/reviewed-local"] = "model.routing.reviewed_local.request",
         ["POST /api/v1/chat/model-routing/tuning"] = "model.routing.tuning.request",
         ["DELETE /api/v1/chat/model-routing/tuning"] = "model.routing.tuning.reset.request",
+        // Owner model bindings only. Role/adapter names and model paths are not audit fields.
+        ["POST /api/v1/models/roles/{role}"] = "model.role_binding.set.request",
+        ["POST /api/v1/models/roles/{role}/reset"] = "model.role_binding.reset.request",
+        ["POST /api/v1/models/roles/{role}/adapter"] = "model.role_binding.adapter_set.request",
+        ["DELETE /api/v1/models/roles/{role}/adapter"] = "model.role_binding.adapter_clear.request",
         // Recommendation controls record only the HTTP result, not a loaded model or comparison proof.
         ["POST /api/v1/models/candidate-recommendation/promote"] = "model.recommendation.promote.request",
         ["POST /api/v1/models/candidate-recommendation/rollback"] = "model.recommendation.rollback.request",
