@@ -279,10 +279,27 @@ internal sealed class GoalResearchDraftPipeline
     };
 
     internal static bool DraftEvidenceWasRecent(GoalResearchDraft draft, GoalResearchBatchResult sources,
-        DateTimeOffset draftStartedUtc) =>
-        draftStartedUtc >= DateTimeOffset.UnixEpoch && draft.Evidence.All(quote =>
+        DateTimeOffset draftStartedUtc) => EvidenceWasRecent(draft.Evidence, sources, draftStartedUtc);
+
+    /// <summary>A saved extraction proves what was recent at its original start,
+    /// not what still qualifies when its text draft is about to be resumed.</summary>
+    internal static bool RecoveredExtractionIsCurrent(GoalResearchDraftExtraction extraction,
+        GoalResearchBatchResult sources, DateTimeOffset resumedUtc)
+    {
+        if (extraction.StartedUtc > resumedUtc || !EvidenceWasRecent(extraction.Evidence, sources, resumedUtc))
+            return false;
+        // A still-recent repost can acquire a known older source while the job is parked.
+        // Match the exact previously selected quote against the copies now known to be old.
+        var olderCopies = KnownOlderCopies(sources.Pages, resumedUtc);
+        return !extraction.Evidence.Any(row =>
+            RepeatedOlderChunks(sources.Pages[row.SourceIndex - 1].Excerpt, olderCopies).Contains(row.Quote, StringComparer.Ordinal));
+    }
+
+    private static bool EvidenceWasRecent(IReadOnlyList<GoalResearchDraftQuote> evidence, GoalResearchBatchResult sources,
+        DateTimeOffset asOfUtc) =>
+        asOfUtc >= DateTimeOffset.UnixEpoch && evidence.All(quote =>
             quote.SourceIndex >= 1 && quote.SourceIndex <= sources.Pages.Count
-            && HasRecentPublication(sources.Pages[quote.SourceIndex - 1], draftStartedUtc, draftStartedUtc - PublicationWindow));
+            && HasRecentPublication(sources.Pages[quote.SourceIndex - 1], asOfUtc, asOfUtc - PublicationWindow));
 
     private static bool HasRecentPublication(GoalResearchPage page, DateTimeOffset draftStartedUtc, DateTimeOffset earliest) =>
         page.RetrievedUtc <= draftStartedUtc

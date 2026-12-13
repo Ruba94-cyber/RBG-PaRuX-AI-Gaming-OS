@@ -725,9 +725,10 @@ public sealed class GoalResearchHostedServiceTests : IDisposable
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Completed_extraction_resumes_only_synthesis_unless_the_owner_stopped_that_exact_run(bool stopped)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task Completed_extraction_resumes_only_synthesis_if_current_and_not_stopped(bool stopped, bool expired)
     {
         string revision = ApproveDraft();
         _clock.Now = _clock.Now.AddHours(1);
@@ -770,7 +771,7 @@ public sealed class GoalResearchHostedServiceTests : IDisposable
         Assert.Equal(!stopped, settledOrParked.ParkedForAvailability);
         Assert.Equal(!stopped, settledOrParked.StagedExtraction is not null);
 
-        _clock.Now = _clock.Now.AddMinutes(2);
+        _clock.Now = expired ? _clock.Now.AddDays(31) : _clock.Now.AddMinutes(2);
         List<GoalResearchStage> resumedStages = [];
         var secondPipeline = new GoalResearchDraftPipeline((stage, _, _, data, _) =>
         {
@@ -783,10 +784,10 @@ public sealed class GoalResearchHostedServiceTests : IDisposable
             (_, _) => throw new InvalidOperationException("Reading must not be repeated."), drafts: secondPipeline);
         await next.TickAsync(default);
         var finished = Schedules.Read(revision)!;
-        Assert.Equal(stopped ? GoalResearchRunOutcome.Interrupted : GoalResearchRunOutcome.Completed, finished.LastOutcome);
+        Assert.Equal(stopped || expired ? GoalResearchRunOutcome.Interrupted : GoalResearchRunOutcome.Completed, finished.LastOutcome);
         Assert.Equal(prior, finished.LastSettledRun);
         Assert.Null(finished.StagedExtraction);
-        if (stopped)
+        if (stopped || expired)
         {
             Assert.Empty(resumedStages);
             Assert.Null(finished.LastCollection);

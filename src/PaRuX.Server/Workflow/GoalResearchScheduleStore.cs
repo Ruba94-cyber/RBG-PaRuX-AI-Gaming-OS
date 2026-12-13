@@ -236,11 +236,13 @@ internal sealed class GoalResearchScheduleStore
                         && state.StopRequestedRunId is null && state.StagedCollection is { } stage
                         && stage.SavedUtc <= now && (state.StagedDraft?.SavedUtc ?? stage.SavedUtc) <= now
                         && (state.StagedExtraction?.SavedUtc ?? stage.SavedUtc) <= now
-                        // A pending text/social draft is not yet a published trend result.
-                        // Preserve the original printable recovery policy, but retire stale
-                        // text quietly instead of re-running its extraction, search or draft.
+                        // A pending extraction or text draft is not yet a published trend result.
+                        // Do not synthesize from expired evidence after an interruption. Preserve
+                        // the existing recovery policy for a completed printable draft.
                         && (state.StagedDraft is not { Draft.PrintableDesignRequested: false } pendingText
-                            || GoalResearchDraftPipeline.DraftEvidenceWasRecent(pendingText.Draft, stage.Result, now)))
+                            || GoalResearchDraftPipeline.DraftEvidenceWasRecent(pendingText.Draft, stage.Result, now))
+                        && (state.StagedDraft is not null || state.StagedExtraction is not { } pendingExtraction
+                            || GoalResearchDraftPipeline.RecoveredExtractionIsCurrent(pendingExtraction.Extraction, stage.Result, now)))
                     {
                         // A complete, exact collection was already saved. No recovery path may
                         // repeat its public requests or execute a staged draft while unavailable.

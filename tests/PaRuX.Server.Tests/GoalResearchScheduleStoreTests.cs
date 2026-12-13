@@ -100,6 +100,105 @@ public sealed class GoalResearchScheduleStoreTests : IDisposable
         Assert.Null(store.Read(revision)!.StagedExtraction);
     }
 
+    [Theory]
+    [InlineData("same-clock", true)]
+    [InlineData("exact-boundary", true)]
+    [InlineData("expired", false)]
+    [InlineData("newly-old-copy", false)]
+    [InlineData("clock-before-checkpoint", false)]
+    [InlineData("paused-expired", false)]
+    public void Extraction_only_recovery_requires_current_evidence_and_keeps_the_prior_draft(string recovery, bool resumes)
+    {
+        string revision = Approvals.ApproveDraft(new(new("public trends", ["one.example.com"], 4), 60, true),
+            new(1, "Private draft goal", 3), true).Revision;
+        var store = Open();
+        store.SetEnabled(revision, true);
+        _clock.Now = _clock.Now.AddHours(1);
+        const string quote = "A compact stand was tested on a desk.";
+        GoalResearchPage Page(string suffix, DateTimeOffset published) =>
+            new("https://one.example.com/" + suffix, "Source", quote, false, _clock.Now,
+                new(published.UtcDateTime.ToString("O", System.Globalization.CultureInfo.InvariantCulture), "instant"));
+        var priorBatch = new GoalResearchBatchResult([Page("earlier", _clock.Now)], 1, 0, 0, 0);
+        var priorDraft = new GoalResearchDraft([new(1, quote)], [new("Earlier private draft", "One note.", [1])],
+            "earlier-extract.gguf", "earlier-synthesis.gguf", false, false);
+        GoalResearchRunClaim prior;
+        using (var completed = store.TryClaim(revision, allowLocalDraft: true)!)
+        {
+            prior = completed.Claim;
+            Assert.True(completed.TrySaveDraft(priorBatch, new(GoalResearchDraftOutcome.Ready, priorDraft), default));
+        }
+
+        _clock.Now = _clock.Now.AddHours(1);
+        DateTimeOffset extracted = _clock.Now;
+        GoalResearchPage source = Page("current", extracted);
+        var batch = recovery == "newly-old-copy"
+            ? new GoalResearchBatchResult([source, Page("known-origin", extracted.AddDays(-29))], 2, 0, 0, 0)
+            : new GoalResearchBatchResult([source], 1, 0, 0, 0);
+        GoalResearchRunClaim active;
+        using (var abandoned = store.TryClaim(revision, allowLocalDraft: true)!)
+        {
+            active = abandoned.Claim;
+            Assert.True(abandoned.TryStageCollection(batch));
+            Assert.True(abandoned.TryStageExtraction(new(extracted, [new(1, quote)], "current-extract.gguf", false, null)));
+            Assert.True(abandoned.TryParkForAvailability());
+        }
+        if (recovery == "paused-expired") store.SetEnabled(revision, false);
+
+        _clock.Now = recovery switch
+        {
+            "same-clock" => extracted,
+            "exact-boundary" => extracted.AddDays(30),
+            "expired" or "paused-expired" => extracted.AddDays(30).AddTicks(1),
+            "newly-old-copy" => extracted.AddDays(2),
+            "clock-before-checkpoint" => extracted.AddTicks(-1),
+            _ => throw new ArgumentOutOfRangeException(nameof(recovery))
+        };
+        // Open a separate store instance to exercise actual persisted checkpoint recovery.
+        using var resumed = Open().TryClaim(revision, allowLocalDraft: true);
+        var state = Open().Read(revision)!;
+        Assert.Equal(prior, state.LastCollection?.Run);
+        Assert.Equal("Earlier private draft", Assert.Single(state.LastCollection?.DraftResult?.Draft?.Ideas!).Idea);
+        if (resumes)
+        {
+            Assert.NotNull(resumed);
+            Assert.Equal(active, resumed.Claim);
+            Assert.Equal(extracted, resumed.RecoveredExtraction?.StartedUtc);
+            Assert.Equal(quote, Assert.Single(resumed.RecoveredExtraction!.Evidence).Quote);
+            Assert.Equal("current-extract.gguf", resumed.RecoveredExtraction.ModelFile);
+            return;
+        }
+
+        Assert.Null(resumed);
+        Assert.Null(state.ActiveRun);
+        Assert.Equal(active, state.LastSettledRun);
+        Assert.Equal(GoalResearchRunOutcome.Interrupted, state.LastOutcome);
+        Assert.Null(state.StagedExtraction);
+        Assert.Null(state.StagedCollection);
+        Assert.Null(Open().TryClaim(revision, allowLocalDraft: true));
+    }
+
+    [Fact]
+    public void Recovery_of_completed_printable_text_keeps_its_existing_policy()
+    {
+        var (revision, batch, draft) = PrintableFixture();
+        var store = Open();
+        GoalResearchRunClaim prior;
+        using (var run = store.TryClaim(revision, allowLocalDraft: true)!)
+        {
+            prior = run.Claim;
+            Assert.True(run.TryStageCollection(batch));
+            Assert.True(run.TryStageExtraction(new(_clock.Now, draft.Evidence, draft.ExtractionModel, false, null)));
+            Assert.True(run.TryStagePrintableDraft(draft, _clock.Now));
+            Assert.True(run.TryParkForAvailability());
+        }
+        // This is a saved printable design continuation, not a new text synthesis.
+        _clock.Now = _clock.Now.AddDays(40);
+        using var recovered = Open().TryClaim(revision, allowLocalDraft: true)!;
+        Assert.Equal(prior, recovered.Claim);
+        Assert.True(recovered.RecoveredDraft?.PrintableDesignRequested);
+        Assert.Equal(draft.Evidence, recovered.RecoveredDraft!.Evidence);
+    }
+
     [Fact]
     public void A_printable_checkpoint_cannot_use_expired_evidence_or_replace_its_saved_text()
     {
