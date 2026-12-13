@@ -33,7 +33,7 @@ public sealed class ChatVideoClipLengthTests
     {
         var range = ChatVideoRangePolicy.ResolveFromStartAndLength(TimeSpan.FromMinutes(3), "0", "121");
         Assert.NotNull(range);
-        Assert.Null(ChatVideoRangePolicy.ResolveClipRequest(range, removeAudio: false));
+        Assert.Null(ChatVideoRangePolicy.ResolveClipRequest(TimeSpan.FromMinutes(3), range, removeAudio: false));
     }
 
     [Theory]
@@ -66,7 +66,7 @@ public sealed class ChatVideoClipLengthTests
     {
         var range = ChatVideoRangePolicy.ResolveFromEndAndLength(TimeSpan.FromMinutes(3), "180", "121");
         Assert.NotNull(range);
-        Assert.Null(ChatVideoRangePolicy.ResolveClipRequest(range, removeAudio: false));
+        Assert.Null(ChatVideoRangePolicy.ResolveClipRequest(TimeSpan.FromMinutes(3), range, removeAudio: false));
     }
 
 }

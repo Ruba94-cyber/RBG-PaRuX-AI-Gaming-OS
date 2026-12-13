@@ -108,8 +108,8 @@ public sealed class ChatVideoMoveSelectionTests
         Assert.Null(ChatVideoRangePolicy.ResolveWholeTimeline(TimeSpan.FromHours(2) + TimeSpan.FromTicks(1)));
         var actual = ChatVideoRangePolicy.ResolveWholeTimeline(TimeSpan.FromMinutes(3));
         Assert.NotNull(actual);
-        Assert.Null(ChatVideoRangePolicy.ResolveClipRequest(actual, removeAudio: false));
-        Assert.NotNull(ChatVideoRangePolicy.ResolveClipRequest(ChatVideoRangePolicy.ResolveWholeTimeline(Ms(300)),
+        Assert.Null(ChatVideoRangePolicy.ResolveClipRequest(TimeSpan.FromMinutes(3), actual, removeAudio: false));
+        Assert.NotNull(ChatVideoRangePolicy.ResolveClipRequest(Ms(300), ChatVideoRangePolicy.ResolveWholeTimeline(Ms(300)),
             removeAudio: false));
     }
 
@@ -153,7 +153,7 @@ public sealed class ChatVideoMoveSelectionTests
         var centered = ChatVideoRangePolicy.CenterSelectionOnFrameMark(TimeSpan.FromMinutes(6),
             new(TimeSpan.Zero, TimeSpan.FromMinutes(3)), "180");
         Assert.Equal(new ChatVideoRange(TimeSpan.FromSeconds(90), TimeSpan.FromSeconds(270)), centered);
-        Assert.Null(ChatVideoRangePolicy.ResolveClipRequest(centered, removeAudio: false));
+        Assert.Null(ChatVideoRangePolicy.ResolveClipRequest(TimeSpan.FromMinutes(10), centered, removeAudio: false));
     }
 
     [Fact]

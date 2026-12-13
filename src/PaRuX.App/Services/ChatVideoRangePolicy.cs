@@ -10,7 +10,7 @@ internal readonly record struct ChatVideoRange(TimeSpan Start, TimeSpan End)
     internal bool HasEnded(TimeSpan current) => current >= End;
 }
 
-internal readonly record struct ChatVideoClipRequest(ChatVideoRange Range, bool RemoveAudio);
+internal readonly record struct ChatVideoClipRequest(ChatVideoRange Range, bool RemoveAudio, TimeSpan ReviewedDuration);
 
 internal readonly record struct ChatVideoFrameRequest(TimeSpan Position, TimeSpan Duration, int Width, int Height);
 
@@ -45,9 +45,12 @@ internal static class ChatVideoRangePolicy
     internal static TimeSpan? ResolveFramePreviewPosition(TimeSpan duration, string? mark) =>
         SupportsDuration(duration) && ParseMark(mark) is { } position && position < duration ? position : null;
 
+    private static bool ReviewedTimelineMatches(TimeSpan reviewed, TimeSpan actual) =>
+        SupportsDuration(reviewed) && SupportsDuration(actual)
+        && Math.Abs((actual - reviewed).Ticks) <= TimeSpan.TicksPerMillisecond * 150;
+
     internal static bool MatchesFrameTimeline(ChatVideoFrameRequest request, TimeSpan actualDuration) =>
-        SupportsDuration(request.Duration) && SupportsDuration(actualDuration)
-        && Math.Abs((actualDuration - request.Duration).TotalMilliseconds) <= 150
+        ReviewedTimelineMatches(request.Duration, actualDuration)
         && request.Position >= TimeSpan.Zero && request.Position < request.Duration && request.Position < actualDuration
         && ((request.Width is > 0 and <= MaximumFrameDimension && request.Height == 0)
             || (request.Height is > 0 and <= MaximumFrameDimension && request.Width == 0));
@@ -82,8 +85,15 @@ internal static class ChatVideoRangePolicy
         && range.End > range.Start && range.End <= TimeSpan.FromHours(2)
         && range.Length >= TimeSpan.FromMilliseconds(300) && range.Length <= TimeSpan.FromMinutes(2);
 
-    internal static ChatVideoClipRequest? ResolveClipRequest(ChatVideoRange? range, bool removeAudio) =>
-        range is { } selected && CanExport(selected) ? new(selected, removeAudio) : null;
+    internal static ChatVideoClipRequest? ResolveClipRequest(TimeSpan duration, ChatVideoRange? range, bool removeAudio) =>
+        range is { } selected && CanExport(selected) && Resolve(duration, selected.Start, selected.End) == selected
+            ? new(selected, removeAudio, duration) : null;
+
+    internal static bool MatchesClipTimeline(ChatVideoClipRequest request, TimeSpan actualDuration) =>
+        ReviewedTimelineMatches(request.ReviewedDuration, actualDuration)
+        && CanExport(request.Range)
+        && Resolve(request.ReviewedDuration, request.Range.Start, request.Range.End) == request.Range
+        && Resolve(actualDuration, request.Range.Start, request.Range.End) == request.Range;
 
     internal static bool MatchesClipOutput(ChatVideoClipRequest request, TimeSpan actualDuration, long bytes, int? audioTracks) =>
         bytes is > 0 and <= MaximumClipBytes && DurationMatches(request.Range, actualDuration)

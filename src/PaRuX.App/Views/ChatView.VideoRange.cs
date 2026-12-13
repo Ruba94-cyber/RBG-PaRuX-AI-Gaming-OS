@@ -273,7 +273,7 @@ public sealed partial class ChatView
                     args.Cancel = true;
                     return;
                 }
-                clipToSave = ChatVideoRangePolicy.ResolveClipRequest(ReadRange(), removeAudio.IsChecked == true);
+                clipToSave = ChatVideoRangePolicy.ResolveClipRequest(duration, ReadRange(), removeAudio.IsChecked == true);
                 if (clipToSave is null) args.Cancel = true;
             };
             dialog.SecondaryButtonClick += (_, args) =>

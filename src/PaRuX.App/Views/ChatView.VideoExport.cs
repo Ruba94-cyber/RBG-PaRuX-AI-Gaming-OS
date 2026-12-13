@@ -48,9 +48,14 @@ public sealed partial class ChatView
             if (GamingManager.Current.IsActive) cts.Cancel();
             cts.Token.ThrowIfCancellationRequested();
             MediaClip clip = await MediaClip.CreateFromFileAsync(input);
-            if (ChatVideoRangePolicy.Resolve(clip.OriginalDuration, selected.Start, selected.End) != selected)
-                throw new InvalidDataException("The source clip duration no longer agrees with the reviewed range.");
             cts.Token.ThrowIfCancellationRequested();
+            if (!ChatVideoRangePolicy.MatchesClipTimeline(request, clip.OriginalDuration))
+            {
+                if (CanSaveCopy())
+                    ShowTransientStatus(T("The video duration no longer matches the review. Reopen the video and check your marks; no clip was saved.",
+                        "La durata del video non coincide più con l’anteprima. Riapri il video e controlla i riferimenti; nessuna clip è stata salvata."));
+                return;
+            }
             clip.TrimTimeFromStart = selected.Start;
             clip.TrimTimeFromEnd = clip.OriginalDuration - selected.End;
             var composition = new MediaComposition();
