@@ -195,6 +195,25 @@ internal static class ChatVideoRangePolicy
         return Resolve(duration, end - range.Length, end);
     }
 
+    internal static ChatVideoRange? CenterSelectionOnFrameMark(TimeSpan duration, ChatVideoRange? selected,
+        string? mark)
+    {
+        if (selected is not { } range || Resolve(duration, range.Start, range.End) is null
+            || range.Start.Ticks % TimeSpan.TicksPerMillisecond != 0
+            || range.End.Ticks % TimeSpan.TicksPerMillisecond != 0
+            || ResolveFramePreviewPosition(duration, mark) is not { } frame)
+            return null;
+
+        long lengthMs = range.Length.Ticks / TimeSpan.TicksPerMillisecond;
+        var earlierStart = frame - TimeSpan.FromTicks((lengthMs + 1) / 2 * TimeSpan.TicksPerMillisecond);
+        // Odd lengths put the midpoint half a millisecond from the typed mark.
+        // Prefer earlier marks, unless only the equally close later pair fits.
+        return Resolve(duration, earlierStart, earlierStart + range.Length)
+            ?? (lengthMs % 2 == 0 ? null
+                : Resolve(duration, earlierStart + TimeSpan.FromMilliseconds(1),
+                    earlierStart + range.Length + TimeSpan.FromMilliseconds(1)));
+    }
+
     internal static ChatVideoRange? ResolveWholeTimeline(TimeSpan duration)
     {
         if (!SupportsDuration(duration)) return null;

@@ -113,15 +113,69 @@ public sealed class ChatVideoMoveSelectionTests
             removeAudio: false));
     }
 
+    [Theory]
+    [InlineData(400, "1,500", 1300, 1700)]
+    [InlineData(401, "1.5", 1299, 1700)]
+    [InlineData(401, "0.200", 0, 401)]
+    [InlineData(401, "5.800", 5599, 6000)]
+    public void Frame_centering_preserves_length_with_only_the_nearest_visible_millisecond_marks(
+        int length, string mark, int expectedStart, int expectedEnd)
+    {
+        var original = new ChatVideoRange(Ms(3000), Ms(3000 + length));
+        var centered = ChatVideoRangePolicy.CenterSelectionOnFrameMark(Ms(6000), original, mark);
+        Assert.Equal(new ChatVideoRange(Ms(expectedStart), Ms(expectedEnd)), centered);
+        Assert.Equal(original.Length, centered!.Value.Length);
+        Assert.Equal(centered, ChatVideoRangePolicy.ResolveEdits(Ms(6000),
+            ChatVideoRangePolicy.FormatMark(centered.Value.Start), ChatVideoRangePolicy.FormatMark(centered.Value.End)));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData(" 1.5")]
+    [InlineData("1.2345")]
+    [InlineData("0.199")]
+    [InlineData("5.801")]
+    [InlineData("6")]
+    public void Invalid_frame_or_unfittable_full_selection_has_no_new_marks(string? mark)
+    {
+        var original = new ChatVideoRange(Ms(3000), Ms(3401));
+        Assert.Null(ChatVideoRangePolicy.CenterSelectionOnFrameMark(Ms(6000), original, mark));
+    }
+
+    [Fact]
+    public void Centering_requires_a_valid_exact_selection_and_keeps_long_ranges_preview_only()
+    {
+        Assert.Null(ChatVideoRangePolicy.CenterSelectionOnFrameMark(Ms(6000), null, "2"));
+        Assert.Null(ChatVideoRangePolicy.CenterSelectionOnFrameMark(Ms(6000), new(Ms(3000), Ms(6100)), "2"));
+        Assert.Null(ChatVideoRangePolicy.CenterSelectionOnFrameMark(Ms(6000),
+            new(Ms(3000) + TimeSpan.FromTicks(1), Ms(3400)), "2"));
+        var centered = ChatVideoRangePolicy.CenterSelectionOnFrameMark(TimeSpan.FromMinutes(6),
+            new(TimeSpan.Zero, TimeSpan.FromMinutes(3)), "180");
+        Assert.Equal(new ChatVideoRange(TimeSpan.FromSeconds(90), TimeSpan.FromSeconds(270)), centered);
+        Assert.Null(ChatVideoRangePolicy.ResolveClipRequest(centered, removeAudio: false));
+    }
+
+    [Fact]
+    public void Frame_centering_control_updates_both_marks_without_seeking_or_saving()
+    {
+        string view = ReadViewSource();
+        Assert.Contains("centerSelection.Click += (_, _) =>", view);
+        string handler = view.Split("centerSelection.Click += (_, _) =>", StringSplitOptions.None)[1]
+            .Split("play.Click +=", StringSplitOptions.None)[0];
+        Assert.Contains("GamingManager.Current.IsActive || !StillInChat()", handler);
+        Assert.Contains("!centerSelection.IsEnabled", handler);
+        Assert.Contains("CenterSelectionOnFrameMark(duration, ReadRange(), frameField.Text)", handler);
+        Assert.Contains("SetRangeMarks(centered);", handler);
+        Assert.DoesNotContain("Export", handler);
+        Assert.DoesNotContain("PlaybackSession", handler);
+        Assert.DoesNotContain("SeekToPosition", handler);
+    }
+
     [Fact]
     public void Whole_video_control_is_review_only_and_checks_the_current_view()
     {
-        const string relative = "src/PaRuX.App/Views/ChatView.VideoRange.cs";
-        DirectoryInfo? directory = new(AppContext.BaseDirectory);
-        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, relative)))
-            directory = directory.Parent;
-        Assert.NotNull(directory);
-        string view = File.ReadAllText(Path.Combine(directory.FullName, relative));
+        string view = ReadViewSource();
         Assert.Contains("wholeVideo.Click += (_, _) =>", view);
         string handler = view.Split("wholeVideo.Click += (_, _) =>", StringSplitOptions.None)[1]
             .Split("moveSelection.Click +=", StringSplitOptions.None)[0];
@@ -130,5 +184,15 @@ public sealed class ChatVideoMoveSelectionTests
         Assert.Contains("SetRangeMarks(range);", handler);
         Assert.DoesNotContain("Export", handler);
         Assert.DoesNotContain("PlaybackSession", handler);
+    }
+
+    private static string ReadViewSource()
+    {
+        const string relative = "src/PaRuX.App/Views/ChatView.VideoRange.cs";
+        DirectoryInfo? directory = new(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, relative)))
+            directory = directory.Parent;
+        Assert.NotNull(directory);
+        return File.ReadAllText(Path.Combine(directory.FullName, relative));
     }
 }
