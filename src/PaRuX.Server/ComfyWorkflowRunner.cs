@@ -1228,7 +1228,7 @@ public sealed class ComfyWorkflowRunner
         try
         {
             string listFile = Path.Combine(tempDir, "clips.txt");
-            await File.WriteAllLinesAsync(listFile, clipPaths.Select(p => "file '" + p.Replace("'", "''") + "'"), Encoding.ASCII, ct);
+            await VideoConcatFile.WriteAsync(listFile, clipPaths, ct).ConfigureAwait(false);
             string filter = BuildWanFrameSelectFilter(clipFrameCounts, fps);
             string[] args = { "-hide_banner", "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i", listFile,
                 "-vf", filter, "-frames:v", requestedFrames.ToString(System.Globalization.CultureInfo.InvariantCulture),
