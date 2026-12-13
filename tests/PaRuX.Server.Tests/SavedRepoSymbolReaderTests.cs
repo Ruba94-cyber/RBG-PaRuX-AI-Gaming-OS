@@ -68,6 +68,45 @@ public sealed class SavedRepoSymbolReaderTests : IDisposable
         Assert.Equal(new int?[] { null, null, 5 }, Read("sample").Symbols.Select(symbol => symbol.IndexedLine));
     }
 
+    [Theory]
+    [InlineData("""{"relativePath":"src/fixture.cs","line":2,"Line":4}""")]
+    [InlineData("""{"Line":2,"line":2,"relativePath":"src/fixture.cs"}""")]
+    [InlineData("""{"relativePath":"src/fixture.cs","RelativePath":"src/other.cs","line":2}""")]
+    [InlineData("""{"RELATIVEPATH":"src/fixture.cs","relativePath":"src/fixture.cs","line":2}""")]
+    [InlineData("""{"relativePath":"src/fixture.cs","l\u0069ne":2,"\u004Cine":null}""")]
+    [InlineData("""{"relativePath":"src/fixture.cs","Line":2}""")]
+    [InlineData("""{"relativePath":"src/\uD800.cs","line":2}""")]
+    [InlineData("""{"relativePath":"src/fixture.cs","line":2,"\uD800":null}""")]
+    public void Only_unambiguous_saved_lines_can_be_copied_from_search_and_exact_outline(string metadata)
+    {
+        const string path = "src/fixture.cs";
+        using (var db = CreateSchema())
+        {
+            Add(db, Exact, path, "BadgeA", metadata);
+            Add(db, Exact, path, "BadgeB",
+                """{"relativePath":"src/fixture.cs","l\u0069ne":7,"outline":true,"other":{"Line":9}}""");
+            Add(db, "different-repository", path, "BadgeForeign",
+                """{"relativePath":"src/fixture.cs","line":2}""");
+        }
+        string before = Hash();
+        foreach (var result in new[] { Read("badge"), SavedRepoSymbolReader.Read(Database, Exact, "", default, path) })
+        {
+            Assert.Equal("indexed", result.Status);
+            Assert.Collection(result.Symbols,
+                row =>
+                {
+                    Assert.Equal(new("BadgeA", path, null), row);
+                    Assert.Null(SavedRepoSymbolSearchPolicy.IndexedLocationForCopy(result, result, row));
+                },
+                row =>
+                {
+                    Assert.Equal(new("BadgeB", path, 7), row);
+                    Assert.Equal(path + ":7", SavedRepoSymbolSearchPolicy.IndexedLocationForCopy(result, result, row));
+                });
+        }
+        Assert.Equal(before, Hash());
+    }
+
     [Fact]
     public void Empty_matches_are_distinct_from_a_foreign_or_unindexed_scope()
     {

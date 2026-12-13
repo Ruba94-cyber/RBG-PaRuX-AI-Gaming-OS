@@ -109,21 +109,33 @@ internal static class SavedRepoSymbolReader
             int? observed = null;
             foreach (JsonProperty property in document.RootElement.EnumerateObject())
             {
-                if (property.NameEquals("relativePath"))
+                string name = property.Name;
+                if (name == "relativePath")
                 {
                     if (++paths != 1 || property.Value.ValueKind != JsonValueKind.String ||
                         property.Value.GetString() != relativePath) return null;
                 }
-                else if (property.NameEquals("line"))
+                else if (name == "line")
                 {
                     if (++lines != 1 || property.Value.ValueKind != JsonValueKind.Number ||
                         !property.Value.TryGetInt32(out int line) ||
                         line is <= 0 or > SavedRepoSymbolSearchPolicy.MaximumIndexedLine) return null;
                     observed = line;
                 }
+                else if (string.Equals(name, "relativePath", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(name, "line", StringComparison.OrdinalIgnoreCase))
+                {
+                    // Only the canonical schema can prove a location. A competing casing is
+                    // not independent metadata, even if it happens to contain the same value.
+                    return null;
+                }
             }
             return paths == 1 ? observed : null;
         }
-        catch (JsonException) { return null; }
+        catch (Exception error) when (error is JsonException or InvalidOperationException)
+        {
+            // Escaped invalid Unicode may be rejected only when the property or value is read.
+            return null;
+        }
     }
 }
