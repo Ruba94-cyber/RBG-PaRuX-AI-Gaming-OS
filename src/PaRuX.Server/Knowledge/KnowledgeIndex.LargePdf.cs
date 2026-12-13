@@ -161,11 +161,21 @@ WHERE source_id=$s AND path=$p;";
                 {
                     IReadOnlyList<OcrPageResult> recognized = ocr.RecognizePdfPages(
                         path, blankPages, limits.OcrLanguage, ct);
-                    var byPage = recognized.GroupBy(r => r.Page)
-                        .ToDictionary(g => g.Key, g => g.First());
+                    // A page is exact only when the OCR engine reports it once.
+                    // Even a failed duplicate makes it unclear which result belongs to that page.
+                    var byPage = new Dictionary<int, OcrPageResult?>(blankPages.Count);
+                    if (recognized.Count <= PdfPagesPerCheckpoint * 2)
+                    {
+                        foreach (var result in recognized)
+                        {
+                            ct.ThrowIfCancellationRequested();
+                            if (result is null || !blankPages.Contains(result.Page)) continue;
+                            if (!byPage.TryAdd(result.Page, result)) byPage[result.Page] = null;
+                        }
+                    }
                     foreach (int number in blankPages)
                     {
-                        if (!byPage.TryGetValue(number, out OcrPageResult? result) || !result.Ok
+                        if (!byPage.TryGetValue(number, out var result) || result is null || !result.Ok
                             || string.IsNullOrWhiteSpace(result.Text)) continue;
                         string text = result.Text.Trim();
                         if (text.Length > PdfMaximumCharactersPerPage)

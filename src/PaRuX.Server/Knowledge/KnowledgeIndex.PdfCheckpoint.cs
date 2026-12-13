@@ -13,9 +13,10 @@ public sealed partial class KnowledgeIndex
     {
         // Keep only a versioned digest of the local extraction recipe; old rows with no
         // recipe cannot be assumed compatible with a reopened owner's configuration.
+        // Version 2 changes OCR page admission only. Preserve existing non-OCR checkpoints.
         byte[] manifest = JsonSerializer.SerializeToUtf8Bytes(new
         {
-            Version = 1, ChunkChars = chunkChars, ChunkOverlap = chunkOverlap,
+            Version = ocrEngine is null ? 1 : 2, ChunkChars = chunkChars, ChunkOverlap = chunkOverlap,
             OcrEngine = ocrEngine, OcrLanguage = ocrEngine is null ? null : ocrLanguage,
             Embedding = embedding
         });

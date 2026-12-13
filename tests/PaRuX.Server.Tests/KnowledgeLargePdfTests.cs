@@ -41,14 +41,14 @@ public sealed class KnowledgeLargePdfTests : IDisposable
             pages.Select(p => new OcrPageResult(p, "OCR_SERVICE_PAGE_" + p.ToString("D4"), true)).ToArray();
     }
 
-    private string MakePdf(string name, int pages, string prefix, int? blankPage = null)
+    private string MakePdf(string name, int pages, string prefix, int? blankPage = null, int? secondBlankPage = null)
     {
         var builder = new PdfDocumentBuilder();
         var font = builder.AddStandard14Font(Standard14Font.Helvetica);
         for (int i = 1; i <= pages; i++)
         {
             var page = builder.AddPage(595, 842);
-            if (i != blankPage)
+            if (i != blankPage && i != secondBlankPage)
                 page.AddText(prefix + "_PAGE_" + i.ToString("D4")
                     + " Diagnostic calibration procedure from page " + i, 12,
                     new PdfPoint(45, 740), font);
@@ -270,6 +270,39 @@ public sealed class KnowledgeLargePdfTests : IDisposable
         Assert.DoesNotContain(withOcr.Problems("corporate"),
             p => p.Kind == "partial");
         Assert.True(File.Exists(path));
+    }
+
+    private sealed class AmbiguousPageOcr : IOcrEngine
+    {
+        public string Name => "synthetic-ambiguous-page-ocr";
+        public OcrAvailability CheckAvailability() => new(true, null, []);
+        public OcrPageResult RecognizeImage(string path, string? languageTag, CancellationToken ct) =>
+            throw new InvalidOperationException();
+        public IReadOnlyList<OcrPageResult> RecognizePdfPages(
+            string path, IReadOnlyList<int> pages, string? languageTag, CancellationToken ct)
+        {
+            Assert.Equal(new[] { 6, 7 }, pages);
+            return
+            [
+                new(7, "UNIQUEORCHARD", true),
+                new(6, "AMBIGUOUSREED", true),
+                new(2, "UNREQUESTEDFERN", true),
+                new(6, "", false)
+            ];
+        }
+    }
+
+    [Fact]
+    public async Task Paged_OCR_keeps_exact_single_page_and_does_not_index_ambiguous_or_unrequested_results()
+    {
+        MakePdf("garden.pdf", 9, "SEED", blankPage: 6, secondBlankPage: 7);
+        using var index = Index(new AmbiguousPageOcr());
+        await index.IndexFolderAsync("corporate", Docs);
+        Assert.Equal(7, Assert.Single(index.Search("UNIQUEORCHARD", KnowledgeSearchMode.Exact)).Position.Page);
+        Assert.Empty(index.Search("AMBIGUOUSREED", KnowledgeSearchMode.Exact));
+        Assert.Empty(index.Search("UNREQUESTEDFERN", KnowledgeSearchMode.Exact));
+        Assert.Contains(index.Problems("corporate"),
+            p => p.Kind == "partial" && p.Reason.Contains("1 PDF page(s)"));
     }
 
     private sealed class GamingProbeOcr : IOcrEngine
