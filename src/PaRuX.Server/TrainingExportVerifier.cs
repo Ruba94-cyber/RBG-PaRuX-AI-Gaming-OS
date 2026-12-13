@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Text.Json;
 
 namespace PaRuX.Server;
@@ -18,13 +19,19 @@ public sealed class TrainingExportVerification
 
 /// <summary>
 /// Structural verification of a training export, without loading the model: safetensors files (header, dtypes,
-/// shapes versus byte ranges, contiguity), a merged model folder (config + weights + tokenizer, shards listed in
-/// the index all present) and GGUF files (magic, version, plausible tensor count). It proves the files are
-/// well-formed and complete; it does not prove the model answers well - that needs a real load and an eval.
+/// shapes versus byte ranges), a merged model folder (config + weight headers and, when indexed, an exact
+/// tensor name-to-shard mapping) and GGUF headers. No tensor payload content, model reload or evaluation is verified.
 /// </summary>
 public static class TrainingExportVerifier
 {
     private const long MaxHeaderBytes = 100L * 1024 * 1024;
+    private const long MaxIndexedHeaderBytes = 128L * 1024 * 1024;
+    private const int MaxIndexBytes = 8 * 1024 * 1024;
+    private const int MaxIndexedTensors = 200_000;
+    private const int MaxIndexedShards = 512;
+    private const int MaxTensorNameLength = 1024;
+    private const FileAttributes NonOrdinary = FileAttributes.Directory | FileAttributes.ReparsePoint |
+        FileAttributes.Offline | FileAttributes.Device | (FileAttributes)0x00440000; // Recall-on-open / recall-on-data-access.
 
     private static readonly Dictionary<string, int> DtypeBytes = new(StringComparer.Ordinal)
     {
@@ -32,32 +39,46 @@ public static class TrainingExportVerifier
         ["U8"] = 1, ["BOOL"] = 1, ["U16"] = 2, ["U32"] = 4, ["U64"] = 8, ["F8_E4M3"] = 1, ["F8_E5M2"] = 1,
     };
 
-    public static TrainingExportVerification VerifySafetensors(string path)
+    public static TrainingExportVerification VerifySafetensors(string path) => VerifySafetensors(path, null, null);
+
+    private static TrainingExportVerification VerifySafetensors(string path, HashSet<string>? remainingIndexedNames,
+        IndexedHeaderBudget? budget)
     {
         var result = new TrainingExportVerification { Kind = "safetensors" };
         try
         {
-            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            // Do not prefetch tensor bytes while reading the length prefix or JSON header.
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize: 1);
             result.TotalBytes = stream.Length;
             if (stream.Length < 10) { result.Problems.Add("The file is too small to be a safetensors file."); return Finish(result); }
             Span<byte> lengthBytes = stackalloc byte[8];
             stream.ReadExactly(lengthBytes);
-            ulong headerLength = BitConverter.ToUInt64(lengthBytes);
+            ulong headerLength = BinaryPrimitives.ReadUInt64LittleEndian(lengthBytes);
             if (headerLength == 0 || headerLength > (ulong)MaxHeaderBytes || (long)headerLength + 8 > stream.Length)
             {
                 result.Problems.Add("The safetensors header length is invalid.");
                 return Finish(result);
             }
+            if (budget is not null && !budget.TrySpend((long)headerLength))
+            {
+                result.Problems.Add("The indexed safetensors headers exceed the review byte limit.");
+                return Finish(result);
+            }
             byte[] header = new byte[(int)headerLength];
             stream.ReadExactly(header);
-            using JsonDocument doc = JsonDocument.Parse(header);
+            using JsonDocument doc = JsonDocument.Parse(header, new JsonDocumentOptions
+            {
+                AllowDuplicateProperties = remainingIndexedNames is null
+            });
             long dataLength = stream.Length - 8 - (long)headerLength;
             var ranges = new List<(long Begin, long End)>();
             var types = new SortedSet<string>(StringComparer.Ordinal);
-            bool allSixteen = true, anyFloat = false;
+            bool allSixteen = true, anyFloat = false, extraIndexedName = false;
             foreach (JsonProperty tensor in doc.RootElement.EnumerateObject())
             {
                 if (tensor.Name == "__metadata__") continue;
+                if (remainingIndexedNames is not null && !remainingIndexedNames.Remove(tensor.Name))
+                    extraIndexedName = true;
                 JsonElement t = tensor.Value;
                 if (!t.TryGetProperty("dtype", out JsonElement dtypeElement) || dtypeElement.GetString() is not { } dtype
                     || !DtypeBytes.TryGetValue(dtype, out int size))
@@ -82,6 +103,10 @@ public static class TrainingExportVerifier
                     if (dtype is "F32" or "F64") allSixteen = false;
                 }
             }
+            if (extraIndexedName)
+                result.Problems.Add("A tensor in this shard is not indexed to it.");
+            if (remainingIndexedNames is { Count: > 0 })
+                result.Problems.Add("The index names tensors not found in their declared shard.");
             if (result.TensorCount == 0) result.Problems.Add("The file contains no tensors.");
             ranges.Sort();
             for (int i = 1; i < ranges.Count; i++)
@@ -110,33 +135,39 @@ public static class TrainingExportVerifier
         if (File.Exists(Path.Combine(folder, "adapter_config.json")) && !File.Exists(Path.Combine(folder, "config.json")))
             result.Problems.Add("This is a LoRA adapter folder, not a merged model. Merge it into the base model first.");
 
-        var shards = new List<string>();
+        var shards = new List<(string Path, HashSet<string>? IndexedNames)>();
         string index = Path.Combine(folder, "model.safetensors.index.json");
-        if (File.Exists(index))
+        try
         {
-            try
+            if (TryObserveEntry(index, out FileAttributes attributes))
             {
-                using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(index));
-                if (doc.RootElement.TryGetProperty("weight_map", out JsonElement map))
-                    foreach (string file in map.EnumerateObject().Select(p => p.Value.GetString() ?? string.Empty).Distinct())
-                    {
-                        if (file.Length == 0 || file.Contains("..") || Path.IsPathRooted(file)) { result.Problems.Add("The shard index names an unsafe path."); continue; }
-                        string full = Path.Combine(folder, file);
-                        if (!File.Exists(full)) result.Problems.Add("Shard listed in the index is missing: " + file);
-                        else shards.Add(full);
-                    }
+                if ((attributes & NonOrdinary) != 0)
+                    throw new InvalidDataException("The shard index is not an ordinary file.");
+                foreach (var group in ReadShardIndex(index))
+                {
+                    string full = Path.Combine(folder, group.File);
+                    if (!TryObserveEntry(full, out FileAttributes shardAttributes) || (shardAttributes & NonOrdinary) != 0)
+                        result.Problems.Add("Shard listed in the index is missing or not an ordinary file: " + group.File);
+                    else
+                        shards.Add((full, group.TensorNames));
+                }
             }
-            catch (Exception ex) when (ex is IOException or JsonException)
-            { result.Problems.Add("model.safetensors.index.json could not be read."); }
+            else
+                shards.AddRange(Directory.EnumerateFiles(folder, "*.safetensors").Select(path => (path, (HashSet<string>?)null)));
         }
-        else shards.AddRange(Directory.EnumerateFiles(folder, "*.safetensors"));
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or JsonException or InvalidOperationException)
+        {
+            result.Problems.Add("The safetensors shard index or inventory could not be verified.");
+            return Finish(result);
+        }
         if (shards.Count == 0) result.Problems.Add("No safetensors weight files were found.");
 
         bool allSixteen = shards.Count > 0;
         var types = new SortedSet<string>(StringComparer.Ordinal);
-        foreach (string shard in shards)
+        var indexedBudget = new IndexedHeaderBudget();
+        foreach (var (shard, indexedNames) in shards)
         {
-            TrainingExportVerification one = VerifySafetensors(shard);
+            TrainingExportVerification one = VerifySafetensors(shard, indexedNames, indexedNames is null ? null : indexedBudget);
             result.TensorCount += one.TensorCount;
             result.ParameterCount += one.ParameterCount;
             result.TotalBytes += one.TotalBytes;
@@ -147,6 +178,69 @@ public static class TrainingExportVerifier
         result.DataTypes = types.ToList();
         result.SixteenBit = allSixteen;
         return Finish(result);
+    }
+
+    private sealed record IndexedShard(string File, HashSet<string> TensorNames);
+
+    private sealed class IndexedHeaderBudget
+    {
+        private long _remaining = MaxIndexedHeaderBytes;
+
+        internal bool TrySpend(long bytes)
+        {
+            if (bytes > _remaining)
+            {
+                _remaining = 0;
+                return false;
+            }
+            _remaining -= bytes;
+            return true;
+        }
+    }
+
+    private static IReadOnlyCollection<IndexedShard> ReadShardIndex(string path)
+    {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        long size = stream.Length;
+        if (size is < 2 or > MaxIndexBytes) throw new InvalidDataException("Unsupported shard index size.");
+        byte[] bytes = new byte[(int)size];
+        stream.ReadExactly(bytes);
+        if (stream.ReadByte() != -1) throw new InvalidDataException("The shard index changed during review.");
+        ReadOnlyMemory<byte> json = bytes.AsMemory(bytes.AsSpan().StartsWith("\uFEFF"u8) ? 3 : 0);
+        using var doc = JsonDocument.Parse(json, new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 16 });
+        if (doc.RootElement.ValueKind != JsonValueKind.Object ||
+            !doc.RootElement.TryGetProperty("weight_map", out JsonElement map) || map.ValueKind != JsonValueKind.Object)
+            throw new InvalidDataException("The shard index has no valid weight map.");
+
+        var shards = new Dictionary<string, IndexedShard>(StringComparer.OrdinalIgnoreCase);
+        int count = 0;
+        foreach (JsonProperty tensor in map.EnumerateObject())
+        {
+            if (++count > MaxIndexedTensors || tensor.Name is "__metadata__" || tensor.Name.Length is < 1 or > MaxTensorNameLength ||
+                tensor.Value.ValueKind != JsonValueKind.String || tensor.Value.GetString() is not { } file ||
+                !file.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase) || file.Contains("..", StringComparison.Ordinal) ||
+                !ModelDownloadProvenanceManifestStore.IsSafeFileName(file))
+                throw new InvalidDataException("The shard index contains an unsupported tensor or shard name.");
+            if (!shards.TryGetValue(file, out IndexedShard? group))
+            {
+                if (shards.Count >= MaxIndexedShards) throw new InvalidDataException("Too many indexed shards.");
+                shards.Add(file, group = new IndexedShard(file, new(StringComparer.Ordinal)));
+            }
+            if (file != group.File || !group.TensorNames.Add(tensor.Name))
+                throw new InvalidDataException("The shard index contains ambiguous records.");
+        }
+        if (count == 0) throw new InvalidDataException("The shard index does not name any tensors.");
+        return shards.Values;
+    }
+
+    private static bool TryObserveEntry(string path, out FileAttributes attributes)
+    {
+        try { attributes = File.GetAttributes(path); return true; }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            attributes = default;
+            return false;
+        }
     }
 
     public static TrainingExportVerification VerifyGguf(string path)
