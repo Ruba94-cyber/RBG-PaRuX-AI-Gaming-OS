@@ -291,6 +291,43 @@ public sealed class EvaluationHardwareFingerprintTests
         finally { Directory.Delete(fixture, recursive: true); }
     }
 
+    private sealed class UnixRuntimeFixtureTheoryAttribute : TheoryAttribute
+    {
+        public UnixRuntimeFixtureTheoryAttribute()
+        {
+            if (OperatingSystem.IsWindows())
+                Skip = "Requires a symlink fixture; native Windows junction/reparse acceptance is separate.";
+        }
+    }
+
+    [UnixRuntimeFixtureTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Redirected_runtime_ancestors_cannot_attest_an_ordinary_inventory(bool readExecutable)
+    {
+        DirectoryInfo fixture = Directory.CreateTempSubdirectory("parux-rtdep-ancestor-");
+        try
+        {
+            string target = Directory.CreateDirectory(Path.Combine(fixture.FullName, "target")).FullName;
+            string relativeRuntime = Path.Combine("ordinary", "runtime");
+            string ordinaryRuntime = Directory.CreateDirectory(Path.Combine(target, relativeRuntime)).FullName;
+            const string executableName = "llama-server.exe";
+            File.WriteAllBytes(Path.Combine(ordinaryRuntime, executableName), [1]);
+            File.WriteAllBytes(Path.Combine(ordinaryRuntime, "ggml-vulkan.dll"), [2]);
+            string link = Path.Combine(fixture.FullName, "selected");
+            Directory.CreateSymbolicLink(link, target);
+            string redirectedRuntime = Path.Combine(link, relativeRuntime);
+
+            Task<string> Capture(string runtime) => readExecutable
+                ? RuntimeDependencyFingerprint.ComputeWithExecutableAsync(runtime, Path.Combine(runtime, executableName), default)
+                : RuntimeDependencyFingerprint.ComputeAsync(runtime, "existing-executable-digest", default);
+
+            Assert.StartsWith(RuntimeDependencyFingerprint.Prefix, await Capture(ordinaryRuntime));
+            await Assert.ThrowsAsync<InvalidDataException>(() => Capture(redirectedRuntime));
+        }
+        finally { fixture.Delete(recursive: true); }
+    }
+
     [Fact]
     public async Task Cancellation_prevents_even_an_empty_runtime_manifest_from_attesting()
     {

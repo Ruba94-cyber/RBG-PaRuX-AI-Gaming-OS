@@ -220,7 +220,18 @@ internal static class RuntimeDependencyFingerprint
     {
         cancellationToken.ThrowIfCancellationRequested();
         var root = new DirectoryInfo(directory);
-        if ((root.Attributes & NonLocalAttributes) != 0) throw InvalidManifest();
+        var ancestry = new Stack<string>();
+        for (DirectoryInfo? ancestor = root; ancestor is not null; ancestor = ancestor.Parent)
+            ancestry.Push(ancestor.FullName);
+        // Inspect ancestors first. An ordinary-looking runtime under a junction or
+        // symlink is not a verified local inventory. This is not a path lease.
+        while (ancestry.TryPop(out string? path))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            FileAttributes attributes = File.GetAttributes(path);
+            if ((attributes & NonLocalAttributes) != 0 || (attributes & FileAttributes.Directory) == 0)
+                throw InvalidManifest();
+        }
         var files = new List<FileInfo>();
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         int visited = 0;
