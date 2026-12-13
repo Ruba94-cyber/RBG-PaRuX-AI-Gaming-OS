@@ -482,12 +482,24 @@ namespace PaRuX.Views
                 };
                 if (await dialog.ShowAsync() != ContentDialogResult.Primary) { SetBusy(false); return; }
                 if (combo.SelectedItem is not ComboBoxItem item || item.Tag is not RuntimeBuildOption selected) { SetBusy(false); return; }
-                if (_session.AcceptConsent(action)) await InstallRuntimeAsync(component, selected, action);
+                if (!_session.IsCurrent(action)) return;
+                if (ReviewedRuntimeInstall.Capture(backend, selected) is not { } reviewed)
+                {
+                    if (_session.IsCurrent(action)) _status.Text = ReviewedRuntimeInstall.Unconfirmed(UiText.IsItalian);
+                    return;
+                }
+                if (_session.AcceptConsent(action)) await InstallRuntimeAsync(component, reviewed, action);
+            }
+            catch (UnconfirmedRuntimeInstallException)
+            {
+                if (_session.IsCurrent(action)) _status.Text = ReviewedRuntimeInstall.Unconfirmed(UiText.IsItalian);
             }
             catch (Exception ex) { if (_session.IsCurrent(action)) _status.Text = T("Runtime update failed: ", "Aggiornamento del runtime non riuscito: ") + ex.Message; SetBusy(false); }
         }
 
-        private async Task InstallRuntimeAsync(ComponentStatus component, RuntimeBuildOption build, UpdateManagerSession.ActionLease action)
+        private sealed class UnconfirmedRuntimeInstallException : Exception { }
+
+        private async Task InstallRuntimeAsync(ComponentStatus component, ReviewedRuntimeInstall build, UpdateManagerSession.ActionLease action)
         {
             using var operation = new CancellationTokenSource();
             _operation = operation;
@@ -496,13 +508,22 @@ namespace PaRuX.Views
             try
             {
                 RuntimeInstallStatus started = await RuntimeManagerClient.Current.StartInstallAsync(build.Backend, build.Tag, build.Variant ?? string.Empty, ct, autoUnload: true);
-                _activeInstallId = started.Id;
-                SetBusy(true);
-                RuntimeInstallStatus final = await RuntimeManagerClient.Current.WaitForInstallAsync(started.Id, progress =>
+                if (ct.IsCancellationRequested) return;
+                if (!build.IsSameJob(started, started.Id))
                 {
+                    if (_session.IsCurrent(action)) _status.Text = ReviewedRuntimeInstall.Unconfirmed(UiText.IsItalian);
+                    return;
+                }
+                string id = started.Id;
+                _activeInstallId = id;
+                if (_session.IsCurrent(action)) SetBusy(true);
+                RuntimeInstallStatus final = await RuntimeManagerClient.Current.WaitForInstallAsync(id, progress =>
+                {
+                    if (!build.IsSameJob(progress, id))
+                        throw new UnconfirmedRuntimeInstallException();
                     _dispatcher.TryEnqueue(() =>
                     {
-                        if (!_session.IsCurrent(action) || _operation != operation) return;
+                        if (!_session.IsCurrent(action) || _operation != operation || _activeInstallId != id) return;
                         var presentation = InstallProgressPresenter.Present(progress, component.DisplayName);
                         _busy.IsIndeterminate = presentation.IsIndeterminate;
                         if (presentation.Fraction.HasValue)
@@ -514,14 +535,30 @@ namespace PaRuX.Views
                         _status.Text = presentation.FullText;
                     });
                 }, ct);
+                if (!_session.IsCurrent(action) || ct.IsCancellationRequested) return;
+                if (!build.IsSameJob(final, id))
+                {
+                    _status.Text = ReviewedRuntimeInstall.Unconfirmed(UiText.IsItalian);
+                    return;
+                }
                 if (final.Stage != "completed") throw new InvalidOperationException(final.Error ?? "Update ended as " + final.Stage + ".");
-                if (_session.IsCurrent(action)) _status.Text = component.DisplayName + T(" updated to ", " aggiornato a ") + final.Tag + ".";
+                _status.Text = build.DescribeCompletion(component.DisplayName, final, UiText.IsItalian);
             }
             finally
             {
-                _activeInstallId = null;
-                _operation = null;
-                if (_session.IsCurrent(action)) await RefreshComponentsAsync(action.ViewRevision);
+                if (_operation == operation)
+                {
+                    _activeInstallId = null;
+                    _operation = null;
+                }
+                if (_session.IsCurrent(action))
+                {
+                    try { await RefreshComponentsAsync(action.ViewRevision); }
+                    catch (Exception)
+                    {
+                        if (_session.IsCurrent(action)) _status.Text += T(" Could not refresh the runtime list.", " Impossibile aggiornare l’elenco dei runtime.");
+                    }
+                }
             }
         }
 

@@ -261,6 +261,7 @@
     <Compile Include="..\..\src\PaRuX.App\Services\ReleaseTrustAnchor.cs" Link="Updates\ReleaseTrustAnchor.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\AppUpdateClient.cs" Link="Updates\AppUpdateClient.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\UpdateManagerSession.cs" Link="Linked\UpdateManagerSession.cs" />
+    <Compile Include="..\..\src\PaRuX.App\Services\UpdateManagerRuntimeReceipt.cs" Link="Linked\UpdateManagerRuntimeReceipt.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\AppUpdateInstallBoundary.cs" Link="Updates\AppUpdateInstallBoundary.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ComputerUseActionParser.cs" Link="ComputerUse\ComputerUseActionParser.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ComputerUseCompletionGate.cs" Link="ComputerUse\ComputerUseCompletionGate.cs" />
