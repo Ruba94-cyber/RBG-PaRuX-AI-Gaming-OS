@@ -17,3 +17,15 @@ internal static class CandidateUtilityReadFence
         return originalScope.IsCancellationRequested || !ownsView() ? null : value;
     }
 }
+
+/// <summary>One visit to the Text tab, not a Core or model-evidence authority.</summary>
+internal sealed class CandidateMeasuredShortlistVisit
+{
+    private object _current = new();
+
+    internal object Capture() => _current;
+    internal void Retire() => _current = new();
+
+    internal bool Owns(object receipt, bool textVisible) =>
+        textVisible && ReferenceEquals(receipt, _current);
+}

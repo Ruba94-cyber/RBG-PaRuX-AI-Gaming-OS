@@ -138,6 +138,8 @@ namespace PaRuX.Views
 #endif
         private readonly Dictionary<string, long> _candidateUtilityCompareInFlight = new Dictionary<string, long>(StringComparer.Ordinal);
         private readonly Dictionary<string, DiscoverSpeedTarget> _candidateUtilityPairTargets = new(StringComparer.Ordinal);
+        private readonly CandidateMeasuredShortlistVisit _measuredShortlistVisit = new();
+        private readonly Dictionary<string, string> _candidateMeasuredShortlistMessages = new(StringComparer.Ordinal);
         private readonly Dictionary<string, (DiscoverMeasuredShortlistScope Scope, WorkflowQueueIdentity Peer)> _candidateMeasuredShortlistScopes = new(StringComparer.Ordinal);
         private readonly Dictionary<string, string> _candidateUtilityResultMessages = new Dictionary<string, string>(StringComparer.Ordinal);
         private bool _candidateJobHistoryRefreshFailed;
@@ -1071,7 +1073,7 @@ namespace PaRuX.Views
                 _recommendationStatus = recommendationStatusTask.Result; // null = unknown: no promote/rollback is offered
                 _candidatePromotable.Clear();
                 _candidateUtilityResultMessages.Clear();
-                _candidateMeasuredShortlistScopes.Clear();
+                ClearMeasuredShortlistDisplays();
                 _candidateUtilityPairTargets.Clear();
                 var reviewedInventory = installedTask.Result;
                 _managedModels = reviewedInventory.Models;
@@ -1517,7 +1519,7 @@ namespace PaRuX.Views
                         _candidateUtilityPolicy = saved;
                         _candidateUtilityPolicyUnavailable = false;
                         _candidateUtilityResultMessages.Clear();
-                        _candidateMeasuredShortlistScopes.Clear();
+                        ClearMeasuredShortlistDisplays();
                         _candidateUtilityPairTargets.Clear();
                         _candidateUtilityStateVersion++;
                         RenderCandidateUtilityPolicyStatus();
@@ -1582,7 +1584,7 @@ namespace PaRuX.Views
                 _candidateUtilityPolicy = reset;
                 _candidateUtilityPolicyUnavailable = false;
                 _candidateUtilityResultMessages.Clear();
-                _candidateMeasuredShortlistScopes.Clear();
+                ClearMeasuredShortlistDisplays();
                 _candidateUtilityPairTargets.Clear();
                 _candidateUtilityStateVersion++;
                 _status.Text = StartItalian
@@ -1653,7 +1655,7 @@ namespace PaRuX.Views
             RetirePreparedEvidenceView();
             _candidateUtilityStateVersion++;
             _candidateUtilityResultMessages.Clear();
-            _candidateMeasuredShortlistScopes.Clear();
+            ClearMeasuredShortlistDisplays();
             _candidateUtilityPairTargets.Clear();
             _candidatePromotable.Clear();
         }
@@ -2559,8 +2561,7 @@ namespace PaRuX.Views
                     card.Children.Add(lifecycleActions);
                 }
 
-                if (IsUtilityComparisonDisplayCurrent(candidate.Key)
-                    && _candidateUtilityResultMessages.TryGetValue(candidate.Key, out string? comparisonMessage))
+                if (ReadCurrentUtilityComparisonMessage(candidate.Key) is { } comparisonMessage)
                 {
                     var comparisonText = new TextBlock { Text = comparisonMessage, TextWrapping = TextWrapping.Wrap, FontSize = 12 };
                     AutomationProperties.SetAutomationId(comparisonText, "ModelHub_CandidateUtilityResult_" + candidate.Key);
@@ -3022,6 +3023,20 @@ namespace PaRuX.Views
             };
         }
 
+        private void ClearMeasuredShortlistDisplays()
+        {
+            _candidateMeasuredShortlistScopes.Clear();
+            _candidateMeasuredShortlistMessages.Clear();
+        }
+
+        private string? ReadCurrentUtilityComparisonMessage(string candidateKey)
+        {
+            if (!IsUtilityComparisonDisplayCurrent(candidateKey)) return null;
+            return _candidateMeasuredShortlistMessages.TryGetValue(candidateKey, out string? shortlist)
+                ? shortlist
+                : _candidateUtilityResultMessages.GetValueOrDefault(candidateKey);
+        }
+
         private bool IsUtilityComparisonDisplayCurrent(string candidateKey)
         {
             if (_candidateMeasuredShortlistScopes.TryGetValue(candidateKey, out var shortlist))
@@ -3030,7 +3045,7 @@ namespace PaRuX.Views
                     && shortlist.Scope.MatchesCurrent(ReadMeasuredShortlistReceipt)) return true;
                 // Do not let a stale review reappear if the old target later comes back.
                 _candidateMeasuredShortlistScopes.Remove(candidateKey);
-                _candidateUtilityResultMessages.Remove(candidateKey);
+                _candidateMeasuredShortlistMessages.Remove(candidateKey);
                 return false;
             }
 
@@ -3045,7 +3060,8 @@ namespace PaRuX.Views
                 || (shortlistMatchingKeys is null
                     ? _candidateUtilityPolicyUnavailable || reviewedPairTarget is null
                         || GetShortlistChallenger(candidateKey) != reviewedPairTarget
-                    : GetPinnedShortlistChallenger(candidateKey) is null)) return;
+                    : _activeTab != ModelHubTab.Text || GetPinnedShortlistChallenger(candidateKey) is null)) return;
+            object? shortlistVisit = shortlistMatchingKeys is not null ? _measuredShortlistVisit.Capture() : null;
             long requestId = ++_candidateUtilityRequestId;
             long stateVersion = _candidateUtilityStateVersion;
             CancellationToken originalScope = _refreshCts?.Token ?? CancellationToken.None;
@@ -3054,8 +3070,10 @@ namespace PaRuX.Views
                 stateVersion == _candidateUtilityStateVersion &&
                 _candidateUtilityCompareInFlight.TryGetValue(candidateKey, out long activeRequest) &&
                 activeRequest == requestId &&
+                (shortlistVisit is null || _measuredShortlistVisit.Owns(shortlistVisit, _activeTab == ModelHubTab.Text)) &&
                 (reviewedPairTarget is null || GetShortlistChallenger(candidateKey) == reviewedPairTarget);
             _candidateUtilityResultMessages.Remove(candidateKey);
+            _candidateMeasuredShortlistMessages.Remove(candidateKey);
             _candidateMeasuredShortlistScopes.Remove(candidateKey);
             _candidateUtilityPairTargets.Remove(candidateKey);
             if (reviewedPairTarget is not null) _candidateUtilityPairTargets[candidateKey] = reviewedPairTarget;
@@ -3077,7 +3095,7 @@ namespace PaRuX.Views
                     if (!SelectionIsCurrent())
                     {
                         if (IsCurrentComparison())
-                            _candidateUtilityResultMessages[candidateKey] = StartItalian
+                            _candidateMeasuredShortlistMessages[candidateKey] = StartItalian
                                 ? "La selezione è cambiata. Riapri il confronto."
                                 : "The selection changed. Open the comparison again.";
                         return;
@@ -3094,7 +3112,7 @@ namespace PaRuX.Views
                     if (review is not null && scope is not null && SelectionIsCurrent())
                     {
                         _candidateMeasuredShortlistScopes[candidateKey] = (scope, reviewedCore);
-                        _candidateUtilityResultMessages[candidateKey] =
+                        _candidateMeasuredShortlistMessages[candidateKey] =
                             ModelDiscoverPolicy.MeasuredShortlistText(review, requests, DateTimeOffset.UtcNow, StartItalian);
                     }
                     return;
@@ -3193,16 +3211,22 @@ namespace PaRuX.Views
             catch (Exception ex)
             {
                 if (IsCurrentComparison())
-                    _candidateUtilityResultMessages[candidateKey] = (StartItalian ? "Confronto non disponibile: " : "Comparison unavailable: ")
+                {
+                    var messages = shortlistVisit is null ? _candidateUtilityResultMessages : _candidateMeasuredShortlistMessages;
+                    messages[candidateKey] = (StartItalian ? "Confronto non disponibile: " : "Comparison unavailable: ")
                         + (shortlistMatchingKeys is not null ? (StartItalian ? "la verifica non è disponibile" : "verification is unavailable") : LimitDisplay(ex.Message, 120)) + (StartItalian ? ". Nessun modello promosso e l'instradamento non è cambiato." : ". No model was promoted and routing did not change.");
+                }
             }
             finally
             {
                 if (_candidateUtilityCompareInFlight.TryGetValue(candidateKey, out long currentRequestId)
                     && currentRequestId == requestId)
                     _candidateUtilityCompareInFlight.Remove(candidateKey);
-                RenderCandidates();
-                RenderCandidateUtilityPolicyStatus();
+                if (shortlistVisit is null || _activeTab == ModelHubTab.Text)
+                {
+                    RenderCandidates();
+                    RenderCandidateUtilityPolicyStatus();
+                }
             }
         }
 
@@ -3363,6 +3387,7 @@ namespace PaRuX.Views
                 {
                     _candidateUtilityPairTargets.Remove(candidateKey);
                     _candidateMeasuredShortlistScopes.Remove(candidateKey);
+                    _candidateMeasuredShortlistMessages.Remove(candidateKey);
                     _candidateUtilityResultMessages[candidateKey] = message;
                 }
                 _candidatePromotable.Clear();
@@ -4772,7 +4797,7 @@ namespace PaRuX.Views
             _candidateUtilityPolicy = null;
             _candidateUtilityPolicyUnavailable = false;
             _candidateUtilityResultMessages.Clear();
-            _candidateMeasuredShortlistScopes.Clear();
+            ClearMeasuredShortlistDisplays();
             _candidateUtilityPairTargets.Clear();
             RenderCandidates();
             RenderCandidateUtilityPolicyStatus();

@@ -95,8 +95,14 @@ namespace PaRuX.Views
                 InvalidatePendingMediaSearch();
                 InvalidateLegacyCheckpointCopy();
             }
-            if (_activeTab != tab)
+            bool tabChanged = _activeTab != tab;
+            if (tabChanged)
             {
+                if (_activeTab == ModelHubTab.Text)
+                {
+                    _measuredShortlistVisit.Retire();
+                    ClearMeasuredShortlistDisplays();
+                }
                 RetirePreparedEvidenceView();
                 RetireCorporateImportReview();
             }
@@ -105,6 +111,7 @@ namespace PaRuX.Views
                 pair.Value.Visibility = pair.Key == tab ? Visibility.Visible : Visibility.Collapsed;
             if (tab == ModelHubTab.Media) StartEnginePolling();
             else _enginePoll?.Stop();
+            if (tabChanged && tab == ModelHubTab.Text) RenderCandidates();
             if (tab == ModelHubTab.Discover) { RenderDiscover(); StartDiscoverPolling(); }
             else _discoverPoll?.Stop();
             if (tab == ModelHubTab.Start) _ = RefreshStartAsync();
