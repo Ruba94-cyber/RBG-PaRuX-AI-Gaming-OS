@@ -9,6 +9,7 @@ import retrofit2.http.PUT
 import retrofit2.http.Path
 import retrofit2.http.Query
 import retrofit2.http.Streaming
+import retrofit2.http.Tag
 
 /**
  * Every non-streaming PaRuX Android call. This interface intentionally mirrors only the paired-
@@ -89,9 +90,12 @@ interface PaRuXApi {
     // Approving a run is desktop-owner only (SEC-F04); a phone can only cancel the run it started.
     @POST("api/v1/autopilot/runs/{id}/cancel") suspend fun cancelAutopilotRun(@Path("id") id: String)
 
-    @POST("api/v1/system/stop-all") suspend fun stopAllAgents(): StopAllResult
-    @POST("api/v1/system/resume-automations") suspend fun resumeAutomations()
-    @GET("api/v1/system/stop-all/status") suspend fun getStopAllStatus(): StopAllStatus
+    @POST("api/v1/system/stop-all")
+    suspend fun stopAllAgents(@Tag dispatch: UniversalStopDispatch): retrofit2.Response<StopAllResult>
+    @POST("api/v1/system/resume-automations")
+    suspend fun resumeAutomations(@Tag dispatch: UniversalStopDispatch): retrofit2.Response<Unit>
+    @GET("api/v1/system/stop-all/status")
+    suspend fun getStopAllStatus(@Tag dispatch: UniversalStopDispatch): retrofit2.Response<StopAllStatus>
 
     @GET("api/v1/projects") suspend fun listProjects(): ProjectListResponse
     @GET("api/v2/mobile/runtime") suspend fun getMobileRuntime(): MobileRuntimeStatusDto

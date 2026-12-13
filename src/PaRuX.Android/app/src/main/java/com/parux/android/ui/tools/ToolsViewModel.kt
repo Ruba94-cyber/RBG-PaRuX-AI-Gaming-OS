@@ -97,7 +97,6 @@ data class ToolsUiState(
     val contextNeighborhood: com.parux.android.core.network.ContextNeighborhoodResponse? = null,
     val autopilotRun: com.parux.android.core.network.AutopilotRunDto? = null,
     val autopilotStatusMessage: String? = null,
-    val stopAllMessage: String? = null,
     val errorMessage: String? = null
 )
 
@@ -871,26 +870,7 @@ class ToolsViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
-    fun stopAllAgents() {
-        val client = container.client.value ?: return
-        viewModelScope.launch {
-            try {
-                val result = client.api.stopAllAgents()
-                _state.value = _state.value.copy(
-                    stopAllMessage = container.appContext.getString(R.string.tools_stopped_all, result.tasksCancelled, result.autopilotRunsCancelled)
-                )
-                refreshAgentTasks()
-            } catch (e: Exception) { fail(e) }
-        }
-    }
-
-    fun resumeAutomations() {
-        val client = container.client.value ?: return
-        viewModelScope.launch {
-            try { client.api.resumeAutomations(); _state.value = _state.value.copy(stopAllMessage = container.appContext.getString(R.string.tools_resumed)) }
-            catch (e: Exception) { fail(e) }
-        }
-    }
+    internal val universalStop = UniversalStopController(container.client, viewModelScope, container::ownsCurrentClient)
 
     // ---- Automation Engine supervision: authoring stays Windows-only. ----
     fun refreshAutomations() {

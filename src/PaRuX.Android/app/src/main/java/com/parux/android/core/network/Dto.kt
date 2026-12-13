@@ -480,14 +480,14 @@ data class StartAutopilotRunRequest(val goal: String, val permissionMode: String
 
 @Serializable
 data class StopAllResult(
-    val tasksCancelled: Int = 0,
-    val autopilotRunsCancelled: Int = 0,
-    val automationsPaused: Boolean = false,
-    val timestampUtc: String = ""
+    val tasksCancelled: Int,
+    val autopilotRunsCancelled: Int,
+    val automationsPaused: Boolean,
+    val timestampUtc: String
 )
 
 @Serializable
-data class StopAllStatus(val automationsPaused: Boolean = false)
+data class StopAllStatus(val automationsPaused: Boolean)
 
 // ---- Automation Engine (vNext Phase 16, mirrors PaRuX.Contracts.AutomationContracts) ----
 

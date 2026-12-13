@@ -173,14 +173,12 @@ fun ToolsScreen(viewModel: ToolsViewModel) {
                     tasks = state.agentTasks,
                     autopilotRun = state.autopilotRun,
                     autopilotStatusMessage = state.autopilotStatusMessage,
-                    stopAllMessage = state.stopAllMessage,
+                    universalStop = viewModel.universalStop,
                     onRefreshTasks = viewModel::refreshAgentTasks,
                     onCancelTask = viewModel::cancelAgentTask,
                     onStartAutopilotRun = viewModel::startAutopilotRun,
                     onCheckAutopilotRun = viewModel::checkAutopilotRun,
-                    onCancelAutopilotRun = viewModel::cancelAutopilotRun,
-                    onStopAllAgents = viewModel::stopAllAgents,
-                    onResumeAutomations = viewModel::resumeAutomations
+                    onCancelAutopilotRun = viewModel::cancelAutopilotRun
                 )
             }
             item {
@@ -840,14 +838,12 @@ private fun AgentsSection(
     tasks: List<com.parux.android.core.network.AgentTaskDto>,
     autopilotRun: com.parux.android.core.network.AutopilotRunDto?,
     autopilotStatusMessage: String?,
-    stopAllMessage: String?,
+    universalStop: UniversalStopController,
     onRefreshTasks: () -> Unit,
     onCancelTask: (String) -> Unit,
     onStartAutopilotRun: (String, String) -> Unit,
     onCheckAutopilotRun: (String) -> Unit,
-    onCancelAutopilotRun: (String) -> Unit,
-    onStopAllAgents: () -> Unit,
-    onResumeAutomations: () -> Unit
+    onCancelAutopilotRun: (String) -> Unit
 ) {
     var autopilotGoal by remember { mutableStateOf("") }
     var permissionMode by remember { mutableStateOf(ToolsAutopilotMode.Supervised) }
@@ -901,13 +897,39 @@ private fun AgentsSection(
 
         Text(stringResource(R.string.tools_stop_title), style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 12.dp))
         Text(stringResource(R.string.tools_stop_caption), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Row(Modifier.padding(top = 4.dp)) {
-            Button(onClick = onStopAllAgents, colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
-                Text(stringResource(R.string.tools_stop_all), color = MaterialTheme.colorScheme.onErrorContainer)
-            }
-            TextButton(onClick = onResumeAutomations, modifier = Modifier.padding(start = 8.dp)) { Text(stringResource(R.string.tools_resume)) }
+        UniversalStopActions(universalStop)
+    }
+}
+
+@Composable
+internal fun UniversalStopActions(controller: UniversalStopController) {
+    val control by controller.view.collectAsState()
+    val selection = control.selection
+    Row(Modifier.padding(top = 4.dp)) {
+        Button(
+            onClick = { controller.run(selection, UniversalStopAction.STOP) },
+            enabled = control.paired && (control.busy == null || control.busy == UniversalStopAction.CHECK),
+            colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.errorContainer)
+        ) {
+            Text(stringResource(R.string.tools_stop_all), color = MaterialTheme.colorScheme.onErrorContainer)
         }
-        stopAllMessage?.let { Text(it, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodySmall) }
+        TextButton(
+            onClick = { controller.run(selection, UniversalStopAction.RESUME) },
+            enabled = control.paired && control.busy == null,
+            modifier = Modifier.padding(start = 8.dp)
+        ) { Text(stringResource(R.string.tools_resume)) }
+    }
+    TextButton(
+        onClick = { controller.run(selection, UniversalStopAction.CHECK) },
+        enabled = control.paired && control.busy == null
+    ) { Text(stringResource(R.string.tools_automation_check)) }
+    if (control.busy != null) Text(stringResource(R.string.tools_automation_checking), style = MaterialTheme.typography.bodySmall)
+    val counts = control.counts
+    control.notice?.let {
+        Text(
+            if (counts == null) stringResource(it) else stringResource(it, counts.first, counts.second),
+            Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodySmall
+        )
     }
 }
 

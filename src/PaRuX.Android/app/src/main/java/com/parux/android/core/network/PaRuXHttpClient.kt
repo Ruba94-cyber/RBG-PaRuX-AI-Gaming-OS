@@ -133,6 +133,12 @@ object PaRuXHttpClient {
                 MobileEndpointBoundary.desktopOnlyReason(original.method, original.url.encodedPath)?.let { reason ->
                     throw IOException(reason)
                 }
+                val stop = original.tag(UniversalStopDispatch::class.java)
+                if (stop != null || UniversalStopDispatch.isEndpoint(original)) {
+                    // No background probe, alternate route or app-level retry for control + readback.
+                    if (stop == null) throw IOException("Missing paired automation control lease.")
+                    return@addInterceptor chain.proceed(stop.prepare(original, router, deviceToken))
+                }
                 router.maybeReprobeInBackground()
                 fun routed(request: Request): Request {
                     val u = request.url
@@ -174,6 +180,14 @@ object PaRuXHttpClient {
                     // A different network that reuses the LAN address presents another certificate: the pin refuses it.
                     if (router.reportLanUnreachable()) chain.proceed(routed(original)) else throw e
                 }
+            }
+            .addNetworkInterceptor { chain ->
+                val request = chain.request()
+                val stop = request.tag(UniversalStopDispatch::class.java)
+                // Library follow-ups must not resend reviewed control on this or another route.
+                if (stop != null && !stop.canSend(request))
+                    throw IOException("Paired automation control was not resent.")
+                chain.proceed(request)
             }
             .build()
     }

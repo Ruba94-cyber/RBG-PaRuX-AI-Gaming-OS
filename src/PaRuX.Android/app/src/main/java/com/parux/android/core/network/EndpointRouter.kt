@@ -28,6 +28,23 @@ class EndpointRouter(
     private val _route = MutableStateFlow(if (lan != null) Route.LAN else Route.TUNNEL)
     val route: StateFlow<Route> = _route.asStateFlow()
 
+    internal data class StopRoute(val selected: Route, val base: String, val epoch: Any)
+    private var routeEpoch = Any()
+
+    // A round trip LAN -> tunnel -> LAN is a new selection even if a StateFlow collector conflates it.
+    @Synchronized internal fun stopRoute(): StopRoute? =
+        (if (_route.value == Route.LAN) lan else tunnel)?.let { StopRoute(_route.value, it, routeEpoch) }
+
+    @Synchronized internal fun ownsStopRoute(snapshot: StopRoute): Boolean =
+        _route.value == snapshot.selected && routeEpoch === snapshot.epoch
+
+    @Synchronized private fun selectRoute(selected: Route) {
+        if (_route.value != selected) {
+            routeEpoch = Any()
+            _route.value = selected
+        }
+    }
+
     private val _tunnelStale = MutableStateFlow(false)
 
     /** True when the stored Internet address no longer answers: the PC's quick tunnel was restarted under a new name. */
@@ -62,14 +79,14 @@ class EndpointRouter(
             probe(lan) -> Route.LAN
             else -> Route.TUNNEL
         }
-        _route.value = chosen
+        selectRoute(chosen)
         return chosen
     }
 
     /** A request to the LAN address failed to connect: use the tunnel from now on if there is one. */
     fun reportLanUnreachable(): Boolean {
         if (tunnel == null || lan == null || _route.value == Route.TUNNEL) return false
-        _route.value = Route.TUNNEL
+        selectRoute(Route.TUNNEL)
         lastProbe.set(nowMillis())
         return true
     }

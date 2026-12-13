@@ -410,8 +410,13 @@
     <string name="tools_cu_running">In esecuzione sul PC Windows associato.</string>
     <string name="tools_stopped">Fermato.</string>
     <string name="tools_cancel_requested">Annullamento richiesto per l\'attività su Windows.</string>
-    <string name="tools_stopped_all">Fermate %1$d attività, annullate %2$d esecuzioni Autopilot, automazioni in pausa.</string>
-    <string name="tools_resumed">Automazioni riprese.</string>
+    <string name="tools_stopped_all">Il PC associato indica %1$d attività annullate e %2$d esecuzioni Autopilot annullate. Le automazioni sono in pausa.</string>
+    <string name="tools_resumed">Il PC associato indica che le automazioni non sono più in pausa.</string>
+    <string name="tools_automation_check">Controlla lo stato delle automazioni</string>
+    <string name="tools_automation_checking">Controllo del PC associato…</string>
+    <string name="tools_stop_unconfirmed">Lo stato delle automazioni non è confermato. Controllalo prima di riprovare.</string>
+    <string name="tools_automation_status_paused">Il PC associato indica che le automazioni sono in pausa.</string>
+    <string name="tools_automation_status_available">Il PC associato indica che le automazioni non sono in pausa.</string>
     <string name="studio_title">Studio PC</string>
     <string name="studio_refresh">Aggiorna lo stato del PC</string>
     <string name="studio_cu_needed">Serve l\'approvazione per il controllo del PC</string>

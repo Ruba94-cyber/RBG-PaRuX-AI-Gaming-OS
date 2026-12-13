@@ -415,8 +415,13 @@
     <string name="tools_cu_running">Running on the paired Windows PC.</string>
     <string name="tools_stopped">Stopped.</string>
     <string name="tools_cancel_requested">Cancellation requested for the Windows task.</string>
-    <string name="tools_stopped_all">Stopped %1$d task(s), cancelled %2$d Autopilot run(s), automations paused.</string>
-    <string name="tools_resumed">Automations resumed.</string>
+    <string name="tools_stopped_all">The paired PC reports %1$d cancelled task(s) and %2$d cancelled Autopilot run(s). Automations are paused.</string>
+    <string name="tools_resumed">The paired PC reports that automations are no longer paused.</string>
+    <string name="tools_automation_check">Check automation status</string>
+    <string name="tools_automation_checking">Checking the paired PC…</string>
+    <string name="tools_stop_unconfirmed">Automation state is unconfirmed. Check status before trying again.</string>
+    <string name="tools_automation_status_paused">The paired PC reports that automations are paused.</string>
+    <string name="tools_automation_status_available">The paired PC reports that automations are not paused.</string>
     <string name="studio_title">PC Studio</string>
     <string name="studio_refresh">Refresh PC state</string>
     <string name="studio_cu_needed">Computer Use approval needed</string>
