@@ -558,8 +558,58 @@ public static class CSharpDeclarationIndex
             AddSharedOwnerLocations(nestedTypes, "nested type ");
         if (result.Count < MaxDeclarations && genericNestedTypes is not null)
             AddSharedOwnerLocations(genericNestedTypes, "nested type ", includeGenericArity: true);
+        if (result.Count < MaxDeclarations && enumMembers is not null)
+            AddSharedEnumValueLocations(enumMembers);
         cancellationToken.ThrowIfCancellationRequested();
         return result;
+
+        void AddSharedEnumValueLocations(List<EnumMemberDeclarationSyntax> members)
+        {
+            const string prefix = "enum value ";
+            var locations = new List<(SyntaxToken Member, string Simple, string Name, string Label)>();
+            var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+            var firstOwners = new Dictionary<string, string>(StringComparer.Ordinal);
+            var sharedNames = new HashSet<string>(StringComparer.Ordinal);
+            var unqualifiedNames = new HashSet<string>(StringComparer.Ordinal);
+            foreach (EnumMemberDeclarationSyntax declaration in members)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                SyntaxToken member = declaration.Identifier;
+                if (declaration.Parent is not EnumDeclarationSyntax owner
+                    || owner.Identifier.IsMissing || member.IsMissing) continue;
+                string simple = owner.Identifier.ValueText + "." + member.ValueText;
+                int remaining = MaxSignatureCharacters - prefix.Length - simple.Length - 1;
+                if (remaining <= 0) continue;
+
+                (string Name, string Label) enclosing = (string.Empty, string.Empty);
+                if ((owner.Parent is TypeDeclarationSyntax type
+                    && !TryReadPrimaryOwner(type, remaining, out enclosing))
+                    || (owner.Parent is BaseNamespaceDeclarationSyntax scope
+                    && !TryReadNamespaceNames(scope, remaining, out enclosing)))
+                {
+                    unqualifiedNames.Add(simple);
+                    continue;
+                }
+
+                string parent = enclosing.Name.Length == 0 ? "" : enclosing.Name + ".";
+                string parentLabel = enclosing.Label.Length == 0 ? "" : enclosing.Label + ".";
+                string name = prefix + parent + simple;
+                string label = prefix + parentLabel + owner.Identifier.Text + "." + member.Text;
+                counts[name] = counts.GetValueOrDefault(name) + 1;
+                if (!firstOwners.TryAdd(simple, parent) && firstOwners[simple] != parent) sharedNames.Add(simple);
+                if (label.Length <= MaxSignatureCharacters) locations.Add((member, simple, name, label));
+            }
+
+            // Preserve the short member name. Add a location only when the file contains
+            // multiple owners and this exact qualification identifies one declaration.
+            foreach (var (member, simple, name, label) in locations)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (result.Count == MaxDeclarations) break;
+                if (sharedNames.Contains(simple) && !unqualifiedNames.Contains(simple) && counts[name] == 1)
+                    Add(member, label, name);
+            }
+        }
 
         void AddSharedOwnerLocations(List<(TypeDeclarationSyntax Owner, SyntaxToken Member)> members, string prefix,
             bool includeGenericArity = false)
