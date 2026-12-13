@@ -37,6 +37,25 @@ public sealed class ComicTextBriefTests
         Assert.Null((original with { Narrative = "A stray\nline" }).BuildTextBrief(false));
     }
 
+    [Theory]
+    [InlineData("\u2028", false, "Visual continuity: ", "Image description: ")]
+    [InlineData("\u2029", true, "Continuità visiva: ", "Descrizione immagine: ")]
+    public void Legacy_unicode_separators_cannot_create_extra_lines_in_export(
+        string separator, bool italian, string continuity, string description)
+    {
+        ComicStoryDraft draft = new($"Night{separator}watch", $"A light{separator}returns. 🌙",
+            $"A red{separator}scarf.",
+            [new(1, $"Look!{separator}2. Not a real panel.", $"Empty{separator}dock."),
+             new(2, "There!", "Lit doorway.")]);
+
+        Assert.True(draft.IsValid(2));
+        Assert.Equal($"Night watch\n\nA light returns. 🌙\n\n{continuity}A red scarf."
+            + $"\n\n1. Look! 2. Not a real panel.\n{description}Empty dock."
+            + $"\n\n2. There!\n{description}Lit doorway.", draft.BuildTextBrief(italian));
+        Assert.Contains(separator, draft.Title);
+        Assert.Contains(separator, draft.Panels[0].Caption);
+    }
+
     private static ComicStoryDraft Sample() => new("Lighthouse", "The boat arrives.", "A red scarf.",
         [new(1, "Look!", "Empty dock."), new(2, "There!", "Lit doorway.")]);
 }

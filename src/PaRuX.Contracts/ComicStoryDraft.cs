@@ -47,13 +47,27 @@ public sealed record ComicStoryDraft(string Title, string Narrative, string Cont
     public string? BuildTextBrief(bool italian)
     {
         if (Panels is not { } panels || !IsValid(panels.Length)) return null;
-        var text = new System.Text.StringBuilder(Title).Append("\n\n").Append(Narrative)
-            .Append("\n\n").Append(italian ? "Continuità visiva: " : "Visual continuity: ").Append(Continuity);
+        var text = new System.Text.StringBuilder();
+        AppendBriefLine(text, Title).Append("\n\n");
+        AppendBriefLine(text, Narrative).Append("\n\n")
+            .Append(italian ? "Continuità visiva: " : "Visual continuity: ");
+        AppendBriefLine(text, Continuity);
         foreach (var panel in panels)
+        {
             text.Append("\n\n").Append(panel.Number.ToString(System.Globalization.CultureInfo.InvariantCulture))
-                .Append(". ").Append(panel.Caption).Append('\n')
-                .Append(italian ? "Descrizione immagine: " : "Image description: ").Append(panel.ImagePrompt);
+                .Append(". ");
+            AppendBriefLine(text, panel.Caption).Append('\n')
+                .Append(italian ? "Descrizione immagine: " : "Image description: ");
+            AppendBriefLine(text, panel.ImagePrompt);
+        }
         return text.ToString();
+    }
+
+    private static System.Text.StringBuilder AppendBriefLine(System.Text.StringBuilder text, string value)
+    {
+        // Legacy drafts can contain Unicode line and paragraph separators. Preserve the
+        // saved draft, but do not let an exported field create its own numbered line.
+        return text.Append(value.Replace('\u2028', ' ').Replace('\u2029', ' '));
     }
 
     public bool IsValid(int count) =>
