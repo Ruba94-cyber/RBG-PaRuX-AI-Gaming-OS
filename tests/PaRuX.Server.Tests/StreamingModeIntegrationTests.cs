@@ -267,7 +267,8 @@ public sealed class StreamingModeIntegrationTests : IDisposable
         var api = new FakeModeApi();
         var entry = new DisplayJournalEntry("e", DisplayChangeKind.Resolution, "D1", "1920,1080,60,32,0,0", "x", DateTime.UtcNow, "t");
         Assert.Equal(RestoreOutcome.NotApplicable, new WindowsStreamingDisplayController(api, Topology("D2")).Restore(entry));
-        var unreadable = new GamingDisplayTopologyService(() => throw new InvalidOperationException("driver busy"));
+        Func<IReadOnlyList<GamingDisplayModeDto>> read = () => throw new InvalidOperationException("driver busy");
+        var unreadable = new GamingDisplayTopologyService(read);
         Assert.Equal(RestoreOutcome.Failed, new WindowsStreamingDisplayController(api, unreadable).Restore(entry));
         Assert.Equal(RestoreOutcome.Failed, new WindowsStreamingDisplayController(api, Topology("D1"))
             .Restore(entry with { PreviousValue = "garbage" }));

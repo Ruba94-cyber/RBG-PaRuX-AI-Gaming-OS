@@ -264,6 +264,7 @@ is authorized. Revisit this scope with the owner only after Windows meets the ap
 
 ## Validation prerequisites
 
+- The portable server test project links the actual Discover card layout, selects the existing faulting display-list fixture explicitly, and verifies the unchanged public 4,096-occurrence C# limit without importing a private constant. The focused validation does not establish a passing full suite or Windows acceptance.
 - `tests/PaRuX.UITests` drives the **Debug** app; rebuild it first. Beside it the harness needs a self-contained
   `PaRuX.Server` (`dotnet publish src\PaRuX.Server -c Release -r win-x64 --self-contained`), and the XInput shim
   (`scripts\build-xinput-shim.ps1`) must exist before the Server build.

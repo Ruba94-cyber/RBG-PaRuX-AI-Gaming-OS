@@ -92,7 +92,7 @@ public sealed class CSharpCodeIntelligenceServiceTests
     [Fact]
     public void Repeated_bound_occurrences_are_bounded_without_removing_call_edges()
     {
-        const int admitted = CSharpCodeIntelligenceService.MaximumUseSites;
+        const int admitted = 4096; // Observable per-analysis bound; do not copy it from the implementation.
         string body = string.Concat(Enumerable.Repeat("Read();\n", admitted + 1));
         var graph = CSharpCodeIntelligenceService.AnalyzeSources([
             ("Fixture.cs", "class Fixture { void Read() {} void Use() {\n" + body + "}}")
