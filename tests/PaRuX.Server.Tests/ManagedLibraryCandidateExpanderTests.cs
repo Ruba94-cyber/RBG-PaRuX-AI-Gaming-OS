@@ -95,6 +95,48 @@ public sealed class ManagedLibraryCandidateExpanderTests : IDisposable
         Assert.Equal(new[] { first, separate }, ManagedLibraryCandidateExpander.Expand([first], _root));
     }
 
+    [Theory]
+    [InlineData(false, "text")]
+    [InlineData(true, "text-uncensored")]
+    public void An_empty_implicit_file_is_excluded_but_an_explicit_registration_is_preserved(bool alternate, string stem)
+    {
+        string empty = Path.Combine(_root, stem + ".gguf");
+        string complete = Path.Combine(_root, stem + "-ready.gguf");
+        File.WriteAllBytes(empty, []);
+        File.WriteAllText(complete, "fixture");
+
+        Assert.Equal(new[] { complete }, ManagedLibraryCandidateExpander.Expand([], _root, alternate));
+        Assert.Equal(new[] { empty, complete }, ManagedLibraryCandidateExpander.Expand([empty], _root, alternate));
+    }
+
+    [Fact]
+    public void An_empty_case_alias_cannot_be_ignored_when_admitting_implicit_models()
+    {
+        string normal = Path.Combine(_root, "Model.gguf");
+        string alias = Path.Combine(_root, "MODEL.gguf");
+        File.WriteAllText(normal, "fixture");
+        if (File.Exists(alias)) return;
+        File.WriteAllBytes(alias, []);
+
+        Assert.Empty(ManagedLibraryCandidateExpander.Expand([], _root));
+        Assert.Equal(new[] { normal }, ManagedLibraryCandidateExpander.Expand([normal], _root));
+    }
+
+    [Theory]
+    [InlineData("qwen-14b-mtp-q4_k_m.gguf")]
+    [InlineData("llama-q4_k_m-draft.gguf")]
+    public void An_auxiliary_decoding_head_cannot_implicitly_compete_with_a_base_model(string auxiliaryName)
+    {
+        string head = Path.Combine(_root, auxiliaryName);
+        string model = Path.Combine(_root, "qwen-14b-q4_k_m.gguf");
+        File.WriteAllText(head, "fixture");
+        File.WriteAllText(model, "fixture");
+
+        Assert.False(ManagedLibraryCandidateExpander.IsLikelyBaseTextModelFileName(auxiliaryName));
+        Assert.Equal(new[] { model }, ManagedLibraryCandidateExpander.Expand([], _root));
+        Assert.Equal(new[] { head, model }, ManagedLibraryCandidateExpander.Expand([head], _root));
+    }
+
     [Fact]
     public void Linked_files_are_not_implicitly_admitted()
     {

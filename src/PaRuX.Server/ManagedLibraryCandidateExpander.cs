@@ -67,11 +67,17 @@ public static class ManagedLibraryCandidateExpander
             foreach (string? path in entries.Values)
             {
                 if (path is null) continue;
-                FileAttributes attributes;
-                try { attributes = File.GetAttributes(path); }
+                // An unfinished empty file is not a model. Keep its name in the
+                // inventory above so it still invalidates any case-equivalent alias.
+                try
+                {
+                    var info = new FileInfo(path);
+                    if ((info.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint | FileAttributes.Offline)) != 0
+                        || info.Length == 0)
+                        continue;
+                }
                 catch (IOException) { continue; }
                 catch (UnauthorizedAccessException) { continue; }
-                if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0) continue;
                 AddIfUsable(path, managedLibraryEntry: true);
             }
         }
@@ -82,14 +88,14 @@ public static class ManagedLibraryCandidateExpander
     }
 
     /// <summary>
-    /// Known projector and non-text GGUF names are inadmissible for automatic text routing.
+    /// Known projector, auxiliary-head and non-text GGUF names are inadmissible for automatic text routing.
     /// The runtime still validates the underlying file even when its name is unremarkable.
     /// </summary>
     public static bool IsLikelyBaseTextModelFileName(string? fileName)
     {
         string name = (fileName ?? string.Empty).Trim();
         if (name.Length == 0) return false;
-        if (GgufFileNaming.IsProjector(name) || name.Contains("projector", StringComparison.OrdinalIgnoreCase))
+        if (GgufFileNaming.IsProjector(name) || GgufFileNaming.IsAuxiliaryHead(name) || name.Contains("projector", StringComparison.OrdinalIgnoreCase))
             return false;
         return ModelCategoryClassifier.Classify(string.Empty, [name], tags: null) is not
             (ModelCategoryClassifier.Embedding or ModelCategoryClassifier.Reranker or
