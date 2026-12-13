@@ -2083,8 +2083,11 @@ namespace PaRuX.Views
             content.Children.Add(scroll);
             content.Children.Add(caption);
 
+            long viewerSelection = 0;
+            bool viewerClosed = false;
             Action refresh = () =>
             {
+                viewerSelection++;
                 ChatAttachment current = images[index];
                 viewerImage.Source = new BitmapImage(new Uri(current.LocalPath));
                 viewerImage.Stretch = Stretch.Uniform;
@@ -2126,16 +2129,26 @@ namespace PaRuX.Views
                 CloseButtonText = T("Close", "Chiudi"),
                 XamlRoot = root
             };
+            dialog.Closing += (_, _) => viewerClosed = true;
+            void RetireViewerOnUnload(object sender, RoutedEventArgs args) => viewerClosed = true;
             pinCharacter.Click += async (s, e) =>
             {
+                ChatAttachment selected = images[index];
+                long selectedVersion = viewerSelection;
+                bool OwnsSelection() => !viewerClosed && IsLoaded && ReferenceEquals(XamlRoot, root)
+                    && selectedVersion == viewerSelection && ReferenceEquals(images[index], selected)
+                    && ReferenceEquals(cropOwner, ChatSession.Current.Conversation);
+                if (!OwnsSelection()) return;
                 pinCharacter.IsEnabled = false;
                 try
                 {
-                    if (await ChatSession.Current.TryPinCharacterImageAsync(images[index]))
-                        dialog.Hide();
-                    else
-                        ShowTransientStatus(T("This image could not be pinned. Attach a supported local copy in this chat.",
-                            "Impossibile fissare questa immagine. Allega una copia locale supportata in questa chat."));
+                    if (await ChatSession.Current.TryPinCharacterImageAsync(cropOwner, selected, OwnsSelection))
+                    {
+                        if (OwnsSelection()) dialog.Hide();
+                    }
+                    else if (OwnsSelection())
+                        ShowTransientStatus(T("This image could not be verified and pinned in this chat. The previous reference was kept.",
+                            "Impossibile verificare e fissare questa immagine nella chat. Il riferimento precedente non è cambiato."));
                 }
                 finally { pinCharacter.IsEnabled = true; }
             };
@@ -2178,6 +2191,7 @@ namespace PaRuX.Views
                 rotationSource = current;
                 dialog.Hide();
             };
+            Unloaded += RetireViewerOnUnload;
             try
             {
                 await dialog.ShowAsync();
@@ -2191,6 +2205,11 @@ namespace PaRuX.Views
             {
                 Log.Write("Image viewer failed: " + ex.Message);
                 ShowTransientStatus(T("Couldn't open the image viewer.", "Impossibile aprire il visualizzatore di immagini."));
+            }
+            finally
+            {
+                viewerClosed = true;
+                Unloaded -= RetireViewerOnUnload;
             }
         }
 

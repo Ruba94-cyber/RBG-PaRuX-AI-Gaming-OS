@@ -2224,6 +2224,84 @@ internal static class ChatCharacterReferencePolicy
         return null;
     }
 
+    internal sealed record ViewerPinSelection(Conversation Owner, string OwnerId, ChatMessage Message, string? MessageId,
+        ChatAttachment Attachment, string Id, string Name, string Path, string MediaType, long Size, string? JobId,
+        ChatMessage? PinEvent, string? PinDigest, int? PinIndex, ChatMessage? EditRequest, string? RequestId,
+        ChatMessage? ParentPin, string? ParentPinId, string? InputDigest, string? OutputDigest)
+    {
+        internal ChatAttachment CopySource() => new()
+        { Id = Id, FileName = Name, LocalPath = Path, MediaType = MediaType, SizeBytes = Size, MediaJobId = JobId };
+
+        internal bool ConfirmsDigest(string digest) => IsDigest(digest)
+            && (OutputDigest is null || string.Equals(OutputDigest, digest, StringComparison.OrdinalIgnoreCase));
+    }
+
+    internal static ViewerPinSelection? CaptureViewerPin(Conversation owner, ChatAttachment image, long limit)
+    {
+        if (owner.IsIncognito || string.IsNullOrEmpty(owner.Id) || SingleImage([image], limit) is null
+            || string.IsNullOrEmpty(image.Id)) return null;
+        // A new Pin event retires the storyboard's current/reopenable lifecycle.
+        // Reusing a viewer result must not silently trade that history for a new reference.
+        var (active, closed) = ReadStoryboardHistory(owner);
+        if (active is not null || closed is not null) return null;
+        var (current, digest) = ChooseEditSource(owner, null, limit);
+        if (owner.Messages.LastOrDefault(m => m.Role == "assistant" && IsOwnedBy(owner, m)
+            && !m.IsError && !m.IsStreaming && m.ComicStory is not null) is { } draft
+            && draft.CharacterStoryLifecycleParentId == current?.Id && draft.CharacterReferenceDigest == digest)
+            return null;
+        ChatMessage? message = null;
+        int position = -1;
+        for (int i = 0; i < owner.Messages.Count; i++)
+        {
+            ChatMessage row = owner.Messages[i];
+            int hits = row.Attachments?.Count(a => ReferenceEquals(a, image)) ?? 0;
+            if (hits == 0) continue;
+            if (hits != 1 || message is not null) return null;
+            message = row;
+            position = i;
+        }
+        if (message is null || message.Role is not ("user" or "assistant") || message.IsError || message.IsStreaming)
+            return null;
+
+        ChatMessage? request = null, historicalPin = null;
+        string? expected = null, parent = null, inputDigest = null;
+        if (HasPinnedImageEditBinding(owner, message))
+        {
+            if (position <= 0 || message.Role != "assistant" || !IsOwnedBy(owner, message)
+                || message.CharacterStoryScopeId is not null || message.CharacterStorySceneId is not null
+                || message.Attachments is not { Count: 1 } || message.MediaChainVideoPending
+                || message.MediaJobKind != "edit" || message.MediaJobState != ChatMediaJobReconciler.Completed
+                || !MediaJobReceiptPolicy.IsJobId(message.MediaJobId) || message.MediaJobId != image.MediaJobId
+                || owner.Messages.Count(row => row.Role == "assistant" && row.MediaJobId == message.MediaJobId) != 1
+                || image.MediaType != "image/png" || !IsDigest(message.CharacterReferenceDigest)
+                || !LocalStoryboardRenderArchive.IsCanonicalId(message.MessageId)
+                || !LocalStoryboardRenderArchive.IsCanonicalId(message.CharacterStoryLifecycleParentId))
+                return null;
+            request = owner.Messages[position - 1];
+            if (request.Role != "user" || !IsOwnedBy(owner, request) || !IsPinnedImageEditRequest(request)
+                || request.CharacterStoryScopeId is not null || request.CharacterStorySceneId is not null
+                || request.CharacterStoryLifecycleParentId != message.CharacterStoryLifecycleParentId
+                || !LocalStoryboardRenderArchive.IsCanonicalId(request.MessageId)
+                || owner.Messages.Count(row => row.MessageId == message.MessageId) != 1
+                || owner.Messages.Count(row => row.MessageId == request.MessageId) != 1)
+                return null;
+            expected = message.CharacterReferenceDigest;
+            parent = message.CharacterStoryLifecycleParentId;
+            historicalPin = owner.Messages.Take(position - 1).FirstOrDefault(row => row.MessageId == parent);
+            inputDigest = request.CharacterReferenceDigest;
+            if (historicalPin is null || historicalPin.Role != "user" || !IsOwnedBy(owner, historicalPin)
+                || historicalPin.CharacterReferenceAction != Pin || !IsDigest(inputDigest)
+                || !string.Equals(historicalPin.CharacterReferenceDigest, inputDigest, StringComparison.OrdinalIgnoreCase)
+                || owner.Messages.Count(row => row.MessageId == parent) != 1)
+                return null;
+        }
+        var pinEvent = owner.Messages.LastOrDefault(m => m.Role == "user" && IsOwnedBy(owner, m)
+            && m.CharacterReferenceAction is Pin or Clear);
+        return new(owner, owner.Id, message, message.MessageId, image, image.Id, image.FileName, image.LocalPath,
+            image.MediaType, image.SizeBytes, image.MediaJobId, pinEvent, pinEvent?.CharacterReferenceDigest,
+            pinEvent?.CharacterReferenceIndex, request, request?.MessageId, historicalPin, parent, inputDigest, expected);
+    }
+
     internal static bool IsDigest(string? value) =>
         value is { Length: 64 } && System.Linq.Enumerable.All(value, char.IsAsciiHexDigit);
 

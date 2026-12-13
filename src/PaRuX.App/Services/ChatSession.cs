@@ -1981,20 +1981,6 @@ namespace PaRuX.Services
             Persist();
         }
 
-        public async Task<bool> TryPinCharacterImageAsync(ChatAttachment image)
-        {
-            Conversation owner = Conversation;
-            if (IsBusy || _characterIntake || !owner.Messages.Any(message =>
-                (message.Role is "user" or "assistant") && !message.IsError && !message.IsStreaming
-                && message.Attachments?.Any(attachment => ReferenceEquals(attachment, image)) == true))
-                return false;
-            ChatAttachment? source = ChatCharacterReferencePolicy.SingleImage(new[] { image }, CharacterImageLimit);
-            string? digest = source == null ? null : await CaptureCharacterImageAsync(source);
-            if (!ReferenceEquals(owner, Conversation) || IsBusy || source == null || digest == null) return false;
-            RecordCharacterPin(source, digest);
-            return true;
-        }
-
             private async Task SendCharacterReferenceSetTurnAsync(Conversation owner, string action, string prompt, IReadOnlyList<ChatAttachment>? input)
         {
             if (action == ChatCharacterReferencePolicy.PinSet)
