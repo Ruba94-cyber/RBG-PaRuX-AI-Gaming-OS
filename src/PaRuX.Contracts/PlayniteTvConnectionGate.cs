@@ -52,8 +52,12 @@ public sealed class PlayniteTvConnectionGate
             if (display.Width <= 0 || display.Height <= 0) continue;
             // Keep the final live check as conservative as the connection
             // witness: another duplicated endpoint makes the topology ambiguous.
-            if (ConsoleDisplaySelectionPolicy.ValidDisplayId(display.DisplayId)
-                && !activeEndpoints.Add(display.DisplayId)) return false;
+            if (ConsoleDisplaySelectionPolicy.ValidDisplayId(display.DisplayId))
+            {
+                if (!activeEndpoints.Add(display.DisplayId)) return false;
+            }
+            else if (!IsStrongDisplayId(display.StableId))
+                return false;
             if (!comparer.Equals(display.StableId, request.StableDisplayId)) continue;
             if (++targetIdentities > 1) return false;
             matched = comparer.Equals(display.DisplayId, request.DisplayId);
@@ -109,10 +113,11 @@ public sealed class PlayniteTvConnectionGate
         }
 
         var positiveSize = supported.Displays.Where(m => m.Width > 0 && m.Height > 0);
-        // A known selected TV with an unreadable endpoint is still evidence
-        // against physical removal, but cannot confirm a connection witness.
-        if (positiveSize.Any(m => m.StableId != null && selection.Contains(m.StableId)
-            && !ConsoleDisplaySelectionPolicy.ValidDisplayId(m.DisplayId)))
+        // An active row without an endpoint might be the selected TV. Only
+        // a strong, unrelated identity rules that out; otherwise this sample
+        // cannot confirm either physical absence or a connection witness.
+        if (positiveSize.Any(m => !ConsoleDisplaySelectionPolicy.ValidDisplayId(m.DisplayId)
+            && (!IsStrongDisplayId(m.StableId) || selection.Contains(m.StableId!))))
         {
             ClearPending();
             return null;

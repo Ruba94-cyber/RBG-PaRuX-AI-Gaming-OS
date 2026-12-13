@@ -231,6 +231,64 @@ public sealed class PlayniteTvConnectionGateTests
         Assert.Null(gate.Observe(true, selected, connected, true));
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("weak-identity")]
+    public void Active_row_with_neither_endpoint_nor_identity_cannot_rearm_or_confirm(string? identity)
+    {
+        var gate = new PlayniteTvConnectionGate();
+        ConsoleTvEntry[] selected = Select(Tv);
+        var tv = Display("tv", Tv);
+        var connected = Snapshot(tv);
+        var unaddressable = Display(" ", identity);
+        var ambiguousAbsence = Snapshot(unaddressable);
+        Assert.Null(gate.Observe(true, selected, connected, false));
+
+        // The unaddressable row may be the still-connected TV.
+        Assert.Null(gate.Observe(true, selected, Snapshot(), false));
+        Assert.Null(gate.Observe(true, selected, ambiguousAbsence, false));
+        Assert.Null(gate.Observe(true, selected, Snapshot(), false));
+        Assert.Null(gate.Observe(true, selected, connected, true));
+        Assert.Null(gate.Observe(true, selected, connected, true));
+
+        // A genuine disconnect can still re-arm, but the incomplete
+        // placement snapshot cannot turn a pending witness into a launch.
+        Assert.Null(gate.Observe(true, selected, Snapshot(), false));
+        Assert.Null(gate.Observe(true, selected, Snapshot(), false));
+        Assert.Null(gate.Observe(true, selected, connected, true));
+        var ambiguousArrival = Snapshot(tv, unaddressable);
+        Assert.Null(gate.Observe(true, selected, ambiguousArrival, true));
+        Assert.Null(gate.Observe(true, selected, connected, true));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("weak-identity")]
+    public void Fresh_match_rejects_an_unaddressable_active_row_but_not_valid_or_inactive_companions(string? identity)
+    {
+        var target = new PlayniteConnectedTvLaunchRequest("tv", Tv);
+        var tv = Display("tv", Tv);
+        var unaddressable = Display(" ", identity);
+        Assert.True(PlayniteTvConnectionGate.Matches(Snapshot(tv, unaddressable with { Width = 0 }), target));
+        Assert.True(PlayniteTvConnectionGate.Matches(Snapshot(tv, Display("companion", identity)), target));
+        Assert.True(PlayniteTvConnectionGate.Matches(Snapshot(tv, Display(" ", Other)), target));
+        Assert.False(PlayniteTvConnectionGate.Matches(Snapshot(tv, unaddressable), target));
+    }
+
+    [Fact]
+    public void Unaddressable_active_row_at_the_final_read_cannot_reuse_a_cached_witness()
+    {
+        var gate = new PlayniteTvConnectionGate();
+        ConsoleTvEntry[] selected = Select(Tv);
+        var tv = Display("tv", Tv);
+        var connected = Snapshot(tv);
+        Assert.Null(gate.Observe(true, selected, Snapshot(), false));
+        Assert.Null(gate.Observe(true, selected, connected, true));
+        var witness = Assert.IsType<PlayniteConnectedTvLaunchRequest>(gate.Observe(true, selected, connected, true));
+        Assert.Null(gate.Observe(true, selected, Snapshot(tv, Display("", null)), true, confirmFirstRead: witness));
+        Assert.Null(gate.Observe(true, selected, connected, true, confirmFirstRead: witness));
+    }
+
     [Fact]
     public void Malformed_endpoint_for_a_different_display_does_not_block_a_selected_tv()
     {
