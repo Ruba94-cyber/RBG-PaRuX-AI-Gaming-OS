@@ -1501,74 +1501,114 @@ namespace PaRuX.Services
         {
             Conversation owner = Conversation;
             if (IsBusy || _characterIntake) return;
-            var (pin, pinDigest) = ChatCharacterReferencePolicy.ChooseEditSource(owner, null, CharacterImageLimit);
-            if (newSceneLimit <= 0 || !Guid.TryParseExact(board.ScopeId, "N", out _) || pin == null
+            string ownerId = owner.Id;
+            var pinEvent = ChatCharacterReferencePolicy.CurrentComicPin(owner);
+            int? pinIndex = pinEvent?.CharacterReferenceIndex;
+            string? pinEventId = pinEvent?.MessageId;
+            var gaming = GamingManager.Current;
+            long imageLimit = CharacterImageLimit;
+            var (pin, pinDigest) = ChatCharacterReferencePolicy.ChooseEditSource(owner, null, imageLimit);
+            if (gaming.IsActive)
+            {
+                RecordStoryNotice(T("End Gaming Mode before starting or resuming a storyboard render.",
+                    "Termina la modalità Gaming prima di avviare o riprendere la generazione dello storyboard."), error: true);
+                return;
+            }
+            if (pinEvent is null || newSceneLimit <= 0 || !Guid.TryParseExact(board.ScopeId, "N", out _) || pin == null
                 || !ChatCharacterReferencePolicy.IsDigest(pinDigest) || !IsManagedCharacterImage(pin))
             {
                 RecordStoryNotice(T("Render needs a current pinned image and a storyboard with at least one scene.",
                     "Per generare le scene serve un riferimento fissato e uno storyboard con almeno una scena."), error: true);
                 return;
             }
-            var observed = HistoryStore.ReadStoryRenderResume(owner);
-            StoryRenderResumeTicket? checkpoint = resume;
-            if (resume != null && (observed is null || observed.AttemptId != resume.AttemptId
-                || observed.BoardSha256 != resume.BoardSha256 || observed.NextOnly != resume.NextOnly
-                || !observed.AllowedRevisions.SequenceEqual(resume.AllowedRevisions, StringComparer.Ordinal)
-                || !ChatCharacterReferencePolicy.MatchesStoryRenderResume(owner, board, pin, pinDigest!, resume)))
-            {
-                RecordStoryNotice(T("The saved render changed or no longer matches the reference and scene revisions. No render was started.",
-                    "La generazione salvata è cambiata o non corrisponde più al riferimento e alle revisioni delle scene. Nessuna generazione è stata avviata."),
-                    error: true);
-                return;
-            }
-            if (checkpoint == null)
-            {
-                var admission = ChatCharacterReferencePolicy.AdmitIdleStoryboardChange(owner, board, pin, pinDigest, observed);
-                if (admission == ChatCharacterReferencePolicy.StoryboardChangeAdmission.HasResume)
-                {
-                    RecordStoryNotice(StoryResumePendingNotice(), error: true);
-                    return;
-                }
-                if (admission != ChatCharacterReferencePolicy.StoryboardChangeAdmission.Allowed)
-                {
-                    RecordStoryNotice(T("Wait for current work and review the active storyboard before rendering.",
-                        "Attendi il lavoro in corso e controlla lo storyboard attivo prima di avviare una generazione."), error: true);
-                    return;
-                }
-                var selected = ChatCharacterReferencePolicy.SelectStoryRenderResume(owner, board, pin, pinDigest!,
-                    newSceneLimit, nextOnly, CharacterImageLimit);
-                if (selected != null)
-                {
-                    if (!HistoryStore.SaveStoryRenderResume(owner, selected, observed?.AttemptId))
-                    {
-                        RecordStoryNotice(T("The render selection could not be saved safely. Check the storyboard and retry; no render was started.",
-                            "Non è stato possibile salvare in sicurezza la selezione. Controlla lo storyboard e riprova; nessuna generazione è stata avviata."), error: true);
-                        return;
-                    }
-                    checkpoint = selected;
-                }
-            }
-
             using var batch = new CancellationTokenSource();
-            _storyRender = batch;
-            _storyRenderResume = checkpoint == null ? null : (owner, checkpoint.AttemptId);
-            var allowed = checkpoint?.AllowedRevisions.ToHashSet(StringComparer.Ordinal);
-            var verifiedSelection = new HashSet<string>(StringComparer.Ordinal);
             CancellationToken ct = batch.Token;
             int preserved = 0, rendered = 0, sceneNumber = 0;
-            RaiseState();
+            void Retire()
+            {
+                try { batch.Cancel(); }
+                catch (Exception ex) when (ex is ObjectDisposedException or AggregateException) { }
+            }
+            void RetireForGaming(object? sender, EventArgs e) { if (gaming.IsActive) Retire(); }
+            void CheckScope()
+            {
+                if (gaming.IsActive) throw new StoryMediaException("gaming_active");
+                ct.ThrowIfCancellationRequested();
+                if (!ReferenceEquals(_storyRender, batch) || !ReferenceEquals(owner, Conversation))
+                    throw new OperationCanceledException(ct);
+                var (current, digest) = ChatCharacterReferencePolicy.ChooseEditSource(owner, null, imageLimit);
+                if (owner.IsIncognito || owner.Id != ownerId || !ReferenceEquals(pinEvent, ChatCharacterReferencePolicy.CurrentComicPin(owner))
+                    || pinEvent.MessageId != pinEventId || pinEvent.CharacterReferenceIndex != pinIndex
+                    || current is null || current.Id != pin.Id || current.LocalPath != pin.LocalPath
+                    || current.FileName != pin.FileName || current.MediaType != pin.MediaType || current.SizeBytes != pin.SizeBytes
+                    || current.MediaJobId != pin.MediaJobId || digest != pinDigest || !ChatCharacterReferencePolicy.MatchesRenderStoryboard(owner, board))
+                    throw new StoryMediaException("story_scope_changed");
+            }
+
+            _storyRender = batch;
+            ConversationChanged += Retire;
+            gaming.StateChanged += RetireForGaming;
             try
             {
-                void CheckScope()
+                Status = T("Checking the pinned reference locally…", "Verifica locale del riferimento fissato…");
+                RaiseState();
+                CheckScope();
+                string observedDigest;
+                try { observedDigest = await ChatCharacterReferencePolicy.CaptureDigestAsync(pin, imageLimit, ct); }
+                catch (Exception ex) when (ex is IOException or ArgumentException or NotSupportedException
+                    or UnauthorizedAccessException or System.Security.SecurityException)
                 {
-                    if (GamingManager.Current.IsActive) throw new StoryMediaException("gaming_active");
-                    ct.ThrowIfCancellationRequested();
-                    if (!ReferenceEquals(owner, Conversation)) throw new OperationCanceledException(ct);
-                    var currentPin = ChatCharacterReferencePolicy.ChooseEditSource(owner, null, CharacterImageLimit);
-                    if (currentPin.Image?.Id != pin.Id || currentPin.Digest != pinDigest
-                        || !ChatCharacterReferencePolicy.MatchesRenderStoryboard(owner, board))
-                        throw new StoryMediaException("story_scope_changed");
+                    throw new StoryMediaException("story_pin_unverified");
                 }
+                CheckScope();
+                if (!IsManagedCharacterImage(pin) || !string.Equals(observedDigest, pinDigest, StringComparison.OrdinalIgnoreCase))
+                    throw new StoryMediaException("story_pin_unverified");
+
+                var observed = HistoryStore.ReadStoryRenderResume(owner);
+                CheckScope();
+                StoryRenderResumeTicket? checkpoint = resume;
+                if (resume != null && (observed is null || observed.AttemptId != resume.AttemptId
+                    || observed.BoardSha256 != resume.BoardSha256 || observed.NextOnly != resume.NextOnly
+                    || !observed.AllowedRevisions.SequenceEqual(resume.AllowedRevisions, StringComparer.Ordinal)
+                    || !ChatCharacterReferencePolicy.MatchesStoryRenderResume(owner, board, pin, pinDigest!, resume)))
+                {
+                    RecordStoryNotice(T("The saved render changed or no longer matches the reference and scene revisions. No render was started.",
+                        "La generazione salvata è cambiata o non corrisponde più al riferimento e alle revisioni delle scene. Nessuna generazione è stata avviata."),
+                        error: true);
+                    return;
+                }
+                if (checkpoint == null)
+                {
+                    var admission = ChatCharacterReferencePolicy.AdmitIdleStoryboardChange(owner, board, pin, pinDigest, observed);
+                    if (admission == ChatCharacterReferencePolicy.StoryboardChangeAdmission.HasResume)
+                    {
+                        RecordStoryNotice(StoryResumePendingNotice(), error: true);
+                        return;
+                    }
+                    if (admission != ChatCharacterReferencePolicy.StoryboardChangeAdmission.Allowed)
+                    {
+                        RecordStoryNotice(T("Wait for current work and review the active storyboard before rendering.",
+                            "Attendi il lavoro in corso e controlla lo storyboard attivo prima di avviare una generazione."), error: true);
+                        return;
+                    }
+                    var selected = ChatCharacterReferencePolicy.SelectStoryRenderResume(owner, board, pin, pinDigest!,
+                        newSceneLimit, nextOnly, CharacterImageLimit);
+                    if (selected != null)
+                    {
+                        CheckScope();
+                        if (!HistoryStore.SaveStoryRenderResume(owner, selected, observed?.AttemptId))
+                        {
+                            RecordStoryNotice(T("The render selection could not be saved safely. Check the storyboard and retry; no render was started.",
+                                "Non è stato possibile salvare in sicurezza la selezione. Controlla lo storyboard e riprova; nessuna generazione è stata avviata."), error: true);
+                            return;
+                        }
+                        checkpoint = selected;
+                    }
+                }
+
+                _storyRenderResume = checkpoint == null ? null : (owner, checkpoint.AttemptId);
+                var allowed = checkpoint?.AllowedRevisions.ToHashSet(StringComparer.Ordinal);
+                var verifiedSelection = new HashSet<string>(StringComparer.Ordinal);
 
                 for (int i = 0; i < board.Scenes.Count; i++)
                 {
@@ -1587,6 +1627,7 @@ namespace PaRuX.Services
 
                     Status = T($"Story scene {sceneNumber}/{board.Scenes.Count}…", $"Scena {sceneNumber}/{board.Scenes.Count}…");
                     RaiseState();
+                    CheckScope();
                     if (stage == ChatCharacterReferencePolicy.SceneRenderStage.Image)
                     {
                         await SendCharacterTurnAsync(ChatCharacterReferencePolicy.Edit, scene.Still, null,
@@ -1650,6 +1691,8 @@ namespace PaRuX.Services
                 string detail = (ex as StoryMediaException)?.Code switch
                 {
                     "gaming_active" => T("Gaming Mode is active.", "La modalità Gaming è attiva."),
+                    "story_pin_unverified" => T("The pinned local reference is missing, changed or no longer a supported image. Restore the reviewed file before starting.",
+                        "Il riferimento locale fissato manca, è cambiato o non è più un’immagine supportata. Ripristina il file già verificato prima di avviare la generazione."),
                     "story_scope_changed" => T("The character reference, scene order or revision changed.",
                         "Il riferimento del personaggio, l’ordine o la revisione delle scene è cambiato."),
                     "story_job_pending" => T("A story job is already running. Check its result before continuing.",
@@ -1663,17 +1706,22 @@ namespace PaRuX.Services
                     _ => T("The exact local clip or its Core receipt could not be verified. No replacement was submitted.",
                         "Non è stato possibile verificare la clip locale o la ricevuta Core. Nessuna sostituzione è stata inviata.")
                 };
-                RecordStoryNotice(T($"Story render stopped at scene {sceneNumber}. ", $"Generazione interrotta alla scena {sceneNumber}. ") + detail, error: true);
+                string context = sceneNumber == 0
+                    ? T("Story rendering did not start. ", "La generazione dello storyboard non è partita. ")
+                    : T($"Story render stopped at scene {sceneNumber}. ", $"Generazione interrotta alla scena {sceneNumber}. ");
+                RecordStoryNotice(context + detail, error: true);
             }
             finally
             {
+                gaming.StateChanged -= RetireForGaming;
+                ConversationChanged -= Retire;
                 if (ReferenceEquals(_storyRender, batch))
                 {
                     _storyRender = null;
                     _storyRenderResume = null;
+                    Status = null;
+                    RaiseState();
                 }
-                Status = null;
-                RaiseState();
             }
         }
 
