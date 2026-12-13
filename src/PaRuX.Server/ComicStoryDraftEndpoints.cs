@@ -1,4 +1,3 @@
-using System.Text;
 using System.Text.Json;
 using PaRuX.Contracts;
 using PaRuX.Server.Workflow;
@@ -8,7 +7,6 @@ namespace PaRuX.Server;
 internal static class ComicStoryDraftEndpoints
 {
     private static readonly ComicOperationAdmission Operations = new(TimeProvider.System);
-    private static readonly UTF8Encoding StrictUtf8 = new(false, true);
 
     private static readonly JsonSerializerOptions PromptJson = new(JsonSerializerDefaults.Web)
     {
@@ -39,7 +37,10 @@ internal static class ComicStoryDraftEndpoints
         IResult Refuse(string reason) => Results.Json(new ComicRoutingRefusal(requestId, reason),
             statusCode: StatusCodes.Status412PreconditionFailed);
         GoalResearchStage stage = SelectStage(request);
+        var laneWrites = LocalAiProcessManager.TextProfileWrites;
+        var lane = laneWrites.Observe();
         string? profile = ReadStandardAutomaticProfile(out string refusal);
+        if (!laneWrites.IsCurrent(lane)) return Refuse(ComicRoutingRefusal.RoutingChanged);
         ChatRoutingPreferenceStore.ReviewedLocalSelection? reviewed = null;
         if (profile is null)
         {
@@ -52,9 +53,13 @@ internal static class ComicStoryDraftEndpoints
         using IDisposable? operation = Operations.TryBegin(Guid.ParseExact(requestId, "N"));
         if (operation is null) return Refuse(ComicRoutingRefusal.OperationNotFresh);
 
-        bool ReviewedIsCurrent() => reviewed is not null
-            && ReadTextLane(LocalAiPaths.TextProfileFile) == TextLane.Standard
-            && ReferenceEquals(reviewed, ChatRoutingPreferenceStore.ObserveReviewedLocalSelection(ct: context.RequestAborted));
+        bool ReviewedIsCurrent() => laneWrites.IsCurrent(lane)
+            && reviewed is not null
+            && TextProfileWriteFence.ReadTextLane(LocalAiPaths.TextProfileFile) == TextProfileWriteFence.TextLane.Standard
+            && ReferenceEquals(reviewed, ChatRoutingPreferenceStore.ObserveReviewedLocalSelection(ct: context.RequestAborted))
+            && laneWrites.IsCurrent(lane);
+        bool AutomaticIsCurrent() => laneWrites.IsCurrent(lane)
+            && ReadStandardAutomaticProfile(out _) == profile && laneWrites.IsCurrent(lane);
 
         bool discussion = request.DiscussDraft is not null;
         var panelRevision = request.PanelRevision;
@@ -97,9 +102,9 @@ internal static class ComicStoryDraftEndpoints
         else
         {
             output = await worker.RunComicAsync(stage, request.Subject, instruction, prompt, profile!,
-                () => ReadStandardAutomaticProfile(out _) == profile, context.RequestAborted,
+                AutomaticIsCurrent, context.RequestAborted,
                 draftPanelCount);
-            if (ReadStandardAutomaticProfile(out _) != profile) return Refuse(ComicRoutingRefusal.RoutingChanged);
+            if (!AutomaticIsCurrent()) return Refuse(ComicRoutingRefusal.RoutingChanged);
         }
         if (output is null)
             return reviewed is null ? Results.StatusCode(503)
@@ -169,10 +174,10 @@ internal static class ComicStoryDraftEndpoints
 
     private static string? ReadStandardAutomaticProfile(out string refusal)
     {
-        refusal = ReadTextLane(LocalAiPaths.TextProfileFile) switch
+        refusal = TextProfileWriteFence.ReadTextLane(LocalAiPaths.TextProfileFile) switch
         {
-            TextLane.Standard => ComicRoutingRefusal.ProfileUnavailable,
-            TextLane.Alternate => ComicRoutingRefusal.AlternateLane,
+            TextProfileWriteFence.TextLane.Standard => ComicRoutingRefusal.ProfileUnavailable,
+            TextProfileWriteFence.TextLane.Alternate => ComicRoutingRefusal.AlternateLane,
             _ => ComicRoutingRefusal.LaneUnavailable
         };
         // A lane marker is not authority for an alternate route. The comic worker
@@ -189,35 +194,6 @@ internal static class ComicStoryDraftEndpoints
         {
             return null;
         }
-    }
-
-    internal enum TextLane { Unavailable, Standard, Alternate }
-
-    internal static TextLane ReadTextLane(string path)
-    {
-        try
-        {
-            // The marker is local routing state, not a redirected text source.
-            // Check the leaf before opening it so a dangling link cannot become
-            // the absent-marker case that deliberately defaults to Standard.
-            const FileAttributes unsupported = FileAttributes.Directory | FileAttributes.ReparsePoint;
-            if ((File.GetAttributes(path) & unsupported) != 0) return TextLane.Unavailable;
-            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-            const int maxBytes = 32;
-            Span<byte> buffer = stackalloc byte[maxBytes + 1];
-            int count = stream.ReadAtLeast(buffer, buffer.Length, false);
-            if (count == 0 || count > maxBytes) return TextLane.Unavailable;
-            ReadOnlySpan<byte> stored = buffer[..count];
-            if (stored.StartsWith("\uFEFF"u8)) stored = stored[3..];
-            string value = StrictUtf8.GetString(stored).Trim();
-            if (value.Equals("STANDARD", StringComparison.OrdinalIgnoreCase)) return TextLane.Standard;
-            return value.Equals("UNCENSORED", StringComparison.OrdinalIgnoreCase)
-                ? TextLane.Alternate : TextLane.Unavailable;
-        }
-        // A fresh installation has never saved a lane. A present but empty,
-        // unreadable, malformed or unsupported choice must not become Standard.
-        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return TextLane.Standard; }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DecoderFallbackException) { return TextLane.Unavailable; }
     }
 
     private sealed record Reply([property: System.Text.Json.Serialization.JsonPropertyName("reply")] string ReplyText);

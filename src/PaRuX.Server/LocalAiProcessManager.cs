@@ -571,7 +571,14 @@ public sealed class LocalAiProcessManager
 
     internal static bool ShouldSkipAutomaticWarmup(string? assigned, string? resolved, bool assignmentUsed) =>
         (!assignmentUsed || string.IsNullOrWhiteSpace(assigned)) && (string.IsNullOrWhiteSpace(resolved) || !File.Exists(resolved));
-    public void SetTextProfile(string value) => WriteState(LocalAiPaths.TextProfileFile, value.ToUpperInvariant());
+    internal static TextProfileWriteFence TextProfileWrites { get; } = new();
+
+    public void SetTextProfile(string value)
+    {
+        string path = LocalAiPaths.TextProfileFile;
+        string lane = value.ToUpperInvariant();
+        TextProfileWrites.WriteMarker(path, lane, () => WriteState(path, lane));
+    }
 
     private static string ReadTrimmedUpper(string path, string fallback, params string[] allowed)
     {

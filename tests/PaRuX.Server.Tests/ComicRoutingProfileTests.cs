@@ -109,7 +109,7 @@ public sealed class ComicRoutingProfileTests
         {
             string path = Path.Combine(directory, "text-profile.txt");
             if (value is not null) File.WriteAllText(path, value, new UTF8Encoding(includeBom));
-            Assert.Equal(expected, ComicStoryDraftEndpoints.ReadTextLane(path).ToString());
+            Assert.Equal(expected, TextProfileWriteFence.ReadTextLane(path).ToString());
         }
         finally { Directory.Delete(directory, recursive: true); }
     }
@@ -138,12 +138,12 @@ public sealed class ComicRoutingProfileTests
         {
             string path = Path.Combine(directory, "text-profile.txt");
             File.WriteAllBytes(path, [0xC0, 0xAF]);
-            Assert.Equal(ComicStoryDraftEndpoints.TextLane.Unavailable, ComicStoryDraftEndpoints.ReadTextLane(path));
+            Assert.Equal(TextProfileWriteFence.TextLane.Unavailable, TextProfileWriteFence.ReadTextLane(path));
             File.WriteAllText(path, "STANDARD" + new string(' ', 128));
-            Assert.Equal(ComicStoryDraftEndpoints.TextLane.Unavailable, ComicStoryDraftEndpoints.ReadTextLane(path));
+            Assert.Equal(TextProfileWriteFence.TextLane.Unavailable, TextProfileWriteFence.ReadTextLane(path));
             File.Delete(path);
             Directory.CreateDirectory(path);
-            Assert.Equal(ComicStoryDraftEndpoints.TextLane.Unavailable, ComicStoryDraftEndpoints.ReadTextLane(path));
+            Assert.Equal(TextProfileWriteFence.TextLane.Unavailable, TextProfileWriteFence.ReadTextLane(path));
         }
         finally { Directory.Delete(directory, recursive: true); }
     }
@@ -168,7 +168,7 @@ public sealed class ComicRoutingProfileTests
             string target = Path.Combine(directory, "separate-profile.txt");
             if (targetExists) File.WriteAllText(target, "STANDARD");
             File.CreateSymbolicLink(marker, target);
-            Assert.Equal(ComicStoryDraftEndpoints.TextLane.Unavailable, ComicStoryDraftEndpoints.ReadTextLane(marker));
+            Assert.Equal(TextProfileWriteFence.TextLane.Unavailable, TextProfileWriteFence.ReadTextLane(marker));
             if (targetExists) Assert.Equal("STANDARD", File.ReadAllText(target));
         }
         finally { Directory.Delete(directory, recursive: true); }
@@ -205,8 +205,9 @@ public sealed class ComicRoutingProfileTests
         Assert.Contains("if (refusal != ComicRoutingRefusal.ProfileUnavailable) return null;", endpoint);
         Assert.Contains("choice.Mode == RouteMode.Auto", endpoint);
         Assert.Contains(".RunComicAsync(stage, request.Subject, instruction, prompt, profile!,", endpoint);
-        Assert.Contains("() => ReadStandardAutomaticProfile(out _) == profile", endpoint);
-        Assert.Contains("if (ReadStandardAutomaticProfile(out _) != profile)", endpoint);
+        Assert.Contains("ReadStandardAutomaticProfile(out _) == profile && laneWrites.IsCurrent(lane)", endpoint);
+        Assert.Contains("AutomaticIsCurrent, context.RequestAborted", endpoint);
+        Assert.Contains("if (!AutomaticIsCurrent()) return Refuse(ComicRoutingRefusal.RoutingChanged)", endpoint);
         Assert.Contains("if (!ReviewedIsCurrent()) return Refuse(ComicRoutingRefusal.RoutingChanged)", endpoint);
         Assert.Contains("ReferenceEquals(reviewed, ChatRoutingPreferenceStore.ObserveReviewedLocalSelection", endpoint);
         Assert.Contains("CanUseReviewedComicText(stage, refusal)", endpoint);
