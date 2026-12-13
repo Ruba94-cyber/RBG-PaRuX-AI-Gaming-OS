@@ -115,7 +115,7 @@ public sealed partial class ChatSession
         }
         bool TextProfileCurrent() => ReferenceEquals(textProfile, SettingsStore.Current.Data.ObserveDefaultProfile());
 
-        var reviewedPanelText = panelRevision is not null || discussionPanel is not null ? draft!.Panels.ToArray() : null;
+        ComicStoryDraft? requestDraft = ComicStoryChat.CaptureRequestDraft(draft);
         using var work = new CancellationTokenSource(TimeSpan.FromMinutes(5));
         _cts = work;
         IsBusy = true;
@@ -144,7 +144,7 @@ public sealed partial class ChatSession
             var (currentImage, currentDigest) = ChatCharacterReferencePolicy.ChooseEditSource(owner, null, CharacterImageLimit);
             return currentImage?.Id == pinId && currentImage?.LocalPath == pinnedImage?.LocalPath
                 && currentImage?.SizeBytes == pinnedImage?.SizeBytes && currentImage?.MediaType == pinnedImage?.MediaType
-                && currentDigest == digest && (reviewedPanelText is null || draft!.Panels.SequenceEqual(reviewedPanelText))
+                && currentDigest == digest && (ComicStoryChat.MatchesRequestDraft(draft, requestDraft))
                 && (!usesDraft || (previous is not null && previous.MessageId == parentId
                     && ReferenceEquals(previous, LatestComicDraft(owner)) && ReferenceEquals(draft, previous.ComicStory)
                     && previous.CharacterStoryLifecycleParentId == pinId && previous.CharacterReferenceDigest == digest));
@@ -155,7 +155,7 @@ public sealed partial class ChatSession
         {
             if (!MayPublish()) return;
             var request = new ComicStoryRequest(Guid.NewGuid().ToString("N"), command.Text,
-                draft?.Panels?.Length ?? command.Count, draft, command.ReviseEnding, command.Discuss && discussionPanel is null ? discussionMode?.Recent() : null,
+                requestDraft?.Panels.Length ?? command.Count, requestDraft, command.ReviseEnding, command.Discuss && discussionPanel is null ? discussionMode?.Recent() : null,
                 command.ReviseNarrative, panelRevision, discussionPanel);
             // A one-shot ordinary text selection is not permission to substitute a
             // comic route. Keep the selection queued and never send this request.

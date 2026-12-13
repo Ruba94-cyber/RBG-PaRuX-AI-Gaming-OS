@@ -61,6 +61,16 @@ internal static class ComicStoryChat
         _ => ComicDiscussionControl.None
     };
 
+    // A draft's panel array is mutable even though the records and their text are not.
+    // Send an independent request copy and fence the exact reviewed text until publication.
+    internal static ComicStoryDraft? CaptureRequestDraft(ComicStoryDraft? draft) =>
+        draft is null ? null : draft with { Panels = draft.Panels.ToArray() };
+
+    internal static bool MatchesRequestDraft(ComicStoryDraft? current, ComicStoryDraft? snapshot) =>
+        current is null ? snapshot is null
+            : snapshot is not null && current.Title == snapshot.Title && current.Narrative == snapshot.Narrative
+                && current.Continuity == snapshot.Continuity && current.Panels.SequenceEqual(snapshot.Panels);
+
     private static ComicStoryCommand ParsePanelAddition(string text, int colon, int? after, int? before = null)
     {
         ComicStoryCommand Invalid() => new(string.Empty, 0, false, false, AppendPanel: true,
