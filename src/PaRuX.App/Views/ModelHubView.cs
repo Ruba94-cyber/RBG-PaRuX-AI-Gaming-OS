@@ -239,6 +239,7 @@ namespace PaRuX.Views
         /// exactly as it did before navigation began to stop background work.</param>
         public void OnHidden(bool keepExplicitDiscovery = true)
         {
+            RetireCorporateImportReview();
             InvalidatePendingMediaSearch();
             InvalidateLegacyCheckpointCopy();
             InvalidatePendingRefresh(keepExplicitDiscovery);

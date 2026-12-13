@@ -5,12 +5,31 @@ using PaRuX.Contracts;
 
 namespace PaRuX.Services;
 
-/// <summary>Check the local import and assignment acknowledgements, not file contents,
-/// hardware fit, successful inference, or publisher integrity. Never opens a file.</summary>
+/// <summary>Review the locally selected GGUF header/metadata and later typed acknowledgements.
+/// Does not hash the file, check inference/fit, or establish publisher integrity.</summary>
 internal static class CorporateLocalImportEvidence
 {
+    internal sealed record SourceObservation(string FullPath, string FileName, long SizeBytes, DateTime WriteUtc);
     internal sealed record ImportedFile(string FileName, string ManagedPath);
     internal enum ChatAssignment { Unconfirmed, Explicit, MatchesDefault }
+
+    internal static SourceObservation? ObserveSource(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path)) return null;
+        try
+        {
+            var file = new FileInfo(path);
+            if (!file.Exists || !CorporateModelImportPolicy.IsAcceptableModel(file.Name, file.Length)) return null;
+            var observed = new SourceObservation(file.FullName, file.Name, file.Length, file.LastWriteTimeUtc);
+            if (!CorporateModelImportPolicy.HasGgufHeader(observed.FullPath)) return null;
+            file.Refresh();
+            return file.Exists && file.Length == observed.SizeBytes && file.LastWriteTimeUtc == observed.WriteUtc ? observed : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return null;
+        }
+    }
 
     internal static ImportedFile? MatchImport(string selectedName, long selectedBytes,
         string? managedDirectory, ManagedModelInfo? reported)

@@ -16,6 +16,9 @@ namespace PaRuX.Views
     /// IT-approved online session. No game, media or cloud inference services are involved.</summary>
     public sealed partial class ModelHubView
     {
+        private int _corporateImportRevision;
+        private void RetireCorporateImportReview() => _corporateImportRevision++;
+
         private UIElement BuildCorporateModelCard()
         {
             bool it = StartItalian;
@@ -123,7 +126,13 @@ namespace PaRuX.Views
 
         private async Task ImportCorporateGgufAsync(TextBlock status)
         {
-            if (XamlRoot == null || App.MainWin == null) return;
+            XamlRoot? origin = XamlRoot;
+            if (origin == null || App.MainWin == null || !CorporateMode.IsActive || !IsLoaded
+                || Visibility != Visibility.Visible || _activeTab != ModelHubTab.Start) return;
+            int revision = ++_corporateImportRevision;
+            bool IsCurrent() => revision == _corporateImportRevision && ReferenceEquals(origin, XamlRoot)
+                && App.MainWin != null && CorporateMode.IsActive && IsLoaded
+                && Visibility == Visibility.Visible && _activeTab == ModelHubTab.Start;
             bool it = StartItalian;
             try
             {
@@ -136,20 +145,17 @@ namespace PaRuX.Views
                 WinRT.Interop.InitializeWithWindow.Initialize(picker,
                     WinRT.Interop.WindowNative.GetWindowHandle(App.MainWin));
                 Windows.Storage.StorageFile chosen = await picker.PickSingleFileAsync();
-                if (chosen == null) return;
+                if (chosen == null || !IsCurrent()) return;
 
-                var file = new FileInfo(chosen.Path);
-                if (!file.Exists) throw new FileNotFoundException("The selected file is not accessible.", chosen.Path);
-                string selectedName = file.Name;
-                long selectedBytes = file.Length;
-                string managedDirectory = Path.Combine(PaRuXDataRoot.Path, "models");
-                if (!CorporateModelImportPolicy.IsAcceptableModel(selectedName, selectedBytes)
-                    || !CorporateModelImportPolicy.HasGgufHeader(file.FullName))
+                if (CorporateLocalImportEvidence.ObserveSource(chosen.Path) is not { } reviewed)
                     throw new InvalidDataException("Choose a genuine text GGUF model, not a projector, empty file or renamed file.");
+                string selectedName = reviewed.FileName;
+                long selectedBytes = reviewed.SizeBytes;
+                string managedDirectory = Path.Combine(PaRuXDataRoot.Path, "models");
 
                 var confirm = new ContentDialog
                 {
-                    XamlRoot = XamlRoot,
+                    XamlRoot = origin,
                     Title = it ? "Importare " + selectedName + "?" : "Import " + selectedName + "?",
                     Content = (it
                         ? "PaRuX copierà il modello nella propria libreria portatile. Occorrono "
@@ -163,11 +169,23 @@ namespace PaRuX.Views
                     DefaultButton = ContentDialogButton.Close
                 };
                 ContentDialogResult action = await confirm.ShowAsync();
-                if (action is not (ContentDialogResult.Primary or ContentDialogResult.Secondary)) return;
+                if (action is not (ContentDialogResult.Primary or ContentDialogResult.Secondary) || !IsCurrent()) return;
+                // This is a cheap point-in-time comparison, not a content hash
+                // or a lease held through the Core's independent copy.
+                if (CorporateLocalImportEvidence.ObserveSource(reviewed.FullPath) != reviewed)
+                {
+                    status.Text = it
+                        ? "Il file selezionato è cambiato o non è più verificabile. Sceglilo di nuovo prima di importarlo."
+                        : "The selected file changed or could not be verified. Select it again before importing.";
+                    return;
+                }
 
                 status.Text = it ? "Importazione in corso…" : "Importing model…";
                 ManagedModelInfo imported = await ModelDownloadClient.Current.ImportManagedModelAsync(
-                    new ImportManagedModelRequest { SourcePath = file.FullName }, CancellationToken.None);
+                    new ImportManagedModelRequest { SourcePath = reviewed.FullPath }, CancellationToken.None);
+                // An admitted copy may finish after navigation. Do not remove it or
+                // send the distinct Chat assignment from a retired review.
+                if (!IsCurrent()) return;
                 if (CorporateLocalImportEvidence.MatchImport(selectedName, selectedBytes, managedDirectory, imported)
                     is not { } exact)
                 {
@@ -186,6 +204,7 @@ namespace PaRuX.Views
                         assignment = CorporateLocalImportEvidence.CheckChatAssignment(exact, confirmed);
                     }
                     catch (Exception ex) { Log.Write("Corporate model role assignment: " + ex.GetType().Name); }
+                    if (!IsCurrent()) return;
                     status.Text = CorporateLocalImportEvidence.DescribeAssignment(exact, assignment, it);
                 }
                 else
@@ -195,6 +214,7 @@ namespace PaRuX.Views
             catch (Exception ex)
             {
                 Log.Write("Corporate GGUF file import: " + ex.GetType().Name);
+                if (!IsCurrent()) return;
                 status.Text = UserFailureRecoveryMapper.Map(ex,
                     it ? "Importazione del modello non riuscita" : "Model import failed").FormatStatusLine();
             }

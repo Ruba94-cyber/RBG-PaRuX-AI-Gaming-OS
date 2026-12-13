@@ -127,6 +127,52 @@ public sealed class CorporateLocalImportEvidenceTests
         Assert.Contains("SetRoleAsync(\"standard\", exact.ManagedPath", source[assign..readback]);
     }
 
+    [Fact]
+    public void The_source_observation_detects_a_same_size_write_time_change_and_rejects_non_gguf()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "px-corporate-import-observation-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            string path = Path.Combine(directory, Name);
+            var contents = new byte[Bytes];
+            "GGUF"u8.CopyTo(contents);
+            File.WriteAllBytes(path, contents);
+            var before = Assert.IsType<CorporateLocalImportEvidence.SourceObservation>(CorporateLocalImportEvidence.ObserveSource(path));
+            Assert.Equal(before, CorporateLocalImportEvidence.ObserveSource(path));
+            File.SetLastWriteTimeUtc(path, before.WriteUtc.AddMinutes(2));
+            Assert.NotEqual(before, CorporateLocalImportEvidence.ObserveSource(path));
+            Assert.Equal(Bytes, new FileInfo(path).Length);
+            contents[0] = 0;
+            File.WriteAllBytes(path, contents);
+            Assert.Null(CorporateLocalImportEvidence.ObserveSource(path));
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [Fact]
+    public void Leaving_the_hub_or_changing_tabs_retires_the_import_before_late_assignment()
+    {
+        string Read(string leaf)
+        {
+            string relative = Path.Combine("src", "PaRuX.App", "Views", leaf);
+            DirectoryInfo? root = new(AppContext.BaseDirectory);
+            while (root != null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+            Assert.NotNull(root);
+            return File.ReadAllText(Path.Combine(root.FullName, relative));
+        }
+
+        Assert.Contains("RetireCorporateImportReview();", Read("ModelHubView.cs"));
+        Assert.Contains("RetireCorporateImportReview();", Read("ModelHubView.Tabs.cs"));
+        string actions = Read("ModelHubView.Corporate.cs");
+        int confirm = actions.IndexOf("await confirm.ShowAsync()", StringComparison.Ordinal);
+        int import = actions.IndexOf("await ModelDownloadClient.Current.ImportManagedModelAsync", confirm, StringComparison.Ordinal);
+        int assignment = actions.IndexOf("await ModelRolesClient.Current.SetRoleAsync", import, StringComparison.Ordinal);
+        Assert.True(confirm >= 0 && confirm < import && import < assignment);
+        Assert.Contains("ObserveSource(reviewed.FullPath) != reviewed", actions[confirm..import]);
+        Assert.Contains("if (!IsCurrent()) return;", actions[import..assignment]);
+    }
+
     private static ManagedModelInfo Import() => new() { FileName = Name, SizeBytes = Bytes, FilePath = ExactPath };
     private static CorporateLocalImportEvidence.ImportedFile Accepted() => new(Name, ExactPath);
     private static ModelRoleStatus Role() => new()
