@@ -60,6 +60,8 @@ namespace PaRuX.Views
         private string _tvState = string.Empty;
         private int _tick;
         private int _focusEpoch;
+        private int _settingsSaveRevision;
+        private PlayniteReviewedPreferences? _reviewedPreferences;
         private bool _busy, _applying, _disposed, _settingsOnly;
         private Page _page = Page.Home;
         private readonly CancellationTokenSource _lifetime = new();
@@ -504,6 +506,8 @@ namespace PaRuX.Views
                 _startup.IsOn = st.Settings.LaunchAtStartup;
                 Select(_startMode, st.Settings.StartMode);
                 Select(_fallback, st.Settings.FallbackWithoutDisplay);
+                // _status can change during a poll before those values actually reach the controls.
+                _reviewedPreferences = PlayniteReviewedPreferences.Capture(st.Settings);
             }
             finally { _applying = false; }
         }
@@ -690,21 +694,33 @@ namespace PaRuX.Views
 
         private async Task SaveAsync()
         {
-            if (_applying || _status is null || _startMode is null) return;
-            var s = new PlayniteSettingsDto
+            if (_applying || _disposed || _reviewedPreferences is not { } expected
+                || _startMode is null || _page != Page.Settings) return;
+            var desired = expected with
             {
                 AiYieldEnabled = _yield.IsOn,
                 StartMode = (_startMode.SelectedItem as ComboBoxItem)?.Tag as string ?? PlayniteModes.Desktop,
-                TargetDisplayId = _status.Settings.TargetDisplayId,
                 ConsoleOnlyWhenTargetConnected = _onlyTv.IsOn,
                 FallbackWithoutDisplay = (_fallback.SelectedItem as ComboBoxItem)?.Tag as string ?? ConsoleStartupPolicy.FallbackNormal,
                 ReturnToPaRuXOnClose = _return.IsOn,
-                LaunchAtStartup = _startup.IsOn,
-                ConsoleStartsPlaynite = _status.Settings.ConsoleStartsPlaynite   // set in Settings > Console mode; never reset here
+                LaunchAtStartup = _startup.IsOn
+                // ConsoleStartsPlaynite is set in Settings > Console mode; do not edit it here.
             };
-            var saved = await PlayniteClient.Current.SaveSettingsAsync(s, _lifetime.Token);
-            SetMessage(saved.Succeeded ? T("Saved.", "Salvato.") : T("Not saved: ", "Non salvato: ") + saved.Error);
-            await RefreshAsync();
+            int revision = ++_settingsSaveRevision;
+            int pageEpoch = _focusEpoch;
+            bool IsCurrent() => revision == _settingsSaveRevision && pageEpoch == _focusEpoch
+                && !_disposed && _page == Page.Settings;
+            try
+            {
+                var saved = await PlayniteClient.Current.SaveReviewedSettingsAsync(new(expected, desired), _lifetime.Token);
+                if (!IsCurrent()) return;
+                await RefreshAsync();
+                if (IsCurrent())
+                    SetMessage(saved.Succeeded && saved.Value == desired ? T("Saved.", "Salvato.") :
+                        T("Save not confirmed. Check the current Playnite preferences before editing again.",
+                            "Salvataggio non confermato. Controlla le preferenze Playnite attuali prima di riprovare."));
+            }
+            catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
         }
 
         // ---- shortcuts --------------------------------------------------------------------------------------------------------

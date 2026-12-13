@@ -82,6 +82,13 @@ public static class PlayniteEndpoints
             return saved is null ? Results.BadRequest(new { error }) : Results.Ok(saved);
         }).RequireDesktopOwner();
 
+        app.MapPut(root + "/settings/reviewed", (PlayniteReviewedPreferencesEdit request, PlayniteSettingsStore settings) =>
+        {
+            (PlayniteReviewedPreferences? saved, bool conflict, string? error) = settings.SaveReviewed(request);
+            if (conflict) return Results.Conflict(new { error });
+            return saved is null ? Results.BadRequest(new { error }) : Results.Ok(saved);
+        }).RequireDesktopOwner();
+
         app.MapPost(root + "/locate", (PlayniteLocateRequest request, PlayniteLocator locator, PlayniteSettingsStore settings, PlayniteSessionService session) =>
         {
             string? input = request?.Path;

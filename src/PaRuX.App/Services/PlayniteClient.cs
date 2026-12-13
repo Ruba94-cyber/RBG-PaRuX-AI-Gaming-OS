@@ -1,4 +1,5 @@
 using System;
+using System.Net;
 using System.Net.Http;
 using System.Linq;
 using System.Net.Http.Json;
@@ -46,6 +47,11 @@ namespace PaRuX.Services
 
         public Task<GamingCallResult<PlayniteSettingsDto>> SaveSettingsAsync(PlayniteSettingsDto settings, CancellationToken ct = default) =>
             SendAsync<PlayniteSettingsDto>(HttpMethod.Put, Root + "/settings", settings, ct);
+
+        internal Task<GamingCallResult<PlayniteReviewedPreferences>> SaveReviewedSettingsAsync(
+            PlayniteReviewedPreferencesEdit edit, CancellationToken ct = default) =>
+            SendAsync<PlayniteReviewedPreferences>(HttpMethod.Put, Root + "/settings/reviewed", edit, ct,
+                expectedSuccess: HttpStatusCode.OK);
 
         public Task<GamingCallResult<PlayniteComponentDto>> LocateAsync(string path, CancellationToken ct = default) =>
             SendAsync<PlayniteComponentDto>(HttpMethod.Post, Root + "/locate", new PlayniteLocateRequest { Path = path }, ct);
@@ -158,7 +164,8 @@ namespace PaRuX.Services
         public Task<GamingCallResult<JsonElement>> RestoreGameBarAsync(bool includePermanent = false, CancellationToken ct = default) =>
             SendAsync<JsonElement>(HttpMethod.Post, "/api/v1/gaming/game-bar/restore", new { includePermanent }, ct);
 
-        private static async Task<GamingCallResult<T>> SendAsync<T>(HttpMethod method, string path, object? body, CancellationToken ct)
+        private static async Task<GamingCallResult<T>> SendAsync<T>(HttpMethod method, string path, object? body,
+            CancellationToken ct, HttpStatusCode? expectedSuccess = null)
         {
             try
             {
@@ -167,6 +174,8 @@ namespace PaRuX.Services
                 request.Headers.Add("X-PaRuX-Token", bootstrap.Token);
                 if (body != null) request.Content = JsonContent.Create(body, options: JsonOptions);
                 using HttpResponseMessage response = await Http.SendAsync(request, ct).ConfigureAwait(false);
+                if (expectedSuccess is { } expected && response.IsSuccessStatusCode && response.StatusCode != expected)
+                    return GamingCallResult<T>.Fail("The gaming service did not return the expected confirmation.");
                 return await GamingResponseReader.ReadAsync<T>(response, JsonOptions, ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }

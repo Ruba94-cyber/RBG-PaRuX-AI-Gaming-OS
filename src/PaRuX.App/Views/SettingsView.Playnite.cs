@@ -30,9 +30,12 @@ namespace PaRuX.Views
         private PlayniteStatusDto? _plState;
         private PlayniteInstallPlanDto? _plPlan;
         private bool _plLoading, _plApplying;
+        private int _plSaveRevision;
+        private PlayniteReviewedPreferences? _plReviewedPreferences;
 
         private StackPanel BuildPlayniteSection()
         {
+            _plReviewedPreferences = null;
             StackPanel section = OwnerSection("Gaming & AI Sharing", T("PLAYNITE CONSOLE MODE", "PLAYNITE MODALITÀ CONSOLE"),
                 T("Playnite is optional and stays yours: PaRuX finds it, can open it as Desktop or Fullscreen (Console) on the TV you chose, and while a Playnite game runs it stops PaRuX's own AI and frees the graphics card, then gives AI back when the game ends. PaRuX never changes your Playnite library; it only installs or selects the optional Aniki ReMake theme after your explicit confirmation and can restore the previous choice. It never closes programs it did not start.",
                   "Playnite è facoltativo e resta tuo: PaRuX lo trova, può aprirlo come Desktop o Fullscreen (Console) sulla TV scelta e, mentre un gioco di Playnite è in corso, ferma l'IA di PaRuX e libera la scheda video, poi restituisce l'IA a fine gioco. PaRuX non modifica la tua libreria Playnite; installa o seleziona il tema Aniki ReMake solo dopo una tua conferma esplicita e può ripristinare la scelta precedente. Non chiude programmi che non ha avviato."),
@@ -140,6 +143,18 @@ namespace PaRuX.Views
             AddStreamingChoiceControls(card);
             card.Children.Insert(card.Children.Count - 1, extras);
 
+            StackPanel? reviewedRows = _plRows;
+            section.Unloaded += (_, _) =>
+            {
+                if (!ReferenceEquals(reviewedRows, _plRows)) return;
+                _plSaveRevision++;
+                _plReviewedPreferences = null;
+            };
+            section.Loaded += (_, _) =>
+            {
+                if (ReferenceEquals(reviewedRows, _plRows) && _plReviewedPreferences is null)
+                    _ = RefreshPlayniteAsync();
+            };
             _ = RefreshPlayniteAsync();
             return section;
         }
@@ -165,11 +180,12 @@ namespace PaRuX.Views
 
         private async Task RefreshPlayniteAsync()
         {
-            if (_plLoading || _plRows is null) return;
+            if (_plLoading || _plRows is not { } rows) return;
             _plLoading = true;
             try
             {
                 var status = await PlayniteClient.Current.GetStatusAsync();
+                if (!ReferenceEquals(rows, _plRows)) return;
                 if (!status.Succeeded || status.Value is null)
                 {
                     SetPlayniteStatus(T("PaRuX could not read the Playnite state: ", "PaRuX non ha potuto leggere lo stato di Playnite: ") + status.Error);
@@ -226,6 +242,7 @@ namespace PaRuX.Views
                 if (_plStartConsole is not null) _plStartConsole.IsOn = SettingsStore.Current.Data.StartInConsoleMode;
                 SelectByTag(_plMode!, st.Settings.StartMode);
                 SelectByTag(_plFallback!, st.Settings.FallbackWithoutDisplay);
+                _plReviewedPreferences = PlayniteReviewedPreferences.Capture(st.Settings);
             }
             finally { _plApplying = false; }
             if (_plSkip is not null) _plSkip.Content = c.Skipped ? T("Use Playnite again", "Usa di nuovo Playnite") : T("Skip Playnite", "Salta Playnite");
@@ -250,21 +267,27 @@ namespace PaRuX.Views
 
         private async Task SavePlayniteSettingsAsync()
         {
-            if (_plApplying || _plState is null || _plMode is null) return;
-            var s = new PlayniteSettingsDto
+            if (_plApplying || _plReviewedPreferences is not { } expected || _plMode is null
+                || _plRows is not { } rows || !IsLoaded || App.IsShuttingDown) return;
+            var desired = expected with
             {
                 AiYieldEnabled = _plYield!.IsOn,
                 StartMode = (_plMode.SelectedItem as ComboBoxItem)?.Tag as string ?? PlayniteModes.Desktop,
-                TargetDisplayId = _plState.Settings.TargetDisplayId,
                 ConsoleOnlyWhenTargetConnected = _plOnlyWhenTv!.IsOn,
                 FallbackWithoutDisplay = (_plFallback!.SelectedItem as ComboBoxItem)?.Tag as string ?? ConsoleStartupPolicy.FallbackNormal,
                 ReturnToPaRuXOnClose = _plReturn!.IsOn,
                 LaunchAtStartup = _plStartup!.IsOn,
                 ConsoleStartsPlaynite = _plConsoleStarts!.IsOn
             };
-            var saved = await PlayniteClient.Current.SaveSettingsAsync(s);
-            SetPlayniteStatus(saved.Succeeded ? T("Saved.", "Salvato.") : T("Not saved: ", "Non salvato: ") + saved.Error);
+            int revision = ++_plSaveRevision;
+            bool IsCurrent() => revision == _plSaveRevision && ReferenceEquals(rows, _plRows) && IsLoaded && !App.IsShuttingDown;
+            var saved = await PlayniteClient.Current.SaveReviewedSettingsAsync(new(expected, desired));
+            if (!IsCurrent()) return;
             await RefreshPlayniteAsync();
+            if (IsCurrent())
+                SetPlayniteStatus(saved.Succeeded && saved.Value == desired ? T("Saved.", "Salvato.") :
+                    T("Save not confirmed. Check the current Playnite preferences before editing again.",
+                        "Salvataggio non confermato. Controlla le preferenze Playnite attuali prima di riprovare."));
         }
 
         private async Task LaunchPlayniteAsync(string mode)

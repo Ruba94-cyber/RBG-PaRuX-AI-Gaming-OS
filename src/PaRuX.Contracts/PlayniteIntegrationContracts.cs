@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace PaRuX.Contracts;
 
 // ---- Playnite integration (optional USER_MANAGED / SYSTEM_DETECTED component). PaRuX never edits Playnite's files, config, themes or library. ----
@@ -47,6 +49,26 @@ public sealed class PlayniteSettingsDto
     public bool ConsoleStartsPlaynite { get; set; } = true;
     public bool Skipped { get; set; }
 }
+
+/// <summary>Exact reviewed preferences. Skip/Unskip and the located folder are separately owned.</summary>
+public sealed record PlayniteReviewedPreferences(
+    [property: JsonRequired] bool AiYieldEnabled,
+    [property: JsonRequired] string StartMode,
+    [property: JsonRequired] string? TargetDisplayId,
+    [property: JsonRequired] bool ConsoleOnlyWhenTargetConnected,
+    [property: JsonRequired] string FallbackWithoutDisplay,
+    [property: JsonRequired] bool ReturnToPaRuXOnClose,
+    [property: JsonRequired] bool LaunchAtStartup,
+    [property: JsonRequired] bool ConsoleStartsPlaynite)
+{
+    public static PlayniteReviewedPreferences Capture(PlayniteSettingsDto dto) => new(dto.AiYieldEnabled,
+        dto.StartMode, dto.TargetDisplayId, dto.ConsoleOnlyWhenTargetConnected, dto.FallbackWithoutDisplay,
+        dto.ReturnToPaRuXOnClose, dto.LaunchAtStartup, dto.ConsoleStartsPlaynite);
+}
+
+public sealed record PlayniteReviewedPreferencesEdit(
+    [property: JsonRequired] PlayniteReviewedPreferences Expected,
+    [property: JsonRequired] PlayniteReviewedPreferences Desired);
 
 /// <summary>Owner-only observation, never authority to start forwarding input.</summary>
 public sealed record PlayniteControllerSessionDto(ManualGamePadSessionReceipt? Session);

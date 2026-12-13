@@ -64,6 +64,38 @@ public sealed class PlayniteSettingsStore
         }
     }
 
+    internal (PlayniteReviewedPreferences? Saved, bool Conflict, string? Error) SaveReviewed(PlayniteReviewedPreferencesEdit? edit)
+    {
+        if (edit?.Expected is null || edit.Desired is not { } desired)
+            return (null, false, "Both reviewed and desired preferences are required.");
+        if (!PlayniteModes.IsValid(desired.StartMode)
+            || desired.FallbackWithoutDisplay is not (ConsoleStartupPolicy.FallbackNormal or ConsoleStartupPolicy.FallbackMinimized))
+            return (null, false, "The Playnite start mode or fallback is invalid.");
+        if (!string.Equals(edit.Expected.TargetDisplayId, desired.TargetDisplayId, StringComparison.Ordinal))
+            return (null, false, "The selected display cannot be changed here.");
+
+        lock (_gate)
+        {
+            PlayniteReviewedPreferences current = PlayniteReviewedPreferences.Capture(_state.Settings);
+            if (current != edit.Expected)
+                return (null, true, "Playnite preferences changed. Refresh and review your change again.");
+            if (current == desired) return (current, false, null);
+
+            // Preserve the current target display, Skip/Unskip and located folder.
+            PlayniteSettingsDto next = Copy(_state.Settings);
+            next.AiYieldEnabled = desired.AiYieldEnabled;
+            next.StartMode = desired.StartMode;
+            next.ConsoleOnlyWhenTargetConnected = desired.ConsoleOnlyWhenTargetConnected;
+            next.FallbackWithoutDisplay = desired.FallbackWithoutDisplay;
+            next.ReturnToPaRuXOnClose = desired.ReturnToPaRuXOnClose;
+            next.LaunchAtStartup = desired.LaunchAtStartup;
+            next.ConsoleStartsPlaynite = desired.ConsoleStartsPlaynite;
+            return Persist(new Persisted { Settings = next, LocatedFolder = _state.LocatedFolder })
+                ? (PlayniteReviewedPreferences.Capture(_state.Settings), false, null)
+                : (null, false, "The Playnite preferences could not be saved.");
+        }
+    }
+
     public bool SetLocatedFolder(string? folder)
     {
         lock (_gate) return Persist(new Persisted { Settings = Copy(_state.Settings), LocatedFolder = folder });
