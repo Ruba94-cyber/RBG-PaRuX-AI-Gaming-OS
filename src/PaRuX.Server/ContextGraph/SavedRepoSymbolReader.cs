@@ -47,6 +47,14 @@ internal static class SavedRepoSymbolReader
                 return SavedRepoSymbolSearchPolicy.IsSafeName(name)
                     && (outline || name.Contains(query, StringComparison.OrdinalIgnoreCase));
             }, isDeterministic: true);
+            // Match query semantics for Unicode names; SQLite NOCASE is only the existing
+            // deterministic alphabetical tie-breaker, not exact name identity.
+            if (!outline)
+                connection.CreateFunction<string, bool>("parux_saved_exact_name", name =>
+                {
+                    ct.ThrowIfCancellationRequested();
+                    return string.Equals(name, query, StringComparison.OrdinalIgnoreCase);
+                }, isDeterministic: true);
             using var command = connection.CreateCommand();
             command.Transaction = transaction;
             string scope;
@@ -75,7 +83,9 @@ internal static class SavedRepoSymbolReader
             command.CommandText = "SELECT name, " + relative
                 + ", CASE WHEN length(metadata_json) <= 65536 THEN metadata_json ELSE NULL END FROM context_entities"
                 + " WHERE +entity_type = 'symbol' AND " + scope
-                + " AND parux_saved_name(name) ORDER BY name COLLATE NOCASE, source COLLATE BINARY, id COLLATE BINARY LIMIT $limit;";
+                + " AND parux_saved_name(name) ORDER BY "
+                + (outline ? "" : "parux_saved_exact_name(name) DESC, ")
+                + "name COLLATE NOCASE, source COLLATE BINARY, id COLLATE BINARY LIMIT $limit;";
             using var reader = command.ExecuteReader();
             var results = new List<SavedRepoSymbol>(SavedRepoSymbolSearchPolicy.MaximumResults);
             while (reader.Read())

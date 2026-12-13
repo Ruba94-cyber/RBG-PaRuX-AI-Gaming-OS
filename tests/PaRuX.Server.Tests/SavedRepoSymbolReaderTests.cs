@@ -131,6 +131,40 @@ public sealed class SavedRepoSymbolReaderTests : IDisposable
         Assert.False(SavedRepoSymbolSearchPolicy.ConfirmsResult(result with { Symbols = [new("Item", "../x.cs", 5)] }, Exact, "item"));
     }
 
+    [Theory]
+    [InlineData("Beacon", "BEACON")]
+    [InlineData("Prüfen%", "PRÜFEN%")]
+    public void Exact_typed_name_survives_the_substring_cap_without_widening_scope(string name, string query)
+    {
+        const string firstPath = "src/core.cs";
+        const string secondPath = "src/other.cs";
+        using (var db = CreateSchema())
+        {
+            for (int i = 30; i >= 0; i--)
+                Add(db, Exact, firstPath, $"A{i:00}{name}Suffix", null);
+            Add(db, Exact, secondPath, name, """{"relativePath":"src/other.cs","line":9}""");
+            Add(db, Exact, firstPath, name, """{"relativePath":"src/core.cs","line":4}""");
+            Add(db, Exact + "::different", firstPath, name, null);
+            Add(db, "neighbor", firstPath, name, null);
+            Add(db, Exact, "../broken.cs", name, null);
+        }
+        string before = Hash();
+        var result = Read(query);
+        Assert.True(result.Truncated);
+        Assert.Equal(SavedRepoSymbolSearchPolicy.MaximumResults, result.Symbols.Count);
+        Assert.Equal(new(name, firstPath, 4), result.Symbols[0]);
+        Assert.Equal(new(name, secondPath, 9), result.Symbols[1]);
+        Assert.Equal($"A00{name}Suffix", result.Symbols[2].Name);
+        Assert.Equal($"A22{name}Suffix", result.Symbols[^1].Name);
+        Assert.True(SavedRepoSymbolSearchPolicy.ConfirmsResult(result, Exact, query));
+        Assert.Equal(firstPath + ":4", SavedRepoSymbolSearchPolicy.IndexedLocationForCopy(result, result, result.Symbols[0]));
+
+        var outline = SavedRepoSymbolReader.Read(Database, Exact, "", default, firstPath);
+        Assert.Equal($"A00{name}Suffix", outline.Symbols[0].Name);
+        Assert.True(outline.Truncated);
+        Assert.Equal(before, Hash());
+    }
+
     [Fact]
     public void Read_only_WAL_connection_sees_saved_index_without_rewriting_graph_rows()
     {
