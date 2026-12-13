@@ -22,13 +22,13 @@ function New-Clip([string]$Name, [int]$Rate, [int]$Count, [bool]$AddSecondVideo 
 }
 
 function New-AudioClip([string]$Name, [string]$Duration = '1', [string]$Offset = '0',
-    [bool]$AddSecondAudio = $false) {
+    [bool]$AddSecondAudio = $false, [string]$AudioCodec = 'aac') {
     $file = Join-Path $root $Name
     $args = @('-v','error','-filter_threads','1','-f','lavfi','-i','testsrc2=s=640x352:r=16:d=1',
         '-itsoffset',$Offset,'-f','lavfi','-i',"sine=frequency=440:sample_rate=16000:duration=$Duration",
         '-map','0:v:0','-map','1:a:0')
     if ($AddSecondAudio) { $args += @('-map','1:a:0') }
-    $args += @('-threads','1','-c:v','mpeg4','-pix_fmt','yuv420p','-c:a','aac',$file)
+    $args += @('-threads','1','-c:v','mpeg4','-pix_fmt','yuv420p','-c:a',$AudioCodec,$file)
     & $FfmpegPath @args
     if ($LASTEXITCODE -ne 0) { throw 'Synthetic audio fixture encoding failed.' }
     return $file
@@ -105,9 +105,9 @@ try {
     }
     $null = Invoke-Check $good 2 BLOCKED inputs_unavailable -Probe (Join-Path $root 'absent/ffprobe')
     $aligned = Invoke-Check (New-AudioClip 'matched.mp4') 0 PASS encoded_plan_matches -RequireAudio
-    if (!$aligned.checks.audioStream -or !$aligned.checks.audioStart -or !$aligned.checks.audioDuration -or
+    if (!$aligned.checks.audioStream -or !$aligned.checks.audioStart -or !$aligned.checks.audioDuration -or !$aligned.checks.audioEnd -or
         $aligned.observed.audio.sampleRate -ne 16000 -or $aligned.observed.audio.decodedFrames -lt 1) {
-        throw 'A report must show one decoded audio stream and both timing checks.'
+        throw 'A report must show one decoded audio stream and all timing checks.'
     }
     $missing = Invoke-Check $good 1 FAIL encoded_plan_mismatch -RequireAudio
     if ($missing.checks.audioStream -or $missing.observed.audio.streamCount -ne 0) { throw 'Video-only must not pass audio acceptance.' }
@@ -117,6 +117,16 @@ try {
     if (!$short.checks.audioStream -or $short.checks.audioDuration) { throw 'Short decoded audio must fail its timing check.' }
     $late = Invoke-Check (New-AudioClip 'late audio.mp4' -Offset '0.25') 1 FAIL encoded_plan_mismatch -RequireAudio
     if (!$late.checks.audioStream -or $late.checks.audioStart) { throw 'Late decoded audio must fail its start check.' }
+    # Lossless audio avoids encoder priming, so both isolated 50 ms errors
+    # pass at 16 fps but their 100 ms combined overrun must fail.
+    $tail = Invoke-Check (New-AudioClip 'late audio end.mp4' -Offset '0.05' -Duration '1.05' -AudioCodec alac) 1 FAIL encoded_plan_mismatch -RequireAudio
+    if (!$tail.checks.audioStart -or !$tail.checks.audioDuration -or $tail.checks.audioEnd) {
+        throw 'Only the encoded audio end should fail for compounded timing.'
+    }
+    $tolerance = Invoke-Check (New-AudioClip 'one frame tail.mp4' -Duration '1.0625' -AudioCodec alac) 0 PASS encoded_plan_matches -RequireAudio
+    if (!$tolerance.checks.audioEnd -or !$tolerance.observed.audio.endMatches) {
+        throw 'An encoded end exactly one frame away should pass.'
+    }
     $steady = Invoke-Check $good 0 PASS encoded_plan_matches -RequireFrameCadence
     if (!$steady.checks.frameCadence -or $steady.observed.cadence.decodedTimestamps -ne 16 -or
         $steady.observed.cadence.maxDeviationTicks -ne 0) { throw 'Constant cadence should attest all timestamps.' }
@@ -130,7 +140,7 @@ try {
     if (!$combined.checks.frameCadence -or !$combined.checks.audioStream) {
         throw 'Cadence and audio can be checked together.'
     }
-    '18 video, optional audio, cadence and reviewed digest output probe checks PASS.'
+    '20 video, optional audio, cadence and reviewed digest output probe checks PASS.'
 }
 finally {
     Remove-Item -LiteralPath $root -Recurse -Force

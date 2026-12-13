@@ -3,7 +3,7 @@
 .SYNOPSIS
   Check encoded video size, average frame rate, decoded frame count and stream
   duration against an independently recorded render plan. -RequireAudio also
-  checks one decoded audio stream and its encoded start and duration.
+  checks one decoded audio stream and its encoded start, duration and end.
   -RequireFrameCadence checks every decoded video presentation timestamp.
   -ExpectedSha256 also requires the independently recorded clip digest before decoding.
 .EXAMPLE
@@ -205,6 +205,7 @@ try {
             streamCount = $audioStreams.Count
             durationMatches = $false
             startMatches = $false
+            endMatches = $false
         }
         if ($audioStreams.Count -eq 1) {
             $audio = $audioStreams[0]
@@ -235,6 +236,11 @@ try {
                 [decimal]$start * $timeBase.numerator * $audioBase.denominator)
             $audioEvidence.durationMatches = $audioDurationError -le [decimal]$audioBase.denominator
             $audioEvidence.startMatches = $startError * $Fps -le ([decimal]$timeBase.denominator * $audioBase.denominator)
+            # Start offset and duration error can compound. Compare the actual
+            # encoded ends as well, using the same one-frame tolerance.
+            $endError = [Math]::Abs(([decimal]$audioStart + $audioTicks) * $audioBase.numerator * $timeBase.denominator -
+                ([decimal]$start + $ticks) * $timeBase.numerator * $audioBase.denominator)
+            $audioEvidence.endMatches = $endError * $Fps -le ([decimal]$timeBase.denominator * $audioBase.denominator)
         }
     }
 
@@ -265,6 +271,7 @@ try {
         $report.checks.audioStream = $audioEvidence.streamCount -eq 1
         $report.checks.audioDuration = $audioEvidence.durationMatches
         $report.checks.audioStart = $audioEvidence.startMatches
+        $report.checks.audioEnd = $audioEvidence.endMatches
     }
     if ($RequireFrameCadence) {
         $report.observed.cadence = $cadenceEvidence
