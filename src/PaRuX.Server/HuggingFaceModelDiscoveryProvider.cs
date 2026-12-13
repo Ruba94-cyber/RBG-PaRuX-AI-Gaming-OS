@@ -68,7 +68,11 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
             foreach (string repoId in explicitRepositoryIds)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                await AppendDetailsAsync(repoId, true, candidates, cancellationToken);
+                try { await AppendDetailsAsync(repoId, true, candidates, cancellationToken); }
+                catch (ModelDiscoveryFetchException ex) when (ex.Code == "invalid_unicode")
+                {
+                    throw new ModelDiscoveryFetchException("invalid_repository_details");
+                }
             }
             return candidates;
         }
@@ -99,7 +103,13 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     if (ModelDiscoveryIdentity.RepeatsAnyMember(item, ["id"])) continue;
-                    string? repoId = ReadString(item, "id", 193);
+                    string? repoId;
+                    try { repoId = ReadString(item, "id", 193); }
+                    catch (ModelDiscoveryFetchException ex) when (ex.Code == "invalid_unicode")
+                    {
+                        // This row cannot name a repository; keep other observations in the feed.
+                        continue;
+                    }
                     if (!ModelDiscoveryIdentity.IsSafeRepoId(repoId) || !seenRepositories.Add(repoId!)) continue;
                     if (!detailsByRepo.TryGetValue(repoId!, out List<ModelDiscoveryCandidate>? repoCandidates))
                     {
@@ -108,7 +118,7 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
                         {
                             await AppendDetailsAsync(repoId!, false, repoCandidates, cancellationToken);
                         }
-                        catch (ModelDiscoveryFetchException ex) when (ex.Code is "http_error" or "invalid_feed" or "response_too_large")
+                        catch (ModelDiscoveryFetchException ex) when (ex.Code is "http_error" or "invalid_feed" or "invalid_unicode" or "response_too_large")
                         {
                             // A single deleted or malformed public repository must not discard otherwise
                             // valid candidates. Do not swallow rate limits, redirects, timeouts or cancellation.
@@ -231,7 +241,7 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
         string? architecture = root.TryGetProperty("gguf", out JsonElement ggufMeta) && ggufMeta.ValueKind == JsonValueKind.Object
             ? ReadString(ggufMeta, "architecture", 64) : null;
         if (architecture is not null && !System.Text.RegularExpressions.Regex.IsMatch(architecture, "^[a-z0-9][a-z0-9._-]{1,63}$")) architecture = null;
-        if (required && !IsOptionalString(root, "pipeline_tag", 128))
+        if (required && pipeline is null && root.TryGetProperty("pipeline_tag", out _))
             throw new ModelDiscoveryFetchException("invalid_repository_details");
         int before = candidates.Count;
         var seenGgufPaths = new HashSet<string>(StringComparer.Ordinal);
@@ -366,14 +376,20 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
     {
         if (source.ValueKind != JsonValueKind.Object || !source.TryGetProperty(property, out JsonElement value)
             || value.ValueKind != JsonValueKind.String) return null;
-        string? text = value.GetString();
+        string? text = DecodePublisherString(value);
         return text is { Length: > 0 } && text.Length <= maxLength ? text : null;
     }
 
-    private static bool IsOptionalString(JsonElement source, string property, int maxLength) =>
-        !source.TryGetProperty(property, out JsonElement value)
-        || value.ValueKind == JsonValueKind.String && value.GetString() is { Length: > 0 } text
-            && text.Length <= maxLength;
+    private static string? DecodePublisherString(JsonElement value)
+    {
+        try { return value.GetString(); }
+        catch (InvalidOperationException)
+        {
+            // JsonDocument defers unescaping string values; an unpaired escaped surrogate
+            // can otherwise throw outside the ordinary bounded provider failure path.
+            throw new ModelDiscoveryFetchException("invalid_unicode");
+        }
+    }
 
     private static bool IsOptionalPositiveInt64(JsonElement source, string property) =>
         source.ValueKind != JsonValueKind.Object || !source.TryGetProperty(property, out _)
@@ -414,7 +430,7 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
         if (value.ValueKind == JsonValueKind.True) return true;
         if (value.ValueKind == JsonValueKind.String)
         {
-            string? text = value.GetString();
+            string? text = DecodePublisherString(value);
             return !string.IsNullOrWhiteSpace(text) && !string.Equals(text, "false", StringComparison.OrdinalIgnoreCase);
         }
         return false;
