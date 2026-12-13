@@ -104,6 +104,39 @@ public sealed class AutoEscalationPolicyTests
         Assert.Contains("Corporate or CPU-only", reason);
     }
 
+    [Theory]
+    [InlineData(0L)]
+    [InlineData(-1L)]
+    public void A_constrained_resident_cannot_be_replaced_by_a_model_with_unobserved_size(long unknownSize)
+    {
+        CandidateEvidenceDto loaded = Model("small-4b.gguf", 0.55, 3, loaded: true);
+        CandidateEvidenceDto challenger = Model("unreadable.gguf", 0.98, unknownSize, loaded: false);
+
+        var route = Route(AutoIntelligenceProfile.MaxIntelligence, constrained: true, loaded, challenger);
+
+        Assert.Same(loaded, route.Selected);
+        Assert.Contains("without confirmed non-larger file sizes", route.Reason);
+    }
+
+    [Fact]
+    public void A_constrained_resident_with_unobserved_size_cannot_prove_an_unobserved_replacement_safe()
+    {
+        CandidateEvidenceDto loaded = Model("resident.gguf", 0.55, 0, loaded: true);
+        CandidateEvidenceDto challenger = Model("unreadable.gguf", 0.98, 0, loaded: false);
+
+        Assert.Same(loaded, Route(AutoIntelligenceProfile.MaxIntelligence, true, loaded, challenger).Selected);
+    }
+
+    [Fact]
+    public void A_constrained_resident_can_still_be_replaced_by_a_known_smaller_model()
+    {
+        CandidateEvidenceDto loaded = Model("resident.gguf", 0.55, 4, loaded: true);
+        CandidateEvidenceDto smaller = Model("smaller.gguf", 0.98, 3, loaded: false);
+        CandidateEvidenceDto unreadable = Model("unreadable.gguf", 0.99, 0, loaded: false);
+
+        Assert.Same(smaller, Route(AutoIntelligenceProfile.MaxIntelligence, true, loaded, unreadable, smaller).Selected);
+    }
+
     [Fact]
     public void A_cold_start_with_nothing_loaded_is_not_an_escalation_and_the_pool_is_untouched()
     {

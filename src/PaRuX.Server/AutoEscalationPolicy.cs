@@ -61,15 +61,23 @@ public static class AutoEscalationPolicy
 
         var notes = new List<string>();
         List<CandidateEvidenceDto> pool = candidates.ToList();
-        List<CandidateEvidenceDto> targets = pool.Where(c => !SamePath(c, loaded) && IsEscalation(c, loaded)).ToList();
-        if (targets.Count == 0) return new Outcome(candidates, loaded, notes);
-
         if (constrained)
         {
-            pool.RemoveAll(targets.Contains);
-            notes.Add("Stayed on " + loaded.FileName + ": Corporate or CPU-only hosts do not escalate to a larger model.");
+            // Unknown file lengths are not evidence that a replacement is smaller.
+            // Keep the resident eligible and allow positively known same-size or
+            // smaller replacements without widening the constrained host budget.
+            bool observedSizeMissing = pool.Any(c => !SamePath(c, loaded) && (c.SizeBytes <= 0 || loaded.SizeBytes <= 0));
+            int removed = pool.RemoveAll(c => !SamePath(c, loaded)
+                && (c.SizeBytes <= 0 || loaded.SizeBytes <= 0 || IsEscalation(c, loaded)));
+            if (removed == 0) return new Outcome(candidates, loaded, notes);
+            notes.Add(observedSizeMissing
+                ? "Kept " + loaded.FileName + " eligible: Corporate or CPU-only hosts skip replacements without confirmed non-larger file sizes."
+                : "Kept " + loaded.FileName + " eligible: Corporate or CPU-only hosts do not escalate to a larger model.");
             return new Outcome(pool, loaded, notes);
         }
+
+        List<CandidateEvidenceDto> targets = pool.Where(c => !SamePath(c, loaded) && IsEscalation(c, loaded)).ToList();
+        if (targets.Count == 0) return new Outcome(candidates, loaded, notes);
 
         foreach (CandidateEvidenceDto target in targets)
         {
