@@ -27,6 +27,37 @@ function Assert-PaRuXPinnedAsset {
     if ($actual -ne $Digest.ToLowerInvariant()) { throw "Asset hash mismatch: $File" }
 }
 
+# Read only the fixed PE/COFF headers; never load the DLL. The existing
+# Authenticode check remains mandatory after this independent architecture check.
+function Test-PaRuXNativeX64Dll {
+    param([string]$File)
+    try {
+        $stream = [IO.File]::Open($File, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+        try {
+            $reader = [IO.BinaryReader]::new($stream)
+            try {
+                if ($stream.Length -lt 64 -or $reader.ReadUInt16() -ne 0x5a4d) { return $false }  # MZ
+                $stream.Position = 0x3c
+                [long]$pe = $reader.ReadInt32()
+                # Four signature bytes, twenty COFF bytes, then the optional header.
+                if ($pe -lt 64 -or $pe -gt $stream.Length - 26) { return $false }
+                $stream.Position = $pe
+                if ($reader.ReadUInt32() -ne 0x4550 -or $reader.ReadUInt16() -ne 0x8664) { return $false }
+                $sections = $reader.ReadUInt16()
+                $stream.Position = $pe + 20
+                $optionalSize = $reader.ReadUInt16()
+                $flags = $reader.ReadUInt16()
+                # PE32+ fixed optional header is 112 bytes; the section table must
+                # also fit (40 bytes/entry). This does not claim Windows will load it.
+                if ($sections -lt 1 -or $sections -gt 96 -or $optionalSize -lt 112 -or
+                    ($flags -band 0x2002) -ne 0x2002 -or ($flags -band 0x0100) -ne 0 -or
+                    $pe + 24 + $optionalSize + 40 * $sections -gt $stream.Length) { return $false }
+                return $reader.ReadUInt16() -eq 0x020b
+            } finally { $reader.Dispose() }
+        } finally { $stream.Dispose() }
+    } catch { return $false }
+}
+
 # The official llama.cpp and ONNX Runtime binaries import the Microsoft Visual C++ runtime.
 # A clean Windows PC is not guaranteed to have it, so the portable editions ship it app-local
 # (the deployment Microsoft documents for the redistributable DLLs) from the build PC's licensed
@@ -57,6 +88,7 @@ function Copy-PaRuXVcRuntime {
     foreach ($name in $names) {
         $file = Join-Path $source.FullName $name
         if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Visual C++ runtime file missing in the Redist folder: $name" }
+        if (-not (Test-PaRuXNativeX64Dll -File $file)) { throw "Visual C++ runtime file is not a native x64 PE32+ DLL: $name" }
         $signature = Get-AuthenticodeSignature -LiteralPath $file
         if ($signature.Status -ne "Valid" -or $signature.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') {
             throw "Visual C++ runtime file is not validly signed by Microsoft: $file"
