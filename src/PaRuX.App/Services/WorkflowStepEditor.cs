@@ -11,6 +11,15 @@ internal static class WorkflowStepEditor
     // The Core remains authoritative. Match its existing limits for inline feedback.
     internal const int MaximumSteps = 64;
     internal const int MaximumGoalCharacters = WorkflowRunExpansion.MaximumGoalCharacters;
+    private static readonly UTF8Encoding StrictUtf8 = new(false, true);
+
+    // JSON can silently replace an unmatched surrogate. Both queue paths must
+    // receive exactly the input shown in review, or send nothing.
+    private static bool CanEncodeReviewedInput(string input)
+    {
+        try { _ = StrictUtf8.GetByteCount(input); return true; }
+        catch (EncoderFallbackException) { return false; }
+    }
 
     internal static List<WorkflowStepTemplate> Copy(IEnumerable<WorkflowStepTemplate> source) =>
         source.Select(step => new WorkflowStepTemplate
@@ -171,6 +180,7 @@ internal static class WorkflowStepEditor
         {
             var step = steps[index];
             string input = WorkflowRunExpansion.NormalizeInput(runInput);
+            if (!CanEncodeReviewedInput(input)) return null;
             string expanded = WorkflowRunExpansion.ExpandGoal(step.Goal, input).Trim();
             return expanded.Length == 0 ? null
                 : new(step.Name, expanded, step.Role, Array.AsReadOnly(step.DependsOnStepIndexes.Distinct().ToArray()));
@@ -193,6 +203,9 @@ internal static class WorkflowStepEditor
             return italian ? "L’input supera il limite consentito."
                 : "The input exceeds the allowed length.";
         }
+        if (!CanEncodeReviewedInput(input))
+            return italian ? "L’input contiene testo Unicode non valido."
+                : "The input contains invalid Unicode text.";
 
         for (int i = 0; i < steps.Count; i++)
         {

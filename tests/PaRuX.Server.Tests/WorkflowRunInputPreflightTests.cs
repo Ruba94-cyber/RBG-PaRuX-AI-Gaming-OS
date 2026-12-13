@@ -135,6 +135,33 @@ public sealed class WorkflowRunInputPreflightTests
         Assert.Null(WorkflowStepEditor.PreviewRunStep(workflow, 1, ""));
     }
 
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void Unmatched_surrogates_block_preview_and_both_queue_paths(bool high, bool italian)
+    {
+        var workflow = new WorkflowDto
+        {
+            Steps = [new() { Goal = "Review {{input}}." }]
+        };
+        string input = "private " + (char)(high ? 0xD800 : 0xDC00) + " content";
+
+        Assert.Null(WorkflowStepEditor.PreviewRunStep(workflow, 0, input));
+        Assert.Equal(italian ? "L’input contiene testo Unicode non valido."
+            : "The input contains invalid Unicode text.",
+            WorkflowStepEditor.ReviewRunInputIssue(workflow, input, italian));
+    }
+
+    [Fact]
+    public void Preserves_exact_supplementary_characters_and_literal_replacement_character()
+    {
+        var workflow = new WorkflowDto { Steps = [new() { Goal = "Use {{input}}." }] };
+        const string input = "  🚀 �  ";
+
+        Assert.Null(WorkflowStepEditor.ReviewRunInputIssue(workflow, input, false));
+        Assert.Equal("Use " + input + ".", WorkflowStepEditor.PreviewRunStep(workflow, 0, input)?.Goal);
+    }
+
     [Fact]
     public void The_run_dialog_checks_input_before_either_dispatch_path()
     {
