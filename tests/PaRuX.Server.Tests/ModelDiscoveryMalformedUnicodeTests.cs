@@ -57,6 +57,34 @@ public sealed class ModelDiscoveryMalformedUnicodeTests
         Assert.Equal("invalid_repository_details", failure.Code);
     }
 
+    [Theory]
+    [InlineData("\"Private\":true")]
+    [InlineData("\"GATED\":\"manual\"")]
+    [InlineData("\"Disabled\":true")]
+    [InlineData("\"Tags\":[\"uncensored\"]")]
+    [InlineData("\"\\u0054ags\":[\"uncensored\"]")]
+    public async Task Noncanonical_access_or_lane_field_cannot_admit_a_repository(string alias)
+    {
+        using var http = new HttpClient(new InertHandler(uri => uri.AbsolutePath switch
+        {
+            "/api/models" => """[{"id":"org/broken"},{"id":"org/safe"}]""",
+            "/api/models/org/broken" => Details("org/broken", Candidate)
+                .Replace("\"siblings\":", alias + ",\"tags\":[],\"siblings\":", StringComparison.Ordinal),
+            "/api/models/org/safe" => Details("org/safe", Candidate)
+                .Replace("\"siblings\":", "\"VendorField\":false,\"siblings\":", StringComparison.Ordinal),
+            _ => throw new InvalidOperationException("Unexpected canned route.")
+        }));
+        var provider = new HuggingFaceModelDiscoveryProvider(http);
+
+        var row = Assert.Single(await provider.DiscoverAsync(CancellationToken.None));
+        Assert.Equal("org/safe", row.RepoId);
+        Assert.True(row.PublicUngatedVerified);
+        Assert.Equal(Hash, row.DeclaredSha256);
+        var failure = await Assert.ThrowsAsync<ModelDiscoveryFetchException>(() =>
+            provider.DiscoverExplicitAsync(["org/broken"], CancellationToken.None));
+        Assert.Equal("invalid_repository_details", failure.Code);
+    }
+
     [Fact]
     public async Task Valid_supplementary_character_keeps_exact_publisher_file_identity()
     {

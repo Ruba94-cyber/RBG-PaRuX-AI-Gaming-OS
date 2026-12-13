@@ -189,6 +189,11 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
             if (required) throw new ModelDiscoveryFetchException("invalid_repository_details");
             return;
         }
+        // These declarations control public/ungated and lane eligibility. A
+        // differently cased alias cannot be ignored as unrelated metadata.
+        if (HasNoncanonicalAdmissionField(root))
+            throw new ModelDiscoveryFetchException(required ? "invalid_repository_details" : "invalid_feed");
+
         // The API id is the stable publisher spelling, not a feed or user alias.
         string publisherId = actualId!;
         if (IsBoolTrue(root, "private") || IsBoolTrue(root, "disabled"))
@@ -407,6 +412,23 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
         if (source.ValueKind != JsonValueKind.Object || !source.TryGetProperty(property, out JsonElement value)
             || value.ValueKind != JsonValueKind.Number || !value.TryGetInt64(out long bytes)) return null;
         return bytes > 0 ? bytes : null;
+    }
+
+    private static bool HasNoncanonicalAdmissionField(JsonElement root)
+    {
+        ReadOnlySpan<string> names = ["private", "gated", "disabled", "tags"];
+        foreach (JsonProperty property in root.EnumerateObject())
+        {
+            string field;
+            try { field = property.Name; }
+            catch (InvalidOperationException) { return true; }
+            foreach (string name in names)
+            {
+                if (field != name && string.Equals(field, name, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+        }
+        return false;
     }
 
     private static bool IsBoolTrue(JsonElement source, string property) =>
