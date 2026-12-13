@@ -50,7 +50,7 @@ internal class ResearchScheduleController(
     private var active: Job? = null
     private var stopObservation: Job? = null
 
-    private data class ReviewedRead(
+    private data class ReviewedSelection(
         val owner: ResearchScheduleSession,
         val client: PaRuXHttpClient.AuthenticatedClient,
         val ownsSnapshot: (ResearchScheduleUiState) -> Boolean
@@ -81,11 +81,11 @@ internal class ResearchScheduleController(
     fun open(reviewed: MobileResearchScheduleDto, pcNonce: Any) {
         val owner = session ?: return
         val client = current ?: return
-        val selected = ReviewedRead(owner, client) { state ->
+        val selected = ReviewedSelection(owner, client) { state ->
             state.pcNonce === pcNonce && state.entries.any { it === reviewed }
         }
         val revision = reviewed.schedule.approval.revision
-        start(mutation = false, detailsCall = true, reviewedRead = selected) { client ->
+        start(mutation = false, detailsCall = true, reviewedSelection = selected) { client ->
             val detail = client.api.getResearchSchedule(revision)
             check(detail.overview.schedule.approval.revision == revision)
             _state.value.copy(details = detail, reviewNonce = Any())
@@ -107,8 +107,8 @@ internal class ResearchScheduleController(
             else owner.canRefreshDetails(clients.value, reviewed, visible.details)
         if (!allowed) return
         val revision = reviewed.overview.schedule.approval.revision
-        val selected = ReviewedRead(owner, client) { state -> state.details === reviewed && state.reviewNonce === reviewNonce }
-        start(mutation = false, detailsCall = true, reviewedRead = selected) { client ->
+        val selected = ReviewedSelection(owner, client) { state -> state.details === reviewed && state.reviewNonce === reviewNonce }
+        start(mutation = false, detailsCall = true, reviewedSelection = selected) { client ->
             val detail = client.api.getResearchSchedule(revision)
             check(detail.overview.schedule.approval.revision == revision)
             _state.value.copy(
@@ -119,10 +119,21 @@ internal class ResearchScheduleController(
         }
     }
 
-    fun setEnabled(reviewed: MobileResearchDetailsDto, enabled: Boolean) {
-        if (session?.canApply(clients.value, reviewed, _state.value.details, enabled) != true) return
+    private fun reviewedDetails(reviewed: MobileResearchDetailsDto, reviewNonce: Any): ReviewedSelection? {
+        val owner = session ?: return null
+        val client = current ?: return null
+        val visible = _state.value
+        if (visible.details !== reviewed || visible.reviewNonce !== reviewNonce) return null
+        return ReviewedSelection(owner, client) { state ->
+            state.details === reviewed && state.reviewNonce === reviewNonce
+        }
+    }
+
+    fun setEnabled(reviewed: MobileResearchDetailsDto, reviewNonce: Any, enabled: Boolean) {
+        val selected = reviewedDetails(reviewed, reviewNonce) ?: return
+        if (!selected.owner.canApply(clients.value, reviewed, _state.value.details, enabled)) return
         val revision = reviewed.overview.schedule.approval.revision
-        start(mutation = true, detailsCall = true) { client ->
+        start(mutation = true, detailsCall = true, reviewedSelection = selected) { client ->
             val changed = client.api.updateResearchSchedule(revision, SetMobileResearchScheduleDto(enabled, confirmEnable = enabled))
             check(changed.overview.schedule.approval.revision == revision && changed.overview.schedule.enabled == enabled)
             _state.value.copy(
@@ -133,14 +144,15 @@ internal class ResearchScheduleController(
         }
     }
 
-    fun stopActiveRun(reviewed: MobileResearchDetailsDto) {
-        if (session?.canStop(clients.value, reviewed, _state.value.details) != true) return
+    fun stopActiveRun(reviewed: MobileResearchDetailsDto, reviewNonce: Any) {
+        val selected = reviewedDetails(reviewed, reviewNonce) ?: return
+        if (!selected.owner.canStop(clients.value, reviewed, _state.value.details)) return
         val schedule = reviewed.overview.schedule
         val runId = schedule.activeRunId ?: return
         val revision = schedule.approval.revision
         start(mutation = true, detailsCall = true, afterSuccess = { client ->
             observeExactStop(client, revision, runId)
-        }) { client ->
+        }, reviewedSelection = selected) { client ->
             val receipt = client.api.stopResearchRun(revision, StopMobileResearchRunDto(runId))
             check(receipt.runId == runId && receipt.status == "requested")
             val pending = reviewed.overview.copy(schedule = schedule.copy(stopRequested = true))
@@ -235,18 +247,18 @@ internal class ResearchScheduleController(
         detailsCall: Boolean,
         proposalCall: Boolean = false,
         afterSuccess: ((PaRuXHttpClient.AuthenticatedClient) -> Unit)? = null,
-        reviewedRead: ReviewedRead? = null,
+        reviewedSelection: ReviewedSelection? = null,
         block: suspend (PaRuXHttpClient.AuthenticatedClient) -> ResearchScheduleUiState
     ) {
-        val client = reviewedRead?.client ?: current ?: return
-        val owner = reviewedRead?.owner ?: session ?: return
+        val client = reviewedSelection?.client ?: current ?: return
+        val owner = reviewedSelection?.owner ?: session ?: return
         fun stillCurrent(): Boolean =
             session === owner && owner.isCurrent(clients.value) && ownsPersistedClient(client)
-        fun ownsReadReview(): Boolean {
-            if (reviewedRead == null) return true
+        fun ownsReviewedSelection(): Boolean {
+            if (reviewedSelection == null) return true
             val visible = _state.value
             return session === owner && current === client && owner.isCurrent(clients.value) &&
-                reviewedRead.ownsSnapshot(visible)
+                reviewedSelection.ownsSnapshot(visible)
         }
 
         fun retireOldState() {
@@ -254,12 +266,12 @@ internal class ResearchScheduleController(
             if (session === owner) _state.value = ResearchScheduleUiState()
         }
 
-        if (!ownsReadReview()) return
+        if (!ownsReviewedSelection()) return
         if (!stillCurrent()) {
             retireOldState()
             return
         }
-        if (!ownsReadReview() || _state.value.busy) return
+        if (!ownsReviewedSelection() || _state.value.busy) return
         stopObservation?.cancel()
         stopObservation = null
         val admitted = _state.value.copy(
@@ -278,14 +290,14 @@ internal class ResearchScheduleController(
                     retireOldState()
                     return@launch
                 }
-                if (!ownsReadReview()) {
+                if (!ownsReviewedSelection()) {
                     finishRetiredReview()
                     return@launch
                 }
                 val result = block(client)
                 currentCoroutineContext().ensureActive()
                 if (stillCurrent()) {
-                    if (!ownsReadReview()) finishRetiredReview()
+                    if (!ownsReviewedSelection()) finishRetiredReview()
                     else {
                         _state.value = result.copy(busy = false)
                         afterSuccess?.invoke(client)
@@ -293,7 +305,7 @@ internal class ResearchScheduleController(
                 } else retireOldState()
             } catch (e: CancellationException) {
                 if (stillCurrent()) {
-                    if (!ownsReadReview()) finishRetiredReview()
+                    if (!ownsReviewedSelection()) finishRetiredReview()
                     else _state.value = _state.value.copy(busy = false, details = null)
                 } else retireOldState()
                 throw e
@@ -302,7 +314,7 @@ internal class ResearchScheduleController(
                     retireOldState()
                     return@launch
                 }
-                if (!ownsReadReview()) {
+                if (!ownsReviewedSelection()) {
                     finishRetiredReview()
                     return@launch
                 }

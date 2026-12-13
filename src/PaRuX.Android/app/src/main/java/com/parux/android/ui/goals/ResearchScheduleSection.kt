@@ -91,7 +91,7 @@ internal fun ResearchScheduleSection(controller: ResearchScheduleController) {
                 text = { Text(stringResource(if (schedule.localDraft) R.string.research_schedule_confirm_draft
                     else R.string.research_schedule_confirm)) },
                 confirmButton = {
-                    TextButton(onClick = { confirmEnable = false; controller.setEnabled(details, true) }, enabled = !state.busy) {
+                    TextButton(onClick = { confirmEnable = false; controller.setEnabled(details, reviewNonce, true) }, enabled = !state.busy) {
                         Text(stringResource(R.string.research_schedule_enable))
                     }
                 },
@@ -115,7 +115,7 @@ internal fun ResearchScheduleSection(controller: ResearchScheduleController) {
                         if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                         if (details.overview.canChangeSchedule && schedule.running &&
                             schedule.activeRunId != null && !schedule.stopRequested)
-                            TextButton(onClick = { controller.stopActiveRun(details) }, enabled = !state.busy) {
+                            TextButton(onClick = { controller.stopActiveRun(details, reviewNonce) }, enabled = !state.busy) {
                                 Text(stringResource(R.string.research_schedule_stop))
                             }
                         if (schedule.canCheckRun())
@@ -171,7 +171,7 @@ internal fun ResearchScheduleSection(controller: ResearchScheduleController) {
                 confirmButton = {
                     if (details.overview.canChangeSchedule)
                         TextButton(onClick = {
-                            if (schedule.enabled) controller.setEnabled(details, false) else confirmEnable = true
+                            if (schedule.enabled) controller.setEnabled(details, reviewNonce, false) else confirmEnable = true
                         }, enabled = !state.busy) {
                             Text(stringResource(if (schedule.enabled) R.string.research_schedule_pause else R.string.research_schedule_enable))
                         }

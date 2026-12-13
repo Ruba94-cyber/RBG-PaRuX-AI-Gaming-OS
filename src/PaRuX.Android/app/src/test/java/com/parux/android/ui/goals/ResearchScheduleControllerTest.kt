@@ -57,9 +57,9 @@ class ResearchScheduleControllerTest {
             await { state.state.value.loaded }
             state.openFixture("revision-a")
             await { state.state.value.details != null }
-            state.setEnabled(a, true)
+            state.setEnabled(a, state.state.value.reviewNonce, true)
             await { pending != null }
-            state.setEnabled(a, true)
+            state.setEnabled(a, state.state.value.reviewNonce, true)
             assertEquals(1, changesA)
 
             clients.value = pcB
@@ -69,7 +69,7 @@ class ResearchScheduleControllerTest {
             pending!!.resume(details("revision-a", true))
             yield()
             assertEquals(b, state.state.value.details)
-            state.setEnabled(a, true)
+            state.setEnabled(a, state.state.value.reviewNonce, true)
             yield()
             assertEquals(0, changesB)
             assertFalse(state.state.value.busy)
@@ -97,7 +97,7 @@ class ResearchScheduleControllerTest {
             await { state.state.value.details === entry }
 
             persisted = null // Forget persisted; the old client is still in the flow.
-            state.stopActiveRun(entry)
+            state.stopActiveRun(entry, state.state.value.reviewNonce)
             yield()
             assertEquals(0, stops)
             assertNull(state.state.value.details)
@@ -125,7 +125,7 @@ class ResearchScheduleControllerTest {
             await { state.state.value.loaded }
             state.openFixture("revision-a")
             await { state.state.value.details === entry }
-            state.setEnabled(entry, false)
+            state.setEnabled(entry, state.state.value.reviewNonce, false)
             await { pending != null }
 
             val replacement = client("same-address", details("revision-b")) { error("Unexpected schedule change") }
@@ -154,11 +154,11 @@ class ResearchScheduleControllerTest {
             await { state.state.value.loaded }
             state.openFixture("revision-a")
             await { state.state.value.details === entry }
-            state.setEnabled(entry, true)
+            state.setEnabled(entry, state.state.value.reviewNonce, true)
             await { state.state.value.message != null }
             assertNull(state.state.value.details)
             assertFalse(state.state.value.loaded)
-            state.setEnabled(entry, true)
+            state.setEnabled(entry, state.state.value.reviewNonce, true)
             state.refresh()
             await { state.state.value.loaded }
             assertEquals(1, attempts)
@@ -184,14 +184,14 @@ class ResearchScheduleControllerTest {
             await { state.state.value.loaded }
             state.openFixture("revision-a")
             await { state.state.value.details === active }
-            state.stopActiveRun(active)
+            state.stopActiveRun(active, state.state.value.reviewNonce)
             await { state.state.value.details?.overview?.schedule?.stopRequested == true }
             val pending = state.state.value.details!!
             assertTrue(pending.overview.schedule.running)
             assertTrue(pending.overview.schedule.enabled)
             assertEquals("run-one", pending.overview.schedule.activeRunId)
-            state.stopActiveRun(active)
-            state.stopActiveRun(pending)
+            state.stopActiveRun(active, state.state.value.reviewNonce)
+            state.stopActiveRun(pending, state.state.value.reviewNonce)
             yield()
             assertEquals(1, stops)
         } finally { scope.cancel() }
@@ -218,7 +218,7 @@ class ResearchScheduleControllerTest {
             await { state.state.value.loaded }
             state.openFixture("revision-a")
             await { state.state.value.details === active }
-            state.stopActiveRun(active)
+            state.stopActiveRun(active, state.state.value.reviewNonce)
             await { state.state.value.details?.overview?.schedule?.stopRequested == true }
             assertFalse(state.state.value.busy)
             await { state.state.value.details === terminal }
@@ -246,7 +246,7 @@ class ResearchScheduleControllerTest {
             await { state.state.value.loaded }
             state.openFixture("revision-a")
             await { state.state.value.details === active }
-            state.stopActiveRun(active)
+            state.stopActiveRun(active, state.state.value.reviewNonce)
             await { reads == 2 }
             delay(850)
             assertEquals("run-one", state.state.value.details?.overview?.schedule?.activeRunId)
@@ -270,7 +270,7 @@ class ResearchScheduleControllerTest {
             await { state.state.value.loaded }
             state.openFixture("revision-a")
             await { state.state.value.details === active }
-            state.stopActiveRun(active)
+            state.stopActiveRun(active, state.state.value.reviewNonce)
             await { state.state.value.details?.overview?.schedule?.stopRequested == true }
             state.closeDetails()
             delay(850)
@@ -304,7 +304,7 @@ class ResearchScheduleControllerTest {
             await { state.state.value.loaded }
             state.openFixture("revision-a")
             await { state.state.value.details === active }
-            state.stopActiveRun(active)
+            state.stopActiveRun(active, state.state.value.reviewNonce)
             await { late != null }
             persisted = null
             late!!.resume(active)
@@ -331,7 +331,7 @@ class ResearchScheduleControllerTest {
             await { state.state.value.loaded }
             state.openFixture("revision-a")
             await { state.state.value.details === active }
-            state.stopActiveRun(active)
+            state.stopActiveRun(active, state.state.value.reviewNonce)
             await { reads == 4 } // One explicit review, then three reads while the exact run is still active.
             delay(850)
             assertEquals(4, reads)
@@ -357,7 +357,7 @@ class ResearchScheduleControllerTest {
             await { state.state.value.loaded }
             state.openFixture("revision-a")
             await { state.state.value.details === active }
-            state.stopActiveRun(active)
+            state.stopActiveRun(active, state.state.value.reviewNonce)
             await { !state.state.value.loaded }
             assertEquals(2, reads)
             assertTrue(state.state.value.paired)
@@ -575,6 +575,76 @@ class ResearchScheduleControllerTest {
             state.checkRun(settled, state.state.value.reviewNonce)
             yield()
             assertEquals(2, readsB)
+        } finally { scope.cancel() }
+    }
+
+    @Test fun reopenedSameReceiptDoesNotAcceptAStaleStopOrPauseAction() = runBlocking {
+        val scope = SupervisorJob(coroutineContext[Job])
+        try {
+            val entry = running()
+            var stops = 0
+            var pauses = 0
+            val pc = client("same-address", entry, stop = {
+                stops++
+                StopMobileResearchRunReceiptDto(entry.overview.schedule.activeRunId!!, "requested")
+            }) {
+                pauses++
+                entry.copy(overview = entry.overview.copy(schedule = entry.overview.schedule.copy(enabled = false)))
+            }
+            val clients = MutableStateFlow<PaRuXHttpClient.AuthenticatedClient?>(pc)
+            val controller = ResearchScheduleController(clients, { it.toString() }, CoroutineScope(coroutineContext + scope)) { true }
+            await { controller.state.value.loaded }
+            controller.openFixture("revision-a")
+            await { controller.state.value.details === entry }
+            val oldReview = controller.state.value.reviewNonce
+            controller.closeDetails()
+            controller.openFixture("revision-a")
+            await { controller.state.value.details === entry }
+            val liveReview = controller.state.value.reviewNonce
+            assertFalse(oldReview === liveReview)
+            controller.stopActiveRun(entry, oldReview)
+            yield()
+            controller.setEnabled(entry, oldReview, false)
+            yield()
+            assertEquals(0, stops)
+            assertEquals(0, pauses)
+            assertFalse(controller.state.value.busy)
+            controller.setEnabled(entry, liveReview, false)
+            await { !controller.state.value.busy }
+            assertEquals(1, pauses)
+            assertFalse(controller.state.value.details!!.overview.schedule.enabled)
+        } finally { scope.cancel() }
+    }
+
+    @Test fun stopRechecksTheSelectedReviewAfterSynchronousPairingAdmission() = runBlocking {
+        val scope = SupervisorJob(coroutineContext[Job])
+        try {
+            val entry = running()
+            var stops = 0
+            var closeWhenOwnershipChecked = false
+            val pc = client("same-address", entry, stop = {
+                stops++
+                StopMobileResearchRunReceiptDto(entry.overview.schedule.activeRunId!!, "requested")
+            }) { error("Unexpected update") }
+            val clients = MutableStateFlow<PaRuXHttpClient.AuthenticatedClient?>(pc)
+            lateinit var controller: ResearchScheduleController
+            controller = ResearchScheduleController(clients, { it.toString() }, CoroutineScope(coroutineContext + scope)) {
+                if (closeWhenOwnershipChecked) {
+                    closeWhenOwnershipChecked = false
+                    controller.closeDetails()
+                }
+                true
+            }
+            await { controller.state.value.loaded }
+            controller.openFixture("revision-a")
+            await { controller.state.value.details === entry }
+            closeWhenOwnershipChecked = true
+            controller.stopActiveRun(entry, controller.state.value.reviewNonce)
+            yield()
+            assertFalse(closeWhenOwnershipChecked)
+            assertEquals(0, stops)
+            assertNull(controller.state.value.details)
+            assertFalse(controller.state.value.busy)
         } finally { scope.cancel() }
     }
 
