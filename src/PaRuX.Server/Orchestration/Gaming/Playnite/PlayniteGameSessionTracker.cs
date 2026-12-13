@@ -68,7 +68,7 @@ internal sealed class PlayniteGameSessionTracker
     private readonly int _selfPid;
     private readonly Dictionary<int, TrackedProcess> _tracked = new();
     private readonly Dictionary<int, DateTime> _agedWindowless = new();
-    private TimeSpan? _candidateSince;
+    private ((int Pid, DateTime StartUtc) Identity, TimeSpan Since)? _startCandidate;
     private TimeSpan? _endingSince;
     private bool _active;
 
@@ -126,8 +126,6 @@ internal sealed class PlayniteGameSessionTracker
             }
             confirmed.Add(pid);
         }
-        // A new candidate cannot inherit a prior generation's elapsed debounce.
-        if (confirmed.Count == 0) _candidateSince = null;
 
         // Playnite roots (identity checked against the located installation when we know it).
         var roots = new Dictionary<int, DateTime>();
@@ -224,10 +222,20 @@ internal sealed class PlayniteGameSessionTracker
         {
             if (primary is not null)
             {
-                _candidateSince ??= observationTime;
-                if (observationTime - _candidateSince.Value >= _startDebounce) { _active = true; _endingSince = null; ev = PlayniteTrackerEvent.Start; }
+                // An overlapping, already observed process cannot borrow the previous
+                // primary's debounce when that generation stops being observable.
+                var identity = (primary.Pid, primary.StartUtc);
+                if (_startCandidate is not { } candidate || candidate.Identity != identity)
+                    _startCandidate = (identity, observationTime);
+                if (observationTime - _startCandidate.Value.Since >= _startDebounce)
+                {
+                    _active = true;
+                    _startCandidate = null;
+                    _endingSince = null;
+                    ev = PlayniteTrackerEvent.Start;
+                }
             }
-            else _candidateSince = null;
+            else _startCandidate = null;
         }
         else
         {
@@ -237,7 +245,7 @@ internal sealed class PlayniteGameSessionTracker
                 _endingSince ??= observationTime;
                 if (observationTime - _endingSince.Value >= _endGrace)
                 {
-                    _active = false; _endingSince = null; _candidateSince = null; ev = PlayniteTrackerEvent.End;
+                    _active = false; _endingSince = null; _startCandidate = null; ev = PlayniteTrackerEvent.End;
                     _tracked.Clear();
                 }
             }
@@ -278,7 +286,7 @@ internal sealed class PlayniteGameSessionTracker
     /// <summary>Keep the last known session; an observation gap cannot complete either debounce.</summary>
     internal void InterruptObservation()
     {
-        _candidateSince = null;
+        _startCandidate = null;
         _endingSince = null;
     }
 
@@ -286,6 +294,6 @@ internal sealed class PlayniteGameSessionTracker
     public void Reset()
     {
         _tracked.Clear(); _agedWindowless.Clear();
-        _candidateSince = null; _endingSince = null; _active = false;
+        _startCandidate = null; _endingSince = null; _active = false;
     }
 }

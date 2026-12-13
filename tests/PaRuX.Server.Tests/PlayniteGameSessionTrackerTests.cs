@@ -269,6 +269,27 @@ public sealed class PlayniteGameSessionTrackerTests
         Assert.Equal(PlayniteTrackerEvent.End, At(tracker, world, 28).Event);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void An_overlapping_process_does_not_inherit_the_unconfirmed_primary_debounce(bool temporarilyUnreadable)
+    {
+        var world = WithPlaynite().Add(200, 100, "transient-wrapper.exe", 10);
+        var tracker = Tracker();
+        Assert.Equal(PlayniteTrackerEvent.None, At(tracker, world, 10).Event);
+        world.Add(201, 100, "second-game.exe", 13);
+        Assert.Equal(200, At(tracker, world, 13).Primary?.Pid);
+        if (temporarilyUnreadable) world.UnreadablePid = 200;
+        else world.Remove(200);
+
+        var changed = At(tracker, world, 14);
+        Assert.Equal(201, changed.Primary?.Pid);
+        Assert.Equal(PlayniteTrackerEvent.None, changed.Event);
+        Assert.False(changed.GameActive);
+        Assert.Equal(PlayniteTrackerEvent.None, At(tracker, world, 17).Event);
+        Assert.Equal(PlayniteTrackerEvent.Start, At(tracker, world, 18).Event);
+    }
+
     [Fact]
     public void Same_name_relaunch_is_readmitted_with_fresh_start_and_debounce()
     {
