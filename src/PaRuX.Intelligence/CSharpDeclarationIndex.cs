@@ -52,6 +52,7 @@ public static class CSharpDeclarationIndex
         List<(TypeDeclarationSyntax Owner, SyntaxToken Member)>? ordinaryFields = null;
         List<(TypeDeclarationSyntax Owner, SyntaxToken Member)>? nestedTypes = null;
         List<(TypeDeclarationSyntax Owner, SyntaxToken Member)>? genericNestedTypes = null;
+        List<(SyntaxNode Declaration, SyntaxToken Identifier)>? namespaceTypes = null;
         foreach (SyntaxNode declaration in root.DescendantNodes(
             descendIntoChildren: node => node is not (BaseMethodDeclarationSyntax or
                 BasePropertyDeclarationSyntax or BaseFieldDeclarationSyntax)))
@@ -218,6 +219,10 @@ public static class CSharpDeclarationIndex
                 else
                     (genericNestedTypes ??= new()).Add((containingType, identifier));
             }
+
+            if (declaration.Parent is (CompilationUnitSyntax or BaseNamespaceDeclarationSyntax)
+                && declaration is (BaseTypeDeclarationSyntax or DelegateDeclarationSyntax))
+                (namespaceTypes ??= new()).Add((declaration, identifier));
 
             Add(identifier, Signature(declaration, end, redactMemberDetails: declaration is BasePropertyDeclarationSyntax),
                 declaration is IndexerDeclarationSyntax ? "this[]" : null);
@@ -560,8 +565,84 @@ public static class CSharpDeclarationIndex
             AddSharedOwnerLocations(genericNestedTypes, "nested type ", includeGenericArity: true);
         if (result.Count < MaxDeclarations && enumMembers is not null)
             AddSharedEnumValueLocations(enumMembers);
+        if (result.Count < MaxDeclarations && namespaceTypes is not null)
+            AddSharedNamespaceTypeLocations(namespaceTypes);
         cancellationToken.ThrowIfCancellationRequested();
         return result;
+
+        void AddSharedNamespaceTypeLocations(List<(SyntaxNode Declaration, SyntaxToken Identifier)> declarations)
+        {
+            const string prefix = "namespace type ";
+            var locations = new List<(SyntaxToken Identifier, string Name, string Label)>();
+            var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+            var firstShapes = new Dictionary<string, string>(StringComparer.Ordinal);
+            var sharedNames = new HashSet<string>(StringComparer.Ordinal);
+            var unqualifiedNames = new HashSet<string>(StringComparer.Ordinal);
+
+            foreach (var (declaration, identifier) in declarations)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                string leaf = identifier.ValueText;
+                int arity = ReadDeclaredTypeArity(declaration);
+                int budget = MaxSignatureCharacters - prefix.Length - leaf.Length;
+                if (budget <= 0 || arity >= budget)
+                {
+                    unqualifiedNames.Add(leaf);
+                    continue;
+                }
+
+                string suffix = arity == 0 ? "" : "<" + new string(',', arity - 1) + ">";
+                (string Name, string Label) scope = ("global::", "global::");
+                if (declaration.Parent is BaseNamespaceDeclarationSyntax ns)
+                {
+                    if (!TryReadNamespaceNames(ns, budget - suffix.Length - 1, out var names))
+                    {
+                        unqualifiedNames.Add(leaf);
+                        continue;
+                    }
+                    scope = (names.Name + ".", names.Label + ".");
+                }
+
+                string shape = scope.Name + suffix;
+                string name = prefix + scope.Name + leaf + suffix;
+                if (name.Length > MaxSignatureCharacters)
+                {
+                    unqualifiedNames.Add(leaf);
+                    continue;
+                }
+
+                // Kind is descriptive, not a way to distinguish contradictory declarations
+                // of the same namespace, identifier and arity.
+                counts[name] = counts.GetValueOrDefault(name) + 1;
+                if (!firstShapes.TryAdd(leaf, shape) && firstShapes[leaf] != shape)
+                    sharedNames.Add(leaf);
+                string kind = declaration switch
+                {
+                    ClassDeclarationSyntax => "class",
+                    InterfaceDeclarationSyntax => "interface",
+                    StructDeclarationSyntax => "struct",
+                    RecordDeclarationSyntax record when record.ClassOrStructKeyword.IsKind(SyntaxKind.StructKeyword)
+                        => "record struct",
+                    RecordDeclarationSyntax => "record",
+                    EnumDeclarationSyntax => "enum",
+                    DelegateDeclarationSyntax => "delegate",
+                    _ => "type"
+                };
+                string label = kind + " " + scope.Label + identifier.Text + suffix;
+                if (label.Length <= MaxSignatureCharacters) locations.Add((identifier, name, label));
+            }
+
+            // Append exact locations only when the old bare name can refer to distinct
+            // namespace/arity shapes. Never select one of several equivalent declarations.
+            foreach (var (identifier, name, label) in locations)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (result.Count == MaxDeclarations) break;
+                string leaf = identifier.ValueText;
+                if (sharedNames.Contains(leaf) && !unqualifiedNames.Contains(leaf) && counts[name] == 1)
+                    Add(identifier, label, name);
+            }
+        }
 
         void AddSharedEnumValueLocations(List<EnumMemberDeclarationSyntax> members)
         {
