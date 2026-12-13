@@ -535,16 +535,23 @@ namespace PaRuX.Views
                 var resultPanel = new StackPanel { Spacing = 8, Visibility = Visibility.Collapsed };
                 AutomationProperties.SetAutomationId(resultPanel, "Workflows_ResearchSchedules_ExactRunResult");
                 panel.Children.Add(resultPanel);
-                void AddResultLine(string value) => resultPanel.Children.Add(new TextBlock
+                var savedAtOpeningPanel = new StackPanel { Spacing = 8, Visibility = Visibility.Collapsed };
+                AutomationProperties.SetAutomationId(savedAtOpeningPanel, "Workflows_ResearchSchedules_SavedAtOpening");
+                panel.Children.Add(savedAtOpeningPanel);
+
+                void AddLine(StackPanel target, string value) => target.Children.Add(new TextBlock
                 {
                     Text = value, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true
                 });
-                void RenderResultContent(GoalResearchSavedCollection collection, GoalResearchSavedDraft? draft)
+                void AddResultLine(string value) => AddLine(savedAtOpeningPanel, value);
+                void RenderResultContent(GoalResearchSavedCollection collection, GoalResearchSavedDraft? draft,
+                    StackPanel? target = null)
                 {
-                    if (draft is not null) AddDraftResult(draft, collection, approval.Scope.ApprovedHosts, AddResultLine);
+                    void AddContent(string value) => AddLine(target ?? savedAtOpeningPanel, value);
+                    if (draft is not null) AddDraftResult(draft, collection, approval.Scope.ApprovedHosts, AddContent);
                     int sourceNumber = 0;
                     foreach (var page in collection.Result.Pages)
-                        AddResultLine($"{++sourceNumber}. " + page.Title + "\n"
+                        AddContent($"{++sourceNumber}. " + page.Title + "\n"
                             + GoalResearchSavedCollectionPresenter.PresentSavedSourceAddress(page.Url, approval.Scope.ApprovedHosts, PaRuX.Services.UiText.IsItalian)
                             + "\n" + T("Retrieved ", "Consultata il ")
                             + page.RetrievedUtc.ToLocalTime().ToString("g")
@@ -553,23 +560,31 @@ namespace PaRuX.Views
                 }
                 if (details.LastCollection is { } previousCollection)
                 {
-                    resultPanel.Visibility = Visibility.Visible;
-                    if (GoalResearchSavedCollectionPresenter.Present(details, PaRuX.Services.UiText.IsItalian) is { } savedSources)
+                    // When a run is being watched, a contradictory collection naming that
+                    // same active run is not previous saved evidence.
+                    bool activeCollection = overview.Running && overview.ActiveRunId == previousCollection.RunId;
+                    if (!activeCollection)
                     {
-                        AddResultLine(savedSources.Heading);
-                        if (savedSources.SavedTime is { } savedTime) AddResultLine(savedTime);
+                        savedAtOpeningPanel.Visibility = Visibility.Visible;
+                        AddResultLine(T("Saved when this review opened (not a live result).",
+                            "Salvato all’apertura di questa revisione (non è un risultato in tempo reale)."));
+                        if (GoalResearchSavedCollectionPresenter.Present(details, PaRuX.Services.UiText.IsItalian) is { } savedSources)
+                        {
+                            AddResultLine(savedSources.Heading);
+                            if (savedSources.SavedTime is { } savedTime) AddResultLine(savedTime);
+                        }
+                        if (GoalResearchSavedCollectionPresenter.HasReviewableSavedSources(previousCollection, approval.Scope, allowEmpty: true))
+                        {
+                            var savedDraft = overview.LocalDraft ? details.OwnerDraft?.LastDraft : null;
+                            var reviewableDraft = GoalResearchSavedCollectionPresenter.ReviewSavedDraft(savedDraft, previousCollection, approval.Scope);
+                            RenderResultContent(previousCollection, reviewableDraft);
+                            if (savedDraft is { Outcome: "ready" } && reviewableDraft is null)
+                                AddResultLine(T("The saved draft’s citations could not be confirmed.",
+                                    "Non è stato possibile confermare le citazioni della bozza salvata."));
+                        }
+                        else AddResultLine(T("The saved sources could not be confirmed for this schedule.",
+                            "Non è stato possibile confermare le fonti salvate per questa pianificazione."));
                     }
-                    if (GoalResearchSavedCollectionPresenter.HasReviewableSavedSources(previousCollection, approval.Scope, allowEmpty: true))
-                    {
-                        var savedDraft = overview.LocalDraft ? details.OwnerDraft?.LastDraft : null;
-                        var reviewableDraft = GoalResearchSavedCollectionPresenter.ReviewSavedDraft(savedDraft, previousCollection, approval.Scope);
-                        RenderResultContent(previousCollection, reviewableDraft);
-                        if (savedDraft is { Outcome: "ready" } && reviewableDraft is null)
-                            AddResultLine(T("The saved draft’s citations could not be confirmed.",
-                                "Non è stato possibile confermare le citazioni della bozza salvata."));
-                    }
-                    else AddResultLine(T("The saved sources could not be confirmed for this schedule.",
-                        "Non è stato possibile confermare le fonti salvate per questa pianificazione."));
                 }
                 if (!IsLoaded || Visibility != Visibility.Visible || XamlRoot is not { } reviewRoot) return;
                 var review = new ContentDialog
@@ -616,7 +631,6 @@ namespace PaRuX.Views
                     }
 
                     bool stopAttempted = overview.StopRequested;
-                    bool showedExactResult = false;
                     Button? stopControl = null;
                     var checkRun = new Button
                     {
@@ -650,15 +664,15 @@ namespace PaRuX.Views
                         if (exactResult is { } result)
                         {
                             resultPanel.Children.Clear();
-                            AddResultLine(result.Summary);
-                            if (result.Collection is { } collection) RenderResultContent(collection, result.Draft);
+                            AddLine(resultPanel, result.Summary);
+                            if (result.Collection is { } collection) RenderResultContent(collection, result.Draft, resultPanel);
                             resultPanel.Visibility = Visibility.Visible;
-                            showedExactResult = true;
                             resultPanel.StartBringIntoView();
                         }
-                        else if (showedExactResult)
+                        else
                         {
-                            // A later incomplete/replaced read cannot keep an exact-result panel current.
+                            // Retire only the exact-run panel. The separate opening observation
+                            // is historical and never treated as this run’s result.
                             resultPanel.Children.Clear();
                             resultPanel.Visibility = Visibility.Collapsed;
                         }

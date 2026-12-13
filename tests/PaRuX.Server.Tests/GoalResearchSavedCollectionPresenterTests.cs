@@ -78,6 +78,27 @@ public sealed class GoalResearchSavedCollectionPresenterTests
     }
 
     [Fact]
+    public void Desktop_keeps_the_opening_saved_evidence_separate_from_current_run_checks()
+    {
+        const string relative = "src/PaRuX.App/Views/WorkflowWorkspaceView.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int begin = view.IndexOf("checkRun.Click +=", StringComparison.Ordinal);
+        Assert.True(begin >= 0);
+        int next = view.IndexOf("stop.Click +=", begin, StringComparison.Ordinal);
+        Assert.True(next > begin);
+        string statusCheck = view[begin..next];
+        Assert.Contains("Workflows_ResearchSchedules_SavedAtOpening", view);
+        Assert.Contains("Saved when this review opened (not a live result).", view);
+        Assert.Contains("RenderResultContent(collection, result.Draft, resultPanel)", statusCheck);
+        Assert.Contains("resultPanel.Children.Clear();", statusCheck);
+        Assert.DoesNotContain("savedAtOpeningPanel", statusCheck);
+        Assert.DoesNotContain("AddResultLine(", statusCheck);
+    }
+
+    [Fact]
     public void Missing_timestamp_is_not_manufactured_even_for_latest_age()
     {
         var view = GoalResearchSavedCollectionPresenter.Present(Details(Latest, Latest, null, default), true)!.Value;
