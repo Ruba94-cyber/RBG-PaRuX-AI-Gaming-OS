@@ -11,11 +11,11 @@ namespace PaRuX.Server;
 /// </summary>
 public static class ModelIntelligenceEstimator
 {
-    // The prefix boundary includes "x"/"X" so the common MoE "<experts>x<size>B" naming
-    // convention (e.g. "Mixtral-8x7B") yields the per-expert size (7) rather than being skipped
-    // entirely because "x" sits between the expert count and the size token.
+    // A numeric expert prefix supports MoE names such as "Mixtral-8x7B" (per-expert scale).
+    // An arbitrary "x" inside a word is not a boundary, and the trailing separator must
+    // remain available to the next match so adjacent scale declarations are also inspected.
     private static readonly Regex ParameterCountRegex = new(
-        @"(?:^|[-_.\sxX])(?<value>\d+(?:\.\d+)?)\s*[bB](?:[-_.\s]|$)",
+        @"(?:^|[-_.\s])(?:[0-9]+[xX])?(?<value>\d+(?:\.\d+)?)\s*[bB](?=[-_.\s]|$)",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     public sealed record Estimate(

@@ -10,6 +10,10 @@ public sealed class ModelIntelligenceEstimatorTests
     [InlineData("model-4B-Q8_0.gguf", 4.0)]
     [InlineData("Mixtral-8x7B.gguf", 7.0)]
     [InlineData("Qwen3-30B-A3B-Q4_K_M.gguf", 30.0)]
+    [InlineData("model-4B-27B.gguf", 27.0)]
+    [InlineData("model-8X7B-12B.gguf", 12.0)]
+    [InlineData("Phoenix27B-model-4B.gguf", 4.0)]
+    [InlineData("model-1200B-17B.gguf", 17.0)]
     public void Parses_parameter_scale_without_confusing_quantization(string fileName, double expected)
     {
         Assert.Equal(expected, ModelIntelligenceEstimator.TryParseParameterBillions(fileName));

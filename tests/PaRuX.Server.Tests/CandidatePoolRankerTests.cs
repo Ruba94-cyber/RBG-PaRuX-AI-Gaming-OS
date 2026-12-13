@@ -31,6 +31,21 @@ public sealed class CandidatePoolRankerTests
     };
 
     [Fact]
+    public void Smart_coding_uses_the_largest_bounded_scale_declaration_as_an_unmeasured_prior()
+    {
+        const string aliased = "model-4B-27B-Q4.gguf";
+        const string other = "model-14B-Q4.gguf";
+        var aliasedEstimate = ModelIntelligenceEstimator.EstimateFrom(aliased, null);
+        var otherEstimate = ModelIntelligenceEstimator.EstimateFrom(other, null);
+        var aliasedCandidate = Candidate(aliased, intelligence: aliasedEstimate.Score);
+        var otherCandidate = Candidate(other, intelligence: otherEstimate.Score);
+
+        Assert.Equal("scale-prior-unmeasured", aliasedEstimate.Evidence);
+        Assert.Same(aliasedCandidate, CandidatePoolRanker.Rank(
+            new[] { otherCandidate, aliasedCandidate }, RouteMode.Smart, "coding"));
+    }
+
+    [Fact]
     public void Rank_returns_null_for_an_empty_pool()
     {
         Assert.Null(CandidatePoolRanker.Rank(new List<CandidateEvidenceDto>(), RouteMode.Quality));
