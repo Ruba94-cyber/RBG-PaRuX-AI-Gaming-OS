@@ -374,6 +374,13 @@ internal sealed class OpenDocumentExtractor : StreamExtractor
                 if (!xr.IsEmptyElement) excludedSubtreeDepth = xr.Depth;
                 continue;
             }
+            if (presentation && xr.NodeType == XmlNodeType.Element
+                && xr.NamespaceURI == NsPresentation && xr.LocalName == "notes")
+            {
+                // A speaker's notes page is not the visible slide (ODF 1.3, section 16.19).
+                if (!xr.IsEmptyElement) excludedSubtreeDepth = xr.Depth;
+                continue;
+            }
             switch (xr.NodeType)
             {
                 case XmlNodeType.Element:

@@ -223,6 +223,39 @@ public sealed class GenericExtractorTests : IDisposable
     [Theory]
     [InlineData(".odp")]
     [InlineData(".otp")]
+    public void Odf_presentation_notes_are_not_cited_as_visible_slide_content(string extension)
+    {
+        const string ns = """
+            xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
+            xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:p="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0"
+            """;
+        string path = P("speaker-notes" + extension);
+        WriteZip(path, ("content.xml", $"""
+            <office:document-content {ns}><office:body><office:presentation>
+            <draw:page>
+                <draw:frame><draw:text-box><text:p>Visible before notes</text:p></draw:text-box></draw:frame>
+                <p:notes><draw:frame p:class="notes"><draw:text-box><text:p>Speaker only</text:p></draw:text-box></draw:frame></p:notes>
+                <p:notes/>
+                <draw:frame><draw:text-box><text:p>Visible after notes</text:p></draw:text-box></draw:frame>
+            </draw:page>
+            <draw:page><p:notes><draw:frame><draw:text-box><text:p>Notes only page</text:p></draw:text-box></draw:frame></p:notes></draw:page>
+            <draw:page><draw:frame><draw:text-box><text:p>Visible last slide</text:p></draw:text-box></draw:frame></draw:page>
+            </office:presentation></office:body></office:document-content>
+            """));
+
+        var doc = StructuredDocumentExtractor.Extract(path);
+        Assert.False(doc.Truncated);
+        Assert.DoesNotContain("Speaker only", doc.FullText);
+        Assert.DoesNotContain("Notes only page", doc.FullText);
+        Assert.Equal(new int?[] { 1, 3 }, doc.Segments.Select(segment => segment.Position.Slide));
+        Assert.Contains("Visible before notes", doc.Segments[0].Text);
+        Assert.Contains("Visible after notes", doc.Segments[0].Text);
+        Assert.Equal("Visible last slide", doc.Segments[1].Text);
+    }
+
+    [Theory]
+    [InlineData(".odp")]
+    [InlineData(".otp")]
     public void Odf_presentation_keeps_physical_ordinals_when_hidden_or_unknown_slides_are_omitted(string extension)
     {
         const string ns = """
