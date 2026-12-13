@@ -292,6 +292,61 @@ public sealed class StoryNarrationTrackTests
         finally { root.Delete(recursive: true); }
     }
 
+    [LocalStoryFfmpegFact]
+    public async Task Montage_converts_mixed_source_yuv_matrices_to_one_bt709_matrix()
+    {
+        DirectoryInfo root = Directory.CreateTempSubdirectory("parux-mixed-matrix-fixture-");
+        try
+        {
+            string media = Directory.CreateDirectory(Path.Combine(root.FullName, "media")).FullName;
+            string scratch = Path.Combine(root.FullName, "scratch");
+            var sources = new List<StoryCoreOutput>();
+            foreach ((string name, string matrix, string label) in new[]
+                { ("legacy.mp4", "bt601", "smpte170m"), ("hd.mp4", "bt709", "bt709") })
+            {
+                await RunProgramAsync(LocalStoryFfmpegFactAttribute.Encoder, media,
+                    "-hide_banner", "-loglevel", "error", "-nostdin", "-threads", "1",
+                    "-f", "lavfi", "-i", "color=c=red:s=320x180:r=24:d=0.5",
+                    "-filter_threads", "1", "-vf", $"scale=in_color_matrix=bt601:out_color_matrix={matrix},setsar=1",
+                    "-colorspace", label, "-color_range", "tv", "-an",
+                    "-c:v", "libx264", "-threads", "1", name);
+                string source = Path.Combine(media, name);
+                byte[] bytes = await File.ReadAllBytesAsync(source);
+                sources.Add(new(source, "video/mp4", bytes.Length, Convert.ToHexString(SHA256.HashData(bytes))));
+            }
+
+            var assembler = new StoryClipAssembler(_ => Task.FromResult<StoryFfmpegLease?>(
+                new(LocalStoryFfmpegFactAttribute.Encoder)), StoryClipAssembler.RunAsync);
+            const string observed = "matrix.mp4";
+            using (StoryAssemblyOutput result = await assembler.AssembleAsync(sources, media, scratch, default))
+            {
+                Assert.Equal(1_000_000L, result.DurationMicroseconds);
+                await using var saved = File.Create(Path.Combine(root.FullName, observed));
+                await result.TransferAsync(saved, static () => { }, default);
+            }
+
+            using JsonDocument probe = JsonDocument.Parse(await RunProgramAsync(LocalStoryFfmpegFactAttribute.Probe,
+                root.FullName, "-v", "error", "-select_streams", "v:0", "-show_frames", "-show_entries",
+                "frame=color_space", "-of", "json", observed));
+            JsonElement.ArrayEnumerator frames = probe.RootElement.GetProperty("frames").EnumerateArray();
+            Assert.Equal(24, frames.Count());
+            Assert.All(frames, frame => Assert.Equal("bt709", frame.GetProperty("color_space").GetString()));
+            foreach (int frame in new[] { 1, 13 })
+            {
+                const string key = "lavfi.signalstats.YAVG=";
+                string output = await RunProgramAsync(LocalStoryFfmpegFactAttribute.Encoder, root.FullName,
+                    "-v", "error", "-nostdin", "-threads", "1", "-i", observed, "-filter_threads", "1", "-vf",
+                    $"select=eq(n\\,{frame}),crop=2:2:640:360,signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=-",
+                    "-frames:v", "1", "-f", "null", "-");
+                string sample = Assert.Single(output.Split('\n').Where(line => line.StartsWith(key, StringComparison.Ordinal)));
+                double luma = double.Parse(sample[key.Length..], System.Globalization.CultureInfo.InvariantCulture);
+                Assert.InRange(luma, 60, 65); // red in BT.709 is near 63, not the BT.601 value near 81.
+            }
+            Assert.Empty(Directory.GetFileSystemEntries(scratch));
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
     private static async Task<string> RunProgramAsync(string program, string cwd, params string[] args)
     {
         using var process = new Process { StartInfo = new ProcessStartInfo(program) {
