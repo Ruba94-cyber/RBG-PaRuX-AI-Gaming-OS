@@ -1089,20 +1089,24 @@ public static class OllamaCompatibilityEndpoints
             throw new OllamaCompatibilityException("local model returned a malformed buffered assistant message");
 
         string content;
-        string? thinking, doneReason;
+        string? thinking;
         try
         {
             if (role.ValueKind == JsonValueKind.String && role.GetString() != "assistant")
                 throw new OllamaCompatibilityException("local model returned a non-assistant buffered message");
             content = text.ValueKind == JsonValueKind.String ? text.GetString()! : string.Empty;
             thinking = includeThinking ? ReadReasoning(message) : null;
-            doneReason = ReadResponseString(choice, "finish_reason");
         }
         catch (InvalidOperationException)
         {
             throw new OllamaCompatibilityException("local model returned unreadable buffered assistant text");
         }
 
+        // The native buffered reply is a success only if any supplied terminal field is
+        // readable and unambiguous. A genuinely omitted/null field remains compatible.
+        var (doneReason, invalidFinish) = OllamaStreamTranslator.ReadFinishReason(choice);
+        if (invalidFinish)
+            throw new OllamaCompatibilityException("local model returned a malformed buffered finish reason");
         if (OllamaStreamTranslator.IsExplicitFailureReason(doneReason))
             throw new OllamaCompatibilityException("local model did not complete the buffered response");
 

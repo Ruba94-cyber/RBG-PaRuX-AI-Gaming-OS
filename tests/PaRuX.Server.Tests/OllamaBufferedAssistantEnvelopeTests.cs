@@ -50,6 +50,46 @@ public sealed class OllamaBufferedAssistantEnvelopeTests
     }
 
     [Theory]
+    [InlineData(false, "\"finish_reason\":false")]
+    [InlineData(true, "\"finish_reason\":{}")]
+    [InlineData(false, "\"finish_reason\":42")]
+    [InlineData(true, "\"finish_reason\":[\"stop\"]")]
+    [InlineData(false, "\"Finish_Reason\":\"content_filter\"")]
+    [InlineData(true, "\"finish_reason\":\"stop\",\"Finish_Reason\":\"error\"")]
+    [InlineData(false, "\"finish_reason\":null,\"finish_reason\":\"stop\"")]
+    [InlineData(true, "\"finish_reason\":\"\"")]
+    [InlineData(false, "\"finish_reason\":\" stop\"")]
+    [InlineData(true, "\"finish_reason\":\"stop\\u0000\"")]
+    [InlineData(false, "\"finish_reason\":\"\\uD800\"")]
+    public void Malformed_terminal_field_never_turns_buffered_text_into_done(bool generate, string terminal)
+    {
+        string body = "{\"choices\":[{\"message\":{\"content\":\"partial private output\"}," + terminal + "}],\"usage\":{\"completion_tokens\":9}}";
+        TargetInvocationException wrapped = Assert.Throws<TargetInvocationException>(() => Render(body, generate));
+        var error = Assert.IsType<OllamaCompatibilityEndpoints.OllamaCompatibilityException>(wrapped.InnerException);
+        Assert.Contains("local model returned", error.Message);
+        Assert.DoesNotContain("partial private output", error.Message);
+    }
+
+    [Theory]
+    [InlineData(false, "null", null)]
+    [InlineData(true, "null", null)]
+    [InlineData(false, "\"stop\"", "stop")]
+    [InlineData(true, "\"length\"", "length")]
+    [InlineData(false, "\"vendor_limit\"", "vendor_limit")]
+    public void Compatible_terminal_evidence_keeps_visible_output_and_real_usage(bool generate, string terminal, string? doneReason)
+    {
+        string body = "{\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"answer\"},\"finish_reason\":"
+            + terminal + "}],\"usage\":{\"prompt_tokens\":12,\"completion_tokens\":4,\"total_tokens\":16}}";
+        using JsonDocument document = JsonDocument.Parse(Render(body, generate));
+        JsonElement result = document.RootElement;
+        Assert.True(result.GetProperty("done").GetBoolean());
+        Assert.Equal("answer", (generate ? result.GetProperty("response") : result.GetProperty("message").GetProperty("content")).GetString());
+        Assert.Equal(12, result.GetProperty("prompt_eval_count").GetInt32());
+        Assert.Equal(4, result.GetProperty("eval_count").GetInt32());
+        Assert.Equal(doneReason, result.TryGetProperty("done_reason", out JsonElement actual) ? actual.GetString() : null);
+    }
+
+    [Theory]
     [InlineData(false, """{"choices":[{"message":{"content":"answer"}}]}""", "answer")]
     [InlineData(false, """{"error":null,"choices":[{"message":{"role":"assistant","content":""},"finish_reason":"stop"}]}""", "")]
     [InlineData(true, """{"choices":[{"message":{"role":"assistant","content":"answer"},"finish_reason":"length"}]}""", "answer")]

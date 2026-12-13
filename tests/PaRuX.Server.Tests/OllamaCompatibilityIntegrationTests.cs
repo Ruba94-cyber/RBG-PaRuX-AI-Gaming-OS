@@ -222,6 +222,27 @@ public sealed class OllamaCompatibilityIntegrationTests : IClassFixture<ApiSecur
     }
 
     [Theory]
+    [InlineData("/api/chat", """{"model":"parux-main","stream":false,"messages":[{"role":"user","content":"test"}]}""", """{"choices":[{"message":{"content":"partial private output"},"Finish_Reason":"content_filter"}],"usage":{"completion_tokens":9}}""")]
+    [InlineData("/api/generate", """{"model":"parux-main","stream":false,"prompt":"test"}""", """{"choices":[{"message":{"content":"partial private output"},"finish_reason":false}],"usage":{"completion_tokens":9}}""")]
+    public async Task Malformed_buffered_terminal_reports_native_502_without_partial_success(string route, string body, string providerBody)
+    {
+        using var provider = new RecordingProviderHandler(providerBody, "application/json");
+        using var providerHttp = new HttpClient(provider);
+        using var appFactory = CreateConfiguredFactory(new FakeRoleRouter { Succeed = true }, providerHttp);
+        using HttpClient client = CreateAuthenticatedClient(appFactory);
+        using HttpResponseMessage response = await client.PostAsync(route, JsonBody(body));
+        Assert.Equal(HttpStatusCode.BadGateway, response.StatusCode);
+        Assert.Equal("application/json", response.Content.Headers.ContentType?.MediaType);
+        Assert.NotNull(provider.LastRequestBody);
+        using JsonDocument wire = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal("local model returned a malformed buffered finish reason", wire.RootElement.GetProperty("error").GetString());
+        Assert.False(wire.RootElement.TryGetProperty("done", out _));
+        Assert.False(wire.RootElement.TryGetProperty("eval_count", out _));
+        Assert.False(wire.RootElement.TryGetProperty("response", out _));
+        Assert.False(wire.RootElement.TryGetProperty("message", out _));
+    }
+
+    [Theory]
     [InlineData("/api/embed", "input")]
     [InlineData("/api/embeddings", "prompt")]
     public async Task Ollama_embedding_routes_return_404_instead_of_substituting_another_model(
