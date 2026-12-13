@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Net;
 using System.Net.Http;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -72,6 +73,65 @@ namespace PaRuX.Services
             return BackupImportResponsePolicy.ReadSuccessEvidence(body) ?? throw new BackupRestoreUnconfirmedException();
         }
 
+        internal const int MaximumSnapshotDeletionReceiptBytes = 4096;
+
+        internal static async Task<int> SendSnapshotDeletionForReceiptAsync(
+            HttpMessageInvoker transport, HttpRequestMessage request, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            HttpClient? client = transport as HttpClient;
+            using var deadline = client is not null && client.Timeout != Timeout.InfiniteTimeSpan
+                ? CancellationTokenSource.CreateLinkedTokenSource(ct) : null;
+            if (deadline is not null) deadline.CancelAfter(client!.Timeout);
+            CancellationToken requestToken = deadline?.Token ?? ct;
+
+            try
+            {
+                using HttpResponseMessage response = await (client is null
+                    ? transport.SendAsync(request, requestToken)
+                    : client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, requestToken)).ConfigureAwait(false);
+                requestToken.ThrowIfCancellationRequested();
+                if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+                    throw new LocalAiException("Core refused access to safety snapshot deletion.");
+                if (response.StatusCode != HttpStatusCode.OK || response.Content.Headers.ContentRange is not null
+                    || !string.Equals(response.Content.Headers.ContentType?.MediaType, "application/json", StringComparison.OrdinalIgnoreCase))
+                    throw new BackupSnapshotDeletionUnconfirmedException();
+
+                long limit = Math.Min(MaximumSnapshotDeletionReceiptBytes, client?.MaxResponseContentBufferSize ?? long.MaxValue);
+                if (response.Content.Headers.ContentLength is long length && (length <= 0 || length > limit))
+                    throw new BackupSnapshotDeletionUnconfirmedException();
+                await response.Content.LoadIntoBufferAsync(limit, requestToken).ConfigureAwait(false);
+                ReadOnlyMemory<byte> bytes = await response.Content.ReadAsByteArrayAsync(requestToken).ConfigureAwait(false);
+                requestToken.ThrowIfCancellationRequested();
+                if (response.Content.Headers.ContentLength is long advertised && advertised != bytes.Length)
+                    throw new BackupSnapshotDeletionUnconfirmedException();
+                using JsonDocument document = JsonDocument.Parse(bytes, new() { AllowDuplicateProperties = false });
+                if (document.RootElement.ValueKind != JsonValueKind.Object)
+                    throw new BackupSnapshotDeletionUnconfirmedException();
+                int? removed = null;
+                foreach (JsonProperty property in document.RootElement.EnumerateObject())
+                {
+                    if ((property.Name.Equals("error", StringComparison.OrdinalIgnoreCase)
+                            && property.Value.ValueKind != JsonValueKind.Null)
+                        || (property.Name.Equals("success", StringComparison.OrdinalIgnoreCase)
+                            && (!property.NameEquals("success") || property.Value.ValueKind != JsonValueKind.True)))
+                        throw new BackupSnapshotDeletionUnconfirmedException();
+                    if (!property.Name.Equals("removed", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (!property.NameEquals("removed") || removed is not null || property.Value.ValueKind != JsonValueKind.Number
+                        || !property.Value.TryGetInt32(out int count) || count < 0)
+                        throw new BackupSnapshotDeletionUnconfirmedException();
+                    removed = count;
+                }
+                requestToken.ThrowIfCancellationRequested();
+                return removed ?? throw new BackupSnapshotDeletionUnconfirmedException();
+            }
+            catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException
+                or JsonException or InvalidOperationException or ArgumentException)
+            {
+                throw new BackupSnapshotDeletionUnconfirmedException();
+            }
+        }
+
         // Preserve the character bound after decoding, with enough space for
         // four bytes per character and a BOM. Enforce actual streamed bytes,
         // not just a declared length, before materializing response text.
@@ -100,6 +160,11 @@ namespace PaRuX.Services
     internal sealed class BackupRestoreUnconfirmedException : LocalAiException
     {
         internal BackupRestoreUnconfirmedException() : base("Restore completion could not be confirmed.") { }
+    }
+
+    internal sealed class BackupSnapshotDeletionUnconfirmedException : LocalAiException
+    {
+        internal BackupSnapshotDeletionUnconfirmedException() : base("Safety snapshot deletion could not be confirmed.") { }
     }
 
     /// <summary>Core returned a server error, which may contain a reported rollback outcome.</summary>

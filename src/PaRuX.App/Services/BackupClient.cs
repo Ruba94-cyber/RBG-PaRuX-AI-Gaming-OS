@@ -1,6 +1,5 @@
 using System;
 using System.Net.Http;
-using System.Net.Http.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using PaRuX.Contracts;
@@ -39,14 +38,7 @@ namespace PaRuX.Services
             ServerBootstrap bootstrap = await PaRuXServerController.Current.EnsureRunningAsync(null, ct).ConfigureAwait(false);
             using var request = new HttpRequestMessage(HttpMethod.Delete, bootstrap.Endpoint.TrimEnd('/') + "/api/v1/backup/safety-snapshots");
             request.Headers.Add("X-PaRuX-Token", bootstrap.Token);
-            using HttpResponseMessage response = await Http.SendAsync(request, ct).ConfigureAwait(false);
-            if (!response.IsSuccessStatusCode)
-            {
-                string detail = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-                throw new LocalAiException("Clearing safety snapshots failed (" + (int)response.StatusCode + "): " + detail);
-            }
-            System.Text.Json.JsonElement body = await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>(cancellationToken: ct).ConfigureAwait(false);
-            return body.TryGetProperty("removed", out System.Text.Json.JsonElement removed) ? removed.GetInt32() : 0;
+            return await SendSnapshotDeletionForReceiptAsync(Http, request, ct).ConfigureAwait(false);
         }
 
         /// <summary>Uploads a backup archive and restores it. Destructive on the server/desktop

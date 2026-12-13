@@ -395,6 +395,13 @@ namespace PaRuX.Services
                 IsPrimaryDestructive: false);
         }
 
+        internal static BackupDialogDecision SafetySnapshotDeletionUnconfirmed() => new(
+            Title: "Safety snapshot deletion unconfirmed",
+            Body: "PaRuX did not receive confirmation. Some safety snapshots may already be gone. Check the backups folder before trying again.",
+            PrimaryButtonText: "OK",
+            SecondaryButtonText: null,
+            IsPrimaryDestructive: false);
+
         public static BackupDialogDecision ClearSafetySnapshotsFailed(string? errorMessage) =>
             SafetySnapshotDeletionFailed(errorMessage);
 

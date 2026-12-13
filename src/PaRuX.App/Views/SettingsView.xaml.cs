@@ -1331,10 +1331,16 @@ namespace PaRuX.Views
                 ShowBackupStatus(outcome.Body);
                 await ShowBackupDialogAsync(outcome);
             }
+            catch (BackupSnapshotDeletionUnconfirmedException)
+            {
+                var outcome = BackupRestoreDecisionPresenter.SafetySnapshotDeletionUnconfirmed();
+                ShowBackupStatus(outcome.Body);
+                await ShowBackupDialogAsync(outcome);
+            }
             catch (Exception ex)
             {
-                Log.Write("ClearSafetySnapshots failed: " + ex.Message);
-                var failure = BackupRestoreDecisionPresenter.SafetySnapshotDeletionFailed(ex.Message);
+                Log.Write("ClearSafetySnapshots failed: " + ex.GetType().Name);
+                var failure = BackupRestoreDecisionPresenter.SafetySnapshotDeletionFailed(errorMessage: null);
                 ShowBackupStatus(failure.Body);
                 await ShowBackupDialogAsync(failure);
             }
