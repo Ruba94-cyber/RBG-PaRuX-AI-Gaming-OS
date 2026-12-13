@@ -374,6 +374,32 @@ public sealed class CandidateUtilityComparisonEvaluatorTests
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_future_measurement_cannot_claim_a_latency_win_at_an_explicit_observation(bool challengerFuture)
+    {
+        var candidate = Subject(Identity("candidate"), 10000, 300);
+        var reference = Subject(Identity("reference"), 10000, 450);
+        Decode(candidate.Performance!, 2);
+        Decode(reference.Performance!, 4);
+        Ttft(candidate.Performance!, 50);
+        Ttft(reference.Performance!, 100);
+        var now = new DateTimeOffset(2026, 12, 8, 1, 0, 0, TimeSpan.FromHours(1));
+        var affected = challengerFuture ? candidate.Performance! : reference.Performance!;
+        affected.RecordedUtc = now.AddTicks(1).UtcDateTime;
+
+        var refusal = CandidateUtilityComparisonEvaluator.Compare(Policy(), candidate, reference, now);
+        Assert.Equal(CandidateUtilityComparisonDisposition.NoWinner, refusal.Disposition);
+        Assert.Equal("measurement_time_inconsistent", refusal.ReasonCode);
+        Assert.Null(refusal.DecodeSpeed);
+
+        affected.RecordedUtc = now.UtcDateTime;
+        var exact = CandidateUtilityComparisonEvaluator.Compare(Policy(), candidate, reference, now);
+        Assert.Equal(CandidateUtilityComparisonDisposition.CandidateMeetsReferenceMargin, exact.Disposition);
+        Assert.NotNull(exact.DecodeSpeed);
+    }
+
+    [Theory]
     [InlineData(true, false)]
     [InlineData(false, false)]
     [InlineData(true, true)]

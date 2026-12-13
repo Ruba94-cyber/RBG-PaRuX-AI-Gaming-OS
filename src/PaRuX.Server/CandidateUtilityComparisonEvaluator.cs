@@ -72,6 +72,12 @@ internal static class CandidateUtilityComparisonEvaluator
             return InsufficientEvidence("performance_evidence_incomplete_or_incomparable", "completed_performance",
                 !candidatePerformanceReady, !referencePerformanceReady);
 
+        // A comparison with an explicit observation instant cannot use either
+        // side's future evidence, even to declare a latency win without speed.
+        if (observationTime is { } observed && (candidate.Performance!.RecordedUtc > observed
+            || referenceCandidate.Performance!.RecordedUtc > observed))
+            return NoWinner("measurement_time_inconsistent");
+
         // completion_ms of a length-capped sample is right-censored (the answer was cut at max_tokens), so
         // it can never support a completion-latency win or loss against a naturally finished sample.
         if (candidate.Performance!.Samples.Any(sample => sample.FinishReason != "stop")
