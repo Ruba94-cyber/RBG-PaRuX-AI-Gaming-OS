@@ -170,6 +170,22 @@ public sealed class CandidatePerformanceEventFramingTests
             Assert.Throws<InvalidDataException>(() => Parse(captured))));
     }
 
+    [Theory]
+    [InlineData(Stop, false)]
+    [InlineData(Stop, true)]
+    [InlineData(Length, false)]
+    [InlineData(Length, true)]
+    public void Mixed_missing_identity_cannot_supply_a_visible_turn_or_terminal_measurement(string file, bool terminal)
+    {
+        string captured = Capture(file);
+        int start = terminal ? captured.LastIndexOf("\"id\":", StringComparison.Ordinal)
+            : captured.IndexOf("\"id\":", StringComparison.Ordinal);
+        int end = captured.IndexOf(',', start);
+        string crossed = captured.Remove(start, end - start + 1);
+        Assert.Equal("stream_completion_identity_invalid", PerformanceStreamException.CodeOf(
+            Assert.Throws<InvalidDataException>(() => Parse(crossed))));
+    }
+
     private static string WithFinishUsage(string file, string finishReason, string usage) =>
         Capture(file).Replace("data: {\"choices\":[{\"finish_reason\":\"" + finishReason + "\"",
             "data: {\"usage\":" + usage + ",\"choices\":[{\"finish_reason\":\"" + finishReason + "\"",
