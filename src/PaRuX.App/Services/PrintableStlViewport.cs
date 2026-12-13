@@ -252,7 +252,7 @@ internal sealed class PrintableStlViewport
         var limits = elevation switch
         {
             null or AxisView.Bottom => new Vector2(SizeMm.X, SizeMm.Y),
-            AxisView.Front => new Vector2(SizeMm.X, SizeMm.Z),
+            AxisView.Front or AxisView.Rear => new Vector2(SizeMm.X, SizeMm.Z),
             AxisView.Side => new Vector2(SizeMm.Y, SizeMm.Z),
             _ => default
         };
@@ -326,13 +326,14 @@ internal sealed class PrintableStlViewport
     private float Scale(int width, int height, float zoom) =>
         Math.Min(width, height) * 0.67f / _span * Math.Clamp(zoom, 0.65f, 2.5f);
 
-    internal enum AxisView { Front, Side, Bottom }
+    internal enum AxisView { Front, Side, Bottom, Rear }
 
     internal void RenderInto(byte[] frame, int width, int height, float yaw, float pitch, float zoom, Vector2 pan = default)
         => RenderWithSpan(frame, width, height, yaw, pitch, zoom, pan, _span);
 
     // Exact Z-up elevations: front shows X/Z, side shows Y/Z. Using explicit
     // basis vectors prevents the hidden depth axis from leaking into height.
+    // Rear reverses X and viewing depth while keeping Z up.
     // Bottom keeps X to the right and reverses Y and viewing depth.
     internal void RenderAxisInto(AxisView axis, byte[] frame, int width, int height, float zoom, Vector2 pan = default)
     {
@@ -340,6 +341,7 @@ internal sealed class PrintableStlViewport
         {
             AxisView.Front => new(1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1),
             AxisView.Side => new(0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1),
+            AxisView.Rear => new(-1, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1),
             AxisView.Bottom => new(1, 0, 0, 0, 0, -1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1),
             _ => throw new ArgumentOutOfRangeException(nameof(axis))
         };
