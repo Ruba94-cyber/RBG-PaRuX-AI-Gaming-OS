@@ -455,6 +455,32 @@ public sealed class ChatProxyService
         downstream.Headers.CacheControl = "no-cache";
         downstream.Headers.Append("X-Accel-Buffering", "no");
 
+        JsonObject? pendingVerifiedRoute = null;
+        JsonObject? routeEvent = null;
+        string? routeProof = null;
+        if (modelRoute != null)
+        {
+            string routedEndpoint = mcpRoute?.Endpoint ?? _runtime.ProviderEndpoint;
+            JsonObject routedEvent = BuildModelRoutedEvent(
+                modelRoute, enginePreparation, manualModelLock, structuredOutput != null,
+                request.Model, mcpRoute?.UsesExternalProvider ?? _runtime.UsesExternalProvider,
+                routedEndpoint, modality.Route,
+                allowComparisonBasis: toolLoop == null && !considerFallback && mcpRoute == null
+                    && comparisonLaunch is { } admission && admission.MatchesRequestModel(request.Model)
+                    && string.Equals(routedEndpoint, admission.Endpoint, StringComparison.Ordinal));
+            // The comparison remains private until the same local dispatch
+            // produces visible assistant output, never for a possible fallback.
+            routeEvent = routedEvent;
+            if (routedEvent.ContainsKey("selectionBasis"))
+            {
+                pendingVerifiedRoute = routedEvent.DeepClone().AsObject();
+                routedEvent.Remove("selectionBasis");
+                routeProof = System.Security.Cryptography.RandomNumberGenerator.GetHexString(32);
+                downstream.Headers.CacheControl = "no-cache, no-store";
+                downstream.Headers[ChatModelSelectionBasisWire.VerifiedReplyHeader] = routeProof;
+            }
+        }
+
         if (structuredOutputRequested)
         {
             string structuredLine = "data: " + JsonSerializer.Serialize(new
@@ -469,24 +495,8 @@ public sealed class ChatProxyService
             await downstream.Body.FlushAsync(cancellationToken);
         }
 
-        JsonObject? pendingVerifiedRoute = null;
-        if (modelRoute != null)
-        {
-            string routedEndpoint = mcpRoute?.Endpoint ?? _runtime.ProviderEndpoint;
-            JsonObject routedEvent = BuildModelRoutedEvent(
-                modelRoute, enginePreparation, manualModelLock, structuredOutput != null,
-                request.Model, mcpRoute?.UsesExternalProvider ?? _runtime.UsesExternalProvider,
-                routedEndpoint, modality.Route,
-                allowComparisonBasis: toolLoop == null && !considerFallback && mcpRoute == null
-                    && comparisonLaunch is { } admission && admission.MatchesRequestModel(request.Model)
-                    && string.Equals(routedEndpoint, admission.Endpoint, StringComparison.Ordinal));
-            // Only say a verified comparison selected the local answering model
-            // once that upstream has opened, never before a possible cloud fallback.
-            if (routedEvent.ContainsKey("selectionBasis"))
-                pendingVerifiedRoute = routedEvent;
-            else
-                await WriteEventAsync(downstream, routedEvent, cancellationToken);
-        }
+        if (routeEvent is not null)
+            await WriteEventAsync(downstream, routeEvent, cancellationToken);
 
         if (routed.Skill != null)
         {
@@ -586,11 +596,6 @@ public sealed class ChatProxyService
         catch (Exception localFailure)
         {
             mcpRoute?.RequireCurrent(cancellationToken);
-            if (pendingVerifiedRoute != null)
-            {
-                pendingVerifiedRoute.Remove("selectionBasis");
-                await WriteEventAsync(downstream, pendingVerifiedRoute, cancellationToken);
-            }
             if (mcpRoute == null && await TryServeFromCloudFallbackAsync(request, downstream, localFailure, cancellationToken))
                 return;
             if (await TryReportStartedStreamFailureAsync(downstream, localFailure, cancellationToken)) return;
@@ -599,22 +604,25 @@ public sealed class ChatProxyService
 
         using (upstream)
         {
-            if (pendingVerifiedRoute != null)
+            bool SameComparisonDispatch()
             {
                 TextLaunchBinding? current = LocalAiProcessManager.GetVerifiedTextLaunchBinding();
-                if (comparisonLaunch?.MatchesDispatch(current,
-                        current is null ? null : LocalAiProcessManager.VerifiedTextModelDigestForLaunch(current),
-                        dispatchedComparisonModel, _runtime.ProviderEndpoint, upstream.RequestMessage?.RequestUri,
-                        _runtime.UsesExternalProvider, HotModelPoolCatalog.IsActive) != true)
-                    pendingVerifiedRoute.Remove("selectionBasis");
-                await WriteEventAsync(downstream, pendingVerifiedRoute, cancellationToken);
+                return comparisonLaunch?.MatchesDispatch(current,
+                    current is null ? null : LocalAiProcessManager.VerifiedTextModelDigestForLaunch(current),
+                    dispatchedComparisonModel, _runtime.ProviderEndpoint, upstream.RequestMessage?.RequestUri,
+                    _runtime.UsesExternalProvider, HotModelPoolCatalog.IsActive) == true;
             }
+
+            bool observeAnswer = pendingVerifiedRoute is not null && SameComparisonDispatch();
             await using Stream stream = await upstream.Content.ReadAsStreamAsync(cancellationToken);
             using var reader = new StreamReader(stream, Encoding.UTF8);
 
             if (considerFallback && mcpRoute == null)
                 await StreamWithFallbackAsync(reader, downstream,
                     ct => TryEscalateAndRestartAsync(request, downstream, ct), cancellationToken);
+            else if (observeAnswer && pendingVerifiedRoute is not null && routeProof is not null)
+                await PumpComparisonAnswerAsync(reader, downstream, pendingVerifiedRoute,
+                    routeProof, SameComparisonDispatch, cancellationToken);
             else await PumpRawAsync(reader, downstream, cancellationToken);
         }
     }
@@ -1861,6 +1869,39 @@ public sealed class ChatProxyService
             // proxy as proof that the provider finished an otherwise partial turn.
             if (IsUnterminatedDone(frame)) break;
             await ForwardRawLineAsync(frame.Text, downstream, cancellationToken);
+        }
+    }
+
+    // Send the ordinary route at admission, then upgrade it only for visible
+    // answer evidence. Forward a complete provider event before adding our own
+    // control event so it never splits a provider message or delays first text.
+    internal static async Task PumpComparisonAnswerAsync(TextReader input, HttpResponse downstream,
+        JsonObject route, string routeProof, Func<bool> sameDispatch, CancellationToken ct)
+    {
+        var reader = new BoundedSseLineReader(input);
+        var observation = new ComparisonAnswerObservation();
+        while (await reader.ReadFramedLineAsync(ct) is { } frame)
+        {
+            if (IsUnterminatedDone(frame)) return;
+            bool visible = observation.Observe(frame);
+            await ForwardRawLineAsync(frame.Text, downstream, ct);
+            if (visible)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (sameDispatch())
+                {
+                    ct.ThrowIfCancellationRequested();
+                    route["parux_event"] = ChatModelSelectionBasisWire.VerifiedReplyEvent;
+                    route["selectionBasis"] = ChatModelSelectionBasisWire.VerifiedLocalComparison;
+                    route["routeProof"] = routeProof;
+                    await WriteEventAsync(downstream, route, ct);
+                }
+            }
+            if (!observation.Pending)
+            {
+                await PumpRawAsync(reader, downstream, ct);
+                return;
+            }
         }
     }
 

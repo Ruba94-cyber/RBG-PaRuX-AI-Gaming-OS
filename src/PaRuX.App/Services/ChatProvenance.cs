@@ -57,6 +57,9 @@ namespace PaRuX.Services
                 ReadBoolean(root, "manualLock"),
                 parsedRoute ?? (root.TryGetProperty("selectionBasis", out _) ? ChatModelRouteInfo.TryParse(data) : null)));
 
+        internal static ChatProvenance FromVerifiedLocalReply(ChatModelRouteInfo route) =>
+            new(Clean(route.SelectedModel), "local", LocalLocality, null, false, route);
+
         /// <summary>
         /// Parses a cloud_fallback event, which names the remote provider that answered after the local runtime failed.
         /// The reason is the local failure that made the fallback necessary.

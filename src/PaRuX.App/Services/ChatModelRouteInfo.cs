@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Linq;
 using PaRuX.Contracts;
 
@@ -79,6 +80,35 @@ namespace PaRuX.Services
                     SelectionBasis = ReadSelectionBasis(root),
                     ModalityReason = ReadString(root, "modalityReason") ?? string.Empty
                 };
+            }
+            catch (JsonException) { return null; }
+        }
+
+        internal static string? ReadVerifiedReplyHeader(System.Collections.Generic.IEnumerable<string>? values)
+        {
+            string[]? headers = values?.Take(2).ToArray();
+            return headers is [string proof] && proof.Length == 32 && proof.All(System.Uri.IsHexDigit) ? proof : null;
+        }
+
+        internal static ChatModelRouteInfo? TryParseVerifiedUpgrade(string data, string? announcedRoute, string? routeProof)
+        {
+            if (announcedRoute is null || routeProof is not { Length: 32 }) return null;
+            try
+            {
+                var options = new JsonDocumentOptions { AllowDuplicateProperties = false };
+                if (JsonNode.Parse(data, documentOptions: options) is not JsonObject upgrade
+                    || JsonNode.Parse(announcedRoute, documentOptions: options) is not JsonObject announced
+                    || upgrade["parux_event"] is not JsonValue marker
+                    || !marker.TryGetValue<string>(out string? kind) || kind != ChatModelSelectionBasisWire.VerifiedReplyEvent
+                    || upgrade["routeProof"] is not JsonValue receipt
+                    || !receipt.TryGetValue<string>(out string? echoed) || echoed != routeProof)
+                    return null;
+                upgrade.Remove("routeProof");
+                upgrade["parux_event"] = "model_routed";
+                var verified = TryParse(upgrade.ToJsonString());
+                upgrade.Remove("selectionBasis");
+                return verified is { HasVerifiedLocalComparison: true } && JsonNode.DeepEquals(upgrade, announced)
+                    ? verified : null;
             }
             catch (JsonException) { return null; }
         }

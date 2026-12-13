@@ -331,6 +331,13 @@ namespace PaRuX.Services
                     "PaRuX Core rejected the request (HTTP " + (int)resp.StatusCode + "). " + Trim(body));
             }
 
+            // The upstream model never sees this header. A provider-supplied SSE
+            // control, including a legacy selectionBasis, cannot upgrade this reply.
+            string? routeProof = resp.Headers.TryGetValues(ChatModelSelectionBasisWire.VerifiedReplyHeader, out var proofValues)
+                ? ChatModelRouteInfo.ReadVerifiedReplyHeader(proofValues) : null;
+            string? announcedRoute = null;
+            bool routeAnnounced = false;
+
             using Stream stream = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
             using var reader = new StreamReader(stream, Encoding.UTF8);
             var replyStream = new PaRuX.Intelligence.ChatReplyStreamReader(reader);
@@ -363,11 +370,23 @@ namespace PaRuX.Services
                 ChatModelRouteInfo? modelRoute = isControlEvent ? TryExtractModelRouted(data) : null;
                 if (modelRoute != null)
                 {
+                    if (routeAnnounced) routeProof = null; // A later announcement cannot reuse the original proof.
+                    routeAnnounced = true;
+                    announcedRoute = data;
+                    modelRoute = modelRoute.WithoutTurnBoundSelection();
                     if (onProvenance != null && ChatProvenance.TryParseModelRouted(data, modelRoute) is { } routedBy)
                         onProvenance(routedBy);
-                    // Singleton listeners have no reply/conversation identity. Only
-                    // the private request callback may carry verified selection evidence.
-                    ModelRouted?.Invoke(modelRoute.WithoutTurnBoundSelection());
+                    ModelRouted?.Invoke(modelRoute);
+                    continue;
+                }
+
+                if (isControlEvent && onProvenance != null
+                    && data.Contains(ChatModelSelectionBasisWire.VerifiedReplyEvent, StringComparison.Ordinal)
+                    && ChatModelRouteInfo.TryParseVerifiedUpgrade(data, announcedRoute, routeProof) is { } verified)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    routeProof = null; // One-use and only the private reply receives the evidence.
+                    onProvenance(ChatProvenance.FromVerifiedLocalReply(verified));
                     continue;
                 }
 
@@ -376,6 +395,7 @@ namespace PaRuX.Services
                 if (data.Contains("cloud_fallback", StringComparison.Ordinal)
                     && ChatProvenance.TryParseCloudFallback(data) is { } cloudBy)
                 {
+                    routeProof = null;
                     onProvenance?.Invoke(cloudBy);
                     continue;
                 }
@@ -389,6 +409,7 @@ namespace PaRuX.Services
 
                 if (isControlEvent && IsSwitchedToUncensoredEvent(data))
                 {
+                    routeProof = null;
                     if (onSwitchedToUncensored != null) onSwitchedToUncensored();
                     continue;
                 }

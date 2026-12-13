@@ -102,6 +102,8 @@ public enum ChatModelSelectionBasis
 
 public static class ChatModelSelectionBasisWire
 {
+    public const string VerifiedReplyEvent = "model_route_verified";
+    public const string VerifiedReplyHeader = "X-PaRuX-Route-Proof";
     public const string VerifiedLocalComparison = "verified_local_comparison";
     public const string LegacyRecommendationReason = "evidence_qualified_recommendation_fresh_exact_candidate";
 }
