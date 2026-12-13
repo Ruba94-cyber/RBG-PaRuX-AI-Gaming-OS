@@ -591,43 +591,82 @@ namespace PaRuX.Views
 
         private async Task LaunchAsync(string mode, bool fromRequest)
         {
-            if (_busy || _disposed) return;
+            if (_busy || _disposed || App.IsShuttingDown) return;
             Show(Page.Home);
-            var current = await ReadActionStatusAsync();
-            if (_busy || _disposed) return;
-            var available = PlayniteLauncherAvailability.FromStatus(current);
-            if (!available.CanLaunch(mode))
-            {
-                SetMessage(!available.StatusKnown
-                    ? T("Playnite availability could not be confirmed. Look again before opening it.",
-                        "La disponibilità di Playnite non è stata confermata. Cerca di nuovo prima di aprirlo.")
-                    : available.Skipped
-                    ? T("Playnite is skipped. Choose Use Playnite again first.", "Playnite è stato saltato. Scegli prima Usa di nuovo Playnite.")
-                    : mode == PlayniteModes.Console
-                    ? T("Playnite Fullscreen was not detected. Locate a Playnite folder that contains it.",
-                        "Playnite Fullscreen non è stato rilevato. Indica una cartella di Playnite che lo contiene.")
-                    : T("Playnite Desktop was not detected. Locate a Playnite folder that contains it.",
-                        "Playnite Desktop non è stato rilevato. Indica una cartella di Playnite che lo contiene."));
-                return;
-            }
+            int pageEpoch = _focusEpoch;
+            string? displayId = MainWindow.PlayniteDisplayId();
+            var tv = mode == PlayniteModes.Console ? CurrentTvSelection() : null;
+            bool IsCurrent() => !_disposed && !App.IsShuttingDown && _page == Page.Home && _focusEpoch == pageEpoch;
+            bool SameTarget() => tv is null ||
+                (string.Equals(displayId, MainWindow.PlayniteDisplayId(), StringComparison.Ordinal) && tv.SameAs(CurrentTvSelection()));
+            // Reserve the action before awaiting the live Core preflight.
             SetBusy(true);
-            SetMessage(mode == PlayniteModes.Console ? T("Starting Playnite in Console mode...", "Avvio Playnite in modalità Console...") : T("Starting Playnite in Desktop mode...", "Avvio Playnite in modalità Desktop..."));
             try
             {
-                long? beforeCounter = current?.Session.PaRuXLaunchedClosedCounter;
-                bool wasOwned = current?.Session.PaRuXLaunchedPlaynite == true;
-                var result = await PlayniteClient.Current.LaunchAsync(mode, MainWindow.PlayniteDisplayId(), _lifetime.Token, explicitRequest: true);
-                bool ok = result.Succeeded && result.Value is { Ok: true };
-                if (ok && !_disposed)
-                    App.MainWin?.SetPlayniteConsoleLauncherActive(result.Value?.Mode == PlayniteModes.Console);
-                SetMessage(result.Error ?? result.Value?.Message ?? (ok ? T("Playnite started.", "Playnite avviato.") : T("Playnite was not started.", "Playnite non è stato avviato.")));
-                if (ok && (result.Value?.Outcome == "started" || wasOwned))
-                    App.MainWin?.BeginPlayniteReturnWatch(beforeCounter);
-                if (ok && fromRequest) { await Task.Delay(1500, _lifetime.Token); _closeDialog(); }
+                var current = await ReadActionStatusAsync();
+                if (!IsCurrent()) return;
+                if (!SameTarget())
+                {
+                    SetMessage(T("The selected TV changed. Check the selection before opening Playnite again.",
+                        "La TV scelta è cambiata. Controlla la selezione prima di riaprire Playnite."));
+                    return;
+                }
+                var available = PlayniteLauncherAvailability.FromStatus(current);
+                if (!available.CanLaunch(mode))
+                {
+                    SetMessage(!available.StatusKnown
+                        ? T("Playnite availability could not be confirmed. Look again before opening it.",
+                            "La disponibilità di Playnite non è stata confermata. Cerca di nuovo prima di aprirlo.")
+                        : available.Skipped
+                        ? T("Playnite is skipped. Choose Use Playnite again first.", "Playnite è stato saltato. Scegli prima Usa di nuovo Playnite.")
+                        : mode == PlayniteModes.Console
+                        ? T("Playnite Fullscreen was not detected. Locate a Playnite folder that contains it.",
+                            "Playnite Fullscreen non è stato rilevato. Indica una cartella di Playnite che lo contiene.")
+                        : T("Playnite Desktop was not detected. Locate a Playnite folder that contains it.",
+                            "Playnite Desktop non è stato rilevato. Indica una cartella di Playnite che lo contiene."));
+                    return;
+                }
+                SetMessage(mode == PlayniteModes.Console
+                    ? T("Starting Playnite in Console mode...", "Avvio Playnite in modalità Console...")
+                    : T("Starting Playnite in Desktop mode...", "Avvio Playnite in modalità Desktop..."));
+                var result = await PlayniteClient.Current.LaunchAsync(mode, displayId, _lifetime.Token, explicitRequest: true);
+                if (!IsCurrent()) return;
+                bool sameTarget = SameTarget();
+                var receipt = result.Value;
+                if (!sameTarget || !result.Succeeded || receipt is not { Ok: true, Outcome: "started" or "already-running" }
+                    || receipt.Mode != mode)
+                {
+                    if (sameTarget && receipt is { Ok: false, Outcome: "refused" or "already-running" })
+                        SetMessage(receipt.Message ?? T("Playnite did not open the requested mode.", "Playnite non ha aperto la modalità richiesta."));
+                    else
+                    {
+                        string notice = T("Opening Playnite was not confirmed for this selection. Check its status before trying again.",
+                            "L’apertura di Playnite non è confermata per questa selezione. Controlla lo stato prima di riprovare.");
+                        SetMessage(sameTarget && !string.IsNullOrWhiteSpace(result.Error) ? notice + " " + result.Error : notice);
+                    }
+                    return;
+                }
+
+                App.MainWin?.SetPlayniteConsoleLauncherActive(mode == PlayniteModes.Console);
+                SetMessage(receipt.Message ?? (receipt.Outcome == "started"
+                    ? T("Playnite started.", "Playnite avviato.")
+                    : T("Playnite is already running.", "Playnite è già in esecuzione.")));
+                if (current?.Session is { PaRuXLaunchedClosedCounter: >= 0 } observed &&
+                    observed.LauncherEpoch != Guid.Empty &&
+                    (receipt.Outcome == "started" || (observed.PaRuXLaunchedPlaynite && observed.LaunchedMode == mode)))
+                    App.MainWin?.BeginPlayniteReturnWatch(observed.PaRuXLaunchedClosedCounter, expectedLauncherEpoch: observed.LauncherEpoch);
+                if (fromRequest)
+                {
+                    await Task.Delay(1500, _lifetime.Token);
+                    if (IsCurrent() && SameTarget()) _closeDialog();
+                }
             }
             catch (OperationCanceledException) { }
-            finally { SetBusy(false); }
-            await RefreshAsync();
+            finally
+            {
+                if (!_disposed) SetBusy(false);
+            }
+            if (IsCurrent()) await RefreshAsync();
         }
 
         private async Task SwitchAsync()
