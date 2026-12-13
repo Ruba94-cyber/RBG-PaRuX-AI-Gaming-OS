@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using PaRuX.Models;
 
 namespace PaRuX.Services;
 
@@ -21,6 +22,40 @@ internal static class ChatImageViewerPolicy
             found = i;
         }
         return found;
+    }
+
+    // Metadata and ownership as observed when the frame was selected.
+    // This is not a byte hash of the on-disk file.
+    internal sealed class FileSelection(Conversation owner, ChatAttachment image)
+    {
+        private readonly string _id = image.Id;
+        private readonly string _path = image.LocalPath;
+        private readonly string _name = image.FileName;
+        private readonly string _type = image.MediaType;
+        private readonly long _size = image.SizeBytes;
+        private readonly string? _job = image.MediaJobId;
+
+        internal ChatAttachment Image => image;
+
+        internal bool IsOwnedBy(Conversation current)
+        {
+            if (!ReferenceEquals(current, owner) || string.IsNullOrEmpty(_id) || string.IsNullOrEmpty(_path)
+                || image.Id != _id || image.LocalPath != _path || image.FileName != _name || image.MediaType != _type
+                || image.SizeBytes != _size || image.MediaJobId != _job)
+                return false;
+            bool found = false;
+            foreach (var message in owner.Messages)
+            {
+                if (message.Attachments is null) continue;
+                foreach (var attachment in message.Attachments)
+                {
+                    if (attachment.Id != _id || attachment.LocalPath != _path) continue;
+                    if (found || !ReferenceEquals(attachment, image)) return false;
+                    found = true;
+                }
+            }
+            return found;
+        }
     }
 
     internal static (int NavigationColumns, int FileColumns, double PanelHeight, double ViewportHeight)

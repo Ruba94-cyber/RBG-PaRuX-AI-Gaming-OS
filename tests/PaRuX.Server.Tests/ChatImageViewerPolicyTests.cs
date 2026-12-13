@@ -29,4 +29,28 @@ public sealed class ChatImageViewerPolicyTests
         Assert.Equal((navigationColumns, fileColumns, panelHeight, viewportHeight),
             ChatImageViewerPolicy.Measure(width, height));
     }
+
+    [Fact]
+    public void Viewer_file_actions_are_tied_to_the_displayed_attachment_and_retire_with_the_view()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Views", "ChatView.xaml.cs"));
+        int begin = view.IndexOf("private async Task ShowImageViewerAsync(", StringComparison.Ordinal);
+        int end = view.IndexOf("private static Grid ArrangeImageViewerCommands(", begin, StringComparison.Ordinal);
+        Assert.True(begin >= 0 && end > begin);
+        string viewer = view[begin..end];
+        Assert.Contains("fileSelection = new ChatImageViewerPolicy.FileSelection(cropOwner, current)", viewer);
+        Assert.Contains("ReferenceEquals(fileSelection, selected) && selected.IsOwnedBy(ChatSession.Current.Conversation)", viewer);
+        Assert.Contains("!viewerClosed && !viewerRetired && IsLoaded && ReferenceEquals(XamlRoot, root)", viewer);
+        Assert.Contains("RetireViewerFileActions() => viewerRetired = true", viewer);
+        Assert.Contains("ConversationChanged += RetireViewerFileActions", viewer);
+        Assert.Contains("ConversationChanged -= RetireViewerFileActions", viewer);
+        Assert.Contains("dialog.Closing += (_, _) => viewerClosed = true", viewer);
+        Assert.Contains("Unloaded += RetireViewerOnUnload", viewer);
+        Assert.Contains("RunViewerFileActionAsync(SaveMediaAsAsync)", viewer);
+        Assert.Contains("RunViewerFileActionAsync(OpenMediaExternallyAsync)", viewer);
+        Assert.Contains("RunViewerFileActionAsync(OpenMediaFolderAsync)", viewer);
+    }
 }

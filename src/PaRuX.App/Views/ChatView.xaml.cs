@@ -2085,11 +2085,15 @@ namespace PaRuX.Views
 
             long viewerSelection = 0;
             bool viewerClosed = false;
+            bool viewerRetired = false;
+            ChatImageViewerPolicy.FileSelection? fileSelection = null;
             Action refresh = () =>
             {
                 viewerSelection++;
                 ChatAttachment current = images[index];
+                fileSelection = null;
                 viewerImage.Source = new BitmapImage(new Uri(current.LocalPath));
+                fileSelection = new ChatImageViewerPolicy.FileSelection(cropOwner, current);
                 viewerImage.Stretch = Stretch.Uniform;
                 scroll.ChangeView(null, null, 1.0f, true);
                 caption.Text = current.FileName + "   ·   " + (index + 1) + " / " + images.Count;
@@ -2110,9 +2114,16 @@ namespace PaRuX.Views
                 viewerImage.Stretch = Stretch.None;
                 scroll.ChangeView(0, 0, 1.0f, false);
             };
-            save.Click += async (s, e) => await SaveMediaAsAsync(images[index]);
-            external.Click += async (s, e) => await OpenMediaExternallyAsync(images[index]);
-            folder.Click += async (s, e) => await OpenMediaFolderAsync(images[index]);
+            Task RunViewerFileActionAsync(Func<ChatAttachment, Func<bool>?, Task> action)
+            {
+                if (fileSelection is not { } selected) return Task.CompletedTask;
+                bool IsCurrent() => !viewerClosed && !viewerRetired && IsLoaded && ReferenceEquals(XamlRoot, root)
+                    && ReferenceEquals(fileSelection, selected) && selected.IsOwnedBy(ChatSession.Current.Conversation);
+                return IsCurrent() ? action(selected.Image, IsCurrent) : Task.CompletedTask;
+            }
+            save.Click += async (_, _) => await RunViewerFileActionAsync(SaveMediaAsAsync);
+            external.Click += async (_, _) => await RunViewerFileActionAsync(OpenMediaExternallyAsync);
+            folder.Click += async (_, _) => await RunViewerFileActionAsync(OpenMediaFolderAsync);
             refresh();
 
             var dialog = new ContentDialog
@@ -2191,6 +2202,8 @@ namespace PaRuX.Views
                 rotationSource = current;
                 dialog.Hide();
             };
+            void RetireViewerFileActions() => viewerRetired = true;
+            ChatSession.Current.ConversationChanged += RetireViewerFileActions;
             Unloaded += RetireViewerOnUnload;
             try
             {
@@ -2210,6 +2223,7 @@ namespace PaRuX.Views
             {
                 viewerClosed = true;
                 Unloaded -= RetireViewerOnUnload;
+                ChatSession.Current.ConversationChanged -= RetireViewerFileActions;
             }
         }
 
@@ -2238,11 +2252,13 @@ namespace PaRuX.Views
             return grid;
         }
 
-        private async Task SaveMediaAsAsync(ChatAttachment image)
+        private async Task SaveMediaAsAsync(ChatAttachment image, Func<bool>? isCurrent = null)
         {
+            if (isCurrent?.Invoke() == false) return;
             try
             {
                 StorageFile source = await StorageFile.GetFileFromPathAsync(image.LocalPath);
+                if (isCurrent?.Invoke() == false) return;
                 var picker = new FileSavePicker
                 {
                     SuggestedFileName = Path.GetFileNameWithoutExtension(image.FileName)
@@ -2254,44 +2270,48 @@ namespace PaRuX.Views
                 WinRT.Interop.InitializeWithWindow.Initialize(
                     picker, WinRT.Interop.WindowNative.GetWindowHandle(App.MainWin));
                 StorageFile destination = await picker.PickSaveFileAsync();
-                if (destination == null) return;
+                if (destination == null || isCurrent?.Invoke() == false) return;
                 await source.CopyAndReplaceAsync(destination);
-                ShowTransientStatus(T("Media saved.", "File multimediale salvato."));
+                if (isCurrent?.Invoke() != false) ShowTransientStatus(T("Media saved.", "File multimediale salvato."));
             }
             catch (Exception ex)
             {
                 Log.Write("Save media failed: " + ex.Message);
-                ShowTransientStatus(T("Couldn't save the media file.", "Impossibile salvare il file multimediale."));
+                if (isCurrent?.Invoke() != false) ShowTransientStatus(T("Couldn't save the media file.", "Impossibile salvare il file multimediale."));
             }
         }
 
-        private async Task OpenMediaExternallyAsync(ChatAttachment image)
+        private async Task OpenMediaExternallyAsync(ChatAttachment image, Func<bool>? isCurrent = null)
         {
+            if (isCurrent?.Invoke() == false) return;
             try
             {
                 StorageFile file = await StorageFile.GetFileFromPathAsync(image.LocalPath);
-                if (!await Launcher.LaunchFileAsync(file))
+                if (isCurrent?.Invoke() == false) return;
+                if (!await Launcher.LaunchFileAsync(file) && isCurrent?.Invoke() != false)
                     ShowTransientStatus(T("No app is available to open this file.", "Nessuna app disponibile per aprire questo file."));
             }
             catch (Exception ex)
             {
                 Log.Write("Open image failed: " + ex.Message);
-                ShowTransientStatus(T("Couldn't open the file.", "Impossibile aprire il file."));
+                if (isCurrent?.Invoke() != false) ShowTransientStatus(T("Couldn't open the file.", "Impossibile aprire il file."));
             }
         }
 
-        private async Task OpenMediaFolderAsync(ChatAttachment image)
+        private async Task OpenMediaFolderAsync(ChatAttachment image, Func<bool>? isCurrent = null)
         {
+            if (isCurrent?.Invoke() == false) return;
             try
             {
                 string? folder = Path.GetDirectoryName(image.LocalPath);
-                if (string.IsNullOrWhiteSpace(folder) || !await Launcher.LaunchFolderPathAsync(folder))
+                if ((string.IsNullOrWhiteSpace(folder) || !await Launcher.LaunchFolderPathAsync(folder))
+                    && isCurrent?.Invoke() != false)
                     ShowTransientStatus(T("Couldn't open the image folder.", "Impossibile aprire la cartella dell'immagine."));
             }
             catch (Exception ex)
             {
                 Log.Write("Open image folder failed: " + ex.Message);
-                ShowTransientStatus(T("Couldn't open the image folder.", "Impossibile aprire la cartella dell'immagine."));
+                if (isCurrent?.Invoke() != false) ShowTransientStatus(T("Couldn't open the image folder.", "Impossibile aprire la cartella dell'immagine."));
             }
         }
 
