@@ -78,7 +78,10 @@ public sealed class DocumentSearchOpenFeedbackTests
         Assert.True(search.IndexOf("RetireDisplayedResults();", StringComparison.Ordinal) <
             search.IndexOf("KnowledgeClient.Current.SearchAsync(", StringComparison.Ordinal));
         Assert.Contains("card.Visibility == Visibility.Visible", search);
-        Assert.Contains("CanUseRow() && isCurrent()", search);
+        Assert.Contains("AddOpenAction(item, hit, displayed, CanUseRow);", search);
+        int openStart = view.IndexOf("private void AddOpenAction(", StringComparison.Ordinal);
+        Assert.True(openStart >= 0);
+        Assert.Contains("canUseRow() && isCurrent()", view[openStart..view.IndexOf("private async Task SearchAsync()", openStart, StringComparison.Ordinal)]);
         Assert.Contains("DocSearch_ClearResultFilter_Button", view);
     }
 
@@ -226,5 +229,39 @@ public sealed class DocumentSearchOpenFeedbackTests
         }
 
         Assert.Equal(new[] { "latest click" }, status);
+    }
+
+    [Fact]
+    public void Retained_citation_uses_current_file_review_never_the_positioned_route()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Views", "DocumentSearchView.cs"));
+        int review = view.IndexOf("private async Task<string?> ReviewOriginalAsync", StringComparison.Ordinal);
+        int action = view.IndexOf("private void AddOpenAction", StringComparison.Ordinal);
+        int search = view.IndexOf("private async Task SearchAsync", StringComparison.Ordinal);
+        Assert.True(review >= 0 && action > review && search > action);
+        string dialog = view[review..action];
+        Assert.Contains("previous indexed version", dialog);
+        Assert.Contains("not jump to the old citation", dialog);
+        Assert.Contains("ContentDialogResult.Primary || !isCurrent()", dialog);
+        Assert.Contains("OpenReviewedCorporateOriginal(reviewed", dialog);
+        Assert.DoesNotContain("DocumentOpener.OpenAsync(", dialog);
+
+        string open = view[action..search];
+        Assert.Contains("bool previous = hit.IsPreviousIndexedVersion;", open);
+        Assert.Contains("bool reviewOriginal = previous || corporate;", open);
+        Assert.Contains("string where = reviewOriginal ? string.Empty", open);
+        Assert.Contains("!reviewOriginal || CorporateDocumentHandoff.CanReview(hit.FilePath)", open);
+        int guarded = open.IndexOf("if (reviewOriginal)", StringComparison.Ordinal);
+        int fallback = open.IndexOf("else", guarded, StringComparison.Ordinal);
+        Assert.True(guarded >= 0 && fallback > guarded);
+        Assert.Contains("OpenReviewedAsync", open[guarded..fallback]);
+        Assert.DoesNotContain("DocumentOpener.OpenAsync(", open[guarded..fallback]);
+        Assert.Contains("captured.CellRange, captured.Slide, captured.Heading", open[fallback..]);
+
+        Assert.Contains("Text = hit.Citation", view[search..]);
+        Assert.Contains("DocumentSearchExcerpt.FromReturnedText(hit.Text)", view[search..]);
     }
 }
