@@ -501,6 +501,24 @@ namespace PaRuX.Views
             AutomationProperties.SetHelpText(lineFilter, GameUi.T(
                 "Uses the new-side range in this snapshot, including context lines. It does not locate the finding in the current file.",
                 "Usa l’intervallo dopo le modifiche in questa istantanea, comprese le righe di contesto. Non localizza il risultato nel file corrente."));
+            var compactView = new CheckBox
+            {
+                Content = new TextBlock
+                {
+                    Text = GameUi.T("Hide unchanged context", "Nascondi contesto invariato"),
+                    TextWrapping = TextWrapping.Wrap
+                }
+            };
+            AutomationProperties.SetAutomationId(compactView, "Chat_CodingTask_FindingDiffCompact");
+            AutomationProperties.SetHelpText(compactView, GameUi.T(
+                "Shows all changed lines in visible blocks. Unchanged lines are hidden, so the compact text is not a patch.",
+                "Mostra tutte le modifiche nei blocchi visibili. Le righe invariate sono nascoste: il testo compatto non è una patch."));
+            var compactNotice = new TextBlock
+            {
+                Text = GameUi.T("Unchanged lines hidden. This preview is not a patch.",
+                    "Righe invariate nascoste. Questa anteprima non è una patch."),
+                TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed
+            };
             var clearFilter = new Button
             {
                 Content = GameUi.T("Clear diff filters", "Azzera filtri diff"),
@@ -513,6 +531,8 @@ namespace PaRuX.Views
             text.Children.Add(filter);
             text.Children.Add(sideFilter);
             text.Children.Add(lineFilter);
+            text.Children.Add(compactView);
+            text.Children.Add(compactNotice);
             text.Children.Add(clearFilter);
             text.Children.Add(filterStatus);
             var diffBlocks = new StackPanel { Spacing = 8 };
@@ -572,6 +592,16 @@ namespace PaRuX.Views
                     : GameUi.T($"Showing {visibleCount} of {rows.Count} blocks in the verified snapshot.",
                         $"Mostrati {visibleCount} blocchi su {rows.Count} nell’istantanea verificata.");
             }
+            void ToggleContext()
+            {
+                if (!isCurrent()) return;
+                compactNotice.Visibility = compactView.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+                foreach (var (hunk, block, _) in rows)
+                    block.Text = hunk.Header + "\n" + (compactView.IsChecked == true
+                        ? CodingHunkReviewPlanner.WithoutContext(hunk) : hunk.Body);
+            }
+            compactView.Checked += (_, _) => ToggleContext();
+            compactView.Unchecked += (_, _) => ToggleContext();
             filter.TextChanged += (_, _) => ApplyFindingDiffFilters();
             sideFilter.SelectionChanged += (_, _) => ApplyFindingDiffFilters();
             lineFilter.Checked += (_, _) => ApplyFindingDiffFilters();

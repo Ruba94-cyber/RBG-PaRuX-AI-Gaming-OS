@@ -12,6 +12,44 @@ public sealed class CodingHunkReviewPlannerTests
         "@@ -5 +5 @@\n-before\n+after\n";
 
     [Theory]
+    [InlineData(" context\n-old\\s\n+new\\t\n context", "-old\\s\n+new\\t")]
+    [InlineData(" \n-before\n\\ No newline at end of file\n+after\n\\ No newline at end of file\n", "-before\n\\ No newline at end of file\n+after\n\\ No newline at end of file")]
+    [InlineData(" context begins with + and -\n+\n-\n context", "+\n-")]
+    public void Compact_diff_body_preserves_all_change_lines_and_associated_eof_markers(string input, string expected)
+    {
+        var hunk = new CodingHunkReviewPlanner.PickerHunkText("@@ -3 +3 @@", input);
+        var projector = typeof(CodingHunkReviewPlanner).GetMethod("WithoutContext",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+        Assert.NotNull(projector);
+        Assert.Equal(expected, projector.Invoke(null, new object[] { hunk }));
+        Assert.Equal(input, hunk.Body);
+    }
+
+    [Fact]
+    public void Compact_finding_preview_leaves_hunk_filters_and_review_authority_unchanged()
+    {
+        string path = Path.Combine(AppContext.BaseDirectory, "src", "PaRuX.App", "Views", "ChatView.SelectiveHunkReview.cs");
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (!File.Exists(path) && root?.Parent is { } parent)
+        {
+            root = parent;
+            path = Path.Combine(root.FullName, "src", "PaRuX.App", "Views", "ChatView.SelectiveHunkReview.cs");
+        }
+        string source = File.ReadAllText(path);
+        int start = source.IndexOf("void ToggleContext()", StringComparison.Ordinal);
+        int end = source.IndexOf("filter.TextChanged +=", StringComparison.Ordinal);
+        Assert.True(start >= 0 && end > start);
+        string toggle = source[start..end];
+        Assert.Contains("if (!isCurrent()) return;", toggle);
+        Assert.Contains("CodingHunkReviewPlanner.WithoutContext(hunk) : hunk.Body", toggle);
+        Assert.Contains("This preview is not a patch.", source);
+        Assert.Contains("compactNotice.Visibility", toggle);
+        Assert.DoesNotContain("block.Visibility", toggle);
+        Assert.DoesNotContain("ReadAsync", toggle);
+        Assert.DoesNotContain("ApplyAsync", toggle);
+    }
+
+    [Theory]
     [InlineData("src/a.txt", "src/a.txt")]
     [InlineData("src/a\u200B.txt", @"src/a\u200B.txt")]
     [InlineData("src/\u00E9.txt", @"src/\u00E9.txt")]

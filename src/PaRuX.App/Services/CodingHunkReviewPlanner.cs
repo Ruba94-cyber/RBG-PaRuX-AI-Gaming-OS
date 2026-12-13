@@ -294,6 +294,28 @@ namespace PaRuX.Services
             return (added, removed);
         }
 
+        /// <summary>A compact read-only body; context is hidden but change and EOF markers keep their order.</summary>
+        internal static string WithoutContext(PickerHunkText hunk)
+        {
+            var text = new StringBuilder(hunk.Body.Length);
+            ReadOnlySpan<char> remaining = hunk.Body.AsSpan();
+            bool previousWasChange = false;
+            while (!remaining.IsEmpty)
+            {
+                int newline = remaining.IndexOf('\n');
+                ReadOnlySpan<char> line = newline < 0 ? remaining : remaining[..newline];
+                bool isChange = !line.IsEmpty && line[0] is '+' or '-';
+                if (isChange || (previousWasChange && line.SequenceEqual(NoFinalNewline)))
+                {
+                    if (text.Length != 0) text.Append('\n');
+                    text.Append(line);
+                }
+                previousWasChange = isChange;
+                remaining = newline < 0 ? default : remaining[(newline + 1)..];
+            }
+            return text.ToString();
+        }
+
         internal const int MaximumChangedTextFilterLength = 120;
 
         internal enum ChangedSide { Both, Additions, Removals }
