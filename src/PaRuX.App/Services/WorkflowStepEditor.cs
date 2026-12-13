@@ -404,8 +404,10 @@ internal static class WorkflowStepEditor
         List<int> dependencies = expectedConsumer.DependsOnStepIndexes;
         int position = dependencies.IndexOf(predecessorIndex);
         if (position <= 0) return false;
-        dependencies.RemoveAt(position);
-        dependencies.Insert(0, predecessorIndex);
+        var reordered = new List<int>(dependencies);
+        reordered.RemoveAt(position);
+        reordered.Insert(0, predecessorIndex);
+        expectedConsumer.DependsOnStepIndexes = reordered;
         return true;
     }
 
@@ -421,8 +423,55 @@ internal static class WorkflowStepEditor
         int position = dependencies.IndexOf(predecessorIndex);
         int target = position + direction;
         if (position < 0 || target < 0 || target >= dependencies.Count) return false;
-        (dependencies[position], dependencies[target]) = (dependencies[target], dependencies[position]);
+        var reordered = new List<int>(dependencies);
+        (reordered[position], reordered[target]) = (reordered[target], reordered[position]);
+        expectedConsumer.DependsOnStepIndexes = reordered;
         return true;
+    }
+
+    internal sealed class InputPriorityChange
+    {
+        private readonly WorkflowStepTemplate[] _cards;
+        private readonly int[][] _after;
+        private readonly int[] _before;
+        internal int Consumer { get; }
+        internal int Predecessor { get; }
+
+        internal InputPriorityChange(IReadOnlyList<WorkflowStepTemplate> steps, int consumer,
+            int predecessor, int[] before)
+        {
+            _cards = steps.ToArray();
+            _after = steps.Select(card => card.DependsOnStepIndexes.ToArray()).ToArray();
+            _before = before;
+            Consumer = consumer;
+            Predecessor = predecessor;
+        }
+
+        internal bool Matches(IReadOnlyList<WorkflowStepTemplate> steps) =>
+            steps.SequenceEqual(_cards, ReferenceEqualityComparer.Instance)
+            && steps.Select((card, index) => card.DependsOnStepIndexes is { } inputs
+                && inputs.SequenceEqual(_after[index])).All(matches => matches);
+
+        internal bool TryUndo(IReadOnlyList<WorkflowStepTemplate> steps)
+        {
+            if (!Matches(steps)) return false;
+            steps[Consumer].DependsOnStepIndexes = new List<int>(_before);
+            return true;
+        }
+    }
+
+    // Direction zero means explicitly promote to first; other values are adjacent moves.
+    internal static InputPriorityChange? ChangeDependencyPriorityWithUndo(IReadOnlyList<WorkflowStepTemplate> steps,
+        int consumerIndex, int predecessorIndex, int direction, WorkflowStepTemplate expectedConsumer,
+        WorkflowStepTemplate expectedPredecessor)
+    {
+        if (expectedConsumer.DependsOnStepIndexes is not { Count: > 1 and <= MaximumSteps } current)
+            return null;
+        int[] before = current.ToArray();
+        bool changed = direction == 0
+            ? TryPrioritizeDependency(steps, consumerIndex, predecessorIndex, expectedConsumer, expectedPredecessor)
+            : TryMoveDependency(steps, consumerIndex, predecessorIndex, direction, expectedConsumer, expectedPredecessor);
+        return changed ? new InputPriorityChange(steps, consumerIndex, predecessorIndex, before) : null;
     }
 
     // Replace one direct upstream edge without moving cards or changing its input priority.

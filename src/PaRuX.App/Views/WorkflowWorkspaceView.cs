@@ -1494,6 +1494,21 @@ namespace PaRuX.Views
                 undoSplice.Visibility = lastSplice is null ? Visibility.Collapsed : Visibility.Visible;
             }
 
+            WorkflowStepEditor.InputPriorityChange? lastPriorityChange = null;
+            var undoPriorityChange = new Button
+            {
+                Content = new TextBlock { Text = T("Undo input reorder", "Annulla riordino input"), TextWrapping = TextWrapping.Wrap },
+                Visibility = Visibility.Collapsed
+            };
+            AutomationProperties.SetAutomationId(undoPriorityChange, "Workflows_UndoInputReorder_Button");
+            void UpdatePriorityUndo()
+            {
+                if (lastPriorityChange is { } ticket && !ticket.Matches(steps))
+                    lastPriorityChange = null;
+                undoPriorityChange.IsEnabled = lastPriorityChange is not null;
+                undoPriorityChange.Visibility = lastPriorityChange is null ? Visibility.Collapsed : Visibility.Visible;
+            }
+
             WorkflowStepEditor.ReplacedInput? lastReplacement = null;
             var undoReplacement = new Button
             {
@@ -1532,6 +1547,7 @@ namespace PaRuX.Views
                 cards.Children.Clear();
                 UpdateSpliceUndo();
                 UpdateReplacementUndo();
+                UpdatePriorityUndo();
                 UpdateDuplicateUndo();
                 if (lastRemoval is { } ticket && !WorkflowStepEditor.MatchesRemovalDraft(steps, ticket))
                     lastRemoval = null;
@@ -1692,6 +1708,7 @@ namespace PaRuX.Views
                             {
                                 UpdateSpliceUndo();
                                 UpdateReplacementUndo();
+                                UpdatePriorityUndo();
                                 UpdateDuplicateUndo();
                                 var selected = step.DependsOnStepIndexes;
                                 if (!reviewedInputs.SequenceEqual(selected)) RefreshReplacementReview();
@@ -1769,13 +1786,17 @@ namespace PaRuX.Views
                                 priorityActions.Add((dependency, prioritize, earlier, later));
                                 prioritize.Click += (_, _) =>
                                 {
-                                    if (!OwnsEdgeEditor() || !WorkflowStepEditor.TryPrioritizeDependency(steps, index, dependency, step, predecessor)) return;
+                                    if (!OwnsEdgeEditor() || WorkflowStepEditor.ChangeDependencyPriorityWithUndo(
+                                        steps, index, dependency, 0, step, predecessor) is not { } ticket) return;
+                                    lastPriorityChange = ticket;
                                     UpdatePriorityActions();
                                     check.Focus(FocusState.Programmatic);
                                 };
                                 void MoveInputPriority(int direction)
                                 {
-                                    if (!OwnsEdgeEditor() || !WorkflowStepEditor.TryMoveDependency(steps, index, dependency, direction, step, predecessor)) return;
+                                    if (!OwnsEdgeEditor() || WorkflowStepEditor.ChangeDependencyPriorityWithUndo(
+                                        steps, index, dependency, direction, step, predecessor) is not { } ticket) return;
+                                    lastPriorityChange = ticket;
                                     UpdatePriorityActions();
                                     Button action = direction < 0 ? earlier : later;
                                     Control target = action.IsEnabled ? action : check;
@@ -2076,6 +2097,21 @@ namespace PaRuX.Views
                     "Duplicato rimosso dalla bozza. Gli altri passaggi sono rimasti invariati.");
                 RenderSteps(ticket.Position - 1, focusGoal: true);
             };
+            undoPriorityChange.Click += (_, _) =>
+            {
+                if (lastPriorityChange is not { } ticket) return;
+                lastPriorityChange = null;
+                if (!ticket.TryUndo(steps))
+                {
+                    UpdatePriorityUndo();
+                    error.Text = T("The draft changed. No input priority was restored.",
+                        "La bozza è cambiata. Nessuna priorità degli input è stata ripristinata.");
+                    return;
+                }
+                error.Text = T("Previous input order restored in the draft.",
+                    "Ordine precedente degli input ripristinato nella bozza.");
+                RenderSteps(ticket.Consumer, focusDependency: ticket.Predecessor);
+            };
             undoReplacement.Click += (_, _) =>
             {
                 if (lastReplacement is not { } ticket) return;
@@ -2176,6 +2212,7 @@ namespace PaRuX.Views
             panel.Children.Add(undoMove);
             panel.Children.Add(undoSplice);
             panel.Children.Add(undoReplacement);
+            panel.Children.Add(undoPriorityChange);
             panel.Children.Add(undoDuplicate);
             RenderSteps();
 

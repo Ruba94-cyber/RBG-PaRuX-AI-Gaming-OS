@@ -60,7 +60,7 @@ public sealed class WorkflowDependencyPriorityEditorTests
         Assert.True(start >= 0);
         string handler = view[start..view.IndexOf("check.Checked", start, StringComparison.Ordinal)];
         Assert.Contains("!OwnsEdgeEditor()", handler);
-        Assert.Contains("TryPrioritizeDependency(steps, index, dependency, step, predecessor)", handler);
+        Assert.Contains("steps, index, dependency, 0, step, predecessor)", handler);
         Assert.Contains("UpdatePriorityActions();", handler);
         Assert.DoesNotContain("Async", handler);
         Assert.DoesNotContain("WorkflowClient", handler);
@@ -79,7 +79,7 @@ public sealed class WorkflowDependencyPriorityEditorTests
         Assert.True(start >= 0);
         string handler = view[start..view.IndexOf("check.Checked", start, StringComparison.Ordinal)];
         Assert.Contains("!OwnsEdgeEditor()", handler);
-        Assert.Contains("TryMoveDependency(steps, index, dependency, direction, step, predecessor)", handler);
+        Assert.Contains("steps, index, dependency, direction, step, predecessor)", handler);
         Assert.Contains("UpdatePriorityActions();", handler);
         Assert.Contains("MoveInputPriority(-1)", handler);
         Assert.Contains("MoveInputPriority(1)", handler);
@@ -210,6 +210,68 @@ public sealed class WorkflowDependencyPriorityEditorTests
         Assert.Contains("rendered != editorRender", handler);
         Assert.Contains("step, oldInput.Item2, newInput.Item2, reviewedInputs)", handler);
         Assert.Contains("RenderSteps(index, focusDependency: newInput.Item1)", handler);
+        Assert.DoesNotContain("Async", handler);
+        Assert.DoesNotContain("WorkflowClient", handler);
+    }
+
+    [Theory]
+    [InlineData(0, 0, 2, 1)]
+    [InlineData(-1, 2, 0, 1)]
+    public void Undo_restores_exact_priority_without_reverting_labels_or_other_cards(int direction, int a, int b, int c)
+    {
+        WorkflowStepTemplate[] draft = [Step(), Step(), Step(), Step(2, 1, 0), Step(2, 1, 0)];
+        draft[4].DependsOnStepIndexes = draft[3].DependsOnStepIndexes;
+        var originalList = draft[3].DependsOnStepIndexes;
+        var ticket = WorkflowStepEditor.ChangeDependencyPriorityWithUndo(draft, 3, 0, direction, draft[3], draft[0]);
+        Assert.NotNull(ticket);
+        Assert.Equal(new[] { a, b, c }, draft[3].DependsOnStepIndexes);
+        Assert.Equal(new[] { 2, 1, 0 }, draft[4].DependsOnStepIndexes);
+        Assert.Same(originalList, draft[4].DependsOnStepIndexes);
+        draft[3].Name = "Updated name";
+        draft[2].Goal = "Updated goal";
+        Assert.True(ticket.TryUndo(draft));
+        Assert.False(ticket.TryUndo(draft));
+        Assert.Equal(new[] { 2, 1, 0 }, draft[3].DependsOnStepIndexes);
+        Assert.Equal("Updated name", draft[3].Name);
+        Assert.Equal("Updated goal", draft[2].Goal);
+    }
+
+    [Theory]
+    [InlineData("replace-card")]
+    [InlineData("other-edges")]
+    [InlineData("reorder-target")]
+    public void Undo_refuses_changed_graph_without_touching_any_input(string condition)
+    {
+        WorkflowStepTemplate[] draft = [Step(), Step(), Step(), Step(1, 0), Step(1, 3)];
+        var ticket = WorkflowStepEditor.ChangeDependencyPriorityWithUndo(draft, 3, 0, 0, draft[3], draft[0]);
+        Assert.NotNull(ticket);
+        switch (condition)
+        {
+            case "replace-card": draft[2] = Step(); break;
+            case "other-edges": draft[4].DependsOnStepIndexes.Reverse(); break;
+            case "reorder-target": draft[3].DependsOnStepIndexes.Reverse(); break;
+        }
+        var expected = draft.Select(card => card.DependsOnStepIndexes.ToArray()).ToArray();
+        Assert.False(ticket.Matches(draft));
+        Assert.False(ticket.TryUndo(draft));
+        for (int i = 0; i < draft.Length; i++)
+            Assert.Equal(expected[i], draft[i].DependsOnStepIndexes);
+    }
+
+    [Fact]
+    public void Undo_control_is_local_and_restores_focus_to_the_input()
+    {
+        const string relative = "src/PaRuX.App/Views/WorkflowWorkspaceView.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int start = view.IndexOf("undoPriorityChange.Click += (_, _) =>", StringComparison.Ordinal);
+        Assert.True(start >= 0);
+        string handler = view[start..view.IndexOf("undoReplacement.Click", start, StringComparison.Ordinal)];
+        Assert.Contains("lastPriorityChange = null", handler);
+        Assert.Contains("ticket.TryUndo(steps)", handler);
+        Assert.Contains("RenderSteps(ticket.Consumer, focusDependency: ticket.Predecessor)", handler);
         Assert.DoesNotContain("Async", handler);
         Assert.DoesNotContain("WorkflowClient", handler);
     }
