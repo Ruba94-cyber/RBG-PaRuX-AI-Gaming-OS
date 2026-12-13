@@ -69,6 +69,33 @@ internal readonly record struct LocalGlbOffset(int X, int Y, int Z)
     }
 }
 
+/// <summary>Requested longest indexed world-axis extent, expressed in whole millimetres.</summary>
+internal readonly record struct LocalGlbTargetSize(int Millimetres)
+{
+    internal const int MaximumMillimetres = 1_000_000;
+    // GLB node transforms use floats. Refuse a result when the saved bytes cannot reproduce
+    // the requested whole millimetre to within one quarter millimetre.
+    internal const double ToleranceMetres = 0.00025d;
+    internal bool IsSupported => Millimetres is >= 1 and <= MaximumMillimetres;
+    internal double Metres => Millimetres / 1000d;
+
+    internal static bool TryParse(string text, out LocalGlbTargetSize target)
+    {
+        target = default;
+        if (text.Length is < 1 or > 7 || text[0] == '0') return false;
+        int value = 0;
+        foreach (char c in text)
+        {
+            if (!char.IsAsciiDigit(c)) return false;
+            value = value * 10 + c - '0';
+        }
+        var parsed = new LocalGlbTargetSize(value);
+        if (!parsed.IsSupported) return false;
+        target = parsed;
+        return true;
+    }
+}
+
 internal readonly record struct LocalGlbPlacement(Vector3 BeforeMin, Vector3 BeforeMax, Vector3 AfterMin, Vector3 AfterMax);
 
 /// <summary>Builds a separate, transformed copy of a simple self-contained GLB scene.</summary>
@@ -96,7 +123,8 @@ internal static class LocalGlbOrientation
 
     internal static byte[] TransformCopy(byte[] source, int yawDegrees, int pitchDegrees,
         LocalGlbScalePercent scalePercent, int rollDegrees, CancellationToken cancellationToken, bool groundModel,
-        LocalGlbOffset offset, out LocalGlbPlacement placement, bool keepGroundXZ = false, bool useBoundsPivot = false)
+        LocalGlbOffset offset, out LocalGlbPlacement placement, bool keepGroundXZ = false, bool useBoundsPivot = false,
+        LocalGlbTargetSize? targetSize = null)
     {
         placement = default;
         cancellationToken.ThrowIfCancellationRequested();
@@ -104,7 +132,8 @@ internal static class LocalGlbOrientation
             || rollDegrees is < -MaximumAngleDegrees or > MaximumAngleDegrees
             || pitchDegrees is < -MaximumAngleDegrees or > MaximumAngleDegrees || !scalePercent.IsSupported || !offset.IsSupported
             || (!groundModel && keepGroundXZ) || (groundModel && useBoundsPivot)
-            || (yawDegrees == 0 && pitchDegrees == 0 && rollDegrees == 0
+            || (targetSize is { } target && (!target.IsSupported || !scalePercent.IsIdentity || groundModel))
+            || (targetSize is null && yawDegrees == 0 && pitchDegrees == 0 && rollDegrees == 0
                 && scalePercent.IsIdentity && !groundModel && offset.IsIdentity))
             throw Invalid();
 
@@ -129,10 +158,20 @@ internal static class LocalGlbOrientation
         const float radians = MathF.PI / 180;
         Quaternion rotation = Quaternion.CreateFromYawPitchRoll(yawDegrees * radians, pitchDegrees * radians, rollDegrees * radians);
         Vector3 scale = scalePercent.Factors;
+        (Vector3 Min, Vector3 Max) rotatedBounds = default;
+        if (targetSize is { } requested)
+        {
+            rotatedBounds = IndexedBounds(original, cancellationToken, rotation);
+            double multiplier = requested.Metres / LongestExtent(rotatedBounds);
+            if (!double.IsFinite(multiplier) || multiplier < MinimumScalePercent / 100d
+                || multiplier > MaximumScalePercent / 100d)
+                throw Invalid();
+            scale = new Vector3((float)multiplier);
+        }
         Vector3 grounding = groundModel
             ? GroundingTranslation(original.Positions, rotation, scale, keepGroundXZ, cancellationToken)
             : Vector3.Zero;
-        var indexedBefore = useBoundsPivot ? IndexedBounds(original, cancellationToken) : default;
+        var indexedBefore = useBoundsPivot || targetSize.HasValue ? IndexedBounds(original, cancellationToken) : default;
         Vector3 pivot = useBoundsPivot ? Midpoint(indexedBefore.Min, indexedBefore.Max) : Vector3.Zero;
         // A parent similarity/affine transform still rotates/scales about the
         // origin. Translate its output so the reviewed world-space pivot stays put.
@@ -145,7 +184,7 @@ internal static class LocalGlbOrientation
             ["rotation"] = new JsonArray(rotation.X, rotation.Y, rotation.Z, rotation.W),
             ["children"] = roots.DeepClone()
         };
-        if (!scalePercent.IsIdentity) parent["scale"] = new JsonArray(scale.X, scale.Y, scale.Z);
+        if (scale != Vector3.One) parent["scale"] = new JsonArray(scale.X, scale.Y, scale.Z);
         if (groundModel || useBoundsPivot || !offset.IsIdentity)
             parent["translation"] = new JsonArray(translation.X, translation.Y, translation.Z);
         nodes.Add(parent);
@@ -210,30 +249,51 @@ internal static class LocalGlbOrientation
         cancellationToken.ThrowIfCancellationRequested();
         if (!changed || (keepGroundXZ && Math.Abs((double)afterMin.Y - offset.Y / 1000d) > 0.00025d))
             throw Invalid();
-        if (useBoundsPivot)
+        if (useBoundsPivot || targetSize.HasValue)
         {
             (beforeMin, beforeMax) = indexedBefore;
             (afterMin, afterMax) = IndexedBounds(revised, cancellationToken);
+        }
+        if (targetSize is { } verified)
+        {
+            double tolerance = LocalGlbTargetSize.ToleranceMetres;
+            if (Math.Abs(LongestExtent((afterMin, afterMax)) - verified.Metres) > tolerance
+                || !ExtentMatches(rotatedBounds.Min.X, rotatedBounds.Max.X, afterMin.X, afterMax.X)
+                || !ExtentMatches(rotatedBounds.Min.Y, rotatedBounds.Max.Y, afterMin.Y, afterMax.Y)
+                || !ExtentMatches(rotatedBounds.Min.Z, rotatedBounds.Max.Z, afterMin.Z, afterMax.Z))
+                throw Invalid();
         }
         placement = new(beforeMin, beforeMax, afterMin, afterMax);
         return output;
 
         Vector3 AroundPivot(Vector3 from) => Vector3.Transform((from - pivot) * scale, rotation) + pivot;
+        bool ExtentMatches(float min, float max, float savedMin, float savedMax) =>
+            Math.Abs(((double)max - min) * scale.X - ((double)savedMax - savedMin)) <= LocalGlbTargetSize.ToleranceMetres;
     }
 
-    private static (Vector3 Min, Vector3 Max) IndexedBounds(GlbMeshData mesh, CancellationToken ct)
+    private static (Vector3 Min, Vector3 Max) IndexedBounds(GlbMeshData mesh, CancellationToken ct,
+        Quaternion? rotation = null)
     {
         if (mesh.TriangleIndices.Length == 0) throw Invalid();
-        Vector3 min = mesh.Positions[mesh.TriangleIndices[0]], max = min;
+        Vector3 min = new(float.MaxValue), max = new(float.MinValue);
+        Vector3 origin = mesh.Positions[mesh.TriangleIndices[0]];
         for (int i = 0; i < mesh.TriangleIndices.Length; i++)
         {
             if ((i & 4095) == 0) ct.ThrowIfCancellationRequested();
             Vector3 position = mesh.Positions[mesh.TriangleIndices[i]];
+            // Extents are translation-invariant. Rotating relative to one referenced
+            // position avoids avoidable precision loss from an off-origin scene.
+            if (rotation is { } q) position = Vector3.Transform(position - origin, q);
+            if (!Finite(position)) throw Invalid();
             min = Vector3.Min(min, position);
             max = Vector3.Max(max, position);
         }
         return (min, max);
     }
+
+    private static double LongestExtent((Vector3 Min, Vector3 Max) bounds) =>
+        Math.Max((double)bounds.Max.X - bounds.Min.X,
+            Math.Max((double)bounds.Max.Y - bounds.Min.Y, (double)bounds.Max.Z - bounds.Min.Z));
 
     private static Vector3 Midpoint(Vector3 min, Vector3 max) => new(
         (float)(((double)min.X + max.X) / 2),
