@@ -222,6 +222,9 @@ internal sealed class MediaDiscoveryService
         if (conflicts > 0 || incompleteLookup is not null)
             return new(results.Count > 0 ? "partial" : "search_incomplete",
                 IncompleteLookupMessage(conflicts, incompleteLookup) + " " + scope + ".", results);
+        if (results.Count == 0 && eligible.Count > toInspect.Count)
+            return new("search_incomplete", "Search incomplete: " + scope
+                + ". No runnable checkpoints were found in the repositories checked.", results);
         return Remember(cacheKey, now, results.Count == 0
             ? new("empty", "No runnable media checkpoints matched the query (" + scope + ").", results)
             : new("ok", scope + ".", results), CurrentBlock);

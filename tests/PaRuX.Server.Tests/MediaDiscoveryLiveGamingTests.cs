@@ -83,13 +83,52 @@ public sealed class MediaDiscoveryLiveGamingTests
         }
     }
 
+    [Theory]
+    [InlineData(MediaDiscoveryService.MaxLiveInspections, false)]
+    [InlineData(MediaDiscoveryService.MaxLiveInspections + 1, true)]
+    [InlineData(MediaDiscoveryService.MaxLiveInspections + 4, true)]
+    public async Task Negative_live_search_is_complete_only_when_all_eligible_repositories_were_checked(
+        int eligible, bool incomplete)
+    {
+        string root = Path.Combine(Path.GetTempPath(), "media-live-scope-" + Guid.NewGuid().ToString("N"));
+        using var network = ModelNetworkPolicy.OverrideForTests(false);
+        var internet = new InternetSettingsService(Path.Combine(root, "internet"));
+        internet.SetEnabled(true);
+        var provider = new Provider { RepositoryCount = eligible };
+        var store = new MediaDiscoveryStore(root);
+        var svc = new MediaDiscoveryService(provider, store, MediaCompanionRegistry.Shipped, internetSettings: internet);
+        try
+        {
+            var result = await svc.SearchLiveDetailedAsync("z image", default);
+            string expected = incomplete ? "search_incomplete" : "empty";
+            Assert.Equal(expected, result.Status);
+            Assert.Empty(result.Candidates);
+            Assert.Equal(MediaDiscoveryService.MaxLiveInspections, provider.Lists);
+            if (incomplete)
+            {
+                Assert.Contains(eligible + " matched", result.Message);
+                Assert.Contains("refine the query", result.Message);
+            }
+
+            var repeated = await svc.SearchLiveDetailedAsync("z image", default);
+            Assert.Equal(expected, repeated.Status);
+            Assert.Equal(MediaDiscoveryService.MaxLiveInspections * (incomplete ? 2 : 1), provider.Lists);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
     private sealed class Provider : IMediaDiscoveryProvider
     {
         public string? ListingError { get; set; }
+        public int RepositoryCount { get; set; } = 1;
         public Action? AfterSearch { get; set; }
         public Action? AfterList { get; set; }
         public int Searches { get; private set; }
-        public int Lists { get; private set; }
+        private int _lists;
+        public int Lists => Volatile.Read(ref _lists);
         public int Headers { get; private set; }
 
         public Task<MediaSearchPage> SearchAsync(MediaSearchQuery query, string? etag, CancellationToken ct)
@@ -97,13 +136,19 @@ public sealed class MediaDiscoveryLiveGamingTests
             Searches++;
             AfterSearch?.Invoke();
             return Task.FromResult(new MediaSearchPage(false, null,
-                [new MediaRepoSummary { Id = "fixture/z-image", Sha = new('a', 40), License = "mit",
-                    Gated = "false", PipelineTag = "text-to-image" }]));
+                Enumerable.Range(1, RepositoryCount).Select(index => new MediaRepoSummary
+                {
+                    Id = "fixture/z-image-" + index,
+                    Sha = new('a', 40),
+                    License = "mit",
+                    Gated = "false",
+                    PipelineTag = "text-to-image"
+                }).ToArray()));
         }
 
         public Task<IReadOnlyList<MediaRepoFile>> ListFilesAsync(string repoId, string revision, CancellationToken ct)
         {
-            Lists++;
+            Interlocked.Increment(ref _lists);
             if (ListingError is { } code) throw new MediaDiscoveryFetchException(code);
             AfterList?.Invoke();
             return Task.FromResult<IReadOnlyList<MediaRepoFile>>(AfterList is null
