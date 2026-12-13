@@ -30,13 +30,7 @@ namespace PaRuX.Services
             ServerBootstrap bootstrap = await PaRuXServerController.Current.EnsureRunningAsync(null, ct).ConfigureAwait(false);
             using var request = new HttpRequestMessage(HttpMethod.Get, bootstrap.Endpoint.TrimEnd('/') + "/api/v2/backup/export");
             request.Headers.Add("X-PaRuX-Token", bootstrap.Token);
-            using HttpResponseMessage response = await Http.SendAsync(request, ct).ConfigureAwait(false);
-            if (!response.IsSuccessStatusCode)
-            {
-                string detail = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-                throw new LocalAiException("Backup export failed (" + (int)response.StatusCode + "): " + detail);
-            }
-            return await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
+            return await SendExportForArchiveAsync(Http, request, ct).ConfigureAwait(false);
         }
 
         /// <summary>Deletes the automatic pre-restore safety snapshots. Returns how many were removed.</summary>

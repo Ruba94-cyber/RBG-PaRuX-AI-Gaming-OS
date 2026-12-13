@@ -337,6 +337,7 @@
     <Compile Include="..\..\src\PaRuX.App\Services\ConfirmedAction.cs" Link="Settings\ConfirmedAction.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\BackupImportResponsePolicy.cs" Link="Settings\BackupImportResponsePolicy.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\BackupClient.RestoreTransport.cs" Link="Settings\BackupClient.RestoreTransport.cs" />
+    <Compile Include="..\..\src\PaRuX.App\Services\BackupClient.ExportTransport.cs" Link="Settings\BackupClient.ExportTransport.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\LocalAiException.cs" Link="Settings\LocalAiException.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\BackupRestoreDecisionPresenter.cs" Link="Settings\BackupRestoreDecisionPresenter.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\CreateImageSeed.cs" Link="CreateWorkspace\CreateImageSeed.cs" />
