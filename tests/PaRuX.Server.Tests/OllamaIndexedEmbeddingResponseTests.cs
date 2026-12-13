@@ -36,6 +36,34 @@ public sealed class OllamaIndexedEmbeddingResponseTests
         Assert.Equal(JsonValueKind.Null, wire.RootElement.GetProperty("prompt_eval_count").ValueKind);
     }
 
+    [Fact]
+    public void Legacy_embed_returns_only_the_requested_single_vector()
+    {
+        IResult response = OllamaCompatibilityEndpoints.TranslateEmbedResponse(
+            """{"data":[{"index":0,"embedding":[0.75]}],"usage":{"prompt_tokens":7}}""",
+            inputCount: 1, legacy: true);
+        Assert.Equal(200, Assert.IsAssignableFrom<IStatusCodeHttpResult>(response).StatusCode);
+        var wire = JsonSerializer.SerializeToElement(Assert.IsAssignableFrom<IValueHttpResult>(response).Value);
+        Assert.Single(wire.EnumerateObject());
+        Assert.Equal(0.75f, wire.GetProperty("embedding")[0].GetSingle());
+    }
+
+    [Theory]
+    [InlineData("""{"data":[{"index":1,"embedding":[0.75]}]}""")]
+    [InlineData("""{"data":[{"embedding":[0.75]}]}""")]
+    [InlineData("""{"data":[{"index":0,"embedding":[]}]}""")]
+    [InlineData("""{"data":[{"index":0,"embedding":[0.75]},{"index":1,"embedding":[1]}]}""")]
+    [InlineData("""{"data":[{"index":0,"embedding":[0.75]}],"error":{}}""")]
+    [InlineData("""{"data":[{"index":0,"embedding":[1e60]}]}""")]
+    [InlineData("""{"data":[{"index":0,"index":1,"embedding":[0.75]}]}""")]
+    public void Legacy_embed_refuses_ambiguous_or_malformed_vectors(string body)
+    {
+        IResult response = OllamaCompatibilityEndpoints.TranslateEmbedResponse(body, inputCount: 1, legacy: true);
+        Assert.Equal(502, Assert.IsAssignableFrom<IStatusCodeHttpResult>(response).StatusCode);
+        var wire = JsonSerializer.SerializeToElement(Assert.IsAssignableFrom<IValueHttpResult>(response).Value);
+        Assert.False(wire.TryGetProperty("embedding", out _));
+    }
+
     [Theory]
     [InlineData("""{"data":[]}""")]
     [InlineData("""{"data":[{"index":0,"embedding":[1]}]}""")]

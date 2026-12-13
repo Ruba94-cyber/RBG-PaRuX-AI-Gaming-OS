@@ -333,22 +333,7 @@ public static class OllamaCompatibilityEndpoints
             }, statusCode: result.StatusCode);
         }
 
-        try
-        {
-            using JsonDocument responseDoc = JsonDocument.Parse(result.Body);
-            JsonElement embedding = responseDoc.RootElement
-                .GetProperty("data")[0]
-                .GetProperty("embedding");
-
-            return Results.Ok(new
-            {
-                embedding = JsonSerializer.Deserialize<float[]>(embedding.GetRawText(), JsonOptions)
-            });
-        }
-        catch (Exception ex)
-        {
-            return Results.Json(new { error = "Failed to parse embedding response: " + ex.Message }, statusCode: StatusCodes.Status502BadGateway);
-        }
+        return TranslateEmbedResponse(result.Body, inputCount: 1, legacy: true);
     }
 
     internal static IResult HandleEmbed(string body, LocalApiEmbeddingsService embeddingsApi, CancellationToken ct = default)
@@ -376,7 +361,7 @@ public static class OllamaCompatibilityEndpoints
         return TranslateEmbedResponse(result.Body, inputCount);
     }
 
-    internal static IResult TranslateEmbedResponse(string body, int inputCount)
+    internal static IResult TranslateEmbedResponse(string body, int inputCount, bool legacy = false)
     {
         try
         {
@@ -386,7 +371,7 @@ public static class OllamaCompatibilityEndpoints
                 AllowDuplicateProperties = false
             });
             JsonElement root = responseDoc.RootElement;
-            if (inputCount < 1 || root.ValueKind != JsonValueKind.Object
+            if (inputCount < 1 || (legacy && inputCount != 1) || root.ValueKind != JsonValueKind.Object
                 || (root.TryGetProperty("error", out JsonElement error) && error.ValueKind != JsonValueKind.Null)
                 || !root.TryGetProperty("data", out JsonElement data) || data.ValueKind != JsonValueKind.Array
                 || data.GetArrayLength() != inputCount)
@@ -418,6 +403,8 @@ public static class OllamaCompatibilityEndpoints
                 }
                 embeddings[index] = vector;
             }
+
+            if (legacy) return Results.Ok(new { embedding = embeddings[0] });
 
             int? promptTokens = root.TryGetProperty("usage", out JsonElement usage)
                 && usage.ValueKind == JsonValueKind.Object
