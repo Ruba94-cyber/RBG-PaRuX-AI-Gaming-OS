@@ -244,7 +244,7 @@ public static class OllamaCompatibilityEndpoints
     }
 
     private static readonly HashSet<string> EmbeddingFields = new(StringComparer.Ordinal)
-    { "model", "input", "prompt" };
+    { "model", "input" };
 
     /// <summary>
     /// The embedding service takes only a model and text. Every other Ollama embedding field
@@ -261,7 +261,7 @@ public static class OllamaCompatibilityEndpoints
             JsonObject root = ReadCompletionRequest(body);
             foreach ((string name, JsonNode? value) in root)
             {
-                if (value == null || EmbeddingFields.Contains(name)) continue;
+                if (value == null || EmbeddingFields.Contains(name) || (legacy && name == "prompt")) continue;
                 if (!legacy && name == "truncate")
                 {
                     if (value is not JsonValue flag || !flag.TryGetValue(out truncate))
@@ -274,19 +274,29 @@ public static class OllamaCompatibilityEndpoints
                     "truncate" => "use /api/embed for explicit truncation control",
                     "dimensions" => "the embedding dimension is fixed by the local embedding model",
                     "options" => "embedding runtime options are not configurable per request",
+                    "prompt" => "use input on /api/embed",
                     _ => "this field is not supported"
                 };
                 return InvalidEmbeddingRequest(Unsupported("embedding request field '" + name + "'", guidance).Message);
             }
 
-            if (legacy && root.TryGetPropertyValue("prompt", out JsonNode? prompt))
-                input = prompt;
-            else
-                root.TryGetPropertyValue("input", out input);
+            JsonNode? modernInput = root["input"];
+            JsonNode? legacyPrompt = legacy ? root["prompt"] : null;
+            input = legacyPrompt ?? modernInput;
             if (input == null) return InvalidEmbeddingRequest(legacy ? "prompt is required" : "input is required");
-            if (legacy && (input is not JsonValue text || !text.TryGetValue(out string? promptText)
-                || string.IsNullOrWhiteSpace(promptText)))
-                return InvalidEmbeddingRequest("prompt must be a non-empty string");
+            if (legacy)
+            {
+                if (input is not JsonValue text || !text.TryGetValue(out string? promptText)
+                    || string.IsNullOrWhiteSpace(promptText))
+                    return InvalidEmbeddingRequest("prompt must be a non-empty string");
+
+                // Keep the existing single-input alias, but never embed one text
+                // while silently discarding a second, different non-null input.
+                if (legacyPrompt != null && modernInput != null &&
+                    (modernInput is not JsonValue alias || !alias.TryGetValue(out string? aliasText)
+                        || !string.Equals(promptText, aliasText, StringComparison.Ordinal)))
+                    return InvalidEmbeddingRequest("prompt and input must specify the same text on /api/embeddings");
+            }
 
             // A vector cannot be relabeled as if it came from the client's requested model.
             // The compatibility routes currently serve only this explicitly discoverable alias.
