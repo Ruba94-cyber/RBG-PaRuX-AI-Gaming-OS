@@ -78,4 +78,24 @@ public sealed class PlayniteTvProbeBindingTests
         Assert.Contains("ownsAutomaticTv?.Invoke() == true", handoff[..before]);
         Assert.Contains("var result = automaticTv == null", handoff[after..launch]);
     }
+    [Fact]
+    public void The_automatic_start_acknowledgement_is_fenced_before_any_shell_handoff()
+    {
+        const string relative = "src/PaRuX.App/MainWindow.PlayniteStartup.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string source = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int launch = source.IndexOf("await PlayniteClient.Current.LaunchForConnectedTvAsync", StringComparison.Ordinal);
+        Assert.True(launch >= 0);
+        string followUp = source[launch..];
+        int acknowledgement = followUp.IndexOf("if (automaticTv != null && (!result.Succeeded", StringComparison.Ordinal);
+        int lease = followUp.IndexOf("|| !CanDispatchAutomaticTv()))", StringComparison.Ordinal);
+        int refusal = followUp.IndexOf("return ConsolePlayniteStartResult.Unavailable;", StringComparison.Ordinal);
+        int handoff = followUp.IndexOf("_playniteConsoleHandoffActive = true;", StringComparison.Ordinal);
+        Assert.True(acknowledgement >= 0 && acknowledgement < lease && lease < refusal && refusal < handoff);
+        string guard = followUp[acknowledgement..refusal];
+        Assert.Contains("Outcome: \"started\", Mode: PlayniteModes.Console", guard);
+    }
+
 }

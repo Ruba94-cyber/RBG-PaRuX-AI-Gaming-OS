@@ -97,8 +97,12 @@ public sealed partial class MainWindow
             var result = automaticTv == null
                 ? await PlayniteClient.Current.LaunchAsync(PlayniteModes.Console, PlayniteDisplayId(), default, explicitRequest)
                 : await PlayniteClient.Current.LaunchForConnectedTvAsync(automaticTv, cancellationToken);
+            // The Core request may already have committed. A retired automatic
+            // ticket cannot start a second, Desktop-side handoff; do not retry,
+            // stop Playnite, or disturb any already-owned session.
             if (automaticTv != null && (!result.Succeeded
-                || result.Value is not { Ok: true, Outcome: "started", Mode: PlayniteModes.Console }))
+                || result.Value is not { Ok: true, Outcome: "started", Mode: PlayniteModes.Console }
+                || !CanDispatchAutomaticTv()))
                 return ConsolePlayniteStartResult.Unavailable;
             Log.Write("Playnite-first Console handoff: " + (result.Value?.Outcome ?? result.Error ?? "no answer"));
             ConsolePlayniteStartResult outcome = result.Succeeded
