@@ -173,7 +173,7 @@ internal sealed class MediaDiscoveryService
                     {
                         (List<MediaDiscoveredCandidate> accepted, _) = await InspectAsync(
                             item.Repo, item.Tag, now, token, allowPipelineGenericNames: true,
-                            mayContinue: () => CurrentBlock() is null).ConfigureAwait(false);
+                            mayContinue: () => CurrentBlock() is null, reportIncompleteListing: true).ConfigureAwait(false);
                         foreach (MediaDiscoveredCandidate c in accepted) found.Add(c);
                     }
                     catch (OperationCanceledException) { throw; }
@@ -683,7 +683,7 @@ internal sealed class MediaDiscoveryService
 
     private async Task<(List<MediaDiscoveredCandidate> Accepted, string Outcome)> InspectAsync(
         MediaRepoSummary repo, string pipelineTag, DateTime now, CancellationToken ct, bool allowPipelineGenericNames = false,
-        Func<bool>? mayContinue = null)
+        Func<bool>? mayContinue = null, bool reportIncompleteListing = false)
     {
         var accepted = new List<MediaDiscoveredCandidate>();
         string revision = repo.Sha!;
@@ -696,7 +696,11 @@ internal sealed class MediaDiscoveryService
         if (mayContinue?.Invoke() == false) return (accepted, "interrupted");
         IReadOnlyList<MediaRepoFile> tree;
         try { tree = await _provider.ListFilesAsync(repo.Id, revision, ct).ConfigureAwait(false); }
-        catch (MediaDiscoveryFetchException ex) when (ex.Code is not ("offline" or "rate_limited" or "timeout" or "server_error")) { return (accepted, "rejected:listing_" + ex.Code); }
+        // An unreadable listing is not a complete negative live search. Let the live
+        // caller count it as incomplete (and retry on the next query).
+        catch (MediaDiscoveryFetchException ex) when (!reportIncompleteListing
+            && ex.Code is not ("offline" or "rate_limited" or "timeout" or "server_error"))
+        { return (accepted, "rejected:listing_" + ex.Code); }
 
         if (guidedMusic)
         {

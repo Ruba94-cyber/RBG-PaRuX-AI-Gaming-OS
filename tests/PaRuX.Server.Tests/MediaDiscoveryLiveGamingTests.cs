@@ -49,8 +49,43 @@ public sealed class MediaDiscoveryLiveGamingTests
         }
     }
 
+    [Theory]
+    [InlineData("incomplete_tree")]
+    [InlineData("conflicting_tree_file")]
+    [InlineData("http_404")]
+    public async Task Unreadable_live_repository_does_not_cache_a_false_empty_result(string code)
+    {
+        string root = Path.Combine(Path.GetTempPath(), "media-live-tree-" + Guid.NewGuid().ToString("N"));
+        using var network = ModelNetworkPolicy.OverrideForTests(false);
+        var internet = new InternetSettingsService(Path.Combine(root, "internet"));
+        internet.SetEnabled(true);
+        var provider = new Provider { ListingError = code };
+        var store = new MediaDiscoveryStore(root);
+        var svc = new MediaDiscoveryService(provider, store, MediaCompanionRegistry.Shipped, internetSettings: internet);
+        try
+        {
+            var failure = await svc.SearchLiveDetailedAsync("z image", default);
+            Assert.Equal("search_incomplete", failure.Status);
+            Assert.Contains("could not be read", failure.Message);
+            Assert.Empty(failure.Candidates);
+            Assert.Empty(store.Load().Candidates);
+            Assert.Equal(1, provider.Lists);
+
+            provider.ListingError = null;
+            Assert.Equal("empty", (await svc.SearchLiveDetailedAsync("z image", default)).Status);
+            Assert.Equal(2, provider.Lists);
+            Assert.Equal("empty", (await svc.SearchLiveDetailedAsync("z image", default)).Status);
+            Assert.Equal(2, provider.Lists);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
     private sealed class Provider : IMediaDiscoveryProvider
     {
+        public string? ListingError { get; set; }
         public Action? AfterSearch { get; set; }
         public Action? AfterList { get; set; }
         public int Searches { get; private set; }
@@ -69,6 +104,7 @@ public sealed class MediaDiscoveryLiveGamingTests
         public Task<IReadOnlyList<MediaRepoFile>> ListFilesAsync(string repoId, string revision, CancellationToken ct)
         {
             Lists++;
+            if (ListingError is { } code) throw new MediaDiscoveryFetchException(code);
             AfterList?.Invoke();
             return Task.FromResult<IReadOnlyList<MediaRepoFile>>(AfterList is null
                 ? [] : [new("z-image-fp16.safetensors", 5L * 1024 * 1024 * 1024, new('b', 64))]);
