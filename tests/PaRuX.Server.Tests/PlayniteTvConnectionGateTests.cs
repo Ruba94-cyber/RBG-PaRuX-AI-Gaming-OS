@@ -72,6 +72,38 @@ public sealed class PlayniteTvConnectionGateTests
         Assert.Equal(allowed ? first : null, confirmed);
     }
 
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("weak-identity", true)]
+    public void Recovering_a_selected_identity_on_an_observed_endpoint_does_not_launch(
+        string? unidentified, bool interrupted)
+    {
+        var gate = new PlayniteTvConnectionGate();
+        ConsoleTvEntry[] selected = Select(Tv);
+        var connected = Snapshot(Display("tv", Tv));
+        Assert.Null(gate.Observe(true, selected, Snapshot(Display("TV", unidentified)), false));
+        if (interrupted) Assert.Null(gate.Observe(true, selected, null, true));
+        Assert.Null(gate.Observe(true, selected, connected, true));
+        Assert.Null(gate.Observe(true, selected, connected, true));
+
+        Assert.Null(gate.Observe(true, selected, Snapshot(), false));
+        Assert.Null(gate.Observe(true, selected, Snapshot(), false));
+        Assert.Null(gate.Observe(true, selected, connected, true));
+        Assert.Equal(new PlayniteConnectedTvLaunchRequest("tv", Tv), gate.Observe(true, selected, connected, true));
+    }
+
+    [Fact]
+    public void A_connection_at_a_distinct_endpoint_is_not_blocked_by_an_unidentified_companion()
+    {
+        var gate = new PlayniteTvConnectionGate();
+        ConsoleTvEntry[] selected = Select(Tv);
+        var companion = Display("unknown-companion", null);
+        var connected = Snapshot(companion, Display("tv", Tv));
+        Assert.Null(gate.Observe(true, selected, Snapshot(companion), false));
+        Assert.Null(gate.Observe(true, selected, connected, true));
+        Assert.Equal(new PlayniteConnectedTvLaunchRequest("tv", Tv), gate.Observe(true, selected, connected, true));
+    }
+
     [Fact]
     public void Starts_once_only_after_two_matching_new_observations_and_rearms_after_disconnect()
     {

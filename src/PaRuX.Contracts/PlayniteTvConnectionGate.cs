@@ -19,6 +19,7 @@ public sealed class PlayniteTvConnectionGate
     private HashSet<string> _present = new(StringComparer.OrdinalIgnoreCase);
     private HashSet<string> _missingOnce = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> _lastKnownEndpoints = new(StringComparer.OrdinalIgnoreCase);
+    private HashSet<string> _lastUnidentifiedEndpoints = new(StringComparer.OrdinalIgnoreCase);
     private PlayniteConnectedTvLaunchRequest? _candidate;
     private PlayniteConnectedTvLaunchRequest? _lastConfirmation;
     private readonly StringComparer _ids = StringComparer.OrdinalIgnoreCase;
@@ -66,6 +67,7 @@ public sealed class PlayniteTvConnectionGate
         _selection = null;
         _present.Clear();
         _lastKnownEndpoints.Clear();
+        _lastUnidentifiedEndpoints.Clear();
         ClearPending();
     }
 
@@ -132,6 +134,10 @@ public sealed class PlayniteTvConnectionGate
         var present = new HashSet<string>(selectedActive.Select(d => d.StableId!), _ids);
         foreach (GamingDisplayModeDto display in selectedActive)
             _lastKnownEndpoints[display.StableId!] = display.DisplayId;
+        var unidentifiedEndpoints = active.Where(display => !IsStrongDisplayId(display.StableId))
+            .Select(display => display.DisplayId).ToHashSet(_ids);
+        var previousUnidentified = _lastUnidentifiedEndpoints;
+        _lastUnidentifiedEndpoints = unidentifiedEndpoints;
         if (_selection == null)
         {
             _selection = selection;
@@ -146,8 +152,6 @@ public sealed class PlayniteTvConnectionGate
         _candidate = null;
         // A single missing display can be a transient topology re-enumeration (e.g. fullscreen
         // or a display mode change). Do not re-arm an already consumed TV on that observation.
-        var unidentifiedEndpoints = active.Where(display => !IsStrongDisplayId(display.StableId))
-            .Select(display => display.DisplayId).ToHashSet(_ids);
         // An active last-known endpoint without its hardware identity is not
         // evidence of physical removal. It interrupts consecutive absences.
         var missing = _present.Where(id => !present.Contains(id)
@@ -178,7 +182,9 @@ public sealed class PlayniteTvConnectionGate
                 return _lastConfirmation = candidate;
             return null;
         }
-        if (canLaunch && newDisplays.Length == 1)
+        // A newly readable identity on a continuously observed endpoint is not
+        // evidence of physical connection. Still consume it as present.
+        if (canLaunch && newDisplays.Length == 1 && !previousUnidentified.Contains(newDisplays[0].DisplayId))
             _candidate = new(newDisplays[0].DisplayId, newDisplays[0].StableId);
         return null;
     }
