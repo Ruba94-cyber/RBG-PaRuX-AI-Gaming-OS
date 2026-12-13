@@ -1,5 +1,6 @@
 using Acornima;
 using Acornima.Ast;
+using PaRuX.Contracts;
 
 namespace PaRuX.Server.ContextGraph;
 
@@ -51,6 +52,7 @@ internal static class JavaScriptDeclarationIndex
         var seen = new HashSet<(string Name, string Signature, int LineNumber)>();
         var callableFields = new List<Identifier>();
         List<(Identifier Binding, ClassExpression Type)>? classBindings = null;
+        List<(string Name, string Kind, int Line)>? literalMembers = null;
         foreach (Statement statement in syntax.Body)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -78,6 +80,7 @@ internal static class JavaScriptDeclarationIndex
                                 Value: ArrowFunctionExpression or FunctionExpression } &&
                             field.Name.Length <= MaxNameCharacters)
                             callableFields.Add(field);
+                        else RememberLiteral(member);
                         if (rows.Count == MaxDeclarations) break;
                     }
                     break;
@@ -145,16 +148,45 @@ internal static class JavaScriptDeclarationIndex
                     if (member is PropertyDefinition { Computed: false, Key: Identifier field,
                         Value: ArrowFunctionExpression or FunctionExpression })
                         Add(field, "callable field");
+                    else RememberLiteral(member);
                     if (rows.Count == MaxDeclarations) break;
                 }
+            }
+        // Append exact literal keys after every declaration from the previous
+        // epoch. Their extra navigation rows must not displace earlier symbols.
+        if (literalMembers is not null)
+            foreach (var (name, kind, line) in literalMembers)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (rows.Count == MaxDeclarations) break;
+                AddAt(name, kind, line);
             }
         cancellationToken.ThrowIfCancellationRequested();
         return rows;
 
-        bool Add(Identifier name, string kind)
+        void RememberLiteral(Node member)
         {
-            if (rows.Count >= MaxDeclarations || name.Name.Length > MaxNameCharacters) return false;
-            var declaration = (name.Name, kind + " " + name.Name, name.Location.Start.Line);
+            if ((literalMembers?.Count ?? 0) >= MaxDeclarations) return;
+            // Do not evaluate even apparently constant computations; only a
+            // direct string literal proves the property name and source token.
+            (StringLiteral? key, string kind) = member switch
+            {
+                MethodDefinition { Key: StringLiteral method } => (method, "method"),
+                PropertyDefinition { Key: StringLiteral field,
+                    Value: ArrowFunctionExpression or FunctionExpression } => (field, "callable field"),
+                _ => (null, "")
+            };
+            if (key is { Value: { Length: <= MaxNameCharacters } name } && name != "constructor"
+                && SavedRepoSymbolSearchPolicy.IsSafeName(name))
+                (literalMembers ??= []).Add((name, kind, key.Location.Start.Line));
+        }
+
+        bool Add(Identifier name, string kind) => AddAt(name.Name, kind, name.Location.Start.Line);
+
+        bool AddAt(string name, string kind, int line)
+        {
+            if (rows.Count >= MaxDeclarations || name.Length > MaxNameCharacters) return false;
+            var declaration = (name, kind + " " + name, line);
             if (!seen.Add(declaration)) return false;
             rows.Add(declaration);
             return true;
