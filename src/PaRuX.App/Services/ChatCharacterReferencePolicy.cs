@@ -1,5 +1,6 @@
 using PaRuX.Contracts;
 using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -26,6 +27,9 @@ internal static class ChatCharacterReferencePolicy
     internal const string Notice = "notice";
     internal const string Render = "render";
     internal const string Video = "video";
+    internal const string EditPinnedReference = "edit-pinned-reference";
+    internal const string EditPinnedEnglish = "Edit the pinned character reference";
+    internal const string EditPinnedItalian = "Modifica il riferimento fissato del personaggio";
     internal const string AnimatePinnedReference = "animate-pinned-reference";
     internal const string AnimatePinnedEnglish = "Animate the pinned character reference";
     internal const string AnimatePinnedItalian = "Anima il riferimento fissato del personaggio";
@@ -103,6 +107,7 @@ internal static class ChatCharacterReferencePolicy
         if (IsExplicitAttachmentPin(trimmed)) return (Pin, FirstAttachedPin);
         if (ParseNumberedAttachmentPin(trimmed) is { } numberedPin) return (Pin, numberedPin);
         if (ParseReferenceSetTurn(trimmed) is { } referenceTurn) return referenceTurn;
+        if (ParsePinnedImageEdit(trimmed) is { } instruction) return (EditPinnedReference, instruction);
         if (ParsePinnedVideo(trimmed) is { } motion) return (AnimatePinnedReference, motion);
         // An explicitly addressed scene is never a generic media prompt. The storyboard handler
         // refuses it in an unpinned chat instead of falling back to an unrelated image or video job.
@@ -127,6 +132,23 @@ internal static class ChatCharacterReferencePolicy
 
         return ((ordinaryRoute is RouteKind.Image or RouteKind.ImageEdit) && SameCharacter.IsMatch(trimmed))
             || (hasPin && ShortCharacterEdit.IsMatch(trimmed)) ? (Edit, trimmed) : (null, trimmed);
+    }
+
+    private static string? ParsePinnedImageEdit(string text)
+    {
+        foreach (string prefix in new[] { EditPinnedEnglish, EditPinnedItalian })
+        {
+            if (!text.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
+            if (text.Length == prefix.Length) return string.Empty;
+            if (text[prefix.Length] != ':')
+                return char.IsWhiteSpace(text[prefix.Length]) || char.IsPunctuation(text[prefix.Length])
+                    ? string.Empty : null;
+            ReadOnlySpan<char> raw = text.AsSpan(prefix.Length + 1);
+            if (raw.IndexOfAny('\r', '\n', '\0') >= 0) return string.Empty;
+            string instruction = raw.Trim().ToString();
+            return IsBoundedLine(instruction, 1600) ? instruction : string.Empty;
+        }
+        return null;
     }
 
     private static string? ParsePinnedVideo(string text)
@@ -659,6 +681,7 @@ internal static class ChatCharacterReferencePolicy
             && ((reply.CharacterReferenceAction == Render && reply.MediaJobKind == "edit")
                 || (reply.CharacterReferenceAction == VideoRender && reply.MediaJobKind == "video"))
             && !reply.MediaChainVideoPending && chat.Messages.Contains(reply)
+            && !HasPinnedImageEditBinding(chat, reply)
             && (reply.CharacterReferenceAction != VideoRender || VideoReplyKeepsPinnedReference(chat, reply, MaximumBytes)));
 
     internal sealed record PinnedVideoReference(ChatMessage Pin, ChatAttachment Image, string Digest);
@@ -729,6 +752,72 @@ internal static class ChatCharacterReferencePolicy
             current.Pin.CharacterReferenceIndex, current.Image.Id, current.Image.LocalPath, current.Image.MediaType,
             current.Image.SizeBytes, current.Digest);
     }
+
+    internal sealed record PinnedImageEditInput(Conversation Owner, ChatMessage Pin, string OwnerId,
+        string PinId, int? SelectedIndex, string SourceId, string SourceName, string SourcePath, string MediaType,
+        long Size, string Digest, string Prompt)
+    {
+        internal ChatAttachment CopySource() => new()
+        {
+            Id = SourceId, FileName = SourceName, LocalPath = SourcePath, MediaType = MediaType, SizeBytes = Size
+        };
+    }
+
+    internal static PinnedImageEditInput? CapturePinnedImageEditInput(Conversation chat, string prompt, long limit)
+    {
+        if (!IsBoundedLine(prompt, 1600) || ChoosePinnedVideoReference(chat, limit) is not { } current
+            || !LocalStoryboardRenderArchive.IsCanonicalId(current.Pin.MessageId)
+            || chat.Messages.Count(m => m.MessageId == current.Pin.MessageId) != 1)
+            return null;
+        return new(chat, current.Pin, chat.Id, current.Pin.MessageId!, current.Pin.CharacterReferenceIndex,
+            current.Image.Id, current.Image.FileName, current.Image.LocalPath, current.Image.MediaType, current.Image.SizeBytes, current.Digest, prompt);
+    }
+
+    internal static bool IsPinnedImageEditRequest(ChatMessage request) =>
+        request.CharacterReferenceAction == Edit && request.CharacterStoryLifecycleParentId is not null;
+
+    internal static bool HasPinnedImageEditBinding(Conversation chat, ChatMessage reply)
+    {
+        if (reply.CharacterReferenceAction != Render) return false;
+        int position = chat.Messages.IndexOf(reply);
+        return reply.CharacterStoryLifecycleParentId is not null
+            || (position > 0 && IsPinnedImageEditRequest(chat.Messages[position - 1]));
+    }
+
+    internal sealed record PinnedImageEditSnapshot(PinnedImageEditInput Input, ChatMessage Request, ChatMessage Reply,
+        string RequestId, string ReplyId);
+
+    internal static PinnedImageEditSnapshot? CapturePinnedImageEdit(Conversation chat, ChatMessage reply, long limit)
+    {
+        if (!HasPinnedImageEditBinding(chat, reply) || reply.Role != "assistant" || !IsOwnedBy(chat, reply)
+            || reply.CharacterStorySceneId is not null || reply.CharacterStoryScopeId is not null
+            || reply.MediaChainVideoPending || reply.Attachments is not { Count: 0 }) return null;
+        int position = chat.Messages.IndexOf(reply);
+        if (position <= 0) return null;
+        ChatMessage request = chat.Messages[position - 1];
+        if (!IsPinnedImageEditRequest(request) || request.Role != "user" || !IsOwnedBy(chat, request)
+            || request.CharacterStorySceneId is not null || request.CharacterStoryScopeId is not null
+            || CapturePinnedImageEditInput(chat, request.Content, limit) is not { } current
+            || request.CharacterStoryLifecycleParentId != current.PinId || reply.CharacterStoryLifecycleParentId != current.PinId
+            || chat.Messages.IndexOf(current.Pin) >= position - 1
+            || !string.Equals(request.CharacterReferenceDigest, current.Digest, StringComparison.OrdinalIgnoreCase)
+            || SingleVideoStill(request.Attachments, limit) is not { } image
+            || image.Id != current.SourceId || image.FileName != current.SourceName || image.LocalPath != current.SourcePath
+            || image.MediaType != current.MediaType || image.SizeBytes != current.Size
+            || !LocalStoryboardRenderArchive.IsCanonicalId(request.MessageId)
+            || !LocalStoryboardRenderArchive.IsCanonicalId(reply.MessageId)
+            || chat.Messages.Count(m => m.MessageId == request.MessageId) != 1
+            || chat.Messages.Count(m => m.MessageId == reply.MessageId) != 1)
+            return null;
+        return new(current, request, reply, request.MessageId!, reply.MessageId!);
+    }
+
+    // The existing edit graphs both use SaveImage (PNG). Reuse the bounded PNG envelope and
+    // Chat's pixel budget; neither validates decoded pixels or the visual match to the input.
+    internal static bool IsPinnedImageEditOutput(ReadOnlySpan<byte> bytes, string? mediaType) =>
+        mediaType == "image/png" && PaRuX.Server.LocalPngEnvelope.IsComplete(bytes, MaximumBytes)
+        && ChatImageCropGeometry.IsSupportedSize(BinaryPrimitives.ReadInt32BigEndian(bytes[16..]),
+            BinaryPrimitives.ReadInt32BigEndian(bytes[20..]));
 
     internal static (ChatMediaRetryPlan? Plan, ChatAttachment? Source, string? Digest) PlanRenderRetry(
         Conversation chat, ChatMessage reply, long limit)

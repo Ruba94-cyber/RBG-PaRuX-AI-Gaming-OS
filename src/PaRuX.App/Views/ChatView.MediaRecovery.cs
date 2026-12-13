@@ -57,13 +57,23 @@ namespace PaRuX.Views
             visuals.MediaProgress.Visibility = p.ShowProgress ? Visibility.Visible : Visibility.Collapsed;
             visuals.MediaCancel.Visibility = p.ShowProgress ? Visibility.Visible : Visibility.Collapsed;
             if (p.ShowProgress) visuals.MediaCancel.IsEnabled = true;
-            visuals.MediaCancelled.Text = p.CancelledText ?? string.Empty;
-            visuals.MediaCancelled.Visibility = p.CancelledText != null ? Visibility.Visible : Visibility.Collapsed;
+            bool newPinnedEditRequired = p.ShowRetry && ChatCharacterReferencePolicy.HasPinnedImageEditBinding(
+                ChatSession.Current.Conversation, message);
+            string? detail = p.CancelledText;
+            if (newPinnedEditRequired)
+            {
+                string hint = T("Send a new Edit the pinned character reference request with the current pin.",
+                    "Invia una nuova richiesta Modifica il riferimento fissato del personaggio con il riferimento attuale.");
+                detail = string.IsNullOrEmpty(detail) ? hint : detail + "\n" + hint;
+            }
+            visuals.MediaCancelled.Text = detail ?? string.Empty;
+            visuals.MediaCancelled.Visibility = detail != null ? Visibility.Visible : Visibility.Collapsed;
             visuals.MediaRetry.Content = p.RetryLabel;
-            bool showRetry = p.ShowRetry && message.MediaProgressStage != ChatCharacterReferencePolicy.UnconfirmedPinnedVideoStage;
+            bool showRetry = p.ShowRetry && !newPinnedEditRequired
+                && message.MediaProgressStage != ChatCharacterReferencePolicy.UnconfirmedPinnedVideoStage;
             visuals.MediaRetry.Visibility = showRetry ? Visibility.Visible : Visibility.Collapsed;
             if (showRetry) visuals.MediaRetry.IsEnabled = !ChatSession.Current.IsBusy;
-            visuals.MediaPanel.Visibility = p.ShowProgress || showRetry || p.CancelledText != null
+            visuals.MediaPanel.Visibility = p.ShowProgress || showRetry || detail != null
                 ? Visibility.Visible : Visibility.Collapsed;
         }
     }

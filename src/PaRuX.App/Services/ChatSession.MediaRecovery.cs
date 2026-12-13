@@ -18,7 +18,8 @@ namespace PaRuX.Services
         private ChatMessage? _retryingMediaReply;
 
         private async Task<MediaAsset> RunTrackedMediaJobAsync(ChatMessage reply, string kind, bool chainVideoPending,
-            MediaJobRequest request, IProgress<MediaJobStatus> progress, CancellationToken ct, Action? verifyBeforeCreate = null)
+            MediaJobRequest request, IProgress<MediaJobStatus> progress, CancellationToken ct, Action? verifyBeforeCreate = null,
+            Action<string>? captureJobId = null)
         {
             ChatMediaJobReconciler.BeginStep(reply, kind, chainVideoPending);
             Persist();
@@ -31,6 +32,7 @@ namespace PaRuX.Services
             {
                 return await MediaJobClient.Current.RunAsync(request, tracked, ct, id =>
                 {
+                    captureJobId?.Invoke(id);
                     ChatMediaJobReconciler.SetJobId(reply, id);
                     Persist();
                 }, verifyBeforeCreate: verifyBeforeCreate).ConfigureAwait(false);
@@ -44,23 +46,30 @@ namespace PaRuX.Services
         }
 
         private static ChatAttachment SaveMediaAsset(MediaAsset asset, bool video, ChatMessage? trackedReply = null,
-            Action? verifyPinnedVideo = null)
+            Action? verifySource = null, Action<string>? captureOutputDigest = null)
         {
             AppSettings settings = SettingsStore.Current.Data;
-            byte[] bytes = !string.IsNullOrEmpty(asset.Base64Data)
-                ? Convert.FromBase64String(asset.Base64Data)
-                : verifyPinnedVideo is null && !string.IsNullOrWhiteSpace(asset.FilePath) && File.Exists(asset.FilePath)
+            bool pinnedEdit = verifySource is not null && !video;
+            string encoded = asset.Base64Data, mediaType = asset.MediaType;
+            if (pinnedEdit && (encoded is not { Length: > 0 }
+                || encoded.Length > ((ChatCharacterReferencePolicy.MaximumBytes + 2) / 3) * 4))
+                throw new LocalAiException("The pinned image edit returned no bounded image payload.");
+            byte[] bytes = !string.IsNullOrEmpty(encoded)
+                ? Convert.FromBase64String(encoded)
+                : verifySource is null && !string.IsNullOrWhiteSpace(asset.FilePath) && File.Exists(asset.FilePath)
                     ? File.ReadAllBytes(asset.FilePath)
                     : throw new LocalAiException("The media job returned no readable file.");
-            string folder = verifyPinnedVideo is not null ? AppPaths.GeneratedVideosDir : video
+            if (pinnedEdit && !ChatCharacterReferencePolicy.IsPinnedImageEditOutput(bytes, mediaType))
+                throw new LocalAiException("The pinned image edit returned an unexpected image format.");
+            string folder = verifySource is not null ? (video ? AppPaths.GeneratedVideosDir : AppPaths.GeneratedImagesDir) : video
                 ? (string.IsNullOrWhiteSpace(settings.GeneratedVideosFolder) ? AppPaths.GeneratedVideosDir : settings.GeneratedVideosFolder)
                 : (string.IsNullOrWhiteSpace(settings.GeneratedImagesFolder) ? AppPaths.GeneratedImagesDir : settings.GeneratedImagesFolder);
-            string extension = video ? (asset.MediaType == "video/webm" ? ".webm" : ".mp4")
-                : (asset.MediaType == "image/jpeg" ? ".jpg" : ".png");
+            string extension = video ? (mediaType == "video/webm" ? ".webm" : ".mp4")
+                : (mediaType == "image/jpeg" ? ".jpg" : ".png");
             if (StorageQuotaService.IsManagedPath(folder)) StorageQuotaService.EnsureCapacity(bytes.LongLength);
             Directory.CreateDirectory(folder);
             string path = Path.Combine(folder, Guid.NewGuid().ToString("N") + extension);
-            if (verifyPinnedVideo is null) File.WriteAllBytes(path, bytes);
+            if (verifySource is null) File.WriteAllBytes(path, bytes);
             else
             {
                 string partial = path + ".partial";
@@ -68,16 +77,18 @@ namespace PaRuX.Services
                 bool published = false;
                 try
                 {
-                    verifyPinnedVideo();
+                    verifySource();
                     using (var file = new FileStream(partial, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                     {
                         ownsCopy = true;
                         file.Write(bytes);
                     }
-                    verifyPinnedVideo();
+                    verifySource();
                     File.Move(partial, path, overwrite: false);
                     published = true;
-                    verifyPinnedVideo();
+                    verifySource();
+                    if (captureOutputDigest is not null)
+                        captureOutputDigest(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)));
                 }
                 catch
                 {
@@ -93,7 +104,136 @@ namespace PaRuX.Services
                 || (trackedReply?.CharacterReferenceAction == ChatCharacterReferencePolicy.VideoRender
                     && trackedReply.CharacterStorySceneId != null))
                 trackedReply.CharacterReferenceDigest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
-            return new ChatAttachment { FileName = asset.FileName, LocalPath = path, MediaType = asset.MediaType, SizeBytes = bytes.LongLength };
+            return new ChatAttachment { FileName = pinnedEdit ? Path.GetFileName(path) : asset.FileName,
+                LocalPath = path, MediaType = mediaType, SizeBytes = bytes.LongLength };
+        }
+
+        private async Task SendPinnedCharacterEditAsync(Conversation owner, string prompt, IReadOnlyList<ChatAttachment>? input)
+        {
+            if (string.IsNullOrWhiteSpace(prompt) || input is { Count: > 0 })
+            {
+                RecordCharacterNotice(T("Say Edit the pinned character reference: followed by the change, without attachments.",
+                    "Scrivi Modifica il riferimento fissato del personaggio: seguito dalla modifica, senza allegati."), error: true);
+                return;
+            }
+            var pinned = ChatCharacterReferencePolicy.ChoosePinnedVideoReference(owner, CharacterImageLimit);
+            if (pinned is null || !IsManagedCharacterImage(pinned.Image))
+            {
+                RecordCharacterNotice(T("Pin a supported local PNG, JPEG or WebP in this chat first. No image edit was started.",
+                    "Fissa prima in questa chat un’immagine locale PNG, JPEG o WebP. Nessuna modifica dell’immagine è stata avviata."), error: true);
+                return;
+            }
+            ConversationBranching.EnsureMessageId(pinned.Pin);
+            var reviewed = ChatCharacterReferencePolicy.CapturePinnedImageEditInput(owner, prompt, CharacterImageLimit);
+            if (reviewed is null || !ReferenceEquals(reviewed.Pin, pinned.Pin) || !ReferenceEquals(owner, Conversation))
+            {
+                RecordCharacterNotice(T("The selected reference cannot be verified. No image edit was started.",
+                    "Non è possibile verificare il riferimento selezionato. Nessuna modifica dell’immagine è stata avviata."), error: true);
+                return;
+            }
+
+            using var lifetime = new CancellationTokenSource();
+            void Retire() { try { lifetime.Cancel(); } catch (ObjectDisposedException) { } }
+            var gaming = GamingManager.Current;
+            void OnGamingChanged(object? sender, EventArgs args) { if (gaming.IsActive) Retire(); }
+            ConversationChanged += Retire;
+            gaming.StateChanged += OnGamingChanged;
+            try
+            {
+                LastRoute = RouteKind.ImageEdit;
+                AddCharacterMessage("user", ChatCharacterReferencePolicy.Edit, prompt, reviewed.CopySource(), reviewed.Digest,
+                    storyLifecycleParentId: reviewed.PinId);
+                if (lifetime.IsCancellationRequested || !ReferenceEquals(owner, Conversation)) return;
+                await RunTurnAsync(RouteKind.ImageEdit, oneShotSkillId: null, forcedModelRoute: null,
+                    lifetime.Token, pinnedImageEdit: reviewed);
+            }
+            catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+            finally
+            {
+                gaming.StateChanged -= OnGamingChanged;
+                ConversationChanged -= Retire;
+            }
+        }
+
+        private void RequirePinnedImageEdit(ChatCharacterReferencePolicy.PinnedImageEditInput? reviewed,
+            ChatCharacterReferencePolicy.PinnedImageEditSnapshot? snapshot, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (reviewed is null || snapshot is null || reviewed != snapshot.Input
+                || !ReferenceEquals(reviewed.Owner, Conversation) || GamingManager.Current.IsActive
+                || snapshot != ChatCharacterReferencePolicy.CapturePinnedImageEdit(reviewed.Owner, snapshot.Reply, CharacterImageLimit))
+                throw new LocalAiException(T("The pinned image edit no longer matches the selected reference in this chat.",
+                    "La modifica non corrisponde più al riferimento fissato selezionato in questa chat."));
+        }
+
+        private async Task RunPinnedImageEditAsync(ChatCharacterReferencePolicy.PinnedImageEditInput reviewed,
+            ChatCharacterReferencePolicy.PinnedImageEditSnapshot snapshot, CancellationToken ct)
+        {
+            ChatMessage reply = snapshot.Reply;
+            string? actualJobId = null;
+            void Require()
+            {
+                RequirePinnedImageEdit(reviewed, snapshot, ct);
+                if (actualJobId is not null && (reply.MediaJobId != actualJobId || reply.MediaJobKind != "edit"
+                    || !ChatMediaJobReconciler.NeedsReconcile(reply)))
+                    throw new LocalAiException("The pinned image edit receipt changed.");
+            }
+            Require();
+            ChatAttachment original = reviewed.CopySource();
+            if (!IsManagedCharacterImage(original))
+                throw new LocalAiException("The pinned source is no longer an ordinary managed image.");
+            string source = await ChatCharacterReferencePolicy.ReadSourceAsync(original, reviewed.Digest, CharacterImageLimit, ct)
+                .ConfigureAwait(false);
+            Require();
+            Status = T("Editing the pinned image locally…", "Modifica locale dell’immagine fissata in corso…");
+            RaiseState();
+            MediaAsset asset = await RunTrackedMediaJobAsync(reply, "edit", false, new MediaJobRequest
+            {
+                Type = "edit",
+                Prompt = ChatCharacterReferencePolicy.RenderPrompt(reviewed.Prompt),
+                SourceImageBase64 = source,
+                Seed = -1
+            }, new Progress<MediaJobStatus>(), ct, Require, captureJobId: id =>
+            {
+                Require();
+                if (actualJobId is not null || !MediaJobReceiptPolicy.IsJobId(id))
+                    throw new LocalAiException("The pinned image edit job receipt was not confirmed.");
+                actualJobId = id;
+            }).ConfigureAwait(false);
+            Require();
+            if (!MediaJobReceiptPolicy.IsJobId(actualJobId)
+                || !IsManagedCharacterImage(original)
+                || !string.Equals(await ChatCharacterReferencePolicy.CaptureDigestAsync(original, CharacterImageLimit, ct)
+                    .ConfigureAwait(false), reviewed.Digest, StringComparison.OrdinalIgnoreCase))
+                throw new LocalAiException("The pinned image or exact local job receipt could not be verified.");
+
+            // This is a separate managed copy. Never fall back to a returned server path,
+            // a configured synced folder, or an identifier synthesized by the Chat client.
+            ChatAttachment? copy = null;
+            try
+            {
+                string? verifiedDigest = null;
+                Require();
+                copy = SaveMediaAsset(asset, false, trackedReply: null, verifySource: Require,
+                    captureOutputDigest: digest => verifiedDigest = digest);
+                Require();
+                string outputDigest = await ChatCharacterReferencePolicy.CaptureDigestAsync(copy, CharacterImageLimit, ct)
+                    .ConfigureAwait(false);
+                Require();
+                if (verifiedDigest is null || outputDigest != verifiedDigest)
+                    throw new LocalAiException("The saved image copy did not match the reviewed local result.");
+                reply.CharacterReferenceDigest = outputDigest;
+                ChatMediaJobReconciler.ApplyCompleted(reply, copy, actualJobId!, T(
+                    "Edited the selected pinned image locally.",
+                    "Modificata localmente l’immagine fissata selezionata."));
+                copy = null; // History owns this new file.
+            }
+            finally
+            {
+                if (copy is not null)
+                    try { File.Delete(copy.LocalPath); }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            }
         }
 
         private static string DescribeAsset(MediaAsset a, bool video, bool edited) =>
@@ -118,6 +258,16 @@ namespace PaRuX.Services
             {
                 if (!ReferenceEquals(owner, Conversation)) break;
                 if (ReferenceEquals(m, activeReply) || ReferenceEquals(m, _retryingMediaReply) || m.IsStreaming) continue;
+                if (!owner.IsIncognito && ChatCharacterReferencePolicy.IsOwnedBy(owner, m)
+                    && ChatCharacterReferencePolicy.HasPinnedImageEditBinding(owner, m))
+                {
+                    ChatMediaJobReconciler.ApplyFailure(m, T(
+                        "The pinned image edit cannot be verified after reopening. No result was attached or restarted.",
+                        "Non è possibile verificare la modifica dell’immagine fissata dopo la riapertura. Nessun risultato è stato allegato né riavviato."));
+                    pinnedInterrupted = true;
+                    NotifyMediaChanged(m);
+                    continue;
+                }
                 if (!owner.IsIncognito && ChatCharacterReferencePolicy.IsOwnedBy(owner, m)
                     && ChatCharacterReferencePolicy.HasPinnedVideoBinding(owner, m))
                 {

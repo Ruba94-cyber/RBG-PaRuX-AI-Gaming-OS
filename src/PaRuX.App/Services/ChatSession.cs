@@ -473,6 +473,13 @@ namespace PaRuX.Services
                     "Regola la narrazione nella sua chat con lo storyboard salvato. Nessun audio è cambiato."), error: true);
                 return Task.CompletedTask;
             }
+            if (character.Action == ChatCharacterReferencePolicy.EditPinnedReference
+                && (Conversation.IsIncognito || !string.IsNullOrEmpty(oneShotSkillId)))
+            {
+                RecordCharacterNotice(T("Edit the pinned reference in its saved chat without a one-time skill. No image edit was started.",
+                    "Modifica il riferimento fissato nella sua chat salvata, senza una skill per questo invio. Nessuna modifica dell’immagine è stata avviata."), error: true);
+                return Task.CompletedTask;
+            }
             if (Conversation.IsIncognito && character.Action == ChatCharacterReferencePolicy.AnimatePinnedReference)
             {
                 RecordCharacterNotice(T("Pinned character references are unavailable in private chats. No video was started.",
@@ -622,6 +629,11 @@ namespace PaRuX.Services
                 }
                 AddCharacterMessage("user", ChatCharacterReferencePolicy.Clear, "/character clear");
                 RecordCharacterNotice(T("Character reference cleared in this chat.", "Riferimento del personaggio rimosso da questa chat."));
+                return;
+            }
+            if (action == ChatCharacterReferencePolicy.EditPinnedReference)
+            {
+                await SendPinnedCharacterEditAsync(owner, prompt, input);
                 return;
             }
             if (action == ChatCharacterReferencePolicy.AnimatePinnedReference)
@@ -2062,8 +2074,8 @@ namespace PaRuX.Services
         private void RecordCharacterPin(ChatAttachment image, string digest)
         {
             AddCharacterMessage("user", ChatCharacterReferencePolicy.Pin, "/character pin", image, digest);
-            RecordCharacterNotice(T("Character reference pinned for this chat. Use /character followed by a new scene, or ask to draw the same character. To animate the scene, use /character video followed by the movement. To animate the pinned image itself, say Animate the pinned character reference: followed by the movement. Use /character clear to remove it.",
-                "Riferimento fissato per questa chat. Usa /character seguito da una nuova scena, oppure chiedi di disegnare lo stesso personaggio. Per animare la scena, usa /character video seguito dal movimento. Per animare direttamente l’immagine fissata, scrivi Anima il riferimento fissato del personaggio: seguito dal movimento. Per rimuoverlo, usa /character clear."));
+            RecordCharacterNotice(T("Character reference pinned for this chat. Use /character followed by a new scene, or ask to draw the same character. For an exact pinned edit, say Edit the pinned character reference: followed by the change. To animate the scene, use /character video followed by the movement. To animate the pinned image itself, say Animate the pinned character reference: followed by the movement. Use /character clear to remove it.",
+                "Riferimento fissato per questa chat. Usa /character seguito da una nuova scena, oppure chiedi di disegnare lo stesso personaggio. Per una modifica da questo riferimento esatto, scrivi Modifica il riferimento fissato del personaggio: seguito dalla modifica. Per animare la scena, usa /character video seguito dal movimento. Per animare direttamente l’immagine fissata, scrivi Anima il riferimento fissato del personaggio: seguito dal movimento. Per rimuoverlo, usa /character clear."));
         }
 
         private void RecordCharacterNotice(string text, bool error = false)
@@ -2096,7 +2108,8 @@ namespace PaRuX.Services
                 or ChatCharacterReferencePolicy.StoryRestore or ChatCharacterReferencePolicy.StoryMove
                 or ChatCharacterReferencePolicy.StoryUndoMove or ChatCharacterReferencePolicy.StoryUndoPromptEdit)
                 ConversationBranching.EnsureMessageId(message);
-            if (action == ChatCharacterReferencePolicy.Video && storyLifecycleParentId is not null)
+            if (action is (ChatCharacterReferencePolicy.Video or ChatCharacterReferencePolicy.Edit)
+                && storyLifecycleParentId is not null)
                 ConversationBranching.EnsureMessageId(message);
             if (image != null) message.Attachments.Add(image);
             Conversation.Messages.Add(message);
@@ -2113,7 +2126,8 @@ namespace PaRuX.Services
         {
             if (IsBusy || _characterIntake || target == null || target.Role != "user") return Task.CompletedTask;
             // A targeted STL instruction is not an ordinary draft; re-select the exact source to change it.
-            if (target.PrintableRevisionTargetId != null) return Task.CompletedTask;
+            if (target.PrintableRevisionTargetId != null || ChatCharacterReferencePolicy.IsPinnedImageEditRequest(target))
+                return Task.CompletedTask;
             string text = (editedText ?? string.Empty).Trim();
             if (text.Length == 0) return Task.CompletedTask;
             List<ChatMessage> msgs = Conversation.Messages;
@@ -2152,7 +2166,8 @@ namespace PaRuX.Services
             {
                 if (msgs[i].Role == "assistant") { lastAssistant = i; break; }
             }
-            if (lastAssistant < 0) return Task.CompletedTask;
+            if (lastAssistant < 0 || ChatCharacterReferencePolicy.HasPinnedImageEditBinding(Conversation, msgs[lastAssistant]))
+                return Task.CompletedTask;
             if (ChatCharacterReferencePolicy.IsLocalTurn(msgs[lastAssistant])
                 && (msgs[lastAssistant].CharacterReferenceAction != ChatCharacterReferencePolicy.Render
                     || ChatCharacterReferencePolicy.IsStoryTurn(msgs[lastAssistant])
@@ -2160,7 +2175,8 @@ namespace PaRuX.Services
                 return Task.CompletedTask;
             ChatMessage? priorUser = msgs.Take(lastAssistant).LastOrDefault(m => m.Role == "user");
             if (priorUser != null && ChatCharacterReferencePolicy.IsLocalTurn(priorUser)
-                && (priorUser.CharacterReferenceAction != ChatCharacterReferencePolicy.Edit
+                && (ChatCharacterReferencePolicy.IsPinnedImageEditRequest(priorUser)
+                    || priorUser.CharacterReferenceAction != ChatCharacterReferencePolicy.Edit
                     || ChatCharacterReferencePolicy.IsStoryTurn(priorUser)
                     || !ChatCharacterReferencePolicy.IsOwnedBy(Conversation, priorUser)
                     || !ChatCharacterReferencePolicy.IsDigest(priorUser.CharacterReferenceDigest)
@@ -2687,7 +2703,7 @@ namespace PaRuX.Services
         }
 
         private async Task RunTurnAsync(RouteKind route, string? oneShotSkillId, RouteRequest? forcedModelRoute,
-            CancellationToken storyCancellation = default)
+            CancellationToken storyCancellation = default, ChatCharacterReferencePolicy.PinnedImageEditInput? pinnedImageEdit = null)
         {
             storyCancellation.ThrowIfCancellationRequested();
             if (Conversation.IsIncognito && route is not (RouteKind.ChatFast or RouteKind.ChatNormal or RouteKind.DeepReasoning))
@@ -2758,6 +2774,8 @@ namespace PaRuX.Services
                 && turnUser?.CharacterReferenceAction == ChatCharacterReferencePolicy.Edit)
             {
                 reply.CharacterReferenceAction = ChatCharacterReferencePolicy.Render;
+                if (ChatCharacterReferencePolicy.IsPinnedImageEditRequest(turnUser))
+                    reply.CharacterStoryLifecycleParentId = turnUser.CharacterStoryLifecycleParentId;
                 reply.CharacterReferenceOwnerId = turnConversation.Id;
                 reply.CharacterStorySceneId = turnUser?.CharacterStorySceneId;
                 reply.CharacterStoryScopeId = turnUser?.CharacterStoryScopeId;
@@ -2773,6 +2791,9 @@ namespace PaRuX.Services
                 reply.MediaJobKind = "video";
             }
             Conversation.Messages.Add(reply);
+            bool pinsImageEdit = pinnedImageEdit is not null || ChatCharacterReferencePolicy.HasPinnedImageEditBinding(turnConversation, reply);
+            if (pinsImageEdit) ConversationBranching.EnsureMessageId(reply);
+            var imageEditSnapshot = pinsImageEdit ? ChatCharacterReferencePolicy.CapturePinnedImageEdit(turnConversation, reply, CharacterImageLimit) : null;
             bool pinsVideo = ChatCharacterReferencePolicy.HasPinnedVideoBinding(turnConversation, reply);
             if (pinsVideo) ConversationBranching.EnsureMessageId(reply);
             var pinnedSnapshot = pinsVideo ? ChatCharacterReferencePolicy.CapturePinnedVideo(turnConversation, reply, CharacterImageLimit) : null;
@@ -2814,6 +2835,13 @@ namespace PaRuX.Services
                 });
 
                 RequireCurrentPinnedVideo();
+                if (pinsImageEdit)
+                {
+                    RequirePinnedImageEdit(pinnedImageEdit, imageEditSnapshot, cts.Token);
+                    await PaRuXServerController.Current.EnsureRunningAsync(progress, cts.Token).ConfigureAwait(false);
+                    await RunPinnedImageEditAsync(pinnedImageEdit!, imageEditSnapshot!, cts.Token).ConfigureAwait(false);
+                    return;
+                }
                 await PaRuXServerController.Current.EnsureRunningAsync(progress, cts.Token).ConfigureAwait(false);
 
                 Status = null;

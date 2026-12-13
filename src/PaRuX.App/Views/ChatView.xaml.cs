@@ -1619,7 +1619,8 @@ namespace PaRuX.Views
                     actions.Children.Add(restore);
                 }
             }
-            else if (!ChatCharacterReferencePolicy.IsComicTurn(message))
+            else if (!ChatCharacterReferencePolicy.IsComicTurn(message)
+                && !ChatCharacterReferencePolicy.HasPinnedImageEditBinding(ChatSession.Current.Conversation, message))
             {
                 Button regenerate = BuildActionButton("\uE72C", T("Regenerate", "Rigenera"));
                 // Use the selected reply, not the latest assistant turn in the conversation.
@@ -2301,7 +2302,8 @@ namespace PaRuX.Views
             AutomationProperties.SetAutomationId(edit, "Chat_UserMessage_Edit_Button");
             edit.Click += async (_, _) => await EditAndResendAsync(message);
             actions.Children.Add(copy);
-            if (message.PrintableRevisionTargetId == null) actions.Children.Add(edit);
+            if (message.PrintableRevisionTargetId == null && !ChatCharacterReferencePolicy.IsPinnedImageEditRequest(message))
+                actions.Children.Add(edit);
             actions.Children.Add(BuildMoreMessageActionsButton(message));
             return actions;
         }
