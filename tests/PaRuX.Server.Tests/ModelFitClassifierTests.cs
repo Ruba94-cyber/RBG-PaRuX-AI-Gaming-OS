@@ -55,6 +55,75 @@ public sealed class ModelFitClassifierTests
         Assert.Equal(expected, ModelFitClassifier.Classify(model, cpu));
     }
 
+    [Theory]
+    [InlineData(0, ModelFit.NotRecommended)]
+    [InlineData(1024, ModelFit.NotRecommended)]
+    [InlineData(4096, ModelFit.CpuRamOnly)]
+    [InlineData(-1, ModelFit.CpuRamOnly)]
+    [InlineData(40000, ModelFit.CpuRamOnly)]
+    [InlineData(null, ModelFit.CpuRamOnly)]
+    public void Settings_CPU_fit_honors_coherent_physical_availability_including_zero(int? availableMib, ModelFit expected)
+    {
+        var resources = new ResourceSnapshot
+        {
+            RamAvailable = true, RamTotalMb = 32_768, RamAvailablePhysicalMib = availableMib
+        };
+        Assert.Equal(expected, ModelFitClassifier.Classify(new GgufModelInfo { SizeBytes = 2L * 1024 * 1024 * 1024 }, resources));
+    }
+
+    [Theory]
+    [InlineData(false, 0, 0, ModelFit.NotRecommended)]
+    [InlineData(false, 1, 0, ModelFit.NotRecommended)]
+    [InlineData(true, 0, 0, ModelFit.NotRecommended)]
+    [InlineData(true, 1, 1, ModelFit.NotRecommended)]
+    [InlineData(true, 0, 8, ModelFit.NotRecommended)]
+    [InlineData(true, 8, 0, ModelFit.NotRecommended)]
+    [InlineData(true, 8, 8, ModelFit.ExcellentFit)]
+    public void Settings_fit_preserves_Core_backend_and_uses_the_lower_coherent_RAM_observation(
+        bool normalizedUma, int localGiB, int coreGiB, ModelFit expected)
+    {
+        const long GiB = 1024L * 1024 * 1024;
+        var core = new RuntimeManagerHardwareStatus
+        {
+            RamTotalBytes = 32 * GiB,
+            RamAvailableBytes = coreGiB * GiB,
+            AcceleratorProfile = normalizedUma ? new RuntimeAcceleratorProfile
+            {
+                GpuPresent = true, AcceleratorEligible = true, Backend = "vulkan", Vendor = "amd",
+                SharedMemoryPrimary = true, SharedSystemMemoryLimitBytes = 8 * GiB, UsableSystemRamBytes = 24 * GiB
+            } : null
+        };
+        var snapshot = new ResourceSnapshot
+        {
+            CoreHardware = core, CoreHardwareProbeAttempted = true,
+            RamAvailable = true, RamTotalMb = 32_768, RamAvailablePhysicalMib = localGiB * 1024L
+        };
+        Assert.Equal(expected, ModelFitClassifier.Classify(new GgufModelInfo { SizeBytes = 2 * GiB }, snapshot));
+        Assert.Equal(coreGiB * GiB, core.RamAvailableBytes);
+        Assert.Equal(32 * GiB, core.RamTotalBytes);
+    }
+
+    [Fact]
+    public void Known_zero_system_RAM_does_not_remove_a_normalized_dedicated_GPU_fit()
+    {
+        const long GiB = 1024L * 1024 * 1024;
+        var snapshot = new ResourceSnapshot
+        {
+            RamAvailable = true, RamTotalMb = 32_768, RamAvailablePhysicalMib = 0,
+            CoreHardware = new RuntimeManagerHardwareStatus
+            {
+                RamTotalBytes = 32 * GiB,
+                AcceleratorProfile = new RuntimeAcceleratorProfile
+                {
+                    GpuPresent = true, AcceleratorEligible = true, Backend = "cuda",
+                    DedicatedVideoMemoryBytes = 16 * GiB
+                }
+            }
+        };
+        Assert.Equal(ModelFit.ExcellentFit, ModelFitClassifier.Classify(new GgufModelInfo { SizeBytes = 2 * GiB }, snapshot));
+        Assert.Null(snapshot.CoreHardware.RamAvailableBytes);
+    }
+
     [Fact]
     public void Gpu_with_unreported_vram_uses_cpu_budget_instead_of_inventing_vram()
     {

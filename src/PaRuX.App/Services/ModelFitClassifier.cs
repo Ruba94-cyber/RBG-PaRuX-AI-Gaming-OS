@@ -30,16 +30,10 @@ namespace PaRuX.Services
             if (model == null || resources == null || model.SizeBytes <= 0)
                 return ModelFit.Unknown;
 
-            RuntimeAcceleratorProfile? profile = resources.CoreHardware?.AcceleratorProfile;
-            // A legacy Core response may list physical DXGI adapters but has no
-            // normalized proof of an installed usable text backend. In that case
-            // retain observed RAM but exclude every physical VRAM total.
-            RuntimeManagerHardwareStatus hardware = profile != null
-                ? resources.CoreHardware!
-                : FromResources(resources);
-            if (profile == null && hardware.RamTotalBytes <= 0
-                && resources.CoreHardware is { RamTotalBytes: > 0 } previous)
-                hardware.RamTotalBytes = previous.RamTotalBytes;
+            RuntimeManagerHardwareStatus? core = resources.CoreHardware;
+            RuntimeAcceleratorProfile? profile = core?.AcceleratorProfile;
+            // Keep legacy physical GPU telemetry separate from a proven usable backend.
+            RuntimeManagerHardwareStatus hardware = ForFit(resources, core, profile);
             // Core can see a physical NVIDIA/AMD/Intel adapter that has no
             // installed eligible backend. Raw nvidia-smi VRAM must not count
             // as runnable GPU capacity in that case.
@@ -50,17 +44,10 @@ namespace PaRuX.Services
                     && (profile.SharedMemoryPrimary
                         ? profile.SharedSystemMemoryLimitBytes > 0
                         : profile.DedicatedVideoMemoryBytes > 0);
-            bool hasRamCapacity = resources.RamAvailable && resources.RamTotalMb > 0
-                || hardware.RamTotalBytes > 0;
+            bool hasRamCapacity = hardware.RamTotalBytes > 0;
             if (!hasGpuCapacity && !hasRamCapacity)
                 return ModelFit.Unknown;
 
-            // Avoid mutating Core DTOs: status belongs to the transport layer.
-            // When the server omits a RAM reading, use the local OS measurement.
-            if (hardware.RamTotalBytes <= 0 && resources.RamAvailable)
-            {
-                hardware = FromResources(resources, profile);
-            }
             ModelHardwareFitEstimate estimate = ModelHardwareFitEstimator.Estimate(
                 model.SizeBytes,
                 hardware,
@@ -86,28 +73,59 @@ namespace PaRuX.Services
             ModelFit.GoodFit => ModelFitVerdictWords.Of(ModelFitVerdict.Tight) + " · little GPU headroom",
             ModelFit.WorksWithOffload => ModelFitVerdictWords.Of(ModelFitVerdict.Big) + " · needs GPU/RAM offload",
             ModelFit.CpuRamOnly => ModelFitVerdictWords.Of(ModelFitVerdict.Fits) + " · CPU/RAM only; inference may be slow",
-            ModelFit.NotRecommended => ModelFitVerdictWords.Of(ModelFitVerdict.Big) + " · more than this hardware holds",
+            ModelFit.NotRecommended => ModelFitVerdictWords.Of(ModelFitVerdict.Big) + " · exceeds the estimated memory budget",
             // Unknown means both reliable RAM and usable GPU capacity data are missing,
             // or this model's file size was not published.
             _ => ModelFitVerdictWords.Of(ModelFitVerdict.Unknown) + " · insufficient model or hardware data"
         };
 
-        /// <summary>Translate the resource monitor's available capacity to the shared
-        /// estimator. GPU absence must not hide known system RAM, and missing GPU VRAM
-        /// must not be synthesized from a zero or a device name.</summary>
-        private static RuntimeManagerHardwareStatus FromResources(
-            ResourceSnapshot resources, RuntimeAcceleratorProfile? normalizedProfile = null)
+        // A missing Core reading is not a zero observation. Reuse an explicit local
+        // physical sample only when it belongs to a coherent total (allowing MiB rounding).
+        // If both observations exist, keep the lower cap for this estimate.
+        private static RuntimeManagerHardwareStatus ForFit(ResourceSnapshot resources,
+            RuntimeManagerHardwareStatus? core, RuntimeAcceleratorProfile? profile)
         {
+            long localTotal = resources.RamAvailable && resources.RamTotalMb is > 0 and <= long.MaxValue / MiB
+                ? resources.RamTotalMb * MiB : 0;
+            long coreTotal = Math.Max(0, core?.RamTotalBytes ?? 0);
+            long total = profile is not null && coreTotal > 0 ? coreTotal : localTotal > 0 ? localTotal : coreTotal;
+            long? localAvailable = localTotal > 0 && Math.Abs(total - localTotal) < MiB
+                && resources.RamAvailablePhysicalMib is long availableMib
+                && availableMib >= 0 && availableMib <= resources.RamTotalMb
+                ? Math.Min(total, availableMib * MiB) : null;
+            long? coreAvailable = coreTotal > 0 && Math.Abs(total - coreTotal) < MiB
+                && core?.RamAvailableBytes is long availableBytes && availableBytes >= 0 && availableBytes <= coreTotal
+                ? Math.Min(total, availableBytes) : null;
+            long? available = localAvailable is long local && coreAvailable is long observed
+                ? Math.Min(local, observed) : localAvailable ?? coreAvailable;
+
+            if (profile is not null && core is not null)
+            {
+                if (total == core.RamTotalBytes && available == core.RamAvailableBytes) return core;
+                // This projection belongs only to the estimator, not the shared status DTO.
+                return new RuntimeManagerHardwareStatus
+                {
+                    RamTotalBytes = total,
+                    RamAvailableBytes = available,
+                    AcceleratorProfile = profile,
+                    GpuDetected = core.GpuDetected,
+                    VramTotalMib = core.VramTotalMib,
+                    GpuInventoryAvailable = core.GpuInventoryAvailable,
+                    GpuInventoryError = core.GpuInventoryError,
+                    GpuAdapters = core.GpuAdapters
+                };
+            }
+
             bool hasGpuCapacity = resources.GpuAvailable && resources.VramTotalMb > 0
-                && normalizedProfile == null && !resources.CoreHardwareProbeAttempted;
+                && !resources.CoreHardwareProbeAttempted;
             return new RuntimeManagerHardwareStatus
             {
                 GpuDetected = hasGpuCapacity,
                 VramTotalMib = hasGpuCapacity ? (int)Math.Min(int.MaxValue, resources.VramTotalMb) : 0,
-                RamTotalBytes = resources.RamAvailable ? Math.Max(0, resources.RamTotalMb) * MiB : 0,
+                RamTotalBytes = total,
+                RamAvailableBytes = available,
                 GpuInventoryAvailable = hasGpuCapacity,
                 GpuInventorySource = "resource-monitor",
-                AcceleratorProfile = normalizedProfile,
                 GpuAdapters = hasGpuCapacity
                     ? new List<GpuAdapterStatus>
                     {

@@ -71,6 +71,8 @@ namespace PaRuX.Services
                 snapshot.RamTotalMb = (long)(status.ullTotalPhys / 1024 / 1024);
                 snapshot.RamUsedMb = snapshot.RamTotalMb - (long)(status.ullAvailPhys / 1024 / 1024);
                 snapshot.RamAvailable = true;
+                if (status.ullTotalPhys > 0 && status.ullAvailPhys <= status.ullTotalPhys)
+                    snapshot.RamAvailablePhysicalMib = (long)(status.ullAvailPhys / 1024 / 1024);
             }
             catch (Exception ex)
             {

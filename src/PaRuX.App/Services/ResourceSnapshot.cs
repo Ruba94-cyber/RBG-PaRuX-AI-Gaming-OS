@@ -38,5 +38,8 @@ namespace PaRuX.Services
         public long RamUsedMb { get; set; }
         public long RamTotalMb { get; set; }
         public bool RamAvailable { get; set; }
+        /// <summary>A coherent physical available-memory sample in MiB, including known zero.
+        /// Null means only installed capacity is known or the observation is unavailable.</summary>
+        public long? RamAvailablePhysicalMib { get; set; }
     }
 }
