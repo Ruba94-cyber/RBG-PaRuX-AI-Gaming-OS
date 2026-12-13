@@ -125,7 +125,7 @@ namespace PaRuX.Services
                     // Ready GUI evidence requires a successful final readback;
                     // a previous failed check is allowed if a later one passed.
                     || (ready && guiTest && (!finalReadback || passed == 0 || checks == failures
-                        || passed > attempts || checks > attempts)))
+                        || passed + failed > attempts || checks > attempts)))
                     return null;
 
                 if (receipt.TryGetProperty("actionDeliveryOrdinalMask", out JsonElement ordinals)

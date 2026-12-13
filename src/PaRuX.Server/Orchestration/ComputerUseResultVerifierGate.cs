@@ -54,7 +54,7 @@ internal static class ComputerUseResultVerifierGate
                 || !ReadInt(receipt, "actionsAttempted", 0, 100, out int attempted)
                 || !ReadInt(receipt, "actionsDelivered", 0, 100, out int delivered)
                 || !ReadInt(receipt, "uiAssertionsPassed", 0, 100, out int passed)
-                || !ReadInt(receipt, "uiAssertionsFailed", 0, 100, out _)
+                || !ReadInt(receipt, "uiAssertionsFailed", 0, 100, out int failed)
                 || !ReadInt(receipt, "finalReadbackChecks", 0, 100, out int checks)
                 || !ReadInt(receipt, "finalReadbackFailures", 0, 100, out int failures)
                 || !ReadInt(receipt, "stepsTaken", 0, 15, out int receiptSteps))
@@ -102,7 +102,7 @@ internal static class ComputerUseResultVerifierGate
                 return Reject("Computer Use receipt counters or native readback flags disagree.");
 
             if (required && (!workerSatisfied || !workerReadback
-                || passed == 0 || checks == failures))
+                || passed == 0 || passed + failed > attempted || checks == failures))
                 return Reject("GUI test has no consistent fresh exact-control verification.");
             if (!required && (workerSatisfied || workerReadback))
                 return Reject("Ordinary Computer Use result falsely claims GUI test evidence.");

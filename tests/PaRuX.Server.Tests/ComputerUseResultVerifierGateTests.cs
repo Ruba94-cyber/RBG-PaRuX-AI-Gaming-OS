@@ -47,6 +47,16 @@ public sealed class ComputerUseResultVerifierGateTests
         });
     }
 
+    [Theory]
+    [InlineData(2, true)]
+    [InlineData(3, true)]
+    [InlineData(4, false)]
+    public void Gui_handoff_accounts_for_successful_and_failed_assertions_together(int failed, bool allowed)
+    {
+        string json = Alter(Fixture(), "uiAssertionsFailed", failed);
+        Assert.Equal(allowed, ComputerUseResultVerifierGate.Evaluate("computer-use", GuiGoal, json).Allowed);
+    }
+
     private static string Alter(string baseJson, string member, JsonNode? value, bool nested = true)
     {
         var json = JsonNode.Parse(baseJson)!.AsObject();

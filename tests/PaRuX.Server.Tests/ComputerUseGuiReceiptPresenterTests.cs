@@ -217,6 +217,16 @@ public sealed class ComputerUseGuiReceiptPresenterTests
         Assert.Null(ComputerUseGuiReceiptPresenter.BuildLine("computer-use", changed, AgentTaskStatus.Completed, "pass"));
     }
 
+    [Theory]
+    [InlineData(2, true)]
+    [InlineData(3, true)]
+    [InlineData(4, false)]
+    public void Gui_ready_history_accounts_for_successful_and_failed_assertions_together(int failed, bool visible)
+    {
+        string json = Receipt().Replace("\"uiAssertionsFailed\":1", $"\"uiAssertionsFailed\":{failed}");
+        Assert.Equal(visible, ComputerUseGuiReceiptPresenter.BuildLine("computer-use", json) is not null);
+    }
+
     [Fact]
     public void An_unverified_receipt_can_explain_all_final_readbacks_failed()
     {
