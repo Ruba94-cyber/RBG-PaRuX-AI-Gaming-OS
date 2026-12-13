@@ -13,11 +13,7 @@ internal static class RuntimeHardwareAdvisorPresenter
     {
         string T(string en, string it) => italian ? it : en;
         var culture = CultureInfo.GetCultureInfo(italian ? "it-IT" : "en-US");
-        if (hardware is not { GpuInventoryAvailable: true, GpuInventorySource: "dxgi",
-                GpuAdapters: { Count: <= 64 } adapters } || !string.IsNullOrEmpty(hardware.GpuInventoryError)
-            || adapters.Any(adapter => adapter is null || adapter.Index < 0 || adapter.DedicatedVideoMemoryBytes < 0
-                || adapter.DedicatedSystemMemoryBytes < 0 || adapter.SharedSystemMemoryBytes < 0)
-            || adapters.Select(adapter => adapter.Index).Distinct().Count() != adapters.Count)
+        if (CompleteInventory(hardware) is not { } adapters)
             return T("Complete physical GPU inventory unavailable.", "Inventario completo delle GPU fisiche non disponibile.");
 
         GpuAdapterStatus[] physical = adapters.Where(adapter => !adapter.IsSoftware).ToArray();
@@ -50,6 +46,20 @@ internal static class RuntimeHardwareAdvisorPresenter
         return string.Join("\n", lines);
     }
 
+    // The capacity details and advice must agree on whether the same
+    // snapshot is a complete, usable Windows inventory.
+    private static IReadOnlyList<GpuAdapterStatus>? CompleteInventory(RuntimeManagerHardwareStatus? hardware)
+    {
+        if (hardware is not { GpuInventoryAvailable: true, GpuInventorySource: "dxgi",
+                GpuAdapters: { Count: <= 64 } adapters } || !string.IsNullOrEmpty(hardware.GpuInventoryError)
+            || adapters.Any(adapter => adapter is null || adapter.Index < 0 || adapter.DedicatedVideoMemoryBytes < 0
+                || adapter.DedicatedSystemMemoryBytes < 0 || adapter.SharedSystemMemoryBytes < 0)
+            || adapters.Select(adapter => adapter.Index).Distinct().Count() != adapters.Count)
+            return null;
+
+        return adapters;
+    }
+
     internal static string Build(RuntimeManagerHardwareStatus hardware, RuntimePerformanceProfileSelection? savedBenchmark, bool italian)
     {
         string T(string en, string it) => italian ? it : en;
@@ -57,11 +67,9 @@ internal static class RuntimeHardwareAdvisorPresenter
         var recommendations = new List<string>();
 
         RuntimeAcceleratorProfile? accelerator = hardware.AcceleratorProfile;
-        bool inventoryComplete = hardware.GpuInventoryAvailable
-            && string.IsNullOrEmpty(hardware.GpuInventoryError)
-            && hardware.GpuAdapters is { } adapters && adapters.All(adapter => adapter is not null);
-        bool inventoryHasPhysicalGpu = inventoryComplete
-            && hardware.GpuAdapters.Any(adapter => !adapter.IsSoftware);
+        var inventory = CompleteInventory(hardware);
+        bool inventoryComplete = inventory is not null;
+        bool inventoryHasPhysicalGpu = inventory?.Any(adapter => !adapter.IsSoftware) == true;
         bool legacyProbeEvidence = hardware.VramTotalMib > 0
             || string.Equals(accelerator?.Vendor, "nvidia-legacy", StringComparison.OrdinalIgnoreCase);
         bool inventoryConflict = inventoryComplete && !inventoryHasPhysicalGpu
@@ -120,7 +128,7 @@ internal static class RuntimeHardwareAdvisorPresenter
         }
 
         else if (backend != null && accelerator is { SharedMemoryPrimary: false, DedicatedVideoMemoryBytes: > 0 }
-            && hardware.GpuAdapters.Any(adapter => !adapter.IsSoftware && adapter.DedicatedVideoMemoryBytes > 0))
+            && inventory?.Any(adapter => !adapter.IsSoftware && adapter.DedicatedVideoMemoryBytes > 0) == true)
             recommendations.Add(T("Memory: dedicated VRAM usage is unavailable for this sample. That is not a measured zero or evidence of the active inference adapter.",
                 "Memoria: l’utilizzo della VRAM dedicata non è disponibile per questo campione. Non equivale a zero misurato e non identifica l’adattatore attivo."));
 

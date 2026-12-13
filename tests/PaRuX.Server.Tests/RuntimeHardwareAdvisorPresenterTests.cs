@@ -38,6 +38,53 @@ public sealed class RuntimeHardwareAdvisorPresenterTests
     }
 
     [Theory]
+    [InlineData("non-dxgi")]
+    [InlineData("missing-source")]
+    [InlineData("duplicate")]
+    [InlineData("negative-index")]
+    [InlineData("negative-dedicated")]
+    [InlineData("negative-shared")]
+    [InlineData("negative-system")]
+    [InlineData("over-limit")]
+    public void Rejected_capacity_inventory_cannot_recommend_text_backend_or_tuning(string fault)
+    {
+        var hardware = NvidiaHardware();
+        hardware.AcceleratorProfile!.Vendor = "amd";
+        hardware.AcceleratorProfile.Backend = "text-vulkan";
+        hardware.VramTotalMib = 0;
+        hardware.GpuAdapters = [new() { Index = 4, VendorId = 0x1002, DedicatedVideoMemoryBytes = 8L << 30 }];
+        switch (fault)
+        {
+            case "non-dxgi": hardware.GpuInventorySource = "runtime-fallback"; break;
+            case "missing-source": hardware.GpuInventorySource = "unavailable"; break;
+            case "duplicate": hardware.GpuAdapters.Add(new() { Index = 4, VendorId = 0x8086 }); break;
+            case "negative-index": hardware.GpuAdapters[0].Index = -1; break;
+            case "negative-dedicated": hardware.GpuAdapters[0].DedicatedVideoMemoryBytes = -1; break;
+            case "negative-shared": hardware.GpuAdapters[0].SharedSystemMemoryBytes = -1; break;
+            case "negative-system": hardware.GpuAdapters[0].DedicatedSystemMemoryBytes = -1; break;
+            case "over-limit": hardware.GpuAdapters = Enumerable.Range(0, 65).Select(i => new GpuAdapterStatus { Index = i }).ToList(); break;
+        }
+        hardware.DedicatedVramUsage = new(0, "windows-system-dedicated-usage");
+        var historical = new RuntimePerformanceProfileSelection
+        {
+            DecodeTokensPerSecond = 24.4, TimeToFirstTokenMilliseconds = 1560,
+            Profile = new() { SpeculativeType = "none" }
+        };
+
+        Assert.Contains("inventory unavailable", RuntimeHardwareAdvisorPresenter.BuildPhysicalInventory(hardware, italian: false));
+        string en = RuntimeHardwareAdvisorPresenter.Build(hardware, historical, italian: false);
+        string it = RuntimeHardwareAdvisorPresenter.Build(hardware, null, italian: true);
+        Assert.Contains("GPU inventory is unavailable", en);
+        Assert.DoesNotContain("Vulkan is eligible", en);
+        Assert.DoesNotContain("Speculative decoding", en);
+        Assert.DoesNotContain("Re-run optimization", en);
+        Assert.DoesNotContain("Ottimizza per questo PC", it);
+        Assert.Contains("saved benchmark matched by model path", en);
+        Assert.Contains("0 MiB of dedicated VRAM in use across one graphics adapter", en);
+        Assert.Contains("does not identify its active adapter", en);
+    }
+
+    [Theory]
     [InlineData("unavailable")]
     [InlineData("fallback")]
     [InlineData("failed")]
@@ -108,7 +155,7 @@ public sealed class RuntimeHardwareAdvisorPresenterTests
     {
         var hardware = new RuntimeManagerHardwareStatus
         {
-            GpuInventoryAvailable = true,
+            GpuInventoryAvailable = true, GpuInventorySource = "dxgi",
             GpuAdapters = [new GpuAdapterStatus { IsSoftware = false }],
             AcceleratorProfile = new RuntimeAcceleratorProfile
             {
@@ -136,7 +183,7 @@ public sealed class RuntimeHardwareAdvisorPresenterTests
     {
         var hardware = new RuntimeManagerHardwareStatus
         {
-            GpuInventoryAvailable = available,
+            GpuInventoryAvailable = available, GpuInventorySource = "dxgi",
             GpuLargestDedicatedVideoMemoryBytes = 16L * 1024 * 1024 * 1024,
             GpuAdapters = [new GpuAdapterStatus { IsSoftware = true, DedicatedVideoMemoryBytes = 16L * 1024 * 1024 * 1024 }]
         };
@@ -153,7 +200,7 @@ public sealed class RuntimeHardwareAdvisorPresenterTests
     {
         var hardware = new RuntimeManagerHardwareStatus
         {
-            GpuInventoryAvailable = true,
+            GpuInventoryAvailable = true, GpuInventorySource = "dxgi",
             GpuAdapters = [new GpuAdapterStatus { VendorId = 0x1002 }]
         };
 
@@ -213,7 +260,7 @@ public sealed class RuntimeHardwareAdvisorPresenterTests
     {
         var hardware = new RuntimeManagerHardwareStatus
         {
-            GpuInventoryAvailable = available,
+            GpuInventoryAvailable = available, GpuInventorySource = "dxgi",
             GpuInventoryError = hasError ? "enumeration-incomplete" : null,
             GpuAdapters = [new GpuAdapterStatus { VendorId = vendor == "amd" ? 0x1002u : 0x8086u }],
             AcceleratorProfile = new()
@@ -327,7 +374,7 @@ public sealed class RuntimeHardwareAdvisorPresenterTests
         const long dedicated = 8L * 1024 * 1024 * 1024;
         var hardware = new RuntimeManagerHardwareStatus
         {
-            GpuInventoryAvailable = evidence != "incomplete",
+            GpuInventoryAvailable = evidence != "incomplete", GpuInventorySource = "dxgi",
             GpuAdapters = [new GpuAdapterStatus { VendorId = (uint)vendorId, DedicatedVideoMemoryBytes = dedicated }],
             AcceleratorProfile = new RuntimeAcceleratorProfile
             {
@@ -432,7 +479,7 @@ public sealed class RuntimeHardwareAdvisorPresenterTests
 
     private static RuntimeManagerHardwareStatus NvidiaHardware() => new()
     {
-        GpuInventoryAvailable = true,
+        GpuInventoryAvailable = true, GpuInventorySource = "dxgi",
         GpuAdapters = [new GpuAdapterStatus { VendorId = 0x10de }],
         VramTotalMib = 8192,
         AcceleratorProfile = new RuntimeAcceleratorProfile
