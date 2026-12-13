@@ -201,6 +201,51 @@ public sealed class WindowsMlCancellationDrainTests
         Assert.Equal(new[] { false, false }, observed);
     }
 
+    [Theory]
+    [InlineData("count-1", true)]
+    [InlineData("foreign", false)]
+    [InlineData("COUNT-1", false)]
+    public async Task Parsed_exact_count_terminal_still_requires_the_ordinal_request_id(string wireId, bool expected)
+    {
+        var events = Channel.CreateUnbounded<WindowsMlGenAiWorkerEvent>();
+        var observations = new List<bool>();
+        WindowsMlGenAiWorkerEvent parsed = WindowsMlGenAiProtocol.ParseWorkerEvent(
+            $$"""{"apiVersion":4,"id":"{{wireId}}","type":"prompt_count","promptTokens":16,"error":null}""",
+            allowOptionalCompletionUsage: true);
+        Assert.True(events.Writer.TryWrite(parsed));
+        if (expected)
+        {
+            Assert.Equal(16, await WindowsMlGenAiLocalInferenceEngine.ReadFlushedPromptCountAsync(
+                "count-1", events.Reader, observations.Add, CancellationToken.None));
+            Assert.False(Assert.Single(observations));
+        }
+        else
+        {
+            await Assert.ThrowsAsync<InvalidDataException>(() => WindowsMlGenAiLocalInferenceEngine.ReadFlushedPromptCountAsync(
+                "count-1", events.Reader, observations.Add, CancellationToken.None));
+            Assert.Empty(observations);
+        }
+    }
+
+    [Fact]
+    public async Task Rejected_count_terminal_cannot_mark_cancelled_count_synchronized()
+    {
+        var events = Channel.CreateUnbounded<WindowsMlGenAiWorkerEvent>();
+        var observations = new List<bool>();
+        Assert.Throws<InvalidDataException>(() => events.Writer.TryWrite(WindowsMlGenAiProtocol.ParseWorkerEvent(
+            """{"apiVersion":4,"id":"count-1","type":"prompt_count","promptTokens":8,"promptTokens":16}""",
+            allowOptionalCompletionUsage: true)));
+        events.Writer.Complete(new IOException("synthetic invalid event"));
+        using var caller = new CancellationTokenSource();
+        caller.Cancel();
+
+        var failure = await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            WindowsMlGenAiLocalInferenceEngine.ReadFlushedPromptCountAsync(
+                "count-1", events.Reader, observations.Add, caller.Token));
+        Assert.Equal(caller.Token, failure.CancellationToken);
+        Assert.Empty(observations);
+    }
+
     private sealed class CancelOnRead(WindowsMlGenAiWorkerEvent terminal, CancellationTokenSource caller)
         : ChannelReader<WindowsMlGenAiWorkerEvent>
     {

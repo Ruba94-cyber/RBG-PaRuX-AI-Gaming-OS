@@ -227,6 +227,8 @@ internal static class WindowsMlGenAiProtocol
         return providerVersion.Length > 0 && providerSha.Length > 0;
     }
 
+    private static readonly string[] PromptCountFields = ["apiVersion", "id", "type", "promptTokens", "error"];
+
     public static WindowsMlGenAiWorkerEvent ParseWorkerEvent(string line, bool allowOptionalCompletionUsage = false)
     {
         if (string.IsNullOrWhiteSpace(line))
@@ -238,7 +240,17 @@ internal static class WindowsMlGenAiProtocol
             JsonElement root = document.RootElement;
             evt = root.Deserialize<WindowsMlGenAiWorkerEvent>(JsonOptions)
                 ?? throw new InvalidDataException("Windows ML GenAI worker returned an empty event.");
-            ReadCounters(root, evt, allowOptionalCompletionUsage);
+            // Count terminals are strict. A count shadowed by a duplicate error
+            // type also cannot claim that the count channel drained normally.
+            // Leave ordinary generation deltas on their existing parsing path.
+            if (string.Equals(evt.Type, "prompt_count", StringComparison.OrdinalIgnoreCase)
+                || (evt.Type == "error" && root.EnumerateObject().Any(property =>
+                    string.Equals(property.Name, "type", StringComparison.OrdinalIgnoreCase)
+                    && property.Value.ValueKind == JsonValueKind.String
+                    && string.Equals(property.Value.GetString(), "prompt_count", StringComparison.OrdinalIgnoreCase))))
+                evt.PromptTokens = ReadExactPromptCount(root);
+            else
+                ReadCounters(root, evt, allowOptionalCompletionUsage);
         }
         catch (JsonException ex)
         {
@@ -258,11 +270,38 @@ internal static class WindowsMlGenAiProtocol
         return evt;
     }
 
+    private static int ReadExactPromptCount(JsonElement root)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (JsonProperty property in root.EnumerateObject())
+        {
+            foreach (string field in PromptCountFields)
+            {
+                if (!string.Equals(property.Name, field, StringComparison.OrdinalIgnoreCase)) continue;
+                if (property.Name != field || !seen.Add(field))
+                    throw new InvalidDataException("Windows ML GenAI prompt_count event has ambiguous evidence fields.");
+                break;
+            }
+        }
+
+        // The worker writes error:null on a successful count. An omitted error is
+        // also unambiguous. A reported error cannot coexist with an exact count.
+        if (!TryReadExactCounter(root, "apiVersion", out int version) || version != WorkerApiVersion
+            || !root.TryGetProperty("type", out JsonElement type) || type.ValueKind != JsonValueKind.String
+            || type.GetString() != "prompt_count"
+            || !root.TryGetProperty("id", out JsonElement id) || id.ValueKind != JsonValueKind.String
+            || string.IsNullOrWhiteSpace(id.GetString())
+            || !TryReadExactCounter(root, "promptTokens", out int count) || count <= 0
+            || (root.TryGetProperty("error", out JsonElement error) && error.ValueKind != JsonValueKind.Null))
+            throw new InvalidDataException("Windows ML GenAI prompt_count event has no exact request-bound count.");
+        return count;
+    }
+
     private static void ReadCounters(JsonElement root, WindowsMlGenAiWorkerEvent evt, bool allowOptionalCompletionUsage)
     {
         if (evt.Type != "done" || !allowOptionalCompletionUsage)
         {
-            // Keep strict legacy benchmark, cancellation and prompt-count parsing. Only Chat
+            // Keep legacy benchmark and cancellation parsing here. Only Chat
             // treats accounting on a completion marker as optional evidence.
             foreach (JsonProperty property in root.EnumerateObject())
             {

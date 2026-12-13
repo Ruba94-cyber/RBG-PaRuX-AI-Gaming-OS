@@ -122,6 +122,58 @@ public sealed class WindowsMlGenAiProtocolTests : IDisposable
     }
 
     [Theory]
+    [InlineData("\"apiVersion\":4,\"id\":\"count-1\",\"type\":\"prompt_count\",\"promptTokens\":9,\"error\":null")]
+    [InlineData("\"type\":\"prompt_count\",\"promptTokens\":9,\"id\":\"count-1\",\"generatedTokens\":0,\"apiVersion\":4")]
+    public void Prompt_count_admits_one_exact_canonical_count_with_or_without_optional_worker_fields(string fields)
+    {
+        WindowsMlGenAiWorkerEvent evt = WindowsMlGenAiProtocol.ParseWorkerEvent("{" + fields + "}",
+            allowOptionalCompletionUsage: true);
+        Assert.Equal("count-1", evt.Id);
+        Assert.Equal("prompt_count", evt.Type);
+        Assert.Equal(9, evt.PromptTokens);
+    }
+
+    [Theory]
+    [InlineData("\"promptTokens\":9,\"promptTokens\":9")]
+    [InlineData("\"promptTokens\":8,\"promptTokens\":9")]
+    [InlineData("\"PromptTokens\":9")]
+    [InlineData("\"PromptTokens\":8,\"promptTokens\":9")]
+    [InlineData("\"promptTokens\":8,\"prompt\\u0054okens\":9")]
+    [InlineData("\"promptTokens\":\"9\"")]
+    [InlineData("\"promptTokens\":9.0")]
+    [InlineData("\"promptTokens\":0")]
+    [InlineData("\"promptTokens\":-1")]
+    [InlineData("\"promptTokens\":2147483648")]
+    [InlineData("\"promptTokens\":null")]
+    [InlineData("\"generatedTokens\":9")]
+    [InlineData("\"promptTokens\":9,\"error\":\"synthetic failure\"")]
+    [InlineData("\"promptTokens\":9,\"error\":\"\" ")]
+    [InlineData("\"promptTokens\":9,\"Error\":null")]
+    [InlineData("\"promptTokens\":9,\"error\":\"synthetic failure\",\"error\":null")]
+    public void Prompt_count_never_admits_ambiguous_malformed_or_error_bearing_usage(string fields)
+    {
+        string json = """{"apiVersion":4,"id":"count-1","type":"prompt_count",""" + fields + "}";
+        Assert.Throws<InvalidDataException>(() =>
+            WindowsMlGenAiProtocol.ParseWorkerEvent(json, allowOptionalCompletionUsage: true));
+    }
+
+    [Theory]
+    [InlineData("""{"apiVersion":"4","id":"count-1","type":"prompt_count","promptTokens":9}""")]
+    [InlineData("""{"ApiVersion":4,"id":"count-1","type":"prompt_count","promptTokens":9}""")]
+    [InlineData("""{"apiVersion":3,"apiVersion":4,"id":"count-1","type":"prompt_count","promptTokens":9}""")]
+    [InlineData("""{"apiVersion":4,"Id":"count-1","type":"prompt_count","promptTokens":9}""")]
+    [InlineData("""{"apiVersion":4,"id":"foreign","id":"count-1","type":"prompt_count","promptTokens":9}""")]
+    [InlineData("""{"apiVersion":4,"id":"count-1","Type":"prompt_count","promptTokens":9}""")]
+    [InlineData("""{"apiVersion":4,"id":"count-1","type":"PROMPT_COUNT","promptTokens":9}""")]
+    [InlineData("""{"apiVersion":4,"id":"count-1","type":"error","type":"prompt_count","promptTokens":9}""")]
+    [InlineData("""{"apiVersion":4,"id":"count-1","type":"prompt_count","type":"error","promptTokens":9}""")]
+    public void Prompt_count_cannot_borrow_a_rewritten_worker_identity_or_terminal(string json)
+    {
+        Assert.Throws<InvalidDataException>(() =>
+            WindowsMlGenAiProtocol.ParseWorkerEvent(json, allowOptionalCompletionUsage: true));
+    }
+
+    [Theory]
     [InlineData(0)]
     [InlineData(32)]
     public void Exact_completion_counts_require_the_same_request_and_fit_its_limit(int generated)
