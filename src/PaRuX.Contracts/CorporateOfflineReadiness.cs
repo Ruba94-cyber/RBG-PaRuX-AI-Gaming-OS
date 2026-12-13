@@ -2,6 +2,8 @@ using System.Text;
 
 namespace PaRuX.Contracts;
 
+internal enum LegacyStarterInventory { Ordinary, LimitExceeded, AmbiguousNames }
+
 /// <summary>
 /// Cheap, offline, read-only packaging preflight for Corporate Lite. This is intentionally
 /// NOT a native llama.cpp / ONNX load or a proof of RAG quality. Never scans user documents,
@@ -16,6 +18,8 @@ public sealed record CorporateOfflineReadiness(
     public bool PinnedChatModelUnavailable { get; init; }
     public bool StarterModelLocationUnconfirmed { get; init; }
     public CorporateCpuBundleState? CpuBundleState { get; init; }
+    internal LegacyStarterInventory LegacyChatInventory { get; init; }
+    internal const int MaximumLegacyStarterCandidates = 512;
 
     public bool HasChatAssets => CpuRuntimePresent && ChatModelPresent;
     public bool HasDocumentAssets => HasChatAssets && (EmbeddingPresent || MultilingualEmbeddingPresent);
@@ -63,7 +67,24 @@ public sealed record CorporateOfflineReadiness(
             chatGuidance = italian
                 ? " Non è stato possibile verificare la cartella dei modelli del pacchetto. Ripristina il pacchetto autorizzato in una cartella accessibile non reindirizzata."
                 : " The packaged model folder could not be verified. Restore the approved package in an accessible, non-redirected folder.";
-        string chatModelState = StarterModelLocationUnconfirmed
+        if (LegacyChatInventory != LegacyStarterInventory.Ordinary)
+        {
+            chatGuidance = (LegacyChatInventory, italian) switch
+            {
+                (LegacyStarterInventory.LimitExceeded, true) =>
+                    " La cartella contiene troppi candidati GGUF per una scelta automatica. Nel catalogo modelli scegli esplicitamente un GGUF locale approvato.",
+                (LegacyStarterInventory.LimitExceeded, false) =>
+                    " There are too many GGUF candidates for automatic selection. In Model Hub, explicitly choose an approved local GGUF.",
+                (_, true) =>
+                    " Non è stato possibile scegliere automaticamente per la presenza di nomi di file equivalenti in Windows. Nel catalogo modelli scegli esplicitamente un GGUF locale approvato.",
+                _ =>
+                    " Automatic selection could not be verified because file names collide on Windows. In Model Hub, explicitly choose an approved local GGUF."
+            };
+            if (!CpuRuntimePresent && (CpuBundleState is null or CorporateCpuBundleState.Missing))
+                chatGuidance += italian ? " Ripristina anche il motore CPU dal pacchetto autorizzato."
+                    : " Also restore the CPU engine from the approved package.";
+        }
+        string chatModelState = StarterModelLocationUnconfirmed || LegacyChatInventory != LegacyStarterInventory.Ordinary
             ? (italian ? "NON CONFERMATO" : "UNCONFIRMED")
             : Mark(ChatModelPresent, italian);
         string cpuState = CpuBundleState switch
@@ -122,9 +143,8 @@ public sealed record CorporateOfflineReadiness(
             };
         }
 
-        var (candidate, pinnedUnavailable, modelLocationUnconfirmed) =
-            ObserveChatModelCandidate(Path.Combine(dataRoot, "models"));
-        string? selected = Path.GetFileName(candidate);
+        StarterCandidate chat = ObserveChatModelCandidate(Path.Combine(dataRoot, "models"));
+        string? selected = Path.GetFileName(chat.Candidate);
 
         var cpu = BundledCpuRuntimeSelection.ObserveCorporate(
             Path.Combine(dataRoot, "LocalAI", "runtime"), "llama-server.exe");
@@ -139,8 +159,9 @@ public sealed record CorporateOfflineReadiness(
             ("model.onnx", 100_000), ("tokenizer.json", 1_000));
         return new(cpu.Directory != null, selected != null, embeddings, reranker, selected, e5Present, mmarcoPresent)
         {
-            PinnedChatModelUnavailable = pinnedUnavailable,
-            StarterModelLocationUnconfirmed = modelLocationUnconfirmed,
+            PinnedChatModelUnavailable = chat.PinnedUnavailable,
+            StarterModelLocationUnconfirmed = chat.LocationUnconfirmed,
+            LegacyChatInventory = chat.LegacyInventory,
             CpuBundleState = cpu.State
         };
     }
@@ -182,12 +203,16 @@ public sealed record CorporateOfflineReadiness(
     /// Only the established unpinned legacy search skips incomplete candidates.</summary>
     public static (string? Candidate, bool PinnedUnavailable) FindChatModelCandidate(string modelsDirectory)
     {
-        var (candidate, pinnedUnavailable, _) = ObserveChatModelCandidate(modelsDirectory);
-        return (candidate, pinnedUnavailable);
+        StarterCandidate result = ObserveChatModelCandidate(modelsDirectory);
+        return (result.Candidate, result.PinnedUnavailable);
     }
 
-    internal static (string? Candidate, bool PinnedUnavailable, bool LocationUnconfirmed)
-        ObserveChatModelCandidate(string modelsDirectory, Func<string, FileAttributes>? readAttributes = null)
+    internal readonly record struct StarterCandidate(string? Candidate, bool PinnedUnavailable, bool LocationUnconfirmed,
+        LegacyStarterInventory LegacyInventory = LegacyStarterInventory.Ordinary);
+
+    internal static StarterCandidate ObserveChatModelCandidate(string modelsDirectory,
+        Func<string, FileAttributes>? readAttributes = null,
+        Func<string, IEnumerable<string>>? enumerateLegacy = null)
     {
         readAttributes ??= File.GetAttributes;
         try
@@ -195,26 +220,43 @@ public sealed record CorporateOfflineReadiness(
             modelsDirectory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(modelsDirectory));
             var location = CorporatePackagePathObservation.InspectDirectoryChain(modelsDirectory, readAttributes);
             if (location != DirectoryObservation.Ordinary)
-                return (null, false, location == DirectoryObservation.Unconfirmed);
+                return new(null, false, location == DirectoryObservation.Unconfirmed);
 
             string marker = Path.Combine(modelsDirectory, ".corporate-default-model");
             var (present, name) = ReadStarterMarker(marker, readAttributes);
             if (present)
             {
-                if (!SafeGgufName(name)) return (null, true, false);
+                if (!SafeGgufName(name)) return new(null, true, false);
                 string pinned = Path.Combine(modelsDirectory, name!);
-                return PlausibleGguf(pinned, readAttributes) ? (pinned, false, false) : (null, true, false);
+                return PlausibleGguf(pinned, readAttributes) ? new(pinned, false, false) : new(null, true, false);
             }
 
-            return (Directory.EnumerateFiles(modelsDirectory, "*.gguf", SearchOption.TopDirectoryOnly)
-                .Where(path => SafeGgufName(Path.GetFileName(path)))
+            IEnumerable<string> legacy = enumerateLegacy is null
+                ? Directory.EnumerateFiles(modelsDirectory, "*.gguf", SearchOption.TopDirectoryOnly)
+                : enumerateLegacy(modelsDirectory);
+            string[] candidates = legacy.Take(MaximumLegacyStarterCandidates + 1).ToArray();
+            if (candidates.Length > MaximumLegacyStarterCandidates)
+                return new(null, false, false, LegacyStarterInventory.LimitExceeded);
+
+            // Apply Windows filename equivalence to the observed names. A
+            // competing case spelling is not another automatic model choice.
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var ambiguous = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string path in candidates)
+            {
+                string leaf = Path.GetFileName(path);
+                if (SafeGgufName(leaf) && !seen.Add(leaf)) ambiguous.Add(leaf);
+            }
+            string? winner = candidates.Where(path =>
+                    SafeGgufName(Path.GetFileName(path)) && !ambiguous.Contains(Path.GetFileName(path)))
                 .OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
-                .ThenBy(path => path, StringComparer.Ordinal)
-                .FirstOrDefault(path => PlausibleGguf(path, readAttributes)), false, false);
+                .FirstOrDefault(path => PlausibleGguf(path, readAttributes));
+            return new(winner, false, false, winner is null && ambiguous.Count != 0
+                ? LegacyStarterInventory.AmbiguousNames : LegacyStarterInventory.Ordinary);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
-            return (null, false, true);
+            return new(null, false, true);
         }
     }
 
