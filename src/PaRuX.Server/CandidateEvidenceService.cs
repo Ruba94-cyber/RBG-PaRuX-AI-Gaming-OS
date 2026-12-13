@@ -712,7 +712,7 @@ internal sealed partial class CandidateEvidenceService
         return result with { DecodeSpeed = ReadCurrentComparisonDecodeSpeed(result, cancellationToken) };
     }
 
-    /// <summary>One read-only ledger observation after the caller's last asynchronous fence.
+    /// <summary>One read-only metadata and ledger observation after the caller's last asynchronous fence.
     /// This does not rehash either model, rerun a benchmark or change the policy disposition.</summary>
     internal CandidateDecodeSpeedComparison? ReadCurrentComparisonDecodeSpeed(
         CandidateUtilityComparisonResult result, CancellationToken cancellationToken)
@@ -726,12 +726,18 @@ internal sealed partial class CandidateEvidenceService
             cancellationToken.ThrowIfCancellationRequested();
             DateTime now = _utcNow();
             return now.Kind == DateTimeKind.Utc && now >= observation.VerifiedUtc.UtcDateTime
+                && IsCurrentDecodeSubject(expected.Challenger) && IsCurrentDecodeSubject(expected.Incumbent)
                 && CaptureDecodeLedgerDigest(expected, _ledger.Load()) == expected.ScopeDigest ? observation : null;
         }
-        catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException
+            or InvalidOperationException or ArgumentException or NotSupportedException)
         { return null; }
         finally { Monitor.Exit(CandidateEvidenceMetadataGate.SyncRoot); }
     }
+
+    private bool IsCurrentDecodeSubject(CandidateEvidenceIdentity identity)
+        => IsManagedFilePathCurrent(identity.ManagedFileName, identity.SizeBytes)
+            && IsProvenanceSnapshotCurrent(identity) && HasVerifiedPublisherPin(identity);
 
     private static string? CaptureDecodeLedgerDigest(CandidateDecodeLedgerWitness witness, CandidateEvidenceLedger ledger)
     {
@@ -1255,10 +1261,7 @@ internal sealed partial class CandidateEvidenceService
                     string.Empty);
                 string? measuredLedger = CaptureDecodeLedgerDigest(witness, ledger);
                 if (cancellationToken.IsCancellationRequested
-                    || !IsManagedFilePathCurrent(candidate.ManagedFileName, candidate.SizeBytes)
-                    || !IsManagedFilePathCurrent(reference.ManagedFileName, reference.SizeBytes)
-                    || !IsProvenanceSnapshotCurrent(candidate) || !IsProvenanceSnapshotCurrent(reference)
-                    || !HasVerifiedPublisherPin(candidate) || !HasVerifiedPublisherPin(reference)
+                    || !IsCurrentDecodeSubject(candidate) || !IsCurrentDecodeSubject(reference)
                     || measuredLedger is null || measuredLedger != CaptureDecodeLedgerDigest(witness, _ledger.Load()))
                     return comparison with { DecodeSpeed = null };
                 // Keep the entire observation interval ordered, even if a clock adjustment

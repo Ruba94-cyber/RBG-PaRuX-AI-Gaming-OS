@@ -542,6 +542,11 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
     [InlineData(true, true, true, false, true, 0, "active-read-other-hardware")]
     [InlineData(true, true, true, false, true, 0, "response-matching-failure")]
     [InlineData(true, true, true, false, true, 0, "response-other-hardware")]
+    [InlineData(true, true, true, false, true, 0, "active-read-incumbent-pin")]
+    [InlineData(true, true, true, false, true, 0, "response-incumbent-pin")]
+    [InlineData(true, true, true, false, true, 0, "response-challenger-pin")]
+    [InlineData(true, true, true, false, true, 0, "response-incumbent-length")]
+    [InlineData(true, true, true, false, true, 0, "response-other-pin")]
     public async Task ActiveDecodeComparisonRequiresTwoPublisherPinsAndCurrentScope(
         bool pinIncumbent, bool commonScope, bool expectedIncumbent, bool futureQuality, bool expectedIdentity, int rollbackMilliseconds, string lateWrite)
     {
@@ -578,8 +583,26 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
         if (rollbackMilliseconds > 0)
             _readObservationClock = () => ++clockReads == 1 ? Now : Now.AddMilliseconds(-rollbackMilliseconds);
 
-        void AppendLaterFailedAttempt()
+        void ChangeAfterComparison()
         {
+            if (lateWrite.EndsWith("-pin", StringComparison.Ordinal))
+            {
+                string key = lateWrite switch
+                {
+                    "response-other-pin" => AddComparisonCandidate("org/third", "third.gguf").Key,
+                    "response-challenger-pin" => challenger.CandidateKey,
+                    _ => incumbent.CandidateKey
+                };
+                ModelDiscoveryCatalog catalog = _catalog.Load();
+                catalog.Candidates.Single(item => item.Key == key).DeclaredSha256 = new string('0', 64);
+                _catalog.Save(catalog);
+                return;
+            }
+            if (lateWrite == "response-incumbent-length")
+            {
+                File.AppendAllText(Path.Combine(_models, incumbent.ManagedFileName), "changed length");
+                return;
+            }
             if (lateWrite == "active-read-matching-quality")
             {
                 CandidateQualityEvidence attempt = GeneralChatQuality(incumbent);
@@ -604,7 +627,7 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
         {
             OnRead = read =>
             {
-                if (read == 2 && lateWrite.StartsWith("active-read-", StringComparison.Ordinal)) AppendLaterFailedAttempt();
+                if (read == 2 && lateWrite.StartsWith("active-read-", StringComparison.Ordinal)) ChangeAfterComparison();
             }
         };
         CandidateUtilityComparisonResult result = await _service.CompareCandidateToActiveReferenceCandidateAsync(policy,
@@ -615,7 +638,7 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
             reviewedPublisherPin: new(challenger.LocalSha256, challenger.SizeBytes));
 
         if (pinIncumbent && commonScope && expectedIncumbent && !futureQuality && expectedIdentity && rollbackMilliseconds == 0
-            && lateWrite is not ("active-read-matching-failure" or "active-read-matching-quality"))
+            && lateWrite is not ("active-read-matching-failure" or "active-read-matching-quality" or "active-read-incumbent-pin"))
         {
             CandidateDecodeSpeedComparison observation = Assert.IsType<CandidateDecodeSpeedComparison>(result.DecodeSpeed);
             Assert.Equal("HigherCandidateMeasuredThroughput", observation.Order);
@@ -627,13 +650,17 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
             Assert.Null(result.DecodeSpeed);
         if (lateWrite.StartsWith("response-", StringComparison.Ordinal))
         {
-            AppendLaterFailedAttempt();
+            ChangeAfterComparison();
             CandidateDecodeSpeedComparison? published = _service.ReadCurrentComparisonDecodeSpeed(result, CancellationToken.None);
-            if (lateWrite == "response-matching-failure") Assert.Null(published);
+            if (lateWrite is "response-matching-failure" or "response-incumbent-pin" or "response-challenger-pin"
+                or "response-incumbent-length")
+                Assert.Null(published);
             else Assert.NotNull(published);
         }
         if (rollbackMilliseconds > 0) Assert.Equal(2, clockReads);
         if (!commonScope) Assert.Equal(CandidateUtilityComparisonDisposition.NoWinner, result.Disposition);
+        if (lateWrite.EndsWith("-pin", StringComparison.Ordinal) || lateWrite == "response-incumbent-length")
+            Assert.Equal(CandidateUtilityComparisonDisposition.CandidateMeetsReferenceMargin, result.Disposition);
 
         void Pin(CandidateEvidenceIdentity identity)
         {
