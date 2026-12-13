@@ -47,6 +47,37 @@ public sealed class KnowledgeExactIdentifierBalanceTests : IDisposable
         Assert.Equal(new[] { "certificate.txt", "calibration.txt" }, reversed.Select(hit => hit.FileName));
     }
 
+    [Theory]
+    [InlineData(KnowledgeSearchMode.Exact)]
+    [InlineData(KnowledgeSearchMode.Auto)]
+    public async Task Single_code_keeps_the_actual_body_match_before_browse_only_candidates(KnowledgeSearchMode mode)
+    {
+        string selected = Path.Combine(_root, "selected");
+        string outside = Path.Combine(_root, "outside");
+        Directory.CreateDirectory(selected);
+        Directory.CreateDirectory(outside);
+        using var index = new KnowledgeIndex(Path.Combine(_root, "knowledge.db"));
+        string[] scope = ["selected"];
+
+        await Write(selected, "AB-204.txt", "A filename match is not a paragraph about a code.");
+        await Write(selected, "decoys.txt", "ZAB-204 AB-204.extra AB-204-extra AB-204_tail");
+        await Write(selected, "calibration.txt", "The released transport certificate references ab-204.");
+        await Write(outside, "unrelated.txt", "AB-204 AB-204 AB-204");
+
+        Assert.Equal(3, (await index.IndexFolderAsync("selected", selected)).Indexed);
+        Assert.Equal(1, (await index.IndexFolderAsync("outside", outside)).Indexed);
+        Assert.True(index.HasFts5);
+        var best = Assert.Single(index.Search("\"AB-204\"", mode, 1, scope));
+        Assert.Equal("calibration.txt", best.FileName);
+        Assert.Equal("exact", best.Match);
+
+        var browse = index.Search("\"AB-204\"", KnowledgeSearchMode.Exact, 10, scope);
+        Assert.Equal("calibration.txt", browse[0].FileName);
+        Assert.Contains(browse, hit => hit.FileName == "decoys.txt");
+        Assert.Contains(browse, hit => hit.FileName == "AB-204.txt");
+        Assert.DoesNotContain(browse, hit => hit.FileName == "unrelated.txt");
+    }
+
     private static Task Write(string folder, string file, string text) =>
         File.WriteAllTextAsync(Path.Combine(folder, file), text);
 

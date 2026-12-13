@@ -131,17 +131,21 @@ public static class DocumentChatPlanner
         // A file-name metadata record is useful for locating a manual, but it
         // contains no verified facts or clauses. Do not send it to the model
         // as purported evidence about a contract, invoice, diagnosis or procedure.
-        hits = hits.Where(IsSourceEvidence).ToList();
+        hits = hits.Where(DocumentExactEvidence.IsPassage).ToList();
         if (hits.Count == 0) return false;
         IReadOnlyList<string> exact = KnowledgeIndex.ExactTerms(query);
-        // A comparison or multi-ID lookup must not be declared supported
-        // just because ONE of the requested codes appeared somewhere.
-        // Do not infer a missing invoice, revision, part or DID from the
-        // existence of another exact match in the same source collection.
-        if (exact.Count > 1 && exact.Any(term => !hits.Any(h =>
-                h.Match == "exact" && ContainsWholeExactTerm(h.Text, term))))
-            return false;
-        if (exact.Count > 0 && hits.Any(h => h.Match == "exact")) return true;
+        // A search label, filename, heading or similar identifier alone
+        // cannot support a fact about the requested code, even for one code.
+        if (exact.Count > 0)
+        {
+            if (exact.Count > 1 || hits.Any(h => h.Match == "exact"))
+                return exact.All(term => hits.Any(h => h.Match == "exact"
+                    && DocumentExactEvidence.ContainsWholeTerm(h.Text, term)));
+            // A lexical/semantic fallback still needs a body match for the
+            // single explicit term and the usual relevance checks below.
+            if (!hits.Any(h => DocumentExactEvidence.ContainsWholeTerm(h.Text, exact[0])))
+                return false;
+        }
         // A question about a named thing ("the Osprey server room") is not supported by passages
         // about a different named thing ("the Kestrel records vault") just because the ordinary
         // words overlap. Measured on the Corporate package: a small model then volunteers the
@@ -188,7 +192,7 @@ public static class DocumentChatPlanner
         if (lines.Length > 1 && exactTerms.Count > 0)
         {
             var matching = lines.Select(line => line.Trim())
-                .Where(line => line.Length > 0 && exactTerms.Any(term => ContainsWholeExactTerm(line, term)))
+                .Where(line => line.Length > 0 && exactTerms.Any(term => DocumentExactEvidence.ContainsWholeTerm(line, term)))
                 .ToList();
             if (matching.Count > 0 && matching.Count < lines.Count(line => line.Trim().Length > 0))
             {
@@ -197,42 +201,6 @@ public static class DocumentChatPlanner
             }
         }
         return text.Length > limit ? text[..limit] + "…" : text;
-    }
-
-    private static bool ContainsWholeExactTerm(string text, string term) =>
-        FindWholeExactTerm(text, term, 0, text.Length) >= 0;
-
-    private static int FindWholeExactTerm(string text, string term, int start, int endExclusive)
-    {
-        if (string.IsNullOrEmpty(term)) return -1;
-        int index = start;
-        while (index <= endExclusive - term.Length
-            && (index = text.IndexOf(term, index, endExclusive - index, StringComparison.OrdinalIgnoreCase)) >= 0)
-        {
-            int end = index + term.Length;
-            // Do not mistake clipping an identifier prefix/suffix for a source boundary.
-            bool leftBoundary = index == 0 || !IsExactIdentifierChar(text[index - 1]);
-            bool rightBoundary = end == text.Length || !IsExactIdentifierChar(text[end])
-                || (text[end] == '.' && (end + 1 == text.Length || !IsExactIdentifierChar(text[end + 1])));
-            if (leftBoundary && rightBoundary) return index;
-            index++;
-        }
-        return -1;
-    }
-
-    private static bool IsExactIdentifierChar(char ch) =>
-        char.IsLetterOrDigit(ch) || ch is '_' or '-' or '.';
-
-    private static bool IsSourceEvidence(KnowledgeHit hit)
-    {
-        if (!hit.Text.StartsWith("File: ", StringComparison.OrdinalIgnoreCase))
-            return true;
-        // Both the synthetic searchable file-name chunk and the extractor's
-        // metadata-only fallback can contain a seemingly important identifier
-        // in a filename. Neither proves the meaning/value of that identifier.
-        return !string.Equals(hit.Position.Heading, "file name", StringComparison.OrdinalIgnoreCase)
-            && !(hit.Text.Contains("\nType: ", StringComparison.OrdinalIgnoreCase)
-                && hit.Text.Contains("\nSize: ", StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>How far below the best passage a passage may score and still be shown to the model.</summary>
@@ -292,12 +260,17 @@ public static class DocumentChatPlanner
     {
         if (!IsSufficient(query, hits))
             return new(DocumentChatKind.NotEnoughInformation, NotEnoughInformationText, Array.Empty<string>(), Array.Empty<KnowledgeHit>());
-        hits = hits.Where(IsSourceEvidence).ToList();
+        hits = hits.Where(DocumentExactEvidence.IsPassage).ToList();
         IReadOnlyList<string> terms = KnowledgeIndex.ExactTerms(query);
         bool lookup = terms.Count > 0 && hits.Any(h => h.Match == "exact") && !NeedsReasoning(query) && IsPureLookup(query);
         if (!lookup)
+        {
+            if (terms.Count > 0)
+                hits = hits.Where(hit => hit.Match != "exact"
+                    || terms.Any(term => DocumentExactEvidence.ContainsWholeTerm(hit.Text, term))).ToList();
             return new(DocumentChatKind.NeedsModel, string.Empty,
                 hits.Select(EvidenceCitation).Distinct(StringComparer.OrdinalIgnoreCase).ToList(), hits);
+        }
 
         return PlanExactLookup(hits, terms);
     }
@@ -341,7 +314,7 @@ public static class DocumentChatPlanner
                 if (!ranges.Add((start, end))) return;
                 uint covered = 0;
                 for (int i = 0; i < terms.Count; i++)
-                    if (FindWholeExactTerm(text, terms[i], start, end) >= 0) covered |= 1U << i;
+                    if (DocumentExactEvidence.FindWholeTerm(text, terms[i], start, end) >= 0) covered |= 1U << i;
                 if (covered != 0) candidates.Add(new(hit, start, end, start > lineStart, end < lineEnd, covered));
             }
 
@@ -352,7 +325,7 @@ public static class DocumentChatPlanner
                 // within a single table passage, without expanding repeated text without bound.
                 for (int occurrence = 0; occurrence < 4; occurrence++)
                 {
-                    int at = FindWholeExactTerm(text, term, from, text.Length);
+                    int at = DocumentExactEvidence.FindWholeTerm(text, term, from, text.Length);
                     if (at < 0) break;
                     int after = at + term.Length;
                     AddWindow(at, after);

@@ -1488,6 +1488,23 @@ WHERE k.ord>0 AND (f.duplicate_of IS NULL OR NOT EXISTS (
         }
         ct.ThrowIfCancellationRequested();
         var ranked = hits.Values.OrderByDescending(h => h.Score).ToList();
+        if (terms.Count == 1)
+        {
+            // Search still shows filename, heading and similar-code matches.
+            // Promote actual cited text within the bounded FTS/scan candidate
+            // pool before the outer result limit can hide it.
+            var evidence = new List<KnowledgeHit>();
+            var related = new List<KnowledgeHit>();
+            foreach (KnowledgeHit hit in ranked)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (DocumentExactEvidence.IsPassage(hit) && DocumentExactEvidence.ContainsWholeTerm(hit.Text, terms[0]))
+                    evidence.Add(hit);
+                else
+                    related.Add(hit);
+            }
+            return evidence.Concat(related).Take(topK).ToList();
+        }
         if (terms.Count > 1 && terms.Count <= topK)
         {
             // Corpus-frequency skew must not hide the less frequent second
@@ -1499,7 +1516,8 @@ WHERE k.ord>0 AND (f.duplicate_of IS NULL OR NOT EXISTS (
             foreach (string term in terms)
             {
                 ct.ThrowIfCancellationRequested();
-                KnowledgeHit? candidate = ranked.FirstOrDefault(h => TextContainsWholeExactTerm(h.Text, term));
+                KnowledgeHit? candidate = ranked.FirstOrDefault(h => DocumentExactEvidence.IsPassage(h)
+                    && DocumentExactEvidence.ContainsWholeTerm(h.Text, term));
                 if (candidate != null && chosen.Add(candidate.ChunkId))
                     balanced.Add(candidate);
             }
@@ -1507,25 +1525,6 @@ WHERE k.ord>0 AND (f.duplicate_of IS NULL OR NOT EXISTS (
             return balanced.Take(topK).ToList();
         }
         return ranked.Take(topK).ToList();
-    }
-
-    /// <summary>Match a full code/quoted term in actual text, not a filename
-    /// or an overlapping identifier substring.</summary>
-    private static bool TextContainsWholeExactTerm(string text, string term)
-    {
-        if (string.IsNullOrWhiteSpace(term)) return false;
-        int offset = 0;
-        while ((offset = text.IndexOf(term, offset, StringComparison.OrdinalIgnoreCase)) >= 0)
-        {
-            int end = offset + term.Length;
-            static bool IdentifierChar(char ch) =>
-                char.IsLetterOrDigit(ch) || ch is '_' or '-' or '.';
-            if ((offset == 0 || !IdentifierChar(text[offset - 1]))
-                && (end == text.Length || !IdentifierChar(text[end])))
-                return true;
-            offset++;
-        }
-        return false;
     }
 
     private IReadOnlyList<KnowledgeHit> SearchLexical(string query, int topK, IReadOnlyCollection<string>? sources, string label,

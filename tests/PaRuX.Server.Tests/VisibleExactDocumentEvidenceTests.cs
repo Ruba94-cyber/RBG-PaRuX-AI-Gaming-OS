@@ -65,6 +65,30 @@ public sealed class VisibleExactDocumentEvidenceTests
         }
     }
 
+    [Theory]
+    [InlineData("exact")]
+    [InlineData("lexical")]
+    public void A_single_code_reasoning_request_requires_the_whole_code_in_passage_text(string match)
+    {
+        var decoy = Hit(1, "AB-204.txt", "Explanation for AB-204.extra: ninety-nine lamps.", match: match)
+            with { Relevance = 2 };
+        var plan = DocumentChatPlanner.Plan("Explain AB-204", [decoy]);
+        Assert.Equal(DocumentChatKind.NotEnoughInformation, plan.Kind);
+        Assert.Empty(plan.Hits);
+        Assert.Empty(plan.Citations);
+    }
+
+    [Fact]
+    public void Exact_rank_decoys_are_not_forwarded_with_a_genuine_code_for_reasoning()
+    {
+        var decoy = Hit(1, "wrong.txt", "Rule AB-204.REV: use ninety-nine lamps.");
+        var proof = Hit(2, "rules.txt", "Use twenty-four lamps for AB-204.");
+        var plan = DocumentChatPlanner.Plan("Explain AB-204", [decoy, proof]);
+        Assert.Equal(DocumentChatKind.NeedsModel, plan.Kind);
+        Assert.Equal(proof, Assert.Single(plan.Hits));
+        Assert.Equal(proof.Citation, Assert.Single(plan.Citations));
+    }
+
     [Fact]
     public void A_full_whole_token_stays_visible_and_does_not_inherit_the_value_of_a_longer_identifier()
     {
