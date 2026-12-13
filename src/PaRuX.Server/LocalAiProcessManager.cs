@@ -2619,28 +2619,14 @@ public sealed class LocalAiProcessManager
             using var probeBudget = CancellationTokenSource.CreateLinkedTokenSource(ct);
             TimeSpan limit = TimeSpan.FromSeconds(5);
             probeBudget.CancelAfter(limit);
-            return await ReleaseObservedIdleAssistantAsync(
+            return await PassiveMediaAssistantRelease.TryStopAsync(
                 StillOwned, token => TextInferenceQuiescence.WaitForPassiveIdleAsync(limit, launch, port, IsCurrent, token),
-                () => TryStopObservedAssistant(launch, StillOwned), ct, probeBudget.Token).ConfigureAwait(false);
+                canCommit => TryStopObservedAssistant(launch, canCommit), ct, probeBudget.Token).ConfigureAwait(false);
         }
         finally { _gate.Release(); }
     }
 
-    internal static async Task<bool> ReleaseObservedIdleAssistantAsync(Func<bool> stillOwned,
-        Func<CancellationToken, Task> observeIdle, Func<bool> stopExact, CancellationToken caller, CancellationToken budget)
-    {
-        caller.ThrowIfCancellationRequested();
-        if (budget.IsCancellationRequested || !stillOwned()) return false;
-        try { await observeIdle(budget).ConfigureAwait(false); }
-        catch (OperationCanceledException) when (!caller.IsCancellationRequested) { return false; }
-        catch (TimeoutException) { return false; }
-        catch (TextRuntimeStateUnavailableException) { return false; }
-
-        caller.ThrowIfCancellationRequested();
-        return !budget.IsCancellationRequested && stillOwned() && !budget.IsCancellationRequested && stopExact();
-    }
-
-    private bool TryStopObservedAssistant(TextLaunchBinding launch, Func<bool> stillOwned)
+    private bool TryStopObservedAssistant(TextLaunchBinding launch, Func<bool> canCommit)
     {
         try
         {
@@ -2651,8 +2637,11 @@ public sealed class LocalAiProcessManager
             if (handle.IsClosed || handle.IsInvalid || process.HasExited ||
                 ReadStartTimeUtc(process).Ticks != launch.Identity.StartTimeUtcTicks ||
                 TryGetImagePath(process) is not { } image ||
-                !ConnectedPeerAttestation.SameImage(launch.Identity.ImagePath, image) || !stillOwned())
+                !ConnectedPeerAttestation.SameImage(launch.Identity.ImagePath, image))
                 return false;
+            // Do not commit using the earlier idle admission. The bound handle
+            // and its checks may have taken long enough to retire this timer.
+            if (!canCommit()) return false;
             Interlocked.Increment(ref _textLifecycleVersion);
             _lastTextLaunch = null;
             bool terminated = TryTerminate(process, TimeSpan.FromSeconds(15));
