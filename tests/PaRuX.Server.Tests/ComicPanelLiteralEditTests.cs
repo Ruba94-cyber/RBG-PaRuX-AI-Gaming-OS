@@ -87,8 +87,12 @@ public sealed class ComicPanelLiteralEditTests
         int draftActions = view.IndexOf("message.CharacterReferenceAction == ChatCharacterReferencePolicy.StoryComicDraft && message.ComicStory is not null",
             StringComparison.Ordinal);
         int panelAction = view.IndexOf("ShowComicPanelEditorAsync(message)", StringComparison.Ordinal);
-        int ordinaryActions = view.IndexOf("else if (!ChatCharacterReferencePolicy.IsComicTurn(message))", draftActions, StringComparison.Ordinal);
-        Assert.True(draftActions >= 0 && panelAction > draftActions && panelAction < ordinaryActions);
+        Assert.True(draftActions >= 0);
+        int ordinaryActions = view.IndexOf("else if (!ChatCharacterReferencePolicy.IsComicTurn(message)", draftActions, StringComparison.Ordinal);
+        int regenerate = view.IndexOf("Button regenerate = BuildActionButton", ordinaryActions, StringComparison.Ordinal);
+        Assert.True(panelAction > draftActions && ordinaryActions > panelAction && regenerate > ordinaryActions);
+        Assert.Contains("!ChatCharacterReferencePolicy.HasPinnedImageEditBinding(ChatSession.Current.Conversation, message)",
+            view[ordinaryActions..regenerate]);
 
         string editor = File.ReadAllText(Path.Combine(root.FullName, "src/PaRuX.App/Views/ChatView.ComicPanelEditor.cs"));
         Assert.Contains("session.PrepareComicPanelEdit(message)", editor);

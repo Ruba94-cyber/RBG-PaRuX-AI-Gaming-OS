@@ -148,11 +148,16 @@ public sealed partial class ChatSession
         int? swapWith = command.SwapPanelWith;
         int? copyCaptionTo = command.CopyCaptionTo;
         bool restorePanelField = command.RestorePanelFieldFromPrevious;
+        bool fromChatPair = command.PairedImagePrompt is not null;
+        pairedImagePrompt ??= command.PairedImagePrompt;
         if (IsBusy || _characterIntake || GamingManager.Current.IsActive) return false;
         bool DiscussionMatches() => discussionMode is null ? _comicDiscussion is null : MatchesComicDiscussion(discussionMode);
         if (owner.IsIncognito || incompatibleInput || !command.Valid || !DiscussionMatches())
         {
-            if (expectedDraft is null) RecordStoryNotice(restorePanelField
+            if (expectedDraft is null) RecordStoryNotice(fromChatPair
+                ? T("In a saved chat, use “Update the text of comic panel 2: caption | image description” without attachments or a skill.",
+                    "In una chat salvata, usa «Aggiorna il testo della vignetta 2 del fumetto: didascalia | descrizione» senza allegati o skill.")
+                : restorePanelField
                 ? T("In a saved chat, use “Restore the previous caption for comic panel 2” or ask for its previous image description, without attachments or a skill.",
                     "In una chat salvata, usa «Ripristina la didascalia precedente della vignetta 2» oppure chiedi la descrizione precedente, senza allegati o skill.")
                 : command.ReplaceNarrative
@@ -202,6 +207,8 @@ public sealed partial class ChatSession
         string? precedingId = restorePanelField ? parent?.CharacterStoryPromptEditId : null;
         ComicStoryDraft? restoreCurrent = restorePanelField && draft is { Panels: { } currentPanels } && draft.IsValid(currentPanels.Length)
             ? ComicStoryChat.CaptureRequestDraft(draft) : null;
+        ComicStoryDraft? pairSnapshot = fromChatPair && draft is { Panels: { } pairedPanels } && draft.IsValid(pairedPanels.Length)
+            ? ComicStoryChat.CaptureRequestDraft(draft) : null;
         ComicStoryDraft? restorePrevious = restorePanelField && parent is not null
             ? ComicPreviousDraft.Resolve(owner, parent, requireUnchangedPinEvent: true) : null;
         ComicStoryDraft? updated = restorePanelField
@@ -220,7 +227,7 @@ public sealed partial class ChatSession
                 : draft?.SwapPanels(command.Count, other))
             : moveTo is { } position
             ? draft?.MovePanel(command.Count, position)
-            : pairedImagePrompt is not null ? draft?.EditPanelText(command.Count, command.Text, pairedImagePrompt)
+            : pairedImagePrompt is not null ? (fromChatPair ? pairSnapshot : draft)?.EditPanelText(command.Count, command.Text, pairedImagePrompt)
             : draft?.EditPanel(command.Count, command.EditPanelField, command.Text);
         if (parent is null || !LocalStoryboardRenderArchive.IsCanonicalId(parentId)
             || (pin is not null && (image is null || !LocalStoryboardRenderArchive.IsCanonicalId(pinId)
@@ -345,6 +352,9 @@ public sealed partial class ChatSession
                 : moveTo is { } newIndex
                 ? T($"Move comic panel {command.Count} to position {newIndex}.",
                     $"Sposta la vignetta {command.Count} del fumetto alla posizione {newIndex}.")
+                : fromChatPair
+                ? T($"Update the text of comic panel {command.Count}: ", $"Aggiorna il testo della vignetta {command.Count} del fumetto: ")
+                    + command.Text + " | " + pairedImagePrompt
                 : pairedImagePrompt is not null
                 ? T($"Update the text of comic panel {command.Count}.", $"Aggiorna il testo della vignetta {command.Count}.")
                 : T($"Change comic panel {command.Count} {label}: ", $"Cambia la {label} della vignetta {command.Count}: ") + command.Text,
@@ -366,6 +376,7 @@ public sealed partial class ChatSession
                 || !DiscussionMatches() || !ReferenceEquals(parent, LatestComicDraft(owner))
                 || (expectedDraft is not null && !expectedDraft.Matches(owner, parent, pin, currentImage?.Id, currentDigest))
                 || parent.MessageId != parentId || !ReferenceEquals(parent.ComicStory, draft)
+                || (fromChatPair && !ComicStoryChat.MatchesRequestDraft(parent.ComicStory, pairSnapshot))
                 || (restorePanelField && (parent.CharacterStoryPromptEditId != precedingId
                     || !ComicStoryChat.MatchesRequestDraft(parent.ComicStory, restoreCurrent)
                     || !ComicStoryChat.MatchesRequestDraft(
