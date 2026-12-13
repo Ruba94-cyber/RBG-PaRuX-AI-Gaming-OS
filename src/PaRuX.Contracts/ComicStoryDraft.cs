@@ -31,6 +31,19 @@ public sealed record ComicRoutingRefusal(string RequestId, string Reason)
 
 public sealed record ComicStoryPanel(int Number, string Caption, string ImagePrompt);
 
+/// <summary>Two exact saved text rows, with the after-state implied by their exchange.</summary>
+public sealed record ComicPanelImageSwapReview(ComicStoryPanel First, ComicStoryPanel Second)
+{
+    public string Format(bool italian)
+    {
+        string Row(ComicStoryPanel before, ComicStoryPanel after) =>
+            FormattableString.Invariant($"{(italian ? "Vignetta" : "Panel")} {before.Number}: {before.Caption}")
+            + "\n" + (italian ? "Descrizione attuale: " : "Current description: ") + before.ImagePrompt
+            + "\n" + (italian ? "Dopo lo scambio: " : "After the swap: ") + after.ImagePrompt;
+        return Row(First, Second) + "\n\n" + Row(Second, First);
+    }
+}
+
 public sealed record ComicStoryDraft(string Title, string Narrative, string Continuity, ComicStoryPanel[] Panels)
 {
     public const int MaximumPanels = 12;
@@ -199,14 +212,21 @@ public sealed record ComicStoryDraft(string Title, string Narrative, string Cont
         return this with { Panels = panels };
     }
 
+    public ComicPanelImageSwapReview? ReviewPanelImageSwap(int first, int second)
+    {
+        if (!IsValid(Panels?.Length ?? 0) || first < 1 || first > Panels!.Length
+            || second < 1 || second > Panels.Length || first == second)
+            return null;
+        return new(Panels[first - 1], Panels[second - 1]);
+    }
+
     /// <summary>Exchange exactly two distinct visual prompts while keeping the dialogue in place.</summary>
     public ComicStoryDraft? SwapPanelImagePrompts(int first, int second)
     {
-        if (!IsValid(Panels?.Length ?? 0) || first < 1 || first > Panels!.Length
-            || second < 1 || second > Panels.Length || first == second) return null;
+        if (ReviewPanelImageSwap(first, second) is not { } swap) return null;
         var panels = Panels.ToArray();
-        panels[first - 1] = Panels[first - 1] with { ImagePrompt = Panels[second - 1].ImagePrompt };
-        panels[second - 1] = Panels[second - 1] with { ImagePrompt = Panels[first - 1].ImagePrompt };
+        panels[first - 1] = swap.First with { ImagePrompt = swap.Second.ImagePrompt };
+        panels[second - 1] = swap.Second with { ImagePrompt = swap.First.ImagePrompt };
         return this with { Panels = panels };
     }
 

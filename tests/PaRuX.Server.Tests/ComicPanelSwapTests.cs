@@ -75,9 +75,15 @@ public sealed class ComicPanelImageSwapTests
         string view = File.ReadAllText(Path.Combine(root.FullName, "src/PaRuX.App/Views/ChatView.ComicPanelEditor.cs"));
         Assert.Contains("if (canMove) field.Items.Add(T(\"Swap image descriptions with another panel", view);
         Assert.Contains("position.SelectedIndex = -1;", view);
-        Assert.Contains("draft.SwapPanelImagePrompts(panel.SelectedIndex + 1, position.SelectedIndex + 1) is not null", view);
-        Assert.Contains("session.SavePreparedComicPanelImageSwap(selection, panel.SelectedIndex + 1, position.SelectedIndex + 1)", view);
-        Assert.Contains("result == ContentDialogResult.Primary && XamlRoot == root", view);
+        Assert.Contains("draft.ReviewPanelImageSwap(panel.SelectedIndex + 1, position.SelectedIndex + 1)", view);
+        Assert.Contains("displayedSwap?.Format(ChatItalian)", view);
+        Assert.Contains("confirmedSwap = confirmedAsSwap ? displayedSwap : null", view);
+        Assert.Contains("confirmedVersion != swapReviewVersion", view);
+        Assert.Contains("session.SavePreparedComicPanelImageSwap(selection, swap.First.Number, swap.Second.Number)", view);
+        Assert.Contains("result == ContentDialogResult.Primary && XamlRoot == root && OwnsEditor()", view);
+        Assert.Contains("Volatile.Read(ref retired) == 0 && IsLoaded", view);
+        Assert.Contains("session.ConversationChanged += Retire", view);
+        Assert.Contains("Unloaded += OnUnloaded", view);
         Assert.DoesNotContain("SendAsync", view);
 
         string service = File.ReadAllText(Path.Combine(root.FullName, "src/PaRuX.App/Services/ChatSession.ComicPanelEdit.cs"));
@@ -117,6 +123,24 @@ public sealed class ComicPanelImageSwapTests
     {
         Assert.Null(ComicStoryChat.Parse("How do I swap image descriptions for comic panels?"));
         Assert.Null(ComicStoryChat.Parse("Scambia le descrizioni delle vignette della presentazione"));
+    }
+
+    [Theory]
+    [InlineData(false, "Panel", "Current description: ", "After the swap: ")]
+    [InlineData(true, "Vignetta", "Descrizione attuale: ", "Dopo lo scambio: ")]
+    public void Preview_shows_both_exact_before_and_after_values_without_moving_captions(
+        bool italian, string panel, string current, string after)
+    {
+        var parent = ComicPanelMoveTests.Draft();
+        var preview = Assert.IsType<ComicPanelImageSwapReview>(parent.ReviewPanelImageSwap(1, 3));
+        Assert.Equal($"{panel} 1: A\n{current}Picture A.\n{after}Picture C.\n\n"
+            + $"{panel} 3: C\n{current}Picture C.\n{after}Picture A.", preview.Format(italian));
+        var result = Assert.IsType<ComicStoryDraft>(parent.SwapPanelImagePrompts(1, 3));
+        Assert.Equal(preview.Second.ImagePrompt, result.Panels[0].ImagePrompt);
+        Assert.Equal(preview.First.ImagePrompt, result.Panels[2].ImagePrompt);
+        Assert.Equal(preview.First.Caption, result.Panels[0].Caption);
+        Assert.Equal(preview.Second.Caption, result.Panels[2].Caption);
+        Assert.Same(parent.Panels[1], result.Panels[1]);
     }
 
     [Fact]

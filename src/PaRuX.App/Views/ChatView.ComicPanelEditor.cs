@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -51,6 +52,9 @@ public sealed partial class ChatView
             TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed
         };
         AutomationProperties.SetAutomationId(removalPreview, "Chat_ComicPanel_Remove_Preview");
+        var swapPreview = new TextBlock { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+        AutomationProperties.SetAutomationId(swapPreview, "Chat_ComicPanel_Swap_Preview");
+        AutomationProperties.SetLiveSetting(swapPreview, AutomationLiveSetting.Polite);
         var box = new TextBox { Header = T("Replacement text", "Testo sostitutivo"), TextWrapping = TextWrapping.Wrap };
         var appendedImage = new TextBox
         {
@@ -72,7 +76,7 @@ public sealed partial class ChatView
                 Content = new StackPanel
                 {
                     Spacing = 8,
-                    Children = { panel, field, position, removalPreview, box, appendedImage,
+                    Children = { panel, field, position, removalPreview, swapPreview, box, appendedImage,
                         new TextBlock { TextWrapping = TextWrapping.Wrap,
                             Text = T("Saves a new draft. Does not generate or change images.",
                                 "Salva una nuova bozza. Non genera né modifica immagini.") } }
@@ -104,7 +108,22 @@ public sealed partial class ChatView
 
         bool SwappingVisuals() => !Appending() && canMove && field.SelectedIndex == swapVisualAction;
 
-        void UpdateCanSave() =>
+        ComicPanelImageSwapReview? displayedSwap = null;
+        long swapReviewVersion = 0;
+        void UpdateCanSave()
+        {
+            bool swapping = SwappingVisuals();
+            var currentSwap = swapping ? draft.ReviewPanelImageSwap(panel.SelectedIndex + 1, position.SelectedIndex + 1) : null;
+            if (displayedSwap != currentSwap)
+            {
+                displayedSwap = currentSwap;
+                swapReviewVersion++;
+            }
+            swapPreview.Visibility = swapping ? Visibility.Visible : Visibility.Collapsed;
+            swapPreview.Text = !swapping ? string.Empty
+                : displayedSwap?.Format(ChatItalian) ?? (position.SelectedIndex < 0
+                    ? T("Choose the other panel to review both descriptions.", "Scegli l’altra vignetta per rivedere entrambe le descrizioni.")
+                    : T("Choose a different panel with a different description.", "Scegli un’altra vignetta con una descrizione diversa."));
             dialog.IsPrimaryButtonEnabled = Appending()
                 ? draft.AppendPanel(box.Text.Trim(), appendedImage.Text.Trim()) is not null
                 : Inserting()
@@ -114,10 +133,11 @@ public sealed partial class ChatView
                         : Moving()
                             ? draft.MovePanel(panel.SelectedIndex + 1, position.SelectedIndex + 1) is not null
                             : SwappingVisuals()
-                                ? draft.SwapPanelImagePrompts(panel.SelectedIndex + 1, position.SelectedIndex + 1) is not null
+                                ? displayedSwap is not null
                                 : EditingBoth()
                                     ? draft.EditPanelText(panel.SelectedIndex + 1, box.Text.Trim(), appendedImage.Text.Trim()) is not null
                                     : draft.EditPanel(panel.SelectedIndex + 1, SelectedField(), box.Text.Trim()) is not null;
+        }
 
         void RefreshOriginal()
         {
@@ -160,6 +180,7 @@ public sealed partial class ChatView
             ComicPanelField currentField = SelectedField();
             if ((!editingBoth && currentField == ComicPanelField.None) || panel.SelectedIndex < 0 || panel.SelectedIndex >= draft.Panels.Length)
             {
+                UpdateCanSave();
                 dialog.IsPrimaryButtonEnabled = false;
                 return;
             }
@@ -167,6 +188,7 @@ public sealed partial class ChatView
             box.MaxLength = ComicStoryDraft.PanelFieldLimit(editingBoth ? ComicPanelField.Caption : currentField);
             box.Text = editingBoth || currentField == ComicPanelField.Caption ? current.Caption : current.ImagePrompt;
             appendedImage.Text = editingBoth ? current.ImagePrompt : string.Empty;
+            UpdateCanSave();
             dialog.IsPrimaryButtonEnabled = false;
         }
 
@@ -177,30 +199,66 @@ public sealed partial class ChatView
         appendedImage.TextChanged += (_, _) => UpdateCanSave();
         panel.SelectedIndex = 0;
         field.SelectedIndex = 0;
-        ContentDialogResult result;
-        try { result = await dialog.ShowAsync(); }
-        catch (Exception)
+        int retired = 0;
+        void Retire() => Interlocked.Exchange(ref retired, 1);
+        void OnUnloaded(object? sender, RoutedEventArgs args) => Retire();
+        bool OwnsEditor() => Volatile.Read(ref retired) == 0 && IsLoaded;
+        bool confirmedAsSwap = false;
+        ComicPanelImageSwapReview? confirmedSwap = null;
+        long confirmedVersion = -1;
+        dialog.PrimaryButtonClick += (_, args) =>
         {
-            ShowTransientStatus(T("The panel editor could not open.", "Non è stato possibile aprire l’editor della vignetta."));
-            return;
-        }
-        if (result == ContentDialogResult.Primary && XamlRoot == root)
+            confirmedAsSwap = SwappingVisuals();
+            confirmedSwap = confirmedAsSwap ? displayedSwap : null;
+            confirmedVersion = swapReviewVersion;
+            if (!OwnsEditor() || XamlRoot != root || (confirmedAsSwap && confirmedSwap is null)) args.Cancel = true;
+        };
+
+        session.ConversationChanged += Retire;
+        Unloaded += OnUnloaded;
+        try
         {
-            bool saved = Appending()
-                ? session.SavePreparedComicPanelAppend(selection, box.Text, appendedImage.Text)
-                : Inserting()
-                    ? session.SavePreparedComicPanelInsertionBefore(selection, panel.SelectedIndex + 1, box.Text, appendedImage.Text)
-                    : Removing()
-                        ? session.SavePreparedComicPanelRemoval(selection, panel.SelectedIndex + 1)
-                        : Moving()
-                            ? session.SavePreparedComicPanelMove(selection, panel.SelectedIndex + 1, position.SelectedIndex + 1)
-                            : SwappingVisuals()
-                                ? session.SavePreparedComicPanelImageSwap(selection, panel.SelectedIndex + 1, position.SelectedIndex + 1)
+            ContentDialogResult result;
+            try { result = await dialog.ShowAsync(); }
+            catch (Exception)
+            {
+                if (OwnsEditor() && XamlRoot == root)
+                    ShowTransientStatus(T("The panel editor could not open.", "Non è stato possibile aprire l’editor della vignetta."));
+                return;
+            }
+            if (result == ContentDialogResult.Primary && XamlRoot == root && OwnsEditor())
+            {
+                if (confirmedAsSwap || SwappingVisuals())
+                {
+                    if (confirmedSwap is not { } swap || confirmedVersion != swapReviewVersion
+                        || !SwappingVisuals() || swap != displayedSwap
+                        || swap != draft.ReviewPanelImageSwap(panel.SelectedIndex + 1, position.SelectedIndex + 1))
+                        return;
+                    if (!session.SavePreparedComicPanelImageSwap(selection, swap.First.Number, swap.Second.Number))
+                        ShowTransientStatus(T("The draft or its reference changed. No descriptions were swapped.",
+                            "La bozza o il riferimento è cambiato. Nessuna descrizione è stata scambiata."));
+                    return;
+                }
+
+                bool saved = Appending()
+                    ? session.SavePreparedComicPanelAppend(selection, box.Text, appendedImage.Text)
+                    : Inserting()
+                        ? session.SavePreparedComicPanelInsertionBefore(selection, panel.SelectedIndex + 1, box.Text, appendedImage.Text)
+                        : Removing()
+                            ? session.SavePreparedComicPanelRemoval(selection, panel.SelectedIndex + 1)
+                            : Moving()
+                                ? session.SavePreparedComicPanelMove(selection, panel.SelectedIndex + 1, position.SelectedIndex + 1)
                                 : EditingBoth()
                                     ? session.SavePreparedComicPanelText(selection, panel.SelectedIndex + 1, box.Text, appendedImage.Text)
                                     : session.SavePreparedComicPanelEdit(selection, panel.SelectedIndex + 1, SelectedField(), box.Text);
-            if (!saved) ShowTransientStatus(T("The draft could not be saved. Check that the selected story and its reference are still current.",
-                "Impossibile salvare la bozza. Verifica che la storia selezionata e il suo riferimento siano ancora attuali."));
+                if (!saved) ShowTransientStatus(T("The draft could not be saved. Check that the selected story and its reference are still current.",
+                    "Impossibile salvare la bozza. Verifica che la storia selezionata e il suo riferimento siano ancora attuali."));
+            }
+        }
+        finally
+        {
+            Unloaded -= OnUnloaded;
+            session.ConversationChanged -= Retire;
         }
     }
 }
