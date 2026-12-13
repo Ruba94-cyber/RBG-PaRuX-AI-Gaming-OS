@@ -43,6 +43,25 @@ public sealed class RawPadEdgeTranslatorTests
     }
 
     [Fact]
+    public void WinUI_arbitration_is_retired_only_on_a_fresh_launcher_start()
+    {
+        const string relative = "src/PaRuX.App/Services/ConsoleRawPadNavigator.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root!.FullName, relative));
+        int start = view.IndexOf("public void Start(DispatcherQueue", StringComparison.Ordinal);
+        int startTimer = view.IndexOf("_timer.Start();", start, StringComparison.Ordinal);
+        string visit = view[start..startTimer];
+        int alreadyRunning = visit.IndexOf("if (_timer is not null) return;", StringComparison.Ordinal);
+        int retire = visit.IndexOf("_winUiKeysSeen = false;", StringComparison.Ordinal);
+        int create = visit.IndexOf("_timer = queue.CreateTimer();", StringComparison.Ordinal);
+        Assert.True(alreadyRunning >= 0 && retire > alreadyRunning && create > retire);
+        int tick = view.IndexOf("private void OnTick(", StringComparison.Ordinal);
+        Assert.Contains("if (!ReferenceEquals(sender, _timer)) return;", view[tick..view.IndexOf("internal void Poll()", tick, StringComparison.Ordinal)]);
+    }
+
+    [Fact]
     public void FirstFrameIsOnlyABaseline()
     {
         var t = new RawPadEdgeTranslator();

@@ -41,14 +41,14 @@ public sealed class ConsoleRawPadNavigator : IDisposable
 
     /// <summary>
     /// Called by the window when WinUI itself delivers a gamepad navigation key (an Xbox-class pad it handles natively). From then on
-    /// this navigator stays quiet for the session, so a press never moves the focus twice.
+    /// this navigator stays quiet for the current launcher visit, so a press never moves the focus twice.
     /// </summary>
     public void NoteWinUiGamepadKeysSeen()
     {
         if (_winUiKeysSeen) return;
         _winUiKeysSeen = true;
         Release();
-        Log.Write("ConsoleRawPad: WinUI delivers gamepad keys itself; direct pad reading stays off for this session.");
+        Log.Write("ConsoleRawPad: WinUI delivers gamepad keys itself; direct pad reading stays off for this launcher visit.");
     }
 
     [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
@@ -101,6 +101,8 @@ public sealed class ConsoleRawPadNavigator : IDisposable
     public void Start(DispatcherQueue queue, Func<bool> isBusyOrGameActive)
     {
         if (_timer is not null) return;
+        // MainWindow retains the navigator, not the previous launcher's input arbitration.
+        _winUiKeysSeen = false;
         _busy = isBusyOrGameActive;
         _ticksToScan = 0;
         _timer = queue.CreateTimer();
@@ -154,6 +156,7 @@ public sealed class ConsoleRawPadNavigator : IDisposable
 
     private void OnTick(DispatcherQueueTimer sender, object args)
     {
+        if (!ReferenceEquals(sender, _timer)) return;
         try { Poll(); }
         catch (Exception ex)
         {
