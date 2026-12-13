@@ -70,6 +70,31 @@ public sealed class ComicPanelMoveTests
         Assert.Null((parent with { Panels = parent.Panels.Reverse().ToArray() }).MovePanel(1, 2));
     }
 
+    [Fact]
+    public void Contextual_editor_can_save_an_explicit_move_against_only_the_captured_draft()
+    {
+        const string editorPath = "src/PaRuX.App/Views/ChatView.ComicPanelEditor.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName, editorPath))) root = root.Parent;
+        Assert.NotNull(root);
+        string editor = File.ReadAllText(Path.Combine(root.FullName, editorPath));
+        Assert.Contains("if (canMove) field.Items.Add(", editor);
+        Assert.Contains("position.SelectedIndex = -1;", editor);
+        Assert.Contains("draft.MovePanel(panel.SelectedIndex + 1, position.SelectedIndex + 1) is not null", editor);
+        int confirmed = editor.IndexOf("ContentDialogResult.Primary && XamlRoot == root", StringComparison.Ordinal);
+        int move = editor.IndexOf("session.SavePreparedComicPanelMove(selection, panel.SelectedIndex + 1, position.SelectedIndex + 1)", StringComparison.Ordinal);
+        Assert.True(confirmed >= 0 && move > confirmed);
+
+        string session = File.ReadAllText(Path.Combine(root.FullName, "src/PaRuX.App/Services/ChatSession.ComicPanelEdit.cs"));
+        int entry = session.IndexOf("internal bool SavePreparedComicPanelMove", StringComparison.Ordinal);
+        int next = session.IndexOf("internal bool RestorePreviousComicDraftFromChat", StringComparison.Ordinal);
+        Assert.True(entry >= 0 && next > entry);
+        string operation = session[entry..next];
+        Assert.Contains("MovePanelTo: position", operation);
+        Assert.Contains("expectedDraft: selection", operation);
+        Assert.DoesNotContain("RequestComicStoryAsync", operation);
+    }
+
     internal static ComicStoryDraft Draft() => new("A lantern", "The light fades. She heads home.", "Use the same blue coat.",
         [new(1, "A", "Picture A."), new(2, "B", "Picture B."), new(3, "C", "Picture C.")]);
 }

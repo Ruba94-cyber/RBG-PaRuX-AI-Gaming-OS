@@ -1573,7 +1573,7 @@ namespace PaRuX.Views
                 };
                 actions.Children.Add(revise);
 
-                Button editPanel = BuildActionButton("\uE8EC", T("Edit comic panel text", "Modifica testo vignetta"));
+                Button editPanel = BuildActionButton("\uE8EC", T("Edit comic panels", "Modifica vignette del fumetto"));
                 AutomationProperties.SetAutomationId(editPanel, "Chat_EditComicPanelText");
                 editPanel.Click += async (_, _) => await ShowComicPanelEditorAsync(message);
                 actions.Children.Add(editPanel);

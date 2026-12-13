@@ -23,6 +23,10 @@ public sealed partial class ChatSession
             AppendImagePrompt: imagePrompt.Trim()), incompatibleInput: false, discussionMode: _comicDiscussion,
             expectedDraft: selection);
 
+    internal bool SavePreparedComicPanelMove(ComicDiscussionMode selection, int number, int position) =>
+        ApplyLiteralComicPanelEdit(new(string.Empty, number, Discuss: false, Valid: true, MovePanelTo: position),
+            incompatibleInput: false, discussionMode: _comicDiscussion, expectedDraft: selection);
+
     internal bool RestorePreviousComicDraftFromChat(bool incompatibleInput, ComicDiscussionMode? expectedDiscussion)
     {
         if (incompatibleInput)

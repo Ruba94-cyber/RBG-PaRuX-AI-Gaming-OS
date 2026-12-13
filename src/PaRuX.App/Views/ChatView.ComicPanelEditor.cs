@@ -27,10 +27,20 @@ public sealed partial class ChatView
             panel.Items.Add(item.Number.ToString(System.Globalization.CultureInfo.CurrentCulture));
         bool canAppend = draft.Panels.Length < ComicStoryDraft.MaximumPanels;
         if (canAppend) panel.Items.Add(T("Add a new panel", "Aggiungi una vignetta"));
-        var field = new ComboBox { Header = T("Text to edit", "Testo da modificare"), HorizontalAlignment = HorizontalAlignment.Stretch };
+        var field = new ComboBox { Header = T("Panel action", "Azione sulla vignetta"), HorizontalAlignment = HorizontalAlignment.Stretch };
         field.Items.Add(T("Caption", "Didascalia"));
         field.Items.Add(T("Image description", "Descrizione dell’immagine"));
         field.Items.Add(T("Caption and image description", "Didascalia e descrizione dell’immagine"));
+        bool canMove = draft.Panels.Length > 1;
+        if (canMove) field.Items.Add(T("Move to another position", "Sposta in un’altra posizione"));
+        var position = new ComboBox
+        {
+            Header = T("New position", "Nuova posizione"), HorizontalAlignment = HorizontalAlignment.Stretch,
+            Visibility = Visibility.Collapsed
+        };
+        foreach (ComicStoryPanel item in draft.Panels)
+            position.Items.Add(item.Number.ToString(System.Globalization.CultureInfo.CurrentCulture));
+        AutomationProperties.SetAutomationId(position, "Chat_ComicPanel_Move_Position");
         var box = new TextBox { Header = T("Replacement text", "Testo sostitutivo"), TextWrapping = TextWrapping.Wrap };
         var appendedImage = new TextBox
         {
@@ -45,14 +55,14 @@ public sealed partial class ChatView
 
         var dialog = new ContentDialog
         {
-            Title = T("Edit comic panel text", "Modifica testo vignetta"),
+            Title = T("Edit comic panel", "Modifica vignetta"),
             XamlRoot = root,
             Content = new ScrollViewer
             {
                 Content = new StackPanel
                 {
                     Spacing = 8,
-                    Children = { panel, field, box, appendedImage,
+                    Children = { panel, field, position, box, appendedImage,
                         new TextBlock { TextWrapping = TextWrapping.Wrap,
                             Text = T("Saves a new draft. Does not generate or change images.",
                                 "Salva una nuova bozza. Non genera né modifica immagini.") } }
@@ -76,20 +86,33 @@ public sealed partial class ChatView
 
         bool EditingBoth() => !Appending() && field.SelectedIndex == 2;
 
+        bool Moving() => !Appending() && canMove && field.SelectedIndex == 3;
+
         void UpdateCanSave() =>
             dialog.IsPrimaryButtonEnabled = Appending()
                 ? draft.AppendPanel(box.Text.Trim(), appendedImage.Text.Trim()) is not null
-                : EditingBoth()
-                    ? draft.EditPanelText(panel.SelectedIndex + 1, box.Text.Trim(), appendedImage.Text.Trim()) is not null
-                    : draft.EditPanel(panel.SelectedIndex + 1, SelectedField(), box.Text.Trim()) is not null;
+                : Moving()
+                    ? draft.MovePanel(panel.SelectedIndex + 1, position.SelectedIndex + 1) is not null
+                    : EditingBoth()
+                        ? draft.EditPanelText(panel.SelectedIndex + 1, box.Text.Trim(), appendedImage.Text.Trim()) is not null
+                        : draft.EditPanel(panel.SelectedIndex + 1, SelectedField(), box.Text.Trim()) is not null;
 
         void RefreshOriginal()
         {
             bool appending = Appending();
             field.Visibility = appending ? Visibility.Collapsed : Visibility.Visible;
             bool editingBoth = EditingBoth();
+            bool moving = Moving();
+            position.Visibility = moving ? Visibility.Visible : Visibility.Collapsed;
+            box.Visibility = moving ? Visibility.Collapsed : Visibility.Visible;
             appendedImage.Visibility = appending || editingBoth ? Visibility.Visible : Visibility.Collapsed;
             box.Header = appending || editingBoth ? T("Caption", "Didascalia") : T("Replacement text", "Testo sostitutivo");
+            position.SelectedIndex = -1;
+            if (moving)
+            {
+                UpdateCanSave();
+                return;
+            }
             if (appending)
             {
                 box.MaxLength = ComicStoryDraft.PanelFieldLimit(ComicPanelField.Caption);
@@ -114,6 +137,7 @@ public sealed partial class ChatView
 
         panel.SelectionChanged += (_, _) => RefreshOriginal();
         field.SelectionChanged += (_, _) => RefreshOriginal();
+        position.SelectionChanged += (_, _) => UpdateCanSave();
         box.TextChanged += (_, _) => UpdateCanSave();
         appendedImage.TextChanged += (_, _) => UpdateCanSave();
         panel.SelectedIndex = 0;
@@ -129,9 +153,11 @@ public sealed partial class ChatView
         {
             bool saved = Appending()
                 ? session.SavePreparedComicPanelAppend(selection, box.Text, appendedImage.Text)
-                : EditingBoth()
-                    ? session.SavePreparedComicPanelText(selection, panel.SelectedIndex + 1, box.Text, appendedImage.Text)
-                    : session.SavePreparedComicPanelEdit(selection, panel.SelectedIndex + 1, SelectedField(), box.Text);
+                : Moving()
+                    ? session.SavePreparedComicPanelMove(selection, panel.SelectedIndex + 1, position.SelectedIndex + 1)
+                    : EditingBoth()
+                        ? session.SavePreparedComicPanelText(selection, panel.SelectedIndex + 1, box.Text, appendedImage.Text)
+                        : session.SavePreparedComicPanelEdit(selection, panel.SelectedIndex + 1, SelectedField(), box.Text);
             if (!saved) ShowTransientStatus(T("The draft could not be saved. Check that the selected story and its reference are still current.",
                 "Impossibile salvare la bozza. Verifica che la storia selezionata e il suo riferimento siano ancora attuali."));
         }
