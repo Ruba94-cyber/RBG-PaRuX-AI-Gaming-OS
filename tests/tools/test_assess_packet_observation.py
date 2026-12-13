@@ -12,14 +12,17 @@ MODULE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MODULE)
 
 
-def fixture():
+def fixture(directional=False):
     scope = dict(component=17, family="IPv4", transport="TCP", pathKind="direct",
                  startSecond=0, endSecond=10, lost=False, wrapped=False)
-    return dict(schema=1, observation="Egress", component=17, maximumWindowSeconds=20,
-                samePathConfirmed=True, onlyIntendedActivity=True,
-                control=dict(scope, positiveObserved=True),
-                workload=dict(scope, startSecond=11, endSecond=21, attributedOutbound=0,
-                              unattributedOutbound=0, attributionComplete=True))
+    summary = dict(schema=2 if directional else 1, observation="Egress", component=17,
+                   maximumWindowSeconds=20, samePathConfirmed=True, onlyIntendedActivity=True,
+                   control=dict(scope, positiveObserved=True),
+                   workload=dict(scope, startSecond=11, endSecond=21, attributedOutbound=0,
+                                 unattributedOutbound=0, attributionComplete=True))
+    if directional:
+        summary["control"]["outboundPositiveObserved"] = True
+    return summary
 
 
 class PacketObservationTests(unittest.TestCase):
@@ -34,9 +37,54 @@ class PacketObservationTests(unittest.TestCase):
         return result
 
     def test_scoped_zero_is_not_an_isolation_claim(self):
-        result = self.assert_assessment(fixture(), "NONE_DETECTED_IN_SCOPED_WINDOW", "observed_scope_only")
+        result = self.assert_assessment(fixture(directional=True), "NONE_DETECTED_IN_SCOPED_WINDOW", "observed_scope_only")
         self.assertEqual(0, result["attributedOutbound"])
         self.assertEqual("IPv4", result["family"])
+
+    def test_legacy_or_observed_without_outbound_visibility_cannot_support_scoped_zero(self):
+        for directional in (False, True):
+            with self.subTest(directional=directional):
+                data = fixture(directional=directional)
+                if directional:
+                    data["control"]["outboundPositiveObserved"] = False  # Ingress only or unknown.
+                result = self.assert_assessment(data, "INCONCLUSIVE", "outbound_positive_control_not_observed")
+                self.assertEqual(0, result["attributedOutbound"])
+                self.assertEqual(0, result["unattributedOutbound"])
+
+    def test_directional_control_is_strictly_typed_required_and_consistent(self):
+        for malformed in (None, "true", 1, [], {"direction": "outbound"}):
+            with self.subTest(malformed=malformed):
+                data = fixture(directional=True)
+                data["control"]["outboundPositiveObserved"] = malformed
+                self.assert_assessment(data, "INCONCLUSIVE", "invalid_operator_summary")
+        missing = fixture(directional=True)
+        del missing["control"]["outboundPositiveObserved"]
+        self.assert_assessment(missing, "INCONCLUSIVE", "invalid_operator_summary")
+        contradictory = fixture(directional=True)
+        contradictory["control"]["positiveObserved"] = False
+        self.assert_assessment(contradictory, "INCONCLUSIVE", "invalid_operator_summary")
+        legacy_with_extra_field = fixture()
+        legacy_with_extra_field["control"]["outboundPositiveObserved"] = True
+        self.assert_assessment(legacy_with_extra_field, "INCONCLUSIVE", "invalid_operator_summary")
+        raw = json.dumps(fixture(directional=True)).replace('"outboundPositiveObserved": true',
+            '"outboundPositiveObserved": false, "outboundPositiveObserved": true').encode()
+        self.assertEqual("invalid_operator_summary", MODULE.parse_and_assess(raw)[0]["reason"])
+
+    def test_directional_schema_does_not_change_attributed_positive_or_loopback_diagnostics(self):
+        data = fixture(directional=True)
+        data["control"]["outboundPositiveObserved"] = False
+        data["workload"]["attributedOutbound"] = 1
+        self.assert_assessment(data, "OUTBOUND_OBSERVED", "attributed_events_in_scoped_window")
+        data["observation"] = "LoopbackControl"
+        self.assert_assessment(data, "NOT RUN", "egress_not_observed_by_loopback_control")
+
+    def test_directional_claim_does_not_override_same_scope_or_attribution_fences(self):
+        data = fixture(directional=True)
+        data["workload"]["transport"] = "UDP"
+        self.assert_assessment(data, "INCONCLUSIVE", "coverage_mismatch")
+        data["workload"]["transport"] = data["control"]["transport"]
+        data["workload"]["attributionComplete"] = False
+        self.assert_assessment(data, "INCONCLUSIVE", "attribution_incomplete")
 
     def test_confirmed_egress_remains_visible_if_other_events_are_unattributed(self):
         data = fixture()
@@ -105,7 +153,7 @@ class PacketObservationTests(unittest.TestCase):
         absent = subprocess.run([sys.executable, str(TOOL)], input=b"", capture_output=True, check=False)
         self.assertEqual(2, absent.returncode)
         self.assertEqual("NOT RUN", json.loads(absent.stdout)["status"])
-        supplied = subprocess.run([sys.executable, str(TOOL)], input=json.dumps(fixture()).encode(),
+        supplied = subprocess.run([sys.executable, str(TOOL)], input=json.dumps(fixture(directional=True)).encode(),
                                   capture_output=True, check=False)
         self.assertEqual(0, supplied.returncode)
         self.assertEqual("NONE_DETECTED_IN_SCOPED_WINDOW", json.loads(supplied.stdout)["status"])

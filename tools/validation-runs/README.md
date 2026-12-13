@@ -69,11 +69,12 @@ This schema example is synthetic and is not evidence:
 
 ```json
 {
-  "schema": 1, "observation": "Egress", "component": 17, "maximumWindowSeconds": 20,
+  "schema": 2, "observation": "Egress", "component": 17, "maximumWindowSeconds": 20,
   "samePathConfirmed": true, "onlyIntendedActivity": true,
   "control": {
     "component": 17, "family": "IPv4", "transport": "TCP", "pathKind": "direct",
-    "startSecond": 0, "endSecond": 10, "lost": false, "wrapped": false, "positiveObserved": true
+    "startSecond": 0, "endSecond": 10, "lost": false, "wrapped": false,
+    "positiveObserved": true, "outboundPositiveObserved": true
   },
   "workload": {
     "component": 17, "family": "IPv4", "transport": "TCP", "pathKind": "direct",
@@ -85,8 +86,13 @@ This schema example is synthetic and is not evidence:
 
 Use one component, family (`IPv4` or `IPv6`), protocol (`TCP` or `UDP`) and path
 (`direct`, `vpn`, `virtual`, `loopback`) per summary. Do not mark coverage or
-attribution confirmed if you cannot actually verify it. Loopback-only control
-does not measure egress. A zero is reported only as
+attribution confirmed if you cannot actually verify it. In schema 2, set
+`outboundPositiveObserved` to true only if you saw the owner-generated control
+going outbound on the exact component, family, protocol and path under review.
+An ingress-only or direction-unknown observation cannot support a scoped zero.
+Schema 1 still supports attributed positive findings and loopback diagnostics,
+but a legacy zero is inconclusive. Loopback-only control does not measure egress.
+A zero with confirmed outbound visibility is reported only as
 `NONE_DETECTED_IN_SCOPED_WINDOW` and never as an isolation pass. Keep all raw
 material private; do not include addresses, hosts, ports, PIDs, or payloads.
 

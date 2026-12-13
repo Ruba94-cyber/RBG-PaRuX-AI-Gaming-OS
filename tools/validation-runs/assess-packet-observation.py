@@ -54,7 +54,7 @@ def report(status, reason, **coverage):
 def assess(summary):
     exact(summary, {"schema", "observation", "component", "maximumWindowSeconds",
                     "samePathConfirmed", "onlyIntendedActivity", "control", "workload"})
-    if (not integer(summary["schema"], 1, 1)
+    if (not integer(summary["schema"], 1, 2)
             or not one_of(summary["observation"], ("Egress", "LoopbackControl"))
             or not integer(summary["component"], 1, 2_147_483_647)
             or not integer(summary["maximumWindowSeconds"], 5, 60)
@@ -62,10 +62,14 @@ def assess(summary):
             or type(summary["onlyIntendedActivity"]) is not bool):
         raise ValueError("invalid summary")
     control, workload = summary["control"], summary["workload"]
-    check_window(control, {"positiveObserved"}, summary["maximumWindowSeconds"])
+    directional = summary["schema"] == 2
+    control_fields = {"positiveObserved", "outboundPositiveObserved"} if directional else {"positiveObserved"}
+    check_window(control, control_fields, summary["maximumWindowSeconds"])
     check_window(workload, {"attributedOutbound", "unattributedOutbound", "attributionComplete"},
                  summary["maximumWindowSeconds"])
     if (type(control["positiveObserved"]) is not bool
+            or (directional and (type(control["outboundPositiveObserved"]) is not bool
+                                 or (control["outboundPositiveObserved"] and not control["positiveObserved"])))
             or type(workload["attributionComplete"]) is not bool
             or not integer(workload["attributedOutbound"], 0, MAX_EVENTS)
             or not integer(workload["unattributedOutbound"], 0, MAX_EVENTS)
@@ -94,6 +98,10 @@ def assess(summary):
         return report("OUTBOUND_OBSERVED", "attributed_events_in_scoped_window", **counts)
     if unknown > 0 or not workload["attributionComplete"]:
         return report("INCONCLUSIVE", "attribution_incomplete", **counts)
+    # Detecting the control in an unspecified or incoming direction does not show
+    # that the same observed path was capable of seeing outgoing activity.
+    if not directional or not control["outboundPositiveObserved"]:
+        return report("INCONCLUSIVE", "outbound_positive_control_not_observed", **counts)
     return report("NONE_DETECTED_IN_SCOPED_WINDOW", "observed_scope_only", **counts)
 
 
