@@ -1,0 +1,83 @@
+param([string]$Harness = (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'scripts/test-msi.ps1'))
+$ErrorActionPreference = 'Stop'
+# Import exactly the payload functions, never the Windows/elevation or lifecycle entry point.
+$parseErrors = $null
+$ast = [System.Management.Automation.Language.Parser]::ParseFile($Harness, [ref]$null, [ref]$parseErrors)
+if ($parseErrors.Count) { throw 'MSI harness failed syntax parsing.' }
+foreach ($name in @('Get-MsiObservedPayload', 'Assert-Installed', 'Assert-Uninstalled')) {
+    $function = $ast.Find({
+        param($node)
+        $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
+    }, $true)
+    # The exact parent did not have the shared inventory function.
+    if (-not $function -and $name -eq 'Get-MsiObservedPayload') { continue }
+    if (-not $function) { throw "Missing MSI evidence function: $name" }
+    Invoke-Expression $function.Extent.Text
+}
+
+# These stubs avoid registry and installer access. The only paths read by the
+# production functions below belong to the newly allocated fixture directory.
+function Assert-CliPathInstalled { $script:installedPathChecks++ }
+function Assert-CliPathRemoved { $script:removedPathChecks++ }
+function Assert-Sentinel {
+    if ([IO.File]::ReadAllText($sentinel) -cne 'fixture owner state') { throw 'Fixture owner state changed.' }
+}
+$fixture = Join-Path ([IO.Path]::GetTempPath()) ('px-msi-payload-fixture-' + [Guid]::NewGuid().ToString('N'))
+[IO.Directory]::CreateDirectory($fixture) | Out-Null
+try {
+    $appExe = Join-Path $fixture 'app.exe'
+    $serverExe = Join-Path $fixture 'server.exe'
+    $serverDll = Join-Path $fixture 'server.dll'
+    $cliExe = Join-Path $fixture 'cli.exe'
+    $licenseFile = Join-Path $fixture 'LICENSE.txt'
+    $noticesFile = Join-Path $fixture 'THIRD_PARTY_NOTICES.md'
+    $cudaNoticeFile = Join-Path $fixture 'CUDA_NOTICE.txt'
+    $startMenuShortcut = Join-Path $fixture 'shortcut.lnk'
+    $updateHelperExe = Join-Path $fixture 'helper.exe'
+    $cudaBaselineFiles = @((Join-Path $fixture 'llama.exe'), (Join-Path $fixture 'cuda.dll'))
+    $owned = @($appExe, $serverExe, $serverDll, $cliExe, $licenseFile, $noticesFile, $cudaNoticeFile,
+        $startMenuShortcut, $updateHelperExe) + $cudaBaselineFiles
+    $sentinel = Join-Path $fixture 'owner-sentinel.txt'
+    [IO.File]::WriteAllText($sentinel, 'fixture owner state')
+
+    function Assert-Proof([string]$Name, [scriptblock]$Action, [bool]$ShouldPass) {
+        $succeeded = $true
+        try { & $Action }
+        catch { $succeeded = $false }
+        if ($ShouldPass -ne $succeeded) { $script:payloadFailures.Add($Name) }
+        else { $script:payloadPasses++ }
+    }
+    $script:payloadFailures = [Collections.Generic.List[string]]::new()
+    $script:payloadPasses = 0
+    $script:installedPathChecks = 0
+    $script:removedPathChecks = 0
+
+    Assert-Proof 'no owned residue with owner sentinel and directory present' { Assert-Uninstalled } $true
+    foreach ($path in $owned) {
+        [IO.File]::WriteAllText($path, 'inert fixture')
+        Assert-Proof ('file residue: ' + [IO.Path]::GetFileName($path)) { Assert-Uninstalled } $false
+        [IO.File]::Delete($path)
+        [IO.Directory]::CreateDirectory($path) | Out-Null
+        Assert-Proof ('directory at owned slot: ' + [IO.Path]::GetFileName($path)) { Assert-Uninstalled } $false
+        [IO.Directory]::Delete($path)
+    }
+    # Preserve the baseline-specific helper exception, without exempting any other payload.
+    foreach ($path in $owned) { [IO.File]::WriteAllText($path, 'inert payload') }
+    Assert-Proof 'current payload present' { Assert-Installed } $true
+    [IO.File]::Delete($updateHelperExe)
+    Assert-Proof 'baseline without helper' { Assert-Installed $false } $true
+    Assert-Proof 'current without helper' { Assert-Installed } $false
+    [IO.File]::Delete($noticesFile)
+    Assert-Proof 'baseline without notices' { Assert-Installed $false } $false
+    [IO.File]::WriteAllText($sentinel, 'changed fixture state')
+    foreach ($path in $owned) { [IO.File]::Delete($path) }
+    Assert-Proof 'sentinel still checked on uninstall' { Assert-Uninstalled } $false
+
+    foreach ($failure in $script:payloadFailures) { Write-Output "FAIL: $failure" }
+    $total = $script:payloadPasses + $script:payloadFailures.Count
+    Write-Output "Synthetic MSI payload evidence: $script:payloadPasses/$total"
+    if ($script:payloadFailures.Count -gt 0) { throw 'One or more MSI payload evidence cases failed.' }
+}
+finally {
+    [IO.Directory]::Delete($fixture, $true)
+}

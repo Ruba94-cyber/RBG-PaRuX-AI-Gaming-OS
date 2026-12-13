@@ -59,6 +59,12 @@ The current runner rechecks the relevant MSI's length and SHA-256 immediately
 before each install, downgrade attempt or uninstall, then checks the inputs
 again at the end. Use stable local copies; a point-in-time check does not
 hold the package path open while Windows Installer runs.
+The current harness checks the same named MSI-owned payload slots after
+uninstall as after install, including license and third-party notices. An
+occupied slot fails the check; unrelated directories and the user-state
+sentinel are not treated as package residue. Older schema-5 summaries remain
+readable but do not show that the stronger post-uninstall check ran.
+The cross-platform synthetic check is `pwsh -NoProfile -File tools/validation-runs/test-msi-payload-evidence.ps1`.
 The Corporate summary must match both the candidate ZIP and source commit
 explicitly confirm exact-artifact verification, and include the observed
 recovery, Unicode, read-only and low-memory stages. An unsupported or unbound

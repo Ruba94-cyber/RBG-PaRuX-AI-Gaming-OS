@@ -246,8 +246,10 @@ function Assert-CliPathRemoved {
     }
 }
 
-function Assert-Installed([bool]$RequireUpdateHelper = $true) {
-    $required = @(
+# One list of the exact owned payload slots this harness observes. Keep user-owned
+# directories out of it: uninstall need not remove their contents or the directory.
+function Get-MsiObservedPayload {
+    @(
         @{ Path = $appExe; Label = "desktop executable" },
         @{ Path = $serverExe; Label = "Server executable" },
         @{ Path = $serverDll; Label = "Server assembly" },
@@ -255,15 +257,17 @@ function Assert-Installed([bool]$RequireUpdateHelper = $true) {
         @{ Path = $licenseFile; Label = "license" },
         @{ Path = $noticesFile; Label = "third-party notices" },
         @{ Path = $cudaNoticeFile; Label = "NVIDIA CUDA notice" },
-        @{ Path = $startMenuShortcut; Label = "machine Start Menu shortcut" }
+        @{ Path = $startMenuShortcut; Label = "machine Start Menu shortcut" },
+        @{ Path = $updateHelperExe; Label = "protected Update Helper executable"; LegacyOptional = $true }
     )
     foreach ($path in $cudaBaselineFiles) {
-        $required += @{ Path = $path; Label = "bundled CUDA 13.5 baseline payload" }
+        @{ Path = $path; Label = "bundled CUDA 13.5 baseline payload" }
     }
-    if ($RequireUpdateHelper) {
-        $required += @{ Path = $updateHelperExe; Label = "protected Update Helper executable" }
-    }
-    foreach ($item in $required) {
+}
+
+function Assert-Installed([bool]$RequireUpdateHelper = $true) {
+    foreach ($item in (Get-MsiObservedPayload)) {
+        if (-not $RequireUpdateHelper -and $item['LegacyOptional']) { continue }
         if (-not (Test-Path -LiteralPath $item.Path -PathType Leaf)) {
             throw "PaRuX $($item.Label) is missing after install: $($item.Path)"
         }
@@ -324,10 +328,11 @@ function New-MsiRepairObservation([string]$SummaryFile, $Lifecycle, $Restored) {
 }
 
 function Assert-Uninstalled {
-    $removed = @($appExe, $serverExe, $serverDll, $cliExe, $updateHelperExe, $cudaNoticeFile, $startMenuShortcut) + $cudaBaselineFiles
-    foreach ($path in $removed) {
-        if (Test-Path -LiteralPath $path -PathType Leaf) {
-            throw "MSI-owned PaRuX file remains after uninstall: $path"
+    foreach ($item in (Get-MsiObservedPayload)) {
+        # Absence means the slot is absent, not merely that the same name is no
+        # longer a leaf. Neither this check nor the list removes anything.
+        if (Test-Path -LiteralPath $item.Path) {
+            throw "MSI-owned PaRuX path remains after uninstall: $($item.Path)"
         }
     }
     Assert-CliPathRemoved
