@@ -110,6 +110,26 @@ public sealed class MediaSetupCheckpointReviewTests
         Assert.Equal(MediaSetupPresenter.CheckpointReviewState.NotNeeded, Read("speech", new(), out _));
     }
 
+    [Fact]
+    public void Guided_action_wait_belongs_to_the_card_and_never_restores_a_stale_offer_after_an_uncertain_response()
+    {
+        const string relative = "src/PaRuX.App/Views/MediaSetupCard.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative)))
+            root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int action = view.IndexOf("private async Task ButtonClickedAsync", StringComparison.Ordinal);
+        Assert.True(action >= 0);
+        string handler = view[action..];
+        Assert.Contains("CreateLinkedTokenSource(lifetime.Token)", handler);
+        Assert.Contains("ReferenceEquals(_setupChange, request)", handler);
+        Assert.Contains("ReferenceEquals(lifetime, _pollCts)", handler);
+        Assert.DoesNotContain("Apply(next ?? shown)", handler);
+        Assert.Contains("_status = null;", handler);
+        Assert.Contains("request.Token", handler);
+    }
+
     private static MediaSetupStatus Pending(string type = "image", string id = "image-checkpoint") => new()
     {
         CheckpointOffer = Offer, CheckpointOfferName = Filename, CheckpointOfferSource = "discovered",

@@ -36,7 +36,9 @@ namespace PaRuX.Views
         private CancellationTokenSource? _pollCts;
         private CancellationTokenSource? _discoveryCts;
         private CancellationTokenSource? _locateDepthPackCts;
-        private bool _changingSetup;
+        private CancellationTokenSource? _setupChange;
+        private bool ChangingSetup => _setupChange is not null;
+        private bool _setupOutcomeUnconfirmed;
         private long _presentationVersion;
         private MediaSetupStatus? _status;
 
@@ -97,14 +99,17 @@ namespace PaRuX.Views
         public void StopPolling()
         {
             Interlocked.Increment(ref _presentationVersion);
+            _setupChange = null;
             _pollCts?.Cancel();
             _pollCts = null;
             _status = null;
+            _setupOutcomeUnconfirmed = false;
             _discoveryCts?.Cancel();
             _locateDepthPackCts?.Cancel();
             _locateDepthPack.IsEnabled = false;
             _verifyMusicCheckpoint.IsEnabled = false;
             _button.IsEnabled = false;
+            _refresh.IsEnabled = false;
             _checkpointReview.Text = string.Empty;
             _checkpointReview.Visibility = Visibility.Collapsed;
             _discoveryFeedback.Text = string.Empty;
@@ -146,11 +151,16 @@ namespace PaRuX.Views
         }
 
         private bool CanApplyPoll(CancellationToken ct, long version) =>
-            !ct.IsCancellationRequested && _discoveryCts is null && _locateDepthPackCts is null && !_changingSetup
+            !ct.IsCancellationRequested && _discoveryCts is null && _locateDepthPackCts is null && !ChangingSetup
             && version == Interlocked.Read(ref _presentationVersion);
 
         private void Apply(MediaSetupStatus status)
         {
+            if (_setupOutcomeUnconfirmed)
+            {
+                _setupOutcomeUnconfirmed = false;
+                _discoveryFeedback.Text = string.Empty;
+            }
             _status = status;
             MediaSetupCardModel card = MediaSetupPresenter.Present(status, _label, PaRuX.Services.UiText.IsItalian);
             Visibility = card.Visible ? Visibility.Visible : Visibility.Collapsed;
@@ -170,7 +180,7 @@ namespace PaRuX.Views
                     ? T("Resume with this checkpoint", "Riprendi con questo checkpoint")
                     : T("Set up with this checkpoint", "Configura con questo checkpoint")
                 : card.ButtonLabel;
-            bool canAct = _discoveryCts is null && _locateDepthPackCts is null && !_changingSetup;
+            bool canAct = _discoveryCts is null && _locateDepthPackCts is null && !ChangingSetup;
             _button.IsEnabled = card.ButtonEnabled && canAct && reviewState != MediaSetupPresenter.CheckpointReviewState.Unconfirmed;
             bool canRefresh = MediaSetupPresenter.CanRefreshCatalogue(_type, status);
             _refresh.Visibility = canRefresh ? Visibility.Visible : Visibility.Collapsed;
@@ -193,7 +203,7 @@ namespace PaRuX.Views
 
         private async Task RefreshCatalogueAsync()
         {
-            if (_status is null || _discoveryCts is not null || _locateDepthPackCts is not null || _changingSetup
+            if (_status is null || _discoveryCts is not null || _locateDepthPackCts is not null || ChangingSetup
                 || !MediaSetupPresenter.CanRefreshCatalogue(_type, _status)) return;
 
             var cts = _discoveryCts = new CancellationTokenSource();
@@ -233,7 +243,7 @@ namespace PaRuX.Views
             var gaming = GamingManager.Current;
             if (gaming.IsActive || App.MainWin is not { } mainWindow
                 || _pollCts is not { IsCancellationRequested: false } lifetime || _status is not { } shown
-                || _discoveryCts is not null || _locateDepthPackCts is not null || _changingSetup
+                || _discoveryCts is not null || _locateDepthPackCts is not null || ChangingSetup
                 || !MediaSetupPresenter.CanLocateLocalDepthPack(_type, shown)) return;
 
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
@@ -315,8 +325,9 @@ namespace PaRuX.Views
         private async Task ButtonClickedAsync(bool verifyMusicCheckpoint = false)
         {
             MediaSetupStatus? shown = _status;
-            if (shown is null || _pollCts is not { IsCancellationRequested: false }
-                || _discoveryCts is not null || _locateDepthPackCts is not null || _changingSetup) return;
+            if (shown is null || shown.Ready || _pollCts is not { IsCancellationRequested: false } lifetime
+                || _discoveryCts is not null || _locateDepthPackCts is not null || ChangingSetup) return;
+            if (!(verifyMusicCheckpoint ? _verifyMusicCheckpoint : _button).IsEnabled) return;
             MediaSetupCheckpointReview? reviewed = null;
             if (!verifyMusicCheckpoint && (shown.State is "queued" or "waiting" or "blocked"
                 || MediaSetupPresenter.ReadCheckpointReview(_type, shown, out reviewed) == MediaSetupPresenter.CheckpointReviewState.Unconfirmed))
@@ -326,27 +337,48 @@ namespace PaRuX.Views
             }
             if (verifyMusicCheckpoint && (GamingManager.Current.IsActive
                 || !MediaSetupPresenter.CanVerifyMusicCheckpointBeforeRuntime(_type, shown))) return;
-            _changingSetup = true;
+
+            using var request = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+            _setupChange = request;
             long version = Interlocked.Increment(ref _presentationVersion);
             _button.IsEnabled = _refresh.IsEnabled = _locateDepthPack.IsEnabled = _verifyMusicCheckpoint.IsEnabled = false;
             MediaSetupStatus? next = null;
             try
             {
                 next = shown.State == "running"
-                    ? await MediaSetupClient.Current.CancelAsync(_type, CancellationToken.None)
-                    : await MediaSetupClient.Current.StartGuidedAsync(_type, reviewed?.Offer, CancellationToken.None, verifyOnly: verifyMusicCheckpoint || shown.InventoryReady);
+                    ? await MediaSetupClient.Current.CancelAsync(_type, request.Token)
+                    : await MediaSetupClient.Current.StartGuidedAsync(_type, reviewed?.Offer, request.Token,
+                        verifyOnly: verifyMusicCheckpoint || shown.InventoryReady);
             }
-            catch (Exception ex)
+            catch (Exception)
             {
-                if (version == Interlocked.Read(ref _presentationVersion))
-                    _discoveryFeedback.Text = T("The setup request failed: ", "La richiesta di configurazione non è riuscita: ") + ex.Message;
+                // Transport failure does not prove that Core rejected the operation.
+                // The normal poll reconciles it without retrying the command.
             }
             finally
             {
-                bool stillCurrent = version == Interlocked.Read(ref _presentationVersion);
-                _changingSetup = false;
-                Interlocked.Increment(ref _presentationVersion);
-                if (stillCurrent) Apply(next ?? shown);
+                if (ReferenceEquals(_setupChange, request))
+                {
+                    bool stillCurrent = version == Interlocked.Read(ref _presentationVersion)
+                        && ReferenceEquals(lifetime, _pollCts) && !request.IsCancellationRequested;
+                    _setupChange = null;
+                    if (stillCurrent)
+                    {
+                        Interlocked.Increment(ref _presentationVersion);
+                        if (next is not null) Apply(next);
+                        else
+                        {
+                            _status = null;
+                            _setupOutcomeUnconfirmed = true;
+                            _checkpointReview.Text = string.Empty;
+                            _checkpointReview.Visibility = Visibility.Collapsed;
+                            _progress.Visibility = Visibility.Collapsed;
+                            _discoveryFeedback.Text = T(
+                                "Setup request not confirmed. Core may already have accepted it. Wait for the current setup status before trying again.",
+                                "Richiesta di configurazione non confermata. Core potrebbe averla già accettata. Attendi lo stato aggiornato prima di riprovare.");
+                        }
+                    }
+                }
             }
         }
     }
