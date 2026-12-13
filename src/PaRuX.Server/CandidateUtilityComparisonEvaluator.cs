@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Numerics;
 using PaRuX.Contracts;
 
 namespace PaRuX.Server;
@@ -80,13 +81,13 @@ internal static class CandidateUtilityComparisonEvaluator
         // PerformanceReady pins both sides to the same workload and repetition count.
         // Compare equal-sized totals directly; averaging doubles before applying the
         // basis-point margin can invent or erase a difference at the exact boundary.
-        if (!TryLatencyTotals(candidate.Performance.Samples, out decimal candidateValue, out decimal candidateTtftValue)
-            || !TryLatencyTotals(referenceCandidate.Performance.Samples, out decimal referenceValue, out decimal referenceTtftValue))
+        if (!TryLatencyTotals(candidate.Performance.Samples, out BigInteger candidateValue, out BigInteger candidateTtftValue)
+            || !TryLatencyTotals(referenceCandidate.Performance.Samples, out BigInteger referenceValue, out BigInteger referenceTtftValue))
             return NoWinner("performance_metric_invalid_or_out_of_range");
-        decimal margin = policy!.MinimumCompletionLatencyMarginBasisPoints!.Value;
-        decimal ttftMargin = policy.MinimumTimeToFirstTokenMarginBasisPoints!.Value;
-        bool completionMet = candidateValue * 10000m <= referenceValue * (10000m - margin);
-        bool ttftMet = candidateTtftValue * 10000m <= referenceTtftValue * (10000m - ttftMargin);
+        int margin = policy!.MinimumCompletionLatencyMarginBasisPoints!.Value;
+        int ttftMargin = policy.MinimumTimeToFirstTokenMarginBasisPoints!.Value;
+        bool completionMet = candidateValue * 10000 <= referenceValue * (10000 - margin);
+        bool ttftMet = candidateTtftValue * 10000 <= referenceTtftValue * (10000 - ttftMargin);
         bool marginMet = completionMet && ttftMet;
         CandidateDecodeSpeedComparison? decodeSpeed = observationTime is { } now
             ? CompareDecodeSpeed(candidate.Performance!, referenceCandidate.Performance!, now) : null;
@@ -195,7 +196,7 @@ internal static class CandidateUtilityComparisonEvaluator
         && value > 0 && value <= MaximumComparableMetric;
 
     private static bool TryLatencyTotals(IReadOnlyList<CandidatePerformanceSample> samples,
-        out decimal completion, out decimal firstToken)
+        out BigInteger completion, out BigInteger firstToken)
     {
         completion = firstToken = 0;
         foreach (CandidatePerformanceSample sample in samples)
@@ -205,10 +206,23 @@ internal static class CandidateUtilityComparisonEvaluator
                 || !TryExactDecimal(sample.CompletionMilliseconds, out decimal duration)
                 || !TryExactDecimal(sample.TimeToFirstTokenMilliseconds, out decimal ttft))
                 return false;
-            completion += duration;
-            firstToken += ttft;
+            completion += ExactLatencyUnits(duration);
+            firstToken += ExactLatencyUnits(ttft);
         }
         return true;
+    }
+
+    // Convert each admitted decimal to a shared 10^-28 ms unit before adding
+    // or applying the basis-point margin. Decimal arithmetic can otherwise round
+    // away a small repetition, incorrectly admitting a boundary candidate.
+    private static BigInteger ExactLatencyUnits(decimal value)
+    {
+        Span<int> bits = stackalloc int[4];
+        decimal.GetBits(value, bits);
+        int scale = (bits[3] >> 16) & 0xFF;
+        BigInteger magnitude = ((BigInteger)(uint)bits[2] << 64)
+            + ((BigInteger)(uint)bits[1] << 32) + (uint)bits[0];
+        return magnitude * BigInteger.Pow(10, 28 - scale);
     }
 
     private static bool TryExactDecimal(double metric, out decimal value)

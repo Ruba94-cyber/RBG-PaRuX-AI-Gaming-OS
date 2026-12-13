@@ -145,6 +145,43 @@ public sealed class CandidateUtilityComparisonEvaluatorTests
         Assert.Equal("candidate_does_not_meet_reference_margin", result.ReasonCode);
     }
 
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public void Tiny_repetitions_still_count_at_an_exact_policy_margin(bool completion, bool actuallyMeets)
+    {
+        CandidateUtilityComparisonSubject candidate = Subject(Identity("candidate"), 10000, 950);
+        CandidateUtilityComparisonSubject reference = Subject(Identity("reference"), 10000, 1000);
+
+        foreach (var (subject, major, minor) in new[]
+        {
+            (candidate, 950d, actuallyMeets ? 1e-27 : 2e-27),
+            (reference, 1000d, 2e-27),
+        })
+        {
+            CandidatePerformanceEvidence evidence = subject.Performance!;
+            for (int i = 0; i < evidence.Samples.Count; i++)
+            {
+                double sample = i == 0 ? major : minor;
+                if (completion)
+                {
+                    evidence.Samples[i].CompletionMilliseconds = sample;
+                    evidence.Samples[i].TimeToFirstTokenMilliseconds = minor / (subject == candidate ? 10 : 2);
+                }
+                else evidence.Samples[i].TimeToFirstTokenMilliseconds = sample;
+            }
+            evidence.Metrics.Single(metric => metric.Name == CandidatePerformanceMetric.TimeToFirstTokenMillisecondsId)
+                .Value = evidence.Samples.Average(sample => sample.TimeToFirstTokenMilliseconds);
+            evidence.Metrics.Single(metric => metric.Name == CandidatePerformanceMetric.CompletionMillisecondsId)
+                .Value = evidence.Samples.Average(sample => sample.CompletionMilliseconds);
+        }
+
+        Assert.Equal(actuallyMeets ? "candidate_meets_reference_margin" : "candidate_does_not_meet_reference_margin",
+            CandidateUtilityComparisonEvaluator.Compare(Policy(), candidate, reference).ReasonCode);
+    }
+
     [Fact]
     public void EqualMetricsBelowExactDecimalRangeCannotProduceAFalseMarginWin()
     {
