@@ -6,6 +6,31 @@ namespace PaRuX.Server.Tests;
 public sealed class PassiveMediaAssistantQuiescenceTests
 {
     [Theory]
+    [InlineData("""{"is_sleeping":true,"other":0}""", true)]
+    [InlineData("""{"is_sleeping":false}""", false)]
+    [InlineData("""{"other":{"is_sleeping":true}}""", false)]
+    [InlineData("[]", false)]
+    public void Passive_sleep_shortcut_requires_a_single_canonical_boolean(string body, bool sleeping)
+    {
+        using var document = System.Text.Json.JsonDocument.Parse(body);
+        Assert.Equal(sleeping, TextInferenceQuiescence.ReadPassiveSleepObservation(document.RootElement));
+    }
+
+    [Theory]
+    [InlineData("""{"is_sleeping":false,"is_sleeping":true}""")]
+    [InlineData("""{"is_sleeping":true,"is_sleeping":false}""")]
+    [InlineData("""{"is_sleeping":true,"is\u005fsleeping":true}""")]
+    [InlineData("""{"IS_SLEEPING":true}""")]
+    [InlineData("""{"is_sleeping":null}""")]
+    [InlineData("""{"is_sleeping":"true"}""")]
+    public void Ambiguous_sleep_observation_cannot_certify_passive_idleness(string body)
+    {
+        using var document = System.Text.Json.JsonDocument.Parse(body);
+        Assert.Throws<TextRuntimeStateUnavailableException>(() =>
+            TextInferenceQuiescence.ReadPassiveSleepObservation(document.RootElement));
+    }
+
+    [Theory]
     [InlineData("TextServerAbsent", false)]
     [InlineData("Unsupported", false)]
     [InlineData("Unsupported", true)]

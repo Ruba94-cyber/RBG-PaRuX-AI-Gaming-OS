@@ -50,7 +50,7 @@ public static class TextInferenceQuiescence
         await WaitForObservedIdleAsync(timeout, async token =>
         {
             if (!isCurrent()) return new SlotProbe(SlotState.Unsupported, 0, 0);
-            if (await IsSleepingAsync(token, ReadAsync).ConfigureAwait(false))
+            if (await IsSleepingAsync(token, ReadAsync, requireUnambiguous: true).ConfigureAwait(false))
                 return new SlotProbe(SlotState.Idle, 0, 0, ServerResponded: true);
             return await ProbeSlotsEndpointAsync(endpoint + "/slots", port, token, ReadAsync)
                 .ConfigureAwait(false);
@@ -294,7 +294,7 @@ public static class TextInferenceQuiescence
     /// <summary>True only on an explicit <c>"is_sleeping": true</c> from the managed text port's /props. Anything else
     /// (no answer, 401, router without the field, unparsable body) is not evidence and the slot probe decides.</summary>
     private static async Task<bool> IsSleepingAsync(CancellationToken cancellationToken,
-        Func<string, CancellationToken, Task<HttpResponseMessage>>? exactRead = null)
+        Func<string, CancellationToken, Task<HttpResponseMessage>>? exactRead = null, bool requireUnambiguous = false)
     {
         try
         {
@@ -305,12 +305,34 @@ public static class TextInferenceQuiescence
                 .ConfigureAwait(false);
             if (!response.IsSuccessStatusCode) return false;
             using JsonDocument document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false));
+            if (requireUnambiguous)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                return ReadPassiveSleepObservation(document.RootElement);
+            }
             return document.RootElement.ValueKind == JsonValueKind.Object
                 && document.RootElement.TryGetProperty("is_sleeping", out JsonElement sleeping)
                 && sleeping.ValueKind == JsonValueKind.True;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+        catch (TextRuntimeStateUnavailableException) when (requireUnambiguous) { throw; }
         catch { return false; }
+    }
+
+    internal static bool ReadPassiveSleepObservation(JsonElement properties)
+    {
+        if (properties.ValueKind != JsonValueKind.Object) return false;
+        bool? sleeping = null;
+        foreach (var property in properties.EnumerateObject())
+        {
+            if (!property.Name.Equals("is_sleeping", StringComparison.OrdinalIgnoreCase)) continue;
+            if (!property.NameEquals("is_sleeping") || sleeping.HasValue
+                || property.Value.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                throw new TextRuntimeStateUnavailableException(
+                    "The managed text runtime returned ambiguous sleep state; no idle observation was established.");
+            sleeping = property.Value.GetBoolean();
+        }
+        return sleeping == true;
     }
 
     /// <summary>GET on a managed runtime endpoint (/slots, /props): keyed when the port has a recorded runtime key.</summary>
