@@ -367,6 +367,27 @@ public sealed class ModelDiscoverPolicyTests
     }
 
     [Theory]
+    [InlineData("null-path")]
+    [InlineData("empty-repository")]
+    [InlineData("null-revision")]
+    [InlineData("mutable-revision")]
+    [InlineData("empty-source")]
+    public void Shortlist_requires_a_complete_immutable_source_even_when_provenance_matches(string condition)
+    {
+        var (_, model, candidate) = SpeedFixture();
+        var pin = model.Provenance!;
+        switch (condition)
+        {
+            case "null-path": candidate.RepoFilePath = pin.RepoFilePath = null!; break;
+            case "empty-repository": candidate.RepoId = pin.RepoId = ""; break;
+            case "null-revision": candidate.Revision = pin.Revision = null!; break;
+            case "mutable-revision": candidate.Revision = pin.Revision = "main"; break;
+            case "empty-source": candidate.PinnedUrl = pin.PinnedSourceUrl = ""; break;
+        }
+        Assert.Null(ModelDiscoverPolicy.BindShortlistChallenger(candidate, model.FileName, [model]));
+    }
+
+    [Theory]
     [InlineData("same", true)]
     [InlineData("changed-digest", false)]
     [InlineData("changed-length", false)]

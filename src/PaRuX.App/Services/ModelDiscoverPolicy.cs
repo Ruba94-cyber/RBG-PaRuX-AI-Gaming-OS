@@ -391,7 +391,10 @@ public static class ModelDiscoverPolicy
     public static DiscoverSpeedTarget? BindShortlistChallenger(ModelDiscoveryCandidate candidate, string fileName,
         IEnumerable<ManagedModelInfo> inventory)
     {
-        if (!SafeShortlistFileName(fileName) || candidate.RepoFilePath.Split('/')[^1] != fileName
+        if (!SafeShortlistFileName(fileName) || string.IsNullOrWhiteSpace(candidate.RepoFilePath)
+            || candidate.RepoFilePath.Split('/')[^1] != fileName
+            || string.IsNullOrWhiteSpace(candidate.RepoId) || string.IsNullOrWhiteSpace(candidate.PinnedUrl)
+            || ModelRevisionIdentity.Normalize(candidate.Revision) is not { } revision || revision != candidate.Revision
             || !IsCanonicalDigest(candidate.Key) || candidate.Provider != "huggingface"
             || candidate.ProviderAdapterVersion != 1 || candidate.Lifecycle != "Candidate"
             || candidate.Disposition != "active" || !IsCanonicalDigest(candidate.DeclaredSha256)) return null;
