@@ -151,6 +151,9 @@ internal sealed class AuditVerifiedPageFilter
             ? Array.AsReadOnly(Categories.Append(category).OrderBy(value => value).ToArray())
             : Categories;
 
+    internal static string? FormatObservedUtc(DateTime timestamp) =>
+        timestamp.Kind == DateTimeKind.Utc ? FormattableString.Invariant($"{timestamp:O}") : null;
+
     // Stable, redacted plain-text rows for an explicit local copy. Do not copy
     // an empty filter or present an unspecified/local clock as an observed UTC time.
     internal string? BuildRedactedCopy(AuditHistoryCategory? category)
@@ -158,7 +161,7 @@ internal sealed class AuditVerifiedPageFilter
         var visible = RowsFor(category);
         if (visible.Count == 0 || visible.Any(row => row.TimestampUtc.Kind != DateTimeKind.Utc)) return null;
         return string.Join("\n", visible.Select(row =>
-            FormattableString.Invariant($"#{row.Sequence} · {row.TimestampUtc:O} · {row.Category}")));
+            FormattableString.Invariant($"#{row.Sequence} · {FormatObservedUtc(row.TimestampUtc)} · {row.Category}")));
     }
 
     internal IReadOnlyList<AuditVerifiedHistoryRow> RowsFor(AuditHistoryCategory? category) =>

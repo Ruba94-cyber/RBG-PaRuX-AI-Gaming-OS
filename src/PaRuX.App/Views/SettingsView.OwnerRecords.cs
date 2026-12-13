@@ -708,7 +708,11 @@ namespace PaRuX.Views
                     $"Mostrate {visible.Count} di {page.Count} voci verificate in questa pagina.");
                 rows.Children.Clear();
                 foreach (AuditVerifiedHistoryRow row in visible)
-                    rows.Children.Add(Line($"#{row.Sequence} · {row.TimestampUtc.ToLocalTime():g} · {AuditCategoryLabel(row.Category)}", 0.9));
+                {
+                    string timestamp = AuditVerifiedPageFilter.FormatObservedUtc(row.TimestampUtc)
+                        ?? T("UTC time unavailable", "Ora UTC non disponibile");
+                    rows.Children.Add(Line($"#{row.Sequence} · {timestamp} · {AuditCategoryLabel(row.Category)}", 0.9));
+                }
             }
 
             var copy = new Button { Content = T("Copy visible redacted entries", "Copia voci visibili oscurate") };

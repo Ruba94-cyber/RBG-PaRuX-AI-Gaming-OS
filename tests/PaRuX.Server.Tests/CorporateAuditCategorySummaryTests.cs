@@ -222,6 +222,38 @@ public sealed class CorporateAuditCategorySummaryTests
     }
 
     [Fact]
+    public void Earlier_page_timestamp_matches_the_copy_and_does_not_infer_a_timezone()
+    {
+        var time = new DateTime(2026, 12, 13, 9, 8, 7, DateTimeKind.Utc).AddTicks(123);
+        const string expected = "2026-12-13T09:08:07.0000123Z";
+        Assert.Equal(expected, AuditVerifiedPageFilter.FormatObservedUtc(time));
+        Assert.Null(AuditVerifiedPageFilter.FormatObservedUtc(DateTime.SpecifyKind(time, DateTimeKind.Local)));
+        Assert.Null(AuditVerifiedPageFilter.FormatObservedUtc(DateTime.SpecifyKind(time, DateTimeKind.Unspecified)));
+
+        var cursor = AuditHistoryCursor.FromLatest(Snapshot(101))!;
+        var page = new AuditVerifiedHistoryPage([new(1, time, AuditHistoryCategory.Access)], null);
+        var projection = AuditVerifiedPageFilter.Capture(cursor, page)!;
+        Assert.Equal($"#1 · {expected} · Access", projection.BuildRedactedCopy(null));
+    }
+
+    [Fact]
+    public void Earlier_page_view_never_guesses_a_timezone_for_a_verified_row()
+    {
+        const string viewPath = "src/PaRuX.App/Views/SettingsView.OwnerRecords.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, viewPath))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, viewPath));
+        int from = view.IndexOf("private void ShowEarlierAuditPage", StringComparison.Ordinal);
+        int to = view.IndexOf("private void ShowEarlierAuditCursor", StringComparison.Ordinal);
+        Assert.True(from >= 0 && to > from);
+        string earlier = view[from..to];
+        Assert.Contains("AuditVerifiedPageFilter.FormatObservedUtc(row.TimestampUtc)", earlier);
+        Assert.Contains("UTC time unavailable", earlier);
+        Assert.DoesNotContain("ToLocalTime()", earlier);
+    }
+
+    [Fact]
     public void Earlier_redacted_copy_is_explicit_local_and_retires_with_the_verified_panel()
     {
         const string viewPath = "src/PaRuX.App/Views/SettingsView.OwnerRecords.cs";
