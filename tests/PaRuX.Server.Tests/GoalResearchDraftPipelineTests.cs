@@ -332,6 +332,101 @@ public sealed class GoalResearchDraftPipelineTests
         Assert.Equal(new GoalResearchDraftQuote(2, prefix + ","), Assert.Single(result.Draft!.Evidence));
     }
 
+    private const string OlderLongStart = "Historic exhibit inventory recorded the first aluminum mounting tests";
+    private static readonly string OlderLong =
+        OlderLongStart + ", " + string.Join(" ", Enumerable.Repeat(
+            "museum staff documented supports for the unchanged replica mounts", 5)) + ".";
+    private const string NewLong = "A new museum trial found the removable bracket reduced setup time.";
+    private const string IrrelevantLong = "The same publisher lists its annual governance meeting schedule.";
+    private const string ConflictLong = "A conflicting workshop trial found the bracket did not save time.";
+
+    private static GoalResearchBatchResult LongRepostCollection() => new([
+        new("https://archive.example.com/original", "Archived", OlderLong, false, Retrieval, new("2026-10-01", "date")),
+        new("https://report.example.com/repost", "Recent repost", OlderLong, false, Retrieval, Recent),
+        new("https://brief.example.com/update", "Recent repost with more notice", OlderLong + " " + IrrelevantLong, false, Retrieval, Recent),
+        new("https://report.example.com/trial", "Recent trial", NewLong, false, Retrieval, Recent),
+        new("https://brief.example.com/trial", "Different trial", ConflictLong, false, Retrieval, Recent)
+    ], 5, 0, 0, 0);
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Reissued_chunks_do_not_feed_printable_ideas_or_private_social_drafts(bool social)
+    {
+        var recipe = new GoalResearchDraftRecipe(1, social
+            ? "Draft social posts about recent museum mount trials."
+            : "Develop ten 3D printable museum mount ideas.", 10, social ? ApproveGoalResearchDraftRequest.SocialPostFormat : null);
+        var collection = LongRepostCollection();
+        var stages = new List<GoalResearchStage>();
+        var pipeline = new GoalResearchDraftPipeline((stage, goal, instruction, prompt, _) =>
+        {
+            stages.Add(stage);
+            Assert.Equal(recipe.PrivateGoal, goal);
+            Assert.DoesNotContain(OlderLongStart, prompt);
+            using var json = System.Text.Json.JsonDocument.Parse(prompt);
+            if (stage == GoalResearchStage.ExtractEvidence)
+            {
+                var ids = json.RootElement.GetProperty("passages").EnumerateArray()
+                    .Where(x => x.GetProperty("text").GetString() is NewLong or ConflictLong)
+                    .Select(x => x.GetProperty("id").GetInt32()).ToArray();
+                Assert.Equal(2, ids.Length);
+                return Task.FromResult<GoalResearchStageOutput?>(new(System.Text.Json.JsonSerializer.Serialize(ids),
+                    "reader.gguf", "fast", false, "text-vulkan"));
+            }
+
+            Assert.DoesNotContain(IrrelevantLong, prompt);
+            Assert.Contains(NewLong, prompt);
+            Assert.Contains(ConflictLong, prompt);
+            if (social) Assert.Contains("Do not publish", instruction);
+            string output = social
+                ? """[{"hook":"Compare a removable bracket?","body":"Two trial results differ.","callToAction":"What would you test?","uncertainty":"The measured time savings conflict.","evidence":[1,2]}]"""
+                : """[{"idea":"Prototype one removable bracket.","uncertainty":"The measured time savings conflict.","evidence":[1,2]}]""";
+            return Task.FromResult<GoalResearchStageOutput?>(new(output, "analyst.gguf", "reasoning", false, "text-cuda"));
+        });
+
+        var result = await pipeline.RunAsync(recipe, collection, Retrieval, default);
+        Assert.Equal(GoalResearchDraftOutcome.Ready, result.Outcome);
+        Assert.Equal(new[] { GoalResearchStage.ExtractEvidence,
+            social ? GoalResearchStage.SynthesizeSocialDraft : GoalResearchStage.SynthesizeDraft }, stages);
+        var draft = Assert.IsType<GoalResearchDraft>(result.Draft);
+        Assert.Equal(new[] { new GoalResearchDraftQuote(4, NewLong), new GoalResearchDraftQuote(5, ConflictLong) }, draft.Evidence);
+        var idea = Assert.Single(draft.Ideas);
+        Assert.Equal(new[] { 1, 2 }, idea.EvidenceIds);
+        Assert.Equal("The measured time savings conflict.", idea.Uncertainty);
+        Assert.Equal(social, idea.SocialPost is not null);
+        Assert.Null(idea.StlFile);
+        Assert.True(GoalResearchDraftPipeline.IsValidDraftReceipt(draft, recipe, collection));
+    }
+
+    [Fact]
+    public async Task Collection_with_only_verbatim_long_reposts_does_not_invoke_a_model()
+    {
+        var collection = LongRepostCollection();
+        collection = collection with { Pages = [collection.Pages[0], collection.Pages[1],
+            collection.Pages[2] with { Excerpt = OlderLong }] };
+        int calls = 0;
+        var pipeline = new GoalResearchDraftPipeline((_, _, _, _, _) =>
+        {
+            calls++;
+            return Task.FromResult<GoalResearchStageOutput?>(null);
+        });
+        Assert.Equal(GoalResearchDraftOutcome.NoEvidence,
+            (await pipeline.RunAsync(Recipe, collection, Retrieval, default)).Outcome);
+        Assert.Equal(0, calls);
+    }
+
+    [Fact]
+    public async Task Recovered_extraction_cannot_resurrect_a_chunk_of_a_complete_old_sentence()
+    {
+        var collection = LongRepostCollection();
+        var recovered = new GoalResearchDraftExtraction(Retrieval,
+            [new(2, OlderLongStart + ",")], "reader.gguf", false, null);
+        var pipeline = new GoalResearchDraftPipeline((_, _, _, _, _) => throw new Exception("No model or substitution."));
+        var result = await pipeline.RunAsync(Recipe, collection, Retrieval, default, recoveredExtraction: recovered);
+        Assert.Equal(GoalResearchDraftOutcome.NoEvidence, result.Outcome);
+        Assert.Null(result.Draft);
+    }
+
     private static GoalResearchBatchResult WithPriorCopy(GoalResearchDeclaredPublication? oldPublication, DateTimeOffset oldRetrieved,
         string newExcerpt) => new([
             new("https://one.example.com/article", "Earlier fixture", OlderSentence + " Archive notes discussed catalog metadata.", false, oldRetrieved, oldPublication),

@@ -111,7 +111,7 @@ internal sealed class GoalResearchDraftPipeline
                     return new(GoalResearchDraftOutcome.RejectedOutput);
                 var olderCopies = KnownOlderCopies(pages, draftStartedUtc);
                 if (recovered.Evidence.Any(row =>
-                    RepeatedWholeSentences(pages[row.SourceIndex - 1].Excerpt, olderCopies)?.Contains(row.Quote) == true))
+                    RepeatedOlderChunks(pages[row.SourceIndex - 1].Excerpt, olderCopies).Contains(row.Quote, StringComparer.Ordinal)))
                     return new(GoalResearchDraftOutcome.NoEvidence);
             }
             extraction = recovered;
@@ -218,7 +218,7 @@ internal sealed class GoalResearchDraftPipeline
 
     private static IEnumerable<string> WholeSentences(string excerpt) =>
         SentenceEnd.Split(excerpt).Select(part => part.Trim())
-            .Where(part => Text(part, 20, 240) && part[^1] is '.' or '!' or '?');
+            .Where(part => Text(part, 20, GoalResearchPageTransport.MaximumExcerptCharacters) && part[^1] is '.' or '!' or '?');
 
     private static string OlderCopyIdentity(string quote)
     {
@@ -294,11 +294,12 @@ internal sealed class GoalResearchDraftPipeline
         int perPage = MaxPassages / pages.Length;
         var bySource = pages.Select(item =>
         {
-            // Exclude only copies of complete observed sentences, before applying
-            // the per-source quota. Copies cannot consume a slot meant for fresh evidence.
-            HashSet<string>? repeats = RepeatedWholeSentences(item.Page.Excerpt, knownOlderCopies);
-            return Split(item.Page.Excerpt)
-                .Where(quote => repeats?.Contains(quote) != true && seen.Add(PassageIdentity(quote))).Take(perPage).ToArray();
+            // Match on the complete sentence before splitting and applying the quota.
+            // Matching a comma fragment alone cannot establish that the claim is a copy.
+            return SentenceEnd.Split(item.Page.Excerpt).Select(sentence => sentence.Trim())
+                .Where(sentence => !IsRepeatedSentence(sentence, knownOlderCopies))
+                .SelectMany(SplitSentence)
+                .Where(quote => seen.Add(PassageIdentity(quote))).Take(perPage).ToArray();
         }).ToArray();
         var result = new List<GoalResearchDraftQuote>();
         for (int row = 0; row < bySource.Max(list => list.Length); row++)
@@ -308,11 +309,13 @@ internal sealed class GoalResearchDraftPipeline
         return result;
     }
 
-    private static HashSet<string>? RepeatedWholeSentences(string excerpt, HashSet<string>? knownOlderCopies) =>
-        knownOlderCopies is { Count: > 0 }
-            ? WholeSentences(excerpt).Where(quote => knownOlderCopies.Contains(OlderCopyIdentity(quote)))
-                .ToHashSet(StringComparer.Ordinal)
-            : null;
+    private static IEnumerable<string> RepeatedOlderChunks(string excerpt, HashSet<string> knownOlderCopies) =>
+        knownOlderCopies.Count == 0 ? [] : WholeSentences(excerpt)
+            .Where(sentence => IsRepeatedSentence(sentence, knownOlderCopies)).SelectMany(SplitSentence);
+
+    private static bool IsRepeatedSentence(string sentence, HashSet<string>? knownOlderCopies) =>
+        knownOlderCopies is { Count: > 0 } && sentence.Length >= 20
+        && (sentence[^1] is '.' or '!' or '?') && knownOlderCopies.Contains(OlderCopyIdentity(sentence));
 
     // De-duplicate typographic copies across sources without changing the exact quote we cite.
     // Keep digits, signs and sentence punctuation: those can change the underlying claim.
@@ -342,22 +345,18 @@ internal sealed class GoalResearchDraftPipeline
         return key.ToString();
     }
 
-    private static IEnumerable<string> Split(string excerpt)
+    private static IEnumerable<string> SplitSentence(string part)
     {
-        foreach (string sentence in SentenceEnd.Split(excerpt))
+        // A long sentence is cut at its commas; a stretch without any is left out rather than cut mid-word.
+        while (part.Length > 240)
         {
-            string part = sentence.Trim();
-            // A long sentence is cut at its commas; a stretch without any is left out rather than cut mid-word.
-            while (part.Length > 240)
-            {
-                int cut = Math.Max(part.LastIndexOf(", ", 239, StringComparison.Ordinal),
-                    part.LastIndexOf("; ", 239, StringComparison.Ordinal));
-                if (cut < 20) break;
-                yield return part[..(cut + 1)];
-                part = part[(cut + 1)..].Trim();
-            }
-            if (Text(part, 20, 240)) yield return part;
+            int cut = Math.Max(part.LastIndexOf(", ", 239, StringComparison.Ordinal),
+                part.LastIndexOf("; ", 239, StringComparison.Ordinal));
+            if (cut < 20) break;
+            yield return part[..(cut + 1)];
+            part = part[(cut + 1)..].Trim();
         }
+        if (Text(part, 20, 240)) yield return part;
     }
 
     private static readonly Regex SentenceEnd = new(@"(?<=[.!?])\s+|[\r\n]+", RegexOptions.CultureInvariant);
