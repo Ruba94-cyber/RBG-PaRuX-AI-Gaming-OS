@@ -159,13 +159,27 @@ public sealed partial class MainWindow
 
             await Task.Delay(TimeSpan.FromMilliseconds(350), ct);
             if (!OwnsProbe()) return;
-            GamingDisplaySnapshotDto? second = await GamingCoreTopologyProvider.Provider.ReadAsync(ct);
+            GamingDisplaySnapshotDto? latest = await GamingCoreTopologyProvider.Provider.ReadAsync(ct);
             if (!OwnsProbe()) return;
-            request = _tvConnectionGate.Observe(true, SettingsStore.Current.Data.ConsoleTvs, second,
+            request = _tvConnectionGate.Observe(true, SettingsStore.Current.Data.ConsoleTvs, latest,
                 allowLaunch && CanLaunchForTvConnection(), confirmFirstRead: request);
             // The read-only baseline/removal pass may confirm absence, but never launches.
             if (!allowLaunch) return;
-            if (request == null || !CanLaunchForTvConnection() || !PlayniteTvConnectionGate.Matches(second, request)) return;
+
+            // Windows can signal an attachment before Core's inventory includes it.
+            // If it appeared only on the second read, let that same ticket confirm
+            // this witness once without waiting for another Windows notification.
+            if (request == null && _tvConnectionGate.HasPendingFirstAppearance && CanLaunchForTvConnection())
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(350), ct);
+                if (!OwnsProbe()) return;
+                latest = await GamingCoreTopologyProvider.Provider.ReadAsync(ct);
+                if (!OwnsProbe()) return;
+                request = _tvConnectionGate.Observe(true, SettingsStore.Current.Data.ConsoleTvs, latest,
+                    CanLaunchForTvConnection());
+            }
+
+            if (request == null || !CanLaunchForTvConnection() || !PlayniteTvConnectionGate.Matches(latest, request)) return;
 
             _consoleRoutingInProgress = true;
             _tvAutomaticDispatchActive = true;

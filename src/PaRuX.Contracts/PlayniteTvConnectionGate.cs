@@ -30,6 +30,9 @@ public sealed class PlayniteTvConnectionGate
         trigger == PlayniteTvProbeTrigger.ConnectionChanged
         || (trigger == PlayniteTvProbeTrigger.Removal && pendingConnection);
 
+    /// <summary>A qualifying appearance still needs a second matching observation; never a launch grant.</summary>
+    public bool HasPendingFirstAppearance => _candidate != null;
+
     public static bool IsStrongDisplayId(string? id)
     {
         if (!ConsoleMonitorIdentity.ValidStableId(id)) return false;

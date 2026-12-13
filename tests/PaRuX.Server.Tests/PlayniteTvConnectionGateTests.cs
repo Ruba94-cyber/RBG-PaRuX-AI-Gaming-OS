@@ -14,6 +14,35 @@ public sealed class PlayniteTvConnectionGateTests
         new ConsoleTvEntry { StableId = i, Name = "Fixture", Selected = true }).ToArray();
 
     [Theory]
+    [InlineData("same", true, true)]
+    [InlineData("changed-endpoint", true, false)]
+    [InlineData("another-selected", true, false)]
+    [InlineData("unknown", true, false)]
+    [InlineData("blocked-before-confirmation", true, false)]
+    [InlineData("read-only", false, false)]
+    public void Delayed_first_appearance_only_requests_one_matching_confirmation(string scenario, bool pending, bool confirmed)
+    {
+        var gate = new PlayniteTvConnectionGate();
+        ConsoleTvEntry[] selected = Select(Tv, Other);
+        var tv = Display("tv", Tv);
+        Assert.Null(gate.Observe(true, selected, Snapshot(), false)); // initial baseline
+        Assert.Null(gate.Observe(true, selected, Snapshot(), true)); // first event sample still absent
+        Assert.False(gate.HasPendingFirstAppearance);
+        Assert.Null(gate.Observe(true, selected, Snapshot(tv), scenario != "read-only"));
+        Assert.Equal(pending, gate.HasPendingFirstAppearance);
+        var final = scenario switch
+        {
+            "changed-endpoint" => Snapshot(Display("other-port", Tv)),
+            "another-selected" => Snapshot(tv, Display("other", Other)),
+            "unknown" => null,
+            _ => Snapshot(tv)
+        };
+        var request = gate.Observe(true, selected, final, scenario != "blocked-before-confirmation");
+        Assert.Equal(confirmed ? new PlayniteConnectedTvLaunchRequest("tv", Tv) : null, request);
+        Assert.False(gate.HasPendingFirstAppearance);
+    }
+
+    [Theory]
     [InlineData(PlayniteTvProbeTrigger.ReadOnlyBaseline, true, false)]
     [InlineData(PlayniteTvProbeTrigger.ReadOnlyBaseline, false, false)]
     [InlineData(PlayniteTvProbeTrigger.ConnectionChanged, false, true)]
