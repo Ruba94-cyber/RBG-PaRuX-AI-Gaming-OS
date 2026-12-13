@@ -180,6 +180,61 @@ public sealed class StoryNarrationTrackTests
         finally { root.Delete(recursive: true); }
     }
 
+    [LocalStoryFfmpegFact]
+    public async Task Montage_preserves_the_displayed_shape_of_wide_and_narrow_anamorphic_clips()
+    {
+        DirectoryInfo root = Directory.CreateTempSubdirectory("parux-anamorphic-fixture-");
+        try
+        {
+            string media = Directory.CreateDirectory(Path.Combine(root.FullName, "media")).FullName;
+            string scratch = Path.Combine(root.FullName, "scratch");
+            var sources = new List<StoryCoreOutput>();
+            foreach ((string name, string sar) in new[] { ("wide.mp4", "2/1"), ("narrow.mp4", "1/2") })
+            {
+                await RunProgramAsync(LocalStoryFfmpegFactAttribute.Encoder, media,
+                    "-hide_banner", "-loglevel", "error", "-nostdin", "-threads", "1",
+                    "-f", "lavfi", "-i", "color=c=white:s=320x180:r=24:d=0.5",
+                    "-vf", $"setsar={sar}", "-an", "-c:v", "libx264", "-threads", "1", name);
+                string source = Path.Combine(media, name);
+                byte[] bytes = await File.ReadAllBytesAsync(source);
+                sources.Add(new(source, "video/mp4", bytes.Length, Convert.ToHexString(SHA256.HashData(bytes))));
+            }
+
+            var assembler = new StoryClipAssembler(_ => Task.FromResult<StoryFfmpegLease?>(
+                new(LocalStoryFfmpegFactAttribute.Encoder)), StoryClipAssembler.RunAsync);
+            const string observed = "anamorphic.mp4";
+            using (StoryAssemblyOutput result = await assembler.AssembleAsync(sources, media, scratch, default))
+            {
+                await using var saved = File.Create(Path.Combine(root.FullName, observed));
+                await result.TransferAsync(saved, static () => { }, default);
+            }
+
+            using JsonDocument probe = JsonDocument.Parse(await RunProgramAsync(LocalStoryFfmpegFactAttribute.Probe,
+                root.FullName, "-v", "error", "-show_entries", "stream=width,height,sample_aspect_ratio",
+                "-of", "json", observed));
+            JsonElement video = Assert.Single(probe.RootElement.GetProperty("streams").EnumerateArray());
+            Assert.Equal(1280, video.GetProperty("width").GetInt32());
+            Assert.Equal(720, video.GetProperty("height").GetInt32());
+            Assert.Equal("1:1", video.GetProperty("sample_aspect_ratio").GetString());
+            async Task<double> Sample(int frame, int x, int y)
+            {
+                const string key = "lavfi.signalstats.YAVG=";
+                string output = await RunProgramAsync(LocalStoryFfmpegFactAttribute.Encoder, root.FullName,
+                    "-v", "error", "-nostdin", "-threads", "1", "-i", observed, "-filter_threads", "1", "-vf",
+                    $"select=eq(n\\,{frame}),crop=2:2:{x}:{y},signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=-",
+                    "-frames:v", "1", "-f", "null", "-");
+                string sample = Assert.Single(output.Split('\n').Where(line => line.StartsWith(key, StringComparison.Ordinal)));
+                return double.Parse(sample[key.Length..], System.Globalization.CultureInfo.InvariantCulture);
+            }
+            Assert.InRange(await Sample(1, 640, 100), 0, 30); // 2:1 SAR: top letterbox
+            Assert.InRange(await Sample(1, 100, 360), 210, 255);
+            Assert.InRange(await Sample(13, 100, 360), 0, 30); // 1:2 SAR: left pillarbox
+            Assert.InRange(await Sample(13, 640, 100), 210, 255);
+            Assert.Empty(Directory.GetFileSystemEntries(scratch));
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
     private static async Task<string> RunProgramAsync(string program, string cwd, params string[] args)
     {
         using var process = new Process { StartInfo = new ProcessStartInfo(program) {
