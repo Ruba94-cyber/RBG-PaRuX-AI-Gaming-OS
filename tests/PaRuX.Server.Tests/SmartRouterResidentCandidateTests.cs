@@ -21,13 +21,25 @@ public sealed class SmartRouterResidentCandidateTests
     {
         Assert.Null(SmartRouterService.ReadHistoricalBenchmarksForInspection(false,
             () => throw new System.InvalidOperationException("The legacy store was read during routing.")));
+        var measured = new PaRuX.Contracts.ModelBenchmarkSummary
+        {
+            ModelPath = "candidate.gguf", AverageTokensPerSecond = 37.5,
+            Backend = "fixture-runtime", HardwareKey = "fixture-device", MeasuredGeneratedTokens = 128, MeasuredRepetitions = 3,
+            LastMeasuredUtc = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc)
+        };
         var history = SmartRouterService.ReadHistoricalBenchmarksForInspection(true, () => new[]
         {
-            new PaRuX.Contracts.ModelBenchmarkSummary { ModelPath = "candidate.gguf", AverageTokensPerSecond = 37.5 },
-            new PaRuX.Contracts.ModelBenchmarkSummary { ModelPath = "invalid.gguf", AverageTokensPerSecond = double.NaN }
+            measured,
+            new PaRuX.Contracts.ModelBenchmarkSummary { ModelPath = "path-only.gguf", AverageTokensPerSecond = 90 },
+            new PaRuX.Contracts.ModelBenchmarkSummary { ModelPath = "duplicate.gguf", AverageTokensPerSecond = 38,
+                Backend = measured.Backend, HardwareKey = measured.HardwareKey, MeasuredGeneratedTokens = 128, MeasuredRepetitions = 3,
+                LastMeasuredUtc = measured.LastMeasuredUtc },
+            new PaRuX.Contracts.ModelBenchmarkSummary { ModelPath = "DUPLICATE.GGUF" },
+            new PaRuX.Contracts.ModelBenchmarkSummary { ModelPath = "invalid.gguf", AverageTokensPerSecond = double.NaN,
+                LastMeasuredUtc = measured.LastMeasuredUtc }
         })!;
         Assert.Single(history);
-        Assert.Equal(37.5, history["candidate.gguf"]);
+        Assert.Same(measured, history["candidate.gguf"]);
     }
 
     [Fact]

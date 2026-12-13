@@ -227,16 +227,41 @@ public sealed class SmartRouterService : IRoleRouter
     internal Task<List<CandidateEvidenceDto>> GetCandidateInspectionAsync(string role, CancellationToken ct) =>
         GetCandidateEvidenceAsync(role, includeManagedLibrary: false, ct, includeHistoricalInspection: true);
 
-    internal static IReadOnlyDictionary<string, double>? ReadHistoricalBenchmarksForInspection(
+    internal static IReadOnlyDictionary<string, ModelBenchmarkSummary>? ReadHistoricalBenchmarksForInspection(
         bool includeHistory, Func<IReadOnlyList<ModelBenchmarkSummary>> list)
     {
         if (!includeHistory) return null;
         return list()
-            .Where(item => !string.IsNullOrWhiteSpace(item.ModelPath) && IsPositiveFiniteSpeed(item.AverageTokensPerSecond))
+            .Where(item => !string.IsNullOrWhiteSpace(item.ModelPath))
             .GroupBy(item => item.ModelPath, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(group => group.Key, group => group.First().AverageTokensPerSecond!.Value,
-                StringComparer.OrdinalIgnoreCase);
+            .Select(group => group.Take(2).ToArray())
+            .Where(group => group.Length == 1 && group[0] is
+                {
+                    LastMeasuredUtc: { Kind: DateTimeKind.Utc }, MeasuredGeneratedTokens: > 0, MeasuredRepetitions: > 0
+                }
+                && !string.IsNullOrWhiteSpace(group[0].Backend) && !string.IsNullOrWhiteSpace(group[0].HardwareKey)
+                && IsPositiveFiniteSpeed(group[0].AverageTokensPerSecond))
+            .ToDictionary(group => group[0].ModelPath, group => group[0], StringComparer.OrdinalIgnoreCase);
     }
+
+    private static ManagedModelInfo? ObserveHistoricalModelFile(string path)
+    {
+        try
+        {
+            var info = new FileInfo(path);
+            if ((info.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0) return null;
+            return new ManagedModelInfo { FilePath = path, SizeBytes = info.Length, LastWriteTimeUtc = info.LastWriteTimeUtc };
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return null;
+        }
+    }
+
+    private static double? CurrentHistoricalSpeed(string path, ModelBenchmarkSummary? summary) =>
+        summary?.AverageTokensPerSecond is double speed && double.IsFinite(speed) && speed > 0
+        && ObserveHistoricalModelFile(path) is { } current
+        && ModelBenchmarkService.MatchesInstalledSpeedObservation(current, summary) ? speed : null;
 
     private static bool IsPositiveFiniteSpeed(double? value) =>
         value is { } speed && double.IsFinite(speed) && speed > 0;
@@ -309,8 +334,8 @@ public sealed class SmartRouterService : IRoleRouter
             string fallback = normalizedRole == "uncensored" ? LocalAiPaths.SmallUncensoredModel : LocalAiPaths.SmallModel;
             if (File.Exists(fallback) && !paths.Any(path => PathsEqual(path, fallback))) paths.Add(fallback);
         }
-        // A legacy path average does not authenticate the file bytes or
-        // launch. Only the explicit inspection endpoint pays for that scan.
+        // The saved cohort is descriptive; only the explicit inspection endpoint
+        // reads it. It cannot authenticate current bytes or the current launch.
         var benchmarkByPath = ReadHistoricalBenchmarksForInspection(includeHistoricalInspection, _benchmarks.ListModels);
 
         // A static total-RAM fit wrongly ranks the bundled 4B model as launchable on busy
@@ -350,8 +375,6 @@ public sealed class SmartRouterService : IRoleRouter
 
             bool isCurrentlyLoaded = status.ActiveModelPath != null && PathsEqual(status.ActiveModelPath, path)
                 && string.Equals(status.ActiveRole, normalizedRole, StringComparison.OrdinalIgnoreCase);
-            double? historicalSpeed = benchmarkByPath is not null && benchmarkByPath.TryGetValue(path, out double tps)
-                ? tps : null;
             results.Add(new CandidateEvidenceDto
             {
                 FilePath = path,
@@ -360,8 +383,6 @@ public sealed class SmartRouterService : IRoleRouter
                 ModelCapabilities = intelligence.ModelCapabilities.ToList(),
                 IsCurrentAssignment = currentAssignment != null && PathsEqual(currentAssignment, path),
                 IsCurrentlyLoaded = isCurrentlyLoaded,
-                BenchmarkTokensPerSecond = historicalSpeed,
-                BenchmarkIsHistorical = historicalSpeed.HasValue,
                 HistoricalCapabilityScore = capability.OverallEmpiricalScore,
                 HistoricalRoleCapabilityScore = capability.RoleEmpiricalScore,
                 IntelligenceScore = intelligence.Score,
@@ -408,6 +429,18 @@ public sealed class SmartRouterService : IRoleRouter
                     c.EstimatedNeededMib = again?.NeededMib;
                     c.AvailableMib = again?.AvailableMib;
                 }
+            }
+        }
+        // A file can be replaced while fit is awaiting. Re-match observed metadata
+        // after every awaited fit before attaching informational history.
+        if (benchmarkByPath is not null)
+        {
+            foreach (CandidateEvidenceDto candidate in results)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (!benchmarkByPath.TryGetValue(candidate.FilePath, out var saved)) continue;
+                candidate.BenchmarkTokensPerSecond = CurrentHistoricalSpeed(candidate.FilePath, saved);
+                candidate.BenchmarkIsHistorical = candidate.BenchmarkTokensPerSecond.HasValue;
             }
         }
         ct.ThrowIfCancellationRequested();
