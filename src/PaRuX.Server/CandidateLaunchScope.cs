@@ -14,17 +14,25 @@ internal static class CandidateLaunchHostAttestation
     /// distinguish a driver/OS/runtime change is never used as evidence or admission identity.
     /// Hashes runtime files (cached by file identity), never model files; not for the request hot path.
     /// </summary>
-    internal static Task<CandidateLaunchHost?> CaptureAsync(string backend, GpuInventoryStatus inventory,
-        string expectedExecutable, CancellationToken cancellationToken) =>
-        CaptureForSelectionAsync(backend, expectedExecutable,
+    internal static Task<CandidateLaunchHost?> CaptureAsync(string backend, string expectedExecutable,
+        CancellationToken cancellationToken, GpuInventoryStatus? initialInventory = null)
+    {
+        var inventory = new GpuInventoryService();
+        return CaptureForSelectionAsync(backend, expectedExecutable,
             () => backend switch
             {
                 "text-cuda" => LocalAiPaths.RuntimeCudaPath,
                 "text-vulkan" => LocalAiPaths.RuntimeVulkanPath,
                 _ => null
             },
-            () => EvaluationHardwareFingerprint.Build(inventory, HostEvaluationFacts.Current(), backend),
+            () =>
+            {
+                GpuInventoryStatus status = initialInventory ?? inventory.GetStatus();
+                initialInventory = null;
+                return EvaluationHardwareFingerprint.Build(status, HostEvaluationFacts.Current(), backend);
+            },
             RuntimeDependencyFingerprint.ComputeWithExecutableAsync, cancellationToken);
+    }
 
     private sealed record RuntimeSelection(string Directory, string Executable, string BuildTag);
 
@@ -43,6 +51,11 @@ internal static class CandidateLaunchHostAttestation
             string dependencies = await readDependencyManifest(start.Directory, start.Executable, cancellationToken)
                 .ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
+            // The manifest read may span an eGPU or driver change. A prior hardware
+            // digest must not certify dependencies observed across that change.
+            EvaluationHardwareAttestation afterHardware = readHardware();
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!afterHardware.Complete || afterHardware.Fingerprint != hardware.Fingerprint) return null;
             RuntimeSelection? end = Observe(backend, readSelectedDirectory());
             if (end is null || !CandidateLaunchScope.SamePath(start.Executable, end.Executable)
                 || start.BuildTag != end.BuildTag) return null;
@@ -127,7 +140,7 @@ internal sealed class ProcessCandidateLaunchFenceSource : ICandidateLaunchFenceS
         TextLaunchBinding? before = _process.GetVerifiedCurrentTextLaunchBinding();
         if (before is null || before.Descriptor?.Backend != backend) return null;
         CandidateLaunchHost? host = await CandidateLaunchHostAttestation.CaptureAsync(backend,
-            new GpuInventoryService().GetStatus(), before.Identity.ImagePath, cancellationToken).ConfigureAwait(false);
+            before.Identity.ImagePath, cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         return host is not null && ReferenceEquals(before, _process.GetVerifiedCurrentTextLaunchBinding()) ? host : null;
     }

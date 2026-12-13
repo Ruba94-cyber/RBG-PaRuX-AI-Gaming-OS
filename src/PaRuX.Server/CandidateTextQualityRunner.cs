@@ -395,7 +395,7 @@ internal sealed class LlamaCandidateTextQualityRuntime : ITextQualityRuntime
         if (TextLaunchDescriptor.BackendForRuntimeDirectory(Path.GetDirectoryName(plan.Executable)) != descriptor.Backend)
             return new(null, "backend_executable_mismatch");
         CandidateLaunchHost? host = await CandidateLaunchHostAttestation.CaptureAsync(descriptor.Backend,
-            new GpuInventoryService().GetStatus(), plan.Executable, cancellationToken).ConfigureAwait(false);
+            plan.Executable, cancellationToken).ConfigureAwait(false);
         if (host is null) return new(null, "host_attestation_unavailable");
         return new(new TextQualityRuntimeSpec(plan.Executable, descriptor.Backend, new CandidateEvaluationEnvironment
         {
@@ -433,8 +433,8 @@ internal sealed class LlamaCandidateTextQualityRuntime : ITextQualityRuntime
         // v2 identity: adapters + driver + CPU + OS build + runtime dependency bytes, shared with
         // admission. Missing attestation fails closed (no evidence is better than evidence that
         // cannot distinguish a driver/OS/runtime change).
-        CandidateLaunchHost? host = await CandidateLaunchHostAttestation.CaptureAsync(backend, inventory,
-            executable, cancellationToken).ConfigureAwait(false);
+        CandidateLaunchHost? host = await CandidateLaunchHostAttestation.CaptureAsync(backend, executable,
+            cancellationToken, initialInventory: inventory).ConfigureAwait(false);
         if (host is null) return null;
         return new TextQualityRuntimeSpec(executable, backend, new CandidateEvaluationEnvironment
         {

@@ -59,6 +59,46 @@ public sealed class CandidateRuntimeSelectionIdentityTests
     }
 
     [Theory]
+    [InlineData("changed")]
+    [InlineData("unavailable")]
+    [InlineData("unchanged")]
+    public async Task Hardware_must_still_match_when_the_manifest_read_completes(string change)
+    {
+        string selected = DirectoryFor("llama.cpp-b7000-cuda12.4");
+        EvaluationHardwareAttestation current = Hardware;
+        var host = await CandidateLaunchHostAttestation.CaptureForSelectionAsync("text-cuda",
+            ExecutableFor(selected), () => selected, () => current, async (_, _, _) =>
+            {
+                await Task.Yield();
+                current = change switch
+                {
+                    "changed" => Hardware with { Fingerprint = "hw2-sha256:" + new string('c', 64) },
+                    "unavailable" => Hardware with { Complete = false },
+                    _ => Hardware with { Unavailable = new List<string>() }
+                };
+                return Manifest;
+            }, default);
+        if (change == "unchanged") Assert.Equal(Hardware.Fingerprint, Assert.IsType<CandidateLaunchHost>(host).HardwareFingerprint);
+        else Assert.Null(host);
+    }
+
+    [Fact]
+    public async Task Runtime_selection_is_checked_after_the_second_hardware_sample()
+    {
+        string selected = DirectoryFor("llama.cpp-b7000-cuda12.4");
+        string expected = ExecutableFor(selected);
+        int reads = 0;
+        var host = await CandidateLaunchHostAttestation.CaptureForSelectionAsync("text-cuda", expected,
+            () => selected, () =>
+            {
+                if (++reads == 2) selected = DirectoryFor("llama.cpp-b7001-cuda12.4");
+                return Hardware;
+            }, (_, _, _) => Task.FromResult(Manifest), default);
+        Assert.Null(host);
+        Assert.Equal(2, reads);
+    }
+
+    [Theory]
     [InlineData("other-root")]
     [InlineData("other-launcher")]
     [InlineData("unrecognized-folder")]
