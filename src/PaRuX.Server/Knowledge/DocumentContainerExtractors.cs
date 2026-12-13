@@ -361,11 +361,11 @@ internal sealed class OpenDocumentExtractor : StreamExtractor
                     excludedSubtreeDepth = -1;
                 continue;
             }
-            if (sheetMode && xr.NodeType == XmlNodeType.Element && xr.NamespaceURI == NsOffice
+            if (xr.NodeType == XmlNodeType.Element && xr.NamespaceURI == NsOffice
                 && xr.LocalName == "annotation")
             {
-                // A comment is not display text for the cell, and any table it contains
-                // is not part of the worksheet. Keep cancellation and XML limits active.
+                // An annotation is not authored body text. Its paragraphs and nested
+                // structure must not change the surrounding paragraph or citations.
                 if (!xr.IsEmptyElement) excludedSubtreeDepth = xr.Depth;
                 continue;
             }

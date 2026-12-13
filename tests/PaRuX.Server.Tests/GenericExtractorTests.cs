@@ -193,6 +193,32 @@ public sealed class GenericExtractorTests : IDisposable
         Assert.DoesNotContain("Hidden", t);
     }
 
+    [Theory]
+    [InlineData(".odt", false)]
+    [InlineData(".odp", true)]
+    public void Odf_annotations_do_not_interrupt_visible_paragraphs_or_pollute_citations(string extension, bool presentation)
+    {
+        const string ns = "xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\" xmlns:draw=\"urn:oasis:names:tc:opendocument:xmlns:drawing:1.0\"";
+        const string paragraph = """
+            <text:p>Public start <office:annotation office:name="review"><text:p>Private comment</text:p>
+            <text:h text:outline-level="1">Private heading</text:h></office:annotation>public continuation<office:annotation-end office:name="review"/>.</text:p>
+            """;
+        string body = presentation
+            ? $"<office:presentation><draw:page>{paragraph}</draw:page><draw:page><text:p>Next slide</text:p></draw:page></office:presentation>"
+            : $"<office:text><text:h text:outline-level=\"1\">Public heading</text:h>{paragraph}</office:text>";
+        string file = "annotation" + extension;
+        WriteZip(P(file), ("content.xml", $"<office:document-content {ns}><office:body>{body}</office:body></office:document-content>"));
+
+        var doc = StructuredDocumentExtractor.Extract(P(file));
+        Assert.False(doc.Truncated);
+        Assert.DoesNotContain("Private", doc.FullText);
+        var visible = Assert.Single(doc.Segments, segment => segment.Text.Contains("Public start public continuation.", StringComparison.Ordinal));
+        if (presentation)
+            Assert.Equal(new int?[] { 1, 2 }, doc.Segments.Select(segment => segment.Position.Slide));
+        else
+            Assert.Equal("Public heading", visible.Position.Heading);
+    }
+
     [Fact]
     public void Odt_headings_ods_sheets_and_odp_slides()
     {
