@@ -1226,8 +1226,8 @@ internal sealed partial class CandidateEvidenceService
         (CandidatePerformanceEvidence? Evidence, bool Complete) referencePerformance =
             FindComparisonPerformance(ledger, reference, policy, performanceEnvironment);
 
-        // The extra observation is available only for two exact publisher-pinned files in
-        // the actual-launch scope. It does not enter the existing utility/promotion decision.
+        // Decode throughput is advisory and never enters policy scoring. Only the exact
+        // reviewed actual-launch pair acquires a timed observation in this comparison.
         bool canObserveDecode = includeDecodeSpeed && profile.ActualLaunchScope
             && IsSingleSpeedModelFile(candidate.ManagedFileName) && IsSingleSpeedModelFile(reference.ManagedFileName)
             && TextLaunchDescriptor.IsActualLaunchFingerprint(performanceEnvironment.ConfigurationFingerprint)
@@ -1236,11 +1236,24 @@ internal sealed partial class CandidateEvidenceService
             && (performanceEnvironment.RuntimeFingerprint.StartsWith("text-cuda:", StringComparison.Ordinal)
                 || performanceEnvironment.RuntimeFingerprint.StartsWith("text-vulkan:", StringComparison.Ordinal));
 
-        DateTime? observed = canObserveDecode ? _utcNow() : null;
-        if (observed is { } time
-            && (ProofQualityAttempts(ledger, candidate, profile, qualityEnvironment).Any(attempt => attempt.RecordedUtc > time)
-                || ProofQualityAttempts(ledger, reference, profile, qualityEnvironment).Any(attempt => attempt.RecordedUtc > time)))
-            observed = null;
+        DateTime? observed = null;
+        if (canObserveDecode)
+        {
+            DateTime time = _utcNow();
+            if (time.Kind != DateTimeKind.Utc || time == default)
+                return NoUtilityWinner("measurement_time_inconsistent");
+
+            // This reviewed pair has an explicit observation instant. Clearing it on a
+            // future quality run would let the historical comparator still credit the margin,
+            // even though those exact runs did not yet exist at the observed time.
+            static bool CannotHaveBeenObserved(CandidateQualityEvidence attempt, DateTime time) =>
+                attempt.RecordedUtc.Kind != DateTimeKind.Utc || attempt.RecordedUtc > time;
+
+            if (ProofQualityAttempts(ledger, candidate, profile, qualityEnvironment).Any(attempt => CannotHaveBeenObserved(attempt, time))
+                || ProofQualityAttempts(ledger, reference, profile, qualityEnvironment).Any(attempt => CannotHaveBeenObserved(attempt, time)))
+                return NoUtilityWinner("quality_evidence_incomplete_or_incomparable");
+            observed = time;
+        }
         CandidateUtilityComparisonResult comparison = CandidateUtilityComparisonEvaluator.Compare(policy,
             new CandidateUtilityComparisonSubject(candidate, candidateQuality,
                 candidatePerformance.Evidence, candidatePerformance.Complete),

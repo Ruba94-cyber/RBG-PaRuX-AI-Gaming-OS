@@ -547,6 +547,14 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
     [InlineData(true, true, true, false, true, 0, "response-challenger-pin")]
     [InlineData(true, true, true, false, true, 0, "response-incumbent-length")]
     [InlineData(true, true, true, false, true, 0, "response-other-pin")]
+    [InlineData(true, true, true, false, true, 0, "future-quality-challenger")]
+    [InlineData(true, true, true, false, true, 0, "future-quality-incumbent")]
+    [InlineData(true, true, true, false, true, 0, "future-unrelated-quality")]
+    [InlineData(true, true, true, false, true, 0, "quality-at-fence")]
+    [InlineData(true, true, true, false, true, 0, "clock-unspecified")]
+    [InlineData(true, true, true, false, true, 0, "clock-zero-utc")]
+    [InlineData(true, true, true, false, true, 0, "future-performance")]
+    [InlineData(true, true, true, true, true, 0, "legacy-unreviewed")]
     public async Task ActiveDecodeComparisonRequiresTwoPublisherPinsAndCurrentScope(
         bool pinIncumbent, bool commonScope, bool expectedIncumbent, bool futureQuality, bool expectedIdentity, int rollbackMilliseconds, string lateWrite)
     {
@@ -570,14 +578,32 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
             {
                 CandidateQualityEvidence attempt = GeneralChatQuality(identity);
                 attempt.Environment = quality;
-                attempt.RecordedUtc = Now.AddSeconds(futureQuality ? run : -run);
+                bool futureThisSide = futureQuality || (run == 5
+                    && (lateWrite == "future-quality-challenger" && identity == challenger
+                        || lateWrite == "future-quality-incumbent" && identity == incumbent));
+                attempt.RecordedUtc = lateWrite == "quality-at-fence" && run == 5
+                    ? Now : Now.AddSeconds(futureThisSide ? run : -run);
                 _store.AddQuality(attempt);
             }
             CandidatePerformanceEvidence sample = identity == challenger ? PerformanceWithDecode(identity, 105) : Performance(identity);
             sample.Environment = identity == incumbent && !commonScope ? PerformanceEnvironment("other-gpu") : performance;
-            sample.RecordedUtc = Now.AddSeconds(-1);
+            sample.RecordedUtc = Now.AddSeconds(lateWrite == "future-performance" && identity == challenger ? 1 : -1);
             _store.AddPerformance(sample);
         }
+        if (lateWrite == "future-unrelated-quality")
+        {
+            CandidateQualityEvidence unrelated = GeneralChatQuality(challenger);
+            unrelated.RecordedUtc = Now.AddTicks(1);
+            unrelated.Environment = new CandidateEvaluationEnvironment
+            {
+                HardwareFingerprint = EvaluationHardwareFingerprint.CurrentPrefix + new string('c', 64),
+                RuntimeFingerprint = quality.RuntimeFingerprint, BinaryFingerprint = quality.BinaryFingerprint,
+                ConfigurationFingerprint = quality.ConfigurationFingerprint, WorkloadFingerprint = quality.WorkloadFingerprint
+            };
+            _store.AddQuality(unrelated);
+        }
+        if (lateWrite == "clock-unspecified") _observationClock = DateTime.SpecifyKind(Now, DateTimeKind.Unspecified);
+        if (lateWrite == "clock-zero-utc") _observationClock = DateTime.SpecifyKind(default, DateTimeKind.Utc);
 
         int clockReads = 0;
         if (rollbackMilliseconds > 0)
@@ -635,9 +661,13 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
             source, CancellationToken.None,
             expectedDecodeReferencePath: Path.Combine(_models, expectedIncumbent ? "active.gguf" : "another.gguf"),
             expectedDecodeReference: expectedIdentity ? incumbent : challenger,
-            reviewedPublisherPin: new(challenger.LocalSha256, challenger.SizeBytes));
+            reviewedPublisherPin: lateWrite == "legacy-unreviewed" ? null : new(challenger.LocalSha256, challenger.SizeBytes));
 
+        bool unusableTime = lateWrite is "clock-unspecified" or "clock-zero-utc" or "future-performance";
+        bool futureScopedQuality = (futureQuality && lateWrite != "legacy-unreviewed")
+            || lateWrite is "future-quality-challenger" or "future-quality-incumbent";
         if (pinIncumbent && commonScope && expectedIncumbent && !futureQuality && expectedIdentity && rollbackMilliseconds == 0
+            && !unusableTime && !futureScopedQuality
             && lateWrite is not ("active-read-matching-failure" or "active-read-matching-quality" or "active-read-incumbent-pin"))
         {
             CandidateDecodeSpeedComparison observation = Assert.IsType<CandidateDecodeSpeedComparison>(result.DecodeSpeed);
@@ -648,6 +678,15 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
         }
         else
             Assert.Null(result.DecodeSpeed);
+        if (futureScopedQuality || unusableTime)
+        {
+            Assert.Equal(CandidateUtilityComparisonDisposition.NoWinner, result.Disposition);
+            Assert.Equal(futureScopedQuality ? "quality_evidence_incomplete_or_incomparable"
+                : "measurement_time_inconsistent", result.ReasonCode);
+            Assert.Null(result.EvidenceRecovery);
+        }
+        if (lateWrite is "legacy-unreviewed" or "future-unrelated-quality" or "quality-at-fence")
+            Assert.Equal(CandidateUtilityComparisonDisposition.CandidateMeetsReferenceMargin, result.Disposition);
         if (lateWrite.StartsWith("response-", StringComparison.Ordinal))
         {
             ChangeAfterComparison();
