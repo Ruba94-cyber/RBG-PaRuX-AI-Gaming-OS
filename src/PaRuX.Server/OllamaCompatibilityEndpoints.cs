@@ -485,8 +485,11 @@ public static class OllamaCompatibilityEndpoints
             }, cancellationToken: ct);
             return;
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
         {
+            // JsonNode can parse an escaped string lazily and throw InvalidOperationException
+            // when translation reads an invalid Unicode escape. Keep this handler scoped to
+            // request preparation: provider or transport failures are not malformed input.
             response.StatusCode = StatusCodes.Status400BadRequest;
             await response.WriteAsJsonAsync(new { error = "invalid request body" }, cancellationToken: ct);
             return;

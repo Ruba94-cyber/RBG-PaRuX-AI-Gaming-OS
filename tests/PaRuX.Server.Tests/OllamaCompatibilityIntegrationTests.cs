@@ -184,6 +184,44 @@ public sealed class OllamaCompatibilityIntegrationTests : IClassFixture<ApiSecur
     }
 
     [Theory]
+    [InlineData("/api/generate", """{"model":"parux-main","stream":false,"prompt":"\uD800"}""")]
+    [InlineData("/api/generate", """{"model":"pa\uDC00rux-main","stream":true,"prompt":"test"}""")]
+    [InlineData("/api/generate", """{"model":"parux-main","stream":false,"prompt":"test","system":"\uD800A"}""")]
+    [InlineData("/api/generate", """{"model":"parux-main","stream":true,"prompt":"test","options":{"stop":["\uD83Dx"]}}""")]
+    [InlineData("/api/generate", """{"model":"parux-main","stream":false,"prompt":"test","format":"\uDC01"}""")]
+    [InlineData("/api/generate", """{"model":"parux-main","stream":true,"pro\uD800mpt":"test"}""")]
+    [InlineData("/api/chat", """{"model":"parux-main","stream":true,"messages":[{"role":"user","content":"\uD800"}]}""")]
+    [InlineData("/api/chat", """{"model":"parux-main","stream":false,"messages":[{"role":"\uD800","content":"test"}]}""")]
+    [InlineData("/api/chat", """{"model":"parux-main","stream":false,"messages":[{"role":"user","content":"test"}],"options":{"stop":"\uDC01"}}""")]
+    [InlineData("/api/chat", """{"model":"parux-main","stream":true,"messages":[{"role":"user","co\uD800ntent":"test"}]}""")]
+    public async Task Undecodable_request_strings_return_native_json_400_without_provider_calls(string route, string body)
+    {
+        int callsBefore = _rejected.ProviderCalls;
+        using HttpResponseMessage response = await _rejected.PostAsync(route, body);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("application/json", response.Content.Headers.ContentType?.MediaType);
+        using var wire = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal("invalid request body", wire.RootElement.GetProperty("error").GetString());
+        Assert.Equal(callsBefore, _rejected.ProviderCalls);
+    }
+
+    [Theory]
+    [InlineData("/api/generate", """{"model":"parux-main","stream":false,"prompt":"test \uD83D\uDE00"}""")]
+    [InlineData("/api/chat", """{"model":"parux-main","stream":false,"messages":[{"role":"user","content":"test \uD83D\uDE00"}]}""")]
+    public async Task Valid_supplementary_character_preserves_original_content(string route, string body)
+    {
+        const string answer = """{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"controlled answer"}}]}""";
+        using var provider = new RecordingProviderHandler(answer, "application/json");
+        using var providerHttp = new HttpClient(provider);
+        using var appFactory = CreateConfiguredFactory(new FakeRoleRouter { Succeed = true }, providerHttp);
+        using HttpClient client = CreateAuthenticatedClient(appFactory);
+        using HttpResponseMessage response = await client.PostAsync(route, JsonBody(body));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var request = JsonDocument.Parse(Assert.IsType<string>(provider.LastRequestBody));
+        Assert.Equal("test 😀", request.RootElement.GetProperty("messages")[0].GetProperty("content").GetString());
+    }
+
+    [Theory]
     [InlineData("/api/embed", "input")]
     [InlineData("/api/embeddings", "prompt")]
     public async Task Ollama_embedding_routes_return_404_instead_of_substituting_another_model(
