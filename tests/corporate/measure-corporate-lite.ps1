@@ -701,7 +701,8 @@ function Invoke-AppExitRequest([string]$appDirectory) {
 }
 
 # Per-user places a portable package must not write to: files named parux* (depth-limited) and HKCU keys named *PaRuX*.
-# Taken before and after the run; any new or changed entry is a write outside the portable folder.
+# Taken before and after the run; tracked differences prevent a strict
+# unchanged-footprint claim and do not identify their author.
 function Get-OutsideFootprint {
     $files = @{}; $bytes = [long]0
     foreach ($root in @($env:LOCALAPPDATA, $env:APPDATA, $env:TEMP) | Where-Object { $_ } | Select-Object -Unique) {
@@ -719,8 +720,29 @@ function Compare-OutsideFootprint($before, $after) {
     $changed = New-Object System.Collections.Generic.List[string]
     foreach ($k in $after.Files.Keys) { if (-not $before.Files.ContainsKey($k) -or $before.Files[$k] -ne $after.Files[$k]) { $changed.Add($k) } }
     foreach ($k in $after.Regs.Keys) { if (-not $before.Regs.ContainsKey($k) -or $before.Regs[$k] -ne $after.Regs[$k]) { $changed.Add("registry: $k") } }
-    return $changed.ToArray()
+
+    $removed = 0
+    foreach ($k in $before.Files.Keys) { if (-not $after.Files.ContainsKey($k)) { $removed++ } }
+    foreach ($k in $before.Regs.Keys) { if (-not $after.Regs.ContainsKey($k)) { $removed++ } }
+    [pscustomobject]@{ NewOrChanged = $changed.ToArray(); Removed = $removed }
 }
+
+function Get-OutsideFootprintEvidenceFailure($Footprint) {
+    if ($Footprint -isnot [System.Collections.IDictionary]) {
+        return 'The outside portable footprint was not measured.'
+    }
+    foreach ($key in @('new_or_changed', 'removed')) {
+        $count = $Footprint[$key]
+        if (($count -isnot [int] -and $count -isnot [long]) -or $count -lt 0) {
+            return 'The outside portable footprint was not fully measured.'
+        }
+    }
+    if ($Footprint.new_or_changed -gt 0 -or $Footprint.removed -gt 0) {
+        return "The outside portable footprint differed ($($Footprint.new_or_changed) added or changed; $($Footprint.removed) no longer observed). These snapshots do not identify the cause."
+    }
+    return $null
+}
+
 
 # Extracts the package into another folder and starts it like the launcher. Read-only mode denies write access to that
 # copy's PaRuXData for this test profile only; the deny ACE is removed in finally. Every started process is stopped
@@ -1405,8 +1427,14 @@ finally {
     try {
         if ($null -ne $outsideBefore) {
             $outsideAfter = Get-OutsideFootprint
-            $changedOutside = @(Compare-OutsideFootprint $outsideBefore $outsideAfter)
-            $R.outside_portable_writes = [ordered]@{ files_before = $outsideBefore.FileCount; files_after = $outsideAfter.FileCount; bytes_before = $outsideBefore.Bytes; bytes_after = $outsideAfter.Bytes; registry_keys_before = $outsideBefore.RegCount; registry_keys_after = $outsideAfter.RegCount; new_or_changed = $changedOutside.Count; sample = @($changedOutside | Select-Object -First 20) }
+            $outsideDelta = Compare-OutsideFootprint $outsideBefore $outsideAfter
+            $R.outside_portable_writes = [ordered]@{
+                files_before = $outsideBefore.FileCount; files_after = $outsideAfter.FileCount
+                bytes_before = $outsideBefore.Bytes; bytes_after = $outsideAfter.Bytes
+                registry_keys_before = $outsideBefore.RegCount; registry_keys_after = $outsideAfter.RegCount
+                new_or_changed = $outsideDelta.NewOrChanged.Count; removed = $outsideDelta.Removed
+                sample = @($outsideDelta.NewOrChanged | Select-Object -First 20)
+            }
         }
     } catch { $R.outside_footprint_error = $_.Exception.Message }
     "stop" | Set-Content $stopFile
@@ -1468,11 +1496,8 @@ finally {
         if ($R.nonloopback_outbound_connections -gt 0 -or @($R.listeners_on_non_loopback).Count -gt 0) {
             $acceptanceFailures.Add("Corporate package had observed non-loopback traffic or listeners.")
         }
-        if ($null -eq $R.outside_portable_writes) {
-            $acceptanceFailures.Add("Writes outside the portable folder were not measured.")
-        } elseif ([int]$R.outside_portable_writes.new_or_changed -gt 0) {
-            $acceptanceFailures.Add("PaRuX wrote outside the portable folder ($($R.outside_portable_writes.new_or_changed) entries): " + (@($R.outside_portable_writes.sample) -join " | "))
-        }
+        $outsideFailure = Get-OutsideFootprintEvidenceFailure $R.outside_portable_writes
+        if ($null -ne $outsideFailure) { $acceptanceFailures.Add($outsideFailure) }
         if ($LargePdfPages -gt 0) {
             $lpr = $R.large_pdf
             if (-not $lpr -or $lpr.index_state -ne "done" -or -not $lpr.core_alive) {
