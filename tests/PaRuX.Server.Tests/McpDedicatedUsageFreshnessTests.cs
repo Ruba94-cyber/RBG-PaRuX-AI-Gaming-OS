@@ -239,6 +239,99 @@ public sealed class McpDedicatedUsageFreshnessTests
     }
 
     [Theory]
+    [InlineData("matching-observed-model", true)]
+    [InlineData("all-omitted", true)]
+    [InlineData("model-only-on-reply", true)]
+    [InlineData("model-only-on-usage", true)]
+    [InlineData("model-only-heartbeat-is-not-evidence", true)]
+    [InlineData("early-choice-model-changes", false)]
+    [InlineData("finish-model-changes", false)]
+    [InlineData("usage-model-changes", false)]
+    [InlineData("usage-model-case-changes", false)]
+    [InlineData("mixed-finish-model-changes", false)]
+    [InlineData("timing-model-changes", false)]
+    [InlineData("model-null", false)]
+    [InlineData("model-numeric", false)]
+    [InlineData("model-empty", false)]
+    [InlineData("model-space", false)]
+    [InlineData("model-control", false)]
+    [InlineData("model-overlength", false)]
+    [InlineData("case-alias-model-member", false)]
+    [InlineData("ambiguous-model-members", false)]
+    public async Task Exact_prompt_and_cache_usage_stays_bound_to_the_observed_model(string scenario, bool hasUsage)
+    {
+        const string model = "local/fixture-canonical:v2";
+        const string completionId = "completion-local";
+        JsonObject first = JsonNode.Parse(First)!.AsObject();
+        JsonObject more = JsonNode.Parse(More)!.AsObject();
+        JsonObject stop = JsonNode.Parse(Stop)!.AsObject();
+        JsonObject metrics = JsonNode.Parse(Usage)!.AsObject();
+        foreach (JsonObject frame in new[] { first, more, stop, metrics })
+        {
+            frame["model"] = model;
+            frame["id"] = completionId;
+        }
+        metrics["usage"]!["prompt_tokens_details"] = new JsonObject { ["cached_tokens"] = 2 };
+        metrics["timings"] = new JsonObject { ["predicted_per_second"] = 12.5 };
+        var frames = new List<JsonObject> { first, more, stop, metrics };
+        switch (scenario)
+        {
+            case "all-omitted":
+                foreach (JsonObject frame in frames) frame.Remove("model");
+                break;
+            case "model-only-on-reply": more.Remove("model"); stop.Remove("model"); metrics.Remove("model"); break;
+            case "model-only-on-usage": first.Remove("model"); more.Remove("model"); stop.Remove("model"); break;
+            case "model-only-heartbeat-is-not-evidence":
+                frames.Insert(1, new JsonObject { ["choices"] = new JsonArray(), ["model"] = "heartbeat-only" });
+                break;
+            case "early-choice-model-changes": more["model"] = "other/model"; break;
+            case "finish-model-changes": stop["model"] = "other/model"; break;
+            case "usage-model-changes": metrics["model"] = "other/model"; break;
+            case "usage-model-case-changes": metrics["model"] = model.ToUpperInvariant(); break;
+            case "mixed-finish-model-changes":
+                stop["model"] = "other/model";
+                stop["usage"] = metrics["usage"]!.DeepClone();
+                stop["timings"] = metrics["timings"]!.DeepClone();
+                frames.RemoveAt(3);
+                break;
+            case "timing-model-changes":
+                metrics.Remove("usage");
+                metrics["model"] = "other/model";
+                metrics["timings"]!["prompt_n"] = 6;
+                metrics["timings"]!["cache_n"] = 2;
+                metrics["timings"]!["predicted_n"] = 3;
+                break;
+            case "model-null": metrics["model"] = null; break;
+            case "model-numeric": metrics["model"] = 47; break;
+            case "model-empty": metrics["model"] = ""; break;
+            case "model-space": metrics["model"] = "fixture model"; break;
+            case "model-control": metrics["model"] = "fixture\u0000model"; break;
+            case "model-overlength": metrics["model"] = new string('a', 257); break;
+            case "case-alias-model-member": metrics.Remove("model"); metrics["Model"] = model; break;
+            case "ambiguous-model-members": metrics["Model"] = model; break;
+        }
+
+        var result = await RunAsync([Sse(frames.Select(frame => frame.ToJsonString()).ToArray())],
+            requestedModel: "friendly-requested-alias");
+        Assert.Contains(result.Frames, frame => DeltaField(frame, "content") == "first");
+        Assert.Contains(result.Frames, frame => DeltaField(frame, "content") == "second");
+        Assert.Contains(result.Frames, frame => frame["choices"] is JsonArray { Count: 1 } choices
+            && choices[0]?["finish_reason"]?.GetValue<string>() == "stop");
+        Assert.Empty(result.Calls);
+        if (!hasUsage)
+        {
+            Assert.DoesNotContain(result.Frames, frame => frame["usage"] is not null || frame["timings"] is not null);
+            return;
+        }
+        JsonNode summary = Assert.Single(result.Frames, frame => frame["usage"] is not null);
+        Assert.Equal(8, summary["usage"]!["prompt_tokens"]!.GetValue<int>());
+        Assert.Equal(3, summary["usage"]!["completion_tokens"]!.GetValue<int>());
+        Assert.Equal(11, summary["usage"]!["total_tokens"]!.GetValue<int>());
+        Assert.Equal(2, summary["timings"]!["cache_n"]!.GetValue<int>());
+        Assert.Equal(12.5, summary["timings"]!["predicted_per_second"]!.GetValue<double>());
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Metrics_without_generated_or_finished_choice_evidence_do_not_certify_an_answer(bool roleOnly)
@@ -266,18 +359,24 @@ public sealed class McpDedicatedUsageFreshnessTests
         frame["choices"] is JsonArray { Count: > 0 } choices ? choices[0]?["delta"]?[name]?.GetValue<string>() : null;
 
     private static async Task<(JsonNode[] Frames, List<(string, string)> Calls)> RunAsync(
-        string[] turns, bool allowFixtureTool = false, bool rejectTailRead = false)
+        string[] turns, bool allowFixtureTool = false, bool rejectTailRead = false, string? requestedModel = null)
     {
         var output = new List<string>();
         var calls = new List<(string, string)>();
         int round = 0;
-        var loop = new StreamingMcpToolLoop(new JsonObject { ["messages"] = new JsonArray() },
+        var request = new JsonObject { ["messages"] = new JsonArray() };
+        if (requestedModel is not null) request["model"] = requestedModel;
+        var loop = new StreamingMcpToolLoop(request,
             new JsonArray(new JsonObject { ["type"] = "function", ["function"] = new JsonObject { ["name"] = "local_fixture" } }),
-            (_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            (payload, _) =>
             {
-                Content = rejectTailRead ? new StreamContent(new RejectTailStream(Encoding.UTF8.GetBytes(turns[round++])))
-                    : new StringContent(turns[round++], Encoding.UTF8, "text/event-stream")
-            }),
+                if (requestedModel is not null) Assert.Equal(requestedModel, payload["model"]?.GetValue<string>());
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = rejectTailRead ? new StreamContent(new RejectTailStream(Encoding.UTF8.GetBytes(turns[round++])))
+                        : new StringContent(turns[round++], Encoding.UTF8, "text/event-stream")
+                });
+            },
             (name, arguments, _) =>
             {
                 Assert.True(allowFixtureTool);

@@ -1000,9 +1000,11 @@ internal sealed class McpUsageDispatchFence
 // tool authorization policy. Dedicated and mixed-report legacy shapes are retained.
 internal sealed class McpUsageIdentityFence
 {
-    internal readonly record struct Observation(bool HasChoice, bool Associated, bool Invalid, string? Id);
+    internal readonly record struct Observation(bool HasChoice, bool Associated, bool Invalid, string? Id, string? Model = null);
 
+    private static readonly string[] ModelEvidenceFields = ["model"];
     private string? _id;
+    private string? _observedModel;
     private bool _sawIdless;
     private bool _sawChoice;
     private bool _ambiguous;
@@ -1037,13 +1039,25 @@ internal sealed class McpUsageIdentityFence
             // establish identity. A role-only choice binds identity but cannot
             // establish that a reply choice actually generated or finished.
             if (!choiceFrame && frame["usage"] is null && frame["timings"] is null) return default;
+
+            // Some providers omit the optional model label or resolve the request's
+            // alias to a canonical label. Only observed response labels must agree.
+            if (frame.Any(property => ExternalChatTokenUsage.IsCaseAlias(property.Key, ModelEvidenceFields)))
+                return new(false, false, true, null);
+            string? model = null;
+            if (frame.TryGetPropertyValue("model", out JsonNode? modelProperty)
+                && (modelProperty is not JsonValue literalModel || !literalModel.TryGetValue(out model)
+                    || model is not { Length: > 0 and <= 256 }
+                    || model.Any(c => char.IsWhiteSpace(c) || char.IsControl(c))))
+                return new(false, false, true, null);
+
             if (!frame.TryGetPropertyValue("id", out JsonNode? property))
-                return new(choiceEvidence, true, false, null);
+                return new(choiceEvidence, true, false, null, model);
             if (property is not JsonValue value || !value.TryGetValue(out string? id)
                 || id is not { Length: > 0 and <= 256 }
                 || id.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)))
                 return new(false, false, true, null);
-            return new(choiceEvidence, true, false, id);
+            return new(choiceEvidence, true, false, id, model);
         }
         catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
         {
@@ -1064,6 +1078,15 @@ internal sealed class McpUsageIdentityFence
             return;
         }
         if (!frame.Associated) return;
+        if (frame.Model is { } model)
+        {
+            if (_observedModel is not null && !string.Equals(_observedModel, model, StringComparison.Ordinal))
+            {
+                _ambiguous = true;
+                return;
+            }
+            _observedModel = model;
+        }
         _sawChoice |= frame.HasChoice;
         if (frame.Id is null)
         {
