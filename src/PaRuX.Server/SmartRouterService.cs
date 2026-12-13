@@ -66,19 +66,8 @@ public sealed class SmartRouterService : IRoleRouter
     }
 
     private const int MaxDecisionHistory = 50;
-    private static readonly TimeSpan FitMemoTtl = TimeSpan.FromSeconds(30);
-    private const int MaxFitMemoEntries = 256;
-
-    private readonly record struct HardwareFitMemoKey(
-        string NormalizedPath,
-        long FileLength,
-        long LastWriteUtcTicks,
-        bool GpuDetected,
-        long RoutingInputsStamp,
-        long ExecutionProfileRevision);
-
     private readonly RouteDecisionMemo _memo = new();
-    private readonly ConcurrentDictionary<HardwareFitMemoKey, (DateTime CachedUtc, HardwareFitEstimate? Estimate)> _fitMemo = new();
+    private readonly RoutingHardwareFitMemo _fitMemo = new();
 
     /// <summary>Replaceable in tests: the change stamp of every persisted input of an AUTO decision.</summary>
     internal Func<long>? RoutingStampOverride { get; set; }
@@ -90,10 +79,10 @@ public sealed class SmartRouterService : IRoleRouter
     public void InvalidateRouteMemo()
     {
         _memo.Invalidate();
-        _fitMemo.Clear();
+        _fitMemo.Invalidate();
     }
 
-    internal void InvalidateFitMemo() => _fitMemo.Clear();
+    internal void InvalidateFitMemo() => _fitMemo.Invalidate();
 
     /// <summary>
     /// Pre-warms the GGUF header metadata cache for known standard/managed candidates in the background
@@ -139,19 +128,20 @@ public sealed class SmartRouterService : IRoleRouter
         CancellationToken ct)
     {
         long profileRevision = ExecutionProfileStore.Current.RoutingRevision;
-        HardwareFitMemoKey? key = null;
+        ct.ThrowIfCancellationRequested();
+        RoutingHardwareFitMemo.State fitGeneration = _fitMemo.Capture();
+        RoutingHardwareFitMemoKey? key = null;
         try
         {
             var info = new FileInfo(path);
             if (info.Exists)
             {
                 string normalized = OperatingSystem.IsWindows() ? info.FullName.ToLowerInvariant() : info.FullName;
-                key = new HardwareFitMemoKey(normalized, info.Length, info.LastWriteTimeUtc.Ticks, gpuDetected, routingInputsStamp, profileRevision);
-                if (_fitMemo.TryGetValue(key.Value, out var cached)
-                    && DateTime.UtcNow - cached.CachedUtc < FitMemoTtl
+                key = new RoutingHardwareFitMemoKey(normalized, info.Length, info.LastWriteTimeUtc.Ticks, gpuDetected, routingInputsStamp, profileRevision);
+                if (_fitMemo.TryGet(fitGeneration, key.Value, out HardwareFitEstimate? cached)
                     && ExecutionProfileStore.Current.RoutingRevision == profileRevision)
                 {
-                    return cached.Estimate;
+                    return cached;
                 }
             }
         }
@@ -163,12 +153,8 @@ public sealed class SmartRouterService : IRoleRouter
         var observation = await ObserveRoutingFitAsync(profileRevision,
             () => ExecutionProfileStore.Current.RoutingRevision,
             token => _runtimeManager.EstimateHardwareFitAsync(path, token), ct).ConfigureAwait(false);
-        if (!observation.Current) return null;
-        if (key is { } memoKey)
-        {
-            if (_fitMemo.Count >= MaxFitMemoEntries) _fitMemo.Clear();
-            _fitMemo[memoKey] = (DateTime.UtcNow, observation.Fit);
-        }
+        if (!observation.Current || !_fitMemo.IsCurrent(fitGeneration)) return null;
+        if (key is { } memoKey) _fitMemo.Store(fitGeneration, memoKey, observation.Fit);
         return observation.Fit;
     }
 
@@ -412,7 +398,7 @@ public sealed class SmartRouterService : IRoleRouter
             }
             else
             {
-                _fitMemo.Clear();
+                _fitMemo.Invalidate();
                 foreach (CandidateEvidenceDto c in results)
                 {
                     ct.ThrowIfCancellationRequested();
