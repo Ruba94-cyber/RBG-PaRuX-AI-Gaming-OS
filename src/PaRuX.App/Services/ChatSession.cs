@@ -2931,9 +2931,12 @@ namespace PaRuX.Services
                             "Il motore locale non ha restituito un video per questa scena."));
                     if (pinsVideo)
                     {
+                        string? pinnedJobId = reply.MediaJobId;
+                        if (!MediaJobReceiptPolicy.IsJobId(pinnedJobId))
+                            throw new LocalAiException(T("The local video receipt could not be verified.", "La ricevuta del video locale non è verificabile."));
                         ChatMediaJobReconciler.ApplyCompleted(reply,
                             SaveMediaAsset(video, true, reply, RequireCurrentPinnedVideo),
-                            reply.MediaJobId ?? Guid.NewGuid().ToString("N"),
+                            pinnedJobId!,
                             T("Used the pinned image as the starting frame · ", "Immagine fissata usata come fotogramma iniziale · ")
                             + DescribeAsset(video, video: true, edited: false));
                     }

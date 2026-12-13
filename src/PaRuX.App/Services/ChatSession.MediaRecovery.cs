@@ -348,9 +348,12 @@ namespace PaRuX.Services
                     if (character && !ChatCharacterReferencePolicy.IsVideoOutput(video.MediaType))
                         throw new LocalAiException(T("The local engine did not return a video for this scene.",
                             "Il motore locale non ha restituito un video per questa scena."));
+                    string? videoJobId = reply.MediaJobId;
+                    if (pinsVideo && !MediaJobReceiptPolicy.IsJobId(videoJobId))
+                        throw new LocalAiException(T("The local video receipt could not be verified.", "La ricevuta del video locale non è verificabile."));
                     ChatMediaJobReconciler.ApplyCompleted(reply,
                         SaveMediaAsset(video, true, reply, pinsVideo ? RequirePinnedRetryScope : null),
-                        reply.MediaJobId ?? Guid.NewGuid().ToString("N"), DescribeAsset(video, true, false));
+                        videoJobId ?? Guid.NewGuid().ToString("N"), DescribeAsset(video, true, false));
                 }
 
                 if (plan.RunEdit)
