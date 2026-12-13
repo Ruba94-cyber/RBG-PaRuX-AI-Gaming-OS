@@ -348,6 +348,66 @@ namespace PaRuX.Services
             return text.ToString();
         }
 
+        internal sealed record NumberedPickerHunk(string WithContext, string ChangesOnly);
+
+        /// <summary>Add display-only old/new coordinates to already escaped, admitted hunks.</summary>
+        internal static IReadOnlyList<NumberedPickerHunk>? NumberPickerHunks(
+            IReadOnlyList<PickerHunkText> display, IReadOnlyList<CodingReviewHunk> source)
+        {
+            if (display.Count != source.Count || display.Count > MaximumReviewHunks) return null;
+            var result = new List<NumberedPickerHunk>(display.Count);
+            int remainingBudget = MaximumPreviewCharacters;
+            for (int i = 0; i < display.Count; i++)
+            {
+                CodingReviewHunk hunk = source[i];
+                if (!IsRepresentableHunkRange(hunk.OldStart, hunk.OldCount)
+                    || !IsRepresentableHunkRange(hunk.NewStart, hunk.NewCount))
+                    return null;
+                long oldLine = hunk.OldStart, newLine = hunk.NewStart;
+                int oldConsumed = 0, newConsumed = 0;
+                var full = new StringBuilder();
+                var compact = new StringBuilder();
+                bool previousChanged = false;
+                ReadOnlySpan<char> remaining = display[i].Body.AsSpan();
+                while (!remaining.IsEmpty)
+                {
+                    int newline = remaining.IndexOf('\n');
+                    ReadOnlySpan<char> line = newline < 0 ? remaining : remaining[..newline];
+                    remaining = newline < 0 ? default : remaining[(newline + 1)..];
+                    if (line.SequenceEqual(NoFinalNewline))
+                    {
+                        if (!Append(full, "", "", line)
+                            || (previousChanged && !Append(compact, "", "", line))) return null;
+                        previousChanged = false;
+                        continue;
+                    }
+                    if (line.IsEmpty || line[0] is not (' ' or '+' or '-')) return null;
+                    bool hasOld = line[0] != '+', hasNew = line[0] != '-';
+                    if ((hasOld && ++oldConsumed > hunk.OldCount) || (hasNew && ++newConsumed > hunk.NewCount))
+                        return null;
+                    string oldLabel = hasOld ? (oldLine++).ToString(CultureInfo.InvariantCulture) : string.Empty;
+                    string newLabel = hasNew ? (newLine++).ToString(CultureInfo.InvariantCulture) : string.Empty;
+                    previousChanged = line[0] != ' ';
+                    if (!Append(full, oldLabel, newLabel, line)
+                        || (previousChanged && !Append(compact, oldLabel, newLabel, line))) return null;
+                }
+                if (oldConsumed != hunk.OldCount || newConsumed != hunk.NewCount) return null;
+                result.Add(new(full.ToString(), compact.ToString()));
+            }
+            return result.AsReadOnly();
+
+            bool Append(StringBuilder buffer, string oldLabel, string newLabel, ReadOnlySpan<char> line)
+            {
+                const int columns = 25; // ten digits per coordinate, plus separators.
+                int newline = buffer.Length > 0 ? 1 : 0;
+                if (line.Length > remainingBudget - columns - newline) return false;
+                remainingBudget -= line.Length + columns + newline;
+                if (newline != 0) buffer.Append('\n');
+                buffer.Append(oldLabel.PadLeft(10)).Append(' ').Append(newLabel.PadLeft(10)).Append("  | ").Append(line);
+                return true;
+            }
+        }
+
         internal const int MaximumChangedTextFilterLength = 120;
 
         internal enum ChangedSide { Both, Additions, Removals }

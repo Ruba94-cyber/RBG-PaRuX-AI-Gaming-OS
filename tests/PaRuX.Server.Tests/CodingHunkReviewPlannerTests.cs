@@ -49,6 +49,55 @@ public sealed class CodingHunkReviewPlannerTests
         Assert.DoesNotContain("ApplyAsync", toggle);
     }
 
+    [Fact]
+    public void Numbered_finding_diff_keeps_snapshot_coordinates_when_context_is_hidden()
+    {
+        const string prefix = "diff --git a/src/demo.cs b/src/demo.cs\n--- a/src/demo.cs\n+++ b/src/demo.cs\n";
+        var exact = CodingHunkReviewPlanner.Parse(prefix +
+            "@@ -1,3 +1,4 @@\n begin\n-old \n+new\t\n+extra\n end\n" +
+            "@@ -5 +6 @@\n-before\n\\ No newline at end of file\n+after\n\\ No newline at end of file\n");
+        var display = CodingHunkReviewPlanner.FormatPickerHunks(exact)!;
+        var numbered = CodingHunkReviewPlanner.NumberPickerHunks(display, exact);
+        Assert.NotNull(numbered);
+        Assert.Equal(2, numbered.Count);
+        Assert.Equal(new[]
+        {
+            "         1          1  |  begin", "         2             | -old\\s",
+            "                    2  | +new\\t", "                    3  | +extra",
+            "         3          4  |  end"
+        }, numbered[0].WithContext.Split('\n'));
+        Assert.Equal(numbered[0].WithContext.Split('\n').Skip(1).Take(3), numbered[0].ChangesOnly.Split('\n'));
+        Assert.Equal(new[]
+        {
+            "         5             | -before", "                       | \\ No newline at end of file",
+            "                    6  | +after", "                       | \\ No newline at end of file"
+        }, numbered[1].ChangesOnly.Split('\n'));
+        Assert.Equal((3, 2), CodingHunkReviewPlanner.CountSnapshotChanges(display));
+        Assert.False(CodingHunkReviewPlanner.MatchesChangedText(display[0], "begin"));
+    }
+
+    [Theory]
+    [InlineData("@@ -0,0 +1 @@\n+added\n", "                    1  | +added")]
+    [InlineData("@@ -1 +0,0 @@\n-removed\n", "         1             | -removed")]
+    public void Empty_hunk_side_gets_no_phantom_line_number(string hunk, string expected)
+    {
+        var exact = CodingHunkReviewPlanner.Parse("diff --git a/src/demo.cs b/src/demo.cs\n--- a/src/demo.cs\n+++ b/src/demo.cs\n" + hunk);
+        var display = CodingHunkReviewPlanner.FormatPickerHunks(exact)!;
+        Assert.Equal(expected, Assert.Single(CodingHunkReviewPlanner.NumberPickerHunks(display, exact)!).ChangesOnly);
+    }
+
+    [Fact]
+    public void Numbered_display_can_decline_without_truncating_the_original_preview()
+    {
+        string payload = new('x', 17_000);
+        var exact = CodingHunkReviewPlanner.Parse(
+            "diff --git a/src/demo.cs b/src/demo.cs\n--- a/src/demo.cs\n+++ b/src/demo.cs\n@@ -1 +1 @@\n-before\n+" + payload + "\n");
+        var display = CodingHunkReviewPlanner.FormatPickerHunks(exact)!;
+        Assert.Contains(payload, Assert.Single(display).Body);
+        Assert.Null(CodingHunkReviewPlanner.NumberPickerHunks(display, exact));
+        Assert.Null(CodingHunkReviewPlanner.NumberPickerHunks(new[] { new CodingHunkReviewPlanner.PickerHunkText("", "+one") }, exact));
+    }
+
     [Theory]
     [InlineData("src/a.txt", "src/a.txt")]
     [InlineData("src/a\u200B.txt", @"src/a\u200B.txt")]

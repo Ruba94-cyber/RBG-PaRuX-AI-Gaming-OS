@@ -519,6 +519,28 @@ namespace PaRuX.Views
                     "Righe invariate nascoste. Questa anteprima non è una patch."),
                 TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed
             };
+            var numbered = CodingHunkReviewPlanner.NumberPickerHunks(hunks, repeated.Hunks);
+            var showNumbers = new CheckBox
+            {
+                Content = new TextBlock
+                {
+                    Text = GameUi.T("Show old and new line numbers", "Mostra i numeri di riga prima e dopo"),
+                    TextWrapping = TextWrapping.Wrap
+                },
+                IsEnabled = numbered is not null
+            };
+            AutomationProperties.SetAutomationId(showNumbers, "Chat_CodingTask_FindingDiffLineNumbers");
+            AutomationProperties.SetHelpText(showNumbers, numbered is not null
+                ? GameUi.T("Line numbers are from the verified snapshot, not the current file. A blank column means the line is absent on that side.",
+                    "I numeri di riga vengono dall’istantanea verificata, non dal file corrente. Una colonna vuota indica che la riga manca da quel lato.")
+                : GameUi.T("Line numbers cannot be shown within the preview limits. The original preview is still available.",
+                    "I numeri di riga non possono essere mostrati entro i limiti dell’anteprima. L’anteprima originale è ancora disponibile."));
+            var numberLegend = new TextBlock
+            {
+                Text = GameUi.T("Old line · New line · Diff text (snapshot only)",
+                    "Riga prima · Riga dopo · Testo diff (solo istantanea)"),
+                TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed
+            };
             var clearFilter = new Button
             {
                 Content = GameUi.T("Clear diff filters", "Azzera filtri diff"),
@@ -533,6 +555,8 @@ namespace PaRuX.Views
             text.Children.Add(lineFilter);
             text.Children.Add(compactView);
             text.Children.Add(compactNotice);
+            text.Children.Add(showNumbers);
+            text.Children.Add(numberLegend);
             text.Children.Add(clearFilter);
             text.Children.Add(filterStatus);
             var diffBlocks = new StackPanel { Spacing = 8 };
@@ -595,13 +619,22 @@ namespace PaRuX.Views
             void ToggleContext()
             {
                 if (!isCurrent()) return;
-                compactNotice.Visibility = compactView.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
-                foreach (var (hunk, block, _) in rows)
-                    block.Text = hunk.Header + "\n" + (compactView.IsChecked == true
-                        ? CodingHunkReviewPlanner.WithoutContext(hunk) : hunk.Body);
+                bool compact = compactView.IsChecked == true;
+                bool numbers = showNumbers.IsChecked == true && numbered is not null;
+                compactNotice.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
+                numberLegend.Visibility = numbers ? Visibility.Visible : Visibility.Collapsed;
+                for (int i = 0; i < rows.Count; i++)
+                {
+                    var (hunk, block, _) = rows[i];
+                    block.Text = hunk.Header + "\n" + (numbers && numbered is not null
+                        ? (compact ? numbered[i].ChangesOnly : numbered[i].WithContext)
+                        : (compact ? CodingHunkReviewPlanner.WithoutContext(hunk) : hunk.Body));
+                }
             }
             compactView.Checked += (_, _) => ToggleContext();
             compactView.Unchecked += (_, _) => ToggleContext();
+            showNumbers.Checked += (_, _) => ToggleContext();
+            showNumbers.Unchecked += (_, _) => ToggleContext();
             filter.TextChanged += (_, _) => ApplyFindingDiffFilters();
             sideFilter.SelectionChanged += (_, _) => ApplyFindingDiffFilters();
             lineFilter.Checked += (_, _) => ApplyFindingDiffFilters();
