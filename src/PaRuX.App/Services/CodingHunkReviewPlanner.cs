@@ -135,11 +135,14 @@ namespace PaRuX.Services
                 if (!int.TryParse(match.Groups[1].Value, out int oldStart)
                     || !int.TryParse(oldCountText, out int oldCount)
                     || !int.TryParse(match.Groups[3].Value, out int newStart)
-                    || !int.TryParse(newCountText, out int newCount))
+                    || !int.TryParse(newCountText, out int newCount)
+                    || !IsRepresentableHunkRange(oldStart, oldCount)
+                    || !IsRepresentableHunkRange(newStart, newCount))
                     throw new FormatException("Diff hunk line number is out of range.");
 
                 var body = new List<string>();
                 int oldLines = 0, newLines = 0;
+                bool hasChange = false;
                 while (i + 1 < lines.Length)
                 {
                     string next = lines[i + 1];
@@ -163,8 +166,8 @@ namespace PaRuX.Services
                     }
                     if (next.Length == 0) throw new FormatException("Incomplete diff hunk.");
                     if (next[0] == ' ') { oldLines++; newLines++; }
-                    else if (next[0] == '-') oldLines++;
-                    else if (next[0] == '+') newLines++;
+                    else if (next[0] == '-') { oldLines++; hasChange = true; }
+                    else if (next[0] == '+') { newLines++; hasChange = true; }
                     else throw new FormatException("Unsupported diff body.");
                     if (oldLines > oldCount || newLines > newCount)
                         throw new FormatException("Diff body exceeds its declared line counts.");
@@ -173,6 +176,7 @@ namespace PaRuX.Services
                 }
                 if (oldLines != oldCount || newLines != newCount)
                     throw new FormatException("Diff hunk line counts do not match header.");
+                if (!hasChange) throw new FormatException("A diff hunk has no changed lines.");
                 string id = path + ":" + oldStart + ":" + newStart + ":" + result.Count;
                 result.Add(new CodingReviewHunk(id, path, oldStart, oldCount, newStart, newCount,
                     line, string.Join("\n", body)));
@@ -182,6 +186,11 @@ namespace PaRuX.Services
                 throw new FormatException("The final changed file has no reviewable text hunks.");
             return result;
         }
+
+        // For zero lines Git names the preceding line, which can be zero.
+        // For a nonempty range both endpoints must be one-based Int32 lines.
+        private static bool IsRepresentableHunkRange(int start, int count) =>
+            count == 0 ? start >= 0 : start > 0 && (long)start + count - 1 <= int.MaxValue;
 
         public static CodingHunkApplyPlan Plan(
             IReadOnlyList<CodingReviewHunk> hunks, IReadOnlyList<CodingReviewChoice> choices)

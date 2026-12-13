@@ -76,6 +76,31 @@ public sealed class CodingHunkReviewPlannerTests
         Assert.Throws<FormatException>(() => CodingHunkReviewPlanner.Parse(diff));
     }
 
+    [Theory]
+    [InlineData("@@ -0 +1 @@\n-before\n+after")]
+    [InlineData("@@ -1 +0 @@\n-before\n+after")]
+    [InlineData("@@ -2147483647,2 +1,2 @@\n context\n-before\n+after")]
+    [InlineData("@@ -1,2 +2147483647,2 @@\n context\n-before\n+after")]
+    [InlineData("@@ -0,0 +0,0 @@")]
+    [InlineData("@@ -1 +1 @@\n context only")]
+    public void Invalid_ranges_and_hunks_without_changes_are_not_reviewable(string hunk)
+    {
+        const string prefix = "diff --git a/demo.cs b/demo.cs\n--- a/demo.cs\n+++ b/demo.cs\n";
+        Assert.Throws<FormatException>(() => CodingHunkReviewPlanner.Parse(prefix + hunk));
+    }
+
+    [Theory]
+    [InlineData("@@ -0,0 +1 @@\n+opening", 0, 0, 1, 1)]
+    [InlineData("@@ -1 +0,0 @@\n-opening", 1, 1, 0, 0)]
+    [InlineData("@@ -2147483647 +2147483647 @@\n-before\n+after", int.MaxValue, 1, int.MaxValue, 1)]
+    public void Exact_boundary_ranges_keep_their_git_coordinates(string hunk, int oldStart, int oldCount, int newStart, int newCount)
+    {
+        const string prefix = "diff --git a/demo.cs b/demo.cs\n--- a/demo.cs\n+++ b/demo.cs\n";
+        var parsed = Assert.Single(CodingHunkReviewPlanner.Parse(prefix + hunk));
+        Assert.Equal((oldStart, oldCount, newStart, newCount),
+            (parsed.OldStart, parsed.OldCount, parsed.NewStart, parsed.NewCount));
+    }
+
     [Fact]
     public void Final_review_contains_every_selected_changed_line_including_late_blocks()
     {
