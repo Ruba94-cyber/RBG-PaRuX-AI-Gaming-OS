@@ -1,0 +1,92 @@
+using System.Reflection;
+using System.Text;
+using System.Text.Json;
+using Xunit;
+
+namespace PaRuX.Server.Tests;
+
+public sealed class OllamaStreamAssistantDeltaTests
+{
+    private static readonly MethodInfo Pump = typeof(LocalApiServerService).GetMethod(
+        "PumpSseAsync", BindingFlags.Static | BindingFlags.NonPublic)!;
+
+    [Theory]
+    [InlineData(false, """{"delta":{"role":"user","content":"unexpected role"},"finish_reason":"stop"}""")]
+    [InlineData(true, """{"delta":{"role":"tool","content":"unexpected role"},"finish_reason":"stop"}""")]
+    [InlineData(false, """{"delta":{"role":3,"content":"unexpected role"},"finish_reason":"stop"}""")]
+    [InlineData(true, """{"delta":{"role":"assistant","content":12},"finish_reason":"stop"}""")]
+    [InlineData(false, """{"delta":{"content":["unexpected shape"]},"finish_reason":"stop"}""")]
+    [InlineData(true, """{"delta":{"content":{"text":"unexpected shape"}},"finish_reason":"stop"}""")]
+    [InlineData(false, """{"delta":"unexpected shape","finish_reason":"stop"}""")]
+    [InlineData(true, """{"delta":[],"finish_reason":"stop"}""")]
+    [InlineData(false, """{"delta":{"role":"assistant","role":"assistant","content":"same role twice"},"finish_reason":"stop"}""")]
+    [InlineData(true, """{"delta":{"content":"first","content":"second"},"finish_reason":"stop"}""")]
+    [InlineData(false, """{"delta":{"Role":"user","content":"unexpected role"},"finish_reason":"stop"}""")]
+    [InlineData(true, """{"delta":{"content":"value","Content":null},"finish_reason":"stop"}""")]
+    [InlineData(false, """{"Delta":{"role":"user","content":"unexpected container"},"finish_reason":"stop"}""")]
+    public async Task Malformed_selected_delta_cannot_become_visible_or_certify_a_native_completion(bool generate, string choice)
+    {
+        using var output = new MemoryStream();
+        using var translator = new OllamaStreamTranslator(output, "example-model", generate);
+        var failure = await Assert.ThrowsAsync<IOException>(() => FeedAsync(Event(choice) + "data: [DONE]\n\n", translator));
+        Assert.Equal("the model reported a streaming error", failure.Message);
+        Assert.Equal(0, output.Length);
+        Assert.False(translator.WroteAnyContent);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Rejection_after_valid_text_preserves_only_the_earlier_dispatched_text(bool generate)
+    {
+        using var output = new MemoryStream();
+        using var translator = new OllamaStreamTranslator(output, "example-model", generate);
+        string previous = Event("""{"delta":{"role":"assistant","content":"caffè"} }""");
+        string invalid = Event("""{"delta":{"role":"system","content":"unexpected role"},"finish_reason":"stop"}""");
+        await Assert.ThrowsAsync<IOException>(() => FeedAsync(previous + invalid + "data: [DONE]\n\n", translator));
+        using var frame = JsonDocument.Parse(Encoding.UTF8.GetString(output.ToArray()).TrimEnd());
+        Assert.False(frame.RootElement.GetProperty("done").GetBoolean());
+        Assert.Equal("caffè", generate ? frame.RootElement.GetProperty("response").GetString()
+            : frame.RootElement.GetProperty("message").GetProperty("content").GetString());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Ordinary_null_empty_and_omitted_delta_preserve_visible_text_and_terminal_usage(bool generate)
+    {
+        using var output = new MemoryStream();
+        using var translator = new OllamaStreamTranslator(output, "example-model", generate, includeThinking: true);
+        string events = Event("""{"delta":{"role":"assistant"}}""")
+            + Event("""{"delta":{"content":null,"role":null}}""")
+            + Event("""{"delta":{"content":"","provider_extra":"ignored"}}""")
+            + Event("""{"delta":null}""")
+            + Event("""{"delta":{}}""")
+            + Event("""{"delta":{"content":"caffè","reasoning_content":"ragionamento","provider_extra":{"label":"inert"}}}""")
+            + Event("""{"finish_reason":"stop"}""")
+            + """data: {"choices":[],"usage":{"prompt_tokens":12,"completion_tokens":3}}""" + "\n\ndata: [DONE]\n\n";
+        await FeedAsync(events, translator);
+        await translator.WriteDoneAsync(CancellationToken.None);
+        string[] lines = Encoding.UTF8.GetString(output.ToArray()).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(3, lines.Length);
+        using var first = JsonDocument.Parse(lines[0]);
+        using var second = JsonDocument.Parse(lines[1]);
+        using var last = JsonDocument.Parse(lines[2]);
+        Assert.Equal("caffè", generate ? first.RootElement.GetProperty("response").GetString()
+            : first.RootElement.GetProperty("message").GetProperty("content").GetString());
+        var thinking = generate ? second.RootElement : second.RootElement.GetProperty("message");
+        Assert.Equal("ragionamento", thinking.GetProperty("thinking").GetString());
+        Assert.True(last.RootElement.GetProperty("done").GetBoolean());
+        Assert.Equal("stop", last.RootElement.GetProperty("done_reason").GetString());
+        Assert.Equal(12, last.RootElement.GetProperty("prompt_eval_count").GetInt32());
+        Assert.Equal(3, last.RootElement.GetProperty("eval_count").GetInt32());
+    }
+
+    private static string Event(string choice) => "data: {\"choices\":[" + choice + "]}\n\n";
+
+    private static async Task FeedAsync(string data, OllamaStreamTranslator destination)
+    {
+        using var body = new StringContent(data, Encoding.UTF8, "text/event-stream");
+        await (Task)Pump.Invoke(null, new object[] { body, destination, "example-model", true, CancellationToken.None })!;
+    }
+}

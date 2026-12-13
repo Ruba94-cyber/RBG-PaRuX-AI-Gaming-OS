@@ -125,9 +125,8 @@ internal sealed class OllamaStreamTranslator : Stream
             }
             return SseSignal.Done;
         }
-        _toolProposals?.Observe(message);
-
         StreamEvent? parsed = ExtractDispatchedPayload(message.Trim(), _includeLogprobs, _requestedTopLogprobs);
+        _toolProposals?.Observe(message);
         if (parsed == null) return SseSignal.None;
         ObserveDispatchedMessage(parsed);
 
@@ -354,10 +353,20 @@ internal sealed class OllamaStreamTranslator : Stream
                 (doneReason, doneReasonInvalid) = ReadFinishReason(choice);
                 if (IsExplicitFailureReason(doneReason)) throw new IOException(ProviderStreamError);
 
-                if (choice.TryGetProperty("delta", out JsonElement delta) && delta.ValueKind == JsonValueKind.Object)
+                JsonElement delta = ReadCanonicalDeltaProperty(choice, "delta");
+                if (delta.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null or JsonValueKind.Object))
+                    throw new IOException(ProviderStreamError);
+                if (delta.ValueKind == JsonValueKind.Object)
                 {
-                    if (delta.TryGetProperty("content", out JsonElement contentElement)
-                        && contentElement.ValueKind == JsonValueKind.String)
+                    JsonElement role = ReadCanonicalDeltaProperty(delta, "role");
+                    JsonElement contentElement = ReadCanonicalDeltaProperty(delta, "content");
+                    // Native Chat always labels forwarded text as assistant output. Do not
+                    // relabel another role, or accept a damaged content field as an empty reply.
+                    if (role.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null or JsonValueKind.String)
+                        || (role.ValueKind == JsonValueKind.String && role.GetString() != "assistant")
+                        || contentElement.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null or JsonValueKind.String))
+                        throw new IOException(ProviderStreamError);
+                    if (contentElement.ValueKind == JsonValueKind.String)
                         content = contentElement.GetString();
 
                     foreach (string key in new[] { "reasoning_content", "reasoning", "thinking" })
@@ -383,6 +392,20 @@ internal sealed class OllamaStreamTranslator : Stream
         catch (JsonException) when (includeLogprobs) { throw new IOException(OllamaLogprobs.Unavailable); }
         catch (JsonException) { return null; }
         catch (InvalidOperationException) { throw new IOException(ProviderStreamError); }
+    }
+
+    private static JsonElement ReadCanonicalDeltaProperty(JsonElement obj, string canonical)
+    {
+        JsonElement result = default;
+        foreach (JsonProperty property in obj.EnumerateObject())
+        {
+            string name = property.Name;
+            if (!string.Equals(name, canonical, StringComparison.OrdinalIgnoreCase)) continue;
+            if (name != canonical || result.ValueKind != JsonValueKind.Undefined)
+                throw new IOException(ProviderStreamError);
+            result = property.Value;
+        }
+        return result;
     }
 
     private static void EnsureUniqueStructure(JsonElement value, bool allowAmbiguousReason, bool allowAmbiguousUsage = false)
