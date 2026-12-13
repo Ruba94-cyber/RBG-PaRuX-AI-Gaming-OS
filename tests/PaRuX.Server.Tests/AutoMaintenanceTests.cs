@@ -35,8 +35,12 @@ public sealed class AutoMaintenanceTests : IDisposable
         new(new GpuInventoryStatus
         {
             Available = true,
-            Adapters = { new GpuAdapterStatus { Name = gpu, DedicatedVideoMemoryBytes = vram, DriverVersion = driver } }
-        }, ram, "cpu/16t", new[] { runtime });
+            Adapters = { new GpuAdapterStatus { Name = gpu, VendorId = 0x10de, DedicatedVideoMemoryBytes = vram, DriverVersion = driver } }
+        }, ram, "cpu/16t", new[] { runtime }, new RuntimeManagerStatus
+        {
+            RamTotalBytes = ram,
+            Backends = { new RuntimeBackendStatus { Backend = runtime.Split('@')[0], Installed = true } }
+        });
 
     private static ManagedModelInfo Model() => new() { FileName = "m.gguf", FilePath = "m.gguf", SizeBytes = 1 };
 

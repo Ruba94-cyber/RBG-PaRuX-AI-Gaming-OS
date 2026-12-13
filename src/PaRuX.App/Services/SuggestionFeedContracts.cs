@@ -44,7 +44,7 @@ namespace PaRuX.Services
         public string? Revision { get; set; }
         public List<string> Cohorts { get; set; } = new();
         public long? SizeBytes { get; set; }
-        /// <summary>FitsOnGpu | SplitWithRam | CpuOnly (server ModelSuitability name).</summary>
+        /// <summary>FitsOnGpu | SplitWithRam | FitsSharedGpu | SharedGpuWithRam | CpuOnly.</summary>
         public string? FitClass { get; set; }
         public string? License { get; set; }
         public string? Capability { get; set; }

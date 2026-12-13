@@ -32,11 +32,7 @@ public sealed class ModelSuggestionLaneTests
     [Fact]
     public void Each_lane_keeps_its_own_per_capability_ranking_by_fit_then_cohort()
     {
-        var hw = new HardwareFingerprint
-        {
-            SystemRamBytes = 32L << 30,
-            Adapters = { new AdapterFingerprint { Name = "GPU", DedicatedVramBytes = 8L << 30 } }
-        };
+        var hw = MaintenanceCandidateRankerTests.Observe(MaintenanceCandidateRankerTests.Adapter(0x10de, 8L << 30), "text-cuda");
         var cands = new List<ModelDiscoveryCandidate>
         {
             Cand("s-big", "o/a-coder-big", 20L << 30, "popular"),          // split with RAM
@@ -47,7 +43,7 @@ public sealed class ModelSuggestionLaneTests
         DateTime observed = new(2026, 10, 25, 12, 0, 0, DateTimeKind.Utc);
         foreach (ModelDiscoveryCandidate candidate in cands) candidate.LastSeenUtc = observed;
         List<MaintenanceProposal> r = MaintenanceCandidateRanker.Rank(
-            cands, new List<ManagedModelInfo>(), hw, null, new Dictionary<string, string>(), observed);
+            cands, new List<ManagedModelInfo>(), hw, new Dictionary<string, string>(), observed);
         string[] standard = r.Where(p => p.Lane == "standard").Select(p => p.Key).ToArray();
         Assert.Equal(new[] { "s-new", "s-fit", "s-big" }, standard);
         MaintenanceProposal u = Assert.Single(r, p => p.Lane == "uncensored");

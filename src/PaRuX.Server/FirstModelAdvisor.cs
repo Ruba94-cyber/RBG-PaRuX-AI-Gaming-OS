@@ -48,7 +48,7 @@ public static class FirstModelAdvisor
     public static ModelSuitability Classify(long modelBytes, long vramBytes, long ramBytes)
         => Classify(modelBytes, vramBytes, ramBytes, sharedMemoryPrimary: false);
 
-    private static ModelSuitability Classify(
+    internal static ModelSuitability Classify(
         long modelBytes, long acceleratorMemoryBytes, long ramBytes, bool sharedMemoryPrimary,
         long? usableSystemRamOverride = null)
         => Classify(modelBytes, acceleratorMemoryBytes, ramBytes, RuntimeOverheadFactor,
@@ -153,7 +153,7 @@ public static class FirstModelAdvisor
                 Catalog = catalog
             });
 
-    private static long ResolveUsableSystemRamBytes(long totalRamBytes, long? liveAvailableRamBytes)
+    internal static long ResolveUsableSystemRamBytes(long totalRamBytes, long? liveAvailableRamBytes)
     {
         long conservativeTotalBudget = RuntimeHardwareProfileResolver.ConservativeUsableSystemRamBytes(Math.Max(0, totalRamBytes));
         // Windows available RAM already includes reclaimable standby memory. Cap the conservative

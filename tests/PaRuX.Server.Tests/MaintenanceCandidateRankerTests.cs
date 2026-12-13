@@ -84,6 +84,85 @@ public sealed class MaintenanceCandidateRankerTests
         Assert.Equal(pinned.Key, proposal.Key);
     }
 
+    [Theory]
+    [InlineData(false, null, null, "CpuOnly")]
+    [InlineData(false, null, "text-cuda", "CpuOnly")]
+    [InlineData(true, "dxgi_error", "text-cuda", "CpuOnly")]
+    [InlineData(true, null, null, "CpuOnly")]
+    [InlineData(true, null, "text-cuda", "FitsOnGpu")]
+    public void Proposal_needs_usable_observed_gpu_and_installed_backend_for_gpu_fit(bool available,
+        string? error, string? backend, string expected)
+    {
+        HardwareSnapshot snapshot = Observe(Adapter(0x10de, 16 * GiB), backend, available: available, error: error);
+        // Keep the legacy NVIDIA number populated to prove a failed inventory
+        // does not inherit it as an executable fit for a new proposal.
+        snapshot.RuntimeStatus!.VramTotalMib = 16 * 1024;
+        var proposal = Assert.Single(Rank([Candidate("safe-coder.gguf", [])], Installed("local.gguf"), snapshot));
+        Assert.Equal(expected, proposal.FitClass);
+        if (expected == "CpuOnly") Assert.Contains("CPU estimate only", proposal.Reason);
+    }
+
+    [Fact]
+    public void Missing_runtime_observation_does_not_turn_stale_inventory_into_executable_gpu()
+    {
+        HardwareSnapshot snapshot = Observe(Adapter(0x10de, 16 * GiB), "text-cuda") with { RuntimeStatus = null };
+        var proposal = Assert.Single(Rank([Candidate("safe-coder.gguf", [])], Installed("local.gguf"), snapshot));
+        Assert.Equal("CpuOnly", proposal.FitClass);
+    }
+
+    [Theory]
+    [InlineData(0x1002u)]
+    [InlineData(0x8086u)]
+    public void Shared_aperture_has_honest_fit_labels_and_is_never_added_to_ram(uint vendor)
+    {
+        var uma = Adapter(vendor, 2 * GiB);
+        uma.SharedSystemMemoryBytes = 6 * GiB;
+        var snapshot = Observe(uma, "text-vulkan", availableRam: 8 * GiB);
+        var inside = Candidate("inside-coder.gguf", []);
+        inside.DeclaredSizeBytes = 4 * GiB;
+        var hostFit = Candidate("host-coder.gguf", []);
+        hostFit.Key = "host";
+        hostFit.DeclaredSizeBytes = 6 * GiB;
+        var tooLarge = Candidate("oversized-coder.gguf", []);
+        tooLarge.Key = "too-large";
+        tooLarge.DeclaredSizeBytes = 8 * GiB;
+        var proposals = Rank([inside, hostFit, tooLarge], Installed("local.gguf"), snapshot);
+        Assert.Equal(new[] { "FitsSharedGpu", "SharedGpuWithRam" }, proposals.Select(p => p.FitClass));
+        Assert.All(proposals, p => Assert.Contains("shared", p.Reason));
+    }
+
+    [Fact]
+    public void Cuda_fit_never_borrows_a_larger_ineligible_amd_pool()
+    {
+        HardwareSnapshot snapshot = Observe(Adapter(0x10de, 8 * GiB), "text-cuda", availableRam: 0);
+        snapshot.Gpu!.Adapters.Add(Adapter(0x1002, 24 * GiB, index: 1));
+        var oversized = Candidate("oversized-coder.gguf", []);
+        oversized.DeclaredSizeBytes = 10 * GiB;
+        Assert.Empty(Rank([oversized], Installed("local.gguf"), snapshot));
+        Assert.Equal("FitsOnGpu", Assert.Single(Rank([Candidate("exact-coder.gguf", [])], Installed("local.gguf"), snapshot)).FitClass);
+    }
+
+    [Fact]
+    public void Observed_zero_ram_does_not_fall_back_to_total_and_unknown_ram_retains_capacity_estimate()
+    {
+        HardwareSnapshot snapshot = Observe(Adapter(0x10de, 8 * GiB), null, availableRam: 0);
+        Assert.Empty(Rank([Candidate("zero-coder.gguf", [])], Installed("local.gguf"), snapshot));
+        snapshot.RuntimeStatus!.RamAvailableBytes = null;
+        Assert.Equal("CpuOnly", Assert.Single(Rank([Candidate("unknown-coder.gguf", [])], Installed("local.gguf"), snapshot)).FitClass);
+    }
+
+    internal static HardwareSnapshot Observe(GpuAdapterStatus adapter, string? backend = "text-cuda", bool available = true,
+        string? error = null, long? availableRam = null) =>
+        new(new GpuInventoryStatus { Available = available, Error = error, Source = "dxgi", Adapters = [adapter] },
+            32 * GiB, "fixture", [], new RuntimeManagerStatus
+            {
+                RamTotalBytes = 32 * GiB, RamAvailableBytes = availableRam,
+                Backends = backend is null ? [] : [new RuntimeBackendStatus { Backend = backend, Installed = true }]
+            });
+
+    internal static GpuAdapterStatus Adapter(uint vendor, long dedicated, int index = 0) =>
+        new() { VendorId = vendor, DedicatedVideoMemoryBytes = dedicated, Index = index, Name = "synthetic adapter" };
+
     private static ModelDiscoveryCandidate Candidate(string file, List<string> tags) => new()
     {
         Key = "fixture", RepoId = "fixture/model", RepoFilePath = file,
@@ -96,10 +175,8 @@ public sealed class MaintenanceCandidateRankerTests
     private static List<MaintenanceProposal> Rank(ModelDiscoveryCandidate candidate, ManagedModelInfo installed) =>
         Rank([candidate], installed);
 
-    private static List<MaintenanceProposal> Rank(IReadOnlyList<ModelDiscoveryCandidate> candidates, ManagedModelInfo installed) =>
-        MaintenanceCandidateRanker.Rank(candidates, [installed], new()
-        {
-            SystemRamBytes = 32 * GiB,
-            Adapters = [new() { DedicatedVramBytes = 16 * GiB }]
-        }, null, new Dictionary<string, string>(), Now);
+    private static List<MaintenanceProposal> Rank(IReadOnlyList<ModelDiscoveryCandidate> candidates, ManagedModelInfo installed,
+        HardwareSnapshot? hardware = null) =>
+        MaintenanceCandidateRanker.Rank(candidates, [installed], hardware ?? Observe(Adapter(0x10de, 16 * GiB)),
+            new Dictionary<string, string>(), Now);
 }

@@ -259,7 +259,7 @@ internal sealed class AutoMaintenanceService
             bool internetAllowed = IsNetworkAllowed();
             bool online = internetAllowed && (trigger == "manual" || state.Settings.KeepRuntimesUpdated);
             if (online)
-                await RefreshAndProposeAsync(report, state, snapshot, current, ct, e => failed |= e).ConfigureAwait(false);
+                await RefreshAndProposeAsync(report, state, current is not null ? snapshot : null, ct, e => failed |= e).ConfigureAwait(false);
             else if (trigger != "manual" && state.Settings.Enabled && internetAllowed)
                 await RefreshDiscoveryMetadataOnlyAsync(report, ct, e => failed |= e).ConfigureAwait(false);
             else
@@ -358,7 +358,7 @@ internal sealed class AutoMaintenanceService
     }
 
     private async Task RefreshAndProposeAsync(MaintenanceReport report, AutoMaintenanceState state,
-        HardwareSnapshot? snapshot, HardwareFingerprint? fingerprint, CancellationToken ct, Action<bool> markFailed)
+        HardwareSnapshot? snapshot, CancellationToken ct, Action<bool> markFailed)
     {
         try
         {
@@ -370,11 +370,11 @@ internal sealed class AutoMaintenanceService
             if (result.Outcome != "refreshed" || result.ErrorCode is not null
                 || result.ObservedUtc is not { Kind: DateTimeKind.Utc } observedUtc
                 || observedUtc == default || observedUtc > _deps.UtcNow()
-                || !_deps.IsInternetEnabled() || _deps.IsGamingActive() || fingerprint is null)
+                || !_deps.IsInternetEnabled() || _deps.IsGamingActive() || snapshot is null)
                 return;
             ct.ThrowIfCancellationRequested();
             var proposals = MaintenanceCandidateRanker.Rank(
-                _deps.DiscoveryCandidates(), _deps.ListInstalledModels(), fingerprint, snapshot?.Runtime, state.ProposedCandidates,
+                _deps.DiscoveryCandidates(), _deps.ListInstalledModels(), snapshot, state.ProposedCandidates,
                 observedUtc);
             foreach (MaintenanceProposal p in proposals)
             {

@@ -48,13 +48,15 @@ namespace PaRuX.Services
         {
             "FitsOnGpu" => "Fits GPU",
             "SplitWithRam" => "GPU/RAM split",
+            "FitsSharedGpu" => UiText.Pick("Fits shared GPU memory (system RAM)", "Compatibile con la memoria GPU condivisa (RAM di sistema)"),
+            "SharedGpuWithRam" => UiText.Pick("Fits system RAM (shared GPU)", "Compatibile con la RAM di sistema (GPU condivisa)"),
             "CpuOnly" => "CPU-only",
             _ => "Fit unknown"
         };
 
         private static int FitRank(string? fitClass) => fitClass switch
         {
-            "FitsOnGpu" => 0, "SplitWithRam" => 1, "CpuOnly" => 2, _ => 3
+            "FitsOnGpu" or "FitsSharedGpu" => 0, "SplitWithRam" or "SharedGpuWithRam" => 1, "CpuOnly" => 2, _ => 3
         };
 
         public static string? CohortLabel(string? cohort) => cohort?.Trim().ToLowerInvariant() switch
@@ -93,9 +95,9 @@ namespace PaRuX.Services
             foreach (SuggestionFeedAdapterDto gpu in fingerprint.Adapters.Take(2))
             {
                 string name = string.IsNullOrWhiteSpace(gpu.Name) ? "GPU" : gpu.Name.Trim();
-                parts.Add(gpu.DedicatedVramBytes > 0 ? name + " (" + Gb(gpu.DedicatedVramBytes) + " VRAM)" : name);
+                parts.Add(gpu.DedicatedVramBytes > 0 ? name + " (" + Gb(gpu.DedicatedVramBytes) + UiText.Pick(" reported adapter memory)", " di memoria della scheda rilevata)") : name);
             }
-            if (fingerprint.Adapters.Count == 0) parts.Add("no dedicated GPU detected");
+            if (fingerprint.Adapters.Count == 0) parts.Add(UiText.Pick("no adapter details reported", "nessun dettaglio sulla scheda disponibile"));
             if (fingerprint.SystemRamBytes > 0) parts.Add(Gb(fingerprint.SystemRamBytes) + " RAM");
             return "Based on this PC: " + string.Join(" · ", parts) + ".";
         }

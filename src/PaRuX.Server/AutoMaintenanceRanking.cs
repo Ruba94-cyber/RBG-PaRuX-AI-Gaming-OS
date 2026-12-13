@@ -41,18 +41,28 @@ internal static class MaintenanceCandidateRanker
     internal static List<MaintenanceProposal> Rank(
         IReadOnlyList<ModelDiscoveryCandidate> candidates,
         IReadOnlyList<ManagedModelInfo> installed,
-        HardwareFingerprint hardware,
-        InstalledRuntime? runtime,
+        HardwareSnapshot hardware,
         IReadOnlyDictionary<string, string> alreadyProposed, DateTime observedUtc)
     {
-        long vram = hardware.Adapters.Count == 0 ? 0 : hardware.Adapters.Max(a => a.DedicatedVramBytes);
-        long ram = hardware.SystemRamBytes;
+        // The persisted inventory fingerprint tracks changes; it is not executable memory.
+        // In particular, DXGI can report reservations on UMA or retain rows on a failed read.
+        long ram = Math.Max(0, hardware.SystemRamBytes);
+        long usableRam = FirstModelAdvisor.ResolveUsableSystemRamBytes(ram, hardware.RuntimeStatus?.RamAvailableBytes);
+        RuntimeHardwareProfile? profile = hardware is
+            { RuntimeStatus: { } status, Gpu: { Available: true, Error: null or "" } inventory }
+            ? RuntimeHardwareProfileResolver.Resolve(status, inventory, ram)
+            : null;
+        bool shared = profile is { AcceleratorEligible: true, SharedMemoryPrimary: true };
+        long acceleratorBytes = profile is not { AcceleratorEligible: true } eligible ? 0
+            : shared ? Math.Min(eligible.SharedSystemMemoryLimitBytes, usableRam) : eligible.DedicatedVideoMemoryBytes;
+        ModelSuitability Fit(long size) => FirstModelAdvisor.Classify(size, acceleratorBytes, ram, shared, usableRam);
+        InstalledRuntime? runtime = hardware.Runtime;
 
         var installedFits = installed
             .Where(m => !m.FileName.Contains("mmproj", StringComparison.OrdinalIgnoreCase))
             .Select(m => (Lane: ModelLaneClassifier.Assign(m.RepoId, m.FileName, null).Lane,
                           Cap: FirstModelAdvisor.InferCapabilities(m.FileName, repoId: m.RepoId),
-                          Fit: FirstModelAdvisor.Classify(m.SizeBytes, vram, ram)))
+                          Fit: Fit(m.SizeBytes)))
             .ToList();
 
         var scored = new List<(ModelDiscoveryCandidate C, ModelSuitability Fit, string Cap, string Reason, int Cohort, ModelLaneAssignment Lane)>();
@@ -66,7 +76,7 @@ internal static class MaintenanceCandidateRanker
             string file = Path.GetFileName(c.RepoFilePath);
             if (file.Contains("mmproj", StringComparison.OrdinalIgnoreCase)) continue;
 
-            ModelSuitability fit = FirstModelAdvisor.Classify(c.DeclaredSizeBytes.Value, vram, ram);
+            ModelSuitability fit = Fit(c.DeclaredSizeBytes.Value);
             int rank = FitRank(fit);
             if (rank >= 99) continue; // too large / unknown: never proposed
 
@@ -81,8 +91,8 @@ internal static class MaintenanceCandidateRanker
             if (rank >= bestInstalled) continue; // does not beat what is installed on the stated criterion
 
             string reason = bestInstalled >= 99
-                ? $"Criterion: hardware fit. No comparable installed model covers {cap} in this lane; this candidate is estimated to {Describe(fit)}."
-                : $"Criterion: hardware fit. Estimated to {Describe(fit)}, better than the best installed {cap} model ({Describe(installedFit)}).";
+                ? $"Criterion: hardware fit. No comparable installed model covers {cap} in this lane; this candidate is estimated to {Describe(fit, shared)}."
+                : $"Criterion: hardware fit. Estimated to {Describe(fit, shared)}, better than the best installed {cap} model ({Describe(installedFit, shared)}).";
             int cohort = c.DiscoveryCohorts.Contains("trending", StringComparer.Ordinal) ? 0
                 : c.DiscoveryCohorts.Any(x => x is "new" or "recently_updated") ? 1 : 2;
             if (cohort == 0) reason += " Listed in Hugging Face Trending, not a local quality or speed result.";
@@ -114,7 +124,12 @@ internal static class MaintenanceCandidateRanker
                 Revision = s.C.Revision,
                 Cohorts = s.C.DiscoveryCohorts.Take(4).ToList(),
                 SizeBytes = s.C.DeclaredSizeBytes,
-                FitClass = s.Fit.ToString(),
+                FitClass = shared ? s.Fit switch
+                {
+                    ModelSuitability.FitsOnGpu => "FitsSharedGpu",
+                    ModelSuitability.SplitWithRam => "SharedGpuWithRam",
+                    _ => s.Fit.ToString()
+                } : s.Fit.ToString(),
                 License = s.C.DeclaredLicense,
                 Capability = s.Cap,
                 Lane = s.Lane.Lane,
@@ -134,11 +149,11 @@ internal static class MaintenanceCandidateRanker
         _ => 99
     };
 
-    private static string Describe(ModelSuitability fit) => fit switch
+    private static string Describe(ModelSuitability fit, bool shared) => fit switch
     {
-        ModelSuitability.FitsOnGpu => "fit in GPU memory",
-        ModelSuitability.SplitWithRam => "need a GPU/RAM split",
-        ModelSuitability.CpuOnly => "run on the CPU only",
+        ModelSuitability.FitsOnGpu => shared ? "fit inside the accelerator's shared system-RAM limit" : "fit in dedicated GPU memory",
+        ModelSuitability.SplitWithRam => shared ? "fit in system RAM with a shared-memory accelerator" : "need a GPU/RAM split",
+        ModelSuitability.CpuOnly => "fit the conservative system-RAM budget (CPU estimate only)",
         _ => "not fit this machine"
     };
 

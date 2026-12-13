@@ -26,6 +26,22 @@ namespace PaRuX.Server.Tests
             }
         };
 
+        [Theory]
+        [InlineData("en-US", "FitsSharedGpu", "Fits shared GPU memory (system RAM)")]
+        [InlineData("en-US", "SharedGpuWithRam", "Fits system RAM (shared GPU)")]
+        [InlineData("it-IT", "FitsSharedGpu", "Compatibile con la memoria GPU condivisa (RAM di sistema)")]
+        [InlineData("it-IT", "SharedGpuWithRam", "Compatibile con la RAM di sistema (GPU condivisa)")]
+        public void Shared_memory_fit_words_never_label_uma_as_dedicated(string culture, string fit, string expected)
+        {
+            var previous = System.Globalization.CultureInfo.CurrentUICulture;
+            try
+            {
+                System.Globalization.CultureInfo.CurrentUICulture = System.Globalization.CultureInfo.GetCultureInfo(culture);
+                Assert.Equal(expected, ModelSuggestionPresenter.FormatFit(fit));
+            }
+            finally { System.Globalization.CultureInfo.CurrentUICulture = previous; }
+        }
+
         [Fact]
         public void Null_status_is_an_honest_unavailable_state()
         {
@@ -41,7 +57,7 @@ namespace PaRuX.Server.Tests
             Assert.Empty(s.Cards);
             Assert.StartsWith("No suggestions yet", s.EmptyText);
             Assert.Contains("32 GB RAM", s.HardwareText);
-            Assert.Contains("GPU X (8 GB VRAM)", s.HardwareText);
+            Assert.Contains("GPU X (8 GB reported adapter memory)", s.HardwareText);
         }
 
         [Theory]
