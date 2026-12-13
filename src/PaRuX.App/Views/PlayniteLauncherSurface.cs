@@ -57,7 +57,7 @@ namespace PaRuX.Views
         private PlayniteStatusDto? _status;
         private PlayniteInstallPlanDto? _plan;
         private string _streamingState = string.Empty;
-        private string _tvState = string.Empty;
+        private readonly PlayniteLauncherTvObservation _tvObservation = new();
         private int _tick;
         private int _focusEpoch;
         private int _settingsSaveRevision;
@@ -88,6 +88,8 @@ namespace PaRuX.Views
         // ---- lifetime ---------------------------------------------------------------------------------------------------------
         public void Start()
         {
+            SettingsStore.Current.Changed -= OnTvSettingsChanged;
+            SettingsStore.Current.Changed += OnTvSettingsChanged;
             _ = RefreshAsync();
             _timer.Start();
         }
@@ -95,6 +97,7 @@ namespace PaRuX.Views
         public void Dispose()
         {
             _disposed = true;
+            SettingsStore.Current.Changed -= OnTvSettingsChanged;
             _timer.Stop();
             _lifetime.Cancel();
         }
@@ -406,7 +409,27 @@ namespace PaRuX.Views
                 var s = await PlayniteClient.Current.GetStreamingStatusAsync(_lifetime.Token);
                 _streamingState = s.Succeeded && s.Value.ValueKind == JsonValueKind.Object &&
                     (s.Value.TryGetProperty("state", out JsonElement st) || s.Value.TryGetProperty("State", out st)) ? st.GetString() ?? string.Empty : string.Empty;
-                if (_tick++ % 4 == 0) _tvState = await ReadTvAsync();
+                var selection = CurrentTvSelection();
+                bool selectionChanged = _tvObservation.UpdateSelection(selection);
+                bool scheduled = _tick++ % 4 == 0;
+                if (selectionChanged || scheduled)
+                {
+                    var ticket = _tvObservation.BeginProbe();
+                    if (ticket is not null)
+                    {
+                        GamingDisplaySnapshotDto? snapshot = null;
+                        try
+                        {
+                            var topology = await GamingOrchestratorClient.Current.GetDisplayTopologyAsync(_lifetime.Token);
+                            if (topology.Succeeded) snapshot = topology.Value;
+                        }
+                        finally
+                        {
+                            if (!_disposed)
+                                _tvObservation.CompleteProbe(ticket, CurrentTvSelection(), snapshot);
+                        }
+                    }
+                }
                 if (_disposed) return;
                 Render();
             }
@@ -414,13 +437,26 @@ namespace PaRuX.Views
             catch (Exception ex) { Log.Write("Playnite launcher refresh failed: " + ex.GetType().Name); }
         }
 
-        private async Task<string> ReadTvAsync()
+        private static PlayniteLauncherTvObservation.Selection CurrentTvSelection()
         {
-            string targetId = SettingsStore.Current.Data.ConsoleTargetDisplayId ?? string.Empty;
-            if (string.IsNullOrWhiteSpace(targetId)) return "none";
-            var topology = await GamingOrchestratorClient.Current.GetDisplayTopologyAsync(_lifetime.Token);
-            if (!topology.Succeeded) return "unknown";
-            return ConsoleDisplaySelectionPolicy.SelectTarget(topology.Value, SettingsStore.Current.Data.ConsoleDisplays, targetId) is not null ? "connected" : "absent";
+            var settings = SettingsStore.Current.Data;
+            return PlayniteLauncherTvObservation.Capture(settings.ConsoleTvs, settings.ConsoleTvsMigrated,
+                settings.ConsoleTargetDisplayId, settings.ConsoleDisplays);
+        }
+
+        private void OnTvSettingsChanged(object? sender, EventArgs args)
+        {
+            void Observe()
+            {
+                if (_disposed || !_tvObservation.UpdateSelection(CurrentTvSelection())) return;
+                _tick = 0;
+                _queue.TryEnqueue(() =>
+                {
+                    if (!_disposed && _status is not null) Render();
+                });
+            }
+            if (_queue.HasThreadAccess) Observe();
+            else _queue.TryEnqueue(Observe);
         }
 
         private void Row(string key, string state, string label, string value)
@@ -461,7 +497,8 @@ namespace PaRuX.Views
             }
             PlayniteSessionDto se = st.Session;
             Row("Game", se.State is "yielded" or "yielding" ? "ok" : se.State == "failed" ? "warn" : "off", T("Game session", "Sessione di gioco"), SessionText(se));
-            Row("Tv", _tvState == "connected" ? "ok" : _tvState == "absent" ? "warn" : "off", T("TV for Console", "TV per Console"), _tvState switch
+            string tvState = _tvObservation.ForSelection(CurrentTvSelection());
+            Row("Tv", tvState == "connected" ? "ok" : tvState == "absent" ? "warn" : "off", T("TV for Console", "TV per Console"), tvState switch
             {
                 "connected" => T("connected", "collegata"),
                 "absent" => T("chosen but not connected", "scelta ma non collegata"),

@@ -449,6 +449,16 @@ public static class ConsoleStartupTvProbe
             entry.Selected ? entry.MonitorCode?.ToUpperInvariant() : null))
             .OrderBy(entry => entry.Item1, StringComparer.Ordinal).ToArray();
 
+    /// <summary>Classifies one already-read snapshot for a read-only status row, using
+    /// the same topology and remembered-TV rules as startup. Null means unconfirmed.</summary>
+    public static bool? ReadSelectedTvPresence(IEnumerable<ConsoleTvEntry?> history, GamingDisplaySnapshotDto? snapshot)
+    {
+        if (snapshot?.Displays is null || snapshot.Displays.Any(display => display is null)) return null;
+        var normalized = ConsoleTvRegistry.Sanitize(history);
+        return IsUsableTopology(normalized, snapshot)
+            ? ConsoleTvRegistry.ConnectedTvs(normalized, snapshot).Count > 0 : null;
+    }
+
     private static bool IsUsableTopology(IReadOnlyList<ConsoleTvEntry> history, GamingDisplaySnapshotDto? snapshot)
     {
         if (snapshot is not { Supported: true, InventoryIncomplete: false }) return false;
