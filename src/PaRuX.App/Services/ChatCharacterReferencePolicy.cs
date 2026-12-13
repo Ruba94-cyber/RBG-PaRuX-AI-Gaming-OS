@@ -305,6 +305,27 @@ internal static class ChatCharacterReferencePolicy
         };
     }
 
+    private static readonly Regex SceneDirectionCopyFollowUp = new(
+        @"\A(?:copy visual direction from storyboard scene (?<from>[1-9][0-9]?) to scene (?<to>[1-9][0-9]?)|copia la regia visiva dalla scena (?<from>[1-9][0-9]?) alla scena (?<to>[1-9][0-9]?) dello storyboard)\.?\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
+    internal static StoryCommand? TrySceneDirectionCopyFollowUp(string text)
+    {
+        const string english = "copy visual direction from storyboard scene";
+        const string italian = "copia la regia visiva dalla scena";
+        if (!text.Equals(english, StringComparison.OrdinalIgnoreCase) && !text.StartsWith(english + " ", StringComparison.OrdinalIgnoreCase)
+            && !text.StartsWith(english + ":", StringComparison.OrdinalIgnoreCase)
+            && !(text.StartsWith(italian + " ", StringComparison.OrdinalIgnoreCase)
+                && text.Contains(" dello storyboard", StringComparison.OrdinalIgnoreCase))) return null;
+
+        var invalid = new StoryCommand("invalid", string.Empty);
+        if (text.Length > 120 || text.Any(char.IsControl)) return invalid;
+        Match match = SceneDirectionCopyFollowUp.Match(text);
+        return match.Success && TrySceneNumber(match.Groups["from"].Value, out int from)
+            && TrySceneNumber(match.Groups["to"].Value, out int to) && from != to
+            ? new("direction-copy", string.Empty, from, to) : invalid;
+    }
+
     private static readonly Regex ScenePromptCopyFollowUp = new(
         @"\A(?:copy (?<kind>motion|still prompt) from storyboard scene (?<from>[0-9]{1,2}) to scene (?<to>[0-9]{1,2})|copia (?<kind>il movimento|la descrizione dell’immagine|la descrizione dell'immagine) dalla scena (?<from>[0-9]{1,2}) alla scena (?<to>[0-9]{1,2}) dello storyboard)\.?\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
@@ -1707,6 +1728,10 @@ internal static class ChatCharacterReferencePolicy
         Storyboard board, StoryCommand command, ChatAttachment? pin, string? digest, StoryRenderResumeTicket? resume) =>
         PrepareScenePromptCopy(chat, board, command, "still-copy", pin, digest, resume);
 
+    internal static (SceneDuplicateAdmission Admission, string? Fields) PrepareSceneDirectionCopy(Conversation chat,
+        Storyboard board, StoryCommand command, ChatAttachment? pin, string? digest, StoryRenderResumeTicket? resume) =>
+        PrepareScenePromptCopy(chat, board, command, "direction-copy", pin, digest, resume);
+
     private static (SceneDuplicateAdmission Admission, string? Fields) PrepareScenePromptCopy(Conversation chat,
         Storyboard board, StoryCommand command, string operation, ChatAttachment? pin, string? digest, StoryRenderResumeTicket? resume)
     {
@@ -1724,6 +1749,15 @@ internal static class ChatCharacterReferencePolicy
             || !LocalStoryboardRenderArchive.IsCanonicalId(target.Id)
             || !LocalStoryboardRenderArchive.IsCanonicalId(target.RevisionId))
             return (SceneDuplicateAdmission.ChangedBoard, null);
+        if (operation == "direction-copy")
+        {
+            if (source.Still == target.Still && source.Motion == target.Motion)
+                return (SceneDuplicateAdmission.Allowed, null);
+            string fields = $"{target.Title} | {source.Still} | {source.Motion}";
+            return ParseScene(target.Id, fields) is { } exact && exact.Title == target.Title
+                && exact.Still == source.Still && exact.Motion == source.Motion
+                ? (SceneDuplicateAdmission.Allowed, fields) : (SceneDuplicateAdmission.ChangedBoard, null);
+        }
         bool motion = operation == "motion-copy";
         return PrepareScenePromptChange(chat, board, new StoryCommand(motion ? "edit-motion" : "edit-still",
             motion ? source.Motion : source.Still, command.Destination),
