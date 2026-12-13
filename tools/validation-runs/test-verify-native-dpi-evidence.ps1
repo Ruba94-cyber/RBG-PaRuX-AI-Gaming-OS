@@ -75,6 +75,12 @@ function New-Fixture([string]$Name, [int]$Dpi, [string]$Defect = '', [string]$Ru
                     'wrong-theory-label' { $test = $test.Replace('compact', 'wide') }
                     'wrong-method-case' { $test = $test.Replace('.Every_workspace', '.every_workspace') }
                     'trailing-theory-name' { $test += ' extra' }
+                    'extra-malformed-dpi' { $body += "`nafter initial resize: owned Per-Monitor V2 window; DPI=2400; test-host bounds=$size" }
+                    'extra-malformed-bounds' { $body += "`nafter keyboard traversal: owned Per-Monitor V2 window; DPI=$Dpi; test-host bounds=0x0" }
+                    'extra-trailing-phase-text' { $body += "`nafter advanced resize: owned Per-Monitor V2 window; DPI=96; test-host bounds=$size extra" }
+                    'extra-case-alias' { $body += "`nAfter initial resize: OWNED PER-MONITOR V2 WINDOW; DPI=96; test-host bounds=$size" }
+                    'extra-coordinates-only' { $body += "`nafter initial resize: DPI=96; test-host bounds=$size" }
+                    'unrelated-output' { $body = "diagnostic: harness started`r`n`r`n" + $body.Replace("`n", "`r`n") + "`r`ncompleted checks" }
                     'only-coordinates' { $body = $body.Replace('owned Per-Monitor V2 window; ', '') }
                     'foreign-definition-class' { $definitionClass = "$class.Other" }
                     'wrong-definition-method' { $definitionName = $cases[1].Method }
@@ -137,12 +143,14 @@ try {
     $checked = 1
     $parameterized = New-Fixture 'parameterized.trx' 120 -ParameterizedDefinitions
     $sharedMethod = New-Fixture 'shared-method-id.trx' 120 -ShareFirstMethodDefinition
-    foreach ($compatible in @($parameterized, $sharedMethod)) {
+    $unrelatedOutput = New-Fixture 'unrelated-output.trx' 120 'unrelated-output'
+    foreach ($compatible in @($parameterized, $sharedMethod, $unrelatedOutput)) {
         $otherProof = (& $checker $a $compatible $c) | ConvertFrom-Json
         if ($otherProof.status -cne 'EVIDENCE_COMPLETE') { throw 'A compatible VSTest method binding was refused.' }
         $checked++
     }
-    foreach ($bad in @('wrong-scale', 'mixed-bounds', 'missing-phase', 'duplicate-case', 'only-coordinates',
+    foreach ($bad in @('wrong-scale', 'mixed-bounds', 'extra-malformed-dpi', 'extra-malformed-bounds',
+        'extra-trailing-phase-text', 'extra-case-alias', 'extra-coordinates-only', 'missing-phase', 'duplicate-case', 'only-coordinates',
         'duplicate-theory-name', 'wrong-theory-bounds', 'wrong-theory-label', 'wrong-method-case', 'trailing-theory-name',
         'duplicate-result-execution', 'missing-result-execution', 'empty-result-execution', 'malformed-result-execution',
         'braced-result-execution', 'padded-result-execution', 'missing-definitions', 'duplicate-definition-section',

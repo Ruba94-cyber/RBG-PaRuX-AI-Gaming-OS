@@ -157,8 +157,19 @@ function Read-ScaleDpiEvidence([string]$Path, [int]$Scale, [int]$ExpectedDpi,
         }
         $outputs = $row.SelectNodes('trx:Output/trx:StdOut', $ns)
         if ($outputs.Count -ne 1) { throw 'Native DPI window observations are absent.' }
-        $phaseRecords = [regex]::Matches($outputs[0].InnerText,
-            '(?m)^\s*(after [A-Za-z ]+): owned Per-Monitor V2 window; DPI=(\d{2,3}); test-host bounds=(\d{2,4}x\d{2,4})\s*$')
+        # Classify phase-like lines before validating their payload. Matching
+        # only well-formed lines would hide a contradictory malformed duplicate.
+        $phaseRecords = [Collections.Generic.List[Text.RegularExpressions.Match]]::new()
+        foreach ($line in ($outputs[0].InnerText -split '\r?\n')) {
+            if ($line -notmatch 'owned Per-Monitor V2 window|^[ \t]*after [^:]*:[ \t]*(?:DPI[ \t]*=|test-host bounds[ \t]*=)') {
+                continue
+            }
+            $phase = [regex]::Match($line,
+                '^[ \t]*(after [A-Za-z ]+): owned Per-Monitor V2 window; DPI=([0-9]{2,3}); test-host bounds=([0-9]{2,4}x[0-9]{2,4})[ \t]*$')
+            if (!$phase.Success) { throw 'Malformed native DPI window observation.' }
+            if ($phaseRecords.Count -ge $case.Phases.Count) { throw 'Unexpected extra native DPI window observation.' }
+            $phaseRecords.Add($phase)
+        }
         if ($phaseRecords.Count -ne $case.Phases.Count) { throw 'Incomplete native DPI window observations.' }
         for ($i = 0; $i -lt $phaseRecords.Count; $i++) {
             $entry = $phaseRecords[$i].Groups
