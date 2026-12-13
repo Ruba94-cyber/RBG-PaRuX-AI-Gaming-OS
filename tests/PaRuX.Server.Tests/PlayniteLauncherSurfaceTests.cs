@@ -57,6 +57,23 @@ public sealed class PlayniteLauncherSurfaceTests
         Assert.DoesNotContain("RasterizationScale", host);
     }
 
+    [Fact]
+    public void Launcher_switch_arms_return_only_from_its_exact_owned_switch_receipt()
+    {
+        const string relative = "src/PaRuX.App/Views/PlayniteLauncherSurface.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        string method = view[view.IndexOf("private async Task SwitchAsync()", StringComparison.Ordinal)
+            ..view.IndexOf("private async Task StreamingAsync(", StringComparison.Ordinal)];
+        Assert.Contains("PlayniteLauncherAvailability.ConfirmSwitchReturn(current, result.Value)", method);
+        Assert.Contains("BeginPlayniteReturnWatch(anchor.BeforeCloseCounter, expectedLauncherEpoch: anchor.LauncherEpoch)", method);
+        Assert.Contains("if (!IsCurrent()) return;", method);
+        Assert.Contains("The switch was not confirmed.", method);
+        Assert.DoesNotContain("BeginPlayniteReturnWatch(beforeCounter)", method);
+    }
+
     private static string[] Cmd(params string[] args) => new[] { @"C:\PaRuX\PaRuX.exe" }.Concat(args).ToArray();
 
     [Theory]

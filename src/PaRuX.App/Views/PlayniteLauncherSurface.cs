@@ -632,27 +632,49 @@ namespace PaRuX.Views
 
         private async Task SwitchAsync()
         {
-            if (_busy || _disposed) return;
-            var current = await ReadActionStatusAsync();
-            if (_busy || _disposed) return;
-            if (!PlayniteLauncherAvailability.FromStatus(current).CanSwitch)
-            {
-                SetMessage(T("Switching requires a known PaRuX-started mode and the other Playnite mode.",
-                    "Per cambiare modalità, PaRuX deve aver avviato quella attuale e l’altra deve essere disponibile."));
-                return;
-            }
+            if (_busy || _disposed || App.IsShuttingDown || _page != Page.Home) return;
+            int pageEpoch = _focusEpoch;
+            string? displayId = MainWindow.PlayniteDisplayId();
+            bool IsCurrent() => !_disposed && !App.IsShuttingDown && _page == Page.Home && _focusEpoch == pageEpoch;
+            bool SameDisplay() => string.Equals(displayId, MainWindow.PlayniteDisplayId(), StringComparison.Ordinal);
+
+            // Reserve this action before reading Core so repeated input cannot
+            // start another switch from the same observation.
             SetBusy(true);
             try
             {
-                long? beforeCounter = current?.Session.PaRuXLaunchedClosedCounter;
-                var result = await PlayniteClient.Current.SwitchAsync(MainWindow.PlayniteDisplayId(), _lifetime.Token);
-                SetMessage(result.Error ?? result.Value?.Message ?? T("Switched.", "Cambiato."));
-                if (result.Succeeded && result.Value is { Ok: true })
-                    App.MainWin?.BeginPlayniteReturnWatch(beforeCounter);
+                var current = await ReadActionStatusAsync();
+                if (!IsCurrent()) return;
+                if (!SameDisplay())
+                {
+                    SetMessage(T("The selected display changed. Check Playnite status before switching again.",
+                        "Lo schermo scelto è cambiato. Controlla lo stato di Playnite prima di riprovare."));
+                    return;
+                }
+                if (!PlayniteLauncherAvailability.FromStatus(current).CanSwitch)
+                {
+                    SetMessage(T("Switching requires a known PaRuX-started mode and the other Playnite mode.",
+                        "Per cambiare modalità, PaRuX deve aver avviato quella attuale e l’altra deve essere disponibile."));
+                    return;
+                }
+                var result = await PlayniteClient.Current.SwitchAsync(displayId, _lifetime.Token);
+                if (!IsCurrent()) return;
+                var anchor = result.Succeeded && SameDisplay()
+                    ? PlayniteLauncherAvailability.ConfirmSwitchReturn(current, result.Value) : null;
+                if (anchor is not null)
+                    App.MainWin?.BeginPlayniteReturnWatch(anchor.BeforeCloseCounter, expectedLauncherEpoch: anchor.LauncherEpoch);
+                SetMessage(anchor is not null
+                    ? result.Value?.Message ?? T("Switched.", "Cambiato.")
+                    : result.Error ?? (result.Value is { Ok: false, Outcome: "refused" } refusal ? refusal.Message : null)
+                        ?? T("The switch was not confirmed. Refresh Playnite status before trying again.",
+                            "Il cambio modalità non è confermato. Aggiorna lo stato di Playnite prima di riprovare."));
             }
             catch (OperationCanceledException) { }
-            finally { SetBusy(false); }
-            await RefreshAsync();
+            finally
+            {
+                if (!_disposed) SetBusy(false);
+            }
+            if (IsCurrent()) await RefreshAsync();
         }
 
         private async Task StreamingAsync(bool start, bool fromRequest)
