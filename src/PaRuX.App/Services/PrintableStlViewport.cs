@@ -253,7 +253,7 @@ internal sealed class PrintableStlViewport
         {
             null or AxisView.Bottom => new Vector2(SizeMm.X, SizeMm.Y),
             AxisView.Front or AxisView.Rear => new Vector2(SizeMm.X, SizeMm.Z),
-            AxisView.Side => new Vector2(SizeMm.Y, SizeMm.Z),
+            AxisView.Side or AxisView.OppositeSide => new Vector2(SizeMm.Y, SizeMm.Z),
             _ => default
         };
         if (limits.X <= 0 || limits.Y <= 0 || width <= 0 || height <= 0 || !float.IsFinite(zoom)
@@ -326,7 +326,7 @@ internal sealed class PrintableStlViewport
     private float Scale(int width, int height, float zoom) =>
         Math.Min(width, height) * 0.67f / _span * Math.Clamp(zoom, 0.65f, 2.5f);
 
-    internal enum AxisView { Front, Side, Bottom, Rear }
+    internal enum AxisView { Front, Side, Bottom, Rear, OppositeSide }
 
     internal void RenderInto(byte[] frame, int width, int height, float yaw, float pitch, float zoom, Vector2 pan = default)
         => RenderWithSpan(frame, width, height, yaw, pitch, zoom, pan, _span);
@@ -341,6 +341,7 @@ internal sealed class PrintableStlViewport
         {
             AxisView.Front => new(1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1),
             AxisView.Side => new(0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1),
+            AxisView.OppositeSide => new(0, 0, -1, 0, -1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1),
             AxisView.Rear => new(-1, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1),
             AxisView.Bottom => new(1, 0, 0, 0, 0, -1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1),
             _ => throw new ArgumentOutOfRangeException(nameof(axis))

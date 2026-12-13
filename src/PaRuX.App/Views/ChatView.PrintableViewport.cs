@@ -57,11 +57,12 @@ public sealed partial class ChatView
         AutomationProperties.SetAutomationId(top, "Chat_Printable_TopView");
         var elevations = new Button { Content = T("Other views", "Altre viste") };
         AutomationProperties.SetAutomationId(elevations, "Chat_Printable_ElevationViews");
-        AutomationProperties.SetName(elevations, T("Front, rear, side and bottom views", "Viste frontale, posteriore, laterale e dal basso"));
+        AutomationProperties.SetName(elevations, T("Front, rear, both sides and bottom views", "Viste frontale, posteriore, laterali e dal basso"));
         var elevationMenu = new MenuFlyout();
         var front = new MenuFlyoutItem { Text = T("Front view (X–Z)", "Vista frontale (X–Z)") };
         var rear = new MenuFlyoutItem { Text = T("Rear view (X–Z)", "Vista posteriore (X–Z)") };
         var side = new MenuFlyoutItem { Text = T("Side view (Y–Z)", "Vista laterale (Y–Z)") };
+        var oppositeSide = new MenuFlyoutItem { Text = T("Opposite side view (Y–Z)", "Vista laterale opposta (Y–Z)") };
         var bottom = new MenuFlyoutItem { Text = T("Bottom view (X–Y)", "Vista dal basso (X–Y)") };
         AutomationProperties.SetAutomationId(bottom, "Chat_Printable_BottomView");
         AutomationProperties.SetAutomationId(front, "Chat_Printable_FrontView");
@@ -70,6 +71,8 @@ public sealed partial class ChatView
         elevationMenu.Items.Add(front);
         elevationMenu.Items.Add(rear);
         elevationMenu.Items.Add(side);
+        AutomationProperties.SetAutomationId(oppositeSide, "Chat_Printable_OppositeSideView");
+        elevationMenu.Items.Add(oppositeSide);
         elevationMenu.Items.Add(bottom);
         elevations.Flyout = elevationMenu;
         bool canEdit = PrintableStlViewport.MatchesReceipt(scope.SourceReceipt, actualSha);
@@ -84,7 +87,7 @@ public sealed partial class ChatView
             Content = T("Measure projected distance", "Misura distanza proiettata")
         };
         AutomationProperties.SetAutomationId(ruler, "Chat_Printable_XYRuler");
-        AutomationProperties.SetHelpText(ruler, T("Select two points in Top, Front, Rear, Side or Bottom view. Measures only the visible projection, not the surface.",
+        AutomationProperties.SetHelpText(ruler, T("Select two points in Top, Front, Rear, either Side or Bottom view. Measures only the visible projection, not the surface.",
             "Scegli due punti nella vista dall’alto, frontale, posteriore, laterale o dal basso. Misura solo la proiezione visibile, non la superficie."));
         var rulerCursorButton = new Button
         {
@@ -212,6 +215,7 @@ public sealed partial class ChatView
         front.Click += (_, _) => SetView(0, -89, resetFraming: false, axis: PrintableStlViewport.AxisView.Front);
         rear.Click += (_, _) => SetView(180, -89, resetFraming: false, axis: PrintableStlViewport.AxisView.Rear);
         side.Click += (_, _) => SetView(-90, -89, resetFraming: false, axis: PrintableStlViewport.AxisView.Side);
+        oppositeSide.Click += (_, _) => SetView(90, -89, resetFraming: false, axis: PrintableStlViewport.AxisView.OppositeSide);
         bottom.Click += (_, _) => SetView(0, -89, resetFraming: false, axis: PrintableStlViewport.AxisView.Bottom);
         pick.Checked += (_, _) =>
         {
@@ -453,7 +457,7 @@ public sealed partial class ChatView
             string axes = axisView switch
             {
                 PrintableStlViewport.AxisView.Front or PrintableStlViewport.AxisView.Rear => "XZ",
-                PrintableStlViewport.AxisView.Side => "YZ",
+                PrintableStlViewport.AxisView.Side or PrintableStlViewport.AxisView.OppositeSide => "YZ",
                 _ => "XY"
             };
             string label = T($"Projected {axes} only, not a surface measurement.",

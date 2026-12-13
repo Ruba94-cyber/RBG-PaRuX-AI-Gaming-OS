@@ -242,6 +242,63 @@ public sealed class PrintableStlElevationRulerTests
         Assert.Contains("if (!canEdit || !IsTopView() || pick.IsChecked != true) return;", view);
     }
 
+    [Theory]
+    [InlineData(0.65f)]
+    [InlineData(2.5f)]
+    public void Opposite_side_elevation_mirrors_asymmetric_y_but_keeps_z_and_ruler_scale(float zoom)
+    {
+        Assert.True(Enum.TryParse<PrintableStlViewport.AxisView>("OppositeSide", out var opposite));
+        const int width = 221, height = 201;
+        Vector3[] vertices = [new(-7, -12, 0), new(7, -12, 0), new(-7, 12, 0), new(0, 7, 9)];
+        byte[] mesh = Stl(vertices, [0,2,1, 0,1,3, 0,3,2, 1,2,3]);
+        byte[] original = mesh.ToArray();
+        var scene = PrintableStlViewport.Read(mesh);
+        var pan = new Vector2(5, 3);
+        byte[] front = new byte[width * height * 4], back = new byte[front.Length];
+        scene.RenderAxisInto(PrintableStlViewport.AxisView.Side, front, width, height, zoom, pan);
+        scene.RenderAxisInto(opposite, back, width, height, zoom, pan);
+        var frontTip = scene.ProjectOrthographic(width, height, zoom, new(7, 4.5f), pan);
+        var rearTip = scene.ProjectOrthographic(width, height, zoom, new(-7, 4.5f), pan);
+        Assert.True(InkNear(front, frontTip));
+        Assert.False(InkNear(front, rearTip));
+        Assert.True(InkNear(back, rearTip));
+        Assert.False(InkNear(back, frontTip));
+
+        var p = scene.ProjectOrthographic(width, height, zoom, new(-7, 4), pan);
+        var q = scene.ProjectOrthographic(width, height, zoom, new(-4, 0), pan);
+        var first = scene.PickOrthographicProjected(opposite, width, height, zoom, p.X, p.Y, pan);
+        var second = scene.PickOrthographicProjected(opposite, width, height, zoom, q.X, q.Y, pan);
+        Assert.NotNull(first);
+        Assert.NotNull(second);
+        Assert.InRange(new PrintableStlViewport.TopRuler().Add(first.Value).Add(second.Value)
+            .Measure()!.Value.Distance, 4.99999, 5.00001);
+        var tooHigh = scene.ProjectOrthographic(width, height, zoom, new(0, 4.6f), pan);
+        Assert.Null(scene.PickOrthographicProjected(opposite, width, height, zoom, tooHigh.X, tooHigh.Y, pan));
+        Assert.Equal(original, mesh);
+
+        bool InkNear(byte[] pixels, Vector2 location)
+        {
+            int x = (int)MathF.Round(location.X), y = (int)MathF.Round(location.Y);
+            return Enumerable.Range(-1, 3).Any(dy => Enumerable.Range(-1, 3)
+                .Any(dx => pixels[((y + dy) * width + x + dx) * 4] != 28));
+        }
+    }
+
+    [Fact]
+    public void Opposite_side_elevation_is_contextual_and_never_uses_the_hole_picker()
+    {
+        const string relative = "src/PaRuX.App/Views/ChatView.PrintableViewport.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative)))
+            root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        Assert.Contains("Chat_Printable_OppositeSideView", view);
+        Assert.Contains("axis: PrintableStlViewport.AxisView.OppositeSide", view);
+        Assert.Contains("if (!IsTopView() && pick.IsChecked == true) pick.IsChecked = false;", view);
+        Assert.Contains("if (!canEdit || !IsTopView() || pick.IsChecked != true) return;", view);
+    }
+
     private static byte[] Cuboid()
     {
         Vector3[] points = [new(-15,-10,-4), new(15,-10,-4), new(15,10,-4), new(-15,10,-4),
