@@ -9,6 +9,19 @@ public sealed partial class ChatSession
 {
     internal ComicDiscussionMode? PrepareComicPanelEdit(ChatMessage target) => CaptureComicDraft(target);
 
+    internal bool SavePreparedComicStoryText(ComicDiscussionMode selection, ComicStoryTextField field, string text)
+    {
+        ComicStoryCommand? command = field switch
+        {
+            ComicStoryTextField.Title => new(text.Trim(), 0, Discuss: false, Valid: true, RenameTitle: true),
+            ComicStoryTextField.Narrative => new(text.Trim(), 0, Discuss: false, Valid: true, ReplaceNarrative: true),
+            ComicStoryTextField.Continuity => new(text.Trim(), 0, Discuss: false, Valid: true, EditContinuity: true),
+            _ => null
+        };
+        return command is not null && ApplyLiteralComicPanelEdit(command, incompatibleInput: false,
+            discussionMode: _comicDiscussion, expectedDraft: selection);
+    }
+
     internal bool SavePreparedComicPanelEdit(ComicDiscussionMode selection, int number, ComicPanelField field, string text) =>
         ApplyLiteralComicPanelEdit(new(text.Trim(), number, Discuss: false, Valid: true, EditPanelField: field),
             incompatibleInput: false, discussionMode: _comicDiscussion, expectedDraft: selection);
@@ -170,9 +183,9 @@ public sealed partial class ChatSession
         ComicStoryDraft? draft = parent?.ComicStory;
         string? parentId = parent?.MessageId;
         if (expectedDraft is not null && !expectedDraft.Matches(owner, parent, pin, pinId, digest)) return false;
-        ComicStoryDraft? updated = command.ReplaceNarrative ? draft?.RewriteNarrative(command.Text)
-            : command.EditContinuity ? draft?.ReplaceContinuity(command.Text)
-            : command.RenameTitle ? draft?.RenameTitle(command.Text)
+        ComicStoryDraft? updated = command.ReplaceNarrative ? draft?.EditStoryText(ComicStoryTextField.Narrative, command.Text)
+            : command.EditContinuity ? draft?.EditStoryText(ComicStoryTextField.Continuity, command.Text)
+            : command.RenameTitle ? draft?.EditStoryText(ComicStoryTextField.Title, command.Text)
             : command.InsertBefore is { } beforeAnchor ? draft?.InsertPanelBefore(beforeAnchor, command.Text, command.AppendImagePrompt)
             : command.InsertAfter is { } anchor ? draft?.InsertPanelAfter(anchor, command.Text, command.AppendImagePrompt)
             : command.AppendPanel ? draft?.AppendPanel(command.Text, command.AppendImagePrompt)

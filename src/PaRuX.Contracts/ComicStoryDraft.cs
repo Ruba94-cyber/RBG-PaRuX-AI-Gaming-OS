@@ -4,6 +4,8 @@ namespace PaRuX.Contracts;
 
 public enum ComicPanelField { None, Caption, ImagePrompt }
 
+public enum ComicStoryTextField { Title, Narrative, Continuity }
+
 public sealed record ComicRoutingRefusal(string RequestId, string Reason)
 {
     public const string AlternateLane = "alternate_lane";
@@ -111,6 +113,14 @@ public sealed record ComicStoryDraft(string Title, string Narrative, string Cont
     public ComicStoryDraft? ReplaceContinuity(string? continuity) =>
         IsValid(Panels?.Length ?? 0) && ValidReplacementContinuity(continuity) && continuity != Continuity
             ? this with { Continuity = continuity!, Panels = Panels!.ToArray() } : null;
+
+    public ComicStoryDraft? EditStoryText(ComicStoryTextField field, string? text) => field switch
+    {
+        ComicStoryTextField.Title => RenameTitle(text),
+        ComicStoryTextField.Narrative => RewriteNarrative(text),
+        ComicStoryTextField.Continuity => ReplaceContinuity(text),
+        _ => null
+    };
 
     public static int PanelFieldLimit(ComicPanelField field) => field switch
     {

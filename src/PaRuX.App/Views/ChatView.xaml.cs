@@ -1573,6 +1573,11 @@ namespace PaRuX.Views
                 };
                 actions.Children.Add(revise);
 
+                Button editStory = BuildActionButton("\uE70F", T("Edit story text directly", "Modifica direttamente il testo"));
+                AutomationProperties.SetAutomationId(editStory, "Chat_EditComicStoryText");
+                editStory.Click += async (_, _) => await ShowComicStoryTextEditorAsync(message);
+                actions.Children.Add(editStory);
+
                 Button editPanel = BuildActionButton("\uE8EC", T("Edit comic panels", "Modifica vignette del fumetto"));
                 AutomationProperties.SetAutomationId(editPanel, "Chat_EditComicPanelText");
                 editPanel.Click += async (_, _) => await ShowComicPanelEditorAsync(message);
