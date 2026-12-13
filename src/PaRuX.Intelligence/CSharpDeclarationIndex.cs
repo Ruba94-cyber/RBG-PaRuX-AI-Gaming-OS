@@ -210,9 +210,10 @@ public static class CSharpDeclarationIndex
             if (declaration is EventDeclarationSyntax { ExplicitInterfaceSpecifier: null, Parent: TypeDeclarationSyntax accessorEventOwner })
                 (ordinaryEvents ??= new()).Add((accessorEventOwner, identifier));
 
-            if (declaration is TypeDeclarationSyntax { Parent: TypeDeclarationSyntax containingType } nestedType)
+            if (declaration.Parent is TypeDeclarationSyntax containingType
+                && declaration is (BaseTypeDeclarationSyntax or DelegateDeclarationSyntax))
             {
-                if (nestedType.TypeParameterList is null)
+                if (ReadDeclaredTypeArity(declaration) == 0)
                     (nestedTypes ??= new()).Add((containingType, identifier));
                 else
                     (genericNestedTypes ??= new()).Add((containingType, identifier));
@@ -570,8 +571,7 @@ public static class CSharpDeclarationIndex
             foreach (var (owner, member) in members)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                int arity = includeGenericArity && member.Parent is TypeDeclarationSyntax nested
-                    ? nested.TypeParameterList?.Parameters.Count ?? 0 : 0;
+                int arity = includeGenericArity ? ReadDeclaredTypeArity(member.Parent) : 0;
                 if (arity >= MaxSignatureCharacters) continue;
                 string suffix = arity == 0 ? "" : "<" + new string(',', arity - 1) + ">";
                 int remaining = MaxSignatureCharacters - prefix.Length - member.ValueText.Length - suffix.Length - 1;
@@ -607,6 +607,13 @@ public static class CSharpDeclarationIndex
             result.Add((name ?? identifier.ValueText, signature, line));
         }
     }
+
+    private static int ReadDeclaredTypeArity(SyntaxNode? type) => type switch
+    {
+        TypeDeclarationSyntax declaration => declaration.TypeParameterList?.Parameters.Count ?? 0,
+        DelegateDeclarationSyntax declaration => declaration.TypeParameterList?.Parameters.Count ?? 0,
+        _ => 0
+    };
 
     private static bool TryReadNamespaceNames(
         BaseNamespaceDeclarationSyntax scope, int limit, out (string Name, string Label) names)
