@@ -48,13 +48,19 @@ public sealed partial class DatasetCurationService
         if (promptColumn.Length == 0 || responseColumn.Length == 0
             || promptColumn == responseColumn)
             throw new InvalidDataException("Choose two different, explicit prompt and response columns.");
+        if (method == TrainingMethod.Sft && (systemColumn == promptColumn || systemColumn == responseColumn))
+            throw new InvalidDataException("Choose a separate, explicit system column for chat SFT.");
         if (method != TrainingMethod.Sft && systemColumn.Length > 0)
             throw new InvalidDataException("System messages are supported only by the chat SFT recipe.");
         if ((method is TrainingMethod.Dpo or TrainingMethod.Kto)
             && (extraColumn.Length == 0 || extraColumn == promptColumn || extraColumn == responseColumn))
             throw new InvalidDataException("DPO/KTO needs a separate, explicitly mapped rejected/label column.");
 
-        List<Dictionary<string, string?>> rows = await ReadRowsAsync(input, format, ct).ConfigureAwait(false);
+        var uniqueRecipeColumns = new HashSet<string>(StringComparer.Ordinal) { promptColumn, responseColumn };
+        if (method == TrainingMethod.Sft && systemColumn.Length > 0) uniqueRecipeColumns.Add(systemColumn);
+        if (method is TrainingMethod.Dpo or TrainingMethod.Kto) uniqueRecipeColumns.Add(extraColumn);
+        List<Dictionary<string, string?>> rows = await ReadRowsAsync(input, format, ct, uniqueRecipeColumns)
+            .ConfigureAwait(false);
         if (rows.Count == 0 || rows.Count >= MaxRowsToInspect || rows.Count > RecipeMaximumRows)
             throw new InvalidDataException("Dataset recipe must contain 1 to 20,000 complete source rows. Split larger sources first.");
 

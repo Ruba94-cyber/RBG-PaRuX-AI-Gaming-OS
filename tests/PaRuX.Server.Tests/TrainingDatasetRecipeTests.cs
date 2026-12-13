@@ -4,6 +4,8 @@ using System.Text.Json;
 using PaRuX.Contracts;
 using PaRuX.Intelligence;
 using PaRuX.Server;
+using Parquet;
+using Parquet.Schema;
 using Xunit;
 
 namespace PaRuX.Server.Tests;
@@ -130,6 +132,166 @@ public sealed class TrainingDatasetRecipeTests : IDisposable
         }, CancellationToken.None));
         Assert.Empty(Directory.Exists(Path.Combine(_root, "managed"))
             ? Directory.GetFiles(Path.Combine(_root, "managed")) : Array.Empty<string>());
+    }
+
+    [Theory]
+    [InlineData("csv", "p,r,r\nLake?,Blue,Green\n")]
+    [InlineData("csv", "p,r,r\nLake?,Blue,Blue\n")]
+    [InlineData("json", """[{"p":"Lake?","r":"Blue","r":"Green"}]""")]
+    [InlineData("jsonl", """{"p":"Lake?","r":"Blue","\u0072":"Green"}""")]
+    [InlineData("ndjson", """{"p":"Lake?","r":null,"r":"Blue"}""")]
+    [InlineData("json", """[{"p":"Lake?","r":"Blue"},{"p":"Forest?","r":"Green","r":"Gray"}]""")]
+    public async Task Mapped_duplicate_source_columns_cannot_produce_a_recipe_preview(string format, string source)
+    {
+        string path = Source("ambiguous." + format, source);
+        byte[] before = await File.ReadAllBytesAsync(path);
+        var request = new TrainingDatasetRecipeRequest
+        {
+            SourcePath = path, Method = TrainingMethod.Sft, PromptColumn = "p", ResponseColumn = "r", PreviewOnly = true
+        };
+
+        // Existing general inspection is intentionally unchanged.
+        Assert.Null((await _service.InspectAsync(path, CancellationToken.None)).Error);
+        InvalidDataException failure = await Assert.ThrowsAsync<InvalidDataException>(() =>
+            _service.CreateTrainingRecipeAsync(request, CancellationToken.None));
+        Assert.Contains("mapped training column", failure.Message);
+        Assert.DoesNotContain("Lake?", failure.Message);
+        Assert.False(Directory.Exists(Path.Combine(_root, "managed")));
+        Assert.Equal(before, await File.ReadAllBytesAsync(path));
+    }
+
+    [Fact]
+    public async Task A_conflicting_typed_KTO_label_is_not_silently_overwritten()
+    {
+        string path = Source("conflicting-label.jsonl", """
+            {"p":"Lake?","r":"Blue","reviewed":true,"reviewed":false}
+            {"p":"Forest?","r":"Green","reviewed":true}
+            {"p":"Sky?","r":"Clear","reviewed":true}
+            {"p":"Valley?","r":"Dry","reviewed":false}
+            """);
+        var request = new TrainingDatasetRecipeRequest
+        {
+            SourcePath = path, Method = TrainingMethod.Kto, PromptColumn = "p", ResponseColumn = "r",
+            ExtraColumn = "reviewed", PreviewOnly = true
+        };
+
+        Assert.Contains("mapped training column", (await Assert.ThrowsAsync<InvalidDataException>(() =>
+            _service.CreateTrainingRecipeAsync(request, CancellationToken.None))).Message);
+        Assert.False(Directory.Exists(Path.Combine(_root, "managed")));
+    }
+
+    [Theory]
+    [InlineData(TrainingMethod.Dpo, "chosen")]
+    [InlineData(TrainingMethod.Dpo, "extra")]
+    [InlineData(TrainingMethod.Kto, "chosen")]
+    [InlineData(TrainingMethod.Kto, "extra")]
+    [InlineData(TrainingMethod.Sft, "system")]
+    public async Task An_approved_content_SHA_cannot_save_a_newly_ambiguous_mapped_column(string method, string duplicate)
+    {
+        string[] labels = method == TrainingMethod.Kto ? ["true", "false", "true", "false"]
+            : ["north", "south", "east", "west"];
+        string[] rows = Enumerable.Range(0, labels.Length).Select(i =>
+            $"History {i},Harbor,{labels[i]},Be concise").ToArray();
+        string path = Source("original.csv", "p,chosen,extra,system\n" + string.Join('\n', rows) + "\n");
+        var request = new TrainingDatasetRecipeRequest
+        {
+            SourcePath = path, Method = method, PromptColumn = "p", ResponseColumn = "chosen", PreviewOnly = true,
+            ExtraColumn = method == TrainingMethod.Sft ? null : "extra",
+            SystemColumn = method == TrainingMethod.Sft ? "system" : null
+        };
+        TrainingDatasetRecipeResult preview = await _service.CreateTrainingRecipeAsync(request, CancellationToken.None);
+        string replacementRows = string.Join('\n', rows.Select(row =>
+        {
+            string originalValue = row.Split(',')[duplicate switch { "chosen" => 1, "extra" => 2, _ => 3 }];
+            return row + "," + originalValue;  // Last-value-wins would recreate byte-identical preview rows.
+        }));
+        byte[] modified = Encoding.UTF8.GetBytes("p,chosen,extra,system," + duplicate + "\n" + replacementRows + "\n");
+        await File.WriteAllBytesAsync(path, modified);
+        request.PreviewOnly = false;
+        request.ExpectedPreviewSha256 = preview.PreviewSha256;
+
+        Assert.Contains("mapped training column", (await Assert.ThrowsAsync<InvalidDataException>(() =>
+            _service.CreateTrainingRecipeAsync(request, CancellationToken.None))).Message);
+        Assert.False(Directory.Exists(Path.Combine(_root, "managed")));
+        Assert.Equal(modified, await File.ReadAllBytesAsync(path));
+    }
+
+    [Theory]
+    [InlineData("p")]
+    [InlineData("r")]
+    public async Task An_SFT_system_role_cannot_alias_the_selected_prompt_or_answer(string system)
+    {
+        string path = Source("separate-roles.csv", "p,r\nLake?,Blue\n");
+        var request = new TrainingDatasetRecipeRequest
+        {
+            SourcePath = path, Method = TrainingMethod.Sft, PromptColumn = "p", ResponseColumn = "r",
+            SystemColumn = system, PreviewOnly = true
+        };
+
+        Assert.Contains("separate", (await Assert.ThrowsAsync<InvalidDataException>(() =>
+            _service.CreateTrainingRecipeAsync(request, CancellationToken.None))).Message);
+        Assert.False(Directory.Exists(Path.Combine(_root, "managed")));
+    }
+
+    [Theory]
+    [InlineData("csv", "p,r,R,note,note\nLake?,Blue,Gray,a,b\nForest?,Green,Gray,c,d\n")]
+    [InlineData("jsonl", "{\"p\":\"Lake?\",\"r\":\"Blue\",\"R\":\"Gray\",\"note\":1,\"note\":2}\n{\"p\":\"Forest?\",\"r\":\"Green\",\"note\":2}\n")]
+    public async Task Unmapped_aliases_and_same_column_in_separate_rows_do_not_change_prepared_bytes(
+        string format, string source)
+    {
+        string path = Source("unique-mappings." + format, source);
+        byte[] before = await File.ReadAllBytesAsync(path);
+        TrainingDatasetRecipeResult recipe = await PreviewAndSaveAsync(new()
+        {
+            SourcePath = path, Method = TrainingMethod.Sft, PromptColumn = "p", ResponseColumn = "r"
+        });
+        Assert.Equal(2, recipe.WrittenRows);
+        Assert.Equal(new[] { "Blue", "Green" }, File.ReadLines(recipe.TrainJsonlPath).Select(line =>
+        {
+            using JsonDocument doc = JsonDocument.Parse(line);
+            return doc.RootElement.GetProperty("messages")[1].GetProperty("content").GetString();
+        }));
+        Assert.Equal(recipe.PreviewSha256, recipe.Sha256);
+        Assert.Equal(before, await File.ReadAllBytesAsync(path));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Real_Parquet_nested_leaves_cannot_silently_replace_a_mapped_answer(bool collide)
+    {
+        string path = Path.Combine(_root, "notes.parquet");
+        var prompt = new DataField<string>("p");
+        var answer = new DataField<string>("r");
+        var second = new DataField<string>(collide ? "r" : "note");
+        var schema = new ParquetSchema(prompt, new StructField("chosen", answer), new StructField("metadata", second));
+        await using (Stream stream = File.Create(path))
+        await using (ParquetWriter writer = await ParquetWriter.CreateAsync(schema, stream))
+        {
+            using ParquetRowGroupWriter row = writer.CreateRowGroup();
+            await row.WriteAsync(prompt, new List<string> { "Lake?" });
+            await row.WriteAsync(answer, new List<string> { "Blue" });
+            await row.WriteAsync(second, new List<string> { "Gray" });
+        }
+        byte[] before = await File.ReadAllBytesAsync(path);
+        var request = new TrainingDatasetRecipeRequest
+        {
+            SourcePath = path, Method = TrainingMethod.Sft, PromptColumn = "p", ResponseColumn = "r", PreviewOnly = true
+        };
+        Assert.Null((await _service.InspectAsync(path, CancellationToken.None)).Error);
+        if (collide)
+        {
+            Assert.Contains("mapped training column", (await Assert.ThrowsAsync<InvalidDataException>(() =>
+                _service.CreateTrainingRecipeAsync(request, CancellationToken.None))).Message);
+            Assert.False(Directory.Exists(Path.Combine(_root, "managed")));
+        }
+        else
+        {
+            TrainingDatasetRecipeResult saved = await PreviewAndSaveAsync(request);
+            using JsonDocument json = JsonDocument.Parse(File.ReadLines(saved.TrainJsonlPath).Single());
+            Assert.Equal("Blue", json.RootElement.GetProperty("messages")[1].GetProperty("content").GetString());
+        }
+        Assert.Equal(before, await File.ReadAllBytesAsync(path));
     }
 
     [Fact]

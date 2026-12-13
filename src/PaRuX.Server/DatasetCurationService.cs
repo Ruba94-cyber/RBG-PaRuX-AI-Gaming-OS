@@ -195,14 +195,31 @@ public sealed partial class DatasetCurationService
         _ => "unsupported",
     };
 
-    private static Task<List<Dictionary<string, string?>>> ReadRowsAsync(string path, string format, CancellationToken ct) => format switch
+    private static Task<List<Dictionary<string, string?>>> ReadRowsAsync(
+        string path, string format, CancellationToken ct, IReadOnlySet<string>? uniqueRecipeColumns = null) => format switch
     {
-        "csv" => ReadCsvAsync(path, ct),
-        "json" => ReadJsonArrayAsync(path, ct),
-        "jsonl" => ReadJsonLinesAsync(path, ct),
-        "parquet" => ReadParquetAsync(path, ct),
+        "csv" => ReadCsvAsync(path, ct, uniqueRecipeColumns),
+        "json" => ReadJsonArrayAsync(path, ct, uniqueRecipeColumns),
+        "jsonl" => ReadJsonLinesAsync(path, ct, uniqueRecipeColumns),
+        "parquet" => ReadParquetAsync(path, ct, uniqueRecipeColumns),
         _ => throw new InvalidDataException("Unsupported format."),
     };
+
+    private static void RequireUniqueRecipeColumns(IEnumerable<string> sourceColumns,
+        IReadOnlySet<string>? uniqueRecipeColumns, CancellationToken ct)
+    {
+        if (uniqueRecipeColumns is null) return;
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (string column in sourceColumns)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (uniqueRecipeColumns.Contains(column) && !seen.Add(column))
+                throw AmbiguousRecipeColumn();
+        }
+    }
+
+    private static InvalidDataException AmbiguousRecipeColumn() => new(
+        "A mapped training column occurs more than once in the source. Rename the duplicate column or choose a unique mapping. Nothing was written.");
 
     /// <summary>Reads every row group's every declared data field (nested/repeated/group fields
     /// are flattened to their raw .ToString() representation via the same "good enough for
@@ -210,12 +227,15 @@ public sealed partial class DatasetCurationService
     /// to nested JSON) into the same string-keyed row shape CSV/JSON/JSONL already produce, so
     /// every downstream consumer (quality checks, splitting, JSON Lines output) needs no
     /// Parquet-specific code of its own.</summary>
-    private static async Task<List<Dictionary<string, string?>>> ReadParquetAsync(string path, CancellationToken ct)
+    private static async Task<List<Dictionary<string, string?>>> ReadParquetAsync(
+        string path, CancellationToken ct, IReadOnlySet<string>? uniqueRecipeColumns)
     {
         var rows = new List<Dictionary<string, string?>>();
         await using Stream stream = File.OpenRead(path);
         await using ParquetReader reader = await ParquetReader.CreateAsync(stream, cancellationToken: ct);
         DataField[] fields = reader.Schema.GetDataFields();
+        // Distinct nested paths may flatten to the same leaf name.
+        RequireUniqueRecipeColumns(fields.Select(field => field.Name), uniqueRecipeColumns, ct);
 
         for (int groupIndex = 0; groupIndex < reader.RowGroupCount; groupIndex++)
         {
@@ -320,7 +340,8 @@ public sealed partial class DatasetCurationService
         _ => value.ToString(),
     };
 
-    private static async Task<List<Dictionary<string, string?>>> ReadCsvAsync(string path, CancellationToken ct)
+    private static async Task<List<Dictionary<string, string?>>> ReadCsvAsync(
+        string path, CancellationToken ct, IReadOnlySet<string>? uniqueRecipeColumns)
     {
         var rows = new List<Dictionary<string, string?>>();
         using var reader = new StreamReader(path);
@@ -328,7 +349,12 @@ public sealed partial class DatasetCurationService
         List<string>? record;
         while ((record = await ReadCsvRecordAsync(reader, ct)) != null)
         {
-            if (header == null) { header = record; continue; }
+            if (header == null)
+            {
+                RequireUniqueRecipeColumns(record, uniqueRecipeColumns, ct);
+                header = record;
+                continue;
+            }
             if (record.Count == 1 && record[0].Length == 0) continue; // trailing blank line
             var row = new Dictionary<string, string?>();
             for (int i = 0; i < header.Count; i++) row[header[i]] = i < record.Count ? record[i] : null;
@@ -380,7 +406,8 @@ public sealed partial class DatasetCurationService
         return fields.Count > 0 ? fields : null;
     }
 
-    private static async Task<List<Dictionary<string, string?>>> ReadJsonArrayAsync(string path, CancellationToken ct)
+    private static async Task<List<Dictionary<string, string?>>> ReadJsonArrayAsync(
+        string path, CancellationToken ct, IReadOnlySet<string>? uniqueRecipeColumns)
     {
         await using FileStream stream = File.OpenRead(path);
         using JsonDocument doc = await JsonDocument.ParseAsync(stream, cancellationToken: ct);
@@ -390,13 +417,15 @@ public sealed partial class DatasetCurationService
         var rows = new List<Dictionary<string, string?>>();
         foreach (JsonElement item in doc.RootElement.EnumerateArray())
         {
-            rows.Add(FlattenObject(item));
+            if (uniqueRecipeColumns is not null) ct.ThrowIfCancellationRequested();
+            rows.Add(FlattenObject(item, uniqueRecipeColumns));
             if (rows.Count >= MaxRowsToInspect) break;
         }
         return rows;
     }
 
-    private static async Task<List<Dictionary<string, string?>>> ReadJsonLinesAsync(string path, CancellationToken ct)
+    private static async Task<List<Dictionary<string, string?>>> ReadJsonLinesAsync(
+        string path, CancellationToken ct, IReadOnlySet<string>? uniqueRecipeColumns)
     {
         var rows = new List<Dictionary<string, string?>>();
         using var reader = new StreamReader(path);
@@ -405,13 +434,14 @@ public sealed partial class DatasetCurationService
         {
             if (string.IsNullOrWhiteSpace(line)) continue;
             using JsonDocument doc = JsonDocument.Parse(line);
-            rows.Add(FlattenObject(doc.RootElement));
+            rows.Add(FlattenObject(doc.RootElement, uniqueRecipeColumns));
             if (rows.Count >= MaxRowsToInspect) break;
         }
         return rows;
     }
 
-    private static Dictionary<string, string?> FlattenObject(JsonElement element)
+    private static Dictionary<string, string?> FlattenObject(
+        JsonElement element, IReadOnlySet<string>? uniqueRecipeColumns)
     {
         var row = new Dictionary<string, string?>();
         if (element.ValueKind != JsonValueKind.Object)
@@ -421,7 +451,10 @@ public sealed partial class DatasetCurationService
         }
         foreach (JsonProperty prop in element.EnumerateObject())
         {
-            row[prop.Name] = prop.Value.ValueKind switch
+            string name = prop.Name; // Already decoded, including JSON escape aliases.
+            if (uniqueRecipeColumns?.Contains(name) == true && row.ContainsKey(name))
+                throw AmbiguousRecipeColumn();
+            row[name] = prop.Value.ValueKind switch
             {
                 JsonValueKind.String => prop.Value.GetString(),
                 JsonValueKind.Null => null,
