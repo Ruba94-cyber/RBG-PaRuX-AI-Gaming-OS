@@ -97,6 +97,75 @@ public sealed class CorporateOfflineReadinessPresentationTests
         finally { temp.Delete(recursive: true); }
     }
 
+    [UnixFixtureTheory]
+    [InlineData("embeddings", "model.onnx", true)]
+    [InlineData("reranker", "vocab.txt", true)]
+    [InlineData("embeddings-e5", "tokenizer.json", true)]
+    [InlineData("rerank-mmarco", "tokenizer.json", true)]
+    [InlineData("embeddings", "config.json", false)]
+    public void Readiness_counts_only_ordinary_local_retrieval_bundles(
+        string selectedBundle, string selectedLeaf, bool redirectDirectory)
+    {
+        DirectoryInfo temp = Directory.CreateTempSubdirectory("parux-retrieval-readiness-");
+        try
+        {
+            string root = Directory.CreateDirectory(Path.Combine(temp.FullName, "data")).FullName;
+            string outside = Directory.CreateDirectory(Path.Combine(temp.FullName, "unrelated-fixture")).FullName;
+            string retrieval = Directory.CreateDirectory(Path.Combine(root, "ai-runtimes")).FullName;
+            foreach (string bundle in new[] { "embeddings", "reranker", "embeddings-e5", "rerank-mmarco" })
+            {
+                string directory = Directory.CreateDirectory(Path.Combine(retrieval, bundle)).FullName;
+                File.WriteAllBytes(Path.Combine(directory, "model.onnx"), new byte[100_000]);
+                if (bundle is "embeddings" or "reranker")
+                    File.WriteAllBytes(Path.Combine(directory, "vocab.txt"), new byte[1_000]);
+                else
+                    File.WriteAllBytes(Path.Combine(directory, "tokenizer.json"), new byte[1_000]);
+                if (bundle == "embeddings")
+                {
+                    File.WriteAllText(Path.Combine(directory, "config.json"), "{}");
+                    File.WriteAllText(Path.Combine(directory, "tokenizer_config.json"), "{}");
+                }
+            }
+
+            var before = CorporateOfflineReadiness.Inspect(root);
+            Assert.True(before.EmbeddingPresent && before.RerankerPresent
+                && before.MultilingualEmbeddingPresent && before.MultilingualRerankerPresent);
+
+            string bundled = Path.Combine(retrieval, selectedBundle);
+            if (redirectDirectory)
+            {
+                string target = Path.Combine(outside, "unrelated-directory");
+                Directory.Move(bundled, target);
+                Directory.CreateSymbolicLink(bundled, target);
+            }
+            else
+            {
+                string leaf = Path.Combine(bundled, selectedLeaf);
+                string target = Path.Combine(outside, "unrelated-file");
+                File.Move(leaf, target);
+                File.CreateSymbolicLink(leaf, target);
+            }
+
+            var available = CorporateOfflineReadiness.Inspect(root);
+            Assert.Equal(selectedBundle != "embeddings", available.EmbeddingPresent);
+            Assert.Equal(selectedBundle != "reranker", available.RerankerPresent);
+            Assert.Equal(selectedBundle != "embeddings-e5", available.MultilingualEmbeddingPresent);
+            Assert.Equal(selectedBundle != "rerank-mmarco", available.MultilingualRerankerPresent);
+            Assert.Equal(before.CpuRuntimePresent, available.CpuRuntimePresent);
+            Assert.Equal(before.ChatModelPresent, available.ChatModelPresent);
+        }
+        finally { temp.Delete(recursive: true); }
+    }
+
+    private sealed class UnixFixtureTheoryAttribute : TheoryAttribute
+    {
+        public UnixFixtureTheoryAttribute()
+        {
+            if (OperatingSystem.IsWindows())
+                Skip = "Requires a symlink fixture; native Windows reparse acceptance is separate.";
+        }
+    }
+
     private static void AssertKeywordGuidance(string text, bool italian)
     {
         Assert.Contains(italian ? "usa Esatta o Parole" : "use Exact or Words", text, StringComparison.Ordinal);

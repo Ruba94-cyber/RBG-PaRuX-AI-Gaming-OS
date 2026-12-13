@@ -128,40 +128,46 @@ public sealed record CorporateOfflineReadiness(
 
         var cpu = BundledCpuRuntimeSelection.ObserveCorporate(
             Path.Combine(dataRoot, "LocalAI", "runtime"), "llama-server.exe");
+        string retrievalRoot = Path.Combine(dataRoot, "ai-runtimes");
+        bool embeddings = HasRetrievalBundle(Path.Combine(retrievalRoot, "embeddings"),
+            ("model.onnx", 100_000), ("vocab.txt", 1_000), ("config.json", 1), ("tokenizer_config.json", 1));
+        bool reranker = HasRetrievalBundle(Path.Combine(retrievalRoot, "reranker"),
+            ("model.onnx", 100_000), ("vocab.txt", 1_000));
+        bool e5Present = HasRetrievalBundle(Path.Combine(retrievalRoot, "embeddings-e5"),
+            ("model.onnx", 100_000), ("tokenizer.json", 1_000));
+        bool mmarcoPresent = HasRetrievalBundle(Path.Combine(retrievalRoot, "rerank-mmarco"),
+            ("model.onnx", 100_000), ("tokenizer.json", 1_000));
+        return new(cpu.Directory != null, selected != null, embeddings, reranker, selected, e5Present, mmarcoPresent)
+        {
+            PinnedChatModelUnavailable = pinnedUnavailable,
+            StarterModelLocationUnconfirmed = modelLocationUnconfirmed,
+            CpuBundleState = cpu.State
+        };
+    }
+
+    private static bool HasRetrievalBundle(string directory, params (string Leaf, long MinimumBytes)[] leaves)
+    {
         try
         {
-            string embed = Path.Combine(dataRoot, "ai-runtimes", "embeddings");
-            bool embeddings = Nonempty(Path.Combine(embed, "model.onnx"), 100_000)
-                && Nonempty(Path.Combine(embed, "vocab.txt"), 1_000)
-                && Nonempty(Path.Combine(embed, "config.json"), 1)
-                && Nonempty(Path.Combine(embed, "tokenizer_config.json"), 1);
-            string rerank = Path.Combine(dataRoot, "ai-runtimes", "reranker");
-            bool reranker = Nonempty(Path.Combine(rerank, "model.onnx"), 100_000)
-                && Nonempty(Path.Combine(rerank, "vocab.txt"), 1_000);
-            string e5 = Path.Combine(dataRoot, "ai-runtimes", "embeddings-e5");
-            bool e5Present = Nonempty(Path.Combine(e5, "model.onnx"), 100_000)
-                && Nonempty(Path.Combine(e5, "tokenizer.json"), 1_000);
-            string mmarco = Path.Combine(dataRoot, "ai-runtimes", "rerank-mmarco");
-            bool mmarcoPresent = Nonempty(Path.Combine(mmarco, "model.onnx"), 100_000)
-                && Nonempty(Path.Combine(mmarco, "tokenizer.json"), 1_000);
-            return new(cpu.Directory != null, selected != null, embeddings, reranker, selected, e5Present, mmarcoPresent)
+            if (CorporatePackagePathObservation.InspectDirectoryChain(directory) != DirectoryObservation.Ordinary)
+                return false;
+            foreach (var (leaf, minimumBytes) in leaves)
             {
-                PinnedChatModelUnavailable = pinnedUnavailable,
-                StarterModelLocationUnconfirmed = modelLocationUnconfirmed,
-                CpuBundleState = cpu.State
-            };
+                var file = new FileInfo(Path.Combine(directory, leaf));
+                // Observe metadata only; do not follow a redirection to treat external
+                // content as packaged assets. This does not hold a filesystem lease.
+                const FileAttributes unsupported = FileAttributes.Directory | FileAttributes.Offline
+                    | CorporatePackagePathObservation.RedirectedOrDevice;
+                if ((file.Attributes & unsupported) != 0 || file.Length < minimumBytes)
+                    return false;
+            }
+            return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
             or ArgumentException or NotSupportedException)
         {
-            // Unreadable retrieval metadata does not replace the independent
-            // observations of the package CPU executable and Chat model.
-            return new(cpu.Directory != null, selected != null, false, false, selected)
-            {
-                PinnedChatModelUnavailable = pinnedUnavailable,
-                StarterModelLocationUnconfirmed = modelLocationUnconfirmed,
-                CpuBundleState = cpu.State
-            };
+            // An unconfirmed bundle cannot erase an independent bundle observation.
+            return false;
         }
     }
 
