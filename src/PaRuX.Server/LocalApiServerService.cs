@@ -892,6 +892,7 @@ public sealed class LocalApiEmbeddingsService
     // OpenAI-compatible and legacy Ollama callers retain the original default.
     internal LocalApiCompletionResult CreateEmbeddings(string rawBody, bool truncate, CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
         JsonNode? parsed;
         try { parsed = JsonNode.Parse(rawBody); }
         catch (JsonException) { return LocalApiCompletionResult.BadRequest("Request body is not valid JSON."); }
@@ -944,12 +945,14 @@ public sealed class LocalApiEmbeddingsService
         int totalTokens = 0;
         for (int index = 0; index < inputs.Count; index++)
         {
+            ct.ThrowIfCancellationRequested();
             float[]? vector;
             int encodedTokenCount;
             if (strict is not null)
                 (vector, encodedTokenCount) = strict[index];
             else
-                vector = _embeddings.TryEmbed(inputs[index], out encodedTokenCount);
+                vector = _embeddings.TryEmbed(inputs[index], out encodedTokenCount, ct);
+            ct.ThrowIfCancellationRequested();
             if (vector == null)
             {
                 return new LocalApiCompletionResult(
@@ -987,7 +990,9 @@ public sealed class LocalApiEmbeddingsService
                 ["total_tokens"] = totalTokens
             }
         };
-        return LocalApiCompletionResult.Ok(response.ToJsonString());
+        string payload = response.ToJsonString();
+        ct.ThrowIfCancellationRequested();
+        return LocalApiCompletionResult.Ok(payload);
     }
 
     /// <summary>OpenAI accepts a single string or an array of strings. Token-id array inputs are

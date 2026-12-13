@@ -311,26 +311,32 @@ public sealed class EmbeddingService : IDisposable, PaRuX.Server.Knowledge.IUnlo
 
     /// <summary>Reports the exact number of input IDs supplied to a successful inference, including
     /// special tokens and after the same truncation used to construct the model tensor.</summary>
-    internal float[]? TryEmbed(string? text, out int encodedTokenCount)
+    internal float[]? TryEmbed(string? text, out int encodedTokenCount, CancellationToken ct = default)
     {
         encodedTokenCount = 0;
+        ct.ThrowIfCancellationRequested();
         if (string.IsNullOrWhiteSpace(text)) return null;
         lock (_loadGate)
             if (_switchDrain != null || !InferenceIdleAdmission.TryEnter(_loadGate, ref _inFlight, ref _closed))
                 return null;
         try
         {
+            ct.ThrowIfCancellationRequested();
             if (!TryEnsureLoaded()) return null;
             Interlocked.Exchange(ref _lastUsedTicks, DateTime.UtcNow.Ticks);
             _inferenceReady?.Invoke(); // Deterministic test seam after the loaded session is protected.
+            ct.ThrowIfCancellationRequested();
             IReadOnlyList<int> ids = _tokenizer!.EncodeToIds(text, addSpecialTokens: true);
             if (ids.Count == 0) return null;
             if (ids.Count > MaxTokens) ids = ids.Take(MaxTokens).ToList();
 
+            ct.ThrowIfCancellationRequested();
             float[] pooled = EmbedTokens(ids);
+            ct.ThrowIfCancellationRequested();
             encodedTokenCount = ids.Count;
             return pooled;
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch
         {
             return null;

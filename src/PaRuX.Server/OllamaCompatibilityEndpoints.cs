@@ -106,7 +106,7 @@ public static class OllamaCompatibilityEndpoints
         {
             string? body = await ReadBodyAsync(request, response, ct);
             if (body == null) return Results.Empty;
-            return HandleEmbeddings(body, embeddingsApi);
+            return HandleEmbeddings(body, embeddingsApi, ct);
         });
 
         app.MapPost("/api/embed", async (
@@ -312,8 +312,9 @@ public static class OllamaCompatibilityEndpoints
         parux_ollama_compatibility = CompatibilitySchemaVersion
     });
 
-    internal static IResult HandleEmbeddings(string body, LocalApiEmbeddingsService embeddingsApi)
+    internal static IResult HandleEmbeddings(string body, LocalApiEmbeddingsService embeddingsApi, CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
         if (ReadEmbeddingRequest(body, legacy: true, out JsonNode? input, out _) is IResult rejected) return rejected;
 
         var openAiRequest = new JsonObject
@@ -322,7 +323,8 @@ public static class OllamaCompatibilityEndpoints
             ["input"] = input!.DeepClone()
         };
 
-        LocalApiCompletionResult result = embeddingsApi.CreateEmbeddings(openAiRequest.ToJsonString());
+        LocalApiCompletionResult result = embeddingsApi.CreateEmbeddings(openAiRequest.ToJsonString(), truncate: true, ct);
+        ct.ThrowIfCancellationRequested();
         if (result.StatusCode != StatusCodes.Status200OK)
         {
             string message = ExtractErrorMessage(result.Body);
@@ -333,11 +335,14 @@ public static class OllamaCompatibilityEndpoints
             }, statusCode: result.StatusCode);
         }
 
-        return TranslateEmbedResponse(result.Body, inputCount: 1, legacy: true);
+        IResult translated = TranslateEmbedResponse(result.Body, inputCount: 1, legacy: true);
+        ct.ThrowIfCancellationRequested();
+        return translated;
     }
 
     internal static IResult HandleEmbed(string body, LocalApiEmbeddingsService embeddingsApi, CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
         if (ReadEmbeddingRequest(body, legacy: false, out JsonNode? input, out bool truncate) is IResult rejected) return rejected;
 
         var openAiRequest = new JsonObject
@@ -347,6 +352,7 @@ public static class OllamaCompatibilityEndpoints
         };
 
         LocalApiCompletionResult result = embeddingsApi.CreateEmbeddings(openAiRequest.ToJsonString(), truncate, ct);
+        ct.ThrowIfCancellationRequested();
         if (result.StatusCode != StatusCodes.Status200OK)
         {
             string message = ExtractErrorMessage(result.Body);
@@ -358,7 +364,9 @@ public static class OllamaCompatibilityEndpoints
         }
 
         int inputCount = input is JsonArray batch ? batch.Count : 1;
-        return TranslateEmbedResponse(result.Body, inputCount);
+        IResult translated = TranslateEmbedResponse(result.Body, inputCount);
+        ct.ThrowIfCancellationRequested();
+        return translated;
     }
 
     internal static IResult TranslateEmbedResponse(string body, int inputCount, bool legacy = false)
