@@ -349,6 +349,59 @@ public sealed class GoalResearchDraftPipelineTests
     ], 5, 0, 0, 0);
 
     [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Quote_ids_preserve_exact_page_groups_for_new_and_restored_drafts(bool social, bool restore)
+    {
+        const string first = "The museum tested removable brackets in its first workshop.";
+        const string second = "The museum noted fewer fasteners in the same trial.";
+        const string third = "The later workshop observed no time savings for removable brackets.";
+        var recipe = new GoalResearchDraftRecipe(1, "Compare museum bracket trials.", 2,
+            social ? ApproveGoalResearchDraftRequest.SocialPostFormat : null);
+        var collection = new GoalResearchBatchResult([
+            new("https://archive.example.com/old", "Archive",
+                "The old report predated the recent bracket trials.", false, Retrieval, new("2026-10-01", "date")),
+            new("https://one.example.com/report", "Report", first + " " + second, false, Retrieval, Recent),
+            new("https://two.example.com/report", "Other report", third, false, Retrieval, Recent)
+        ], 3, 0, 0, 0);
+        const string idea = """[{"idea":"Compare brackets.","uncertainty":"The trials do not establish demand.","evidence":[1,2,3]}]""";
+        const string post = """[{"hook":"Compare brackets?","body":"Workshop results differed.","callToAction":"What would you test?","uncertainty":"The trials do not establish demand.","evidence":[1,2,3]}]""";
+        var stages = new List<GoalResearchStage>();
+        var pipeline = new GoalResearchDraftPipeline((stage, _, instruction, prompt, _) =>
+        {
+            stages.Add(stage);
+            bool extracting = stage == GoalResearchStage.ExtractEvidence;
+            using var json = System.Text.Json.JsonDocument.Parse(prompt);
+            var rows = json.RootElement.GetProperty(extracting ? "passages" : "evidence").EnumerateArray().ToArray();
+            Assert.Equal(new[] { 1, 2, 3 }, rows.Select(row => row.GetProperty("id").GetInt32()));
+            Assert.Equal(extracting ? new[] { 2, 3, 2 } : new[] { 3, 2, 2 },
+                rows.Select(row => row.GetProperty("page").GetInt32()));
+            Assert.Equal(extracting ? new[] { first, third, second } : new[] { third, first, second },
+                rows.Select(row => row.GetProperty(extracting ? "text" : "quote").GetString()));
+            Assert.DoesNotContain("example.com", prompt);
+            if (!extracting)
+            {
+                Assert.Contains("not independent corroboration", instruction);
+                Assert.Contains("Different pages can share a publisher", instruction);
+            }
+            return Task.FromResult<GoalResearchStageOutput?>(new(extracting ? "[2,1,3]" : social ? post : idea,
+                "model.gguf", extracting ? "fast" : "reasoning", false, "text-cuda"));
+        });
+
+        var recovered = restore ? new GoalResearchDraftExtraction(Retrieval,
+            [new(3, third), new(2, first), new(2, second)], "model.gguf", false,
+            GoalResearchLocalStage.StageRoute(GoalResearchStage.ExtractEvidence,
+                new("[]", "model.gguf", "fast", false, "text-cuda"))) : null;
+        var result = await pipeline.RunAsync(recipe, collection, Retrieval, default, recoveredExtraction: recovered);
+        Assert.Equal(restore ? 1 : 2, stages.Count);
+        Assert.Equal(GoalResearchDraftOutcome.Ready, result.Outcome);
+        Assert.Equal(new[] { 3, 2, 2 }, result.Draft!.Evidence.Select(row => row.SourceIndex));
+        Assert.Equal(new[] { 1, 2, 3 }, Assert.Single(result.Draft.Ideas).EvidenceIds);
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Reissued_chunks_do_not_feed_printable_ideas_or_private_social_drafts(bool social)
