@@ -650,6 +650,26 @@ class WindowsPackageEvidenceTests(unittest.TestCase):
                 self.assertEqual("FAIL", report["lanes"]["corporateSyntheticPackage"]["status"])
                 self.assertEqual("NOT MATCHED", report["corporateWrapperReceipt"])
 
+    def test_bad_optional_wrapper_does_not_discard_the_already_observed_summary_identity(self):
+        (self.root / "malformed-wrapper.json").write_bytes(b"{")
+        digest = hashlib.sha256((self.root / "corp.json").read_bytes()).hexdigest()
+        for wrapper in ("missing-wrapper.json", "malformed-wrapper.json"):
+            with self.subTest(wrapper=wrapper):
+                code, report = self.run_collector(wrapper=wrapper, cutoff="2019-12-31T00:00:00Z")
+                self.assertEqual(1, code)
+                self.assertEqual("INCONSISTENT", report["collectionStatus"])
+                self.assertEqual("NOT MATCHED", report["corporateWrapperReceipt"])
+                self.assertIsNone(report["corporateWrapperSha256"])
+                result = report["lanes"]["corporateSyntheticPackage"]
+                self.assertEqual("FAIL", result["status"])
+                self.assertEqual(["Corporate wrapper is missing, unreadable, reused, or malformed"],
+                                 result["reasons"])
+                self.assertEqual("DECLARED; MEETS CUTOFF", result["timestampEvidence"])
+                self.assertEqual(digest, result["reportSha256"])
+                self.assertEqual("PASS", report["lanes"]["msiClean"]["status"])
+                self.assertEqual("PASS", report["lanes"]["msiUpgrade"]["status"])
+                self.assertNotIn(wrapper, json.dumps(report))
+
     def test_wrapper_report_cannot_reuse_summary_or_be_missing_when_requested(self):
         for name in ("corp.json", "absent.json"):
             with self.subTest(name=name):

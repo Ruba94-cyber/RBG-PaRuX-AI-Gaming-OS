@@ -191,7 +191,11 @@ def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previ
         # A missing or mismatched optional wrapper cannot conceal token reuse.
         lane_tokens[corporate_lane] = report["runId"].rsplit("-", 1)[-1]
         if corporate_wrapper_name is not None:
-            wrapper, measured_wrapper_digest = read_report(corporate_wrapper_name, corporate_lane, is_wrapper=True)
+            try:
+                wrapper, measured_wrapper_digest = read_report(corporate_wrapper_name, corporate_lane, is_wrapper=True)
+            except (OSError, ValueError, RuntimeError):
+                return lane("FAIL", ["Corporate wrapper is missing, unreadable, reused, or malformed"],
+                            result["timestampEvidence"])
             if not corporate_wrapper_matches(wrapper, report, digest, corporate_zip, revision):
                 return lane("FAIL", ["Corporate wrapper does not match the candidate and exact summary"],
                             result["timestampEvidence"])
