@@ -44,6 +44,7 @@ internal interface IStreamingDisplayController : IDisplayChangeRestorer
 {
     string? Read(string displayId, DisplayChangeKind kind);
     bool Apply(string displayId, DisplayChangeKind kind, string value);
+    DisplayJournalEntry? PrepareJournaled(DisplayJournalEntry proposed) => proposed;
     bool ApplyJournaled(DisplayJournalEntry entry) => Apply(entry.DisplayId, entry.Kind, entry.AppliedValue);
 }
 
@@ -243,13 +244,25 @@ internal sealed class StreamingModeService
                 if (previous is null)
                     return await FailAsync("The current display value could not be read, so it cannot be restored; nothing was changed.", "display", StreamingStepOutcome.Failed);
                 string id = Guid.NewGuid().ToString("N");
-                var entry = new DisplayJournalEntry(id, t.Kind, t.DisplayId, previous, t.Value, DateTime.UtcNow, JournalOwner, t.StableId);
+                var proposed = new DisplayJournalEntry(id, t.Kind, t.DisplayId, previous, t.Value, DateTime.UtcNow, JournalOwner, t.StableId);
+                DisplayJournalEntry? entry = t.Kind == DisplayChangeKind.Hdr ? proposed
+                    : await Task.Run(() => _display.PrepareJournaled(proposed), ct)
+                        .WaitAsync(_stepTimeout, ct).ConfigureAwait(false);
+                if (entry is null)
+                    return await FailAsync("The exact display mode could not be prepared for safe restoration. No display change was made.",
+                        "display", StreamingStepOutcome.Failed);
+                ct.ThrowIfCancellationRequested();
                 _journal.Begin(entry);
                 ct.ThrowIfCancellationRequested();
                 _pendingApply = Task.Run(() =>
                 {
                     if (t.StableId is not null && _connectedProbe is not null && !IsSameConnectedMonitor(t)) return false;
-                    return _display.ApplyJournaled(entry);
+                    if (!_journal.IsNewestExact(entry) || (entry.ExpectedAppliedMode is not null && ct.IsCancellationRequested))
+                        return false;
+                    bool applied = _display.ApplyJournaled(entry);
+                    // Preserve exact readback even if the caller stopped waiting
+                    // while the admitted temporary mode call was in flight.
+                    return applied && (entry.ExpectedAppliedMode is null || _journal.ConfirmObservedMode(entry));
                 }, CancellationToken.None);
                 bool ok = await _pendingApply.WaitAsync(_stepTimeout, ct).ConfigureAwait(false);
                 _pendingApply = null;

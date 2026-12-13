@@ -6,7 +6,7 @@ internal enum DisplayChangeKind { Resolution, RefreshRate, Hdr }
 
 /// <summary>One display change PaRuX applied and must be able to undo. PreviousValue is an opaque, kind-specific token.</summary>
 internal sealed record DisplayJournalEntry(string Id, DisplayChangeKind Kind, string DisplayId,
-    string PreviousValue, string AppliedValue, DateTime CreatedUtc, string Owner, string? StableId = null);
+    string PreviousValue, string AppliedValue, DateTime CreatedUtc, string Owner, string? StableId = null, string? ExpectedAppliedMode = null, bool AppliedModeObserved = false);
 
 internal enum RestoreOutcome { Restored, NotApplicable, Failed }
 
@@ -58,6 +58,21 @@ internal sealed class DisplayChangeJournal
         {
             List<DisplayJournalEntry> list = Load(out bool corrupt);
             return !corrupt && ReceiptMatches(expected, list.FindLast(entry => entry.Owner == expected.Owner));
+        }
+    }
+
+    /// <summary>Seal only the prepared receipt whose exact mode was read back after apply.</summary>
+    internal bool ConfirmObservedMode(DisplayJournalEntry expected)
+    {
+        if (expected.ExpectedAppliedMode is null || expected.AppliedModeObserved) return false;
+        lock (_gate)
+        {
+            List<DisplayJournalEntry> list = Load(out bool corrupt);
+            if (corrupt) return false;
+            int index = list.FindLastIndex(entry => entry.Owner == expected.Owner);
+            if (index < 0 || !ReceiptMatches(expected, list[index])) return false;
+            list[index] = expected with { AppliedModeObserved = true };
+            return TrySave(list);
         }
     }
 
@@ -120,7 +135,8 @@ internal sealed class DisplayChangeJournal
         {
             if (!File.Exists(_path)) return new();
             if (new FileInfo(_path).Length > MaxFileBytes) throw new JsonException("journal too large");
-            var list = JsonSerializer.Deserialize<List<DisplayJournalEntry>>(File.ReadAllText(_path)) ?? throw new JsonException("null");
+            var list = JsonSerializer.Deserialize<List<DisplayJournalEntry>>(File.ReadAllText(_path),
+                new JsonSerializerOptions { AllowDuplicateProperties = false }) ?? throw new JsonException("null");
             if (list.Count > MaxEntries || list.Any(e => e is null || !ValidEntry(e)) ||
                 list.Select(e => e.Id).Distinct(StringComparer.Ordinal).Count() != list.Count)
                 throw new JsonException("bad entry");
@@ -140,7 +156,11 @@ internal sealed class DisplayChangeJournal
         !string.IsNullOrWhiteSpace(e.Owner) && e.Owner.Length <= 128 &&
         Enum.IsDefined(e.Kind) && e.PreviousValue is { Length: > 0 and <= 512 } &&
         e.AppliedValue is { Length: > 0 and <= 512 } &&
-        (e.StableId is null || e.StableId is { Length: > 0 and <= 128 });
+        (e.StableId is null || e.StableId is { Length: > 0 and <= 128 }) &&
+        (!e.AppliedModeObserved || e.ExpectedAppliedMode is not null) &&
+        (e.ExpectedAppliedMode is null || (e.Owner == StreamingModeService.JournalOwner
+            && e.Kind is DisplayChangeKind.Resolution or DisplayChangeKind.RefreshRate
+            && e.ExpectedAppliedMode.Length is > 0 and <= 128));
 
     private void Save(List<DisplayJournalEntry> list)
     {

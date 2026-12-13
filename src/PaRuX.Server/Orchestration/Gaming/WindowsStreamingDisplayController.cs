@@ -48,30 +48,63 @@ internal sealed class WindowsStreamingDisplayController : IStreamingDisplayContr
     public bool Apply(string displayId, DisplayChangeKind kind, string value) =>
         ApplyMode(displayId, kind, value, entry: null);
 
+    public DisplayJournalEntry? PrepareJournaled(DisplayJournalEntry proposed)
+    {
+        if (proposed.Owner != StreamingModeService.JournalOwner || proposed.ExpectedAppliedMode is not null
+            || proposed.AppliedModeObserved) return null;
+        if (proposed.Kind == DisplayChangeKind.Hdr) return proposed; // Already stores exact on/off tokens.
+        if (proposed.Kind is not (DisplayChangeKind.Resolution or DisplayChangeKind.RefreshRate)
+            || Decode(proposed.PreviousValue) is not { } previous) return null;
+        try
+        {
+            if (!MatchJournalMonitor(proposed, proposed.DisplayId) || _api.Current(proposed.DisplayId) != previous)
+                return null;
+            DisplayModeEntry? target = ResolveTarget(previous, _api.Supported(proposed.DisplayId), proposed.Kind, proposed.AppliedValue);
+            if (target is null || _api.Current(proposed.DisplayId) != previous || !MatchJournalMonitor(proposed, proposed.DisplayId))
+                return null;
+            return proposed with { ExpectedAppliedMode = Encode(target) };
+        }
+        catch (Exception ex) when (IsApiFailure(ex)) { return null; }
+    }
+
+    private bool MatchJournalMonitor(DisplayJournalEntry entry, string displayId)
+    {
+        GamingDisplaySnapshotDto snapshot = _topology.SnapshotForMutation();
+        if (entry.StableId is { } stable)
+            return string.Equals(ResolveStableMonitor(snapshot, stable), displayId, StringComparison.OrdinalIgnoreCase);
+        // Keep the existing name-only compatibility only for the same
+        // eligible inventory as source selection: complete, unique aliases
+        // and no stable identity that the legacy name could be confused with.
+        return snapshot.Supported && snapshot.Displays.All(d => string.IsNullOrWhiteSpace(d.StableId))
+            && snapshot.Displays.Count(d => string.Equals(d.DisplayId, displayId, StringComparison.OrdinalIgnoreCase)) == 1;
+    }
+
     private bool ApplyMode(string displayId, DisplayChangeKind kind, string value, DisplayJournalEntry? entry)
     {
         if (kind is not (DisplayChangeKind.Resolution or DisplayChangeKind.RefreshRate)) return false;
         DisplayModeEntry? previous = entry is null ? null : Decode(entry.PreviousValue);
-        if (entry is not null && previous is null) return false;
+        DisplayModeEntry? planned = entry is null ? null : Decode(entry.ExpectedAppliedMode);
+        if (entry is not null && (previous is null || planned is null || entry.AppliedModeObserved)) return false;
 
-        bool MonitorCurrent() => entry?.StableId is { } stable
-            ? string.Equals(ResolveStableMonitor(stable), displayId, StringComparison.OrdinalIgnoreCase)
-            : InTopology(displayId, strict: entry is not null);
+        bool MonitorCurrent() => entry is not null ? MatchJournalMonitor(entry, displayId) : InTopology(displayId);
         try
         {
             if (!MonitorCurrent()) return false;
             DisplayModeEntry? current = _api.Current(displayId);
             if (current is null || (previous is not null && current != previous)) return false;
             DisplayModeEntry? target = ResolveTarget(current, _api.Supported(displayId), kind, value);
-            if (target is null) return false;
-            if (SameMode(target, current)) return entry is null || MonitorCurrent();
+            if (target is null || (entry is not null && target != planned)) return false;
+            if (entry is null ? SameMode(target, current) : target == current)
+                return entry is null || (_api.Current(displayId) == current && MonitorCurrent());
             if (!_api.Test(displayId, target)) return false;
             // Testing a mode crosses the same driver boundary as applying it.
             // A stable identity or the journal's previous mode may have changed.
-            if (entry is not null && (_api.Current(displayId) != current || !MonitorCurrent())) return false;
+            if (entry is not null && (ResolveTarget(current, _api.Supported(displayId), kind, value) != planned
+                || _api.Current(displayId) != current || !MonitorCurrent())) return false;
             if (!_api.ApplyTemporary(displayId, target)) return false;
             DisplayModeEntry? readback = _api.Current(displayId);
-            return readback is not null && SameMode(readback, target) && (entry is null || MonitorCurrent());
+            return entry is null ? readback is not null && SameMode(readback, target)
+                : readback == target && MonitorCurrent();
         }
         catch (Exception ex) when (IsApiFailure(ex)) { return false; }
     }
@@ -144,6 +177,7 @@ internal sealed class WindowsStreamingDisplayController : IStreamingDisplayContr
         if (entry.Kind is not (DisplayChangeKind.Resolution or DisplayChangeKind.RefreshRate)) return RestoreOutcome.Failed;
         DisplayModeEntry? previous = Decode(entry.PreviousValue);
         if (previous is null) return RestoreOutcome.Failed;
+        bool streamingOwned = string.Equals(entry.Owner, StreamingModeService.JournalOwner, StringComparison.Ordinal);
         try
         {
             GamingDisplaySnapshotDto snapshot = _topology.SnapshotForMutation();
@@ -158,26 +192,31 @@ internal sealed class WindowsStreamingDisplayController : IStreamingDisplayContr
                 displayId = exact;
             }
             else if (!snapshot.Displays.Any(d => string.Equals(d.DisplayId, displayId, StringComparison.OrdinalIgnoreCase)))
-                return RestoreOutcome.NotApplicable; // legacy name-only record
-            bool MonitorCurrent() => string.IsNullOrWhiteSpace(entry.StableId)
-                ? InTopology(displayId, strict: true)
-                : string.Equals(ResolveStableMonitor(entry.StableId), displayId, StringComparison.OrdinalIgnoreCase);
+                return streamingOwned ? RestoreOutcome.Failed : RestoreOutcome.NotApplicable;
+            bool MonitorCurrent() => streamingOwned
+                ? MatchJournalMonitor(entry, displayId)
+                : string.IsNullOrWhiteSpace(entry.StableId)
+                    ? InTopology(displayId, strict: true)
+                    : string.Equals(ResolveStableMonitor(entry.StableId), displayId, StringComparison.OrdinalIgnoreCase);
+            if (streamingOwned && entry.StableId is null && !MonitorCurrent()) return RestoreOutcome.Failed;
             DisplayModeEntry? current = _api.Current(displayId);
-            if (current is not null && SameMode(current, previous))
+            if (current is not null && (streamingOwned ? current == previous : SameMode(current, previous)))
                 return MonitorCurrent() ? RestoreOutcome.Restored : RestoreOutcome.Failed;
-            bool streamingOwned = string.Equals(entry.Owner, StreamingModeService.JournalOwner, StringComparison.Ordinal);
-            IReadOnlyList<DisplayModeEntry> supported = _api.Supported(displayId);
-            if (streamingOwned && (current is null
-                || ResolveTarget(previous, supported, entry.Kind, entry.AppliedValue) != current))
+            // Do not infer PaRuX ownership from a new supported-mode inventory.
+            // A legacy request-only receipt can certify an exact already-restored
+            // baseline, but cannot distinguish a different user/driver mode.
+            if (streamingOwned && (!entry.AppliedModeObserved || current is null || Decode(entry.ExpectedAppliedMode) != current
+                || current.X != previous.X || current.Y != previous.Y))
                 return RestoreOutcome.Failed;
+            IReadOnlyList<DisplayModeEntry> supported = _api.Supported(displayId);
             bool listed = supported.Any(m => m.Width == previous.Width && m.Height == previous.Height
                 && m.RefreshRateHz == previous.RefreshRateHz && m.BitsPerPixel == previous.BitsPerPixel);
             if (!listed || !_api.Test(displayId, previous)) return RestoreOutcome.Failed;
             if (streamingOwned && _api.Current(displayId) != current) return RestoreOutcome.Failed;
             if (!MonitorCurrent() || !_api.ApplyTemporary(displayId, previous)) return RestoreOutcome.Failed;
             DisplayModeEntry? readback = _api.Current(displayId);
-            return readback is not null && SameMode(readback, previous) && MonitorCurrent()
-                ? RestoreOutcome.Restored : RestoreOutcome.Failed;
+            return readback is not null && (streamingOwned ? readback == previous : SameMode(readback, previous))
+                && MonitorCurrent() ? RestoreOutcome.Restored : RestoreOutcome.Failed;
         }
         catch (Exception ex) when (IsApiFailure(ex)) { return RestoreOutcome.Failed; }
     }

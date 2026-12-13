@@ -188,6 +188,7 @@ public sealed class StreamingModeIntegrationTests : IDisposable
         var entry = new DisplayJournalEntry("e", kind, "D1", "1920,1080,60,32,0,0", requested,
             DateTime.UtcNow, StreamingModeService.JournalOwner, "tvA");
 
+        entry = Assert.IsType<DisplayJournalEntry>(controller.PrepareJournaled(entry));
         Assert.False(controller.ApplyJournaled(entry));
         Assert.Contains("test", api.Calls);
         Assert.DoesNotContain("apply", api.Calls);
@@ -239,6 +240,7 @@ public sealed class StreamingModeIntegrationTests : IDisposable
         var entry = new DisplayJournalEntry("e", DisplayChangeKind.Resolution, "D1",
             "1920,1080,60,32,0,0", "3840x2160", DateTime.UtcNow, StreamingModeService.JournalOwner);
 
+        entry = Assert.IsType<DisplayJournalEntry>(controller.PrepareJournaled(entry));
         Assert.False(controller.ApplyJournaled(entry));
         Assert.Equal(RestoreOutcome.Failed, controller.Restore(entry));
         Assert.Equal(changed, api.Now);
@@ -300,13 +302,20 @@ public sealed class StreamingModeIntegrationTests : IDisposable
     {
         var api = new FakeModeApi();
         var journal = new DisplayChangeJournal(JournalPath);
-        int pendingAtApply = -1;
-        api.AtApply = () => { pendingAtApply = journal.Pending(StreamingModeService.JournalOwner).Count; return null; };
+        DisplayJournalEntry? pendingAtApply = null;
+        api.AtApply = () =>
+        {
+            pendingAtApply = Assert.Single(journal.Pending(StreamingModeService.JournalOwner));
+            return null;
+        };
         var svc = new StreamingModeService(new FakeHost(), new WindowsStreamingDisplayController(api, Topology("D1")), journal, TimeSpan.FromSeconds(2));
 
         StreamingStatus started = await svc.StartAsync(new StreamingStartRequest(true, new StreamingDisplayTarget("D1", DisplayChangeKind.Resolution, "3840x2160"), true), default);
         Assert.Equal(StreamingState.Active, started.State);
-        Assert.Equal(1, pendingAtApply);
+        Assert.NotNull(pendingAtApply);
+        Assert.Equal("3840,2160,60,32,0,0", pendingAtApply.ExpectedAppliedMode);
+        Assert.False(pendingAtApply.AppliedModeObserved);
+        Assert.True(Assert.Single(journal.Pending(StreamingModeService.JournalOwner)).AppliedModeObserved);
 
         StreamingStatus stopped = await svc.StopAsync();
         Assert.Equal(StreamingState.Idle, stopped.State);
