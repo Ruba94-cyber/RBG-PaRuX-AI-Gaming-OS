@@ -457,7 +457,7 @@ public static class OllamaCompatibilityEndpoints
     private static async Task AnswerAsync(
         string body, HttpResponse response, LocalApiServerService localApi, bool generate, CancellationToken ct)
     {
-        string model;
+        string logicalModel;
         bool stream;
         bool includeThinking;
         bool includeLogprobs;
@@ -467,8 +467,10 @@ public static class OllamaCompatibilityEndpoints
         try
         {
             JsonObject request = ReadCompletionRequest(body);
-            model = ReadOptionalString(request, "model") ?? string.Empty;
-            openAiRequest = TranslateCompletionRequest(request, model, generate);
+            // The native receipt carries the logical selector sent to the router,
+            // not the provider's private physical model or a pre-normalized echo.
+            logicalModel = NormalizeCompletionSelector(ReadOptionalString(request, "model"));
+            openAiRequest = TranslateCompletionRequest(request, logicalModel, generate);
             stream = ReadCompletionFlag(request, "stream", defaultValue: true);
             includeThinking = ReadCompletionFlag(request, "think", defaultValue: false);
             includeLogprobs = ReadCompletionFlag(request, "logprobs", defaultValue: false);
@@ -507,7 +509,7 @@ public static class OllamaCompatibilityEndpoints
             }
 
             string frame;
-            try { frame = FrameFromOpenAi(model, DateTime.UtcNow.ToString("o"), buffered.Body, generate, includeThinking, includeLogprobs, requestedTopLogprobs); }
+            try { frame = FrameFromOpenAi(logicalModel, DateTime.UtcNow.ToString("o"), buffered.Body, generate, includeThinking, includeLogprobs, requestedTopLogprobs); }
             catch (OllamaCompatibilityException ex)
             {
                 response.StatusCode = StatusCodes.Status502BadGateway;
@@ -524,7 +526,7 @@ public static class OllamaCompatibilityEndpoints
         response.Headers.CacheControl = "no-cache";
         response.Headers["X-Accel-Buffering"] = "no";
 
-        var translator = new OllamaStreamTranslator(response.Body, model, generate, includeThinking, includeLogprobs, requestedTopLogprobs, offeredStreamTools);
+        var translator = new OllamaStreamTranslator(response.Body, logicalModel, generate, includeThinking, includeLogprobs, requestedTopLogprobs, offeredStreamTools);
         LocalApiCompletionResult streamed = await localApi.StreamOllamaAsync(WithStreaming(openAiRequest), translator, ct);
 
         if (streamed.StatusCode >= 400 && !translator.WroteAnyContent)
@@ -598,7 +600,10 @@ public static class OllamaCompatibilityEndpoints
     /// PaRuX/llama-server. Non-null unknown fields and unsupported options fail closed.
     /// </summary>
     internal static string ToOpenAiRequest(string body, string model, bool generate) =>
-        TranslateCompletionRequest(ReadCompletionRequest(body), model, generate);
+        TranslateCompletionRequest(ReadCompletionRequest(body), NormalizeCompletionSelector(model), generate);
+
+    private static string NormalizeCompletionSelector(string? model) =>
+        string.IsNullOrWhiteSpace(model) ? "local-default" : model.Trim();
 
     private static JsonObject ReadCompletionRequest(string body)
     {
@@ -616,7 +621,7 @@ public static class OllamaCompatibilityEndpoints
         ValidateTopLevel(root, generate);
         var request = new JsonObject
         {
-            ["model"] = string.IsNullOrWhiteSpace(model) ? "local-default" : model.Trim(),
+            ["model"] = model,
             ["stream"] = false
         };
 

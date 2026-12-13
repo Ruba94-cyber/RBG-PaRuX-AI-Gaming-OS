@@ -371,6 +371,62 @@ public sealed class OllamaCompatibilityIntegrationTests : IClassFixture<ApiSecur
         Assert.Equal(callsBefore, _rejected.ProviderCalls);
     }
 
+    [Theory]
+    [InlineData(true, false, "\"model\":\" parux-main  \",", "parux-main", "standard")]
+    [InlineData(false, true, "\"model\":\" parux-main \",", "parux-main", "standard")]
+    [InlineData(false, false, "\"model\":\" parux-coding  \",", "parux-coding", "coding")]
+    [InlineData(true, true, "\"model\":\" parux-reasoning \",", "parux-reasoning", "reasoning")]
+    [InlineData(true, false, "\"model\":\"PARUX-CODING\",", "PARUX-CODING", "coding")]
+    [InlineData(false, true, "\"model\":\"parux-reasoning\",", "parux-reasoning", "reasoning")]
+    public async Task Completion_receipts_carry_the_same_logical_selector_as_routing(
+        bool generate, bool stream, string modelField, string logicalSelector, string role)
+    {
+        const string buffered = """
+            {"model":"provider-private-name","choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"answer"}}],"usage":{"completion_tokens":2}}
+            """;
+        const string streamed = "data: {\"model\":\"provider-private-name\",\"choices\":[{\"delta\":{\"content\":\"answer\"}}]}\n\n" +
+            "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"completion_tokens\":2}}\n\n" +
+            "data: [DONE]\n\n";
+        using var provider = new RecordingProviderHandler(stream ? streamed : buffered, stream ? "text/event-stream" : "application/json");
+        using var providerHttp = new HttpClient(provider);
+        var router = new FakeRoleRouter { Succeed = true };
+        using var appFactory = CreateConfiguredFactory(router, providerHttp);
+        using HttpClient client = CreateAuthenticatedClient(appFactory);
+        string input = generate ? "\"prompt\":\"test\"" : "\"messages\":[{\"role\":\"user\",\"content\":\"test\"}]";
+        string body = "{" + modelField + input + ",\"stream\":" + (stream ? "true" : "false") + "}";
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var response = await client.PostAsync(generate ? "/api/generate" : "/api/chat", JsonBody(body), deadline.Token);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(role, Assert.Single(router.Calls).Request.Role);
+        string[] lines = (await response.Content.ReadAsStringAsync(deadline.Token)).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(stream ? 2 : 1, lines.Length);
+        using JsonDocument first = JsonDocument.Parse(lines[0]);
+        Assert.Equal(logicalSelector, first.RootElement.GetProperty("model").GetString());
+        Assert.Equal("answer", generate ? first.RootElement.GetProperty("response").GetString()
+            : first.RootElement.GetProperty("message").GetProperty("content").GetString());
+        using JsonDocument terminal = JsonDocument.Parse(lines[^1]);
+        Assert.Equal(logicalSelector, terminal.RootElement.GetProperty("model").GetString());
+        Assert.True(terminal.RootElement.GetProperty("done").GetBoolean());
+        Assert.Equal("stop", terminal.RootElement.GetProperty("done_reason").GetString());
+        Assert.Equal(2, terminal.RootElement.GetProperty("eval_count").GetInt32());
+    }
+
+    [Theory]
+    [InlineData("/api/generate", """{"prompt":"test","stream":false}""")]
+    [InlineData("/api/generate", """{"model":null,"prompt":"test","stream":true}""")]
+    [InlineData("/api/chat", """{"model":"  ","messages":[{"role":"user","content":"test"}],"stream":false}""")]
+    [InlineData("/api/chat", """{"model":" unknown ","messages":[{"role":"user","content":"test"}],"stream":true}""")]
+    public async Task Native_selector_label_does_not_change_gateway_admission(string path, string body)
+    {
+        int callsBefore = _rejected.ProviderCalls;
+        using var response = await _rejected.PostAsync(path, body);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        using var payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.False(payload.RootElement.TryGetProperty("model", out _));
+        Assert.Equal(callsBefore, _rejected.ProviderCalls);
+    }
+
     [Fact]
     public async Task Buffered_chat_translates_vision_schema_tools_and_returns_tool_usage_over_http()
     {
