@@ -19,7 +19,7 @@ param(
     [ValidatePattern('^[0-9a-f]{40}$')][string]$ExpectedSourceCommit,
     [string]$ResultsDir = "",
     [int]$DocCount = 300,
-    [int]$StartTimeoutSeconds = 180,
+    [ValidateRange(1, 2147483)][int]$StartTimeoutSeconds = 180,
     [int]$IndexTimeoutSeconds = 900,
     [int]$ChatTimeoutSeconds = 420,
     [switch]$KeepWorkDir,
@@ -602,6 +602,75 @@ function Set-CorporateHarnessBootstrap($Bootstrap) {
     $script:token = $Bootstrap.token
 }
 
+# Point-in-time observations of the isolated extraction only. Do not query
+# beneath a linked/non-ordinary data or server directory or mistake an
+# inaccessible or wrong-kind entry for a cold, absent bootstrap.
+function Get-CorporateColdBootstrapEntry([string]$DataRoot) {
+    $unsafeAttributes = 0x00441440 # RecallOnDataAccess, RecallOnOpen, Offline, ReparsePoint, Device
+    $root = Get-Item -LiteralPath $DataRoot -Force -ErrorAction Stop
+    if ($root -isnot [IO.DirectoryInfo] -or ([long]$root.Attributes -band $unsafeAttributes)) {
+        throw 'Corporate cold start could not confirm an ordinary package data directory.'
+    }
+    try { $server = Get-Item -LiteralPath (Join-Path $root.FullName 'server') -Force -ErrorAction Stop }
+    catch [System.Management.Automation.ItemNotFoundException] { return $null }
+    if ($server -isnot [IO.DirectoryInfo] -or ([long]$server.Attributes -band $unsafeAttributes)) {
+        throw 'Corporate cold start could not confirm an ordinary package server directory.'
+    }
+    try { $entry = Get-Item -LiteralPath (Join-Path $server.FullName 'bootstrap.json') -Force -ErrorAction Stop }
+    catch [System.Management.Automation.ItemNotFoundException] { return $null }
+    if ($entry -isnot [IO.FileInfo] -or ([long]$entry.Attributes -band $unsafeAttributes)) {
+        throw 'Corporate cold start found an ambiguous bootstrap entry.'
+    }
+    return $entry
+}
+
+function Assert-CorporateColdBootstrapAbsent([string]$DataRoot) {
+    if ($null -ne (Get-CorporateColdBootstrapEntry $DataRoot)) {
+        throw 'Corporate cold start refused an existing package bootstrap. Use a fresh candidate extraction.'
+    }
+}
+
+function Read-CorporateColdBootstrap([IO.FileInfo]$Entry) {
+    $stream = [IO.File]::Open($Entry.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+    try {
+        $length = $stream.Length
+        if ($length -le 0 -or $length -gt 4096) { throw 'Invalid bootstrap length.' }
+        $bytes = [byte[]]::new([int]$length)
+        $offset = 0
+        while ($offset -lt $bytes.Length) {
+            $read = $stream.Read($bytes, $offset, $bytes.Length - $offset)
+            if ($read -eq 0) { throw 'Bootstrap changed while being read.' }
+            $offset += $read
+        }
+        if ($stream.ReadByte() -ne -1) { throw 'Bootstrap changed while being read.' }
+        [Text.UTF8Encoding]::new($false, $true).GetString($bytes).TrimStart([char]0xfeff) |
+            ConvertFrom-Json -ErrorAction Stop
+    } finally { $stream.Dispose() }
+}
+
+# Admit a newly observed bootstrap once, then require the exact ready response
+# inside the *same* monotonic deadline. A completed step cannot extend that deadline.
+function Wait-CorporateColdCore([int]$BudgetMilliseconds, [scriptblock]$ElapsedMilliseconds,
+    [scriptblock]$AdmitBootstrap, [scriptblock]$ProbeStatus, [scriptblock]$Pause) {
+    $admitted = $false
+    while (($remaining = $BudgetMilliseconds - (& $ElapsedMilliseconds)) -gt 0) {
+        if (-not $admitted) { $admitted = (& $AdmitBootstrap) -eq $true }
+        $remaining = $BudgetMilliseconds - (& $ElapsedMilliseconds)
+        if ($remaining -le 0) { break }
+        if ($admitted) {
+            $status = $null
+            try { $status = & $ProbeStatus ([int][Math]::Min(2000, $remaining)) }
+            catch [System.Net.Http.HttpRequestException], [OperationCanceledException] { }
+            $elapsed = & $ElapsedMilliseconds
+            if ($elapsed -lt $BudgetMilliseconds -and $status -is [int] -and $status -eq 200) { return $elapsed }
+        }
+        $remaining = $BudgetMilliseconds - (& $ElapsedMilliseconds)
+        if ($remaining -gt 0) { & $Pause ([int][Math]::Min(300, $remaining)) }
+    }
+    if (-not $admitted) { throw 'Corporate cold start did not observe a new Core bootstrap within its startup budget.' }
+    throw 'Corporate cold start did not observe a successful Core readiness response within its startup budget.'
+}
+
 function New-CorporateHarnessHttpHandler {
     $handler = [System.Net.Http.HttpClientHandler]::new()
     $handler.AllowAutoRedirect = $false
@@ -634,7 +703,7 @@ function New-CorporateHarnessRequest([string]$Endpoint, [string]$Token, [string]
 }
 
 $http = New-CorporateHarnessHttpClient 120
-function Api([string]$method, [string]$path, $body = $null, [int]$timeoutSec = 60) {
+function Api([string]$method, [string]$path, $body = $null, [double]$timeoutSec = 60) {
     $req = New-CorporateHarnessRequest $script:endpoint $script:token $method $path
     $cts = $null
     $resp = $null
@@ -1044,18 +1113,27 @@ try {
     $env:PARUX_CORPORATE = "1"; $env:PARUX_DATA_ROOT = $dataRoot; $env:PARUX_LOCALAI_STATE_DIR = $dataRoot
 
     $sampler = Start-Process pwsh -ArgumentList @("-NoProfile", "-File", "`"$samplerPath`"", "-Root", "`"$extract`"", "-Out", "`"$($script:sampOut)`"", "-ConnOut", "`"$connOut`"", "-NetChecks", "`"$netChecks`"", "-Stop", "`"$stopFile`"", "-Cores", $cores) -PassThru -WindowStyle Hidden
-    $t0 = Get-Date
+    Assert-CorporateColdBootstrapAbsent $dataRoot
+    $t0 = Get-Date # Wall clock only for the existing sampler CSV time window.
+    $coldClock = [Diagnostics.Stopwatch]::StartNew()
     $packageLaunchAttempted = $true
     $appProc = Start-Process (Join-Path $app "PaRuX.exe") -PassThru -WorkingDirectory $app
-    $boot = Join-Path $dataRoot "server\bootstrap.json"
-    $deadline = (Get-Date).AddSeconds($StartTimeoutSeconds)
-    while ((Get-Date) -lt $deadline -and -not (Test-Path $boot)) { if ($appProc.HasExited) { throw "App exited early (code $($appProc.ExitCode))." }; Start-Sleep -Milliseconds 300 }
-    if (-not (Test-Path $boot)) { throw "Core did not start." }
-    $b = Get-Content $boot -Raw | ConvertFrom-Json; Set-CorporateHarnessBootstrap $b
-    # wait for the Core to answer
-    for ($i = 0; $i -lt 120; $i++) { try { if ((Api GET "/api/v1/knowledge/search?q=ping").Status -eq 200) { break } } catch {}; Start-Sleep -Milliseconds 500 }
-    $R.cold_start_to_core_s = [math]::Round(((Get-Date) - $t0).TotalSeconds, 1)
-    Say "Core up at $script:endpoint after $($R.cold_start_to_core_s)s"
+    $coldMilliseconds = Wait-CorporateColdCore ($StartTimeoutSeconds * 1000) { $coldClock.ElapsedMilliseconds } {
+        $entry = Get-CorporateColdBootstrapEntry $dataRoot
+        if ($null -eq $entry) {
+            if ($appProc.HasExited) { throw "App exited before producing a fresh Core bootstrap (code $($appProc.ExitCode))." }
+            return $false
+        }
+        try {
+            Set-CorporateHarnessBootstrap (Read-CorporateColdBootstrap $entry)
+        } catch { throw 'Corporate cold start could not confirm the new Core bootstrap.' }
+        return $true
+    } {
+        param($remainingMilliseconds)
+        (Api GET "/api/v1/knowledge/search?q=ping" -timeoutSec ($remainingMilliseconds / 1000.0)).Status
+    } { param($delayMilliseconds) Start-Sleep -Milliseconds $delayMilliseconds }
+    $R.cold_start_to_core_s = [math]::Round($coldMilliseconds / 1000.0, 1)
+    Say "Core readiness observed after $($R.cold_start_to_core_s)s"
     # The engine status endpoints are deliberately NON-loading (polling must not pull idle ONNX models back into RAM),
     # so run one real embedding and one real rerank call first. They load the ONNX runtime and tokenizer and catch
     # missing native DLLs or incompatible model graphs on a clean PC; the status GETs below then report the result.
