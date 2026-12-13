@@ -36,6 +36,7 @@ internal sealed class WorkflowQueueSession(
     private sealed record QueueRequest(string Nonce, string Input);
     private WorkflowQueueAttempt? _submitted;
     private string[]? _confirmedTaskIds;
+    private bool _queueOperationInFlight;
     private bool _checkingStep;
     private readonly object _gate = new();
     private static readonly JsonSerializerOptions WireJson = new(JsonSerializerDefaults.Web)
@@ -49,6 +50,9 @@ internal sealed class WorkflowQueueSession(
         // offered by this review. A check can address only that exact frozen request.
         lock (_gate)
         {
+            // Do not race recovery against the original submission or another
+            // explicit check. A refused overlap neither sends nor consumes a check.
+            if (_queueOperationInFlight) return false;
             if (check)
             {
                 if (!ReferenceEquals(attempt, _submitted) || _confirmedTaskIds is not null) return false;
@@ -58,6 +62,7 @@ internal sealed class WorkflowQueueSession(
                 if (_submitted is not null) return false;
                 _submitted = attempt;
             }
+            _queueOperationInFlight = true;
         }
 
         try
@@ -83,6 +88,10 @@ internal sealed class WorkflowQueueSession(
             or System.IO.IOException or System.Text.Json.JsonException or InvalidOperationException)
         {
             return false; // No request/credential/exception detail is displayed or logged here.
+        }
+        finally
+        {
+            lock (_gate) _queueOperationInFlight = false;
         }
     }
 

@@ -35,6 +35,34 @@ public sealed class WorkflowQueueSessionTests
         Assert.Equal(new[] { false, true }, actions);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Recovery_waits_for_the_original_or_other_check_to_settle(bool checking)
+    {
+        var original = Identity();
+        var attempt = Attempt();
+        var pending = new TaskCompletionSource<WorkflowQueueSession.Receipt?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        int calls = 0;
+        var session = new WorkflowQueueSession(original, () => original, (_, submitted, check, _) =>
+        {
+            Assert.Same(attempt, submitted);
+            calls++;
+            if (check == checking && calls == (checking ? 2 : 1)) return pending.Task;
+            return Task.FromResult(check ? Receipt(submitted) : null);
+        });
+        if (checking) Assert.False(await session.SendAsync(attempt, false, default));
+        Task<bool> waiting = session.SendAsync(attempt, checking, default);
+        Assert.False(waiting.IsCompleted);
+        Assert.False(await session.SendAsync(attempt, true, default));
+        Assert.False(await session.SendAsync(attempt, false, default));
+        Assert.Equal(checking ? 2 : 1, calls);
+        pending.SetResult(null);
+        Assert.False(await waiting);
+        Assert.True(await session.SendAsync(attempt, true, default));
+        Assert.Equal(checking ? 3 : 2, calls);
+    }
+
     [Fact]
     public async Task Passive_check_refuses_replacement_identity_without_dispatch()
     {
