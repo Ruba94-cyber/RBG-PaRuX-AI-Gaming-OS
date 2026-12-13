@@ -55,7 +55,7 @@ public sealed class PrintableStlViewportTests
     }
 
     [Fact]
-    public void Chat_top_ruler_is_a_separate_read_only_interaction()
+    public void Chat_projected_ruler_is_a_separate_read_only_interaction()
     {
         DirectoryInfo? root = new(AppContext.BaseDirectory);
         while (root != null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
@@ -67,12 +67,25 @@ public sealed class PrintableStlViewportTests
         Assert.Contains("pick.IsEnabled = false", view[enter..leave]);
         Assert.Contains("dialog.IsPrimaryButtonEnabled = false", view[enter..leave]);
         Assert.Contains("dialog.IsSecondaryButtonEnabled = false", view[enter..leave]);
-        int pickStart = view.IndexOf("scene.PickTopProjected(", StringComparison.Ordinal);
-        int editStart = view.IndexOf("scene.PickTop(", StringComparison.Ordinal);
-        Assert.True(pickStart >= 0 && editStart > pickStart);
-        Assert.DoesNotContain("ShowPrintableRevisionAsync", view[pickStart..editStart]);
+        int pointerStart = view.IndexOf("image.PointerPressed +=", StringComparison.Ordinal);
+        int moveRuler = view.IndexOf("PlaceRulerPoint(point.X, point.Y);", pointerStart, StringComparison.Ordinal);
+        int pickHole = view.IndexOf("picked = scene.PickTop(", pointerStart, StringComparison.Ordinal);
+        Assert.True(pointerStart >= 0 && moveRuler > pointerStart && pickHole > moveRuler);
+        Assert.Contains("ruler.IsChecked == true && CanMeasureProjection()", view[pointerStart..moveRuler]);
+        Assert.Contains("e.Handled = true;\n                return;", view[moveRuler..pickHole].Replace("\r\n", "\n"));
+        Assert.Contains("pick.IsChecked == true && IsTopView()", view[moveRuler..pickHole]);
+
+        int place = view.IndexOf("void PlaceRulerPoint(", StringComparison.Ordinal);
+        int next = view.IndexOf("void UndoRulerPoint(", place, StringComparison.Ordinal);
+        Assert.True(place >= 0 && next > place);
+        string projected = view[place..next];
+        Assert.Contains("if (!CanSelectRulerPoint()) return;", projected);
+        Assert.Contains("scene.PickOrthographicProjected(axisView", projected);
+        Assert.Contains("rulerSelection = rulerSelection.Add(location);", projected);
+        Assert.DoesNotContain("ShowPrintableRevisionAsync", projected);
+        Assert.Contains("&& CanMeasureProjection() && scope.IsCurrent();", view);
         Assert.Contains("if (!scope.IsCurrent() || ruler.IsChecked == true) return;", view);
-        Assert.Contains("Projected XY only, not a surface measurement.", view);
+        Assert.Contains("Projected {axes} only, not a surface measurement.", view);
     }
 
     [Fact]

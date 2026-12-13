@@ -102,7 +102,7 @@ public sealed class PrintableStlElevationRulerTests
     }
 
     [Fact]
-    public void View_switch_discards_points_and_active_ruler_never_dispatches_an_edit()
+    public void Unrelated_views_discard_points_and_the_contextual_flip_never_dispatches_an_edit()
     {
         const string target = "src/PaRuX.App/Views/ChatView.PrintableViewport.cs";
         DirectoryInfo? root = new(AppContext.BaseDirectory);
@@ -112,12 +112,143 @@ public sealed class PrintableStlElevationRulerTests
         string view = File.ReadAllText(Path.Combine(root.FullName, target));
         Assert.Contains("if (!CanMeasureProjection()) ruler.IsChecked = false;", view);
         Assert.Contains("else if (rulerPlane != axisView)", view);
-        Assert.Contains("rulerPlane = axisView;\n                    rulerSelection = default;", view.Replace("\r\n", "\n"));
+        Assert.Contains("PrintableStlViewport.TryReflectOrthographic(rulerPlane, axisView, out bool vertical)", view);
+        Assert.Contains("rulerSelection = rulerSelection.Reflect(vertical);", view);
+        Assert.Contains("(pan, rulerCursor) = PrintableStlViewport.ReflectRulerFraming(width, height, pan, rulerCursor, vertical);", view);
+        Assert.Contains("resetFraming: ruler.IsChecked != true || axisView != PrintableStlViewport.AxisView.Bottom);", view);
+        Assert.Contains("else\n                    {\n                        rulerSelection = default;", view.Replace("\r\n", "\n"));
+        Assert.Contains("Chat_Printable_FlipRulerView", view);
+        int start = view.IndexOf("flipRulerView.Click +=", StringComparison.Ordinal);
+        int end = view.IndexOf("move.Checked +=", start, StringComparison.Ordinal);
+        string flip = view[start..end];
+        Assert.Contains("closed || !CanSelectRulerPoint()", flip);
+        Assert.Contains("SetView(horizontal, opposite.HasValue ? -89 : 0, resetFraming: false, axis: opposite);", flip);
+        Assert.DoesNotContain("ShowPrintableRevisionAsync", flip);
         Assert.Contains("scene.PickOrthographicProjected(axisView", view);
         Assert.Contains("Projected {axes} only, not a surface measurement.", view);
         Assert.Contains("if (!scope.IsCurrent() || ruler.IsChecked == true) return;", view);
         Assert.Contains("pick.IsChecked == true && IsTopView()", view);
         Assert.Contains("picked = scene.PickTop(", view);
+    }
+
+    [Theory]
+    [InlineData("top", 0.65f)]
+    [InlineData("bottom", 2.5f)]
+    [InlineData("front", 0.65f)]
+    [InlineData("rear", 2.5f)]
+    [InlineData("side", 0.65f)]
+    [InlineData("oppositeside", 2.5f)]
+    public void Opposing_views_keep_an_asymmetric_cable_holders_projected_ruler_and_exact_mesh(string viewName, float zoom)
+    {
+        const int width = 420, height = 288;
+        byte[] mesh = CableHolder(), original = mesh.ToArray();
+        string initialDigest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(mesh));
+        var scene = PrintableStlViewport.Read(mesh);
+        Assert.Equal(new Vector3(36, 24, 8), scene.SizeMm);
+        Assert.Equal(PrintableTopologyObservation.Closed,
+            PrintableStlViewport.ObserveTopology(mesh, initialDigest, initialDigest, out int? shells));
+        Assert.Equal(1, shells);
+
+        PrintableStlViewport.AxisView? from = viewName == "top" ? null
+            : Enum.Parse<PrintableStlViewport.AxisView>(viewName, ignoreCase: true);
+        Assert.True(PrintableStlViewport.TryOppositeOrthographic(from, out var opposite));
+        Assert.NotEqual(from, opposite);
+        Assert.True(PrintableStlViewport.TryReflectOrthographic(from, opposite, out bool vertical));
+        Assert.Equal(viewName is "top" or "bottom", vertical);
+        Assert.True(PrintableStlViewport.TryOppositeOrthographic(opposite, out var back));
+        Assert.Equal(from, back);
+        var pan = new Vector2(11, -7);
+        var cursor = new Vector2(0, height - 1);
+        var (reflectedPan, reflectedCursor) = PrintableStlViewport.ReflectRulerFraming(width, height, pan, cursor, vertical);
+        Assert.Equal(vertical ? new Vector2(11, 7) : new Vector2(-11, -7), reflectedPan);
+        Assert.Equal(vertical ? Vector2.Zero : new Vector2(width - 1, height - 1), reflectedCursor);
+        Assert.Equal((pan, cursor), PrintableStlViewport.ReflectRulerFraming(width, height, reflectedPan, reflectedCursor, vertical));
+        var a = scene.ProjectOrthographic(width, height, zoom, new(3, -2), pan);
+        var b = scene.ProjectOrthographic(width, height, zoom, new(-1, 1), pan);
+        var anchor = new PrintableStlViewport.TopRuler().Add(Pick(from, a, pan));
+        var two = anchor.Add(Pick(from, b, pan));
+        var reflected = two.Reflect(vertical);
+        Assert.Equal(two.Measure(), reflected.Measure());
+        Assert.Equal(two, reflected.Reflect(vertical));
+        Assert.Equal(anchor.Reflect(vertical), reflected.UndoLast());
+        Assert.InRange(reflected.Measure()!.Value.Distance, 4.9999, 5.0001);
+        AssertProjected(reflected.First!.Value, a);
+        AssertProjected(reflected.Second!.Value, b);
+
+        // The visible notch corner stays on an actual rendered edge in both
+        // views, even when large zoom crops the extents. Ruler points are not surface hits.
+        Vector2 corner = viewName switch
+        {
+            "top" => new(4, -2),
+            "bottom" => new(4, 2),
+            "front" => new(4, 4),
+            "rear" => new(-4, 4),
+            "side" => new(-2, 4),
+            _ => new(2, 4)
+        };
+        var firstCorner = scene.ProjectOrthographic(width, height, zoom, corner, pan);
+        var otherCorner = scene.ProjectOrthographic(width, height, zoom,
+            vertical ? new(corner.X, -corner.Y) : new(-corner.X, corner.Y), reflectedPan);
+        AssertInkNear(from, firstCorner, pan);
+        AssertInkNear(opposite, otherCorner, reflectedPan);
+        Assert.Equal(original, mesh);
+        Assert.Equal(initialDigest, Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(mesh)));
+
+        (double X, double Y) Pick(PrintableStlViewport.AxisView? plane, Vector2 target, Vector2 framing) =>
+            scene.PickOrthographicProjected(plane, width, height, zoom, target.X, target.Y, framing)!.Value;
+
+        void AssertProjected((double X, double Y) point, Vector2 oldPixel)
+        {
+            var wanted = vertical ? new Vector2(oldPixel.X, height - oldPixel.Y) : new Vector2(width - oldPixel.X, oldPixel.Y);
+            var pixel = scene.ProjectOrthographic(width, height, zoom, new((float)point.X, (float)point.Y), reflectedPan);
+            Assert.InRange(Vector2.Distance(pixel, wanted), 0, 0.0002f);
+            var picked = Pick(opposite, pixel, reflectedPan);
+            Assert.InRange(Math.Abs(point.X - picked.X), 0, 0.0001);
+            Assert.InRange(Math.Abs(point.Y - picked.Y), 0, 0.0001);
+        }
+
+        void AssertInkNear(PrintableStlViewport.AxisView? plane, Vector2 at, Vector2 framing)
+        {
+            byte[] frame = new byte[width * height * 4];
+            if (plane is { } axis) scene.RenderAxisInto(axis, frame, width, height, zoom, framing);
+            else scene.RenderInto(frame, width, height, 0, 0, zoom, framing);
+            int x = (int)MathF.Round(at.X), y = (int)MathF.Round(at.Y);
+            Assert.Contains(Enumerable.Range(-2, 5).SelectMany(dy => Enumerable.Range(-2, 5)
+                .Select(dx => (X: x + dx, Y: y + dy))), p =>
+                    (uint)p.X < width && (uint)p.Y < height && frame[(p.Y * width + p.X) * 4] != 28);
+        }
+    }
+
+    [Fact]
+    public void Orthographic_reflection_does_not_mix_planes_or_reinterpret_invalid_views()
+    {
+        var front = PrintableStlViewport.AxisView.Front;
+        var side = PrintableStlViewport.AxisView.Side;
+        Assert.False(PrintableStlViewport.TryReflectOrthographic(front, side, out _));
+        Assert.False(PrintableStlViewport.TryReflectOrthographic(front, null, out _));
+        Assert.False(PrintableStlViewport.TryReflectOrthographic(null, null, out _));
+        Assert.False(PrintableStlViewport.TryReflectOrthographic(front, front, out _));
+        Assert.False(PrintableStlViewport.TryOppositeOrthographic((PrintableStlViewport.AxisView)567, out _));
+    }
+
+    private static byte[] CableHolder()
+    {
+        // Closed L-shaped base with a notch for the cable channel.
+        Vector2[] outline = [new(-18, -12), new(18, -12), new(18, -2), new(4, -2), new(4, 12), new(-18, 12)];
+        Vector3[] points = outline.Select(p => new Vector3(p, 0)).Concat(outline.Select(p => new Vector3(p, 8))).ToArray();
+        (int A, int B, int C)[] face = [(0, 1, 2), (0, 2, 3), (0, 3, 5), (3, 4, 5)];
+        var corners = new List<int>();
+        foreach (var (a, b, c) in face)
+        {
+            corners.AddRange([c, b, a]);
+            corners.AddRange([a + 6, b + 6, c + 6]);
+        }
+        for (int a = 0; a < 6; a++)
+        {
+            int b = (a + 1) % 6;
+            corners.AddRange([a, b, b + 6, a, b + 6, a + 6]);
+        }
+        return Stl(points, corners.ToArray());
     }
 
     [Theory]

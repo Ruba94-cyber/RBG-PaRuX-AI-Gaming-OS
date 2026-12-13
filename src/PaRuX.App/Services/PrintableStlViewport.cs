@@ -276,6 +276,11 @@ internal sealed class PrintableStlViewport
 
         internal TopRuler UndoLast() => Second is not null ? new(First: First) : default;
 
+        internal TopRuler Reflect(bool vertical) => new(ReflectPoint(First, vertical), ReflectPoint(Second, vertical));
+
+        private static (double X, double Y)? ReflectPoint((double X, double Y)? point, bool vertical) =>
+            point is { } p ? vertical ? (p.X, -p.Y) : (-p.X, p.Y) : null;
+
         internal (double Distance, double XSpan, double YSpan)? Measure()
         {
             if (First is not { } a || Second is not { } b) return null;
@@ -329,6 +334,43 @@ internal sealed class PrintableStlViewport
         Math.Min(width, height) * 0.67f / _span * Math.Clamp(zoom, 0.65f, 2.5f);
 
     internal enum AxisView { Front, Side, Bottom, Rear, OppositeSide }
+
+    /// <summary>Exact opposite views of one projection, not unrelated coordinate planes.</summary>
+    internal static bool TryOppositeOrthographic(AxisView? current, out AxisView? opposite)
+    {
+        opposite = current switch
+        {
+            null => AxisView.Bottom,
+            AxisView.Bottom => null,
+            AxisView.Front => AxisView.Rear,
+            AxisView.Rear => AxisView.Front,
+            AxisView.Side => AxisView.OppositeSide,
+            AxisView.OppositeSide => AxisView.Side,
+            _ => null
+        };
+        return current is null or AxisView.Bottom or AxisView.Front or AxisView.Rear or AxisView.Side or AxisView.OppositeSide;
+    }
+
+    /// <summary>Front/rear and side/opposite-side mirror the horizontal coordinate;
+    /// top/bottom mirror the vertical coordinate. Keep the hidden depth out.</summary>
+    internal static bool TryReflectOrthographic(AxisView? from, AxisView? to, out bool vertical)
+    {
+        vertical = from is null or AxisView.Bottom;
+        return TryOppositeOrthographic(from, out AxisView? opposite) && to == opposite;
+    }
+
+    internal static (Vector2 Pan, Vector2 Cursor) ReflectRulerFraming(
+        int width, int height, Vector2 pan, Vector2 cursor, bool vertical)
+    {
+        pan = ClampPan(width, height, pan);
+        cursor = MoveRulerCursor(width, height, cursor, default);
+        if (width <= 0 || height <= 0) return default;
+        // Pan follows the continuous projection center. The keyboard cursor
+        // mirrors across addressable pixels (0..size-1), so edge flips are reversible.
+        return vertical
+            ? (new(pan.X, -pan.Y), new(cursor.X, height - 1 - cursor.Y))
+            : (new(-pan.X, pan.Y), new(width - 1 - cursor.X, cursor.Y));
+    }
 
     internal void RenderInto(byte[] frame, int width, int height, float yaw, float pitch, float zoom, Vector2 pan = default)
         => RenderWithSpan(frame, width, height, yaw, pitch, zoom, pan, _span);

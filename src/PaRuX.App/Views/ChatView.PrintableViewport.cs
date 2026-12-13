@@ -104,6 +104,15 @@ public sealed partial class ChatView
             Visibility = Visibility.Collapsed
         };
         AutomationProperties.SetAutomationId(undoRulerPoint, "Chat_Printable_UndoRulerPoint");
+        var flipRulerView = new Button
+        {
+            Content = T("Flip view, keep ruler points", "Capovolgi la vista e mantieni i punti"),
+            Visibility = Visibility.Collapsed
+        };
+        AutomationProperties.SetAutomationId(flipRulerView, "Chat_Printable_FlipRulerView");
+        AutomationProperties.SetHelpText(flipRulerView, T(
+            "Show the opposite side of the same plane. Ruler points stay projected, not attached to the surface.",
+            "Mostra il lato opposto dello stesso piano. I punti restano proiettati, non ancorati alla superficie."));
         var measurement = new TextBlock { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
         AutomationProperties.SetAutomationId(measurement, "Chat_Printable_XYRuler_Result");
         var move = new Microsoft.UI.Xaml.Controls.Primitives.ToggleButton { Content = T("Move view", "Sposta vista") };
@@ -125,6 +134,7 @@ public sealed partial class ChatView
         content.Children.Add(ruler);
         content.Children.Add(rulerCursorButton);
         content.Children.Add(undoRulerPoint);
+        content.Children.Add(flipRulerView);
         content.Children.Add(measurement);
         content.Children.Add(yaw);
         content.Children.Add(pitch);
@@ -219,7 +229,8 @@ public sealed partial class ChatView
         pitch.ValueChanged += (_, _) => RotationChanged();
         zoom.ValueChanged += (_, _) => Invalidate();
         reset.Click += (_, _) => SetView(35, 55);
-        top.Click += (_, _) => SetView(0, 0);
+        top.Click += (_, _) => SetView(0, 0,
+            resetFraming: ruler.IsChecked != true || axisView != PrintableStlViewport.AxisView.Bottom);
         front.Click += (_, _) => SetView(0, -89, resetFraming: false, axis: PrintableStlViewport.AxisView.Front);
         rear.Click += (_, _) => SetView(180, -89, resetFraming: false, axis: PrintableStlViewport.AxisView.Rear);
         side.Click += (_, _) => SetView(-90, -89, resetFraming: false, axis: PrintableStlViewport.AxisView.Side);
@@ -250,6 +261,7 @@ public sealed partial class ChatView
             rulerCursor = new(width / 2f, height / 2f);
             rulerCursorButton.Visibility = Visibility.Visible;
             undoRulerPoint.Visibility = Visibility.Visible;
+            flipRulerView.Visibility = Visibility.Visible;
             rulerCursorButton.IsEnabled = true;
             dialog.IsPrimaryButtonEnabled = false;
             dialog.IsSecondaryButtonEnabled = false;
@@ -262,6 +274,8 @@ public sealed partial class ChatView
             showRulerCursor = false;
             rulerCursorButton.Visibility = Visibility.Collapsed;
             undoRulerPoint.Visibility = Visibility.Collapsed;
+            flipRulerView.Visibility = Visibility.Collapsed;
+            flipRulerView.IsEnabled = false;
             undoRulerPoint.IsEnabled = false;
             measurement.Visibility = Visibility.Collapsed;
             pick.IsEnabled = canEdit;
@@ -302,10 +316,24 @@ public sealed partial class ChatView
         };
         rulerCursorButton.Click += (_, _) => PlaceRulerPoint(rulerCursor.X, rulerCursor.Y);
         undoRulerPoint.Click += (_, _) => UndoRulerPoint();
+        flipRulerView.Click += (_, _) =>
+        {
+            if (closed || !CanSelectRulerPoint()
+                || !PrintableStlViewport.TryOppositeOrthographic(axisView, out var opposite)) return;
+            double horizontal = opposite switch
+            {
+                PrintableStlViewport.AxisView.Rear => 180,
+                PrintableStlViewport.AxisView.Side => -90,
+                PrintableStlViewport.AxisView.OppositeSide => 90,
+                _ => 0
+            };
+            SetView(horizontal, opposite.HasValue ? -89 : 0, resetFraming: false, axis: opposite);
+        };
         move.Checked += (_, _) =>
         {
             rulerCursorButton.IsEnabled = false;
             undoRulerPoint.IsEnabled = false;
+            flipRulerView.IsEnabled = false;
             if (pick.IsChecked == true)
                 selection.Text = T("Turn off Move view to pick a hole center.", "Disattiva Sposta vista per scegliere il centro del foro.");
             if (ruler.IsChecked == true)
@@ -481,7 +509,9 @@ public sealed partial class ChatView
 
         void ShowMeasurement()
         {
-            undoRulerPoint.IsEnabled = CanSelectRulerPoint() && rulerSelection.First is not null;
+            bool canSelect = CanSelectRulerPoint();
+            undoRulerPoint.IsEnabled = canSelect && rulerSelection.First is not null;
+            flipRulerView.IsEnabled = canSelect;
             string axes = axisView switch
             {
                 PrintableStlViewport.AxisView.Front or PrintableStlViewport.AxisView.Rear => "XZ",
@@ -525,9 +555,17 @@ public sealed partial class ChatView
                 if (!CanMeasureProjection()) ruler.IsChecked = false;
                 else if (rulerPlane != axisView)
                 {
+                    if (PrintableStlViewport.TryReflectOrthographic(rulerPlane, axisView, out bool vertical))
+                    {
+                        rulerSelection = rulerSelection.Reflect(vertical);
+                        (pan, rulerCursor) = PrintableStlViewport.ReflectRulerFraming(width, height, pan, rulerCursor, vertical);
+                    }
+                    else
+                    {
+                        rulerSelection = default;
+                        rulerCursor = new(width / 2f, height / 2f);
+                    }
                     rulerPlane = axisView;
-                    rulerSelection = default;
-                    rulerCursor = new(width / 2f, height / 2f);
                     ShowMeasurement();
                 }
             }
