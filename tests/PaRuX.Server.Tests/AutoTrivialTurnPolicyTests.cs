@@ -63,6 +63,40 @@ public sealed class AutoTrivialTurnPolicyTests
         Assert.Equal("mid.gguf", Pick("hi", "standard", AutoIntelligenceProfile.Balanced, tiny, mid, big));
     }
 
+    [Theory]
+    [InlineData(0L, AutoIntelligenceProfile.Balanced)]
+    [InlineData(-1L, AutoIntelligenceProfile.Responsive)]
+    public void Unobserved_bytes_do_not_release_the_fast_load_cap(long unobserved, string profile)
+    {
+        CandidateEvidenceDto small = Model("small.gguf", 0.60, 3, false);
+        CandidateEvidenceDto large = Model("large.gguf", 0.95, 18, false);
+        CandidateEvidenceDto unreadable = Model("unreadable.gguf", 0.85, unobserved, false);
+
+        Assert.Equal("small.gguf", Pick("hello", "standard", profile, small, unreadable, large));
+        Assert.Same(small, Assert.Single(AutoTrivialTurnPolicy.Narrow(
+            new[] { large, unreadable, small }, "hello", "standard", profile)));
+    }
+
+    [Fact]
+    public void Size_evidence_does_not_override_an_adequate_model_already_loaded()
+    {
+        CandidateEvidenceDto small = Model("small.gguf", 0.60, 3, false);
+        CandidateEvidenceDto loaded = Model("resident.gguf", 0.80, 0, true);
+        Assert.Equal("resident.gguf", Pick("hello", "standard", AutoIntelligenceProfile.Balanced, small, loaded));
+    }
+
+    [Fact]
+    public void Missing_all_size_evidence_retains_capable_alternatives()
+    {
+        CandidateEvidenceDto first = Model("first.gguf", 0.80, 0, false);
+        CandidateEvidenceDto better = Model("better.gguf", 0.95, -1, false);
+        var candidates = new[] { first, better };
+
+        Assert.Equal(candidates, AutoTrivialTurnPolicy.Narrow(
+            candidates, "hello", "standard", AutoIntelligenceProfile.Balanced));
+        Assert.Equal("better.gguf", Pick("hello", "standard", AutoIntelligenceProfile.Balanced, candidates));
+    }
+
     [Fact]
     public void Max_intelligence_profile_is_never_narrowed()
     {

@@ -47,9 +47,12 @@ public static class AutoTrivialTurnPolicy
         List<CandidateEvidenceDto> loaded = adequate.Where(c => c.IsCurrentlyLoaded).ToList();
         if (loaded.Count > 0) return loaded;
 
-        long smallest = adequate.Min(c => c.SizeBytes);
-        if (smallest <= 0) return adequate;
-        return adequate.Where(c => c.SizeBytes <= smallest * FastLoadSizeSlack).ToList();
+        // An unreadable or empty file is not independent size evidence. It
+        // cannot disable the relative fast-load cap for the rest of the pool.
+        List<CandidateEvidenceDto> observed = adequate.Where(c => c.SizeBytes > 0).ToList();
+        if (observed.Count == 0) return adequate;
+        long smallest = observed.Min(c => c.SizeBytes);
+        return observed.Where(c => c.SizeBytes <= smallest * FastLoadSizeSlack).ToList();
     }
 
     private static double Quality(CandidateEvidenceDto c) => c.IntelligenceScore ?? c.CapabilityScore ?? 0;
