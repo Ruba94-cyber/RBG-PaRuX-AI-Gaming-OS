@@ -251,6 +251,29 @@ public static class ConsoleTvRegistry
         return SetSelected(list, ConsoleMonitorIdentity.IdOf(primary), true);
     }
 
+    /// <summary>Owner action only: a complete read must identify exactly one reported primary without alias or identity collisions.</summary>
+    public static List<ConsoleTvEntry>? SelectObservedPrimary(IEnumerable<ConsoleTvEntry?>? history,
+        GamingDisplaySnapshotDto? snapshot, DateTime nowUtc)
+    {
+        if (snapshot is not { Supported: true, InventoryIncomplete: false, Displays: { } displays } ||
+            displays.Any(d => d is null))
+            return null;
+
+        var primaryRows = displays.Where(d => d.Primary).Take(2).ToArray();
+        if (primaryRows.Length != 1 || primaryRows[0] is not { Width: > 0, Height: > 0 } primary ||
+            !ConsoleDisplaySelectionPolicy.ValidDisplayId(primary.DisplayId))
+            return null;
+
+        string identity = ConsoleMonitorIdentity.IdOf(primary);
+        if (displays.Count(d => string.Equals(d.DisplayId, primary.DisplayId, StringComparison.OrdinalIgnoreCase)) != 1 ||
+            displays.Count(d => string.Equals(ConsoleMonitorIdentity.IdOf(d), identity, StringComparison.OrdinalIgnoreCase)) != 1)
+            return null;
+
+        var selected = SetSelected(RecordSeen(history, snapshot, nowUtc), identity, true);
+        return selected.Any(t => t.Selected && string.Equals(t.StableId, identity, StringComparison.OrdinalIgnoreCase))
+            ? selected : null;
+    }
+
     public static GamingDisplayModeDto? PrimaryOf(GamingDisplaySnapshotDto? snapshot) =>
         snapshot is { Supported: true }
             ? snapshot.Displays.Where(d => d.Width > 0 && d.Height > 0 && ConsoleDisplaySelectionPolicy.ValidDisplayId(d.DisplayId))

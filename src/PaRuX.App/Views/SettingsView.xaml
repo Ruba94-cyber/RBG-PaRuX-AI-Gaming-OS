@@ -1293,7 +1293,7 @@
                             <Button x:Name="ConsoleDisplaysRefresh" Content="Detect connected displays" loc:Loc.ItContent="Rileva gli schermi collegati"
                                 AutomationProperties.AutomationId="Settings_ConsoleDisplays_Refresh_Button"
                                 Click="ConsoleDisplaysRefresh_Click" />
-                            <Button x:Name="ConsoleDisplaysUseCurrent" Content="Use the current monitor as TV" loc:Loc.ItContent="Usa il monitor attuale come TV"
+                            <Button x:Name="ConsoleDisplaysUseCurrent" Content="Use the primary monitor as TV" loc:Loc.ItContent="Usa il monitor principale come TV"
                                 AutomationProperties.AutomationId="Settings_ConsoleDisplays_Auto_Button"
                                 Click="ConsoleDisplaysUseCurrent_Click" />
                             <Button x:Name="ConsoleDisplaysClear" Content="Clear TV choice" loc:Loc.ItContent="Azzera la scelta TV"

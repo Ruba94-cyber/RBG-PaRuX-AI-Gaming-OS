@@ -91,6 +91,7 @@ namespace PaRuX.Views
             Unloaded += (_, _) =>
             {
                 _backupRestoreViewRevision++;
+                _consoleCurrentMonitorRevision++;
                 UnsubscribeFromTvConnectionObservation();
                 ResetVoicePreview();
                 _sttVerification?.Cancel();
@@ -333,6 +334,8 @@ namespace PaRuX.Views
         {
             if (!_categoryButtons.ContainsKey(category)) return;
             if (_selectedSettingsCategory == "Media Generation" && category != "Media Generation") ResetVoicePreview();
+            if (_selectedSettingsCategory == "Gaming & AI Sharing" && category != _selectedSettingsCategory)
+                _consoleCurrentMonitorRevision++;
             _selectedSettingsCategory = category;
 
             if (SettingsCompactCategoryPicker != null)

@@ -22,6 +22,7 @@ public sealed partial class SettingsView
     private bool _syncingOwnedGameRouteSwitch;
     private bool _consoleTvSettingsInitialized;
     private int _consoleDisplayRefreshVersion;
+    private int _consoleCurrentMonitorRevision;
     private int _consolePowerRefreshVersion;
     private int _gameBarStatusVersion;
     private readonly SemaphoreSlim _gameBarReadbackGate = new(1, 1);
@@ -247,28 +248,43 @@ public sealed partial class SettingsView
             settings.ConsoleStartOnTvConnection, settings.ConsoleTvs, _tvConnectionReadinessSnapshot, TvT);
     }
 
-    /// <summary>"Use the current monitor as TV": the primary connected monitor is remembered and selected. Nothing in Windows changes.</summary>
+    /// <summary>"Use the primary monitor as TV": the primary connected monitor is remembered and selected. Nothing in Windows changes.</summary>
     private async void ConsoleDisplaysUseCurrent_Click(object sender, RoutedEventArgs e)
     {
-        GamingDisplaySnapshotDto? snapshot = _lastConsoleDisplaySnapshot is { Supported: true, InventoryIncomplete: false }
-            ? _lastConsoleDisplaySnapshot
-            : await GamingCoreTopologyProvider.Provider.ReadAsync(default);
-        if (snapshot is not { Supported: true, InventoryIncomplete: false })
+        int revision = ++_consoleCurrentMonitorRevision;
+        GamingDisplaySnapshotDto? snapshot;
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            snapshot = await GamingCoreTopologyProvider.Provider.ReadAsync(timeout.Token).WaitAsync(timeout.Token);
+            if (timeout.IsCancellationRequested) snapshot = null;
+        }
+        catch (Exception)
+        {
+            snapshot = null;
+        }
+        if (revision != _consoleCurrentMonitorRevision) return;
+
+        var data = SettingsStore.Current.Data;
+        var selected = ConsoleTvRegistry.SelectObservedPrimary(data.ConsoleTvs, snapshot, DateTime.UtcNow);
+        if (selected is null)
         {
             ConsoleDisplaysStatus.Text = TvT(
-                "The display list is unavailable or incomplete, so the current monitor could not be identified. Nothing was changed.",
-                "L’elenco schermi non è disponibile o è incompleto: il monitor attuale non è stato identificato. Nessuna modifica.");
+                "The primary display selection could not be confirmed. No TV choice was changed.",
+                "Impossibile confermare la scelta dello schermo principale. Nessuna TV scelta è stata modificata.");
             return;
         }
+
         _lastConsoleDisplaySnapshot = snapshot;
-        var data = SettingsStore.Current.Data;
-        data.ConsoleTvs = ConsoleTvRegistry.SelectCurrentMonitor(data.ConsoleTvs, snapshot, DateTime.UtcNow);
+        _tvConnectionReadinessSnapshot = snapshot;
+        data.ConsoleTvs = selected;
         ApplyConsoleTvSelection(snapshot);
     }
 
     /// <summary>Deselects every TV: Console then opens on the current screen again.</summary>
     private void ConsoleDisplaysClear_Click(object sender, RoutedEventArgs e)
     {
+        _consoleCurrentMonitorRevision++;
         var data = SettingsStore.Current.Data;
         data.ConsoleTvs = ConsoleTvRegistry.Sanitize(data.ConsoleTvs).Select(t => { t.Selected = false; return t; }).ToList();
         ApplyConsoleTvSelection(_lastConsoleDisplaySnapshot);
@@ -296,7 +312,7 @@ public sealed partial class SettingsView
             "Choose which monitors are TVs, among the ones connected now and the ones PaRuX has seen before (kept even when unplugged). You can choose several. Each monitor is recognised by its own identity, so a TV is found again on any port. Console always starts, with or without a TV; the TV list only decides where it opens and whether PaRuX starts in TV mode. PaRuX moves its own window only and never changes Windows display settings.",
             "Scegli quali monitor sono TV, tra quelli collegati adesso e quelli già visti da PaRuX (conservati anche se scollegati). Puoi sceglierne più di uno. Ogni monitor è riconosciuto dalla sua identità, quindi una TV viene ritrovata su qualsiasi porta. La Console parte sempre, con o senza TV; l'elenco TV decide solo dove si apre e se PaRuX parte in modalità TV. PaRuX sposta soltanto la propria finestra e non cambia mai le impostazioni schermo di Windows.");
         ConsoleDisplaysRefresh.Content = TvT("Detect connected displays", "Rileva schermi collegati");
-        ConsoleDisplaysUseCurrent.Content = TvT("Use the current monitor as TV", "Usa il monitor attuale come TV");
+        ConsoleDisplaysUseCurrent.Content = TvT("Use the primary monitor as TV", "Usa il monitor principale come TV");
         ConsoleDisplaysClear.Content = TvT("Clear TV choice", "Azzera la scelta TV");
         ConsoleRouteOwnedGamesSwitch.Header = TvT(
             "Prefer selected TV for directly launched windowed games (never force fullscreen or third-party launchers)",
@@ -341,8 +357,10 @@ public sealed partial class SettingsView
         _consoleTvSettingsInitialized = true;
         _ = RefreshGameBarReadbackAsync();
         _ = RefreshConsolePowerPlansAsync();
+        _consoleCurrentMonitorRevision++;
         int version = ++_consoleDisplayRefreshVersion;
         ConsoleDisplaysRefresh.IsEnabled = false;
+        ConsoleDisplaysUseCurrent.IsEnabled = false;
         _tvConnectionReadinessSnapshot = null;
         RenderTvConnectionReadiness();
         ConsoleDisplaysStatus.Text = TvT("Detecting connected screens…", "Rilevamento schermi collegati…");
@@ -386,6 +404,7 @@ public sealed partial class SettingsView
             if (version == _consoleDisplayRefreshVersion)
             {
                 ConsoleDisplaysRefresh.IsEnabled = true;
+                ConsoleDisplaysUseCurrent.IsEnabled = true;
                 RenderTvConnectionReadiness();
             }
         }
@@ -496,6 +515,7 @@ public sealed partial class SettingsView
                 bool wantTv = chosen == ConsoleDisplaySelectionPolicy.TvRole;
                 var data = SettingsStore.Current.Data;
                 if (data.ConsoleTvs.FirstOrDefault(t => string.Equals(t.StableId, stableId, StringComparison.OrdinalIgnoreCase))?.Selected == wantTv) return;
+                _consoleCurrentMonitorRevision++;
                 data.ConsoleTvs = ConsoleTvRegistry.SetSelected(data.ConsoleTvs, stableId, wantTv);
                 // Retire migration before yielding so a pending passive refresh cannot undo an explicit opt-out.
                 data.ConsoleTvsMigrated = true;
@@ -509,6 +529,7 @@ public sealed partial class SettingsView
             forget.Click += (_, _) =>
             {
                 var data = SettingsStore.Current.Data;
+                _consoleCurrentMonitorRevision++;
                 data.ConsoleTvs = ConsoleTvRegistry.Forget(data.ConsoleTvs, stableId);
                 ApplyConsoleTvSelection(_lastConsoleDisplaySnapshot);
             };
