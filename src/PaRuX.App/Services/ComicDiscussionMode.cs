@@ -52,7 +52,7 @@ internal sealed class ComicDiscussionMode(Conversation owner, ChatMessage draftM
 
 internal static class ComicPreviousDraft
 {
-    internal static ComicStoryDraft? Resolve(Conversation owner, ChatMessage current)
+    internal static ComicStoryDraft? Resolve(Conversation owner, ChatMessage current, bool requireUnchangedPinEvent = false)
     {
         if (owner.IsIncognito || !IsOwnedDraft(owner, current)
             || current.MessageId is not { } currentId || !LocalStoryboardRenderArchive.IsCanonicalId(currentId)
@@ -69,6 +69,10 @@ internal static class ComicPreviousDraft
             ChatMessage message = owner.Messages[i];
             if (message.MessageId == currentId) currentMatches++;
             if (message.MessageId == previousId) previousMatches++;
+            if (requireUnchangedPinEvent && prior is null && message.Role == "user"
+                && message.CharacterReferenceAction is ChatCharacterReferencePolicy.Pin or ChatCharacterReferencePolicy.Clear
+                && ChatCharacterReferencePolicy.IsOwnedBy(owner, message))
+                return null;
             if (!IsOwnedDraft(owner, message)) continue;
             if (!sawCurrent)
             {
@@ -86,6 +90,25 @@ internal static class ComicPreviousDraft
             return null;
 
         return previous with { Panels = previous.Panels.ToArray() };
+    }
+
+    internal static ComicStoryDraft? RestorePanelField(ComicStoryDraft? current, ComicStoryDraft? previous,
+        int number, ComicPanelField field)
+    {
+        if (current is not { Panels: { } latest } || previous is not { Panels: { } prior }
+            || field is not (ComicPanelField.Caption or ComicPanelField.ImagePrompt)
+            || latest.Length != prior.Length || number < 1 || number > latest.Length
+            || !current.IsValid(latest.Length) || !previous.IsValid(prior.Length)
+            || current.Title != previous.Title || current.Narrative != previous.Narrative
+            || current.Continuity != previous.Continuity) return null;
+
+        // A single changed slot is the only supported editorial shape here.
+        // Do not guess panel identity after moves, insertion, removal, or swaps.
+        for (int i = 0; i < latest.Length; i++)
+            if (i != number - 1 && latest[i] != prior[i]) return null;
+
+        var old = prior[number - 1];
+        return current.EditPanel(number, field, field == ComicPanelField.Caption ? old.Caption : old.ImagePrompt);
     }
 
     private static bool IsOwnedDraft(Conversation owner, ChatMessage candidate) =>

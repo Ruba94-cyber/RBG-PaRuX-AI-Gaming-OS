@@ -6,7 +6,7 @@ using PaRuX.Contracts;
 
 namespace PaRuX.Services;
 
-internal sealed record ComicStoryCommand(string Text, int Count, bool Discuss, bool Valid, bool ReviseEnding = false, ComicPanelField EditPanelField = ComicPanelField.None, bool ReviseNarrative = false, int? MovePanelTo = null, bool RemovePanel = false, bool AppendPanel = false, string? AppendImagePrompt = null, ComicPanelRevision? PanelRevision = null, int? DiscussPanel = null, bool RestorePreviousDraft = false, bool RenameTitle = false, bool EditContinuity = false, int? InsertAfter = null, bool ReplaceNarrative = false, int? SwapPanelWith = null, int? InsertBefore = null, int? CopyCaptionTo = null, bool SwapOnlyImagePrompts = false)
+internal sealed record ComicStoryCommand(string Text, int Count, bool Discuss, bool Valid, bool ReviseEnding = false, ComicPanelField EditPanelField = ComicPanelField.None, bool ReviseNarrative = false, int? MovePanelTo = null, bool RemovePanel = false, bool AppendPanel = false, string? AppendImagePrompt = null, ComicPanelRevision? PanelRevision = null, int? DiscussPanel = null, bool RestorePreviousDraft = false, bool RenameTitle = false, bool EditContinuity = false, int? InsertAfter = null, bool ReplaceNarrative = false, int? SwapPanelWith = null, int? InsertBefore = null, int? CopyCaptionTo = null, bool SwapOnlyImagePrompts = false, bool RestorePanelFieldFromPrevious = false)
 {
     internal bool RevisesText => ReviseEnding || ReviseNarrative || PanelRevision is not null;
     internal bool EditsPanels => EditPanelField != ComicPanelField.None || MovePanelTo.HasValue || SwapPanelWith.HasValue || CopyCaptionTo.HasValue || RemovePanel || AppendPanel;
@@ -94,9 +94,35 @@ internal static class ComicStoryChat
             AppendPanel: true, AppendImagePrompt: prompt, InsertAfter: after, InsertBefore: before);
     }
 
+    internal static ComicStoryCommand? ParsePreviousPanelField(string text)
+    {
+        text = text.Trim();
+        foreach (var (prefix, field) in new[]
+        {
+            ("Restore the previous caption for comic panel", ComicPanelField.Caption),
+            ("Restore the previous image description for comic panel", ComicPanelField.ImagePrompt),
+            ("Ripristina la didascalia precedente della vignetta", ComicPanelField.Caption),
+            ("Ripristina la descrizione precedente della vignetta", ComicPanelField.ImagePrompt)
+        })
+        {
+            if (!text.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
+            var suffix = text.AsSpan(prefix.Length);
+            if (!suffix.IsEmpty && suffix[0] is not (' ' or ':' or '.')) continue;
+            if (!suffix.IsEmpty && suffix[^1] == '.') suffix = suffix[..^1];
+            int number = 0;
+            bool valid = suffix.Length is 2 or 3 && suffix[0] == ' ' && suffix[1] is >= '1' and <= '9'
+                && (suffix.Length == 2 || suffix[2] is >= '0' and <= '9')
+                && int.TryParse(suffix[1..], NumberStyles.None, CultureInfo.InvariantCulture, out number)
+                && number <= ComicStoryDraft.MaximumPanels;
+            return new(string.Empty, number, false, valid, EditPanelField: field, RestorePanelFieldFromPrevious: true);
+        }
+        return null;
+    }
+
     internal static ComicStoryCommand? Parse(string text)
     {
         text = text.Trim();
+        if (ParsePreviousPanelField(text) is { } restoreField) return restoreField;
         string exact = text.EndsWith('.') ? text[..^1] : text;
         if (exact.Equals("Restore the previous comic draft", StringComparison.OrdinalIgnoreCase)
             || exact.Equals("Ripristina la bozza precedente del fumetto", StringComparison.OrdinalIgnoreCase))

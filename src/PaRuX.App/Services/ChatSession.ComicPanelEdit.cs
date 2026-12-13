@@ -147,11 +147,15 @@ public sealed partial class ChatSession
         int? moveTo = command.MovePanelTo;
         int? swapWith = command.SwapPanelWith;
         int? copyCaptionTo = command.CopyCaptionTo;
+        bool restorePanelField = command.RestorePanelFieldFromPrevious;
         if (IsBusy || _characterIntake || GamingManager.Current.IsActive) return false;
         bool DiscussionMatches() => discussionMode is null ? _comicDiscussion is null : MatchesComicDiscussion(discussionMode);
         if (owner.IsIncognito || incompatibleInput || !command.Valid || !DiscussionMatches())
         {
-            if (expectedDraft is null) RecordStoryNotice(command.ReplaceNarrative
+            if (expectedDraft is null) RecordStoryNotice(restorePanelField
+                ? T("In a saved chat, use “Restore the previous caption for comic panel 2” or ask for its previous image description, without attachments or a skill.",
+                    "In una chat salvata, usa «Ripristina la didascalia precedente della vignetta 2» oppure chiedi la descrizione precedente, senza allegati o skill.")
+                : command.ReplaceNarrative
                 ? T("In a saved chat, use “Replace the comic story text: Your new story” without attachments or a skill.",
                     "In una chat salvata, usa «Sostituisci il racconto del fumetto: Il tuo nuovo racconto» senza allegati o skill.")
                 : command.EditContinuity
@@ -195,7 +199,14 @@ public sealed partial class ChatSession
         ComicStoryDraft? draft = parent?.ComicStory;
         string? parentId = parent?.MessageId;
         if (expectedDraft is not null && !expectedDraft.Matches(owner, parent, pin, pinId, digest)) return false;
-        ComicStoryDraft? updated = command.ReplaceNarrative ? draft?.EditStoryText(ComicStoryTextField.Narrative, command.Text)
+        string? precedingId = restorePanelField ? parent?.CharacterStoryPromptEditId : null;
+        ComicStoryDraft? restoreCurrent = restorePanelField && draft is { Panels: { } currentPanels } && draft.IsValid(currentPanels.Length)
+            ? ComicStoryChat.CaptureRequestDraft(draft) : null;
+        ComicStoryDraft? restorePrevious = restorePanelField && parent is not null
+            ? ComicPreviousDraft.Resolve(owner, parent, requireUnchangedPinEvent: true) : null;
+        ComicStoryDraft? updated = restorePanelField
+            ? ComicPreviousDraft.RestorePanelField(restoreCurrent, restorePrevious, command.Count, command.EditPanelField)
+            : command.ReplaceNarrative ? draft?.EditStoryText(ComicStoryTextField.Narrative, command.Text)
             : command.EditContinuity ? draft?.EditStoryText(ComicStoryTextField.Continuity, command.Text)
             : command.RenameTitle ? draft?.EditStoryText(ComicStoryTextField.Title, command.Text)
             : command.InsertBefore is { } beforeAnchor ? draft?.InsertPanelBefore(beforeAnchor, command.Text, command.AppendImagePrompt)
@@ -217,7 +228,10 @@ public sealed partial class ChatSession
             || parent.CharacterStoryLifecycleParentId != pinId || parent.CharacterReferenceDigest != digest
             || updated is null)
         {
-            if (expectedDraft is null) RecordStoryNotice(command.ReplaceNarrative
+            if (expectedDraft is null) RecordStoryNotice(restorePanelField
+                ? T("The matching previous text for that panel could not be verified. No draft or image was changed.",
+                    "Non è stato possibile verificare il testo precedente di quella vignetta. Nessuna bozza o immagine è cambiata.")
+                : command.ReplaceNarrative
                 ? T("The story text could not be replaced in the current draft. Nothing changed.",
                     "Il testo del racconto non può essere sostituito nella bozza corrente. Nessuna modifica effettuata.")
                 : command.EditContinuity
@@ -253,7 +267,13 @@ public sealed partial class ChatSession
 
         bool caption = command.EditPanelField == ComicPanelField.Caption;
         string label = caption ? T("caption", "didascalia") : T("image description", "descrizione dell’immagine");
-        string notice = command.ReplaceNarrative
+        string notice = restorePanelField
+            ? (caption
+                ? T($"Restored only the previous caption for panel {command.Count}. Other text, history and images were kept.",
+                    $"Ripristinata solo la didascalia precedente della vignetta {command.Count}. Gli altri testi, la cronologia e le immagini sono rimasti invariati.")
+                : T($"Restored only the previous image description for panel {command.Count}. Other text, history and images were kept.",
+                    $"Ripristinata solo la descrizione precedente della vignetta {command.Count}. Gli altri testi, la cronologia e le immagini sono rimasti invariati."))
+            : command.ReplaceNarrative
             ? T("Replaced only the story text. The previous draft and images were kept. The panels may no longer fit the story.",
                 "È cambiato solo il testo del racconto. La bozza precedente e le immagini sono rimaste invariate. Le vignette potrebbero non corrispondere al racconto.")
             : command.EditContinuity
@@ -293,7 +313,13 @@ public sealed partial class ChatSession
             $"Modificata solo la {label} della vignetta {command.Count}. La bozza precedente e le eventuali immagini sono rimaste invariate. Nessuna immagine è stata generata o modificata.");
         var request = new ChatMessage
         {
-            Role = "user", Content = command.ReplaceNarrative
+            Role = "user", Content = restorePanelField
+                ? (caption
+                    ? T($"Restore the previous caption for comic panel {command.Count}.",
+                        $"Ripristina la didascalia precedente della vignetta {command.Count}.")
+                    : T($"Restore the previous image description for comic panel {command.Count}.",
+                        $"Ripristina la descrizione precedente della vignetta {command.Count}."))
+                : command.ReplaceNarrative
                 ? T("Replace the comic story text: ", "Sostituisci il racconto del fumetto: ") + command.Text
                 : command.EditContinuity
                 ? T("Change comic continuity: ", "Cambia la continuità del fumetto: ") + command.Text
@@ -340,6 +366,10 @@ public sealed partial class ChatSession
                 || !DiscussionMatches() || !ReferenceEquals(parent, LatestComicDraft(owner))
                 || (expectedDraft is not null && !expectedDraft.Matches(owner, parent, pin, currentImage?.Id, currentDigest))
                 || parent.MessageId != parentId || !ReferenceEquals(parent.ComicStory, draft)
+                || (restorePanelField && (parent.CharacterStoryPromptEditId != precedingId
+                    || !ComicStoryChat.MatchesRequestDraft(parent.ComicStory, restoreCurrent)
+                    || !ComicStoryChat.MatchesRequestDraft(
+                        ComicPreviousDraft.Resolve(owner, parent, requireUnchangedPinEvent: true), restorePrevious)))
                 || ((moveTo.HasValue || swapWith.HasValue || copyCaptionTo.HasValue || command.RemovePanel || command.AppendPanel || command.RenameTitle || command.EditContinuity
                     || command.ReplaceNarrative || pairedImagePrompt is not null)
                     && owner.Messages.Count(message => message.MessageId == parentId) != 1)
