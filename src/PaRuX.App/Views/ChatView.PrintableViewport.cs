@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Globalization;
 using System.Linq;
 using System.Numerics;
 using System.Security.Cryptography;
@@ -27,9 +28,10 @@ public sealed partial class ChatView
         string actualSha;
         PrintableTopologyObservation topology;
         int? closedSurfaceShells;
+        byte[]? gapSource;
         try
         {
-            (scene, actualSha, topology, closedSurfaceShells) = await Task.Run(
+            (scene, actualSha, topology, closedSurfaceShells, gapSource) = await Task.Run(
                 () => ReadGeneratedViewport(scope.SourcePath, scope.SourceReceipt, scope.Token), scope.Token);
         }
         catch (OperationCanceledException) when (scope.Token.IsCancellationRequested) { return; }
@@ -146,6 +148,7 @@ public sealed partial class ChatView
                 "Trascina per ruotare oppure attiva Sposta vista. L’originale non cambia."),
             TextWrapping = TextWrapping.Wrap
         });
+        bool closed = false;
         if (canEdit)
         {
             string tolerance = PrintableStlViewport.BedToleranceMm.ToString("0.00");
@@ -184,6 +187,8 @@ public sealed partial class ChatView
             };
             AutomationProperties.SetAutomationId(topologyMeasure, "Chat_Printable_TopologyObservation");
             content.Children.Add(topologyMeasure);
+            if (gapSource is not null)
+                content.Children.Add(BuildPrintableGapReview(scene, gapSource, () => !closed && scope.IsCurrent(), scope.Token));
         }
         else
         {
@@ -211,7 +216,7 @@ public sealed partial class ChatView
             DefaultButton = ContentDialogButton.Close
         };
 
-        bool pending = false, closed = false;
+        bool pending = false;
         uint? pointerId = null;
         Vector2? picked = null;
         PrintableStlViewport.TopRuler rulerSelection = default;
@@ -712,8 +717,69 @@ public sealed partial class ChatView
         }
     }
 
+    private static StackPanel BuildPrintableGapReview(PrintableStlViewport scene, byte[] heldBytes,
+        Func<bool> ownsView, CancellationToken ct)
+    {
+        var panel = new StackPanel { Spacing = 6 };
+        var height = new TextBox
+        {
+            Header = T("Height above mesh base (mm)", "Quota sopra la base della mesh (mm)"),
+            MaxLength = 12
+        };
+        AutomationProperties.SetAutomationId(height, "Chat_Printable_GapHeight");
+        var measure = new Button { Content = T("Measure inner gap along X", "Misura il varco interno lungo X") };
+        AutomationProperties.SetAutomationId(measure, "Chat_Printable_MeasureInnerGap");
+        var result = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        AutomationProperties.SetAutomationId(result, "Chat_Printable_InnerGapResult");
+        AutomationProperties.SetLiveSetting(result, Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Polite);
+        panel.Children.Add(new TextBlock
+        {
+            Text = T("Check a single line across the middle of the mesh (Y center). Try two heights to compare a clip's entrance and channel. This does not verify fit or printability.",
+                "Controlla una singola linea al centro della mesh (centro Y). Prova due quote per confrontare l’imbocco e il canale di una clip. Non verifica la vestibilità o la stampabilità."),
+            TextWrapping = TextWrapping.Wrap
+        });
+        panel.Children.Add(height);
+        panel.Children.Add(measure);
+        panel.Children.Add(result);
+        int heightRevision = 0;
+        height.TextChanged += (_, _) => { heightRevision++; result.Text = string.Empty; };
+        measure.Click += async (_, _) =>
+        {
+            if (!ownsView() || ct.IsCancellationRequested || !measure.IsEnabled) return;
+            string entry = height.Text.Trim();
+            const NumberStyles style = NumberStyles.AllowDecimalPoint;
+            if (!(double.TryParse(entry, style, CultureInfo.CurrentCulture, out double z)
+                    || double.TryParse(entry, style, CultureInfo.InvariantCulture, out z))
+                || !double.IsFinite(z) || z <= 0 || z >= scene.SizeMm.Z)
+            {
+                result.Text = T("Enter a height in mm strictly above the base and below the top.",
+                    "Inserisci una quota in mm sopra la base e sotto la sommità.");
+                return;
+            }
+            int revision = heightRevision;
+            measure.IsEnabled = false;
+            result.Text = T("Checking the opened mesh snapshot…", "Controllo dell’istantanea della mesh aperta…");
+            try
+            {
+                var width = await Task.Run(() => scene.MeasureCenteredXGap(heldBytes, z, ct), ct);
+                if (!ownsView() || ct.IsCancellationRequested || revision != heightRevision) return;
+                result.Text = width is double gap
+                    ? T($"Inner X gap: ≈ {gap:0.00} mm at {z:G} mm above the base (Y center).",
+                        $"Varco interno in X: ≈ {gap:0.00} mm a {z:G} mm sopra la base (centro Y).")
+                    : T("No unambiguous single inner gap at this height. Try another height.",
+                        "Nessun varco interno singolo e non ambiguo a questa quota. Prova un’altra quota.");
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+            finally
+            {
+                if (ownsView()) measure.IsEnabled = true;
+            }
+        };
+        return panel;
+    }
+
     private static (PrintableStlViewport Scene, string Sha256, PrintableTopologyObservation Topology,
-        int? ClosedSurfaceShells) ReadGeneratedViewport(
+        int? ClosedSurfaceShells, byte[]? GapSource) ReadGeneratedViewport(
         string localPath, string? expectedSha256, CancellationToken ct)
     {
         byte[] bytes = PrintableStlViewport.ReadGeneratedBytes(AppPaths.GeneratedModelsDir, localPath, ct);
@@ -721,6 +787,9 @@ public sealed partial class ChatView
         string digest = Convert.ToHexString(SHA256.HashData(bytes));
         ct.ThrowIfCancellationRequested();
         var topology = PrintableStlViewport.ObserveTopology(bytes, expectedSha256, digest, out int? shells, ct);
-        return (scene, digest, topology, shells);
+        // Preserve only the exact, bounded snapshot used for the closed-shell
+        // observation. A gap click never reopens a mutable path.
+        return (scene, digest, topology, shells,
+            topology == PrintableTopologyObservation.Closed && shells == 1 ? bytes : null);
     }
 }

@@ -186,6 +186,91 @@ internal sealed class PrintableStlViewport
             ? PrintableTopologyObservation.Closed : PrintableTopologyObservation.Issue;
     }
 
+    // A single exact cross-section line, not a fit test. Call only with the
+    // held bytes of this viewport after verifying the receipt and one closed shell.
+    internal double? MeasureCenteredXGap(ReadOnlySpan<byte> bytes, double heightAboveBaseMm, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (!double.IsFinite(heightAboveBaseMm) || heightAboveBaseMm <= 0 ||
+            heightAboveBaseMm >= (double)_max.Z - _min.Z ||
+            TriangleCount > MaximumTopologyTriangles ||
+            bytes.Length != Prefix + TriangleBytes * TriangleCount ||
+            BinaryPrimitives.ReadUInt32LittleEndian(bytes.Slice(80, 4)) != TriangleCount) return null;
+
+        double targetY = ((double)_min.Y + _max.Y) / 2;
+        double targetZ = _min.Z + heightAboveBaseMm;
+        double centerX = ((double)_min.X + _max.X) / 2;
+        const double edgeToleranceMm = 1e-8;
+        Span<(double X, int Direction)> crossings = stackalloc (double, int)[4];
+        int n = 0;
+        for (int face = 0; face < TriangleCount; face++)
+        {
+            if ((face & 255) == 0) ct.ThrowIfCancellationRequested();
+            int offset = Prefix + TriangleBytes * face + 12;
+            var a = Point(bytes.Slice(offset, 12));
+            var b = Point(bytes.Slice(offset + 12, 12));
+            var c = Point(bytes.Slice(offset + 24, 12));
+            if (targetY < Math.Min(a.Y, Math.Min(b.Y, c.Y)) - edgeToleranceMm ||
+                targetY > Math.Max(a.Y, Math.Max(b.Y, c.Y)) + edgeToleranceMm ||
+                targetZ < Math.Min(a.Z, Math.Min(b.Z, c.Z)) - edgeToleranceMm ||
+                targetZ > Math.Max(a.Z, Math.Max(b.Z, c.Z)) + edgeToleranceMm) continue;
+
+            double area = Cross(b.Y - a.Y, b.Z - a.Z, c.Y - a.Y, c.Z - a.Z);
+            var ab = Edge(a, b);
+            var bc = Edge(b, c);
+            var ca = Edge(c, a);
+            double largest = Math.Max(ab.Tolerance, Math.Max(bc.Tolerance, ca.Tolerance));
+            int direction = area >= 0 ? 1 : -1;
+            if (area != 0 && (ab.Side * direction < -ab.Tolerance || bc.Side * direction < -bc.Tolerance ||
+                ca.Side * direction < -ca.Tolerance)) continue;
+            if (Math.Abs(area) <= largest)
+            {
+                // In the YZ projection this triangle is a point, segment or
+                // nearly degenerate. Its overlap is not an unambiguous crossing.
+                if (area != 0 || (Math.Abs(ab.Side) <= ab.Tolerance && Math.Abs(bc.Side) <= bc.Tolerance &&
+                    Math.Abs(ca.Side) <= ca.Tolerance)) return null;
+                continue;
+            }
+
+            // Do not guess parity through a vertex, edge, or near-tangent face.
+            if (Math.Abs(ab.Side) <= ab.Tolerance || Math.Abs(bc.Side) <= bc.Tolerance ||
+                Math.Abs(ca.Side) <= ca.Tolerance || n == crossings.Length) return null;
+            double x = (bc.Side * a.X + ca.Side * b.X + ab.Side * c.X) / area;
+            if (!double.IsFinite(x)) return null;
+            // At most four admitted values: insertion order avoids allocations.
+            int at = n++;
+            while (at > 0 && crossings[at - 1].X > x)
+            {
+                crossings[at] = crossings[at - 1];
+                at--;
+            }
+            crossings[at] = (x, direction);
+        }
+
+        ct.ThrowIfCancellationRequested();
+        if (n != 4 || !(crossings[1].X + edgeToleranceMm < centerX &&
+            centerX < crossings[2].X - edgeToleranceMm)) return null;
+        for (int i = 1; i < crossings.Length; i++)
+            if (crossings[i].X - crossings[i - 1].X <= edgeToleranceMm ||
+                crossings[i].Direction == crossings[i - 1].Direction) return null;
+        return crossings[2].X - crossings[1].X;
+
+        static (double X, double Y, double Z) Point(ReadOnlySpan<byte> raw) =>
+            (BinaryPrimitives.ReadSingleLittleEndian(raw), BinaryPrimitives.ReadSingleLittleEndian(raw[4..]),
+                BinaryPrimitives.ReadSingleLittleEndian(raw[8..]));
+
+        static double Cross(double ay, double az, double by, double bz) => ay * bz - az * by;
+
+        (double Side, double Tolerance) Edge((double X, double Y, double Z) first,
+            (double X, double Y, double Z) second)
+        {
+            double dy = second.Y - first.Y;
+            double dz = second.Z - first.Z;
+            return (Cross(dy, dz, targetY - first.Y, targetZ - first.Z),
+                edgeToleranceMm * Math.Max(1, Math.Abs(dy) + Math.Abs(dz)));
+        }
+    }
+
     internal static PrintableStlViewport FromGlbMesh(ReadOnlySpan<Vector3> positions, ReadOnlySpan<int> indices,
         ReadOnlySpan<GlbWireColorRun> colors = default)
     {
