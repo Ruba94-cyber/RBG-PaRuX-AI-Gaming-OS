@@ -26,11 +26,24 @@ public sealed partial class ChatSession
             regionEdit || requireGamingIdle, ct);
 
     internal Task<bool> SavePaddedImageCopyAsync(Conversation owner, ChatAttachment source, string selectedPath,
-        byte[] png, int width, int height, CancellationToken ct) =>
-        SaveChatImageCopyAsync(owner, source, selectedPath, png, "canvas-",
-            T($"Padded image copy: {width} × {height} px. The original is unchanged.",
-                $"Copia con margini: {width} × {height} px. L’originale è invariato."),
+        byte[] png, int width, int height, CancellationToken ct,
+        ChatImageCanvasFit.Background background = ChatImageCanvasFit.Background.Transparent)
+    {
+        if (background is not (ChatImageCanvasFit.Background.Transparent or ChatImageCanvasFit.Background.White
+            or ChatImageCanvasFit.Background.Black)) return Task.FromResult(false);
+        var (prefix, receipt) = background switch
+        {
+            ChatImageCanvasFit.Background.White => ("canvas-white-",
+                T("Image copy with an opaque white background", "Copia con sfondo bianco coprente")),
+            ChatImageCanvasFit.Background.Black => ("canvas-black-",
+                T("Image copy with an opaque black background", "Copia con sfondo nero coprente")),
+            _ => ("canvas-", T("Padded image copy", "Copia con margini"))
+        };
+        return SaveChatImageCopyAsync(owner, source, selectedPath, png, prefix,
+            T($"{receipt}: {width} × {height} px. The original is unchanged.",
+                $"{receipt}: {width} × {height} px. L’originale è invariato."),
             requireGamingIdle: true, ct: ct);
+    }
 
     internal Task<bool> SaveResizedImageCopyAsync(Conversation owner, ChatAttachment source, string selectedPath,
         byte[] png, int width, int height, CancellationToken ct) =>

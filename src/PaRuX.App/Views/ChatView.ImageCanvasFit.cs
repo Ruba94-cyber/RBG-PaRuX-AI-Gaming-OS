@@ -24,7 +24,8 @@ public sealed partial class ChatView
             || !session.CanEditChatMedia(owner, source, selectedPath)) return;
 
         using var scope = new ImageTransformScope(this, root, session, owner, source, selectedPath);
-        CancellationToken ct = scope.Token;
+        using var reviewCancellation = CancellationTokenSource.CreateLinkedTokenSource(scope.Token);
+        CancellationToken ct = reviewCancellation.Token;
         try
         {
             if (!scope.IsCurrent() || !Path.IsPathFullyQualified(selectedPath)) return;
@@ -45,7 +46,7 @@ public sealed partial class ChatView
             if (!scope.IsCurrent()) return;
             if (decoder.DecoderInformation.CodecId != BitmapDecoder.PngDecoderId
                 && decoder.DecoderInformation.CodecId != BitmapDecoder.JpegDecoderId)
-                throw new InvalidDataException("Transparent canvas supports PNG and JPEG.");
+                throw new InvalidDataException("Canvas editing supports PNG and JPEG.");
             int width = checked((int)decoder.OrientedPixelWidth), height = checked((int)decoder.OrientedPixelHeight);
             if (!ChatImageCanvasFit.SupportsSize(width, height))
                 throw new InvalidDataException("The image exceeds the canvas pixel bound.");
@@ -54,9 +55,17 @@ public sealed partial class ChatView
             if (!scope.IsCurrent()) return;
             byte[] sourcePixels = input.DetachPixelData();
             if (sourcePixels.Length != width * height * 4) throw new InvalidDataException("The decoded image size changed.");
+            bool hasTransparency = await Task.Run(() => ChatImageCanvasFit.HasTransparency(sourcePixels, width, height, ct), ct);
+            if (!scope.IsCurrent()) return;
 
             var ratio = new ComboBox { Header = T("Canvas proportions", "Proporzioni della tela") };
-            foreach (string label in new[] { "1:1", "16:9", "9:16" }) ratio.Items.Add(label);
+            foreach (string label in new[] { "1:1", "16:9", "9:16", T("Original image dimensions", "Dimensioni originali") })
+                ratio.Items.Add(label);
+            var background = new ComboBox { Header = T("Canvas background", "Sfondo della tela") };
+            background.Items.Add(T("Transparent", "Trasparente"));
+            background.Items.Add(T("Solid white", "Bianco coprente"));
+            background.Items.Add(T("Solid black", "Nero coprente"));
+            background.SelectedIndex = 0;
             var preview = new Image { Stretch = Stretch.Uniform, MaxWidth = 440, MaxHeight = 310 };
             var details = new TextBlock { TextWrapping = TextWrapping.Wrap };
             var canvasPreview = new Border
@@ -66,13 +75,15 @@ public sealed partial class ChatView
             };
             AutomationProperties.SetAutomationId(ratio, "Chat_ImageFitCanvas_Ratio");
             AutomationProperties.SetAutomationId(preview, "Chat_ImageFitCanvas_Preview");
+            AutomationProperties.SetAutomationId(background, "Chat_ImageFitCanvas_Background");
             var body = new StackPanel { Spacing = 8, MaxWidth = 440 };
             body.Children.Add(ratio);
+            body.Children.Add(background);
             body.Children.Add(canvasPreview);
             body.Children.Add(details);
             var dialog = new ContentDialog
             {
-                Title = T("Fit image on a transparent canvas", "Adatta l’immagine a una tela trasparente"),
+                Title = T("Fit image on a canvas", "Adatta l’immagine a una tela"),
                 XamlRoot = root,
                 Content = new ScrollViewer { Content = body, MaxHeight = 450 },
                 PrimaryButtonText = T("Save separate PNG", "Salva PNG separato"),
@@ -80,59 +91,106 @@ public sealed partial class ChatView
                 CloseButtonText = T("Cancel", "Annulla"),
                 DefaultButton = ContentDialogButton.Close
             };
-            ChatImageCanvasFit.Layout? reviewed = null;
-            ratio.SelectionChanged += (_, _) =>
+            var review = new ChatImageCanvasFit.Review();
+            ChatImageCanvasFit.Choice? CurrentChoice()
             {
-                reviewed = null;
+                ChatImageCanvasFit.Background? chosenBackground = background.SelectedIndex switch
+                {
+                    0 => ChatImageCanvasFit.Background.Transparent,
+                    1 => ChatImageCanvasFit.Background.White,
+                    2 => ChatImageCanvasFit.Background.Black,
+                    _ => null
+                };
+                if (chosenBackground is not { } paint) return null;
+                var layout = ratio.SelectedIndex switch
+                {
+                    0 => ChatImageCanvasFit.Plan(width, height, 1, 1, paint),
+                    1 => ChatImageCanvasFit.Plan(width, height, 16, 9, paint),
+                    2 => ChatImageCanvasFit.Plan(width, height, 9, 16, paint),
+                    3 => ChatImageCanvasFit.PlanAtOriginalSize(width, height, paint),
+                    _ => null
+                };
+                return layout is { } plan && ((plan.Width, plan.Height) != (width, height) || hasTransparency)
+                    ? new(plan, paint) : null;
+            }
+
+            void RefreshPreview()
+            {
+                bool retired = review.RetirePreview();
                 preview.Source = null;
                 dialog.IsPrimaryButtonEnabled = false;
-                if (!scope.IsCurrent()) return;
-                var pair = ratio.SelectedIndex switch { 0 => (1, 1), 1 => (16, 9), 2 => (9, 16), _ => (0, 0) };
-                if (ChatImageCanvasFit.Plan(width, height, pair.Item1, pair.Item2) is not { } plan)
+                if (retired)
                 {
-                    details.Text = T("No padding is needed at this ratio, or the canvas exceeds the local size limit.",
-                        "Per queste proporzioni non servono margini, oppure la tela supera il limite consentito.");
+                    reviewCancellation.Cancel();
+                    return;
+                }
+                if (!scope.IsCurrent()) return;
+                if (CurrentChoice() is not { } choice)
+                {
+                    details.Text = T("This selection would not change the image, or the canvas exceeds the local size limit.",
+                        "Questa scelta non modifica l’immagine, oppure la tela supera il limite consentito.");
                     return;
                 }
 
-                var sample = ChatImageCanvasFit.Preview(sourcePixels, width, height, plan, CancellationToken.None);
-                if (!scope.IsCurrent()) return;
+                var (plan, paint) = choice;
+                (byte[] Pixels, int Width, int Height) sample;
+                try { sample = ChatImageCanvasFit.Preview(sourcePixels, width, height, plan, ct, paint); }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
+                if (!scope.IsCurrent() || CurrentChoice() != choice) return;
                 var bitmap = new WriteableBitmap(sample.Width, sample.Height);
                 using (Stream pixels = bitmap.PixelBuffer.AsStream()) pixels.Write(sample.Pixels);
                 bitmap.Invalidate();
                 preview.Source = bitmap;
-                details.Text = T($"{plan.Width} × {plan.Height} px. Adds transparent margins only. The image is not cropped or resized.",
-                    $"{plan.Width} × {plan.Height} px. Aggiunge solo margini trasparenti, senza ritagliare o ridimensionare l’immagine.");
-                reviewed = plan;
+                details.Text = paint switch
+                {
+                    ChatImageCanvasFit.Background.White => T($"{plan.Width} × {plan.Height} px. White fills the canvas and any transparency. No crop or resize.",
+                        $"{plan.Width} × {plan.Height} px. Il bianco riempie la tela e le zone trasparenti. Nessun ritaglio o ridimensionamento."),
+                    ChatImageCanvasFit.Background.Black => T($"{plan.Width} × {plan.Height} px. Black fills the canvas and any transparency. No crop or resize.",
+                        $"{plan.Width} × {plan.Height} px. Il nero riempie la tela e le zone trasparenti. Nessun ritaglio o ridimensionamento."),
+                    _ => T($"{plan.Width} × {plan.Height} px. Adds transparent margins only. The image is not cropped or resized.",
+                        $"{plan.Width} × {plan.Height} px. Aggiunge solo margini trasparenti, senza ritagliare o ridimensionare l’immagine.")
+                };
+                review.MarkPreviewed(choice);
                 dialog.IsPrimaryButtonEnabled = true;
+            }
+
+            bool StillReviewed() => !ct.IsCancellationRequested && scope.IsCurrent() && review.CanUse(CurrentChoice());
+            ratio.SelectionChanged += (_, _) => RefreshPreview();
+            background.SelectionChanged += (_, _) => RefreshPreview();
+            dialog.PrimaryButtonClick += (_, args) =>
+            {
+                if (!scope.IsCurrent() || !review.TryConfirm(CurrentChoice())) args.Cancel = true;
             };
             ratio.SelectedIndex = width >= height ? 2 : 1;
-            if (await scope.ShowAsync(dialog) != ContentDialogResult.Primary || reviewed is not { } chosen || !scope.IsCurrent()) return;
+            if (await scope.ShowAsync(dialog) != ContentDialogResult.Primary || review.Accepted is not { } chosen
+                || !StillReviewed()) return;
 
-            byte[] outputPixels = await Task.Run(() => ChatImageCanvasFit.CopyBgra(sourcePixels, width, height, chosen, ct), ct);
-            if (!scope.IsCurrent()) return;
+            var (chosenLayout, chosenBackground) = chosen;
+            byte[] outputPixels = await Task.Run(() => ChatImageCanvasFit.CopyBgra(sourcePixels, width, height,
+                chosenLayout, ct, chosenBackground), ct);
+            if (!StillReviewed()) return;
             using var output = new MemoryStream();
             using (var target = output.AsRandomAccessStream())
             {
                 var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, target);
                 encoder.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Straight,
-                    (uint)chosen.Width, (uint)chosen.Height, 96, 96, outputPixels);
+                    (uint)chosenLayout.Width, (uint)chosenLayout.Height, 96, 96, outputPixels);
                 await encoder.FlushAsync();
-                if (!scope.IsCurrent()) return;
+                if (!StillReviewed()) return;
                 target.Seek(0);
                 var saved = await BitmapDecoder.CreateAsync(target);
                 if (saved.DecoderInformation.CodecId != BitmapDecoder.PngDecoderId
-                    || saved.PixelWidth != (uint)chosen.Width || saved.PixelHeight != (uint)chosen.Height)
+                    || saved.PixelWidth != (uint)chosenLayout.Width || saved.PixelHeight != (uint)chosenLayout.Height)
                     throw new InvalidDataException("The saved canvas dimensions did not match the review.");
                 var readback = await saved.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Straight,
                     new BitmapTransform(), ExifOrientationMode.IgnoreExifOrientation, ColorManagementMode.DoNotColorManage);
-                if (!scope.IsCurrent()) return;
+                if (!StillReviewed()) return;
                 byte[] savedPixels = readback.DetachPixelData();
                 if (!await Task.Run(() => savedPixels.AsSpan().SequenceEqual(outputPixels), ct))
                     throw new InvalidDataException("The saved pixels did not match the reviewed canvas.");
             }
-            if (scope.IsCurrent() && !await session.SavePaddedImageCopyAsync(owner, source, selectedPath,
-                output.ToArray(), chosen.Width, chosen.Height, ct) && scope.IsCurrent())
+            if (StillReviewed() && !await session.SavePaddedImageCopyAsync(owner, source, selectedPath,
+                output.ToArray(), chosenLayout.Width, chosenLayout.Height, ct, chosenBackground) && StillReviewed())
                 ShowTransientStatus(T("The canvas copy was not added to this chat.", "La copia con margini non è stata aggiunta alla chat."));
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
@@ -140,7 +198,7 @@ public sealed partial class ChatView
             or InvalidOperationException or OverflowException or System.Runtime.InteropServices.COMException)
         {
             if (scope.IsCurrent())
-                ShowTransientStatus(T("This image could not be fitted to a transparent canvas.", "Impossibile adattare questa immagine a una tela trasparente."));
+                ShowTransientStatus(T("This image could not be fitted to the selected canvas.", "Impossibile adattare questa immagine alla tela selezionata."));
         }
     }
 }
