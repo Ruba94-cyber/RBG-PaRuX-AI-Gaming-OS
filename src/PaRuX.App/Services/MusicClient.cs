@@ -36,14 +36,50 @@ namespace PaRuX.Services
         /// <summary>Writes the generated audio into PaRuX's managed audio folder and returns the path.</summary>
         public static async Task<string> SaveAsync(MediaAsset asset, CancellationToken ct)
         {
-            if (string.IsNullOrWhiteSpace(asset.Base64Data)) throw new InvalidDataException("PaRuX Core returned no audio bytes.");
-            byte[] bytes = Convert.FromBase64String(asset.Base64Data);
+            ct.ThrowIfCancellationRequested();
+            string mediaType = asset.MediaType;
+            string encoded = asset.Base64Data;
+            if (mediaType != "audio/flac" || encoded is not { Length: > 0 and <= GeneratedMusicFlac.MaximumBase64Characters })
+                throw new InvalidDataException("PaRuX Core did not return a bounded FLAC music result.");
+            // Create calls this from the UI thread. Decode and inspect the same
+            // immutable response snapshot off-thread before creating any file.
+            var (bytes, info) = await Task.Run(() =>
+            {
+                ct.ThrowIfCancellationRequested();
+                byte[] decoded = Convert.FromBase64String(encoded);
+                return (decoded, GeneratedMusicFlac.Inspect(decoded, ct));
+            }, ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
             AppPaths.EnsureCreated();
             StorageQuotaService.EnsureCapacity(bytes.LongLength);
-            string extension = asset.MediaType switch { "audio/mpeg" => ".mp3", "audio/ogg" => ".ogg", "audio/wav" => ".wav", _ => ".flac" };
-            string path = Path.Combine(AppPaths.GeneratedAudioDir, Guid.NewGuid().ToString("N") + extension);
-            await File.WriteAllBytesAsync(path, bytes, ct).ConfigureAwait(false);
-            return path;
+            string id = Guid.NewGuid().ToString("N");
+            string path = Path.Combine(AppPaths.GeneratedAudioDir, id + ".flac");
+            string staging = Path.Combine(AppPaths.GeneratedAudioDir, "." + id + ".partial");
+            bool ownsStaging = false;
+            try
+            {
+                await using (var stream = new FileStream(staging, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                    64 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan))
+                {
+                    ownsStaging = true;
+                    await stream.WriteAsync(bytes, ct).ConfigureAwait(false);
+                    await stream.FlushAsync(ct).ConfigureAwait(false);
+                }
+                ct.ThrowIfCancellationRequested();
+                File.Move(staging, path, overwrite: false);
+                ownsStaging = false;
+                asset.MediaType = mediaType;
+                asset.DurationSeconds = info.DeclaredDurationSeconds;
+                return path;
+            }
+            finally
+            {
+                if (ownsStaging)
+                {
+                    try { File.Delete(staging); }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+                }
+            }
         }
 
         private static string ExtractError(string body)

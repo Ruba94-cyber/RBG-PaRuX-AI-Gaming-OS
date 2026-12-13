@@ -274,16 +274,18 @@ public sealed class MusicOutputLookupTests : IDisposable
     }
 
     [Fact]
-    public async Task Read_checks_the_header_and_returns_only_the_existing_bounded_local_file()
+    public async Task Read_checks_the_flac_envelope_and_returns_only_the_existing_bounded_local_file()
     {
         string root = LocalAiPaths.ComfyOutputRoot;
         string folder = Path.Combine(root, MusicWorkflow.OutputFolder);
         Directory.CreateDirectory(folder);
         string path = Path.Combine(folder, CurrentName);
-        byte[] expected = "fLaCfixture"u8.ToArray();
+        byte[] expected = MusicFlacEnvelopeTests.RealMono();
         File.WriteAllBytes(path, expected);
-        Assert.Equal(expected, await MusicService.ReadLocalAudioAsync(path, root, CancellationToken.None));
-        File.WriteAllBytes(path, "not FLAC"u8.ToArray());
+        var (bytes, info) = await MusicService.ReadLocalAudioAsync(path, root, CancellationToken.None);
+        Assert.Equal(expected, bytes);
+        Assert.Equal(0.05, info.DeclaredDurationSeconds);
+        File.WriteAllBytes(path, "fLaCfixture"u8.ToArray());
         await Assert.ThrowsAsync<InvalidDataException>(() => MusicService.ReadLocalAudioAsync(path, root, CancellationToken.None));
         if (!OperatingSystem.IsWindows())
         {

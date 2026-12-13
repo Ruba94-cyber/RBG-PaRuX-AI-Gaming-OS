@@ -16,7 +16,7 @@ public sealed class MusicService
     private const string MediaEndpoint = "http://127.0.0.1:8188";
     private static readonly HttpClient Http = new() { Timeout = Timeout.InfiniteTimeSpan };
     private static readonly TimeSpan Deadline = TimeSpan.FromMinutes(15);
-    internal const int MaximumAudioBytes = 96 * 1024 * 1024;
+    internal const int MaximumAudioBytes = GeneratedMusicFlac.MaximumBytes;
     private const FileAttributes NonLocalAttributes = FileAttributes.ReparsePoint | FileAttributes.Offline
         | (FileAttributes)0x40000 | (FileAttributes)0x400000;
 
@@ -157,14 +157,14 @@ public sealed class MusicService
                 await InterruptAsync().ConfigureAwait(false);
                 throw;
             }
-            byte[] bytes = await ReadLocalAudioAsync(path, LocalAiPaths.ComfyOutputRoot, ct).ConfigureAwait(false);
+            var (bytes, flac) = await ReadLocalAudioAsync(path, LocalAiPaths.ComfyOutputRoot, ct).ConfigureAwait(false);
             return new MediaAsset
             {
                 FileName = Path.GetFileName(path),
                 MediaType = "audio/flac",
                 Base64Data = Convert.ToBase64String(bytes),
                 Seed = seed,
-                DurationSeconds = MusicWorkflow.NormalizeDuration(request.DurationSeconds),
+                DurationSeconds = flac.DeclaredDurationSeconds,
                 Steps = MusicWorkflow.Steps
             };
         }
@@ -276,7 +276,8 @@ public sealed class MusicService
         { return false; }
     }
 
-    internal static async Task<byte[]> ReadLocalAudioAsync(string path, string outputRoot, CancellationToken ct)
+    internal static async Task<(byte[] Bytes, GeneratedMusicFlacInfo Info)> ReadLocalAudioAsync(
+        string path, string outputRoot, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         if (!IsLocalAudioPath(path, outputRoot))
@@ -288,9 +289,9 @@ public sealed class MusicService
             throw new InvalidDataException("The generated audio has an unsupported size.");
         byte[] bytes = new byte[(int)length];
         await stream.ReadExactlyAsync(bytes, ct).ConfigureAwait(false);
-        if (!bytes.AsSpan(0, 4).SequenceEqual("fLaC"u8) || stream.Length != length)
-            throw new InvalidDataException("The generated audio was not a stable FLAC file.");
-        return bytes;
+        if (stream.Length != length)
+            throw new InvalidDataException("The generated audio changed during the local read.");
+        return (bytes, GeneratedMusicFlac.Inspect(bytes, ct));
     }
 
     private static async Task InterruptAsync()

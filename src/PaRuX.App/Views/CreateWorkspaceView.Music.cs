@@ -76,7 +76,10 @@ namespace PaRuX.Views
                 _lastOutput.Text = T("Output: ", "Output: ") + path;
                 ShowResult(path);
                 SetProvenance(new MediaProvenanceRecord { EngineFamily = "Local Media Engine", Model = "ACE-Step 1.5 turbo", IsLocal = true });
-                FinishOperation(ticket, T("Music composed locally and registered in Artifact Workspace.", "Musica composta in locale e registrata nell'area di lavoro degli artefatti."));
+                string declared = asset.DurationSeconds.ToString("0.#", System.Globalization.CultureInfo.CurrentCulture);
+                FinishOperation(ticket, T(
+                    $"Music saved locally. FLAC metadata reports about {declared} s.",
+                    $"Musica salvata in locale. I metadati FLAC indicano circa {declared} s."));
             }
             catch (OperationCanceledException) { FinishOperation(ticket, T("Music generation cancelled.", "Generazione della musica annullata.")); }
             catch (Exception ex) { FinishOperation(ticket, T("Music generation failed: ", "Generazione della musica non riuscita: ") + ex.Message); }

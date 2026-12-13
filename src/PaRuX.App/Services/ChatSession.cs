@@ -2988,7 +2988,8 @@ namespace PaRuX.Services
                     {
                         FileName = song.FileName, LocalPath = songPath, MediaType = song.MediaType, SizeBytes = new FileInfo(songPath).Length
                     }, reply.MediaJobId ?? Guid.NewGuid().ToString("N"),
-                    T("Composed locally · ", "Composto localmente · ") + "ACE-Step 1.5 · " + song.DurationSeconds.ToString("0") + "s · seed " + song.Seed);
+                    T("Composed locally · ", "Composto localmente · ") + "ACE-Step 1.5 · "
+                        + T("FLAC metadata: ≈", "Metadati FLAC: ≈") + song.DurationSeconds.ToString("0.#") + " s · seed " + song.Seed);
                     Persist();
                 }
                 else if (route == RouteKind.PrintableModel)
