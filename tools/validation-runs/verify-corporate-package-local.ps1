@@ -55,6 +55,10 @@ function ConvertTo-PaRuXCorporateChildCommand(
         ' -EnforceAcceptance -UnicodeSpacesPath -ReadOnlyDataRoot; exit 0 } catch { Write-Error $_; exit 1 }')
 }
 
+function Test-PaRuXExactCorporateText($Actual, [string]$Expected) {
+    return $Actual -is [string] -and $Actual -ceq $Expected
+}
+
 function Read-PaRuXCorporateLaneReceipt([string]$Directory, [string]$Sha, [string]$Commit,
     [DateTime]$StartedUtc, [DateTime]$FinishedUtc, [bool]$Windows) {
     $folder = Get-PaRuXPlainCorporatePath $Directory $true $Windows
@@ -79,10 +83,12 @@ function Read-PaRuXCorporateLaneReceipt([string]$Directory, [string]$Sha, [strin
     $raw = [Text.UTF8Encoding]::new($false, $true).GetString($buffer).TrimStart([char]0xfeff)
     $item = ConvertFrom-Json -InputObject $raw -ErrorAction Stop
     if ($item -isnot [pscustomobject] -or ($item.schemaVersion -isnot [int] -and $item.schemaVersion -isnot [long]) -or
-        $item.schemaVersion -ne 1 -or $item.scope -cne 'synthetic-corpus offline package; clean-machine certification is separate') {
+        $item.schemaVersion -ne 1 -or
+        -not (Test-PaRuXExactCorporateText $item.scope 'synthetic-corpus offline package; clean-machine certification is separate')) {
         throw 'Corporate harness summary schema or scope is not recognized.'
     }
-    if ($item.runId -isnot [string] -or $item.runId -cnotmatch '^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{32}$' ) { throw 'Corporate harness run ID is invalid.' }
+    if ($item.runId -isnot [string] -or $item.runId -cnotmatch '^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{32}$' -or
+        $item.runId.EndsWith(('-' + ('0' * 32)), [StringComparison]::Ordinal)) { throw 'Corporate harness run ID is invalid.' }
     $stamp = $item.runId.Substring(0, 16)
     $declared = [DateTime]::MinValue
     if (-not [DateTime]::TryParseExact($stamp, "yyyyMMdd'T'HHmmss'Z'", [Globalization.CultureInfo]::InvariantCulture,
@@ -91,22 +97,26 @@ function Read-PaRuXCorporateLaneReceipt([string]$Directory, [string]$Sha, [strin
         $declared -lt $StartedUtc.AddSeconds(-1) -or $declared -gt $FinishedUtc.AddSeconds(1)) {
         throw 'Corporate harness summary is stale or outside the current run window.'
     }
-    if ($item.package -isnot [pscustomobject] -or $item.package.bindingStatus -cne 'PASS' -or
+    if ($item.package -isnot [pscustomobject] -or
+        -not (Test-PaRuXExactCorporateText $item.package.bindingStatus 'PASS') -or
         $item.package.exactArtifactVerified -isnot [bool] -or -not $item.package.exactArtifactVerified -or
-        $item.package.sha256 -cne $Sha -or $item.package.manifestSourceCommit -cne $Commit) {
+        -not (Test-PaRuXExactCorporateText $item.package.sha256 $Sha) -or
+        -not (Test-PaRuXExactCorporateText $item.package.manifestSourceCommit $Commit)) {
         throw 'Corporate harness summary does not bind to the expected ZIP and source.'
     }
     $memberEvidence = $item.package.PSObject.Properties['memberHashesVerified']
     if ($null -eq $memberEvidence -or $memberEvidence.Value -isnot [bool] -or -not $memberEvidence.Value) {
         throw 'Corporate harness summary does not confirm individual ZIP member hashes.'
     }
-    if ($item.status -cne 'PASS' -or
+    if (-not (Test-PaRuXExactCorporateText $item.status 'PASS') -or
         ($item.acceptanceFailureCount -isnot [int] -and $item.acceptanceFailureCount -isnot [long]) -or
         $item.acceptanceFailureCount -ne 0) { throw 'The strict Corporate harness did not pass.' }
     $stages = [ordered]@{}
     foreach ($key in @('portable_stage_killrecovery', 'portable_stage_unicode', 'portable_stage_readonly', 'portable_stage_lowmemory')) {
-        $state = if ($item.stages -is [pscustomobject]) { $item.stages.$key } else { $null }
-        if ($state -cne 'PASS') { throw "Required Corporate stage did not pass: $key." }
+        $stateProperty = if ($item.stages -is [pscustomobject]) { $item.stages.PSObject.Properties[$key] } else { $null }
+        $state = $null
+        if ($null -ne $stateProperty) { $state = $stateProperty.Value }
+        if (-not (Test-PaRuXExactCorporateText $state 'PASS')) { throw "Required Corporate stage did not pass: $key." }
         $stages[$key] = 'PASS'
     }
     return [ordered]@{ runId = $item.runId; summaryFile = $file.Name; summarySha256 = $summaryHash; stages = $stages }

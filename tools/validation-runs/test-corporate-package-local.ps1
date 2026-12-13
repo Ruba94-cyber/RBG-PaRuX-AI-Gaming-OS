@@ -82,6 +82,27 @@ try {
     $altered.package.PSObject.Properties.Remove('memberHashesVerified')
     $altered | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $file -Encoding UTF8
     Check-Rejected { Read-Fixture } 'older outer-only receipt'
+    # PowerShell comparison operators filter arrays rather than returning a
+    # scalar inequality. Arrays of only matching values could look like PASS.
+    foreach ($field in @('scope', 'status', 'bindingStatus', 'sha256', 'manifestSourceCommit', 'portable_stage_lowmemory')) {
+        foreach ($length in @(1, 2)) {
+            $altered = $canonical | ConvertFrom-Json
+            $object = if ($field -in @('scope', 'status')) { $altered }
+                elseif ($field -eq 'portable_stage_lowmemory') { $altered.stages }
+                else { $altered.package }
+            $property = $object.PSObject.Properties[$field]
+            $property.Value = @($property.Value) * $length
+            $altered | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $file -Encoding UTF8
+            Check-Rejected { Read-Fixture } "array instead of exact scalar: $field ($length)"
+        }
+    }
+    $altered = $canonical | ConvertFrom-Json
+    $altered.runId = $now.ToString('yyyyMMddTHHmmssZ') + '-' + ('0' * 32)
+    Remove-Item -LiteralPath $file
+    $placeholderFile = Join-Path $base ('corporate-lite-measurements-' + $altered.runId + '.json')
+    $altered | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $placeholderFile -Encoding UTF8
+    Check-Rejected { Read-Fixture } 'placeholder execution identity'
+    Remove-Item -LiteralPath $placeholderFile
     ('x' * 65537) | Set-Content -LiteralPath $file -Encoding UTF8
     Check-Rejected { Read-Fixture } 'oversized summary'
     Write-Host "PASS: $count Corporate package planner/receipt assertions."
