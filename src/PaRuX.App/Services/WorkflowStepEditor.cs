@@ -191,8 +191,13 @@ internal static class WorkflowStepEditor
 
     // Preflight the complete saved graph, not just the selected preview. Core
     // remains authoritative for role eligibility, queue admission and receipts.
-    internal static string? ReviewRunInputIssue(WorkflowDto workflow, string? runInput, bool italian)
+    internal static string? ReviewRunInputIssue(WorkflowDto workflow, string? runInput, bool italian) =>
+        ReviewRunInputIssue(workflow, runInput, italian, out _);
+
+    internal static string? ReviewRunInputIssue(WorkflowDto workflow, string? runInput, bool italian, out int? stepsUsingInput)
     {
+        stepsUsingInput = null;
+        int usingInput = 0;
         if (workflow.Steps is not { Count: > 0 and <= MaximumSteps } steps)
             return italian ? "Il workflow salvato contiene passaggi non validi."
                 : "The saved workflow contains invalid steps.";
@@ -221,8 +226,11 @@ internal static class WorkflowStepEditor
 
             try
             {
-                if (!string.IsNullOrWhiteSpace(WorkflowRunExpansion.ExpandGoal(goal, input)))
+                if (!string.IsNullOrWhiteSpace(WorkflowRunExpansion.ExpandGoal(goal, input, out int substitutions)))
+                {
+                    if (substitutions > 0) usingInput++;
                     continue;
+                }
             }
             catch (System.IO.InvalidDataException)
             {
@@ -234,6 +242,7 @@ internal static class WorkflowStepEditor
                 : $"Step {i + 1} has an empty goal after expansion.";
         }
 
+        stepsUsingInput = usingInput;
         return null;
     }
 

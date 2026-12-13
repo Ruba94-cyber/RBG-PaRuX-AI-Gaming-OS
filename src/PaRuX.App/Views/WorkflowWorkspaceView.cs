@@ -2387,12 +2387,18 @@ namespace PaRuX.Views
                                     "Questo passaggio non usa l’input inserito.")
                                 : T("Input substitutions in this step: ", "Sostituzioni dell’input in questo passaggio: ")
                                     + selected.InputSubstitutions;
+                        string? graphIssue = WorkflowStepEditor.ReviewRunInputIssue(workflow, input.Text,
+                            UiText.IsItalian, out int? usingInput);
+                        string graphUse = graphIssue is not null
+                            ? T("Saved workflow cannot run with this input: ", "Il workflow salvato non può partire con questo input: ") + graphIssue
+                            : T("Steps using the entered input: ", "Passaggi che usano l’input inserito: ")
+                                + $"{usingInput}/{stepCount}";
                         review.Text = selected.Name + "\n"
                             + T("Requested role: ", "Ruolo richiesto: ")
                             + (string.IsNullOrWhiteSpace(selected.RequestedRole)
                                 ? T("Default, decided by Core", "Predefinito, deciso da Core") : selected.RequestedRole)
                             + "\n" + T("Previous steps: ", "Passaggi precedenti: ") + dependencies
-                            + "\n" + inputUse + "\n\n" + selected.Goal;
+                            + "\n" + inputUse + "\n" + graphUse + "\n\n" + selected.Goal;
                     }
                     review.Visibility = Visibility.Visible;
                 };

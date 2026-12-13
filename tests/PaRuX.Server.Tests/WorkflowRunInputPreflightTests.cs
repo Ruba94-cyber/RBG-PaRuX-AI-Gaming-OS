@@ -43,6 +43,69 @@ public sealed class WorkflowRunInputPreflightTests
         Assert.Equal(goal, workflow.Steps[0].Goal);
     }
 
+    [Theory]
+    [InlineData("  {{input}}  ", 2)]
+    [InlineData("", 0)]
+    public void Workflow_coverage_counts_unique_steps_that_substitute_input(string input, int expected)
+    {
+        var workflow = new WorkflowDto
+        {
+            Steps = [
+                new() { Goal = "Use {{input}} twice: {{input}}." },
+                new() { Goal = "Do not replace {{INPUT}}." },
+                new() { Goal = "Also use {{input}}.", DependsOnStepIndexes = [0, 1, 0] }
+            ]
+        };
+
+        var outcome = ReadCoverage(workflow, input);
+        Assert.Null(outcome.Issue);
+        Assert.Equal(expected, outcome.StepsUsingInput);
+        Assert.Equal("Use {{input}} twice: {{input}}.", workflow.Steps[0].Goal);
+    }
+
+    [Fact]
+    public void A_later_bad_step_suppresses_the_entire_coverage_result()
+    {
+        var workflow = new WorkflowDto
+        {
+            Steps = [
+                new() { Goal = "Use {{input}}." },
+                new() { Goal = "  {{input}}  ", DependsOnStepIndexes = [0] }
+            ]
+        };
+
+        var outcome = ReadCoverage(workflow, " ");
+        Assert.Equal("Step 2 has an empty goal after expansion.", outcome.Issue);
+        Assert.Null(outcome.StepsUsingInput);
+    }
+
+    [Fact]
+    public void The_local_preview_shows_graph_coverage_or_the_exact_preflight_issue()
+    {
+        const string relative = "src/PaRuX.App/Views/WorkflowWorkspaceView.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int preview = view.IndexOf("preview.Click += (_, _) =>", view.IndexOf("private async Task RunAsync", StringComparison.Ordinal), StringComparison.Ordinal);
+        string handler = view[preview..view.IndexOf("previewControls.Children.Add(", preview, StringComparison.Ordinal)];
+        Assert.Contains("out int? usingInput", handler);
+        Assert.Contains("graphIssue is not null", handler);
+        Assert.Contains("\"{usingInput}/{stepCount}\"", handler);
+        Assert.Contains("+ graphUse", handler);
+    }
+
+    private static (string? Issue, int? StepsUsingInput) ReadCoverage(WorkflowDto workflow, string input)
+    {
+        // Keep this test direct against the production overload. Reflection allows
+        // the same fixture to identify lack of the coverage contract on the parent.
+        var method = Assert.Single(typeof(WorkflowStepEditor).GetMethods(
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static),
+            member => member.Name == nameof(WorkflowStepEditor.ReviewRunInputIssue) && member.GetParameters().Length == 4);
+        object?[] args = [workflow, input, false, null];
+        return ((string?)method.Invoke(null, args), (int?)args[3]);
+    }
+
     [Fact]
     public void Reports_first_empty_expansion_without_exposing_input_or_later_goal()
     {
