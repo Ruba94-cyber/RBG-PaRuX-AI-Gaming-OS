@@ -1,3 +1,4 @@
+using System.Text.Json;
 using PaRuX.Contracts;
 using PaRuX.Services;
 using Xunit;
@@ -30,6 +31,43 @@ public sealed class ComicPanelDiscussionTests
         var command = Assert.IsType<ComicStoryCommand>(ComicStoryChat.Parse(text));
         Assert.False(command.Valid);
         Assert.NotNull(command.DiscussPanel);
+    }
+
+    [Theory]
+    [InlineData(1, "2")]
+    [InlineData(3, "2,4")]
+    [InlineData(5, "4")]
+    public void Discussing_transitions_supplies_only_exact_immediate_neighbor_captions(int selected, string expectedNumbers)
+    {
+        ComicStoryPanel[] panels = Enumerable.Range(1, 5)
+            .Select(i => new ComicStoryPanel(i, $"Caption {i}", $"Visual direction {i}")).ToArray();
+        var draft = new ComicStoryDraft("Railway", "Narrative should not be sent.", "The same station.", panels);
+
+        using var rendered = JsonDocument.Parse(
+            ComicStoryDraftEndpoints.BuildSelectedPanelDiscussionPrompt("Does the transition make sense?", draft, panels[selected - 1]));
+        var root = rendered.RootElement;
+        Assert.Equal("Does the transition make sense?", root.GetProperty("question").GetString());
+        Assert.Equal("The same station.", root.GetProperty("continuity").GetString());
+        Assert.Equal(selected, root.GetProperty("panel").GetProperty("number").GetInt32());
+        Assert.Equal($"Visual direction {selected}", root.GetProperty("panel").GetProperty("imagePrompt").GetString());
+        Assert.False(root.TryGetProperty("narrative", out _));
+        Assert.False(root.TryGetProperty("recentDiscussion", out _));
+        var neighbors = root.GetProperty("adjacentCaptions").EnumerateArray().ToArray();
+        Assert.Equal(expectedNumbers, string.Join(",", neighbors.Select(value => value.GetProperty("number").GetInt32())));
+        Assert.All(neighbors, value =>
+        {
+            Assert.Equal($"Caption {value.GetProperty("number").GetInt32()}", value.GetProperty("caption").GetString());
+            Assert.Equal(2, value.EnumerateObject().Count());
+        });
+    }
+
+    [Fact]
+    public void Single_panel_has_no_adjacent_context()
+    {
+        var draft = new ComicStoryDraft("Railway", "The train left.", "Same station.", [new(1, "The train leaves.", "A dark platform.")]);
+        using var rendered = JsonDocument.Parse(
+            ComicStoryDraftEndpoints.BuildSelectedPanelDiscussionPrompt("What happened?", draft, draft.Panels[0]));
+        Assert.Empty(rendered.RootElement.GetProperty("adjacentCaptions").EnumerateArray());
     }
 
     [Fact]
