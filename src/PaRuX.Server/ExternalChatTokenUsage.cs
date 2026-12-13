@@ -77,11 +77,12 @@ internal sealed class ExternalChatUsageIdentity
 {
     private const int MaximumIdCharacters = 256;
     private static readonly string[] FrameEvidenceFields = ["usage", "choices", "id", "model"];
-    private static readonly string[] ChoiceEvidenceFields = ["index"];
+    private static readonly string[] ChoiceEvidenceFields = ["index", "finish_reason"];
     private string? _replyId;
     private string? _usageId;
     private bool _replyFrameWithoutId;
-    private bool _sawReplyChoice;
+    private bool _sawFinish;
+    private bool _sawUsageReport;
     private bool _ambiguous;
 
     internal static bool IsTerminalUsageFrame(JsonObject frame) =>
@@ -99,7 +100,16 @@ internal sealed class ExternalChatUsageIdentity
                 return;
             }
 
-            if (!usageReport)
+            if (usageReport)
+            {
+                if (!_sawFinish || _sawUsageReport)
+                {
+                    _ambiguous = true;
+                    return;
+                }
+                _sawUsageReport = true;
+            }
+            else
             {
                 // Only the terminal usage envelope can certify a count. An explicit
                 // report elsewhere could contradict it; a null placeholder is not usage.
@@ -119,7 +129,25 @@ internal sealed class ExternalChatUsageIdentity
                     _ambiguous = true;
                     return;
                 }
-                _sawReplyChoice = true;
+                // Exactly one visible choice must finish before the aggregate report.
+                // Any later choice (even an empty delta) means the report is not terminal.
+                if (_sawFinish)
+                {
+                    _ambiguous = true;
+                    return;
+                }
+                if (visible["finish_reason"] is { } reportedFinish)
+                {
+                    if (reportedFinish is not JsonValue finish
+                        || !finish.TryGetValue<string>(out string? reason)
+                        || reason is not { Length: > 0 and <= 80 }
+                        || string.IsNullOrWhiteSpace(reason))
+                    {
+                        _ambiguous = true;
+                        return;
+                    }
+                    _sawFinish = true;
+                }
             }
 
             if (!frame.TryGetPropertyValue("id", out JsonNode? property))
@@ -153,6 +181,6 @@ internal sealed class ExternalChatUsageIdentity
         }
     }
 
-    internal bool CanPublish => _sawReplyChoice && !_ambiguous && (_replyId is null && _usageId is null
+    internal bool CanPublish => _sawUsageReport && !_ambiguous && (_replyId is null && _usageId is null
         || (!_replyFrameWithoutId && _replyId is not null && _replyId == _usageId));
 }

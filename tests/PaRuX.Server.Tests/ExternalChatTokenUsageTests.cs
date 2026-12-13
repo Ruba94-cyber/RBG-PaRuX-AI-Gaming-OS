@@ -237,25 +237,80 @@ public sealed class ExternalChatTokenUsageTests
     }
 
     [Theory]
-    [InlineData("""{"choices":[{"index":0,"delta":{}}],"usage":{"total_tokens":999}}""", false)]
-    [InlineData("""{"choices":[{"index":0,"finish_reason":"stop"}],"usage":{}}""", false)]
-    [InlineData("""{"usage":{"prompt_tokens":15,"completion_tokens":9,"total_tokens":24}}""", false)]
-    [InlineData("""{"choices":[{"index":0,"delta":{}}],"usage":false}""", false)]
-    [InlineData("""{"choices":[{"index":0,"delta":{}}],"usage":null}""", true)]
-    [InlineData("""{"choices":[]}""", true)]
-    public void Out_of_envelope_usage_withholds_counts_without_mistaking_a_null_placeholder_for_a_report(
-        string intermediate, bool allows)
+    [InlineData("""{"choices":[{"index":0,"delta":{}}],"usage":{"total_tokens":999}}""", false, false)]
+    [InlineData("""{"choices":[{"index":0,"finish_reason":"stop"}],"usage":{}}""", false, false)]
+    [InlineData("""{"usage":{"prompt_tokens":15,"completion_tokens":9,"total_tokens":24}}""", false, false)]
+    [InlineData("""{"choices":[{"index":0,"delta":{}}],"usage":false}""", false, false)]
+    [InlineData("""{"choices":[{"index":0,"delta":{}}],"usage":null}""", true, false)]
+    [InlineData("""{"choices":[]}""", true, true)]
+    public void Terminal_accounting_distinguishes_heartbeats_and_choice_frames(
+        string intermediate, bool beforeFinish, bool afterReport)
     {
-        foreach (bool afterReport in new[] { false, true })
+        foreach (bool late in new[] { false, true })
         {
             var identity = new ExternalChatUsageIdentity();
             identity.Observe(JsonNode.Parse("""{"choices":[{"index":0,"delta":{"content":"visible"}}]}""")!.AsObject(), false);
             var report = JsonNode.Parse("""{"choices":[],"usage":{"prompt_tokens":24,"completion_tokens":3,"total_tokens":27}}""")!.AsObject();
-            if (afterReport) identity.Observe(report, true);
+            var finish = JsonNode.Parse("""{"choices":[{"index":0,"finish_reason":"stop"}]}""")!.AsObject();
+            if (late)
+            {
+                identity.Observe(finish, false);
+                identity.Observe(report, true);
+            }
             identity.Observe(JsonNode.Parse(intermediate)!.AsObject(), false);
-            if (!afterReport) identity.Observe(report, true);
-            Assert.Equal(allows, identity.CanPublish);
+            if (!late)
+            {
+                identity.Observe(finish, false);
+                identity.Observe(report, true);
+            }
+            Assert.Equal(late ? afterReport : beforeFinish, identity.CanPublish);
         }
+    }
+
+    [Theory]
+    [InlineData("""{"choices":[{"index":0,"finish_reason":"stop"}]}""", true)]
+    [InlineData("""{"choices":[{"index":0,"finish_reason":"length"}]}""", true)]
+    [InlineData("""{"choices":[{"index":0,"finish_reason":null}]}""", false)]
+    [InlineData("""{"choices":[{"index":0,"finish_reason":" "}]}""", false)]
+    [InlineData("""{"choices":[{"index":0,"Finish_Reason":"stop"}]}""", false)]
+    public void Usage_requires_an_unambiguous_finish_before_the_report(string finish, bool allows)
+    {
+        foreach (bool early in new[] { false, true })
+        {
+            var seen = new ExternalChatUsageIdentity();
+            seen.Observe(JsonNode.Parse("""{"choices":[{"index":0,"delta":{"content":"visible"}}]}""")!.AsObject(), false);
+            var report = JsonNode.Parse(Report("{\"cached_tokens\":7}"))!.AsObject();
+            if (early) seen.Observe(report, true);
+            seen.Observe(JsonNode.Parse(finish)!.AsObject(), false);
+            if (!early) seen.Observe(report, true);
+            Assert.Equal(!early && allows, seen.CanPublish);
+        }
+    }
+
+    [Theory]
+    [InlineData("null", true)]
+    [InlineData("17", false)]
+    [InlineData("{}", false)]
+    [InlineData("[]", false)]
+    [InlineData("\" \"", false)]
+    [InlineData("\"\"", false)]
+    public void A_malformed_finish_observation_cannot_be_repaired_by_a_later_valid_finish(string earlier, bool allows)
+    {
+        var seen = new ExternalChatUsageIdentity();
+        seen.Observe(JsonNode.Parse("""{"choices":[{"index":0,"finish_reason":""" + earlier + "}]}")!.AsObject(), false);
+        seen.Observe(JsonNode.Parse("""{"choices":[{"index":0,"finish_reason":"stop"}]}""")!.AsObject(), false);
+        seen.Observe(JsonNode.Parse(Report("{\"cached_tokens\":7}"))!.AsObject(), true);
+        Assert.Equal(allows, seen.CanPublish);
+    }
+
+    [Fact]
+    public void A_second_choice_after_finish_but_before_usage_also_invalidates_the_stream()
+    {
+        var seen = new ExternalChatUsageIdentity();
+        seen.Observe(JsonNode.Parse("""{"choices":[{"index":0,"finish_reason":"stop"}]}""")!.AsObject(), false);
+        seen.Observe(JsonNode.Parse("""{"choices":[{"index":0,"delta":{"content":"late"}}]}""")!.AsObject(), false);
+        seen.Observe(JsonNode.Parse(Report("{\"cached_tokens\":7}"))!.AsObject(), true);
+        Assert.False(seen.CanPublish);
     }
 
     [Theory]
