@@ -10,7 +10,8 @@ public static class ManualGamePadSessionPolicy
         launch is { Launched: true, StartState: GameStartStates.Verified, AutomaticReturnOnExit: true };
 }
 
-/// <summary>The identity of a verified manual game from a single authenticated Core lifetime.</summary>
+/// <summary>The identity of a verified game from a single authenticated Core lifetime.
+/// Version orders controller receipts; it is not permission to control a Gaming workload.</summary>
 public sealed record ManualGamePadSessionIdentity(Guid CoreEpoch, long Version, string GameId);
 
 public sealed record ManualGamePadSessionReceipt(ManualGamePadSessionIdentity Identity, string TitleKey);

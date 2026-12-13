@@ -19,7 +19,7 @@ internal sealed class PlaynitePadSessionTarget(ManualGameLibrary library, Manual
         try
         {
             ManualGameDto? game = Resolve(executablePath, library.List());
-            return game is null ? null : manual.PadSessions.TryRegister(version, game.Id,
+            return game is null ? null : manual.PadSessions.TryRegisterPlaynite(version, game.Id,
                 ManualGameSessionService.SessionTitleKey(game));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)

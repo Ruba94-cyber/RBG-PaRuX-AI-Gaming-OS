@@ -153,6 +153,17 @@ public sealed class PlayniteSessionServiceTests : IDisposable
         Assert.Equal(game, Assert.Single(pad.Registered));
         Assert.Equal(receipt, service.GetControllerSession());
 
+        // A contradictory path with the same numeric PID and start stamp
+        // is not a trusted mapping readback or proof of the old game exiting.
+        source.Add(44, root.Id, "NativeGame.exe", 10, path: Path.Combine(_dir, "OtherGame.exe"));
+        await service.TickAsync(default);
+        Assert.Null(service.GetControllerSession());
+        Assert.Equal(ManualGamePadSessionStates.Active, pad.Ledger.Get(receipt.Identity)?.State);
+        Assert.Single(pad.Registered);
+        source.Add(44, root.Id, "NativeGame.exe", 10, path: game);
+        await service.TickAsync(default);
+        Assert.Equal(receipt, service.GetControllerSession());
+
         source.SnapshotUnavailable = true;
         await service.TickAsync(default);
         Assert.Null(service.GetControllerSession());
@@ -169,6 +180,110 @@ public sealed class PlayniteSessionServiceTests : IDisposable
         await service.TickAsync(default);
         Assert.Null(service.GetControllerSession());
         Assert.Equal(ManualGamePadSessionStates.Ended, pad.Ledger.Get(receipt.Identity)?.State);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task New_exact_game_generation_gets_its_mapping_only_while_playnite_owns_the_same_gaming(
+        bool reusePidAndExecutable, bool ownerTookOver)
+    {
+        string playnite = Path.Combine(_dir, "Playnite.FullscreenApp.exe");
+        string firstPath = Path.Combine(_dir, "FirstGame.exe");
+        string nextPath = reusePidAndExecutable ? firstPath : Path.Combine(_dir, "SecondGame.exe");
+        File.WriteAllText(playnite, "fixture only; FakeHost never executes it");
+        File.WriteAllText(firstPath, "fixture only");
+        if (!reusePidAndExecutable) File.WriteAllText(nextPath, "fixture only");
+        var env = new FakeEnv();
+        env.Files.Add(playnite);
+        Assert.True(_settings.SetLocatedFolder(_dir));
+        var host = new FakeHost { FixtureStartUtc = FakeProcessWorld.T0 };
+        var launcher = new PlayniteLauncher(host, env, _ => true);
+        Assert.True(launcher.Launch(new PlayniteLocator(env).Detect(_dir), _settings.Get(), "console", null, explicitRequest: true).Ok);
+        var root = Assert.IsType<FakeHost.Proc>(host.Last);
+        var source = new FakeProcessWorld()
+            .Add(root.Id, 1, "Playnite.FullscreenApp.exe", 0, path: playnite)
+            .Add(44, root.Id, "FirstGame.exe", 10, path: firstPath);
+        var pad = new PadFixture();
+        var service = new PlayniteSessionService(_settings, new PlayniteLocator(env), launcher, source, _target,
+            new PlayniteGameSessionTracker(9999, TimeSpan.FromSeconds(4)), () => _now, padTarget: pad,
+            elapsedClock: () => _now - FakeProcessWorld.T0);
+
+        async Task Tick(int seconds)
+        {
+            _now = FakeProcessWorld.T0.AddSeconds(seconds);
+            await service.TickAsync(default);
+        }
+
+        await Tick(10);
+        await Tick(14);
+        var first = Assert.IsType<ManualGamePadSessionReceipt>(service.GetControllerSession());
+        long gamingVersion = Assert.IsType<long>(_target.ActiveSessionVersion);
+        var desktop = new ManualGamePadSessionFence(first.Identity.CoreEpoch);
+        Assert.True(desktop.TryStart(first.Identity));
+
+        if (!reusePidAndExecutable)
+        {
+            source.Add(45, root.Id, "SecondGame.exe", 15, path: nextPath);
+            await Tick(15);
+            Assert.Null(service.GetControllerSession());
+            Assert.Equal(ManualGamePadSessionStates.Active, pad.Ledger.Get(first.Identity)?.State);
+            Assert.Single(pad.Registered);
+            source.UnreadablePid = 44;
+            await Tick(16);
+            Assert.Null(service.GetControllerSession());
+            Assert.Equal(ManualGamePadSessionStates.Active, pad.Ledger.Get(first.Identity)?.State);
+            Assert.Single(pad.Registered);
+            source.UnreadablePid = null;
+        }
+
+        source.Remove(44);
+        if (reusePidAndExecutable) source.Add(44, root.Id, "FirstGame.exe", 16, path: nextPath);
+        source.SnapshotUnavailable = true;
+        await Tick(17);
+        Assert.Equal(ManualGamePadSessionStates.Active, pad.Ledger.Get(first.Identity)?.State);
+        Assert.Null(service.GetControllerSession());
+
+        source.SnapshotUnavailable = false;
+        if (ownerTookOver)
+        {
+            _target.ActiveSessionVersion = gamingVersion + 1;
+            var manual = Assert.IsType<ManualGamePadSessionReceipt>(
+                pad.Ledger.TryRegister(gamingVersion + 1, Guid.NewGuid().ToString("N"), "manual takeover"));
+            Assert.True(desktop.TryStart(manual.Identity));
+            await Tick(18);
+            Assert.Null(service.GetControllerSession());
+            Assert.Single(pad.Registered);
+            Assert.Equal(ManualGamePadSessionStates.Ended, pad.Ledger.Get(first.Identity)?.State);
+            Assert.False(desktop.TryStop(first.Identity));
+            Assert.Equal(manual.Identity, desktop.Active);
+            Assert.Equal(gamingVersion + 1, _target.ActiveSessionVersion);
+            Assert.Equal(0, _target.ExitCalls);
+            return;
+        }
+        await Tick(18);
+        var next = Assert.IsType<ManualGamePadSessionReceipt>(service.GetControllerSession());
+        Assert.Equal(new[] { firstPath, nextPath }, pad.Registered);
+        Assert.Equal(gamingVersion, _target.ActiveSessionVersion);
+        Assert.Equal(1, _target.EnterCalls);
+        Assert.Equal(0, _target.ExitCalls);
+        Assert.Equal(reusePidAndExecutable, next.Identity.GameId == first.Identity.GameId);
+        Assert.True(next.Identity.Version > first.Identity.Version);
+        Assert.Equal(ManualGamePadSessionStates.Ended, pad.Ledger.Get(first.Identity)?.State);
+        Assert.True(desktop.TryStart(next.Identity));
+        Assert.False(desktop.TryStop(first.Identity));
+        Assert.Equal(next.Identity, desktop.Active);
+
+        source.Remove(reusePidAndExecutable ? 44 : 45);
+        await Tick(19);
+        Assert.Equal(ManualGamePadSessionStates.Ended, pad.Ledger.Get(next.Identity)?.State);
+        Assert.True(desktop.TryStop(next.Identity));
+        Assert.Null(desktop.Active);
+        await Tick(28);
+        Assert.Equal(1, _target.ExitCalls);
+        Assert.Contains(gamingVersion, _target.Cleared);
+        Assert.Null(_target.ActiveSessionVersion);
     }
 
     [Theory]
@@ -422,12 +537,15 @@ public sealed class PlayniteSessionServiceTests : IDisposable
     {
         internal readonly PaRuX.Server.Orchestration.Gaming.ManualGamePadSessionLedger Ledger = new();
         internal readonly List<string> Registered = new();
+        private readonly Dictionary<string, string> _gameIds = new(StringComparer.OrdinalIgnoreCase);
         internal Action? AfterRegistration { get; init; }
         internal ManualGamePadSessionReceipt? LastReceipt { get; private set; }
         public ManualGamePadSessionReceipt? Register(long version, string executablePath)
         {
             Registered.Add(executablePath);
-            LastReceipt = Ledger.TryRegister(version, Guid.NewGuid().ToString("N"), "nativegame");
+            if (!_gameIds.TryGetValue(executablePath, out var gameId))
+                _gameIds[executablePath] = gameId = Guid.NewGuid().ToString("N");
+            LastReceipt = Ledger.TryRegisterPlaynite(version, gameId, "nativegame");
             AfterRegistration?.Invoke();
             return LastReceipt;
         }

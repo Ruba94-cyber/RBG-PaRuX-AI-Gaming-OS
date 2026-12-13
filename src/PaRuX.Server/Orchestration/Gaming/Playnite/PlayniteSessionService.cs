@@ -51,7 +51,7 @@ internal sealed class PlayniteSessionService : BackgroundService
     private readonly Func<TimeSpan> _elapsedClock;
     private readonly ILogger<PlayniteSessionService>? _logger;
     private readonly IPlaynitePadSessionTarget? _padTarget;
-    private sealed record PadBinding(ManualGamePadSessionReceipt Receipt, TrackedProcess Process);
+    private sealed record PadBinding(ManualGamePadSessionReceipt Receipt, TrackedProcess Process, long WorkloadVersion);
     private PadBinding? _pad;
     private (long Version, int Pid, DateTime StartUtc)? _padAttempt;
     private readonly object _gate = new();
@@ -150,8 +150,8 @@ internal sealed class PlayniteSessionService : BackgroundService
         PadBinding? binding;
         lock (_gate)
             binding = !_snapshotUnavailable && !_lastTickFailed && _pad is { } current &&
-                authorizedVersion == current.Receipt.Identity.Version && _drivenVersion == authorizedVersion &&
-                _last?.ControllerCandidate is { } candidate && SameProcess(candidate, current.Process)
+                authorizedVersion == current.WorkloadVersion && _drivenVersion == authorizedVersion &&
+                _last?.ControllerCandidate is { } candidate && SameControllerCandidate(candidate, current.Process)
                 ? current : null;
         // Only an otherwise publishable receipt needs a current ownership read,
         // and the launcher lock must not be entered under the session lock.
@@ -161,7 +161,7 @@ internal sealed class PlayniteSessionService : BackgroundService
         lock (_gate)
             return ReferenceEquals(_pad, binding) && !_snapshotUnavailable && !_lastTickFailed &&
                 _drivenVersion == authorizedVersion && _last?.ControllerCandidate is { } latest &&
-                SameProcess(latest, binding.Process) ? binding.Receipt : null;
+                SameControllerCandidate(latest, binding.Process) ? binding.Receipt : null;
     }
 
     /// <summary>True while a detected game is running, independently of automatic AI yield.</summary>
@@ -280,6 +280,14 @@ internal sealed class PlayniteSessionService : BackgroundService
     private static bool SameProcess(TrackedProcess left, TrackedProcess right) =>
         left.Pid == right.Pid && left.StartUtc == right.StartUtc && left.OwnedRoot == right.OwnedRoot;
 
+    private static bool SameExecutablePath(string? left, string? right) =>
+        left is { Length: > 0 } &&
+        string.Equals(left, right, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+
+    // Contradictory image-path evidence hides the receipt without inventing an exit.
+    private static bool SameControllerCandidate(TrackedProcess left, TrackedProcess right) =>
+        SameProcess(left, right) && SameExecutablePath(left.Path, right.Path);
+
     private void ObserveControllerSession(PlayniteTrackerResult result, bool allowYield)
     {
         if (_padTarget is null) return;
@@ -314,7 +322,7 @@ internal sealed class PlayniteSessionService : BackgroundService
             // that the candidate still has authority to change forwarded input.
             if (!ConfirmControllerCandidate(candidate, path, version))
                 _padTarget.Finish(receipt.Identity, confirmed: false);
-            else lock (_gate) { _pad = new PadBinding(receipt, candidate); }
+            else lock (_gate) { _pad = new PadBinding(receipt, candidate, version); }
         }
     }
 
@@ -324,7 +332,7 @@ internal sealed class PlayniteSessionService : BackgroundService
         {
             ProcDetail? fresh = _source.Identify(candidate.Pid);
             return fresh is { HasWindow: true } && fresh.StartUtc == candidate.StartUtc &&
-                string.Equals(path, fresh.Path, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal) &&
+                SameExecutablePath(path, fresh.Path) &&
                 candidate.OwnedRoot is { } root && _launcher.OwnedIdentity == root && _target.ActiveSessionVersion == version &&
                 _settings.Get() is { AiYieldEnabled: true, Skipped: false };
         }
@@ -473,7 +481,7 @@ internal sealed class PlayniteSessionService : BackgroundService
         // process generation and path again, not a PID reused in the meantime.
         ProcDetail? fresh = _source.Identify(game.Pid);
         if (fresh is null || fresh.StartUtc != game.StartUtc
-            || !string.Equals(path, fresh.Path, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)
+            || !SameExecutablePath(path, fresh.Path)
             || _settings.Get() is not { AiYieldEnabled: true, Skipped: false }
             || ct.IsCancellationRequested || _launcher.OwnedIdentity != root || _target.ActiveSessionVersion != version)
             return;
