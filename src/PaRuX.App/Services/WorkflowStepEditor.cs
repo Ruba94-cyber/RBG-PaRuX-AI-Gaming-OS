@@ -13,9 +13,9 @@ internal static class WorkflowStepEditor
     internal const int MaximumGoalCharacters = WorkflowRunExpansion.MaximumGoalCharacters;
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
 
-    // JSON can silently replace an unmatched surrogate. Both queue paths must
-    // receive exactly the input shown in review, or send nothing.
-    private static bool CanEncodeReviewedInput(string input)
+    // JSON can replace an unmatched surrogate. Save and both queue paths must
+    // send the reviewed text without replacing any characters, or send nothing.
+    private static bool CanEncodeLiteralText(string input)
     {
         try { _ = StrictUtf8.GetByteCount(input); return true; }
         catch (EncoderFallbackException) { return false; }
@@ -181,7 +181,7 @@ internal static class WorkflowStepEditor
         {
             var step = steps[index];
             string input = WorkflowRunExpansion.NormalizeInput(runInput);
-            if (!CanEncodeReviewedInput(input)) return null;
+            if (!CanEncodeLiteralText(input)) return null;
             string expanded = WorkflowRunExpansion.ExpandGoal(step.Goal, input, out int substitutions).Trim();
             return expanded.Length == 0 ? null
                 : new(step.Name, expanded, step.Role, Array.AsReadOnly(step.DependsOnStepIndexes.Distinct().ToArray()), substitutions);
@@ -209,7 +209,7 @@ internal static class WorkflowStepEditor
             return italian ? "L’input supera il limite consentito."
                 : "The input exceeds the allowed length.";
         }
-        if (!CanEncodeReviewedInput(input))
+        if (!CanEncodeLiteralText(input))
             return italian ? "L’input contiene testo Unicode non valido."
                 : "The input contains invalid Unicode text.";
 
@@ -867,6 +867,31 @@ internal static class WorkflowStepEditor
         for (int i = 0; i < steps.Count; i++)
             steps[i].DependsOnStepIndexes = remapped[i];
         return true;
+    }
+
+    internal static string? ValidateForSave(string name, string? description,
+        IReadOnlyList<WorkflowStepTemplate> steps, bool italian)
+    {
+        if (Validate(name, steps, italian) is { } problem) return problem;
+        string Invalid(string en, string it) => italian
+            ? it + " contiene testo Unicode non valido. Correggilo prima di salvare."
+            : en + " contains invalid Unicode text. Correct it before saving.";
+        if (!CanEncodeLiteralText(name))
+            return Invalid("The workflow name", "Il nome del workflow");
+        if (description is not null && !CanEncodeLiteralText(description))
+            return Invalid("The description", "La descrizione");
+        for (int i = 0; i < steps.Count; i++)
+        {
+            var step = steps[i];
+            int number = i + 1;
+            if (step.Name is { } title && !CanEncodeLiteralText(title))
+                return Invalid($"Step {number} name", $"Il nome del passaggio {number}");
+            if (!CanEncodeLiteralText(step.Goal))
+                return Invalid($"Step {number} goal", $"L’obiettivo del passaggio {number}");
+            if (step.Role is { } role && !CanEncodeLiteralText(role))
+                return Invalid($"Step {number} role", $"Il ruolo del passaggio {number}");
+        }
+        return null;
     }
 
     internal static string? Validate(string? name, IReadOnlyList<WorkflowStepTemplate> steps, bool italian)

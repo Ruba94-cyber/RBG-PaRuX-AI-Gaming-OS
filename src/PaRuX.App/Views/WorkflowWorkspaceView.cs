@@ -2408,7 +2408,9 @@ namespace PaRuX.Views
                     args.Cancel = true;
                     return;
                 }
-                string? failure = WorkflowStepEditor.Validate(name.Text, steps, T("en", "it") == "it");
+                string draftName = name.Text.Trim();
+                string? draftDescription = string.IsNullOrWhiteSpace(description.Text) ? null : description.Text.Trim();
+                string? failure = WorkflowStepEditor.ValidateForSave(draftName, draftDescription, steps, T("en", "it") == "it");
                 if (failure != null)
                 {
                     error.Text = failure;
@@ -2418,8 +2420,8 @@ namespace PaRuX.Views
 
                 var request = new CreateWorkflowRequest
                 {
-                    Name = name.Text.Trim(),
-                    Description = string.IsNullOrWhiteSpace(description.Text) ? null : description.Text.Trim(),
+                    Name = draftName,
+                    Description = draftDescription,
                     Steps = WorkflowStepEditor.Copy(steps),
                     PreviousVersionId = previous?.Id
                 };
