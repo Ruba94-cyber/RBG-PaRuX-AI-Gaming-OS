@@ -1555,30 +1555,7 @@ namespace PaRuX.Views
             };
 
             Button copy = BuildActionButton("\uE8C8", T("Copy", "Copia"));
-            copy.Click += (s, e) =>
-            {
-                try
-                {
-                    // A Grill Me turn's raw Content is the forced JSON shape, not something a user
-                    // would want on their clipboard - copy the readable question text instead.
-                    string toCopy = message.Content ?? string.Empty;
-                    if (IsGrillMeTurn(message) && GrillMeTurnParser.TryParse(toCopy, out GrillMeTurn? quiz))
-                    {
-                        toCopy = string.IsNullOrWhiteSpace(quiz.Feedback)
-                            ? quiz.Question
-                            : quiz.Feedback + "\n\n" + quiz.Question;
-                    }
-                    var package = new DataPackage();
-                    package.SetText(toCopy);
-                    Clipboard.SetContent(package);
-                    ShowTransientStatus(T("Copied to clipboard.", "Copiato negli appunti."));
-                }
-                catch (Exception ex)
-                {
-                    Log.Write("Copy failed: " + ex.Message);
-                    ShowTransientStatus(T("Couldn't copy to the clipboard.", "Impossibile copiare negli appunti."));
-                }
-            };
+            ConfigureMessageCopy(copy, message, assistant: true);
             actions.Children.Add(copy);
 
             Button readAloud = BuildActionButton("", "Read aloud");
@@ -2390,17 +2367,7 @@ namespace PaRuX.Views
             var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 2 };
             Button copy = BuildActionButton("", T("Copy message", "Copia messaggio"));
             AutomationProperties.SetAutomationId(copy, "Chat_UserMessage_Copy_Button");
-            copy.Click += (_, _) =>
-            {
-                try
-                {
-                    var package = new DataPackage();
-                    package.SetText(message.Content ?? string.Empty);
-                    Clipboard.SetContent(package);
-                    ShowTransientStatus(T("Copied to clipboard.", "Copiato negli appunti."));
-                }
-                catch (Exception ex) { Log.Write("Copy failed: " + ex.Message); }
-            };
+            ConfigureMessageCopy(copy, message, assistant: false);
             Button edit = BuildActionButton("", T("Edit and resend", "Modifica e rinvia"));
             AutomationProperties.SetAutomationId(edit, "Chat_UserMessage_Edit_Button");
             edit.Click += async (_, _) => await EditAndResendAsync(message);
@@ -2409,6 +2376,71 @@ namespace PaRuX.Views
                 actions.Children.Add(edit);
             actions.Children.Add(BuildMoreMessageActionsButton(message));
             return actions;
+        }
+
+        private void ConfigureMessageCopy(Button button, ChatMessage message, bool assistant)
+        {
+            Conversation owner = ChatSession.Current.Conversation;
+            ComposerAttachmentVisit? visit = _boundAttachmentVisit;
+            if (!_visuals.TryGetValue(message, out MessageVisuals? originalVisuals) || !OwnsComposerVisit(owner, visit))
+            {
+                button.IsEnabled = false;
+                return;
+            }
+            bool incognito = owner.IsIncognito;
+            string ownerId = owner.Id;
+            if (incognito)
+                ToolTipService.SetToolTip(button, T(
+                    "Copies to the Windows clipboard with history and roaming disabled for this copy. Other apps can still read it.",
+                    "Copia negli appunti di Windows con cronologia e sincronizzazione disattivate per questa copia. Le altre app possono comunque leggerla."));
+
+            button.Click += (_, _) =>
+            {
+                if (XamlRoot is not { } root) return;
+                bool OwnsMessage() => IsLoaded && Visibility == Visibility.Visible && ReferenceEquals(XamlRoot, root)
+                    && owner.Id == ownerId && owner.IsIncognito == incognito && OwnsComposerVisit(owner, visit)
+                    && _visuals.TryGetValue(message, out MessageVisuals? displayed) && ReferenceEquals(displayed, originalVisuals)
+                    && message.Role == (assistant ? "assistant" : "user") && !message.IsStreaming && owner.Messages.Contains(message);
+
+                if (!OwnsMessage()) return;
+                try
+                {
+                    string? originalText = message.Content;
+                    string toCopy = originalText ?? string.Empty;
+                    // Preserve the normal readable copy of a structured quiz reply.
+                    if (assistant && IsGrillMeTurn(message) && GrillMeTurnParser.TryParse(toCopy, out GrillMeTurn? quiz))
+                    {
+                        toCopy = string.IsNullOrWhiteSpace(quiz.Feedback)
+                            ? quiz.Question
+                            : quiz.Feedback + "\n\n" + quiz.Question;
+                    }
+
+                    var package = new DataPackage();
+                    package.SetText(toCopy);
+                    if (!OwnsMessage() || !string.Equals(originalText, message.Content, StringComparison.Ordinal)) return;
+
+                    if (incognito)
+                    {
+                        bool copied = Clipboard.SetContentWithOptions(package, new ClipboardContentOptions
+                        {
+                            IsAllowedInHistory = false,
+                            IsRoamable = false
+                        });
+                        ShowTransientStatus(copied
+                            ? T("Copied to the Windows clipboard with history and roaming disabled for this copy.", "Copiato negli appunti di Windows con cronologia e sincronizzazione disattivate per questa copia.")
+                            : T("Couldn't copy to the clipboard.", "Impossibile copiare negli appunti."), OwnsMessage);
+                        return; // A refusal must never fall back to ordinary clipboard publication.
+                    }
+
+                    Clipboard.SetContent(package);
+                    ShowTransientStatus(T("Copied to clipboard.", "Copiato negli appunti."), OwnsMessage);
+                }
+                catch (Exception ex)
+                {
+                    Log.Write("Copy failed: " + ex.GetType().Name);
+                    ShowTransientStatus(T("Couldn't copy to the clipboard.", "Impossibile copiare negli appunti."), OwnsMessage);
+                }
+            };
         }
 
         private async Task EditAndResendAsync(ChatMessage message)
