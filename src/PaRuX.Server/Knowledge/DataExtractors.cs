@@ -342,26 +342,28 @@ internal sealed class CsvExtractor : StreamExtractor
         var field = new StringBuilder();
         var block = new List<string>();
         string[]? header = null;
-        int row = 0, blockFirst = 0, perBlock = Math.Max(1, sink.Limits.SpreadsheetRowsPerSegment), maxCols = 1;
+        int row = 0, blockFirst = 0, blockLast = 0, perBlock = Math.Max(1, sink.Limits.SpreadsheetRowsPerSegment);
 
         void FlushBlock()
         {
             if (block.Count == 0) return;
-            sink.Block(string.Join("\n", block), sheet: fileName, cellRange: "rows " + blockFirst + "-" + row);
-            block.Clear(); maxCols = 1;
+            sink.Block(string.Join("\n", block), sheet: fileName, cellRange: "rows " + blockFirst + "-" + blockLast);
+            block.Clear();
         }
 
         while (ReadRecord(reader, delimiter, fields, field, cap) && !sink.Exhausted)
         {
             sink.Ct.ThrowIfCancellationRequested();
-            if (fields.Count == 1 && fields[0].Length == 0) continue;
+            // A complete record occupies one spreadsheet row even if it is blank.
+            // Newlines inside quoted fields stay inside their logical record.
+            if (row >= sink.Limits.MaxSpreadsheetRows) { sink.Truncated = true; break; }
             row++;
-            if (row > sink.Limits.MaxSpreadsheetRows) { row--; sink.Truncated = true; break; }
+            if (fields.All(string.IsNullOrWhiteSpace)) continue;
             if (header == null)
             {
                 bool numeric = fields.All(f => f.Length > 0 && double.TryParse(f, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out _));
                 header = numeric ? fields.Select((_, i) => StructuredDocumentExtractor.ColumnName(i + 1)).ToArray() : fields.Select(f => f.Trim()).ToArray();
-                if (!numeric) { blockFirst = row; block.Add("columns: " + string.Join(" | ", header)); if (block.Count >= perBlock) FlushBlock(); continue; }
+                if (!numeric) { blockFirst = blockLast = row; block.Add("columns: " + string.Join(" | ", header)); if (block.Count >= perBlock) FlushBlock(); continue; }
             }
             if (block.Count == 0) blockFirst = row;
             var parts = new List<string>();
@@ -372,8 +374,8 @@ internal sealed class CsvExtractor : StreamExtractor
                 string h = i < header.Length && header[i].Length > 0 ? header[i] : "col" + (i + 1);
                 parts.Add(h + "=" + v);
             }
-            if (parts.Count > 0) block.Add(string.Join("; ", parts));
-            maxCols = Math.Max(maxCols, fields.Count);
+            block.Add(string.Join("; ", parts));
+            blockLast = row;
             if (block.Count >= perBlock) FlushBlock();
         }
         FlushBlock();
