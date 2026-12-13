@@ -974,6 +974,7 @@ app.MapGet("/api/v1/health", async (LocalRuntimeService runtime, CancellationTok
     {
         Version = PaRuX.Server.ServerProductVersion.Current,
         ProviderReady = providerReady,
+        IncognitoChat = true,
         GamingMode = runtime.GamingMode
     });
 });
@@ -991,6 +992,7 @@ app.MapGet("/api/v1/system/status", async (LocalRuntimeService runtime, Cancella
     {
         Version = PaRuX.Server.ServerProductVersion.Current,
         ProviderReady = providerReady,
+        IncognitoChat = true,
         GamingMode = runtime.GamingMode
     });
 });
@@ -1094,6 +1096,9 @@ app.MapPost("/api/v1/chat/completions", async (
     try { await proxy.ProxyAsync(request, context.Response, ct); completed = !ct.IsCancellationRequested && context.Items["WorkbookTurnSucceeded"] is true; }
     finally { proposals.CompleteTurn(workbookTurnId, completed); }
 });
+
+app.MapPost(IncognitoChatEndpoint.Route, (HttpContext context, LocalRuntimeService runtime) =>
+    IncognitoChatEndpoint.RunAsync(context, runtime));
 
 app.MapPost(BrowserLocalVisionService.Route, async (BrowserLocalVisionRequest request, HttpContext context,
     RuntimeManagerService manager, LocalRuntimeService runtime, LocalAiProcessManager process, CancellationToken ct) =>

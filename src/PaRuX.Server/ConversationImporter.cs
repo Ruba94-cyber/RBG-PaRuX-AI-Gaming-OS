@@ -102,6 +102,7 @@ public static class ConversationImporter
                     else { report.Skip("unrecognised entry"); continue; }
 
                     report.Source ??= source;
+                    if (!IsRetainableExportItem(item)) { report.Skip("not eligible for shared history"); continue; }
                     if (conversation == null) report.Skip("no readable messages");
                     else report.Conversations.Add(conversation);
                 }
@@ -129,7 +130,7 @@ public static class ConversationImporter
         if (report.Error != null) return report;
         foreach (ImportedConversation conversation in report.Conversations)
         {
-            if (store.Get(conversation.Id) != null) { report.Skip("already imported"); continue; }
+            if (store.ContainsStoredId(conversation.Id)) { report.Skip("already imported"); continue; }
             store.Save(conversation.Id, new ConversationUpsertRequest
             {
                 Title = conversation.Title,
@@ -140,6 +141,19 @@ public static class ConversationImporter
             report.Imported++;
         }
         return report;
+    }
+
+    private static bool IsRetainableExportItem(JsonElement item)
+    {
+        bool sawMarker = false;
+        foreach (JsonProperty property in item.EnumerateObject())
+        {
+            if (!property.Name.Equals("IsIncognito", StringComparison.OrdinalIgnoreCase)) continue;
+            if (sawMarker || !property.NameEquals("IsIncognito") || property.Value.ValueKind != JsonValueKind.False)
+                return false;
+            sawMarker = true;
+        }
+        return true;
     }
 
     /// <summary>Same shape the desktop app stores per conversation, plus an ImportSource tag.</summary>

@@ -113,6 +113,7 @@ internal static class PairedDeviceEndpointPolicy
     {
         if (Exact(path,
             "/api/v1/chat/completions",
+            IncognitoChatEndpoint.Route,
             "/api/v1/ai/profile",
             "/api/v1/jobs",
             "/api/v1/internet",

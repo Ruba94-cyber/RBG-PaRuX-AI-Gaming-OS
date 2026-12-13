@@ -123,7 +123,7 @@ internal sealed class GenerationActivityTracker
 
     private static readonly string[] GenerationPrefixes =
     {
-        "/api/v1/chat/completions", "/v1/chat/completions", "/v1/completions", "/v1/responses", "/v1/messages",
+        "/api/v1/chat/completions", IncognitoChatEndpoint.Route, "/v1/chat/completions", "/v1/completions", "/v1/responses", "/v1/messages",
         "/api/chat", "/api/generate", "/api/v1/group-chat"
     };
 

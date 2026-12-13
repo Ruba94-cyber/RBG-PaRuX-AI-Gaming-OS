@@ -131,13 +131,14 @@ namespace PaRuX.Services
             // Core answered a computer-use turn with a handoff: the task text to run in the local Computer Use agent.
             Action<string>? onComputerUseHandoff = null,
             // Real token usage reported by the model server for this reply (never estimated).
-            Action<PaRuX.Intelligence.ChatTokenUsage>? onUsage = null)
+            Action<PaRuX.Intelligence.ChatTokenUsage>? onUsage = null,
+            bool incognito = false)
         {
-            string? interactiveConversationId = TryResolveInteractiveConversationId(history);
+            string? interactiveConversationId = incognito ? null : TryResolveInteractiveConversationId(history);
             return StreamAsync(history, systemPrompt, onDelta, onSwitchedToUncensored, onRagSources,
                 onSkillSelected, forcedSkillId, onReasoningDelta, interactiveConversationId,
                 preferLowLatency, continueFinalMessage: false, structuredOutput: null, ct,
-                onContextCompacted, forcedModelRoute, onProvenance, computerUseConsent, onComputerUseHandoff, onUsage);
+                onContextCompacted, forcedModelRoute, onProvenance, computerUseConsent, onComputerUseHandoff, onUsage, incognito);
         }
 
         /// <summary>
@@ -152,10 +153,10 @@ namespace PaRuX.Services
             string systemPrompt,
             Action<string> onDelta,
             CancellationToken ct,
-            string? conversationId = null) =>
+            string? conversationId = null, bool incognito = false) =>
             StreamAsync(historyThroughEditedReply, systemPrompt, onDelta, null, null, null, null, null,
                 conversationId: conversationId, preferLowLatency: false, continueFinalMessage: true,
-                structuredOutput: null, ct);
+                structuredOutput: null, ct, incognito: incognito);
 
         public async Task StreamAsync(
             IReadOnlyList<Models.ChatMessage> history,
@@ -182,19 +183,31 @@ namespace PaRuX.Services
             bool computerUseConsent = false,
             // Core answered a computer-use turn with a handoff: the task text to run in the local Computer Use agent.
             Action<string>? onComputerUseHandoff = null,
-            Action<PaRuX.Intelligence.ChatTokenUsage>? onUsage = null)
+            Action<PaRuX.Intelligence.ChatTokenUsage>? onUsage = null,
+            bool incognito = false)
         {
             // Capture the approved document scope for this turn before any asynchronous work.
-            ChatDocumentScope? documentScope = ChatDocumentScopeState.ToRequest(conversationId);
+            ChatDocumentScope? documentScope = incognito ? null : ChatDocumentScopeState.ToRequest(conversationId);
 
             // Capture the exact opaque Project id from the same marker that is about to be
             // stripped/resolved. This is cache-partition metadata only; Project Knowledge itself
             // remains the bounded Core-resolved text injected below, and the marker never reaches
             // the model provider. Parsing twice avoids racing a later UI Project selection change.
             string? projectId = null;
-            ProjectWorkspaceSession.TryStripPromptScopeMarker(
-                systemPrompt, out _, out projectId);
-            systemPrompt = await ResolveDesktopProjectScopeAsync(systemPrompt, ct).ConfigureAwait(false);
+            if (incognito)
+            {
+                if (history.Any(message => message.Attachments is { Count: > 0 }))
+                    throw new LocalAiException("Incognito Chat currently supports text only.");
+                // Private callers use a non-Project system prompt. Do not fetch
+                // persisted Project state even if an old caller supplies a marker.
+                if (systemPrompt.Contains("[[PARUX_PROJECT_SCOPE:", StringComparison.Ordinal))
+                    throw new LocalAiException("Incognito Chat cannot use Project context.");
+            }
+            else
+            {
+                ProjectWorkspaceSession.TryStripPromptScopeMarker(systemPrompt, out _, out projectId);
+                systemPrompt = await ResolveDesktopProjectScopeAsync(systemPrompt, ct).ConfigureAwait(false);
+            }
 
             if (continueFinalMessage && !DesktopChatWireHistory.HasUsableContinuation(history))
                 throw new InvalidOperationException("The selected assistant reply has no usable text to continue.");
@@ -269,7 +282,7 @@ namespace PaRuX.Services
                 ComputerUseConsent = computerUseConsent,
                 Documents = documentScope
             };
-            ApplyDocumentMention(payload, wire);
+            if (!incognito) ApplyDocumentMention(payload, wire);
             // The owner's optional generation settings (Chat > Generation). Unset values are not sent, so defaults are unchanged.
             ChatSamplingValues sampling = ChatSamplingState.Current;
             payload.Temperature = sampling.Temperature;
@@ -290,11 +303,12 @@ namespace PaRuX.Services
                     structuredOutput.Strict ? "true" : "false";
             }
             if (!string.IsNullOrWhiteSpace(forcedSkillId)) payload.SkillId = forcedSkillId;
+            if (incognito) DesktopChatWireHistory.ApplyIncognitoPolicy(payload);
             string json = JsonSerializer.Serialize(payload, new JsonSerializerOptions(JsonSerializerDefaults.Web));
             ServerBootstrap server = PaRuXServerController.Current.GetCurrentBootstrap();
 
             using var req = new HttpRequestMessage(HttpMethod.Post,
-                server.Endpoint.TrimEnd('/') + "/api/v1/chat/completions");
+                server.Endpoint.TrimEnd('/') + DesktopChatWireHistory.CompletionPath(incognito));
             req.Content = new StringContent(json, Encoding.UTF8, "application/json");
             req.Headers.Add("X-PaRuX-Token", server.Token);
 
@@ -302,6 +316,8 @@ namespace PaRuX.Services
                 .SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
             if (!resp.IsSuccessStatusCode)
             {
+                if (incognito && resp.StatusCode == System.Net.HttpStatusCode.NotFound)
+                    throw new LocalAiException("Update PaRuX Core to use Incognito Chat. The request was not sent to ordinary Chat.");
                 string body = string.Empty;
                 try { body = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false); } catch { }
                 // Typed modality refusals (no engine, unverified tools, Gaming, consent) get plain-English text and a next action.
@@ -423,7 +439,7 @@ namespace PaRuX.Services
         private static string? TryResolveInteractiveConversationId(IReadOnlyList<Models.ChatMessage> history)
         {
             Models.Conversation current = ChatSession.Current.Conversation;
-            if (current == null || string.IsNullOrWhiteSpace(current.Id) || history == null) return null;
+            if (current == null || current.IsIncognito || string.IsNullOrWhiteSpace(current.Id) || history == null) return null;
 
             foreach (Models.ChatMessage outgoing in history)
             {

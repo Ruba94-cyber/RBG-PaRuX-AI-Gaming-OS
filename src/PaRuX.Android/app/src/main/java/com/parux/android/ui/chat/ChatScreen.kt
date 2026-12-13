@@ -80,11 +80,15 @@ fun ChatScreen(viewModel: ChatViewModel) {
     val localCore by viewModel.localCoreConnection.collectAsState()
     val currentCoreStatus = localCore != null && state.coreStatusClient?.get() === localCore
     var showHistory by remember(localCore, state.incognito) { mutableStateOf(false) }
-    // Text is safe to preserve through Activity recreation. The base64 image
-    // is deliberately NOT stored in savedInstanceState (Android binder limit).
-    var composerText by rememberSaveable { mutableStateOf("") }
-    var pendingImage by remember { mutableStateOf<PendingImage?>(null) }
-    var attachmentError by remember { mutableStateOf<String?>(null) }
+    // A private draft is kept in memory only, separately from saved composer state.
+    val composerChatId = state.current.id
+    val composerIncognito = state.incognito
+    val savedComposer = rememberSaveable { mutableStateOf("") }
+    val privateComposer = remember(composerChatId, composerIncognito) { mutableStateOf("") }
+    var composerText by (if (composerIncognito) privateComposer else savedComposer)
+    var pendingImage by remember(composerChatId, composerIncognito) { mutableStateOf<PendingImage?>(null) }
+    var attachmentError by remember(composerChatId, composerIncognito) { mutableStateOf<String?>(null) }
+    var attachmentOwner by remember { mutableStateOf<String?>(null) }
     // A changed chat/privacy mode or paired PC invalidates the media dialog.
     // The ordinary composer remains untouched even if submission is uncertain.
     var showMediaDialog by remember(state.current.id, state.incognito, localCore) { mutableStateOf(false) }
@@ -121,7 +125,10 @@ fun ChatScreen(viewModel: ChatViewModel) {
     }
 
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
-        if (uri != null) {
+        val owner = attachmentOwner
+        attachmentOwner = null
+        val current = viewModel.state.value
+        if (uri != null && !current.incognito && owner == current.current.id && owner == composerChatId) {
             val image = uriToPendingImage(context.contentResolver, uri)
             if (image == null) {
                 attachmentError = context.getString(R.string.chat_attach_failed)
@@ -200,14 +207,16 @@ fun ChatScreen(viewModel: ChatViewModel) {
                 onAuto = viewModel::setAutoModelRouting,
                 onManual = viewModel::setManualModelRouting
             )
-            ProjectSelectorRow(state.projects, state.selectedProjectId, viewModel::setProject)
-            SkillSelectorRow(state.skills, state.forcedSkillLabel) { id, label -> viewModel.setForcedSkill(id, label) }
+            if (!state.incognito) {
+                ProjectSelectorRow(state.projects, state.selectedProjectId, viewModel::setProject)
+                SkillSelectorRow(state.skills, state.forcedSkillLabel) { id, label -> viewModel.setForcedSkill(id, label) }
+            }
             if (state.voiceModeEnabled) {
                 LiveVoiceStatusBar(state.voicePhase, state.voiceLastTranscript, viewModel::interruptVoicePlayback, viewModel::stopVoiceMode)
             }
 
             if (state.current.messages.isEmpty()) {
-                EmptyState(Modifier.weight(1f), state.selectedProjectId != null)
+                EmptyState(Modifier.weight(1f), !state.incognito && state.selectedProjectId != null)
             } else {
                 LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = listState, contentPadding = PaddingValues(12.dp)) {
                     val lastAnswerId = state.current.messages.lastOrNull { it.role == "assistant" }?.id
@@ -281,6 +290,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
 
             Composer(
                 text = composerText,
+                incognito = state.incognito,
                 onTextChange = { composerText = it },
                 isStreaming = state.isStreaming,
                 isMutatingHistory = state.isMutatingHistory,
@@ -288,13 +298,16 @@ fun ChatScreen(viewModel: ChatViewModel) {
                 voiceModeEnabled = state.voiceModeEnabled,
                 voicePhase = state.voicePhase,
                 onVoiceClick = ::toggleVoice,
-                onAttachClick = { imagePicker.launch("image/*") },
+                onAttachClick = {
+                    attachmentOwner = composerChatId
+                    imagePicker.launch("image/*")
+                },
                 onSend = {
                     val toSend = composerText
                     val image = pendingImage
-                    val (skillId, stripped) = viewModel.parseSlashCommand(toSend.trimStart())
-                    val accepted = if (skillId != null) viewModel.sendMessage(stripped, image, skillId)
-                        else viewModel.sendMessage(toSend, image)
+                    val (skillId, stripped) = if (composerIncognito) null to toSend else viewModel.parseSlashCommand(toSend.trimStart())
+                    val accepted = viewModel.sendMessage(if (skillId != null) stripped else toSend, image, skillId,
+                        expectedChatId = composerChatId, expectedIncognito = composerIncognito)
                     if (accepted) {
                         composerText = ""
                         pendingImage = null
@@ -325,7 +338,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
         )
     }
 
-    if (showHistory) {
+    if (showHistory && !state.incognito) {
         HistorySheet(state.conversations, { showHistory = false }, viewModel::deleteConversation, viewModel::renameConversation) { id ->
             viewModel.openConversation(id)
             showHistory = false
@@ -602,6 +615,7 @@ private fun MessageBubble(message: UiMessage, canRegenerate: Boolean = false, on
 @Composable
 private fun Composer(
     text: String,
+    incognito: Boolean,
     onTextChange: (String) -> Unit,
     isStreaming: Boolean,
     isMutatingHistory: Boolean,
@@ -614,8 +628,8 @@ private fun Composer(
     onStop: () -> Unit
 ) {
     Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        IconButton(onClick = onAttachClick) { Icon(Icons.Default.AttachFile, contentDescription = stringResource(R.string.chat_attach_image)) }
-        IconButton(onClick = onVoiceClick, enabled = !isMutatingHistory || voiceModeEnabled) {
+        if (!incognito) IconButton(onClick = onAttachClick) { Icon(Icons.Default.AttachFile, contentDescription = stringResource(R.string.chat_attach_image)) }
+        if (!incognito) IconButton(onClick = onVoiceClick, enabled = !isMutatingHistory || voiceModeEnabled) {
             Icon(
                 if (voiceModeEnabled && voicePhase != LiveVoicePhase.Speaking) Icons.Default.MicOff else Icons.Default.Mic,
                 contentDescription = when {

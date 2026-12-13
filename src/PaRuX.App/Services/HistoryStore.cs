@@ -223,8 +223,10 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
                             {
                                 try
                                 {
-                                    Conversation? c = JsonSerializer.Deserialize<Conversation>(reader.GetString(0));
-                                    if (c != null && !string.IsNullOrEmpty(c.Id))
+                                    string json = reader.GetString(0);
+                                    if (!DesktopChatWireHistory.HasShareablePrivacyMarker(json)) continue;
+                                    Conversation? c = JsonSerializer.Deserialize<Conversation>(json);
+                                    if (c != null && DesktopChatWireHistory.IsShareable(c))
                                     {
                                         c.RecoverInterruptedText();
                                         result.Add(c);
@@ -355,20 +357,19 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
                         command.CommandText = "SELECT document_json FROM conversations WHERE id = $id;";
                         command.Parameters.AddWithValue("$id", id);
                         object? value = command.ExecuteScalar();
-                        Conversation? result = value == null ? null : JsonSerializer.Deserialize<Conversation>((string)value);
-                        result?.RecoverInterruptedText();
-                        if (result != null && !result.IsIncognito)
+                        if (value is not string json || !DesktopChatWireHistory.HasShareablePrivacyMarker(json)) return null;
+                        Conversation? result = JsonSerializer.Deserialize<Conversation>(json);
+                        if (result == null || !DesktopChatWireHistory.IsShareable(result)) return null;
+                        result.RecoverInterruptedText();
+                        try
                         {
-                            try
-                            {
-                                var receipts = LocalChatComputerUseArchive.ReadConversation(connection, id);
-                                foreach (ChatMessage message in AllMessages(result))
-                                    if (message.Role == "assistant" && message.MessageId is { } messageId
-                                        && receipts.TryGetValue(messageId, out var receipt))
-                                        message.LocalComputerUseReceipt = receipt;
-                            }
-                            catch (SqliteException) { Log.Write("Local Chat Computer Use receipts could not be loaded."); }
+                            var receipts = LocalChatComputerUseArchive.ReadConversation(connection, id);
+                            foreach (ChatMessage message in AllMessages(result))
+                                if (message.Role == "assistant" && message.MessageId is { } messageId
+                                    && receipts.TryGetValue(messageId, out var receipt))
+                                    message.LocalComputerUseReceipt = receipt;
                         }
+                        catch (SqliteException) { Log.Write("Local Chat Computer Use receipts could not be loaded."); }
                         return result;
                     }
                 }

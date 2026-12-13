@@ -6,6 +6,85 @@ namespace PaRuX.Server.Tests;
 
 public sealed class DesktopChatWireHistoryTests
 {
+    [Fact]
+    public void Private_request_keeps_local_text_and_model_choice_but_no_shared_context_or_actions()
+    {
+        var request = new PaRuX.Contracts.ChatCompletionRequest
+        {
+            Model = "parux-manual:reviewed.gguf",
+            ConversationId = "shared-id",
+            IncludeConversationHistory = true,
+            Documents = new(),
+            SkillId = "shared-skill",
+            PresetId = "shared-preset",
+            ComputerUseConsent = true,
+            Messages = [new() { Role = "user", Content = "private example" }]
+        };
+        request.SkillParameters["__parux_project_scope"] = "shared-project";
+
+        DesktopChatWireHistory.ApplyIncognitoPolicy(request);
+
+        Assert.Equal("/api/v1/chat/incognito/completions", DesktopChatWireHistory.CompletionPath(true));
+        Assert.Equal("/api/v1/chat/completions", DesktopChatWireHistory.CompletionPath(false));
+        Assert.True(request.Incognito);
+        Assert.False(request.IncludeConversationHistory);
+        Assert.Null(request.ConversationId);
+        Assert.Null(request.Documents);
+        Assert.Null(request.SkillId);
+        Assert.Null(request.PresetId);
+        Assert.False(request.ComputerUseConsent);
+        Assert.Empty(request.SkillParameters);
+        Assert.Equal("private example", Assert.Single(request.Messages).Content);
+        Assert.Equal("parux-manual:reviewed.gguf", request.Model);
+    }
+
+    [Fact]
+    public void Shared_desktop_history_admits_only_identifiable_nonprivate_conversations()
+    {
+        Assert.False(DesktopChatWireHistory.IsShareable(null));
+        Assert.False(DesktopChatWireHistory.IsShareable(new Conversation { Id = "" }));
+        Assert.False(DesktopChatWireHistory.IsShareable(new Conversation { IsIncognito = true }));
+        Assert.True(DesktopChatWireHistory.IsShareable(new Conversation()));
+    }
+
+    [Theory]
+    [InlineData("{}", true)]
+    [InlineData("{\"IsIncognito\":false}", true)]
+    [InlineData("{\"IsIncognito\":true,\"IsIncognito\":false}", false)]
+    [InlineData("{\"IsIncognito\":false,\"IsIncognito\":false}", false)]
+    [InlineData("{\"isIncognito\":true,\"IsIncognito\":false}", false)]
+    [InlineData("{\"IsIncognito\":null}", false)]
+    [InlineData("{\"IsIncognito\":\"false\"}", false)]
+    [InlineData("[]", false)]
+    public void Legacy_shared_history_requires_one_exact_false_marker_or_no_marker(string json, bool expected) =>
+        Assert.Equal(expected, DesktopChatWireHistory.HasShareablePrivacyMarker(json));
+
+    [Fact]
+    public void Switching_from_private_to_normal_cannot_send_or_save_the_old_composer()
+    {
+        string view = ReadSource("Views", "ChatView.xaml.cs");
+        Assert.Contains("if (!ReferenceEquals(_composerOwner, owner)) return;", view);
+        Assert.Contains("if (ReferenceEquals(_composerOwner, current) && !current.IsIncognito)", view);
+        Assert.Contains("string draft = current.IsIncognito ? string.Empty :", view);
+        string client = ReadSource("Services", "ChatClient.cs");
+        Assert.Contains("DesktopChatWireHistory.CompletionPath(incognito)", client);
+        Assert.Contains("if (incognito) DesktopChatWireHistory.ApplyIncognitoPolicy(payload);", client);
+        Assert.Contains("if (!incognito) ApplyDocumentMention(payload, wire);", client);
+        string sync = ReadSource("Services", "ConversationSyncClient.cs");
+        Assert.Contains("!DesktopChatWireHistory.IsShareable(conversation)", sync);
+        Assert.Contains("!DesktopChatWireHistory.HasShareablePrivacyMarker(document.DocumentJson)", sync);
+        Assert.Contains("if (HistoryStore.Save(conversation)) pulled++;", sync);
+    }
+
+    private static string ReadSource(string folder, string name)
+    {
+        string relative = Path.Combine("src", "PaRuX.App", folder, name);
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        return File.ReadAllText(Path.Combine(root.FullName, relative));
+    }
+
     [Theory]
     [InlineData("cancelled", false)]
     [InlineData("failed", false)]

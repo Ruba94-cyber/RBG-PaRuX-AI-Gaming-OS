@@ -95,6 +95,7 @@ namespace PaRuX.Views
         private readonly object _dirtyGate = new object();
         // True once a render-timer start has been queued for the current streaming burst; guarded by _dirtyGate.
         private bool _flushScheduled;
+        private Conversation? _composerOwner;
         private readonly List<ChatAttachment> _pendingAttachments = new List<ChatAttachment>();
 
         private DispatcherQueueTimer _renderTimer;
@@ -111,6 +112,7 @@ namespace PaRuX.Views
         public ChatView()
         {
             InitializeComponent();
+            _composerOwner = ChatSession.Current.Conversation;
             InitDocumentsButton();
             InitCodingTemplates();
             InitFileDrop();
@@ -445,9 +447,20 @@ namespace PaRuX.Views
                 ToolTipService.SetToolTip(
                     ModelSelector,
                     T("AUTO chooses by task intelligence; Manual locks the exact model until you change it", "AUTO sceglie in base all'intelligenza richiesta dall'attività; Manuale blocca il modello esatto finché non lo cambi"));
-                string? currentId = ChatSession.Current.Conversation?.Id;
+                Conversation current = ChatSession.Current.Conversation;
+                if (!ReferenceEquals(_composerOwner, current)
+                    && (_composerOwner?.IsIncognito == true || current.IsIncognito))
+                {
+                    _pendingAttachments.Clear();
+                    _audioDurations.Clear();
+                    RefreshAttachmentPanel();
+                    _voiceConversation?.Stop();
+                    CancelVoiceRecording();
+                }
+                _composerOwner = current;
+                string? currentId = current.Id;
                 RefreshDocumentScopeForConversation(currentId);
-                string draft = ChatDraftCoordinator.Current.GetDraft(currentId);
+                string draft = current.IsIncognito ? string.Empty : ChatDraftCoordinator.Current.GetDraft(currentId);
                 if (InputBox != null && InputBox.Text != draft)
                 {
                     InputBox.Text = draft;
@@ -2365,9 +2378,14 @@ namespace PaRuX.Views
         // Composer
         // ------------------------------------------------------------------
 
+        private bool CanAttachToComposer(Conversation owner) =>
+            !owner.IsIncognito && ReferenceEquals(_composerOwner, owner)
+            && ReferenceEquals(ChatSession.Current.Conversation, owner) && !ChatSession.Current.IsBusy;
+
         private async void Attach_Click(object sender, RoutedEventArgs e)
         {
-            if (ChatSession.Current.IsBusy) return;
+            Conversation owner = ChatSession.Current.Conversation;
+            if (!CanAttachToComposer(owner)) return;
             try
             {
                 var picker = new FileOpenPicker
@@ -2390,7 +2408,7 @@ namespace PaRuX.Views
                     picker, WinRT.Interop.WindowNative.GetWindowHandle(App.MainWin));
 
                 IReadOnlyList<StorageFile> files = await picker.PickMultipleFilesAsync();
-                if (files == null || files.Count == 0) return;
+                if (!CanAttachToComposer(owner) || files == null || files.Count == 0) return;
 
                 int maximumImages = Math.Max(1, SettingsStore.Current.Data.MaxImagesPerMessage);
                 int imageCount = _pendingAttachments.Count(a => a.MediaType?.StartsWith("image/", StringComparison.OrdinalIgnoreCase) == true);
@@ -2434,8 +2452,10 @@ namespace PaRuX.Views
                     try { StorageQuotaService.EnsureCapacity((long)properties.Size); }
                     catch (IOException ex) { ShowTransientStatus(ex.Message); continue; }
 
+                    if (!CanAttachToComposer(owner)) return;
                     StorageFile stored = await file.CopyAsync(
                         destination, Guid.NewGuid().ToString("N") + extension, NameCollisionOption.FailIfExists);
+                    if (!CanAttachToComposer(owner)) return;
                     _pendingAttachments.Add(new ChatAttachment
                     {
                         FileName = file.Name,
@@ -2458,7 +2478,8 @@ namespace PaRuX.Views
 
         private async void AttachAudio_Click(object sender, RoutedEventArgs e)
         {
-            if (ChatSession.Current.IsBusy) return;
+            Conversation owner = ChatSession.Current.Conversation;
+            if (!CanAttachToComposer(owner)) return;
             try
             {
                 var picker = new FileOpenPicker
@@ -2471,7 +2492,7 @@ namespace PaRuX.Views
                     picker, WinRT.Interop.WindowNative.GetWindowHandle(App.MainWin));
 
                 StorageFile? file = await picker.PickSingleFileAsync();
-                if (file == null) return;
+                if (!CanAttachToComposer(owner) || file == null) return;
 
                 Windows.Storage.FileProperties.BasicProperties properties = await file.GetBasicPropertiesAsync();
                 int attachedAudio = _pendingAttachments.Count(a => ChatAudioAttachmentPolicy.IsAudioMediaType(a.MediaType));
@@ -2483,8 +2504,10 @@ namespace PaRuX.Views
 
                 string extensionName = Path.GetExtension(file.Name).ToLowerInvariant();
                 StorageFolder destination = await StorageFolder.GetFolderFromPathAsync(AppPaths.AttachmentsDir);
+                if (!CanAttachToComposer(owner)) return;
                 StorageFile stored = await file.CopyAsync(
                     destination, Guid.NewGuid().ToString("N") + extensionName, NameCollisionOption.FailIfExists);
+                if (!CanAttachToComposer(owner)) return;
 
                 TimeSpan? duration = null;
                 if (extensionName == ".wav")
@@ -2624,6 +2647,8 @@ namespace PaRuX.Views
 
         private async Task ToggleVoiceAsync()
         {
+            Conversation owner = ChatSession.Current.Conversation;
+            if (owner.IsIncognito || !ReferenceEquals(_composerOwner, owner)) return;
             if (_voiceStarting) return;
             if (_voiceConversation != null) { ShowTransientStatus(T("Voice mode is on. Turn it off (Esc) to dictate a single message.", "La modalità vocale è attiva. Disattivala (Esc) per dettare un singolo messaggio.")); return; }
             switch (_voice.Phase)
@@ -2928,6 +2953,7 @@ namespace PaRuX.Views
 
         private async void VoiceMode_Click(object sender, RoutedEventArgs e)
         {
+            if (ChatSession.Current.Conversation.IsIncognito) return;
             VoiceConversationController? active = _voiceConversation;
             if (active != null)
             {
@@ -3220,7 +3246,9 @@ namespace PaRuX.Views
 
         private void InputBox_TextChanged(object sender, TextChangedEventArgs e)
         {
-            ChatDraftCoordinator.Current.SaveDraft(ChatSession.Current.Conversation?.Id, InputBox.Text);
+            Conversation current = ChatSession.Current.Conversation;
+            if (ReferenceEquals(_composerOwner, current) && !current.IsIncognito)
+                ChatDraftCoordinator.Current.SaveDraft(current.Id, InputBox.Text);
             UpdateRouteLabel();
         }
 
@@ -3365,6 +3393,8 @@ namespace PaRuX.Views
 
         private void Send()
         {
+            Conversation owner = ChatSession.Current.Conversation;
+            if (!ReferenceEquals(_composerOwner, owner)) return;
             string text = InputBox.Text ?? string.Empty;
             if (text.Trim().Length == 0 && _pendingAttachments.Count == 0) return;
             // Local command: never sent to the model, answered from the usage the server already reported.
@@ -3375,12 +3405,11 @@ namespace PaRuX.Views
                 return;
             }
             if (ChatSession.Current.IsBusy || _isSwitchingProfile) return;
-            if (TryStartStoryNarrationPicker(text)) return;
-            if (_pendingAttachments.Count == 0
+            if (!owner.IsIncognito && TryStartStoryNarrationPicker(text)) return;
+            if (!owner.IsIncognito && _pendingAttachments.Count == 0
                 && ChatCharacterReferencePolicy.Parse(text, RouteKind.ChatNormal) is { Action: ChatCharacterReferencePolicy.Story } story
                 && ChatCharacterReferencePolicy.ParseStoryCommand(story.Prompt).Operation == "runtime")
             {
-                Conversation owner = ChatSession.Current.Conversation;
                 ChatDraftCoordinator.Current.ClearDraft(owner.Id);
                 InputBox.Text = string.Empty;
                 SetRoutePreview(null);
@@ -3481,7 +3510,9 @@ namespace PaRuX.Views
             try
             {
                 string? currentId = ChatSession.Current.Conversation?.Id;
-                if (ChatDraftCoordinator.Current.HasDraft(currentId) && InputBox != null && string.IsNullOrEmpty(InputBox.Text))
+                if (ReferenceEquals(_composerOwner, ChatSession.Current.Conversation)
+                    && _composerOwner?.IsIncognito == false && ChatDraftCoordinator.Current.HasDraft(currentId)
+                    && InputBox != null && string.IsNullOrEmpty(InputBox.Text))
                 {
                     InputBox.Text = ChatDraftCoordinator.Current.GetDraft(currentId);
                 }

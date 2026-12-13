@@ -51,7 +51,12 @@ namespace PaRuX.Views
             DragOperationDeferral deferral = e.GetDeferral();
             try
             {
-                e.AcceptedOperation = ChatSession.Current.IsBusy ? DataPackageOperation.None : DataPackageOperation.Copy;
+                if (!CanAttachToComposer(ChatSession.Current.Conversation))
+                {
+                    e.AcceptedOperation = DataPackageOperation.None;
+                    return;
+                }
+                e.AcceptedOperation = DataPackageOperation.Copy;
                 IReadOnlyList<IStorageItem> items = await e.DataView.GetStorageItemsAsync();
                 DropPlan plan = await PlanAsync(items, CurrentDropCounts(), CurrentDropLimits());
                 e.DragUIOverride.Caption = ChatSession.Current.IsBusy
@@ -70,12 +75,13 @@ namespace PaRuX.Views
             DragOperationDeferral deferral = e.GetDeferral();
             try
             {
-                if (ChatSession.Current.IsBusy)
+                Conversation owner = ChatSession.Current.Conversation;
+                if (!CanAttachToComposer(owner))
                 {
                     ShowTransientStatus(T("Wait for the reply to finish before attaching files.", "Attendi la fine della risposta prima di allegare file."));
                     return;
                 }
-                await AttachStorageItemsAsync(await e.DataView.GetStorageItemsAsync());
+                await AttachStorageItemsAsync(owner, await e.DataView.GetStorageItemsAsync());
             }
             catch (Exception ex)
             {
@@ -92,8 +98,9 @@ namespace PaRuX.Views
                 DataPackageView view = Clipboard.GetContent();
                 if (!view.Contains(StandardDataFormats.StorageItems)) return;   // plain text paste: untouched
                 e.Handled = true;
-                if (ChatSession.Current.IsBusy) return;
-                await AttachStorageItemsAsync(await view.GetStorageItemsAsync());
+                Conversation owner = ChatSession.Current.Conversation;
+                if (!CanAttachToComposer(owner)) return;
+                await AttachStorageItemsAsync(owner, await view.GetStorageItemsAsync());
             }
             catch (Exception ex) { Log.Write("Composer paste of files failed: " + ex.Message); }
         }
@@ -117,8 +124,9 @@ namespace PaRuX.Views
         }
 
         /// <summary>Applies the policy, copies each accepted file into PaRuX's attachments folder and adds the chip.</summary>
-        private async Task AttachStorageItemsAsync(IReadOnlyList<IStorageItem> items)
+        private async Task AttachStorageItemsAsync(Conversation owner, IReadOnlyList<IStorageItem> items)
         {
+            if (!CanAttachToComposer(owner)) return;
             DropPlan plan = await PlanAsync(items, CurrentDropCounts(), CurrentDropLimits());
             StorageFolder destination = await StorageFolder.GetFolderFromPathAsync(AppPaths.AttachmentsDir);
             int attached = 0;
@@ -131,7 +139,9 @@ namespace PaRuX.Views
                 {
                     StorageQuotaService.EnsureCapacity(decision.Item.SizeBytes);
                     string ext = Path.GetExtension(file.Name).ToLowerInvariant();
+                    if (!CanAttachToComposer(owner)) return;
                     string storedPath = await CopyIntoAttachmentsAsync(file, destination, Guid.NewGuid().ToString("N") + ext);
+                    if (!CanAttachToComposer(owner)) return;
                     var attachment = new ChatAttachment
                     {
                         FileName = file.Name,

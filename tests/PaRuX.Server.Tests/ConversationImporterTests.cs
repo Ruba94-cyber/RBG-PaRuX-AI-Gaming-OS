@@ -96,6 +96,21 @@ public sealed class ConversationImporterTests : IDisposable
         Assert.Equal("user", doc.RootElement.GetProperty("Messages")[0].GetProperty("Role").GetString());
     }
 
+    [Theory]
+    [InlineData("\"IsIncognito\":true")]
+    [InlineData("\"isIncognito\":false")]
+    [InlineData("\"IsIncognito\":false,\"IsIncognito\":true")]
+    public void Export_entries_with_private_or_ambiguous_markers_never_join_shared_history(string marker)
+    {
+        var store = NewStore();
+        string export = ClaudeJson.Replace("[{\"uuid\":", "[{" + marker + ",\"uuid\":", StringComparison.Ordinal);
+        var report = ConversationImporter.ImportInto(store, Bytes(export), "conversations.json");
+        Assert.Null(report.Error);
+        Assert.Equal(0, report.Imported);
+        Assert.Equal(1, report.SkipReasons["not eligible for shared history"]);
+        Assert.Empty(store.List());
+    }
+
     [Fact]
     public void Zip_is_read_in_memory_and_traversal_entry_names_are_skipped()
     {

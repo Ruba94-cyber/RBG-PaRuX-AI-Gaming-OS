@@ -9,6 +9,9 @@ public sealed class ChatCompletionRequest
     public RouteRequest? ForcedModelRoute { get; set; }
     public List<ChatCompletionMessage> Messages { get; set; } = new();
     public bool Stream { get; set; } = true;
+    /// <summary>Explicit non-retained text turn; only the dedicated incognito endpoint accepts it.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Incognito { get; set; }
     /// <summary>Hints that this is a simple interactive turn where first-token latency matters
     /// more than optional retrieval and tool discovery. The server still applies routing,
     /// persona, safety and the conversation messages supplied by the client.</summary>
@@ -102,6 +105,7 @@ public sealed class ServerHealth
     /// <summary>Product version of the Server that answered (e.g. 4.4.0). Set by the Server; clients treat it as informational.</summary>
     public string Version { get; set; } = string.Empty;
     public bool ProviderReady { get; set; }
+    public bool IncognitoChat { get; set; }
     public bool GamingMode { get; set; }
 }
 

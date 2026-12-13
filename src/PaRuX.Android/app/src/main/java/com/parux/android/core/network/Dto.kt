@@ -37,7 +37,8 @@ data class ServerHealth(
     val status: String = "ok",
     val version: String = "1.0.0",
     val providerReady: Boolean = false,
-    val gamingMode: Boolean = false
+    val gamingMode: Boolean = false,
+    val incognitoChat: Boolean = false,
 )
 
 @Serializable

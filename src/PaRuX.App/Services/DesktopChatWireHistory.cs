@@ -1,11 +1,63 @@
 using System;
 using System.Collections.Generic;
+using System.Text.Json;
 using PaRuX.Models;
+using PaRuX.Contracts;
 
 namespace PaRuX.Services
 {
     internal static class DesktopChatWireHistory
     {
+        internal const string SharedCompletionPath = "/api/v1/chat/completions";
+        internal const string IncognitoCompletionPath = "/api/v1/chat/incognito/completions";
+
+        internal static string CompletionPath(bool incognito) =>
+            incognito ? IncognitoCompletionPath : SharedCompletionPath;
+
+        // Private turns carry only the current in-memory text history, not references
+        // to persisted conversations, projects, document scopes or executable skills.
+        internal static void ApplyIncognitoPolicy(ChatCompletionRequest request)
+        {
+            request.Incognito = true;
+            request.IncludeConversationHistory = false;
+            request.ConversationId = null;
+            request.Documents = null;
+            request.SkillId = null;
+            request.SkillParameters.Clear();
+            request.ComputerUseConsent = false;
+            request.ForcedModelRoute = null;
+            request.PresetId = null;
+        }
+
+        internal static bool IsShareable(Conversation? conversation) =>
+            conversation is { IsIncognito: false } && !string.IsNullOrEmpty(conversation.Id);
+
+        // Older Core or local archives can carry documents from before the store
+        // privacy gate. Never let duplicate/case-aliased values overwrite private.
+        internal static bool HasShareablePrivacyMarker(string? json)
+        {
+            if (string.IsNullOrWhiteSpace(json)) return false;
+            try
+            {
+                using var document = JsonDocument.Parse(json);
+                if (document.RootElement.ValueKind != JsonValueKind.Object) return false;
+                bool seen = false;
+                foreach (JsonProperty property in document.RootElement.EnumerateObject())
+                {
+                    if (!string.Equals(property.Name, nameof(Conversation.IsIncognito), StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    if (seen || !property.NameEquals(nameof(Conversation.IsIncognito))
+                        || property.Value.ValueKind != JsonValueKind.False) return false;
+                    seen = true;
+                }
+                return true; // Missing marker is an older ordinary conversation.
+            }
+            catch (Exception ex) when (ex is JsonException or InvalidOperationException)
+            {
+                return false;
+            }
+        }
+
         internal static bool HasUsableContinuation(IReadOnlyList<ChatMessage> history) =>
             history.Count > 0 && !ChatCharacterReferencePolicy.IsLocalTurn(history[^1]) &&
             string.Equals(history[^1].Role, "assistant", StringComparison.OrdinalIgnoreCase) &&

@@ -27,7 +27,7 @@ namespace PaRuX.Services
 
         public async Task PushAsync(Conversation conversation)
         {
-            if (conversation == null || string.IsNullOrEmpty(conversation.Id) || conversation.IsIncognito) return;
+            if (conversation == null || !DesktopChatWireHistory.IsShareable(conversation)) return;
 
             // The local HistoryStore write already succeeded before PushAsync is scheduled. Any
             // assistant-owned files in that persisted conversation are therefore safe to catalog
@@ -131,13 +131,13 @@ namespace PaRuX.Services
 
                     ConversationDocument? document = await getResp.Content
                         .ReadFromJsonAsync<ConversationDocument>(cancellationToken: ct).ConfigureAwait(false);
-                    if (document == null) continue;
+                    if (document == null || !DesktopChatWireHistory.HasShareablePrivacyMarker(document.DocumentJson)) continue;
 
                     Conversation? conversation = HistoryStore.DeserializeDocument(document.DocumentJson);
-                    if (conversation == null || string.IsNullOrEmpty(conversation.Id)) continue;
+                    if (conversation == null || !DesktopChatWireHistory.IsShareable(conversation)
+                        || !string.Equals(conversation.Id, summary.Id, StringComparison.OrdinalIgnoreCase)) continue;
 
-                    HistoryStore.Save(conversation);
-                    pulled++;
+                    if (HistoryStore.Save(conversation)) pulled++;
                 }
                 return pulled;
             }

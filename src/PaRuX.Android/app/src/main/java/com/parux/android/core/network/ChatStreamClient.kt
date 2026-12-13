@@ -62,7 +62,8 @@ sealed interface ChatStreamEvent {
  * and Project identities are added as Core control metadata: the Project id lives under a
  * reserved SkillParameters key that ChatProxy never serializes to the model provider, while
  * ConversationId is an existing server contract field. This keeps Android in the same bounded KV
- * cache scope as Windows without sending Project text or Windows state to the phone/model.
+ * cache scope as Windows without changing the saved-chat wire contract. Incognito never
+ * uses that route or sends a saved conversation, Project, or skill identity.
  */
 class ChatStreamClient(private val okHttp: OkHttpClient, private val endpoint: String) {
 
@@ -73,27 +74,44 @@ class ChatStreamClient(private val okHttp: OkHttpClient, private val endpoint: S
 
     private var activeCall: Call? = null
 
-    fun stream(
+    internal fun buildRequest(
         request: ChatCompletionRequest,
-        conversationId: String? = null,
-        projectId: String? = null
-    ): Flow<ChatStreamEvent> = callbackFlow {
+        conversationId: String?,
+        projectId: String?,
+        incognito: Boolean,
+    ): Request {
+        // Never translate a private media turn to a saved/public operation.
+        require(!incognito || request.model == "local-default" && request.messages.all { it.images.isEmpty() })
         val base = PaRuXHttpClient.json
             .encodeToJsonElement(ChatCompletionRequest.serializer(), request)
             .jsonObject
         val fields = base.toMutableMap()
-        conversationId?.trim()?.takeIf { it.isNotEmpty() }?.let {
+        if (incognito) {
+            fields.remove("skillId")
+            fields["incognito"] = JsonPrimitive(true)
+            fields["includeConversationHistory"] = JsonPrimitive(false)
+        }
+        conversationId?.takeUnless { incognito }?.trim()?.takeIf { it.isNotEmpty() }?.let {
             fields["conversationId"] = JsonPrimitive(it)
         }
-        projectId?.trim()?.takeIf { it.isNotEmpty() }?.let {
+        projectId?.takeUnless { incognito }?.trim()?.takeIf { it.isNotEmpty() }?.let {
             fields["skillParameters"] = JsonObject(mapOf(PROJECT_SCOPE_PARAMETER to JsonPrimitive(it)))
         }
         val body = JsonObject(fields).toString().toRequestBody("application/json".toMediaType())
-        val httpRequest = Request.Builder()
-            .url(endpoint.trimEnd('/') + "/api/v1/chat/completions")
+        val path = if (incognito) "/api/v1/chat/incognito/completions" else "/api/v1/chat/completions"
+        return Request.Builder()
+            .url(endpoint.trimEnd('/') + path)
             .post(body)
             .build()
+    }
 
+    fun stream(
+        request: ChatCompletionRequest,
+        conversationId: String? = null,
+        projectId: String? = null,
+        incognito: Boolean = false,
+    ): Flow<ChatStreamEvent> = callbackFlow {
+        val httpRequest = buildRequest(request, conversationId, projectId, incognito)
         val call = okHttp.newCall(httpRequest)
         activeCall = call
 

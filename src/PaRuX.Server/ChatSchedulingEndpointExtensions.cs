@@ -41,6 +41,12 @@ public static class ChatSchedulingEndpointExtensions
             HttpContext context,
             CancellationToken cancellationToken) =>
         {
+            if (request.Incognito)
+            {
+                context.Response.StatusCode = StatusCodes.Status400BadRequest;
+                context.Response.Headers.CacheControl = "no-store";
+                return;
+            }
             ChatPhaseTrace.Current?.Mark("bound");
             using (MediaExecutionCoordinator.EnterContextScope())
             {

@@ -41,7 +41,7 @@ data class ChatUiState(
     val conversations: List<com.parux.android.core.network.ConversationSummary> = emptyList(),
     val current: UiConversation = UiConversation(),
     val isStreaming: Boolean = false,
-    /** Incognito chat: the conversation lives only on the phone and is never saved to the PC. */
+    /** Incognito transcript stays in this screen session; inference runs on the paired Core. */
     val incognito: Boolean = false,
     val isLoadingList: Boolean = false,
     val isMutatingHistory: Boolean = false,
@@ -378,7 +378,8 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         if (_state.value.voiceModeEnabled) stopVoiceMode()
         historyOpenJob?.cancel()
         mediaHistoryJob?.cancel()
-        _state.value = _state.value.copy(incognito = enabled, current = UiConversation(), errorMessage = null)
+        _state.value = _state.value.copy(incognito = enabled, current = UiConversation(), errorMessage = null,
+            voiceLastTranscript = null)
         refreshConversationList()
     }
 
@@ -603,9 +604,19 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
      * composer must retain the draft if there is no connected Core, Gaming
      * has suspended AI, or another answer is already streaming.
      */
-    fun sendMessage(text: String, image: PendingImage? = null, oneShotSkillId: String? = null): Boolean {
+    fun sendMessage(
+        text: String,
+        image: PendingImage? = null,
+        oneShotSkillId: String? = null,
+        expectedChatId: String? = null,
+        expectedIncognito: Boolean? = null,
+    ): Boolean {
         if (text.isBlank() && image == null) return false
-        if (_state.value.isStreaming || _state.value.mediaSubmitting || _state.value.isMutatingHistory) return false
+        val admitted = _state.value
+        if (expectedChatId != null && expectedChatId != admitted.current.id
+            || expectedIncognito != null && expectedIncognito != admitted.incognito) return false
+        if (admitted.isStreaming || admitted.mediaSubmitting || admitted.isMutatingHistory
+            || admitted.incognito && image != null) return false
         if (_state.value.gamingMode) {
             _state.value = _state.value.copy(errorMessage = gamingGateMessage(R.string.chatvm_gaming))
             return false
@@ -617,12 +628,16 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         }
         if (_state.value.voiceModeEnabled) stopVoiceMode()
         chatJob?.cancel()
-        chatJob = viewModelScope.launch { runChatTurn(text, image, oneShotSkillId) }
+        chatJob = viewModelScope.launch {
+            val current = _state.value
+            if (current.current.id != admitted.current.id || current.incognito != admitted.incognito) return@launch
+            runChatTurn(text, image, oneShotSkillId, expectedClient = if (admitted.incognito) client else null)
+        }
         return true
     }
 
     fun startVoiceMode() {
-        if (_state.value.mediaSubmitting || _state.value.isMutatingHistory) return
+        if (_state.value.incognito || _state.value.mediaSubmitting || _state.value.isMutatingHistory) return
         val client = container.client.value ?: return
         if (_state.value.voiceModeEnabled) return
         if (_state.value.gamingMode) {
@@ -730,6 +745,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         val route = if (image != null) RouteKind.Vision else RouterService.classify(text)
         val previous = _state.value.current
         val incognito = _state.value.incognito
+        if (incognito && image != null) return null
         val userMessage = UiMessage(role = "user", content = text, route = RouterService.label(route), imageAttachment = image)
         val assistantMessage = UiMessage(role = "assistant", content = "", isStreaming = true)
         val conversation = previous.copy(messages = previous.messages + userMessage + assistantMessage, updatedUtc = Instant.now().toString())
@@ -748,8 +764,8 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             }
         }.toMutableList()
 
-        val forcedSkillId = oneShotSkillId ?: _state.value.forcedSkillId
-        val selectedProjectId = _state.value.selectedProjectId
+        val forcedSkillId = if (incognito) null else oneShotSkillId ?: _state.value.forcedSkillId
+        val selectedProjectId = _state.value.selectedProjectId.takeUnless { incognito }
         val sc = ChatStreamClient(client.okHttp, client.endpoint)
         streamClient = sc
         val builder = StringBuilder()
@@ -770,6 +786,15 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         }
 
         try {
+            if (incognito) {
+                val supportsPrivateChat = try { client.api.health().incognitoChat }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { false }
+                if (!supportsPrivateChat) {
+                    keepUnconfirmedTurn(container.appContext.getString(R.string.chat_incognito_upgrade_core))
+                    return null
+                }
+            }
             if (!selectedProjectId.isNullOrBlank()) {
                 val pack = try { client.api.getProjectKnowledge(selectedProjectId) }
                 catch (e: CancellationException) { throw e }
@@ -794,7 +819,8 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             sc.stream(
                 ChatCompletionRequest(model = "local-default", messages = wireMessages, stream = true, skillId = forcedSkillId),
                 conversationId = conversation.id,
-                projectId = selectedProjectId
+                projectId = selectedProjectId,
+                incognito = incognito,
             ).collect { event ->
                 if (settled || !stillOwnsVisibleTurn() || !_state.value.hasExactPendingTextTurn(
                         conversation.id, incognito, userMessage.id, assistantMessage.id)) return@collect

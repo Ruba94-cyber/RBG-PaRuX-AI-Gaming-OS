@@ -410,8 +410,13 @@ namespace PaRuX.Services
             + "apply and verify it, tell the user to start the PaRuX Coding Agent (for example with /code "
             + "followed by the request) or to run the command themselves.";
 
-        public static string? SystemPrompt(RouteKind route)
+        public static string? SystemPrompt(RouteKind route, bool incognito = false)
         {
+            if (incognito)
+                return "You are PaRuX, a private local text assistant. Answer clearly without tools, external actions, "
+                    + "media generation, Project context, or saved history. Use only this conversation’s supplied text."
+                    + (route == RouteKind.DeepReasoning ? " Analyze the question thoroughly before answering." : string.Empty);
+
             string? prompt;
             switch (route)
             {

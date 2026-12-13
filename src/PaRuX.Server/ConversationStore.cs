@@ -5,11 +5,9 @@ namespace PaRuX.Server;
 
 /// <summary>
 /// Server-owned conversation storage, so Windows and any paired device converge on
-/// one logical history instead of each keeping an isolated local copy. Deliberately
-/// opaque to the document shape (the same "one JSON blob per conversation" pattern
-/// PaRuX.App's own HistoryStore already uses): the server only needs id/title/
-/// timestamps to list and to decide which side of a sync is newer, so it never has
-/// to share message/attachment model types with the client.
+/// one logical history for retained conversations. Besides the top-level privacy
+/// marker, this store treats the document as opaque and does not share message
+/// or attachment types with the clients.
 ///
 /// This is last-write-wins by UpdatedUtc, not a merge/CRDT system - correct for a
 /// single-user, LAN-only 1.0 where the desktop and the owner's own paired devices
@@ -66,13 +64,27 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated ON conversations(updated_utc
         }
     }
 
+    // SQLite validates the whole document before inspecting its top-level keys.
+    // Old Android documents omit this field. Canonical false is the only explicit
+    // value that may join shared history. Never expose legacy private rows just
+    // because earlier releases accepted them unconditionally.
+    private static string IsRetainedSql(string document) => $"""
+        CASE
+        WHEN json_valid({document}) <> 1 THEN 0
+        WHEN json_type({document}) <> 'object' THEN 0
+        ELSE (SELECT count(*) = 0 OR
+                     (count(*) = 1 AND max(key = 'IsIncognito' AND type = 'false') = 1)
+              FROM json_each({document}) WHERE key = 'IsIncognito' COLLATE NOCASE)
+        END
+        """;
+
     public List<ConversationSummary> List()
     {
         lock (Gate)
         {
             using SqliteConnection connection = Open();
             using SqliteCommand command = connection.CreateCommand();
-            command.CommandText = "SELECT id, title, created_utc, updated_utc FROM conversations ORDER BY updated_utc DESC;";
+            command.CommandText = $"SELECT id, title, created_utc, updated_utc FROM conversations WHERE {IsRetainedSql("document_json")} ORDER BY updated_utc DESC;";
             using SqliteDataReader reader = command.ExecuteReader();
             var result = new List<ConversationSummary>();
             while (reader.Read())
@@ -95,7 +107,7 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated ON conversations(updated_utc
         {
             using SqliteConnection connection = Open();
             using SqliteCommand command = connection.CreateCommand();
-            command.CommandText = "SELECT id, title, created_utc, updated_utc, document_json FROM conversations WHERE id = $id;";
+            command.CommandText = $"SELECT id, title, created_utc, updated_utc, document_json FROM conversations WHERE id = $id AND {IsRetainedSql("document_json")};";
             command.Parameters.AddWithValue("$id", id);
             using SqliteDataReader reader = command.ExecuteReader();
             if (!reader.Read()) return null;
@@ -110,7 +122,21 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated ON conversations(updated_utc
         }
     }
 
-    /// <summary>Upserts unconditionally. Callers decide (via UpdatedUtc comparison) whether a push is worth sending.</summary>
+    // Import must leave existing IDs alone, even when the shared history API cannot
+    // see them. This is not a shared lookup or a way to disclose their contents.
+    internal bool ContainsStoredId(string id)
+    {
+        lock (Gate)
+        {
+            using SqliteConnection connection = Open();
+            using SqliteCommand command = connection.CreateCommand();
+            command.CommandText = "SELECT EXISTS(SELECT 1 FROM conversations WHERE id = $id);";
+            command.Parameters.AddWithValue("$id", id);
+            return (long)command.ExecuteScalar()! != 0;
+        }
+    }
+
+    /// <summary>Upserts only retained history. Callers decide whether a push is worthwhile.</summary>
     public ConversationDocument Save(string id, ConversationUpsertRequest request)
     {
         if (string.IsNullOrWhiteSpace(id)) throw new InvalidDataException("A conversation id is required.");
@@ -124,19 +150,21 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated ON conversations(updated_utc
         {
             using SqliteConnection connection = Open();
             using SqliteCommand command = connection.CreateCommand();
-            command.CommandText = @"
+            command.CommandText = $@"
 INSERT INTO conversations(id, title, created_utc, updated_utc, document_json)
-VALUES($id, $title, $created, $updated, $json)
+SELECT $id, $title, $created, $updated, $json WHERE {IsRetainedSql("$json")}
 ON CONFLICT(id) DO UPDATE SET
     title = excluded.title,
     updated_utc = excluded.updated_utc,
-    document_json = excluded.document_json;";
+    document_json = excluded.document_json
+WHERE {IsRetainedSql("conversations.document_json")};";
             command.Parameters.AddWithValue("$id", id);
             command.Parameters.AddWithValue("$title", title);
             command.Parameters.AddWithValue("$created", created.ToString("O"));
             command.Parameters.AddWithValue("$updated", updated.ToString("O"));
             command.Parameters.AddWithValue("$json", request.DocumentJson);
-            command.ExecuteNonQuery();
+            if (command.ExecuteNonQuery() != 1)
+                throw new InvalidDataException("This conversation is not eligible for shared history.");
         }
 
         return new ConversationDocument { Id = id, Title = title, CreatedUtc = created, UpdatedUtc = updated, DocumentJson = request.DocumentJson };
@@ -148,7 +176,7 @@ ON CONFLICT(id) DO UPDATE SET
         {
             using SqliteConnection connection = Open();
             using SqliteCommand command = connection.CreateCommand();
-            command.CommandText = "DELETE FROM conversations WHERE id = $id;";
+            command.CommandText = $"DELETE FROM conversations WHERE id = $id AND {IsRetainedSql("document_json")};";
             command.Parameters.AddWithValue("$id", id);
             return command.ExecuteNonQuery() > 0;
         }

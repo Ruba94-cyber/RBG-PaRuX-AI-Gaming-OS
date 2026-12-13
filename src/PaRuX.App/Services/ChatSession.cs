@@ -442,19 +442,26 @@ namespace PaRuX.Services
             bool hasAttachments = attachments != null && attachments.Count > 0;
             if (string.IsNullOrWhiteSpace(text) && !hasAttachments) return Task.CompletedTask;
 
-            if (TryHandleComicDiscussion(text, hasAttachments || !string.IsNullOrEmpty(oneShotSkillId)) is { } discussion)
+            if (Conversation.IsIncognito && (hasAttachments || !string.IsNullOrEmpty(oneShotSkillId)
+                || RouterService.Classify(text) is not (RouteKind.ChatFast or RouteKind.ChatNormal or RouteKind.DeepReasoning)))
+            {
+                AddIncognitoTextOnlyNotice();
+                return Task.CompletedTask;
+            }
+
+            if (!Conversation.IsIncognito && TryHandleComicDiscussion(text, hasAttachments || !string.IsNullOrEmpty(oneShotSkillId)) is { } discussion)
                 return discussion;
 
-            if (!hasAttachments && string.IsNullOrEmpty(oneShotSkillId)
+            if (!Conversation.IsIncognito && !hasAttachments && string.IsNullOrEmpty(oneShotSkillId)
                 && TrySendPrintableFollowUp(text) is { } printableFollowUp)
                 return printableFollowUp;
 
-            if (ComicStoryChat.Parse(text) is { } comic)
+            if (!Conversation.IsIncognito && ComicStoryChat.Parse(text) is { } comic)
                 return RunComicStoryAsync(comic, incompatibleInput: hasAttachments || !string.IsNullOrEmpty(oneShotSkillId));
 
             RouteKind ordinaryRoute = RouterService.Classify(text);
             var character = ChatCharacterReferencePolicy.Parse(text, ordinaryRoute, ChatCharacterReferencePolicy.HasPin(Conversation));
-            if (character.Action != null)
+            if (!Conversation.IsIncognito && character.Action != null)
                 return SendCharacterTurnAsync(character.Action, character.Prompt, attachments);
 
             RouteKind route = hasAttachments ? RouterService.ClassifyWithAttachment(text) : ordinaryRoute;
@@ -487,13 +494,26 @@ namespace PaRuX.Services
             Action<ChatMessage>? added = MessageAdded;
             if (added != null) added(userMessage);
 
-            bool eligibleForForcedModelRoute = route is (RouteKind.ChatFast or RouteKind.ChatNormal or RouteKind.DeepReasoning)
+            bool eligibleForForcedModelRoute = !Conversation.IsIncognito && route is (RouteKind.ChatFast or RouteKind.ChatNormal or RouteKind.DeepReasoning)
                 && !Conversation.Messages.Any(message => !ChatCharacterReferencePolicy.IsLocalTurn(message)
                     && message.Attachments != null && message.Attachments.Count > 0);
             RouteRequest? forcedModelRoute = eligibleForForcedModelRoute
                 ? ModelRoutingClient.Current.TakeForcedNextChatRoute()
                 : null;
             return RunTurnAsync(route, oneShotSkillId, forcedModelRoute);
+        }
+
+        private void AddIncognitoTextOnlyNotice()
+        {
+            var notice = new ChatMessage
+            {
+                Role = "assistant",
+                Content = T("Incognito Chat supports text only. Attachments, media, and actions require a normal chat.",
+                    "La chat in incognito supporta solo il testo. Allegati, contenuti multimediali e azioni richiedono una chat normale."),
+                IsError = true
+            };
+            Conversation.Messages.Add(notice);
+            MessageAdded?.Invoke(notice);
         }
 
         private static long CharacterImageLimit =>
@@ -2252,7 +2272,7 @@ namespace PaRuX.Services
                 List<ChatMessage> historyThroughTarget = turnConversation.Messages.Take(index + 1).ToList();
                 await ChatClient.Current.ContinueAsync(
                     historyThroughTarget,
-                    RouterService.SystemPrompt(route) ?? string.Empty,
+                    RouterService.SystemPrompt(route, incognito: turnConversation.IsIncognito) ?? string.Empty,
                     fragment =>
                     {
                         targetAssistant.AppendContent(fragment);
@@ -2260,7 +2280,8 @@ namespace PaRuX.Services
                         Action<ChatMessage>? upd = MessageUpdated;
                         if (upd != null) upd(targetAssistant);
                     },
-                    cts.Token, turnConversation.Id).ConfigureAwait(false);
+                    cts.Token, turnConversation.IsIncognito ? null : turnConversation.Id,
+                    incognito: turnConversation.IsIncognito).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
@@ -2599,6 +2620,11 @@ namespace PaRuX.Services
             CancellationToken storyCancellation = default)
         {
             storyCancellation.ThrowIfCancellationRequested();
+            if (Conversation.IsIncognito && route is not (RouteKind.ChatFast or RouteKind.ChatNormal or RouteKind.DeepReasoning))
+            {
+                AddIncognitoTextOnlyNotice();
+                return;
+            }
             if (GamingManager.Current.IsActive)
             {
                 var blocked = new ChatMessage
@@ -3053,7 +3079,8 @@ namespace PaRuX.Services
                     cts.Token.ThrowIfCancellationRequested();
                     if (!ReferenceEquals(turnConversation, Conversation)) throw new OperationCanceledException();
                     var history = turnConversation.Messages.Where(m => !ReferenceEquals(m, reply)).ToList();
-                    string? forcedSkillId = oneShotSkillId ?? ForcedSkillId;
+                    bool incognito = turnConversation.IsIncognito;
+                    string? forcedSkillId = incognito ? null : oneShotSkillId ?? ForcedSkillId;
                     // Streamed text is appended to the message's own lazy builder (no per-token full-string copy);
                     // "fresh" means the next fragment starts the reply over (first attempt, or after a consent retry).
                     bool replyContentFresh = true;
@@ -3062,7 +3089,7 @@ namespace PaRuX.Services
                     bool computerUseDeclined = false;
                     string? modalityTask = turnConversation.Messages.LastOrDefault(m => m.Role == "user")?.Content;
                     // The intent step already knows this is a Computer Use request: ask before anything is sent.
-                    if (ModalityIntent.IsComputerUse(modalityTask))
+                    if (!incognito && ModalityIntent.IsComputerUse(modalityTask))
                     {
                         Status = T("Waiting for your Computer Use decision…", "In attesa della tua decisione per Computer Use…");
                         RaiseState();
@@ -3084,7 +3111,7 @@ namespace PaRuX.Services
                     if (!ReferenceEquals(turnConversation, Conversation)) throw new OperationCanceledException();
                     await ChatClient.Current.StreamAsync(
                         history,
-                        RouterService.SystemPrompt(route) ?? string.Empty,
+                        RouterService.SystemPrompt(route, incognito: incognito) ?? string.Empty,
                         fragment =>
                         {
                             if (replyContentFresh) { reply.Content = string.Empty; replyContentFresh = false; }
@@ -3144,11 +3171,11 @@ namespace PaRuX.Services
                             reply.Usage = usage;
                             Action<ChatMessage>? upd = MessageUpdated;
                             if (upd != null) upd(reply);
-                        }).ConfigureAwait(false);
+                        }, incognito: incognito).ConfigureAwait(false);
                     break;
                     }
                     catch (ModalityRefusalException refused)
-                        when (refused.Refusal.Code == ModalityRefusalPresenter.ConsentRequired && !computerUseConsent && attempt == 0)
+                        when (!incognito && refused.Refusal.Code == ModalityRefusalPresenter.ConsentRequired && !computerUseConsent && attempt == 0)
                     {
                         // Core asked for consent the intent step did not foresee. Ask once; resend only on an explicit yes.
                         computerUseConsent = await AskComputerUseConsentAsync(modalityTask).ConfigureAwait(false);
@@ -3193,7 +3220,7 @@ namespace PaRuX.Services
             }
             catch (LocalAiException ex) when (checkpoint != null)
             {
-                Log.Write("Text generation interrupted: " + ex.Message);
+                if (!turnConversation.IsIncognito) Log.Write("Text generation interrupted: " + ex.Message);
                 reply.TextInterruption = "failed";
                 if (reply.Content.Length == 0 && reply.Reasoning.Length == 0)
                 {
@@ -3203,7 +3230,7 @@ namespace PaRuX.Services
             }
             catch (Exception ex) when (checkpoint != null)
             {
-                Log.Write("Text generation interrupted: " + ex);
+                if (!turnConversation.IsIncognito) Log.Write("Text generation interrupted: " + ex);
                 reply.TextInterruption = "failed";
                 if (reply.Content.Length == 0 && reply.Reasoning.Length == 0)
                 {
@@ -3249,7 +3276,7 @@ namespace PaRuX.Services
                 RaiseState();
             }
 
-            if (computerUseHandoffTask != null && !cts.IsCancellationRequested &&
+            if (!turnConversation.IsIncognito && computerUseHandoffTask != null && !cts.IsCancellationRequested &&
                 !reply.IsError && reply.TextInterruption == null && ReferenceEquals(turnConversation, Conversation))
             {
                 // Consent was given in this turn (the request carried ComputerUseConsent), so the run holds an explicit

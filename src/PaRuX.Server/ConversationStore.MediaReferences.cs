@@ -39,8 +39,10 @@ END;";
             command.Parameters.AddWithValue("$conversation", conversationId.ToString("D"));
             command.Parameters.AddWithValue("$device", deviceId.ToString("N"));
             command.Parameters.AddWithValue("$job", jobId.ToString("N"));
-            command.CommandText = "SELECT EXISTS(SELECT 1 FROM conversations WHERE id = $conversation);";
-            if ((long)command.ExecuteScalar()! == 0)
+            command.CommandText = $"SELECT {IsRetainedSql("document_json")} FROM conversations WHERE id = $conversation;";
+            object? parent = command.ExecuteScalar();
+            if (parent is long retained && retained == 0) return ConversationMediaAttachResult.ConversationMissing;
+            if (parent is null)
             {
                 if (!createAnchor) return ConversationMediaAttachResult.ConversationMissing;
                 InsertMediaConversationAnchor(command, conversationId);
@@ -93,8 +95,10 @@ VALUES($conversation, $title, $utc, $utc, $json);";
         {
             using SqliteConnection connection = Open();
             using SqliteCommand command = connection.CreateCommand();
-            command.CommandText = @"SELECT job_id FROM conversation_media_refs
-WHERE conversation_id = $conversation AND device_id = $device ORDER BY sequence DESC LIMIT $limit;";
+            command.CommandText = $@"SELECT job_id FROM conversation_media_refs
+WHERE conversation_id = $conversation AND device_id = $device
+  AND EXISTS(SELECT 1 FROM conversations WHERE id = $conversation AND {IsRetainedSql("document_json")})
+ORDER BY sequence DESC LIMIT $limit;";
             command.Parameters.AddWithValue("$conversation", conversationId.ToString("D"));
             command.Parameters.AddWithValue("$device", deviceId.ToString("N"));
             command.Parameters.AddWithValue("$limit", MaximumMediaReferencesPerDeviceConversation);

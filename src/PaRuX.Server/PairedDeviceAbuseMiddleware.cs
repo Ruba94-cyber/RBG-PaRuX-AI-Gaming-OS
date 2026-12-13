@@ -141,7 +141,8 @@ public sealed class PairedDeviceAbuseMiddleware
         if (!HttpMethods.IsPost(request.Method)) return false;
         string path = request.Path.Value?.TrimEnd('/') ?? string.Empty;
 
-        if (path.Equals("/api/v1/chat/completions", StringComparison.OrdinalIgnoreCase)) return true;
+        if (path.Equals("/api/v1/chat/completions", StringComparison.OrdinalIgnoreCase)
+            || path.Equals(IncognitoChatEndpoint.Route, StringComparison.OrdinalIgnoreCase)) return true;
         if (path.Equals("/api/v1/orchestrator/tasks", StringComparison.OrdinalIgnoreCase)) return true;
         if (path.Equals("/api/v1/projects", StringComparison.OrdinalIgnoreCase)) return true;
         if (path.Equals("/api/v1/jobs", StringComparison.OrdinalIgnoreCase)) return true;
