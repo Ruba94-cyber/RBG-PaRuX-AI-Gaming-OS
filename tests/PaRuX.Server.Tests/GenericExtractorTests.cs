@@ -389,6 +389,38 @@ public sealed class GenericExtractorTests : IDisposable
         Assert.Equal(new[] { "First visible value", "Next row" }, doc.Segments.Select(segment => segment.Text));
     }
 
+    [Theory]
+    [InlineData(false, "D2:D2")]
+    [InlineData(true, "A1:D1")]
+    public void Ods_covered_cells_occupy_coordinates_without_publishing_retained_content(bool hasAnchor, string expectedRange)
+    {
+        const string ns = "xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\" xmlns:table=\"urn:oasis:names:tc:opendocument:xmlns:table:1.0\"";
+        string anchor = hasAnchor
+            ? "<table:table-cell table:number-columns-spanned=\"3\"><text:p>Visible anchor</text:p></table:table-cell>"
+            : "<table:table-cell/><table:table-cell table:number-columns-spanned=\"2\" table:number-rows-spanned=\"2\"/>";
+        string visible = "<table:table-cell><text:p>Visible peer</text:p></table:table-cell>";
+        string covered = """
+            <table:covered-table-cell table:number-columns-repeated="2" office:value-type="string" office:string-value="Retained cache">
+            <text:p>Retained covered content</text:p>
+            <office:annotation><text:p>Comment on placeholder</text:p></office:annotation>
+            </table:covered-table-cell>
+            """;
+        string first = hasAnchor ? anchor + covered + visible : anchor + "<table:covered-table-cell/>";
+        string second = hasAnchor ? "" : $"<table:table-row><table:table-cell/>{covered}{visible}</table:table-row>";
+        WriteZip(P("merged.ods"), ("content.xml", $"""
+            <office:document-content {ns}><office:body><office:spreadsheet><table:table table:name="Merged">
+            <table:table-row>{first}</table:table-row>{second}
+            </table:table></office:spreadsheet></office:body></office:document-content>
+            """));
+
+        var doc = StructuredDocumentExtractor.Extract(P("merged.ods"), new ExtractionLimits(SpreadsheetRowsPerSegment: 1));
+        Assert.False(doc.Truncated);
+        var segment = Assert.Single(doc.Segments);
+        Assert.Equal("Merged", segment.Position.Sheet);
+        Assert.Equal(expectedRange, segment.Position.CellRange);
+        Assert.Equal(hasAnchor ? "Visible anchor\tVisible peer" : "Visible peer", segment.Text);
+    }
+
     [Fact]
     public void Epub_spine_chapters_become_headings()
     {
