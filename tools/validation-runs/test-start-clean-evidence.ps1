@@ -77,12 +77,55 @@ try {
     [IO.File]::WriteAllText($bootstrap, (' ' * 16385))
     Check (Read-CleanBootstrap $bootstrap $attempt $now) 'invalid-bootstrap'
 
-    Check (Wait-CleanBootstrap 1 { 0 } { $true } { throw 'must not read after launcher exit' } {}) 'launcher-exited'
-    Check (Wait-CleanBootstrap 1 { 0 } { $false } { 'fresh-bootstrap' } {}) 'fresh-bootstrap'
-    Check (Wait-CleanBootstrap 1 { 0 } { $false } { 'invalid-bootstrap' } {}) 'invalid-bootstrap'
-    Check (Wait-CleanBootstrap 2 { $script:clock } { $false } { 'missing' } { $script:clock++ }) 'bootstrap-timeout'
+    Check (Wait-CleanBootstrap 1 { 0 } { $true } { throw 'must not read after launcher exit' } {}).Reason 'launcher-exited'
+    Check (Wait-CleanBootstrap 1 { 0 } { $false } { 'fresh-bootstrap' } {}).Reason 'fresh-bootstrap'
+    Check (Wait-CleanBootstrap 1 { 0 } { $false } { 'invalid-bootstrap' } {}).Reason 'invalid-bootstrap'
+    Check (Wait-CleanBootstrap 2 { $script:clock } { $false } { 'missing' } { $script:clock++ }).Reason 'bootstrap-timeout'
     $script:exitChecks = 0
-    Check (Wait-CleanBootstrap 1 { 0 } { $script:exitChecks++; $script:exitChecks -gt 1 } { 'fresh-bootstrap' } {}) 'launcher-exited'
+    Check (Wait-CleanBootstrap 1 { 0 } { $script:exitChecks++; $script:exitChecks -gt 1 } { 'fresh-bootstrap' } {}).Reason 'launcher-exited'
+    $script:elapsed = 0.9
+    $lateRead = Wait-CleanBootstrap 1 { $script:elapsed } { $false } { $script:elapsed = 1.2; 'fresh-bootstrap' } {}
+    Check $lateRead.Reason 'bootstrap-timeout'
+    Check $lateRead.ElapsedSeconds 1.2
+
+    $script:elapsed = 0.9
+    $exactDeadline = Wait-CleanBootstrap 1 { $script:elapsed } { $false } { $script:elapsed = 1; 'fresh-bootstrap' } {}
+    Check $exactDeadline.Reason 'bootstrap-timeout'
+    Check $exactDeadline.ElapsedSeconds 1
+
+    $script:elapsed = 0.8
+    $script:exitChecks = 0
+    $lateExitCheck = Wait-CleanBootstrap 1 { $script:elapsed } {
+        $script:exitChecks++
+        if ($script:exitChecks -eq 2) { $script:elapsed = 1.3 }
+        $false
+    } { 'fresh-bootstrap' } {}
+    Check $lateExitCheck.Reason 'bootstrap-timeout'
+    Check $lateExitCheck.ElapsedSeconds 1.3
+
+    $script:elapsed = 0.8
+    $script:reads = 0
+    $pastBeforeRead = Wait-CleanBootstrap 1 { $script:elapsed } { $script:elapsed = 1.1; $false } {
+        $script:reads++; 'fresh-bootstrap'
+    } {}
+    Check $pastBeforeRead.Reason 'bootstrap-timeout'
+    Check $script:reads 0
+
+    $script:elapsed = 0.8
+    $script:pauses = 0
+    $lateMissing = Wait-CleanBootstrap 1 { $script:elapsed } { $false } { $script:elapsed = 1.1; 'missing' } {
+        $script:pauses++
+    }
+    Check $lateMissing.Reason 'bootstrap-timeout'
+    Check $script:pauses 0
+
+    $script:elapsed = 0.8
+    $valid = Wait-CleanBootstrap 1 { $script:elapsed } { $false } { $script:elapsed = 0.95; 'fresh-bootstrap' } {}
+    $script:elapsed = 1.4
+    Check $valid.Reason 'fresh-bootstrap'
+    Check $valid.ElapsedSeconds 0.95
+    Check (New-CleanStartEvidence 'PASS' $valid.Reason $valid.ElapsedSeconds).elapsedSeconds 0.95
+
     $report = New-CleanStartEvidence 'PASS' 'fresh-bootstrap' 1.25
     Check $report.status 'PASS'
     Check $report.cleanWindowsHost 'NOT VERIFIED'
@@ -94,6 +137,7 @@ try {
         $code.IndexOf('$process = [Diagnostics.Process]::Start($psi)')) $true
     Check ($code.IndexOf("New-CleanStartEvidence 'NOT RUN' 'requires-windows'") -lt
         $code.IndexOf('Assert-CleanStartInputs $ProfileDir $boot')) $true
+    Check ($code.Contains('New-CleanStartEvidence ''PASS'' $reason $observation.ElapsedSeconds')) $true
 } finally {
     # Never touches the supplied sample paths or any real profiles.
     if ([IO.Directory]::Exists($root)) { [IO.Directory]::Delete($root, $true) }

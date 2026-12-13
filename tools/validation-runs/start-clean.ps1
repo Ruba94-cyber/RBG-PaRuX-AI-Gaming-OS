@@ -94,16 +94,25 @@ function Read-CleanBootstrap([string]$Bootstrap, [DateTimeOffset]$AttemptStarted
 }
 
 function Wait-CleanBootstrap([int]$Timeout, [scriptblock]$Elapsed, [scriptblock]$HasExited, [scriptblock]$Observe, [scriptblock]$Pause) {
-    while ((& $Elapsed) -lt $Timeout) {
-        if (& $HasExited) { return 'launcher-exited' }
+    while ($true) {
+        $seconds = [double](& $Elapsed)
+        if ($seconds -ge $Timeout) { break }
+        if (& $HasExited) { return @{ Reason = 'launcher-exited'; ElapsedSeconds = [double](& $Elapsed) } }
+        $seconds = [double](& $Elapsed)
+        if ($seconds -ge $Timeout) { break }
+
         $observed = & $Observe
-        if ($observed -ne 'missing') {
-            if (& $HasExited) { return 'launcher-exited' }
-            return $observed
+        if ($observed -ne 'missing' -and (& $HasExited)) {
+            return @{ Reason = 'launcher-exited'; ElapsedSeconds = [double](& $Elapsed) }
         }
+        # The read and final liveness check may complete after the deadline.
+        # Seal the result and its duration with the same post-observation sample.
+        $seconds = [double](& $Elapsed)
+        if ($seconds -ge $Timeout) { break }
+        if ($observed -ne 'missing') { return @{ Reason = $observed; ElapsedSeconds = $seconds } }
         & $Pause
     }
-    return 'bootstrap-timeout'
+    return @{ Reason = 'bootstrap-timeout'; ElapsedSeconds = $seconds }
 }
 
 if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
@@ -163,16 +172,17 @@ try {
     $sw.Start()
     $process = [Diagnostics.Process]::Start($psi)
     if (-not $process) { throw 'launcher-unavailable' }
-    $result = Wait-CleanBootstrap $TimeoutSeconds { $sw.Elapsed.TotalSeconds } { $process.HasExited } `
+    $observation = Wait-CleanBootstrap $TimeoutSeconds { $sw.Elapsed.TotalSeconds } { $process.HasExited } `
         { Read-CleanBootstrap $boot $attempt { [DateTimeOffset]::UtcNow } } { Start-Sleep -Milliseconds 250 }
-    if ($result -eq 'fresh-bootstrap') {
-        New-CleanStartEvidence 'PASS' $result $sw.Elapsed.TotalSeconds | ConvertTo-Json
+    $reason = $observation.Reason
+    if ($reason -eq 'fresh-bootstrap') {
+        New-CleanStartEvidence 'PASS' $reason $observation.ElapsedSeconds | ConvertTo-Json
         exit 0
     }
 
-    New-CleanStartEvidence 'FAIL' $result $sw.Elapsed.TotalSeconds | ConvertTo-Json
-    if ($result -eq 'launcher-exited') { exit 2 }
-    if ($result -eq 'bootstrap-timeout') { exit 3 }
+    New-CleanStartEvidence 'FAIL' $reason $observation.ElapsedSeconds | ConvertTo-Json
+    if ($reason -eq 'launcher-exited') { exit 2 }
+    if ($reason -eq 'bootstrap-timeout') { exit 3 }
     exit 1
 } catch {
     $reason = $_.Exception.Message
