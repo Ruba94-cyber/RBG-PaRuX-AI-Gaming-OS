@@ -10,6 +10,7 @@ using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using PaRuX.Contracts;
 using PaRuX.Services;
+using Windows.ApplicationModel.DataTransfer;
 
 namespace PaRuX.Views
 {
@@ -710,8 +711,51 @@ namespace PaRuX.Views
                     rows.Children.Add(Line($"#{row.Sequence} · {row.TimestampUtc.ToLocalTime():g} · {AuditCategoryLabel(row.Category)}", 0.9));
             }
 
-            filter.SelectionChanged += (_, _) => ShowRows();
-            ShowRows();
+            var copy = new Button { Content = T("Copy visible redacted entries", "Copia voci visibili oscurate") };
+            AutomationProperties.SetAutomationId(copy, "Settings_AuditLog_Earlier_CopyVisible");
+            var copyStatus = Line(string.Empty, 0.8);
+            AutomationProperties.SetLiveSetting(copyStatus, AutomationLiveSetting.Polite);
+            panel.Children.Add(copy);
+            panel.Children.Add(copyStatus);
+
+            filter.SelectionChanged += (_, _) => RefreshRowsAndCopy();
+            copy.Click += (_, _) =>
+            {
+                if (!panel.IsLoaded || !ReferenceEquals(panel, _auditEarlierPanel)
+                    || _auditEarlierSection is not { IsLoaded: true, Visibility: Visibility.Visible }
+                    || !panel.Children.Contains(copy) || !panel.Children.Contains(filter) || !copy.IsEnabled
+                    || filter.SelectedIndex < 0 || filter.SelectedIndex > categories.Count
+                    || page.BuildRedactedCopy(_auditEarlierCategory) is not { } text) return;
+                bool copied;
+                try
+                {
+                    var data = new DataPackage();
+                    data.SetText(text);
+                    copied = Clipboard.SetContentWithOptions(data, new ClipboardContentOptions
+                    {
+                        IsAllowedInHistory = false,
+                        IsRoamable = false
+                    });
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
+                {
+                    copied = false;
+                }
+                copyStatus.Text = copied
+                    ? T("Visible redacted entries copied (UTC).", "Voci visibili oscurate copiate (UTC).")
+                    : T("Could not copy the visible entries.", "Impossibile copiare le voci visibili.");
+            };
+
+            void RefreshRowsAndCopy()
+            {
+                if (!panel.Children.Contains(copy)) return;
+                ShowRows();
+                copyStatus.Text = string.Empty;
+                copy.IsEnabled = filter.SelectedIndex >= 0 && filter.SelectedIndex <= categories.Count
+                    && page.BuildRedactedCopy(_auditEarlierCategory) is not null;
+            }
+
+            RefreshRowsAndCopy();
         }
 
         private void ShowEarlierAuditCursor(AuditHistoryCursor? cursor)

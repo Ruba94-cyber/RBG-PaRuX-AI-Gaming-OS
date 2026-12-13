@@ -107,7 +107,7 @@ public sealed class CorporateAuditCategorySummaryTests
         Assert.Contains("_auditCategorySummary?.Append(cursor, page)", view);
         Assert.Contains("SetAuditCategorySummary(null);", view);
         string summary = view[view.IndexOf("private void SetAuditCategorySummary(", StringComparison.Ordinal)
-            ..view.IndexOf("private void ShowEarlierAuditCursor(", StringComparison.Ordinal)];
+            ..view.IndexOf("private void ShowEarlierAuditPage(", StringComparison.Ordinal)];
         Assert.DoesNotContain("Clipboard", summary);
         Assert.DoesNotContain("Hash", summary);
         Assert.DoesNotContain("Subject", summary);
@@ -188,6 +188,59 @@ public sealed class CorporateAuditCategorySummaryTests
         Assert.Null(AuditVerifiedPageFilter.Capture(cursor, page with { Rows = page.Rows.Reverse().ToArray() }));
         Assert.Null(AuditVerifiedPageFilter.Capture(cursor, page with { Next = page.Next! with { HeadHash = new string('b', 64) } }));
         Assert.Null(AuditVerifiedPageFilter.Capture(cursor, Page(cursor, (AuditHistoryCategory)42)));
+    }
+
+    [Fact]
+    public void Earlier_redacted_copy_contains_only_visible_rows_in_stable_utc_order()
+    {
+        var cursor = AuditHistoryCursor.FromLatest(Snapshot(104))!;
+        var page = Page(cursor, AuditHistoryCategory.Access);
+        var rows = page.Rows.ToArray();
+        rows[1] = rows[1] with { Category = AuditHistoryCategory.Backup };
+        var projection = AuditVerifiedPageFilter.Capture(cursor, page with { Rows = rows })!;
+        rows[1] = rows[1] with { Category = AuditHistoryCategory.Documents };
+
+        Assert.Equal("#3 · 1970-01-01T00:00:00.0000000Z · Backup",
+            projection.BuildRedactedCopy(AuditHistoryCategory.Backup));
+        Assert.Equal(new[] { "#4", "#3", "#2", "#1" },
+            projection.BuildRedactedCopy(null)!.Split('\n').Select(line => line.Split(' ')[0]));
+        Assert.Null(projection.BuildRedactedCopy(AuditHistoryCategory.Documents));
+    }
+
+    [Fact]
+    public void Earlier_redacted_copy_does_not_label_unknown_clock_as_utc()
+    {
+        var cursor = AuditHistoryCursor.FromLatest(Snapshot(104))!;
+        var page = Page(cursor, AuditHistoryCategory.Access);
+        var rows = page.Rows.ToArray();
+        rows[0] = rows[0] with { Category = AuditHistoryCategory.Backup, TimestampUtc = DateTime.MinValue };
+        var projection = AuditVerifiedPageFilter.Capture(cursor, page with { Rows = rows })!;
+
+        Assert.Null(projection.BuildRedactedCopy(null));
+        Assert.Null(projection.BuildRedactedCopy(AuditHistoryCategory.Backup));
+        Assert.NotNull(projection.BuildRedactedCopy(AuditHistoryCategory.Access));
+    }
+
+    [Fact]
+    public void Earlier_redacted_copy_is_explicit_local_and_retires_with_the_verified_panel()
+    {
+        const string viewPath = "src/PaRuX.App/Views/SettingsView.OwnerRecords.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, viewPath))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, viewPath));
+        int from = view.IndexOf("Settings_AuditLog_Earlier_CopyVisible", StringComparison.Ordinal);
+        int to = view.IndexOf("private void ShowEarlierAuditCursor", StringComparison.Ordinal);
+        Assert.True(from >= 0 && to > from);
+        string copy = view[from..to];
+        Assert.Contains("!panel.Children.Contains(copy)", copy);
+        Assert.Contains("!ReferenceEquals(panel, _auditEarlierPanel)", copy);
+        Assert.Contains("page.BuildRedactedCopy(_auditEarlierCategory)", copy);
+        Assert.Contains("copy.Click +=", copy);
+        Assert.Contains("IsAllowedInHistory = false", copy);
+        Assert.Contains("IsRoamable = false", copy);
+        Assert.DoesNotContain("OwnerRecordsClient", copy);
+        Assert.DoesNotContain("Clipboard.SetContent(", copy);
     }
 
     private static AuditReviewedSnapshot Snapshot(int head) =>

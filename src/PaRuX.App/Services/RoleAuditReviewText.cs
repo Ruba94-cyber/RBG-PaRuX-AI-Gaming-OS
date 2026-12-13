@@ -151,6 +151,16 @@ internal sealed class AuditVerifiedPageFilter
             ? Array.AsReadOnly(Categories.Append(category).OrderBy(value => value).ToArray())
             : Categories;
 
+    // Stable, redacted plain-text rows for an explicit local copy. Do not copy
+    // an empty filter or present an unspecified/local clock as an observed UTC time.
+    internal string? BuildRedactedCopy(AuditHistoryCategory? category)
+    {
+        var visible = RowsFor(category);
+        if (visible.Count == 0 || visible.Any(row => row.TimestampUtc.Kind != DateTimeKind.Utc)) return null;
+        return string.Join("\n", visible.Select(row =>
+            FormattableString.Invariant($"#{row.Sequence} · {row.TimestampUtc:O} · {row.Category}")));
+    }
+
     internal IReadOnlyList<AuditVerifiedHistoryRow> RowsFor(AuditHistoryCategory? category) =>
         category is { } selected ? _rows.Where(row => row.Category == selected).ToArray() : _rows;
 }
