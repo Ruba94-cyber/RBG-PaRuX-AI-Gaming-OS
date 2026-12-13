@@ -136,6 +136,50 @@ public sealed class StoryNarrationTrackTests
         finally { root.Delete(recursive: true); }
     }
 
+    [LocalStoryFfmpegFact]
+    public async Task Silent_montage_uses_exact_video_frames_instead_of_accumulated_encoder_progress()
+    {
+        DirectoryInfo root = Directory.CreateTempSubdirectory("parux-silent-timeline-fixture-");
+        try
+        {
+            string media = Directory.CreateDirectory(Path.Combine(root.FullName, "media")).FullName;
+            string scratch = Path.Combine(root.FullName, "scratch");
+            await RunProgramAsync(LocalStoryFfmpegFactAttribute.Encoder, media,
+                "-hide_banner", "-loglevel", "error", "-nostdin", "-threads", "1",
+                "-f", "lavfi", "-i", "color=c=black:s=320x180:r=24:d=0.5",
+                "-an", "-c:v", "libx264", "-threads", "1", "fixture.mp4");
+            string original = Path.Combine(media, "fixture.mp4");
+            byte[] bytes = await File.ReadAllBytesAsync(original);
+            string hash = Convert.ToHexString(SHA256.HashData(bytes));
+            var sources = new List<StoryCoreOutput>();
+            for (int i = 0; i < 6; i++)
+            {
+                string copy = Path.Combine(media, "scene-" + i + ".mp4");
+                File.Copy(original, copy);
+                sources.Add(new(copy, "video/mp4", bytes.Length, hash));
+            }
+            var assembler = new StoryClipAssembler(_ => Task.FromResult<StoryFfmpegLease?>(
+                new(LocalStoryFfmpegFactAttribute.Encoder)), StoryClipAssembler.RunAsync);
+            const string observed = "silent.mp4";
+            using (StoryAssemblyOutput result = await assembler.AssembleAsync(sources, media, scratch, default))
+            {
+                Assert.Equal(3_000_000L, result.DurationMicroseconds);
+                await using var saved = File.Create(Path.Combine(root.FullName, observed));
+                await result.TransferAsync(saved, static () => { }, default);
+            }
+            using JsonDocument probe = JsonDocument.Parse(await RunProgramAsync(LocalStoryFfmpegFactAttribute.Probe,
+                root.FullName, "-v", "error", "-count_frames", "-show_entries",
+                "stream=codec_type,nb_read_frames,duration", "-of", "json", observed));
+            JsonElement video = Assert.Single(probe.RootElement.GetProperty("streams").EnumerateArray());
+            Assert.Equal("video", video.GetProperty("codec_type").GetString());
+            Assert.Equal("72", video.GetProperty("nb_read_frames").GetString());
+            Assert.Equal(3.0, double.Parse(video.GetProperty("duration").GetString()!,
+                System.Globalization.CultureInfo.InvariantCulture));
+            Assert.Empty(Directory.GetFileSystemEntries(scratch));
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
     private static async Task<string> RunProgramAsync(string program, string cwd, params string[] args)
     {
         using var process = new Process { StartInfo = new ProcessStartInfo(program) {

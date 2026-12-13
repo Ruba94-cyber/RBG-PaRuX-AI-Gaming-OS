@@ -20,7 +20,7 @@ internal sealed class StoryClipAssembler
     // Access only while holding the admission; refuse another output if a previous workspace cannot be cleaned.
     private static string? _residualWorkspace;
     private readonly Func<CancellationToken, Task<StoryFfmpegLease?>> _resolve;
-    internal enum ProgressMetric { OutTime, VideoFramesAt24Fps }
+    internal enum ProgressMetric { OutTime, ClipFramesAt24Fps, StoryFramesAt24Fps }
     private readonly Func<string, string, IReadOnlyList<string>, ProgressMetric, CancellationToken, Task<long>> _run;
 
     internal StoryClipAssembler() : this(StoryManagedFfmpeg.ResolveAsync, RunAsync) { }
@@ -96,7 +96,7 @@ internal sealed class StoryClipAssembler
         try
         {
             var readyFiles = new List<string>(sources.Count);
-            long duration = 0;
+            int storyFrameCount = 0;
             long normalizedBytes = 0;
             const string narrationBasename = "narration.pcm";
             string narrationPath = Path.Combine(work, narrationBasename);
@@ -119,20 +119,22 @@ internal sealed class StoryClipAssembler
                 }
 
                 long normalizedDuration = await _run(executable.Path, work, NormalizeArgs(input, normalized, source.MediaType),
-                    narration == null ? ProgressMetric.OutTime : ProgressMetric.VideoFramesAt24Fps, limit.Token).ConfigureAwait(false);
+                    ProgressMetric.ClipFramesAt24Fps, limit.Token).ConfigureAwait(false);
                 long length = CheckMp4Output(Path.Combine(work, normalized), MaximumClipOutputBytes);
                 if (normalizedDuration is < 100_000 or > MaxClipDurationUs || length > MaximumStoryOutputBytes - normalizedBytes)
                     throw new InvalidDataException("A story clip exceeded the supported duration or output size.");
+                int nextFrameCount = storyFrameCount + (int)((normalizedDuration * 24 + 500_000) / 1_000_000);
                 if (narration != null && track != null)
                 {
-                    await narration.AppendSceneAsync(i, duration, normalizedDuration, work, track,
+                    long sceneStart = FrameDurationUs(storyFrameCount);
+                    await narration.AppendSceneAsync(i, sceneStart, FrameDurationUs(nextFrameCount) - sceneStart, work, track,
                         async (audio, pcm, frames, token) =>
                         {
                             _ = await _run(executable.Path, work, ResampleNarrationArgs(audio, pcm, frames), ProgressMetric.OutTime, token)
                                 .ConfigureAwait(false);
                         }, limit.Token).ConfigureAwait(false);
                 }
-                duration += normalizedDuration;
+                storyFrameCount = nextFrameCount;
                 normalizedBytes += length;
                 File.Delete(stage);
                 readyFiles.Add(normalized);
@@ -143,9 +145,9 @@ internal sealed class StoryClipAssembler
             await File.WriteAllTextAsync(Path.Combine(work, "clips.ffconcat"), list, Encoding.ASCII, limit.Token).ConfigureAwait(false);
             const string finalName = "story.mp4";
             long finalDuration = await _run(executable.Path, work, narration == null ? ConcatArgs(finalName)
-                : NarratedConcatArgs(narrationBasename, finalName), ProgressMetric.OutTime, limit.Token).ConfigureAwait(false);
+                : NarratedConcatArgs(narrationBasename, finalName), ProgressMetric.StoryFramesAt24Fps, limit.Token).ConfigureAwait(false);
             // Any truncation, missing input, or unexpectedly different timeline fails closed.
-            if (finalDuration < duration - 250_000 || finalDuration > duration + 250_000)
+            if (finalDuration != FrameDurationUs(storyFrameCount))
                 throw new InvalidDataException("The resulting story duration does not match the ordered scenes.");
             limit.Token.ThrowIfCancellationRequested();
             foreach (string name in readyFiles) File.Delete(Path.Combine(work, name));
@@ -357,6 +359,8 @@ internal sealed class StoryClipAssembler
         while (await text.ReadAsync(buffer, ct).ConfigureAwait(false) != 0) { }
     }
 
+    private static long FrameDurationUs(int frames) => (frames * 1_000_000L + 12) / 24;
+
     private static async Task<long> ReadProgressAsync(StreamReader text, ProgressMetric metric, CancellationToken ct)
     {
         long latest = 0;
@@ -393,10 +397,15 @@ internal sealed class StoryClipAssembler
                 else oversized = true;
             }
         }
-        // The known normalization graph emits exactly 24 fps. For narrated
-        // assembly, out_time_us can omit B-frame delay and must not align audio.
-        if (metric == ProgressMetric.VideoFramesAt24Fps)
-            return ended && frames is > 0 and <= 21 * 24 ? (frames * 1_000_000L + 12) / 24 : 0;
+        // Normalization emits 24 fps and concatenation copies those frames. FFmpeg
+        // out_time_us can omit the B-frame delay on every clip or track the audio mux
+        // clock, neither of which describes the assembled visual timeline.
+        if (metric != ProgressMetric.OutTime)
+        {
+            int maximumFrames = 21 * 24 * (metric == ProgressMetric.StoryFramesAt24Fps
+                ? StoryClipProvenance.MaximumClips : 1);
+            return ended && frames > 0 && frames <= maximumFrames ? FrameDurationUs(frames) : 0;
+        }
         return latest;
     }
 }
