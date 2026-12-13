@@ -6,6 +6,51 @@ namespace PaRuX.Server.Tests;
 public sealed class PassiveMediaAssistantReleaseTests
 {
     [Theory]
+    [InlineData(true, true, true)]
+    [InlineData(true, false, false)]
+    [InlineData(false, false, false)]
+    public void Retained_root_requires_root_only_termination_and_observed_exit(
+        bool terminationReported, bool observedExit, bool confirmed)
+    {
+        int stopCalls = 0, exitChecks = 0;
+        bool result = PassiveMediaAssistantRelease.StopRetainedRoot(
+            entireTree => { Assert.False(entireTree); stopCalls++; return terminationReported; },
+            () => { exitChecks++; return observedExit; });
+        Assert.Equal(confirmed, result);
+        Assert.Equal(1, stopCalls);
+        Assert.Equal(terminationReported ? 1 : 0, exitChecks);
+    }
+
+    [Fact]
+    public void Passive_release_wires_only_the_still_bound_root_and_keeps_foreground_defaults()
+    {
+        string? source = null;
+        for (DirectoryInfo? directory = new(AppContext.BaseDirectory); directory != null; directory = directory.Parent)
+        {
+            string path = Path.Combine(directory.FullName, "src", "PaRuX.Server", "LocalAiProcessManager.cs");
+            if (!File.Exists(Path.Combine(directory.FullName, "PaRuX.sln")) || !File.Exists(path)) continue;
+            source = File.ReadAllText(path);
+            break;
+        }
+        Assert.NotNull(source);
+        int start = source.IndexOf("private bool TryStopObservedAssistant(", StringComparison.Ordinal);
+        int end = source.IndexOf("private static bool TryStopExactPrewarmedMedia(", StringComparison.Ordinal);
+        Assert.True(start >= 0 && end > start);
+        string passive = source[start..end];
+        int fence = passive.IndexOf("if (!canCommit()) return false;", StringComparison.Ordinal);
+        int stop = passive.IndexOf("PassiveMediaAssistantRelease.StopRetainedRoot(", StringComparison.Ordinal);
+        int observed = passive.IndexOf("if (!exited) return false;", StringComparison.Ordinal);
+        int binding = passive.IndexOf("if (ReferenceEquals(launch, ReadTextLaunchBinding()))", StringComparison.Ordinal);
+        int clean = passive.IndexOf("ClearStoppedTextRuntime();", StringComparison.Ordinal);
+        Assert.True(fence >= 0 && fence < stop && stop < observed && observed < binding && binding < clean);
+        Assert.Contains("entireTree => TryTerminate(process, TimeSpan.FromSeconds(15), entireTree)", passive);
+        Assert.Contains("() => process.HasExited", passive);
+        Assert.Contains("bool entireProcessTree = true", source);
+        Assert.Contains("process.Kill(entireProcessTree);", source);
+        Assert.Contains("if (!TryTerminate(lookup.Process, TimeSpan.FromSeconds(15))) return false;", source);
+    }
+
+    [Theory]
     [InlineData(true, true, true, 1, 1)]
     [InlineData(false, true, false, 0, 0)]
     [InlineData(true, false, false, 1, 0)]

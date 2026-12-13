@@ -227,12 +227,12 @@ public sealed class MediaIdleReleaseService
                 : "The current ComfyUI listener did not confirm the cache unload request.";
             string assistant = assistantReleased switch
             {
-                true => " The media assistant was unloaded.",
+                true => " The verified media assistant process exited; memory recovery is not measured.",
                 false when assistantError is not null => " Media assistant release failed: " + assistantError + ".",
                 false => " The media assistant could not be safely unloaded.",
-                null => " No media assistant was resident."
+                null => " No media assistant stop was confirmed."
             };
-            string state = freed && assistantReleased != false ? "released"
+            string state = freed && assistantReleased == true ? "released"
                 : freed || assistantReleased == true ? "partially-released"
                 : freeError is not null || assistantError is not null ? "failed" : "not-released";
             Publish(timer, state, media + assistant, freed, assistantReleased);

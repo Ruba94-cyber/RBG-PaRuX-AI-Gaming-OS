@@ -81,7 +81,7 @@ public sealed class MediaIdleReleaseServiceTests
     [Fact]
     public async Task Observation_does_not_splice_cycles_even_when_the_clock_is_unchanged()
     {
-        var rig = new Rig(() => DateTime.UnixEpoch);
+        var rig = new Rig(() => DateTime.UnixEpoch) { AssistantResult = true };
         var initial = rig.Service.Snapshot();
         Assert.NotEqual(Guid.Empty, initial.ObservationScope);
         Assert.NotEqual(initial.ObservationScope, new Rig().Service.Snapshot().ObservationScope);
@@ -178,10 +178,12 @@ public sealed class MediaIdleReleaseServiceTests
 
         Assert.Equal(1, rig.FreeCalls);
         MediaIdleReleaseService.IdleReleaseStatus observation = rig.Service.Snapshot();
-        Assert.Equal("released", observation.State);
+        Assert.Equal("partially-released", observation.State);
         Assert.True(observation.CachedModelsReleased);
         Assert.Contains("memory recovery is not measured", observation.Message);
-        Assert.Null(observation.AssistantUnloaded); // nothing was resident: not proof of an unload
+        Assert.Null(observation.AssistantUnloaded); // No stop result proves neither absence nor unload.
+        Assert.Contains("No media assistant stop was confirmed", observation.Message);
+        Assert.DoesNotContain("was resident", observation.Message);
         Assert.Null(rig.Coordinator.Snapshot().ActiveOwner);
     }
 
@@ -241,9 +243,11 @@ public sealed class MediaIdleReleaseServiceTests
     [Theory]
     [InlineData(true, true, "released")]
     [InlineData(true, false, "partially-released")]
+    [InlineData(true, null, "partially-released")]
     [InlineData(false, true, "partially-released")]
     [InlineData(false, false, "not-released")]
-    public async Task One_music_idle_timer_reports_both_outcomes(bool cache, bool assistant, string state)
+    [InlineData(false, null, "not-released")]
+    public async Task One_music_idle_timer_reports_both_outcomes(bool cache, bool? assistant, string state)
     {
         var rig = new Rig { FreeResult = () => cache, AssistantResult = assistant };
         (await rig.Coordinator.AcquireAsync(MediaIdleReleaseService.MusicJobOwner, CancellationToken.None)).Dispose();
@@ -256,8 +260,12 @@ public sealed class MediaIdleReleaseServiceTests
         Assert.Equal(state, rig.Service.Snapshot().State);
         Assert.Equal(cache, rig.Service.Snapshot().CachedModelsReleased);
         Assert.Equal(assistant, rig.Service.Snapshot().AssistantUnloaded);
-        Assert.Contains(assistant ? "assistant was unloaded" : "assistant could not be safely unloaded",
-            rig.Service.Snapshot().Message);
+        Assert.Contains(assistant switch
+        {
+            true => "verified media assistant process exited; memory recovery is not measured",
+            false => "assistant could not be safely unloaded",
+            null => "No media assistant stop was confirmed"
+        }, rig.Service.Snapshot().Message);
     }
 
     [Fact]

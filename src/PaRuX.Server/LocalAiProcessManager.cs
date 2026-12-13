@@ -1432,13 +1432,13 @@ public sealed class LocalAiProcessManager
     private static DateTime ReadStartTimeUtc(Process process) =>
         ScopedStartTimeOverride.Value is { } read ? read(process) : process.StartTime.ToUniversalTime();
 
-    private static bool TryTerminate(Process? process, TimeSpan patience)
+    private static bool TryTerminate(Process? process, TimeSpan patience, bool entireProcessTree = true)
     {
         if (process == null) return true;
         if (ScopedTerminateOverride.Value is { } terminate) return terminate(process);
         try
         {
-            process.Kill(entireProcessTree: true);
+            process.Kill(entireProcessTree);
             process.WaitForExit((int)patience.TotalMilliseconds);
         }
         catch (InvalidOperationException) { return true; } // already exited between lookup and kill
@@ -2595,7 +2595,7 @@ public sealed class LocalAiProcessManager
     /// <summary>
     /// Called by the shared media idle timer under its exclusive GPU lease. Never unloads another
     /// profile or starts a replacement. A bounded slot probe protects out-of-band loopback work.
-    /// Null means there was no matching resident to release; false means release was not confirmed.
+    /// Null means no eligible assistant stop was observed; false means release was not confirmed.
     /// </summary>
     internal async Task<bool?> TryReleaseIdleMediaAssistantAsync(CancellationToken ct)
     {
@@ -2644,9 +2644,11 @@ public sealed class LocalAiProcessManager
             if (!canCommit()) return false;
             Interlocked.Increment(ref _textLifecycleVersion);
             _lastTextLaunch = null;
-            bool terminated = TryTerminate(process, TimeSpan.FromSeconds(15));
+            bool exited = PassiveMediaAssistantRelease.StopRetainedRoot(
+                entireTree => TryTerminate(process, TimeSpan.FromSeconds(15), entireTree),
+                () => process.HasExited);
             GC.KeepAlive(handle);
-            if (!terminated || !process.HasExited) return false;
+            if (!exited) return false;
             if (ReferenceEquals(launch, ReadTextLaunchBinding()))
                 ClearStoppedTextRuntime();
             return true;

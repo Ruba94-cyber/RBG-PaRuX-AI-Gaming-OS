@@ -3,6 +3,11 @@ namespace PaRuX.Server;
 /// <summary>Point-in-time admission for an idle assistant stop; this policy does not stop or select a process.</summary>
 internal static class PassiveMediaAssistantRelease
 {
+    // The retained handle authenticates the root only. No descendants are
+    // admitted by that evidence, and success requires a positive root-exit observation.
+    internal static bool StopRetainedRoot(Func<bool, bool> terminate, Func<bool> hasExited) =>
+        terminate(false) && hasExited();
+
     internal static async Task<bool> TryStopAsync(Func<bool> stillOwned,
         Func<CancellationToken, Task> observeIdle, Func<Func<bool>, bool> stopExact,
         CancellationToken caller, CancellationToken budget)
