@@ -27,7 +27,8 @@ $boundedTrxBytes = 2MB
 $numberOfCases = 8
 
 function Read-ScaleDpiEvidence([string]$Path, [int]$Scale, [int]$ExpectedDpi,
-    [Collections.Generic.HashSet[Guid]]$SeenRuns) {
+    [Collections.Generic.HashSet[Guid]]$SeenRuns,
+    [Collections.Generic.HashSet[Guid]]$SeenExecutions) {
     $file = Get-Item -LiteralPath $Path
     if ($file.PSProvider.Name -cne 'FileSystem' -or $file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
         $file.Length -lt 1 -or $file.Length -gt $boundedTrxBytes) { throw 'Invalid bounded TRX input.' }
@@ -109,6 +110,15 @@ function Read-ScaleDpiEvidence([string]$Path, [int]$Scale, [int]$ExpectedDpi,
             }
         }
         if (-not $seen.Add("$method/$label")) { throw 'Duplicate native DPI method and bounds case.' }
+        # A fresh TestRun ID does not make a copied result an independent
+        # observation. Use the logger's per-result execution ID, not testId:
+        # the same test case is intentionally run at each scale.
+        $executionText = $row.GetAttribute('executionId')
+        $executionId = [Guid]::Empty
+        if ($executionText.Length -ne 36 -or ![Guid]::TryParseExact($executionText, 'D', [ref]$executionId) -or
+            $executionId -eq [Guid]::Empty -or !$SeenExecutions.Add($executionId)) {
+            throw 'Missing, invalid or reused native DPI result execution identity.'
+        }
     }
 
     if ($seen.Count -ne $numberOfCases) { throw 'Native DPI case inventory is incomplete.' }
@@ -117,10 +127,11 @@ function Read-ScaleDpiEvidence([string]$Path, [int]$Scale, [int]$ExpectedDpi,
 
 try {
     $seenRuns = [Collections.Generic.HashSet[Guid]]::new()
+    $seenExecutions = [Collections.Generic.HashSet[Guid]]::new()
     $records = @(
-        Read-ScaleDpiEvidence -Path $Scale100Trx -Scale 100 -ExpectedDpi 96 -SeenRuns $seenRuns
-        Read-ScaleDpiEvidence -Path $Scale125Trx -Scale 125 -ExpectedDpi 120 -SeenRuns $seenRuns
-        Read-ScaleDpiEvidence -Path $Scale150Trx -Scale 150 -ExpectedDpi 144 -SeenRuns $seenRuns
+        Read-ScaleDpiEvidence -Path $Scale100Trx -Scale 100 -ExpectedDpi 96 -SeenRuns $seenRuns -SeenExecutions $seenExecutions
+        Read-ScaleDpiEvidence -Path $Scale125Trx -Scale 125 -ExpectedDpi 120 -SeenRuns $seenRuns -SeenExecutions $seenExecutions
+        Read-ScaleDpiEvidence -Path $Scale150Trx -Scale 150 -ExpectedDpi 144 -SeenRuns $seenRuns -SeenExecutions $seenExecutions
     )
     [ordered]@{
         schemaVersion = 1

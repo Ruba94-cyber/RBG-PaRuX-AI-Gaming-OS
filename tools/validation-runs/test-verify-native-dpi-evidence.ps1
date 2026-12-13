@@ -13,7 +13,10 @@ $cases = @(
     @{ Method = 'Corporate_workspaces_are_reachable_in_the_same_window_matrix'
         Bounds = $regular; Phases = @('after Corporate resize', 'after Corporate keyboard traversal') }
 )
-function New-Fixture([string]$Name, [int]$Dpi, [string]$Defect = '', [string]$RunId = ([Guid]::NewGuid().ToString('D'))) {
+# Test IDs identify the same theory cases across separate runs; only execution IDs must be disjoint.
+$testIds = @(1..8 | ForEach-Object { [Guid]::NewGuid().ToString('D') })
+function New-Fixture([string]$Name, [int]$Dpi, [string]$Defect = '', [string]$RunId = ([Guid]::NewGuid().ToString('D')),
+    [string]$FirstExecutionId = ([Guid]::NewGuid().ToString('D')), [switch]$UpperCaseExecutionIds) {
     $rows = [Collections.Generic.List[string]]::new()
     foreach ($case in $cases) {
         foreach ($label in $case.Bounds.Keys) {
@@ -24,8 +27,16 @@ function New-Fixture([string]$Name, [int]$Dpi, [string]$Defect = '', [string]$Ru
             $body = ($case.Phases | ForEach-Object {
                 "  ${_}: owned Per-Monitor V2 window; DPI=$Dpi; test-host bounds=$size"
             }) -join "`n"
+            $executionId = if ($rows.Count -eq 0) { $FirstExecutionId } else { [Guid]::NewGuid().ToString('D') }
+            if ($UpperCaseExecutionIds) { $executionId = $executionId.ToUpperInvariant() }
             if ($rows.Count -eq 1) {
                 switch ($Defect) {
+                    'duplicate-result-execution' { $executionId = $FirstExecutionId.ToUpperInvariant() }
+                    'missing-result-execution' { $executionId = $null }
+                    'empty-result-execution' { $executionId = [Guid]::Empty.ToString('D') }
+                    'malformed-result-execution' { $executionId = 'not-a-guid' }
+                    'braced-result-execution' { $executionId = '{' + $executionId + '}' }
+                    'padded-result-execution' { $executionId = ' ' + $executionId }
                     'wrong-scale' { $body = $body.Replace("DPI=$Dpi", 'DPI=96') }
                     'mixed-bounds' {
                         $lines = $body -split "`n"
@@ -44,7 +55,9 @@ function New-Fixture([string]$Name, [int]$Dpi, [string]$Defect = '', [string]$Ru
                     'only-coordinates' { $body = $body.Replace('owned Per-Monitor V2 window; ', '') }
                 }
             }
-            $rows.Add('<UnitTestResult testName="' + $test + '" outcome="Passed"><Output><StdOut>' + $body + '</StdOut></Output></UnitTestResult>')
+            $executionAttribute = if ($null -ne $executionId) { ' executionId="' + $executionId + '"' } else { '' }
+            $rows.Add('<UnitTestResult' + $executionAttribute + ' testId="' + $testIds[$rows.Count] + '" testName="' +
+                $test + '" outcome="Passed"><Output><StdOut>' + $body + '</StdOut></Output></UnitTestResult>')
         }
     }
     $path = Join-Path $temp $Name
@@ -56,8 +69,9 @@ function New-Fixture([string]$Name, [int]$Dpi, [string]$Defect = '', [string]$Ru
 }
 try {
     $runId = [Guid]::NewGuid().ToString('D')
-    $a = New-Fixture '100.trx' 96 -RunId $runId
-    $b = New-Fixture '125.trx' 120
+    $firstExecutionId = [Guid]::NewGuid().ToString('D')
+    $a = New-Fixture '100.trx' 96 -RunId $runId -FirstExecutionId $firstExecutionId
+    $b = New-Fixture '125.trx' 120 -UpperCaseExecutionIds
     $c = New-Fixture '150.trx' 144
     $proof = (& $checker $a $b $c) | ConvertFrom-Json
     if ($proof.status -cne 'EVIDENCE_COMPLETE' -or $proof.nativeExecutionIndependentlyAttested -or
@@ -70,14 +84,25 @@ try {
     $failures = [Collections.Generic.List[string]]::new()
     $checked = 1
     foreach ($bad in @('wrong-scale', 'mixed-bounds', 'missing-phase', 'duplicate-case', 'only-coordinates',
-        'duplicate-theory-name', 'wrong-theory-bounds', 'wrong-theory-label', 'wrong-method-case', 'trailing-theory-name')) {
+        'duplicate-theory-name', 'wrong-theory-bounds', 'wrong-theory-label', 'wrong-method-case', 'trailing-theory-name',
+        'duplicate-result-execution', 'missing-result-execution', 'empty-result-execution', 'malformed-result-execution',
+        'braced-result-execution', 'padded-result-execution')) {
         $path = New-Fixture "$bad.trx" 120 $bad
         $refused = $false
         try { $null = & $checker $a $path $c } catch { $refused = $true }
         if (-not $refused) { $failures.Add($bad) }
         $checked++
     }
-    if (($proof | ConvertTo-Json -Depth 4).Contains($runId)) { throw 'Private run identity escaped the evidence summary.' }
+    $summary = $proof | ConvertTo-Json -Depth 4
+    if ($summary -match [regex]::Escape($runId) -or $summary -match [regex]::Escape($firstExecutionId)) {
+        throw 'Private run or result identity escaped the evidence summary.'
+    }
+    # Keep a fresh TestRun ID but reuse one execution from another scale.
+    $reused = New-Fixture 'reused-row-across-scales.trx' 144 -FirstExecutionId $firstExecutionId.ToUpperInvariant()
+    $refused = $false
+    try { $null = & $checker $a $b $reused } catch { $refused = $true }
+    if (-not $refused) { $failures.Add('reused-result-across-scales') }
+    $checked++
     foreach ($fault in @(
         @{ Name = 'duplicate-run'; Id = $runId.ToUpperInvariant() },
         @{ Name = 'missing-run'; Id = '' },
