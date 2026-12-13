@@ -35,6 +35,52 @@ public sealed class ChatReplyStreamReaderTests
         Assert.Equal(4.5, usage.CompletionTokensPerSecond);
     }
 
+    [Theory]
+    [InlineData("\"Cache_N\":40")]
+    [InlineData("\"cache_n\":2,\"Cache_N\":2")]
+    [InlineData("\"\\u0043ache_N\":40")]
+    public async Task Timing_cache_alias_does_not_certify_recent_or_earlier_prompt_usage(string cache)
+    {
+        string frame = """{"timings":{"prompt_n":10,"predicted_n":3,"predicted_per_second":4.5,"""
+            + cache + "}}";
+        var parsed = Assert.IsType<ChatTokenUsage>(ChatTokenUsageParser.TryParse(frame));
+        Assert.Null(parsed.PromptTokens);
+        Assert.Null(parsed.CachedPromptTokens);
+        Assert.Equal(3, parsed.CompletionTokens);
+        Assert.Equal(4.5, parsed.CompletionTokensPerSecond);
+
+        const string canonical = """{"timings":{"prompt_n":10,"cache_n":2}}""";
+        foreach (var usage in new[]
+        {
+            await ReadCompletedTimingsAsync(canonical, frame),
+            await ReadCompletedTimingsAsync(frame, canonical)
+        })
+        {
+            Assert.Null(usage.PromptTokens);
+            Assert.Null(usage.CachedPromptTokens);
+            Assert.Equal(3, usage.CompletionTokens);
+            Assert.Equal(4.5, usage.CompletionTokensPerSecond);
+        }
+    }
+
+    [Theory]
+    [InlineData("\"Prompt_Tokens_Details\":{\"cached_tokens\":2}")]
+    [InlineData("\"prompt_tokens_details\":{\"Cached_Tokens\":2}")]
+    [InlineData("\"prompt_tokens_details\":{\"cached_tokens\":2,\"Cached_Tokens\":2}")]
+    [InlineData("\"prompt_tokens_details\":{\"cached_tokens\":2},\"Prompt_Tokens_Details\":{}")]
+    public async Task Explicit_cache_alias_keeps_exact_directional_totals_and_speed(string cache)
+    {
+        string frame = """{"usage":{"prompt_tokens":12,"completion_tokens":3,"total_tokens":15,"""
+            + cache + """},"timings":{"cache_n":2,"predicted_per_second":4.5}}""";
+        var parsed = Assert.IsType<ChatTokenUsage>(ChatTokenUsageParser.TryParse(frame));
+        Assert.Equal(15, parsed.TotalTokens);
+        Assert.Null(parsed.CachedPromptTokens);
+        var usage = await ReadCompletedTimingsAsync(frame);
+        Assert.Equal(15, usage.TotalTokens);
+        Assert.Null(usage.CachedPromptTokens);
+        Assert.Equal(4.5, usage.CompletionTokensPerSecond);
+    }
+
     [Fact]
     public async Task Malformed_cache_does_not_remove_verified_explicit_totals()
     {

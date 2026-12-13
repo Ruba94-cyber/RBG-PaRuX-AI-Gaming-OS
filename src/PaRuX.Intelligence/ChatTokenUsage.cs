@@ -101,15 +101,11 @@ public static class ChatTokenUsageParser
         if (timingsUsable && timings.ValueKind == JsonValueKind.Object)
         {
             int? promptN = ReadCount(timings, "prompt_n");
-            if (explicitCacheObserved)
-            {
-                if (!TryUniqueProperty(timings, "cache_n", out _)
-                    || !TryReportedCount(timings, "cache_n", out cached)
-                    || (explicitCache is int stated && cached is int measured && stated != measured))
-                    cacheInvalid = true;
-            }
-            else if (!TryReportedCount(timings, "cache_n", out cached))
-                cacheInvalid = true; // An invalid present counter is not an omitted cache prefix.
+            // A case alias is contradictory evidence, not an omitted cache prefix.
+            if (!TryUniqueProperty(timings, "cache_n", out _, rejectCaseAlias: true)
+                || !TryReportedCount(timings, "cache_n", out cached)
+                || (explicitCache is int stated && cached is int measured && stated != measured))
+                cacheInvalid = true;
             // llama.cpp reports only the freshly evaluated prompt tokens in prompt_n; the cached prefix is separate.
             if (!cacheInvalid && promptN is int p && (long)p + (cached ?? 0) <= int.MaxValue)
             {
@@ -144,12 +140,17 @@ public static class ChatTokenUsageParser
         PromptTokensPerSecond = later.PromptTokensPerSecond ?? earlier.PromptTokensPerSecond
     };
 
-    private static bool TryUniqueProperty(JsonElement obj, string name, out JsonElement value)
+    private static bool TryUniqueProperty(JsonElement obj, string name, out JsonElement value,
+        bool rejectCaseAlias = false)
     {
         value = default;
         foreach (JsonProperty property in obj.EnumerateObject())
         {
-            if (!property.NameEquals(name)) continue;
+            if (!property.NameEquals(name))
+            {
+                if (rejectCaseAlias && property.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) return false;
+                continue;
+            }
             if (value.ValueKind != JsonValueKind.Undefined) return false;
             value = property.Value;
         }
@@ -159,9 +160,10 @@ public static class ChatTokenUsageParser
     private static (int? Count, bool Invalid) ReadExplicitCache(JsonElement usage, int? prompt)
     {
         if (usage.ValueKind != JsonValueKind.Object) return (null, false);
-        if (!TryUniqueProperty(usage, "prompt_tokens_details", out JsonElement details)) return (null, true);
+        if (!TryUniqueProperty(usage, "prompt_tokens_details", out JsonElement details, rejectCaseAlias: true)) return (null, true);
         if (details.ValueKind == JsonValueKind.Undefined) return (null, false);
         if (details.ValueKind != JsonValueKind.Object || !HasUniqueProperties(details)
+            || !TryUniqueProperty(details, "cached_tokens", out _, rejectCaseAlias: true)
             || !TryReportedCount(details, "cached_tokens", out int? cache)) return (null, true);
         if (cache is null) return (null, false);
         return prompt is int input && cache <= input ? (cache, false) : (null, true);
