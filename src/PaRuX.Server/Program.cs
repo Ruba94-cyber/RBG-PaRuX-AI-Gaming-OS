@@ -2645,6 +2645,13 @@ app.MapPost("/api/v1/repo-index/search", (RepoContextSearchRequest request, Repo
 
 app.MapPost("/api/v1/repo-index/saved-symbols", (SavedRepoSymbolSearchRequest request,
     ContextGraphStore graph, LocalRuntimeService runtime, CancellationToken ct) =>
+    ReadSavedRepoSymbols(request, graph, runtime, ct, filterFile: false)).RequireDesktopOwner();
+app.MapPost("/api/v1/repo-index/saved-symbols/file-search", (SavedRepoSymbolSearchRequest request,
+    ContextGraphStore graph, LocalRuntimeService runtime, CancellationToken ct) =>
+    ReadSavedRepoSymbols(request, graph, runtime, ct, filterFile: true)).RequireDesktopOwner();
+
+static IResult ReadSavedRepoSymbols(SavedRepoSymbolSearchRequest request,
+    ContextGraphStore graph, LocalRuntimeService runtime, CancellationToken ct, bool filterFile)
 {
     ct.ThrowIfCancellationRequested();
     if (CorporateMode.IsActive) return Results.StatusCode(StatusCodes.Status403Forbidden);
@@ -2652,7 +2659,9 @@ app.MapPost("/api/v1/repo-index/saved-symbols", (SavedRepoSymbolSearchRequest re
     if (runtime.GamingMode || gaming.IsCancellationRequested)
         return GamingHardOff.Conflict(new UnavailableDuringGamingException("Saved symbol search is unavailable during Gaming Mode."));
     string? key = SavedRepoSymbolSearchPolicy.RepositoryKey(request.RepositoryPath);
-    string? query = request.ExactRelativePath is null
+    string? query = filterFile
+        ? (SavedRepoSymbolSearchPolicy.IsExactFileSearch(request.Query, request.ExactRelativePath) ? request.Query : null)
+        : request.ExactRelativePath is null
         ? SavedRepoSymbolSearchPolicy.NormalizeQuery(request.Query)
         : SavedRepoSymbolSearchPolicy.IsExactFileOutline(request.Query, request.ExactRelativePath) ? "" : null;
     if (key is null || query is null) return Results.BadRequest(new { error = "invalid_saved_symbol_search" });
@@ -2660,7 +2669,7 @@ app.MapPost("/api/v1/repo-index/saved-symbols", (SavedRepoSymbolSearchRequest re
     read.CancelAfter(TimeSpan.FromSeconds(2));
     try
     {
-        SavedRepoSymbolSearchResult result = graph.BrowseSavedSymbols(key, query, read.Token, request.ExactRelativePath);
+        SavedRepoSymbolSearchResult result = graph.BrowseSavedSymbols(key, query, read.Token, request.ExactRelativePath, filterFile);
         read.Token.ThrowIfCancellationRequested();
         if (runtime.GamingMode)
             return GamingHardOff.Conflict(new UnavailableDuringGamingException("Saved symbol search is unavailable during Gaming Mode."));
@@ -2674,7 +2683,7 @@ app.MapPost("/api/v1/repo-index/saved-symbols", (SavedRepoSymbolSearchRequest re
     {
         return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
     }
-}).RequireDesktopOwner();
+}
 
 app.MapPost("/api/v1/artifacts", (CreateArtifactRequest request, ArtifactStore artifacts) =>
 {

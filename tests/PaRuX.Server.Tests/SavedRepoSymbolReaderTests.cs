@@ -263,6 +263,70 @@ public sealed class SavedRepoSymbolReaderTests : IDisposable
         Assert.True(SavedRepoSymbolSearchPolicy.ConfirmsResult(result, Exact, "", "long.cs"));
     }
 
+    [Fact]
+    public void Filtered_exact_file_finds_declaration_missed_by_both_bounded_legacy_reads()
+    {
+        const string path = "src/file[1]%.cs";
+        const string query = "ZülU";
+        using (var db = CreateSchema())
+        {
+            Add(db, Exact, path, "Anchor", null);
+            for (int i = 0; i < 30; i++)
+            {
+                Add(db, Exact, path, $"A{i:00}ZüluSuffix", null);
+                Add(db, Exact, $"aa{i:00}.cs", "Zülu", null);
+            }
+            Add(db, Exact, path, "Zülu", """{"relativePath":"src/file[1]%.cs","line":71}""");
+            Add(db, Exact, "src/File[1]%.cs", "Zülu", null);
+            Add(db, Exact, "src/file1A.cs", "Zülu", null);
+            Add(db, Exact + "::different", path, "Zülu", null);
+        }
+        Assert.Equal(path, Assert.Single(Read("Anchor").Symbols).RelativePath);
+        Assert.DoesNotContain(SavedRepoSymbolReader.Read(Database, Exact, "", default, path).Symbols, row => row.Name == "Zülu");
+        Assert.DoesNotContain(Read(query).Symbols, row => row.RelativePath == path);
+        string before = Hash();
+        var result = SavedRepoSymbolReader.Read(Database, Exact, query, default, path, filterFile: true);
+        Assert.True(result.Truncated);
+        Assert.Equal(25, result.Symbols.Count);
+        Assert.Equal(new("Zülu", path, 71), result.Symbols[0]);
+        Assert.All(result.Symbols, row => Assert.Equal(path, row.RelativePath));
+        Assert.True(SavedRepoSymbolSearchPolicy.ConfirmsResult(result, Exact, query, path, filterFile: true));
+        Assert.False(SavedRepoSymbolSearchPolicy.ConfirmsResult(result, Exact, "", path));
+        Assert.False(SavedRepoSymbolSearchPolicy.ConfirmsResult(result, Exact, query, "src/File[1]%.cs", filterFile: true));
+        Assert.False(SavedRepoSymbolSearchPolicy.ConfirmsResult(result, Exact, query, path));
+        Assert.False(SavedRepoSymbolSearchPolicy.ConfirmsResult(result with { FileQuery = null }, Exact, query, path, filterFile: true));
+        Assert.False(SavedRepoSymbolSearchPolicy.ConfirmsResult(result, Exact + "::different", query, path, filterFile: true));
+        Assert.Equal(before, Hash());
+    }
+
+    [Fact]
+    public void Filtered_exact_file_distinguishes_no_match_and_missing_and_requires_the_query_receipt()
+    {
+        const string path = "src/file.cs";
+        using (var db = CreateSchema()) Add(db, Exact, path, "AnotherSymbol", null);
+        foreach (var (candidatePath, status) in new[] { (path, "indexed"), ("src/missing.cs", "not_indexed") })
+        {
+            var result = SavedRepoSymbolReader.Read(Database, Exact, "Name", default, candidatePath, filterFile: true);
+            Assert.Equal(status, result.Status);
+            Assert.Empty(result.Symbols);
+            Assert.True(SavedRepoSymbolSearchPolicy.ConfirmsResult(result, Exact, "Name", candidatePath, filterFile: true));
+            Assert.False(SavedRepoSymbolSearchPolicy.ConfirmsResult(result, Exact, "Stale", candidatePath, filterFile: true));
+        }
+    }
+
+    [Theory]
+    [InlineData("", "src/file.cs")]
+    [InlineData("  name", "src/file.cs")]
+    [InlineData("name", null)]
+    [InlineData("name", "../file.cs")]
+    [InlineData("name", "src\\file.cs")]
+    public void Filtered_exact_file_rejects_bad_scope_before_opening_the_index(string query, string? path)
+    {
+        Assert.False(SavedRepoSymbolSearchPolicy.IsExactFileSearch(query, path));
+        Assert.Equal("unavailable", SavedRepoSymbolReader.Read(Database, Exact, query, default, path, filterFile: true).Status);
+        Assert.False(File.Exists(Database));
+    }
+
     private SavedRepoSymbolSearchResult Read(string query) => SavedRepoSymbolReader.Read(Database, Exact, query, default);
     private string Hash() => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(Database)));
     private SqliteConnection OpenFixture()

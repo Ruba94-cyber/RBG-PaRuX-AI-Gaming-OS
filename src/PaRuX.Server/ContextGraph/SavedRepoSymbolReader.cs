@@ -11,16 +11,18 @@ internal static class SavedRepoSymbolReader
     private const string Relative = "substr(source, length($lower) + 1)";
 
     internal static SavedRepoSymbolSearchResult Read(string databasePath, string key, string query, CancellationToken ct,
-        string? exactRelativePath = null)
+        string? exactRelativePath = null, bool filterFile = false)
     {
         string prefix = "repo-index:" + key + "::";
         string tag = SavedRepoSymbolSearchPolicy.ScopeTag(key);
-        SavedRepoSymbolSearchResult Empty(string status) => new(tag, status, [], false, exactRelativePath);
+        SavedRepoSymbolSearchResult Empty(string status) => new(tag, status, [], false, exactRelativePath) { FileQuery = filterFile ? query : null };
         ct.ThrowIfCancellationRequested();
-        bool outline = exactRelativePath is not null;
-        if (outline ? !SavedRepoSymbolSearchPolicy.IsExactFileOutline(query, exactRelativePath)
+        bool exactFile = exactRelativePath is not null;
+        if (filterFile ? !SavedRepoSymbolSearchPolicy.IsExactFileSearch(query, exactRelativePath)
+            : exactFile ? !SavedRepoSymbolSearchPolicy.IsExactFileOutline(query, exactRelativePath)
             : SavedRepoSymbolSearchPolicy.NormalizeQuery(query) is not { } normalized || normalized != query)
             return Empty("unavailable");
+        bool matchName = !exactFile || filterFile;
         try
         {
             FileAttributes attributes = File.GetAttributes(databasePath);
@@ -45,11 +47,11 @@ internal static class SavedRepoSymbolReader
             {
                 ct.ThrowIfCancellationRequested();
                 return SavedRepoSymbolSearchPolicy.IsSafeName(name)
-                    && (outline || name.Contains(query, StringComparison.OrdinalIgnoreCase));
+                    && (!matchName || name.Contains(query, StringComparison.OrdinalIgnoreCase));
             }, isDeterministic: true);
             // Match query semantics for Unicode names; SQLite NOCASE is only the existing
             // deterministic alphabetical tie-breaker, not exact name identity.
-            if (!outline)
+            if (matchName)
                 connection.CreateFunction<string, bool>("parux_saved_exact_name", name =>
                 {
                     ct.ThrowIfCancellationRequested();
@@ -59,7 +61,7 @@ internal static class SavedRepoSymbolReader
             command.Transaction = transaction;
             string scope;
             string relative;
-            if (outline)
+            if (exactFile)
             {
                 command.Parameters.AddWithValue("$exact", prefix + exactRelativePath);
                 scope = "source COLLATE BINARY = $exact";
@@ -78,13 +80,13 @@ internal static class SavedRepoSymbolReader
             if (command.ExecuteScalar() is not long exists || exists != 1) return Empty("not_indexed");
             ct.ThrowIfCancellationRequested();
 
-            if (outline) command.Parameters.AddWithValue("$requested", exactRelativePath!);
+            if (exactFile) command.Parameters.AddWithValue("$requested", exactRelativePath!);
             command.Parameters.AddWithValue("$limit", SavedRepoSymbolSearchPolicy.MaximumResults + 1);
             command.CommandText = "SELECT name, " + relative
                 + ", CASE WHEN length(metadata_json) <= 65536 THEN metadata_json ELSE NULL END FROM context_entities"
                 + " WHERE +entity_type = 'symbol' AND " + scope
                 + " AND parux_saved_name(name) ORDER BY "
-                + (outline ? "" : "parux_saved_exact_name(name) DESC, ")
+                + (matchName ? "parux_saved_exact_name(name) DESC, " : "")
                 + "name COLLATE NOCASE, source COLLATE BINARY, id COLLATE BINARY LIMIT $limit;";
             using var reader = command.ExecuteReader();
             var results = new List<SavedRepoSymbol>(SavedRepoSymbolSearchPolicy.MaximumResults);
@@ -92,11 +94,11 @@ internal static class SavedRepoSymbolReader
             {
                 ct.ThrowIfCancellationRequested();
                 if (results.Count == SavedRepoSymbolSearchPolicy.MaximumResults)
-                    return new(tag, "indexed", results, true, exactRelativePath);
+                    return new(tag, "indexed", results, true, exactRelativePath) { FileQuery = filterFile ? query : null };
                 string path = reader.GetString(1);
                 results.Add(new(reader.GetString(0), path, reader.IsDBNull(2) ? null : ExactLine(reader.GetString(2), path)));
             }
-            return new(tag, "indexed", results, false, exactRelativePath);
+            return new(tag, "indexed", results, false, exactRelativePath) { FileQuery = filterFile ? query : null };
         }
         catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
         {

@@ -11,7 +11,11 @@ public sealed record SavedRepoSymbol(string Name, string RelativePath, int? Inde
 public sealed record SavedRepoSymbolSearchResult(string ScopeTag, string Status,
     IReadOnlyList<SavedRepoSymbol> Symbols, bool Truncated,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    string? FileScope = null);
+    string? FileScope = null)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? FileQuery { get; init; }
+}
 
 public static class SavedRepoSymbolSearchPolicy
 {
@@ -90,16 +94,22 @@ public static class SavedRepoSymbolSearchPolicy
     public static bool IsExactFileOutline(string? query, string? relativePath) =>
         query == "" && IsSafeRelativePath(relativePath);
 
-    public static bool ConfirmsResult(SavedRepoSymbolSearchResult? result, string key, string query, string? exactRelativePath = null) =>
+    public static bool IsExactFileSearch(string? query, string? relativePath) =>
+        IsSafeRelativePath(relativePath) && NormalizeQuery(query) is { } normalized && normalized == query;
+
+    public static bool ConfirmsResult(SavedRepoSymbolSearchResult? result, string key, string query, string? exactRelativePath = null, bool filterFile = false) =>
         result != null && result.ScopeTag == ScopeTag(key) && result.FileScope == exactRelativePath &&
-        (exactRelativePath is null ? NormalizeQuery(query) is { } normalized && normalized == query : IsExactFileOutline(query, exactRelativePath)) &&
+        result.FileQuery == (filterFile ? query : null) &&
+        (filterFile ? IsExactFileSearch(query, exactRelativePath) : exactRelativePath is null
+            ? NormalizeQuery(query) is { } normalized && normalized == query : IsExactFileOutline(query, exactRelativePath)) &&
         result.Symbols is { Count: <= MaximumResults } &&
         (result.Status switch
         {
             "not_indexed" or "unavailable" => result.Symbols.Count == 0 && !result.Truncated,
             "indexed" => (!result.Truncated || result.Symbols.Count == MaximumResults) &&
                 result.Symbols.All(row => row != null && IsSafeName(row.Name) && IsSafeRelativePath(row.RelativePath)
-                    && (exactRelativePath is null ? row.Name.Contains(query, StringComparison.OrdinalIgnoreCase) : row.RelativePath == exactRelativePath)
+                    && (exactRelativePath is null || row.RelativePath == exactRelativePath)
+                    && (query.Length == 0 || row.Name.Contains(query, StringComparison.OrdinalIgnoreCase))
                     && row.IndexedLine is null or (> 0 and <= MaximumIndexedLine)),
             _ => false
         });
