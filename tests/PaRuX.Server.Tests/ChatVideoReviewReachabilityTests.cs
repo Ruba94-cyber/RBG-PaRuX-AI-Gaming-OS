@@ -23,6 +23,27 @@ public sealed class ChatVideoReviewReachabilityTests
     }
 
     [Fact]
+    public void Preview_only_video_can_seek_a_typed_frame_without_unlocking_save()
+    {
+        const string relative = "src/PaRuX.App/Views/ChatView.VideoRange.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative)))
+            root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        string opening = view.Split("player.MediaOpened +=")[1].Split("player.MediaFailed +=")[0];
+        Assert.Contains("frameField.IsEnabled = supported;", opening);
+        string seek = view.Split("void RefreshSeekButtons()")[1].Split("void SeekToPosition(")[0];
+        Assert.Contains("previewFrame.IsEnabled = canSeek && frameField.IsEnabled", seek);
+        Assert.Contains("ResolveFramePreviewPosition(duration, frameField.Text).HasValue", seek);
+        string save = view.Split("void RefreshFrameButton()")[1].Split("void Mark(")[0];
+        Assert.Contains("dialog.IsSecondaryButtonEnabled = canExportSource && frameField.IsEnabled", save);
+        string submit = view.Split("dialog.SecondaryButtonClick +=")[1].Split("ContentDialogResult choice;")[0];
+        Assert.Contains("!canExportSource", submit);
+        Assert.Contains("canExportSource && choice == ContentDialogResult.Secondary", view);
+    }
+
+    [Fact]
     public void Narrow_video_layout_keeps_exact_controls_handlers_and_order_inside_vertical_scroll()
     {
         DirectoryInfo? root = new(AppContext.BaseDirectory);

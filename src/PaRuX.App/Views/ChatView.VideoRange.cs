@@ -200,12 +200,17 @@ public sealed partial class ChatView
             var frameField = new TextBox
             {
                 Header = T("Frame position (seconds, optional)", "Posizione del fotogramma (secondi, facoltativa)"),
-                PlaceholderText = T("Empty uses the current position", "Vuoto usa la posizione corrente"),
+                PlaceholderText = canExportSource
+                    ? T("Empty uses the current position", "Vuoto usa la posizione corrente")
+                    : T("Type seconds to preview", "Digita i secondi per l’anteprima"),
                 IsEnabled = false
             };
             AutomationProperties.SetAutomationId(frameField, "Chat_VideoRange_FrameSeconds");
-            AutomationProperties.SetHelpText(frameField, T("Save the nearest frame before the end. This does not change the clip bounds.",
-                "Salva il fotogramma più vicino prima della fine. Non cambia l’intervallo della clip."));
+            AutomationProperties.SetHelpText(frameField, canExportSource
+                ? T("Preview or save the nearest frame before the end without changing clip marks.",
+                    "Mostra o salva il fotogramma più vicino prima della fine senza cambiare i punti della clip.")
+                : T("Preview a frame before the end. Saving is unavailable for this source.",
+                    "Mostra un fotogramma prima della fine. Non è possibile salvarlo da questo sorgente."));
             var previewFrame = VideoReviewButton(T("Preview marked frame", "Anteprima del fotogramma indicato"));
             AutomationProperties.SetAutomationId(previewFrame, "Chat_VideoRange_PreviewFrame");
             AutomationProperties.SetHelpText(previewFrame, T("Pause and move to the typed frame time. No file is saved and clip marks stay unchanged.",
@@ -368,7 +373,7 @@ public sealed partial class ChatView
                 first.IsEnabled = last.IsEnabled = startField.IsEnabled = endField.IsEnabled = clipLength.IsEnabled = supported;
                 wholeVideo.IsEnabled = supported && StillInChat() && !GamingManager.Current.IsActive;
                 RefreshLengthButton();
-                frameField.IsEnabled = supported && canExportSource;
+                frameField.IsEnabled = supported;
                 RefreshFrameButton();
                 RefreshSeekButtons();
                 status.Text = supported
@@ -437,7 +442,8 @@ public sealed partial class ChatView
                 player.PlaybackSession.NaturalVideoHeight);
 
             void RefreshFrameButton() =>
-                dialog.IsSecondaryButtonEnabled = frameField.IsEnabled && CanSaveCopy() && CaptureFrameRequest() is not null;
+                dialog.IsSecondaryButtonEnabled = canExportSource && frameField.IsEnabled
+                    && CanSaveCopy() && CaptureFrameRequest() is not null;
 
             void Mark(bool start)
             {
