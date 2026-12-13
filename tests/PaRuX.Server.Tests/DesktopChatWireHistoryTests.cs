@@ -76,6 +76,31 @@ public sealed class DesktopChatWireHistoryTests
         Assert.Contains("if (HistoryStore.Save(conversation)) pulled++;", sync);
     }
 
+    [Fact]
+    public void Composer_attachments_require_the_same_visit_before_adoption_or_send()
+    {
+        string view = ReadSource("Views", "ChatView.xaml.cs");
+        int begin = view.IndexOf("private void OnConversationChanged()", StringComparison.Ordinal);
+        Assert.True(begin >= 0);
+        int observed = view.IndexOf("ObserveComposerVisit(ChatSession.Current.Conversation)", begin, StringComparison.Ordinal);
+        int queued = view.IndexOf("_dispatcher.TryEnqueue", begin, StringComparison.Ordinal);
+        Assert.True(observed > begin && queued > observed);
+        Assert.Contains("if (!ReferenceEquals(_boundAttachmentVisit, visit))", view);
+        Assert.Contains("if (!OwnsComposerVisit(owner, _boundAttachmentVisit)) return;", view);
+        Assert.Contains("!owner.IsIncognito && OwnsComposerVisit(owner, visit)", view);
+        int audio = view.IndexOf("private async void AttachAudio_Click", StringComparison.Ordinal);
+        Assert.True(audio >= 0);
+        int copied = view.IndexOf("StorageFile stored = await file.CopyAsync(", audio, StringComparison.Ordinal);
+        Assert.True(copied > audio);
+        int guarded = view.IndexOf("if (!CanAttachToComposer(owner, visit)) return;", copied, StringComparison.Ordinal);
+        int adopted = view.IndexOf("_pendingAttachments.Add(attachment);", copied, StringComparison.Ordinal);
+        Assert.True(guarded > copied && adopted > guarded);
+        string drop = ReadSource("Views", "ChatView.Drop.cs");
+        Assert.Contains("AttachStorageItemsAsync(owner, visit, await e.DataView.GetStorageItemsAsync())", drop);
+        Assert.Contains("AttachStorageItemsAsync(owner, visit, await view.GetStorageItemsAsync())", drop);
+        Assert.Contains("if (!OwnsComposerVisit(owner, visit)) return;", drop);
+    }
+
     private static string ReadSource(string folder, string name)
     {
         string relative = Path.Combine("src", "PaRuX.App", folder, name);

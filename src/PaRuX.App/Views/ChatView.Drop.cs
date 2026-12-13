@@ -51,14 +51,26 @@ namespace PaRuX.Views
             DragOperationDeferral deferral = e.GetDeferral();
             try
             {
-                if (!CanAttachToComposer(ChatSession.Current.Conversation))
+                Conversation owner = ChatSession.Current.Conversation;
+                ComposerAttachmentVisit? visit = _boundAttachmentVisit;
+                if (!CanAttachToComposer(owner, visit))
                 {
                     e.AcceptedOperation = DataPackageOperation.None;
                     return;
                 }
                 e.AcceptedOperation = DataPackageOperation.Copy;
                 IReadOnlyList<IStorageItem> items = await e.DataView.GetStorageItemsAsync();
+                if (!CanAttachToComposer(owner, visit))
+                {
+                    e.AcceptedOperation = DataPackageOperation.None;
+                    return;
+                }
                 DropPlan plan = await PlanAsync(items, CurrentDropCounts(), CurrentDropLimits());
+                if (!CanAttachToComposer(owner, visit))
+                {
+                    e.AcceptedOperation = DataPackageOperation.None;
+                    return;
+                }
                 e.DragUIOverride.Caption = ChatSession.Current.IsBusy
                     ? T("Wait for the reply to finish", "Attendi la fine della risposta")
                     : plan.DragCaption(UiText.IsItalian);
@@ -73,20 +85,22 @@ namespace PaRuX.Views
         {
             if (!e.DataView.Contains(StandardDataFormats.StorageItems)) return;
             DragOperationDeferral deferral = e.GetDeferral();
+            Conversation owner = ChatSession.Current.Conversation;
+            ComposerAttachmentVisit? visit = _boundAttachmentVisit;
             try
             {
-                Conversation owner = ChatSession.Current.Conversation;
-                if (!CanAttachToComposer(owner))
+                if (!CanAttachToComposer(owner, visit))
                 {
                     ShowTransientStatus(T("Wait for the reply to finish before attaching files.", "Attendi la fine della risposta prima di allegare file."));
                     return;
                 }
-                await AttachStorageItemsAsync(owner, await e.DataView.GetStorageItemsAsync());
+                await AttachStorageItemsAsync(owner, visit, await e.DataView.GetStorageItemsAsync());
             }
             catch (Exception ex)
             {
                 Log.Write("Chat drop failed: " + ex);
-                ShowTransientStatus(T("Couldn't attach the dropped items: ", "Impossibile allegare gli elementi trascinati: ") + ex.Message);
+                if (OwnsComposerVisit(owner, visit))
+                    ShowTransientStatus(T("Couldn't attach the dropped items: ", "Impossibile allegare gli elementi trascinati: ") + ex.Message);
             }
             finally { deferral.Complete(); }
         }
@@ -99,8 +113,9 @@ namespace PaRuX.Views
                 if (!view.Contains(StandardDataFormats.StorageItems)) return;   // plain text paste: untouched
                 e.Handled = true;
                 Conversation owner = ChatSession.Current.Conversation;
-                if (!CanAttachToComposer(owner)) return;
-                await AttachStorageItemsAsync(owner, await view.GetStorageItemsAsync());
+                ComposerAttachmentVisit? visit = _boundAttachmentVisit;
+                if (!CanAttachToComposer(owner, visit)) return;
+                await AttachStorageItemsAsync(owner, visit, await view.GetStorageItemsAsync());
             }
             catch (Exception ex) { Log.Write("Composer paste of files failed: " + ex.Message); }
         }
@@ -124,24 +139,27 @@ namespace PaRuX.Views
         }
 
         /// <summary>Applies the policy, copies each accepted file into PaRuX's attachments folder and adds the chip.</summary>
-        private async Task AttachStorageItemsAsync(Conversation owner, IReadOnlyList<IStorageItem> items)
+        private async Task AttachStorageItemsAsync(Conversation owner,
+            ComposerAttachmentVisit? visit, IReadOnlyList<IStorageItem> items)
         {
-            if (!CanAttachToComposer(owner)) return;
+            if (!CanAttachToComposer(owner, visit)) return;
             DropPlan plan = await PlanAsync(items, CurrentDropCounts(), CurrentDropLimits());
+            if (!CanAttachToComposer(owner, visit)) return;
             StorageFolder destination = await StorageFolder.GetFolderFromPathAsync(AppPaths.AttachmentsDir);
             int attached = 0;
             var failed = new List<string>();
             for (int i = 0; i < items.Count && i < plan.Decisions.Count; i++)
             {
+                if (!CanAttachToComposer(owner, visit)) return;
                 DropDecision decision = plan.Decisions[i];
                 if (!decision.Accepted || items[i] is not StorageFile file) continue;
                 try
                 {
                     StorageQuotaService.EnsureCapacity(decision.Item.SizeBytes);
                     string ext = Path.GetExtension(file.Name).ToLowerInvariant();
-                    if (!CanAttachToComposer(owner)) return;
+                    if (!CanAttachToComposer(owner, visit)) return;
                     string storedPath = await CopyIntoAttachmentsAsync(file, destination, Guid.NewGuid().ToString("N") + ext);
-                    if (!CanAttachToComposer(owner)) return;
+                    if (!CanAttachToComposer(owner, visit)) return;
                     var attachment = new ChatAttachment
                     {
                         FileName = file.Name,
@@ -167,6 +185,7 @@ namespace PaRuX.Views
                     failed.Add(file.Name + ": " + ex.Message);
                 }
             }
+            if (!OwnsComposerVisit(owner, visit)) return;
             if (attached > 0) { RefreshAttachmentPanel(); UpdateRouteLabel(); InputBox.Focus(FocusState.Programmatic); }
 
             // Honest result: what was attached, what was refused and why, what failed to copy.

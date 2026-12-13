@@ -96,6 +96,11 @@ namespace PaRuX.Views
         // True once a render-timer start has been queued for the current streaming burst; guarded by _dirtyGate.
         private bool _flushScheduled;
         private Conversation? _composerOwner;
+        private sealed record ComposerAttachmentVisit(Conversation Owner);
+        // Observed immediately when Chat changes, not when the Dispatcher later
+        // catches up. Returning to the same Conversation object starts a new visit.
+        private ComposerAttachmentVisit? _observedAttachmentVisit;
+        private ComposerAttachmentVisit? _boundAttachmentVisit;
         private readonly List<ChatAttachment> _pendingAttachments = new List<ChatAttachment>();
 
         private DispatcherQueueTimer _renderTimer;
@@ -113,6 +118,7 @@ namespace PaRuX.Views
         {
             InitializeComponent();
             _composerOwner = ChatSession.Current.Conversation;
+            _observedAttachmentVisit = _boundAttachmentVisit = new ComposerAttachmentVisit(_composerOwner);
             InitDocumentsButton();
             InitCodingTemplates();
             InitFileDrop();
@@ -437,30 +443,49 @@ namespace PaRuX.Views
         private void ComicDiscussionExit_Click(object sender, RoutedEventArgs args) =>
             ChatSession.Current.EndComicDiscussion();
 
+        private ComposerAttachmentVisit ObserveComposerVisit(Conversation owner)
+        {
+            while (true)
+            {
+                ComposerAttachmentVisit? previous = Volatile.Read(ref _observedAttachmentVisit);
+                if (previous is not null && ReferenceEquals(previous.Owner, owner)) return previous;
+                var next = new ComposerAttachmentVisit(owner);
+                if (ReferenceEquals(Interlocked.CompareExchange(ref _observedAttachmentVisit, next, previous), previous))
+                    return next;
+            }
+        }
+
         private void OnConversationChanged()
         {
+            ComposerAttachmentVisit visit = ObserveComposerVisit(ChatSession.Current.Conversation);
             // Revoke the request immediately, including when a chat changes on
             // another thread. Only that retired attempt may own the queued UI stop.
             RetireReadAloudForUi(Volatile.Read(ref _readAloudAttempt));
             _dispatcher.TryEnqueue(() =>
             {
+                Conversation current = ChatSession.Current.Conversation;
+                if (!ReferenceEquals(visit, Volatile.Read(ref _observedAttachmentVisit))
+                    || !ReferenceEquals(visit.Owner, current)) return;
                 RefreshComicDiscussionMode();
                 _lastChatModelRoute = null;
                 RefreshSimpleModeAnsweringModel();
                 ToolTipService.SetToolTip(
                     ModelSelector,
                     T("AUTO chooses by task intelligence; Manual locks the exact model until you change it", "AUTO sceglie in base all'intelligenza richiesta dall'attività; Manuale blocca il modello esatto finché non lo cambi"));
-                Conversation current = ChatSession.Current.Conversation;
-                if (!ReferenceEquals(_composerOwner, current)
-                    && (_composerOwner?.IsIncognito == true || current.IsIncognito))
+                if (!ReferenceEquals(_boundAttachmentVisit, visit))
                 {
                     _pendingAttachments.Clear();
                     _audioDurations.Clear();
                     RefreshAttachmentPanel();
+                }
+                if (!ReferenceEquals(_composerOwner, current)
+                    && (_composerOwner?.IsIncognito == true || current.IsIncognito))
+                {
                     _voiceConversation?.Stop();
                     CancelVoiceRecording();
                 }
                 _composerOwner = current;
+                _boundAttachmentVisit = visit;
                 string? currentId = current.Id;
                 RefreshDocumentScopeForConversation(currentId);
                 string draft = current.IsIncognito ? string.Empty : ChatDraftCoordinator.Current.GetDraft(currentId);
@@ -2424,14 +2449,20 @@ namespace PaRuX.Views
         // Composer
         // ------------------------------------------------------------------
 
-        private bool CanAttachToComposer(Conversation owner) =>
-            !owner.IsIncognito && ReferenceEquals(_composerOwner, owner)
-            && ReferenceEquals(ChatSession.Current.Conversation, owner) && !ChatSession.Current.IsBusy;
+        private bool OwnsComposerVisit(Conversation owner, ComposerAttachmentVisit? visit) =>
+            visit is not null && ReferenceEquals(visit.Owner, owner)
+            && ReferenceEquals(_boundAttachmentVisit, visit)
+            && ReferenceEquals(Volatile.Read(ref _observedAttachmentVisit), visit)
+            && ReferenceEquals(ChatSession.Current.Conversation, owner);
+
+        private bool CanAttachToComposer(Conversation owner, ComposerAttachmentVisit? visit) =>
+            !owner.IsIncognito && OwnsComposerVisit(owner, visit) && !ChatSession.Current.IsBusy;
 
         private async void Attach_Click(object sender, RoutedEventArgs e)
         {
             Conversation owner = ChatSession.Current.Conversation;
-            if (!CanAttachToComposer(owner)) return;
+            ComposerAttachmentVisit? visit = _boundAttachmentVisit;
+            if (!CanAttachToComposer(owner, visit)) return;
             try
             {
                 var picker = new FileOpenPicker
@@ -2454,7 +2485,7 @@ namespace PaRuX.Views
                     picker, WinRT.Interop.WindowNative.GetWindowHandle(App.MainWin));
 
                 IReadOnlyList<StorageFile> files = await picker.PickMultipleFilesAsync();
-                if (!CanAttachToComposer(owner) || files == null || files.Count == 0) return;
+                if (!CanAttachToComposer(owner, visit) || files == null || files.Count == 0) return;
 
                 int maximumImages = Math.Max(1, SettingsStore.Current.Data.MaxImagesPerMessage);
                 int imageCount = _pendingAttachments.Count(a => a.MediaType?.StartsWith("image/", StringComparison.OrdinalIgnoreCase) == true);
@@ -2469,7 +2500,9 @@ namespace PaRuX.Views
 
                 foreach (StorageFile file in files)
                 {
+                    if (!CanAttachToComposer(owner, visit)) return;
                     Windows.Storage.FileProperties.BasicProperties properties = await file.GetBasicPropertiesAsync();
+                    if (!CanAttachToComposer(owner, visit)) return;
                     string extension = Path.GetExtension(file.Name).ToLowerInvariant();
                     bool isVideo = extension == ".mp4" || extension == ".webm" || extension == ".mov" || extension == ".m4v";
                     bool isDocument = extension == ".pdf" || DocumentTextExtractor.CanExtract(file.Path);
@@ -2498,10 +2531,10 @@ namespace PaRuX.Views
                     try { StorageQuotaService.EnsureCapacity((long)properties.Size); }
                     catch (IOException ex) { ShowTransientStatus(ex.Message); continue; }
 
-                    if (!CanAttachToComposer(owner)) return;
+                    if (!CanAttachToComposer(owner, visit)) return;
                     StorageFile stored = await file.CopyAsync(
                         destination, Guid.NewGuid().ToString("N") + extension, NameCollisionOption.FailIfExists);
-                    if (!CanAttachToComposer(owner)) return;
+                    if (!CanAttachToComposer(owner, visit)) return;
                     _pendingAttachments.Add(new ChatAttachment
                     {
                         FileName = file.Name,
@@ -2518,14 +2551,16 @@ namespace PaRuX.Views
             catch (Exception ex)
             {
                 Log.Write("Attach media failed: " + ex);
-                ShowTransientStatus(T("Couldn't attach that media: ", "Impossibile allegare quel file multimediale: ") + ex.Message);
+                if (OwnsComposerVisit(owner, visit))
+                    ShowTransientStatus(T("Couldn't attach that media: ", "Impossibile allegare quel file multimediale: ") + ex.Message);
             }
         }
 
         private async void AttachAudio_Click(object sender, RoutedEventArgs e)
         {
             Conversation owner = ChatSession.Current.Conversation;
-            if (!CanAttachToComposer(owner)) return;
+            ComposerAttachmentVisit? visit = _boundAttachmentVisit;
+            if (!CanAttachToComposer(owner, visit)) return;
             try
             {
                 var picker = new FileOpenPicker
@@ -2538,9 +2573,10 @@ namespace PaRuX.Views
                     picker, WinRT.Interop.WindowNative.GetWindowHandle(App.MainWin));
 
                 StorageFile? file = await picker.PickSingleFileAsync();
-                if (!CanAttachToComposer(owner) || file == null) return;
+                if (!CanAttachToComposer(owner, visit) || file == null) return;
 
                 Windows.Storage.FileProperties.BasicProperties properties = await file.GetBasicPropertiesAsync();
+                if (!CanAttachToComposer(owner, visit)) return;
                 int attachedAudio = _pendingAttachments.Count(a => ChatAudioAttachmentPolicy.IsAudioMediaType(a.MediaType));
                 string? problem = ChatAudioAttachmentPolicy.Validate(file.Name, (long)properties.Size, attachedAudio);
                 if (problem != null) { ShowTransientStatus(problem); return; }
@@ -2550,10 +2586,10 @@ namespace PaRuX.Views
 
                 string extensionName = Path.GetExtension(file.Name).ToLowerInvariant();
                 StorageFolder destination = await StorageFolder.GetFolderFromPathAsync(AppPaths.AttachmentsDir);
-                if (!CanAttachToComposer(owner)) return;
+                if (!CanAttachToComposer(owner, visit)) return;
                 StorageFile stored = await file.CopyAsync(
                     destination, Guid.NewGuid().ToString("N") + extensionName, NameCollisionOption.FailIfExists);
-                if (!CanAttachToComposer(owner)) return;
+                if (!CanAttachToComposer(owner, visit)) return;
 
                 TimeSpan? duration = null;
                 if (extensionName == ".wav")
@@ -2581,7 +2617,8 @@ namespace PaRuX.Views
             catch (Exception ex)
             {
                 Log.Write("Attach audio failed: " + ex);
-                ShowTransientStatus(T("Couldn't attach that audio: ", "Impossibile allegare quell'audio: ") + ex.Message);
+                if (OwnsComposerVisit(owner, visit))
+                    ShowTransientStatus(T("Couldn't attach that audio: ", "Impossibile allegare quell'audio: ") + ex.Message);
             }
         }
 
@@ -3465,6 +3502,7 @@ namespace PaRuX.Views
         {
             Conversation owner = ChatSession.Current.Conversation;
             if (!ReferenceEquals(_composerOwner, owner)) return;
+            if (!OwnsComposerVisit(owner, _boundAttachmentVisit)) return;
             string text = InputBox.Text ?? string.Empty;
             if (text.Trim().Length == 0 && _pendingAttachments.Count == 0) return;
             // Local command: never sent to the model, answered from the usage the server already reported.
