@@ -930,8 +930,13 @@ internal static class ChatCharacterReferencePolicy
     internal static string VideoPrompt(string prompt) =>
         "Keep the same character's identity and distinctive visual features from the starting frame throughout this scene. " + prompt;
 
-    internal static (ChatAttachment? Still, string? Digest) ChooseVideoStill(Conversation chat, long limit, string? sceneId = null)
+    internal static (ChatAttachment? Still, string? Digest) ChooseVideoStill(Conversation chat, long limit, string? sceneId = null) =>
+        ChooseVideoStill(chat, limit, sceneId, reviewScopeId: null, out _);
+
+    private static (ChatAttachment? Still, string? Digest) ChooseVideoStill(
+        Conversation chat, long limit, string? sceneId, string? reviewScopeId, out ChatMessage? matchedRender)
     {
+        matchedRender = null;
         ChatMessage? pin = LastPin(chat);
         if (pin == null || !IsDigest(pin.CharacterReferenceDigest)) return default;
         int pinIndex = chat.Messages.IndexOf(pin);
@@ -940,8 +945,13 @@ internal static class ChatCharacterReferencePolicy
             ChatMessage request = chat.Messages[i];
             if (request.Role != "user" || request.CharacterReferenceAction != Edit || !IsOwnedBy(chat, request)
                 || (sceneId != null && !string.Equals(sceneId, request.CharacterStorySceneId, StringComparison.Ordinal))
-                || !string.Equals(request.CharacterReferenceDigest, pin.CharacterReferenceDigest, StringComparison.OrdinalIgnoreCase))
+                || (reviewScopeId != null && request.CharacterStoryScopeId != reviewScopeId))
                 continue;
+            if (!string.Equals(request.CharacterReferenceDigest, pin.CharacterReferenceDigest, StringComparison.OrdinalIgnoreCase))
+            {
+                if (reviewScopeId != null) return default;
+                continue;
+            }
             // The newest matching request is authoritative, even if its reply is missing.
             // An unfinished attempt never implies consent to animate an older shot.
             if (i + 1 >= chat.Messages.Count) return default;
@@ -953,8 +963,9 @@ internal static class ChatCharacterReferencePolicy
                 || render.MediaJobState != ChatMediaJobReconciler.Completed || string.IsNullOrEmpty(render.MediaJobId))
                 return default;
             ChatAttachment? still = SingleVideoStill(render.Attachments, limit);
-            return still?.MediaJobId == render.MediaJobId && IsDigest(render.CharacterReferenceDigest)
-                ? (still, render.CharacterReferenceDigest) : default;
+            if (still?.MediaJobId != render.MediaJobId || !IsDigest(render.CharacterReferenceDigest)) return default;
+            matchedRender = render;
+            return (still, render.CharacterReferenceDigest);
         }
         return default;
     }
@@ -1994,6 +2005,54 @@ internal static class ChatCharacterReferencePolicy
         if (!MatchesRenderStoryboard(chat, board) || board.Scenes.Count > MaximumScenes) return null;
         return board.Scenes.Select((scene, index) =>
             new SceneChecklistItem(index + 1, scene.Title, NextSceneRenderStage(chat, board, scene, imageLimit))).ToArray();
+    }
+
+    internal enum RecordedSceneMedia { Missing, Recorded, Unconfirmed, Running, Failed, Cancelled }
+
+    // Text review is a saved-history projection, not a local file or Core receipt check.
+    // The render, retry and verification paths do not use this projection.
+    internal static (RecordedSceneMedia Still, RecordedSceneMedia Clip) ReviewStoryboardSceneMedia(
+        Conversation chat, Storyboard board, Scene scene, long imageLimit)
+    {
+        if (board.ScopeId is not { } scope || ReadStoryboard(chat) is not { } active
+            || active.ScopeId != scope || active.ReopenedById != board.ReopenedById
+            || !active.Scenes.Contains(scene))
+            return (RecordedSceneMedia.Unconfirmed, RecordedSceneMedia.Unconfirmed);
+
+        bool SameScene(ChatMessage message) => IsOwnedBy(chat, message)
+            && message.CharacterStoryScopeId == scope && message.CharacterStorySceneId == scene.RevisionId;
+
+        var latestStill = chat.Messages.LastOrDefault(message => SameScene(message)
+            && message.CharacterReferenceAction is Edit or Render);
+        var (still, digest, stillAttempted) = scene.StillLineage is not null
+            ? ResolveStoryboardStill(chat, board, scene, imageLimit)
+            : ScopedReviewStill();
+        RecordedSceneMedia stillStatus = still is not null ? RecordedSceneMedia.Recorded
+            : stillAttempted ? RecordedSceneMedia.Unconfirmed : RecordedSceneMedia.Missing;
+
+        var latestClip = chat.Messages.LastOrDefault(message => SameScene(message)
+            && message.CharacterReferenceAction is Video or VideoRender);
+        if (latestClip is null) return (stillStatus, RecordedSceneMedia.Missing);
+        var clip = FindSceneClip(chat, scene.RevisionId, still, digest, scope);
+        var clipStatus = !ReferenceEquals(clip, latestClip) ? RecordedSceneMedia.Unconfirmed
+            : latestClip.MediaJobState switch
+            {
+                ChatMediaJobReconciler.Completed when !latestClip.IsError && !latestClip.IsStreaming
+                    && ExactVideoAttachment(latestClip) != null => RecordedSceneMedia.Recorded,
+                ChatMediaJobReconciler.Running => RecordedSceneMedia.Running,
+                ChatMediaJobReconciler.Failed => RecordedSceneMedia.Failed,
+                ChatMediaJobReconciler.Cancelled => RecordedSceneMedia.Cancelled,
+                _ => RecordedSceneMedia.Unconfirmed
+            };
+        return (stillStatus, clipStatus);
+
+        StillSelection ScopedReviewStill()
+        {
+            var (candidate, proof) = ChooseVideoStill(chat, imageLimit, scene.RevisionId, scope, out var matchedRender);
+            // An unmatched later event must not make an older pair look current.
+            bool latestOwnsCandidate = matchedRender is not null && ReferenceEquals(latestStill, matchedRender);
+            return new(latestOwnsCandidate ? candidate : null, latestOwnsCandidate ? proof : null, latestStill != null);
+        }
     }
 
     internal static string? SceneClipState(Conversation chat, string id, ChatAttachment? currentStill, string? currentDigest,

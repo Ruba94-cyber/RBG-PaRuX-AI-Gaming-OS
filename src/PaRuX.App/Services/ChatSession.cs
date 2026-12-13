@@ -1114,7 +1114,8 @@ namespace PaRuX.Services
                 {
                     board.Title,
                     T($"Scenes {command.Number} to {command.Destination} in current storyboard order.",
-                        $"Scene dalla {command.Number} alla {command.Destination} nell’ordine attuale dello storyboard.")
+                        $"Scene dalla {command.Number} alla {command.Destination} nell’ordine attuale dello storyboard."),
+                    StoryboardMediaReviewNotice()
                 };
                 for (int number = command.Number; number <= command.Destination; number++)
                     lines.Add(DescribeStoryboardScene(board, board.Scenes[number - 1], number));
@@ -1129,12 +1130,12 @@ namespace PaRuX.Services
                         "Quel numero di scena non esiste in questo storyboard."), error: true);
                     return;
                 }
-                RecordStoryNotice(board.Title + "\n\n" + DescribeStoryboardScene(board, scene, command.Number));
+                RecordStoryNotice(board.Title + "\n" + StoryboardMediaReviewNotice() + "\n\n" + DescribeStoryboardScene(board, scene, command.Number));
                 return;
             }
             if (command.Operation == "show")
             {
-                var lines = new List<string> { board.Title };
+                var lines = new List<string> { board.Title, StoryboardMediaReviewNotice() };
                 for (int i = 0; i < board.Scenes.Count; i++)
                     lines.Add(DescribeStoryboardScene(board, board.Scenes[i], i + 1));
                 if (board.Scenes.Count == 0) lines.Add(StoryHelp());
@@ -2096,23 +2097,31 @@ namespace PaRuX.Services
             }
         }
 
+        private string StoryboardMediaReviewNotice() => T(
+            "Media status is from saved history. No files or receipts were verified.",
+            "Lo stato dei media viene dalla cronologia salvata. Nessun file o ricevuta è stato verificato.");
+
         private string DescribeStoryboardScene(ChatCharacterReferencePolicy.Storyboard board, ChatCharacterReferencePolicy.Scene scene, int number)
         {
-            var (still, digest) = ChatCharacterReferencePolicy.ChooseActiveStoryboardStill(Conversation, CharacterImageLimit,
-                scene.RevisionId, board.ScopeId);
-            string imageStatus = still != null && IsManagedCharacterImage(still)
-                ? T("image generated", "immagine generata") : T("image needed", "immagine da creare");
-            string clipStatus = ChatCharacterReferencePolicy.SceneClipState(Conversation, scene.RevisionId, still, digest, scene.StillLineage is null ? null : board.ScopeId) switch
+            var (still, clip) = ChatCharacterReferencePolicy.ReviewStoryboardSceneMedia(Conversation, board, scene, CharacterImageLimit);
+            string imageStatus = still switch
             {
-                ChatMediaJobReconciler.Completed => T("clip generated", "clip generata"),
-                ChatMediaJobReconciler.Running => T("clip running", "clip in corso"),
-                ChatMediaJobReconciler.Failed => T("clip failed", "clip non riuscita"),
-                ChatMediaJobReconciler.Cancelled => T("clip cancelled", "clip annullata"),
-                _ => T("clip needed", "clip da creare")
+                ChatCharacterReferencePolicy.RecordedSceneMedia.Recorded => T("still recorded", "immagine registrata"),
+                ChatCharacterReferencePolicy.RecordedSceneMedia.Unconfirmed => T("still unconfirmed", "immagine non confermata"),
+                _ => T("no still recorded", "nessuna immagine registrata")
+            };
+            string clipStatus = clip switch
+            {
+                ChatCharacterReferencePolicy.RecordedSceneMedia.Recorded => T("clip recorded", "clip registrata"),
+                ChatCharacterReferencePolicy.RecordedSceneMedia.Running => T("clip recorded as running", "clip registrata come in corso"),
+                ChatCharacterReferencePolicy.RecordedSceneMedia.Failed => T("clip recorded as failed", "clip registrata come non riuscita"),
+                ChatCharacterReferencePolicy.RecordedSceneMedia.Cancelled => T("clip recorded as cancelled", "clip registrata come annullata"),
+                ChatCharacterReferencePolicy.RecordedSceneMedia.Unconfirmed => T("clip unconfirmed", "clip non confermata"),
+                _ => T("no clip recorded", "nessuna clip registrata")
             };
             var narrationTarget = ChatCharacterReferencePolicy.MakeNarrationTarget(Conversation, number);
             string narrationStatus = narrationTarget != null && ChatCharacterReferencePolicy.ActiveNarration(Conversation, narrationTarget) != null
-                ? T(", narration attached", ", narrazione associata") : string.Empty;
+                ? T(", narration recorded", ", narrazione registrata") : string.Empty;
             return $"{number}. {scene.Title} ({imageStatus}, {clipStatus}{narrationStatus})" +
                 $"\n   {T("Still", "Immagine")}: {scene.Still}\n   {T("Motion", "Movimento")}: {scene.Motion}";
         }

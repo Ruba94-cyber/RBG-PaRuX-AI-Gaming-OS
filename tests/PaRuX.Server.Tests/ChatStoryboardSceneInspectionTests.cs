@@ -117,6 +117,25 @@ public sealed class ChatStoryboardSceneInspectionTests
         }
     }
 
+    [Fact]
+    public void Stored_media_labels_use_history_without_opening_files_or_claiming_receipt_verification()
+    {
+        DirectoryInfo? directory = new(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "PaRuX.sln")))
+            directory = directory.Parent;
+        Assert.NotNull(directory);
+        string view = File.ReadAllText(Path.Combine(directory.FullName, "src", "PaRuX.App", "Services", "ChatSession.cs"));
+        int begin = view.IndexOf("private string StoryboardMediaReviewNotice()", StringComparison.Ordinal);
+        Assert.True(begin >= 0);
+        int end = view.IndexOf("private static string StoryResumePendingNotice()", begin, StringComparison.Ordinal);
+        Assert.True(end > begin);
+        string projection = view[begin..end];
+        Assert.Contains("No files or receipts were verified.", projection);
+        Assert.Contains("ReviewStoryboardSceneMedia(Conversation, board, scene, CharacterImageLimit)", projection);
+        Assert.DoesNotContain("IsManagedCharacterImage", projection);
+        Assert.DoesNotContain("File.", projection);
+    }
+
     [Theory]
     [InlineData("Can you show storyboard scenes 2 to 4?")]
     [InlineData("Show storyboard scenes 2 to 4?")]
