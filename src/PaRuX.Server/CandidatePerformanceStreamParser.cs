@@ -182,15 +182,19 @@ internal sealed class CandidatePerformanceStreamParser
                     if (content.ValueKind == JsonValueKind.String && !string.IsNullOrEmpty(content.GetString()))
                         _firstVisibleMilliseconds ??= elapsedMilliseconds;
                 }
+                if (choice.EnumerateObject().Any(property => property.Name != "finish_reason"
+                    && string.Equals(property.Name, "finish_reason", StringComparison.OrdinalIgnoreCase)))
+                    throw BadFinish();
                 if (choice.TryGetProperty("finish_reason", out JsonElement finish)
-                    && finish.ValueKind == JsonValueKind.String)
+                    && finish.ValueKind != JsonValueKind.Null)
                 {
+                    if (finish.ValueKind != JsonValueKind.String) throw BadFinish();
                     if (_finished)
                         throw PerformanceStreamException.Create("finish_reason_repeated",
                             "Performance stream repeated its finish frame.");
                     string reason = finish.GetString() ?? "";
                     if (reason is not ("stop" or "length"))
-                        throw PerformanceStreamException.Create("finish_reason_invalid", "Performance stream ended abnormally.");
+                        throw BadFinish();
                     _finishReason = reason;
                     _finished = true;
                 }
@@ -233,6 +237,9 @@ internal sealed class CandidatePerformanceStreamParser
                 (promptTokens, promptMilliseconds, generatedTokens, decodeMilliseconds);
         }
     }
+
+    private static InvalidDataException BadFinish() =>
+        PerformanceStreamException.Create("finish_reason_invalid", "Local performance stream reported an invalid finish reason.");
 
     private static InvalidDataException BadCompletionIdentity() =>
         PerformanceStreamException.Create("stream_completion_identity_invalid",

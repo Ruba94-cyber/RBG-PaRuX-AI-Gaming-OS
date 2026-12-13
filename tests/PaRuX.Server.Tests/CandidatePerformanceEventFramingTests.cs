@@ -206,6 +206,24 @@ public sealed class CandidatePerformanceEventFramingTests
             Parse(captured.Insert(captured.LastIndexOf('}', firstEnd), timings)).DecodeMilliseconds);
     }
 
+    [Theory]
+    [InlineData(Stop, "\"finish_reason\":false")]
+    [InlineData(Stop, "\"finish_reason\":{\"reason\":\"private\"}")]
+    [InlineData(Length, "\"finish_reason\":23")]
+    [InlineData(Length, "\"Finish_Reason\":null")]
+    [InlineData(Stop, "\"finish_reason\":null,\"FINISH_REASON\":\"stop\"")]
+    public void A_later_valid_finish_does_not_certify_an_earlier_malformed_observation(string file, string finish)
+    {
+        const string original = "\"finish_reason\":null";
+        string captured = Capture(file);
+        int start = captured.IndexOf(original, StringComparison.Ordinal);
+        Assert.True(start >= 0);
+        string crossed = captured[..start] + finish + captured[(start + original.Length)..];
+        var ex = Assert.Throws<InvalidDataException>(() => Parse(crossed));
+        Assert.Equal("finish_reason_invalid", PerformanceStreamException.CodeOf(ex));
+        Assert.DoesNotContain("private", ex.Message);
+    }
+
     private static string WithFinishUsage(string file, string finishReason, string usage) =>
         Capture(file).Replace("data: {\"choices\":[{\"finish_reason\":\"" + finishReason + "\"",
             "data: {\"usage\":" + usage + ",\"choices\":[{\"finish_reason\":\"" + finishReason + "\"",
