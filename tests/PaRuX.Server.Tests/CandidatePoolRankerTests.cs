@@ -374,6 +374,33 @@ public sealed class CandidatePoolRankerTests
         Assert.True(complex >= 0.8);
     }
 
+    [Theory]
+    [InlineData(RouteMode.Auto, double.PositiveInfinity)]
+    [InlineData(RouteMode.Auto, double.NegativeInfinity)]
+    [InlineData(RouteMode.Auto, double.NaN)]
+    [InlineData(RouteMode.Smart, double.PositiveInfinity)]
+    [InlineData(RouteMode.Smart, double.NegativeInfinity)]
+    [InlineData(RouteMode.Smart, double.NaN)]
+    public void Malformed_intelligence_cannot_poison_quality_normalization_or_hide_valid_capability(
+        string mode, double invalid)
+    {
+        var malformed = Candidate("a-unusable.gguf", intelligence: invalid, capability: 0.1);
+        var fallback = Candidate("z-strong.gguf", intelligence: invalid, capability: 0.9);
+        var middle = Candidate("b-middle.gguf", intelligence: 0.65);
+        Assert.Same(fallback, CandidatePoolRanker.Rank(new[] { malformed, middle, fallback }, mode,
+            "reasoning", "Explain the architecture."));
+    }
+
+    [Theory]
+    [InlineData(RouteMode.Auto)]
+    [InlineData(RouteMode.Smart)]
+    public void Nonfinite_capability_without_intelligence_does_not_displace_valid_evidence(string mode)
+    {
+        var malformed = Candidate("a-invalid.gguf", capability: double.PositiveInfinity);
+        var valid = Candidate("z-valid.gguf", intelligence: 0.8);
+        Assert.Same(valid, CandidatePoolRanker.Rank(new[] { malformed, valid }, mode, "reasoning"));
+    }
+
     [Fact]
     public void Ranking_is_deterministic_across_repeated_calls_with_identical_evidence()
     {

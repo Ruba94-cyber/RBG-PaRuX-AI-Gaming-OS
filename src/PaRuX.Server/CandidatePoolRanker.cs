@@ -93,6 +93,13 @@ public static class CandidatePoolRanker
             .First();
     }
 
+    private static double ScoringQuality(CandidateEvidenceDto candidate)
+    {
+        static double? Usable(double? value) =>
+            value is { } score && double.IsFinite(score) && score >= 0 ? score : null;
+        return Usable(candidate.IntelligenceScore) ?? Usable(candidate.CapabilityScore) ?? 0;
+    }
+
     private sealed record Weights(double Quality, double Performance, double Compatibility, double Loaded)
     {
         public Weights Normalized()
@@ -119,13 +126,13 @@ public static class CandidatePoolRanker
         IReadOnlyList<CandidateEvidenceDto> candidates,
         string? role = null)
     {
-        double maxIntelligence = candidates.Max(c => c.IntelligenceScore ?? c.CapabilityScore ?? 0);
+        double maxIntelligence = candidates.Max(c => ScoringQuality(c));
         double maxSpeed = candidates.Max(c => RoutingSpeed(c) ?? 0);
         Weights weights = WeightsForRole(role);
 
         double Score(CandidateEvidenceDto c)
         {
-            double qualityRaw = c.IntelligenceScore ?? c.CapabilityScore ?? 0;
+            double qualityRaw = ScoringQuality(c);
             double quality = maxIntelligence > 0 ? qualityRaw / maxIntelligence : 0;
             double performance = maxSpeed > 0 ? (RoutingSpeed(c) ?? 0) / maxSpeed : 0;
             // Unknown still reaches the live loader gate, but only confirmed fit earns this weight.
@@ -139,7 +146,7 @@ public static class CandidatePoolRanker
 
         return candidates
             .OrderByDescending(Score)
-            .ThenByDescending(c => c.IntelligenceScore ?? c.CapabilityScore ?? 0)
+            .ThenByDescending(c => ScoringQuality(c))
             .ThenBy(c => c.FileName, StringComparer.OrdinalIgnoreCase)
             .First();
     }
@@ -262,7 +269,7 @@ public static class CandidatePoolRanker
 
         List<CandidateEvidenceDto> compatible = candidates.Where(c => c.HardwareCompatible != false).ToList();
         IReadOnlyList<CandidateEvidenceDto> pool = compatible.Count > 0 ? compatible : candidates;
-        double maxIntelligence = pool.Max(c => c.IntelligenceScore ?? c.CapabilityScore ?? 0);
+        double maxIntelligence = pool.Max(c => ScoringQuality(c));
 
         AutoRoutingTuningDto tuning = autoTuning ?? AutoRoutingTuningStore.Defaults();
         double floorRatio = profile switch
@@ -276,12 +283,12 @@ public static class CandidatePoolRanker
         if (maxIntelligence > 0)
         {
             List<CandidateEvidenceDto> capable = pool
-                .Where(c => (c.IntelligenceScore ?? c.CapabilityScore ?? 0) >= maxIntelligence * floorRatio)
+                .Where(c => ScoringQuality(c) >= maxIntelligence * floorRatio)
                 .ToList();
             if (capable.Count > 0) pool = capable;
         }
 
-        double maxQuality = pool.Max(c => c.IntelligenceScore ?? c.CapabilityScore ?? 0);
+        double maxQuality = pool.Max(c => ScoringQuality(c));
         double maxSpeed = pool.Max(c => RoutingSpeed(c) ?? 0);
         Weights weights = profile switch
         {
@@ -305,7 +312,7 @@ public static class CandidatePoolRanker
 
         double Score(CandidateEvidenceDto c)
         {
-            double qualityRaw = c.IntelligenceScore ?? c.CapabilityScore ?? 0;
+            double qualityRaw = ScoringQuality(c);
             double quality = maxQuality > 0 ? qualityRaw / maxQuality : 0;
             double performance = maxSpeed > 0 ? (RoutingSpeed(c) ?? 0) / maxSpeed : 0;
             // Unknown still reaches the live loader gate, but only confirmed fit earns this weight.
@@ -319,7 +326,7 @@ public static class CandidatePoolRanker
 
         return pool
             .OrderByDescending(Score)
-            .ThenByDescending(c => c.IntelligenceScore ?? c.CapabilityScore ?? 0)
+            .ThenByDescending(c => ScoringQuality(c))
             .ThenBy(c => c.FileName, StringComparer.OrdinalIgnoreCase)
             .First();
     }
