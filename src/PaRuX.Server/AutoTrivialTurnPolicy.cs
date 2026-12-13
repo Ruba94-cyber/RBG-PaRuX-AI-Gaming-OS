@@ -38,6 +38,13 @@ public static class AutoTrivialTurnPolicy
 
         List<CandidateEvidenceDto> compatible = candidates.Where(c => c.HardwareCompatible != false).ToList();
         if (compatible.Count < 2) return candidates;
+
+        // A cheap but unconfirmed launch must not evict an observed fit, nor
+        // should its quality prior raise the adequacy floor for observed fits.
+        // If every fit is unknown, keep the existing live-loader fallback.
+        List<CandidateEvidenceDto> confirmed = compatible.Where(c => c.HardwareCompatible == true).ToList();
+        if (confirmed.Count > 0) compatible = confirmed;
+
         double maxQuality = compatible.Max(Quality);
         List<CandidateEvidenceDto> adequate = maxQuality > 0
             ? compatible.Where(c => Quality(c) >= maxQuality * AdequateRatio).ToList()

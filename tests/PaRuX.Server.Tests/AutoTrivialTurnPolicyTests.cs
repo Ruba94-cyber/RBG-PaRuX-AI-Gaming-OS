@@ -85,6 +85,47 @@ public sealed class AutoTrivialTurnPolicyTests
         Assert.Equal("resident.gguf", Pick("hello", "standard", AutoIntelligenceProfile.Balanced, small, loaded));
     }
 
+    [Theory]
+    [InlineData(AutoIntelligenceProfile.Balanced)]
+    [InlineData(AutoIntelligenceProfile.Responsive)]
+    public void Unknown_fit_does_not_displace_an_observed_fit_on_a_trivial_turn(string profile)
+    {
+        CandidateEvidenceDto observed = Model("observed.gguf", 0.60, 3, false);
+        CandidateEvidenceDto unknown = Model("unknown.gguf", 0.90, 1, false);
+        unknown.HardwareCompatible = null;
+        Assert.Equal("observed.gguf", Pick("hello", "standard", profile, observed, unknown));
+    }
+
+    [Fact]
+    public void Unknown_quality_prior_cannot_raise_the_trivial_floor_above_a_fitting_resident()
+    {
+        CandidateEvidenceDto resident = Model("resident.gguf", 0.25, 2, true);
+        CandidateEvidenceDto fitting = Model("fitting.gguf", 0.60, 3, false);
+        CandidateEvidenceDto unknown = Model("unknown.gguf", 0.96, 1, false);
+        unknown.HardwareCompatible = null;
+        Assert.Equal("resident.gguf", Pick("hello", "standard", AutoIntelligenceProfile.Balanced, unknown, fitting, resident));
+    }
+
+    [Fact]
+    public void Unconfirmed_size_candidates_keep_the_live_loader_path_when_no_fit_is_observed()
+    {
+        CandidateEvidenceDto small = Model("small.gguf", 0.60, 3, false);
+        CandidateEvidenceDto large = Model("large.gguf", 0.90, 14, false);
+        small.HardwareCompatible = large.HardwareCompatible = null;
+        Assert.Equal("small.gguf", Pick("hello", "standard", AutoIntelligenceProfile.Balanced, large, small));
+    }
+
+    [Fact]
+    public void A_complex_turn_does_not_lose_unconfirmed_candidates_at_the_trivial_gate()
+    {
+        CandidateEvidenceDto observed = Model("observed.gguf", 0.60, 3, true);
+        CandidateEvidenceDto unknown = Model("unknown.gguf", 0.90, 14, false);
+        unknown.HardwareCompatible = null;
+        var candidates = new[] { observed, unknown };
+        Assert.Same(candidates, AutoTrivialTurnPolicy.Narrow(
+            candidates, Long, "reasoning", AutoIntelligenceProfile.Balanced));
+    }
+
     [Fact]
     public void Missing_all_size_evidence_retains_capable_alternatives()
     {
