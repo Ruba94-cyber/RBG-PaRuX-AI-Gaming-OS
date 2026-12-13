@@ -213,11 +213,11 @@ public sealed class LocalAiProcessManager
     /// identity with another launch's arguments.
     /// </summary>
     internal static void RecordTextLaunchIdentity(int processId, TextLaunchDescriptor? descriptor,
-        IReadOnlyList<HotModelPoolCatalog.Entry>? launchedPoolEntries = null) =>
+        IReadOnlyList<HotModelPoolCatalog.Entry>? launchedPoolEntries = null, string? descriptorRefusal = null) =>
         Volatile.Write(
             ref _textLaunchIdentity,
             ConnectedPeerAttestation.TryCaptureIdentity(processId) is { } captured
-                ? new TextLaunchBinding(captured, descriptor, launchedPoolEntries) : null);
+                ? new TextLaunchBinding(captured, descriptor, launchedPoolEntries, descriptorRefusal) : null);
 
     /// <summary>
     /// The launch descriptor of the text runtime THIS Core session launched, returned only while that
@@ -300,11 +300,6 @@ public sealed class LocalAiProcessManager
         // SEC-F01: the key belongs to the launch it was issued for; a stopped or failed runtime has none.
         ManagedRuntimeCredentials.RetireText();
     }
-
-    private static string? _lastTextLaunchDescriptorRefusal;
-
-    /// <summary>Bounded refusal reason of the most recent text launch descriptor (null when describable).</summary>
-    internal static string? LastTextLaunchDescriptorRefusal => Volatile.Read(ref _lastTextLaunchDescriptorRefusal);
 
     /// <summary>
     /// PID of the text runtime THIS Core session launched, re-verified against the live process
@@ -951,6 +946,13 @@ public sealed class LocalAiProcessManager
         return current is not null && current.Id == recorded.Identity.ProcessId
             && ReferenceEquals(recorded, ReadTextLaunchBinding()) ? recorded : null;
     }
+    internal string? ReadCurrentTextLaunchDescriptorRefusal(TextLaunchBinding? observed)
+    {
+        if (observed is not { HasDescriptorRefusal: true } || !ReferenceEquals(observed, ReadTextLaunchBinding())) return null;
+        using Process? current = GetManagedProcess(LocalAiPaths.TextPidFile, "llama-server");
+        return observed.ReadCurrentDescriptorRefusal(current?.Id, ReadTextLaunchBinding);
+    }
+
     internal TextLaunchBinding? GetVerifiedCurrentRouterLaunchBinding()
     {
         TextLaunchBinding? recorded = ReadTextLaunchBinding();
@@ -3308,17 +3310,17 @@ public sealed class LocalAiProcessManager
         // The actual-launch fence: derived from the very argv/environment given to this process
         // (after every override), not from what a caller intended to launch.
         TextLaunchDescriptor? launchDescriptor = null;
+        string? descriptorRefusal = null;
         if (pidFile == LocalAiPaths.TextPidFile)
         {
             TextLaunchDescriptorResult described = TextLaunchDescriptor.Create(
                 TextLaunchDescriptor.BackendForRuntimeDirectory(workingDirectory),
                 psi.ArgumentList.ToArray(), TextLaunchDescriptor.RelevantEnvironment(psi.Environment));
             launchDescriptor = described.Descriptor;
-            // Diagnostics: a refused descriptor silently disables recommendation admission, so the bounded
-            // reason (never values) is kept for status/diagnostics and traced once per launch.
-            Volatile.Write(ref _lastTextLaunchDescriptorRefusal, described.Reason);
-            if (described.Reason is not null)
-                Trace.TraceWarning("Text launch has no exact launch descriptor: " + described.Reason);
+            // Publish the reason (never values) with the tracked process, not ahead of Process.Start.
+            descriptorRefusal = described.Reason;
+            if (descriptorRefusal is not null)
+                Trace.TraceWarning("Text launch has no exact launch descriptor: " + descriptorRefusal);
         }
 
         // SEC-F01: a fresh per-launch key, in the child's environment only. Added after the descriptor was derived;
@@ -3359,7 +3361,7 @@ public sealed class LocalAiProcessManager
             onMediaProcessRecorded(mediaRecord);
         // Bound to the verified PID record above, so the launch fence never describes a process PaRuX did not track.
         if (pidFile == LocalAiPaths.TextPidFile)
-            RecordTextLaunchIdentity(process.Id, launchDescriptor, launchedPoolEntries);
+            RecordTextLaunchIdentity(process.Id, launchDescriptor, launchedPoolEntries, descriptorRefusal);
         if (profileToRecord != null)
         {
             try { WriteStateFile(LocalAiPaths.ActiveProfileFile, profileToRecord); }

@@ -326,6 +326,8 @@ public sealed class RuntimeManagerService
     public async Task<RuntimeDiagnosticsReport> GetDiagnosticsAsync(CancellationToken ct)
     {
         var issues = new List<RuntimeDiagnosticIssue>();
+        // A refusal from a different launch must not be joined to this status snapshot.
+        TextLaunchBinding? observedLaunch = LocalAiProcessManager.ReadTextLaunchBinding();
         RuntimeManagerStatus status = await GetStatusAsync(ct).ConfigureAwait(false);
         if (CorporateMode.IsActive)
         {
@@ -393,7 +395,8 @@ public sealed class RuntimeManagerService
             issues.Add(new RuntimeDiagnosticIssue { Severity = "warning", Message = "The built-in Uncensored model file is missing: " + LocalAiPaths.UncensoredModel });
         if (status.GamingActive)
             issues.Add(new RuntimeDiagnosticIssue { Severity = "info", Message = "Gaming Mode is currently active; all local AI loads are blocked until it ends." });
-        if (LaunchDescriptorIssue(status.ActiveModelPath is not null, LocalAiProcessManager.LastTextLaunchDescriptorRefusal) is { } descriptorIssue)
+        if (status.ActiveModelPath is not null
+            && LaunchDescriptorIssue(true, _process.ReadCurrentTextLaunchDescriptorRefusal(observedLaunch)) is { } descriptorIssue)
             issues.Add(descriptorIssue);
 
         return new RuntimeDiagnosticsReport { Issues = issues, CheckedUtc = DateTime.UtcNow };

@@ -64,6 +64,42 @@ public sealed class TextLaunchBindingTests
         Assert.False(admitted.VerifyStillCurrent(() => admitted, inspector));
     }
 
+    [Theory]
+    [InlineData("--mmproj", "LLAMA_ARG_MMPROJ", false, "unbound_file_or_router_argument")]
+    [InlineData("--mmproj", "LLAMA_ARG_MMPROJ", true, "unbound_file_or_router_environment")]
+    public void Reports_projector_refusal_only_for_the_exact_tracked_launch(string argument, string variable,
+        bool useEnvironment, string expected)
+    {
+        string[] argv = ["--model", "a.gguf", "--host", "127.0.0.1"];
+        TextLaunchDescriptorResult outcome = TextLaunchDescriptor.Create("text-vulkan",
+            useEnvironment ? argv : [.. argv, argument, "projector.gguf"],
+            useEnvironment ? new Dictionary<string, string> { [variable] = "projector.gguf" } : null);
+        Assert.Null(outcome.Descriptor);
+        Assert.Equal(expected, outcome.Reason);
+        var launch = new TextLaunchBinding(Peer, outcome.Descriptor, descriptorRefusal: outcome.Reason);
+        Assert.Equal(expected, launch.ReadCurrentDescriptorRefusal(Peer.ProcessId, () => launch, new Inspector(Peer)));
+        Assert.Null(launch.Descriptor);
+    }
+
+    [Theory]
+    [InlineData("untracked")]
+    [InlineData("other-pid")]
+    [InlineData("reused-pid")]
+    [InlineData("new-publication")]
+    [InlineData("retired-during-query")]
+    [InlineData("successful-descriptor")]
+    public void Diagnostic_never_inherits_a_refusal_from_a_different_launch(string scenario)
+    {
+        var launch = new TextLaunchBinding(Peer, scenario == "successful-descriptor" ? Descriptor : null,
+            descriptorRefusal: "unbound_file_or_router_argument");
+        TextLaunchBinding? published = scenario == "new-publication" ? new TextLaunchBinding(Peer, Descriptor) : launch;
+        var inspector = new Inspector(scenario == "reused-pid" ? Peer with { StartTimeUtcTicks = -1 } : Peer,
+            onOpen: () => { if (scenario == "retired-during-query") published = null; });
+        int? recordedPid = scenario is "untracked" ? null : Peer.ProcessId + (scenario is "other-pid" ? 1 : 0);
+        Assert.Null(launch.ReadCurrentDescriptorRefusal(recordedPid, () => published, inspector));
+        Assert.Equal(scenario is "reused-pid" or "retired-during-query" ? 1 : 0, inspector.OpenCount);
+    }
+
     private sealed class Inspector(ExpectedPeerIdentity live, Action? onOpen = null,
         bool exited = false, bool denied = false) : IPeerProcessInspector
     {
