@@ -32,6 +32,37 @@ public sealed class PrintableStlElevationRulerTests
         Assert.Equal(original, mesh);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Undo_replaces_only_the_latest_projected_point_and_never_mutates_the_mesh(bool oppositeSide)
+    {
+        const int width = 420, height = 288;
+        byte[] mesh = Cuboid(), original = mesh.ToArray();
+        var scene = PrintableStlViewport.Read(mesh);
+        var pan = new Vector2(-22, 11);
+        var view = oppositeSide ? PrintableStlViewport.AxisView.OppositeSide : PrintableStlViewport.AxisView.Front;
+        (double X, double Y) Projected(float x, float y)
+        {
+            var pixel = scene.ProjectOrthographic(width, height, 2, new(x, y), pan);
+            return scene.PickOrthographicProjected(view, width, height, 2, pixel.X, pixel.Y, pan)!.Value;
+        }
+
+        var first = Projected(-2, -2);
+        var wrong = Projected(6, 3);
+        var replacement = Projected(1, 2);
+        var completed = new PrintableStlViewport.TopRuler().Add(first).Add(wrong);
+        var anchored = completed.UndoLast();
+        Assert.Equal(first, anchored.First);
+        Assert.Null(anchored.Second);
+        Assert.Null(anchored.Measure());
+        Assert.InRange(anchored.Add(replacement).Measure()!.Value.Distance, 4.9999, 5.0001);
+        Assert.Equal(wrong, completed.Second);
+        Assert.Equal(default, anchored.UndoLast());
+        Assert.Equal(default, default(PrintableStlViewport.TopRuler).UndoLast());
+        Assert.Equal(original, mesh);
+    }
+
     [Fact]
     public void A_depth_or_height_outside_the_selected_plane_does_not_become_a_point()
     {

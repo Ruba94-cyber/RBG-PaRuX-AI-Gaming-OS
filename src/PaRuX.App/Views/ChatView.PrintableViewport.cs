@@ -95,8 +95,15 @@ public sealed partial class ChatView
             Visibility = Visibility.Collapsed
         };
         AutomationProperties.SetAutomationId(rulerCursorButton, "Chat_Printable_RulerCursor");
-        AutomationProperties.SetHelpText(rulerCursorButton, T("Use the arrow keys to move the crosshair, then Enter or Space to select the projected point.",
-            "Sposta il mirino con i tasti freccia, quindi premi Invio o Spazio per selezionare il punto proiettato."));
+        AutomationProperties.SetHelpText(rulerCursorButton, T("Use the arrow keys to move the crosshair, then Enter or Space to select the projected point. Backspace removes the last point.",
+            "Sposta il mirino con i tasti freccia, quindi premi Invio o Spazio per selezionare il punto proiettato. Backspace rimuove l’ultimo punto."));
+        var undoRulerPoint = new Button
+        {
+            Content = T("Undo last ruler point", "Annulla ultimo punto di misura"),
+            IsEnabled = false,
+            Visibility = Visibility.Collapsed
+        };
+        AutomationProperties.SetAutomationId(undoRulerPoint, "Chat_Printable_UndoRulerPoint");
         var measurement = new TextBlock { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
         AutomationProperties.SetAutomationId(measurement, "Chat_Printable_XYRuler_Result");
         var move = new Microsoft.UI.Xaml.Controls.Primitives.ToggleButton { Content = T("Move view", "Sposta vista") };
@@ -117,6 +124,7 @@ public sealed partial class ChatView
         content.Children.Add(selection);
         content.Children.Add(ruler);
         content.Children.Add(rulerCursorButton);
+        content.Children.Add(undoRulerPoint);
         content.Children.Add(measurement);
         content.Children.Add(yaw);
         content.Children.Add(pitch);
@@ -241,6 +249,7 @@ public sealed partial class ChatView
             rulerPlane = axisView;
             rulerCursor = new(width / 2f, height / 2f);
             rulerCursorButton.Visibility = Visibility.Visible;
+            undoRulerPoint.Visibility = Visibility.Visible;
             rulerCursorButton.IsEnabled = true;
             dialog.IsPrimaryButtonEnabled = false;
             dialog.IsSecondaryButtonEnabled = false;
@@ -252,6 +261,8 @@ public sealed partial class ChatView
             rulerSelection = default;
             showRulerCursor = false;
             rulerCursorButton.Visibility = Visibility.Collapsed;
+            undoRulerPoint.Visibility = Visibility.Collapsed;
+            undoRulerPoint.IsEnabled = false;
             measurement.Visibility = Visibility.Collapsed;
             pick.IsEnabled = canEdit;
             dialog.IsPrimaryButtonEnabled = canEdit && (pick.IsChecked != true || picked.HasValue);
@@ -278,15 +289,23 @@ public sealed partial class ChatView
                 e.Handled = true;
                 return;
             }
+            if (e.Key == Windows.System.VirtualKey.Back)
+            {
+                if (!e.KeyStatus.WasKeyDown) UndoRulerPoint();
+                e.Handled = true;
+                return;
+            }
             if (!LocalMeshPanKeys.TryDelta(e.Key, out Vector2 delta)) return;
             rulerCursor = PrintableStlViewport.MoveRulerCursor(width, height, rulerCursor, delta / 4);
             Invalidate();
             e.Handled = true;
         };
         rulerCursorButton.Click += (_, _) => PlaceRulerPoint(rulerCursor.X, rulerCursor.Y);
+        undoRulerPoint.Click += (_, _) => UndoRulerPoint();
         move.Checked += (_, _) =>
         {
             rulerCursorButton.IsEnabled = false;
+            undoRulerPoint.IsEnabled = false;
             if (pick.IsChecked == true)
                 selection.Text = T("Turn off Move view to pick a hole center.", "Disattiva Sposta vista per scegliere il centro del foro.");
             if (ruler.IsChecked == true)
@@ -452,8 +471,17 @@ public sealed partial class ChatView
             Invalidate();
         }
 
+        void UndoRulerPoint()
+        {
+            if (!CanSelectRulerPoint() || rulerSelection.First is null) return;
+            rulerSelection = rulerSelection.UndoLast();
+            ShowMeasurement();
+            Invalidate();
+        }
+
         void ShowMeasurement()
         {
+            undoRulerPoint.IsEnabled = CanSelectRulerPoint() && rulerSelection.First is not null;
             string axes = axisView switch
             {
                 PrintableStlViewport.AxisView.Front or PrintableStlViewport.AxisView.Rear => "XZ",

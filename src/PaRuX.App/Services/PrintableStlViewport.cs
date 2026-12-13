@@ -274,6 +274,8 @@ internal sealed class PrintableStlViewport
         internal TopRuler Add((double X, double Y) point) =>
             First is not null && Second is null ? new(First, point) : new(First: point);
 
+        internal TopRuler UndoLast() => Second is not null ? new(First: First) : default;
+
         internal (double Distance, double XSpan, double YSpan)? Measure()
         {
             if (First is not { } a || Second is not { } b) return null;
