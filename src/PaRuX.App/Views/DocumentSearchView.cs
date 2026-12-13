@@ -9,6 +9,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using PaRuX.Contracts;
 using PaRuX.Services;
 using Windows.Storage.Pickers;
@@ -210,6 +211,7 @@ namespace PaRuX.Views
             root.Children.Add(row);
             root.Children.Add(_searchStop);
             AutomationProperties.SetAutomationId(_status, "DocSearch_Status_Text");
+            AutomationProperties.SetLiveSetting(_status, AutomationLiveSetting.Polite);
             root.Children.Add(_status);
             var chatHint = new TextBlock
             {
@@ -815,6 +817,18 @@ namespace PaRuX.Views
 
         private void HideSearchStop()
         {
+            object? previous = _searchStop.Content;
+            // Keep a keyboard anchor only for the user who was on this retiring Stop.
+            // Transfer focus before WinUI removes it; a different focused control is left alone.
+            if (_shown && IsLoaded && Visibility == Visibility.Visible
+                && _searchStop.Visibility == Visibility.Visible
+                && previous is Button stop && XamlRoot is { } root
+                && ReferenceEquals(stop.XamlRoot, root)
+                && ReferenceEquals(FocusManager.GetFocusedElement(root), stop))
+                FocusDocumentControl(_query);
+
+            // Focus can synchronously run callbacks; never hide a replacement search's Stop.
+            if (!ReferenceEquals(_searchStop.Content, previous)) return;
             _searchStop.Content = null;
             _searchStop.Visibility = Visibility.Collapsed;
         }
