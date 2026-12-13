@@ -85,12 +85,22 @@ public sealed partial class ChatView
             AutomationProperties.SetAutomationId(verticalMirror, "Chat_ImageRotation_MirrorVertical");
             var grayscale = new CheckBox { Content = T("Convert to grayscale", "Converti in scala di grigi") };
             AutomationProperties.SetAutomationId(grayscale, "Chat_ImageRotation_Grayscale");
+            var brightness = new Slider
+            {
+                Header = T("Brightness", "Luminosità"),
+                Minimum = ChatImageQuarterTurn.MinimumBrightness, Maximum = ChatImageQuarterTurn.MaximumBrightness,
+                Value = ChatImageQuarterTurn.NeutralBrightness, StepFrequency = 5, SmallChange = 5
+            };
+            AutomationProperties.SetAutomationId(brightness, "Chat_ImageRotation_Brightness");
+            AutomationProperties.SetHelpText(brightness, T("100% is unchanged. Preview only until you save a separate copy.",
+                "Il 100% lascia l’immagine invariata. È solo un’anteprima finché non salvi una copia separata."));
             var content = new StackPanel { Spacing = 8, MaxWidth = 440 };
             content.Children.Add(image);
             content.Children.Add(ArrangeImageViewerCommands(2, left, right));
             content.Children.Add(mirror);
             content.Children.Add(verticalMirror);
             content.Children.Add(grayscale);
+            content.Children.Add(brightness);
             content.Children.Add(details);
             var dialog = new ContentDialog
             {
@@ -110,19 +120,21 @@ public sealed partial class ChatView
             verticalMirror.Unchecked += (_, _) => { if (StillAllowed()) Refresh(); };
             grayscale.Checked += (_, _) => { if (StillAllowed()) Refresh(); };
             grayscale.Unchecked += (_, _) => { if (StillAllowed()) Refresh(); };
+            brightness.ValueChanged += (_, _) => { if (StillAllowed()) Refresh(); };
             Refresh();
             if (!StillAllowed()) return;
             ContentDialogResult choice = await scope.ShowAsync(dialog);
             int acceptedTurns = turns;
             bool acceptedMirror = mirror.IsChecked == true, acceptedVerticalMirror = verticalMirror.IsChecked == true;
             bool acceptedGrayscale = grayscale.IsChecked == true;
+            int acceptedBrightness = BrightnessPercent();
             bool acceptedGeometry = !ChatImageQuarterTurn.IsIdentity(acceptedTurns, acceptedMirror, acceptedVerticalMirror);
             if (choice != ContentDialogResult.Primary
-                || (!acceptedGeometry && !acceptedGrayscale)
+                || (!acceptedGeometry && !acceptedGrayscale && acceptedBrightness == ChatImageQuarterTurn.NeutralBrightness)
                 || !StillAllowed()) return;
 
             var result = await Task.Run(() => ChatImageQuarterTurn.CopyBgra(original, width, height,
-                acceptedTurns, ct, acceptedMirror, acceptedVerticalMirror, acceptedGrayscale), ct);
+                acceptedTurns, ct, acceptedMirror, acceptedVerticalMirror, acceptedGrayscale, acceptedBrightness), ct);
             if (!StillAllowed()) return;
             using var output = new MemoryStream();
             using (var outputStream = output.AsRandomAccessStream())
@@ -141,7 +153,7 @@ public sealed partial class ChatView
             if (!StillAllowed()) return;
             if (!await session.SaveTransformedImageCopyAsync(owner, source, selectedPath, output.ToArray(),
                 result.Width, result.Height, acceptedGeometry && acceptedTurns != 0,
-                acceptedGeometry && (acceptedMirror || acceptedVerticalMirror), acceptedGrayscale, ct) && StillAllowed())
+                acceptedGeometry && (acceptedMirror || acceptedVerticalMirror), acceptedGrayscale, acceptedBrightness, ct) && StillAllowed())
                 ShowTransientStatus(T("The image copy was not added to this chat.", "La copia dell’immagine non è stata aggiunta alla chat."));
 
             void Step(int delta)
@@ -151,15 +163,20 @@ public sealed partial class ChatView
                 Refresh();
             }
 
+            int BrightnessPercent() => (int)Math.Round(brightness.Value);
+
             void Refresh()
             {
                 bool mirrored = mirror.IsChecked == true, mirroredVertically = verticalMirror.IsChecked == true;
                 bool gray = grayscale.IsChecked == true;
-                bool identity = !gray && ChatImageQuarterTurn.IsIdentity(turns, mirrored, mirroredVertically);
+                int brightnessPercent = BrightnessPercent();
+                bool identity = !gray && brightnessPercent == ChatImageQuarterTurn.NeutralBrightness
+                    && ChatImageQuarterTurn.IsIdentity(turns, mirrored, mirroredVertically);
                 var preview = identity
                     ? (Pixels: thumbnail, Width: previewWidth, Height: previewHeight)
                     : ChatImageQuarterTurn.CopyBgra(thumbnail, previewWidth, previewHeight, turns,
-                        mirrorHorizontally: mirrored, mirrorVertically: mirroredVertically, grayscale: gray);
+                        mirrorHorizontally: mirrored, mirrorVertically: mirroredVertically, grayscale: gray,
+                        brightnessPercent: brightnessPercent);
                 var bitmap = new WriteableBitmap(preview.Width, preview.Height);
                 using (Stream pixels = bitmap.PixelBuffer.AsStream())
                     pixels.Write(preview.Pixels, 0, preview.Pixels.Length);
@@ -170,6 +187,8 @@ public sealed partial class ChatView
                 details.Text = T($"{turns * 90}° clockwise · {outputWidth} × {outputHeight} px. The original is unchanged.",
                     $"{turns * 90}° in senso orario · {outputWidth} × {outputHeight} px. L’originale non cambia.");
                 if (gray) details.Text += T(" Grayscale.", " Scala di grigi.");
+                if (brightnessPercent != ChatImageQuarterTurn.NeutralBrightness)
+                    details.Text += T($" Brightness: {brightnessPercent}%.", $" Luminosità: {brightnessPercent}%.");
                 if (identity && turns != 0)
                     details.Text = T("These edits cancel each other. No copy is needed.",
                         "Queste modifiche si annullano a vicenda. Non serve salvare una copia.");

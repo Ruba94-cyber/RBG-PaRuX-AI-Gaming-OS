@@ -6,17 +6,26 @@ namespace PaRuX.Services;
 
 internal static class ChatImageQuarterTurn
 {
+    internal const int NeutralBrightness = 100;
+    internal const int MinimumBrightness = 50;
+    internal const int MaximumBrightness = 150;
+
+    internal static bool IsSupportedBrightness(int percent) =>
+        percent is >= MinimumBrightness and <= MaximumBrightness;
+
     internal static bool IsIdentity(int clockwiseTurns, bool mirrorHorizontally, bool mirrorVertically) =>
         (clockwiseTurns == 0 && !mirrorHorizontally && !mirrorVertically)
         || (clockwiseTurns == 2 && mirrorHorizontally && mirrorVertically);
 
     internal static (byte[] Pixels, int Width, int Height) CopyBgra(
         byte[] source, int width, int height, int clockwiseTurns, CancellationToken ct = default,
-        bool mirrorHorizontally = false, bool mirrorVertically = false, bool grayscale = false)
+        bool mirrorHorizontally = false, bool mirrorVertically = false, bool grayscale = false,
+        int brightnessPercent = NeutralBrightness)
     {
         ct.ThrowIfCancellationRequested();
         if (!ChatImageCropGeometry.IsSupportedSize(width, height)
-            || source.Length != width * height * 4 || clockwiseTurns is < 0 or > 3)
+            || source.Length != width * height * 4 || clockwiseTurns is < 0 or > 3
+            || !IsSupportedBrightness(brightnessPercent))
             throw new ArgumentException("The image buffer or rotation is invalid.");
         int destinationWidth = (clockwiseTurns & 1) == 0 ? width : height;
         int destinationHeight = (clockwiseTurns & 1) == 0 ? height : width;
@@ -42,18 +51,27 @@ internal static class ChatImageQuarterTurn
                 output[offset + x] = input[from];
             }
         }
-        if (grayscale)
+        if (grayscale || brightnessPercent != NeutralBrightness)
         {
-            // Apply sRGB luma to the premultiplied B, G and R bytes of the owned copy.
-            // The nonnegative coefficients sum to 256, keeping color at or below alpha.
+            // Operate on owned, premultiplied sRGB bytes. Clamp every adjusted
+            // channel to the original alpha, including transparent pixels.
             int rowBytes = destinationWidth * 4;
             for (int begin = 0; begin < rotated.Length; begin += rowBytes)
             {
                 ct.ThrowIfCancellationRequested();
                 for (int i = begin, end = begin + rowBytes; i < end; i += 4)
                 {
-                    byte y = (byte)((19 * rotated[i] + 183 * rotated[i + 1] + 54 * rotated[i + 2] + 128) >> 8);
-                    rotated[i] = rotated[i + 1] = rotated[i + 2] = y;
+                    if (grayscale)
+                    {
+                        byte y = (byte)((19 * rotated[i] + 183 * rotated[i + 1] + 54 * rotated[i + 2] + 128) >> 8);
+                        rotated[i] = rotated[i + 1] = rotated[i + 2] = y;
+                    }
+                    if (brightnessPercent != NeutralBrightness)
+                    {
+                        byte alpha = rotated[i + 3];
+                        for (int channel = i; channel < i + 3; channel++)
+                            rotated[channel] = (byte)Math.Min(alpha, (rotated[channel] * brightnessPercent + 50) / 100);
+                    }
                 }
             }
         }

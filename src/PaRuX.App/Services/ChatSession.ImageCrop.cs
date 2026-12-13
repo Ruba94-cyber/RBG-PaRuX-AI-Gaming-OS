@@ -60,18 +60,22 @@ public sealed partial class ChatSession
             requireGamingIdle: true, ct: ct);
 
     internal Task<bool> SaveTransformedImageCopyAsync(Conversation owner, ChatAttachment source, string selectedPath,
-        byte[] png, int width, int height, bool rotated, bool mirrored, bool grayscale, CancellationToken ct)
+        byte[] png, int width, int height, bool rotated, bool mirrored, bool grayscale, int brightnessPercent, CancellationToken ct)
     {
-        if (!rotated && !mirrored && !grayscale) return Task.FromResult(false);
+        bool adjustedBrightness = brightnessPercent != ChatImageQuarterTurn.NeutralBrightness;
+        if (!ChatImageQuarterTurn.IsSupportedBrightness(brightnessPercent)
+            || (!rotated && !mirrored && !grayscale && !adjustedBrightness)) return Task.FromResult(false);
         string kind = (rotated, mirrored) switch
         {
             (true, true) => T("Rotated and mirrored copy", "Copia ruotata e specchiata"),
             (false, true) => T("Mirrored copy", "Copia specchiata"),
             (true, false) => T("Rotated copy", "Copia ruotata"),
-            _ => T("Grayscale copy", "Copia in scala di grigi")
+            _ when grayscale => T("Grayscale copy", "Copia in scala di grigi"),
+            _ => T("Adjusted image copy", "Copia con regolazione dell’immagine")
         };
         if (grayscale && (rotated || mirrored)) kind += T(" in grayscale", " in scala di grigi");
-        string prefix = grayscale ? "grayscale-" : mirrored ? "mirror-" : "rotate-";
+        if (adjustedBrightness) kind += T($" with brightness at {brightnessPercent}%", $" con luminosità al {brightnessPercent}%");
+        string prefix = adjustedBrightness ? "brightness-" : grayscale ? "grayscale-" : mirrored ? "mirror-" : "rotate-";
         return SaveChatImageCopyAsync(owner, source, selectedPath, png, prefix,
             T($"{kind}: {width} × {height} px. The original is unchanged.",
                 $"{kind}: {width} × {height} px. L’originale è invariato."),

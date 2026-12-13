@@ -107,6 +107,36 @@ public sealed class ChatImageQuarterTurnTests
             2, 2, 0, new CancellationToken(canceled: true), grayscale: true));
     }
 
+    [Theory]
+    [InlineData(50, 50, 20, 10)]
+    [InlineData(100, 100, 40, 20)]
+    [InlineData(150, 120, 60, 30)]
+    public void Brightness_rounds_and_clamps_premultiplied_color_without_changing_original_or_alpha(
+        int percent, int blue, int green, int red)
+    {
+        byte[] source = [100, 40, 20, 120, 0, 0, 0, 0];
+        var result = ChatImageQuarterTurn.CopyBgra(source, 2, 1, 0, brightnessPercent: percent);
+        Assert.Equal(new byte[] { (byte)blue, (byte)green, (byte)red, 120, 0, 0, 0, 0 }, result.Pixels);
+        Assert.Equal(new byte[] { 100, 40, 20, 120, 0, 0, 0, 0 }, source);
+    }
+
+    [Fact]
+    public void Brightness_composes_after_grayscale_in_the_exact_turned_frame()
+    {
+        byte[] source = [100, 40, 20, 120, 0, 255, 0, 255];
+        var result = ChatImageQuarterTurn.CopyBgra(source, 2, 1, 1, grayscale: true, brightnessPercent: 150);
+        Assert.Equal((1, 2), (result.Width, result.Height));
+        Assert.Equal(new byte[] { 60, 60, 60, 120, 255, 255, 255, 255 }, result.Pixels);
+    }
+
+    [Theory]
+    [InlineData(49)]
+    [InlineData(151)]
+    public void Brightness_outside_the_review_range_is_refused(int percent)
+    {
+        Assert.Throws<ArgumentException>(() => ChatImageQuarterTurn.CopyBgra(new byte[4], 1, 1, 0, brightnessPercent: percent));
+    }
+
     private static byte[] Pixels(string order) => order.SelectMany(s =>
         new byte[] { (byte)s, (byte)(s + 11), (byte)(s + 22), (byte)(s + 33) }).ToArray();
 }
