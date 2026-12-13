@@ -90,6 +90,46 @@ class WindowsPackageEvidenceTests(unittest.TestCase):
         self.assertEqual("NOT VERIFIED", report["outsideScope"]["cleanOfflineCorporateHost"])
         self.assertEqual("NOT EVALUATED", report["outsideScope"]["releaseReadiness"])
 
+    def test_msi_aliased_as_another_distribution_cannot_certify_any_of_its_lanes(self):
+        plan = json.loads((self.root / "candidate.json").read_text(encoding="utf-8-sig"))
+        data = (self.root / "candidate.msi").read_bytes()
+        for alias in ("copy", "hard-link", "shared-receipt"):
+            with self.subTest(alias=alias):
+                apk = self.root / "candidate.apk"
+                apk.unlink(missing_ok=True)
+                payload = data if alias != "shared-receipt" else b"unrelated Android bytes"
+                self.artifact("android-apk", apk.name, payload)
+                if alias == "hard-link":
+                    apk.unlink()
+                    os.link(self.root / "candidate.msi", apk)
+                plan["artifacts"]["android-apk"] = {
+                    "path": apk.name,
+                    "receipt": "windows-msi.json" if alias == "shared-receipt" else "android-apk.json",
+                }
+                self.emit("candidate.json", plan)
+                code, report = self.run_collector()
+                self.assertEqual(1, code)
+                self.assertEqual("BLOCKED", report["collectionStatus"])
+                for key in ("msiClean", "msiUpgrade"):
+                    lane = report["lanes"][key]
+                    self.assertEqual("BLOCKED", lane["status"])
+                    self.assertNotIn("reportSha256", lane)
+                self.assertEqual("PASS", report["lanes"]["corporateSyntheticPackage"]["status"])
+                self.assertEqual("NOT VERIFIED", report["outsideScope"]["reportAuthenticity"])
+
+    def test_unrelated_msi_remains_eligible_when_corporate_and_android_claim_the_same_bytes(self):
+        plan = json.loads((self.root / "candidate.json").read_text(encoding="utf-8-sig"))
+        self.artifact("android-apk", "candidate.apk", (self.root / "candidate.zip").read_bytes())
+        plan["artifacts"]["android-apk"] = {"path": "candidate.apk", "receipt": "android-apk.json"}
+        self.emit("candidate.json", plan)
+        code, report = self.run_collector(rehash_candidate_artifacts=True)
+        self.assertEqual(1, code)
+        self.assertEqual("BLOCKED", report["collectionStatus"])
+        for key in ("msiClean", "msiUpgrade"):
+            self.assertEqual("PASS", report["lanes"][key]["status"])
+        self.assertEqual("BLOCKED", report["lanes"]["corporateSyntheticPackage"]["status"])
+        self.assertEqual("CONTENT HASH", report["candidateArtifactRecheck"])
+
     def test_named_migration_blocks_only_mismatched_upgrade_and_records_the_named_baseline(self):
         pinned = {"sha256": "96fe09b88d5f8849d36d999f1bb956b838469e0391630b9905240b5881b54a3a",
                   "sizeBytes": 966209536}

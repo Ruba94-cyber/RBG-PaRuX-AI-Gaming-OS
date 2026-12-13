@@ -218,15 +218,63 @@ class PreSigningInventoryTests(unittest.TestCase):
                 self.assertEqual(1, code)
                 self.assertIn("invalid relative", result["artifacts"][0]["blockers"][0])
 
-    def test_reused_receipt_and_distinct_files_with_duplicate_bytes_fail(self):
-        msi = self.root / self.artifacts["windows-msi"]["path"]
-        archive = self.root / self.artifacts["corporate-portable"]["path"]
-        archive.write_bytes(msi.read_bytes())
+    def test_receipt_path_alias_revokes_first_and_later_claims_only(self):
         self.artifacts["android-apk"]["receipt"] = self.artifacts["windows-msi"]["receipt"]
         code, result, _ = self.invoke()
         self.assertEqual(1, code)
-        self.assertEqual(["reused artifact bytes"], result["artifacts"][1]["blockers"])
-        self.assertEqual(["reused input path"], result["artifacts"][2]["blockers"])
+        msi, corporate, android = result["artifacts"]
+        for affected in (msi, android):
+            self.assertEqual("NOT VERIFIED", affected["receiptBinding"])
+            self.assertEqual(["reused input path"], affected["blockers"])
+        self.assertEqual("MATCHED SUPPLIED RECEIPT", corporate["receiptBinding"])
+        self.assertEqual([], corporate["blockers"])
+
+    def test_byte_identical_independent_files_revoke_all_duplicate_distributions_only(self):
+        archive = self.root / self.artifacts["corporate-portable"]["path"]
+        archive.write_bytes((self.root / self.artifacts["windows-msi"]["path"]).read_bytes())
+        code, result, _ = self.invoke()
+        self.assertEqual(1, code)
+        msi, corporate, android = result["artifacts"]
+        for affected in (msi, corporate):
+            self.assertEqual("NOT VERIFIED", affected["receiptBinding"])
+            self.assertEqual(["reused artifact bytes"], affected["blockers"])
+        self.assertEqual("MATCHED SUPPLIED RECEIPT", android["receiptBinding"])
+        self.assertEqual([], android["blockers"])
+
+    def test_three_byte_identical_artifacts_get_no_first_reader_credit(self):
+        msi = self.root / self.artifacts["windows-msi"]["path"]
+        for kind in ("corporate-portable", "android-apk"):
+            (self.root / self.artifacts[kind]["path"]).write_bytes(msi.read_bytes())
+        code, result, original_order = self.invoke()
+        self.assertEqual(1, code)
+        for affected in result["artifacts"]:
+            self.assertEqual("NOT VERIFIED", affected["receiptBinding"])
+            self.assertEqual(["reused artifact bytes"], affected["blockers"])
+        self.plan["artifacts"] = dict(reversed(list(self.artifacts.items())))
+        self.assertEqual(original_order, self.invoke()[2])
+
+    def test_a_copy_cannot_escape_an_artifact_already_reused_as_a_receipt_inode(self):
+        msi_receipt = self.root / self.artifacts["windows-msi"]["receipt"]
+        archive = self.root / self.artifacts["corporate-portable"]["path"]
+        archive.unlink()
+        os.link(msi_receipt, archive)
+        apk = self.root / self.artifacts["android-apk"]["path"]
+        data = msi_receipt.read_bytes()
+        apk.write_bytes(data)
+        receipt_path = self.root / self.artifacts["android-apk"]["receipt"]
+        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+        receipt.update(sizeBytes=len(data), sha256=hashlib.sha256(data).hexdigest())
+        receipt_path.write_text(json.dumps(receipt), encoding="utf-8")
+
+        code, result, _ = self.invoke()
+        self.assertEqual(1, code)
+        msi, corporate, android = result["artifacts"]
+        for affected in (msi, corporate, android):
+            self.assertEqual("NOT VERIFIED", affected["receiptBinding"])
+        self.assertIn("reused physical input file", msi["blockers"])
+        self.assertIn("reused physical input file", corporate["blockers"])
+        self.assertIn("reused artifact bytes", corporate["blockers"])
+        self.assertEqual(["reused artifact bytes"], android["blockers"])
 
     def test_linked_path_and_hard_link_are_rejected(self):
         msi = self.root / self.artifacts["windows-msi"]["path"]
@@ -245,7 +293,11 @@ class PreSigningInventoryTests(unittest.TestCase):
         os.link(msi, archive)
         code, result, _ = self.invoke()
         self.assertEqual(1, code)
-        self.assertEqual(["reused physical input file"], result["artifacts"][1]["blockers"])
+        msi_row, corporate, android = result["artifacts"]
+        for affected in (msi_row, corporate):
+            self.assertEqual("NOT VERIFIED", affected["receiptBinding"])
+            self.assertEqual(["reused physical input file", "reused artifact bytes"], affected["blockers"])
+        self.assertEqual("MATCHED SUPPLIED RECEIPT", android["receiptBinding"])
 
     def test_duplicate_keys_and_unsupported_distribution_are_invalid(self):
         code, result, _ = self.invoke('{"schemaVersion":1,"schemaVersion":1}')

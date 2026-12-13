@@ -23,7 +23,10 @@ For example, the input plan contains:
 All paths are case-exact, forward-slash relative paths under the plan directory
 using basic Latin file characters, with no symlinks, reparse points, or reused
 inputs. Do not list installer copies, split parts, or optional variants in this
-three-distribution inventory. Reports go to stdout; the script never edits inputs.
+three-distribution inventory. If multiple distributions claim the same path,
+physical input, or artifact bytes, every observed affected distribution loses
+receipt credit, including the first one read. Unrelated receipts keep their own
+result. Reports go to stdout; the script never edits inputs.
 After the final input read it rechecks the resolved paths, large-artifact
 metadata, and the bounded candidate plan and producer receipt bytes. An
 observed change blocks matching for the affected artifact or receipt; a

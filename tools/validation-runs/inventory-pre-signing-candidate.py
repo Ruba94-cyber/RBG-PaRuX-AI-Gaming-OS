@@ -202,24 +202,37 @@ def _inventory_with_observations(plan_path, *, rehash_small_inputs=False, rehash
     require(isinstance(revision, str) and HEX40.fullmatch(revision), "expected a lowercase 40-hex source commit")
     inputs = plan["artifacts"]
     require(isinstance(inputs, dict) and inputs.keys() <= KINDS.keys(), "unsupported distribution in plan")
-    used_paths = set()
-    used_ids = {plan_stamp[:2]}
-    used_artifact_digests = set()
+    path_claims = {}
+    file_claims = {plan_stamp[:2]: {None}}
+    artifact_claims = {}
+    collisions = {}
     observations = []
+
+    def claim(claims, identity, kind, reason):
+        owners = claims.setdefault(identity, set())
+        reused = bool(owners)
+        if reused:
+            # Both sides of an observed collision lose receipt eligibility.
+            # None represents the input plan, not an artifact distribution.
+            for owner in (owners | {kind}) - {None}:
+                reasons = collisions.setdefault(owner, [])
+                if reason not in reasons:
+                    reasons.append(reason)
+        owners.add(kind)
+        return not reused
 
     def read(name, suffix, is_receipt, record):
         candidate = relative_file(path.parent, name, suffix)
-        key = name.casefold()
-        require(key not in used_paths, "reused input path")
+        kind = record["distribution"]
+        require(claim(path_claims, name.casefold(), kind, "reused input path"), "reused input path")
         size, digest, stamp, raw = measure(candidate, MAX_JSON if is_receipt else MAX_ARTIFACT, is_receipt)
-        identity = stamp[:2]
-        require(identity not in used_ids, "reused physical input file")
-        if not is_receipt:
-            require(digest not in used_artifact_digests, "reused artifact bytes")
-            used_artifact_digests.add(digest)
-        used_paths.add(key)
-        used_ids.add(identity)
-        observations.append(_InputObservation(record["distribution"], name, suffix, stamp, digest, is_receipt))
+        distinct_file = claim(file_claims, stamp[:2], kind, "reused physical input file")
+        # A later independent copy must not escape just because this measured
+        # artifact first collided with a receipt inode.
+        distinct_bytes = is_receipt or claim(artifact_claims, digest, kind, "reused artifact bytes")
+        require(distinct_file, "reused physical input file")
+        require(distinct_bytes, "reused artifact bytes")
+        observations.append(_InputObservation(kind, name, suffix, stamp, digest, is_receipt))
         return candidate, size, digest, raw
 
     entries = []
@@ -262,6 +275,12 @@ def _inventory_with_observations(plan_path, *, rehash_small_inputs=False, rehash
     # returning. Collection does that once after reading its lane reports.
     witness = _InventoryWitness(plan_path, path, plan_stamp, plan_digest, tuple(observations))
     entries_by_kind = {record["distribution"]: record for record in entries}
+    for kind, reasons in collisions.items():
+        record = entries_by_kind[kind]
+        record["receiptBinding"] = UNVERIFIED
+        for reason in reasons:
+            if reason not in record["blockers"]:
+                record["blockers"].append(reason)
     changed = _reobserve_inventory(witness, entries_by_kind, stage="inventory",
                                    rehash_small_inputs=rehash_small_inputs, rehash_artifacts=rehash_artifacts)
     for kind, changes in changed.items():
