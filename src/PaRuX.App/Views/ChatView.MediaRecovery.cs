@@ -16,15 +16,7 @@ namespace PaRuX.Views
             var progress = new TextBlock { TextWrapping = TextWrapping.Wrap, Opacity = 0.8 };
             AutomationProperties.SetAutomationId(progress, "Chat_Media_Progress");
 
-            var cancel = new Button { Content = T("Cancel", "Annulla"), Padding = new Thickness(12, 4, 12, 4), HorizontalAlignment = HorizontalAlignment.Left };
-            AutomationProperties.SetAutomationId(cancel, "Chat_Media_Cancel_Button");
-            cancel.Click += (s, e) =>
-            {
-                if (ChatSession.Current.IsMediaReattached(message)) ChatSession.Current.CancelMediaJob(message);
-                else ChatSession.Current.Cancel(forgetStoryResume: true);
-                cancel.IsEnabled = false;
-            };
-
+            var cancel = BuildInlineMediaCancel(visuals, null);
             var cancelled = new TextBlock { TextWrapping = TextWrapping.Wrap, Opacity = 0.8 };
             AutomationProperties.SetAutomationId(cancelled, "Chat_Media_Cancelled_Text");
 
@@ -48,6 +40,26 @@ namespace PaRuX.Views
             return panel;
         }
 
+        private Button BuildInlineMediaCancel(MessageVisuals visuals, ChatSession.InlineMediaCancellation? reviewed)
+        {
+            var button = new Button
+            {
+                Content = T("Cancel", "Annulla"), Padding = new Thickness(12, 4, 12, 4),
+                HorizontalAlignment = HorizontalAlignment.Left, IsEnabled = reviewed != null, Tag = reviewed
+            };
+            AutomationProperties.SetAutomationId(button, "Chat_Media_Cancel_Button");
+            if (reviewed == null) return button;
+            ComposerAttachmentVisit? visit = _boundAttachmentVisit;
+            button.Click += (s, e) =>
+            {
+                if (!IsLoaded || !button.IsLoaded || !ReferenceEquals(visuals.MediaCancel, button)
+                    || !_visuals.TryGetValue(reviewed.Reply, out var current) || !ReferenceEquals(current, visuals)
+                    || !OwnsComposerVisit(reviewed.Owner, visit)) return;
+                if (ChatSession.Current.TryCancelInlineMedia(reviewed)) button.IsEnabled = false;
+            };
+            return button;
+        }
+
         private void SyncMediaPanel(ChatMessage message, MessageVisuals visuals)
         {
             if (visuals.MediaPanel == null || visuals.MediaProgress == null || visuals.MediaCancelled == null
@@ -55,8 +67,24 @@ namespace PaRuX.Views
             ChatMediaPresentation p = ChatMediaJobReconciler.Present(message);
             visuals.MediaProgress.Text = p.ProgressText ?? string.Empty;
             visuals.MediaProgress.Visibility = p.ShowProgress ? Visibility.Visible : Visibility.Collapsed;
+            var owner = ChatSession.Current.Conversation;
+            var reviewed = p.ShowProgress ? ChatSession.Current.CaptureInlineMediaCancellation(owner, message) : null;
+            // A queued click on the previous button must not inherit a new job binding.
+            bool sameBinding = ReferenceEquals(visuals.MediaCancel.Tag, reviewed)
+                || (reviewed is { Reattached: true } && Equals(visuals.MediaCancel.Tag, reviewed));
+            if (!sameBinding
+                && visuals.MediaPanel is StackPanel panel)
+            {
+                int index = panel.Children.IndexOf(visuals.MediaCancel);
+                if (index >= 0)
+                {
+                    var replacement = BuildInlineMediaCancel(visuals, reviewed);
+                    panel.Children.RemoveAt(index);
+                    panel.Children.Insert(index, replacement);
+                    visuals.MediaCancel = replacement;
+                }
+            }
             visuals.MediaCancel.Visibility = p.ShowProgress ? Visibility.Visible : Visibility.Collapsed;
-            if (p.ShowProgress) visuals.MediaCancel.IsEnabled = true;
             bool newPinnedEditRequired = p.ShowRetry && ChatCharacterReferencePolicy.HasPinnedImageEditBinding(
                 ChatSession.Current.Conversation, message);
             string? detail = p.CancelledText;

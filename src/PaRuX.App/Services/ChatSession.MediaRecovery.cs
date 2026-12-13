@@ -15,21 +15,31 @@ namespace PaRuX.Services
     {
         private readonly Dictionary<ChatMessage, CancellationTokenSource> _mediaAttached = new();
         private readonly object _mediaGate = new();
+        internal sealed record InlineMediaCancellation(
+            Conversation Owner, ChatMessage Reply, CancellationTokenSource Source, bool Reattached);
+        private InlineMediaCancellation? _trackedInlineMedia;
+
         private ChatMessage? _retryingMediaReply;
 
         private async Task<MediaAsset> RunTrackedMediaJobAsync(ChatMessage reply, string kind, bool chainVideoPending,
             MediaJobRequest request, IProgress<MediaJobStatus> progress, CancellationToken ct, Action? verifyBeforeCreate = null,
             Action<string>? captureJobId = null)
         {
-            ChatMediaJobReconciler.BeginStep(reply, kind, chainVideoPending);
-            Persist();
-            var tracked = new Progress<MediaJobStatus>(job =>
-            {
-                ChatMediaJobReconciler.ReportProgress(reply, job);
-                progress.Report(job);
-            });
+            Conversation owner = Conversation;
+            CancellationTokenSource? source = _cts;
+            var binding = source != null && source.Token == ct
+                && owner.Messages.Any(m => ReferenceEquals(m, reply))
+                ? new InlineMediaCancellation(owner, reply, source, Reattached: false) : null;
+            if (binding != null) Volatile.Write(ref _trackedInlineMedia, binding);
             try
             {
+                ChatMediaJobReconciler.BeginStep(reply, kind, chainVideoPending);
+                Persist();
+                var tracked = new Progress<MediaJobStatus>(job =>
+                {
+                    ChatMediaJobReconciler.ReportProgress(reply, job);
+                    progress.Report(job);
+                });
                 return await MediaJobClient.Current.RunAsync(request, tracked, ct, id =>
                 {
                     captureJobId?.Invoke(id);
@@ -41,7 +51,11 @@ namespace PaRuX.Services
                 && string.IsNullOrEmpty(reply.MediaJobId))
             {
                 throw new LocalAiException(T("The local engine could not start this video. Check that the scene and video have the same aspect ratio and that the selected model supports image-to-video. ",
-                    "Il motore locale non ha potuto avviare il video. Controlla che scena e video abbiano le stesse proporzioni e che il modello selezionato supporti la generazione da immagine. ") + ex.Message);
+                    "Il motore locale non ha potuto avviare questo video. Controlla che scena e video abbiano le stesse proporzioni e che il modello selezionato supporti la generazione da immagine. ") + ex.Message);
+            }
+            finally
+            {
+                if (binding != null) Interlocked.CompareExchange(ref _trackedInlineMedia, null, binding);
             }
         }
 
@@ -293,17 +307,28 @@ namespace PaRuX.Services
             if (pinnedInterrupted) PersistConversation(owner, localCheckpoint: false);
         }
 
-        public bool IsMediaReattached(ChatMessage m)
+        internal InlineMediaCancellation? CaptureInlineMediaCancellation(Conversation owner, ChatMessage reply)
         {
-            lock (_mediaGate) return _mediaAttached.ContainsKey(m);
+            if (!ReferenceEquals(owner, Conversation) || !owner.Messages.Any(m => ReferenceEquals(m, reply))
+                || !ChatMediaJobReconciler.Present(reply).ShowProgress) return null;
+            lock (_mediaGate)
+                if (_mediaAttached.TryGetValue(reply, out var attached))
+                    return !attached.IsCancellationRequested ? new(owner, reply, attached, Reattached: true) : null;
+            var active = Volatile.Read(ref _trackedInlineMedia);
+            return active != null && ReferenceEquals(active.Owner, owner) && ReferenceEquals(active.Reply, reply)
+                && ReferenceEquals(active.Source, _cts) && !active.Source.IsCancellationRequested ? active : null;
         }
 
-        /// <summary>Cancels the server job a re-attached reply is following.</summary>
-        public void CancelMediaJob(ChatMessage m)
+        internal bool TryCancelInlineMedia(InlineMediaCancellation reviewed)
         {
-            CancellationTokenSource? cts;
-            lock (_mediaGate) _mediaAttached.TryGetValue(m, out cts);
-            if (cts != null) { try { cts.Cancel(); } catch { } }
+            var current = CaptureInlineMediaCancellation(reviewed.Owner, reviewed.Reply);
+            if (current is null || current.Reattached != reviewed.Reattached
+                || !ReferenceEquals(current.Source, reviewed.Source)
+                || (!reviewed.Reattached && !ReferenceEquals(current, reviewed))) return false;
+            // Do not call global Cancel: it can stop a different turn or clear a story resume.
+            try { reviewed.Source.Cancel(); return true; }
+            catch (ObjectDisposedException) { return false; }
+            catch (AggregateException) { return reviewed.Source.IsCancellationRequested; }
         }
 
         private async Task ReattachAsync(Conversation owner, ChatMessage m, CancellationTokenSource cts)
