@@ -60,7 +60,7 @@ internal sealed class MediaSearchCacheEntry
 
 internal sealed class MediaDiscoveryCatalog
 {
-    internal const int CurrentAccessProofVersion = 4;
+    internal const int CurrentAccessProofVersion = 5;
     public int SchemaVersion { get; set; } = 1;
     public int AccessProofVersion { get; set; }
     internal bool HasCurrentAccessProof => AccessProofVersion == CurrentAccessProofVersion;

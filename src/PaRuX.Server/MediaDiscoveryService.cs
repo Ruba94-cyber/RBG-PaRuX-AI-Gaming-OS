@@ -633,9 +633,7 @@ internal sealed class MediaDiscoveryService
         reviewed = Array.Empty<MediaDiscoveredCandidate>();
         if (guidedCutout)
         {
-            if (catalog.ReviewedCutout is not { } saved || saved.Revision != repo.Sha
-                || !CutoutDiscoveryOffer.IsSupportedSource(repo.Id, repo.Sha, saved.Path, saved.SizeBytes,
-                    saved.Sha256, repo.License)) return false;
+            if (catalog.ReviewedCutout is not { } saved || !CutoutDiscoveryOffer.CanReuse(saved, repo)) return false;
             reviewed = new[] { saved };
             return true;
         }
