@@ -21,6 +21,7 @@ internal static class ChatCharacterReferencePolicy
     private const string NumberedAttachmentPinPrefix = "attached-reference:";
     internal const string PinSet = "pin-set";
     internal const string UseSetReference = "use-set-reference";
+    internal const string ShowReferences = "show-references";
     internal const int MaximumReferenceSetCount = 3;
     internal const string Clear = "clear";
     internal const string Edit = "edit";
@@ -74,6 +75,7 @@ internal static class ChatCharacterReferencePolicy
     internal static (string? Action, string Prompt) Parse(string? text, RouteKind ordinaryRoute, bool hasPin = false)
     {
         string trimmed = text?.Trim() ?? string.Empty;
+        if (IsReferenceReview(trimmed)) return (ShowReferences, string.Empty);
         const string command = "/character";
         if (trimmed.Equals(command, StringComparison.OrdinalIgnoreCase))
             return (Notice, string.Empty);
@@ -187,6 +189,16 @@ internal static class ChatCharacterReferencePolicy
         if (length is < 1 or > 10 || !TryAttachmentIndex(text.AsSpan(start, length), out int number))
             return NumberedAttachmentPinPrefix + "invalid";
         return FormattableString.Invariant($"{NumberedAttachmentPinPrefix}{number}");
+    }
+
+    internal static bool IsReferenceReview(string? text)
+    {
+        text = text?.Trim();
+        if (text is null || text.Length > 96) return false;
+        if (text.EndsWith('.')) text = text[..^1].TrimEnd();
+        return text.Equals("show character references", StringComparison.OrdinalIgnoreCase)
+            || text.Equals("mostra i riferimenti del personaggio", StringComparison.OrdinalIgnoreCase)
+            || text.Equals("/character show references", StringComparison.OrdinalIgnoreCase);
     }
 
     private static (string Action, string Prompt)? ParseReferenceSetTurn(string text)
@@ -2246,6 +2258,35 @@ internal static class ChatCharacterReferencePolicy
             selected.Add(image);
         }
         return selected;
+    }
+
+    internal sealed record ReferenceReviewRow(int Number, string? DisplayName, bool Active);
+    internal sealed record ReferenceReview(bool HasPin, IReadOnlyList<ReferenceReviewRow> Rows);
+
+    // Saved metadata only. Never return paths, digests, attachments, or a switch grant.
+    internal static ReferenceReview ReadReferenceReview(Conversation chat, long limit)
+    {
+        if (chat.IsIncognito || LastPin(chat) is not { } pin) return new(false, []);
+        if (!IsDigest(pin.CharacterReferenceDigest) || pin.Attachments is not { Count: >= 1 and <= MaximumReferenceSetCount } images)
+            return new(true, []);
+        bool set = pin.CharacterReferenceDigests is not null || pin.CharacterReferenceIndex is not null;
+        if (set ? !HasValidReferenceSet(pin) : images.Count != 1) return new(true, []);
+        int active = set ? pin.CharacterReferenceIndex!.Value : 1;
+        var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        var rows = new List<ReferenceReviewRow>(images.Count);
+        for (int i = 0; i < images.Count; i++)
+        {
+            if (SingleImage([images[i]], limit) is not { } image || string.IsNullOrWhiteSpace(image.Id)
+                || !paths.Add(image.LocalPath) || !ids.Add(image.Id))
+                return new(true, []);
+            string? name = image.FileName;
+            if (name is not { Length: > 0 and <= 96 } || string.IsNullOrWhiteSpace(name)
+                || name.Any(ch => !char.IsLetterOrDigit(ch) && ch is not (' ' or '.' or '-' or '_' or '(' or ')')))
+                name = null;
+            rows.Add(new(i + 1, name, i + 1 == active));
+        }
+        return new(true, rows);
     }
 
     internal static ChatMessage? CurrentReferenceSet(Conversation chat) =>

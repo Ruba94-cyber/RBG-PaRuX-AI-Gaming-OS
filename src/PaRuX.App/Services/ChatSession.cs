@@ -442,6 +442,12 @@ namespace PaRuX.Services
             bool hasAttachments = attachments != null && attachments.Count > 0;
             if (string.IsNullOrWhiteSpace(text) && !hasAttachments) return Task.CompletedTask;
 
+            if (ChatCharacterReferencePolicy.IsReferenceReview(text))
+            {
+                ReviewCharacterReferences(hasAttachments || !string.IsNullOrEmpty(oneShotSkillId));
+                return Task.CompletedTask;
+            }
+
             if (Conversation.IsIncognito && (hasAttachments || !string.IsNullOrEmpty(oneShotSkillId)
                 || RouterService.Classify(text) is not (RouteKind.ChatFast or RouteKind.ChatNormal or RouteKind.DeepReasoning)))
             {
@@ -2185,6 +2191,40 @@ namespace PaRuX.Services
             RecordCharacterReferenceSet(marker.Attachments, marker.CharacterReferenceDigests!, index);
         }
 
+        private void ReviewCharacterReferences(bool incompatibleInput)
+        {
+            if (Conversation.IsIncognito || incompatibleInput)
+            {
+                RecordCharacterNotice(T("Review references in their saved chat without attachments or a one-time skill.",
+                    "Rivedi i riferimenti nella loro chat salvata, senza allegati o skill per questo invio."), error: true);
+                return;
+            }
+
+            var review = ChatCharacterReferencePolicy.ReadReferenceReview(Conversation, CharacterImageLimit);
+            if (!review.HasPin || review.Rows.Count == 0)
+            {
+                RecordCharacterNotice(!review.HasPin
+                    ? T("This chat has no pinned character reference.", "In questa chat non c’è un riferimento fissato per il personaggio.")
+                    : T("The saved character reference could not be confirmed. No reference was changed.",
+                        "Non è stato possibile confermare il riferimento salvato. Nessun riferimento è cambiato."), error: true);
+                return;
+            }
+
+            var lines = new List<string>
+            {
+                T("Character references in this chat (saved selection; image files not checked).",
+                    "Riferimenti del personaggio in questa chat (selezione salvata; file immagine non controllati).")
+            };
+            foreach (var row in review.Rows)
+            {
+                string name = row.DisplayName is string display ? "`" + display + "`"
+                    : T("Image without a display name", "Immagine senza nome visualizzabile");
+                lines.Add(FormattableString.Invariant($"{row.Number}. {name}")
+                    + (row.Active ? T(" (active)", " (attivo)") : string.Empty));
+            }
+            RecordCharacterNotice(string.Join("\n", lines));
+        }
+
         private void RecordCharacterReferenceSet(IReadOnlyList<ChatAttachment> images, IReadOnlyList<string> digests, int index)
         {
             var marker = new ChatMessage
@@ -2197,15 +2237,15 @@ namespace PaRuX.Services
             Conversation.Messages.Add(marker);
             MessageAdded?.Invoke(marker);
             RecordCharacterNotice(T(
-                FormattableString.Invariant($"Saved {images.Count} references for this chat. Reference {index} is active; PaRuX uses one image at a time. To switch before creating a storyboard, say Use character reference 2."),
-                FormattableString.Invariant($"Salvati {images.Count} riferimenti per questa chat. Il riferimento {index} è attivo: PaRuX usa un’immagine alla volta. Per cambiarlo prima di creare uno storyboard, scrivi Usa il riferimento 2 del personaggio.")));
+                FormattableString.Invariant($"Saved {images.Count} references for this chat. Reference {index} is active; PaRuX uses one image at a time. Say Show character references to review the saved order, or Use character reference 2 to switch before creating a storyboard."),
+                FormattableString.Invariant($"Salvati {images.Count} riferimenti per questa chat. Il riferimento {index} è attivo: PaRuX usa un’immagine alla volta. Scrivi Mostra i riferimenti del personaggio per rivedere l’ordine salvato o Usa il riferimento 2 del personaggio per cambiarlo prima di creare uno storyboard.")));
         }
 
         private void RecordCharacterPin(ChatAttachment image, string digest)
         {
             AddCharacterMessage("user", ChatCharacterReferencePolicy.Pin, "/character pin", image, digest);
-            RecordCharacterNotice(T("Character reference pinned for this chat. Use /character followed by a new scene, or ask to draw the same character. For an exact pinned edit, say Edit the pinned character reference: followed by the change. To animate the scene, use /character video followed by the movement. To animate the pinned image itself, say Animate the pinned character reference: followed by the movement. Use /character clear to remove it.",
-                "Riferimento fissato per questa chat. Usa /character seguito da una nuova scena, oppure chiedi di disegnare lo stesso personaggio. Per una modifica da questo riferimento esatto, scrivi Modifica il riferimento fissato del personaggio: seguito dalla modifica. Per animare la scena, usa /character video seguito dal movimento. Per animare direttamente l’immagine fissata, scrivi Anima il riferimento fissato del personaggio: seguito dal movimento. Per rimuoverlo, usa /character clear."));
+            RecordCharacterNotice(T("Character reference pinned for this chat. Use /character followed by a new scene, or ask to draw the same character. For an exact pinned edit, say Edit the pinned character reference: followed by the change. To animate the scene, use /character video followed by the movement. To animate the pinned image itself, say Animate the pinned character reference: followed by the movement. Say Show character references to review it or use /character clear to remove it.",
+                "Riferimento fissato per questa chat. Usa /character seguito da una nuova scena, oppure chiedi di disegnare lo stesso personaggio. Per una modifica da questo riferimento esatto, scrivi Modifica il riferimento fissato del personaggio: seguito dalla modifica. Per animare la scena, usa /character video seguito dal movimento. Per animare direttamente l’immagine fissata, scrivi Anima il riferimento fissato del personaggio: seguito dal movimento. Scrivi Mostra i riferimenti del personaggio per rivederlo o usa /character clear per rimuoverlo."));
         }
 
         private void RecordCharacterNotice(string text, bool error = false)
