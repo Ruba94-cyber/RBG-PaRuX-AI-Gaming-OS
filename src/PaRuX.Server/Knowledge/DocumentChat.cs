@@ -199,19 +199,25 @@ public static class DocumentChatPlanner
         return text.Length > limit ? text[..limit] + "…" : text;
     }
 
-    private static bool ContainsWholeExactTerm(string text, string term)
+    private static bool ContainsWholeExactTerm(string text, string term) =>
+        FindWholeExactTerm(text, term, 0, text.Length) >= 0;
+
+    private static int FindWholeExactTerm(string text, string term, int start, int endExclusive)
     {
-        if (string.IsNullOrEmpty(term)) return false;
-        int index = 0;
-        while ((index = text.IndexOf(term, index, StringComparison.OrdinalIgnoreCase)) >= 0)
+        if (string.IsNullOrEmpty(term)) return -1;
+        int index = start;
+        while (index <= endExclusive - term.Length
+            && (index = text.IndexOf(term, index, endExclusive - index, StringComparison.OrdinalIgnoreCase)) >= 0)
         {
             int end = index + term.Length;
+            // Do not mistake clipping an identifier prefix/suffix for a source boundary.
             bool leftBoundary = index == 0 || !IsExactIdentifierChar(text[index - 1]);
-            bool rightBoundary = end == text.Length || !IsExactIdentifierChar(text[end]);
-            if (leftBoundary && rightBoundary) return true;
+            bool rightBoundary = end == text.Length || !IsExactIdentifierChar(text[end])
+                || (text[end] == '.' && (end + 1 == text.Length || !IsExactIdentifierChar(text[end + 1])));
+            if (leftBoundary && rightBoundary) return index;
             index++;
         }
-        return false;
+        return -1;
     }
 
     private static bool IsExactIdentifierChar(char ch) =>
@@ -287,18 +293,113 @@ public static class DocumentChatPlanner
         if (!IsSufficient(query, hits))
             return new(DocumentChatKind.NotEnoughInformation, NotEnoughInformationText, Array.Empty<string>(), Array.Empty<KnowledgeHit>());
         hits = hits.Where(IsSourceEvidence).ToList();
-        var citations = hits.Select(EvidenceCitation).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        bool lookup = KnowledgeIndex.ExactTerms(query).Count > 0 && hits.Any(h => h.Match == "exact") && !NeedsReasoning(query) && IsPureLookup(query);
-        if (!lookup) return new(DocumentChatKind.NeedsModel, string.Empty, citations, hits);
+        IReadOnlyList<string> terms = KnowledgeIndex.ExactTerms(query);
+        bool lookup = terms.Count > 0 && hits.Any(h => h.Match == "exact") && !NeedsReasoning(query) && IsPureLookup(query);
+        if (!lookup)
+            return new(DocumentChatKind.NeedsModel, string.Empty,
+                hits.Select(EvidenceCitation).Distinct(StringComparer.OrdinalIgnoreCase).ToList(), hits);
 
-        var sb = new StringBuilder("Found in the selected documents (no language model was needed):\n");
-        IReadOnlyList<string> lookupTerms = KnowledgeIndex.ExactTerms(query);
-        foreach (KnowledgeHit h in hits.Where(h => h.Match == "exact").Take(3))
+        return PlanExactLookup(hits, terms);
+    }
+
+    private const int MaximumEvidenceSnippet = 400;
+    private const int MaximumDisplayedExcerpts = 3;
+    private const int MaximumLookupTerms = 16;
+    private sealed record ExactExcerpt(KnowledgeHit Hit, int Start, int End, bool PrefixClipped, bool SuffixClipped, uint Covered);
+
+    private static DocumentChatPlan PlanExactLookup(IReadOnlyList<KnowledgeHit> hits, IReadOnlyList<string> terms)
+    {
+        DocumentChatPlan Unquotable() => new(DocumentChatKind.NotEnoughInformation,
+            "The available indexed excerpts could not show every requested identifier within the answer limit. "
+            + "Try one identifier at a time. No current file was checked.",
+            Array.Empty<string>(), Array.Empty<KnowledgeHit>());
+        if (terms.Count is < 1 or > MaximumLookupTerms
+            || terms.Any(term => term.Length is < 1 or > MaximumEvidenceSnippet || term.IndexOfAny(['\r', '\n']) >= 0))
+            return Unquotable();
+
+        var candidates = new List<ExactExcerpt>();
+        foreach (var hit in hits.Where(hit => hit.Match == "exact").Distinct().Take(32))
         {
-            string snippet = ExactSnippet(h.Text, lookupTerms);
-            sb.Append("\n- [").Append(EvidenceCitation(h)).Append("] ").Append(snippet.Replace("\r", " ").Replace("\n", " "));
+            string text = hit.Text;
+            var ranges = new HashSet<(int Start, int End)>();
+            void AddWindow(int at, int after)
+            {
+                int lineStart = at == 0 ? 0 : text.LastIndexOf('\n', at - 1) + 1;
+                int lineEnd = text.IndexOf('\n', after);
+                if (lineEnd < 0) lineEnd = text.Length;
+                int start = lineStart, end = lineEnd;
+                if (end - start > MaximumEvidenceSnippet)
+                {
+                    // Reserve space for both ellipses and prefer text after the identifier.
+                    const int width = MaximumEvidenceSnippet - 2;
+                    if (after - at > width) return;
+                    start = Math.Clamp(at - 90, Math.Max(lineStart, after - width), Math.Min(at, lineEnd - width));
+                    end = start + width;
+                    if (start < at && char.IsLowSurrogate(text[start])) start++;
+                    if (end > after && char.IsHighSurrogate(text[end - 1])) end--;
+                }
+                if (!ranges.Add((start, end))) return;
+                uint covered = 0;
+                for (int i = 0; i < terms.Count; i++)
+                    if (FindWholeExactTerm(text, terms[i], start, end) >= 0) covered |= 1U << i;
+                if (covered != 0) candidates.Add(new(hit, start, end, start > lineStart, end < lineEnd, covered));
+            }
+
+            foreach (string term in terms)
+            {
+                int from = 0;
+                // Keep a few distinct rows for the same identifier, including conflicts
+                // within a single table passage, without expanding repeated text without bound.
+                for (int occurrence = 0; occurrence < 4; occurrence++)
+                {
+                    int at = FindWholeExactTerm(text, term, from, text.Length);
+                    if (at < 0) break;
+                    int after = at + term.Length;
+                    AddWindow(at, after);
+                    from = after;
+                }
+            }
         }
-        return new(DocumentChatKind.Deterministic, sb.ToString(), citations, hits);
+
+        uint remaining = (1U << terms.Count) - 1;
+        var selected = new List<ExactExcerpt>(MaximumDisplayedExcerpts);
+        while (remaining != 0 && selected.Count < MaximumDisplayedExcerpts)
+        {
+            var next = candidates.Where(row => (row.Covered & remaining) != 0)
+                .MaxBy(row => System.Numerics.BitOperations.PopCount(row.Covered & remaining));
+            if (next is null) break;
+            selected.Add(next);
+            remaining &= ~next.Covered;
+        }
+        if (remaining != 0) return Unquotable();
+
+        // Keep independently quoted alternatives (including a previous version) when there
+        // is room, but never let repeated matches crowd out another requested identifier.
+        foreach (var candidate in candidates)
+        {
+            if (selected.Count == MaximumDisplayedExcerpts) break;
+            if (!selected.Any(row => ReferenceEquals(row.Hit, candidate.Hit))) selected.Add(candidate);
+        }
+        foreach (var candidate in candidates)
+        {
+            if (selected.Count == MaximumDisplayedExcerpts) break;
+            if (!selected.Any(row => ReferenceEquals(row.Hit, candidate.Hit)
+                    && candidate.Start < row.End && candidate.End > row.Start))
+                selected.Add(candidate);
+        }
+
+        var sb = new StringBuilder("Found in the selected indexed excerpts (no language model or live file check was used):\n");
+        foreach (var row in selected)
+        {
+            string snippet = row.Hit.Text[row.Start..row.End].Trim().Replace('\r', ' ').Replace('\n', ' ');
+            sb.Append("\n- [").Append(EvidenceCitation(row.Hit)).Append("] ");
+            if (row.PrefixClipped) sb.Append('…');
+            sb.Append(snippet);
+            if (row.SuffixClipped) sb.Append('…');
+        }
+        var shown = selected.Select(row => row.Hit).Distinct().ToList();
+        return new(DocumentChatKind.Deterministic, sb.ToString(),
+            shown.Select(EvidenceCitation).Distinct(StringComparer.OrdinalIgnoreCase).ToList(), shown);
     }
 
     /// <summary>Searches the chosen sources (all enabled sources when none are chosen) and plans the answer.</summary>
