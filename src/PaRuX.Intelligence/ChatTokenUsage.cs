@@ -24,7 +24,8 @@ public sealed record ChatTokenUsage
         || CompletionTokensPerSecond != null || PromptTokensPerSecond != null;
 }
 
-internal readonly record struct ExplicitUsageSnapshot(bool Invalid, int? Prompt, int? Completion, int? Total, bool CacheInvalid = false, int? ExplicitCache = null, int? TimingCache = null)
+internal readonly record struct ExplicitUsageSnapshot(bool Invalid, int? Prompt, int? Completion, int? Total,
+    bool CacheInvalid = false, int? ExplicitCache = null, int? TimingCache = null, bool TimingPromptWithoutCache = false)
 {
     internal bool HasCounts => Prompt.HasValue || Completion.HasValue || Total.HasValue;
 }
@@ -95,6 +96,7 @@ public static class ChatTokenUsageParser
         if (!timingsUsable) cacheInvalid = true;
 
         int? timingsPrompt = null, timingsCompletion = null, cached = null;
+        bool timingPromptWithoutCache = false;
         double? genSpeed = null, promptSpeed = null;
         if (timingsUsable && timings.ValueKind == JsonValueKind.Object)
         {
@@ -110,13 +112,17 @@ public static class ChatTokenUsageParser
                 cacheInvalid = true; // An invalid present counter is not an omitted cache prefix.
             // llama.cpp reports only the freshly evaluated prompt tokens in prompt_n; the cached prefix is separate.
             if (!cacheInvalid && promptN is int p && (long)p + (cached ?? 0) <= int.MaxValue)
+            {
                 timingsPrompt = p + (cached ?? 0);
+                timingPromptWithoutCache = !timings.TryGetProperty("cache_n", out _);
+            }
             timingsCompletion = ReadCount(timings, "predicted_n");
             genSpeed = ReadRate(timings, "predicted_per_second");
             promptSpeed = ReadRate(timings, "prompt_per_second");
         }
 
-        reported = reported with { CacheInvalid = cacheInvalid, ExplicitCache = explicitCache, TimingCache = cached };
+        reported = reported with { CacheInvalid = cacheInvalid, ExplicitCache = explicitCache,
+            TimingCache = cached, TimingPromptWithoutCache = timingPromptWithoutCache };
         var result = new ChatTokenUsage
         {
             PromptTokens = usagePrompt ?? timingsPrompt,

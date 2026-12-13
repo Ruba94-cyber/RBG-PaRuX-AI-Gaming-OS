@@ -23,6 +23,7 @@ public sealed class ChatReplyStreamReader(TextReader source)
     private int? _reportedCacheCount;
     private int? _observedTimingCache;
     private bool _timingCacheConflict;
+    private bool _timingPromptWithoutCache;
     private bool _hasExplicitCache;
     private bool _reportedCacheConflict;
     private bool _usageContradiction;
@@ -36,10 +37,16 @@ public sealed class ChatReplyStreamReader(TextReader source)
             if (!_terminated || _failed || _usageContradiction || _pendingUsage == null) return null;
             if (!_reportedUsage.HasCounts)
             {
-                if (!_reportedCacheConflict) return _pendingUsage;
-                // An earlier timing-derived prompt depends on a valid cache
-                // prefix too. Preserve independent output counts and timings.
-                var remaining = _pendingUsage with { PromptTokens = null, CachedPromptTokens = null };
+                // A timing-derived prompt needs a coherent prefix. A positive
+                // cache reported on another frame cannot certify the assumed zero
+                // prefix, and a cache without a prompt does not certify its subset.
+                bool promptUnconfirmed = _reportedCacheConflict || (_timingPromptWithoutCache && _observedTimingCache > 0);
+                if (!promptUnconfirmed && _pendingUsage.PromptTokens is not null) return _pendingUsage;
+                var remaining = _pendingUsage with
+                {
+                    PromptTokens = promptUnconfirmed ? null : _pendingUsage.PromptTokens,
+                    CachedPromptTokens = null
+                };
                 return remaining.HasAnyData ? remaining : null;
             }
             // Do not fill missing explicit provider counts with another
@@ -99,6 +106,7 @@ public sealed class ChatReplyStreamReader(TextReader source)
         _reportedCacheCount = null;
         _observedTimingCache = null;
         _timingCacheConflict = false;
+        _timingPromptWithoutCache = false;
         _hasExplicitCache = false;
         _reportedCacheConflict = false;
         _usageContradiction = false;
@@ -124,11 +132,12 @@ public sealed class ChatReplyStreamReader(TextReader source)
 
         _reportedUsage = new(false, prompt, completion, total);
         _timingCacheConflict |= Conflicts(_observedTimingCache, reported.TimingCache);
+        _timingPromptWithoutCache |= reported.TimingPromptWithoutCache;
         _observedTimingCache ??= reported.TimingCache;
         _hasExplicitCache |= reported.ExplicitCache.HasValue;
         int? explicitOrBoundCache = reported.ExplicitCache ?? _reportedCacheCount;
-        if (reported.CacheInvalid || (_hasExplicitCache
-            && (_timingCacheConflict || Conflicts(_observedTimingCache, explicitOrBoundCache))))
+        if (reported.CacheInvalid || _timingCacheConflict
+            || (_hasExplicitCache && Conflicts(_observedTimingCache, explicitOrBoundCache)))
         {
             _reportedCacheCount = null;
             _reportedCacheConflict = true;
