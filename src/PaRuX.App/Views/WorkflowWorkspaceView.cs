@@ -33,7 +33,7 @@ namespace PaRuX.Views
         private readonly ProgressBar _busy = new ProgressBar { IsIndeterminate = true, Visibility = Visibility.Collapsed };
         private readonly StackPanel _families = new StackPanel { Spacing = 12 };
         private List<WorkflowDto> _snapshot = new();
-        private GoalDraftRevisionConsent? _draftRevisionReview;
+        private Action? _retireDraftRevision;
 
         public WorkflowWorkspaceView()
         {
@@ -839,20 +839,22 @@ namespace PaRuX.Views
                 if (confirm.IsChecked == true) confirm.IsChecked = false;
                 prompt.IsPrimaryButtonEnabled = false;
             }
-            _draftRevisionReview?.Retire();
-            _draftRevisionReview = consent;
+            using var lifetime = new CancellationTokenSource();
             void InvalidateView()
             {
-                if (ReferenceEquals(_draftRevisionReview, consent)) _draftRevisionReview = null;
+                if (lifetime.IsCancellationRequested) return;
+                lifetime.Cancel();
                 RetireApproval();
             }
+            _retireDraftRevision?.Invoke();
+            _retireDraftRevision = InvalidateView;
             RoutedEventHandler unloaded = (_, _) => InvalidateView();
             Unloaded += unloaded;
             long visibilityCallback = RegisterPropertyChangedCallback(VisibilityProperty, (_, _) =>
             {
                 if (Visibility != Visibility.Visible) InvalidateView();
             });
-            bool IsCurrentReview() => ReferenceEquals(_draftRevisionReview, consent)
+            bool IsCurrentReview() => !lifetime.IsCancellationRequested
                 && IsLoaded && Visibility == Visibility.Visible && ReferenceEquals(XamlRoot, reviewRoot);
             goal.TextChanged += (_, _) => RetireApproval();
             maximumIdeas.SelectionChanged += (_, _) => RetireApproval();
@@ -864,34 +866,33 @@ namespace PaRuX.Views
                 else prompt.IsPrimaryButtonEnabled = true;
             };
             confirm.Unchecked += (_, _) => RetireApproval();
-            GoalDraftRevisionConsent.Recipe? exactRecipe = null;
+            bool submitted = false;
             try
             {
-                if (await prompt.ShowAsync() == ContentDialogResult.Primary && IsCurrentReview() && confirm.IsChecked == true)
-                    exactRecipe = consent.GetExactApproval(goal.Text, IdeaCount(), Format());
-            }
-            finally
-            {
-                Unloaded -= unloaded;
-                UnregisterPropertyChangedCallback(VisibilityProperty, visibilityCallback);
-                if (ReferenceEquals(_draftRevisionReview, consent)) _draftRevisionReview = null;
+                if (await prompt.ShowAsync() != ContentDialogResult.Primary || !IsCurrentReview() || confirm.IsChecked != true)
+                    return;
+                var exactRecipe = consent.GetExactApproval(goal.Text, IdeaCount(), Format());
                 consent.Retire();
-            }
-            if (exactRecipe is null) return;
+                if (exactRecipe is null) return;
 
-            try
-            {
-                using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+                // Retirement stops this view's wait and readbacks, not a save already accepted by Core.
+                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+                deadline.CancelAfter(TimeSpan.FromSeconds(15));
                 // No public strings are derived from the edited goal. This endpoint saves approval
                 // only: it cannot enable, share, stop, replace or run any schedule.
                 var request = new ApproveGoalResearchDraftRequest(approval.Scope, approval.IntervalMinutes,
                     ConfirmStandingScope: true, PrivateGoal: exactRecipe.PrivateGoal, MaximumIdeas: exactRecipe.MaximumIdeas,
                     ConfirmLocalDraft: true, OutputFormat: exactRecipe.OutputFormat);
+                submitted = true;
                 var saved = await WorkflowClient.Current.CreateGoalResearchDraftRevisionAsync(request, deadline.Token);
+                if (!IsCurrentReview()) return;
+                deadline.Token.ThrowIfCancellationRequested();
                 if (!IsResearchDigest(saved.Revision) || saved.Revision == approval.Revision
                     || !MatchesReviewedScope(saved, approval))
                     throw new InvalidOperationException();
                 var created = await WorkflowClient.Current.GetGoalResearchScheduleAsync(saved.Revision, deadline.Token);
+                if (!IsCurrentReview()) return;
+                deadline.Token.ThrowIfCancellationRequested();
                 if (created.Overview.Approval.Revision != saved.Revision
                     || !MatchesReviewedScope(created.Overview.Approval, approval)
                     || created.Overview.Enabled || created.Overview.Running || created.Overview.NextDueUtc != null
@@ -901,14 +902,24 @@ namespace PaRuX.Views
                     || savedRecipe.OutputFormat != request.OutputFormat)
                     throw new InvalidOperationException();
                 var grant = await WorkflowClient.Current.GetGoalResearchPhoneGrantAsync(saved.Revision, deadline.Token);
+                if (!IsCurrentReview()) return;
+                deadline.Token.ThrowIfCancellationRequested();
                 if (grant.DeviceId != null || grant.SharesDraft) throw new InvalidOperationException();
                 _status.Text = T("New inactive revision saved. Open Scheduled research to review it. Revision: ",
                     "Nuova revisione inattiva salvata. Apri Ricerche pianificate per rivederla. Revisione: ") + saved.Revision;
             }
-            catch (Exception)
+            catch (Exception) when (submitted)
             {
+                if (!IsCurrentReview()) return;
                 _status.Text = T("A new inactive revision could not be confirmed. Reopen Scheduled research to check before trying again.",
                     "Impossibile confermare una nuova revisione inattiva. Riapri Ricerche pianificate per controllare prima di riprovare.");
+            }
+            finally
+            {
+                Unloaded -= unloaded;
+                UnregisterPropertyChangedCallback(VisibilityProperty, visibilityCallback);
+                if (_retireDraftRevision == InvalidateView) _retireDraftRevision = null;
+                consent.Retire();
             }
         }
 
