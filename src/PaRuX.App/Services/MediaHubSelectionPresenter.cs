@@ -238,6 +238,45 @@ public static class MediaSelectionPresenter
             : "Automatic: " + current.CurrentFile + ".", false, "Automatic (active)");
     }
 
+    internal static string DescribeMutation(string type, string? requestedFile, string title,
+        MediaCheckpointStatus? receipt, bool italian)
+    {
+        string Text(string en, string it) => italian ? it : en;
+        string unconfirmed = Text(
+            "Model selection was not confirmed. Check the refreshed catalogue before trying again.",
+            "La selezione del modello non è stata confermata. Controlla il catalogo aggiornato prima di riprovare.");
+        if (type is not ("image" or "edit" or "video") || receipt is null || receipt.Type != type
+            || string.IsNullOrWhiteSpace(receipt.Template)
+            || receipt.RoutingMode is not ("Automatic" or "Force" or "Prefer"))
+            return unconfirmed;
+
+        if (requestedFile is null)
+        {
+            if (receipt.IsCheckpointPinned || !string.IsNullOrEmpty(receipt.PinnedFile)) return unconfirmed;
+            if (!string.IsNullOrEmpty(receipt.RoutingRefusalCode))
+                return Text("Saved pin cleared. Current routing still reports that it cannot start a job.",
+                    "Selezione salvata rimossa. L’instradamento attuale segnala ancora che non può avviare un lavoro.");
+            if (receipt.RoutingMode is "Force" or "Prefer")
+                return Text("Saved pin cleared. The capability routing rule was not changed.",
+                    "Selezione salvata rimossa. La regola di instradamento della funzione non è cambiata.");
+            return Text("Saved pin cleared. Automatic selection is restored.",
+                "Selezione salvata rimossa. La selezione automatica è stata ripristinata.");
+        }
+
+        if (string.IsNullOrWhiteSpace(requestedFile) || !receipt.IsCheckpointPinned
+            || !string.Equals(receipt.PinnedFile, requestedFile, StringComparison.OrdinalIgnoreCase))
+            return unconfirmed;
+        if (!string.IsNullOrEmpty(receipt.RoutingRefusalCode))
+            return title + Text(" was pinned, but current routing reports it cannot start a job.",
+                " è stato fissato, ma l’instradamento attuale segnala che non può avviare un lavoro.");
+        if (receipt.RoutingUsesOverride)
+            return title + Text(" was pinned. The active model is still determined by capability routing.",
+                " è stato fissato. Il modello attivo è ancora determinato dall’instradamento della funzione.");
+        return string.Equals(receipt.CurrentFile, requestedFile, StringComparison.OrdinalIgnoreCase)
+            ? title + Text(" was pinned and is the current selection.", " è stato fissato ed è la selezione attuale.")
+            : unconfirmed;
+    }
+
     private static string RouteDescription(MediaCheckpointStatus current) => current.RoutingUsesOverride
         ? $"Active: selected by {current.RoutingMode} routing." + (current.IsCheckpointPinned ? " A saved pin is shadowed by routing." : string.Empty)
         : current.IsCheckpointPinned ? "Active: you chose this model." : "Active: picked by Automatic.";

@@ -91,6 +91,7 @@ namespace PaRuX.Views
             if (_activeTab == ModelHubTab.Discover && tab != ModelHubTab.Discover) InvalidateDiscoverSpeed();
             if (_activeTab == ModelHubTab.Media && tab != ModelHubTab.Media)
             {
+                _mediaSelectionEpoch++;
                 InvalidatePendingMediaSearch();
                 InvalidateLegacyCheckpointCopy();
             }

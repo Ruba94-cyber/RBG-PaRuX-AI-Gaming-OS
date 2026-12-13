@@ -19,6 +19,7 @@ namespace PaRuX.Views
         private (string CheckpointFamilyName, List<InstalledLoraChoice> Choices)? _mediaLoras;
         private readonly StackPanel _mediaLoraList = new StackPanel { Spacing = 2, Margin = new Thickness(0, 12, 0, 0) };
         private string _mediaLane = MediaHubPresenter.Standard;
+        private long _mediaSelectionEpoch;
 
         private bool _mediaLaneInitialised;
         private string _globalMediaLane = "Standard";
@@ -170,6 +171,7 @@ namespace PaRuX.Views
                     if (!string.Equals(_mediaLane, captured, StringComparison.OrdinalIgnoreCase))
                     {
                         InvalidatePendingMediaSearch();
+                        _mediaSelectionEpoch++;
                     }
                     _mediaLane = captured;
                     RenderMediaCatalogue(current);
@@ -334,7 +336,7 @@ namespace PaRuX.Views
                 use.Click += async (_, _) =>
                 {
                     if (isSearchCurrent?.Invoke() == false) return;
-                    await UseMediaCheckpointAsync(useType, useFile, card.Title, use);
+                    await ChangeMediaCheckpointAsync(useType, useFile, card.Title, use, isSearchCurrent);
                 };
                 panel.Children.Add(use);
             }
@@ -416,40 +418,71 @@ namespace PaRuX.Views
             var automatic = new Button { Content = automaticLabel, IsEnabled = automaticEnabled };
             AutomationProperties.SetName(automatic, T("Use Automatic model for ", "Usa il modello automatico per ") + type);
             AutomationProperties.SetAutomationId(automatic, "ModelHub_Automatic_" + type);
-            automatic.Click += async (_, _) =>
-            {
-                automatic.IsEnabled = false;
-                try
-                {
-                    await MediaCheckpointsClient.Current.ResetCheckpointAsync(type, CancellationToken.None);
-                    _status.Text = T("Automatic mode restored for ", "Modalità automatica ripristinata per ") + type + ".";
-                    await RefreshAllAsync();
-                }
-                catch (Exception ex)
-                {
-                    _status.Text = T("Could not restore Automatic: ", "Impossibile ripristinare l'Automatico: ") + CustomCheckpointPresenter.ExtractServerError(ex.Message);
-                    automatic.IsEnabled = true;
-                }
-            };
+            automatic.Click += async (_, _) => await ChangeMediaCheckpointAsync(type, null, string.Empty, automatic);
             row.Children.Add(automatic);
             row.Children.Add(line);
             return row;
         }
 
-        private async Task UseMediaCheckpointAsync(string type, string fileName, string title, Button button)
+        private async Task ChangeMediaCheckpointAsync(string type, string? fileName, string title, Button button,
+            Func<bool>? cardCurrent = null)
         {
+            if (_activeTab != ModelHubTab.Media || Visibility != Visibility.Visible || !IsLoaded || _refreshBusy
+                || XamlRoot is not { } root || !button.IsLoaded || button.XamlRoot != root || !button.IsEnabled
+                || cardCurrent?.Invoke() == false) return;
+            long visit = ++_mediaSelectionEpoch;
+            string lane = _mediaLane;
+            int requestGeneration = _refreshGeneration;
+            bool retired = false;
+            RoutedEventHandler unloaded = (_, _) => retired = true;
+            Unloaded += unloaded;
+            long visibilityCallback = RegisterPropertyChangedCallback(VisibilityProperty, (_, _) =>
+            {
+                if (Visibility != Visibility.Visible) retired = true;
+            });
+            bool OwnsVisit() => !retired && visit == _mediaSelectionEpoch && lane == _mediaLane
+                && _activeTab == ModelHubTab.Media && Visibility == Visibility.Visible && IsLoaded && XamlRoot == root;
+            bool OwnsSource() => OwnsVisit() && requestGeneration == _refreshGeneration
+                && button.IsLoaded && button.XamlRoot == root && cardCurrent?.Invoke() != false;
+
             button.IsEnabled = false;
             try
             {
-                await MediaCheckpointsClient.Current.SetCheckpointAsync(type, fileName, CancellationToken.None);
-                _status.Text = title + T(" is now used for ", " ora è usato per ") + type + ".";
-                await RefreshAllAsync();
+                MediaCheckpointStatus? receipt;
+                try
+                {
+                    receipt = fileName is null
+                        ? await MediaCheckpointsClient.Current.ResetCheckpointAsync(type, CancellationToken.None)
+                        : await MediaCheckpointsClient.Current.SetCheckpointAsync(type, fileName, CancellationToken.None);
+                }
+                catch (Exception ex)
+                {
+                    if (OwnsSource())
+                        _status.Text = T("Model selection could not be confirmed. Refresh the catalogue before trying again: ",
+                            "Impossibile confermare la selezione del modello. Aggiorna il catalogo prima di riprovare: ")
+                            + CustomCheckpointPresenter.ExtractServerError(ex.Message);
+                    return;
+                }
+                if (!OwnsSource()) return;
+                string result = MediaSelectionPresenter.DescribeMutation(type, fileName, title, receipt, StartItalian);
+                Task refresh = RefreshAllAsync();
+                int expectedRefresh = _refreshGeneration;
+                try { await refresh; }
+                catch (Exception)
+                {
+                    if (OwnsVisit() && expectedRefresh == _refreshGeneration)
+                        _status.Text = result + " " + T("Catalogue refresh could not be confirmed.",
+                            "Impossibile confermare l’aggiornamento del catalogo.");
+                    return;
+                }
+                // The refresh may rebuild the card itself. It cannot authorize output
+                // after a tab/lane/view switch or after a newer action/refresh.
+                if (OwnsVisit() && expectedRefresh == _refreshGeneration) _status.Text = result;
             }
-            catch (Exception ex)
+            finally
             {
-                // The server refuses a family the workflow cannot run with a typed reason; show it as is.
-                _status.Text = T("Could not use ", "Impossibile usare ") + title + ": " + CustomCheckpointPresenter.ExtractServerError(ex.Message);
-                button.IsEnabled = true;
+                Unloaded -= unloaded;
+                UnregisterPropertyChangedCallback(VisibilityProperty, visibilityCallback);
             }
         }
 
