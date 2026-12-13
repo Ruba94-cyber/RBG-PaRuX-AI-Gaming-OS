@@ -168,7 +168,8 @@ internal static class WorkflowStepEditor
         receipt is not null && !string.Equals(receipt.Id, sourceVersionId, StringComparison.OrdinalIgnoreCase)
         && ConfirmsSavedVersion(submitted, previous: null, receipt);
 
-    internal sealed record ExpandedStepReview(string Name, string Goal, string? RequestedRole, IReadOnlyList<int> Dependencies);
+    internal sealed record ExpandedStepReview(string Name, string Goal, string? RequestedRole, IReadOnlyList<int> Dependencies,
+        int InputSubstitutions);
 
     // Literal local preview only. Core still validates executable roles and applies its
     // normal task admission and scheduling policy after an explicit run.
@@ -181,9 +182,9 @@ internal static class WorkflowStepEditor
             var step = steps[index];
             string input = WorkflowRunExpansion.NormalizeInput(runInput);
             if (!CanEncodeReviewedInput(input)) return null;
-            string expanded = WorkflowRunExpansion.ExpandGoal(step.Goal, input).Trim();
+            string expanded = WorkflowRunExpansion.ExpandGoal(step.Goal, input, out int substitutions).Trim();
             return expanded.Length == 0 ? null
-                : new(step.Name, expanded, step.Role, Array.AsReadOnly(step.DependsOnStepIndexes.Distinct().ToArray()));
+                : new(step.Name, expanded, step.Role, Array.AsReadOnly(step.DependsOnStepIndexes.Distinct().ToArray()), substitutions);
         }
         catch (System.IO.InvalidDataException) { return null; }
     }

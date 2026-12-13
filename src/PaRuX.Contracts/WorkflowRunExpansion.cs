@@ -17,9 +17,12 @@ public static class WorkflowRunExpansion
         return input;
     }
 
-    public static string ExpandGoal(string goal, string input)
+    public static string ExpandGoal(string goal, string input) => ExpandGoal(goal, input, out _);
+
+    public static string ExpandGoal(string goal, string input, out int substitutions)
     {
         const string placeholder = "{{input}}";
+        substitutions = 0;
         if (input.Length == 0) return goal;
         const int maxExpanded = MaximumGoalCharacters + MaximumInputCharacters;
         long expandedLength = goal.Length;
@@ -27,6 +30,7 @@ public static class WorkflowRunExpansion
         {
             int next = goal.IndexOf(placeholder, offset, StringComparison.Ordinal);
             if (next < 0) break;
+            substitutions++;
             expandedLength += input.Length - placeholder.Length;
             if (expandedLength > maxExpanded)
                 throw new InvalidDataException("Expanded workflow step goal is too large to execute safely.");

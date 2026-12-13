@@ -2379,12 +2379,20 @@ namespace PaRuX.Views
                     {
                         string dependencies = selected.Dependencies.Count == 0 ? T("None", "Nessuna")
                             : string.Join(", ", selected.Dependencies.Select(index => index + 1));
+                        string inputUse = input.Text.Length == 0
+                            ? T("No input provided; placeholders are left as written.",
+                                "Nessun input fornito; i segnaposto restano invariati.")
+                            : selected.InputSubstitutions == 0
+                                ? T("This step does not use the entered input.",
+                                    "Questo passaggio non usa l’input inserito.")
+                                : T("Input substitutions in this step: ", "Sostituzioni dell’input in questo passaggio: ")
+                                    + selected.InputSubstitutions;
                         review.Text = selected.Name + "\n"
                             + T("Requested role: ", "Ruolo richiesto: ")
                             + (string.IsNullOrWhiteSpace(selected.RequestedRole)
                                 ? T("Default, decided by Core", "Predefinito, deciso da Core") : selected.RequestedRole)
                             + "\n" + T("Previous steps: ", "Passaggi precedenti: ") + dependencies
-                            + "\n\n" + selected.Goal;
+                            + "\n" + inputUse + "\n\n" + selected.Goal;
                     }
                     review.Visibility = Visibility.Visible;
                 };

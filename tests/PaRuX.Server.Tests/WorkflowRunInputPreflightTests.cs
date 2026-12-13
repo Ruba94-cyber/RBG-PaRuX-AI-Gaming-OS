@@ -26,6 +26,23 @@ public sealed class WorkflowRunInputPreflightTests
         Assert.Equal("Compare {{input}} with {{input}}.", workflow.Steps[1].Goal);
     }
 
+    [Theory]
+    [InlineData("Lowercase {{input}} then {{input}}; uppercase {{INPUT}}.", "{{input}}😀", 2)]
+    [InlineData("No exact token: {{INPUT}} or {input}.", "notes", 0)]
+    [InlineData("Leave {{input}} literal.", "", 0)]
+    [InlineData("Keep {{input}}.", " ", 1)]
+    public void Selected_step_preview_counts_only_actual_literal_input_substitutions(string goal, string input, int expected)
+    {
+        var workflow = new WorkflowDto
+        {
+            Steps = [new() { Goal = goal }, new() { Goal = "Later {{input}}.", DependsOnStepIndexes = [0] }]
+        };
+        var review = Assert.IsType<WorkflowStepEditor.ExpandedStepReview>(WorkflowStepEditor.PreviewRunStep(workflow, 0, input));
+        Assert.Equal(expected, review.InputSubstitutions);
+        Assert.Equal(WorkflowRunExpansion.ExpandGoal(goal, input).Trim(), review.Goal);
+        Assert.Equal(goal, workflow.Steps[0].Goal);
+    }
+
     [Fact]
     public void Reports_first_empty_expansion_without_exposing_input_or_later_goal()
     {
