@@ -27,6 +27,7 @@ function harness(initialText, startLine=1, endLine=2) {
     Position, Selection, TextEditorRevealType:{InCenterIfOutsideViewport:1},
     window:{
       activeTextEditor:editor,
+      onDidChangeActiveTextEditor: () => ({ dispose() {} }),
       showInformationMessage(){},
       showWarningMessage:async()=>{ if (onWarning) onWarning(); return 'Reject hunk'; }
     },

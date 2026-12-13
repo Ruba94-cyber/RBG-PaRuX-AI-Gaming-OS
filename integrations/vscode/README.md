@@ -29,6 +29,16 @@ powershell -ExecutionPolicy Bypass -File integrations/vscode/install-local.ps1
 
 Restart/reload VS Code, then open **Explorer → PaRuX Agents**. PaRuX Core must be running (start the PaRuX desktop app or `parux serve`).
 
+## Accept or reject a selected Git hunk
+
+Use the modified side of a local Git diff and select the changed lines. Edits
+must already be saved by you: PaRuX never saves a dirty buffer, including before
+the Reject confirmation. If you leave that exact active editor while a decision
+is pending, return to the file and start a fresh review; switching away and back
+does not revive the old decision. Within the same clean editor, a uniquely
+reidentified hunk can still be resolved after unrelated line shifts. Reject needs
+explicit confirmation. PaRuX does not switch editor focus on your behalf.
+
 ## Tests
 
 No npm install is required. With a local Node runtime:

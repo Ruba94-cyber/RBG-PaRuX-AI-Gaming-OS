@@ -22,6 +22,10 @@ function createHarness(initialText, {
   let text = initialText;
   let textReads = 0;
   let onWarning = null;
+  let onReveal = null;
+  let warningAnswer = 'Reject hunk';
+  let commandError = null;
+  const activeListeners = new Set();
   const handlers = new Map();
   const commandCalls = [];
   const stateUpdates = [];
@@ -61,7 +65,7 @@ function createHarness(initialText, {
   const editor = {
     document,
     selection: new Selection(new Position(startLine, 0), new Position(endLine, endCharacter)),
-    revealRange() {}
+    revealRange() { if (onReveal) onReveal(); }
   };
 
   const vscode = {
@@ -70,12 +74,16 @@ function createHarness(initialText, {
     TextEditorRevealType: { InCenterIfOutsideViewport: 1 },
     window: {
       activeTextEditor: editor,
+      onDidChangeActiveTextEditor: listener => {
+        activeListeners.add(listener);
+        return { dispose: () => activeListeners.delete(listener) };
+      },
       showInformationMessage: message => informationMessages.push(message),
       showErrorMessage: message => errorMessages.push(message),
       showWarningMessage: async (...args) => {
         warningCalls.push(args);
         if (onWarning) onWarning();
-        return 'Reject hunk';
+        return warningAnswer;
       }
     },
     workspace: { asRelativePath: () => 'src/example.js' },
@@ -85,7 +93,8 @@ function createHarness(initialText, {
         return { dispose() {} };
       },
       executeCommand: async (name, ...args) => {
-        commandCalls.push({ command: name, args, range: rangeOf(editor.selection) });
+        commandCalls.push({ command: name, args, range: rangeOf(vscode.window.activeTextEditor.selection) });
+        if (commandError) throw commandError;
       }
     }
   };
@@ -115,7 +124,23 @@ function createHarness(initialText, {
     saveCalls: () => saveCalls,
     ledger: () => store.get(REVIEW_STATE_KEY) || [],
     setText: value => { text = value; },
-    setWarningEffect: effect => { onWarning = effect; }
+    setWarningEffect: effect => { onWarning = effect; },
+    setRevealEffect: effect => { onReveal = effect; },
+    cancelWarning: () => { warningAnswer = undefined; },
+    failCommand: () => { commandError = new Error('inert command refused'); },
+    setDirty: value => { document.isDirty = value; },
+    replaceDocumentWithSameUri: () => { editor.document = { ...document }; },
+    focusElsewhere: () => {
+      const other = { ...editor, document: { ...document, uri: { scheme: 'file', toString: () => 'file:///fixture/other.js' } },
+        selection: new Selection(new Position(28, 0), new Position(29, 1)) };
+      vscode.window.activeTextEditor = other;
+      for (const listener of activeListeners) listener(other);
+    },
+    refocusOriginal: () => {
+      vscode.window.activeTextEditor = editor;
+      for (const listener of activeListeners) listener(editor);
+    },
+    activeListenerCount: () => activeListeners.size
   };
 }
 
@@ -141,6 +166,7 @@ test('accept stages only the revalidated range and records one accepted decision
   assert.equal(h.ledger()[0].originalStartLine, 1);
   assert.equal(h.ledger()[0].resolvedStartLine, 2);
   assert.equal(h.ledger()[0].relocated, true);
+  assert.equal(h.activeListenerCount(), 0);
 });
 
 test('reject reverts only the revalidated range and excludes the neighbouring line', async () => {
@@ -163,6 +189,7 @@ test('reject reverts only the revalidated range and excludes the neighbouring li
   assert.equal(h.ledger()[0].resolvedStartLine, 2);
   assert.equal(h.ledger()[0].lineCount, 2);
   assert.equal(h.ledger()[0].relocated, true);
+  assert.equal(h.activeListenerCount(), 0);
 });
 
 test('rejecting a stale hunk displays the stale message without a command or decision', async () => {
@@ -196,18 +223,94 @@ test('rejecting an ambiguously anchored hunk displays ambiguity without a comman
 });
 
 test('accept and reject refuse an unsaved document before any Git command', async () => {
-  const h = createHarness('head\none\ntwo\ntail', { dirty: true, saveResult: false });
+  const h = createHarness('head\none\ntwo\ntail', { dirty: true, saveResult: true });
 
   for (const command of ['parux.acceptHunk', 'parux.rejectHunk'])
     await h.handlers.get(command)();
 
-  assert.equal(h.saveCalls(), 2);
+  assert.equal(h.saveCalls(), 0);
   assert.equal(h.warningCalls.length, 0);
   assert.deepEqual(h.errorMessages, [
-    'PaRuX: Save the file before making a Git hunk decision.',
-    'PaRuX: Save the file before making a Git hunk decision.'
+    'PaRuX: Save the file yourself, then review the hunk again. PaRuX did not save it.',
+    'PaRuX: Save the file yourself, then review the hunk again. PaRuX did not save it.'
   ]);
   assert.deepEqual(h.commandCalls, []);
   assert.deepEqual(h.stateUpdates, []);
   assert.deepEqual(h.ledger(), []);
+});
+
+function assertNoDecision(h) {
+  assert.deepEqual(h.commandCalls, []);
+  assert.deepEqual(h.stateUpdates, []);
+  assert.deepEqual(h.informationMessages, []);
+  assert.equal(h.saveCalls(), 0);
+  assert.equal(h.activeListenerCount(), 0);
+}
+
+test('Accept refuses an editor switch while its original text snapshot is pending', async () => {
+  const h = createHarness('head\none\ntwo\ntail');
+  const pending = h.handlers.get('parux.acceptHunk')();
+  h.focusElsewhere();
+  await pending;
+  assertNoDecision(h);
+  assert.match(h.errorMessages[0], /active editor changed/);
+});
+
+test('Reject never targets another active editor or resurrects an A-to-B-to-A visit', async () => {
+  for (const returnToOriginal of [false, true]) {
+    const h = createHarness('head\none\ntwo\ntail');
+    h.setWarningEffect(() => {
+      h.focusElsewhere();
+      if (returnToOriginal) h.refocusOriginal();
+    });
+    await h.handlers.get('parux.rejectHunk')();
+    assert.equal(h.warningCalls.length, 1);
+    assertNoDecision(h);
+    assert.match(h.errorMessages[0], /active editor changed/);
+  }
+});
+
+test('Reject refuses an object replacement even if the document has the same URI and text', async () => {
+  const h = createHarness('head\none\ntwo\ntail');
+  h.setWarningEffect(() => h.replaceDocumentWithSameUri());
+  await h.handlers.get('parux.rejectHunk')();
+  assertNoDecision(h);
+  assert.match(h.errorMessages[0], /active editor changed/);
+});
+
+test('Reject rechecks dirty state after confirmation and never saves it', async () => {
+  const h = createHarness('head\none\ntwo\ntail');
+  h.setWarningEffect(() => h.setDirty(true));
+  await h.handlers.get('parux.rejectHunk')();
+  assertNoDecision(h);
+  assert.match(h.errorMessages[0], /Save the file yourself/);
+});
+
+test('Accept and Reject recheck active focus at the global dispatch boundary', async () => {
+  for (const name of ['parux.acceptHunk', 'parux.rejectHunk']) {
+    const h = createHarness('head\none\ntwo\ntail');
+    h.setRevealEffect(() => h.focusElsewhere());
+    await h.handlers.get(name)();
+    assertNoDecision(h);
+    assert.match(h.errorMessages[0], /active editor changed/);
+  }
+});
+
+test('Cancelled confirmation and failed adapter invocation dispose their focus listeners', async () => {
+  const cancelled = createHarness('head\none\ntwo\ntail');
+  cancelled.cancelWarning();
+  assert.equal(cancelled.activeListenerCount(), 0);
+  const pending = cancelled.handlers.get('parux.rejectHunk')();
+  assert.equal(cancelled.activeListenerCount(), 1);
+  await pending;
+  assertNoDecision(cancelled);
+  assert.deepEqual(cancelled.errorMessages, []);
+
+  const failed = createHarness('head\none\ntwo\ntail');
+  failed.failCommand();
+  await failed.handlers.get('parux.acceptHunk')();
+  assert.equal(failed.commandCalls.length, 1);
+  assert.equal(failed.activeListenerCount(), 0);
+  assert.deepEqual(failed.stateUpdates, []);
+  assert.deepEqual(failed.informationMessages, []);
 });

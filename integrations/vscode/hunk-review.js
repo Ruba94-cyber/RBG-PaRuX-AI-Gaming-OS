@@ -17,26 +17,46 @@ const REVIEW_STATE_KEY = 'parux.hunkReview.decisions.v1';
  * Only hashes/ranges/decision metadata are persisted in workspaceState, never source text.
  */
 function registerHunkReviewCommands(vscode, guarded, workspaceState) {
-  async function captureSelection() {
+  async function withLiveSelection(action) {
     const editor = vscode.window.activeTextEditor;
-    if (!editor || editor.document.uri.scheme !== 'file')
+    const document = editor?.document;
+    if (!document || document.uri.scheme !== 'file')
       throw new Error('Open the modified side of a local Git diff before accepting or rejecting a hunk.');
+
+    // The built-in Git commands act on the active editor, not on this closure's editor.
+    // Once focus leaves this exact visit, coming back does not renew the review.
+    let retired = false;
+    const focus = vscode.window.onDidChangeActiveTextEditor(active => {
+      if (active !== editor) retired = true;
+    });
+    function requireLiveSelection() {
+      if (retired || vscode.window.activeTextEditor !== editor || editor.document !== document)
+        throw new Error('The active editor changed while the hunk decision was pending. Re-select the hunk.');
+      if (document.isDirty)
+        throw new Error('Save the file yourself, then review the hunk again. PaRuX did not save it.');
+    }
+
+    try {
+      requireLiveSelection();
+      const descriptor = await captureSelection(editor, document);
+      requireLiveSelection();
+      return await action(editor, descriptor, requireLiveSelection);
+    } finally {
+      focus.dispose();
+    }
+  }
+
+  async function captureSelection(editor, document) {
     if (editor.selection.isEmpty)
       throw new Error('Select the changed lines/hunk to review first.');
-
-    if (editor.document.isDirty) {
-      const saved = await editor.document.save();
-      if (!saved) throw new Error('Save the file before making a Git hunk decision.');
-    }
 
     const startLine = editor.selection.start.line;
     let endLine = editor.selection.end.line;
     // A line-wise selection commonly ends at column 0 of the next line. Do not accidentally fold
     // that untouched line into the hunk identity or the Git operation.
     if (editor.selection.end.character === 0 && endLine > startLine) endLine--;
-    const fileKey = editor.document.uri.toString();
-    const descriptor = captureHunk(editor.document.getText(), fileKey, startLine, endLine);
-    return { editor, descriptor };
+    const fileKey = document.uri.toString();
+    return captureHunk(document.getText(), fileKey, startLine, endLine);
   }
 
   function resolveSelection(editor, descriptor) {
@@ -72,17 +92,16 @@ function registerHunkReviewCommands(vscode, guarded, workspaceState) {
     await workspaceState.update(REVIEW_STATE_KEY, updated);
   }
 
-  const accept = vscode.commands.registerCommand('parux.acceptHunk', () => guarded('accept hunk', async () => {
-    const { editor, descriptor } = await captureSelection();
+  const accept = vscode.commands.registerCommand('parux.acceptHunk', () => guarded('accept hunk', () => withLiveSelection(async (editor, descriptor, requireLiveSelection) => {
     const resolution = resolveSelection(editor, descriptor);
+    requireLiveSelection();
     await vscode.commands.executeCommand('git.stageSelectedRanges');
     await recordDecision(descriptor, resolution, 'accepted');
     const moved = resolution.relocated ? ` (relocated to line ${resolution.startLine + 1})` : '';
     vscode.window.showInformationMessage(`PaRuX: selected hunk accepted and staged${moved}.`);
-  }));
+  })));
 
-  const reject = vscode.commands.registerCommand('parux.rejectHunk', () => guarded('reject hunk', async () => {
-    const { editor, descriptor } = await captureSelection();
+  const reject = vscode.commands.registerCommand('parux.rejectHunk', () => guarded('reject hunk', () => withLiveSelection(async (editor, descriptor, requireLiveSelection) => {
     const file = vscode.workspace.asRelativePath(editor.document.uri, false);
     const answer = await vscode.window.showWarningMessage(
       `Reject the selected changed lines in ${file}? This reverts only the revalidated hunk to the Git base.`,
@@ -92,12 +111,14 @@ function registerHunkReviewCommands(vscode, guarded, workspaceState) {
 
     // Confirmation is asynchronous: re-resolve after it, not before it. Any edit made while the
     // modal was open therefore either relocates safely by identity or aborts as stale/ambiguous.
+    requireLiveSelection();
     const resolution = resolveSelection(editor, descriptor);
+    requireLiveSelection();
     await vscode.commands.executeCommand('git.revertSelectedRanges');
     await recordDecision(descriptor, resolution, 'rejected');
     const moved = resolution.relocated ? ` (relocated to line ${resolution.startLine + 1})` : '';
     vscode.window.showInformationMessage(`PaRuX: selected hunk rejected and reverted${moved}.`);
-  }));
+  })));
 
   return [accept, reject];
 }
