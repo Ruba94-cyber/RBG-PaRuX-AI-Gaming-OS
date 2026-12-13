@@ -51,6 +51,7 @@ public static class CSharpDeclarationIndex
         List<(TypeDeclarationSyntax Owner, SyntaxToken Member)>? ordinaryEvents = null;
         List<(TypeDeclarationSyntax Owner, SyntaxToken Member)>? ordinaryFields = null;
         List<(TypeDeclarationSyntax Owner, SyntaxToken Member)>? nestedTypes = null;
+        List<(TypeDeclarationSyntax Owner, SyntaxToken Member)>? genericNestedTypes = null;
         foreach (SyntaxNode declaration in root.DescendantNodes(
             descendIntoChildren: node => node is not (BaseMethodDeclarationSyntax or
                 BasePropertyDeclarationSyntax or BaseFieldDeclarationSyntax)))
@@ -209,10 +210,13 @@ public static class CSharpDeclarationIndex
             if (declaration is EventDeclarationSyntax { ExplicitInterfaceSpecifier: null, Parent: TypeDeclarationSyntax accessorEventOwner })
                 (ordinaryEvents ??= new()).Add((accessorEventOwner, identifier));
 
-            // Non-generic nested declarations can share the same search name across
-            // types. Keep generic nested arities on their existing projection.
-            if (declaration is TypeDeclarationSyntax { TypeParameterList: null, Parent: TypeDeclarationSyntax containingType })
-                (nestedTypes ??= new()).Add((containingType, identifier));
+            if (declaration is TypeDeclarationSyntax { Parent: TypeDeclarationSyntax containingType } nestedType)
+            {
+                if (nestedType.TypeParameterList is null)
+                    (nestedTypes ??= new()).Add((containingType, identifier));
+                else
+                    (genericNestedTypes ??= new()).Add((containingType, identifier));
+            }
 
             Add(identifier, Signature(declaration, end, redactMemberDetails: declaration is BasePropertyDeclarationSyntax),
                 declaration is IndexerDeclarationSyntax ? "this[]" : null);
@@ -551,10 +555,13 @@ public static class CSharpDeclarationIndex
             AddSharedOwnerLocations(ordinaryFields, "field ");
         if (result.Count < MaxDeclarations && nestedTypes is not null)
             AddSharedOwnerLocations(nestedTypes, "nested type ");
+        if (result.Count < MaxDeclarations && genericNestedTypes is not null)
+            AddSharedOwnerLocations(genericNestedTypes, "nested type ", includeGenericArity: true);
         cancellationToken.ThrowIfCancellationRequested();
         return result;
 
-        void AddSharedOwnerLocations(List<(TypeDeclarationSyntax Owner, SyntaxToken Member)> members, string prefix)
+        void AddSharedOwnerLocations(List<(TypeDeclarationSyntax Owner, SyntaxToken Member)> members, string prefix,
+            bool includeGenericArity = false)
         {
             var locations = new List<(SyntaxToken Member, string Name, string Label)>();
             var counts = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -563,21 +570,26 @@ public static class CSharpDeclarationIndex
             foreach (var (owner, member) in members)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                int remaining = MaxSignatureCharacters - prefix.Length - member.ValueText.Length - 1;
+                int arity = includeGenericArity && member.Parent is TypeDeclarationSyntax nested
+                    ? nested.TypeParameterList?.Parameters.Count ?? 0 : 0;
+                if (arity >= MaxSignatureCharacters) continue;
+                string suffix = arity == 0 ? "" : "<" + new string(',', arity - 1) + ">";
+                int remaining = MaxSignatureCharacters - prefix.Length - member.ValueText.Length - suffix.Length - 1;
                 if (remaining <= 0 || !TryReadPrimaryOwner(owner, remaining, out var type)) continue;
-                string name = prefix + type.Name + "." + member.ValueText;
-                string label = prefix + type.Label + "." + member.Text;
+                string name = prefix + type.Name + "." + member.ValueText + suffix;
+                string label = prefix + type.Label + "." + member.Text + suffix;
                 if (name.Length > MaxSignatureCharacters) continue;
 
                 counts[name] = counts.GetValueOrDefault(name) + 1;
-                if (!firstOwners.TryAdd(member.ValueText, type.Name) && firstOwners[member.ValueText] != type.Name)
+                // A generic leaf can also be ambiguous between arities within one owner.
+                string shape = type.Name + suffix;
+                if (!firstOwners.TryAdd(member.ValueText, shape) && firstOwners[member.ValueText] != shape)
                     sharedNames.Add(member.ValueText);
                 if (label.Length <= MaxSignatureCharacters) locations.Add((member, name, label));
             }
 
-            // Only disambiguate a simple name shared by multiple owners in this file.
-            // Single-owner members keep their existing result, and ambiguous owners
-            // never gain an alias that chooses one declaration arbitrarily.
+            // Only disambiguate a simple name shared by multiple owner/arity shapes in this file.
+            // Repeated fully qualified declarations never gain an alias that chooses a location arbitrarily.
             foreach (var (member, name, label) in locations)
             {
                 cancellationToken.ThrowIfCancellationRequested();
