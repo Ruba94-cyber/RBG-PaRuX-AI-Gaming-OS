@@ -177,6 +177,24 @@ internal static class StoryNarrationWav
         ChatCharacterReferencePolicy.NarrationTarget target, ChatCharacterReferencePolicy.NarrationReplacement replacement,
         int milliseconds, CancellationToken ct, int? startMilliseconds = null, bool silence = false)
     {
+        byte[] bytes = await ReadEditSourceAsync(managedRoot, owner, target, replacement, ct).ConfigureAwait(false);
+        if (silence)
+            return SilenceCanonicalRange(bytes, startMilliseconds ?? throw Invalid(), milliseconds, ct);
+        return startMilliseconds is { } start ? TrimCanonicalRange(bytes, start, milliseconds, ct)
+            : TrimCanonicalPrefix(bytes, milliseconds, ct);
+    }
+
+    internal static async Task VerifyEditSourceAsync(string managedRoot, Conversation owner,
+        ChatCharacterReferencePolicy.NarrationTarget target, ChatCharacterReferencePolicy.NarrationReplacement replacement,
+        CancellationToken ct)
+    {
+        _ = await ReadEditSourceAsync(managedRoot, owner, target, replacement, ct).ConfigureAwait(false);
+    }
+
+    private static async Task<byte[]> ReadEditSourceAsync(string managedRoot, Conversation owner,
+        ChatCharacterReferencePolicy.NarrationTarget target, ChatCharacterReferencePolicy.NarrationReplacement replacement,
+        CancellationToken ct)
+    {
         ct.ThrowIfCancellationRequested();
         if (!ChatCharacterReferencePolicy.MayWriteGeneratedNarration(owner, target, gaming: false, replacement))
             throw Invalid();
@@ -185,10 +203,7 @@ internal static class StoryNarrationWav
         ct.ThrowIfCancellationRequested();
         if (!ChatCharacterReferencePolicy.MayWriteGeneratedNarration(owner, target, gaming: false, replacement))
             throw Invalid();
-        if (silence)
-            return SilenceCanonicalRange(bytes, startMilliseconds ?? throw Invalid(), milliseconds, ct);
-        return startMilliseconds is { } start ? TrimCanonicalRange(bytes, start, milliseconds, ct)
-            : TrimCanonicalPrefix(bytes, milliseconds, ct);
+        return bytes;
     }
 
     internal static async Task<Audio> ReadVerifiedGainAsync(string managedRoot, Conversation owner,

@@ -116,7 +116,10 @@ public sealed partial class ChatSession
         bool trim = false, bool silence = false, ChatCharacterReferencePolicy.NarrationGain? gain = null)
     {
         var gaming = GamingManager.Current;
-        bool fenceReplacement = generated || trim || silence || gain is not null;
+        bool rangeEdit = trim || silence;
+        if (rangeEdit && replacement is null) return;
+        bool editExistingPcm = rangeEdit || gain is not null;
+        bool fenceReplacement = generated || editExistingPcm;
         bool StillOwnsScene() => ReferenceEquals(owner, Conversation)
             && ChatCharacterReferencePolicy.MatchesNarrationTarget(owner, target)
             && (copy is null || (copy.Destination == target && ChatCharacterReferencePolicy.MatchesNarrationCopy(owner, copy)))
@@ -133,14 +136,14 @@ public sealed partial class ChatSession
         {
             if (gaming.IsActive) cts.Cancel();
         }
-        void StopForRetiredGain()
+        void StopForRetiredEdit()
         {
             try { cts.Cancel(); }
             catch (ObjectDisposedException) { }
             catch (AggregateException) { } // A retired owner must not block other chat-change handlers.
         }
         if (fenceReplacement) gaming.StateChanged += StopForGaming;
-        if (gain is not null) ConversationChanged += StopForRetiredGain;
+        if (editExistingPcm) ConversationChanged += StopForRetiredEdit;
         try
         {
             RaiseState();
@@ -149,7 +152,7 @@ public sealed partial class ChatSession
             cts.Token.ThrowIfCancellationRequested();
             if (!ReferenceEquals(_cts, cts) || !StillOwnsScene()) return;
             StorageQuotaService.EnsureCapacity(audio.Bytes.LongLength);
-            if (gain is not null)
+            if (editExistingPcm)
             {
                 cts.Token.ThrowIfCancellationRequested();
                 if (!ReferenceEquals(_cts, cts) || !StillOwnsScene()) return;
@@ -163,6 +166,11 @@ public sealed partial class ChatSession
             {
                 if (!ReferenceEquals(_cts, cts) || !StillOwnsScene()) return;
                 await StoryNarrationWav.VerifyGainSourceAsync(StoryNarrationRoot, owner, gain, cts.Token);
+            }
+            else if (rangeEdit && replacement is not null)
+            {
+                if (!ReferenceEquals(_cts, cts) || !StillOwnsScene()) return;
+                await StoryNarrationWav.VerifyEditSourceAsync(StoryNarrationRoot, owner, target, replacement, cts.Token);
             }
             cts.Token.ThrowIfCancellationRequested();
             if (!ReferenceEquals(_cts, cts) || !StillOwnsScene()) return;
@@ -228,7 +236,7 @@ public sealed partial class ChatSession
         }
         finally
         {
-            if (gain is not null) ConversationChanged -= StopForRetiredGain;
+            if (editExistingPcm) ConversationChanged -= StopForRetiredEdit;
             if (fenceReplacement) gaming.StateChanged -= StopForGaming;
             if (pendingPath != null) { try { File.Delete(pendingPath); } catch { } }
             if (ReferenceEquals(_cts, cts))

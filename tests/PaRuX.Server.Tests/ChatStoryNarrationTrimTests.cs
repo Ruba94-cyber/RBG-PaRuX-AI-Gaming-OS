@@ -8,6 +8,23 @@ namespace PaRuX.Server.Tests;
 
 public sealed class ChatStoryNarrationTrimTests
 {
+    [Fact]
+    public void The_existing_range_editor_rechecks_source_bytes_before_committing_the_copy()
+    {
+        const string relative = "src/PaRuX.App/Services/ChatSession.StoryNarration.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string source = File.ReadAllText(Path.Combine(root.FullName, relative));
+        const string verify = "await StoryNarrationWav.VerifyEditSourceAsync";
+        int landed = source.IndexOf("pendingPath = saved.FullPath", StringComparison.Ordinal);
+        int verified = source.IndexOf(verify, StringComparison.Ordinal);
+        int committed = source.IndexOf("if (!PersistStoryNarrationMarker", StringComparison.Ordinal);
+        Assert.True(landed >= 0 && verified > landed && committed > verified);
+        Assert.Contains("if (editExistingPcm) ConversationChanged += StopForRetired", source);
+        Assert.Contains("if (editExistingPcm) ConversationChanged -= StopForRetired", source);
+    }
+
     [Theory]
     [InlineData("Keep the first 1.5 seconds of narration for storyboard scene 2.", "narration-trim", 2, 1500)]
     [InlineData("Mantieni i primi 0,001 secondi della narrazione della scena 1 dello storyboard", "narration-trim", 1, 1)]

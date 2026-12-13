@@ -168,7 +168,7 @@ public sealed class ChatStoryNarrationGainTests
         Assert.Contains("generated: false", operation);
         Assert.Contains("ReadVerifiedGainAsync", operation);
         Assert.DoesNotContain("Synthesize", operation);
-        Assert.Contains("ConversationChanged += StopForRetiredGain", narration);
+        Assert.Contains("ConversationChanged += StopForRetired", narration);
         Assert.Contains("MatchesNarrationGain(owner, gain, GamingManager.Current.IsActive)", narration);
         Assert.Contains("await StoryNarrationWav.VerifyGainSourceAsync(StoryNarrationRoot, owner, gain, cts.Token)", narration);
         Assert.Contains("File.Delete(pendingPath)", narration);
