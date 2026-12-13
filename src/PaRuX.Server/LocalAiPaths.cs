@@ -54,7 +54,12 @@ public static class LocalAiPaths
     private static string ConfigPath => Path.Combine(
         PaRuX.Contracts.PaRuXDataRoot.Path, "localai-paths.json");
 
-    private static string? _cachedRoot;
+    internal sealed record InitializedRoot(string Path);
+    private static InitializedRoot? _cachedRoot;
+
+    // Optional inspection must not fall through to ResolveRoot or a process-wide test override.
+    internal static InitializedRoot? ReadInitializedRoot() =>
+        ScopedRoot.Value is null && _testRootFallback is null ? Volatile.Read(ref _cachedRoot) : null;
 
     /// <summary>
     /// A root that applies only to the logical call context that established it.
@@ -80,9 +85,9 @@ public static class LocalAiPaths
         {
             string? scoped = ScopedRoot.Value ?? _testRootFallback;
             if (scoped != null) return scoped;
-            if (_cachedRoot != null) return _cachedRoot;
-            _cachedRoot = ResolveRoot();
-            return _cachedRoot;
+            if (Volatile.Read(ref _cachedRoot) is { } cached) return cached.Path;
+            var resolved = new InitializedRoot(ResolveRoot());
+            return (Interlocked.CompareExchange(ref _cachedRoot, resolved, null) ?? resolved).Path;
         }
     }
 
@@ -137,14 +142,14 @@ public static class LocalAiPaths
                     "Portable AI runtime storage must remain under PaRuXData\\LocalAI. " +
                     "Use the MSI edition to manage external runtime folders.");
             Directory.CreateDirectory(owned);
-            _cachedRoot = owned;
+            Volatile.Write(ref _cachedRoot, new InitializedRoot(owned));
             return;
         }
         if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path))
             throw new InvalidDataException("The local AI root folder must be an existing directory.");
         Directory.CreateDirectory(Path.GetDirectoryName(ConfigPath)!);
         File.WriteAllText(ConfigPath, JsonSerializer.Serialize(new PathsConfig { Root = path }));
-        _cachedRoot = path;
+        Volatile.Write(ref _cachedRoot, new InitializedRoot(path));
     }
 
     // ---- Runtime build install/update/rollback (2026-08-27) ----
@@ -440,13 +445,16 @@ public static class LocalAiPaths
         return tags;
     }
 
-    public static string ComfyRoot => Path.Combine(Root, "runtime", "ComfyUI_windows_portable");
-    public static string ComfyApp => Path.Combine(ComfyRoot, "ComfyUI");
+    private static string ComfyRootUnder(string root) => Path.Combine(root, "runtime", "ComfyUI_windows_portable");
+    internal static string ComfyAppUnder(string root) => Path.Combine(ComfyRootUnder(root), "ComfyUI");
+    public static string ComfyRoot => ComfyRootUnder(Root);
+    public static string ComfyApp => ComfyAppUnder(Root);
     public static string ComfyPython => Path.Combine(ComfyRoot, "python_embeded", "python.exe");
     public static string ComfyMain => Path.Combine(ComfyApp, "main.py");
     public static string ComfyOutputRoot => Path.Combine(ComfyApp, "output");
     public static string ModelsPath => Path.Combine(Root, "models");
-    public static string ConfigDir => Path.Combine(Root, "config");
+    internal static string ConfigDirUnder(string root) => Path.Combine(root, "config");
+    public static string ConfigDir => ConfigDirUnder(Root);
     public static string LogsPath => Path.Combine(Root, "logs");
     // These must remain properties rather than static readonly paths: tests scope Root per logical
     // call context, and capturing ModelsPath during type initialization can pin a later isolated
@@ -1408,10 +1416,11 @@ public static class LocalAiPaths
     public static string InpaintWorkflowTemplate => Path.Combine(ConfigDir, "z-image-inpaint-api.json");
     public static string UpscaleWorkflowTemplate => Path.Combine(ConfigDir, "upscale-api.json");
 
-    public static string DiffusionModelsPath => Path.Combine(ComfyApp, "models", "diffusion_models");
+    internal static string ComfyModelFolderUnder(string root, string folder) => Path.Combine(ComfyAppUnder(root), "models", folder);
+    public static string DiffusionModelsPath => ComfyModelFolderUnder(Root, "diffusion_models");
 
     /// <summary>ComfyUI's checkpoints folder: where single-file checkpoints (SDXL, FLUX.1 schnell; text encoders and VAE embedded) live.</summary>
-    public static string CheckpointsPath => Path.Combine(ComfyApp, "models", "checkpoints");
+    public static string CheckpointsPath => ComfyModelFolderUnder(Root, "checkpoints");
 
     /// <summary>The ComfyUI models folder that holds a family's main model, by the registry's main-loader folder.</summary>
     public static string MainModelFolderPath(string comfyFolder) =>

@@ -52,3 +52,8 @@ public sealed class MediaSetupStepDto
     /// <summary>Publisher's licence for what this step downloads (SPDX-style), shown before anything downloads.</summary>
     public string License { get; set; } = string.Empty;
 }
+
+/// <summary>Point-in-time inspection of the template registered for this installed file name. Not evidence of the
+/// checkpoint bytes, current routing or submitted graph, compatibility, worker identity, network isolation or execution.</summary>
+public sealed record InstalledMediaTemplateObservation(string Type, string FileName, string TemplateSha256,
+    long TemplateBytes);

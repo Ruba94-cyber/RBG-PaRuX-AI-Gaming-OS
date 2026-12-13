@@ -26,6 +26,24 @@ namespace PaRuX.Services
         public Task<List<MediaCheckpointStatus>> GetCheckpointsAsync(CancellationToken ct) =>
             SendAsync<List<MediaCheckpointStatus>>(HttpMethod.Get, "/api/v1/media/checkpoints", null, ct);
 
+        internal async Task<InstalledMediaTemplateObservation> InspectInstalledTemplateAsync(string type, string file,
+            CancellationToken ct)
+        {
+            WorkflowQueueIdentity identity = PaRuXServerController.TryReadReviewedCoreIdentity()
+                ?? throw new LocalAiException("The running PaRuX Core is not available for review.");
+            string route = "/api/v1/media/checkpoints/template-observation?type=" + Uri.EscapeDataString(type)
+                + "&file=" + Uri.EscapeDataString(file);
+            var observation = await SendReviewedAsync<InstalledMediaTemplateObservation>(identity, route, null, ct,
+                method: HttpMethod.Get, maximumResponseBytes: 4096, timeout: TimeSpan.FromSeconds(4)).ConfigureAwait(false);
+            if (PaRuXServerController.TryReadReviewedCoreIdentity() != identity ||
+                observation.Type != type || observation.FileName != file ||
+                observation.TemplateBytes is < 1 or > 256 * 1024 ||
+                observation.TemplateSha256 is not { Length: 64 } hash ||
+                !System.Linq.Enumerable.All(hash, c => c is >= '0' and <= '9' or >= 'a' and <= 'f'))
+                throw new LocalAiException("The selected template observation could not be confirmed.");
+            return observation;
+        }
+
         public Task<MediaCheckpointStatus> SetCheckpointAsync(string type, string fileName, CancellationToken ct) =>
             SendAsync<MediaCheckpointStatus>(HttpMethod.Post, "/api/v1/media/checkpoints/" + Uri.EscapeDataString(type),
                 new SetMediaCheckpointRequest { FileName = fileName }, ct);

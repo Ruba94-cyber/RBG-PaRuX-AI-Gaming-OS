@@ -118,6 +118,37 @@ internal static class MediaJobModelSelection
             .Select(g => g.Single()).OrderBy(s => s.Display.Title, StringComparer.OrdinalIgnoreCase).Take(100).ToArray();
     }
 
+    // Explicit inspection only: look up the shipped Standard registry template associated with this
+    // installed file name, not the current lane, detected model family, or effective dispatch graph.
+    internal static MediaCheckpointEffective? FindRegisteredTemplateForInspection(LocalAiPaths.InitializedRoot root, string type, string file, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (type is not ("image" or "edit")) return null;
+        var candidates = MediaCatalogue.Shipped.VariantsFor(Capability(type)).Where(candidate =>
+            candidate.Family.IsSupported && candidate.Variant.Lane == "standard" &&
+            string.Equals(candidate.Variant.FileName, file, StringComparison.Ordinal)).Take(2).ToArray();
+        if (candidates.Length != 1) return null;
+        var (family, _) = candidates[0];
+        if (family.RegistryFamily is not { } registryId ||
+            MediaCompanionRegistry.Shipped.FindFamily(registryId) is not { IsSupported: true, MainLoader: { } loader } registry ||
+            !registry.Pipelines.Contains(type, StringComparer.Ordinal) || registry.TemplateFor(type) is not { } template || Path.GetFileName(template) != template)
+            return null;
+        if (loader.Folder is not ("checkpoints" or "diffusion_models")) return null;
+        string folder = LocalAiPaths.ComfyModelFolderUnder(root.Path, loader.Folder);
+        string other = LocalAiPaths.ComfyModelFolderUnder(root.Path,
+            loader.Folder == "checkpoints" ? "diffusion_models" : "checkpoints");
+        if (!InstalledMediaTemplateInspection.HasOrdinaryDirectoryChain(folder,
+                GuidedMediaCheckpointIdentity.IsOrdinaryLocalDirectory, ct: ct) ||
+            !InstalledMediaTemplateInspection.HasOrdinaryDirectoryChain(other,
+                GuidedMediaCheckpointIdentity.IsOrdinaryLocalDirectory, allowMissingLeaf: true, ct: ct)) return null;
+        string? found = InstalledMediaTemplateInspection.FindExactCheckpoint(file,
+            () => Directory.EnumerateFileSystemEntries(folder), () => Directory.EnumerateFileSystemEntries(other),
+            path => GuidedMediaCheckpointIdentity.IsOrdinaryLocalFile(path) && new FileInfo(path).Length > 0, ct);
+        if (found is null) return null;
+        return new(type, template, file, true, [loader.ClassType + "." + loader.Input], null,
+            FamilyId: registry.Id, LoaderNode: loader.Node, LoaderClass: loader.ClassType, LoaderInput: loader.Input);
+    }
+
     internal static IReadOnlyList<Option> List(string type) =>
         Find(type, null).Select(s => s.Display).ToArray();
 

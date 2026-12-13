@@ -4692,6 +4692,16 @@ app.MapGet("/api/v1/media/checkpoints", () => Results.Ok(new[]
     DescribeCheckpoint("image"), DescribeCheckpoint("video"), DescribeCheckpoint("edit")
 }));
 
+// Explicit desktop review only. Normal checkpoint inventory never hashes templates.
+app.MapGet("/api/v1/media/checkpoints/template-observation", async (string type, string file, HttpContext context, CancellationToken ct) =>
+{
+    context.Response.Headers.CacheControl = "no-store";
+    if (CorporateMode.IsActive) return Results.StatusCode(StatusCodes.Status403Forbidden);
+    var observation = await InstalledMediaTemplateInspection.InspectAsync(type, file, ct);
+    if (CorporateMode.IsActive) return Results.StatusCode(StatusCodes.Status403Forbidden);
+    return observation is null ? Results.NotFound() : Results.Ok(observation);
+}).RequireDesktopOwner();
+
 app.MapPost("/api/v1/media/checkpoints/{type}", (string type, SetMediaCheckpointRequest request) =>
 {
     if (type != "image" && type != "video" && type != "edit")

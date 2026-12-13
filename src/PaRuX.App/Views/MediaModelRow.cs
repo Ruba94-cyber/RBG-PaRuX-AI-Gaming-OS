@@ -1,3 +1,4 @@
+using System.Net.Http;
 using System;
 using System.Collections.Generic;
 using System.Threading;
@@ -121,6 +122,8 @@ namespace PaRuX.Views
         private string _type;
         private CreateMediaModelRefresh? _workspace;
         private long _kindEpoch;
+        private long _detailsEpoch;
+        private CancellationTokenSource? _detailsRead;
         private bool _loading;
 
         /// <param name="type">Checkpoint type: "image", "video" or "edit".</param>
@@ -134,7 +137,8 @@ namespace PaRuX.Views
             Orientation = Orientation.Vertical;
             AutomationProperties.SetAutomationId(_model, idPrefix + "_Model_ComboBox");
             AutomationProperties.SetName(_model, T("Model", "Modello"));
-            _model.SelectionChanged += async (_, _) => await OnModelChangedAsync();
+            _model.SelectionChanged += async (_, _) => { RetireDetails(); await OnModelChangedAsync(); };
+            Unloaded += (_, _) => RetireDetails();
             _lane = new MediaLaneControl(idPrefix);
 
             var controls = new Grid { ColumnSpacing = 8 };
@@ -206,6 +210,7 @@ namespace PaRuX.Views
         public async Task SetTypeAsync(string type)
         {
             if (string.Equals(_type, type, StringComparison.Ordinal)) return;
+            RetireDetails();
             _type = type;
             _kindEpoch++;
             if (_workspace is not null) ApplyWorkspaceInventory();
@@ -254,10 +259,23 @@ namespace PaRuX.Views
             _hint.Text = state.Hint;
         }
 
+        private void RetireDetails()
+        {
+            _detailsEpoch++;
+            var previous = _detailsRead;
+            _detailsRead = null;
+            previous?.Cancel();
+        }
+
         private async Task ShowDetailsAsync()
         {
             MediaModelPickerItem? chosen = _model.SelectedIndex >= 0 && _model.SelectedIndex < _items.Count
                 ? _items[_model.SelectedIndex] : null;
+            if (XamlRoot is not { } root) return;
+            RetireDetails();
+            long visit = _detailsEpoch;
+            long kindEpoch = _kindEpoch;
+            string type = _type;
             var details = new StackPanel { Spacing = 8 };
             details.Children.Add(new TextBlock
             {
@@ -280,9 +298,47 @@ namespace PaRuX.Views
                 Content = details,
                 CloseButtonText = T("Close", "Chiudi"),
                 DefaultButton = ContentDialogButton.Close,
-                XamlRoot = XamlRoot
+                XamlRoot = root
             };
-            await dialog.ShowAsync();
+            using var read = new CancellationTokenSource();
+            _detailsRead = read;
+            bool OwnsDetails() => !read.IsCancellationRequested && ReferenceEquals(_detailsRead, read)
+                && _detailsEpoch == visit && _kindEpoch == kindEpoch && IsLoaded
+                && Visibility == Visibility.Visible && XamlRoot == root;
+            if (!CorporateMode.IsActive && type is ("image" or "edit") && chosen?.FileName is { Length: > 0 } selectedFile)
+            {
+                var evidenceLine = new TextBlock
+                {
+                    Text = T("Checking the registered workflow template for this file name…", "Verifica del modello di flusso registrato per questo nome file…"),
+                    TextWrapping = TextWrapping.Wrap
+                };
+                details.Children.Add(evidenceLine);
+                dialog.Opened += async (_, _) =>
+                {
+                    if (!OwnsDetails() || CorporateMode.IsActive) return;
+                    string evidence = T("Registered workflow template for this file name not confirmed.", "Modello di flusso registrato per questo nome file non confermato.");
+                    try
+                    {
+                        var observation = await MediaCheckpointsClient.Current.InspectInstalledTemplateAsync(type, selectedFile, read.Token);
+                        evidence = T("SHA-256 of the registered workflow template for this file name at inspection time (not the workflow actually run; checkpoint bytes, compatibility and runtime not verified):",
+                            "SHA-256 al momento della verifica del modello di flusso registrato per questo nome file (non del flusso effettivamente eseguito; byte del checkpoint, compatibilità e runtime non verificati):")
+                            + "\n" + observation.TemplateSha256;
+                    }
+                    catch (Exception ex) when (ex is LocalAiException or HttpRequestException or OperationCanceledException or System.Text.Json.JsonException) { }
+                    if (OwnsDetails() && !CorporateMode.IsActive) evidenceLine.Text = evidence;
+                };
+                dialog.Closing += (_, _) => read.Cancel();
+            }
+            long visibility = RegisterPropertyChangedCallback(VisibilityProperty, (_, _) =>
+            {
+                if (Visibility != Visibility.Visible && ReferenceEquals(_detailsRead, read)) RetireDetails();
+            });
+            try { await dialog.ShowAsync(); }
+            finally
+            {
+                UnregisterPropertyChangedCallback(VisibilityProperty, visibility);
+                if (ReferenceEquals(_detailsRead, read)) RetireDetails();
+            }
         }
 
         private async Task OnModelChangedAsync()
