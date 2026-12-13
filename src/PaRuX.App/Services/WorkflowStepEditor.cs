@@ -391,6 +391,119 @@ internal static class WorkflowStepEditor
         return true;
     }
 
+    internal sealed record ReconnectConsumer(int Position, int InputOrdinal, string Label);
+
+    // Reconnect only the unambiguous single-predecessor case. A duplicate
+    // input would implicitly change priority, so no part of that plan is admitted.
+    internal static ReconnectRemovalReview? ReviewReconnectRemoval(IReadOnlyList<WorkflowStepTemplate> steps,
+        int position, WorkflowStepTemplate expected, bool italian)
+    {
+        if (!HasCanonicalEdges(steps) || position <= 0 || position >= steps.Count ||
+            !ReferenceEquals(steps[position], expected) || expected.DependsOnStepIndexes.Count != 1) return null;
+        int source = expected.DependsOnStepIndexes[0];
+        var consumers = new List<ReconnectConsumer>();
+        for (int i = position + 1; i < steps.Count; i++)
+        {
+            var inputs = steps[i].DependsOnStepIndexes;
+            int input = inputs.IndexOf(position);
+            if (input < 0) continue;
+            if (inputs.Contains(source)) return null;
+            consumers.Add(new(i, input, StepLabel(steps[i], i, italian)));
+        }
+        return consumers.Count == 0 ? null : new(steps, position, source, consumers, italian);
+    }
+
+    private sealed class ReconnectDraftEdges
+    {
+        internal readonly WorkflowStepTemplate[] Cards;
+        internal readonly int[][] Inputs;
+        internal ReconnectDraftEdges(IReadOnlyList<WorkflowStepTemplate> steps)
+        {
+            Cards = steps.ToArray();
+            Inputs = Cards.Select(card => card.DependsOnStepIndexes.ToArray()).ToArray();
+        }
+
+        internal bool Matches(IReadOnlyList<WorkflowStepTemplate> steps) =>
+            HasCanonicalEdges(steps) && steps.SequenceEqual(Cards, ReferenceEqualityComparer.Instance) &&
+            Cards.Select((card, index) => card.DependsOnStepIndexes.SequenceEqual(Inputs[index])).All(current => current);
+    }
+
+    internal sealed class ReconnectRemovalReview
+    {
+        private readonly ReconnectDraftEdges _before;
+        private readonly (string Name, string Goal, string? Role)[] _fields;
+        private readonly int _source;
+        internal ReconnectRemovalReview(IReadOnlyList<WorkflowStepTemplate> steps, int position, int source,
+            List<ReconnectConsumer> consumers, bool italian)
+        {
+            _before = new(steps);
+            _fields = steps.Select(card => (card.Name, card.Goal, card.Role)).ToArray();
+            Position = position;
+            _source = source;
+            RemovedLabel = StepLabel(steps[position], position, italian);
+            SourceLabel = StepLabel(steps[source], source, italian);
+            Consumers = consumers.AsReadOnly();
+        }
+
+        internal int Position { get; }
+        internal string RemovedLabel { get; }
+        internal string SourceLabel { get; }
+        internal IReadOnlyList<ReconnectConsumer> Consumers { get; }
+
+        internal ReconnectedRemoval? TryApply(List<WorkflowStepTemplate> steps)
+        {
+            if (!_before.Matches(steps) || !steps.Select(card => (card.Name, card.Goal, card.Role)).SequenceEqual(_fields))
+                return null;
+
+            // Stage every remap before touching the live draft. Survivors retain
+            // object identity and all fields; their input slots never change order.
+            var planned = _before.Inputs.Where((_, index) => index != Position)
+                .Select(inputs => inputs.Select(input =>
+                {
+                    int replacement = input == Position ? _source : input;
+                    return replacement > Position ? replacement - 1 : replacement;
+                }).ToList()).ToArray();
+            var receipt = new ReconnectedRemoval(steps, Position, planned);
+            steps.RemoveAt(Position);
+            for (int index = 0; index < steps.Count; index++)
+                steps[index].DependsOnStepIndexes = planned[index];
+            return receipt;
+        }
+    }
+
+    internal sealed class ReconnectedRemoval
+    {
+        private readonly ReconnectDraftEdges _before;
+        private readonly WorkflowStepTemplate _removed;
+        private readonly WorkflowStepTemplate[] _survivors;
+        private readonly int[][] _expectedInputs;
+        internal ReconnectedRemoval(IReadOnlyList<WorkflowStepTemplate> steps, int position, List<int>[] planned)
+        {
+            _before = new(steps);
+            _removed = Copy([steps[position]])[0];
+            _survivors = _before.Cards.Where((_, index) => index != position).ToArray();
+            _expectedInputs = planned.Select(input => input.ToArray()).ToArray();
+            Position = position;
+        }
+
+        internal int Position { get; }
+
+        internal bool CanUndo(IReadOnlyList<WorkflowStepTemplate> steps) =>
+            HasCanonicalEdges(steps) && steps.SequenceEqual(_survivors, ReferenceEqualityComparer.Instance) &&
+            _survivors.Select((card, index) => card.DependsOnStepIndexes.SequenceEqual(_expectedInputs[index])).All(current => current);
+
+        internal bool TryUndo(List<WorkflowStepTemplate> steps)
+        {
+            if (!CanUndo(steps)) return false;
+            var remapped = _before.Inputs.Select(inputs => inputs.ToList()).ToArray();
+            var original = Copy([_removed])[0];
+            steps.Insert(Position, original);
+            for (int index = 0; index < steps.Count; index++)
+                steps[index].DependsOnStepIndexes = remapped[index];
+            return true;
+        }
+    }
+
     private static bool HasCanonicalEdges(IReadOnlyList<WorkflowStepTemplate> steps)
     {
         if (steps.Count is < 1 or > MaximumSteps) return false;

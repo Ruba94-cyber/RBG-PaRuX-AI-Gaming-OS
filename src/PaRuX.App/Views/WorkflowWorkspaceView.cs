@@ -1500,6 +1500,23 @@ namespace PaRuX.Views
             WorkflowStepEditor.RemovedStep? lastRemoval = null;
             var undoRemove = new Button { Content = T("Undo step removal", "Annulla rimozione passaggio"), IsEnabled = false };
             AutomationProperties.SetAutomationId(undoRemove, "Workflows_UndoStepRemoval_Button");
+            WorkflowStepEditor.ReconnectedRemoval? lastReconnection = null;
+            long reconnectDraftEpoch = 0;
+            bool reconnectEditorOpen = false;
+            bool ReconnectVisitCurrent() => reconnectEditorOpen && editorRoot is not null && IsLoaded
+                && Visibility == Visibility.Visible && ReferenceEquals(XamlRoot, editorRoot) && RestoreIsCurrent();
+            var undoReconnect = new Button
+            {
+                Content = new TextBlock { Text = T("Undo removal and reconnection", "Annulla rimozione e riconnessione"), TextWrapping = TextWrapping.Wrap },
+                Visibility = Visibility.Collapsed
+            };
+            AutomationProperties.SetAutomationId(undoReconnect, "Workflows_UndoReconnectRemoval_Button");
+            void UpdateReconnectUndo()
+            {
+                if (lastReconnection is { } ticket && !ticket.CanUndo(steps)) lastReconnection = null;
+                undoReconnect.IsEnabled = lastReconnection is not null;
+                undoReconnect.Visibility = lastReconnection is null ? Visibility.Collapsed : Visibility.Visible;
+            }
             WorkflowStepEditor.MovedStep? lastMove = null;
             var undoMove = new Button { Content = T("Undo step move", "Annulla spostamento passaggio"), IsEnabled = false };
             AutomationProperties.SetAutomationId(undoMove, "Workflows_UndoStepMove_Button");
@@ -1574,6 +1591,7 @@ namespace PaRuX.Views
                 UpdateReplacementUndo();
                 UpdatePriorityUndo();
                 UpdateDuplicateUndo();
+                UpdateReconnectUndo();
                 if (lastRemoval is { } ticket && !WorkflowStepEditor.MatchesRemovalDraft(steps, ticket))
                     lastRemoval = null;
                 undoRemove.IsEnabled = lastRemoval is not null;
@@ -1603,6 +1621,7 @@ namespace PaRuX.Views
                     AutomationProperties.SetAutomationId(goal, "Workflows_StepGoal_" + i);
                     void CheckInsertedDraft()
                     {
+                        reconnectDraftEpoch++;
                         if (lastSplice?.Position == index) UpdateSpliceUndo();
                         if (lastDuplicate?.Position == index) UpdateDuplicateUndo();
                     }
@@ -1735,6 +1754,7 @@ namespace PaRuX.Views
                                 UpdateReplacementUndo();
                                 UpdatePriorityUndo();
                                 UpdateDuplicateUndo();
+                                UpdateReconnectUndo();
                                 var selected = step.DependsOnStepIndexes;
                                 if (!reviewedInputs.SequenceEqual(selected)) RefreshReplacementReview();
                                 order.Visibility = selected.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
@@ -1814,6 +1834,7 @@ namespace PaRuX.Views
                                     if (!OwnsEdgeEditor() || WorkflowStepEditor.ChangeDependencyPriorityWithUndo(
                                         steps, index, dependency, 0, step, predecessor) is not { } ticket) return;
                                     lastPriorityChange = ticket;
+                                    reconnectDraftEpoch++;
                                     UpdatePriorityActions();
                                     check.Focus(FocusState.Programmatic);
                                 };
@@ -1822,6 +1843,7 @@ namespace PaRuX.Views
                                     if (!OwnsEdgeEditor() || WorkflowStepEditor.ChangeDependencyPriorityWithUndo(
                                         steps, index, dependency, direction, step, predecessor) is not { } ticket) return;
                                     lastPriorityChange = ticket;
+                                    reconnectDraftEpoch++;
                                     UpdatePriorityActions();
                                     Button action = direction < 0 ? earlier : later;
                                     Control target = action.IsEnabled ? action : check;
@@ -1833,7 +1855,11 @@ namespace PaRuX.Views
                                 check.Checked += (_, _) =>
                                 {
                                     if (!OwnsEdgeEditor()) return;
-                                    if (!step.DependsOnStepIndexes.Contains(dependency)) step.DependsOnStepIndexes.Add(dependency);
+                                    if (!step.DependsOnStepIndexes.Contains(dependency))
+                                    {
+                                        step.DependsOnStepIndexes.Add(dependency);
+                                        reconnectDraftEpoch++;
+                                    }
                                     if (steps.Count < WorkflowStepEditor.MaximumSteps) splice.Visibility = Visibility.Visible;
                                     UpdatePriorityActions();
                                     refreshDependencyImpact?.Invoke();
@@ -1841,7 +1867,7 @@ namespace PaRuX.Views
                                 check.Unchecked += (_, _) =>
                                 {
                                     if (!OwnsEdgeEditor()) return;
-                                    step.DependsOnStepIndexes.RemoveAll(value => value == dependency);
+                                    if (step.DependsOnStepIndexes.RemoveAll(value => value == dependency) > 0) reconnectDraftEpoch++;
                                     splice.Visibility = Visibility.Collapsed;
                                     UpdatePriorityActions();
                                     refreshDependencyImpact?.Invoke();
@@ -2079,6 +2105,78 @@ namespace PaRuX.Views
                                 };
                                 dependents.Children.Add(editDependency);
                             }
+                            var review = WorkflowStepEditor.ReviewReconnectRemoval(steps, index, step, UiText.IsItalian);
+                            if (review is not null)
+                            {
+                                var reviewPanel = new StackPanel { Spacing = 6 };
+                                var openReview = new Button
+                                {
+                                    Content = T("Review removal and reconnection", "Rivedi rimozione e riconnessione")
+                                };
+                                AutomationProperties.SetAutomationId(openReview, "Workflows_ReviewReconnectRemoval_" + index);
+                                bool OwnsReview() => ReconnectVisitCurrent() && rendered == editorRender && index < steps.Count
+                                    && ReferenceEquals(steps[index], step) && dependents.Children.Contains(reviewPanel);
+                                openReview.Click += (_, _) =>
+                                {
+                                    if (!OwnsReview()) return;
+                                    var exact = WorkflowStepEditor.ReviewReconnectRemoval(steps, index, step, UiText.IsItalian);
+                                    if (exact is null)
+                                    {
+                                        error.Text = T("This draft cannot be reconnected safely. No steps were changed.",
+                                            "Questa bozza non può essere riconnessa in sicurezza. Nessun passaggio è stato modificato.");
+                                        return;
+                                    }
+                                    long reviewedEpoch = reconnectDraftEpoch;
+                                    reviewPanel.Children.Clear();
+                                    var preview = new TextBlock
+                                    {
+                                        Text = T($"Remove {exact.RemovedLabel}. Use {exact.SourceLabel} in the same input slot for each listed consumer.",
+                                            $"Rimuovi {exact.RemovedLabel}. Usa {exact.SourceLabel} nella stessa posizione di input per ogni passaggio elencato."),
+                                        TextWrapping = TextWrapping.Wrap
+                                    };
+                                    AutomationProperties.SetAutomationId(preview, "Workflows_ReconnectRemovalPreview_" + index);
+                                    reviewPanel.Children.Add(preview);
+                                    foreach (var consumer in exact.Consumers)
+                                        reviewPanel.Children.Add(new TextBlock
+                                        {
+                                            Text = T($"{consumer.Label} becomes step {consumer.Position}: input {consumer.InputOrdinal + 1} stays in the same position.",
+                                                $"{consumer.Label} diventa il passaggio {consumer.Position}: l’input {consumer.InputOrdinal + 1} resta nella stessa posizione."),
+                                            TextWrapping = TextWrapping.Wrap
+                                        });
+                                    var confirm = new Button { Content = T("Remove and reconnect in draft", "Rimuovi e riconnetti nella bozza") };
+                                    var cancel = new Button { Content = T("Cancel reconnection", "Annulla riconnessione") };
+                                    AutomationProperties.SetAutomationId(confirm, "Workflows_ConfirmReconnectRemoval_" + index);
+                                    confirm.Click += (_, _) =>
+                                    {
+                                        if (!OwnsReview() || !reviewPanel.Children.Contains(confirm)) return;
+                                        if (reviewedEpoch != reconnectDraftEpoch || exact.TryApply(steps) is not { } ticket)
+                                        {
+                                            reviewPanel.Children.Clear();
+                                            reviewPanel.Children.Add(openReview);
+                                            openReview.Focus(FocusState.Programmatic);
+                                            error.Text = T("The reviewed draft changed. Nothing was removed or reconnected.",
+                                                "La bozza esaminata è cambiata. Nessun passaggio è stato rimosso o riconnesso.");
+                                            return;
+                                        }
+                                        lastReconnection = ticket;
+                                        error.Text = T("Step removed and its inputs reconnected in the draft. Nothing was saved or run.",
+                                            "Passaggio rimosso e input riconnessi nella bozza. Non è stato salvato né eseguito nulla.");
+                                        RenderSteps(Math.Min(index, steps.Count - 1), focusGoal: true);
+                                    };
+                                    cancel.Click += (_, _) =>
+                                    {
+                                        if (!OwnsReview() || !reviewPanel.Children.Contains(cancel)) return;
+                                        reviewPanel.Children.Clear();
+                                        reviewPanel.Children.Add(openReview);
+                                        openReview.Focus(FocusState.Programmatic);
+                                    };
+                                    reviewPanel.Children.Add(confirm);
+                                    reviewPanel.Children.Add(cancel);
+                                    confirm.Focus(FocusState.Programmatic);
+                                };
+                                reviewPanel.Children.Add(openReview);
+                                dependents.Children.Add(reviewPanel);
+                            }
                             if (dependents.Children.Count > 0 && dependents.Children[0] is Button first)
                                 first.Focus(FocusState.Programmatic);
                             return;
@@ -2107,6 +2205,21 @@ namespace PaRuX.Views
             }
 
             add.Click += (_, _) => InsertBlankAt(steps.Count);
+            undoReconnect.Click += (_, _) =>
+            {
+                if (!ReconnectVisitCurrent() || lastReconnection is not { } ticket) return;
+                lastReconnection = null;
+                if (!ticket.TryUndo(steps))
+                {
+                    UpdateReconnectUndo();
+                    error.Text = T("The draft dependencies changed. Nothing was restored.",
+                        "Le dipendenze della bozza sono cambiate. Non è stato ripristinato nulla.");
+                    return;
+                }
+                error.Text = T("Removed step and its original inputs restored in the draft.",
+                    "Passaggio rimosso e input originali ripristinati nella bozza.");
+                RenderSteps(ticket.Position, focusGoal: true);
+            };
             undoDuplicate.Click += (_, _) =>
             {
                 if (lastDuplicate is not { } ticket) return;
@@ -2235,6 +2348,7 @@ namespace PaRuX.Views
             panel.Children.Add(cards);
             panel.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { add, undoRemove } });
             panel.Children.Add(undoMove);
+            panel.Children.Add(undoReconnect);
             panel.Children.Add(undoSplice);
             panel.Children.Add(undoReplacement);
             panel.Children.Add(undoPriorityChange);
@@ -2275,6 +2389,8 @@ namespace PaRuX.Views
                 XamlRoot = XamlRoot
             };
             AutomationProperties.SetAutomationId(dialog, "Workflows_CreateRevise_Dialog");
+            dialog.Opened += (_, _) => reconnectEditorOpen = true;
+            dialog.Closed += (_, _) => reconnectEditorOpen = false;
             WorkflowDto? created = null;
             bool saving = false;
             bool refreshRequired = false;
