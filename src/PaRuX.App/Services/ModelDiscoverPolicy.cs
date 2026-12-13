@@ -760,6 +760,12 @@ public static class ModelDiscoverPolicy
             .Take(2).ToArray();
         if (matches.Length != 1) return null;
         DiscoverEntry match = matches[0];
+        // Core advice is one observation. The current visible card can have a
+        // different fit observation; never highlight a remote review it no longer
+        // supports. The installed branch only identifies an existing local file.
+        if (!installed && (!IsRunnable(match.Fit) || match.LicenseStatus != "permissive"
+            || match.BackendStatus is not ("ready" or "installable")))
+            return null;
         return match.Installed == installed && (match.LocalFile is not null) == installed
             && match.SourceKind == model.SourceKind && match.SizeBytes == model.EstimatedSizeBytes
             && string.Equals(match.RepoId, model.HuggingFaceRepoId, StringComparison.Ordinal)

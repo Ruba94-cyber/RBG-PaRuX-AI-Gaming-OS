@@ -906,7 +906,8 @@ public sealed class ModelDiscoverPolicyTests
 
     private static (FirstModelAdvice Advice, DiscoverEntry Entry) HeroFixture()
     {
-        DiscoverEntry listed = E("rec:disc:one", curated: false, online: true) with { SourceKind = "discovered" };
+        DiscoverEntry listed = E("rec:disc:one", curated: false, online: true) with
+        { SourceKind = "discovered", LicenseStatus = "permissive" };
         FirstModelAdvice advice = new()
         {
             RecommendedId = "disc:one", CatalogFreshness = "live", DiscoveryLastSuccessUtc = HeroNow.AddHours(-2),
@@ -1014,6 +1015,46 @@ public sealed class ModelDiscoverPolicyTests
         Assert.Null(ModelDiscoverPolicy.RecommendForThisPc(advice, entries, issue != "internet-unconfirmed", HeroNow));
     }
 
+    [Theory]
+    [InlineData(DiscoverFit.Unknown, "ready", "permissive")]
+    [InlineData(DiscoverFit.TooBig, "ready", "permissive")]
+    [InlineData(DiscoverFit.FitsGpu, "unavailable", "permissive")]
+    [InlineData(DiscoverFit.FitsGpu, "needs_runtime_update", "permissive")]
+    [InlineData(DiscoverFit.FitsGpu, "store_requires_locate", "permissive")]
+    [InlineData(DiscoverFit.FitsGpu, "missing-metadata", "permissive")]
+    [InlineData(DiscoverFit.FitsGpu, "ready", "gated")]
+    [InlineData(DiscoverFit.FitsGpu, "ready", "review_required")]
+    [InlineData(DiscoverFit.FitsGpu, "ready", "undeclared")]
+    public void Hero_refuses_a_current_card_that_no_longer_supports_the_core_recommendation(
+        DiscoverFit fit, string backend, string licence)
+    {
+        var (advice, listed) = HeroFixture();
+        listed = listed with { Fit = fit, BackendStatus = backend, LicenseStatus = licence };
+        Assert.Null(ModelDiscoverPolicy.RecommendForThisPc(advice, new[] { listed, E("other-fits") }, true, HeroNow));
+    }
+
+    [Theory]
+    [InlineData(DiscoverFit.CpuOnly, "ready")]
+    [InlineData(DiscoverFit.NeedsOffload, "installable")]
+    [InlineData(DiscoverFit.FitsGpu, "ready")]
+    public void Hero_allows_compatible_fit_estimates_without_requiring_equal_capacity_labels(
+        DiscoverFit fit, string backend)
+    {
+        var (advice, listed) = HeroFixture();
+        listed = listed with { Fit = fit, BackendStatus = backend };
+        Assert.Same(listed, ModelDiscoverPolicy.RecommendForThisPc(advice, new[] { listed }, true, HeroNow));
+    }
+
+    [Fact]
+    public void Unconfirmed_hardware_fit_remains_available_to_explicit_manual_review()
+    {
+        var (advice, listed) = HeroFixture();
+        listed = listed with { Fit = DiscoverFit.Unknown };
+        Assert.Null(ModelDiscoverPolicy.RecommendForThisPc(advice, new[] { listed }, true, HeroNow));
+        Assert.Equal(ModelDiscoverPolicy.CardAction.Download,
+            ModelDiscoverPolicy.DescribeCard(listed, null, true, null, false).Primary);
+    }
+
     [Fact]
     public void Offline_installed_choice_requires_current_bound_inventory_and_no_download()
     {
@@ -1030,6 +1071,8 @@ public sealed class ModelDiscoverPolicyTests
         candidate.Model.HuggingFaceRepoId = installed.RepoId;
 
         Assert.Same(installed, ModelDiscoverPolicy.RecommendForThisPc(advice, new[] { installed }, false, HeroNow));
+        var noCurrentFit = installed with { Fit = DiscoverFit.Unknown, BackendStatus = "unavailable" };
+        Assert.Same(noCurrentFit, ModelDiscoverPolicy.RecommendForThisPc(advice, new[] { noCurrentFit }, false, HeroNow));
         Assert.Null(ModelDiscoverPolicy.RecommendForThisPc(advice, new[] { installed with { LocalFile = null } }, false, HeroNow));
         Assert.Null(ModelDiscoverPolicy.RecommendForThisPc(null, new[] { installed, E("seed") }, false, HeroNow));
     }

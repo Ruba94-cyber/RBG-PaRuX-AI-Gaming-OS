@@ -406,11 +406,12 @@ namespace PaRuX.Views
 
         private DiscoverEntry? DiscoverHeroPick() =>
             ModelDiscoverPolicy.RecommendForThisPc(_firstAdvice, _discoverEntries,
-                _discoverInternetKnown && _discoverInternetOn, DateTime.UtcNow);
+                _discoveryOnlinePolicyAllowed == true && _discoverInternetKnown && _discoverInternetOn, DateTime.UtcNow);
 
         private void RenderDiscoverHero()
         {
             int heroRevision = ++_discoverHeroRevision;
+            int refreshGeneration = _refreshGeneration;
             _discoverHero.Children.Clear();
             DiscoverEntry? pick = DiscoverHeroPick();
             if (pick is null || pick.Installed)
@@ -442,11 +443,16 @@ namespace PaRuX.Views
             var go = new Button { Content = T("Review download", "Controlla il download"), MinHeight = 44, HorizontalAlignment = HorizontalAlignment.Left };
             AutomationProperties.SetAutomationId(go, "ModelHub_Discover_Recommended_Download");
             AutomationProperties.SetName(go, T("Review download for ", "Controlla il download di ") + pick.Title);
+            bool OwnsReview() => IsLoaded && Visibility == Visibility.Visible && _activeTab == ModelHubTab.Discover
+                && !_refreshBusy && heroRevision == _discoverHeroRevision && refreshGeneration == _refreshGeneration;
             go.Click += async (_, _) =>
             {
-                if (!go.IsEnabled || !IsLoaded || Visibility != Visibility.Visible || _activeTab != ModelHubTab.Discover
-                    || heroRevision != _discoverHeroRevision) return;
-                int refreshGeneration = _refreshGeneration;
+                if (!go.IsEnabled || !OwnsReview()) return;
+                if (!ReferenceEquals(pick, DiscoverHeroPick()))
+                {
+                    RenderDiscoverHero();
+                    return;
+                }
                 go.IsEnabled = false;
                 try
                 {
@@ -461,8 +467,7 @@ namespace PaRuX.Views
                     {
                         confirmedOn = false;
                     }
-                    if (!IsLoaded || Visibility != Visibility.Visible || _activeTab != ModelHubTab.Discover || heroRevision != _discoverHeroRevision
-                        || refreshGeneration != _refreshGeneration) return;
+                    if (!OwnsReview()) return;
 
                     _discoverInternetKnown = true;
                     _discoverInternetOn = confirmedOn;
