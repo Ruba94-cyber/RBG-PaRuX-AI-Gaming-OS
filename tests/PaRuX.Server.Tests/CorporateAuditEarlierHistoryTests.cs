@@ -38,6 +38,24 @@ public sealed class CorporateAuditEarlierHistoryTests : IDisposable
     }
 
     [Fact]
+    public void Terminal_wire_page_repeats_only_the_verified_request_cursor_without_redaction_loss()
+    {
+        var log = Seed(205);
+        var initial = AuditHistoryCursor.FromLatest(log.ReviewRecent(100))!;
+        var earlier = log.ReviewEarlier(initial)!;
+        var final = log.ReviewEarlier(earlier.Next!)!;
+        Assert.DoesNotContain("terminalCursor", JsonSerializer.Serialize(earlier, Json), StringComparison.Ordinal);
+
+        string wire = JsonSerializer.Serialize(final, Json);
+        var decoded = JsonSerializer.Deserialize<AuditVerifiedHistoryPage>(wire, Json)!;
+        Assert.Equal(earlier.Next, decoded.TerminalCursor);
+        Assert.True(decoded.Matches(earlier.Next!));
+        Assert.DoesNotContain("unapproved synthetic subject", wire, StringComparison.Ordinal);
+        Assert.DoesNotContain("unapproved synthetic detail", wire, StringComparison.Ordinal);
+        Assert.DoesNotContain("role.set", wire, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Later_committed_append_invalidates_original_checkpoint_without_rewriting_it()
     {
         var log = Seed(102);

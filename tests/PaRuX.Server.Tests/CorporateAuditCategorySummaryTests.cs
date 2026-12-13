@@ -231,9 +231,48 @@ public sealed class CorporateAuditCategorySummaryTests
         Assert.Null(AuditVerifiedPageFilter.FormatObservedUtc(DateTime.SpecifyKind(time, DateTimeKind.Unspecified)));
 
         var cursor = AuditHistoryCursor.FromLatest(Snapshot(101))!;
-        var page = new AuditVerifiedHistoryPage([new(1, time, AuditHistoryCategory.Access)], null);
+        var page = new AuditVerifiedHistoryPage([new(1, time, AuditHistoryCategory.Access)], null) { TerminalCursor = cursor };
         var projection = AuditVerifiedPageFilter.Capture(cursor, page)!;
         Assert.Equal($"#1 · {expected} · Access", projection.BuildRedactedCopy(null));
+    }
+
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("another-checkpoint")]
+    [InlineData("another-head-sequence")]
+    [InlineData("another-position")]
+    public void Terminal_page_requires_exact_checkpoint_and_position_for_projection_and_totals(string fault)
+    {
+        var latest = Snapshot(104);
+        var cursor = AuditHistoryCursor.FromLatest(latest)!;
+        var summary = AuditVerifiedCategorySummary.FromLatest(latest)!;
+        var page = Page(cursor, AuditHistoryCategory.Access);
+        Assert.NotNull(summary.Append(cursor, page));
+        var shown = AuditVerifiedPageFilter.Capture(cursor, page);
+        Assert.NotNull(shown);
+        Assert.DoesNotContain(cursor.HeadHash, shown.BuildRedactedCopy(null)!);
+        var disputed = page with
+        {
+            TerminalCursor = fault switch
+            {
+                "missing" => null,
+                "another-checkpoint" => cursor with { HeadHash = new string('b', 64) },
+                "another-head-sequence" => cursor with { HeadSequence = cursor.HeadSequence + 1 },
+                _ => cursor with { BeforeSequence = cursor.BeforeSequence + 1 }
+            }
+        };
+        Assert.Null(summary.Append(cursor, disputed));
+        Assert.Null(AuditVerifiedPageFilter.Capture(cursor, disputed));
+    }
+
+    [Fact]
+    public void Nonterminal_page_does_not_admit_a_second_terminal_binding()
+    {
+        var latest = Snapshot(205);
+        var cursor = AuditHistoryCursor.FromLatest(latest)!;
+        var page = Page(cursor, AuditHistoryCategory.Access);
+        Assert.True(page.Matches(cursor));
+        Assert.False((page with { TerminalCursor = cursor }).Matches(cursor));
     }
 
     [Fact]
@@ -289,6 +328,10 @@ public sealed class CorporateAuditCategorySummaryTests
         int count = Math.Min(100, cursor.BeforeSequence - 1);
         var rows = Enumerable.Range(1, count).Select(i => new AuditVerifiedHistoryRow(
             cursor.BeforeSequence - i, DateTime.UnixEpoch, category)).ToArray();
-        return new(rows, rows[^1].Sequence == 1 ? null : cursor with { BeforeSequence = rows[^1].Sequence });
+        bool terminal = rows[^1].Sequence == 1;
+        return new(rows, terminal ? null : cursor with { BeforeSequence = rows[^1].Sequence })
+        {
+            TerminalCursor = terminal ? cursor : null
+        };
     }
 }

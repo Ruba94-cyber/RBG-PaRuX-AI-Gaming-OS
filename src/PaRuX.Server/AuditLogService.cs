@@ -183,7 +183,10 @@ public sealed class AuditLogService
         var rows = snapshot.Recent.Select(entry => new AuditVerifiedHistoryRow(
             checked((int)entry.Sequence), entry.TimestampUtc, AuditHistoryCategoryClassifier.Classify(entry.Action))).ToArray();
         int first = rows[^1].Sequence;
-        var page = new AuditVerifiedHistoryPage(rows, first == 1 ? null : cursor with { BeforeSequence = first });
+        var page = new AuditVerifiedHistoryPage(rows, first == 1 ? null : cursor with { BeforeSequence = first })
+        {
+            TerminalCursor = first == 1 ? cursor : null
+        };
         return page.Matches(cursor) ? page : null;
     }
 

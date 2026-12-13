@@ -89,6 +89,11 @@ public sealed record AuditVerifiedHistoryRow(int Sequence, DateTime TimestampUtc
 
 public sealed record AuditVerifiedHistoryPage(IReadOnlyList<AuditVerifiedHistoryRow> Rows, AuditHistoryCursor? Next)
 {
+    // Nonterminal pages bind the checkpoint in Next. The final page has no
+    // successor, so echo the verified request position rather than losing it.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public AuditHistoryCursor? TerminalCursor { get; init; }
+
     public bool Matches(AuditHistoryCursor cursor)
     {
         if (!cursor.IsValid() || Rows is null || Rows.Count != Math.Min(AuditHistoryCursor.PageSize, cursor.BeforeSequence - 1))
@@ -101,6 +106,8 @@ public sealed record AuditVerifiedHistoryPage(IReadOnlyList<AuditVerifiedHistory
                 return false;
         }
         int first = Rows[^1].Sequence;
-        return first == 1 ? Next is null : Next == (cursor with { BeforeSequence = first });
+        return first == 1
+            ? Next is null && TerminalCursor == cursor
+            : TerminalCursor is null && Next == (cursor with { BeforeSequence = first });
     }
 }
