@@ -14,13 +14,13 @@ namespace PaRuX.Server;
 /// 2. Do not replace a resident if either file size is unobserved. A larger target with unconfirmed fit,
 ///    malformed or incomplete memory figures, or need above the budget with headroom is also dropped.
 ///    The live admission check at load time stays the final authority.
-/// 3. Staying wins when the loaded model is within <see cref="MarginalGain"/> of the best remaining candidate, unless the
+/// 3. A larger target is dropped when its own gain over the loaded model is marginal, unless the
 ///    user chose the Max intelligence or Custom auto profile (those mean "pay for quality").
 /// Every narrowing is reported in a sentence that the router appends to the decision's selection reason.
 /// </summary>
 public static class AutoEscalationPolicy
 {
-    /// <summary>The loaded model is kept when its capability is at least this share of the best remaining candidate's.</summary>
+    /// <summary>The resident's maximum tolerated capability deficit as a share of the exact target's score.</summary>
     public const double MarginalGain = 0.10;
 
     /// <summary>An escalation target may need at most this share of the memory budget.</summary>
@@ -109,14 +109,24 @@ public static class AutoEscalationPolicy
         bool paidForQuality = AutoIntelligenceProfile.Normalize(autoProfile)
             is AutoIntelligenceProfile.MaxIntelligence or AutoIntelligenceProfile.Custom;
         double loadedQuality = Quality(loaded);
-        double best = pool.Max(Quality);
-        // An unmeasured loaded model cannot be shown to be "close enough", so the gain is never called marginal then.
-        if (!paidForQuality && loadedQuality > 0 && best > 0 && loadedQuality >= best * (1 - MarginalGain)
-            && pool.Any(c => !SamePath(c, loaded) && IsEscalation(c, loaded)))
+        // Decide separately for each larger model. A smaller or more capable
+        // neighbor in the cohort is not evidence that this swap merits its cost.
+        if (!paidForQuality && double.IsFinite(loadedQuality) && loadedQuality > 0)
         {
-            pool.RemoveAll(c => !SamePath(c, loaded) && IsEscalation(c, loaded));
-            notes.Add("Stayed on " + loaded.FileName + ": the larger model's gain is marginal (under "
-                + (MarginalGain * 100).ToString("0") + "%) and a swap costs load time and memory.");
+            foreach (CandidateEvidenceDto target in targets)
+            {
+                double targetQuality = Quality(target);
+                if (!double.IsFinite(targetQuality) || targetQuality <= 0)
+                {
+                    if (pool.Remove(target))
+                        notes.Add("Skipped " + target.FileName + ": its capability gain over " + loaded.FileName
+                            + " cannot be established from its capability evidence.");
+                    continue;
+                }
+                if (loadedQuality >= targetQuality * (1 - MarginalGain) && pool.Remove(target))
+                    notes.Add("Skipped " + target.FileName + ": its capability gain over " + loaded.FileName
+                        + " is marginal; a larger swap costs load time and memory.");
+            }
         }
         return new Outcome(pool, loaded, notes);
     }

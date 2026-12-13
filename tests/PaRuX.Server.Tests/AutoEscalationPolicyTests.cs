@@ -62,8 +62,52 @@ public sealed class AutoEscalationPolicyTests
         (CandidateEvidenceDto selected, string? reason) = Route(AutoIntelligenceProfile.Balanced, false, loaded, big);
 
         Assert.Equal("mid-14b.gguf", selected.FileName);
-        Assert.Contains("Stayed on mid-14b.gguf", reason);
+        Assert.Contains("Skipped coder-30b.gguf", reason);
+        Assert.Contains("mid-14b.gguf", reason);
         Assert.Contains("marginal", reason);
+    }
+
+    [Theory]
+    [InlineData(AutoIntelligenceProfile.Balanced, 6L)]
+    [InlineData(AutoIntelligenceProfile.Responsive, 8L)]
+    [InlineData(AutoIntelligenceProfile.Balanced, 20L)]
+    public void Mixed_cohorts_cannot_lend_their_best_capability_to_a_marginal_larger_swap(
+        string profile, long distinctTargetGb)
+    {
+        CandidateEvidenceDto loaded = Model("resident.gguf", 0.85, 8, loaded: true);
+        CandidateEvidenceDto marginal = Model("marginal.gguf", 0.90, 14, loaded: false, need: 11_000, available: 24_000);
+        CandidateEvidenceDto stronger = Model("stronger.gguf", 0.98, distinctTargetGb, loaded: false, need: 12_000, available: 24_000);
+        marginal.BenchmarkTokensPerSecond = 100;
+        loaded.BenchmarkTokensPerSecond = 30;
+        stronger.BenchmarkTokensPerSecond = 10;
+
+        AutoEscalationPolicy.Outcome outcome = AutoEscalationPolicy.Apply([loaded, marginal, stronger], profile, false);
+
+        Assert.Equal(new[] { loaded, stronger }, outcome.Pool);
+        Assert.Same(loaded, CandidatePoolRanker.Rank(outcome.Pool, RouteMode.Auto, "standard", "Draft an answer.", profile));
+        Assert.Contains("Skipped marginal.gguf", outcome.Describe(loaded));
+        Assert.DoesNotContain("Skipped stronger.gguf", outcome.Describe(loaded));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(0d)]
+    [InlineData(-1d)]
+    [InlineData(double.NaN)]
+    [InlineData(double.PositiveInfinity)]
+    public void Missing_or_invalid_target_quality_cannot_be_described_as_marginal(double? exactQuality)
+    {
+        CandidateEvidenceDto loaded = Model("resident.gguf", 0.85, 8, loaded: true);
+        CandidateEvidenceDto target = Model("unknown-quality.gguf", 0.90, 14, loaded: false, need: 11_000, available: 24_000);
+        target.IntelligenceScore = exactQuality;
+        target.CapabilityScore = null;
+
+        var outcome = AutoEscalationPolicy.Apply([loaded, target], AutoIntelligenceProfile.Balanced, false);
+
+        Assert.Same(loaded, Assert.Single(outcome.Pool));
+        string notes = Assert.Single(outcome.Notes);
+        Assert.Contains("cannot be established", notes);
+        Assert.DoesNotContain("marginal", notes);
     }
 
     [Theory]
