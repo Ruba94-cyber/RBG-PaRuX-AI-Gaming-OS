@@ -64,6 +64,32 @@ try {
     # Preserve the baseline-specific helper exception, without exempting any other payload.
     foreach ($path in $owned) { [IO.File]::WriteAllText($path, 'inert payload') }
     Assert-Proof 'current payload present' { Assert-Installed } $true
+    foreach ($path in $owned) {
+        $checksBefore = $script:installedPathChecks
+        [IO.File]::WriteAllText($path, '')
+        Assert-Proof ('empty installed slot: ' + [IO.Path]::GetFileName($path)) { Assert-Installed } $false
+        Assert-Proof ('empty slot stopped before PATH: ' + [IO.Path]::GetFileName($path)) {
+            if ($script:installedPathChecks -ne $checksBefore) { throw 'Unconfirmed payload reached the next check.' }
+        } $true
+        [IO.File]::WriteAllText($path, 'inert payload')
+    }
+
+    # Overlay only metadata on the FileInfo returned for one inert fixture.
+    # No link creation privilege or filesystem attribute modification is needed.
+    $script:flaggedPath = $cliExe
+    function Get-Item {
+        param([string]$LiteralPath, [switch]$Force)
+        $item = Microsoft.PowerShell.Management\Get-Item -LiteralPath $LiteralPath -Force:$Force -ErrorAction SilentlyContinue
+        if ($null -ne $item -and $LiteralPath -ceq $script:flaggedPath) {
+            $item | Add-Member -NotePropertyName Attributes -NotePropertyValue ($item.Attributes -bor $script:flag) -Force
+        }
+        $item
+    }
+    foreach ($script:flag in @([IO.FileAttributes]::ReparsePoint, [IO.FileAttributes]::Offline, [IO.FileAttributes]::Device)) {
+        Assert-Proof ("unavailable installed slot: $script:flag") { Assert-Installed } $false
+    }
+    $script:flaggedPath = $null
+    Assert-Proof 'all ordinary payload slots still pass after refused metadata' { Assert-Installed } $true
     [IO.File]::Delete($updateHelperExe)
     Assert-Proof 'baseline without helper' { Assert-Installed $false } $true
     Assert-Proof 'current without helper' { Assert-Installed } $false

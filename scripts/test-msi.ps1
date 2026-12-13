@@ -268,8 +268,12 @@ function Get-MsiObservedPayload {
 function Assert-Installed([bool]$RequireUpdateHelper = $true) {
     foreach ($item in (Get-MsiObservedPayload)) {
         if (-not $RequireUpdateHelper -and $item['LegacyOptional']) { continue }
-        if (-not (Test-Path -LiteralPath $item.Path -PathType Leaf)) {
-            throw "PaRuX $($item.Label) is missing after install: $($item.Path)"
+        # Existence alone admits empty files and linked/deferred leaves.
+        # Observe metadata only; this does not authenticate or launch the payload.
+        $file = Get-Item -LiteralPath $item.Path -Force -ErrorAction SilentlyContinue
+        $unavailable = [IO.FileAttributes]::ReparsePoint -bor [IO.FileAttributes]::Offline -bor [IO.FileAttributes]::Device
+        if ($file -isnot [IO.FileInfo] -or ($file.Attributes -band $unavailable) -or $file.Length -le 0) {
+            throw "PaRuX $($item.Label) was not observed as a nonempty ordinary file after install: $($item.Path)"
         }
     }
     Assert-CliPathInstalled
