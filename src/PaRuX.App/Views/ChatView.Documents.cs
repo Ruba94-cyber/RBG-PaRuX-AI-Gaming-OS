@@ -27,9 +27,11 @@ namespace PaRuX.Views
         private TextBlock? _documentsSourcePageLabel;
         private Button? _documentsPreviousPage;
         private Button? _documentsNextPage;
+        private readonly List<Button> _documentSkillButtons = new();
         private List<RagSourceDto> _documentsAvailableSources = new List<RagSourceDto>();
         private int _documentsPageIndex;
         private int _documentsSourceLoadGeneration;
+        private int _documentsSourceRenderGeneration;
         private bool _documentsScopeRevoked;
         private string? _documentsVisualConversationId;
         private string? _documentsFlyoutOwner;
@@ -37,6 +39,8 @@ namespace PaRuX.Views
         private bool DocumentsFlyoutOwnsConversation() =>
             string.Equals(_documentsFlyoutOwner, ChatSession.Current.Conversation.Id, StringComparison.Ordinal);
         private bool _documentsSourceSnapshotCurrent;
+        private bool CanEditDocumentSources() =>
+            _documentsSourceSnapshotCurrent && DocumentsFlyoutOwnsConversation();
         private int _documentsReadinessGeneration;
         private CancellationTokenSource? _documentsReadinessCancellation;
         private string _documentsReadiness = "unknown";
@@ -60,6 +64,7 @@ namespace PaRuX.Views
                 _documentsFlyoutOwner = null;
                 ++_documentsSourceLoadGeneration;
                 _documentsSourceSnapshotCurrent = false;
+                RenderDocumentSourcePage();
                 InvalidateDocumentsReadiness("unknown");
             };
             DocumentsButton.Flyout = flyout;
@@ -78,9 +83,17 @@ namespace PaRuX.Views
             _documentsSwitch.Toggled += async (s, e) =>
             {
                 if (!DocumentsFlyoutOwnsConversation()) return;
+                // Keep an existing scope, and allow turning it off while a refresh is unconfirmed.
+                // Do not turn on the empty=all scope from an unverified folder list.
+                if (_documentsSwitch.IsOn && !ChatDocumentScopeState.Enabled && !CanEditDocumentSources())
+                {
+                    _documentsSwitch.IsOn = false;
+                    return;
+                }
                 ChatDocumentScopeState.SetEnabled(_documentsSwitch.IsOn);
                 bool wasRevoked = _documentsScopeRevoked;
                 if (_documentsSwitch.IsOn) _documentsScopeRevoked = false;
+                UpdateDocumentScopeControls();
                 UpdateDocumentsButtonVisual();
                 UpdateDocumentScopeSummary();
                 if (wasRevoked && !_documentsScopeRevoked)
@@ -148,8 +161,8 @@ namespace PaRuX.Views
             AutomationProperties.SetAutomationId(_documentsPreviousPage, "Chat_Documents_PrevPage_Button");
             AutomationProperties.SetAutomationId(_documentsNextPage, "Chat_Documents_NextPage_Button");
             AutomationProperties.SetAutomationId(_documentsSourcePageLabel, "Chat_Documents_Page_Text");
-            _documentsPreviousPage.Click += (_, _) => { _documentsPageIndex--; RenderDocumentSourcePage(); };
-            _documentsNextPage.Click += (_, _) => { _documentsPageIndex++; RenderDocumentSourcePage(); };
+            _documentsPreviousPage.Click += (_, _) => { if (!CanEditDocumentSources()) return; _documentsPageIndex--; RenderDocumentSourcePage(); };
+            _documentsNextPage.Click += (_, _) => { if (!CanEditDocumentSources()) return; _documentsPageIndex++; RenderDocumentSourcePage(); };
             pagination.Children.Add(_documentsPreviousPage);
             pagination.Children.Add(_documentsSourcePageLabel);
             pagination.Children.Add(_documentsNextPage);
@@ -172,7 +185,7 @@ namespace PaRuX.Views
             AutomationProperties.SetAutomationId(button, automationId);
             button.Click += (s, e) =>
             {
-                if (!DocumentsFlyoutOwnsConversation()) return;
+                if (!CanEditDocumentSources() || _documentsScopeRevoked) return;
                 // Never discard a draft merely because the user chose a shortcut.
                 if (InputBox != null && !string.IsNullOrWhiteSpace(InputBox.Text))
                 {
@@ -187,6 +200,7 @@ namespace PaRuX.Views
                 if (InputBox != null) { InputBox.Text = template; InputBox.Focus(FocusState.Programmatic); InputBox.SelectionStart = Math.Clamp(caret ?? template.Length, 0, template.Length); }
                 DocumentsButton?.Flyout?.Hide();
             };
+            _documentSkillButtons.Add(button);
             return button;
         }
 
@@ -235,49 +249,69 @@ namespace PaRuX.Views
             int generation = ++_documentsSourceLoadGeneration;
             string owner = ChatSession.Current.Conversation.Id;
             _documentsSourceSnapshotCurrent = false;
+            RenderDocumentSourcePage();
             InvalidateDocumentsReadiness("checking");
             _documentsNote.Text = DT("Loading local folders…", "Caricamento delle cartelle locali…");
+            bool OwnsSourceRead() => generation == _documentsSourceLoadGeneration && DocumentsFlyoutOwnsConversation()
+                && string.Equals(owner, ChatSession.Current.Conversation.Id, StringComparison.Ordinal);
+
+            List<RagSourceDto> sources;
             try
             {
-                List<RagSourceDto> sources = (await RagClient.Current.ListSourcesAsync(CancellationToken.None))
+                sources = (await RagClient.Current.ListSourcesAsync(CancellationToken.None))
                     .Where(x => x.Enabled).ToList();
-                if (generation != _documentsSourceLoadGeneration
-                    || !string.Equals(owner, ChatSession.Current.Conversation.Id, StringComparison.Ordinal)) return;
-                _documentsAvailableSources = sources;
-                _documentsSourceSnapshotCurrent = true;
-                ChatDocumentScopeState.SetKnownSources(sources.Select(x => (x.Id, x.FolderPath)));
-                // A removed last selected source cannot silently become the
-                // wire protocol's empty=all scope.
-                if (ChatDocumentScopeState.Prune(sources.Select(x => x.Id)))
-                {
-                    _documentsScopeRevoked = true;
-                    RefreshGuideDocumentScopeVisual();
-                }
-                RenderDocumentSourcePage();
-                await UpdateDocumentsReadinessAsync();
             }
-            catch (Exception ex)
+            catch (Exception)
             {
-                if (generation != _documentsSourceLoadGeneration
-                    || !string.Equals(owner, ChatSession.Current.Conversation.Id, StringComparison.Ordinal)) return;
-                _documentsSourceSnapshotCurrent = false;
+                if (!OwnsSourceRead()) return;
                 InvalidateDocumentsReadiness("unknown");
-                _documentsNote.Text = CorporateMode.IsActive
-                    ? DT("Could not read the local folder list. Reopen this panel to retry.",
-                        "Impossibile leggere l’elenco delle cartelle locali. Riapri questo pannello per riprovare.")
-                    : DT("Could not read the folder list: ", "Impossibile leggere l'elenco cartelle: ") + ex.Message;
+                _documentsNote.Text = DT("Could not verify the local folder list. Reopen this panel to retry.",
+                    "Impossibile verificare l’elenco delle cartelle locali. Riapri questo pannello per riprovare.");
+                return;
             }
+
+            if (!OwnsSourceRead()) return;
+            _documentsAvailableSources = sources;
+            _documentsSourceSnapshotCurrent = true;
+            ChatDocumentScopeState.SetKnownSources(sources.Select(x => (x.Id, x.FolderPath)));
+            // A removed last selected source cannot silently become the
+            // wire protocol's empty=all scope.
+            if (ChatDocumentScopeState.Prune(sources.Select(x => x.Id)))
+            {
+                _documentsScopeRevoked = true;
+                RefreshGuideDocumentScopeVisual();
+            }
+            RenderDocumentSourcePage();
+            await UpdateDocumentsReadinessAsync();
+        }
+
+        private void UpdateDocumentScopeControls()
+        {
+            bool current = CanEditDocumentSources();
+            if (_documentsSwitch != null) _documentsSwitch.IsEnabled = current || ChatDocumentScopeState.Enabled;
+            if (_documentsSourceFilter != null) _documentsSourceFilter.IsEnabled = current;
+            foreach (Button button in _documentSkillButtons) button.IsEnabled = current && !_documentsScopeRevoked;
         }
 
         private void RenderDocumentSourcePage()
         {
             if (_documentsSources == null || _documentsSourcePageLabel == null) return;
+            int renderGeneration = ++_documentsSourceRenderGeneration;
+            _documentsSources.Children.Clear();
+            UpdateDocumentScopeControls();
+            if (!CanEditDocumentSources())
+            {
+                if (_documentsPreviousPage != null) _documentsPreviousPage.IsEnabled = false;
+                if (_documentsNextPage != null) _documentsNextPage.IsEnabled = false;
+                _documentsSourcePageLabel.Text = string.Empty;
+                return;
+            }
+
             DocumentSourcePage page = DocumentSourcePicker.Filter(
                 _documentsAvailableSources, _documentsSourceFilter?.Text, _documentsPageIndex);
             _documentsPageIndex = page.PageIndex;
-            _documentsSources.Children.Clear();
-            string owner = ChatSession.Current.Conversation.Id;
-            int viewGeneration = _documentsSourceLoadGeneration;
+            bool OwnsRenderedRows() => renderGeneration == _documentsSourceRenderGeneration
+                && CanEditDocumentSources();
             foreach (RagSourceDto source in page.Visible)
             {
                 string path = source.FolderPath;
@@ -289,17 +323,16 @@ namespace PaRuX.Views
                 string id = source.Id;
                 box.Checked += async (_, _) =>
                 {
-                    if (viewGeneration != _documentsSourceLoadGeneration || !DocumentsFlyoutOwnsConversation()
-                        || !string.Equals(owner, ChatSession.Current.Conversation.Id, StringComparison.Ordinal)) return;
+                    if (!OwnsRenderedRows()) return;
                     ChatDocumentScopeState.SetSource(id, true);
                     _documentsScopeRevoked = false;
+                    UpdateDocumentScopeControls();
                     UpdateDocumentScopeSummary();
                     await UpdateDocumentsReadinessAsync();
                 };
                 box.Unchecked += async (_, _) =>
                 {
-                    if (viewGeneration != _documentsSourceLoadGeneration || !DocumentsFlyoutOwnsConversation()
-                        || !string.Equals(owner, ChatSession.Current.Conversation.Id, StringComparison.Ordinal)) return;
+                    if (!OwnsRenderedRows()) return;
                     bool wasEnabled = ChatDocumentScopeState.Enabled;
                     ChatDocumentScopeState.SetSource(id, false);
                     if (wasEnabled && !ChatDocumentScopeState.Enabled)
@@ -307,6 +340,7 @@ namespace PaRuX.Views
                         _documentsScopeRevoked = true;
                         RefreshGuideDocumentScopeVisual();
                     }
+                    UpdateDocumentScopeControls();
                     UpdateDocumentScopeSummary();
                     await UpdateDocumentsReadinessAsync();
                 };
@@ -392,7 +426,7 @@ namespace PaRuX.Views
 
         private void UpdateDocumentScopeSummary()
         {
-            if (_documentsNote == null) return;
+            if (_documentsNote == null || !CanEditDocumentSources()) return;
             int selected = ChatDocumentScopeState.SelectedCount;
             if (_documentsScopeRevoked)
                 _documentsNote.Text = DT(
