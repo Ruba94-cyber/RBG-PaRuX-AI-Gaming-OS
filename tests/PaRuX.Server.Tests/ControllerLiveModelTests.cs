@@ -132,6 +132,25 @@ public sealed class ControllerLiveModelTests
         Assert.Equal(11, ControllerLiveModel.DetectIndex(null, null, buttons, null, wantButton: true));
     }
 
+    [Theory]
+    [InlineData(true, false, "0 (× Cross) [pressed]", "Button 0 (Cross): pressed")]
+    [InlineData(false, false, "0 (× Cross)", "Button 0 (Cross): released")]
+    [InlineData(true, true, "0 (× Croce) [premuto]", "Pulsante 0 (Croce): premuto")]
+    [InlineData(false, true, "0 (× Croce)", "Pulsante 0 (Croce): rilasciato")]
+    public void Button_state_keeps_raw_index_and_physical_label_without_relying_on_color(
+        bool pressed, bool italian, string visual, string automation)
+    {
+        Assert.Equal((visual, automation), ControllerLiveModel.ButtonStateCaption(0,
+            [italian ? "Croce" : "Cross"], pressed, italian));
+    }
+
+    [Fact]
+    public void Unlabelled_button_state_never_invents_a_physical_label()
+    {
+        Assert.Equal(("7 [pressed]", "Button 7: pressed"), ControllerLiveModel.ButtonStateCaption(7, null, true, false));
+        Assert.Equal(("7", "Button 7: released"), ControllerLiveModel.ButtonStateCaption(7, [], false, false));
+    }
+
     [Fact]
     public void A_newly_pressed_button_is_named_and_a_held_button_is_not()
     {

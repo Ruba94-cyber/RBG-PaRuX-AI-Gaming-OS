@@ -14,7 +14,7 @@ using PaRuX.Services;
 namespace PaRuX.Views
 {
     /// <summary>
-    /// Read-only live picture of one physical controller: raw axis-pair circles, every button as a chip that lights while pressed, the
+    /// Read-only live picture of one physical controller: raw axis-pair circles, every button as a chip with a readable pressed state, the
     /// axes as bars, the first raw switch, and a caption naming the control that just moved (so its index can be typed into the mapping boxes).
     /// It only reads the device; nothing is sent to games and no virtual pad is created. Reading stops when <see cref="Stop"/> is
     /// called or the view leaves the visual tree.
@@ -28,7 +28,13 @@ namespace PaRuX.Views
         private readonly TextBlock _firstAxesCaption = AxisCaption(), _secondAxesCaption = AxisCaption();
         private readonly StackPanel _firstAxesPanel, _secondAxesPanel;
         private readonly WrapRowPanel _buttonsPanel = new();
-        private readonly List<Border> _chips = new();
+        private readonly List<ButtonChip> _chips = new();
+        private sealed class ButtonChip(Border border, TextBlock caption)
+        {
+            internal Border Border { get; } = border;
+            internal TextBlock Caption { get; } = caption;
+            internal bool? Pressed { get; set; }
+        }
         private readonly StackPanel _axisBars = new() { Spacing = 2 };
         private readonly List<ProgressBar> _bars = new();
         private readonly TextBlock _changed = new() { Opacity = 0.85, TextWrapping = TextWrapping.Wrap };
@@ -133,8 +139,7 @@ namespace PaRuX.Views
             bool[] buttons = state.Buttons.ToArray();
             double[] axes = state.Axes.ToArray();
             EnsureControls(buttons.Length, axes.Length);
-            for (int i = 0; i < buttons.Length && i < _chips.Count; i++)
-                _chips[i].Background = new SolidColorBrush(buttons[i] ? Colors.OrangeRed : Idle);
+            UpdateButtonStates(buttons);
             if (_firstAxesPanel.Visibility == Visibility.Visible)
                 Move(_firstAxesDot, ControllerLiveModel.StickPoint(axes, 0));
             if (_secondAxesPanel.Visibility == Visibility.Visible)
@@ -171,20 +176,46 @@ namespace PaRuX.Views
             Canvas.SetTop(dot, travel + p.Y * travel);
         }
 
+        private void UpdateButtonStates(bool[] buttons)
+        {
+            for (int i = 0; i < buttons.Length && i < _chips.Count; i++)
+            {
+                ButtonChip chip = _chips[i];
+                bool pressed = buttons[i];
+                if (chip.Pressed == pressed) continue;
+                chip.Pressed = pressed;
+                var caption = ControllerLiveModel.ButtonStateCaption(i, _buttonLabels, pressed, IsItalian);
+                chip.Caption.Text = caption.Visual;
+                // Put the name and ID on the actual TextBlock automation peer,
+                // not its decorative border. Do not make 32 live regions.
+                AutomationProperties.SetName(chip.Caption, caption.Automation);
+                chip.Border.Background = new SolidColorBrush(pressed ? Colors.OrangeRed : Idle);
+            }
+        }
+
         private void EnsureControls(int buttonCount, int axisCount)
         {
-            while (_chips.Count < Math.Min(buttonCount, ControllerLiveModel.VisibleButtonCount))
+            int shownButtons = Math.Min(buttonCount, ControllerLiveModel.VisibleButtonCount);
+            while (_chips.Count > shownButtons)
             {
-                string label = ControllerLiveModel.ButtonIndexLabel(_chips.Count, _buttonLabels);
-                string visualLabel = ControllerLiveModel.ButtonVisualLabel(_chips.Count, _buttonLabels);
+                _chips.RemoveAt(_chips.Count - 1);
+                _buttonsPanel.Children.RemoveAt(_buttonsPanel.Children.Count - 1);
+            }
+            while (_chips.Count < shownButtons)
+            {
+                var caption = new TextBlock
+                {
+                    FontSize = 11, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
+                };
+                AutomationProperties.SetAutomationId(caption,
+                    "GameDevices_RawLive_Button_" + _chips.Count.ToString(CultureInfo.InvariantCulture) + "_Text");
                 var chip = new Border
                 {
                     MinWidth = 30, Height = 24, Padding = new Thickness(4, 0, 4, 0), CornerRadius = new CornerRadius(4), Margin = new Thickness(0, 0, 4, 4),
                     Background = new SolidColorBrush(Idle),
-                    Child = new TextBlock { Text = visualLabel, FontSize = 11, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
+                    Child = caption,
                 };
-                AutomationProperties.SetName(chip, T("Button ", "Pulsante ") + label);
-                _chips.Add(chip);
+                _chips.Add(new ButtonChip(chip, caption));
                 _buttonsPanel.Children.Add(chip);
             }
             while (_bars.Count < Math.Min(axisCount, 12))

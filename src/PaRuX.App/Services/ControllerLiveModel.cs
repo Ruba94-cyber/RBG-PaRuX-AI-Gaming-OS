@@ -162,6 +162,16 @@ namespace PaRuX.Services
                 : index.ToString(CultureInfo.InvariantCulture) + " (" + glyph + " " + name + ")";
         }
 
+        /// <summary>Current state from the latest raw sample, not the last control touched.</summary>
+        public static (string Visual, string Automation) ButtonStateCaption(int index,
+            IReadOnlyList<string?>? labels, bool pressed, bool italian)
+        {
+            string state = pressed ? (italian ? "premuto" : "pressed") : (italian ? "rilasciato" : "released");
+            string visual = ButtonVisualLabel(index, labels);
+            return (pressed ? visual + " [" + state + "]" : visual,
+                (italian ? "Pulsante " : "Button ") + ButtonIndexLabel(index, labels) + ": " + state);
+        }
+
         /// <summary>
         /// Names the control that changed between two readings ("button 3", "axis 2") so the owner can find the index to type into
         /// the mapping boxes. A newly pressed button wins over a changed raw switch direction, which wins over axes.
