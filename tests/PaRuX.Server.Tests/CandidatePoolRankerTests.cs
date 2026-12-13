@@ -112,6 +112,31 @@ public sealed class CandidatePoolRankerTests
         Assert.Same(sameQuality, CandidatePoolRanker.Rank(new[] { historical, sameQuality }, mode));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Performance_uses_throughput_only_inside_a_confirmed_fit_cohort_when_available(bool fittedHasSpeed)
+    {
+        CandidateEvidenceDto fastUnknown = Candidate("unknown-fast.gguf", benchmark: 400,
+            intelligence: 0.99, hardwareCompatible: null);
+        CandidateEvidenceDto confirmed = Candidate("confirmed.gguf", benchmark: fittedHasSpeed ? 30 : null,
+            intelligence: 0.6, hardwareCompatible: true);
+        CandidateEvidenceDto otherConfirmed = Candidate("other-confirmed.gguf",
+            benchmark: fittedHasSpeed ? 20 : null, intelligence: 0.5, hardwareCompatible: true);
+
+        Assert.Same(confirmed,
+            CandidatePoolRanker.Rank(new[] { fastUnknown, otherConfirmed, confirmed }, RouteMode.Performance));
+    }
+
+    [Fact]
+    public void Performance_keeps_speed_order_for_an_entirely_unknown_cohort_pending_live_fit()
+    {
+        CandidateEvidenceDto slow = Candidate("slow.gguf", benchmark: 12, hardwareCompatible: null);
+        CandidateEvidenceDto fast = Candidate("fast.gguf", benchmark: 30, hardwareCompatible: null);
+        CandidateEvidenceDto refused = Candidate("refused.gguf", benchmark: 120, hardwareCompatible: false);
+        Assert.Same(fast, CandidatePoolRanker.Rank(new[] { slow, refused, fast }, RouteMode.Performance));
+    }
+
     [Fact]
     public void Performance_mode_never_picks_a_confirmed_incompatible_candidate_over_a_compatible_one()
     {

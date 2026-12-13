@@ -63,8 +63,13 @@ public static class CandidatePoolRanker
 
     public static CandidateEvidenceDto RankByPerformance(IReadOnlyList<CandidateEvidenceDto> candidates)
     {
-        IEnumerable<CandidateEvidenceDto> eligible = candidates.Where(c => c.HardwareCompatible != false);
-        IReadOnlyList<CandidateEvidenceDto> pool = eligible.Any() ? eligible.ToList() : candidates;
+        IReadOnlyList<CandidateEvidenceDto> eligible = ExcludeIncompatible(candidates);
+        if (eligible.Count == 0) eligible = candidates;
+        // An older observation of throughput is not a present fit observation.
+        // Compare speeds within confirmed fit when available; leave an entirely
+        // unknown cohort to normal scoring and the live loader gate.
+        var confirmed = eligible.Where(c => c.HardwareCompatible == true).ToArray();
+        IReadOnlyList<CandidateEvidenceDto> pool = confirmed.Length > 0 ? confirmed : eligible;
         return pool
             .OrderByDescending(c => RoutingSpeed(c).HasValue)
             .ThenByDescending(c => RoutingSpeed(c) ?? 0)
