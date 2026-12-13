@@ -65,9 +65,18 @@ public sealed class ComfyProgressTests
     [Fact]
     public void Wan_concat_filter_drops_only_repeated_start_frames_and_resets_timing()
     {
-        Assert.Equal("select=not(eq(n\\,49)+eq(n\\,98)),setpts=N/(24*TB)",
+        Assert.Equal("select=not(eq(n\\,49)+eq(n\\,98)),settb=1/24,setpts=N,fps=24",
             ComfyWorkflowRunner.BuildWanFrameSelectFilter(new[] { 49, 49, 25 }, 24));
-        Assert.Equal("setpts=N/(24*TB)", ComfyWorkflowRunner.BuildWanFrameSelectFilter(new[] { 49 }, 24));
+        Assert.Equal("settb=1/24,setpts=N,fps=24", ComfyWorkflowRunner.BuildWanFrameSelectFilter(new[] { 49 }, 24));
+    }
+
+    [Theory]
+    [InlineData(16)]
+    [InlineData(30)]
+    public void Wan_concat_projects_each_reviewed_rate_on_its_own_exact_timebase(int fps)
+    {
+        Assert.Equal($"select=not(eq(n\\,4)),settb=1/{fps},setpts=N,fps={fps}",
+            ComfyWorkflowRunner.BuildWanFrameSelectFilter(new[] { 4, 4 }, fps));
     }
 
     [Fact]

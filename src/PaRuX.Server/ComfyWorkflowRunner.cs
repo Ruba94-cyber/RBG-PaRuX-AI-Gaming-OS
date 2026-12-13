@@ -923,7 +923,10 @@ public sealed class ComfyWorkflowRunner
             frameOffset += clipFrameCounts[i];
         }
 
-        string timing = "setpts=N/(" + fps.ToString(System.Globalization.CultureInfo.InvariantCulture) + "*TB)";
+        // Rebase to one tick per reviewed frame before numbering frames. Then advertise
+        // their exact cadence to the encoder instead of inheriting the first clip's rate.
+        string rate = fps.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        string timing = "settb=1/" + rate + ",setpts=N,fps=" + rate;
         if (repeatedFrameIndices.Count == 0) return timing;
         string repeatedFrames = string.Join("+", repeatedFrameIndices.Select(index => "eq(n\\," + index + ")"));
         return "select=not(" + repeatedFrames + ")," + timing;
