@@ -17,8 +17,9 @@ internal enum ComicDiscussionControl { None, Enter, Exit }
 
 internal static class ComicStoryChat
 {
+    // A count is one terminal token. Earlier “in” or “with” in the topic must not consume the actual count clause.
     private static readonly Regex Create = new(
-        @"\A(?:(?:creami|crea|scrivimi|scrivi|inventami|inventa) una storia su (?<topic>.+?) (?:con|in) (?:un['’](?=immagine)|(?<count>.+?) )(?:immagin[ei] a fumetto|vignett[ae])|(?:create|make|write)(?: me)? a story about (?<topic>.+?) (?:with|in) (?<count>.+?) comic (?:panels?|images?))[.!?]?\z",
+        @"\A(?:(?:creami|crea|scrivimi|scrivi|inventami|inventa) una storia su (?<topic>.+?) (?:con|in) (?:un['’](?=immagine)|(?<count>[^\s]+) )(?:immagin[ei] a fumetto|vignett[ae])|(?:create|make|write)(?: me)? a story about (?<topic>.+?) (?:with|in) (?<count>[^\s]+) comic (?:panels?|images?))[.!?]?\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(50));
 
     private static readonly Regex MovePanel = new(
@@ -293,7 +294,23 @@ internal static class ComicStoryChat
 
         if (text.Length > 700) return new(string.Empty, 0, false, false);
         Match match;
-        try { match = Create.Match(text); }
+        try
+        {
+            match = Create.Match(text);
+            if (match.Success)
+            {
+                // Refuse two complete consecutive count clauses rather than silently
+                // treating the first as story content. An ordinary topic mentioning
+                // panels without a complete preceding count remains eligible.
+                Group topicGroup = match.Groups["topic"];
+                string leadingRequest = text[..(topicGroup.Index + topicGroup.Length)];
+                string join = italian ? " e" : " and";
+                if (leadingRequest.EndsWith(join, StringComparison.OrdinalIgnoreCase))
+                    leadingRequest = leadingRequest[..^join.Length];
+                if (Create.IsMatch(leadingRequest.TrimEnd(',', ';', ' ')))
+                    return new(string.Empty, 0, false, false);
+            }
+        }
         catch (RegexMatchTimeoutException) { return new(string.Empty, 0, false, false); }
         if (!match.Success) return new(string.Empty, 0, false, false);
         string word = match.Groups["count"].Success ? match.Groups["count"].Value.ToLowerInvariant() : "un";
