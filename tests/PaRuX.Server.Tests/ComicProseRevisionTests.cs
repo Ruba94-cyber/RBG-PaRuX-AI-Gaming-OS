@@ -45,7 +45,7 @@ public sealed class ComicProseRevisionTests
     }
 
     [Fact]
-    public void Prose_revision_prompt_excludes_titles_panel_fields_and_discussion_history()
+    public void Ending_only_prompt_excludes_titles_panel_fields_and_discussion_history()
     {
         ComicStoryDraft draft = Fixture();
         using var rendered = JsonDocument.Parse(ComicStoryDraftEndpoints.BuildProseRevisionPrompt("Make it funny.", draft));
@@ -54,6 +54,22 @@ public sealed class ComicProseRevisionTests
         Assert.Equal("Make it funny.", rendered.RootElement.GetProperty("guidance").GetString());
         Assert.Equal(draft.Narrative, rendered.RootElement.GetProperty("narrative").GetString());
         Assert.Equal(draft.Continuity, rendered.RootElement.GetProperty("continuity").GetString());
+    }
+
+    [Fact]
+    public void Whole_narrative_rewrite_sees_ordered_scene_captions_but_no_image_descriptions()
+    {
+        ComicStoryDraft draft = Fixture();
+        string prompt = ComicStoryDraftEndpoints.BuildProseRevisionPrompt("Keep what happened.", draft, includeOrderedCaptions: true);
+        using var rendered = JsonDocument.Parse(prompt);
+        Assert.Equal(new[] { "guidance", "narrative", "continuity", "captions" },
+            rendered.RootElement.EnumerateObject().Select(property => property.Name));
+        var captions = rendered.RootElement.GetProperty("captions").EnumerateArray().ToArray();
+        Assert.Equal(draft.Panels.Select(panel => (panel.Number, panel.Caption)),
+            captions.Select(p => (p.GetProperty("number").GetInt32(), p.GetProperty("caption").GetString()!)));
+        Assert.All(captions, p => Assert.Equal(2, p.EnumerateObject().Count()));
+        Assert.All(draft.Panels, p => Assert.DoesNotContain(p.ImagePrompt, prompt));
+        Assert.DoesNotContain(draft.Title, prompt);
     }
 
     [Fact]
