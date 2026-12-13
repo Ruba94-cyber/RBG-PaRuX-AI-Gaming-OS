@@ -152,16 +152,21 @@ internal sealed class VideoSubmissionModels
         return Link(graph, "8", "SamplerCustom", "model", "1", 0)
             && Link(graph, "8", "SamplerCustom", "positive", "7", 0)
             && Link(graph, "8", "SamplerCustom", "negative", "7", 1)
+            && Link(graph, "8", "SamplerCustom", "sampler", "13", 0)
+            && Field(graph["13"] as JsonObject, "class_type") == "KSamplerSelect"
+            && Link(graph, "8", "SamplerCustom", "sigmas", "12", 0)
             && Link(graph, "9", "VAEDecode", "vae", "1", 2)
             && (Link(graph, "7", "LTXVConditioning", "positive", "4", 0)
                 && Link(graph, "7", "LTXVConditioning", "negative", "5", 0)
                 && Field(graph["6"] as JsonObject, "class_type") == "EmptyLTXVLatentVideo"
+                && Link(graph, "12", "LTXVScheduler", "latent", "6", 0)
                 && Link(graph, "8", "SamplerCustom", "latent_image", "6", 0)
                 || Link(graph, "7", "LTXVConditioning", "positive", "6", 0)
                 && Link(graph, "7", "LTXVConditioning", "negative", "6", 1)
                 && Link(graph, "6", "LTXVImgToVideo", "positive", "4", 0)
                 && Link(graph, "6", "LTXVImgToVideo", "negative", "5", 0)
                 && Link(graph, "6", "LTXVImgToVideo", "vae", "1", 2)
+                && Link(graph, "12", "LTXVScheduler", "latent", "6", 2)
                 && Link(graph, "8", "SamplerCustom", "latent_image", "6", 2));
     }
 
