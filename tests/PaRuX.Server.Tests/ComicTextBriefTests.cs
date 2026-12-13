@@ -87,6 +87,29 @@ public sealed class ComicTextBriefTests
         Assert.Contains("1. Look!\nImage description: Empty dock.", draft.BuildPanelTextBrief(1, false));
     }
 
+    [Theory]
+    [InlineData(ComicPanelField.Caption, "There!")]
+    [InlineData(ComicPanelField.ImagePrompt, "Lit doorway.")]
+    public void Single_panel_field_contains_only_the_chosen_copy_text(ComicPanelField field, string expected)
+    {
+        var draft = Sample();
+        Assert.Equal(expected, draft.BuildSelectedTextBrief(false, 2, field));
+        Assert.Equal(expected, draft.BuildSelectedTextBrief(true, 2, field));
+        Assert.Null(draft.BuildSelectedTextBrief(false, null, field));
+        Assert.Null(draft.BuildSelectedTextBrief(false, 0, field));
+        Assert.Null(draft.BuildSelectedTextBrief(false, 3, field));
+    }
+
+    [Fact]
+    public void Selected_text_preserves_old_modes_and_normalizes_legacy_separators()
+    {
+        var draft = Sample() with { Panels = [new(1, "Look!\u2028Here.", "Empty dock."), Sample().Panels[1]] };
+        Assert.Equal("Look! Here.", draft.BuildSelectedTextBrief(false, 1, ComicPanelField.Caption));
+        Assert.Equal(draft.BuildTextBrief(true), draft.BuildSelectedTextBrief(true, null, ComicPanelField.None));
+        Assert.Equal(draft.BuildPanelTextBrief(2, false), draft.BuildSelectedTextBrief(false, 2, ComicPanelField.None));
+        Assert.Null(draft.BuildSelectedTextBrief(false, 1, (ComicPanelField)47));
+    }
+
     [Fact]
     public void Preview_verifies_captured_draft_and_exact_displayed_text_before_private_clipboard_copy()
     {
@@ -100,6 +123,9 @@ public sealed class ComicTextBriefTests
         int check = editor.IndexOf("!string.Equals(fresh, preview.Text, StringComparison.Ordinal)", StringComparison.Ordinal);
         int copy = editor.IndexOf("Clipboard.SetContentWithOptions", StringComparison.Ordinal);
         Assert.True(check >= 0 && copy > check);
+        Assert.Contains("OwnsComposerVisit(owner, visit)", editor);
+        Assert.Contains("session.ConversationChanged += Retire", editor);
+        Assert.Contains("!StillOwnsBrief()", editor);
         Assert.Contains("IsAllowedInHistory = false", editor);
         Assert.Contains("IsRoamable = false", editor);
         Assert.Contains("IsTextSelectionEnabled = false", editor);

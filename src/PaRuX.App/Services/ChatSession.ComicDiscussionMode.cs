@@ -44,13 +44,13 @@ public sealed partial class ChatSession
     }
 
     internal string? BuildCurrentComicTextBrief(ChatMessage target, ComicDiscussionMode selection,
-        bool italian, int? panelNumber)
+        bool italian, int? panelNumber, ComicPanelField field)
     {
         lock (_persistGate)
         {
             // Revalidate the exact draft and reference after the preview, before copying.
             if (CaptureComicDraft(target, selection) is null || target.ComicStory is not { } draft) return null;
-            return panelNumber is int number ? draft.BuildPanelTextBrief(number, italian) : draft.BuildTextBrief(italian);
+            return draft.BuildSelectedTextBrief(italian, panelNumber, field);
         }
     }
 

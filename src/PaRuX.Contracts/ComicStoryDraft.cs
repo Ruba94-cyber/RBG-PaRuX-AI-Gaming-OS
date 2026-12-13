@@ -85,6 +85,22 @@ public sealed record ComicStoryDraft(string Title, string Narrative, string Cont
         return text.ToString();
     }
 
+    /// <summary>The exact chosen text slice for preview/export; a single field omits all other story content.</summary>
+    public string? BuildSelectedTextBrief(bool italian, int? number, ComicPanelField field)
+    {
+        if (field == ComicPanelField.None)
+            return number is int panelNumber ? BuildPanelTextBrief(panelNumber, italian) : BuildTextBrief(italian);
+        if (Panels is not { } panels || !IsValid(panels.Length)
+            || number is not int ordinal || ordinal < 1 || ordinal > panels.Length) return null;
+        string? value = field switch
+        {
+            ComicPanelField.Caption => panels[ordinal - 1].Caption,
+            ComicPanelField.ImagePrompt => panels[ordinal - 1].ImagePrompt,
+            _ => null
+        };
+        return value is null ? null : AppendBriefLine(new System.Text.StringBuilder(), value).ToString();
+    }
+
     private static void AppendBriefPanel(System.Text.StringBuilder text, ComicStoryPanel panel, bool italian)
     {
         text.Append("\n\n").Append(panel.Number.ToString(System.Globalization.CultureInfo.InvariantCulture))
