@@ -12,7 +12,7 @@ internal static class BackupImportResponsePolicy
     {
         PropertyNameCaseInsensitive = false
     };
-    private const int MaximumResponseCharacters = 32_768;
+    internal const int MaximumResponseCharacters = 32_768;
 
     // Current Core serializes all of these fields, including zero counts.
     // These are the fields shown to the user on the success screen.
