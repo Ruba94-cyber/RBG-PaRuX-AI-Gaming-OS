@@ -90,6 +90,35 @@ public sealed class GpuPerformanceTelemetrySnapshotTests
         Assert.Equal(Now, device.SampledUtc);
     }
 
+    [Theory]
+    [InlineData("amd", 0x1002u)]
+    [InlineData("intel", 0x8086u)]
+    public async Task A_consumer_cannot_replace_the_cached_adapter_reading(string vendor, uint vendorId)
+    {
+        var original = new GpuAdapterMemorySample(vendorId, 3, "Discrete fixture", 8 * Gib, 6 * Gib,
+            1 * Gib, Now, Luid: 2, SystemDedicatedUsageBytes: 2 * Gib);
+        var provider = new CachedGpuPerformanceTelemetrySnapshotProvider(
+            _ => Task.FromResult(new List<GpuPerformanceTelemetryDto>()), () => Now,
+            new RecordedAdapterSampler([original]));
+        var status = Assert.IsType<GpuPerformanceTelemetrySnapshot>(await provider.GetSnapshotAsync(default));
+        var entries = Assert.IsAssignableFrom<IList<GpuAdapterMemorySample>>(status.AdapterMemory);
+        GpuAdapterMemorySample replacement = original with { CurrentUsageBytes = 0, SystemDedicatedUsageBytes = 0 };
+        Assert.Throws<NotSupportedException>(() => entries[0] = replacement);
+
+        var guard = Assert.IsType<GpuPerformanceTelemetrySnapshot>(
+            await provider.GetLatestForResourceGuardAsync(default));
+        Assert.Same(original, Assert.Single(guard.AdapterMemory!));
+        RuntimeHardwareProfile hardware = RtxProfile(8 * Gib) with
+        { Vendor = vendor, AdapterName = "Discrete fixture", SelectedDxgiLuid = 2, SelectedDxgiDeviceId = 3 };
+        Assert.Equal(4 * Gib, RuntimeGpuMemoryBudget.TryResolveAvailableDedicatedGpuBytes(hardware, guard, Now));
+    }
+
+    private sealed class RecordedAdapterSampler(IReadOnlyList<GpuAdapterMemorySample> samples)
+        : IGpuAdapterMemorySampler
+    {
+        public IReadOnlyList<GpuAdapterMemorySample> Sample() => samples;
+    }
+
     [Fact]
     public async Task Snapshot_refresh_is_single_flight_cached_and_expires_quickly()
     {

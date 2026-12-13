@@ -140,8 +140,10 @@ internal sealed class CachedGpuPerformanceTelemetrySnapshotProvider : IGpuPerfor
         if (running is { IsCompleted: false })
             return Task.FromResult<IReadOnlyList<GpuAdapterMemorySample>>(Array.Empty<GpuAdapterMemorySample>());
 
+        // Adapter records are immutable; freeze the list once so status and admission
+        // can share it without letting a snapshot consumer rewrite the cached evidence.
         Task<IReadOnlyList<GpuAdapterMemorySample>> task = Task.Run<IReadOnlyList<GpuAdapterMemorySample>>(
-            () => _adapterMemorySampler.Sample().ToArray());
+            () => Array.AsReadOnly(_adapterMemorySampler.Sample().ToArray()));
         Volatile.Write(ref _adapterSampleInFlight, task);
         return task;
     }
