@@ -102,12 +102,16 @@ public sealed class ProfileSurfaceUiContractTests
         string invalidate = search[search.IndexOf("private void InvalidateEditedSearch()", StringComparison.Ordinal)..
             search.IndexOf("private void SetSearchScope(", StringComparison.Ordinal)];
         Assert.Contains("CancelSearch();", invalidate, StringComparison.Ordinal);
-        Assert.Contains("_results.Children.Clear();", invalidate, StringComparison.Ordinal);
+        string cancel = MethodSlice(search, "private void CancelSearch()", "private void RetireDisplayedResults()");
+        AssertOrdered(cancel, "RetireDisplayedResults();", "CancelPendingSearch();");
+        string retire = MethodSlice(search, "private void RetireDisplayedResults()", "private void ApplyReturnedResultFilter()");
+        AssertOrdered(retire, "_openFeedback.RetireResults();", "_displayedResults = null;",
+            "_resultRows.Clear();", "_results.Children.Clear();");
+        Assert.DoesNotContain("_selectedSearchSource", cancel + retire, StringComparison.Ordinal);
         Assert.DoesNotContain("_selectedSearchSource", invalidate, StringComparison.Ordinal);
         Assert.Contains("if (!ReferenceEquals(_activeSearch, search)) return;", search, StringComparison.Ordinal);
-        int start = search.IndexOf("private void CancelSearch()", StringComparison.Ordinal);
-        Assert.True(search.IndexOf("_activeSearch = null;", start, StringComparison.Ordinal)
-            < search.IndexOf("active?.Cancel();", start, StringComparison.Ordinal));
+        string pending = MethodSlice(search, "private void CancelPendingSearch()", "private void HideSearchStop()");
+        AssertOrdered(pending, "CancellationTokenSource? active = _activeSearch;", "_activeSearch = null;", "active?.Cancel();");
     }
 
     [Fact]
@@ -127,7 +131,9 @@ public sealed class ProfileSurfaceUiContractTests
         Assert.Contains("SemaphoreSlim(4)", search, StringComparison.Ordinal);
         Assert.Contains("cached.State is \"running\" or \"paused\"", search, StringComparison.Ordinal);
         Assert.Contains("GridUnitType.Star", search, StringComparison.Ordinal);
-        Assert.Contains("if (row.ActionState == st.State) return;", search, StringComparison.Ordinal);
+        AssertOrdered(search, "if (row.ActionState == st.State && row.ActionRevision == st.ControlRevision) return;",
+            "if (row.ActionRevision != st.ControlRevision)", "row.StopPendingRevision = null;",
+            "row.ActionRevision = st.ControlRevision;", "row.Actions.Children.Clear();");
         Assert.Contains("DocSearch_RemoveConfirm_Dialog", search, StringComparison.Ordinal);
         Assert.Contains("DocSearch_FolderProgress_", search, StringComparison.Ordinal);
         Assert.Contains("int? CurrentPage = null, int? TotalPages = null", client, StringComparison.Ordinal);
@@ -163,10 +169,17 @@ public sealed class ProfileSurfaceUiContractTests
         Assert.Contains("refine search", copy, StringComparison.Ordinal);
         Assert.Contains("preference.manualModelFileName.takeIf", screen, StringComparison.Ordinal);
         Assert.Contains("ByteArrayOutputStream()", screen, StringComparison.Ordinal);
-        Assert.Contains("fun sendMessage(text: String, image: PendingImage? = null, oneShotSkillId: String? = null): Boolean", model, StringComparison.Ordinal);
-        Assert.Contains("if (_state.value.gamingMode)", model, StringComparison.Ordinal);
-        Assert.Contains("val client = container.client.value", model, StringComparison.Ordinal);
-        Assert.Contains("if (client == null || client.deviceToken != conversationDeviceToken)", model, StringComparison.Ordinal);
+        string draft = MethodSlice(screen, "val accepted = viewModel.sendMessage(", "onStop = viewModel::stopGeneration");
+        Assert.Matches(@"expectedChatId = composerChatId,\s*expectedIncognito = composerIncognito\)\s*if \(accepted\) \{\s*composerText = """"\s*pendingImage = null\s*attachmentError = null\s*\}\s*\},\s*$", draft);
+        string admit = MethodSlice(model, "fun sendMessage(", "fun startVoiceMode()");
+        AssertOrdered(admit, "expectedChatId: String? = null", "expectedIncognito: Boolean? = null", "): Boolean {",
+            "expectedChatId != null && expectedChatId != admitted.current.id",
+            "expectedIncognito != null && expectedIncognito != admitted.incognito) return false",
+            "if (_state.value.gamingMode)", "val client = container.client.value",
+            "if (client == null || client.deviceToken != conversationDeviceToken)", "chatJob = viewModelScope.launch",
+            "if (current.current.id != admitted.current.id || current.incognito != admitted.incognito) return@launch",
+            "runChatTurn(text, image, oneShotSkillId, expectedClient = if (admitted.incognito) client else null)", "return true");
+        Assert.Contains("|| admitted.incognito && image != null) return false", admit, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -511,7 +524,14 @@ public sealed class ProfileSurfaceUiContractTests
         Assert.Contains("pinnedSetName: fromFirstModelSetup ? null : manualSetName", hub, StringComparison.Ordinal);
         Assert.Contains("_manuallyReviewedQuantByRepo[repo.RepoId] = selectedChoice.SetName", variants, StringComparison.Ordinal);
         Assert.Contains("if (preferredIndex >= 0 && preferredIndex < picker.Items.Count)", variants, StringComparison.Ordinal);
-        Assert.Contains("dialog.IsPrimaryButtonEnabled = picker.SelectedItem", variants, StringComparison.Ordinal);
+        AssertOrdered(variants, "var item = picker.SelectedItem as ComboBoxItem;",
+            "ModelQuantChoice? selected = item?.Tag as ModelQuantChoice;",
+            "dialog.IsPrimaryButtonEnabled = selected?.Complete == true;",
+            "picker.SelectionChanged += (_, _) => UpdateSelectionReview();", "UpdateSelectionReview();",
+            "if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;",
+            "if (picker.SelectedItem is not ComboBoxItem { Tag: ModelQuantChoice selectedChoice } || !selectedChoice.Complete) return;",
+            "_manuallyReviewedQuantByRepo[repo.RepoId] = selectedChoice.SetName",
+            "await ChooseQuantChoiceAsync(repo.RepoId, selectedChoice);");
     }
 
     [Fact]
@@ -563,4 +583,24 @@ public sealed class ProfileSurfaceUiContractTests
         Assert.Contains("x:Name=\"SttSettingsHeading\"", markup, StringComparison.Ordinal);
         Assert.Contains("x:Name=\"TtsSettingsHeading\"", markup, StringComparison.Ordinal);
     }
+    private static string MethodSlice(string source, string begin, string end)
+    {
+        int start = source.IndexOf(begin, StringComparison.Ordinal);
+        Assert.True(start >= 0, "Missing section start: " + begin);
+        int finish = source.IndexOf(end, start + begin.Length, StringComparison.Ordinal);
+        Assert.True(finish > start, "Missing section end: " + end);
+        return source[start..finish];
+    }
+
+    private static void AssertOrdered(string source, params string[] fragments)
+    {
+        int offset = 0;
+        foreach (string fragment in fragments)
+        {
+            int match = source.IndexOf(fragment, offset, StringComparison.Ordinal);
+            Assert.True(match >= 0, "Missing or out-of-order control: " + fragment);
+            offset = match + fragment.Length;
+        }
+    }
+
 }
