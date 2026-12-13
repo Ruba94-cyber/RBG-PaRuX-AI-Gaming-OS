@@ -66,6 +66,27 @@ public sealed class ComicPanelSwapTests
 
 public sealed class ComicPanelImageSwapTests
 {
+    [Fact]
+    public void Contextual_editor_previews_and_saves_the_same_exact_visual_swap()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !Directory.Exists(Path.Combine(root.FullName, "src", "PaRuX.App"))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, "src/PaRuX.App/Views/ChatView.ComicPanelEditor.cs"));
+        Assert.Contains("if (canMove) field.Items.Add(T(\"Swap image descriptions with another panel", view);
+        Assert.Contains("position.SelectedIndex = -1;", view);
+        Assert.Contains("draft.SwapPanelImagePrompts(panel.SelectedIndex + 1, position.SelectedIndex + 1) is not null", view);
+        Assert.Contains("session.SavePreparedComicPanelImageSwap(selection, panel.SelectedIndex + 1, position.SelectedIndex + 1)", view);
+        Assert.Contains("result == ContentDialogResult.Primary && XamlRoot == root", view);
+        Assert.DoesNotContain("SendAsync", view);
+
+        string service = File.ReadAllText(Path.Combine(root.FullName, "src/PaRuX.App/Services/ChatSession.ComicPanelEdit.cs"));
+        Assert.Contains("SwapPanelWith: other, SwapOnlyImagePrompts: true), incompatibleInput: false,\n"
+            + "            discussionMode: _comicDiscussion, expectedDraft: selection", service.Replace("\r\n", "\n"));
+        Assert.Contains("expectedDraft.Matches(owner, parent, pin, currentImage?.Id, currentDigest)", service);
+        Assert.Contains("HistoryStore.Save(owner, localCheckpoint: true)", service);
+    }
+
     [Theory]
     [InlineData("Swap image descriptions for comic panels 1 and 3.")]
     [InlineData("Scambia le descrizioni delle vignette 1 e 3 del fumetto")]

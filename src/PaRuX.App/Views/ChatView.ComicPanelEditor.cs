@@ -36,6 +36,8 @@ public sealed partial class ChatView
         if (canMove) field.Items.Add(T("Remove from this draft", "Rimuovi da questa bozza"));
         int insertionAction = canAppend ? field.Items.Count : -1;
         if (canAppend) field.Items.Add(T("Insert before this panel", "Inserisci prima di questa vignetta"));
+        int swapVisualAction = canMove ? field.Items.Count : -1;
+        if (canMove) field.Items.Add(T("Swap image descriptions with another panel", "Scambia le descrizioni con un’altra vignetta"));
         var position = new ComboBox
         {
             Header = T("New position", "Nuova posizione"), HorizontalAlignment = HorizontalAlignment.Stretch,
@@ -100,6 +102,8 @@ public sealed partial class ChatView
 
         bool Removing() => !Appending() && canMove && field.SelectedIndex == 4;
 
+        bool SwappingVisuals() => !Appending() && canMove && field.SelectedIndex == swapVisualAction;
+
         void UpdateCanSave() =>
             dialog.IsPrimaryButtonEnabled = Appending()
                 ? draft.AppendPanel(box.Text.Trim(), appendedImage.Text.Trim()) is not null
@@ -109,9 +113,11 @@ public sealed partial class ChatView
                         ? draft.RemovePanel(panel.SelectedIndex + 1) is not null
                         : Moving()
                             ? draft.MovePanel(panel.SelectedIndex + 1, position.SelectedIndex + 1) is not null
-                            : EditingBoth()
-                                ? draft.EditPanelText(panel.SelectedIndex + 1, box.Text.Trim(), appendedImage.Text.Trim()) is not null
-                                : draft.EditPanel(panel.SelectedIndex + 1, SelectedField(), box.Text.Trim()) is not null;
+                            : SwappingVisuals()
+                                ? draft.SwapPanelImagePrompts(panel.SelectedIndex + 1, position.SelectedIndex + 1) is not null
+                                : EditingBoth()
+                                    ? draft.EditPanelText(panel.SelectedIndex + 1, box.Text.Trim(), appendedImage.Text.Trim()) is not null
+                                    : draft.EditPanel(panel.SelectedIndex + 1, SelectedField(), box.Text.Trim()) is not null;
 
         void RefreshOriginal()
         {
@@ -120,9 +126,12 @@ public sealed partial class ChatView
             bool adding = appending || Inserting();
             bool editingBoth = EditingBoth();
             bool moving = Moving();
-            position.Visibility = moving ? Visibility.Visible : Visibility.Collapsed;
+            bool swappingVisuals = SwappingVisuals();
+            position.Visibility = moving || swappingVisuals ? Visibility.Visible : Visibility.Collapsed;
+            position.Header = swappingVisuals ? T("Swap with panel", "Scambia con la vignetta")
+                : T("New position", "Nuova posizione");
             bool removing = Removing();
-            box.Visibility = moving || removing ? Visibility.Collapsed : Visibility.Visible;
+            box.Visibility = moving || removing || swappingVisuals ? Visibility.Collapsed : Visibility.Visible;
             removalPreview.Visibility = removing ? Visibility.Visible : Visibility.Collapsed;
             removalPreview.Text = removing && panel.SelectedIndex >= 0 && panel.SelectedIndex < draft.Panels.Length
                 ? T("This panel will be removed from the new draft. You can restore the previous draft.",
@@ -134,7 +143,7 @@ public sealed partial class ChatView
             appendedImage.Visibility = adding || editingBoth ? Visibility.Visible : Visibility.Collapsed;
             box.Header = adding || editingBoth ? T("Caption", "Didascalia") : T("Replacement text", "Testo sostitutivo");
             position.SelectedIndex = -1;
-            if (moving || removing)
+            if (moving || removing || swappingVisuals)
             {
                 UpdateCanSave();
                 return;
@@ -185,9 +194,11 @@ public sealed partial class ChatView
                         ? session.SavePreparedComicPanelRemoval(selection, panel.SelectedIndex + 1)
                         : Moving()
                             ? session.SavePreparedComicPanelMove(selection, panel.SelectedIndex + 1, position.SelectedIndex + 1)
-                            : EditingBoth()
-                                ? session.SavePreparedComicPanelText(selection, panel.SelectedIndex + 1, box.Text, appendedImage.Text)
-                                : session.SavePreparedComicPanelEdit(selection, panel.SelectedIndex + 1, SelectedField(), box.Text);
+                            : SwappingVisuals()
+                                ? session.SavePreparedComicPanelImageSwap(selection, panel.SelectedIndex + 1, position.SelectedIndex + 1)
+                                : EditingBoth()
+                                    ? session.SavePreparedComicPanelText(selection, panel.SelectedIndex + 1, box.Text, appendedImage.Text)
+                                    : session.SavePreparedComicPanelEdit(selection, panel.SelectedIndex + 1, SelectedField(), box.Text);
             if (!saved) ShowTransientStatus(T("The draft could not be saved. Check that the selected story and its reference are still current.",
                 "Impossibile salvare la bozza. Verifica che la storia selezionata e il suo riferimento siano ancora attuali."));
         }
