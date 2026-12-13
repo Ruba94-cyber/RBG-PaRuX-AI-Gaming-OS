@@ -137,7 +137,8 @@ namespace PaRuX.Views
                 $"Dispositivi abbinati per ruolo: Operator {summary.Operator}, Viewer {summary.Viewer}, Bloccati {summary.Blocked}, abbinamento scaduto {summary.Expired}. Non è una verifica della connessione.");
 
         private async Task RefreshRolesAsync(string? currentNotice = null,
-            CorporateExpiredGrantRevocation? reviewedExpiredBlock = null)
+            CorporateExpiredGrantRevocation? reviewedExpiredBlock = null,
+            CorporateActiveDeviceRoleEdit? reviewedActiveEdit = null)
         {
             if (_rolesList == null || _rolesStatus == null) return;
             long revision = Interlocked.Increment(ref _rolesViewRevision);
@@ -148,7 +149,7 @@ namespace PaRuX.Views
             StackPanel? section = _rolesSection;
             XamlRoot? root = XamlRoot;
             bool IsCurrent() => revision == Interlocked.Read(ref _rolesViewRevision)
-                && (reviewedExpiredBlock is null || (view == _rolesExplanationGeneration
+                && ((reviewedExpiredBlock is null && reviewedActiveEdit is null) || (view == _rolesExplanationGeneration
                     && section is { IsLoaded: true, Visibility: Visibility.Visible }
                     && ReferenceEquals(_rolesSection, section) && root is not null
                     && ReferenceEquals(XamlRoot, root) && ReferenceEquals(section.XamlRoot, root)));
@@ -172,10 +173,12 @@ namespace PaRuX.Views
                 if (reviewedExpiredBlock is not null && currentNotice is null)
                     currentNotice = DescribeExpiredGrantBlock(
                         reviewedExpiredBlock.ConfirmsRefreshedInventory(remote.Devices, policy, roles));
+                if (reviewedActiveEdit is not null && currentNotice is null)
+                    currentNotice = DescribeActiveCorporateRoleEdit(reviewedActiveEdit.IsExplicitBlockPin,
+                        reviewedActiveEdit.ConfirmsRefreshedInventory(remote.Devices, policy, roles));
                 if (currentNotice != null) _rolesStatus.Text = currentNotice + " " + _rolesStatus.Text;
                 TextBlock? inventory = null;
                 TextBlock? policyInventory = null;
-                int inventoryRefresh = 0;
                 if (policy.Corporate)
                 {
                     inventory = Line(DescribePairedDeviceRoles(policy.PairedDeviceRoles), 0.8);
@@ -240,89 +243,45 @@ namespace PaRuX.Views
                         AutomationProperties.SetHelpText(blockButton,
                             T("Save an explicit block that also applies in Standard mode.",
                                 "Salva un blocco esplicito che vale anche in modalità Standard."));
-                        blockButton.Click += async (_, _) =>
-                        {
-                            if (!IsCurrent() || !choice.IsEnabled || current != PrincipalRoles.Blocked) return;
-                            choice.IsEnabled = blockButton.IsEnabled = false;
-                            fenceExplanation?.Invoke(true);
-                            bool confirmed;
-                            try
-                            {
-                                List<PrincipalRoleEntry> updated = await OwnerRecordsClient.Current.SetRoleAsync(
-                                    principal, PrincipalRoles.Blocked, PrincipalRoles.Blocked, CancellationToken.None);
-                                confirmed = LocalDeviceBlockPolicy.ConfirmsPin(updated, principal);
-                            }
-                            catch (Exception) { confirmed = false; }
-                            if (!IsCurrent()) return;
-                            await RefreshRolesAsync(confirmed
-                                ? T("Explicit block saved.", "Blocco esplicito salvato.")
-                                : T("Could not confirm the explicit block.", "Impossibile confermare il blocco esplicito."));
-                        };
                         controls.Children.Add(blockButton);
                     }
-                    choice.SelectionChanged += async (_, _) =>
-                    {
-                        if (!IsCurrent() || !choice.IsEnabled || choice.SelectedItem is not ComboBoxItem { Tag: string role }) return;
-                        choice.IsEnabled = false;
-                        fenceExplanation?.Invoke(true);
-                        if (pinBlock != null) pinBlock.IsEnabled = false;
-                        try
+                    if (policy.Corporate)
+                        BindActiveCorporateRoleControls(choice, pinBlock, device, policy, savedRole, IsCurrent, fenceExplanation);
+                    else
+                        choice.SelectionChanged += async (_, _) =>
                         {
-                            List<PrincipalRoleEntry> savedRoles = await OwnerRecordsClient.Current.SetRoleAsync(
-                                principal, role, current, CancellationToken.None);
-                            if (!IsCurrent()) return;
-                            if (!LocalDeviceBlockPolicy.ConfirmsRoleChange(savedRoles, principal, role))
+                            if (!IsCurrent() || !choice.IsEnabled || choice.SelectedItem is not ComboBoxItem { Tag: string role }) return;
+                            choice.IsEnabled = false;
+                            try
                             {
+                                List<PrincipalRoleEntry> savedRoles = await OwnerRecordsClient.Current.SetRoleAsync(
+                                    principal, role, current, CancellationToken.None);
+                                if (!IsCurrent()) return;
+                                if (!LocalDeviceBlockPolicy.ConfirmsRoleChange(savedRoles, principal, role))
+                                {
+                                    await RefreshRolesAsync(T("Could not confirm the role change.",
+                                        "Impossibile confermare la modifica del ruolo."));
+                                    return;
+                                }
+                                current = role;
+                                _rolesStatus!.Text = T("Saved.", "Salvato.");
+                            }
+                            catch (Exception)
+                            {
+                                if (!IsCurrent()) return;
+                                // The request may have committed even if the reply was lost.
+                                // The next view owns its own notice as well as the new role rows.
                                 await RefreshRolesAsync(T("Could not confirm the role change.",
                                     "Impossibile confermare la modifica del ruolo."));
-                                return;
                             }
-                            current = role;
-                            if (pinBlock != null) pinBlock.Visibility = Visibility.Collapsed;
-                            _rolesStatus!.Text = T("Saved.", "Salvato.");
-                            if (inventory is not null)
+                            finally
                             {
-                                int refresh = ++inventoryRefresh;
-                                inventory.Text = T("Refreshing paired-device roles…", "Aggiornamento ruoli dei dispositivi abbinati…");
-                                if (policyInventory != null) policyInventory.Text = inventory.Text;
-                                try
+                                if (IsCurrent())
                                 {
-                                    PrincipalRolePolicyStatus updated = await OwnerRecordsClient.Current.GetRolePolicyAsync(CancellationToken.None);
-                                    if (IsCurrent() && refresh == inventoryRefresh)
-                                    {
-                                        inventory.Text = DescribePairedDeviceRoles(updated.PairedDeviceRoles);
-                                        if (policyInventory != null)
-                                            policyInventory.Text = PairedDeviceInventoryText.DescribeStoredRules(updated.PairedDevicePolicy, UiText.IsItalian);
-                                    }
-                                }
-                                catch
-                                {
-                                    if (IsCurrent() && refresh == inventoryRefresh)
-                                    {
-                                        inventory.Text = DescribePairedDeviceRoles(null);
-                                        if (policyInventory != null)
-                                            policyInventory.Text = PairedDeviceInventoryText.DescribeStoredRules(null, UiText.IsItalian);
-                                    }
+                                    choice.IsEnabled = policy.StoreHealthy;
                                 }
                             }
-                        }
-                        catch (Exception)
-                        {
-                            if (!IsCurrent()) return;
-                            // The request may have committed even if the reply was lost.
-                            // The next view owns its own notice as well as the new role rows.
-                            await RefreshRolesAsync(T("Could not confirm the role change.",
-                                "Impossibile confermare la modifica del ruolo."));
-                        }
-                        finally
-                        {
-                            if (IsCurrent())
-                            {
-                                choice.IsEnabled = policy.StoreHealthy;
-                                fenceExplanation?.Invoke(false);
-                            }
-                        }
-                    };
+                        };
                     Grid.SetColumn(controls, 1);
                     row.Children.Add(controls);
                     _rolesList.Children.Add(row);
@@ -333,6 +292,7 @@ namespace PaRuX.Views
                 if (!IsCurrent()) return;
                 _rolesList.Children.Clear();
                 if (reviewedExpiredBlock is not null) currentNotice = DescribeExpiredGrantBlock(false);
+                if (reviewedActiveEdit is not null) currentNotice = DescribeActiveCorporateRoleEdit(reviewedActiveEdit.IsExplicitBlockPin, false);
                 string failure = T("Could not read device access.", "Impossibile leggere l’accesso dei dispositivi.");
                 _rolesStatus.Text = currentNotice == null ? failure : currentNotice + " " + failure;
             }

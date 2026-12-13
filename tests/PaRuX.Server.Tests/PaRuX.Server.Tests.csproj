@@ -75,6 +75,7 @@
     <Compile Include="..\..\src\PaRuX.App\Services\UiText.cs" Link="Linked\UiText.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\LocalDeviceBlockPolicy.cs" Link="Linked\LocalDeviceBlockPolicy.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\CorporateExpiredGrantRevocation.cs" Link="Linked\CorporateExpiredGrantRevocation.cs" />
+    <Compile Include="..\..\src\PaRuX.App\Services\CorporateActiveDeviceRoleEdit.cs" Link="Linked\CorporateActiveDeviceRoleEdit.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\PairedDeviceInventoryText.cs" Link="Linked\PairedDeviceInventoryText.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\LocalSourceViewRevision.cs" Link="Linked\LocalSourceViewRevision.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\RoleAuditReviewText.cs" Link="Linked\RoleAuditReviewText.cs" />
