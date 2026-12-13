@@ -24,6 +24,40 @@ public sealed class ChatRoutingPreferenceStoreTests : IDisposable
     }
 
     [Fact]
+    public void Automatic_observation_survives_no_op_but_not_profile_change_and_restore()
+    {
+        var before = Assert.IsType<ChatRoutingPreferenceStore.ObservedAutomaticPreference>(
+            ChatRoutingPreferenceStore.ObserveAutomaticPreference(out bool manual, _root));
+        Assert.False(manual);
+        void Set(string profile) => ChatRoutingPreferenceStore.Set(
+            new SetChatRoutingPreferenceRequest { Mode = RouteMode.Auto, AutoProfile = profile }, _root, _models);
+        Set(AutoIntelligenceProfile.Balanced);
+        Assert.Same(before, ChatRoutingPreferenceStore.ObserveAutomaticPreference(out _, _root));
+        Set(AutoIntelligenceProfile.Responsive);
+        Set(AutoIntelligenceProfile.Balanced);
+        var restored = Assert.IsType<ChatRoutingPreferenceStore.ObservedAutomaticPreference>(
+            ChatRoutingPreferenceStore.ObserveAutomaticPreference(out _, _root));
+        Assert.Equal(before.Profile, restored.Profile);
+        Assert.NotSame(before, restored);
+    }
+
+    [Fact]
+    public void Automatic_observation_is_retired_by_a_round_trip_through_manual()
+    {
+        const string model = "managed.gguf";
+        File.WriteAllText(Path.Combine(_models, model), "test");
+        var before = ChatRoutingPreferenceStore.ObserveAutomaticPreference(out _, _root);
+        ChatRoutingPreferenceStore.Set(new SetChatRoutingPreferenceRequest
+            { Mode = RouteMode.Manual, ManualModelFileName = model }, _root, _models);
+        ChatRoutingPreferenceStore.Set(new SetChatRoutingPreferenceRequest
+            { Mode = RouteMode.Auto, AutoProfile = AutoIntelligenceProfile.Balanced }, _root, _models);
+        var restored = ChatRoutingPreferenceStore.ObserveAutomaticPreference(out bool manual, _root);
+        Assert.False(manual);
+        Assert.NotNull(restored);
+        Assert.NotSame(before, restored);
+    }
+
+    [Fact]
     public void Default_is_balanced_auto_without_creating_a_file()
     {
         ChatRoutingPreferenceDto preference = ChatRoutingPreferenceStore.GetDto(_root);

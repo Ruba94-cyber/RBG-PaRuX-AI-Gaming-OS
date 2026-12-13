@@ -29,6 +29,44 @@ public static class ChatRoutingPreferenceStore
     // Manual basename. This bounded witness intentionally expires on restart.
     internal sealed record ReviewedLocalSelection(string Root, string Directory, ReviewedLocalChatModel Review);
     private static ReviewedLocalSelection? _reviewedLocalSelection;
+    internal sealed record ObservedAutomaticPreference(string Root, string Profile);
+    private static ObservedAutomaticPreference? _observedAutomaticPreference;
+
+    /// <summary>A process-local witness of one Automatic preference. Reading or repairing an
+    /// unchanged sidecar does not retire it; changing away and back does.</summary>
+    internal static ObservedAutomaticPreference? ObserveAutomaticPreference(out bool manual, string? root = null)
+    {
+        lock (Gate)
+        {
+            string key = Path.GetFullPath(root ?? DefaultRoot);
+            try
+            {
+                Preference choice = GetStrict(root);
+                manual = choice.Mode == RouteMode.Manual;
+                if (choice.Mode == RouteMode.Auto && AutoIntelligenceProfile.All.Contains(choice.AutoProfile))
+                {
+                    if (_observedAutomaticPreference is not { } current
+                        || current.Root != key || current.Profile != choice.AutoProfile)
+                        _observedAutomaticPreference = new(key, choice.AutoProfile);
+                    return _observedAutomaticPreference;
+                }
+            }
+            catch
+            {
+                RetireAutomaticPreference(key);
+                throw;
+            }
+            RetireAutomaticPreference(key);
+            return null;
+        }
+    }
+
+    private static void RetireAutomaticPreference(string key)
+    {
+        if (_observedAutomaticPreference?.Root == key)
+            _observedAutomaticPreference = null;
+    }
+
     private static readonly JsonSerializerOptions ReviewedSelectionJson = new() { AllowDuplicateProperties = false, MaxDepth = 8 };
     private static string DefaultRoot => PaRuX.Contracts.PaRuXDataRoot.Path;
 
@@ -341,7 +379,7 @@ public static class ChatRoutingPreferenceStore
                 AutoProfile = profile,
                 ManualModelFileName = null
             };
-            SaveUnsafe(updated, root);
+            SaveUnsafe(updated, current, root);
             return updated;
         }
 
@@ -356,7 +394,7 @@ public static class ChatRoutingPreferenceStore
             AutoProfile = current.AutoProfile,
             ManualModelFileName = fileName
         };
-        SaveUnsafe(manual, root);
+        SaveUnsafe(manual, current, root);
         return manual;
     }
 
@@ -476,8 +514,11 @@ public static class ChatRoutingPreferenceStore
         }
     }
 
-    private static void SaveUnsafe(Preference value, string? root)
+    private static void SaveUnsafe(Preference value, Preference previous, string? root)
     {
+        if (value.Mode != previous.Mode || value.AutoProfile != previous.AutoProfile
+            || value.ManualModelFileName != previous.ManualModelFileName)
+            RetireAutomaticPreference(Path.GetFullPath(root ?? DefaultRoot));
         _readCache = null;
         WriteSidecarUnsafe(value, root);
         RoutingBackupMirror.WritePreference(SelectorFor(value), value.AutoProfile, root);

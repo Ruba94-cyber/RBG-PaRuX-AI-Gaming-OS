@@ -201,11 +201,10 @@ public sealed class ComicRoutingProfileTests
         Assert.NotNull(root);
         string endpoint = File.ReadAllText(Path.Combine(root.FullName, endpointPath));
         string worker = File.ReadAllText(Path.Combine(root.FullName, "src/PaRuX.Server/Workflow/GoalResearchLocalStage.cs"));
-        Assert.Contains("ChatRoutingPreferenceStore.GetStrict()", endpoint);
         Assert.Contains("if (refusal != ComicRoutingRefusal.ProfileUnavailable) return null;", endpoint);
-        Assert.Contains("choice.Mode == RouteMode.Auto", endpoint);
+        Assert.Contains("ChatRoutingPreferenceStore.ObserveAutomaticPreference(out bool manual)", endpoint);
         Assert.Contains(".RunComicAsync(stage, request.Subject, instruction, prompt, profile!,", endpoint);
-        Assert.Contains("ReadStandardAutomaticProfile(out _) == profile && laneWrites.IsCurrent(lane)", endpoint);
+        Assert.Contains("ReferenceEquals(automatic, ReadStandardAutomaticProfile(out _)) && laneWrites.IsCurrent(lane)", endpoint);
         Assert.Contains("AutomaticIsCurrent, context.RequestAborted", endpoint);
         Assert.Contains("if (!AutomaticIsCurrent()) return Refuse(ComicRoutingRefusal.RoutingChanged)", endpoint);
         Assert.Contains("if (!ReviewedIsCurrent()) return Refuse(ComicRoutingRefusal.RoutingChanged)", endpoint);

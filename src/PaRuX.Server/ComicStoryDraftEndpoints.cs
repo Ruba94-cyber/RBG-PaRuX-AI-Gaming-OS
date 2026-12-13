@@ -39,7 +39,8 @@ internal static class ComicStoryDraftEndpoints
         GoalResearchStage stage = SelectStage(request);
         var laneWrites = LocalAiProcessManager.TextProfileWrites;
         var lane = laneWrites.Observe();
-        string? profile = ReadStandardAutomaticProfile(out string refusal);
+        var automatic = ReadStandardAutomaticProfile(out string refusal);
+        string? profile = automatic?.Profile;
         if (!laneWrites.IsCurrent(lane)) return Refuse(ComicRoutingRefusal.RoutingChanged);
         ChatRoutingPreferenceStore.ReviewedLocalSelection? reviewed = null;
         if (profile is null)
@@ -64,7 +65,7 @@ internal static class ComicStoryDraftEndpoints
             && ReferenceEquals(reviewedLaunch, LocalAiProcessManager.GetVerifiedTextLaunchBinding())
             && laneWrites.IsCurrent(lane);
         bool AutomaticIsCurrent() => laneWrites.IsCurrent(lane)
-            && ReadStandardAutomaticProfile(out _) == profile && laneWrites.IsCurrent(lane);
+            && ReferenceEquals(automatic, ReadStandardAutomaticProfile(out _)) && laneWrites.IsCurrent(lane);
 
         bool discussion = request.DiscussDraft is not null;
         var panelRevision = request.PanelRevision;
@@ -181,7 +182,7 @@ internal static class ComicStoryDraftEndpoints
     internal static bool CanUseReviewedComicText(GoalResearchStage stage, string refusal) =>
         GoalResearchLocalStage.IsReviewedComicText(stage) && refusal == ComicRoutingRefusal.ManualSelection;
 
-    private static string? ReadStandardAutomaticProfile(out string refusal)
+    private static ChatRoutingPreferenceStore.ObservedAutomaticPreference? ReadStandardAutomaticProfile(out string refusal)
     {
         refusal = TextProfileWriteFence.ReadTextLane(LocalAiPaths.TextProfileFile) switch
         {
@@ -194,10 +195,9 @@ internal static class ComicStoryDraftEndpoints
         if (refusal != ComicRoutingRefusal.ProfileUnavailable) return null;
         try
         {
-            var choice = ChatRoutingPreferenceStore.GetStrict();
-            if (choice.Mode == RouteMode.Manual) refusal = ComicRoutingRefusal.ManualSelection;
-            return choice.Mode == RouteMode.Auto && AutoIntelligenceProfile.All.Contains(choice.AutoProfile)
-                ? choice.AutoProfile : null;
+            var observation = ChatRoutingPreferenceStore.ObserveAutomaticPreference(out bool manual);
+            if (manual) refusal = ComicRoutingRefusal.ManualSelection;
+            return observation;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
