@@ -99,6 +99,46 @@ public sealed class StoryMotionCopyTests
         Assert.Equal(ChatCharacterReferencePolicy.SceneDuplicateAdmission.Busy, Prepare(chat, board, pin, "motion-copy 1 2").Admission);
     }
 
+    [Theory]
+    [InlineData("Copy still prompt from storyboard scene 1 to scene 2.")]
+    [InlineData("Copia la descrizione dell’immagine dalla scena 1 alla scena 2 dello storyboard")]
+    [InlineData("/character story still-copy 1 2")]
+    public void Text_only_copy_revises_exact_destination_without_reusing_media(string input)
+    {
+        var (chat, pin) = Fixture();
+        var before = Read(chat);
+        var source = before.Scenes[0];
+        var destination = before.Scenes[1];
+        var turn = ChatCharacterReferencePolicy.Parse(input, RouteKind.ChatNormal, hasPin: true);
+        Assert.Equal(ChatCharacterReferencePolicy.Story, turn.Action);
+        var command = ChatCharacterReferencePolicy.ParseStoryCommand(turn.Prompt);
+        Assert.Equal(new ChatCharacterReferencePolicy.StoryCommand("still-copy", string.Empty, 1, 2), command);
+        var result = ChatCharacterReferencePolicy.PrepareStillCopy(chat, before, command, pin, Digest, null);
+        Assert.Equal((ChatCharacterReferencePolicy.SceneDuplicateAdmission.Allowed, "Target | Dawn | Static"), result);
+        var edit = Add(chat, ChatCharacterReferencePolicy.StoryEdit, result.Fields!, before.ScopeId, destination.Id);
+        var reopened = JsonSerializer.Deserialize<Conversation>(JsonSerializer.Serialize(chat))!;
+        var after = Read(reopened);
+        Assert.Equal(source, after.Scenes[0]);
+        Assert.Equal((destination.Id, edit.MessageId, destination.Title, source.Still, destination.Motion),
+            (after.Scenes[1].Id, after.Scenes[1].RevisionId, after.Scenes[1].Title, after.Scenes[1].Still, after.Scenes[1].Motion));
+        var revisedMarker = Assert.Single(reopened.Messages, message => message.MessageId == edit.MessageId);
+        Assert.Empty(revisedMarker.Attachments);
+        Assert.Null(revisedMarker.CharacterStoryStillParentRevisionId);
+        Assert.Equal((ChatCharacterReferencePolicy.SceneDuplicateAdmission.Allowed, (string?)null),
+            ChatCharacterReferencePolicy.PrepareStillCopy(reopened, after, command, pin, Digest, null));
+        Assert.Equal(ChatCharacterReferencePolicy.SceneDuplicateAdmission.ChangedBoard,
+            ChatCharacterReferencePolicy.PrepareStillCopy(reopened, before, command, pin, Digest, null).Admission);
+    }
+
+    [Fact]
+    public void Ambiguous_and_same_scene_still_copies_do_not_mutate()
+    {
+        Assert.Null(ChatCharacterReferencePolicy.Parse("Can you copy still prompt from storyboard scene 1 to scene 2?",
+            RouteKind.ChatNormal, hasPin: true).Action);
+        foreach (string command in new[] { "still-copy 1 1", "still-copy 1 2 anything", "still-copy 1\t2", "still-copy 1 99" })
+            Assert.Equal("invalid", ChatCharacterReferencePolicy.ParseStoryCommand(command).Operation);
+    }
+
     private static (Conversation Chat, ChatAttachment Pin) Fixture()
     {
         var chat = new Conversation();
