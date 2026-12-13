@@ -146,6 +146,7 @@ public sealed class VerifierService
         // completion without the same deterministic, goal-derived GUI proof
         // requirements enforced by the Windows worker.
         string? receiptRefusal = null;
+        string? signedComputerUseReview = null;
         if (isComputerUse)
         {
             if (task.ComputerUseRunId is not Guid expected || expected == Guid.Empty)
@@ -156,11 +157,16 @@ public sealed class VerifierService
                     ComputerUseResultVerifierGate.Evaluate(task.Role, task.Goal, task.ResultJson, expected);
                 if (!evidence.Allowed)
                     receiptRefusal = evidence.Reason;
-                else if (!evidence.HasAttestation)
+                else if (!evidence.HasAttestation || evidence.ReviewReceiptJson is null)
                     receiptRefusal = "A Computer Use run bound to a current ID requires a signed local receipt.";
                 else if (task.ResultJson is null || !_verifyComputerUseAttestation(task.Id, expected, task.ResultJson,
                              evidence.ExpectedActionAttestations))
                     receiptRefusal = "The supplied Computer Use signature could not be verified using the existing local key.";
+                else
+                    signedComputerUseReview =
+                        "Local signature verified for this task attempt. The following is executor-reported receipt evidence only; "
+                        + "it does not independently establish operating-system effects or goal completion. Do not infer missing effects.\n"
+                        + evidence.ReviewReceiptJson;
             }
         }
         if (receiptRefusal is not null)
@@ -215,7 +221,11 @@ public sealed class VerifierService
             }
         }
 
-        string resultText = string.IsNullOrWhiteSpace(task.ResultJson) ? "(no result recorded)" : task.ResultJson;
+        // The Computer Use review input is not the stored result. Exact stored
+        // bytes remain authoritative for task/run retirement and history.
+        string resultText = isComputerUse
+            ? signedComputerUseReview!
+            : string.IsNullOrWhiteSpace(task.ResultJson) ? "(no result recorded)" : task.ResultJson;
         string prompt = $"GOAL:\n{task.Goal}\n\nRESULT:\n{resultText}";
 
         // Evidence gate (coding tasks): a model reading a diff cannot show that code builds or that
@@ -267,7 +277,7 @@ public sealed class VerifierService
         string verificationProfile;
         try
         {
-            string? modelKey = TryExtractExecutionModelKey(task.ResultJson);
+            string? modelKey = isComputerUse ? null : TryExtractExecutionModelKey(task.ResultJson);
             ExecutionProfileStatus status = _executionProfiles(modelKey);
             requiredPasses = Math.Clamp(status.Effective.Budget.VerificationPasses, 1, 5);
             verificationProfile = status.ActiveQualityProfile;

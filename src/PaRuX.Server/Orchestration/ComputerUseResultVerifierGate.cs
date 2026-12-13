@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Text.Json;
 using PaRuX.Contracts;
+using PaRuX.Services;
 
 namespace PaRuX.Server.Orchestration;
 
@@ -14,7 +15,9 @@ namespace PaRuX.Server.Orchestration;
 internal static class ComputerUseResultVerifierGate
 {
     private const int MaxResultCharacters = 128_000;
-    internal sealed record Decision(bool Allowed, string Reason, bool HasAttestation = false, int? ExpectedActionAttestations = null);
+    private static readonly JsonSerializerOptions WireOptions = new(JsonSerializerDefaults.Web);
+    internal sealed record Decision(bool Allowed, string Reason, bool HasAttestation = false,
+        int? ExpectedActionAttestations = null, string? ReviewReceiptJson = null);
 
     internal static Decision Evaluate(string? role, string? originalGoal, string? resultJson, Guid? expectedRunId = null)
     {
@@ -111,9 +114,15 @@ internal static class ComputerUseResultVerifierGate
                     out bool hasAttestation, out int? actionCount))
                 return Reject("Computer Use attestation metadata is invalid or does not bind to the current run.");
 
+            // This projection is not itself verified. Its only review caller must first
+            // verify the original envelope with the existing local key. Re-encode the
+            // closed receipt type; never pass outer worker text or signature bytes.
+            string? reviewReceiptJson = hasAttestation
+                ? JsonSerializer.Serialize(receipt.Deserialize<ComputerUseGuiRunReceipt>(WireOptions), WireOptions)
+                : null;
             return new Decision(true,
                 "Bounded Computer Use execution receipt admitted for independent goal verification; no PASS implied.",
-                hasAttestation, actionCount);
+                hasAttestation, actionCount, reviewReceiptJson);
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException or ArgumentException or FormatException)
         {

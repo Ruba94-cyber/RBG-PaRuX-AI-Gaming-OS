@@ -1,8 +1,10 @@
 using System;
+using System.IO;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using PaRuX.Services;
+using PaRuX.Server.Orchestration;
 using Xunit;
 
 namespace PaRuX.Server.Tests;
@@ -13,6 +15,68 @@ public sealed class ComputerUseRunAttestationTests
     private static readonly Guid RunId = Guid.Parse("42eec96b-821b-49b6-915a-ef2038ac170a");
     private static readonly DateTimeOffset Stamp = new(2026, 12, 8, 0, 0, 0, TimeSpan.Zero);
     private static readonly JsonSerializerOptions Wire = new(JsonSerializerDefaults.Web);
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Computer_use_review_projects_only_the_exact_signed_typed_receipt(bool withActions)
+    {
+        using ECDsa signer = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var receipt = new ComputerUseGuiRunReceipt
+        {
+            SchemaVersion = 1, Outcome = "ready_for_independent_verifier", ReasonCode = "handoff_only",
+            Assurance = "executor-reported-not-independently-attested",
+            GoalReported = true, ReadyForIndependentVerifier = true,
+            ActionsAttempted = 1, ActionsDelivered = 1, ActionDeliveryOrdinalMask = 1, StepsTaken = 1
+        };
+        var run = Assert.IsType<ComputerUseReceiptAttestation>(
+            ComputerUseRunAttestation.Sign(signer, TaskId, RunId, Stamp, receipt));
+        var actions = withActions ? ComputerUseRunAttestation.SignActions(signer, TaskId, run, receipt) : null;
+        string original = JsonSerializer.Serialize(new
+        {
+            guiRunReceipt = receipt, guiRunAttestation = run, guiActionAttestations = actions,
+            goalReported = true, stepsTaken = 1, guiTestProofRequired = false, guiTestProofSatisfied = false,
+            guiFinalReadbackVerified = false, uiAssertionsPassed = 0,
+            response = "Example summary", evidenceMode = "task-only", authorization = "fixture",
+            executionModelKey = "sample-model", notes = new { text = "sample metadata" }
+        }, Wire);
+
+        Assert.True(ComputerUseRunAttestation.Verify(signer, TaskId, original, Stamp, out _, RunId));
+        var review = ComputerUseResultVerifierGate.Evaluate("computer-use", "Open example app", original, RunId);
+        Assert.True(review.Allowed, review.Reason);
+        Assert.True(review.HasAttestation);
+        Assert.Equal(withActions ? 1 : (int?)null, review.ExpectedActionAttestations);
+        if (withActions)
+            Assert.Equal(1, ComputerUseRunAttestation.VerifyActions(signer, TaskId, original, Stamp, RunId));
+        Assert.Equal(JsonSerializer.Serialize(receipt, Wire), review.ReviewReceiptJson);
+        Assert.Contains("Example summary", original);
+    }
+
+    [Fact]
+    public void Both_verifier_prompts_use_the_signed_projection_only_after_binding_and_crypto()
+    {
+        string? source = null;
+        for (DirectoryInfo? directory = new(AppContext.BaseDirectory); directory != null; directory = directory.Parent)
+        {
+            string path = Path.Combine(directory.FullName, "src", "PaRuX.Server", "Orchestration", "VerifierService.cs");
+            if (!File.Exists(Path.Combine(directory.FullName, "PaRuX.sln")) || !File.Exists(path)) continue;
+            source = File.ReadAllText(path);
+            break;
+        }
+        Assert.NotNull(source);
+        int crypto = source.IndexOf("!_verifyComputerUseAttestation(task.Id, expected, task.ResultJson,", StringComparison.Ordinal);
+        int projection = source.IndexOf("signedComputerUseReview =", crypto, StringComparison.Ordinal);
+        int reject = source.IndexOf("if (receiptRefusal is not null)", StringComparison.Ordinal);
+        int review = source.IndexOf("string resultText = isComputerUse", StringComparison.Ordinal);
+        int ordinary = source.IndexOf("RESULT:\\n{resultText}", StringComparison.Ordinal);
+        int goalV2 = source.IndexOf("BuildGoalVerificationPrompt(goalSpecification, resultText)", StringComparison.Ordinal);
+        Assert.True(crypto >= 0 && crypto < projection && projection < reject && reject < review
+            && review < ordinary && review < goalV2);
+        Assert.Contains("? signedComputerUseReview!", source);
+        Assert.Contains("current.ResultJson, task.ResultJson, StringComparison.Ordinal", source);
+        Assert.Contains("isComputerUse ? null : TryExtractExecutionModelKey(task.ResultJson)", source);
+        Assert.Contains("it does not independently establish operating-system effects or goal completion", source);
+    }
 
     [Fact]
     public void ReturnedWorkerOutcomesRoundTripWithoutGoalAttestation()

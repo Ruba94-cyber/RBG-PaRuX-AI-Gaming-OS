@@ -228,7 +228,12 @@ public sealed class VerifierServiceTests : IDisposable
         trusted.ImportSubjectPublicKeyInfo(signer.ExportSubjectPublicKeyInfo(), out _);
         DateTimeOffset now = DateTimeOffset.UtcNow;
         int verificationCalls = 0;
-        var verifier = NewVerifier(store, client, artifacts, verifyComputerUseAttestation: (id, run, body, count) =>
+        var profileKeys = new List<string?>();
+        var verifier = new VerifierService(store, client, artifacts, key =>
+        {
+            profileKeys.Add(key);
+            return Profile();
+        }, verifyComputerUseAttestation: (id, run, body, count) =>
         {
             verificationCalls++;
             Assert.Equal(1, count);
@@ -250,6 +255,7 @@ public sealed class VerifierServiceTests : IDisposable
             ResultJson = JsonSerializer.Serialize(new
             {
                 response = "Synthetic observation only",
+                executionModelKey = "sample-model",
                 guiRunReceipt = receipt,
                 guiRunAttestation = signature,
                 guiActionAttestations = actions,
@@ -262,18 +268,27 @@ public sealed class VerifierServiceTests : IDisposable
             }, new JsonSerializerOptions(JsonSerializerDefaults.Web))
         }));
 
-        await verifier.ReviewAsync(store.Get(task.Id)!, CancellationToken.None);
+        AgentTaskDto retained = Assert.IsType<AgentTaskDto>(store.Get(task.Id));
+        await verifier.ReviewAsync(retained, CancellationToken.None);
 
         Assert.Equal(signerKind == "unsigned" ? 0 : 1, verificationCalls);
         var reviewed = Assert.IsType<AgentTaskDto>(store.Get(task.Id));
         if (admitted)
         {
-            Assert.Single(client.Calls);
+            string prompt = Assert.Single(client.Calls).UserPrompt;
+            Assert.Contains(JsonSerializer.Serialize(receipt, new JsonSerializerOptions(JsonSerializerDefaults.Web)), prompt);
+            Assert.Contains("does not independently establish operating-system effects or goal completion", prompt);
+            Assert.DoesNotContain("Synthetic observation only", prompt);
+            Assert.DoesNotContain("sample-model", prompt);
+            Assert.DoesNotContain(signature!.Signature, prompt);
+            Assert.Null(Assert.Single(profileKeys));
+            Assert.Equal(retained.ResultJson, reviewed.ResultJson);
             Assert.Equal(AgentTaskStatus.Completed, reviewed.Status);
         }
         else
         {
             Assert.Empty(client.Calls);
+            Assert.Empty(profileKeys);
             Assert.Empty(artifacts.List("agent-task-result"));
             Assert.Equal(AgentTaskStatus.Failed, reviewed.Status);
             Assert.Equal(0, reviewed.RepairAttemptsUsed);
