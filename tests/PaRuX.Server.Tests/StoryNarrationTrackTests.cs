@@ -235,6 +235,63 @@ public sealed class StoryNarrationTrackTests
         finally { root.Delete(recursive: true); }
     }
 
+    [LocalStoryFfmpegFact]
+    public async Task Montage_uses_one_limited_range_for_full_and_limited_source_clips()
+    {
+        DirectoryInfo root = Directory.CreateTempSubdirectory("parux-mixed-range-fixture-");
+        try
+        {
+            string media = Directory.CreateDirectory(Path.Combine(root.FullName, "media")).FullName;
+            string scratch = Path.Combine(root.FullName, "scratch");
+            var sources = new List<StoryCoreOutput>();
+            foreach ((string name, string range) in new[] { ("full.mp4", "pc"), ("limited.mp4", "tv") })
+            {
+                await RunProgramAsync(LocalStoryFfmpegFactAttribute.Encoder, media,
+                    "-hide_banner", "-loglevel", "error", "-nostdin", "-threads", "1",
+                    "-f", "lavfi", "-i", "color=c=white:s=320x180:r=24:d=0.5",
+                    "-vf", $"scale=out_range={range},setsar=2/1", "-color_range", range, "-an",
+                    "-c:v", "libx264", "-threads", "1", name);
+                string source = Path.Combine(media, name);
+                byte[] bytes = await File.ReadAllBytesAsync(source);
+                sources.Add(new(source, "video/mp4", bytes.Length, Convert.ToHexString(SHA256.HashData(bytes))));
+            }
+
+            var assembler = new StoryClipAssembler(_ => Task.FromResult<StoryFfmpegLease?>(
+                new(LocalStoryFfmpegFactAttribute.Encoder)), StoryClipAssembler.RunAsync);
+            const string observed = "range.mp4";
+            using (StoryAssemblyOutput result = await assembler.AssembleAsync(sources, media, scratch, default))
+            {
+                Assert.Equal(1_000_000L, result.DurationMicroseconds);
+                await using var saved = File.Create(Path.Combine(root.FullName, observed));
+                await result.TransferAsync(saved, static () => { }, default);
+            }
+
+            using JsonDocument probe = JsonDocument.Parse(await RunProgramAsync(LocalStoryFfmpegFactAttribute.Probe,
+                root.FullName, "-v", "error", "-select_streams", "v:0", "-show_frames", "-show_entries",
+                "frame=color_range", "-of", "json", observed));
+            JsonElement.ArrayEnumerator frames = probe.RootElement.GetProperty("frames").EnumerateArray();
+            Assert.Equal(24, frames.Count());
+            Assert.All(frames, frame => Assert.Contains(frame.TryGetProperty("color_range", out var value) ? value.GetString() : "unknown", new[] { "tv", "unknown" }));
+            foreach (int frame in new[] { 1, 13 })
+            {
+                const string key = "lavfi.signalstats.YAVG=";
+                async Task<double> Sample(int y)
+                {
+                    string output = await RunProgramAsync(LocalStoryFfmpegFactAttribute.Encoder, root.FullName,
+                        "-v", "error", "-nostdin", "-threads", "1", "-i", observed, "-filter_threads", "1", "-vf",
+                        $"select=eq(n\\,{frame}),crop=2:2:640:{y},signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=-",
+                        "-frames:v", "1", "-f", "null", "-");
+                    string sample = Assert.Single(output.Split('\n').Where(line => line.StartsWith(key, StringComparison.Ordinal)));
+                    return double.Parse(sample[key.Length..], System.Globalization.CultureInfo.InvariantCulture);
+                }
+                Assert.InRange(await Sample(100), 15, 17); // limited black in the letterbox
+                Assert.InRange(await Sample(360), 234, 236); // limited reference white in the scene
+            }
+            Assert.Empty(Directory.GetFileSystemEntries(scratch));
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
     private static async Task<string> RunProgramAsync(string program, string cwd, params string[] args)
     {
         using var process = new Process { StartInfo = new ProcessStartInfo(program) {

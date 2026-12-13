@@ -259,14 +259,14 @@ internal sealed class StoryClipAssembler
         "-max_alloc", "67108864", "-progress", "pipe:1", "-protocol_whitelist", "file"
     ];
 
-    // Fit the displayed aspect ratio, not the coded rectangle, before normalizing to square pixels.
+    // Normalize the display geometry and sample range before stream-copy concatenation.
     private static IReadOnlyList<string> NormalizeArgs(string input, string output, string format) =>
         [.. CommonArgs, "-max_pixels", "2073600", "-threads", "2", "-probesize", "8388608", "-analyzeduration", "10000000",
             "-f", format == "video/mp4" ? "mov" : "matroska",
             .. (format == "video/mp4" ? new[] { "-enable_drefs", "0", "-use_absolute_path", "0" } : Array.Empty<string>()),
             "-i", input, "-map", "0:v:0", "-an", "-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1",
-            "-filter_threads", "1", "-vf", "scale=w='max(2,trunc(min(1280,720*dar)/2)*2)':h='max(2,trunc(min(720,1280/dar)/2)*2)',setsar=1,pad=1280:720:(ow-iw)/2:(oh-ih)/2,fps=24",
-            "-t", "21", "-threads", "2", "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+            "-filter_threads", "1", "-vf", "scale=w='max(2,trunc(min(1280,720*dar)/2)*2)':h='max(2,trunc(min(720,1280/dar)/2)*2)':out_range=tv,setsar=1,pad=1280:720:(ow-iw)/2:(oh-ih)/2,fps=24",
+            "-t", "21", "-threads", "2", "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-color_range", "tv",
             "-crf", "23", "-maxrate", "4M", "-bufsize", "8M", "-fs", "16777216", "-f", "mp4", output];
 
     private static IReadOnlyList<string> ConcatArgs(string output) =>
