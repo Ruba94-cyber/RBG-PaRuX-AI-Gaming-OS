@@ -3093,9 +3093,16 @@ namespace PaRuX.Views
 
         private void ConfigureReadAloudButton(Button button, ChatMessage message)
         {
+            Conversation owner = ChatSession.Current.Conversation;
+            // Ordinary speech synthesis stages text and WAV data on disk.
+            if (owner.IsIncognito)
+            {
+                button.Visibility = Visibility.Collapsed;
+                button.IsEnabled = false;
+                return;
+            }
             AutomationProperties.SetAutomationId(button, "Chat_ReadAloud_Button");
             SetReadAloudButtonState(button, active: false);
-            Conversation owner = ChatSession.Current.Conversation;
             button.Click += async (s, e) => await ToggleReadAloudAsync(button, owner, message);
         }
 
@@ -3122,6 +3129,7 @@ namespace PaRuX.Views
 
         private async Task ToggleReadAloudAsync(Button button, Conversation owner, ChatMessage message)
         {
+            if (owner.IsIncognito || !ReferenceEquals(owner, ChatSession.Current.Conversation)) return;
             if (ReferenceEquals(_readAloudButton, button)) { StopReadAloud(); return; }
             if (!IsLoaded || XamlRoot is not { } root) return;
             if (GamingManager.Current.IsActive) { ShowTransientStatus(VoiceMessages.GamingMode(T("Read aloud", "Leggi ad alta voce"))); return; }

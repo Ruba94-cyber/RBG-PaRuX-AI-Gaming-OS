@@ -85,12 +85,15 @@ internal sealed class ChatReadAloudAttempt : IDisposable
         Func<string, CancellationToken, Task<byte[]>> synthesize,
         Func<byte[], CancellationToken, Task> play, Action preparing)
     {
-        if (!MayContinue(owns)) return ChatReadAloudOutcome.Retired;
+        // This reply path sends text to a speech engine that stages input/output files.
+        // Retire private replies even when a caller mistakenly supplies an affirmative UI lease.
+        bool OwnsReply() => !_incognito && !_owner.IsIncognito && owns();
+        if (!MayContinue(OwnsReply)) return ChatReadAloudOutcome.Retired;
         bool installed = await ready(Token);
-        if (!MayContinue(owns)) return ChatReadAloudOutcome.Retired;
+        if (!MayContinue(OwnsReply)) return ChatReadAloudOutcome.Retired;
         if (!installed) return ChatReadAloudOutcome.EngineUnavailable;
         preparing();
-        return await RunWaveAsync(owns, async ct => await synthesize(text, ct), play);
+        return await RunWaveAsync(OwnsReply, async ct => await synthesize(text, ct), play);
     }
 
     internal async Task<ChatReadAloudOutcome> RunWaveAsync(Func<bool> owns,

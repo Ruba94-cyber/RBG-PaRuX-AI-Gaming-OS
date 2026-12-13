@@ -201,6 +201,77 @@ public sealed class ChatReadAloudScopeTests
         Assert.False(ran);
     }
 
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task Private_reply_is_refused_even_when_the_caller_claims_the_view_is_current(
+        bool privateAtCapture, bool privateAtAdmission)
+    {
+        var (owner, reply) = Chat();
+        owner.IsIncognito = privateAtCapture;
+        using var attempt = new ChatReadAloudAttempt(owner, reply);
+        owner.IsIncognito = privateAtAdmission;
+        int callbacks = 0;
+        var result = await attempt.RunReplyAsync(attempt.Text, () => { callbacks++; return true; },
+            _ => { callbacks++; return Task.FromResult(true); },
+            (_, _) => { callbacks++; return Task.FromResult(NeutralWav); },
+            (_, _) => { callbacks++; return Task.CompletedTask; }, () => callbacks++);
+        Assert.Equal(ChatReadAloudOutcome.Retired, result);
+        Assert.True(attempt.Token.IsCancellationRequested);
+        Assert.Equal(0, callbacks);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_new_private_owner_state_after_readiness_or_preparation_never_reaches_synthesis(bool changeDuringReadiness)
+    {
+        var (owner, reply) = Chat();
+        using var attempt = new ChatReadAloudAttempt(owner, reply);
+        var ready = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        int prepared = 0, synthesized = 0, played = 0;
+        var reading = attempt.RunReplyAsync(attempt.Text, () => true,
+            _ => ready.Task, (_, _) => { synthesized++; return Task.FromResult(NeutralWav); },
+            (_, _) => { played++; return Task.CompletedTask; },
+            () => { prepared++; owner.IsIncognito = true; });
+        if (changeDuringReadiness) owner.IsIncognito = true;
+        ready.SetResult(true);
+        Assert.Equal(ChatReadAloudOutcome.Retired, await reading.WaitAsync(Guard));
+        Assert.Equal(changeDuringReadiness ? 0 : 1, prepared);
+        Assert.Equal(0, synthesized);
+        Assert.Equal(0, played);
+    }
+
+    [Fact]
+    public void Incognito_reply_control_is_unavailable_and_handler_refuses_before_using_the_reply()
+    {
+        const string viewPath = "src/PaRuX.App/Views/ChatView.xaml.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, viewPath))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, viewPath));
+        int setup = view.IndexOf("private void ConfigureReadAloudButton(", StringComparison.Ordinal);
+        Assert.True(setup >= 0);
+        int buttonGuard = view.IndexOf("if (owner.IsIncognito)", setup, StringComparison.Ordinal);
+        Assert.True(buttonGuard >= 0);
+        int hidden = view.IndexOf("button.Visibility = Visibility.Collapsed;", buttonGuard, StringComparison.Ordinal);
+        Assert.True(hidden >= 0);
+        int disabled = view.IndexOf("button.IsEnabled = false;", hidden, StringComparison.Ordinal);
+        Assert.True(disabled >= 0);
+        int refused = view.IndexOf("return;", disabled, StringComparison.Ordinal);
+        Assert.True(refused >= 0);
+        int attached = view.IndexOf("button.Click +=", refused, StringComparison.Ordinal);
+        Assert.True(attached >= 0);
+        int handler = view.IndexOf("private async Task ToggleReadAloudAsync(", attached, StringComparison.Ordinal);
+        Assert.True(handler >= 0);
+        int admission = view.IndexOf("if (owner.IsIncognito || !ReferenceEquals(owner, ChatSession.Current.Conversation)) return;",
+            handler, StringComparison.Ordinal);
+        int attemptStart = view.IndexOf("var attempt = new ChatReadAloudAttempt(", handler, StringComparison.Ordinal);
+        int status = view.IndexOf("ShowTransientStatus(", handler, StringComparison.Ordinal);
+        Assert.True(setup >= 0 && buttonGuard > setup && hidden > buttonGuard && disabled > hidden && refused > disabled
+            && attached > refused && handler > attached && admission > handler && attemptStart > admission && status > admission);
+    }
+
     [Fact]
     public void Real_view_and_player_use_the_owned_attempt_without_a_microphone_or_new_voice()
     {
