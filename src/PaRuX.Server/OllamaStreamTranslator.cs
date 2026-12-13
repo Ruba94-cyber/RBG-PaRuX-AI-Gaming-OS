@@ -216,7 +216,7 @@ internal sealed class OllamaStreamTranslator : Stream
     {
         // Both visible and suppressed reasoning text are provider output.
         // A previously dispatched count cannot serve as this reply's total.
-        if (_usage.HasEvidence && (piece.Content is { Length: > 0 } || piece.Thinking is { Length: > 0 }))
+        if (_usage.HasReportedCount && (piece.Content is { Length: > 0 } || piece.Thinking is { Length: > 0 }))
             _usagePredatesContent = true;
         // An entirely ID-less stream remains transport-bound. Once the provider
         // supplies IDs, every choice/usage observation must attest the same reply.

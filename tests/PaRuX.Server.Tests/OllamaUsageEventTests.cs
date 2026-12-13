@@ -15,6 +15,63 @@ public sealed class OllamaUsageEventTests
     private const string Usage = """data: {"choices":[],"usage":{"prompt_tokens":9,"completion_tokens":2}}""";
 
     [Theory]
+    [InlineData("prompt_tokens", "\"unknown\"", false)]
+    [InlineData("prompt_tokens", "-1", true)]
+    [InlineData("completion_tokens", "2147483648", false)]
+    [InlineData("completion_tokens", "{}", true)]
+    [InlineData("prompt_tokens", "null", true)]
+    [InlineData("completion_tokens", "null", false)]
+    public async Task Malformed_non_null_direction_cannot_be_recertified_for_this_reply(
+        string field, string value, bool malformedFirst)
+    {
+        string observation = "data: {\"choices\":[],\"usage\":{\"" + field + "\":" + value + "}}";
+        string[] reports = malformedFirst ? [observation, Usage] : [Usage, observation];
+        var frames = await TranslateAsync(string.Join("\n\n", [Answer, Finish, .. reports, "data: [DONE]", ""]));
+        Assert.Equal("first", frames[0].GetProperty("message").GetProperty("content").GetString());
+        var terminal = frames[^1];
+        Assert.True(terminal.GetProperty("done").GetBoolean());
+        Assert.Equal("stop", terminal.GetProperty("done_reason").GetString());
+        Assert.Equal(value == "null" || field != "prompt_tokens", terminal.TryGetProperty("prompt_eval_count", out var prompt));
+        Assert.Equal(value == "null" || field != "completion_tokens", terminal.TryGetProperty("eval_count", out var completion));
+        if (prompt.ValueKind != JsonValueKind.Undefined) Assert.Equal(9, prompt.GetInt32());
+        if (completion.ValueKind != JsonValueKind.Undefined) Assert.Equal(2, completion.GetInt32());
+    }
+
+    [Fact]
+    public async Task Invalid_prompt_alone_before_more_text_does_not_make_later_completion_stale()
+    {
+        const string invalid = """data: {"choices":[],"usage":{"prompt_tokens":"unknown"}}""";
+        var frames = await TranslateAsync(string.Join("\n\n", new[] { Answer, invalid, More, Finish, Usage, "data: [DONE]", "" }));
+        Assert.Equal("second", frames[1].GetProperty("message").GetProperty("content").GetString());
+        Assert.False(frames[^1].TryGetProperty("prompt_eval_count", out _));
+        Assert.Equal(2, frames[^1].GetProperty("eval_count").GetInt32());
+    }
+
+    [Fact]
+    public async Task Malformed_direction_does_not_hide_contradictory_numeric_observations()
+    {
+        const string invalid = """data: {"choices":[],"usage":{"prompt_tokens":"unknown"}}""";
+        const string disagrees = """data: {"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":2}}""";
+        var frames = await TranslateAsync(string.Join("\n\n", new[] { Answer, Finish, Usage, invalid, disagrees, "data: [DONE]", "" }));
+        AssertTerminal(frames, haveUsage: false);
+    }
+
+    [Fact]
+    public void Buffered_reply_with_malformed_prompt_keeps_exact_completion_and_text()
+    {
+        const string json = """{"choices":[{"message":{"content":"visible"}}],"usage":{"prompt_tokens":"unknown","completion_tokens":2}}""";
+        MethodInfo frame = typeof(OllamaCompatibilityEndpoints)
+            .GetMethod("FrameFromOpenAi", BindingFlags.Static | BindingFlags.NonPublic)!;
+        string result = Assert.IsType<string>(frame.Invoke(null, new object?[]
+            { "example-model", "fixture", json, false, false, false, null }));
+        using var document = JsonDocument.Parse(result);
+        var root = document.RootElement;
+        Assert.Equal("visible", root.GetProperty("message").GetProperty("content").GetString());
+        Assert.False(root.TryGetProperty("prompt_eval_count", out _));
+        Assert.Equal(2, root.GetProperty("eval_count").GetInt32());
+    }
+
+    [Theory]
     [InlineData(Usage + "\n")]
     [InlineData(Usage)]
     [InlineData("event: accounting\n" + Usage + "\n\n")]

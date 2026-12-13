@@ -5,9 +5,13 @@ namespace PaRuX.Server;
 /// <summary>Provider counts only; no estimate or duration is inferred.
 /// Unknown optional fields are compatible with a single known count.
 /// Duplicate evidence or contradictory totals cannot certify any count.</summary>
-internal readonly record struct OllamaReportedTokenUsage(int? Prompt, int? Completion, int? Total, bool Conflict = false)
+internal readonly record struct OllamaReportedTokenUsage(int? ReportedPrompt, int? ReportedCompletion, int? Total,
+    bool Conflict = false, bool InvalidPrompt = false, bool InvalidCompletion = false)
 {
-    internal bool HasEvidence => Conflict || Prompt.HasValue || Completion.HasValue || Total.HasValue;
+    internal int? Prompt => InvalidPrompt ? null : ReportedPrompt;
+    internal int? Completion => InvalidCompletion ? null : ReportedCompletion;
+    internal bool HasEvidence => HasReportedCount || InvalidPrompt || InvalidCompletion;
+    internal bool HasReportedCount => Conflict || ReportedPrompt.HasValue || ReportedCompletion.HasValue || Total.HasValue;
     internal static readonly OllamaReportedTokenUsage Conflicting = new(null, null, null, Conflict: true);
 
     /// <summary>A frame with no choices can carry a usage report, but aggregate or alternate choices
@@ -48,6 +52,7 @@ internal readonly record struct OllamaReportedTokenUsage(int? Prompt, int? Compl
             if (usage.ValueKind != JsonValueKind.Object) return Conflicting;
 
             int? prompt = null, completion = null, total = null;
+            bool invalidPrompt = false, invalidCompletion = false;
             var properties = new HashSet<string>(StringComparer.Ordinal);
             foreach (JsonProperty property in usage.EnumerateObject())
             {
@@ -55,8 +60,16 @@ internal readonly record struct OllamaReportedTokenUsage(int? Prompt, int? Compl
                 if (!properties.Add(name) || IsUsageCaseAlias(name, "prompt_tokens")
                     || IsUsageCaseAlias(name, "completion_tokens") || IsUsageCaseAlias(name, "total_tokens"))
                     return Conflicting;
-                if (name == "prompt_tokens") prompt = Count(property.Value);
-                else if (name == "completion_tokens") completion = Count(property.Value);
+                if (name == "prompt_tokens")
+                {
+                    prompt = Count(property.Value);
+                    invalidPrompt = prompt is null && property.Value.ValueKind != JsonValueKind.Null;
+                }
+                else if (name == "completion_tokens")
+                {
+                    completion = Count(property.Value);
+                    invalidCompletion = completion is null && property.Value.ValueKind != JsonValueKind.Null;
+                }
                 else if (name == "total_tokens" && property.Value.ValueKind != JsonValueKind.Null)
                 {
                     total = Count(property.Value);
@@ -64,18 +77,24 @@ internal readonly record struct OllamaReportedTokenUsage(int? Prompt, int? Compl
                 }
             }
 
-            return Consistent(prompt, completion, total) ? new(prompt, completion, total) : Conflicting;
+            return Consistent(prompt, completion, total)
+                ? new(prompt, completion, total, InvalidPrompt: invalidPrompt, InvalidCompletion: invalidCompletion)
+                : Conflicting;
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException) { return Conflicting; }
     }
 
     internal OllamaReportedTokenUsage Merge(OllamaReportedTokenUsage other)
     {
-        if (Conflict || other.Conflict || Disagrees(Prompt, other.Prompt)
-            || Disagrees(Completion, other.Completion) || Disagrees(Total, other.Total)) return Conflicting;
-        var merged = new OllamaReportedTokenUsage(Prompt ?? other.Prompt,
-            Completion ?? other.Completion, Total ?? other.Total);
-        return Consistent(merged.Prompt, merged.Completion, merged.Total) ? merged : Conflicting;
+        // A malformed non-null direction never becomes exact again in this reply.
+        // Keep seen numeric values for contradiction checks, not for publishing it.
+        if (Conflict || other.Conflict || Disagrees(ReportedPrompt, other.ReportedPrompt)
+            || Disagrees(ReportedCompletion, other.ReportedCompletion) || Disagrees(Total, other.Total)) return Conflicting;
+        var merged = new OllamaReportedTokenUsage(ReportedPrompt ?? other.ReportedPrompt,
+            ReportedCompletion ?? other.ReportedCompletion, Total ?? other.Total,
+            InvalidPrompt: InvalidPrompt || other.InvalidPrompt,
+            InvalidCompletion: InvalidCompletion || other.InvalidCompletion);
+        return Consistent(merged.ReportedPrompt, merged.ReportedCompletion, merged.Total) ? merged : Conflicting;
     }
 
     // Protocol field names are exact. A differently cased alias is not an
