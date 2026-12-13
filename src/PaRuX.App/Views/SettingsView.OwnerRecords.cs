@@ -754,6 +754,16 @@ namespace PaRuX.Views
             button.IsEnabled = cursor != null;
         }
 
+        private void ClearDeniedAuditReview()
+        {
+            Interlocked.Increment(ref _auditViewRevision);
+            ResetEarlierAudit();
+            _auditList?.Children.Clear();
+            if (_auditStatus is { } status)
+                status.Text = T("Core denied this activity log request. The displayed review was cleared. The log requires desktop-owner access.",
+                    "Core ha negato questa richiesta al registro attività. La revisione mostrata è stata rimossa. Il registro richiede l’accesso del proprietario desktop.");
+        }
+
         private async Task ReviewEarlierAuditAsync(StackPanel section)
         {
             if (_auditEarlierCursor is not { } cursor || _auditEarlierButton is not { IsEnabled: true } button
@@ -776,6 +786,10 @@ namespace PaRuX.Views
                 if (_auditCategorySummary?.Append(cursor, page) is { } updated)
                     SetAuditCategorySummary(updated);
                 ShowEarlierAuditCursor(page.Next);
+            }
+            catch (AuditReadDeniedException)
+            {
+                if (IsCurrent()) ClearDeniedAuditReview();
             }
             catch (Exception)
             {
@@ -801,6 +815,10 @@ namespace PaRuX.Views
                 ShowAuditRows(entries);
                 _auditStatus.Text = T("Recent entries; integrity not checked for this view.",
                     "Voci recenti; integrità non verificata per questa visualizzazione.");
+            }
+            catch (AuditReadDeniedException)
+            {
+                if (revision == Interlocked.Read(ref _auditViewRevision)) ClearDeniedAuditReview();
             }
             catch (Exception)
             {
@@ -846,6 +864,10 @@ namespace PaRuX.Views
                 if (v.ObservedWriteFailures > 0)
                     _auditStatus.Text += T(" Warning: " + v.ObservedWriteFailures + " writes failed during this Core session.",
                         " Attenzione: " + v.ObservedWriteFailures + " scritture non riuscite durante questa sessione di Core.");
+            }
+            catch (AuditReadDeniedException)
+            {
+                if (revision == Interlocked.Read(ref _auditViewRevision)) ClearDeniedAuditReview();
             }
             catch (Exception)
             {
