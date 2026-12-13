@@ -77,6 +77,46 @@ try {
     [IO.File]::WriteAllText($bootstrap, (' ' * 16385))
     Check (Read-CleanBootstrap $bootstrap $attempt $now) 'invalid-bootstrap'
 
+    # Evaluate bounded raw receipt fixtures before the parser can normalize URI
+    # aliases, collapse duplicate JSON members, or infer a local time zone.
+    $producerTime = $attempt.AddMilliseconds(10).UtcDateTime.ToString('o')
+    $producerTimeJson = '"' + $producerTime + '"'
+    $origin = '"http://127.0.0.1:51123"'
+    $prefix = '"endpoint":' + $origin + ',"processId":1234,"startedUtc":' + $producerTimeJson
+    $shapeCases = @(
+        @{ Name = 'producer JSON'; Text = '{' + $prefix + ',"token":"fixture-not-printed"}'; Expected = 'fresh-bootstrap' }
+        @{ Name = 'fallback port'; Text = '{' + $prefix.Replace('51123','65535') + '}'; Expected = 'fresh-bootstrap' }
+        @{ Name = 'unknown additive metadata'; Text = '{' + $prefix + ',"later":{"endpoint":"unrelated"}}'; Expected = 'fresh-bootstrap' }
+        @{ Name = 'duplicate PID'; Text = '{"processId":0,' + $prefix + '}'; Expected = 'invalid-bootstrap' }
+        @{ Name = 'duplicate endpoint'; Text = '{"endpoint":"http://192.0.2.1:51123",' + $prefix + '}'; Expected = 'invalid-bootstrap' }
+        @{ Name = 'duplicate timestamp'; Text = '{"startedUtc":"2000-01-01T00:00:00Z",' + $prefix + '}'; Expected = 'invalid-bootstrap' }
+        @{ Name = 'escaped duplicate PID'; Text = '{"proce\u0073sId":0,' + $prefix + '}'; Expected = 'invalid-bootstrap' }
+        @{ Name = 'case alias PID'; Text = '{' + $prefix.Replace('processId','ProcessId') + '}'; Expected = 'invalid-bootstrap' }
+        @{ Name = 'case alias endpoint'; Text = '{' + $prefix.Replace('endpoint','Endpoint') + '}'; Expected = 'invalid-bootstrap' }
+        @{ Name = 'case alias timestamp'; Text = '{' + $prefix.Replace('startedUtc','StartedUtc') + '}'; Expected = 'invalid-bootstrap' }
+        @{ Name = 'implicit default port'; Text = '{' + $prefix.Replace($origin,'"http://127.0.0.1"') + '}'; Expected = 'invalid-bootstrap' }
+        @{ Name = 'port above limit'; Text = '{' + $prefix.Replace('51123','65536') + '}'; Expected = 'invalid-bootstrap' }
+        @{ Name = 'zero port'; Text = '{' + $prefix.Replace('51123','0') + '}'; Expected = 'invalid-bootstrap' }
+        @{ Name = 'zero-prefixed port'; Text = '{' + $prefix.Replace('51123','051123') + '}'; Expected = 'invalid-bootstrap' }
+        @{ Name = 'localhost alias'; Text = '{' + $prefix.Replace('127.0.0.1','localhost') + '}'; Expected = 'invalid-bootstrap' }
+        @{ Name = 'other loopback address'; Text = '{' + $prefix.Replace('127.0.0.1','127.0.0.2') + '}'; Expected = 'invalid-bootstrap' }
+        @{ Name = 'IPv6 loopback alias'; Text = '{' + $prefix.Replace('127.0.0.1','[::1]') + '}'; Expected = 'invalid-bootstrap' }
+        @{ Name = 'compressed IPv4 alias'; Text = '{' + $prefix.Replace('127.0.0.1','127.1') + '}'; Expected = 'invalid-bootstrap' }
+        @{ Name = 'TLS scheme different from producer'; Text = '{' + $prefix.Replace('http://','https://') + '}'; Expected = 'invalid-bootstrap' }
+        @{ Name = 'path suffix'; Text = '{' + $prefix.Replace('51123','51123/other') + '}'; Expected = 'invalid-bootstrap' }
+        @{ Name = 'timezone missing'; Text = '{' + $prefix.Replace($producerTime, $producerTime.TrimEnd('Z')) + '}'; Expected = 'invalid-bootstrap' }
+        @{ Name = 'non-UTC offset'; Text = '{' + $prefix.Replace($producerTime, '2026-01-02T04:04:05.110+01:00') + '}'; Expected = 'invalid-bootstrap' }
+        @{ Name = 'fractional PID'; Text = '{' + $prefix.Replace('1234','1234.0') + '}'; Expected = 'invalid-bootstrap' }
+        @{ Name = 'concatenated objects'; Text = '{' + $prefix + '}{}'; Expected = 'invalid-bootstrap' }
+    )
+    $shapeFailures = [Collections.Generic.List[string]]::new()
+    foreach ($case in $shapeCases) {
+        [IO.File]::WriteAllText($bootstrap, $case.Text)
+        $result = Read-CleanBootstrap $bootstrap $attempt $now
+        if ($result -cne $case.Expected) { $shapeFailures.Add($case.Name) }
+        else { $script:count++ }
+    }
+
     Check (Wait-CleanBootstrap 1 { 0 } { $true } { throw 'must not read after launcher exit' } {}).Reason 'launcher-exited'
     Check (Wait-CleanBootstrap 1 { 0 } { $false } { 'fresh-bootstrap' } {}).Reason 'fresh-bootstrap'
     Check (Wait-CleanBootstrap 1 { 0 } { $false } { 'invalid-bootstrap' } {}).Reason 'invalid-bootstrap'
@@ -138,6 +178,9 @@ try {
     Check ($code.IndexOf("New-CleanStartEvidence 'NOT RUN' 'requires-windows'") -lt
         $code.IndexOf('Assert-CleanStartInputs $ProfileDir $boot')) $true
     Check ($code.Contains('New-CleanStartEvidence ''PASS'' $reason $observation.ElapsedSeconds')) $true
+    foreach ($name in $shapeFailures) { Write-Output "FAIL fixture: $name" }
+    Write-Output "Corporate scrubbed startup evidence: $count of $($count + $shapeFailures.Count) assertions passed."
+    if ($shapeFailures.Count) { throw 'Some canonical bootstrap fixtures were not enforced.' }
 } finally {
     # Never touches the supplied sample paths or any real profiles.
     if ([IO.Directory]::Exists($root)) { [IO.Directory]::Delete($root, $true) }

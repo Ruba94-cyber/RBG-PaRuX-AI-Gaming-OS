@@ -57,6 +57,7 @@ function Assert-CleanStartInputs([string]$Profile, [string]$Bootstrap) {
 
 function Read-CleanBootstrap([string]$Bootstrap, [DateTimeOffset]$AttemptStartedUtc, [scriptblock]$ObservedUtc) {
     $stream = $null
+    $document = $null
     try {
         Assert-CleanLocalPath $Bootstrap
         $item = Get-Item -LiteralPath $Bootstrap -Force -ErrorAction SilentlyContinue
@@ -73,24 +74,39 @@ function Read-CleanBootstrap([string]$Bootstrap, [DateTimeOffset]$AttemptStarted
         if ($count -le 0 -or $count -gt 16384) { return 'invalid-bootstrap' }
         $text = [Text.UTF8Encoding]::new($false, $true).GetString($buffer, 0, $count).TrimStart([char]0xfeff).TrimStart()
         if (-not $text.StartsWith('{', [StringComparison]::Ordinal)) { return 'invalid-bootstrap' }
-        $data = ConvertFrom-Json -InputObject $text -ErrorAction Stop
-        $endpoint = $null
-        if (($data.processId -isnot [int] -and $data.processId -isnot [long]) -or $data.processId -lt 1 -or
-            $data.processId -gt [int]::MaxValue -or $data.endpoint -isnot [string] -or
-            -not [Uri]::TryCreate($data.endpoint, [UriKind]::Absolute, [ref]$endpoint) -or
-            -not $endpoint.IsLoopback -or $endpoint.Scheme -notin @('http', 'https') -or
-            $endpoint.UserInfo -or $endpoint.Query -or $endpoint.Fragment) { return 'invalid-bootstrap' }
+        $document = [System.Text.Json.JsonDocument]::Parse($text)
+        if ($document.RootElement.ValueKind -ne [System.Text.Json.JsonValueKind]::Object) { return 'invalid-bootstrap' }
+        $required = @('endpoint', 'processId', 'startedUtc')
+        $fields = [Collections.Generic.Dictionary[string, System.Text.Json.JsonElement]]::new([StringComparer]::Ordinal)
+        foreach ($property in $document.RootElement.EnumerateObject()) {
+            if ($property.Name -notin $required) { continue } # Do not retrieve the token or unrelated values.
+            if ($property.Name -cnotin $required -or -not $fields.TryAdd($property.Name, $property.Value)) { return 'invalid-bootstrap' }
+        }
+        if ($fields.Count -ne $required.Count) { return 'invalid-bootstrap' }
+
+        $pidValue = 0
+        if ($fields['processId'].ValueKind -ne [System.Text.Json.JsonValueKind]::Number -or
+            -not $fields['processId'].TryGetInt32([ref]$pidValue) -or $pidValue -lt 1 -or
+            $fields['endpoint'].ValueKind -ne [System.Text.Json.JsonValueKind]::String -or
+            $fields['startedUtc'].ValueKind -ne [System.Text.Json.JsonValueKind]::String) { return 'invalid-bootstrap' }
+
+        # Match ServerState's literal origin, not Uri's wider interpretation of
+        # loopback aliases, normalized path/port spellings, or other schemes.
+        $endpoint = $fields['endpoint'].GetString()
+        $endpointShape = [regex]::Match($endpoint, '\Ahttp://127\.0\.0\.1:([1-9][0-9]{0,4})\z')
+        if (-not $endpointShape.Success -or [int]$endpointShape.Groups[1].Value -gt 65535) { return 'invalid-bootstrap' }
 
         $started = [DateTimeOffset]::MinValue
-        if ($data.startedUtc -is [DateTime] -or $data.startedUtc -is [DateTimeOffset]) {
-            $started = [DateTimeOffset]$data.startedUtc
-        } elseif ($data.startedUtc -isnot [string] -or
-            -not [DateTimeOffset]::TryParse($data.startedUtc, [Globalization.CultureInfo]::InvariantCulture,
-                [Globalization.DateTimeStyles]::AssumeUniversal, [ref]$started)) { return 'invalid-bootstrap' }
+        $timeText = $fields['startedUtc'].GetString()
+        if ($timeText -cnotmatch '\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,7})?(?:Z|\+00:00)\z' -or
+            -not $fields['startedUtc'].TryGetDateTimeOffset([ref]$started)) { return 'invalid-bootstrap' }
         if ($started -lt $AttemptStartedUtc -or $started -gt (& $ObservedUtc)) { return 'stale-bootstrap' }
         return 'fresh-bootstrap'
     } catch { return 'invalid-bootstrap' } # No credentials or raw exception/body in output.
-    finally { if ($null -ne $stream) { $stream.Dispose() } }
+    finally {
+        if ($null -ne $document) { $document.Dispose() }
+        if ($null -ne $stream) { $stream.Dispose() }
+    }
 }
 
 function Wait-CleanBootstrap([int]$Timeout, [scriptblock]$Elapsed, [scriptblock]$HasExited, [scriptblock]$Observe, [scriptblock]$Pause) {

@@ -11,6 +11,13 @@ Scripts used on 2026-11-23 to validate the Corporate packages on a real PC. They
 | `eval_rerankers.py` | Same for cross-encoder rerankers (order quality and sign of the score of the right passage) |
 | `calibrate_e5.py` | Score distributions of multilingual-e5-small used to set `RelevanceThreshold` |
 
+`start-clean.ps1` accepts a fresh bounded bootstrap observation only when its
+endpoint matches Core's exact numeric IPv4 HTTP origin with an explicit port and
+its PID and UTC start time are supplied once under their canonical names. It
+does not authenticate the file, check the listener, contact Core, or certify a
+clean host. `test-start-clean-evidence.ps1` under PowerShell 7 uses synthetic
+receipts and does not start PaRuX.
+
 Environment: `PARUX_WORK` = a working folder containing `pylib` (pip --target install of onnxruntime, tokenizers, numpy, huggingface_hub), `retrieval-eval/passages.json` (written by the opt-in test `Dump_passages_for_offline_retrieval_evaluation`) and `office-samples/questions.json`. Optional `retrieval-eval/private-questions.json` holds questions about files that must not be published.
 
 ## Manual integration acceptance (main)
