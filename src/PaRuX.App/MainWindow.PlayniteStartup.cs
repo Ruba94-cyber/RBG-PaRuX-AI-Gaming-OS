@@ -27,18 +27,31 @@ public sealed partial class MainWindow
     /// <summary>Called once after the Console/TV start decision. Does nothing unless the owner turned "Start Playnite with PaRuX" on.</summary>
     internal async Task ApplyPlayniteStartupAsync(bool hasPlayRequest)
     {
+        long consoleEpoch = Volatile.Read(ref _playniteConsoleEpoch);
+        bool IsCurrent() => !App.IsShuttingDown && !_playniteConsoleHandoffActive &&
+            !_playniteDesktopFallbackAtStartup && consoleEpoch == Volatile.Read(ref _playniteConsoleEpoch);
+        bool CanDispatch() => IsCurrent() && !GamingManager.Current.IsActive && !LocalAiController.Current.IsGameActive();
+
         try
         {
-            if (hasPlayRequest || App.IsShuttingDown ||
-                _playniteConsoleHandoffActive || _playniteDesktopFallbackAtStartup) return;
+            if (hasPlayRequest || !IsCurrent()) return;
             var status = await PlayniteClient.Current.GetStatusAsync();
             if (!status.Succeeded || status.Value is not { } s) return;
             if (!s.Settings.LaunchAtStartup || s.Settings.Skipped || !s.Component.Detected) return;
-            var result = await PlayniteClient.Current.LaunchAsync(null, PlayniteDisplayId());
-            Log.Write("Playnite startup: " + (result.Value?.Outcome ?? result.Error ?? "no answer"));
-            if (result.Succeeded && result.Value is { Ok: true } &&
-                (result.Value.Outcome == "started" || s.Session.PaRuXLaunchedPlaynite))
-                BeginPlayniteReturnWatch(s.Session.PaRuXLaunchedClosedCounter);
+
+            // Prefer a manual/TV Console request already in progress. Do not hold this
+            // gate during optional status discovery, and never retry a retired startup.
+            if (!_consoleLaunchAdmission.Wait(0)) return;
+            try
+            {
+                if (!CanDispatch()) return;
+                var result = await PlayniteClient.Current.LaunchAsync(null, PlayniteDisplayId());
+                Log.Write("Playnite startup: " + (result.Value?.Outcome ?? result.Error ?? "no answer"));
+                if (IsCurrent() && result.Succeeded && result.Value is { Ok: true } &&
+                    (result.Value.Outcome == "started" || s.Session.PaRuXLaunchedPlaynite))
+                    BeginPlayniteReturnWatch(s.Session.PaRuXLaunchedClosedCounter);
+            }
+            finally { _consoleLaunchAdmission.Release(); }
         }
         catch (Exception ex) { Log.Write("Playnite startup failed: " + ex.GetType().Name); }
     }
