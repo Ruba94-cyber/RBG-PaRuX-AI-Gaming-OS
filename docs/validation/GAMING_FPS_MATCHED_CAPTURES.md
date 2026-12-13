@@ -20,15 +20,21 @@ does not control the game, assemble matched pairs or decide the performance gate
    whole-run CSV files with the same game application, an unambiguous or
    explicitly selected game swap chain, and at least 30 seconds of measured
    data after warm-up. Keep the underlying capture data.
-3. Place a version-1 manifest next to the captures, with the 40-character
-   source commit and 64-character SHA-256 of the candidate binary or
-   installation artifact. Each pair cites distinct relative CSV filenames
-   and exact SHA-256 values. Use the schema printed by `--help`.
-4. Run the one-step offline check:
+3. Place a version-3 manifest next to the original capture folders and
+   receipts. Record attempts (including uncaptured pairs), exact distinct
+   relative CSV paths and their SHA-256 values. Include the candidate's full
+   source commit and artifact digest. Obtain those two expected values
+   independently from the reviewed build/package, not the capture manifest.
+4. Run the offline check with those expected values:
 
    ```powershell
-   python tools/validation-runs/evaluate-gaming-fps.py evidence/manifest.json
+   python tools/validation-runs/evaluate-gaming-fps.py evidence/manifest.json `
+     --expected-source-commit <full-commit> --expected-artifact-sha256 <sha256>
    ```
+
+   The expected values gate consistency with the claimed candidate, not
+   which process ran. Version 1 remains a diagnostic without capture
+   receipts; omitting both flags leaves the candidate comparison unbound.
 
 Exit 0 means every valid pair came in below 2%; 1 means at least one pair did
 not; 2 means the evidence could not be validated. An exact 2% loss does not

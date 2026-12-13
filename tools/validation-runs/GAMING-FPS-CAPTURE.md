@@ -77,6 +77,24 @@ fewer than five measured pairs or any declared uncaptured pair yields
 Versions 1 and 2 remain usable without an attempt ledger. The evaluator
 cannot detect omitted attempts or verify the actual order.
 
+### Compare a reviewed release candidate
+
+Obtain the candidate's full commit and artifact SHA-256 independently from
+the reviewed package/inventory, not from the capture manifest. Supply both
+to the offline evaluator:
+
+```powershell
+python tools/validation-runs/evaluate-gaming-fps.py evidence/manifest.json `
+  --expected-source-commit <full-commit> --expected-artifact-sha256 <sha256>
+```
+
+A different manifest declaration returns `INVALID` before any capture is
+opened. `candidate_pin_binding: "MATCHED EXPECTED IDENTIFIERS"` compares the
+declared strings only; it is separate from capture receipt matching, and
+does not verify that the candidate ran, prove native attribution or certify
+performance. Without both independent inputs, omit both flags to run a
+diagnostic comparison with `candidate_pin_binding: "NOT SUPPLIED"`.
+
 ### Evaluator evidence stability
 
 The paired evaluator (`feff8925`) keeps the strict less-than-two-percent

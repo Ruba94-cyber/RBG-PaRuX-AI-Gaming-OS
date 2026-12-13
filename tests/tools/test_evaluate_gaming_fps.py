@@ -46,9 +46,9 @@ class EvaluateGamingFpsTests(unittest.TestCase):
             csv_writer.writerows(rows)
         record["sha256"] = hashlib.sha256(dest.read_bytes()).hexdigest()
 
-    def invoke(self, manifest=None):
+    def invoke(self, manifest=None, *options):
         self.manifest.write_text(json.dumps(self.data) if manifest is None else manifest, encoding="utf-8")
-        proc = subprocess.run([sys.executable, "-B", str(SCRIPT), str(self.manifest)], capture_output=True,
+        proc = subprocess.run([sys.executable, "-B", str(SCRIPT), str(self.manifest), *options], capture_output=True,
                               text=True, timeout=10)
         self.assertEqual("", proc.stderr)
         return proc.returncode, json.loads(proc.stdout)
@@ -81,6 +81,62 @@ class EvaluateGamingFpsTests(unittest.TestCase):
                            "presentMonSha256": tool, "performanceAcceptance": "NOT RUN"}
                 (run / "receipt.json").write_text(json.dumps(receipt), encoding="utf-8")
         return (self.root / self.data["pairs"][0]["baseline"]["path"]).with_name("receipt.json")
+
+    def test_expected_candidate_matches_with_ordinary_hex_case_and_no_native_claim(self):
+        self.declare_attempts()
+        code, result = self.invoke(None, "--expected-source-commit", "A" * 40,
+                                   "--expected-artifact-sha256", "B" * 64)
+        self.assertEqual(0, code)
+        self.assertEqual("MATCHED EXPECTED IDENTIFIERS", result["candidate_pin_binding"])
+        self.assertEqual("MATCHED SUPPLIED RECEIPTS", result["capture_receipt_binding"])
+        self.assertIn("unverified", result["scope"])
+
+    def test_candidate_pin_mismatches_reject_before_any_capture_open(self):
+        self.manifest.write_text(json.dumps(self.data), encoding="utf-8")
+        evaluate = runpy.run_path(str(SCRIPT))["evaluate"]
+        fields = {"expected_source_commit": "a" * 40, "expected_artifact_sha256": "b" * 64}
+        for key, value, message in (
+            ("expected_source_commit", "c" * 40, "declared source commit does not match"),
+            ("expected_artifact_sha256", "d" * 64, "declared artifact SHA-256 does not match"),
+        ):
+            with self.subTest(key=key):
+                with patch.dict(evaluate.__globals__, {"identify_capture": lambda *_: self.fail("read a capture")}):
+                    with self.assertRaisesRegex(ValueError, message):
+                        evaluate(self.manifest, **(fields | {key: value}))
+
+    def test_candidate_pin_mismatch_returns_invalid_without_metrics(self):
+        code, result = self.invoke(None, "--expected-source-commit", "a" * 40,
+                                   "--expected-artifact-sha256", "c" * 64)
+        self.assertEqual(2, code)
+        self.assertEqual("INVALID", result["status"])
+        self.assertNotIn("pairs", result)
+        self.assertNotIn("c" * 64, json.dumps(result))
+
+    def test_expected_candidate_requires_both_flags(self):
+        for flag, value in (("--expected-source-commit", "a" * 40), ("--expected-artifact-sha256", "b" * 64)):
+            with self.subTest(flag=flag):
+                code, result = self.invoke(None, flag, value)
+                self.assertEqual(2, code)
+                self.assertIn("supply both", result["error"])
+
+    def test_invalid_expected_candidate_is_rejected_before_the_manifest_read(self):
+        evaluate = runpy.run_path(str(SCRIPT))["evaluate"]
+        for commit, digest in (("x" * 40, "b" * 64), ("0" * 40, "b" * 64),
+                               ("a" * 40, "b" * 63), ("a" * 40, "0" * 64),
+                               ("a" * 40 + "\n", "b" * 64), ("a" * 40, "b" * 64 + " ")):
+            with self.subTest(commit=commit, digest=digest):
+                with self.assertRaisesRegex(ValueError, "invalid expected candidate"):
+                    evaluate(self.root / "no-manifest.json", expected_source_commit=commit,
+                             expected_artifact_sha256=digest)
+
+    def test_matching_pin_does_not_override_an_incomplete_attempt(self):
+        self.declare_attempts()
+        self.data["attempts"].append({"id": "missing", "first": "parux", "outcome": "not-captured"})
+        code, result = self.invoke(None, "--expected-source-commit", "a" * 40,
+                                   "--expected-artifact-sha256", "b" * 64)
+        self.assertEqual(2, code)
+        self.assertEqual("INCOMPLETE", result["status"])
+        self.assertEqual("MATCHED EXPECTED IDENTIFIERS", result["candidate_pin_binding"])
 
     def test_receipt_bound_comparison_reports_exact_receipt_digest(self):
         receipt = self.bind_receipts()
@@ -117,6 +173,7 @@ class EvaluateGamingFpsTests(unittest.TestCase):
         code, result = self.invoke()
         self.assertEqual(0, code)
         self.assertEqual("NOT SUPPLIED", result["capture_receipt_binding"])
+        self.assertEqual("NOT SUPPLIED", result["candidate_pin_binding"])
         self.assertNotIn("attempt_summary", result)
 
     def declare_attempts(self):

@@ -2,6 +2,9 @@
 """Evaluate one owner-declared matched PresentMon application-present FPS experiment offline.
 
 Invocation: python tools/validation-runs/evaluate-gaming-fps.py PATH/manifest.json
+For a reviewed candidate, supply both --expected-source-commit and
+--expected-artifact-sha256 from independent evidence, not from the manifest.
+A match checks declarations only; it does not identify what actually ran.
 Exit: 0 all qualifying pairs strictly <2% loss; 1 at least one valid pair fails;
 2 invalid or incomplete evidence.
 The tool emits JSON on stdout and never captures, uploads, edits, or attests the source files.
@@ -270,13 +273,14 @@ def identify_capture(root, capture, used_paths, used_hashes, used_files, receipt
     return result
 
 
-def evaluate(manifest):
+def evaluate(manifest, *, expected_source_commit=None, expected_artifact_sha256=None):
     # Each accepted interval has at most 8 integral and 9 fractional digits.
     # Even the sum of MAX_ROWS, multiplied by its paired row count and by 100,
     # stays under 40 significant digits. Keep these comparisons exact without
     # inheriting a caller's rounding, precision or traps. Only summary rates divide.
     with localcontext(Context(prec=64)):
-        return evaluate_exact(manifest)
+        return evaluate_exact(manifest, expected_source_commit=expected_source_commit,
+                              expected_artifact_sha256=expected_artifact_sha256)
 
 
 def parse_attempts(attempts):
@@ -299,7 +303,15 @@ def parse_attempts(attempts):
     return captured, uncaptured
 
 
-def evaluate_exact(manifest):
+def evaluate_exact(manifest, *, expected_source_commit=None, expected_artifact_sha256=None):
+    require((expected_source_commit is None) == (expected_artifact_sha256 is None),
+            "supply both expected candidate identifiers or neither")
+    pinned = expected_source_commit is not None
+    if pinned:
+        require(isinstance(expected_source_commit, str) and HEX40.fullmatch(expected_source_commit)
+                and expected_source_commit != "0" * 40, "invalid expected candidate source commit")
+        require(isinstance(expected_artifact_sha256, str) and HEX64.fullmatch(expected_artifact_sha256)
+                and expected_artifact_sha256 != "0" * 64, "invalid expected candidate artifact SHA-256")
     source = manifest.resolve(strict=True)
     require(stat.S_ISREG(source.stat().st_mode), "manifest must be a regular file")
     data, _ = file_bytes(source, MAX_MANIFEST)
@@ -321,6 +333,11 @@ def evaluate_exact(manifest):
     commit, digest = obj["source_commit"], obj["parux_artifact_sha256"]
     require(isinstance(commit, str) and HEX40.fullmatch(commit), "invalid PaRuX source commit")
     require(isinstance(digest, str) and HEX64.fullmatch(digest), "invalid PaRuX candidate artifact digest")
+    if pinned:
+        require(commit.lower() == expected_source_commit.lower(),
+                "declared source commit does not match the expected candidate")
+        require(digest.lower() == expected_artifact_sha256.lower(),
+                "declared artifact SHA-256 does not match the expected candidate")
     records = obj["pairs"]
     require(isinstance(records, list), "expected a matched pairs list")
     attempt_summary = None
@@ -390,6 +407,7 @@ def evaluate_exact(manifest):
             "loss_limit_percent_exclusive": 2, "metric": "application-present FPS (not displayed FPS)",
             "interval_diagnostics": "nearest-rank p95/p99 and maximum, same application-present chain; not displayed-frame time or an acceptance gate",
             "scope": "provided digest-matched captures only; build identity, provenance and capture conditions are unverified owner declarations",
+            "candidate_pin_binding": "MATCHED EXPECTED IDENTIFIERS" if pinned else "NOT SUPPLIED",
             "capture_receipt_binding": "MATCHED SUPPLIED RECEIPTS" if receipt_context else "NOT SUPPLIED",
             **({"declared_presentmon_sha256": receipt_context[0], "requested_duration_seconds": receipt_context[1]}
                if receipt_context else {}),
@@ -400,9 +418,12 @@ def evaluate_exact(manifest):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("manifest", type=Path)
+    parser.add_argument("--expected-source-commit", help="independently reviewed full candidate commit")
+    parser.add_argument("--expected-artifact-sha256", help="independently reviewed candidate artifact SHA-256")
     args = parser.parse_args()
     try:
-        result = evaluate(args.manifest)
+        result = evaluate(args.manifest, expected_source_commit=args.expected_source_commit,
+                          expected_artifact_sha256=args.expected_artifact_sha256)
     except (OSError, ValueError, RuntimeError) as error:
         message = str(error) if isinstance(error, InvalidEvidence) else "manifest unreadable or malformed"
         print(json.dumps({"status": "INVALID", "error": message}))
