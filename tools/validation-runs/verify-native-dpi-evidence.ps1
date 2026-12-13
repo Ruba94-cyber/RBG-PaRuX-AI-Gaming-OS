@@ -26,6 +26,14 @@ $expectedCases = @{
 $boundedTrxBytes = 2MB
 $numberOfCases = 8
 
+function Read-DpiEvidenceGuid([string]$Text) {
+    $id = [Guid]::Empty
+    if ($Text.Length -ne 36 -or ![Guid]::TryParseExact($Text, 'D', [ref]$id) -or $id -eq [Guid]::Empty) {
+        throw 'Missing or invalid native DPI report identity.'
+    }
+    return $id
+}
+
 function Read-ScaleDpiEvidence([string]$Path, [int]$Scale, [int]$ExpectedDpi,
     [Collections.Generic.HashSet[Guid]]$SeenRuns,
     [Collections.Generic.HashSet[Guid]]$SeenExecutions) {
@@ -79,6 +87,56 @@ function Read-ScaleDpiEvidence([string]$Path, [int]$Scale, [int]$ExpectedDpi,
         throw 'Missing, invalid or reused native DPI test run identity.'
     }
     $records = $doc.SelectNodes('/trx:TestRun/trx:Results/trx:UnitTestResult[@outcome="Passed"]', $ns)
+    # VSTest writes a declared method and an execution entry independently
+    # of the result's display name. Require a consistent join in this snapshot.
+    $matrixClass = 'PaRuX.UITests.Tests.NavigationLayoutReachabilityTests'
+    $definitionSets = $run.SelectNodes('trx:TestDefinitions', $ns)
+    $entrySets = $run.SelectNodes('trx:TestEntries', $ns)
+    if ($definitionSets.Count -ne 1 -or $entrySets.Count -ne 1) {
+        throw 'Native DPI method definitions or test entries are absent or ambiguous.'
+    }
+    $definitions = [Collections.Generic.Dictionary[Guid, object]]::new()
+    $definitionRows = $definitionSets[0].SelectNodes('*')
+    if ($definitionRows.Count -lt 1 -or $definitionRows.Count -gt $numberOfCases) {
+        throw 'Unexpected native DPI method definition inventory.'
+    }
+    foreach ($definition in $definitionRows) {
+        $methods = $definition.SelectNodes('trx:TestMethod', $ns)
+        $executions = $definition.SelectNodes('trx:Execution', $ns)
+        if ($definition.LocalName -cne 'UnitTest' -or $definition.NamespaceURI -cne $ns.LookupNamespace('trx') -or
+            $methods.Count -ne 1 -or $executions.Count -ne 1 -or $methods[0].GetAttribute('className') -cne $matrixClass) {
+            throw 'Invalid native DPI method definition.'
+        }
+        $testId = Read-DpiEvidenceGuid ($definition.GetAttribute('id'))
+        $definitionExecution = Read-DpiEvidenceGuid ($executions[0].GetAttribute('id'))
+        if (!$definitions.TryAdd($testId, @{
+            Name = $methods[0].GetAttribute('name')
+            Execution = $definitionExecution
+        })) { throw 'Duplicate native DPI method definition.' }
+    }
+
+    $entries = [Collections.Generic.Dictionary[Guid, Guid]]::new()
+    $entryRows = $entrySets[0].SelectNodes('*')
+    if ($entryRows.Count -ne $numberOfCases) { throw 'Unexpected native DPI test entry inventory.' }
+    foreach ($entry in $entryRows) {
+        if ($entry.LocalName -cne 'TestEntry' -or $entry.NamespaceURI -cne $ns.LookupNamespace('trx')) {
+            throw 'Unexpected native DPI test entry.'
+        }
+        $entryTestId = Read-DpiEvidenceGuid ($entry.GetAttribute('testId'))
+        $entryExecutionId = Read-DpiEvidenceGuid ($entry.GetAttribute('executionId'))
+        if (!$definitions.ContainsKey($entryTestId) -or !$entries.TryAdd($entryExecutionId, $entryTestId)) {
+            throw 'Undefined or duplicate native DPI test entry.'
+        }
+    }
+    foreach ($definition in $definitions.GetEnumerator()) {
+        # The logger keeps one definition per test ID. If several results use
+        # that ID, the definition's own execution must belong to one of them.
+        $declaredTest = [Guid]::Empty
+        if (!$entries.TryGetValue($definition.Value.Execution, [ref]$declaredTest) -or $declaredTest -ne $definition.Key) {
+            throw 'Native DPI method definition is disconnected from its execution entry.'
+        }
+    }
+
     $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     # The pinned xUnit adapter includes the theory argument names and values.
     # An otherwise complete matrix of stdout dimensions cannot stand in for
@@ -113,11 +171,20 @@ function Read-ScaleDpiEvidence([string]$Path, [int]$Scale, [int]$ExpectedDpi,
         # A fresh TestRun ID does not make a copied result an independent
         # observation. Use the logger's per-result execution ID, not testId:
         # the same test case is intentionally run at each scale.
-        $executionText = $row.GetAttribute('executionId')
-        $executionId = [Guid]::Empty
-        if ($executionText.Length -ne 36 -or ![Guid]::TryParseExact($executionText, 'D', [ref]$executionId) -or
-            $executionId -eq [Guid]::Empty -or !$SeenExecutions.Add($executionId)) {
-            throw 'Missing, invalid or reused native DPI result execution identity.'
+        $executionId = Read-DpiEvidenceGuid ($row.GetAttribute('executionId'))
+        $resultTestId = Read-DpiEvidenceGuid ($row.GetAttribute('testId'))
+        $declaredTest = [Guid]::Empty
+        if (!$entries.TryGetValue($executionId, [ref]$declaredTest) -or $declaredTest -ne $resultTestId) {
+            throw 'Native DPI result does not match its test entry.'
+        }
+        $declaredName = $definitions[$resultTestId].Name
+        # The adapter's fully qualified name may be the bare method or the
+        # exact theory case name. Neither can identify a different case.
+        if ($declaredName -cne $method -and $declaredName -cne $test.Substring($matrixClass.Length + 1)) {
+            throw 'Native DPI result does not match its method definition.'
+        }
+        if (!$SeenExecutions.Add($executionId)) {
+            throw 'Reused native DPI result execution identity.'
         }
     }
 

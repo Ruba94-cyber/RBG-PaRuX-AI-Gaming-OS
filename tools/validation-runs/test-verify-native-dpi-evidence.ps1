@@ -16,19 +16,42 @@ $cases = @(
 # Test IDs identify the same theory cases across separate runs; only execution IDs must be disjoint.
 $testIds = @(1..8 | ForEach-Object { [Guid]::NewGuid().ToString('D') })
 function New-Fixture([string]$Name, [int]$Dpi, [string]$Defect = '', [string]$RunId = ([Guid]::NewGuid().ToString('D')),
-    [string]$FirstExecutionId = ([Guid]::NewGuid().ToString('D')), [switch]$UpperCaseExecutionIds) {
+    [string]$FirstExecutionId = ([Guid]::NewGuid().ToString('D')), [switch]$UpperCaseExecutionIds,
+    [switch]$ParameterizedDefinitions, [switch]$ShareFirstMethodDefinition) {
     $rows = [Collections.Generic.List[string]]::new()
+    $definitions = [Collections.Generic.List[string]]::new()
+    $entries = [Collections.Generic.List[string]]::new()
+    $class = 'PaRuX.UITests.Tests.NavigationLayoutReachabilityTests'
     foreach ($case in $cases) {
         foreach ($label in $case.Bounds.Keys) {
             $size = $case.Bounds[$label]
             $width, $height = $size -split 'x'
-            $test = 'PaRuX.UITests.Tests.NavigationLayoutReachabilityTests.' + $case.Method +
-                ('(label: &quot;{0}&quot;, width: {1}, height: {2})' -f $label, $width, $height)
+            $ordinal = $rows.Count
+            $qualifiedCase = $case.Method + ('(label: &quot;{0}&quot;, width: {1}, height: {2})' -f $label, $width, $height)
+            $test = "$class.$qualifiedCase"
+            $caseId = $testIds[$ordinal]
+            $emitDefinition = $true
+            if ($ShareFirstMethodDefinition -and $ordinal -lt 3) {
+                $caseId = $testIds[0]
+                $emitDefinition = $ordinal -eq 0
+            }
             $body = ($case.Phases | ForEach-Object {
                 "  ${_}: owned Per-Monitor V2 window; DPI=$Dpi; test-host bounds=$size"
             }) -join "`n"
             $executionId = if ($rows.Count -eq 0) { $FirstExecutionId } else { [Guid]::NewGuid().ToString('D') }
             if ($UpperCaseExecutionIds) { $executionId = $executionId.ToUpperInvariant() }
+            $definitionId = $caseId
+            $definitionClass = $class
+            $definitionName = if ($ParameterizedDefinitions) { $qualifiedCase } else { $case.Method }
+            $definitionExecution = $executionId
+            $entryExecution = $executionId
+            $entryTestId = $caseId
+            $resultTestId = $caseId
+            if ($UpperCaseExecutionIds) {
+                # GUID equality, not textual casing, binds the existing IDs.
+                $entryTestId = $entryTestId.ToUpperInvariant()
+                $definitionExecution = $definitionExecution.ToLowerInvariant()
+            }
             if ($rows.Count -eq 1) {
                 switch ($Defect) {
                     'duplicate-result-execution' { $executionId = $FirstExecutionId.ToUpperInvariant() }
@@ -53,17 +76,46 @@ function New-Fixture([string]$Name, [int]$Dpi, [string]$Defect = '', [string]$Ru
                     'wrong-method-case' { $test = $test.Replace('.Every_workspace', '.every_workspace') }
                     'trailing-theory-name' { $test += ' extra' }
                     'only-coordinates' { $body = $body.Replace('owned Per-Monitor V2 window; ', '') }
+                    'foreign-definition-class' { $definitionClass = "$class.Other" }
+                    'wrong-definition-method' { $definitionName = $cases[1].Method }
+                    'wrong-definition-case' { $definitionName = $qualifiedCase.Replace('compact', 'narrow') }
+                    'duplicate-definition-id' { $definitionId = $testIds[0].ToUpperInvariant() }
+                    'missing-definition-execution' { $definitionExecution = $null }
+                    'wrong-definition-execution' { $definitionExecution = $FirstExecutionId }
+                    'non-guid-result-test' { $resultTestId = 'synthetic-not-an-id' }
+                    'undefined-result-test' { $resultTestId = [Guid]::NewGuid().ToString('D') }
+                    'wrong-result-test' { $resultTestId = $testIds[0] }
+                    'wrong-entry-test' { $entryTestId = $testIds[0] }
+                    'duplicate-entry-execution' { $entryExecution = $FirstExecutionId.ToUpperInvariant() }
+                    'missing-entry' { $entryExecution = $null }
                 }
             }
             $executionAttribute = if ($null -ne $executionId) { ' executionId="' + $executionId + '"' } else { '' }
-            $rows.Add('<UnitTestResult' + $executionAttribute + ' testId="' + $testIds[$rows.Count] + '" testName="' +
+            $rows.Add('<UnitTestResult' + $executionAttribute + ' testId="' + $resultTestId + '" testName="' +
                 $test + '" outcome="Passed"><Output><StdOut>' + $body + '</StdOut></Output></UnitTestResult>')
+            if ($emitDefinition) {
+                $executionNode = if ($null -ne $definitionExecution) { '<Execution id="' + $definitionExecution + '"/>' } else { '' }
+                $definitions.Add('<UnitTest id="' + $definitionId + '">' + $executionNode + '<TestMethod className="' +
+                    $definitionClass + '" name="' + $definitionName + '"/></UnitTest>')
+            }
+            if ($null -ne $entryExecution) {
+                $entries.Add('<TestEntry testId="' + $entryTestId + '" executionId="' + $entryExecution + '"/>')
+            }
         }
     }
     $path = Join-Path $temp $Name
     $idAttribute = if ($RunId -cne '') { ' id="' + $RunId + '"' } else { '' }
+    $definitionXml = '<TestDefinitions>' + ($definitions -join '') + '</TestDefinitions>'
+    $entryXml = '<TestEntries>' + ($entries -join '') + '</TestEntries>'
+    switch ($Defect) {
+        'missing-definitions' { $definitionXml = '' }
+        'duplicate-definition-section' { $definitionXml += '<TestDefinitions/>' }
+        'missing-test-entries' { $entryXml = '' }
+        'duplicate-entry-section' { $entryXml += '<TestEntries/>' }
+    }
     $xml = '<TestRun' + $idAttribute + ' xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010"><Results>' + ($rows -join '') +
-        '</Results><ResultSummary outcome="Completed"><Counters total="8" executed="8" passed="8" failed="0" error="0" timeout="0" aborted="0" inconclusive="0" notExecuted="0"/></ResultSummary></TestRun>'
+        '</Results>' + $definitionXml + $entryXml +
+        '<ResultSummary outcome="Completed"><Counters total="8" executed="8" passed="8" failed="0" error="0" timeout="0" aborted="0" inconclusive="0" notExecuted="0"/></ResultSummary></TestRun>'
     [IO.File]::WriteAllText($path, $xml)
     return $path
 }
@@ -83,10 +135,21 @@ try {
     }
     $failures = [Collections.Generic.List[string]]::new()
     $checked = 1
+    $parameterized = New-Fixture 'parameterized.trx' 120 -ParameterizedDefinitions
+    $sharedMethod = New-Fixture 'shared-method-id.trx' 120 -ShareFirstMethodDefinition
+    foreach ($compatible in @($parameterized, $sharedMethod)) {
+        $otherProof = (& $checker $a $compatible $c) | ConvertFrom-Json
+        if ($otherProof.status -cne 'EVIDENCE_COMPLETE') { throw 'A compatible VSTest method binding was refused.' }
+        $checked++
+    }
     foreach ($bad in @('wrong-scale', 'mixed-bounds', 'missing-phase', 'duplicate-case', 'only-coordinates',
         'duplicate-theory-name', 'wrong-theory-bounds', 'wrong-theory-label', 'wrong-method-case', 'trailing-theory-name',
         'duplicate-result-execution', 'missing-result-execution', 'empty-result-execution', 'malformed-result-execution',
-        'braced-result-execution', 'padded-result-execution')) {
+        'braced-result-execution', 'padded-result-execution', 'missing-definitions', 'duplicate-definition-section',
+        'missing-test-entries', 'duplicate-entry-section', 'foreign-definition-class', 'wrong-definition-method',
+        'wrong-definition-case', 'duplicate-definition-id', 'missing-definition-execution', 'wrong-definition-execution',
+        'non-guid-result-test', 'undefined-result-test', 'wrong-result-test', 'wrong-entry-test', 'duplicate-entry-execution',
+        'missing-entry')) {
         $path = New-Fixture "$bad.trx" 120 $bad
         $refused = $false
         try { $null = & $checker $a $path $c } catch { $refused = $true }
