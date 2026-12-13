@@ -5,10 +5,12 @@ internal enum DirectoryObservation { Missing, Ordinary, Unconfirmed }
 /// <summary>Read-only observations of package metadata, never a filesystem lease.</summary>
 internal static class CorporatePackagePathObservation
 {
-    internal const FileAttributes RedirectedOrDevice = FileAttributes.ReparsePoint | FileAttributes.Device;
+    internal const FileAttributes UnavailableLocalPath =
+        FileAttributes.ReparsePoint | FileAttributes.Device | FileAttributes.Offline;
 
-    internal static DirectoryObservation InspectDirectoryChain(string fullPath)
+    internal static DirectoryObservation InspectDirectoryChain(string fullPath, Func<string, FileAttributes>? readAttributes = null)
     {
+        readAttributes ??= File.GetAttributes;
         var chain = new Stack<string>();
         for (string? directory = Path.TrimEndingDirectorySeparator(fullPath);
             directory != null;
@@ -21,10 +23,10 @@ internal static class CorporatePackagePathObservation
         while (chain.TryPop(out string? directory))
         {
             FileAttributes attributes;
-            try { attributes = File.GetAttributes(directory); }
+            try { attributes = readAttributes(directory); }
             catch (FileNotFoundException) { return DirectoryObservation.Missing; }
             catch (DirectoryNotFoundException) { return DirectoryObservation.Missing; }
-            if ((attributes & RedirectedOrDevice) != 0 ||
+            if ((attributes & UnavailableLocalPath) != 0 ||
                 (attributes & FileAttributes.Directory) == 0)
                 return DirectoryObservation.Unconfirmed;
         }

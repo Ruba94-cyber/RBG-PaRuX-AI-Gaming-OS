@@ -156,8 +156,8 @@ public sealed record CorporateOfflineReadiness(
                 var file = new FileInfo(Path.Combine(directory, leaf));
                 // Observe metadata only; do not follow a redirection to treat external
                 // content as packaged assets. This does not hold a filesystem lease.
-                const FileAttributes unsupported = FileAttributes.Directory | FileAttributes.Offline
-                    | CorporatePackagePathObservation.RedirectedOrDevice;
+                const FileAttributes unsupported = FileAttributes.Directory
+                    | CorporatePackagePathObservation.UnavailableLocalPath;
                 if ((file.Attributes & unsupported) != 0 || file.Length < minimumBytes)
                     return false;
             }
@@ -186,30 +186,31 @@ public sealed record CorporateOfflineReadiness(
         return (candidate, pinnedUnavailable);
     }
 
-    private static (string? Candidate, bool PinnedUnavailable, bool LocationUnconfirmed)
-        ObserveChatModelCandidate(string modelsDirectory)
+    internal static (string? Candidate, bool PinnedUnavailable, bool LocationUnconfirmed)
+        ObserveChatModelCandidate(string modelsDirectory, Func<string, FileAttributes>? readAttributes = null)
     {
+        readAttributes ??= File.GetAttributes;
         try
         {
             modelsDirectory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(modelsDirectory));
-            var location = CorporatePackagePathObservation.InspectDirectoryChain(modelsDirectory);
+            var location = CorporatePackagePathObservation.InspectDirectoryChain(modelsDirectory, readAttributes);
             if (location != DirectoryObservation.Ordinary)
                 return (null, false, location == DirectoryObservation.Unconfirmed);
 
             string marker = Path.Combine(modelsDirectory, ".corporate-default-model");
-            var (present, name) = ReadStarterMarker(marker);
+            var (present, name) = ReadStarterMarker(marker, readAttributes);
             if (present)
             {
                 if (!SafeGgufName(name)) return (null, true, false);
                 string pinned = Path.Combine(modelsDirectory, name!);
-                return PlausibleGguf(pinned) ? (pinned, false, false) : (null, true, false);
+                return PlausibleGguf(pinned, readAttributes) ? (pinned, false, false) : (null, true, false);
             }
 
             return (Directory.EnumerateFiles(modelsDirectory, "*.gguf", SearchOption.TopDirectoryOnly)
                 .Where(path => SafeGgufName(Path.GetFileName(path)))
                 .OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
                 .ThenBy(path => path, StringComparer.Ordinal)
-                .FirstOrDefault(PlausibleGguf), false, false);
+                .FirstOrDefault(path => PlausibleGguf(path, readAttributes)), false, false);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
@@ -217,7 +218,7 @@ public sealed record CorporateOfflineReadiness(
         }
     }
 
-    private static (bool Present, string? Name) ReadStarterMarker(string marker)
+    private static (bool Present, string? Name) ReadStarterMarker(string marker, Func<string, FileAttributes> readAttributes)
     {
         try
         {
@@ -225,9 +226,9 @@ public sealed record CorporateOfflineReadiness(
             // Only a missing marker permits discovery. A bad marker cannot turn an
             // explicitly pinned package into an unpinned legacy installation.
             FileAttributes attributes;
-            try { attributes = File.GetAttributes(marker); }
+            try { attributes = readAttributes(marker); }
             catch (FileNotFoundException) { return (false, null); }
-            if ((attributes & (FileAttributes.Directory | CorporatePackagePathObservation.RedirectedOrDevice)) != 0)
+            if ((attributes & (FileAttributes.Directory | CorporatePackagePathObservation.UnavailableLocalPath)) != 0)
                 return (true, null);
 
             using var stream = File.OpenRead(marker);
@@ -268,11 +269,11 @@ public sealed record CorporateOfflineReadiness(
         && name.Equals(name.Trim(), StringComparison.Ordinal)
         && !name.Any(c => c is '/' or '\\' or ':' || char.IsControl(c));
 
-    private static bool PlausibleGguf(string path)
+    private static bool PlausibleGguf(string path, Func<string, FileAttributes> readAttributes)
     {
         try
         {
-            if ((File.GetAttributes(path) & (FileAttributes.Directory | CorporatePackagePathObservation.RedirectedOrDevice)) != 0)
+            if ((readAttributes(path) & (FileAttributes.Directory | CorporatePackagePathObservation.UnavailableLocalPath)) != 0)
                 return false;
             return Nonempty(path, 65536) && CorporateModelImportPolicy.HasGgufHeader(path);
         }

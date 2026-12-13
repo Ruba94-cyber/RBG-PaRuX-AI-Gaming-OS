@@ -41,15 +41,19 @@ public static class BundledCpuRuntimeSelection
 
     /// <summary>Apply the existing minimum to the same selected Corporate bundle.
     /// Skip an ordinary directory with a genuinely absent executable, but never
-    /// silently replace an unconfirmed, redirected, or incomplete candidate.</summary>
-    public static CorporateCpuBundleObservation ObserveCorporate(string runtimeRoot, string executableName)
+    /// silently replace an unconfirmed, offline, redirected, or incomplete candidate.</summary>
+    public static CorporateCpuBundleObservation ObserveCorporate(string runtimeRoot, string executableName) =>
+        ObserveCorporate(runtimeRoot, executableName, File.GetAttributes);
+
+    internal static CorporateCpuBundleObservation ObserveCorporate(string runtimeRoot, string executableName,
+        Func<string, FileAttributes> readAttributes)
     {
         if (executableName is not ("llama-server.exe" or "llama-server"))
             return new(CorporateCpuBundleState.Unconfirmed);
         try
         {
             runtimeRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(runtimeRoot));
-            var root = CorporatePackagePathObservation.InspectDirectoryChain(runtimeRoot);
+            var root = CorporatePackagePathObservation.InspectDirectoryChain(runtimeRoot, readAttributes);
             if (root == DirectoryObservation.Missing) return new(CorporateCpuBundleState.Missing);
             if (root != DirectoryObservation.Ordinary) return new(CorporateCpuBundleState.Unconfirmed);
 
@@ -58,16 +62,16 @@ public static class BundledCpuRuntimeSelection
                 .ThenByDescending(dir => dir, StringComparer.OrdinalIgnoreCase)
                 .ThenByDescending(dir => dir, StringComparer.Ordinal))
             {
-                FileAttributes folder = File.GetAttributes(candidate);
-                if ((folder & CorporatePackagePathObservation.RedirectedOrDevice) != 0
+                FileAttributes folder = readAttributes(candidate);
+                if ((folder & CorporatePackagePathObservation.UnavailableLocalPath) != 0
                     || (folder & FileAttributes.Directory) == 0)
                     return new(CorporateCpuBundleState.Unconfirmed);
 
                 string executable = Path.Combine(candidate, executableName);
                 FileAttributes attributes;
-                try { attributes = File.GetAttributes(executable); }
+                try { attributes = readAttributes(executable); }
                 catch (FileNotFoundException) { continue; }
-                if ((attributes & (FileAttributes.Directory | CorporatePackagePathObservation.RedirectedOrDevice)) != 0)
+                if ((attributes & (FileAttributes.Directory | CorporatePackagePathObservation.UnavailableLocalPath)) != 0)
                     return new(CorporateCpuBundleState.Unconfirmed);
 
                 var file = new FileInfo(executable);
