@@ -50,6 +50,8 @@ public static class CSharpDeclarationIndex
         List<(TypeDeclarationSyntax Owner, SyntaxToken Member)>? ordinaryProperties = null;
         List<(TypeDeclarationSyntax Owner, SyntaxToken Member)>? ordinaryEvents = null;
         List<(TypeDeclarationSyntax Owner, SyntaxToken Member)>? ordinaryFields = null;
+        List<(TypeDeclarationSyntax Owner, SyntaxToken Identifier, int Arity)>? constructors = null;
+        List<(TypeDeclarationSyntax Owner, int Arity)>? primaryConstructors = null;
         List<(TypeDeclarationSyntax Owner, SyntaxToken Member)>? nestedTypes = null;
         List<(TypeDeclarationSyntax Owner, SyntaxToken Member)>? genericNestedTypes = null;
         List<(SyntaxNode Declaration, SyntaxToken Identifier)>? namespaceTypes = null;
@@ -122,6 +124,9 @@ public static class CSharpDeclarationIndex
                 }
                 continue;
             }
+
+            if (declaration is TypeDeclarationSyntax { ParameterList: { } primaryList } primaryOwner)
+                (primaryConstructors ??= new()).Add((primaryOwner, primaryList.Parameters.Count));
 
             if (declaration is RecordDeclarationSyntax { ParameterList: { } parameters } record)
             {
@@ -205,6 +210,10 @@ public static class CSharpDeclarationIndex
 
             if (declaration is MethodDeclarationSyntax { ExplicitInterfaceSpecifier: null, Parent: TypeDeclarationSyntax methodOwner })
                 (ordinaryMethods ??= new()).Add((methodOwner, identifier));
+            if (declaration is ConstructorDeclarationSyntax { Parent: TypeDeclarationSyntax constructorOwner } constructorDeclaration
+                && !constructorDeclaration.Modifiers.Any(SyntaxKind.StaticKeyword)
+                && identifier.ValueText == constructorOwner.Identifier.ValueText)
+                (constructors ??= new()).Add((constructorOwner, identifier, constructorDeclaration.ParameterList.Parameters.Count));
             if (declaration is PropertyDeclarationSyntax { ExplicitInterfaceSpecifier: null, Parent: TypeDeclarationSyntax propertyOwner })
                 (ordinaryProperties ??= new()).Add((propertyOwner, identifier));
 
@@ -567,8 +576,54 @@ public static class CSharpDeclarationIndex
             AddSharedEnumValueLocations(enumMembers);
         if (result.Count < MaxDeclarations && namespaceTypes is not null)
             AddSharedNamespaceTypeLocations(namespaceTypes);
+        if (result.Count < MaxDeclarations && constructors is not null)
+            AddQualifiedConstructors(constructors);
         cancellationToken.ThrowIfCancellationRequested();
         return result;
+
+        void AddQualifiedConstructors(List<(TypeDeclarationSyntax Owner, SyntaxToken Identifier, int Arity)> declarations)
+        {
+            const string prefix = "constructor ";
+            var locations = new List<(SyntaxToken Identifier, string Name, string Label)>();
+            var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+
+            // Primary constructors may share the same declared arity. Count these
+            // slots, but do not add a second location for the primary type header.
+            if (primaryConstructors is not null)
+                foreach (var (owner, arity) in primaryConstructors)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (!TryCount(owner, arity, out _, out _)) return;
+                }
+
+            foreach (var (owner, identifier, arity) in declarations)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!TryCount(owner, arity, out string name, out string label)) return;
+                locations.Add((identifier, name, label));
+            }
+
+            // File-local syntax only: a same-arity overload never gets an
+            // alias that would choose its argument types or declaration.
+            foreach (var (identifier, name, label) in locations)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (result.Count == MaxDeclarations) break;
+                if (counts[name] == 1) Add(identifier, label, name);
+            }
+
+            bool TryCount(TypeDeclarationSyntax owner, int arity, out string name, out string label)
+            {
+                string suffix = "/" + arity.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                name = label = string.Empty;
+                if (!TryReadPrimaryOwner(owner, MaxSignatureCharacters - prefix.Length - suffix.Length, out var type))
+                    return false; // Unrepresentable spelling might hide a normalized duplicate.
+                name = prefix + type.Name + suffix;
+                label = prefix + type.Label + suffix;
+                counts[name] = counts.GetValueOrDefault(name) + 1;
+                return true;
+            }
+        }
 
         void AddSharedNamespaceTypeLocations(List<(SyntaxNode Declaration, SyntaxToken Identifier)> declarations)
         {

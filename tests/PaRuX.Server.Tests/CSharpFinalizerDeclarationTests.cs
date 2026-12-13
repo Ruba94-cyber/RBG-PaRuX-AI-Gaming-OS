@@ -20,8 +20,11 @@ public sealed class CSharpFinalizerDeclarationTests
             "    class Inner { ~Inner() => Trace(\"inner_marker\"); }",
             "}"
         ])!;
-        Assert.Equal(new[] { "Worker", "Worker", "Inner", "~Worker", "~Inner" }, rows.Select(row => row.Name));
-        Assert.Equal(new[] { 1, 2, 6, 5, 6 }, rows.Select(row => row.LineNumber));
+        Assert.Equal(new[] { "Worker", "Worker", "Inner", "~Worker", "~Inner" },
+            rows.Where(row => !row.Name.StartsWith("constructor ", StringComparison.Ordinal)).Select(row => row.Name));
+        Assert.Equal(new[] { 1, 2, 6, 5, 6 },
+            rows.Where(row => !row.Name.StartsWith("constructor ", StringComparison.Ordinal)).Select(row => row.LineNumber));
+        Assert.Equal(("constructor Worker/0", "constructor Worker/0", 2), rows[^1]);
         Assert.All(rows.Where(row => row.Name.StartsWith('~')), row =>
         {
             Assert.DoesNotContain("marker", row.Signature, StringComparison.OrdinalIgnoreCase);
