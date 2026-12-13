@@ -279,11 +279,13 @@ public static class ModelDiscoverPolicy
         or DiscoverFit.NeedsOffload or DiscoverFit.CpuOnly;
 
     /// <summary>Only the advisor's explicit local-file row can be bound to the local inventory.
-    /// A remote candidate does not become installed based on its repository, quant, or similar name.</summary>
+    /// A remote candidate does not become installed based on its repository, quant, or similar name.
+    /// Separately fetched advice must still describe the inventory observation; older unstamped advice is not a review.</summary>
     public static DiscoverLocalFile? BindInstalledFile(RecommendedModel model, IEnumerable<ManagedModelInfo>? inventory)
     {
         if (inventory is null || model.SourceKind != "installed" || model.SizeBasis != "exact_local_file"
-            || model.EstimatedSizeBytes <= 0)
+            || model.EstimatedSizeBytes <= 0 ||
+            model.InstalledObservationWriteUtc is not { Kind: DateTimeKind.Utc } observedUtc || observedUtc == default)
             return null;
 
         ManagedModelInfo? match = null;
@@ -299,6 +301,10 @@ public static class ModelDiscoverPolicy
         }
 
         return match is not null && match.SizeBytes == model.EstimatedSizeBytes
+            && match.LastWriteTimeUtc.Kind == DateTimeKind.Utc && match.LastWriteTimeUtc == observedUtc
+            && string.Equals(model.HuggingFaceRepoId ?? string.Empty, match.RepoId ?? string.Empty, StringComparison.Ordinal)
+            && model.HasVisionProjector == !string.IsNullOrWhiteSpace(match.ProjectorFileName)
+            && match.SplitSet is not { Complete: false }
             && !string.IsNullOrWhiteSpace(match.FilePath)
             ? new DiscoverLocalFile(match.FileName, match.FilePath, match.SizeBytes, match.LastWriteTimeUtc)
             : null;

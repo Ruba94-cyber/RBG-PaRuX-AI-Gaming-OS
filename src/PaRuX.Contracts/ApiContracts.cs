@@ -407,6 +407,8 @@ public sealed class RecommendedModel
     public string? ProviderRevision { get; set; }
     /// <summary>Exact model files for the selected quantisation, in part order. Empty when not identified.</summary>
     public List<RecommendedModelPublisherFile> ProviderFiles { get; set; } = new();
+    /// <summary>Last-write time from the inventory row that produced installed advice. Not a byte hash or load grant.</summary>
+    public DateTime? InstalledObservationWriteUtc { get; set; }
     public bool HasVisionProjector { get; set; }
     public long RecommendedContextLength { get; set; }
     /// <summary>"exact_local_file" | "exact_hf_listing" | "curated_quant_estimate" | "parameter_estimate".</summary>

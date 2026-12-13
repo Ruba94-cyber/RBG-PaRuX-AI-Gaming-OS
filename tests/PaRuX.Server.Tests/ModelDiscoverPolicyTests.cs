@@ -560,7 +560,8 @@ public sealed class ModelDiscoverPolicyTests
         var model = new RecommendedModel
         {
             Id = "local:model-Q4_K_M", SourceKind = "installed", SizeBasis = "exact_local_file",
-            HuggingFaceRepoId = local.RepoId, EstimatedSizeBytes = local.SizeBytes
+            HuggingFaceRepoId = local.RepoId, EstimatedSizeBytes = local.SizeBytes,
+            InstalledObservationWriteUtc = local.LastWriteTimeUtc
         };
         Assert.Null(ModelDiscoverPolicy.BindInstalledFile(model, new[] { otherQuant }));
         Assert.Null(ModelDiscoverPolicy.BindInstalledFile(model, new[] { local, local }));

@@ -221,6 +221,8 @@ public static class FirstModelAdvisor
                     EstimatedSizeBytes = local.SizeBytes,
                     EstimatedRuntimeMemoryFactor = 1.15,
                     SourceKind = "installed",
+                    InstalledObservationWriteUtc = local.LastWriteTimeUtc.Kind == DateTimeKind.Utc &&
+                        local.LastWriteTimeUtc != default ? local.LastWriteTimeUtc : null,
                     HasVisionProjector = !string.IsNullOrWhiteSpace(local.ProjectorFileName),
                     SizeBasis = "exact_local_file",
                     RequiredBackend = "text"
