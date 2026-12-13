@@ -1733,7 +1733,12 @@ namespace PaRuX.Services
             ChatCharacterReferencePolicy.StorySceneRange? exportRange = null)
         {
             Conversation owner = Conversation;
-            var reviewedBoard = assemble || sceneNumber != 0 ? ChatCharacterReferencePolicy.ReadStoryboard(owner) : null;
+            var reviewedBoard = ChatCharacterReferencePolicy.ReadStoryboard(owner);
+            var reportPin = assemble ? null : ChatCharacterReferencePolicy.CurrentComicPin(owner);
+            string ownerId = owner.Id;
+            string? reportPinId = reportPin?.MessageId, reportPinDigest = reportPin?.CharacterReferenceDigest;
+            int? reportPinIndex = reportPin?.CharacterReferenceIndex;
+            var gaming = GamingManager.Current;
             var reviewedScene = sceneNumber != 0 && reviewedBoard is not null
                 ? ChatCharacterReferencePolicy.NumberedScene(reviewedBoard, sceneNumber) : null;
             var reviewedNarration = assemble && narrated && reviewedBoard is not null
@@ -1745,9 +1750,34 @@ namespace PaRuX.Services
             IsBusy = true;
             Status = assemble ? T("Assembling the story locally…", "Montaggio locale della storia…")
                 : T("Checking story clips locally…", "Verifica locale delle clip della storia…");
-            RaiseState();
+            void RetireReport()
+            {
+                try { cts.Cancel(); }
+                catch (Exception ex) when (ex is ObjectDisposedException or AggregateException) { }
+            }
+            void RetireReportForGaming(object? sender, EventArgs e) { if (gaming.IsActive) RetireReport(); }
+            void CheckReportLifetime()
+            {
+                cts.Token.ThrowIfCancellationRequested();
+                if (!ReferenceEquals(_cts, cts) || !ReferenceEquals(owner, Conversation))
+                    throw new OperationCanceledException(cts.Token);
+                if (gaming.IsActive) throw new StoryMediaException("gaming_active");
+                if (owner.IsIncognito || owner.Id != ownerId || reportPin is null || reviewedBoard is null
+                    || !ReferenceEquals(reportPin, ChatCharacterReferencePolicy.CurrentComicPin(owner))
+                    || reportPin.MessageId != reportPinId || reportPin.CharacterReferenceDigest != reportPinDigest
+                    || reportPin.CharacterReferenceIndex != reportPinIndex
+                    || !ChatCharacterReferencePolicy.MatchesRenderStoryboard(owner, reviewedBoard))
+                    throw new StoryMediaException("story_check_selection_changed");
+            }
+
+            if (!assemble)
+            {
+                ConversationChanged += RetireReport;
+                gaming.StateChanged += RetireReportForGaming;
+            }
             try
             {
+                RaiseState();
                 if (exportRange is { } interval)
                 {
                     if (!assemble || sceneNumber != 0 || omittedNarrationScene != 0
@@ -1764,6 +1794,11 @@ namespace PaRuX.Services
                     if (GamingManager.Current.IsActive) throw new StoryMediaException("gaming_active");
                     if (reviewedScene is null || !LocalStoryboardRenderArchive.IsCanonicalId(reviewedBoard?.ScopeId))
                         throw new StoryMediaException("story_check_selection_changed");
+                }
+                if (!assemble)
+                {
+                    if (reviewedBoard is null) throw new ChatCharacterReferencePolicy.StoryClipCheckException("empty", 0);
+                    CheckReportLifetime();
                 }
                 var manifest = await ChatCharacterReferencePolicy.BuildClipManifestAsync(owner, CharacterImageLimit,
                     AppPaths.GeneratedVideosDir, cts.Token, reviewedScene?.RevisionId, exportRange);
@@ -1824,58 +1859,78 @@ namespace PaRuX.Services
                     Persist();
                     return;
                 }
-                void CheckSingleSelection()
+                void CheckReportSelection()
                 {
-                    if (reviewedScene is null) return;
-                    cts.Token.ThrowIfCancellationRequested();
-                    if (!ReferenceEquals(owner, Conversation)) throw new OperationCanceledException(cts.Token);
-                    if (GamingManager.Current.IsActive) throw new StoryMediaException("gaming_active");
-                    if (reviewedBoard is null || !LocalStoryboardRenderArchive.IsCanonicalId(reviewedBoard.ScopeId) || !ChatCharacterReferencePolicy.MatchesSingleStoryClipSelection(
-                        owner, reviewedBoard, sceneNumber, manifest, CharacterImageLimit))
-                        throw new StoryMediaException("story_check_selection_changed");
+                    CheckReportLifetime();
+                    bool matches = reviewedBoard is not null && (reviewedScene is null
+                        ? ChatCharacterReferencePolicy.MatchesStoryExportSelection(owner, reviewedBoard, manifest, CharacterImageLimit)
+                        : ChatCharacterReferencePolicy.MatchesSingleStoryClipSelection(
+                            owner, reviewedBoard, sceneNumber, manifest, CharacterImageLimit));
+                    if (!matches) throw new StoryMediaException("story_check_selection_changed");
                 }
 
+                CheckReportSelection();
+                bool coreReceiptVerified = false;
                 if (reviewedScene is not null && reviewedBoard is not null)
                 {
-                    CheckSingleSelection();
                     var clip = manifest.Clips.Single();
                     await PaRuXServerController.Current.EnsureRunningAsync(null, cts.Token);
-                    CheckSingleSelection();
-                    bool verified = await StoryMediaClient.VerifyCoreClipAsync(reviewedBoard.ScopeId!,
+                    CheckReportSelection();
+                    coreReceiptVerified = await StoryMediaClient.VerifyCoreClipAsync(reviewedBoard.ScopeId!,
                         new(clip.JobId, clip.RevisionId, clip.StartImageSha256, clip.Sha256), cts.Token);
-                    CheckSingleSelection();
-                    if (!verified) throw new StoryMediaException("missing_clip_receipt");
+                    CheckReportSelection();
+                    if (!coreReceiptVerified) throw new StoryMediaException("missing_clip_receipt");
                 }
-                byte[] json = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(manifest,
-                    new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
+                byte[] json = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new
+                {
+                    manifest.SchemaVersion, manifest.Kind, manifest.Assembly, manifest.Clips, CoreReceiptVerified = coreReceiptVerified
+                }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
                 StorageQuotaService.EnsureCapacity(json.LongLength);
+                CheckReportSelection();
                 string folder = AppPaths.AttachmentsDir;
                 Directory.CreateDirectory(folder);
                 if ((File.GetAttributes(folder) & FileAttributes.ReparsePoint) != 0)
                     throw new IOException("The local attachments folder is not an ordinary directory.");
                 string path = Path.Combine(folder, Guid.NewGuid().ToString("N") + ".json");
-                bool created = false;
-                try
+                bool created = false, committed = false;
+                var report = new ChatMessage
                 {
-                    using var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-                    created = true;
-                    output.Write(json);
-                    output.Flush(flushToDisk: true);
-                    CheckSingleSelection();
-                }
-                catch
-                {
-                    if (created) { try { File.Delete(path); } catch { } }
-                    throw;
-                }
-                AddCharacterMessage("assistant", ChatCharacterReferencePolicy.StorySummary,
-                    reviewedScene is not null
+                    Role = "assistant", CharacterReferenceAction = ChatCharacterReferencePolicy.StorySummary,
+                    CharacterReferenceOwnerId = ownerId,
+                    Content = coreReceiptVerified
                         ? T($"Scene {sceneNumber}: the local clip and its Core receipt match. No other scene was checked and no film was assembled.",
                             $"Scena {sceneNumber}: la clip locale e la ricevuta del Core corrispondono. Nessun’altra scena è stata controllata e nessun film è stato montato.")
-                        : T($"Verified {manifest.Clips.Count} clip(s) in storyboard order. The attached report is local; no film was assembled.",
-                            $"Verificate {manifest.Clips.Count} clip nell’ordine dello storyboard. Il report allegato è locale; nessun film è stato montato."),
-                    new ChatAttachment { LocalPath = path, FileName = "story-clip-check.json", MediaType = "application/json", SizeBytes = json.LongLength });
-                Persist();
+                        : T($"Checked {manifest.Clips.Count} clip file(s) against their saved size and SHA-256. Core receipts were not checked and no film was assembled.",
+                            $"Verificati {manifest.Clips.Count} file di clip rispetto alle dimensioni e allo SHA-256 salvati. Le ricevute del Core non sono state controllate e nessun film è stato montato."),
+                    Attachments = [new ChatAttachment { LocalPath = path, FileName = "story-clip-check.json",
+                        MediaType = "application/json", SizeBytes = json.LongLength }]
+                };
+                try
+                {
+                    using (var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    {
+                        created = true;
+                        output.Write(json);
+                        output.Flush(flushToDisk: true);
+                    }
+                    lock (_persistGate)
+                    {
+                        CheckReportSelection();
+                        owner.Messages.Add(report);
+                        try { committed = HistoryStore.Save(owner, localCheckpoint: true); }
+                        finally { if (!committed) owner.Messages.Remove(report); }
+                    }
+                    if (!committed) throw new IOException("The report could not be attached to its local chat.");
+                }
+                finally
+                {
+                    if (created && !committed) { try { File.Delete(path); } catch { } }
+                }
+                if (ReferenceEquals(owner, Conversation))
+                {
+                    try { MessageAdded?.Invoke(report); }
+                    catch (Exception) { } // An observer cannot undo the saved report.
+                }
             }
             catch (ChatCharacterReferencePolicy.StoryClipCheckException ex)
             {
@@ -1911,7 +1966,8 @@ namespace PaRuX.Services
                         "La selezione delle narrazioni è cambiata. Nessun risultato è stato allegato. Controlla le tracce attuali delle scene prima di esportare di nuovo."),
                     "missing_clip_receipt" => T("Core could not verify the exact scene clips. Generate the current clips again, then retry.",
                         "Core non ha verificato le clip esatte delle scene. Genera di nuovo le clip correnti e riprova."),
-                    "gaming_active" when sceneNumber != 0 => StorySceneVerificationGamingNotice(),
+                    "gaming_active" when !assemble => T("End Gaming Mode before checking storyboard clips.",
+                        "Termina la modalità Gaming prima di controllare le clip dello storyboard."),
                     "gaming_active" => T("End Gaming Mode before assembling the story.", "Esci dalla modalità Gaming prima di montare la storia."),
                     "encoder_termination_unconfirmed" => T("The local encoder has not confirmed that it stopped. Nothing was published, and new assemblies are paused.",
                         "Il codificatore locale non ha confermato l’arresto. Nessun filmato pubblicato; i nuovi montaggi restano sospesi."),
@@ -1945,6 +2001,11 @@ namespace PaRuX.Services
             }
             finally
             {
+                if (!assemble)
+                {
+                    gaming.StateChanged -= RetireReportForGaming;
+                    ConversationChanged -= RetireReport;
+                }
                 if (ReferenceEquals(_cts, cts)) _cts = null;
                 IsBusy = false;
                 Status = null;
