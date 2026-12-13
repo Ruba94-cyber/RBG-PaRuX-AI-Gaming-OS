@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
@@ -62,11 +63,11 @@ public sealed class WorkbookEditProposalService
         byte[] source = ReadSource(sourceFile, ct);
         ValidateArchive(source, ct);
         ct.ThrowIfCancellationRequested();
-        var before = ReadCells(source, cells);
+        var before = ReadCells(source, cells, ct, requireWrittenCells: false);
         StructuredWorkbookResult result = StructuredWorkbookWriter.Patch(source, patch);
         result = WorkbookPatchStylePreserver.Apply(source, result, patch);
         if (result.Bytes.Length > MaxWorkbookBytes) throw new InvalidDataException("Candidate workbook is too large.");
-        var after = ReadCells(result.Bytes, cells);
+        var after = ReadCells(result.Bytes, cells, ct, requireWrittenCells: true);
         if (before.Any(x => x.Length > 4096) || after.Any(x => x.Length > 4096))
             throw new InvalidDataException("A reviewed cell is too large to display safely.");
         ct.ThrowIfCancellationRequested();
@@ -170,7 +171,8 @@ public sealed class WorkbookEditProposalService
         for (string? current = Path.GetFullPath(path); current != null; current = Path.GetDirectoryName(current))
             if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0) throw new InvalidDataException("Reparse paths are not supported for workbook review.");
     }
-    private static List<string> ReadCells(byte[] bytes, List<(string Sheet, WorkbookCell Cell)> cells)
+    private static List<string> ReadCells(byte[] bytes, List<(string Sheet, WorkbookCell Cell)> cells,
+        CancellationToken ct, bool requireWrittenCells)
     {
         using var stream = new MemoryStream(bytes, writable: false);
         using var document = SpreadsheetDocument.Open(stream, false);
@@ -181,26 +183,39 @@ public sealed class WorkbookEditProposalService
         var indexes = new Dictionary<string, Dictionary<string, X.Cell>>(StringComparer.OrdinalIgnoreCase);
         foreach (var item in cells)
         {
+            ct.ThrowIfCancellationRequested();
+            string requestedCell = WorkbookFormulaEvaluator.NormalizeCellReference(item.Cell.Reference);
             if (!indexes.TryGetValue(item.Sheet, out var index))
             {
                 var matches = sheets.Where(s => string.Equals(s.Name?.Value, item.Sheet, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
                 if (matches.Length == 0) throw new InvalidDataException("Every edited sheet must already exist.");
                 if (matches.Length > 1) throw new InvalidDataException("An edited sheet name is ambiguous.");
+                // The normal writer may sanitize a proposed name. In reviewed mode
+                // that must not redirect an edit to a sibling or create a new sheet.
+                if (!string.Equals(item.Sheet, OfficeDocumentWriter.SafeSheetName(item.Sheet, 1),
+                    StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("The edited sheet name would change during workbook writing.");
                 var relationship = matches[0].Id?.Value;
                 if (string.IsNullOrWhiteSpace(relationship) || !part.TryGetPartById(relationship, out var relatedPart)
                     || relatedPart is not WorksheetPart ws)
                     throw new InvalidDataException("An edited sheet is not linked to a worksheet.");
+                if (sheets.Any(sheet => !ReferenceEquals(sheet, matches[0]) && sheet.Id?.Value is { } sibling
+                    && part.TryGetPartById(sibling, out var siblingPart) && siblingPart.Uri.Equals(ws.Uri)))
+                    throw new InvalidDataException("The edited worksheet is shared by more than one sheet name.");
                 var worksheet = ws.Worksheet ?? throw new InvalidDataException("An edited worksheet has no content.");
                 var wanted = cells.Where(c => string.Equals(c.Sheet, item.Sheet, StringComparison.OrdinalIgnoreCase))
-                    .Select(c => c.Cell.Reference).ToHashSet(StringComparer.OrdinalIgnoreCase);
-                index = new Dictionary<string, X.Cell>(StringComparer.OrdinalIgnoreCase);
-                foreach (var existing in worksheet.Descendants<X.Cell>())
-                    if (existing.CellReference?.Value is string reference && wanted.Contains(reference))
-                        index.TryAdd(reference, existing);
+                    .Select(c => WorkbookFormulaEvaluator.NormalizeCellReference(c.Cell.Reference))
+                    .ToDictionary(reference => reference, RowOf, StringComparer.OrdinalIgnoreCase);
+                index = IndexReviewedCells(worksheet, wanted, ct);
                 indexes.Add(item.Sheet, index);
             }
-            index.TryGetValue(item.Cell.Reference, out var cell);
-            if (cell == null) { values.Add("(empty)"); continue; }
+            index.TryGetValue(requestedCell, out var cell);
+            if (cell == null)
+            {
+                if (requireWrittenCells) throw new InvalidDataException("The edited cell is missing from the proposed copy.");
+                values.Add("(empty)");
+                continue;
+            }
             if (cell.CellFormula != null) { values.Add("=" + cell.CellFormula.Text); continue; }
             string value = cell.DataType?.Value == X.CellValues.InlineString ? cell.InlineString?.InnerText ?? "" : cell.CellValue?.Text ?? "";
             if (cell.DataType?.Value == X.CellValues.SharedString && int.TryParse(value, out int sharedIndex))
@@ -209,4 +224,57 @@ public sealed class WorkbookEditProposalService
         }
         return values;
     }
+
+    private static uint RowOf(string normalizedReference)
+    {
+        int start = 0;
+        while (char.IsAsciiLetter(normalizedReference[start])) start++;
+        return uint.Parse(normalizedReference.AsSpan(start), NumberStyles.None, CultureInfo.InvariantCulture);
+    }
+
+    private static Dictionary<string, X.Cell> IndexReviewedCells(X.Worksheet worksheet,
+        Dictionary<string, uint> wanted, CancellationToken ct)
+    {
+        var dataParts = worksheet.Elements<X.SheetData>().Take(2).ToArray();
+        if (dataParts.Length != 1) throw new InvalidDataException("The edited worksheet has no unambiguous sheet data.");
+        var wantedRows = wanted.Values.ToHashSet();
+        var seenRows = new HashSet<uint>();
+        var indexed = new Dictionary<string, X.Cell>(StringComparer.OrdinalIgnoreCase);
+        uint? previousRow = 0;
+        foreach (X.Row row in dataParts[0].Elements<X.Row>())
+        {
+            ct.ThrowIfCancellationRequested();
+            string? rowText = row.RowIndex?.InnerText;
+            uint? explicitRow = uint.TryParse(rowText, NumberStyles.None, CultureInfo.InvariantCulture, out uint number)
+                && number is > 0 and <= 1_048_576 ? number : null;
+            bool implicitRow = rowText is null;
+            uint? physicalRow = explicitRow ?? (implicitRow && previousRow is < 1_048_576 ? previousRow + 1U : null);
+            previousRow = physicalRow;
+            bool relevant = physicalRow is uint index && wantedRows.Contains(index);
+            if ((implicitRow && physicalRow is null) || (relevant && (explicitRow is null || !seenRows.Add(explicitRow.Value))))
+                throw new InvalidDataException("An edited worksheet row is ambiguous.");
+
+            foreach (X.Cell cell in row.Elements<X.Cell>())
+            {
+                ct.ThrowIfCancellationRequested();
+                string? reference = cell.CellReference?.Value;
+                if (string.IsNullOrWhiteSpace(reference))
+                {
+                    if (relevant) throw new InvalidDataException("An edited row contains an unaddressed cell.");
+                    continue;
+                }
+
+                // Malformed aliases of the exact review address are equivalent
+                // to an ambiguous occurrence, not evidence that the cell is empty.
+                string normalized = reference.Trim().Replace("$", string.Empty, StringComparison.Ordinal);
+                if (!wanted.TryGetValue(normalized, out uint expectedRow)) continue;
+                if (reference != normalized || explicitRow != expectedRow)
+                    throw new InvalidDataException("An edited cell is not in its declared worksheet row.");
+                if (!indexed.TryAdd(normalized, cell))
+                    throw new InvalidDataException("An edited cell address occurs more than once.");
+            }
+        }
+        return indexed;
+    }
+
 }
