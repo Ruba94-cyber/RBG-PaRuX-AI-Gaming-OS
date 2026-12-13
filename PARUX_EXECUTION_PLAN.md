@@ -264,6 +264,7 @@ is authorized. Revisit this scope with the owner only after Windows meets the ap
 
 ## Validation prerequisites
 
+- Managed Linux follow-up on exact `6ac20cd11a009a2dded1a057b9b53dd20f5425b8`: the server test project compiled without C# errors and VSTest passed 106 selected tests across the Corporate expired-grant, Playnite return, ODS visibility and release-contract classes, with no skips. This does not certify newer source, the full suite, physical control, or native acceptance.
 - Managed Linux diagnostic on exact `f2e4bf277f5b85fd9c2fcd5cc15f83c9312b59a4`: `PaRuX.Server.Tests` compiled without C# errors and VSTest passed 323 selected cases across 16 classes with no skips. This evidence is scoped to the recorded snapshot and filter; it does not certify the full suite, newer commits, native Windows, or release acceptance.
 - The portable server test project links the actual Discover card layout, selects the existing faulting display-list fixture explicitly, and verifies the unchanged public 4,096-occurrence C# limit without importing a private constant. The focused validation does not establish a passing full suite or Windows acceptance.
 - `tests/PaRuX.UITests` drives the **Debug** app; rebuild it first. Beside it the harness needs a self-contained
