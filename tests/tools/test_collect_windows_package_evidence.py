@@ -680,6 +680,23 @@ class WindowsPackageEvidenceTests(unittest.TestCase):
         self.assertEqual(0, code)
         self.assertEqual("NOT SUPPLIED", report["corporateWrapperReceipt"])
 
+    def test_non_json_constants_cannot_certify_selected_reports(self):
+        for name, lane_key, source, value in (
+            ("clean.json", "msiClean", self.clean, float("nan")),
+            ("upgrade.json", "msiUpgrade", self.upgrade, float("inf")),
+            ("corp.json", "corporateSyntheticPackage", self.offline, float("-inf")),
+        ):
+            with self.subTest(lane=lane_key):
+                # Even an ignored extra field cannot make nonstandard JSON valid.
+                self.emit(name, source | {"unusedCounter": value})
+                code, report = self.run_collector()
+                self.emit(name, source)
+                self.assertEqual(1, code)
+                self.assertEqual("FAIL", report["lanes"][lane_key]["status"])
+                self.assertNotIn("reportSha256", report["lanes"][lane_key])
+                self.assertTrue(all(result["status"] == "PASS"
+                                    for key, result in report["lanes"].items() if key != lane_key))
+
     def test_missing_selected_report_and_duplicate_properties_do_not_pass_or_echo(self):
         code, report = self.run_collector(**{"msi-clean": "missing.json"})
         self.assertEqual(1, code)

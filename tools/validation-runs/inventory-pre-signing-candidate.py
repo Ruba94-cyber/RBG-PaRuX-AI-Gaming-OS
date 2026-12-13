@@ -95,8 +95,13 @@ def measure(path, limit, collect=False):
     return size, digest.hexdigest(), fingerprint(before), data
 
 
+def _reject_json_constant(_):
+    raise InvalidInput("unsupported JSON numeric constant")
+
+
 def decode_json(data):
-    return json.loads(data.decode("utf-8-sig"), object_pairs_hook=strict_object)
+    return json.loads(data.decode("utf-8-sig"), object_pairs_hook=strict_object,
+                      parse_constant=_reject_json_constant)
 
 
 def file_binding(document, kind):
