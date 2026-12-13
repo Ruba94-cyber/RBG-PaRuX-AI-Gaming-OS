@@ -19,12 +19,12 @@ public sealed class CorporateAuditReadDenialWiringTests
         Assert.True(read.IndexOf("throw new AuditReadDeniedException()", StringComparison.Ordinal) <
             read.IndexOf("ReadFromJsonAsync", StringComparison.Ordinal));
         Assert.Contains("if (IsCurrent()) ClearDeniedAuditReview();", view);
-        Assert.Equal(2, view.Split("if (revision == Interlocked.Read(ref _auditViewRevision)) ClearDeniedAuditReview();",
+        Assert.Equal(2, view.Split("if (OwnsAuditVisit(visit)) ClearDeniedAuditReview();",
             StringSplitOptions.None).Length - 1);
         Assert.Contains("ResetEarlierAudit();\n            _auditList?.Children.Clear();", view.Replace("\r\n", "\n"));
     }
 
-    private static string Source(string folder, string file)
+    internal static string Source(string folder, string file)
     {
         string? dir = AppContext.BaseDirectory;
         while (dir is not null && !File.Exists(Path.Combine(dir, "PaRuX.sln"))) dir = Path.GetDirectoryName(dir);

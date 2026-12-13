@@ -25,7 +25,8 @@ namespace PaRuX.Views
         private TextBlock? _installedPluginsStatus;
         private StackPanel? _auditList;
         private TextBlock? _auditStatus;
-        private long _auditViewRevision;
+        private readonly AuditReviewVisit _auditVisit = new();
+        private StackPanel? _auditSection;
         private StackPanel? _auditEarlierSection;
         private StackPanel? _auditEarlierPanel;
         private long _auditEarlierGeneration;
@@ -61,8 +62,20 @@ namespace PaRuX.Views
             // Corporate hides the ordinary Privacy cards behind a compact local-only panel; the activity log stays visible there, because
             // an administrator needs it most.
             AutomationProperties.SetAutomationId(audit, "Settings_AuditLog_Section");
+            _auditSection = audit;
+            audit.Unloaded += (_, _) => RetireAuditVisit();
+            audit.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) =>
+            {
+                if (audit.Visibility != Visibility.Visible) RetireAuditVisit();
+            });
+            Unloaded += (_, _) => RetireAuditVisit();
+            RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) =>
+            {
+                if (Visibility != Visibility.Visible) RetireAuditVisit();
+            });
             if (CorporateMode.IsActive) AddEarlierAuditControls(audit);
             SettingsContentPanel.Children.Add(audit);
+            if (_auditStatus is { } auditStatus) auditStatus.Text = AuditVisitPrompt();
             SettingsContentPanel.Children.Add(BuildRolesSection());
 
             // Corporate Lite is offline by construction: no webhooks and no Steam (the Core refuses them too).
@@ -93,7 +106,6 @@ namespace PaRuX.Views
             if (!corporate) SettingsContentPanel.Children.Add(BuildPlayniteSection());
 
             _ = RefreshInstalledPluginsAsync();
-            _ = RefreshAuditAsync();
             _ = RefreshWebhooksAsync();
         }
 
@@ -600,11 +612,7 @@ namespace PaRuX.Views
             section.Children.Add(_auditEarlierStatus);
             section.Children.Add(_auditEarlierPanel);
             button.Click += async (_, _) => await ReviewEarlierAuditAsync(section);
-            section.Unloaded += (_, _) => ResetEarlierAudit();
-            section.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) =>
-            {
-                if (section.Visibility != Visibility.Visible) ResetEarlierAudit();
-            });
+
         }
 
         private void ResetEarlierAudit()
@@ -653,7 +661,7 @@ namespace PaRuX.Views
             expander.Visibility = Visibility.Visible;
         }
 
-        private void ShowEarlierAuditPage(StackPanel panel, AuditVerifiedPageFilter page)
+        private void ShowEarlierAuditPage(StackPanel panel, AuditVerifiedPageFilter page, AuditReviewVisit.Read visit)
         {
             panel.Children.Clear();
             var categories = page.CategoriesIncluding(_auditEarlierCategory);
@@ -685,7 +693,7 @@ namespace PaRuX.Views
             void ShowRows()
             {
                 int index = filter.SelectedIndex;
-                if (!panel.Children.Contains(filter) || index < 0 || index > categories.Count) return;
+                if (!OwnsAuditVisit(visit) || !panel.Children.Contains(filter) || index < 0 || index > categories.Count) return;
                 _auditEarlierCategory = index == 0 ? null : categories[index - 1];
                 var visible = page.RowsFor(_auditEarlierCategory);
                 count.Text = T($"Showing {visible.Count} of {page.Count} verified entries on this page.",
@@ -709,7 +717,7 @@ namespace PaRuX.Views
             filter.SelectionChanged += (_, _) => RefreshRowsAndCopy();
             copy.Click += (_, _) =>
             {
-                if (!panel.IsLoaded || !ReferenceEquals(panel, _auditEarlierPanel)
+                if (!OwnsAuditVisit(visit) || !panel.IsLoaded || !ReferenceEquals(panel, _auditEarlierPanel)
                     || _auditEarlierSection is not { IsLoaded: true, Visibility: Visibility.Visible }
                     || !panel.Children.Contains(copy) || !panel.Children.Contains(filter) || !copy.IsEnabled
                     || filter.SelectedIndex < 0 || filter.SelectedIndex > categories.Count
@@ -736,7 +744,7 @@ namespace PaRuX.Views
 
             void RefreshRowsAndCopy()
             {
-                if (!panel.Children.Contains(copy)) return;
+                if (!OwnsAuditVisit(visit) || !panel.Children.Contains(copy)) return;
                 ShowRows();
                 copyStatus.Text = string.Empty;
                 copy.IsEnabled = filter.SelectedIndex >= 0 && filter.SelectedIndex <= categories.Count
@@ -754,11 +762,33 @@ namespace PaRuX.Views
             button.IsEnabled = cursor != null;
         }
 
-        private void ClearDeniedAuditReview()
+        private string AuditVisitPrompt() =>
+            T("Refresh or check the log to view entries in this visit.",
+                "Aggiorna o verifica il registro per visualizzare le voci in questa visita.");
+
+        private XamlRoot? VisibleAuditRoot() =>
+            IsLoaded && Visibility == Visibility.Visible && _selectedSettingsCategory == "Privacy & Network"
+            && XamlRoot is { } root && _auditSection is { IsLoaded: true, Visibility: Visibility.Visible } section
+            && ReferenceEquals(root, section.XamlRoot) ? root : null;
+
+        private bool OwnsAuditVisit(AuditReviewVisit.Read visit) => _auditVisit.Owns(visit, VisibleAuditRoot());
+
+        private void ClearAuditRows()
         {
-            Interlocked.Increment(ref _auditViewRevision);
             ResetEarlierAudit();
             _auditList?.Children.Clear();
+        }
+
+        private void RetireAuditVisit()
+        {
+            _auditVisit.Retire();
+            ClearAuditRows();
+            if (_auditStatus is { } status) status.Text = AuditVisitPrompt();
+        }
+
+        private void ClearDeniedAuditReview()
+        {
+            RetireAuditVisit();
             if (_auditStatus is { } status)
                 status.Text = T("Core denied this activity log request. The displayed review was cleared. The log requires desktop-owner access.",
                     "Core ha negato questa richiesta al registro attività. La revisione mostrata è stata rimossa. Il registro richiede l’accesso del proprietario desktop.");
@@ -766,21 +796,21 @@ namespace PaRuX.Views
 
         private async Task ReviewEarlierAuditAsync(StackPanel section)
         {
-            if (_auditEarlierCursor is not { } cursor || _auditEarlierButton is not { IsEnabled: true } button
-                || !section.IsLoaded || section.Visibility != Visibility.Visible
+            if (_auditVisit.Current is not { } visit || !OwnsAuditVisit(visit)
+                || _auditEarlierCursor is not { } cursor || _auditEarlierButton is not { IsEnabled: true } button
+                || !ReferenceEquals(section, _auditEarlierSection)
                 || _auditEarlierStatus is not { } status || _auditEarlierPanel is not { } panel) return;
-            long revision = Interlocked.Read(ref _auditViewRevision);
-            bool IsCurrent() => section.IsLoaded && section.Visibility == Visibility.Visible
-                && revision == Interlocked.Read(ref _auditViewRevision)
+            bool IsCurrent() => OwnsAuditVisit(visit) && ReferenceEquals(section, _auditEarlierSection)
                 && ReferenceEquals(cursor, _auditEarlierCursor);
             button.IsEnabled = false;
             status.Text = T("Checking the exact local checkpoint again…", "Nuova verifica dello stesso checkpoint locale…");
             try
             {
-                AuditVerifiedHistoryPage page = await OwnerRecordsClient.Current.ReviewEarlierAuditAsync(cursor, CancellationToken.None);
-                if (!IsCurrent()) return;
+                AuditVerifiedHistoryPage? page = await _auditVisit.ReadIfCurrentAsync(visit, VisibleAuditRoot,
+                    ct => OwnerRecordsClient.Current.ReviewEarlierAuditAsync(cursor, ct));
+                if (!IsCurrent() || page is null) return;
                 if (AuditVerifiedPageFilter.Capture(cursor, page) is not { } reviewed) throw new InvalidOperationException();
-                ShowEarlierAuditPage(panel, reviewed);
+                ShowEarlierAuditPage(panel, reviewed, visit);
                 status.Text = T("Earlier entries from the same verified local checkpoint. Only event categories are shown.",
                     "Voci precedenti dallo stesso checkpoint locale verificato. Sono mostrate solo le categorie degli eventi.");
                 if (_auditCategorySummary?.Append(cursor, page) is { } updated)
@@ -804,25 +834,26 @@ namespace PaRuX.Views
 
         private async Task RefreshAuditAsync()
         {
-            if (_auditList == null || _auditStatus == null) return;
-            long revision = Interlocked.Increment(ref _auditViewRevision);
-            ResetEarlierAudit();
+            if (_auditList == null || _auditStatus == null
+                || _auditVisit.Begin(VisibleAuditRoot()) is not { } visit) return;
+            ClearAuditRows();
             _auditStatus.Text = T("Reading local entries…", "Lettura delle voci locali…");
             try
             {
-                var entries = await OwnerRecordsClient.Current.RecentAuditAsync(15, CancellationToken.None);
-                if (revision != Interlocked.Read(ref _auditViewRevision)) return;
+                var entries = await _auditVisit.ReadIfCurrentAsync(visit, VisibleAuditRoot,
+                    ct => OwnerRecordsClient.Current.RecentAuditAsync(15, ct));
+                if (!OwnsAuditVisit(visit) || entries is null) return;
                 ShowAuditRows(entries);
                 _auditStatus.Text = T("Recent entries; integrity not checked for this view.",
                     "Voci recenti; integrità non verificata per questa visualizzazione.");
             }
             catch (AuditReadDeniedException)
             {
-                if (revision == Interlocked.Read(ref _auditViewRevision)) ClearDeniedAuditReview();
+                if (OwnsAuditVisit(visit)) ClearDeniedAuditReview();
             }
             catch (Exception)
             {
-                if (revision != Interlocked.Read(ref _auditViewRevision)) return;
+                if (!OwnsAuditVisit(visit)) return;
                 _auditList.Children.Clear();
                 _auditStatus.Text = T("The local log could not be read.", "Impossibile leggere il registro locale.");
             }
@@ -830,15 +861,16 @@ namespace PaRuX.Views
 
         private async Task VerifyAuditAsync()
         {
-            if (_auditList == null || _auditStatus == null) return;
-            long revision = Interlocked.Increment(ref _auditViewRevision);
-            ResetEarlierAudit();
+            if (_auditList == null || _auditStatus == null
+                || _auditVisit.Begin(VisibleAuditRoot()) is not { } visit) return;
+            ClearAuditRows();
             long earlierGeneration = _auditEarlierGeneration;
             _auditStatus.Text = T("Checking the displayed log snapshot…", "Verifica dell’istantanea del registro…");
             try
             {
-                AuditReviewedSnapshot snapshot = await OwnerRecordsClient.Current.ReviewRecentAuditAsync(ActivityLogReviewWindow.Limit, CancellationToken.None);
-                if (revision != Interlocked.Read(ref _auditViewRevision)) return;
+                AuditReviewedSnapshot? snapshot = await _auditVisit.ReadIfCurrentAsync(visit, VisibleAuditRoot,
+                    ct => OwnerRecordsClient.Current.ReviewRecentAuditAsync(ActivityLogReviewWindow.Limit, ct));
+                if (!OwnsAuditVisit(visit) || snapshot is null) return;
                 AuditVerification v = snapshot.Verification;
                 if (v.Intact) ShowAuditRows(snapshot.Recent, checkpointMatched: v.Checkpointed);
                 else _auditList.Children.Clear();
@@ -867,11 +899,11 @@ namespace PaRuX.Views
             }
             catch (AuditReadDeniedException)
             {
-                if (revision == Interlocked.Read(ref _auditViewRevision)) ClearDeniedAuditReview();
+                if (OwnsAuditVisit(visit)) ClearDeniedAuditReview();
             }
             catch (Exception)
             {
-                if (revision != Interlocked.Read(ref _auditViewRevision)) return;
+                if (!OwnsAuditVisit(visit)) return;
                 _auditList.Children.Clear();
                 _auditStatus.Text = T("An integrity review could not be verified.", "Impossibile verificare l’integrità del registro.");
             }
