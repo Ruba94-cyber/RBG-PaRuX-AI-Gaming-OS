@@ -14,6 +14,23 @@ internal readonly record struct ChatVideoClipRequest(ChatVideoRange Range, bool 
 
 internal readonly record struct ChatVideoFrameRequest(TimeSpan Position, TimeSpan Duration, int Width, int Height);
 
+/// <summary>One temporary mark pair, not a second selection or a save request.</summary>
+internal readonly record struct ChatVideoKeptMarks
+{
+    private ChatVideoKeptMarks(TimeSpan duration, ChatVideoRange range) => (Duration, Range) = (duration, range);
+
+    internal TimeSpan Duration { get; }
+    internal ChatVideoRange Range { get; }
+
+    internal static ChatVideoKeptMarks? Keep(TimeSpan duration, ChatVideoRange? range) =>
+        range is { } pair && pair.Start.Ticks % TimeSpan.TicksPerMillisecond == 0 &&
+        pair.End.Ticks % TimeSpan.TicksPerMillisecond == 0 &&
+        ChatVideoRangePolicy.Resolve(duration, pair.Start, pair.End) == pair ? new(duration, pair) : null;
+
+    internal ChatVideoRange? Restore(TimeSpan duration, ChatVideoRange? current) =>
+        duration == Duration && current != Range && Keep(duration, Range) == this ? Range : null;
+}
+
 internal static class ChatVideoRangePolicy
 {
     internal const int MaximumFrameDimension = 1920;

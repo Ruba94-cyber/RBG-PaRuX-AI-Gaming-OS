@@ -74,6 +74,70 @@ public sealed partial class ChatView
         }
     }
 
+    private static (StackPanel Panel, Action Refresh, Action Clear) CreateKeptVideoMarks(
+        Func<bool> ownsTimeline, Func<TimeSpan> duration, Func<ChatVideoRange?> readRange, Action<ChatVideoRange> setMarks)
+    {
+        var panel = new StackPanel { Spacing = 6 };
+        var actions = new AdaptiveVideoReviewPanel();
+        var keep = VideoReviewButton(T("Keep these marks", "Tieni questi marcatori"));
+        var restore = VideoReviewButton(T("Restore kept marks", "Ripristina marcatori tenuti"));
+        AutomationProperties.SetAutomationId(keep, "Chat_VideoRange_KeepMarks");
+        AutomationProperties.SetAutomationId(restore, "Chat_VideoRange_RestoreMarks");
+        AutomationProperties.SetHelpText(keep, T("Remember one start and end for this preview only.",
+            "Ricorda un inizio e una fine solo per questa anteprima."));
+        AutomationProperties.SetHelpText(restore, T("Replace both current marks with the kept pair. No file is saved and playback does not start.",
+            "Sostituisce entrambi i marcatori correnti con la coppia tenuta. Non salva file e non avvia la riproduzione."));
+        actions.Children.Add(keep);
+        actions.Children.Add(restore);
+        panel.Children.Add(actions);
+        var notice = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        AutomationProperties.SetAutomationId(notice, "Chat_VideoRange_KeptMarksStatus");
+        AutomationProperties.SetLiveSetting(notice, Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Polite);
+        panel.Children.Add(notice);
+
+        ChatVideoKeptMarks? kept = null;
+        keep.Click += (_, _) =>
+        {
+            if (!keep.IsEnabled || !ownsTimeline() || ChatVideoKeptMarks.Keep(duration(), readRange()) is not { } latest)
+                return;
+            kept = latest;
+            string start = ChatVideoRangePolicy.FormatMark(latest.Range.Start);
+            string end = ChatVideoRangePolicy.FormatMark(latest.Range.End);
+            notice.Text = T($"Kept marks: {start}–{end} s (this preview only).",
+                $"Marcatori tenuti: {start}–{end} s (solo per questa anteprima).");
+            Refresh();
+        };
+        restore.Click += (_, _) =>
+        {
+            if (!restore.IsEnabled || !ownsTimeline() || kept?.Restore(duration(), readRange()) is not { } pair)
+                return;
+            setMarks(pair);
+            Refresh();
+        };
+        return (panel, Refresh, Clear);
+
+        void Refresh()
+        {
+            if (!ownsTimeline())
+            {
+                Clear();
+                return;
+            }
+            TimeSpan timeline = duration();
+            if (kept is { } old && old.Duration != timeline) Clear();
+            var active = readRange();
+            keep.IsEnabled = ChatVideoKeptMarks.Keep(timeline, active) is { } proposal && proposal != kept;
+            restore.IsEnabled = kept?.Restore(timeline, active) is not null;
+        }
+
+        void Clear()
+        {
+            kept = null;
+            keep.IsEnabled = restore.IsEnabled = false;
+            notice.Text = string.Empty;
+        }
+    }
+
     private static bool IsChatVideoRangeSource(ChatAttachment attachment) =>
         string.Equals(attachment.MediaType, "video/mp4", StringComparison.OrdinalIgnoreCase)
         && string.Equals(Path.GetExtension(attachment.LocalPath), ".mp4", StringComparison.OrdinalIgnoreCase);
@@ -104,7 +168,7 @@ public sealed partial class ChatView
     private async Task ShowChatVideoRangeAsync(Conversation owner, string selectedPath, ChatAttachment? attachment)
     {
         ChatSession session = ChatSession.Current;
-        if (XamlRoot == null || GamingManager.Current.IsActive || !StillInChat()) return;
+        if (XamlRoot is not { } reviewRoot || GamingManager.Current.IsActive || !StillInChat()) return;
         try
         {
             if (!Path.IsPathFullyQualified(selectedPath)) throw new InvalidDataException("A local video is required.");
@@ -243,14 +307,14 @@ public sealed partial class ChatView
             content.Children.Add(frameField);
             content.Children.Add(previewFrame);
             content.Children.Add(centerSelection);
-            content.Children.Add(status);
 
             TimeSpan duration = TimeSpan.Zero;
             ChatVideoRange? playing = null;
             ChatVideoClipRequest? clipToSave = null;
             ChatVideoFrameRequest? frameToSave = null;
             bool closed = false, release = false, settingMarks = false;
-            int updatePending = 0;
+            int updatePending = 0, keptViewRetired = 0;
+            Action? refreshKeptMarks = null;
             var dialog = new ContentDialog
             {
                 XamlRoot = XamlRoot, Title = T("Review video range", "Controlla intervallo video"),
@@ -265,6 +329,14 @@ public sealed partial class ChatView
                 SecondaryButtonText = T("Save frame copy", "Salva copia fotogramma"),
                 IsSecondaryButtonEnabled = false, DefaultButton = ContentDialogButton.Close
             };
+            var keptMarks = CreateKeptVideoMarks(
+                () => Volatile.Read(ref keptViewRetired) == 0 && !closed && !release && IsLoaded
+                    && ReferenceEquals(XamlRoot, reviewRoot) && !GamingManager.Current.IsActive && StillInChat()
+                    && startField.IsEnabled && endField.IsEnabled && player.PlaybackSession.NaturalDuration == duration,
+                () => duration, ReadRange, SetRangeMarks);
+            content.Children.Add(keptMarks.Panel);
+            content.Children.Add(status);
+            refreshKeptMarks = keptMarks.Refresh;
             AutomationProperties.SetAutomationId(dialog, "Chat_VideoRange_Dialog");
             dialog.PrimaryButtonClick += (_, args) =>
             {
@@ -382,12 +454,14 @@ public sealed partial class ChatView
             player.MediaOpened += (_, _) => DispatcherQueue.TryEnqueue(() =>
             {
                 if (closed || release) return;
+                keptMarks.Clear();
                 duration = player.PlaybackSession.NaturalDuration;
                 bool supported = ChatVideoRangePolicy.SupportsDuration(duration);
                 first.IsEnabled = last.IsEnabled = startField.IsEnabled = endField.IsEnabled = clipLength.IsEnabled = supported;
                 wholeVideo.IsEnabled = supported && StillInChat() && !GamingManager.Current.IsActive;
                 RefreshLengthButton();
                 frameField.IsEnabled = supported;
+                keptMarks.Refresh();
                 RefreshFrameButton();
                 RefreshSeekButtons();
                 status.Text = supported
@@ -401,6 +475,7 @@ public sealed partial class ChatView
             {
                 if (closed || release) return;
                 duration = TimeSpan.Zero;
+                keptMarks.Clear();
                 playing = null;
                 first.IsEnabled = last.IsEnabled = play.IsEnabled = startField.IsEnabled = endField.IsEnabled = false;
                 seekStart.IsEnabled = seekEnd.IsEnabled = seekMiddle.IsEnabled = previewFrame.IsEnabled = centerSelection.IsEnabled = false;
@@ -425,12 +500,24 @@ public sealed partial class ChatView
                     }
                 })) Interlocked.Exchange(ref updatePending, 0);
             };
+            void RetireKeptReview()
+            {
+                Interlocked.Exchange(ref keptViewRetired, 1);
+                DispatcherQueue.TryEnqueue(() => keptMarks.Clear());
+            }
+            Action onChatChange = RetireKeptReview;
+            RoutedEventHandler onReviewUnloaded = (_, _) => RetireKeptReview();
             EventHandler onGamingChange = (_, _) =>
             {
                 if (GamingManager.Current.IsActive)
+                {
+                    Interlocked.Exchange(ref keptViewRetired, 1);
                     DispatcherQueue.TryEnqueue(() => { if (!closed) Release(); });
+                }
             };
             GamingManager.Current.StateChanged += onGamingChange;
+            session.ConversationChanged += onChatChange;
+            Unloaded += onReviewUnloaded;
             try
             {
                 if (GamingManager.Current.IsActive || !StillInChat()) return;
@@ -440,6 +527,8 @@ public sealed partial class ChatView
             finally
             {
                 closed = true;
+                Unloaded -= onReviewUnloaded;
+                session.ConversationChanged -= onChatChange;
                 GamingManager.Current.StateChanged -= onGamingChange;
                 Release();
             }
@@ -519,6 +608,7 @@ public sealed partial class ChatView
                 if (settingMarks || closed || release || GamingManager.Current.IsActive || !StillInChat()) return;
                 RefreshSeekButtons();
                 RefreshLengthButton();
+                refreshKeptMarks?.Invoke();
                 if (playing.HasValue)
                 {
                     playing = null;
@@ -539,6 +629,7 @@ public sealed partial class ChatView
             {
                 if (release) return;
                 release = true;
+                keptMarks.Clear();
                 playing = null;
                 try { player.Pause(); }
                 catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
