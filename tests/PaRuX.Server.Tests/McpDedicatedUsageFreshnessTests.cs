@@ -15,6 +15,68 @@ public sealed class McpDedicatedUsageFreshnessTests
     private const string Usage = """{"choices":[],"usage":{"prompt_tokens":8,"completion_tokens":3,"total_tokens":11}}""";
     private const string Rates = """{"choices":[],"timings":{"predicted_per_second":12.5}}""";
 
+    private const string EarlyMixed = """{"choices":[{"delta":{"content":"first"}}],"usage":{"prompt_tokens":8,"completion_tokens":3,"total_tokens":11,"prompt_tokens_details":{"cached_tokens":2}}}""";
+
+    [Theory]
+    [InlineData(More, "content", "second")]
+    [InlineData(Reasoning, "reasoning_content", "reasoning")]
+    public async Task Later_output_retires_mixed_completion_without_recounting_or_dropping_prompt_and_rates(
+        string later, string field, string visible)
+    {
+        const string timings = """{"choices":[],"timings":{"prompt_n":6,"cache_n":2,"predicted_n":3,"predicted_per_second":12.5}}""";
+        const string roleOnly = """{"choices":[{"delta":{"role":"assistant"}}],"usage":{"completion_tokens":3}}""";
+        var result = await RunAsync([Sse(EarlyMixed, later, roleOnly, Stop, timings)]);
+        Assert.Contains(result.Frames, frame => DeltaField(frame, "content") == "first");
+        Assert.Contains(result.Frames, frame => DeltaField(frame, field) == visible);
+        var report = Assert.Single(result.Frames, frame => frame["usage"] is not null);
+        Assert.Equal(8, report["usage"]!["prompt_tokens"]!.GetValue<int>());
+        Assert.Null(report["usage"]!["completion_tokens"]);
+        Assert.Null(report["usage"]!["total_tokens"]);
+        Assert.Equal(2, report["timings"]!["cache_n"]!.GetValue<int>());
+        Assert.Equal(12.5, report["timings"]!["predicted_per_second"]!.GetValue<double>());
+        Assert.Empty(result.Calls);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Fresh_final_mixed_or_dedicated_report_can_replace_retired_completion(bool dedicated)
+    {
+        const string finalMixed = """{"choices":[{"delta":{"content":"second"},"finish_reason":"stop"}],"usage":{"prompt_tokens":8,"completion_tokens":5,"total_tokens":13,"prompt_tokens_details":{"cached_tokens":2}}}""";
+        const string finalDedicated = """{"choices":[],"usage":{"prompt_tokens":8,"completion_tokens":5,"total_tokens":13,"prompt_tokens_details":{"cached_tokens":2}}}""";
+        var result = await RunAsync([dedicated ? Sse(EarlyMixed, More, Stop, finalDedicated)
+            : Sse(EarlyMixed, finalMixed)]);
+        Assert.Contains(result.Frames, frame => DeltaField(frame, "content") == "second");
+        var report = Assert.Single(result.Frames, frame => frame["usage"] is not null);
+        Assert.Equal(8, report["usage"]!["prompt_tokens"]!.GetValue<int>());
+        Assert.Equal(5, report["usage"]!["completion_tokens"]!.GetValue<int>());
+        Assert.Equal(13, report["usage"]!["total_tokens"]!.GetValue<int>());
+        Assert.Empty(result.Calls);
+    }
+
+    [Fact]
+    public async Task A_later_tool_fragment_does_not_make_an_early_mixed_report_the_completion_count()
+    {
+        const string incompleteToolFrame = """{"choices":[{"delta":{"tool_calls":[{"id":"call_fixture","index":0,"function":{"name":"local_fixture","arguments":"{}"}}]}}]}""";
+        // Exercise the real parser with tools explicitly disabled, not the execution loop.
+        var loop = new StreamingMcpToolLoop(new JsonObject(), new JsonArray(),
+            (_, _) => throw new InvalidOperationException("No provider request."),
+            (_, _, _) => throw new InvalidOperationException("No tool dispatch."),
+            (_, _) => Task.CompletedTask, 1, 1, 1024);
+        using var providerReply = new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(Sse(EarlyMixed, incompleteToolFrame, Stop), Encoding.UTF8, "text/event-stream")
+        };
+        var parse = typeof(StreamingMcpToolLoop).GetMethod("StreamTurnAsync",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        var task = Assert.IsAssignableFrom<Task>(parse.Invoke(loop, [providerReply, false, CancellationToken.None]));
+        await task;
+        var turn = task.GetType().GetProperty("Result")!.GetValue(task)!;
+        var counts = Assert.IsType<PaRuX.Intelligence.ChatTokenUsage>(turn.GetType().GetMethod("GetUsage")!.Invoke(turn, null));
+        Assert.Equal(8, counts.PromptTokens);
+        Assert.Null(counts.CompletionTokens);
+    }
+
     [Theory]
     [InlineData(More, "content", "second")]
     [InlineData(Reasoning, "reasoning_content", "reasoning")]

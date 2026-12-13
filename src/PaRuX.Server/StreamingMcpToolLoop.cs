@@ -381,7 +381,7 @@ internal sealed class StreamingMcpToolLoop
         var accountingDispatch = new McpUsageDispatchFence();
         var accountingIdentity = new McpUsageIdentityFence();
         McpUsageIdentityFence.Observation pendingIdentity = default;
-        (JsonObject Metrics, bool SawFinish)? pendingUsage = null;
+        (JsonObject Metrics, bool SawFinish, bool HasChoiceEvidence)? pendingUsage = null;
 
         // A model that writes its call as text (<tool_call>... or <function=...>) must not have that raw markup
         // shown as the answer: while the start of the reply could still become such a call, frames are held back.
@@ -415,7 +415,7 @@ internal sealed class StreamingMcpToolLoop
                             accountingIdentity.Observe(pendingIdentity);
                             pendingIdentity = default;
                             if (pendingUsage is { } pending)
-                                turn.CaptureUsage(pending.Metrics, pending.SawFinish);
+                                turn.CaptureUsage(pending.Metrics, pending.SawFinish, pending.HasChoiceEvidence);
                             pendingUsage = null;
                             break;
                         case McpUsageDispatchFence.Dispatch.AmbiguousData:
@@ -477,7 +477,7 @@ internal sealed class StreamingMcpToolLoop
                 // Preserve mixed content/finish frames after removing only the metrics.
                 if (chunk.ContainsKey("usage") || chunk.ContainsKey("timings"))
                 {
-                    pendingUsage = (ExtractAccountingFields(chunk), sawAccountingFinish);
+                    pendingUsage = (ExtractAccountingFields(chunk), sawAccountingFinish, pendingIdentity.HasChoice);
                     chunk.Remove("usage");
                     chunk.Remove("timings");
                     if (chunk["choices"] is not JsonArray { Count: > 0 }) continue;
@@ -545,13 +545,14 @@ internal sealed class StreamingMcpToolLoop
 
                 string? content = StringOf(delta?["content"]);
                 string? reasoning = StringOf(delta?["reasoning_content"]);
-                // A dedicated snapshot cannot certify a later output fragment,
+                // A previous snapshot cannot certify a later output fragment,
                 // including a tool argument that is not forwarded as text.
                 if (!string.IsNullOrEmpty(content) || !string.IsNullOrEmpty(reasoning)
                     || delta?["tool_calls"] is JsonArray { Count: > 0 })
                 {
                     sawAccountingFinish = false;
                     if (dedicatedUsageBeforeFrame) turn.RetireDedicatedUsage();
+                    turn.RetireMixedCompletion();
                 }
                 if (!string.IsNullOrEmpty(content)) turn.Content.Append(content);
                 if (!string.IsNullOrEmpty(reasoning)) turn.Reasoning.Append(reasoning);
@@ -747,6 +748,7 @@ internal sealed class StreamingMcpToolLoop
         private ExplicitUsageSnapshot _terminalUsage = new();
         private bool _retiredDedicatedUsage;
         private readonly ExplicitUsageSnapshot _mixedUsage = new();
+        private bool _retiredMixedCompletion;
         private ChatTokenUsage? _reportedTimings;
         private int? _timingCache;
         private bool _cacheTimingConflict;
@@ -766,7 +768,14 @@ internal sealed class StreamingMcpToolLoop
             _terminalUsage = new();
         }
 
-        public void CaptureUsage(JsonObject frame, bool sawAccountingFinish)
+        public void RetireMixedCompletion()
+        {
+            if (!_mixedUsage.Observed) return;
+            _retiredMixedCompletion = true;
+            _mixedUsage.RetireCompletion();
+        }
+
+        public void CaptureUsage(JsonObject frame, bool sawAccountingFinish, bool hasChoiceEvidence)
         {
             // OpenAI-style dedicated usage frames take precedence over a
             // snapshot carried with a content/finish delta. Do not combine
@@ -774,10 +783,10 @@ internal sealed class StreamingMcpToolLoop
             if (frame["usage"] is JsonNode usage)
             {
                 if (frame["choices"] is JsonArray { Count: > 0 })
-                    _mixedUsage.Capture(usage);
+                    _mixedUsage.Capture(usage, !_retiredMixedCompletion || hasChoiceEvidence || sawAccountingFinish);
                 // After a stale dedicated snapshot, require a new terminal
                 // report after the last output and its own observed finish.
-                else if (!_retiredDedicatedUsage || sawAccountingFinish)
+                else if ((!_retiredDedicatedUsage && !_retiredMixedCompletion) || sawAccountingFinish)
                     _terminalUsage.Capture(usage);
             }
             if (frame["timings"] is JsonObject timings)
@@ -837,7 +846,8 @@ internal sealed class StreamingMcpToolLoop
                 {
                     PromptTokens = _retiredDedicatedUsage || _timingPromptInvalid || _cacheTimingConflict
                         || (_timingPromptWithoutCache && _timingCache > 0) ? null : timings.PromptTokens,
-                    CompletionTokens = _retiredDedicatedUsage || _timingCompletionInvalid ? null : timings.CompletionTokens,
+                    CompletionTokens = _retiredDedicatedUsage || _retiredMixedCompletion || _timingCompletionInvalid
+                        ? null : timings.CompletionTokens,
                     CachedPromptTokens = _retiredDedicatedUsage ? null : timings.CachedPromptTokens
                 };
             ChatTokenUsage? usage = snapshot.ApplyTo(timings);
@@ -885,7 +895,14 @@ internal sealed class StreamingMcpToolLoop
             public bool CacheInvalid => _invalid || _cacheInvalid;
             private bool _cacheInvalid;
 
-            public void Capture(JsonNode node)
+            public void RetireCompletion()
+            {
+                if (_reportedUsage is not null)
+                    _reportedUsage = _reportedUsage with { CompletionTokens = null };
+                _reportedTotal = null; // No longer the same output; never constrain a new snapshot by this total.
+            }
+
+            public void Capture(JsonNode node, bool acceptCompletion = true)
             {
                 // A present, non-null report governs this phase even when it contains no counts.
                 Observed = true;
@@ -906,6 +923,13 @@ internal sealed class StreamingMcpToolLoop
 
                     CaptureCache(usage, prompt);
 
+                    // A role/empty indexed frame before a new finish cannot
+                    // re-certify an output direction retired by later content.
+                    if (!acceptCompletion)
+                    {
+                        completion = null;
+                        total = null;
+                    }
                     prompt ??= _reportedUsage?.PromptTokens;
                     completion ??= _reportedUsage?.CompletionTokens;
                     total ??= _reportedTotal;
