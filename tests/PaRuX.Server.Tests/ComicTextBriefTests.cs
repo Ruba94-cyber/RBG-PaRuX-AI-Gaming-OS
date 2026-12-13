@@ -56,6 +56,59 @@ public sealed class ComicTextBriefTests
         Assert.Contains(separator, draft.Panels[0].Caption);
     }
 
+    [Theory]
+    [InlineData(false, "Visual continuity: ", "Image description: ")]
+    [InlineData(true, "Continuità visiva: ", "Descrizione immagine: ")]
+    public void One_panel_preview_keeps_exact_ordinal_and_continuity_without_unrelated_story_text(
+        bool italian, string continuity, string description)
+    {
+        var draft = Sample();
+        Assert.Equal($"Lighthouse\n\n{continuity}A red scarf.\n\n2. There!\n{description}Lit doorway.",
+            draft.BuildPanelTextBrief(2, italian));
+        Assert.DoesNotContain("The boat", draft.BuildPanelTextBrief(2, italian)!);
+        Assert.DoesNotContain("Empty dock", draft.BuildPanelTextBrief(2, italian)!);
+    }
+
+    [Fact]
+    public void Panel_preview_refuses_unavailable_ordinals_and_ambiguous_drafts()
+    {
+        var draft = Sample();
+        Assert.Null(draft.BuildPanelTextBrief(0, false));
+        Assert.Null(draft.BuildPanelTextBrief(3, true));
+        Assert.Null((draft with { Panels = [draft.Panels[1], draft.Panels[0]] }).BuildPanelTextBrief(1, false));
+    }
+
+    [Fact]
+    public void Panel_preview_uses_the_revised_order_without_reusing_a_stale_ordinal()
+    {
+        var draft = Sample();
+        var revision = Assert.IsType<ComicStoryDraft>(draft.MovePanel(2, 1));
+        Assert.Contains("1. There!\nImage description: Lit doorway.", revision.BuildPanelTextBrief(1, false));
+        Assert.Contains("1. Look!\nImage description: Empty dock.", draft.BuildPanelTextBrief(1, false));
+    }
+
+    [Fact]
+    public void Preview_verifies_captured_draft_and_exact_displayed_text_before_private_clipboard_copy()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !Directory.Exists(Path.Combine(root.FullName, "src", "PaRuX.App"))) root = root.Parent;
+        Assert.NotNull(root);
+        var app = Path.Combine(root.FullName, "src", "PaRuX.App");
+        var editor = File.ReadAllText(Path.Combine(app, "Views", "ChatView.ComicBrief.cs"));
+        Assert.Contains("session.PrepareComicPanelEdit(message) is not { } selection", editor);
+        Assert.Contains("result != ContentDialogResult.Primary || XamlRoot != root", editor);
+        int check = editor.IndexOf("!string.Equals(fresh, preview.Text, StringComparison.Ordinal)", StringComparison.Ordinal);
+        int copy = editor.IndexOf("Clipboard.SetContentWithOptions", StringComparison.Ordinal);
+        Assert.True(check >= 0 && copy > check);
+        Assert.Contains("IsAllowedInHistory = false", editor);
+        Assert.Contains("IsRoamable = false", editor);
+        Assert.Contains("IsTextSelectionEnabled = false", editor);
+        Assert.DoesNotContain("SendAsync", editor);
+        var session = File.ReadAllText(Path.Combine(app, "Services", "ChatSession.ComicDiscussionMode.cs"));
+        Assert.Contains("CaptureComicDraft(target, selection) is null", session);
+        Assert.Contains("!expected.Matches(owner, target, pin, image?.Id, digest)", session);
+    }
+
     private static ComicStoryDraft Sample() => new("Lighthouse", "The boat arrives.", "A red scarf.",
         [new(1, "Look!", "Empty dock."), new(2, "There!", "Lit doorway.")]);
 }

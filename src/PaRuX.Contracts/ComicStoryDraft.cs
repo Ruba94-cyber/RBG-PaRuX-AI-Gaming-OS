@@ -55,14 +55,30 @@ public sealed record ComicStoryDraft(string Title, string Narrative, string Cont
             .Append(italian ? "Continuità visiva: " : "Visual continuity: ");
         AppendBriefLine(text, Continuity);
         foreach (var panel in panels)
-        {
-            text.Append("\n\n").Append(panel.Number.ToString(System.Globalization.CultureInfo.InvariantCulture))
-                .Append(". ");
-            AppendBriefLine(text, panel.Caption).Append('\n')
-                .Append(italian ? "Descrizione immagine: " : "Image description: ");
-            AppendBriefLine(text, panel.ImagePrompt);
-        }
+            AppendBriefPanel(text, panel, italian);
         return text.ToString();
+    }
+
+    /// <summary>A text-only brief for one exact panel, excluding unrelated story prose and panels.</summary>
+    public string? BuildPanelTextBrief(int number, bool italian)
+    {
+        if (Panels is not { } panels || !IsValid(panels.Length) || number < 1 || number > panels.Length)
+            return null;
+        var text = new System.Text.StringBuilder();
+        AppendBriefLine(text, Title).Append("\n\n")
+            .Append(italian ? "Continuità visiva: " : "Visual continuity: ");
+        AppendBriefLine(text, Continuity);
+        AppendBriefPanel(text, panels[number - 1], italian);
+        return text.ToString();
+    }
+
+    private static void AppendBriefPanel(System.Text.StringBuilder text, ComicStoryPanel panel, bool italian)
+    {
+        text.Append("\n\n").Append(panel.Number.ToString(System.Globalization.CultureInfo.InvariantCulture))
+            .Append(". ");
+        AppendBriefLine(text, panel.Caption).Append('\n')
+            .Append(italian ? "Descrizione immagine: " : "Image description: ");
+        AppendBriefLine(text, panel.ImagePrompt);
     }
 
     private static System.Text.StringBuilder AppendBriefLine(System.Text.StringBuilder text, string value)

@@ -23,7 +23,7 @@ public sealed partial class ChatSession
         return ReferenceEquals(mode, _comicDiscussion) && mode.Matches(owner, LatestComicDraft(owner), pin, image?.Id, digest);
     }
 
-    private ComicDiscussionMode? CaptureComicDraft(ChatMessage target)
+    private ComicDiscussionMode? CaptureComicDraft(ChatMessage target, ComicDiscussionMode? expected = null)
     {
         Conversation owner = Conversation;
         if (owner.IsIncognito || IsBusy || _characterIntake || GamingManager.Current.IsActive
@@ -36,19 +36,21 @@ public sealed partial class ChatSession
         var (image, digest) = ChatCharacterReferencePolicy.ChooseEditSource(owner, null, CharacterImageLimit);
         if ((pin is not null && (image is null || !LocalStoryboardRenderArchive.IsCanonicalId(image.Id)
                 || !ChatCharacterReferencePolicy.IsDigest(digest)))
-            || target.CharacterStoryLifecycleParentId != image?.Id || target.CharacterReferenceDigest != digest)
+            || target.CharacterStoryLifecycleParentId != image?.Id || target.CharacterReferenceDigest != digest
+            || (expected is not null && !expected.Matches(owner, target, pin, image?.Id, digest)))
             return null;
 
         return new(owner, target, draft, pin, image?.Id, digest);
     }
 
-    internal string? BuildCurrentComicTextBrief(ChatMessage target, bool italian)
+    internal string? BuildCurrentComicTextBrief(ChatMessage target, ComicDiscussionMode selection,
+        bool italian, int? panelNumber)
     {
         lock (_persistGate)
         {
-            // Build from the current structured draft, never from an old bubble's rendered content.
-            if (CaptureComicDraft(target) is null) return null;
-            return target.ComicStory?.BuildTextBrief(italian);
+            // Revalidate the exact draft and reference after the preview, before copying.
+            if (CaptureComicDraft(target, selection) is null || target.ComicStory is not { } draft) return null;
+            return panelNumber is int number ? draft.BuildPanelTextBrief(number, italian) : draft.BuildTextBrief(italian);
         }
     }
 
