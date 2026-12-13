@@ -97,6 +97,7 @@ function Read-ReferenceSseEvidence([System.IO.TextReader]$Reader,
     [System.Diagnostics.Stopwatch]$Clock, [int]$TokenLimit, [int]$DeadlineSeconds, [string]$ExpectedModel = '') {
     $outcome = @{
         firstMs = $null; lastVisibleMs = $null; completionTokens = $null; reasoningTokens = $null
+        promptTokens = $null; promptUsageConflict = $false; canonicalPromptModelObserved = $false
         reasoningObserved = $false; finishReason = $null; usageConflict = $false; invalidStream = $false
         modelIdentityRequired = $ExpectedModel.Length -gt 0; matchingModelObserved = $false; modelIdentityConflict = $false
         text = [System.Text.StringBuilder]::new()
@@ -147,6 +148,7 @@ function Read-ReferenceSseEvidence([System.IO.TextReader]$Reader,
 
         $matchesModel = $false
         if ($outcome.modelIdentityRequired -and (Has-Property $chunk 'model')) {
+            if ($chunk.PSObject.Properties['model'].Name -cne 'model') { $outcome.promptUsageConflict = $true }
             if ($chunk.model -is [string] -and
                 [string]::Equals($chunk.model, $ExpectedModel, [StringComparison]::Ordinal)) {
                 $matchesModel = $true
@@ -221,10 +223,26 @@ function Read-ReferenceSseEvidence([System.IO.TextReader]$Reader,
                     -not [string]::IsNullOrWhiteSpace($choice.finish_reason)) -or
                 ((Has-Property $chunk 'usage') -and (Has-Property $chunk.usage 'completion_tokens')))) {
             $outcome.matchingModelObserved = $true
+            if ($chunk.PSObject.Properties['model'].Name -ceq 'model') { $outcome.canonicalPromptModelObserved = $true }
         }
 
         if (Has-Property $chunk 'usage') {
             $usage = $chunk.usage
+            # Input accounting is independent of later generated output. Accept only
+            # canonical provider usage; never reconstruct it from total/completion counts.
+            # Missing and canonical null usage placeholders are not observations.
+            $usageProperty = $chunk.PSObject.Properties['usage']
+            if ($usageProperty.Name -cne 'usage' -or ($null -ne $usage -and $usage -isnot [pscustomobject])) {
+                $outcome.promptUsageConflict = $true
+            } elseif (Has-Property $usage 'prompt_tokens') {
+                $promptProperty = $usage.PSObject.Properties['prompt_tokens']
+                $reportedPrompt = $promptProperty.Value
+                if ($promptProperty.Name -cne 'prompt_tokens' -or
+                    -not (Test-ExactStreamCounter $reportedPrompt) -or $reportedPrompt -lt 1 -or
+                    ($null -ne $outcome.promptTokens -and $outcome.promptTokens -ne $reportedPrompt)) {
+                    $outcome.promptUsageConflict = $true
+                } else { $outcome.promptTokens = [int]$reportedPrompt }
+            }
             if (Has-Property $usage 'completion_tokens') {
                 $reported = $usage.completion_tokens
                 if (-not (Test-ExactStreamCounter $reported) -or $reported -gt $TokenLimit -or
@@ -353,6 +371,11 @@ function Build-ReferenceSample([hashtable]$Evidence, [System.Diagnostics.Stopwat
         totalMs = [Math]::Round($clock.Elapsed.TotalMilliseconds, 2)
         ttftMs = [Math]::Round([double]$firstMs, 2)
         lastVisibleMs = [Math]::Round([double]$lastVisibleMs, 2)
+        # No prompt credit from a foreign, unidentified or invalid stream, or from
+        # an ambiguous prompt observation. Output-only diagnostics retain their own rules.
+        promptTokens = if ($evidence.modelIdentityRequired -and $evidence.canonicalPromptModelObserved -and
+            -not $evidence.modelIdentityConflict -and -not $evidence.invalidStream -and
+            -not $evidence.promptUsageConflict) { $evidence.promptTokens } else { $null }
         completionTokens = $completionTokens
         completionTokensPerSecondEndToEnd = if ($null -eq $completionTokens) { $null } else {
             [Math]::Round($completionTokens / [Math]::Max(.001, $clock.Elapsed.TotalSeconds), 2)
@@ -372,29 +395,37 @@ function Test-ExactStreamCounter([object]$Value) {
         $Value -ge 0 -and $Value -le [int]::MaxValue
 }
 
-function Measure-PairedCompletionWorkload([object[]]$Subject, [object[]]$Peer, [int]$Expected) {
+function Measure-PairedReportedWorkload([object[]]$Subject, [object[]]$Peer, [int]$Expected, [string]$Counter) {
     $notProven = @{ state = 'unconfirmed'; count = $null }
     if ($Expected -le 0 -or $null -eq $Subject -or $null -eq $Peer -or
         $Subject.Count -ne $Expected -or $Peer.Count -ne $Expected) { return $notProven }
 
     $byRound = [Collections.Generic.Dictionary[int, int]]::new()
     foreach ($sample in $Subject) {
-        if (-not (Has-Property $sample 'repetition') -or -not (Has-Property $sample 'completionTokens') -or
+        if (-not (Has-Property $sample 'repetition') -or -not (Has-Property $sample $Counter) -or
             -not (Test-ExactStreamCounter $sample.repetition) -or $sample.repetition -lt 1 -or $sample.repetition -gt $Expected -or
-            -not (Test-ExactStreamCounter $sample.completionTokens) -or $sample.completionTokens -lt 1 -or
-            -not $byRound.TryAdd([int]$sample.repetition, [int]$sample.completionTokens)) { return $notProven }
+            -not (Test-ExactStreamCounter $sample.$Counter) -or $sample.$Counter -lt 1 -or
+            -not $byRound.TryAdd([int]$sample.repetition, [int]$sample.$Counter)) { return $notProven }
     }
     $mismatches = 0
     foreach ($sample in $Peer) {
-        if (-not (Has-Property $sample 'repetition') -or -not (Has-Property $sample 'completionTokens') -or
+        if (-not (Has-Property $sample 'repetition') -or -not (Has-Property $sample $Counter) -or
             -not (Test-ExactStreamCounter $sample.repetition) -or
-            -not (Test-ExactStreamCounter $sample.completionTokens) -or $sample.completionTokens -lt 1) { return $notProven }
+            -not (Test-ExactStreamCounter $sample.$Counter) -or $sample.$Counter -lt 1) { return $notProven }
         $count = 0
         if (-not $byRound.Remove([int]$sample.repetition, [ref]$count)) { return $notProven }
-        if ($count -ne $sample.completionTokens) { $mismatches++ }
+        if ($count -ne $sample.$Counter) { $mismatches++ }
     }
     if ($byRound.Count -ne 0) { return $notProven }
     return @{ state = $(if ($mismatches -eq 0) { 'matched-token-count' } else { 'different-token-count' }); count = $mismatches }
+}
+
+function Measure-PairedCompletionWorkload([object[]]$Subject, [object[]]$Peer, [int]$Expected) {
+    return Measure-PairedReportedWorkload $Subject $Peer $Expected 'completionTokens'
+}
+
+function Measure-PairedPromptWorkload([object[]]$Subject, [object[]]$Peer, [int]$Expected) {
+    return Measure-PairedReportedWorkload $Subject $Peer $Expected 'promptTokens'
 }
 
 $parsed = @($Cases | ForEach-Object { Parse-Case $_ })
@@ -777,7 +808,7 @@ $report['speedAssertion'] = [ordered]@{
     subjectProvider = if ([string]::IsNullOrWhiteSpace($AssertProvider)) { $null } else { $AssertProvider }
     allowedRegressionPercent = $TolerancePercent
     requiredVisibleLatencyGainPercent = $MinimumVisibleLatencyGainPercent
-    visibleLatencyWinRule = 'Each paired round must have the same positive exact completion-token count. At least one paired median TTFT or median last-visible improvement must have a 95% bootstrap lower confidence bound at or above the required gain.'
+    visibleLatencyWinRule = 'Each paired round must have matching positive exact reported prompt and completion token counts. At least one paired median TTFT or median last-visible improvement must have a 95% bootstrap lower confidence bound at or above the required gain.'
     confidenceMethod = 'paired percentile bootstrap of median within-round relative improvement'
     bootstrapSamples = 4000
     result = if ([string]::IsNullOrWhiteSpace($AssertProvider)) { 'not-requested' } else { 'pending' }
@@ -916,12 +947,19 @@ if (-not [string]::IsNullOrWhiteSpace($AssertProvider)) {
                 continue
             }
             $workload = Measure-PairedCompletionWorkload $subject.runs $other.runs $Repetitions
-            if ($workload.state -ne 'matched-token-count') {
+            $promptWorkload = Measure-PairedPromptWorkload $subject.runs $other.runs $Repetitions
+            if ($workload.state -ne 'matched-token-count' -or $promptWorkload.state -ne 'matched-token-count') {
                 $report['speedAssertion'].speedAssertionEligible = $false
-                $speedGateFailures.Add("Output workload with ${name} is incomparable: paired completion-token counts are $($workload.state).")
+                if ($workload.state -ne 'matched-token-count') {
+                    $speedGateFailures.Add("Output workload with ${name} is incomparable: paired completion-token counts are $($workload.state).")
+                }
+                if ($promptWorkload.state -ne 'matched-token-count') {
+                    $speedGateFailures.Add("Input workload with ${name} is incomparable: paired prompt-token counts are $($promptWorkload.state).")
+                }
                 $speedComparisons.Add([ordered]@{
                     competitor = $name
                     pairedCompletionWorkload = $workload
+                    pairedPromptWorkload = $promptWorkload
                     subjectMinusCompetitorPercent = $null
                     pairedMedianLatencyImprovement = $null
                 })
@@ -977,6 +1015,7 @@ if (-not [string]::IsNullOrWhiteSpace($AssertProvider)) {
             $speedComparisons.Add([ordered]@{
                 competitor = $name
                 pairedCompletionWorkload = $workload
+                pairedPromptWorkload = $promptWorkload
                 subjectMinusCompetitorPercent = $deltas
                 pairedMedianLatencyImprovement = $pairedLatencyConfidence
             })
@@ -998,7 +1037,9 @@ $null = $md.AppendLine("Speed assertion: $($report.speedAssertion.result); maxim
 $null = $md.AppendLine("Visible-latency win rule: $($report.speedAssertion.visibleLatencyWinRule) The 20-round minimum is a floor, not a guarantee of statistical significance.")
 foreach ($comparison in $report.speedAssertion.comparisons) {
     $null = $md.AppendLine("Paired completion workload vs $($comparison.competitor): $($comparison.pairedCompletionWorkload.state).")
-    if ($comparison.pairedCompletionWorkload.state -ne 'matched-token-count') { continue }
+    $null = $md.AppendLine("Paired prompt workload vs $($comparison.competitor): $($comparison.pairedPromptWorkload.state). Reported counts do not prove equal tokens or identical effective prompts.")
+    if ($comparison.pairedCompletionWorkload.state -ne 'matched-token-count' -or
+        $comparison.pairedPromptWorkload.state -ne 'matched-token-count') { continue }
     $null = $md.AppendLine("Speed deltas vs $($comparison.competitor) (subject minus competitor, percent): $($comparison.subjectMinusCompetitorPercent | ConvertTo-Json -Compress).")
     $null = $md.AppendLine("Paired latency improvement confidence evidence: $($comparison.pairedMedianLatencyImprovement | ConvertTo-Json -Depth 5 -Compress).")
 }

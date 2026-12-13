@@ -6,8 +6,10 @@ $tokens = $null
 $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($script, [ref]$tokens, [ref]$errors)
 if ($errors.Count -ne 0) { throw 'Reference benchmark did not parse.' }
-foreach ($name in @('Has-Property', 'Test-ExactStreamCounter', 'Measure-PairedCompletionWorkload', 'Assert-ParityJsonUniqueProperties',
-                    'Assert-UnambiguousParityJson', 'Read-ReferenceSseEvidence', 'Build-ReferenceSample', 'Get-CompletePairedLatencyImprovements')) {
+foreach ($name in @('Has-Property', 'Test-ExactStreamCounter', 'Measure-PairedReportedWorkload',
+                    'Measure-PairedCompletionWorkload', 'Measure-PairedPromptWorkload', 'Assert-ParityJsonUniqueProperties',
+                    'Assert-UnambiguousParityJson', 'Read-ReferenceSseEvidence', 'Build-ReferenceSample', 'Get-CompletePairedLatencyImprovements',
+                    'Percentile', 'Get-MedianBootstrapConfidenceInterval', 'Test-MinimumVisibleLatencyGain')) {
     $definition = $ast.Find({ param($node)
         $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq $name
     }, $false)
@@ -131,10 +133,64 @@ foreach ($entry in $identityCases.GetEnumerator()) {
         $sample.inconclusiveReason -like 'provider response*') $entry.Key
 }
 
+# Input usage is verified independently of exact output rates. All frames are
+# in-memory and the only admitted model is the exact fixture request ID.
+$promptUsage = $usage.Replace('"completion_tokens":9', '"prompt_tokens":31,"completion_tokens":9')
+$promptOnly = 'data: {"choices":[],"usage":{"prompt_tokens":31}}' + "`n`n"
+foreach ($reply in @(
+    ($exactVisible + $stop + $promptUsage),
+    ($promptOnly + $exactVisible + $later + $stop + $usage),
+    ($exactVisible + $promptOnly + $stop + $promptUsage)
+)) {
+    $sample = Build-ReferenceSample (Observe ($reply + $done) 'fixture-exact') ([System.Diagnostics.Stopwatch]::StartNew())
+    Assert-Case ($sample.promptTokens -eq 31 -and $sample.comparable -and
+        $sample.exactTokensPerSecond -gt 0) 'consistent exact input count survives later visible output and keeps exact output diagnostics'
+}
+
+$unknownInput = [ordered]@{
+    'no prompt counter' = $usage
+    'total is not a fallback for prompt' = $usage.Replace('"completion_tokens":9', '"total_tokens":40,"completion_tokens":9')
+    'case alias is not a canonical prompt counter' = $promptUsage.Replace('prompt_tokens', 'Prompt_Tokens')
+    'usage field alias is not canonical' = $promptUsage.Replace('"usage"', '"Usage"')
+    'null present counter is not absent usage' = $promptUsage.Replace('"prompt_tokens":31', '"prompt_tokens":null')
+    'numeric-looking text is not exact input' = $promptUsage.Replace(':31', ':"31"')
+    'decimal is not an integer counter' = $promptUsage.Replace(':31', ':31.0')
+    'boolean is not a count' = $promptUsage.Replace(':31', ':true')
+    'zero prompt is not a positive observation' = $promptUsage.Replace(':31', ':0')
+    'negative prompt is not admissible' = $promptUsage.Replace(':31', ':-1')
+    'overflow prompt is not admissible' = $promptUsage.Replace(':31', ':2147483648')
+    'conflicting prompt remains unconfirmed even with a later matching report' =
+        $promptOnly + $promptUsage.Replace(':31', ':32') + $promptUsage
+    'custom event does not supply input accounting' = "event: custom`n" + $promptOnly + $usage
+    'null usage placeholder cannot supply input accounting' = 'data: {"usage":null}' + "`n`n" + $usage
+}
+foreach ($entry in $unknownInput.GetEnumerator()) {
+    $sample = Build-ReferenceSample (Observe ($exactVisible + $stop + $entry.Value + $done) 'fixture-exact') ([System.Diagnostics.Stopwatch]::StartNew())
+    Assert-Case ($null -eq $sample.promptTokens -and $sample.comparable -and
+        $sample.exactTokensPerSecond -gt 0 -and $sample.output -ceq 'sample') $entry.Key
+}
+$aliasModelSample = Build-ReferenceSample (Observe (
+    $exactVisible.Replace('"model"', '"Model"') + $stop + $promptUsage + $done) 'fixture-exact') ([System.Diagnostics.Stopwatch]::StartNew())
+Assert-Case ($null -eq $aliasModelSample.promptTokens -and $aliasModelSample.comparable -and
+    $aliasModelSample.exactTokensPerSecond -gt 0) 'model property alias does not grant prompt credit or change legacy output diagnostics'
+
+$malformedInput = [ordered]@{
+    'foreign model cannot certify its prompt count' = $exactVisible + $stop +
+        $promptUsage.Replace('"choices"', '"model":"other-model","choices"')
+    'unidentified completion cannot certify prompt usage' = $visible + $stop + $promptUsage
+    'ambiguous repeated prompt property cannot certify usage' = $exactVisible + $stop +
+        $promptUsage.Replace('"prompt_tokens":31', '"prompt_tokens":31,"Prompt_Tokens":31')
+}
+foreach ($entry in $malformedInput.GetEnumerator()) {
+    $sample = Build-ReferenceSample (Observe ($entry.Value + $done) 'fixture-exact') ([System.Diagnostics.Stopwatch]::StartNew())
+    Assert-Case ($null -eq $sample.promptTokens -and -not $sample.comparable -and
+        $sample.output -ceq 'sample') $entry.Key
+}
+
 # Exact token counts are one workload gate, not evidence that the answers were identical.
 function Make-LatencyRounds {
     for ($i = 1; $i -le 20; $i++) {
-        [pscustomobject]@{ repetition = $i; completionTokens = 20 + $i }
+        [pscustomobject]@{ repetition = $i; completionTokens = 20 + $i; promptTokens = 80 + $i }
     }
 }
 $subject = @(Make-LatencyRounds)
@@ -158,12 +214,37 @@ foreach ($invalid in @($null, '21', 0, 21.0)) {
     $peer[0].completionTokens = $invalid
     Assert-Case ((Measure-PairedCompletionWorkload $subject $peer 20).state -ceq 'unconfirmed') 'absent or non-positive exact token count is not matched'
 }
+$peer = @(Make-LatencyRounds | Sort-Object repetition -Descending)
+$r = Measure-PairedPromptWorkload $subject $peer 20
+Assert-Case ($r.state -ceq 'matched-token-count' -and $r.count -eq 0) 'compare exact input by unique round independently of ordering'
+$peer = @(Make-LatencyRounds)
+$peer[0].promptTokens, $peer[1].promptTokens = $peer[1].promptTokens, $peer[0].promptTokens
+$r = Measure-PairedPromptWorkload $subject $peer 20
+Assert-Case ($r.state -ceq 'different-token-count' -and $r.count -eq 2 -and
+    (Measure-PairedCompletionWorkload $subject $peer 20).state -ceq 'matched-token-count') 'identical output and aggregate input cannot hide per-round input mismatches'
+foreach ($invalid in @($null, '81', 0, 81.0)) {
+    $peer = @(Make-LatencyRounds)
+    $peer[0].promptTokens = $invalid
+    Assert-Case ((Measure-PairedPromptWorkload $subject $peer 20).state -ceq 'unconfirmed') 'unknown or nonpositive input is not matched'
+}
+$peer = @(Make-LatencyRounds)
+$peer[0].repetition = 2
+Assert-Case ((Measure-PairedPromptWorkload $subject $peer 20).state -ceq 'unconfirmed') 'duplicate input round cannot stand in for the missing one'
+Assert-Case ((Measure-PairedPromptWorkload $subject $peer[1..19] 20).state -ceq 'unconfirmed') 'incomplete input cohort never qualifies'
+
 $source = $ast.Extent.Text
 $resolvedPair = $source.IndexOf('$workload = Measure-PairedCompletionWorkload', [StringComparison]::Ordinal)
 $comparison = $source.IndexOf('$metrics = @(', [Math]::Max(0, $resolvedPair), [StringComparison]::Ordinal)
 $reject = $source.IndexOf('$speedGateFailures.Add("Output workload', [Math]::Max(0, $resolvedPair), [StringComparison]::Ordinal)
 Assert-Case ($resolvedPair -ge 0 -and $reject -gt $resolvedPair -and $comparison -gt $reject -and
     $source.Substring($reject, $comparison - $reject).Contains('continue')) 'incomparable rounds never reach the performance assertion'
+
+$resolvedPromptPair = $source.IndexOf('$promptWorkload = Measure-PairedPromptWorkload', [StringComparison]::Ordinal)
+$rejectPrompt = $source.IndexOf('$speedGateFailures.Add("Input workload', [StringComparison]::Ordinal)
+$confidence = $source.IndexOf('$pairedImprovements = Get-CompletePairedLatencyImprovements', [StringComparison]::Ordinal)
+Assert-Case ($resolvedPromptPair -gt $resolvedPair -and $rejectPrompt -gt $resolvedPromptPair -and
+    $comparison -gt $rejectPrompt -and $confidence -gt $comparison -and
+    $source.Substring($rejectPrompt, $comparison - $rejectPrompt).Contains('continue')) 'input mismatch or absence blocks both performance and confidence assertions'
 
 
 # Twenty favorable rounds must not hide a discarded bad twenty-first round.
@@ -183,3 +264,57 @@ $subjectRuns[20].repetition = 20
 Assert-Case ($null -eq (Get-CompletePairedLatencyImprovements $subjectRuns $peerRuns 21 'ttftMs')) 'duplicate identity cannot substitute for a missing round'
 $subjectRuns[20].repetition = 21
 Assert-Case ($null -eq (Get-CompletePairedLatencyImprovements $subjectRuns $peerRuns[1..20] 21 'ttftMs')) 'missing round cannot be omitted from confidence'
+
+# Run the actual isolated assertion branch against in-memory samples, not the
+# benchmark entrypoint. No test stub for the confidence computation.
+$assertionBranches = @($ast.FindAll({ param($node)
+    $node -is [System.Management.Automation.Language.IfStatementAst] -and
+    $node.Clauses[0].Item1.Extent.Text -ceq '-not [string]::IsNullOrWhiteSpace($AssertProvider)' -and
+    $node.Extent.Text.Contains('$speedComparisons.Add(')
+}, $false))
+if ($assertionBranches.Count -ne 1) { throw 'Expected the one reference speed assertion branch.' }
+$assertionBranch = [scriptblock]::Create($assertionBranches[0].Extent.Text)
+
+function Invoke-SyntheticSpeedAssertion([object]$PeerPrompt) {
+    $AssertProvider = 'subject'
+    $TolerancePercent = 0.0
+    $MinimumVisibleLatencyGainPercent = 10.0
+    $Repetitions = 20
+    $speedGateFailures = [Collections.Generic.List[string]]::new()
+    $speedComparisons = [Collections.Generic.List[object]]::new()
+    $parityEvidence = @{ speedAssertionEligible = $true; postRunIntegrityVerified = $true }
+    $report = [ordered]@{
+        speedAssertion = [ordered]@{ speedAssertionEligible = $true }
+        providers = [ordered]@{}
+    }
+    foreach ($name in @('subject', 'peer')) {
+        $latency = if ($name -ceq 'subject') { 50.0 } else { 100.0 }
+        $runs = @(1..20 | ForEach-Object {
+            $prompt = if ($name -ceq 'peer' -and $_ -eq 1) { $PeerPrompt } else { 81 }
+            [pscustomobject]@{
+                repetition = $_; ttftMs = $latency; lastVisibleMs = $latency
+                promptTokens = $prompt; completionTokens = 20
+            }
+        })
+        $report.providers[$name] = [ordered]@{
+            reachable = $true; allRunsComparable = $true; runs = $runs
+            medianTtftMs = $latency; p95TtftMs = $latency
+            medianLastVisibleMs = $latency; p95LastVisibleMs = $latency
+            medianDecodeTokensPerSecond = 50.0
+        }
+    }
+    & $assertionBranch
+    return $report
+}
+
+$valid = Invoke-SyntheticSpeedAssertion 81
+Assert-Case ($valid.speedAssertion.result -ceq 'pass' -and
+    $valid.speedAssertion.comparisons[0].pairedMedianLatencyImprovement.ttftMs.pairedSamples -eq 20) 'matching input and output allow the real paired confidence calculation'
+foreach ($inputCase in @(@{ Count = 82; Status = 'different-token-count' }, @{ Count = $null; Status = 'unconfirmed' })) {
+    $blocked = Invoke-SyntheticSpeedAssertion $inputCase.Count
+    $pair = $blocked.speedAssertion.comparisons[0]
+    Assert-Case ($blocked.speedAssertion.result -ceq 'fail' -and -not $blocked.speedAssertion.speedAssertionEligible -and
+        $pair.pairedPromptWorkload.state -ceq $inputCase.Status -and $pair.pairedCompletionWorkload.state -ceq 'matched-token-count' -and
+        $null -eq $pair.pairedMedianLatencyImprovement -and $blocked.providers.subject.runs[0].ttftMs -eq 50.0 -and
+        $blocked.providers.subject.medianDecodeTokensPerSecond -eq 50.0) 'input gap blocks real winner while retaining timing and output-rate diagnostics'
+}

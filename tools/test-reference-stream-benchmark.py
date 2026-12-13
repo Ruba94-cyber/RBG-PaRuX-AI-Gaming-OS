@@ -101,7 +101,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.event({'choices': [], 'usage': {'completion_tokens': 11 if self.mode == 'usage_conflict' else 10,
                     'completion_tokens_details': {'reasoning_tokens': 0}}})
             self.event({'choices': [{'delta': {}, 'finish_reason': 'stop'}], 'usage': {
-                'completion_tokens': completion, 'completion_tokens_details': {'reasoning_tokens': reasoning}}})
+                'prompt_tokens': 31, 'completion_tokens': completion, 'completion_tokens_details': {'reasoning_tokens': reasoning}}})
             self.wfile.write(b'data: [DONE]\n\n')
             self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError):
@@ -347,6 +347,7 @@ try:
                 assert 'cannot independently prove' in report['parityEvidence']['scope'], report
                 assert report['speedAssertion']['result'] == 'pass', report['speedAssertion']
                 assert report['speedAssertion']['comparisons'], report['speedAssertion']
+                assert report['speedAssertion']['comparisons'][0]['pairedPromptWorkload']['state'] == 'matched-token-count'
                 for metric in ('ttftMs', 'lastVisibleMs'):
                     evidence = report['speedAssertion']['comparisons'][0]['pairedMedianLatencyImprovement'][metric]
                     assert evidence['pairedSamples'] == 20 and evidence['bootstrapSamples'] == 4000, evidence
