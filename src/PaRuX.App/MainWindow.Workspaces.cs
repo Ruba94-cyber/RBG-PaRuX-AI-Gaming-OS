@@ -192,13 +192,9 @@ namespace PaRuX
             NavView.IsBackButtonVisible = NavigationViewBackButtonVisible.Visible;
 
             ShowStudioWorkspace(StudioWorkspace.ModelHub);
-            if (string.IsNullOrWhiteSpace(repoId))
-            {
-                if (CorporateMode.IsActive) ModelHubPage.OnShown();
-                else ModelHubPage.OnShownBrowsingChatModels();
-            }
-            else
-                ModelHubPage.OnShownSearching(repoId, OnboardingPage.SuggestedQuantHintForHandoff);
+            if (CorporateMode.IsActive) ModelHubPage.OnShownCorporateLocalModels();
+            else if (string.IsNullOrWhiteSpace(repoId)) ModelHubPage.OnShownBrowsingChatModels();
+            else ModelHubPage.OnShownSearching(repoId, OnboardingPage.SuggestedQuantHintForHandoff);
             GuidedTourDecision tourDecision = GuidedTourTriggerPolicy.EvaluateHandoff(
                 SettingsStore.Current.Data.GuidedTourCompleted,
                 "ModelHub");

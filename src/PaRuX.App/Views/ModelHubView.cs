@@ -258,6 +258,15 @@ namespace PaRuX.Views
             await RefreshAllAsync();
         }
 
+        /// <summary>First-run recovery for Corporate: land on the local import card,
+        /// not a previous search or the separately authorized download tab.</summary>
+        internal void OnShownCorporateLocalModels()
+        {
+            InvalidatePendingSearch();
+            ShowHubTab(ModelHubTab.Start);
+            OnShown();
+        }
+
         /// <summary>Opens the neutral first-run browse route without retaining an earlier search.</summary>
         public async void OnShownBrowsingChatModels()
         {

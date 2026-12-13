@@ -13,6 +13,9 @@ namespace PaRuX.Services
         public const string CorporateRuntimeMissingNextAction =
             "The CPU engine is part of the Corporate package and is missing from this copy. Extract the package again, or ask IT for a complete copy; nothing is downloaded or installed.";
 
+        public const string CorporateModelMissingNextAction =
+            "Use Choose or import another model to open Model Hub > Start. Choose a local Chat model or import a GGUF file from this PC, then return to verify local Chat.";
+
         private static readonly Dictionary<string, string> Exact = new(StringComparer.Ordinal)
         {
             ["Runtime and model setup not yet evaluated."] = "Configurazione del motore e del modello non ancora valutata.",
@@ -25,6 +28,10 @@ namespace PaRuX.Services
                 "Il programma di installazione di PaRuX include il motore Vulkan: in Componenti scegli \"Installa con PaRuX\" o \"Individua esistente\" per llama.cpp.",
             [CorporateRuntimeMissingNextAction] =
                 "Il motore CPU fa parte del pacchetto Corporate ed è assente da questa copia. Estrai di nuovo il pacchetto o chiedi all'IT una copia completa; non viene scaricato né installato nulla.",
+            [CorporateModelMissingNextAction] =
+                "Usa Scegli o importa un altro modello per aprire Centro modelli > Inizio. Scegli un modello locale per Chat o importa un file GGUF da questo PC, poi torna per verificare la Chat locale.",
+            ["A local model is available, but chat readiness requires a verified chat answer."] =
+                "È disponibile un modello locale, ma la chat è pronta solo dopo una risposta verificata.",
             ["Chat answer has not been verified."] = "La risposta della chat non è stata verificata.",
             ["Setup is incomplete; unproven readiness accepted by user."] = "Configurazione incompleta: prontezza non dimostrata, accettata dall'utente.",
             ["No chat model is installed or loaded."] = "Nessun modello di chat è installato o caricato.",

@@ -965,7 +965,14 @@ namespace PaRuX.Views
             _unprovenWarningShown = false;
             _verifyLocalChatCts?.Cancel();
             _stateMachine.ReturnFromModelHub();
-            if (expandManualSetup && !PaRuX.Contracts.CorporateMode.IsActive && ManualSetupExpander != null)
+            if (PaRuX.Contracts.CorporateMode.IsActive)
+            {
+                // Return to the same local-only check used when Corporate setup
+                // opens. Do not re-enter the regular component/model-advice flow.
+                await RefreshReadyCheckAsync();
+                return;
+            }
+            if (expandManualSetup && ManualSetupExpander != null)
                 ManualSetupExpander.IsExpanded = true;
             await RefreshComponentsAsync();
             await RefreshFirstModelAdviceAsync();

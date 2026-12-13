@@ -404,7 +404,7 @@ namespace PaRuX.Services
 
             if (!evidence.RuntimeHealthy && !hasTextRuntime)
             {
-                if (textRuntimeSkipped)
+                if (!CorporateEdition && textRuntimeSkipped)
                 {
                     CurrentReadiness = ReadinessAssessment.NotReady(
                         OnboardingStep.Components,
@@ -428,7 +428,8 @@ namespace PaRuX.Services
                 CurrentReadiness = ReadinessAssessment.NotReady(
                     OnboardingStep.FirstModel,
                     "No chat model is installed or loaded.",
-                    "Select a recommended model and download it in Model Hub.");
+                    CorporateEdition ? OnboardingReadinessText.CorporateModelMissingNextAction :
+                        "Select a recommended model and download it in Model Hub.");
                 return CurrentReadiness;
             }
 
@@ -450,7 +451,9 @@ namespace PaRuX.Services
             {
                 CurrentReadiness = ReadinessAssessment.NotReady(
                     OnboardingStep.ReadyCheck,
-                    "Model is downloaded on disk, but chat readiness requires a verified chat answer.",
+                    CorporateEdition
+                        ? "A local model is available, but chat readiness requires a verified chat answer."
+                        : "Model is downloaded on disk, but chat readiness requires a verified chat answer.",
                     "Verify chat produces an answer before completing onboarding.");
                 return CurrentReadiness;
             }
@@ -484,7 +487,7 @@ namespace PaRuX.Services
 
             if (!hasTextRuntime)
             {
-                if (textRuntimeSkipped)
+                if (!CorporateEdition && textRuntimeSkipped)
                 {
                     list.Add("PaRuX text runtime was skipped, and no external provider is verified.");
                 }

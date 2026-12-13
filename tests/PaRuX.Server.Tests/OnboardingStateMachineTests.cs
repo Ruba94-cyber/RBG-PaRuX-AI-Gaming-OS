@@ -8,6 +8,66 @@ namespace PaRuX.Server.Tests
     public sealed class OnboardingStateMachineTests
     {
         [Fact]
+        public void Corporate_missing_model_guides_local_import_and_retry_not_download()
+        {
+            var sm = new OnboardingStateMachine { CorporateEdition = true };
+            var result = sm.EvaluateReadiness(new ChatReadinessEvidence { RuntimeHealthy = true });
+            Assert.False(result.IsReady);
+            Assert.Equal(OnboardingReadinessText.CorporateModelMissingNextAction, result.NextAction);
+            string italian = OnboardingReadinessText.Localize(result.NextAction, true);
+            Assert.Contains("importa un file GGUF", italian);
+            Assert.Contains("verificare la Chat locale", italian);
+            Assert.DoesNotContain("download", result.NextAction!, StringComparison.OrdinalIgnoreCase);
+        }
+
+        [Fact]
+        public void Corporate_missing_runtime_does_not_offer_an_external_provider_even_if_skipped()
+        {
+            var sm = new OnboardingStateMachine { CorporateEdition = true };
+            sm.SetComponents([new() { Id = "llama-server-cpu", Skipped = true }]);
+            var result = sm.EvaluateReadiness(new ChatReadinessEvidence());
+            Assert.False(result.IsReady);
+            Assert.Equal(OnboardingReadinessText.CorporateRuntimeMissingNextAction, result.NextAction);
+        }
+
+        [Fact]
+        public void Corporate_local_model_remains_unverified_without_a_chat_answer()
+        {
+            var sm = new OnboardingStateMachine { CorporateEdition = true };
+            var result = sm.EvaluateReadiness(new ChatReadinessEvidence
+            {
+                RuntimeHealthy = true, ModelAvailable = true, ProbeSucceeded = true
+            });
+            Assert.False(result.IsReady);
+            Assert.Contains("A local model is available", result.FailureReason);
+            Assert.Contains("modello locale", OnboardingReadinessText.Localize(result.FailureReason, true));
+            Assert.False(sm.CanComplete());
+        }
+
+        [Fact]
+        public void Corporate_import_handoff_opens_existing_start_card_and_returns_via_only_local_readiness()
+        {
+            const string app = "src/PaRuX.App";
+            DirectoryInfo? root = new(AppContext.BaseDirectory);
+            while (root is not null && !File.Exists(Path.Combine(root.FullName, app, "MainWindow.Workspaces.cs"))) root = root.Parent;
+            Assert.NotNull(root);
+            string shell = File.ReadAllText(Path.Combine(root.FullName, app, "MainWindow.Workspaces.cs"));
+            string hub = File.ReadAllText(Path.Combine(root.FullName, app, "Views", "ModelHubView.cs"));
+            string setup = File.ReadAllText(Path.Combine(root.FullName, app, "Views", "OnboardingView.xaml.cs"));
+            Assert.Contains("if (CorporateMode.IsActive) ModelHubPage.OnShownCorporateLocalModels();", shell);
+            string start = hub[hub.IndexOf("internal void OnShownCorporateLocalModels()", StringComparison.Ordinal)
+                ..hub.IndexOf("public async void OnShownBrowsingChatModels()", StringComparison.Ordinal)];
+            Assert.Contains("ShowHubTab(ModelHubTab.Start);", start);
+            Assert.DoesNotContain("SearchAsync(", start);
+            string returning = setup[setup.IndexOf("public async void OnReturnedFromModelHub(", StringComparison.Ordinal)
+                ..setup.IndexOf("private static string OwnershipLabel(", StringComparison.Ordinal)];
+            int check = returning.IndexOf("await RefreshReadyCheckAsync();", StringComparison.Ordinal);
+            int earlyReturn = returning.IndexOf("return;", StringComparison.Ordinal);
+            int generalAdvice = returning.IndexOf("await RefreshFirstModelAdviceAsync();", StringComparison.Ordinal);
+            Assert.True(check > 0 && earlyReturn > check && generalAdvice > earlyReturn);
+        }
+
+        [Fact]
         public void InitialState_StartsAtRuntimeLocation_NotReadyAndNotCompleted()
         {
             var sm = new OnboardingStateMachine();
