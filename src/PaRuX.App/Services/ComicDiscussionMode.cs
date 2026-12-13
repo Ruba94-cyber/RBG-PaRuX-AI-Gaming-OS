@@ -82,23 +82,10 @@ internal static class ComicPreviousDraft
             || prior is null || prior.MessageId != previousId
             || prior.CharacterStoryLifecycleParentId != current.CharacterStoryLifecycleParentId
             || prior.CharacterReferenceDigest != current.CharacterReferenceDigest
-            || prior.ComicStory is not { } previous || !ComicDraftRevisionShape.Matches(previous, currentDraft)
-            || !CanRestoreChange(previous, currentDraft))
+            || prior.ComicStory is not { } previous || !ComicDraftRevisionShape.Matches(previous, currentDraft))
             return null;
 
         return previous with { Panels = previous.Panels.ToArray() };
-    }
-
-    private static bool CanRestoreChange(ComicStoryDraft previous, ComicStoryDraft current)
-    {
-        bool titleChanged = previous.Title != current.Title;
-        bool continuityChanged = previous.Continuity != current.Continuity;
-        bool contentChanged = previous.Narrative != current.Narrative || !previous.Panels.SequenceEqual(current.Panels);
-        if (!titleChanged && !continuityChanged) return contentChanged;
-
-        // A metadata-only edit can be reversed through its exact stored parent.
-        // Mixing metadata and other fields does not match the shipped edit operations.
-        return !contentChanged && titleChanged != continuityChanged;
     }
 
     private static bool IsOwnedDraft(Conversation owner, ChatMessage candidate) =>
@@ -111,13 +98,38 @@ internal static class ComicDraftRevisionShape
     internal static bool Matches(ComicStoryDraft former, ComicStoryDraft latter)
     {
         if (!former.IsValid(former.Panels?.Length ?? 0) || !latter.IsValid(latter.Panels?.Length ?? 0)) return false;
-        int difference = former.Panels!.Length - latter.Panels!.Length;
-        if (difference == 0) return true;
-        if (Math.Abs(difference) != 1 || former.Title != latter.Title || former.Narrative != latter.Narrative
-            || former.Continuity != latter.Continuity) return false;
-        ComicStoryDraft longer = difference == 1 ? former : latter, shorter = difference == 1 ? latter : former;
-        // A count change is only an exact single deletion or the inverse when restoring the prior draft.
-        return Enumerable.Range(1, longer.Panels.Length).Any(number =>
-            longer.RemovePanel(number) is { } reduced && reduced.Panels.SequenceEqual(shorter.Panels));
+        var before = former.Panels!;
+        var after = latter.Panels!;
+        int storyFieldsChanged = (former.Title != latter.Title ? 1 : 0)
+            + (former.Continuity != latter.Continuity ? 1 : 0)
+            + (former.Narrative != latter.Narrative ? 1 : 0);
+        // Each stored story-text operation writes one field and leaves all panels alone.
+        if (storyFieldsChanged != 0) return storyFieldsChanged == 1 && before.SequenceEqual(after);
+
+        int difference = before.Length - after.Length;
+        if (difference != 0)
+        {
+            if (Math.Abs(difference) != 1) return false;
+            ComicStoryDraft longer = difference == 1 ? former : latter, shorter = difference == 1 ? latter : former;
+            // Accept both a single insertion/removal and its inverse when restoring.
+            return Enumerable.Range(1, longer.Panels.Length).Any(number =>
+                longer.RemovePanel(number) is { } reduced && reduced.Panels.SequenceEqual(shorter.Panels));
+        }
+
+        int[] changed = Enumerable.Range(0, before.Length).Where(i => before[i] != after[i]).ToArray();
+        if (changed.Length <= 1) return changed.Length == 1; // One caption, one prompt, or both in the same panel.
+        if (changed.Length == 2)
+        {
+            int first = changed[0] + 1, second = changed[1] + 1;
+            if (former.SwapPanels(first, second)?.Panels.SequenceEqual(after) == true
+                || former.SwapPanelImagePrompts(first, second)?.Panels.SequenceEqual(after) == true)
+                return true;
+        }
+
+        // Every image prompt is distinct. A single move changes a contiguous run whose endpoints
+        // are exactly the moving panel's old and new positions. Do not accept arbitrary permutations.
+        int left = changed[0] + 1, right = changed[^1] + 1;
+        return former.MovePanel(left, right)?.Panels.SequenceEqual(after) == true
+            || former.MovePanel(right, left)?.Panels.SequenceEqual(after) == true;
     }
 }

@@ -385,6 +385,108 @@ public sealed class ComicDiscussionModeTests
         Assert.DoesNotContain("RequestComicStoryAsync", source[start..end]);
     }
 
+    [Theory]
+    [InlineData("title")]
+    [InlineData("continuity")]
+    [InlineData("narrative")]
+    [InlineData("ending")]
+    [InlineData("caption")]
+    [InlineData("prompt")]
+    [InlineData("both")]
+    [InlineData("copy-caption")]
+    [InlineData("move-up")]
+    [InlineData("move-down")]
+    [InlineData("swap")]
+    [InlineData("swap-prompts")]
+    [InlineData("insert")]
+    [InlineData("append")]
+    [InlineData("remove")]
+    public void Reopened_history_can_restore_every_supported_text_revision_and_its_inverse(string operation)
+    {
+        ComicStoryDraft before = FourPanels();
+        var after = operation switch
+        {
+            "title" => before.RenameTitle("A new title"),
+            "continuity" => before.ReplaceContinuity("A red lamp."),
+            "narrative" => before.RewriteNarrative("The dock is empty."),
+            "ending" => before.RewriteEnding("The light goes dark."),
+            "caption" => before.EditPanel(1, ComicPanelField.Caption, "A new caption."),
+            "prompt" => before.EditPanel(1, ComicPanelField.ImagePrompt, "A new view."),
+            "both" => before.EditPanelText(1, "A new caption.", "A new view."),
+            "copy-caption" => before.CopyPanelCaption(1, 3),
+            "move-up" => before.MovePanel(4, 1),
+            "move-down" => before.MovePanel(1, 4),
+            "swap" => before.SwapPanels(1, 4),
+            "swap-prompts" => before.SwapPanelImagePrompts(1, 4),
+            "insert" => before.InsertPanelBefore(2, "A new caption.", "A new view."),
+            "append" => before.AppendPanel("A new caption.", "A new view."),
+            "remove" => before.RemovePanel(2),
+            _ => throw new ArgumentOutOfRangeException(nameof(operation))
+        };
+        Assert.NotNull(after);
+        foreach (var (original, revised) in new[] { (before, after), (after, before) })
+        {
+            var owner = ReopenHistory(original, revised);
+            ChatMessage priorMessage = owner.Messages[0], revision = owner.Messages[^1];
+            var prior = priorMessage.ComicStory!;
+            var restored = Assert.IsType<ComicStoryDraft>(ComicPreviousDraft.Resolve(owner, revision));
+            Assert.Equal(original.Title, restored.Title);
+            Assert.Equal(original.Continuity, restored.Continuity);
+            Assert.Equal(original.Narrative, restored.Narrative);
+            Assert.Equal(original.Panels, restored.Panels);
+            Assert.NotSame(prior.Panels, restored.Panels);
+            var active = new ComicDiscussionMode(owner, priorMessage, prior, null, null, null);
+            var rebound = Assert.IsType<ComicDiscussionMode>(active.RebindAfterSavedRevision(owner, revision, null, null, null));
+            Assert.True(rebound.Matches(owner, revision, null, null, null));
+        }
+    }
+
+    [Theory]
+    [InlineData("mixed-narrative")]
+    [InlineData("mixed-title")]
+    [InlineData("multiple-panels")]
+    [InlineData("multiple-story-fields")]
+    [InlineData("double-swap")]
+    [InlineData("double-prompt-swap")]
+    [InlineData("add-and-edit")]
+    [InlineData("no-change")]
+    public void Reopened_history_refuses_structurally_valid_impossible_edits(string operation)
+    {
+        ComicStoryDraft before = FourPanels();
+        var after = operation switch
+        {
+            "mixed-narrative" => before.RewriteNarrative("The dock is empty.")!.EditPanelText(1, "New caption.", "New view."),
+            "mixed-title" => before.RenameTitle("A new title")!.EditPanelText(1, "New caption.", "New view."),
+            "multiple-panels" => before.EditPanelText(1, "New caption.", "New view.")!.EditPanel(3, ComicPanelField.Caption, "Other caption."),
+            "multiple-story-fields" => before.RenameTitle("A new title")!.ReplaceContinuity("A red lamp."),
+            "double-swap" => before.SwapPanels(1, 2)!.SwapPanels(3, 4),
+            "double-prompt-swap" => before.SwapPanelImagePrompts(1, 2)!.SwapPanelImagePrompts(3, 4),
+            "add-and-edit" => before.AppendPanel("Added caption.", "Added view.")!.EditPanelText(1, "New caption.", "New view."),
+            "no-change" => before,
+            _ => throw new ArgumentOutOfRangeException(nameof(operation))
+        };
+        Assert.NotNull(after);
+        Assert.True(after.IsValid(after.Panels.Length));
+        var owner = ReopenHistory(before, after);
+        ChatMessage prior = owner.Messages[0], revision = owner.Messages[^1];
+        Assert.Null(ComicPreviousDraft.Resolve(owner, revision));
+        var liveDiscussion = new ComicDiscussionMode(owner, prior, prior.ComicStory!, null, null, null);
+        Assert.Null(liveDiscussion.RebindAfterSavedRevision(owner, revision, null, null, null));
+    }
+
+    private static Conversation ReopenHistory(ComicStoryDraft prior, ComicStoryDraft revision)
+    {
+        var (owner, previous, current) = RevisionPair();
+        previous.ComicStory = prior;
+        current.ComicStory = revision;
+        return JsonSerializer.Deserialize<Conversation>(JsonSerializer.Serialize(owner))!;
+    }
+
+    private static ComicStoryDraft FourPanels() => Draft()
+        .AppendPanel("Harbor caption.", "Harbor view.")!
+        .AppendPanel("Evening caption.", "Evening view.")!
+        .AppendPanel("Night caption.", "Night view.")!;
+
     private static (Conversation Owner, ChatMessage Prior, ChatMessage Current) RevisionPair()
     {
         var owner = new Conversation();
