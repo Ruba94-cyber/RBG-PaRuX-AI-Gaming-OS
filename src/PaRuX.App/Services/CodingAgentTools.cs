@@ -753,21 +753,35 @@ namespace PaRuX.Services
         /// textconv helper or an external diff program, so both are disabled for every agent diff.
         /// </summary>
         public static Task<(int ExitCode, string Output)> RunGitDiffAsync(
-            string workingDirectory, CancellationToken ct, params string[] pathArguments)
+            string workingDirectory, CancellationToken ct, params string[] pathArguments) =>
+            RunGitDiffCoreAsync(workingDirectory, ct, exactReview: false, pathArguments);
+
+        internal static Task<(int ExitCode, string Output)> RunGitReviewDiffAsync(
+            string workingDirectory, CancellationToken ct, params string[] pathArguments) =>
+            RunGitDiffCoreAsync(workingDirectory, ct, exactReview: true, pathArguments);
+
+        private static Task<(int ExitCode, string Output)> RunGitDiffCoreAsync(
+            string workingDirectory, CancellationToken ct, bool exactReview, string[] pathArguments)
         {
             string[] arguments = new string[3 + pathArguments.Length];
             arguments[0] = "diff";
             arguments[1] = "--no-ext-diff";
             arguments[2] = "--no-textconv";
             pathArguments.CopyTo(arguments, 3);
-            return RunGitAsync(workingDirectory, ct, arguments);
+            return exactReview
+                ? RunGitAsync(workingDirectory, ct, includeStderr: false, exactReview: true, arguments)
+                : RunGitAsync(workingDirectory, ct, arguments);
         }
 
         public static async Task<(int ExitCode, string Output)> RunGitAsync(string workingDirectory, CancellationToken ct, params string[] arguments)
             => await RunGitAsync(workingDirectory, ct, includeStderr: true, arguments).ConfigureAwait(false);
 
-        public static async Task<(int ExitCode, string Output)> RunGitAsync(
-            string workingDirectory, CancellationToken ct, bool includeStderr, params string[] arguments)
+        public static Task<(int ExitCode, string Output)> RunGitAsync(
+            string workingDirectory, CancellationToken ct, bool includeStderr, params string[] arguments) =>
+            RunGitAsync(workingDirectory, ct, includeStderr, exactReview: false, arguments);
+
+        private static async Task<(int ExitCode, string Output)> RunGitAsync(
+            string workingDirectory, CancellationToken ct, bool includeStderr, bool exactReview, string[] arguments)
         {
             if (!IsTrustedGitWorkingDirectory(workingDirectory, out string untrusted))
                 return (-1, "(git refused: " + untrusted + ". Host Git does not run in a worktree whose Git link the sandbox may have altered.)");
@@ -782,6 +796,8 @@ namespace PaRuX.Services
                     RedirectStandardOutput = true,
                     RedirectStandardError = true
                 };
+                if (exactReview)
+                    info.StandardOutputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
                 // Defence in depth: never launch a configured fsmonitor program from host Git.
                 info.ArgumentList.Add("-c");
                 info.ArgumentList.Add("core.fsmonitor=false");
@@ -806,6 +822,7 @@ namespace PaRuX.Services
 
                 string output = await outputTask.ConfigureAwait(false);
                 string error = await errorTask.ConfigureAwait(false);
+                if (exactReview) return ExactReviewGitOutput(process.ExitCode, output, error);
                 if (!includeStderr) return (process.ExitCode, output.TrimEnd());
                 string combined = output + (string.IsNullOrWhiteSpace(error) ? string.Empty : "\n[stderr]\n" + error);
                 return (process.ExitCode, combined.Trim());
@@ -815,5 +832,10 @@ namespace PaRuX.Services
                 return (-1, "(could not run git: " + ex.Message + ")");
             }
         }
+
+        // Review treats stdout as data, not a diagnostic string. Whitespace at
+        // the end of the last row, its CR and the final NUL all carry meaning.
+        internal static (int ExitCode, string Output) ExactReviewGitOutput(int exit, string output, string stderr) =>
+            exit != 0 || !string.IsNullOrWhiteSpace(stderr) ? (exit == 0 ? -1 : exit, string.Empty) : (0, output);
     }
 }

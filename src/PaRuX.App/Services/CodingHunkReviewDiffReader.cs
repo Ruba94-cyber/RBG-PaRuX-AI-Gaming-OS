@@ -43,7 +43,7 @@ namespace PaRuX.Services
         {
             if (string.IsNullOrWhiteSpace(worktree) || !Directory.Exists(worktree))
                 return null;
-            (int exit, string listing) = await CodingAgentTools.RunGitDiffAsync(
+            (int exit, string listing) = await CodingAgentTools.RunGitReviewDiffAsync(
                 worktree, ct, "--name-only", "-z", "--no-renames", "HEAD", "--")
                 .ConfigureAwait(false);
             return exit == 0 ? ParsePathList(listing) : null;
@@ -63,7 +63,7 @@ namespace PaRuX.Services
                 return Refuse("Could not obtain a complete bounded list of changed tracked files.");
             if (!changed.Contains(relativePath, StringComparer.Ordinal))
                 return Refuse("The file is not a current tracked change in this task.");
-            (int exit, string diff) = await CodingAgentTools.RunGitDiffAsync(
+            (int exit, string diff) = await CodingAgentTools.RunGitReviewDiffAsync(
                 worktree, ct, arguments)
                 .ConfigureAwait(false);
             if (exit != 0 || string.IsNullOrWhiteSpace(diff) || diff.Length > MaximumDiffLength)

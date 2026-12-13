@@ -58,6 +58,13 @@ namespace PaRuX.Services
             if (!TrySelectNewline(originalText, out string newline))
                 return Refuse("Mixed or unsupported line endings need manual review.");
 
+            if (hunks.Any(hunk => hunk.HasExplicitCrLf) && newline == "\n")
+            {
+                if (originalText.Contains('\n'))
+                    return Refuse("The reviewed CRLF differs from the original file line endings; use full-file review.");
+                newline = "\r\n"; // An empty or unterminated preimage has no existing delimiter to preserve.
+            }
+
             CodingHunkApplyPlan plan = CodingHunkReviewPlanner.Plan(hunks, decisions);
             if (!plan.Ready) return Refuse(plan.Explanation);
             if (hunks.Any(h => !string.Equals(h.RelativePath, relativePath, StringComparison.Ordinal)))

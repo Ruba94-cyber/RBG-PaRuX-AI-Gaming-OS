@@ -12,7 +12,10 @@ namespace PaRuX.Services
     /// <summary>A display-only hunk. Its content is untrusted diff text, never an executable patch.</summary>
     public sealed record CodingReviewHunk(
         string Id, string RelativePath, int OldStart, int OldCount,
-        int NewStart, int NewCount, string Header, string Text);
+        int NewStart, int NewCount, string Header, string Text)
+    {
+        internal bool HasExplicitCrLf { get; init; }
+    }
 
     public sealed record CodingReviewChoice(string HunkId, CodingHunkDecision Decision);
 
@@ -45,24 +48,27 @@ namespace PaRuX.Services
             if (unifiedDiff.Length > 2_000_000)
                 throw new ArgumentOutOfRangeException(nameof(unifiedDiff), "Diff preview too large.");
 
-            string[] lines = unifiedDiff.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+            string[] lines = unifiedDiff.Split('\n');
+            bool HasCrLf(int i) => i < lines.Length - 1 && lines[i].EndsWith('\r');
+            string DisplayLine(int i) => HasCrLf(i) ? lines[i][..^1] : lines[i];
             var result = new List<CodingReviewHunk>();
             var path = string.Empty;
             var oldPath = string.Empty;
             var expectedPath = string.Empty;
             bool insideDiff = false;
             bool priorDiffHasHunk = false;
-            bool indexSeen = false;
+            bool indexSeen = false, fileHasLf = false, fileHasCrLf = false;
             long oldEnd = 0, newEnd = 0;
             for (int i = 0; i < lines.Length; i++)
             {
-                string line = lines[i];
+                string line = DisplayLine(i);
                 if (line.StartsWith("diff --git ", StringComparison.Ordinal))
                 {
                     if (insideDiff && !priorDiffHasHunk)
                         throw new FormatException("A changed file has no reviewable text hunks.");
                     priorDiffHasHunk = false;
                     indexSeen = false;
+                    fileHasLf = fileHasCrLf = false;
                     oldEnd = newEnd = 0;
                     path = string.Empty;
                     oldPath = string.Empty;
@@ -152,10 +158,10 @@ namespace PaRuX.Services
 
                 var body = new List<string>();
                 int oldLines = 0, newLines = 0;
-                bool hasChange = false;
+                bool hasChange = false, hunkHasCrLf = false;
                 while (i + 1 < lines.Length)
                 {
-                    string next = lines[i + 1];
+                    string next = DisplayLine(i + 1);
                     if (next == NoFinalNewline)
                     {
                         if (body.Count == 0 || body[^1] == NoFinalNewline)
@@ -181,6 +187,20 @@ namespace PaRuX.Services
                     else throw new FormatException("Unsupported diff body.");
                     if (oldLines > oldCount || newLines > newCount)
                         throw new FormatException("Diff body exceeds its declared line counts.");
+                    bool crlf = HasCrLf(i + 1);
+                    bool missingFinalNewline = i + 2 < lines.Length && DisplayLine(i + 2) == NoFinalNewline;
+                    // Git emits source line endings in body records. Do not ignore a
+                    // lone CR before an EOF marker or normalize a documented conversion.
+                    if (next.Contains('\r') || (missingFinalNewline && crlf))
+                        throw new FormatException("Unsupported carriage return in a diff line; use full-file review.");
+                    if (!missingFinalNewline && i + 1 < lines.Length - 1)
+                    {
+                        hunkHasCrLf |= crlf;
+                        fileHasCrLf |= crlf;
+                        fileHasLf |= !crlf;
+                        if (fileHasLf && fileHasCrLf)
+                            throw new FormatException("The selected diff mixes line endings; use full-file review.");
+                    }
                     body.Add(next);
                     i++;
                 }
@@ -189,7 +209,7 @@ namespace PaRuX.Services
                 if (!hasChange) throw new FormatException("A diff hunk has no changed lines.");
                 string id = path + ":" + oldStart + ":" + newStart + ":" + result.Count;
                 result.Add(new CodingReviewHunk(id, path, oldStart, oldCount, newStart, newCount,
-                    line, string.Join("\n", body)));
+                    line, string.Join("\n", body)) { HasExplicitCrLf = hunkHasCrLf });
                 oldEnd = oldOffset + oldCount;
                 newEnd = newOffset + newCount;
                 priorDiffHasHunk = true;
