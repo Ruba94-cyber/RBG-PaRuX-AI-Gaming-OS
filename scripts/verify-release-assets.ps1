@@ -116,38 +116,73 @@ function Get-CanonicalHash([string]$path) {
     return (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
 }
 
-$provenance = Get-Content -LiteralPath $provenancePath -Raw | ConvertFrom-Json
-if ([int]$provenance.schemaVersion -ne 1) { throw "Unsupported Windows release provenance schema." }
-if ([string]$provenance.repository -cne "Ruba94-cyber/PaRuX-AI-Gaming-OS") { throw "Windows provenance repository mismatch." }
-if ([string]$provenance.version -cne $Version) { throw "Windows provenance version mismatch." }
-if ([string]$provenance.sourceCommit -cne $SourceCommit) { throw "Windows provenance source commit mismatch." }
-if ([string]$provenance.signingVerification -cne "rsa-sha256-self-verified") { throw "Windows provenance does not record signer self-verification." }
+function Assert-WindowsReleaseProvenanceFacts($Provenance, [string]$ExpectedVersion, [string]$ExpectedCommit) {
+    if ($Provenance -isnot [pscustomobject]) { throw "Windows release provenance must be a JSON object." }
+    $keys = @($Provenance.PSObject.Properties.Name)
+    if ($keys -cnotcontains 'schemaVersion' -or
+        ($Provenance.schemaVersion -isnot [int] -and $Provenance.schemaVersion -isnot [long]) -or
+        $Provenance.schemaVersion -ne 1) { throw "Unsupported Windows release provenance schema." }
+    if ($keys -cnotcontains 'repository' -or $Provenance.repository -isnot [string] -or
+        $Provenance.repository -cne "Ruba94-cyber/PaRuX-AI-Gaming-OS") { throw "Windows provenance repository mismatch." }
+    if ($keys -cnotcontains 'version' -or $Provenance.version -isnot [string] -or
+        $Provenance.version -cne $ExpectedVersion) { throw "Windows provenance version mismatch." }
+    if ($keys -cnotcontains 'sourceCommit' -or $Provenance.sourceCommit -isnot [string] -or
+        $Provenance.sourceCommit -cne $ExpectedCommit) { throw "Windows provenance source commit mismatch." }
+    if ($keys -cnotcontains 'signingVerification' -or $Provenance.signingVerification -isnot [string] -or
+        $Provenance.signingVerification -cne "rsa-sha256-self-verified") { throw "Windows provenance does not record signer self-verification." }
+    if ($keys -cnotcontains 'buildMode' -or $Provenance.buildMode -isnot [string] -or
+        $Provenance.buildMode -cne "release") { throw "Windows provenance does not record a release-mode build." }
+    if ($keys -cnotcontains 'sourceTreeClean' -or $Provenance.sourceTreeClean -isnot [bool] -or
+        -not $Provenance.sourceTreeClean) { throw "Windows provenance does not record a clean source tree." }
+    if ($keys -cnotcontains 'payloadFiles' -or $Provenance.payloadFiles -isnot [array] -or
+        $Provenance.payloadFiles.Length -eq 0) {
+        throw "Windows provenance carries no payloadFiles array; the MSI contents are not bound to the build output. Rebuild with the current build-msi.ps1."
+    }
+    if ($keys -cnotcontains 'artifacts' -or $Provenance.artifacts -isnot [array]) {
+        throw "Windows provenance does not carry an artifacts array."
+    }
+}
+
+$provenanceText = Get-Content -LiteralPath $provenancePath -Raw
+# ConvertFrom-Json can enumerate a single-row root array to a scalar in Windows PowerShell.
+if ([string]::IsNullOrWhiteSpace($provenanceText) -or -not $provenanceText.TrimStart().StartsWith('{')) {
+    throw "Windows release provenance must be a JSON object."
+}
+$provenance = $provenanceText | ConvertFrom-Json
+Assert-WindowsReleaseProvenanceFacts $provenance $Version $SourceCommit
 
 $winArtifacts = @($provenance.artifacts)
+foreach ($artifactRow in $winArtifacts) {
+    if ($artifactRow -isnot [pscustomobject] -or $artifactRow.PSObject.Properties.Name -cnotcontains 'fileName' -or
+        $artifactRow.fileName -isnot [string] -or [string]::IsNullOrWhiteSpace($artifactRow.fileName)) {
+        throw "Windows provenance contains a malformed artifact name."
+    }
+}
 $manifestAssets = @()
 $androidVersionReport = $null
 foreach ($path in @($msi, $envelope)) {
     $name = [IO.Path]::GetFileName($path)
-    $entry = @($winArtifacts | Where-Object { [string]$_.fileName -ceq $name })
+    $entry = @($winArtifacts | Where-Object { $_.fileName -ceq $name })
     if ($entry.Count -ne 1) { throw "Windows provenance must contain exactly one entry for $name." }
+    $artifact = $entry[0]
+    $keys = @($artifact.PSObject.Properties.Name)
     $actualSize = (Get-Item -LiteralPath $path).Length
     $actualHash = Get-CanonicalHash $path
-    if ([long]$entry[0].sizeBytes -ne $actualSize) { throw "Windows provenance size mismatch for $name." }
-    if ([string]$entry[0].sha256 -cne $actualHash) { throw "Windows provenance SHA-256 mismatch for $name." }
+    if ($keys -cnotcontains 'sizeBytes' -or ($artifact.sizeBytes -isnot [int] -and $artifact.sizeBytes -isnot [long]) -or
+        $artifact.sizeBytes -le 0 -or $artifact.sizeBytes -ne $actualSize) { throw "Windows provenance size mismatch for $name." }
+    if ($keys -cnotcontains 'sha256' -or $artifact.sha256 -isnot [string] -or $artifact.sha256 -cne $actualHash) {
+        throw "Windows provenance SHA-256 mismatch for $name."
+    }
     $manifestAssets += [ordered]@{ fileName = $name; sizeBytes = $actualSize; sha256 = $actualHash }
 }
-Write-Host "[release verify] Windows provenance: PASS"
 
 # ---- source-tree/build-mode facts and payload binding -------------------------------------------
-if (-not ($provenance.PSObject.Properties.Name -contains 'buildMode') -or [string]$provenance.buildMode -cne "release") { throw "Windows provenance does not record a release-mode build." }
-if (-not ($provenance.PSObject.Properties.Name -contains 'sourceTreeClean') -or $provenance.sourceTreeClean -ne $true) {
-    throw "Windows provenance does not record a clean source tree."
-}
-if (-not ($provenance.PSObject.Properties.Name -contains 'payloadFiles') -or @($provenance.payloadFiles).Count -eq 0) {
-    throw "Windows provenance carries no payloadFiles; the MSI contents are not bound to the build output. Rebuild with the current build-msi.ps1."
-}
 $expectedPayload = @{}
 foreach ($entry in @($provenance.payloadFiles)) {
+    if ($entry -isnot [pscustomobject] -or $entry.PSObject.Properties.Name -cnotcontains 'path' -or
+        $entry.path -isnot [string] -or [string]::IsNullOrWhiteSpace($entry.path) -or
+        $entry.PSObject.Properties.Name -cnotcontains 'sha256' -or $entry.sha256 -isnot [string] -or
+        $entry.sha256 -cnotmatch '\A[0-9a-f]{64}\z') { throw "Windows provenance contains a malformed payload row." }
     $key = ([string]$entry.path).Replace('\', '/')
     if ($expectedPayload.ContainsKey($key)) { throw "Windows provenance payload lists $key more than once." }
     $expectedPayload[$key] = [string]$entry.sha256
@@ -156,6 +191,8 @@ $primaryBinaries = @("PaRuX.exe", "PaRuX.Server/PaRuX.Server.exe", "Cli/parux.ex
 foreach ($binary in $primaryBinaries) {
     if (-not $expectedPayload.ContainsKey($binary)) { throw "Windows provenance payload does not list primary binary $binary." }
 }
+
+Write-Host "[release verify] Windows provenance: PASS"
 
 function Get-TreeHashes([string]$directory) {
     $directory = [IO.Path]::GetFullPath($directory).TrimEnd('\')

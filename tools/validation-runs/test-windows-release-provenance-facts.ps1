@@ -1,0 +1,106 @@
+# Runs only the provenance section of the release verifier, with inert byte fixtures.
+# No signed verifier, package extraction, installation, or release publication is invoked.
+[CmdletBinding()]
+param([string]$Verifier = (Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'scripts/verify-release-assets.ps1'))
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+$tokens = $null; $parseErrors = $null
+$ast = [System.Management.Automation.Language.Parser]::ParseFile($Verifier, [ref]$tokens, [ref]$parseErrors)
+if ($parseErrors.Count -ne 0) { throw 'The release verifier did not parse.' }
+$items = @($ast.EndBlock.Statements)
+$begin = @($items | Where-Object { $_ -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $_.Name -ceq 'Get-CanonicalHash' })
+$end = @($items | Where-Object { $_ -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $_.Name -ceq 'Get-TreeHashes' })
+if ($begin.Count -ne 1 -or $end.Count -ne 1) { throw 'The verifier provenance section no longer has the expected boundaries.' }
+$offset = $begin[0].Extent.StartOffset
+$body = [scriptblock]::Create($ast.Extent.Text.Substring($offset, $end[0].Extent.StartOffset - $offset))
+
+$root = Join-Path ([IO.Path]::GetTempPath()) ('parux-release-provenance-facts-' + [Guid]::NewGuid().ToString('N'))
+$null = New-Item -ItemType Directory -Path $root
+$msi = Join-Path $root 'candidate.fixture'
+$envelope = Join-Path $root 'envelope.fixture'
+$provenancePath = Join-Path $root 'receipt.json'
+$Version = '1.9.4'
+$SourceCommit = '0123456789abcdef0123456789abcdef01234567'
+$counts = @{ Pass = 0; Fail = 0 }
+
+function New-ProvenanceFixture {
+    $payload = @('PaRuX.exe', 'PaRuX.Server/PaRuX.Server.exe', 'Cli/parux.exe', 'UpdateHelper/PaRuX.UpdateHelper.exe')
+    return [ordered]@{
+        schemaVersion = 1
+        repository = 'Ruba94-cyber/PaRuX-AI-Gaming-OS'
+        version = $Version
+        sourceCommit = $SourceCommit
+        signingVerification = 'rsa-sha256-self-verified'
+        buildMode = 'release'
+        sourceTreeClean = $true
+        payloadFiles = @($payload | ForEach-Object { [ordered]@{ path = $_; sha256 = 'a' * 64 } })
+        artifacts = @(@($msi, $envelope) | ForEach-Object {
+            [ordered]@{
+                fileName = [IO.Path]::GetFileName($_)
+                sizeBytes = (Get-Item -LiteralPath $_).Length
+                sha256 = (Get-FileHash -LiteralPath $_).Hash.ToLowerInvariant()
+            }
+        })
+    }
+}
+
+function Check([string]$Label, [bool]$Expected, [scriptblock]$Change) {
+    $data = New-ProvenanceFixture
+    & $Change $data
+    $json = ConvertTo-Json -InputObject $data -Depth 6
+    if ($Label -ceq 'root wrapper array') { $json = '[' + $json + ']' }
+    [IO.File]::WriteAllText($provenancePath, $json, [Text.UTF8Encoding]::new($false))
+    $ok = $false
+    try {
+        # Dot-source only the bounded AST slice, not the native entrypoint.
+        . $body
+        $ok = ($manifestAssets.Count -eq 2 -and $expectedPayload.Count -eq 4)
+    }
+    catch { }
+    if ($ok -eq $Expected) {
+        $counts.Pass++
+        Write-Host "PASS $Label"
+    } else {
+        $counts.Fail++
+        Write-Host "FAIL $Label"
+    }
+}
+
+try {
+    [IO.File]::WriteAllBytes($msi, [byte[]](1, 2, 3, 4, 5, 6))
+    [IO.File]::WriteAllBytes($envelope, [byte[]](7, 8, 9))
+    Check 'canonical typed object' $true {}
+    Check 'compatible extensions' $true { param($d) $d.note = 'fixture'; $d.artifacts[0].kind = 'windows-msi'; $d.payloadFiles[0].annotation = 'fixture' }
+    Check 'explicit dirty source' $false { param($d) $d.sourceTreeClean = $false }
+    Check 'clean Boolean absent' $false { param($d) $d.Remove('sourceTreeClean') }
+    Check 'clean Boolean untyped string' $false { param($d) $d.sourceTreeClean = 'true' }
+    Check 'clean Boolean replaced by number' $false { param($d) $d.sourceTreeClean = 1 }
+    Check 'clean Boolean case alias' $false { param($d) $d.Remove('sourceTreeClean'); $d['SourceTreeClean'] = $true }
+    Check 'schema untyped string' $false { param($d) $d.schemaVersion = '1' }
+    Check 'schema Boolean' $false { param($d) $d.schemaVersion = $true }
+    Check 'schema fractional matching after cast' $false { param($d) $d.schemaVersion = 1.25 }
+    Check 'schema case alias' $false { param($d) $d.Remove('schemaVersion'); $d['SchemaVersion'] = 1 }
+    Check 'version singleton array' $false { param($d) $d.version = @($Version) }
+    Check 'known wrong revision' $false { param($d) $d.sourceCommit = 'a' * 40 }
+    Check 'build mode alias' $false { param($d) $d.Remove('buildMode'); $d['BuildMode'] = 'release' }
+    Check 'root wrapper array' $false {}
+    Check 'missing artifacts' $false { param($d) $d.Remove('artifacts') }
+    Check 'duplicate exact artifact' $false { param($d) $d.artifacts += $d.artifacts[0] }
+    Check 'artifact numeric text' $false { param($d) $d.artifacts[0].sizeBytes = '6' }
+    Check 'artifact rounded fraction' $false { param($d) $d.artifacts[0].sizeBytes = 6.1 }
+    Check 'artifact floating integer' $false { param($d) $d.artifacts[0].sizeBytes = 6.0 }
+    Check 'artifact exact name alias' $false { param($d) $x = $d.artifacts[0].fileName; $d.artifacts[0].Remove('fileName'); $d.artifacts[0]['FileName'] = $x }
+    Check 'artifact exact size alias' $false { param($d) $d.artifacts[0].Remove('sizeBytes'); $d.artifacts[0]['SizeBytes'] = 6 }
+    Check 'artifact singleton hash array' $false { param($d) $d.artifacts[0].sha256 = @($d.artifacts[0].sha256) }
+    Check 'artifact known hash mismatch' $false { param($d) $d.artifacts[0].sha256 = 'a' * 64 }
+    Check 'payload key alias' $false { param($d) $x = $d.payloadFiles[0].path; $d.payloadFiles[0].Remove('path'); $d.payloadFiles[0]['Path'] = $x }
+    Check 'payload false hash type' $false { param($d) $d.payloadFiles[0].sha256 = $true }
+    Check 'payload uppercase digest' $false { param($d) $d.payloadFiles[0].sha256 = 'A' * 64 }
+    Check 'payload existing case-colliding paths' $false { param($d) $d.payloadFiles += [ordered]@{ path = 'parux.EXE'; sha256 = 'a' * 64 } }
+    Check 'missing primary entry' $false { param($d) $d.payloadFiles = @($d.payloadFiles[1], $d.payloadFiles[2], $d.payloadFiles[3]) }
+}
+finally { Remove-Item -LiteralPath $root -Recurse -Force }
+
+Write-Host "PASS $($counts.Pass); FAIL $($counts.Fail)"
+if ($counts.Fail -ne 0) { throw 'Windows release provenance fixture checks failed.' }
