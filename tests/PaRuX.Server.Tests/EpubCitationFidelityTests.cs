@@ -61,6 +61,92 @@ public sealed class EpubCitationFidelityTests
         Assert.Equal("Verified heading\nVerified chapter text.", doc.FullText);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Only_direct_spine_items_and_manifest_entries_can_publish_chapters(bool qualified)
+    {
+        string ns = qualified ? """xmlns="http://www.idpf.org/2007/opf" """ : "";
+        string package = $"""
+            <package {ns} xmlns:extra="urn:fixture:extensions" xmlns:dc="http://purl.org/dc/elements/1.1/">
+              <metadata>
+                <dc:title>Neutral field notes</dc:title>
+                <extra:title>Unrelated title</extra:title>
+                <extra:data><item id="external" href="external.xhtml"/><itemref idref="a"/></extra:data>
+              </metadata>
+              <manifest>
+                <item id="a" href="a.xhtml"/>
+                <extra:item id="a" href="external.xhtml"/>
+                <item id="b" href="b.xhtml"/>
+              </manifest>
+              <spine>
+                <extra:itemref idref="a"/>
+                <itemref idref="external"/>
+                <itemref idref="a"/>
+                <itemref idref="b"/>
+              </spine>
+            </package>
+            """;
+        using var stream = Book(package, ("Text/a.xhtml", "<h1>Beacon</h1><p>Blue lens.</p>"),
+            ("Text/b.xhtml", GoodChapter), ("Text/external.xhtml", "<p>Not in the reading order.</p>"));
+        var doc = Read(stream);
+        Assert.Equal(new[] { "metadata", "Chapter 2 > Beacon", "Chapter 3 > Verified heading" },
+            doc.Segments.Select(segment => segment.Position.Heading));
+        Assert.Contains("title: Neutral field notes", doc.FullText);
+        Assert.DoesNotContain("Unrelated title", doc.FullText);
+        Assert.DoesNotContain("Not in the reading order.", doc.FullText);
+    }
+
+    [Fact]
+    public void An_extension_rootfile_cannot_choose_the_wrong_package()
+    {
+        const string xml = """
+            <oc:container xmlns:oc="urn:oasis:names:tc:opendocument:xmlns:container" xmlns:x="urn:fixture">
+              <x:rootfile full-path="Decoy/wrong.opf"/>
+              <oc:rootfiles><oc:rootfile full-path="Text/book.opf"/></oc:rootfiles>
+            </oc:container>
+            """;
+        using var stream = BookWithContainer(xml, Package("""<item id="a" href="a.xhtml"/>""", "a"),
+            ("Decoy/wrong.opf", Package("""<item id="a" href="a.xhtml"/>""", "a")),
+            ("Decoy/a.xhtml", "<h1>Wrong publication</h1>"), ("Text/a.xhtml", GoodChapter));
+        var doc = Read(stream);
+        Assert.DoesNotContain("Wrong publication", doc.FullText);
+        Assert.Equal("Chapter 1 > Verified heading", Assert.Single(doc.Segments).Position.Heading);
+    }
+
+    [Theory]
+    [InlineData("<manifest/>")]
+    [InlineData("<spine/>")]
+    public void Duplicate_package_sections_are_refused_before_any_text_is_published(string duplicate)
+    {
+        string package = Package("""<item id="a" href="a.xhtml"/>""", "a")
+            .Replace("</package>", duplicate + "</package>", StringComparison.Ordinal);
+        using var stream = Book(package, ("Text/a.xhtml", GoodChapter));
+        var sink = new ExtractionSink(ExtractionLimits.Default, CancellationToken.None);
+        Assert.Throws<InvalidDataException>(() => new EpubExtractor().Read(stream, "book.epub", sink));
+        Assert.Empty(sink.Build("book.epub", "epub").Segments);
+    }
+
+    [Fact]
+    public void Bibliographic_metadata_and_chapters_keep_the_incoming_archive_citation()
+    {
+        string package = Package("""<item id="a" href="a.xhtml"/>""", "a")
+            .Replace("<manifest>", "<metadata><title>Neutral field notes</title></metadata><manifest>", StringComparison.Ordinal);
+        using var stream = Book(package, ("Text/a.xhtml", GoodChapter));
+        var sink = new ExtractionSink(ExtractionLimits.Default, CancellationToken.None)
+        {
+            Prefix = "archive.zip!Notes/book.epub",
+            ArchiveMemberPath = ["Notes/book.epub"]
+        };
+        var extractor = new EpubExtractor();
+        extractor.Read(stream, "book.epub", sink);
+        Assert.Equal("archive.zip!Notes/book.epub", sink.Prefix);
+        var doc = sink.Build("book.epub", extractor.Name);
+        Assert.Equal(new[] { "archive.zip!Notes/book.epub > metadata", "archive.zip!Notes/book.epub > Chapter 1 > Verified heading" },
+            doc.Segments.Select(segment => segment.Position.Heading));
+        Assert.All(doc.Segments, segment => Assert.Equal("Notes/book.epub", Assert.Single(segment.Position.ArchiveMemberPath)));
+    }
+
     private static ExtractedDocument Read(Stream bytes)
     {
         var sink = new ExtractionSink(ExtractionLimits.Default, CancellationToken.None);
@@ -73,11 +159,15 @@ public sealed class EpubCitationFidelityTests
         "<package><manifest>" + manifest + "</manifest><spine>" +
         string.Concat(spine.Select(id => $"""<itemref idref="{id}"/>""")) + "</spine></package>";
 
-    private static MemoryStream Book(string manifest, params (string Path, string Content)[] chapters)
+    private static MemoryStream Book(string manifest, params (string Path, string Content)[] chapters) =>
+        BookWithContainer(Container, manifest, chapters);
+
+    private static MemoryStream BookWithContainer(string container, string manifest,
+        params (string Path, string Content)[] chapters)
     {
         var bytes = new MemoryStream();
         using (var zip = new ZipArchive(bytes, ZipArchiveMode.Create, leaveOpen: true))
-            foreach (var member in new[] { (Path: ContainerPath, Content: Container), (Path: PackagePath, Content: manifest) }.Concat(chapters))
+            foreach (var member in new[] { (Path: ContainerPath, Content: container), (Path: PackagePath, Content: manifest) }.Concat(chapters))
             {
                 using var writer = new StreamWriter(zip.CreateEntry(member.Path).Open(), new UTF8Encoding(false));
                 writer.Write(member.Content);

@@ -525,6 +525,9 @@ internal sealed class OpenDocumentExtractor : StreamExtractor
 internal sealed class EpubExtractor : StreamExtractor
 {
     private static readonly IReadOnlySet<string> Exts = Set(".epub");
+    private static readonly XNamespace ContainerNamespace = "urn:oasis:names:tc:opendocument:xmlns:container";
+    private static readonly XNamespace PackageNamespace = "http://www.idpf.org/2007/opf";
+    private static readonly XNamespace DublinCoreNamespace = "http://purl.org/dc/elements/1.1/";
     private const int MaxChapters = 5000;
 
     public override string Name => "epub";
@@ -544,45 +547,79 @@ internal sealed class EpubExtractor : StreamExtractor
         }
 
         XDocument container = LoadXml(byName, "META-INF/container.xml") ?? throw new InvalidDataException("No container.xml.");
-        string opfPath = container.Descendants().FirstOrDefault(e => e.Name.LocalName == "rootfile")?.Attribute("full-path")?.Value
+        XElement containerRoot = RequiredRoot(container, ContainerNamespace, "container");
+        XElement rootfiles = RequiredChild(containerRoot, "rootfiles");
+        string opfPath = rootfiles.Elements(containerRoot.Name.Namespace + "rootfile").FirstOrDefault()?.Attribute("full-path")?.Value
             ?? throw new InvalidDataException("No rootfile.");
         XDocument opf = LoadXml(byName, opfPath) ?? throw new InvalidDataException("No package document.");
+        XElement package = RequiredRoot(opf, PackageNamespace, "package");
+        XElement manifestElement = RequiredChild(package, "manifest");
+        XElement spine = RequiredChild(package, "spine");
+        XNamespace ns = package.Name.Namespace;
         string opfDir = opfPath.Contains('/') ? opfPath[..opfPath.LastIndexOf('/')] : "";
 
-        var meta = opf.Descendants().Where(e => e.Name.LocalName is "title" or "creator" or "language").Take(10).ToList();
-        if (meta.Count > 0)
-        {
-            sink.Prefix = null;
-            sink.Section("metadata");
-            foreach (XElement m in meta) if (m.Value.Trim().Length > 0) sink.Line(m.Name.LocalName + ": " + m.Value.Trim());
-        }
-
-        var manifest = opf.Descendants().Where(e => e.Name.LocalName == "item")
-            .Where(e => e.Attribute("id") != null)
-            .GroupBy(e => e.Attribute("id")!.Value, StringComparer.Ordinal)
+        // Local-name lookalikes outside these exact containers are not part of
+        // the publication's reading order or bibliographic metadata.
+        var metadata = package.Elements(ns + "metadata").Take(2).ToArray();
+        var manifest = manifestElement.Elements(ns + "item")
+            .Where(item => item.Attribute("id") != null)
+            .GroupBy(item => item.Attribute("id")!.Value, StringComparer.Ordinal)
             .Where(group => group.Count() == 1 && group.First().Attribute("href") != null)
             .ToDictionary(group => group.Key, group => group.Single().Attribute("href")!.Value, StringComparer.Ordinal);
         string? outer = sink.Prefix;
         long perEntryCap = Math.Clamp(sink.Limits.MaxCharacters * 8, 4L * 1024 * 1024, 256L * 1024 * 1024);
-        int chapter = 0;
-        foreach (XElement itemref in opf.Descendants().Where(e => e.Name.LocalName == "itemref"))
+        try
         {
-            sink.Ct.ThrowIfCancellationRequested();
-            if (sink.Exhausted) break;
-            if (chapter >= MaxChapters) { sink.Truncated = true; break; }
-            chapter++; // Retain the physical spine slot even when its link is skipped.
-            string? id = itemref.Attribute("idref")?.Value;
-            if (id == null || !manifest.TryGetValue(id, out string? href)) continue;
-            string rel = Uri.UnescapeDataString(href.Split('#')[0]).Replace('\\', '/');
-            string? path = ArchiveExtractor.Normalize(opfDir.Length > 0 ? opfDir + "/" + rel : rel);
-            if (path == null || !byName.TryGetValue(path, out ZipArchiveEntry? entry) || entry is null) continue;
-            sink.Prefix = (outer == null ? "" : outer + " > ") + "Chapter " + chapter;
-            using var bounded = new BoundedReadStream(entry.Open(), perEntryCap);
-            using var reader = new StreamReader(bounded, Encoding.UTF8, true, 64 * 1024);
-            HtmlExtractor.ReadHtml(reader, sink, null);
+            if (metadata.Length == 1)
+            {
+                sink.Section("metadata");
+                foreach (XElement field in metadata[0].Elements().Where(field =>
+                    (field.Name.Namespace == DublinCoreNamespace
+                        || (ns == XNamespace.None && field.Name.Namespace == XNamespace.None))
+                    && field.Name.LocalName is ("title" or "creator" or "language")).Take(10))
+                {
+                    if (field.Value.Trim() is { Length: > 0 } value) sink.Line(field.Name.LocalName + ": " + value);
+                }
+            }
+
+            int chapter = 0;
+            foreach (XElement itemref in spine.Elements(ns + "itemref"))
+            {
+                sink.Ct.ThrowIfCancellationRequested();
+                if (sink.Exhausted) break;
+                if (chapter >= MaxChapters) { sink.Truncated = true; break; }
+                chapter++; // Retain the physical spine slot even when its link is skipped.
+                string? id = itemref.Attribute("idref")?.Value;
+                if (id == null || !manifest.TryGetValue(id, out string? href)) continue;
+                string rel = Uri.UnescapeDataString(href.Split('#')[0]).Replace('\\', '/');
+                string? path = ArchiveExtractor.Normalize(opfDir.Length > 0 ? opfDir + "/" + rel : rel);
+                if (path == null || !byName.TryGetValue(path, out ZipArchiveEntry? entry) || entry is null) continue;
+                sink.Prefix = (outer == null ? "" : outer + " > ") + "Chapter " + chapter;
+                using var bounded = new BoundedReadStream(entry.Open(), perEntryCap);
+                using var reader = new StreamReader(bounded, Encoding.UTF8, true, 64 * 1024);
+                HtmlExtractor.ReadHtml(reader, sink, null);
+            }
         }
-        sink.Prefix = outer;
-        sink.Section(null);
+        finally
+        {
+            sink.Prefix = outer;
+            sink.Section(null);
+        }
+    }
+
+    private static XElement RequiredRoot(XDocument document, XNamespace expectedNamespace, string localName)
+    {
+        XElement? root = document.Root;
+        // Older local EPUB projections also accepted namespace-free package wrappers.
+        if (root is null || (root.Name != expectedNamespace + localName && root.Name != XNamespace.None + localName))
+            throw new InvalidDataException("Unexpected EPUB XML root.");
+        return root;
+    }
+
+    private static XElement RequiredChild(XElement parent, string localName)
+    {
+        XElement[] matches = parent.Elements(parent.Name.Namespace + localName).Take(2).ToArray();
+        return matches.Length == 1 ? matches[0] : throw new InvalidDataException("Missing or ambiguous EPUB package section.");
     }
 
     private static XDocument? LoadXml(Dictionary<string, ZipArchiveEntry?> byName, string path)
