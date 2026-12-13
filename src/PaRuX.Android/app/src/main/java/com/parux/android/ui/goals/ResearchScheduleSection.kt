@@ -29,7 +29,6 @@ import com.parux.android.R
 import com.parux.android.core.network.MobileResearchDetailsDto
 import com.parux.android.core.network.ResearchScheduleOverviewDto
 import com.parux.android.core.network.ResearchSavedDraftDto
-import com.parux.android.core.network.ResearchStageRouteDto
 import java.util.UUID
 import java.time.OffsetDateTime
 import java.time.ZoneId
@@ -252,17 +251,16 @@ private fun ResearchProposalDialog(
 }
 
 @Composable
-private fun draftRouteText(route: ResearchStageRouteDto?): String {
-    if (route == null || route.requestedRole !in setOf("standard", "reasoning", "coding") ||
-        route.resolvedRole !in setOf("standard", "reasoning", "coding", "fast")
-    ) return ""
-    val backend = when (route.runtimeBackend) {
-        "text-cuda" -> "CUDA"
-        "text-vulkan" -> "Vulkan"
-        else -> return ""
+private fun SavedStageTrace(label: Int, unconfirmed: Int, receipt: SavedDraftStageReceipt?) {
+    if (receipt == null) {
+        Text(stringResource(unconfirmed), style = MaterialTheme.typography.bodySmall)
+        return
     }
-    return " · " + stringResource(R.string.research_schedule_draft_route,
-        route.requestedRole, route.resolvedRole, backend)
+    val route = receipt.route
+    val backend = if (route.runtimeBackend == "text-cuda") "CUDA" else "Vulkan"
+    Text(stringResource(label, receipt.modelFile) + " · " +
+        stringResource(R.string.research_schedule_draft_route, route.requestedRole, route.resolvedRole, backend) +
+        if (receipt.usedStandardFallback) " " + stringResource(R.string.research_schedule_draft_fallback) else "")
 }
 
 @Composable
@@ -277,16 +275,12 @@ private fun SharedDraft(details: MobileResearchDetailsDto, draft: ResearchSavedD
     if (draft.outcome != "ready") return
     if (draft.socialDraftOnly)
         Text(stringResource(R.string.research_schedule_social_draft_only), style = MaterialTheme.typography.bodySmall)
-    draft.extractionModel?.let {
-        Text(stringResource(R.string.research_schedule_draft_extraction, it) +
-            draftRouteText(draft.extractionRoute) +
-            if (draft.extractionUsedFallback) " " + stringResource(R.string.research_schedule_draft_fallback) else "")
-    }
-    draft.synthesisModel?.let {
-        Text(stringResource(R.string.research_schedule_draft_synthesis, it) +
-            draftRouteText(draft.synthesisRoute) +
-            if (draft.synthesisUsedFallback) " " + stringResource(R.string.research_schedule_draft_fallback) else "")
-    }
+    SavedStageTrace(R.string.research_schedule_draft_extraction,
+        R.string.research_schedule_draft_extraction_unconfirmed,
+        details.savedDraftStageReceipt(draft, SavedDraftStage.EXTRACTION))
+    SavedStageTrace(R.string.research_schedule_draft_synthesis,
+        R.string.research_schedule_draft_synthesis_unconfirmed,
+        details.savedDraftStageReceipt(draft, SavedDraftStage.SYNTHESIS))
     val evidence = draft.evidence.orEmpty()
     draft.ideas.orEmpty().forEachIndexed { index, idea ->
         val fields = socialFields?.getOrNull(index)
@@ -304,11 +298,14 @@ private fun SharedDraft(details: MobileResearchDetailsDto, draft: ResearchSavedD
             Text(if (count == 1) stringResource(R.string.research_schedule_one_cited_site)
                 else stringResource(R.string.research_schedule_multiple_cited_hosts, count))
         }
-        idea.design?.takeIf { it.isDisplayable() }?.let { design ->
-            val file = design.modelFile
-            if (file == null) Text(stringResource(R.string.research_schedule_design_template))
-            else Text(stringResource(R.string.research_schedule_design_model, file) + draftRouteText(design.route) +
-                if (design.usedStandardFallback) " " + stringResource(R.string.research_schedule_draft_fallback) else "")
+        idea.design?.let { design ->
+            if (design.kind == "reference_template" && design.isDisplayable()) {
+                Text(stringResource(R.string.research_schedule_design_template))
+            } else if (draft.printableDesignRequested) {
+                SavedStageTrace(R.string.research_schedule_design_model,
+                    R.string.research_schedule_design_model_unconfirmed,
+                    details.savedDraftStageReceipt(draft, SavedDraftStage.DESIGN, idea))
+            }
         }
         if (draft.printableDesignRequested && !idea.printablePairRecorded)
             Text(stringResource(R.string.research_schedule_design_no_pair))

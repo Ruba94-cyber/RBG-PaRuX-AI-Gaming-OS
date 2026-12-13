@@ -8,6 +8,7 @@ import com.parux.android.core.network.SubmitResearchProposalDto
 import com.parux.android.core.network.ResearchDraftIdeaDto
 import com.parux.android.core.network.ResearchSavedDraftDto
 import com.parux.android.core.network.ResearchSchedulePageDto
+import com.parux.android.core.network.ResearchStageRouteDto
 import java.net.URI
 import java.time.LocalDate
 import java.time.OffsetDateTime
@@ -142,6 +143,61 @@ internal fun MobileResearchDetailsDto.sharedDraft() = lastDraft?.takeIf { draft 
             }
         else -> false
     }
+}
+
+internal enum class SavedDraftStage(val requestedRole: String) {
+    EXTRACTION("standard"), SYNTHESIS("reasoning"), DESIGN("coding")
+}
+
+internal data class SavedDraftStageReceipt(
+    val modelFile: String,
+    val route: ResearchStageRouteDto,
+    val usedStandardFallback: Boolean
+)
+
+/** Trace describes only this shared saved draft, never the active run or a general runtime capability. */
+internal fun MobileResearchDetailsDto.savedDraftStageReceipt(
+    displayed: ResearchSavedDraftDto,
+    stage: SavedDraftStage,
+    displayedIdea: ResearchDraftIdeaDto? = null
+): SavedDraftStageReceipt? {
+    val schedule = overview.schedule
+    val activeRun = schedule.activeRunId
+    val activeRunCoherent = if (schedule.running) activeRun.isExactRunId() else activeRun == null
+    if (displayed !== sharedDraft() || displayed.outcome != "ready" ||
+        !activeRunCoherent || displayed.runId == activeRun) return null
+    when (savedCollectionOrigin()) {
+        SavedCollectionOrigin.PREVIOUS -> Unit
+        SavedCollectionOrigin.LATEST_SETTLED -> if (schedule.lastOutcome != "draft_ready") return null
+        else -> return null
+    }
+    val (model, route, fallback) = when (stage) {
+        SavedDraftStage.EXTRACTION -> Triple(displayed.extractionModel, displayed.extractionRoute, displayed.extractionUsedFallback)
+        SavedDraftStage.SYNTHESIS -> Triple(displayed.synthesisModel, displayed.synthesisRoute, displayed.synthesisUsedFallback)
+        SavedDraftStage.DESIGN -> {
+            val idea = displayedIdea ?: return null
+            val design = idea.design ?: return null
+            if (displayed.ideas?.none { it === idea } != false || !displayed.printableDesignRequested ||
+                design.kind != "local_model" || !design.isDisplayable()) return null
+            Triple(design.modelFile, design.route, design.usedStandardFallback)
+        }
+    }
+    if (model == null || model.length !in 6..255 || model != model.trim() ||
+        !model.endsWith(".gguf", ignoreCase = true) ||
+        model.codePoints().anyMatch { point ->
+            point == '/'.code || point == '\\'.code || point == ':'.code || Character.isISOControl(point) ||
+                when (Character.getType(point)) {
+                    Character.FORMAT.toInt(), Character.SURROGATE.toInt(),
+                    Character.LINE_SEPARATOR.toInt(), Character.PARAGRAPH_SEPARATOR.toInt() -> true
+                    else -> false
+                }
+        } ||
+        route == null || route.requestedRole != stage.requestedRole ||
+        route.resolvedRole !in setOf("standard", "reasoning", "coding", "fast") ||
+        route.runtimeBackend !in setOf("text-cuda", "text-vulkan") ||
+        (fallback && route.resolvedRole != "standard")) return null
+
+    return SavedDraftStageReceipt(model, route, fallback)
 }
 
 internal data class PhoneSourceProvenance(
