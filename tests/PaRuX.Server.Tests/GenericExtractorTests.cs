@@ -219,6 +219,34 @@ public sealed class GenericExtractorTests : IDisposable
             Assert.Equal("Public heading", visible.Position.Heading);
     }
 
+
+    [Theory]
+    [InlineData(".odp")]
+    [InlineData(".otp")]
+    public void Odf_presentation_keeps_physical_ordinals_when_hidden_or_unknown_slides_are_omitted(string extension)
+    {
+        const string ns = """
+            xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
+            xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:pres="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0"
+            """;
+        string path = P("slide-visibility" + extension);
+        WriteZip(path, ("content.xml", $"""
+            <office:document-content {ns}><office:body><office:presentation>
+            <draw:page pres:visibility="hidden"><text:h>Omitted heading</text:h><text:p>Omitted hidden text</text:p></draw:page>
+            <draw:page><text:p>Default visible slide</text:p></draw:page>
+            <draw:page pres:visibility="hidden"/>
+            <draw:page pres:visibility="unexpected"><text:p>Omitted unclear text</text:p></draw:page>
+            <draw:page pres:visibility="visible"><text:p>Explicit visible slide</text:p></draw:page>
+            </office:presentation></office:body></office:document-content>
+            """));
+
+        var doc = StructuredDocumentExtractor.Extract(path);
+        Assert.False(doc.Truncated);
+        Assert.DoesNotContain("Omitted", doc.FullText);
+        Assert.Equal(new int?[] { 2, 5 }, doc.Segments.Select(segment => segment.Position.Slide));
+        Assert.Equal(new[] { "Default visible slide", "Explicit visible slide" }, doc.Segments.Select(segment => segment.Text));
+    }
+
     [Fact]
     public void Odt_headings_ods_sheets_and_odp_slides()
     {

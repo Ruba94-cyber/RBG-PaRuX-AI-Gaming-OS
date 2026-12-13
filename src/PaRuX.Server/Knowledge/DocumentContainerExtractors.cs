@@ -232,6 +232,8 @@ internal sealed class OpenDocumentExtractor : StreamExtractor
     private const string NsTable = "urn:oasis:names:tc:opendocument:xmlns:table:1.0";
     private const string NsDraw = "urn:oasis:names:tc:opendocument:xmlns:drawing:1.0";
 
+    private const string NsPresentation = "urn:oasis:names:tc:opendocument:xmlns:presentation:1.0";
+
     public override string Name => "odf";
     protected override IReadOnlySet<string> Extensions => Exts;
 
@@ -253,6 +255,9 @@ internal sealed class OpenDocumentExtractor : StreamExtractor
         string? sheetName = null, storedCell = null;
         int paraDepth = 0, headingLevel = 0, slide = 0, tableDepth = 0, rowNo = 0, blockFirst = 0, blockLast = 0;
         int minCol = int.MaxValue, maxCol = 0, rowMinCol = int.MaxValue, rowMaxCol = 0;
+        string extension = Path.GetExtension(fileName);
+        bool presentation = extension.Equals(".odp", StringComparison.OrdinalIgnoreCase)
+            || extension.Equals(".otp", StringComparison.OrdinalIgnoreCase);
         int colIndex = 0, firstCellColumn = 0, rowRepeat = 1, rowsSeen = 0;
         int excludedSubtreeDepth = -1;
         bool inCell = false, sheetMode = false, headingOpen = false, storedCellTooLong = false;
@@ -431,6 +436,14 @@ internal sealed class OpenDocumentExtractor : StreamExtractor
                     else if (ns == NsDraw && ln == "page")
                     {
                         slide++;
+                        if (presentation && xr.GetAttribute("visibility", NsPresentation) is { } visibility
+                            && visibility != "visible")
+                        {
+                            // Hidden or unrecognized visibility cannot supply slide text.
+                            // The package ordinal still advances for the next visible citation.
+                            if (!empty) excludedSubtreeDepth = xr.Depth;
+                            continue;
+                        }
                         sink.Section(null);
                         sink.Slide = slide;
                     }
