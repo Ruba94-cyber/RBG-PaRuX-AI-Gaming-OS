@@ -47,6 +47,8 @@ internal sealed class GamingDevicesPanel : StackPanel
     private readonly Button _reset = new();
     private readonly TextBlock _controllerStatus = new() { TextWrapping = TextWrapping.Wrap };
     private readonly ComboBox _rawDevices = new() { MinWidth = 280 };
+    private bool _refreshingRawDeviceChoices;
+    private Action<bool>? _onRawEditorSelectionChanged;
     private readonly TextBlock _rawDeviceStatus = new() { TextWrapping = TextWrapping.Wrap };
     private readonly NumberBox _rawA = RawIndex(0);
     private readonly NumberBox _rawB = RawIndex(1);
@@ -431,7 +433,6 @@ internal sealed class GamingDevicesPanel : StackPanel
                 _rawDeviceStatus.Text = T("Choose a controller first (Find controllers).", "Scegli prima un controller (Trova controller).");
             }
         };
-        _rawDevices.SelectionChanged += (_, _) => { if (liveToggle.IsOn) liveView.Start((_rawDevices.SelectedItem as ComboBoxItem)?.Tag as string); };
         Children.Add(liveToggle);
         Children.Add(liveView);
 
@@ -466,6 +467,11 @@ internal sealed class GamingDevicesPanel : StackPanel
             return System.Threading.Tasks.Task.CompletedTask;
         });
         wizard.Ended += message => _rawDeviceStatus.Text = message;
+        _onRawEditorSelectionChanged = append => OnRawEditorSelectionChanged(wizard, liveView, liveToggle, append);
+        _rawDevices.SelectionChanged += (_, _) =>
+        {
+            if (!_refreshingRawDeviceChoices) _onRawEditorSelectionChanged?.Invoke(false);
+        };
         Children.Add(startWizard);
         Children.Add(wizard);
 
@@ -563,20 +569,37 @@ internal sealed class GamingDevicesPanel : StackPanel
         _detected = list;
         _xinputPads = await CountXInputPadsAsync();
 
-        _rawDevices.Items.Clear();
-        foreach (RawGamepadDeviceInfo device in list)
+        PublishRawDeviceChoices(list);
+    }
+
+    private void PublishRawDeviceChoices(IReadOnlyList<RawGamepadDeviceInfo> list)
+    {
+        string? previous = SelectedDeviceId;
+        int selection = -1;
+        _refreshingRawDeviceChoices = true;
+        try
         {
-            bool direct = PadMappingPresets.Classify(device.VendorId, device.ProductId) == RawPadRoute.XInputDirect;
-            _rawDevices.Items.Add(new ComboBoxItem
+            _rawDevices.Items.Clear();
+            foreach (RawGamepadDeviceInfo device in list)
             {
-                Content = $"{device.Name} (VID {device.VendorId:X4}, PID {device.ProductId:X4}) - "
-                    + (direct ? T("works directly (XInput)", "funziona direttamente (XInput)")
-                              : T("needs forwarding", "richiede inoltro")),
-                Tag = device.Id
-            });
+                if (selection < 0 && string.Equals(previous, device.Id, StringComparison.Ordinal))
+                    selection = _rawDevices.Items.Count;
+                bool direct = PadMappingPresets.Classify(device.VendorId, device.ProductId) == RawPadRoute.XInputDirect;
+                _rawDevices.Items.Add(new ComboBoxItem
+                {
+                    Content = $"{device.Name} (VID {device.VendorId:X4}, PID {device.ProductId:X4}) - "
+                        + (direct ? T("works directly (XInput)", "funziona direttamente (XInput)")
+                                  : T("needs forwarding", "richiede inoltro")),
+                    Tag = device.Id
+                });
+            }
+            _rawDevices.SelectedIndex = selection >= 0 ? selection : list.Count > 0 ? 0 : -1;
         }
-        _rawDevices.SelectedIndex = list.Count > 0 ? 0 : -1;
+        finally { _refreshingRawDeviceChoices = false; }
+
         _rawDeviceStatus.Text = DescribeDetection(list, _xinputPads);
+        if (!string.Equals(previous, SelectedDeviceId, StringComparison.Ordinal))
+            _onRawEditorSelectionChanged?.Invoke(true);
     }
 
     private static async Task<int> CountXInputPadsAsync()
@@ -780,6 +803,27 @@ internal sealed class GamingDevicesPanel : StackPanel
         };
         AutomationProperties.SetAutomationId(expander, "GameDevices_RawMapping_Full_Expander");
         return expander;
+    }
+
+    private void OnRawEditorSelectionChanged(ControllerMappingWizard wizard, ControllerLiveView liveView, ToggleSwitch liveToggle, bool append)
+    {
+        bool retired = wizard.StopForSelectionChange();
+        bool liveUnavailable = false;
+        if (liveToggle.IsOn && !liveView.Start(SelectedDeviceId))
+        {
+            // The existing toggle handler stops/collapses the old live view.
+            liveToggle.IsOn = false;
+            liveUnavailable = true;
+        }
+
+        string notice = retired
+            ? T("Controller selection changed. Guided mapping stopped. The boxes still contain the previous edits; check them for the selected controller before saving.",
+                "La selezione del controller è cambiata. Mappatura guidata interrotta. Le caselle contengono ancora le modifiche precedenti: controllale per il controller selezionato prima di salvare.")
+            : "";
+        if (liveUnavailable)
+            notice += (retired ? " " : "") + T("Live view is off: the selected controller could not be opened.",
+                "Vista dal vivo disattivata: impossibile aprire il controller selezionato.");
+        if (notice.Length > 0) _rawDeviceStatus.Text = append ? _rawDeviceStatus.Text + " " + notice : notice;
     }
 
     private UIElement BuildGameProfileRow()

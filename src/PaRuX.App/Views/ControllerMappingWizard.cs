@@ -64,7 +64,7 @@ namespace PaRuX.Views
             AutomationProperties.SetAutomationId(_usePreset, "GameDevices_Wizard_Preset_Button");
             _usePreset.Click += (_, _) =>
             {
-                if (_preset is null || _applyPreset is null) return;
+                if (_source is null || _preset is null || _applyPreset is null) return;
                 _applyPreset(_preset);
                 Finish(T("Preset \"", "Preset \"") + _preset.Name + T("\" loaded into the mapping boxes. It is a starting point, not yet verified: turn on Live view or Read once, press the buttons, fix any number that is wrong, then press Save mapping.",
                     "\" caricato nelle caselle di mappatura. È un punto di partenza non ancora verificato: attiva la Vista dal vivo o Leggi una volta, premi i pulsanti, correggi i numeri sbagliati, poi premi Salva mappatura."));
@@ -110,11 +110,23 @@ namespace PaRuX.Views
         {
             _timer.Stop();
             _source = null;
+            _baseline = null;
+            _preset = null;
+            _applyPreset = null;
+            _usePreset.Visibility = Visibility.Collapsed;
             Visibility = Visibility.Collapsed;
+        }
+
+        internal bool StopForSelectionChange()
+        {
+            if (_source is null) return false;
+            Stop();
+            return true;
         }
 
         private void Finish(string message)
         {
+            if (_source is null) return;
             Stop();
             Ended?.Invoke(message);
         }
@@ -141,6 +153,7 @@ namespace PaRuX.Views
 
         private void Advance(DetectedControl? assigned)
         {
+            if (_source is null) return;
             int skip = 0;
             if (assigned is { } found && !found.IsNone)
             {
@@ -159,7 +172,8 @@ namespace PaRuX.Views
 
         private void Poll()
         {
-            if (_source is null || !_source.TryReadForLearning(out var state) || state is null)
+            if (_source is null) return;
+            if (!_source.TryReadForLearning(out var state) || state is null)
             {
                 Finish(T("The controller was disconnected.", "Il controller è stato scollegato."));
                 return;
