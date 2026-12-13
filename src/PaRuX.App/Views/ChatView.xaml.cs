@@ -1710,56 +1710,8 @@ namespace PaRuX.Views
             };
             actions.Children.Add(trainingCandidate);
 
-            // Answering "here is what you should change" and stopping there leaves the person to
-            // carry the answer somewhere else by hand. Any reply can become a coding task against
-            // the configured workspace, with the request and the proposal as its goal - the same
-            // isolated worktree, verification and repair path every other coding task gets.
-            // E943 ("Code") so it no longer looks like "Edit and continue", which uses the same pencil E70F.
-            Button applyAsCodingTask = BuildActionButton("\uE943", T("Apply this as a coding task", "Applica come attività di programmazione"));
-            applyAsCodingTask.Click += async (s, e) =>
-            {
-                string workspace = (SettingsStore.Current.Data.AgentCodingWorkspaceRoot ?? string.Empty).Trim();
-                if (workspace.Length == 0)
-                {
-                    ShowTransientStatus(T("Set the Coding agent workspace in Settings › Agents first: ", "Imposta prima l'area di lavoro dell'agente di programmazione in Impostazioni › Agenti: ")
-                        + T("a coding task runs in its own worktree of a repository you name.", "un'attività di programmazione viene eseguita nel proprio worktree di un repository che indichi tu."));
-                    return;
-                }
-
-                string request = ChatSession.Current.Conversation.Messages
-                    .LastOrDefault(m => m.Role == "user")?.Content?.Trim() ?? string.Empty;
-                string proposal = message.Content?.Trim() ?? string.Empty;
-                if (proposal.Length == 0) { ShowTransientStatus(T("There is nothing in this reply to apply.", "In questa risposta non c'è nulla da applicare.")); return; }
-
-                static string Bound(string value, int max) =>
-                    value.Length <= max ? value : value.Substring(0, max) + "\n… (truncated)";
-
-                string goal = "Apply the following change in this repository."
-                    + (request.Length > 0 ? "\n\nWhat was asked:\n" + Bound(request, 2_000) : string.Empty)
-                    + "\n\nWhat PaRuX proposed:\n" + Bound(proposal, 6_000);
-
-                applyAsCodingTask.IsEnabled = false;
-                try
-                {
-                    PaRuX.Contracts.AgentTaskDto task = await AgentOrchestratorClient.Current.CreateCodingTaskAsync(
-                        goal,
-                        workspace,
-                        SettingsStore.Current.Data.CodingPermissionProfile ?? "offline",
-                        2,
-                        CancellationToken.None,
-                        codingRunPermissionMode: CodingRunPermissionModes.NormalizeStored(
-                            ChatSession.Current.Conversation.CodingRunPermissionMode));
-                    ShowTransientStatus(T("Coding task ", "Attività di programmazione ") + task.Id[..8] + T(" created on ", "  creata su ") + workspace
-                        + T(". Follow it in Settings › Agents.", ". Seguila in Impostazioni › Agenti."));
-                }
-                catch (Exception ex)
-                {
-                    Log.Write("Apply-as-coding-task failed: " + ex.Message);
-                    ShowTransientStatus(UserFailureRecoveryMapper.MapCodingTaskLaunch(ex).FormatStatusLine());
-                }
-                finally { applyAsCodingTask.IsEnabled = true; }
-            };
-            actions.Children.Add(applyAsCodingTask);
+            if (BuildReplyCodingTaskAction(message, visuals) is { } codingTask)
+                actions.Children.Add(codingTask);
             actions.Children.Add(BuildMoreMessageActionsButton(message));
 
             if (message.ActionKind == "computer-launch" && !string.IsNullOrWhiteSpace(message.ActionPayload))
@@ -2014,6 +1966,93 @@ namespace PaRuX.Views
             }
 
             return actions;
+        }
+
+        private Button? BuildReplyCodingTaskAction(ChatMessage message, MessageVisuals visuals)
+        {
+            Conversation owner = ChatSession.Current.Conversation;
+            ComposerAttachmentVisit? visit = _boundAttachmentVisit;
+            if (owner.IsIncognito || !OwnsComposerVisit(owner, visit)) return null;
+            string ownerId = owner.Id;
+
+            Button button = BuildActionButton("\uE943", T("Apply this as a coding task", "Applica come attività di programmazione"));
+            AutomationProperties.SetAutomationId(button, "Chat_ReplyCodingTask_Button");
+            bool pending = false;
+            button.Click += async (_, _) =>
+            {
+                if (pending || XamlRoot is not { } root) return;
+                bool OwnsReply() => !owner.IsIncognito && IsLoaded && Visibility == Visibility.Visible
+                    && ReferenceEquals(XamlRoot, root) && owner.Id == ownerId && OwnsComposerVisit(owner, visit)
+                    && _visuals.TryGetValue(message, out MessageVisuals? displayed)
+                    && ReferenceEquals(displayed, visuals) && message.Role == "assistant"
+                    && !message.IsStreaming && owner.Messages.Contains(message);
+
+                // Never read a proposal, a prompt, or task settings from a retired or private view.
+                if (!OwnsReply()) return;
+                string workspace = (SettingsStore.Current.Data.AgentCodingWorkspaceRoot ?? string.Empty).Trim();
+                if (workspace.Length == 0)
+                {
+                    ShowTransientStatus(T("Set the Coding agent workspace in Settings › Agents first: ", "Imposta prima l'area di lavoro dell'agente di programmazione in Impostazioni › Agenti: ")
+                        + T("a coding task runs in its own worktree of a repository you name.", "un'attività di programmazione viene eseguita nel proprio worktree di un repository che indichi tu."), OwnsReply);
+                    return;
+                }
+
+                string? replyId = message.MessageId;
+                string? proposalSource = message.Content;
+                string proposal = proposalSource?.Trim() ?? string.Empty;
+                if (proposal.Length == 0)
+                {
+                    ShowTransientStatus(T("There is nothing in this reply to apply.", "In questa risposta non c'è nulla da applicare."), OwnsReply);
+                    return;
+                }
+
+                int replyPosition = owner.Messages.IndexOf(message);
+                if (replyPosition < 0) return;
+                ChatMessage? requestMessage = PreviousUser();
+                string? requestSource = requestMessage?.Content;
+                string request = requestSource?.Trim() ?? string.Empty;
+                ChatMessage? PreviousUser() => owner.Messages.Take(replyPosition).LastOrDefault(item => item.Role == "user");
+                bool OwnsReview() => OwnsReply() && message.MessageId == replyId
+                    && owner.Messages.IndexOf(message) == replyPosition
+                    && ReferenceEquals(requestMessage, PreviousUser())
+                    && string.Equals(requestSource, requestMessage?.Content, StringComparison.Ordinal)
+                    && string.Equals(proposalSource, message.Content, StringComparison.Ordinal);
+                string permissionProfile = SettingsStore.Current.Data.CodingPermissionProfile ?? "offline";
+                string permissionMode = CodingRunPermissionModes.NormalizeStored(owner.CodingRunPermissionMode);
+                if (!OwnsReview()) return;
+
+                static string Bound(string value, int max) =>
+                    value.Length <= max ? value : value.Substring(0, max) + "\n… (truncated)";
+
+                string goal = "Apply the following change in this repository."
+                    + (request.Length > 0 ? "\n\nWhat was asked:\n" + Bound(request, 2_000) : string.Empty)
+                    + "\n\nWhat PaRuX proposed:\n" + Bound(proposal, 6_000);
+
+                pending = true;
+                button.IsEnabled = false;
+                try
+                {
+                    if (!OwnsReview()) return;
+                    PaRuX.Contracts.AgentTaskDto task = await AgentOrchestratorClient.Current.CreateCodingTaskAsync(
+                        goal, workspace, permissionProfile, 2, CancellationToken.None,
+                        codingRunPermissionMode: permissionMode);
+                    if (!OwnsReview()) return;
+                    ShowTransientStatus(T("Coding task ", "Attività di programmazione ") + task.Id[..8] + T(" created on ", "  creata su ") + workspace
+                        + T(". Follow it in Settings › Agents.", ". Seguila in Impostazioni › Agenti."), OwnsReview);
+                }
+                catch (Exception ex)
+                {
+                    if (!OwnsReview()) return;
+                    Log.Write("Apply-as-coding-task failed: " + ex.GetType().Name);
+                    ShowTransientStatus(UserFailureRecoveryMapper.MapCodingTaskLaunch(ex).FormatStatusLine(), OwnsReview);
+                }
+                finally
+                {
+                    pending = false;
+                    button.IsEnabled = true;
+                }
+            };
+            return button;
         }
 
         private async Task ShowImageViewerAsync(ChatAttachment initial)
