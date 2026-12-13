@@ -67,6 +67,8 @@ public static class PlayniteReturnWatcher
         // replacement. Never infer a replacement from an unknown Console baseline.
         long? fullscreenBaseline = externalOwned ? null : baseline;
         long? lastIdleDesktopCounter = null;
+        Guid? observationEpoch = null;
+        long latestObservation = 0;
         bool desktopReleaseHandled = false;
         Task<bool>? pendingDesktopRelease = null;
         bool observedExternalRunning = externalInitiallyRunning;
@@ -105,15 +107,29 @@ public static class PlayniteReturnWatcher
                 {
                     PlayniteSessionDto session = status.Session;
                     long counter = session.PaRuXLaunchedClosedCounter;
+                    if (observationEpoch != session.LauncherEpoch)
+                    {
+                        observationEpoch = session.LauncherEpoch;
+                        latestObservation = 0;
+                        lastIdleDesktopCounter = null;
+                    }
+
+                    bool freshObservation = session.ProcessObservationSequence > latestObservation;
+                    if (freshObservation) latestObservation = session.ProcessObservationSequence;
                     if (counter > knownCounter && session.PaRuXLaunchedPlaynite && session.PlayniteRunning &&
                         session.LaunchedMode == PlayniteModes.Desktop && session.TrackedProcessCount == 0 &&
-                        string.IsNullOrEmpty(session.GameProcessName))
+                        string.IsNullOrEmpty(session.GameProcessName) && session.ProcessObservationSequence > 0 &&
+                        session.ProcessObservationSequence >= latestObservation)
                     {
-                        // Require two matching live polls. A missing, active-game or other-mode
-                        // sample resets the confirmation rather than implying Console ended.
-                        if (lastIdleDesktopCounter == counter && pendingDesktopRelease is null && !ct.IsCancellationRequested)
-                            pendingDesktopRelease = ObserveDesktopReleaseAsync(releaseOnOwnedDesktopReplacement, log);
-                        lastIdleDesktopCounter = counter;
+                        // Repeated reads of one Core result cannot confirm that no game
+                        // has started since the first read. Keep waiting for a later tick.
+                        if (freshObservation)
+                        {
+                            if (lastIdleDesktopCounter == counter && pendingDesktopRelease is null && !ct.IsCancellationRequested)
+                                pendingDesktopRelease = ObserveDesktopReleaseAsync(releaseOnOwnedDesktopReplacement, log);
+                            lastIdleDesktopCounter = counter;
+                        }
+                        else if (lastIdleDesktopCounter != counter) lastIdleDesktopCounter = null;
                     }
                     else lastIdleDesktopCounter = null;
                 }

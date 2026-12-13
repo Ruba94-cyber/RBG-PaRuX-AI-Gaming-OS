@@ -72,6 +72,7 @@ internal sealed class PlayniteSessionService : BackgroundService
     private TimeSpan _boostUntil;
     private bool _lastTickFailed;
     private bool _snapshotUnavailable;
+    private long _processObservationSequence;
 
     /// <summary>How long the watcher waits before its next snapshot (see <see cref="PlayniteWatchCadence"/>).</summary>
     internal TimeSpan NextDelay => ComputeNextDelay();
@@ -134,6 +135,7 @@ internal sealed class PlayniteSessionService : BackgroundService
                 SessionStartedUtc = _sessionStartedUtc,
                 LastEndedUtc = _lastEndedUtc,
                 ProcessSnapshotUnavailable = _last is null || _snapshotUnavailable || _lastTickFailed,
+                ProcessObservationSequence = _processObservationSequence,
                 LastError = _snapshotUnavailable ? "The Playnite process snapshot is temporarily unavailable." : _lastError,
                 YieldAttempts = _attempts,
                 PaRuXLaunchedClosedCounter = _launcher.ClosedCounter,
@@ -254,7 +256,12 @@ internal sealed class PlayniteSessionService : BackgroundService
             }
             result = _tracker.Sample(table, now, elapsed, _source.Identify, component.Folder, _launcher.OwnedIdentity);
         }
-        lock (_gate) { _last = result; _snapshotUnavailable = false; }
+        lock (_gate)
+        {
+            _last = result;
+            _snapshotUnavailable = false;
+            _processObservationSequence++;
+        }
 
         switch (result.Event)
         {

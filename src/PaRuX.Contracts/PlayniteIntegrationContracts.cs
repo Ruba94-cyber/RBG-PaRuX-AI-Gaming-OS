@@ -65,6 +65,9 @@ public sealed class PlayniteSessionDto
     /// <summary>Process fields describe the last observation, or no observation at all,
     /// when true. They cannot establish a close or support-app handoff.</summary>
     public bool ProcessSnapshotUnavailable { get; set; }
+    /// <summary>In-memory sequence of successfully published process observations, scoped to LauncherEpoch.
+    /// Zero means unknown (including an older Core); repeated status reads do not increment it.</summary>
+    public long ProcessObservationSequence { get; set; }
     public string? LastError { get; set; }
     public int YieldAttempts { get; set; }
     /// <summary>Increments each time a Playnite process PaRuX started has closed; the app returns to PaRuX on a change.</summary>

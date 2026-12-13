@@ -69,13 +69,16 @@ public sealed class PlayniteConsoleReturnTests
     private sealed class Script
     {
         private readonly Queue<PlayniteStatusDto?> _steps;
-        public int Polls; public int Delays; public readonly List<string> Log = new();
+        public int Polls; public int Delays;
+        public bool UseExplicitObservations; public readonly List<string> Log = new();
         public Script(params PlayniteStatusDto?[] steps) => _steps = new Queue<PlayniteStatusDto?>(steps);
         public Task<PlayniteStatusDto?> Poll(CancellationToken _)
         {
             Polls++;
             // The last sample repeats forever: a stable end state, not a crash.
-            return Task.FromResult(_steps.Count > 1 ? _steps.Dequeue() : _steps.Peek());
+            var status = _steps.Count > 1 ? _steps.Dequeue() : _steps.Peek();
+            if (status is not null && !UseExplicitObservations) status.Session.ProcessObservationSequence = Polls;
+            return Task.FromResult(status);
         }
         public Task Delay(TimeSpan _, CancellationToken __) { Delays++; return Task.CompletedTask; }
     }
@@ -242,6 +245,44 @@ public sealed class PlayniteConsoleReturnTests
         Assert.Equal(new[] { 9 }, releasePolls);
         Assert.Equal(11, s.Polls);
         Assert.Equal(new[] { Line }, s.Log);
+    }
+
+    [Theory]
+    [InlineData(false, 3)]
+    [InlineData(true, 5)]
+    public async Task Early_cleanup_waits_for_a_distinct_process_observation(bool interrupted, int expectedReleasePoll)
+    {
+        PlayniteStatusDto Desktop(long observed)
+        {
+            var status = Status(6, ownedAlive: true, running: true, mode: PlayniteModes.Desktop);
+            status.Session.ProcessObservationSequence = observed;
+            return status;
+        }
+        var s = interrupted
+            ? new Script(Desktop(10), null, Desktop(10), Desktop(11), Desktop(12), Status(7))
+            : new Script(Desktop(10), Desktop(10), Desktop(11), Status(7));
+        s.UseExplicitObservations = true;
+        var releasePolls = new List<int>();
+        Assert.Equal(PlayniteReturnWatchOutcome.Returned, await Run(s, 5, release: () =>
+        {
+            releasePolls.Add(s.Polls);
+            return Task.FromResult(true);
+        }));
+        Assert.Equal(new[] { expectedReleasePoll }, releasePolls);
+    }
+
+    [Fact]
+    public async Task Legacy_status_without_observation_sequence_can_return_but_not_release_early()
+    {
+        var desktop = Status(6, ownedAlive: true, running: true, mode: PlayniteModes.Desktop);
+        var s = new Script(desktop, desktop, Status(7)) { UseExplicitObservations = true };
+        int attempts = 0;
+        Assert.Equal(PlayniteReturnWatchOutcome.Returned, await Run(s, 5, release: () =>
+        {
+            attempts++;
+            return Task.FromResult(true);
+        }));
+        Assert.Equal(0, attempts);
     }
 
     [Fact]
