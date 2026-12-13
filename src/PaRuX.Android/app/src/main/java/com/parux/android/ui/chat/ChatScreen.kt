@@ -57,6 +57,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -111,12 +112,17 @@ fun ChatScreen(viewModel: ChatViewModel) {
     }
 
     // Owned by the visible screen: refresh on entry and every connection replacement.
-    LaunchedEffect(localCore) {
+    LaunchedEffect(localCore, state.sharedRoutingVisit) {
         viewModel.refreshHealthAndProfile(localCore)
     }
 
+    val sharedRoutingScope = if (!state.incognito) {
+        state.sharedRoutingVisit?.let { visit -> localCore?.let { ChatSharedRoutingScope(it, visit) } }
+    } else null
+    LaunchedEffect(localCore, state.sharedRoutingVisit) {
+        sharedRoutingScope?.let(viewModel::refreshModelRouting)
+    }
     LaunchedEffect(Unit) {
-        viewModel.refreshModelRouting()
         viewModel.refreshSkills()
         viewModel.refreshProjects()
     }
@@ -199,14 +205,20 @@ fun ChatScreen(viewModel: ChatViewModel) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            ProfileRow(current = state.aiProfile.takeIf { currentCoreStatus },
-                enabled = localCore != null, onChange = viewModel::setAiProfile)
-            ModelSelectorRow(
-                preference = state.modelRouting,
-                models = state.managedModels,
-                onAuto = viewModel::setAutoModelRouting,
-                onManual = viewModel::setManualModelRouting
-            )
+            if (sharedRoutingScope != null) {
+                key(localCore, state.sharedRoutingVisit) {
+                    ProfileRow(current = state.aiProfile.takeIf { currentCoreStatus },
+                        enabled = true, onChange = { viewModel.setAiProfile(it, sharedRoutingScope) })
+                    if (state.modelRoutingClient?.get() === localCore) {
+                        ModelSelectorRow(
+                            preference = state.modelRouting,
+                            models = state.managedModels,
+                            onAuto = { viewModel.setAutoModelRouting(it, sharedRoutingScope) },
+                            onManual = { viewModel.setManualModelRouting(it, sharedRoutingScope) }
+                        )
+                    }
+                }
+            }
             if (!state.incognito) {
                 ProjectSelectorRow(state.projects, state.selectedProjectId, viewModel::setProject)
                 SkillSelectorRow(state.skills, state.forcedSkillLabel) { id, label -> viewModel.setForcedSkill(id, label) }

@@ -21,7 +21,10 @@ class ChatModelRoutingClient(
         get("/api/v1/chat/model-routing", ChatRoutingPreference.serializer())
     }
 
-    suspend fun setPreference(request: SetChatRoutingPreferenceRequest): ChatRoutingPreference =
+    suspend fun setPreference(
+        request: SetChatRoutingPreferenceRequest,
+        canSubmit: () -> Boolean,
+    ): ChatRoutingPreference? =
         withContext(Dispatchers.IO) {
             val body = PaRuXHttpClient.json.encodeToString(SetChatRoutingPreferenceRequest.serializer(), request)
                 .toRequestBody("application/json".toMediaType())
@@ -29,6 +32,8 @@ class ChatModelRoutingClient(
                 .url(endpoint.trimEnd('/') + "/api/v1/chat/model-routing")
                 .post(body)
                 .build()
+            // The caller's admission may retire while this operation is queued on IO.
+            if (!canSubmit()) return@withContext null
             okHttp.newCall(http).execute().use { response ->
                 if (!response.isSuccessful)
                     throw java.io.IOException(com.parux.android.ui.chat.ChatErrors.forHttpStatus(response.code, "PaRuX rejected model routing (HTTP ${response.code})."))

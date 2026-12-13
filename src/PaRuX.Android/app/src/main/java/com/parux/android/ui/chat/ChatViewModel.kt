@@ -43,6 +43,8 @@ data class ChatUiState(
     val isStreaming: Boolean = false,
     /** Incognito transcript stays in this screen session; inference runs on the paired Core. */
     val incognito: Boolean = false,
+    // Null while private; a new marker on return retires callbacks from the earlier ordinary visit.
+    internal val sharedRoutingVisit: Any? = if (incognito) null else Any(),
     val isLoadingList: Boolean = false,
     val isMutatingHistory: Boolean = false,
     // Keep a previous confirmed Gaming-on gate until the new Core explicitly reports off.
@@ -61,6 +63,7 @@ data class ChatUiState(
     val forcedSkillLabel: String = "Auto",
     val modelRouting: ChatRoutingPreference = ChatRoutingPreference(),
     val managedModels: List<ManagedChatModelInfo> = emptyList(),
+    internal val modelRoutingClient: java.lang.ref.WeakReference<Any>? = null,
     val mediaSubmitting: Boolean = false,
     val mediaError: String? = null,
     val mediaReceipt: MediaJobStatus? = null,
@@ -320,46 +323,83 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
-    fun refreshModelRouting() {
-        val client = container.client.value ?: return
+    private fun currentSharedRoutingVisit(): Any? =
+        _state.value.let { if (it.incognito) null else it.sharedRoutingVisit }
+
+    private fun currentPairedRoutingClient(): PaRuXHttpClient.AuthenticatedClient? =
+        container.client.value?.takeIf(container::ownsCurrentClient)
+
+    private fun ChatSharedRoutingScope<PaRuXHttpClient.AuthenticatedClient>.isCurrent(): Boolean =
+        isCurrent(currentPairedRoutingClient(), currentSharedRoutingVisit())
+
+    private suspend fun <T> ChatSharedRoutingScope<PaRuXHttpClient.AuthenticatedClient>.onCurrentRoute(
+        operation: suspend (PaRuXHttpClient.AuthenticatedClient) -> T,
+    ): T? = runIfCurrent(::currentPairedRoutingClient, ::currentSharedRoutingVisit, operation)
+
+    internal fun refreshModelRouting(scope: ChatSharedRoutingScope<PaRuXHttpClient.AuthenticatedClient>) {
+        if (!scope.isCurrent()) return
         viewModelScope.launch {
             try {
-                val routing = ChatModelRoutingClient(client.okHttp, client.endpoint)
-                val preference = routing.getPreference()
-                val models = routing.listManagedModels().sortedBy { it.alias?.takeIf(String::isNotBlank) ?: it.fileName }
-                _state.value = _state.value.copy(modelRouting = preference, managedModels = models)
-            } catch (e: Exception) { _state.value = _state.value.copy(errorMessage = friendlyError(e)) }
-        }
-    }
-
-    fun setAutoModelRouting(profile: String) = setModelRouting(SetChatRoutingPreferenceRequest(mode = "auto", autoProfile = profile))
-    fun setManualModelRouting(fileName: String) = setModelRouting(SetChatRoutingPreferenceRequest(mode = "manual", manualModelFileName = fileName))
-
-    private fun setModelRouting(request: SetChatRoutingPreferenceRequest) {
-        val client = container.client.value ?: return
-        viewModelScope.launch {
-            try {
-                val preference = ChatModelRoutingClient(client.okHttp, client.endpoint).setPreference(request)
-                _state.value = _state.value.copy(modelRouting = preference, errorMessage = null)
+                val (client, preference, models) = scope.onCurrentRoute { client ->
+                    val routing = ChatModelRoutingClient(client.okHttp, client.endpoint)
+                    val preference = routing.getPreference()
+                    if (!scope.isCurrent()) return@onCurrentRoute null
+                    val models = routing.listManagedModels().sortedBy { it.alias?.takeIf(String::isNotBlank) ?: it.fileName }
+                    Triple(client, preference, models)
+                } ?: return@launch
+                _state.value = _state.value.copy(modelRouting = preference, managedModels = models,
+                    modelRoutingClient = java.lang.ref.WeakReference<Any>(client))
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                _state.value = _state.value.copy(errorMessage = friendlyError(e))
-                refreshModelRouting()
+                if (scope.isCurrent()) _state.value = _state.value.copy(errorMessage = friendlyError(e))
             }
         }
     }
 
-    fun setAiProfile(profile: String) {
-        val client = container.client.value ?: return
+    internal fun setAutoModelRouting(profile: String, scope: ChatSharedRoutingScope<PaRuXHttpClient.AuthenticatedClient>) =
+        setModelRouting(SetChatRoutingPreferenceRequest(mode = "auto", autoProfile = profile), scope)
+
+    internal fun setManualModelRouting(fileName: String, scope: ChatSharedRoutingScope<PaRuXHttpClient.AuthenticatedClient>) =
+        setModelRouting(SetChatRoutingPreferenceRequest(mode = "manual", manualModelFileName = fileName), scope)
+
+    private fun setModelRouting(
+        request: SetChatRoutingPreferenceRequest,
+        scope: ChatSharedRoutingScope<PaRuXHttpClient.AuthenticatedClient>,
+    ) {
+        if (!scope.isCurrent()) return
         viewModelScope.launch {
             try {
-                val updated = client.api.setAiProfile(com.parux.android.core.network.AiProfileRequest(profile))
-                if (container.client.value === client && _state.value.coreStatusClient?.get() === client)
+                val (client, preference) = scope.onCurrentRoute { client ->
+                    ChatModelRoutingClient(client.okHttp, client.endpoint)
+                        .setPreference(request) { scope.isCurrent() }?.let { client to it }
+                } ?: return@launch
+                _state.value = _state.value.copy(modelRouting = preference, errorMessage = null,
+                    modelRoutingClient = java.lang.ref.WeakReference<Any>(client))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (scope.isCurrent()) {
+                    _state.value = _state.value.copy(errorMessage = friendlyError(e))
+                    refreshModelRouting(scope)
+                }
+            }
+        }
+    }
+
+    internal fun setAiProfile(profile: String, scope: ChatSharedRoutingScope<PaRuXHttpClient.AuthenticatedClient>) {
+        if (!scope.isCurrent()) return
+        viewModelScope.launch {
+            try {
+                val (client, updated) = scope.onCurrentRoute { client ->
+                    client to client.api.setAiProfile(com.parux.android.core.network.AiProfileRequest(profile))
+                } ?: return@launch
+                if (_state.value.coreStatusClient?.get() === client)
                     _state.value = _state.value.copy(aiProfile = updated.textProfile)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (container.client.value === client)
-                    _state.value = _state.value.copy(errorMessage = friendlyError(e))
+                if (scope.isCurrent()) _state.value = _state.value.copy(errorMessage = friendlyError(e))
             }
         }
     }
@@ -378,7 +418,9 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         if (_state.value.voiceModeEnabled) stopVoiceMode()
         historyOpenJob?.cancel()
         mediaHistoryJob?.cancel()
-        _state.value = _state.value.copy(incognito = enabled, current = UiConversation(), errorMessage = null,
+        _state.value = _state.value.copy(incognito = enabled, sharedRoutingVisit = if (enabled) null else Any(),
+            modelRoutingClient = null,
+            current = UiConversation(), errorMessage = null,
             voiceLastTranscript = null)
         refreshConversationList()
     }
