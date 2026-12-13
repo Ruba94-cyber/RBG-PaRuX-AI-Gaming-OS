@@ -161,11 +161,10 @@ public sealed partial class MainWindow
             if (!OwnsProbe()) return;
             GamingDisplaySnapshotDto? second = await GamingCoreTopologyProvider.Provider.ReadAsync(ct);
             if (!OwnsProbe()) return;
-            PlayniteConnectedTvLaunchRequest? confirmation = _tvConnectionGate.Observe(true,
-                SettingsStore.Current.Data.ConsoleTvs, second, allowLaunch && CanLaunchForTvConnection());
+            request = _tvConnectionGate.Observe(true, SettingsStore.Current.Data.ConsoleTvs, second,
+                allowLaunch && CanLaunchForTvConnection(), confirmFirstRead: request);
             // The read-only baseline/removal pass may confirm absence, but never launches.
             if (!allowLaunch) return;
-            request ??= confirmation;
             if (request == null || !CanLaunchForTvConnection() || !PlayniteTvConnectionGate.Matches(second, request)) return;
 
             _consoleRoutingInProgress = true;

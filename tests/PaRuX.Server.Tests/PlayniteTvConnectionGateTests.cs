@@ -41,6 +41,37 @@ public sealed class PlayniteTvConnectionGateTests
         if (tvStillConnected) Assert.Null(gate.Observe(true, selected, connected, mayLaunch));
     }
 
+    [Theory]
+    [InlineData("stable", true)]
+    [InlineData("another-selected", false)]
+    [InlineData("unreadable-selected", false)]
+    [InlineData("ambiguous-selected", false)]
+    [InlineData("changed-endpoint", false)]
+    [InlineData("ineligible", false)]
+    public void First_read_witness_needs_fresh_unambiguous_confirmation(string scenario, bool allowed)
+    {
+        var gate = new PlayniteTvConnectionGate();
+        ConsoleTvEntry[] selected = Select(Tv, Other);
+        var tv = Display("tv", Tv);
+        var connected = Snapshot(tv);
+        Assert.Null(gate.Observe(true, selected, Snapshot(), false));
+        Assert.Null(gate.Observe(true, selected, connected, true));
+        var first = Assert.IsType<PlayniteConnectedTvLaunchRequest>(
+            gate.Observe(true, selected, connected, true));
+        var last = scenario switch
+        {
+            "another-selected" => Snapshot(tv, Display("other", Other)),
+            "unreadable-selected" => Snapshot(tv, Display(" ", Other)),
+            "ambiguous-selected" => Snapshot(tv, Display("other", Other), Display("duplicate", Other)),
+            "changed-endpoint" => Snapshot(Display("new-tv", Tv)),
+            _ => connected
+        };
+        bool canLaunch = scenario != "ineligible";
+
+        var confirmed = gate.Observe(true, selected, last, canLaunch, confirmFirstRead: first);
+        Assert.Equal(allowed ? first : null, confirmed);
+    }
+
     [Fact]
     public void Starts_once_only_after_two_matching_new_observations_and_rearms_after_disconnect()
     {

@@ -20,6 +20,7 @@ public sealed class PlayniteTvConnectionGate
     private HashSet<string> _missingOnce = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> _lastKnownEndpoints = new(StringComparer.OrdinalIgnoreCase);
     private PlayniteConnectedTvLaunchRequest? _candidate;
+    private PlayniteConnectedTvLaunchRequest? _lastConfirmation;
     private readonly StringComparer _ids = StringComparer.OrdinalIgnoreCase;
 
     /// <summary>A removal in the same burst cannot consume an already pending connection
@@ -72,11 +73,15 @@ public sealed class PlayniteTvConnectionGate
     {
         _missingOnce.Clear();
         _candidate = null;
+        _lastConfirmation = null;
     }
 
     public PlayniteConnectedTvLaunchRequest? Observe(bool enabled, IEnumerable<ConsoleTvEntry?>? selected,
-        GamingDisplaySnapshotDto? snapshot, bool canLaunch)
+        GamingDisplaySnapshotDto? snapshot, bool canLaunch,
+        PlayniteConnectedTvLaunchRequest? confirmFirstRead = null)
     {
+        PlayniteConnectedTvLaunchRequest? priorConfirmation = _lastConfirmation;
+        _lastConfirmation = null;
         if (!enabled)
         {
             Reset();
@@ -156,13 +161,21 @@ public sealed class PlayniteTvConnectionGate
         _present.UnionWith(present);
         _missingOnce = missing;
 
+        // The first read may complete a witness started in a previous burst.
+        // Confirm it only on an unambiguous second read of this exact observation.
+        // In particular, a different selected TV appearing now must not cause
+        // Desktop to launch using the result it received before seeing that TV.
+        if (confirmFirstRead is not null)
+            return canLaunch && ReferenceEquals(confirmFirstRead, priorConfirmation) && newDisplays.Length == 0
+                && Matches(snapshot, confirmFirstRead) ? confirmFirstRead : null;
+
         if (newDisplays.Length > 1 || (newDisplays.Length == 1 && candidate != null))
             return null;
         if (candidate != null)
         {
             if (canLaunch && selectedActive.Any(d => _ids.Equals(d.DisplayId, candidate.DisplayId)
                 && _ids.Equals(d.StableId, candidate.StableDisplayId)))
-                return candidate;
+                return _lastConfirmation = candidate;
             return null;
         }
         if (canLaunch && newDisplays.Length == 1)
