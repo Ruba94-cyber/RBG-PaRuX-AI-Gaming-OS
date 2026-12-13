@@ -53,6 +53,7 @@ namespace PaRuX.Services
             bool insideDiff = false;
             bool priorDiffHasHunk = false;
             bool indexSeen = false;
+            long oldEnd = 0, newEnd = 0;
             for (int i = 0; i < lines.Length; i++)
             {
                 string line = lines[i];
@@ -62,6 +63,7 @@ namespace PaRuX.Services
                         throw new FormatException("A changed file has no reviewable text hunks.");
                     priorDiffHasHunk = false;
                     indexSeen = false;
+                    oldEnd = newEnd = 0;
                     path = string.Empty;
                     oldPath = string.Empty;
                     expectedPath = string.Empty; // Never carry identity into the next file.
@@ -140,6 +142,14 @@ namespace PaRuX.Services
                     || !IsRepresentableHunkRange(newStart, newCount))
                     throw new FormatException("Diff hunk line number is out of range.");
 
+                // Each unlisted gap consists of unchanged lines, so its length must
+                // agree on both sides. A zero-count range anchors after the named
+                // line; a nonempty range starts at the named one-based line.
+                long oldOffset = oldCount == 0 ? oldStart : (long)oldStart - 1;
+                long newOffset = newCount == 0 ? newStart : (long)newStart - 1;
+                if (oldOffset < oldEnd || newOffset < newEnd || oldOffset - oldEnd != newOffset - newEnd)
+                    throw new FormatException("Diff hunks do not describe matching file line ranges.");
+
                 var body = new List<string>();
                 int oldLines = 0, newLines = 0;
                 bool hasChange = false;
@@ -180,6 +190,8 @@ namespace PaRuX.Services
                 string id = path + ":" + oldStart + ":" + newStart + ":" + result.Count;
                 result.Add(new CodingReviewHunk(id, path, oldStart, oldCount, newStart, newCount,
                     line, string.Join("\n", body)));
+                oldEnd = oldOffset + oldCount;
+                newEnd = newOffset + newCount;
                 priorDiffHasHunk = true;
             }
             if (insideDiff && !priorDiffHasHunk)
