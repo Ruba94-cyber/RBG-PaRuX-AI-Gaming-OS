@@ -30,6 +30,37 @@ public sealed class CandidatePoolRankerTests
         HardwareCompatible = hardwareCompatible
     };
 
+    [Theory]
+    [InlineData("Explain step\nby  step.", "Explain step by step.")]
+    [InlineData("Rispondi passo\tpasso.", "Rispondi passo passo.")]
+    [InlineData("Explain the root\u00a0cause.", "Explain the root cause.")]
+    [InlineData("Dammi una risposta\r\nbreve.", "Dammi una risposta breve.")]
+    public void Natural_whitespace_keeps_the_same_task_demand_as_single_spaces(string wrapped, string plain)
+    {
+        Assert.Equal(CandidatePoolRanker.EstimateTaskIntelligenceDemand(plain),
+            CandidatePoolRanker.EstimateTaskIntelligenceDemand(wrapped));
+    }
+
+    [Theory]
+    [InlineData("upstep\nby step", "step by step")]
+    [InlineData("step\nby steps", "step by step")]
+    [InlineData("root-cause", "root cause")]
+    [InlineData("root\ncauseless", "root cause")]
+    public void Phrase_matching_does_not_cross_word_or_punctuation_boundaries(string text, string signal) =>
+        Assert.False(CandidatePoolRanker.ContainsTaskSignal(text, signal));
+
+    [Fact]
+    public void Wrapped_reasoning_cue_keeps_the_same_quality_floor_as_the_inline_request()
+    {
+        var fast = Candidate("fast.gguf", benchmark: 100, intelligence: 0.764);
+        var stronger = Candidate("strong.gguf", benchmark: 10, intelligence: 1.0);
+        CandidateEvidenceDto[] pool = [fast, stronger];
+
+        Assert.Same(fast, CandidatePoolRanker.Rank(pool, RouteMode.Auto, "standard", "Explain the solution."));
+        Assert.Same(stronger, CandidatePoolRanker.Rank(pool, RouteMode.Auto, "standard", "Explain the solution step by step."));
+        Assert.Same(stronger, CandidatePoolRanker.Rank(pool, RouteMode.Auto, "standard", "Explain the solution step\nby step."));
+    }
+
     [Fact]
     public void Smart_coding_uses_the_largest_bounded_scale_declaration_as_an_unmeasured_prior()
     {

@@ -164,21 +164,47 @@ public static class CandidatePoolRanker
     {
         bool stem = signal.EndsWith('*');
         ReadOnlySpan<char> term = stem ? signal.AsSpan(0, signal.Length - 1) : signal.AsSpan();
+        int separator = term.IndexOf(' ');
+        ReadOnlySpan<char> firstWord = separator < 0 ? term : term[..separator];
         for (int from = 0; from <= prompt.Length - term.Length;)
         {
-            int next = prompt.AsSpan(from).IndexOf(term, StringComparison.OrdinalIgnoreCase);
+            int next = prompt.AsSpan(from).IndexOf(firstWord, StringComparison.OrdinalIgnoreCase);
             if (next < 0) return false;
             int at = from + next;
-            int end = at + term.Length;
+            int end = at + firstWord.Length;
             bool beginsInWord = Rune.DecodeLastFromUtf16(prompt.AsSpan(0, at), out Rune before, out _) == OperationStatus.Done
                 && IsTaskWordPart(before);
+            if (beginsInWord || (separator >= 0 && !TryMatchSignalTail(prompt.AsSpan(), term[separator..], ref end)))
+            {
+                from = at + 1;
+                continue;
+            }
+
             bool endsInWord = !stem
                 && Rune.DecodeFromUtf16(prompt.AsSpan(end), out Rune after, out _) == OperationStatus.Done
                 && IsTaskWordPart(after);
-            if (!beginsInWord && !endsInWord) return true;
+            if (!endsInWord) return true;
             from = at + 1;
         }
         return false;
+    }
+
+    // Phrases in user text may wrap across lines or have multiple Unicode spaces.
+    // Match them without allocating a normalized prompt or changing its length-based score.
+    private static bool TryMatchSignalTail(ReadOnlySpan<char> prompt, ReadOnlySpan<char> tail, ref int end)
+    {
+        while (!tail.IsEmpty)
+        {
+            if (end == prompt.Length || !char.IsWhiteSpace(prompt[end])) return false;
+            do { end++; } while (end < prompt.Length && char.IsWhiteSpace(prompt[end]));
+            tail = tail[1..]; // Skip the single ASCII separator in the configured cue.
+            int separator = tail.IndexOf(' ');
+            ReadOnlySpan<char> word = separator < 0 ? tail : tail[..separator];
+            if (!prompt[end..].StartsWith(word, StringComparison.OrdinalIgnoreCase)) return false;
+            end += word.Length;
+            tail = separator < 0 ? default : tail[separator..];
+        }
+        return true;
     }
 
     private static bool IsTaskWordPart(Rune rune) =>
