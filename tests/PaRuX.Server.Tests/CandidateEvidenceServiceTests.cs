@@ -97,6 +97,91 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
         Assert.Equal(CandidateEligibilityOutcome.EligibleForFurtherReview, await Eligibility(restarted));
     }
 
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public async Task Job_eligibility_cannot_borrow_a_competing_valid_receipt(bool replaceQuality, bool tie)
+    {
+        CandidateEvidenceIdentity identity = (await Snapshot())!;
+        CandidateQualityEvidence quality = Quality(identity);
+        CandidatePerformanceEvidence performance = Performance(identity);
+        Assert.True(await _service.TryCommitQualityAsync(quality, CancellationToken.None));
+        Assert.True(await _service.TryCommitPerformanceAsync(performance, CancellationToken.None));
+        Assert.Equal(CandidateEligibilityOutcome.EligibleForFurtherReview, await ExactEligibility(quality, performance));
+
+        _observationClock = tie ? Now : Now.AddSeconds(1);
+        CandidateQualityEvidence otherQuality = Quality(identity);
+        CandidatePerformanceEvidence otherPerformance = Performance(identity);
+        if (replaceQuality) Assert.True(await _service.TryCommitQualityAsync(otherQuality, CancellationToken.None));
+        else Assert.True(await _service.TryCommitPerformanceAsync(otherPerformance, CancellationToken.None));
+        Assert.Equal(CandidateEligibilityOutcome.Ineligible, await ExactEligibility(quality, performance));
+    }
+
+    [Fact]
+    public async Task Eligibility_requires_both_exact_receipt_payloads_not_only_matching_timestamps()
+    {
+        CandidateEvidenceIdentity identity = (await Snapshot())!;
+        CandidateQualityEvidence quality = Quality(identity);
+        CandidatePerformanceEvidence performance = Performance(identity);
+        Assert.True(await _service.TryCommitQualityAsync(quality, CancellationToken.None));
+        Assert.True(await _service.TryCommitPerformanceAsync(performance, CancellationToken.None));
+        Assert.Equal(CandidateEligibilityOutcome.Ineligible, await ExactEligibility(null, performance));
+        Assert.Equal(CandidateEligibilityOutcome.Ineligible, await ExactEligibility(quality, null));
+        CandidateQualityEvidence otherQuality = StoredQuality()!;
+        otherQuality.InvocationId = Guid.NewGuid().ToString("N");
+        CandidatePerformanceEvidence otherPerformance = StoredPerformance()!;
+        otherPerformance.Metrics[0].Value += 1;
+        Assert.Equal(CandidateEligibilityOutcome.Ineligible, await ExactEligibility(otherQuality, performance));
+        Assert.Equal(CandidateEligibilityOutcome.Ineligible, await ExactEligibility(quality, otherPerformance));
+        Assert.Equal(CandidateEligibilityOutcome.EligibleForFurtherReview, await ExactEligibility(quality, performance));
+    }
+
+    [Fact]
+    public async Task Eligibility_observes_post_read_ledger_and_current_publisher_provenance()
+    {
+        CandidateEvidenceIdentity identity = (await Snapshot())!;
+        CandidateQualityEvidence quality = Quality(identity);
+        CandidatePerformanceEvidence performance = Performance(identity);
+        Assert.True(await _service.TryCommitQualityAsync(quality, CancellationToken.None));
+        Assert.True(await _service.TryCommitPerformanceAsync(performance, CancellationToken.None));
+        var later = Performance(identity);
+        later.RecordedUtc = Now.AddSeconds(1);
+        int reads = 0;
+        _readObservationClock = () =>
+        {
+            reads++;
+            _store.AddPerformance(later);
+            return later.RecordedUtc;
+        };
+        Assert.Equal(CandidateEligibilityOutcome.Ineligible, await ExactEligibility(quality, performance));
+        Assert.Equal(1, reads);
+
+        _readObservationClock = () =>
+        {
+            _candidate.Disposition = "stale";
+            _catalog.Save(new ModelDiscoveryCatalog { Candidates = new List<ModelDiscoveryCandidate> { _candidate } });
+            return later.RecordedUtc;
+        };
+        Assert.Equal(CandidateEligibilityOutcome.Ineligible, await ExactEligibility(quality, later));
+    }
+
+    [Fact]
+    public async Task Eligibility_refuses_future_attempts_and_propagates_retirement_after_byte_verification()
+    {
+        CandidateEvidenceIdentity identity = (await Snapshot())!;
+        CandidateQualityEvidence quality = Quality(identity);
+        CandidatePerformanceEvidence performance = Performance(identity);
+        Assert.True(await _service.TryCommitQualityAsync(quality, CancellationToken.None));
+        Assert.True(await _service.TryCommitPerformanceAsync(performance, CancellationToken.None));
+        _observationClock = Now.AddTicks(-1);
+        Assert.Equal(CandidateEligibilityOutcome.Ineligible, await ExactEligibility(quality, performance));
+        using var cts = new CancellationTokenSource();
+        _readObservationClock = () => { cts.Cancel(); return Now; };
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => ExactEligibility(quality, performance, cts.Token));
+    }
+
     [Fact]
     public async Task FinalQualityPersistenceGateRechecksGamingAndCancellation()
     {
@@ -166,12 +251,11 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
         Assert.True(await _service.TryCommitPerformanceAsync(Performance(identity), CancellationToken.None));
 
         CandidateEvaluationProfileDefinition current = CandidateEvaluationProfileCatalog.GeneralChat;
-        CandidateEvaluationEnvironment qualityEnvironment = Environment();
-        qualityEnvironment.WorkloadFingerprint = current.QualityWorkloadFingerprint;
+        historical.Environment!.WorkloadFingerprint = current.QualityWorkloadFingerprint;
         Assert.Equal(CandidateEligibilityOutcome.Ineligible, await _service.CheckEligibilityAsync(
             _candidate.Key, "model.gguf", current.Capability, current.QualitySuiteId,
-            current.QualitySuiteVersion, current.QualitySuiteSha256, qualityEnvironment,
-            PerformanceEnvironment(), CancellationToken.None));
+            current.QualitySuiteVersion, current.QualitySuiteSha256, historical,
+            StoredPerformance(), CancellationToken.None));
     }
 
     [Fact]
@@ -182,13 +266,13 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
         Assert.True(await _service.TryCommitPerformanceAsync(Performance(identity), CancellationToken.None));
         Assert.Equal(CandidateEligibilityOutcome.Ineligible, await _service.CheckEligibilityAsync(
             _candidate.Key, "model.gguf", CandidateTextQualitySuite.Capability, CandidateTextQualitySuite.Id,
-            CandidateTextQualitySuite.Version, new string('b', 64), Environment(), PerformanceEnvironment(),
+            CandidateTextQualitySuite.Version, new string('b', 64), StoredQuality(), StoredPerformance(),
             CancellationToken.None));
-        CandidateEvaluationEnvironment wrongPerformance = PerformanceEnvironment();
-        wrongPerformance.WorkloadFingerprint = "another-performance-workload";
+        CandidatePerformanceEvidence wrongPerformance = StoredPerformance()!;
+        wrongPerformance.Environment.WorkloadFingerprint = "another-performance-workload";
         Assert.Equal(CandidateEligibilityOutcome.Ineligible, await _service.CheckEligibilityAsync(
             _candidate.Key, "model.gguf", CandidateTextQualitySuite.Capability, CandidateTextQualitySuite.Id,
-            CandidateTextQualitySuite.Version, SuiteHash, Environment(), wrongPerformance,
+            CandidateTextQualitySuite.Version, SuiteHash, StoredQuality(), wrongPerformance,
             CancellationToken.None));
     }
 
@@ -196,12 +280,14 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
     public async Task QualityOnlyAndPerformanceOnlyAreIneligible()
     {
         CandidateEvidenceIdentity identity = (await Snapshot())!;
-        Assert.True(await _service.TryCommitQualityAsync(Quality(identity), CancellationToken.None));
-        Assert.Equal(CandidateEligibilityOutcome.Ineligible, await Eligibility());
+        CandidateQualityEvidence quality = Quality(identity);
+        CandidatePerformanceEvidence performance = Performance(identity);
+        Assert.True(await _service.TryCommitQualityAsync(quality, CancellationToken.None));
         var otherStore = new CandidateEvidenceStore(Path.Combine(_root, "other-state"));
         var other = new CandidateEvidenceService(_catalog, otherStore, _models, () => Now);
-        Assert.True(await other.TryCommitPerformanceAsync(Performance(identity), CancellationToken.None));
-        Assert.Equal(CandidateEligibilityOutcome.Ineligible, await Eligibility(other));
+        Assert.True(await other.TryCommitPerformanceAsync(performance, CancellationToken.None));
+        Assert.Equal(CandidateEligibilityOutcome.Ineligible, await ExactEligibility(quality, performance));
+        Assert.Equal(CandidateEligibilityOutcome.Ineligible, await ExactEligibility(quality, performance, service: other));
     }
 
     [Theory]
@@ -1696,10 +1782,10 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
         Assert.Equal(CandidateEligibilityOutcome.Ineligible, await Eligibility(environment: Environment("new-driver")));
         Assert.Equal(CandidateEligibilityOutcome.Ineligible, await _service.CheckEligibilityAsync(
             _candidate.Key, "model.gguf", CandidateTextQualitySuite.Capability, CandidateTextQualitySuite.Id, 2, SuiteHash,
-            Environment(), PerformanceEnvironment(), CancellationToken.None));
+            StoredQuality(), StoredPerformance(), CancellationToken.None));
         Assert.Equal(CandidateEligibilityOutcome.Ineligible, await _service.CheckEligibilityAsync(
             new string('f', 64), "model.gguf", CandidateTextQualitySuite.Capability, CandidateTextQualitySuite.Id, 1, SuiteHash,
-            Environment(), PerformanceEnvironment(), CancellationToken.None));
+            StoredQuality(), StoredPerformance(), CancellationToken.None));
         _candidate.Disposition = "stale";
         _catalog.Save(new ModelDiscoveryCatalog { Candidates = new List<ModelDiscoveryCandidate> { _candidate } });
         Assert.Equal(CandidateEligibilityOutcome.Ineligible, await Eligibility());
@@ -1750,12 +1836,20 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
     [Fact]
     public async Task MalformedLedgerFailsClosedWithoutOverwrite()
     {
-        string path = Path.Combine(_state, CandidateEvidenceStore.FileName);
-        File.WriteAllText(path, "{broken");
         CandidateEvidenceIdentity identity = (await Snapshot())!;
-        Assert.Equal(CandidateEligibilityOutcome.Ineligible, await Eligibility());
+        CandidateQualityEvidence quality = Quality(identity);
+        CandidatePerformanceEvidence performance = Performance(identity);
+        Assert.True(await _service.TryCommitQualityAsync(quality, CancellationToken.None));
+        Assert.True(await _service.TryCommitPerformanceAsync(performance, CancellationToken.None));
+        Assert.Equal(CandidateEligibilityOutcome.EligibleForFurtherReview, await ExactEligibility(quality, performance));
+
+        string path = Path.Combine(_state, CandidateEvidenceStore.FileName);
+        byte[] malformed = Encoding.UTF8.GetBytes("{broken");
+        File.WriteAllBytes(path, malformed);
+        Assert.Equal(CandidateEligibilityOutcome.Ineligible, await ExactEligibility(quality, performance));
+        Assert.Equal(malformed, File.ReadAllBytes(path));
         Assert.Throws<InvalidDataException>(() => _store.AddQuality(Quality(identity)));
-        Assert.Equal("{broken", File.ReadAllText(path));
+        Assert.Equal(malformed, File.ReadAllBytes(path));
     }
 
     [Fact]
@@ -1773,11 +1867,25 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
     private Task<CandidateEvidenceIdentity?> Snapshot() => _service.TryCaptureSnapshotAsync(
         _candidate.Key, "model.gguf", CancellationToken.None);
 
+    private CandidateQualityEvidence? StoredQuality() =>
+        _store.Load().Quality.OrderByDescending(row => row.RecordedUtc).FirstOrDefault();
+
+    private CandidatePerformanceEvidence? StoredPerformance() =>
+        _store.Load().Performance.OrderByDescending(row => row.RecordedUtc).FirstOrDefault();
+
     private Task<string> Eligibility(CandidateEvidenceService? service = null,
-        CandidateEvaluationEnvironment? environment = null) => (service ?? _service).CheckEligibilityAsync(
-        _candidate.Key, "model.gguf", CandidateTextQualitySuite.Capability,
-        CandidateTextQualitySuite.Id, CandidateTextQualitySuite.Version, SuiteHash,
-        environment ?? Environment(), PerformanceEnvironment(), CancellationToken.None);
+        CandidateEvaluationEnvironment? environment = null)
+    {
+        CandidateQualityEvidence? quality = StoredQuality();
+        if (quality is not null && environment is not null) quality.Environment = environment;
+        return ExactEligibility(quality, StoredPerformance(), service: service);
+    }
+
+    private Task<string> ExactEligibility(CandidateQualityEvidence? quality, CandidatePerformanceEvidence? performance,
+        CancellationToken token = default, CandidateEvidenceService? service = null) =>
+        (service ?? _service).CheckEligibilityAsync(_candidate.Key, "model.gguf",
+            CandidateTextQualitySuite.Capability, CandidateTextQualitySuite.Id,
+            CandidateTextQualitySuite.Version, SuiteHash, quality, performance, token);
 
     internal static CandidateQualityEvidence Quality(CandidateEvidenceIdentity identity) => new()
     {

@@ -1352,31 +1352,44 @@ internal sealed partial class CandidateEvidenceService
         return true;
     }
 
-    /// <summary>No state transition is made. The sole positive result is permission for further review.</summary>
+    /// <summary>No state transition is made. Only this job's exact committed pair may permit further review.</summary>
     internal async Task<string> CheckEligibilityAsync(string candidateKey, string managedFileName,
         string capability, string suiteId, int suiteVersion, string suiteSha256,
-        CandidateEvaluationEnvironment currentQualityEnvironment,
-        CandidateEvaluationEnvironment currentPerformanceEnvironment, CancellationToken cancellationToken)
+        CandidateQualityEvidence? expectedQuality, CandidatePerformanceEvidence? expectedPerformance,
+        CancellationToken cancellationToken)
     {
-        if (!CandidateEvaluationProfileCatalog.TryResolveCapability(capability, out CandidateEvaluationProfileDefinition profile))
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!CandidateEvaluationProfileCatalog.TryResolveCapability(capability, out CandidateEvaluationProfileDefinition profile)
+            || expectedQuality is not { Environment: { } qualityEnvironment }
+            || expectedPerformance is not { Environment: { } performanceEnvironment })
             return CandidateEligibilityOutcome.Ineligible;
-        if (!CandidateEvidenceStore.ValidEnvironment(currentQualityEnvironment)
-            || !CandidateEvidenceStore.ValidEnvironment(currentPerformanceEnvironment)
+        if (!CandidateEvidenceStore.ValidEnvironment(qualityEnvironment)
+            || !CandidateEvidenceStore.ValidEnvironment(performanceEnvironment)
             || capability != profile.Capability
             || suiteId != profile.QualitySuiteId
             || suiteVersion != profile.QualitySuiteVersion
             || suiteSha256 != profile.QualitySuiteSha256
-            || currentQualityEnvironment.WorkloadFingerprint != profile.QualityWorkloadFingerprint
-            || currentPerformanceEnvironment.WorkloadFingerprint != profile.PerformanceWorkloadFingerprint
-            || !SameExecutionEnvironment(currentQualityEnvironment, currentPerformanceEnvironment))
+            || qualityEnvironment.WorkloadFingerprint != profile.QualityWorkloadFingerprint
+            || performanceEnvironment.WorkloadFingerprint != profile.PerformanceWorkloadFingerprint
+            || !SameExecutionEnvironment(qualityEnvironment, performanceEnvironment)
+            || !SameIdentity(expectedQuality.Identity, expectedPerformance.Identity)
+            || expectedQuality.Identity.CandidateKey != candidateKey
+            || expectedQuality.Identity.ManagedFileName != managedFileName)
             return CandidateEligibilityOutcome.Ineligible;
 
         try
         {
-            CandidateEvidenceLedger ledger = _ledger.Load();
-            CandidateEvidenceIdentity? current = await TryCaptureSnapshotAsync(
+            string qualityDigest = CandidateUtilityProofDigest.QualityCohort([expectedQuality]);
+            string performanceDigest = CandidateUtilityProofDigest.Performance(expectedPerformance);
+            // The one existing byte verification precedes the ledger observation.
+            // Retain the checked read lease while evaluating the current pair.
+            using CandidateEvidenceIdentityReadLease? measured = await TryCaptureSnapshotReadLeaseAsync(
                 candidateKey, managedFileName, cancellationToken).ConfigureAwait(false);
-            if (current is null) return CandidateEligibilityOutcome.Ineligible;
+            cancellationToken.ThrowIfCancellationRequested();
+            if (measured is null) return CandidateEligibilityOutcome.Ineligible;
+            CandidateEvidenceIdentity current = measured.Identity;
+            DateTime observedUtc = _utcNow();
+            CandidateEvidenceLedger ledger = _ledger.Load();
             List<CandidateQualityEvidence> qualityMatches = ledger.Quality.Where(item =>
                 item.RecordVersion == 3 && SameIdentity(item.Identity, current) && item.Capability == capability
                 && item.SuiteId == suiteId && item.SuiteVersion == suiteVersion
@@ -1385,13 +1398,21 @@ internal sealed partial class CandidateEvidenceService
             List<CandidatePerformanceEvidence> performanceMatches = ledger.Performance.Where(item =>
                 item.RecordVersion == 3 && profile.MatchesPerformance(item)
                 && SameIdentity(item.Identity, current)
-                && SameEnvironment(item.Environment, currentPerformanceEnvironment)).ToList();
+                && SameEnvironment(item.Environment, performanceEnvironment)).ToList();
             CandidateQualityEvidence? quality = LatestUnique(qualityMatches, item => item.RecordedUtc);
             CandidatePerformanceEvidence? performance = LatestUnique(performanceMatches, item => item.RecordedUtc);
             if (quality is null || performance is null || quality.Environment is null
-                || !SameEnvironment(quality.Environment, currentQualityEnvironment)
-                || !QualityPasses(quality, profile) || !PerformanceComplete(performance))
+                || !SameEnvironment(quality.Environment, qualityEnvironment)
+                || !QualityPasses(quality, profile) || !PerformanceComplete(performance)
+                || observedUtc.Kind != DateTimeKind.Utc || quality.RecordedUtc.Kind != DateTimeKind.Utc
+                || performance.RecordedUtc.Kind != DateTimeKind.Utc
+                || quality.RecordedUtc > performance.RecordedUtc || performance.RecordedUtc > observedUtc
+                || CandidateUtilityProofDigest.QualityCohort([quality]) != qualityDigest
+                || CandidateUtilityProofDigest.Performance(performance) != performanceDigest
+                || !IsProvenanceSnapshotCurrent(current)
+                || !IsManagedFilePathCurrent(managedFileName, current.SizeBytes))
                 return CandidateEligibilityOutcome.Ineligible;
+            cancellationToken.ThrowIfCancellationRequested();
             return CandidateEligibilityOutcome.EligibleForFurtherReview;
         }
         catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)

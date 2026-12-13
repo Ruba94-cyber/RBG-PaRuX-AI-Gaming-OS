@@ -99,6 +99,34 @@ public sealed class CandidateEvaluationJobServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Job_finishes_without_eligibility_when_a_later_valid_receipt_replaces_its_own()
+    {
+        var quality = new FakeQuality(async (_, _, ct) =>
+        {
+            CandidateEvidenceIdentity identity = (await _evidence.TryCaptureSnapshotAsync(_candidate.Key, "model.gguf", ct))!;
+            CandidateQualityEvidence record = CandidateEvidenceServiceTests.Quality(identity);
+            Assert.True(await _evidence.TryCommitQualityAsync(record, ct));
+            return new("Completed", true, record, record.InvocationId);
+        });
+        var performance = new FakePerformance(async (_, _, ct) =>
+        {
+            CandidateEvidenceIdentity identity = (await _evidence.TryCaptureSnapshotAsync(_candidate.Key, "model.gguf", ct))!;
+            CandidatePerformanceEvidence record = CandidateEvidenceServiceTests.Performance(identity);
+            Assert.True(await _evidence.TryCommitPerformanceAsync(record, ct));
+            _now = _now.AddSeconds(1);
+            Assert.True(await _evidence.TryCommitPerformanceAsync(CandidateEvidenceServiceTests.Performance(identity), ct));
+            return new("Completed", true, record);
+        });
+        using var jobs = Jobs(quality, performance);
+        string id = Assert.IsType<string>(jobs.TryStart(_candidate.Key, "model.gguf", CancellationToken.None).JobId);
+        CandidateEvaluationJobStatus result = await Terminal(jobs, id);
+        Assert.Equal("Completed", result.Status);
+        Assert.Equal(CandidateEligibilityOutcome.Ineligible, result.Eligibility);
+        Assert.Equal(1, quality.Calls);
+        Assert.Equal(1, performance.Calls);
+    }
+
+    [Fact]
     public async Task Job_summary_persists_actual_launch_identity_and_labels_capped_completion_as_lower_bound()
     {
         TextLaunchDescriptor launch = TextLaunchDescriptor.Create("text-cuda",

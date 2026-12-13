@@ -414,7 +414,7 @@ internal sealed class CandidateEvaluationJobService : IHostedService, IDisposabl
                 CandidateEvaluationProfileCatalog.TryResolveQualityProfileId(job.QualityProfileId,
                     out CandidateEvaluationProfileDefinition selectedProfile)
                     ? selectedProfile.QualitySuiteSha256 : string.Empty,
-                quality.Evidence!.Environment!, performance.Evidence!.Environment, token).ConfigureAwait(false);
+                quality.Evidence!, performance.Evidence!, token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
             if (StopForPower()) return;
             lock (_gate)
