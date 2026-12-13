@@ -9,8 +9,6 @@ using PaRuX.Contracts;
 
 namespace PaRuX.Services
 {
-    internal sealed class AuditReadDeniedException() : Exception("Core denied the audit read.") { }
-
     /// <summary>Desktop-owner calls for installed plugins, the activity (audit) log, webhooks and sampling presets. Core stays authoritative.</summary>
     public sealed class OwnerRecordsClient
     {
