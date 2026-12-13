@@ -56,7 +56,8 @@ namespace PaRuX.Views
         private DispatcherTimer? _discoverPoll;
         private bool _discoverPollBusy;
         private bool _discoverSearching;
-        private CancellationTokenSource? _discoverSpeedRead;
+        private PreparedEvidenceReadLifetime? _discoverSpeedRead;
+        private DiscoverCardView? _discoverSpeedReadCard;
         private string? _discoverSpeedReadCandidateKey;
 
         private sealed class DiscoverCardView
@@ -779,17 +780,27 @@ namespace PaRuX.Views
 
         private string NoVerifiedDiscoverSpeed() => ModelDiscoverPolicy.SpeedText(null, false, StartItalian);
 
+        private bool OwnsDiscoverSpeedRead(DiscoverCardView card) => ReferenceEquals(_discoverSpeedReadCard, card)
+            && !_refreshBusy && IsLoaded && Visibility == Visibility.Visible && _activeTab == ModelHubTab.Discover
+            && _discoverCards.TryGetValue(card.Entry.Id, out DiscoverCardView? current)
+            && ReferenceEquals(current, card);
+
         private void UpdateDiscoverSpeed(DiscoverCardView card)
         {
+            bool canCancel = OwnsDiscoverSpeedRead(card) && _discoverSpeedRead is { Token.IsCancellationRequested: false };
+            string label = canCancel ? T("Cancel speed check", "Annulla verifica velocità")
+                : T("Check measured speed", "Verifica velocità misurata");
+            card.CheckSpeed.Content = WrappedCardActionLabel(label);
+            AutomationProperties.SetName(card.CheckSpeed, label);
             card.CheckSpeed.Visibility = card.SpeedTarget is null ? Visibility.Collapsed : Visibility.Visible;
-            card.CheckSpeed.IsEnabled = card.SpeedTarget is not null && _discoverSpeedRead is null && !_refreshBusy;
+            card.CheckSpeed.IsEnabled = card.SpeedTarget is not null && (canCancel || _discoverSpeedRead is null && !_refreshBusy);
             card.Speed.Text = card.SpeedStatus ?? NoVerifiedDiscoverSpeed();
         }
 
         private void InvalidateDiscoverSpeed(string? candidateKey = null)
         {
             if (candidateKey is null || _discoverSpeedReadCandidateKey == candidateKey)
-                _discoverSpeedRead?.Cancel();
+                _discoverSpeedRead?.Retire();
             foreach (DiscoverCardView card in _discoverCards.Values)
             {
                 if (candidateKey is not null && card.SpeedTarget?.CandidateKey != candidateKey) continue;
@@ -800,7 +811,17 @@ namespace PaRuX.Views
 
         private async Task CheckDiscoverSpeedAsync(DiscoverCardView card)
         {
-            if (_discoverSpeedRead != null || _refreshBusy || card.SpeedTarget is not { } target
+            if (_discoverSpeedRead is { } pending)
+            {
+                if (pending.TryStopFromOwner(OwnsDiscoverSpeedRead(card)))
+                {
+                    card.SpeedStatus = T("Cancelling the speed check…", "Annullamento della verifica della velocità…");
+                    UpdateDiscoverSpeed(card);
+                }
+                return;
+            }
+
+            if (_refreshBusy || card.SpeedTarget is not { } target
                 || !IsLoaded || Visibility != Visibility.Visible || _activeTab != ModelHubTab.Discover
                 || !_discoverCards.TryGetValue(card.Entry.Id, out DiscoverCardView? active)
                 || !ReferenceEquals(active, card))
@@ -814,19 +835,18 @@ namespace PaRuX.Views
                 return;
             }
 
-            using var request = new CancellationTokenSource();
+            using var request = new PreparedEvidenceReadLifetime(CancellationToken.None, TimeSpan.FromSeconds(35));
             _discoverSpeedRead = request;
+            _discoverSpeedReadCard = card;
             _discoverSpeedReadCandidateKey = target.CandidateKey;
             int generation = _refreshGeneration;
             card.SpeedStatus = T("Checking existing evidence… No benchmark will start.",
                 "Controllo le misure esistenti… Non verrà avviato un benchmark.");
             foreach (DiscoverCardView visible in _discoverCards.Values) UpdateDiscoverSpeed(visible);
 
-            bool OwnsCard() => !request.IsCancellationRequested && generation == _refreshGeneration
-                && !_refreshBusy && IsLoaded && Visibility == Visibility.Visible
-                && _activeTab == ModelHubTab.Discover
-                && _discoverCards.TryGetValue(card.Entry.Id, out DiscoverCardView? current)
-                && ReferenceEquals(current, card) && CurrentDiscoverSpeedTarget(card.Entry) == target;
+            bool OwnsCard() => generation == _refreshGeneration && OwnsDiscoverSpeedRead(card)
+                && ReferenceEquals(_discoverSpeedRead, request) && CurrentDiscoverSpeedTarget(card.Entry) == target;
+            bool MayPublish() => !request.Token.IsCancellationRequested && OwnsCard();
 
             try
             {
@@ -835,7 +855,7 @@ namespace PaRuX.Views
                 DateTime requestedUtc = DateTime.UtcNow;
                 DiscoverSpeedRead response = await ModelDownloadClient.Current.ReadVerifiedCandidateSpeedAsync(
                     target, request.Token);
-                if (!OwnsCard()) return;
+                if (!MayPublish()) return;
                 DateTime receivedUtc = DateTime.UtcNow;
                 if (ModelDiscoverPolicy.IsVerifiedSpeedFor(target, response, requestedUtc, receivedUtc))
                 {
@@ -862,16 +882,20 @@ namespace PaRuX.Views
                     };
                 }
             }
-            catch (OperationCanceledException) when (request.IsCancellationRequested) { }
+            catch (OperationCanceledException) when (request.Token.IsCancellationRequested) { }
             catch (Exception)
             {
-                if (OwnsCard())
+                if (MayPublish())
                     card.SpeedStatus = T("Could not verify speed. Try again.", "Velocità non verificata. Riprova.");
             }
             finally
             {
                 if (!OwnsCard()) card.SpeedStatus = null;
+                else if (request.OwnerStopRequested)
+                    card.SpeedStatus = T("Speed check cancelled.", "Verifica della velocità annullata.");
+                else if (request.Token.IsCancellationRequested) card.SpeedStatus = null;
                 _discoverSpeedRead = null;
+                _discoverSpeedReadCard = null;
                 _discoverSpeedReadCandidateKey = null;
                 foreach (DiscoverCardView visible in _discoverCards.Values) UpdateDiscoverSpeed(visible);
             }

@@ -48,6 +48,30 @@ public sealed class DiscoverCardLayoutTests
         Assert.DoesNotContain("RasterizationScale", measure);
     }
     [Fact]
+    public void Speed_action_cancels_only_its_current_card_and_never_renders_a_late_measurement()
+    {
+        const string relative = "src/PaRuX.App/Views/ModelHubView.Discover.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative)))
+            root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int from = view.IndexOf("private bool OwnsDiscoverSpeedRead", StringComparison.Ordinal);
+        int to = view.IndexOf("private MediaDiscoverTransfer.Observation?", StringComparison.Ordinal);
+        Assert.True(from >= 0 && to > from);
+        string action = view[from..to];
+        Assert.Contains("ReferenceEquals(_discoverSpeedReadCard, card)", action);
+        Assert.Contains("ReferenceEquals(current, card)", action);
+        Assert.Contains("TryStopFromOwner(OwnsDiscoverSpeedRead(card))", action);
+        Assert.Contains("Cancel speed check", action);
+        Assert.Contains("bool MayPublish() => !request.Token.IsCancellationRequested && OwnsCard();", action);
+        Assert.Contains("if (!MayPublish()) return;", action);
+        Assert.Contains("else if (request.OwnerStopRequested)", action);
+        Assert.Contains("CurrentDiscoverSpeedTarget(card.Entry) == target", action);
+        Assert.DoesNotContain("BenchmarkAsync", action);
+    }
+
+    [Fact]
     public void Media_search_reuses_the_measured_layout_without_changing_the_action()
     {
         const string relative = "src/PaRuX.App/Views/ModelHubView.MediaCatalogue.cs";
