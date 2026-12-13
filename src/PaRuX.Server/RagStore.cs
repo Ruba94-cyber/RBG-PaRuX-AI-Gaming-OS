@@ -565,28 +565,8 @@ VALUES ($id, $d, $i, $c, $embedding, $provider);";
         InvalidateVectorAcceleration();
     }
 
-    private static List<string> ScanIndexableFiles(string folderPath, Action requireAdmission)
-    {
-        requireAdmission();
-        // This inventory authorizes removal of unseen documents. An unavailable
-        // directory is not evidence that its previously indexed files were deleted.
-        var options = new EnumerationOptions { IgnoreInaccessible = false, RecurseSubdirectories = true };
-        try
-        {
-            return Directory.EnumerateFiles(folderPath, "*", options)
-                .Where(file =>
-                {
-                    requireAdmission();
-                    return DocumentTextExtractor.CanExtract(file);
-                })
-                .ToList();
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            throw new InvalidOperationException(
-                "Could not complete the document folder scan. The existing index was kept.", ex);
-        }
-    }
+    private static List<string> ScanIndexableFiles(string folderPath, Action requireAdmission) =>
+        RagFolderScan.Scan(folderPath, requireAdmission, DocumentTextExtractor.CanExtract);
 
     private void RemoveDeletedFiles(IndexingSource registration, HashSet<string> stillOnDisk)
     {
