@@ -38,16 +38,8 @@ namespace PaRuX.Services
         [return: MarshalAs(UnmanagedType.Bool)]
         private static extern bool GlobalMemoryStatusEx(ref MEMORYSTATUSEX buffer);
 
-        /// <summary>Installed adapters do not change between two polls, and the Settings
-        /// diagnostics panel refreshes every few seconds, so the vendor-agnostic inventory is
-        /// cached briefly rather than re-requested from Core on every tick. A short
-        /// TTL is important for eGPU unplug/replug and backend install changes.</summary>
-        private static readonly TimeSpan InventoryTtl = TimeSpan.FromSeconds(10);
-        private static readonly SemaphoreSlim InventoryGate = new(1, 1);
-        private static RuntimeManagerHardwareStatus? _cachedInventory;
-        private static DateTime _cachedInventoryUtc = DateTime.MinValue;
-        private static DateTime _lastInventoryFailureUtc = DateTime.MinValue;
-        private static readonly TimeSpan FailureRetryDelay = TimeSpan.FromSeconds(8);
+        private static readonly ResourceMonitorInventoryCache Inventory = new(
+            ct => RuntimeManagerClient.Current.GetStatusAsync(ct), TimeProvider.System);
 
         public static async Task<ResourceSnapshot> GetSnapshotAsync(CancellationToken ct)
         {
@@ -66,49 +58,8 @@ namespace PaRuX.Services
 
         /// <summary>Core status is optional for diagnostics. Timeouts or an offline
         /// server do not prevent returning OS RAM or real GPU telemetry.</summary>
-        private static async Task<RuntimeManagerHardwareStatus?> TryGetInventoryAsync(CancellationToken ct)
-        {
-            try { return await GetInventoryAsync(ct).ConfigureAwait(false); }
-            catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return null; }
-            catch (OperationCanceledException) { throw; }
-            catch { return null; }
-        }
-
-        private static async Task<RuntimeManagerHardwareStatus?> GetInventoryAsync(CancellationToken ct)
-        {
-            if (_cachedInventory != null && DateTime.UtcNow - _cachedInventoryUtc < InventoryTtl)
-                return _cachedInventory;
-
-            await InventoryGate.WaitAsync(ct).ConfigureAwait(false);
-            try
-            {
-                if (_cachedInventory != null && DateTime.UtcNow - _cachedInventoryUtc < InventoryTtl)
-                    return _cachedInventory;
-                if (DateTime.UtcNow - _lastInventoryFailureUtc < FailureRetryDelay)
-                    return null;
-
-                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                timeout.CancelAfter(TimeSpan.FromSeconds(4));
-                try
-                {
-                    RuntimeManagerHardwareStatus status =
-                        await RuntimeManagerClient.Current.GetStatusAsync(timeout.Token).ConfigureAwait(false);
-                    _cachedInventory = status;
-                    _cachedInventoryUtc = DateTime.UtcNow;
-                    _lastInventoryFailureUtc = DateTime.MinValue;
-                    return status;
-                }
-                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-                catch
-                {
-                    // Avoid restarting/offline-probing Core on every Settings tick.
-                    // The short retry interval also permits eGPU/backend recovery.
-                    _lastInventoryFailureUtc = DateTime.UtcNow;
-                    throw;
-                }
-            }
-            finally { InventoryGate.Release(); }
-        }
+        private static Task<RuntimeManagerHardwareStatus?> TryGetInventoryAsync(CancellationToken ct) =>
+            Inventory.GetAsync(ct);
 
         private static void PopulateRam(ResourceSnapshot snapshot)
         {
