@@ -80,6 +80,7 @@ internal sealed class ExternalChatUsageIdentity
     private static readonly string[] ChoiceEvidenceFields = ["index", "finish_reason"];
     private string? _replyId;
     private string? _usageId;
+    private string? _observedModel;
     private bool _replyFrameWithoutId;
     private bool _sawFinish;
     private bool _sawUsageReport;
@@ -148,6 +149,22 @@ internal sealed class ExternalChatUsageIdentity
                     }
                     _sawFinish = true;
                 }
+            }
+
+            // Providers may canonicalize the requested alias and may omit the
+            // optional model field on some frames. Contradictory actual model
+            // evidence still cannot certify counts for a single visible reply.
+            if (frame.TryGetPropertyValue("model", out JsonNode? modelProperty))
+            {
+                if (modelProperty is not JsonValue literalModel || !literalModel.TryGetValue(out string? model)
+                    || model is not { Length: > 0 and <= 256 }
+                    || model.Any(c => char.IsWhiteSpace(c) || char.IsControl(c))
+                    || (_observedModel is not null && _observedModel != model))
+                {
+                    _ambiguous = true;
+                    return;
+                }
+                _observedModel = model;
             }
 
             if (!frame.TryGetPropertyValue("id", out JsonNode? property))

@@ -205,6 +205,37 @@ public sealed class ExternalChatTokenUsageTests
     }
 
     [Theory]
+    [InlineData("\"vendor/model:version\"", "\"vendor/model:version\"", "\"vendor/model:version\"", true)]
+    [InlineData("\"vendor/model\"", null, "\"vendor/model\"", true)]
+    [InlineData(null, null, "\"vendor/model\"", true)]
+    [InlineData("\"vendor/model\"", "\"other-model\"", "\"vendor/model\"", false)]
+    [InlineData("\"vendor/model\"", "\"vendor/model\"", "\"other-model\"", false)]
+    [InlineData("\"vendor/model\"", null, "\"Vendor/model\"", false)]
+    [InlineData("17", null, "\"vendor/model\"", false)]
+    [InlineData(null, "null", "\"vendor/model\"", false)]
+    [InlineData(null, null, "\"\"", false)]
+    [InlineData("\" bad\"", null, null, false)]
+    public void External_usage_rejects_conflicting_provider_model_observations(
+        string? progress, string? end, string? terminal, bool allows)
+    {
+        var identity = new ExternalChatUsageIdentity();
+        var dispatch = new ExternalChatSseDispatch();
+        Observe("""{"choices":[{"delta":{"content":"visible"}}]""", progress, false);
+        Observe("""{"choices":[{"finish_reason":"stop"}]""", end, false);
+        Observe("""{"choices":[],"usage":{"prompt_tokens":24,"completion_tokens":3,"total_tokens":27}""", terminal, true);
+        Assert.Equal(allows, identity.CanPublish);
+
+        void Observe(string body, string? model, bool report)
+        {
+            string complete = body + (model is null ? "" : ",\"model\":" + model) + "}";
+            Assert.Null(dispatch.AcceptTerminatedLine("data: " + complete));
+            string message = Assert.IsType<string>(dispatch.AcceptTerminatedLine(string.Empty));
+            identity.Observe(Assert.IsType<JsonObject>(JsonNode.Parse(message)), report);
+            if (report) Assert.Equal(24, ExternalChatTokenUsage.ReadFinalReport(message)?.Prompt);
+        }
+    }
+
+    [Theory]
     [InlineData("""{"choices":[{"finish_reason":"stop"}],"id":"chatcmpl-other"}""")]
     [InlineData("""{"choices":[{"finish_reason":"stop"}]}""")]
     public void A_later_conflicting_or_missing_reply_id_invalidates_usage_even_if_report_matches_the_first(string end)
