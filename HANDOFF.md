@@ -1,3 +1,8 @@
+## 2026-12-14 - Distinguish rollback acceptance from an observed configured runtime
+
+- BIC-07: rollback confirmation binds an exact installed backend/tag/toolkit or media variant. A single post-ack inventory read can confirm the configured target, not a running healthy process or causality. Unconfirmed request, acknowledged but unobserved, and secondary refresh errors remain distinct. Existing consent and request policy are unchanged.
+- Compiled exact Update Manager handler through inert ports: 11 passed versus zero before the change, plus 13 receipt policy checks. Actual rollback, installation, Windows/WinUI, runtime, network and TestHost remain NOT RUN.
+
 ## 2026-12-14 - Refuse malformed selected choices in native Ollama streams
 
 - BIC-05: Native Chat/Generate treats an unrepresentable selected choice as the existing stream error rather than synthesizing success at a later DONE. Valid earlier text, omitted/null/empty heartbeat semantics, numeric receipt rules and raw OpenAI passthrough remain unchanged.

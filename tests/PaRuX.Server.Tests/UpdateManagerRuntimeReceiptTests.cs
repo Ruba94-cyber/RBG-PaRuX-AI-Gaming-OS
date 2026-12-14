@@ -54,4 +54,36 @@ public sealed class UpdateManagerRuntimeReceiptTests
         Assert.False(review.IsSameJob(status, status.Id));
         Assert.Null(ReviewedRuntimeInstall.Capture("text-vulkan", new() { Backend = "text-cuda", Tag = "b2" }));
     }
+
+    [Fact]
+    public void Rollback_inventory_must_identify_the_single_exact_active_build()
+    {
+        RuntimeBuildOption Row(string toolkit, bool active, string backend = "text-cuda") => new()
+        {
+            Backend = backend, Tag = "build1", CudaToolkit = toolkit, InstalledLocally = true, IsActive = active
+        };
+
+        ReviewedRuntimeRollback review = Assert.Single(ReviewedRuntimeRollback.Targets("text-cuda", [Row("13.1", false)]));
+        Assert.Equal("build1 / CUDA 13.1", review.Label);
+        Assert.True(review.IsObservedActive([Row("12.6", false), Row("13.1", true)]));
+        Assert.False(review.IsObservedActive([Row("12.6", true)]));
+        Assert.False(review.IsObservedActive([Row("12.6", true), Row("13.1", true)]));
+        Assert.False(review.IsObservedActive([Row("13.1", false), Row("13.1", true)]));
+        Assert.False(review.IsObservedActive([null!, Row("13.1", true)]));
+        Assert.Empty(ReviewedRuntimeRollback.Targets("text-cuda", [Row("13.1", false), Row("13.1", true)]));
+        Assert.Empty(ReviewedRuntimeRollback.Targets("text-cuda", [Row("13.1", false, "text-vulkan")]));
+    }
+
+    [Fact]
+    public void Media_rollback_requires_a_reviewed_installed_variant_and_keeps_legacy_builds()
+    {
+        RuntimeBuildOption Row(string? variant, bool active = false) => new()
+        {
+            Backend = "media-comfyui", Tag = "legacy", Variant = variant, InstalledLocally = true, IsActive = active
+        };
+        Assert.Null(ReviewedRuntimeRollback.Capture("media-comfyui", Row(null)));
+        ReviewedRuntimeRollback review = Assert.Single(ReviewedRuntimeRollback.Targets("media-comfyui", [Row("legacy")]));
+        Assert.False(review.IsObservedActive([Row("nvidia", true)]));
+        Assert.True(review.IsObservedActive([Row("legacy", true)]));
+    }
 }

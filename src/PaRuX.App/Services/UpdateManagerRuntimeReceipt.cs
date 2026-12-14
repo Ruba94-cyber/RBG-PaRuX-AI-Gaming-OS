@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using PaRuX.Contracts;
 
 namespace PaRuX.Services;
@@ -57,4 +59,48 @@ internal sealed record ReviewedRuntimeInstall(string Backend, string Tag, string
             if (!char.IsAsciiLetterOrDigit(ch) && ch is not ('.' or '-' or '_' or '+')) return false;
         return true;
     }
+}
+
+internal sealed record ReviewedRuntimeRollback(string Backend, string Tag, string? Variant, string? CudaToolkit)
+{
+    internal static ReviewedRuntimeRollback? Capture(string backend, RuntimeBuildOption? build)
+    {
+        if (build is not { InstalledLocally: true } || build.Backend != backend || !IsLabel(build.Tag))
+            return null;
+
+        string? variant = string.IsNullOrEmpty(build.Variant) ? null : build.Variant;
+        string? toolkit = string.IsNullOrEmpty(build.CudaToolkit) ? null : build.CudaToolkit;
+        bool exact = backend switch
+        {
+            "text-cuda" => variant is null && IsLabel(toolkit),
+            "text-vulkan" => variant is null && toolkit is null,
+            "media-comfyui" => IsLabel(variant) && toolkit is null,
+            _ => false
+        };
+        return exact ? new(backend, build.Tag, variant, toolkit) : null;
+    }
+
+    internal string Label => Tag + (Variant is null ? "" : " / " + Variant)
+        + (CudaToolkit is null ? "" : " / CUDA " + CudaToolkit);
+
+    internal static IReadOnlyList<ReviewedRuntimeRollback> Targets(string backend, IEnumerable<RuntimeBuildOption> installed) =>
+        installed.Select(row => (Row: row, Target: Capture(backend, row)))
+            .Where(item => item.Target is not null)
+            .GroupBy(item => item.Target!)
+            .Where(group => group.Count() == 1 && !group.Single().Row.IsActive)
+            .Select(group => group.Key).ToList();
+
+    internal bool IsObservedActive(IEnumerable<RuntimeBuildOption> observed)
+    {
+        // A current configured target is not a running or healthy process,
+        // and a second observation alone cannot establish what caused it.
+        RuntimeBuildOption[] rows = observed.ToArray();
+        if (rows.Any(row => Capture(Backend, row) is null)) return false;
+        var active = rows.Where(row => row.IsActive).Take(2).ToArray();
+        return active is [var row] && Capture(Backend, row) == this
+            && rows.Count(row => Capture(Backend, row) == this) == 1;
+    }
+
+    private static bool IsLabel(string? value) => value is { Length: > 0 and <= 160 }
+        && value.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is '.' or '-' or '_' or '+');
 }

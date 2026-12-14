@@ -580,18 +580,11 @@ namespace PaRuX.Views
             {
                 List<RuntimeBuildOption> installed = await RuntimeManagerClient.Current.GetInstalledBuildsAsync(backend, CancellationToken.None);
                 if (!_session.IsCurrent(action)) return;
-                bool cuda = backend == "text-cuda";
-                List<RuntimeBuildOption> targets = installed.Where(x => !x.IsActive
-                    && (!cuda || !string.IsNullOrWhiteSpace(x.CudaToolkit))).ToList();
-                if (targets.Count == 0) { _status.Text = T("No previous managed build is available for rollback.", "Nessuna build gestita precedente disponibile per il ripristino."); return; }
+                IReadOnlyList<ReviewedRuntimeRollback> targets = ReviewedRuntimeRollback.Targets(backend, installed);
+                if (targets.Count == 0) { _status.Text = T("No unambiguous managed build is available for rollback.", "Nessuna build gestita non ambigua disponibile per il ripristino."); return; }
                 var combo = new ComboBox { MinWidth = 520 };
-                foreach (RuntimeBuildOption target in targets)
-                    combo.Items.Add(new ComboBoxItem
-                    {
-                        Content = target.Tag + (string.IsNullOrWhiteSpace(target.Variant) ? string.Empty : " / " + target.Variant)
-                            + (cuda ? " / CUDA " + target.CudaToolkit : string.Empty),
-                        Tag = target
-                    });
+                foreach (ReviewedRuntimeRollback target in targets)
+                    combo.Items.Add(new ComboBoxItem { Content = target.Label, Tag = target });
                 combo.SelectedIndex = 0;
                 var dialog = new ContentDialog
                 {
@@ -603,17 +596,51 @@ namespace PaRuX.Views
                     XamlRoot = XamlRoot
                 };
                 if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
-                if (combo.SelectedItem is not ComboBoxItem item || item.Tag is not RuntimeBuildOption selected) return;
-                if (!_session.AcceptConsent(action)) return;
+                if (combo.SelectedItem is not ComboBoxItem item || item.Tag is not ReviewedRuntimeRollback selected
+                    || !targets.Contains(selected) || !_session.AcceptConsent(action)) return;
+
                 SetBusy(true, T("Unloading active model before updating runtime…", "Scaricamento del modello attivo prima dell'aggiornamento del runtime…"));
-                await RuntimeManagerClient.Current.RollbackAsync(backend, selected.Tag, selected.Variant ?? string.Empty, CancellationToken.None,
-                    cudaToolkit: cuda ? selected.CudaToolkit : null, autoUnload: true);
+                try
+                {
+                    await RuntimeManagerClient.Current.RollbackAsync(selected.Backend, selected.Tag, selected.Variant ?? string.Empty,
+                        CancellationToken.None, cudaToolkit: selected.CudaToolkit, autoUnload: true);
+                }
+                catch (Exception ex)
+                {
+                    if (_session.IsCurrent(action))
+                        _status.Text = T("Rollback request not confirmed. Check the current runtime before retrying: ",
+                            "Richiesta di ripristino non confermata. Controlla il runtime attuale prima di riprovare: ") + ex.Message;
+                    return;
+                }
                 if (!_session.IsCurrent(action)) return;
-                _status.Text = component.DisplayName + T(" rolled back to ", " ripristinato a ") + selected.Tag
-                    + (cuda ? " / CUDA " + selected.CudaToolkit : string.Empty) + ".";
-                await RefreshComponentsAsync(action.ViewRevision);
+
+                bool observedActive = false;
+                try
+                {
+                    List<RuntimeBuildOption> observed = await RuntimeManagerClient.Current.GetInstalledBuildsAsync(backend, CancellationToken.None);
+                    observedActive = selected.IsObservedActive(observed);
+                }
+                catch (Exception)
+                {
+                    // The request was acknowledged; an inventory read failure cannot reverse it.
+                }
+                if (!_session.IsCurrent(action)) return;
+
+                _status.Text = observedActive
+                    ? component.DisplayName + T(" · configured build observed: ", " · build configurata rilevata: ") + selected.Label + "."
+                    : T("Rollback was acknowledged, but the selected build is not confirmed as active. Check the runtime before retrying.",
+                        "Ripristino riconosciuto, ma la build selezionata non è confermata come attiva. Controlla il runtime prima di riprovare.");
+                try { await RefreshComponentsAsync(action.ViewRevision); }
+                catch (Exception)
+                {
+                    if (_session.IsCurrent(action)) _status.Text += T(" Could not refresh the runtime list.", " Impossibile aggiornare l’elenco dei runtime.");
+                }
             }
-            catch (Exception ex) { if (_session.IsCurrent(action)) _status.Text = T("Rollback failed: ", "Ripristino non riuscito: ") + ex.Message; }
+            catch (Exception ex)
+            {
+                if (_session.IsCurrent(action))
+                    _status.Text = T("Could not review rollback builds: ", "Impossibile verificare le build da ripristinare: ") + ex.Message;
+            }
             finally { SetBusy(false); }
         }
 
