@@ -271,16 +271,24 @@ public sealed class MediaSetupService
                             checkpoint.License, source);
                 }
             }
-            if (status.State == "idle" || status.State == "completed" || (type == "3d" && status.State == "blocked"))
+            // A settled block described the old plan. A current fit/offer or
+            // installed inventory can recover without restarting Core. This only
+            // reprojects the status clone and never resumes the previous request.
+            if (status.State is "idle" or "completed" or "blocked")
             {
-                bool blocked = plan.Steps.Any(s => s.State == MediaSetupStepState.Blocked);
-                status.State = status.Ready ? "completed" : blocked ? "blocked" : "idle";
+                MediaSetupStep? blocker = plan.Steps.FirstOrDefault(s => s.State == MediaSetupStepState.Blocked);
+                if (status.State == "blocked")
+                {
+                    status.CurrentStepId = blocker?.Id;
+                    status.Error = null;
+                }
+                status.State = status.Ready ? "completed" : blocker is not null ? "blocked" : "idle";
                 status.Message = plan.Ready
                     ? status.Ready ? SetupCompleteMessage(type) : type == "3d"
                         ? "Local depth model files are present. Verify their checksums without downloading anything."
                         : type == "music" ? MusicFilesPresentMessage
                         : Label(type) + " files are present. Verify the pinned companions before using this setup."
-                    : blocked ? plan.Steps.First(s => s.State == MediaSetupStepState.Blocked).Detail
+                    : blocker is not null ? blocker.Detail
                     : Label(type) + " needs " + string.Join(", ", plan.Steps.Where(s => s.State == MediaSetupStepState.Pending).Select(s => s.Title)) + ".";
             }
             status.LocalDepthPackImportAvailable = canImportDepth && !status.InventoryReady

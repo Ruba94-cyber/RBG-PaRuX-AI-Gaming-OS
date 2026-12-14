@@ -1,3 +1,9 @@
+## 2026-12-14 — Reopen guided media review when an old blocker has cleared
+
+- Guided media GetStatus reprojects only settled blocked state from the current plan. A fresh exact offer can reopen explicit review and a local verify-only plan can reopen checksum verification. A fresh blocker still blocks; pending, failed, canceled, verified and active semantics are not changed. No task silently starts or earns readiness from companion inventory. Actual production status and presenter with inert unreachable dependencies passed 10/10 versus 4/10 exact parent; independent review approved. Live hardware fit, download, native setup and inference remain NOT RUN.
+
+- Exact combined managed regression on the integration parent: 94 passed, 0 failed, 0 skipped across selected guided setup/identity, Desktop focus wiring and active-plan contracts. No live setup or WinUI.
+
 ## 2026-12-14 — Keep fenced Markdown examples out of narrative citations
 
 - BIC-08: Markdown citation extraction matches the opening fence marker and width, checks closing whitespace and invalid opening info across bounded fragments, and restores the former narrative heading only on a real close. Oversized lines stream constant-size marker facts without guessing an info language or promoting continuations as headings. Shared legacy line-reader fragments and visible text remain; unchanged existing Markdown needs fresh extraction, not an ordinary same-hash retain pass. Source-linked extraction and position tests passed 14/14 versus 11/14 held and 3/14 exact original. Independent review approved the bounded parser, not full Markdown-renderer parity. No live RAG, indexing migration or Windows execution.
