@@ -257,8 +257,8 @@ public sealed class ManagedRuntimeEngineRaceService
             if (!pinnedIdentity)
                 providerName = WindowsMlGenAiProtocol.ValidateProviderName(requestedVersion);
             // DirectML is an explicit opt-in variant: it always races on one exact adapter. Without a
-            // pin in the request the policy default (largest dedicated VRAM, non-software, allow-listed
-            // vendor) is proposed; no policy default means no race rather than an implicit adapter.
+            // pin in the request the policy default (largest independent dedicated VRAM, non-software,
+            // allow-listed vendor) is proposed; no policy default means no race rather than an implicit adapter.
             if (string.Equals(providerName, WindowsMlGenAiProtocol.DirectMlProviderName, StringComparison.OrdinalIgnoreCase)
                 && adapterPin == null)
             {

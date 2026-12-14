@@ -123,6 +123,38 @@ public sealed class WindowsMlDirectMlPinTests
         }));
     }
 
+    [Theory]
+    [InlineData("amd-reservation-and-intel-discrete", "8086:56a0")]
+    [InlineData("intel-reservation-and-smaller-amd-discrete", "1002:67df")]
+    [InlineData("shared-adapters-only", null)]
+    [InlineData("duplicate-discrete-identity", null)]
+    [InlineData("nvidia-external-and-amd-reservation", "10de:2c02")]
+    public void Default_adapter_requires_an_independent_dedicated_pool(string configuration, string? expected)
+    {
+        const long gib = 1L << 30;
+        static GpuAdapterStatus Adapter(string name, uint vendor, uint device, long dedicated, long shared) =>
+            new() { Name = name, VendorId = vendor, DeviceId = device,
+                DedicatedVideoMemoryBytes = dedicated, SharedSystemMemoryBytes = shared };
+        var integratedAmd = Adapter("AMD Radeon 780M", 0x1002, 0x15bf, 12 * gib, 16 * gib);
+        var integratedIntel = Adapter("Intel Iris Xe", 0x8086, 0x9a49, 2 * gib, 16 * gib);
+        var discreteIntel = Adapter("Intel Arc A770", 0x8086, 0x56a0, 8 * gib, 16 * gib);
+        var discreteAmd = Adapter("AMD Radeon RX", 0x1002, 0x67df, 1 * gib, 0);
+        var externalNvidia = Adapter("NVIDIA RTX 5080", 0x10de, 0x2c02, 16 * gib, 16 * gib);
+        GpuAdapterStatus[] adapters = configuration switch
+        {
+            "amd-reservation-and-intel-discrete" => [integratedAmd, discreteIntel],
+            "intel-reservation-and-smaller-amd-discrete" => [integratedIntel, discreteAmd],
+            "shared-adapters-only" => [integratedAmd, integratedIntel],
+            "duplicate-discrete-identity" => [discreteIntel, Adapter("Other Arc", 0x8086, 0x56a0, 0, 16 * gib)],
+            "nvidia-external-and-amd-reservation" => [externalNvidia, integratedAmd],
+            _ => throw new ArgumentOutOfRangeException(nameof(configuration))
+        };
+        Assert.Equal(expected, WindowsMlDmlAdapterPolicy.SelectDefaultPin(new GpuInventoryStatus
+        {
+            Available = true, Adapters = adapters.ToList()
+        }));
+    }
+
     [Fact]
     public void Default_adapter_policy_breaks_equal_vram_ties_deterministically()
     {

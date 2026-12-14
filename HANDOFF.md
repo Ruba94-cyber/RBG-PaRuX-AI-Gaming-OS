@@ -1,3 +1,8 @@
+## 2026-12-14 - DirectML comparison default uses independent dedicated memory
+
+- For an explicitly requested DirectML engine race without a pin, the default selector now uses the shared GPU topology rule. An AMD or Intel shared-memory-primary reservation cannot outrank a real dedicated pool. An ambiguous PCI identity or no eligible dedicated pool still requires an explicit pin; explicit selection, AUTO and the native worker handshake are unchanged.
+- Linux: 14/14 direct compiled selector and DirectML contract checks versus 11/14 on the prior source. Native DXGI, GPU execution, eGPU hot-plug and real or measured DirectML performance: NOT RUN.
+
 ## 2026-12-14 - Match the Corporate wrapper's prerequisite declaration
 
 - A supplied strict Corporate Windows wrapper must name the exact prerequisite inventory leaf emitted by its producer. Missing, malformed or differently named declarations no longer match. The collector reports that inventory contents are not verified; a standalone Corporate summary and independent MSI lanes retain their existing scope.
