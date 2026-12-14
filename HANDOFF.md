@@ -1,3 +1,8 @@
+## 2026-12-14 - Refuse unrepresentable tool replies on tool-free Ollama streams
+
+- BIC-05: Native Chat without offered tools and Generate use their existing provider-error path for substantive or malformed unoffered tools and unforwardable tool-only endings. They preserve earlier delivered text and valid ordinary finish, and do not execute tools or change the admitted proposal path.
+- Compiled actual translator and exact SSE/native response adapters with synthetic frames: 158 passed versus 152 before the change. Real Ollama SDKs, provider models, Windows, network and TestHost remain NOT RUN.
+
 ## 2026-12-14 - Enforce the Corporate wrapper's summary limit in offline evidence
 
 - BIC-07: the offline collector applies the native Corporate wrapper producer's 64 KiB input bound while retaining incompatible shared report detection. An oversized but digest-consistent wrapped summary fails that lane. Reuse disqualifies both affected claims, not unrelated upgrade evidence. Bare summary mode remains unchanged.

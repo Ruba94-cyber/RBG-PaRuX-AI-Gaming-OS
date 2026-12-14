@@ -125,7 +125,8 @@ internal sealed class OllamaStreamTranslator : Stream
             }
             return SseSignal.Done;
         }
-        StreamEvent? parsed = ExtractDispatchedPayload(message.Trim(), _includeLogprobs, _requestedTopLogprobs);
+        StreamEvent? parsed = ExtractDispatchedPayload(message.Trim(), _includeLogprobs, _requestedTopLogprobs,
+            allowToolProposals: _toolProposals is not null);
         _toolProposals?.Observe(message);
         if (parsed == null) return SseSignal.None;
         ObserveDispatchedMessage(parsed);
@@ -316,7 +317,8 @@ internal sealed class OllamaStreamTranslator : Stream
         return ExtractDispatchedPayload(line[5..].Trim(), includeLogprobs, requestedTopLogprobs);
     }
 
-    private static StreamEvent? ExtractDispatchedPayload(string data, bool includeLogprobs, int? requestedTopLogprobs)
+    private static StreamEvent? ExtractDispatchedPayload(string data, bool includeLogprobs, int? requestedTopLogprobs,
+        bool allowToolProposals = false)
     {
         if (data.Length == 0 || data == "[DONE]") return null;
         try
@@ -354,13 +356,20 @@ internal sealed class OllamaStreamTranslator : Stream
                 EnsureUniqueStructure(choice, allowAmbiguousReason: true);
                 if (includeLogprobs) logprobs = OllamaLogprobs.Read(choice, requestedTopLogprobs);
                 (doneReason, doneReasonInvalid) = ReadFinishReason(choice);
-                if (IsExplicitFailureReason(doneReason)) throw new IOException(ProviderStreamError);
+                if (IsExplicitFailureReason(doneReason)
+                    || (!allowToolProposals && (doneReason is "tool_calls" or "function_call")))
+                    throw new IOException(ProviderStreamError);
 
                 JsonElement delta = ReadCanonicalProperty(choice, "delta");
                 if (delta.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null or JsonValueKind.Object))
                     throw new IOException(ProviderStreamError);
                 if (delta.ValueKind == JsonValueKind.Object)
                 {
+                    // Chat without offered tools and Generate have no native
+                    // proposal lane. Dropping a substantive call would turn an
+                    // unrepresentable result into an apparently successful reply.
+                    if (!allowToolProposals && HasUnrelayedToolOutput(delta))
+                        throw new IOException(ProviderStreamError);
                     JsonElement role = ReadCanonicalProperty(delta, "role");
                     JsonElement contentElement = ReadCanonicalProperty(delta, "content");
                     // Native Chat always labels forwarded text as assistant output. Do not
@@ -395,6 +404,15 @@ internal sealed class OllamaStreamTranslator : Stream
         catch (JsonException) when (includeLogprobs) { throw new IOException(OllamaLogprobs.Unavailable); }
         catch (JsonException) { return null; }
         catch (InvalidOperationException) { throw new IOException(ProviderStreamError); }
+    }
+
+    private static bool HasUnrelayedToolOutput(JsonElement delta)
+    {
+        JsonElement calls = ReadCanonicalProperty(delta, "tool_calls");
+        JsonElement legacy = ReadCanonicalProperty(delta, "function_call");
+        return legacy.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null)
+            || (calls.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null)
+                && !(calls.ValueKind == JsonValueKind.Array && calls.GetArrayLength() == 0));
     }
 
     private static JsonElement ReadCanonicalProperty(JsonElement obj, string canonical)

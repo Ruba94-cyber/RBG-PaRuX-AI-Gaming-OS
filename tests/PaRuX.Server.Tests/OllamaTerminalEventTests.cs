@@ -163,6 +163,49 @@ public sealed class OllamaTerminalEventTests
         Assert.Equal(2, terminal.RootElement.GetProperty("eval_count").GetInt32());
     }
 
+    [Theory]
+    [InlineData(false, """{"choices":[{"finish_reason":"tool_calls"}]}""")]
+    [InlineData(true, """{"choices":[{"finish_reason":"function_call"}]}""")]
+    [InlineData(true, """{"choices":[{"delta":{"content":"unrepresentable","tool_calls":[{"index":0,"function":{"name":"clock"}}]},"finish_reason":"stop"}]}""")]
+    [InlineData(false, """{"choices":[{"delta":{"content":"unrepresentable","function_call":{"name":"clock"}},"finish_reason":"stop"}]}""")]
+    [InlineData(false, """{"choices":[{"delta":{"tool_calls":{}},"finish_reason":"stop"}]}""")]
+    [InlineData(true, """{"choices":[{"delta":{"Tool_Calls":[{"index":0}]},"finish_reason":"stop"}]}""")]
+    public async Task Native_stream_without_tool_lane_never_synthesizes_success_for_a_tool_reply(bool generate, string body)
+    {
+        using var output = new MemoryStream();
+        using var translator = new OllamaStreamTranslator(output, "local-default", generate);
+
+        var failure = await Assert.ThrowsAsync<IOException>(() =>
+            FeedAsync(Partial + "data: " + body + "\n\n" + "data: [DONE]\n\n", translator, ollama: true));
+
+        Assert.Equal("the model reported a streaming error", failure.Message);
+        using var partial = JsonDocument.Parse(Encoding.UTF8.GetString(output.ToArray()).TrimEnd());
+        Assert.False(partial.RootElement.GetProperty("done").GetBoolean());
+        Assert.DoesNotContain("unrepresentable", partial.RootElement.GetRawText());
+        Assert.DoesNotContain("clock", partial.RootElement.GetRawText());
+    }
+
+    [Theory]
+    [InlineData(true, "[]")]
+    [InlineData(false, "null")]
+    public async Task Empty_tool_placeholders_preserve_ordinary_native_finish(bool generate, string calls)
+    {
+        using var output = new MemoryStream();
+        using var translator = new OllamaStreamTranslator(output, "local-default", generate);
+        string body = $$"""data: {"choices":[{"delta":{"content":"visible","tool_calls":{{calls}},"function_call":null},"finish_reason":"stop"}]}""";
+        await FeedAsync(body + "\n\n" + Usage + "\n\n", translator, ollama: true);
+        await translator.WriteDoneAsync(CancellationToken.None);
+
+        string[] lines = Encoding.UTF8.GetString(output.ToArray()).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(2, lines.Length);
+        using var text = JsonDocument.Parse(lines[0]);
+        Assert.Equal("visible", (generate ? text.RootElement.GetProperty("response") :
+            text.RootElement.GetProperty("message").GetProperty("content")).GetString());
+        using var last = JsonDocument.Parse(lines[1]);
+        Assert.Equal("stop", last.RootElement.GetProperty("done_reason").GetString());
+        Assert.Equal(2, last.RootElement.GetProperty("eval_count").GetInt32());
+    }
+
     private static async Task FeedAsync(string data, Stream output, bool ollama)
     {
         using var body = new StringContent(data, Encoding.UTF8, "text/event-stream");
