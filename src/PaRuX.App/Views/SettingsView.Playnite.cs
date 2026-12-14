@@ -315,16 +315,24 @@ namespace PaRuX.Views
 
         private async Task SwitchPlayniteAsync()
         {
-            if (_plSwitching || !IsLoaded || App.IsShuttingDown) return;
-            _plSwitching = true;
             bool retired = false;
+            int displayReview = _consoleCurrentMonitorRevision;
+            bool IsCurrent() => !retired && IsLoaded && Visibility == Visibility.Visible
+                && !App.IsShuttingDown && _selectedSettingsCategory == "Gaming & AI Sharing"
+                && displayReview == _consoleCurrentMonitorRevision;
+            if (_plSwitching || !IsCurrent()) return;
+            _plSwitching = true;
             RoutedEventHandler onUnload = (_, _) => retired = true;
             Unloaded += onUnload;
+            long visibilityCallback = RegisterPropertyChangedCallback(VisibilityProperty, (_, _) =>
+            {
+                if (Visibility != Visibility.Visible) retired = true;
+            });
             try
             {
                 string? displayId = MainWindow.PlayniteDisplayId();
                 var before = await PlayniteClient.Current.GetLiveStatusAsync();
-                if (retired || !IsLoaded || App.IsShuttingDown) return;
+                if (!IsCurrent()) return;
                 if (!string.Equals(displayId, MainWindow.PlayniteDisplayId(), StringComparison.Ordinal))
                 {
                     SetPlayniteStatus(T("The selected display changed. Check Playnite status before switching again.",
@@ -339,10 +347,10 @@ namespace PaRuX.Views
                 }
 
                 var result = await PlayniteClient.Current.SwitchAsync(displayId);
+                if (!IsCurrent() || !string.Equals(displayId, MainWindow.PlayniteDisplayId(), StringComparison.Ordinal)) return;
                 var anchor = result.Succeeded ? PlayniteLauncherAvailability.ConfirmSwitchReturn(before.Value, result.Value) : null;
-                if (anchor is not null && !App.IsShuttingDown)
+                if (anchor is not null)
                     App.MainWin?.BeginPlayniteReturnWatch(anchor.BeforeCloseCounter, expectedLauncherEpoch: anchor.LauncherEpoch);
-                if (retired || !IsLoaded || App.IsShuttingDown) return;
                 SetPlayniteStatus(anchor is not null
                     ? result.Value?.Message ?? T("Switched.", "Cambiato.")
                     : result.Error ?? (result.Value is { Ok: false, Outcome: "refused" } refusal ? refusal.Message : null)
@@ -353,6 +361,7 @@ namespace PaRuX.Views
             finally
             {
                 Unloaded -= onUnload;
+                UnregisterPropertyChangedCallback(VisibilityProperty, visibilityCallback);
                 _plSwitching = false;
             }
         }

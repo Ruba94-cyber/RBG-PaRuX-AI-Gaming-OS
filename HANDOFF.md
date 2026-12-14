@@ -1,3 +1,8 @@
+## 2026-12-14 — Settings Playnite Switch receipt ownership
+
+- Settings observes the chosen display and its precise Gaming view through the existing Playnite Switch request. A stale result after display change, view retirement or shutdown cannot arm the return watch or present an old result. An already dispatched Switch is not retargeted, and current valid receipts retain the existing counter and epoch behavior.
+- Linux: 10/10 extracted Settings action/receipt cases with inert asynchronous ports (5/10 before the guard) plus the focused source contract. No live Switch, Playnite, TV, controller, or native WinUI acceptance was executed.
+
 ## 2026-12-14 — Corporate notice evidence scope
 
 - The low-memory report distinguishes exact API-reported notices from native presentation. Only an available object-shaped status response with typed expected fields can qualify; matching text in an unrelated field, an array, or an error is not proof. The summary schema and the approved busy/fallback modes are unchanged; native notice display remains NOT RUN.
