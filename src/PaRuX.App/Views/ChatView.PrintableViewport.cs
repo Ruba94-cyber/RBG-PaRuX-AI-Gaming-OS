@@ -106,8 +106,8 @@ public sealed partial class ChatView
             Visibility = Visibility.Collapsed
         };
         AutomationProperties.SetAutomationId(rulerCursorButton, "Chat_Printable_RulerCursor");
-        AutomationProperties.SetHelpText(rulerCursorButton, T("Use the arrow keys to move the crosshair, then Enter or Space to select the projected point. Backspace removes the last point.",
-            "Sposta il mirino con i tasti freccia, quindi premi Invio o Spazio per selezionare il punto proiettato. Backspace rimuove l’ultimo punto."));
+        AutomationProperties.SetHelpText(rulerCursorButton, T("Use the arrow keys to move the crosshair, Home to return it to the model center, then Enter or Space to select the projected point. Backspace removes the last point.",
+            "Sposta il mirino con le frecce, premi Home per riportarlo al centro del modello, poi Invio o Spazio per selezionare il punto proiettato. Backspace rimuove l’ultimo punto."));
         var undoRulerPoint = new Button
         {
             Content = T("Undo last ruler point", "Annulla ultimo punto di misura"),
@@ -306,7 +306,7 @@ public sealed partial class ChatView
             move.IsChecked = false;
             if (!CanMeasureProjection()) SetView(0, 0, resetFraming: false);
             rulerPlane = axisView;
-            rulerCursor = new(width / 2f, height / 2f);
+            CenterRulerCursor();
             rulerCursorButton.Visibility = Visibility.Visible;
             undoRulerPoint.Visibility = Visibility.Visible;
             flipRulerView.Visibility = Visibility.Visible;
@@ -348,6 +348,13 @@ public sealed partial class ChatView
             {
                 // Do not invoke the dialog's default Close action or add repeat points.
                 if (!e.KeyStatus.WasKeyDown) PlaceRulerPoint(rulerCursor.X, rulerCursor.Y);
+                e.Handled = true;
+                return;
+            }
+            if (e.Key == Windows.System.VirtualKey.Home)
+            {
+                CenterRulerCursor();
+                Invalidate();
                 e.Handled = true;
                 return;
             }
@@ -541,6 +548,9 @@ public sealed partial class ChatView
         bool CanSelectRulerPoint() => move.IsChecked != true && ruler.IsChecked == true
             && CanMeasureProjection() && scope.IsCurrent();
 
+        void CenterRulerCursor() => rulerCursor = PrintableStlViewport.MoveRulerCursor(width, height,
+            scene.ProjectOrthographic(width, height, (float)zoom.Value, default, pan), default);
+
         void PlaceRulerPoint(double x, double y)
         {
             if (!CanSelectRulerPoint()) return;
@@ -634,7 +644,7 @@ public sealed partial class ChatView
                     else
                     {
                         rulerSelection = default;
-                        rulerCursor = new(width / 2f, height / 2f);
+                        CenterRulerCursor();
                     }
                     rulerPlane = axisView;
                     ShowMeasurement();

@@ -131,6 +131,34 @@ public sealed class PrintableStlElevationRulerTests
         Assert.Contains("picked = scene.PickTop(", view);
     }
 
+    [Fact]
+    public void Ruler_keyboard_home_returns_to_the_model_not_the_screen_center()
+    {
+        const int width = 420, height = 288;
+        byte[] mesh = Cuboid(), original = mesh.ToArray();
+        var scene = PrintableStlViewport.Read(mesh);
+        var pan = PrintableStlViewport.ClampPan(width, height, new Vector2(130, 100));
+        var view = PrintableStlViewport.AxisView.Front;
+        Assert.Null(scene.PickOrthographicProjected(view, width, height, 1, width / 2f, height / 2f, pan));
+        var center = scene.ProjectOrthographic(width, height, 1, default, pan);
+        Assert.Equal((0.0, 0.0), scene.PickOrthographicProjected(view, width, height, 1, center.X, center.Y, pan));
+        Assert.Equal(original, mesh);
+
+        const string target = "src/PaRuX.App/Views/ChatView.PrintableViewport.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, target)))
+            root = root.Parent;
+        Assert.NotNull(root);
+        string source = File.ReadAllText(Path.Combine(root.FullName, target)).Replace("\r\n", "\n");
+        int start = source.IndexOf("rulerCursorButton.PreviewKeyDown +=", StringComparison.Ordinal);
+        int end = source.IndexOf("rulerCursorButton.Click +=", start, StringComparison.Ordinal);
+        string keyboard = source[start..end];
+        Assert.Contains("if (!CanSelectRulerPoint()) return;", keyboard);
+        Assert.Contains("if (e.Key == Windows.System.VirtualKey.Home)\n            {\n                CenterRulerCursor();", keyboard);
+        Assert.Contains("scene.ProjectOrthographic(width, height, (float)zoom.Value, default, pan), default);", source);
+        Assert.Contains("rulerPlane = axisView;\n            CenterRulerCursor();", source);
+    }
+
     [Theory]
     [InlineData("top", 0.65f)]
     [InlineData("bottom", 2.5f)]

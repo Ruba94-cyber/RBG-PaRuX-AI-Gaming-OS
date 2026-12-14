@@ -1,3 +1,8 @@
+## 2026-12-14 - Center the keyboard STL ruler on the projected model
+
+- The keyboard ruler starts from the projected STL model origin after pan/zoom and when replacing an unrelated elevation. Home returns only the crosshair, not the camera or measured points. Exact review and source bytes are unchanged; opposite-view reflection is preserved.
+- Compiled exact viewport gesture/projection with inert WinUI ports and synthetic STL: 36 passed versus 32 before the change. Native keyboard/WinUI/FlaUI, renderer, slicer, printing, network and TestHost remain NOT RUN.
+
 ## 2026-12-14 - Keep measured shortlist feedback tied to current reviewed evidence
 
 - BIC-16: a still-current explicit shortlist card asks either for refresh after peer drift or reopening after selected candidates change. It publishes no comparison on that stale evidence, and a retired view does not repaint its replacement. No new runtime, model authority, background selection or promotion.
