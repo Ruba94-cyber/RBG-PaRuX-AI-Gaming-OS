@@ -1,3 +1,8 @@
+## 2026-12-14 - Audit a persisted explicit Corporate block without a role change
+
+- A successful owner action that saves an explicit block for a principal already denied by Corporate now emits one `role.block.pin` Access event in the existing commit-order queue. The verified review requires the exact checkpoint, actor, and redacted target shape and does not display the identity. A failure or repeat emits no new pin event. Authorization and effective transitions are unchanged.
+- Actual compiled role persistence, checkpointed JSONL, classifier and presenter with temporary local files: 61 passed versus 58 before the change. Native WinUI, Windows ACLs and authenticated endpoints were not exercised.
+
 ## 2026-12-14 - Save the exact attached character reference before confirming its pin
 
 - The normal Chat pin command binds the original attachment slot and object, frozen image metadata, current chat visit and exact prior reference event. The existing bounded digest retires on a chat or Gaming transition. A successful ordinary history checkpoint is required before showing the pin as saved; failure rolls back the staged pin and notice. A committed pin is not undone by a retired view. Explicit replacement and generic generation remain unchanged.

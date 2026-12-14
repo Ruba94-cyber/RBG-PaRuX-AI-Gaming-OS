@@ -9,7 +9,7 @@ namespace PaRuX.Server.Tests;
 public sealed class PrincipalExplicitOwnerBlockTests
 {
     [Fact]
-    public void Owner_can_pin_a_default_corporate_block_across_standard_reopen_without_a_transition()
+    public void Owner_can_pin_a_default_corporate_block_across_standard_reopen_without_an_effective_role_transition()
     {
         const string target = "device:fixture";
         string dir = Path.Combine(Path.GetTempPath(), "parux-pin-block-" + Guid.NewGuid().ToString("N"));
@@ -31,7 +31,7 @@ public sealed class PrincipalExplicitOwnerBlockTests
             byte[] written = File.ReadAllBytes(path);
             Assert.Null(store.SetAsDesktopOwner(target, PrincipalRoles.Blocked, PrincipalRoles.Blocked));
             Assert.Equal(written, File.ReadAllBytes(path));
-            Assert.Empty(audit);
+            Assert.Equal("role.block.pin", Assert.Single(audit));
 
             var standard = new PrincipalRoleStore(path, corporate: false);
             Assert.Equal(PrincipalRoles.Blocked, standard.RoleOf(target));

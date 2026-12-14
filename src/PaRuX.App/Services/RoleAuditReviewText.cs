@@ -11,20 +11,19 @@ internal static class RoleAuditReviewText
     internal static string? Format(AuditEntry entry, bool checkpointMatched, bool italian)
     {
         if (!checkpointMatched || entry.Detail is not { Length: > 0 and <= 80 } detail) return null;
+        if (entry.Action == "role.block.pin")
+        {
+            if (entry.Subject != "desktop" || TargetKind(detail, italian) is not { } target) return null;
+            return target + (italian ? ": blocco esplicito salvato (accesso invariato)"
+                : ": explicit block saved (access unchanged)");
+        }
         if (entry.Action != "role.set") return FormatHttpOutcome(entry.Action, detail, italian);
         if (entry.Subject != "desktop") return null;
         string[] fields = detail.Split(' ');
         if (fields.Length != 3 || !fields[1].StartsWith("from=", StringComparison.Ordinal)
             || !fields[2].StartsWith("to=", StringComparison.Ordinal)) return null;
 
-        string? kind = fields[0] switch
-        {
-            { Length: 38 } target when target.StartsWith("target=device:", StringComparison.Ordinal)
-                && CanonicalFingerprint(target.AsSpan(14)) => italian ? "Dispositivo abbinato" : "Paired device",
-            { Length: 35 } target when target.StartsWith("target=web:", StringComparison.Ordinal)
-                && CanonicalFingerprint(target.AsSpan(11)) => italian ? "Sessione browser" : "Browser session",
-            _ => null
-        };
+        string? kind = TargetKind(fields[0], italian);
         string before = fields[1][5..];
         string after = fields[2][3..];
         if (kind is null || before == after || Role(before, italian) is not { } former || Role(after, italian) is not { } current)
@@ -59,6 +58,15 @@ internal static class RoleAuditReviewText
         // These are request outcomes, not claims about completed background work.
         return status is null ? null : FormattableString.Invariant($"{status} (HTTP {code})");
     }
+
+    private static string? TargetKind(string value, bool italian) => value switch
+    {
+        { Length: 38 } target when target.StartsWith("target=device:", StringComparison.Ordinal)
+            && CanonicalFingerprint(target.AsSpan(14)) => italian ? "Dispositivo abbinato" : "Paired device",
+        { Length: 35 } target when target.StartsWith("target=web:", StringComparison.Ordinal)
+            && CanonicalFingerprint(target.AsSpan(11)) => italian ? "Sessione browser" : "Browser session",
+        _ => null
+    };
 
     private static bool CanonicalFingerprint(ReadOnlySpan<char> digest) =>
         digest.Length == 24 && digest.IndexOfAnyExcept("0123456789abcdef") < 0;

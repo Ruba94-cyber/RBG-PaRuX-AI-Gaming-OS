@@ -34,7 +34,7 @@ public sealed class PrincipalRoleStore
     private readonly ConditionalWeakTable<PrincipalRoleEntry, RoleRevision> _roleRevisions = new();
 
     private sealed record RoleRevision(string Value);
-    private sealed record RoleAuditTransition(string Key, string Before, string After, bool InitiallyReady)
+    private sealed record RoleAuditTransition(string Key, string Before, string After, bool InitiallyReady, bool IsBlockPin = false)
     {
         internal bool Ready { get; set; } = InitiallyReady;
     }
@@ -397,9 +397,11 @@ public sealed class PrincipalRoleStore
                 next.Add(new PrincipalRoleEntry { PrincipalId = key, Role = role, GrantedUtc = DateTime.UtcNow });
             }
             if (!Persist(next)) return "The role could not be saved.";
-            // Pinning an implicit denial does not change the effective role.
             if (desktopAuthorized && effectiveRoleChanged)
                 _pendingRoleAudit.Enqueue(new(key, previous, role, InitiallyReady: true));
+            else if (_corporate && explicitOwnerBlock)
+                // A durable rule was added, but the effective role did not change.
+                _pendingRoleAudit.Enqueue(new(key, previous, role, InitiallyReady: true, IsBlockPin: true));
             // Snapshot the requests admitted by the old policy before a new
             // authorization can enter. A regrant is not part of this snapshot.
             if (Rank(role) < Rank(previous))
@@ -500,8 +502,12 @@ public sealed class PrincipalRoleStore
                     if (!_pendingRoleAudit.TryPeek(out RoleAuditTransition? head) || !head.Ready) return;
                     transition = _pendingRoleAudit.Dequeue();
                 }
-                _recordAudit("role.set", "desktop", "target=" + CorporateAuditMiddleware.Actor(transition.Key)
-                    + " from=" + transition.Before + " to=" + transition.After);
+                string target = "target=" + CorporateAuditMiddleware.Actor(transition.Key);
+                if (transition.IsBlockPin)
+                    _recordAudit("role.block.pin", "desktop", target);
+                else
+                    _recordAudit("role.set", "desktop", target
+                        + " from=" + transition.Before + " to=" + transition.After);
             }
         }
     }
