@@ -325,6 +325,12 @@ public sealed partial class ChatView
             AutomationProperties.SetHelpText(centerSelection, T(
                 "Keep the clip length and use the nearest millisecond marks that fit. No file is saved.",
                 "Mantiene la durata della clip e usa i punti al millisecondo più vicini entro i limiti del video. Non salva file."));
+            var undoCalculatedMarks = VideoReviewButton(T("Undo last mark calculation", "Annulla l’ultimo calcolo dei marcatori"));
+            undoCalculatedMarks.Visibility = Visibility.Collapsed;
+            AutomationProperties.SetAutomationId(undoCalculatedMarks, "Chat_VideoRange_UndoCalculatedMarks");
+            AutomationProperties.SetHelpText(undoCalculatedMarks, T(
+                "Restore the immediately previous valid pair of marks. This does not save a copy.",
+                "Ripristina l’ultima coppia valida di marcatori. Non salva una copia."));
             string audioLabel = T("Remove audio from the clip copy", "Rimuovi l’audio dalla copia della clip");
             var removeAudio = new CheckBox
             {
@@ -356,6 +362,7 @@ public sealed partial class ChatView
             bool closed = false, release = false, settingMarks = false;
             int updatePending = 0;
             Action? refreshKeptMarks = null;
+            ChatVideoCalculatedMarksUndo? calculatedUndo = null;
             var dialog = new ContentDialog
             {
                 XamlRoot = XamlRoot, Title = T("Review video range", "Controlla intervallo video"),
@@ -375,6 +382,7 @@ public sealed partial class ChatView
                     && startField.IsEnabled && endField.IsEnabled && player.PlaybackSession.NaturalDuration == duration,
                 () => duration, ReadRange, SetRangeMarks);
             content.Children.Add(keptMarks.Panel);
+            content.Children.Add(undoCalculatedMarks);
             content.Children.Add(status);
             refreshKeptMarks = keptMarks.Refresh;
             AutomationProperties.SetAutomationId(dialog, "Chat_VideoRange_Dialog");
@@ -407,8 +415,14 @@ public sealed partial class ChatView
             ContentDialogResult choice;
             first.Click += (_, _) => Mark(start: true);
             last.Click += (_, _) => Mark(start: false);
-            startField.TextChanged += (_, _) => ReviewMarks();
-            endField.TextChanged += (_, _) => ReviewMarks();
+            startField.TextChanged += (_, _) => ChangedMarkText();
+            endField.TextChanged += (_, _) => ChangedMarkText();
+            void ChangedMarkText()
+            {
+                if (settingMarks) return;
+                ClearCalculatedUndo();
+                ReviewMarks();
+            }
             frameField.TextChanged += (_, _) =>
             {
                 if (!closed && !release && !GamingManager.Current.IsActive && StillInChat())
@@ -422,18 +436,21 @@ public sealed partial class ChatView
             {
                 if (!CanSetLength() || ChatVideoRangePolicy.ResolveFromStartAndLength(duration, startField.Text, clipLength.Text)
                     is not { } selected) return;
-                endField.Text = ChatVideoRangePolicy.FormatMark(selected.End);
+                string end = ChatVideoRangePolicy.FormatMark(selected.End);
+                if (PrepareCalculatedMarks(startField.Text, end)) SetRangeFields(startField.Text, end);
             };
             applyLengthToStart.Click += (_, _) =>
             {
                 if (!CanSetLength() || ChatVideoRangePolicy.ResolveFromEndAndLength(duration, endField.Text, clipLength.Text)
                     is not { } selected) return;
-                startField.Text = ChatVideoRangePolicy.FormatMark(selected.Start);
+                string start = ChatVideoRangePolicy.FormatMark(selected.Start);
+                if (PrepareCalculatedMarks(start, endField.Text)) SetRangeFields(start, endField.Text);
             };
             wholeVideo.Click += (_, _) =>
             {
                 if (closed || release || !wholeVideo.IsEnabled || GamingManager.Current.IsActive || !StillInChat()
                     || ChatVideoRangePolicy.ResolveWholeTimeline(duration) is not { } range) return;
+                if (!PrepareCalculatedRange(range)) return;
                 SetRangeMarks(range);
             };
             moveSelection.Click += (_, _) => AlignSelectionToPlayhead(false);
@@ -453,16 +470,64 @@ public sealed partial class ChatView
                         "La selezione intera non entra da qui. Inizio e fine sono invariati.");
                     return;
                 }
+                if (!PrepareCalculatedRange(moved)) return;
                 SetRangeMarks(moved);
             }
 
-            void SetRangeMarks(ChatVideoRange range)
+            bool OwnsCalculatedMarks() => !closed && !release && StillInChat()
+                && startField.IsEnabled && endField.IsEnabled && player.PlaybackSession.NaturalDuration == duration;
+
+            bool PrepareCalculatedRange(ChatVideoRange range) => PrepareCalculatedMarks(
+                ChatVideoRangePolicy.FormatMark(range.Start), ChatVideoRangePolicy.FormatMark(range.End));
+
+            bool PrepareCalculatedMarks(string start, string end)
+            {
+                if (!OwnsCalculatedMarks() || ChatVideoRangePolicy.ResolveEdits(duration, start, end) is not { } next
+                    || next == ReadRange()) return false;
+                calculatedUndo = ChatVideoCalculatedMarksUndo.Capture(duration, startField.Text, endField.Text, start, end);
+                return true;
+            }
+
+            void ClearCalculatedUndo()
+            {
+                calculatedUndo = null;
+                undoCalculatedMarks.IsEnabled = false;
+                undoCalculatedMarks.Visibility = Visibility.Collapsed;
+            }
+
+            void RefreshCalculatedUndo()
+            {
+                if (!OwnsCalculatedMarks() || calculatedUndo?.Restore(duration, startField.Text, endField.Text) is null)
+                {
+                    ClearCalculatedUndo();
+                    return;
+                }
+                undoCalculatedMarks.IsEnabled = true;
+                undoCalculatedMarks.Visibility = Visibility.Visible;
+            }
+
+            undoCalculatedMarks.Click += (_, _) =>
+            {
+                if (!undoCalculatedMarks.IsEnabled || !OwnsCalculatedMarks()
+                    || calculatedUndo?.Restore(duration, startField.Text, endField.Text) is not { } previous)
+                {
+                    ClearCalculatedUndo();
+                    return;
+                }
+                ClearCalculatedUndo();
+                SetRangeFields(previous.Start, previous.End);
+            };
+
+            void SetRangeMarks(ChatVideoRange range) => SetRangeFields(
+                ChatVideoRangePolicy.FormatMark(range.Start), ChatVideoRangePolicy.FormatMark(range.End));
+
+            void SetRangeFields(string start, string end)
             {
                 settingMarks = true;
                 try
                 {
-                    startField.Text = ChatVideoRangePolicy.FormatMark(range.Start);
-                    endField.Text = ChatVideoRangePolicy.FormatMark(range.End);
+                    startField.Text = start;
+                    endField.Text = end;
                 }
                 finally { settingMarks = false; }
                 ReviewMarks();
@@ -481,6 +546,7 @@ public sealed partial class ChatView
                     || ChatVideoRangePolicy.CenterSelectionOnFrameMark(duration, ReadRange(), frameField.Text)
                         is not { } centered)
                     return;
+                if (!PrepareCalculatedRange(centered)) return;
                 SetRangeMarks(centered);
             };
             play.Click += (_, _) =>
@@ -495,6 +561,7 @@ public sealed partial class ChatView
             {
                 if (closed || release || !StillInChat()) return;
                 keptMarks.Clear();
+                ClearCalculatedUndo();
                 duration = player.PlaybackSession.NaturalDuration;
                 bool supported = ChatVideoRangePolicy.SupportsDuration(duration);
                 first.IsEnabled = last.IsEnabled = startField.IsEnabled = endField.IsEnabled = clipLength.IsEnabled = supported;
@@ -516,6 +583,7 @@ public sealed partial class ChatView
                 if (closed || release || !StillInChat()) return;
                 duration = TimeSpan.Zero;
                 keptMarks.Clear();
+                ClearCalculatedUndo();
                 playing = null;
                 first.IsEnabled = last.IsEnabled = play.IsEnabled = startField.IsEnabled = endField.IsEnabled = false;
                 seekStart.IsEnabled = seekEnd.IsEnabled = seekMiddle.IsEnabled = previewFrame.IsEnabled = centerSelection.IsEnabled = false;
@@ -642,6 +710,7 @@ public sealed partial class ChatView
                 RefreshSeekButtons();
                 RefreshLengthButton();
                 refreshKeptMarks?.Invoke();
+                RefreshCalculatedUndo();
                 if (playing.HasValue)
                 {
                     playing = null;
@@ -663,6 +732,7 @@ public sealed partial class ChatView
                 if (release) return;
                 release = true;
                 keptMarks.Clear();
+                ClearCalculatedUndo();
                 playing = null;
                 try { player.Pause(); }
                 catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { }

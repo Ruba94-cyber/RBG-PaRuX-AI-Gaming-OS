@@ -33,6 +33,31 @@ internal readonly record struct ChatVideoKeptMarks
         duration == Duration && current != Range && Keep(duration, Range) == this ? Range : null;
 }
 
+/// <summary>One reversible calculation over a valid pair's actual text in a single video preview.</summary>
+internal readonly record struct ChatVideoCalculatedMarksUndo
+{
+    private ChatVideoCalculatedMarksUndo(TimeSpan duration, string previousStart, string previousEnd,
+        string replacementStart, string replacementEnd) =>
+        (Duration, PreviousStart, PreviousEnd, ReplacementStart, ReplacementEnd) =
+        (duration, previousStart, previousEnd, replacementStart, replacementEnd);
+
+    private TimeSpan Duration { get; }
+    private string PreviousStart { get; }
+    private string PreviousEnd { get; }
+    private string ReplacementStart { get; }
+    private string ReplacementEnd { get; }
+
+    internal static ChatVideoCalculatedMarksUndo? Capture(TimeSpan duration, string previousStart, string previousEnd,
+        string replacementStart, string replacementEnd) =>
+        ChatVideoRangePolicy.ResolveEdits(duration, previousStart, previousEnd) is { } previous
+        && ChatVideoRangePolicy.ResolveEdits(duration, replacementStart, replacementEnd) is { } replacement
+        && previous != replacement ? new(duration, previousStart, previousEnd, replacementStart, replacementEnd) : null;
+
+    internal (string Start, string End)? Restore(TimeSpan duration, string start, string end) =>
+        duration == Duration && start == ReplacementStart && end == ReplacementEnd
+        && Capture(duration, PreviousStart, PreviousEnd, start, end) == this ? (PreviousStart, PreviousEnd) : null;
+}
+
 /// <summary>One initiating visual visit. A retired picker or preview cannot be revived.</summary>
 internal sealed class ChatVideoReviewLifetime(Func<bool> ownsView) : IDisposable
 {

@@ -1,3 +1,9 @@
+## 2026-12-14 — Undo an exact calculated video range in the same preview
+
+- The existing contextual Chat preview can restore both exact prior valid text marks once after a calculated replacement. The typed prior values and replacement must still belong to the same current source, decoded duration and visit; manual edits, replacement media and retirement withdraw it. An unchanged control action does not destroy a valid undo. Existing mark-edit pause, separate Keep/Restore and explicit export remain unchanged; undo does not seek, start playback, save, or export. Actual source-linked preview member and tracking tests passed 166/166; matched 159/159 versus 149/159 exact parent. Independent review approved the one-use local-only edit. Native WinUI, a real MP4/decoder/renderer, files and export remain NOT RUN.
+
+- Exact combined managed regression on the admitted source snapshot: 225 passed, 0 failed, 0 skipped across selected setup, video range and active-plan contracts. No native playback, rendering or export.
+
 ## 2026-12-14 — Plan the exact Standard prompt-assistant file the runtime expects
 
 - Guided media shares the shipped Standard assistant leaf with the runtime and requests that exact single-part GGUF rather than picking by quantization alone. Missing/split and competing exact stems fail before the existing transfer; the selected directory and immutable reviewed revision are retained at replan. No new provider, catalog, request, ownership, or activation change. Licenses, download hashes and existing independent projector eligibility stay. Production planner and source-linked managed replan passed 14/14 versus 9/14 exact parent; scoped own-source review approved. Live publisher/runtime, download, install and Windows remain NOT RUN.
