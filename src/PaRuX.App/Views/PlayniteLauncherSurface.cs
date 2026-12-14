@@ -651,10 +651,8 @@ namespace PaRuX.Views
                 SetMessage(receipt.Message ?? (receipt.Outcome == "started"
                     ? T("Playnite started.", "Playnite avviato.")
                     : T("Playnite is already running.", "Playnite è già in esecuzione.")));
-                if (current?.Session is { PaRuXLaunchedClosedCounter: >= 0 } observed &&
-                    observed.LauncherEpoch != Guid.Empty &&
-                    (receipt.Outcome == "started" || (observed.PaRuXLaunchedPlaynite && observed.LaunchedMode == mode)))
-                    App.MainWin?.BeginPlayniteReturnWatch(observed.PaRuXLaunchedClosedCounter, expectedLauncherEpoch: observed.LauncherEpoch);
+                if (PlayniteLauncherAvailability.ConfirmOwnedLaunchReturn(receipt) is { } anchor)
+                    App.MainWin?.BeginPlayniteReturnWatch(anchor.BeforeCloseCounter, expectedLauncherEpoch: anchor.LauncherEpoch);
                 if (fromRequest)
                 {
                     await Task.Delay(1500, _lifetime.Token);

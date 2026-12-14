@@ -303,11 +303,11 @@ namespace PaRuX.Views
 
         private async Task LaunchPlayniteAsync(string mode)
         {
-            // Baseline BEFORE the launch: a Playnite that closes before the first poll must still bring PaRuX back.
-            long? baseline = (await PlayniteClient.Current.GetStatusAsync()).Value?.Session.PaRuXLaunchedClosedCounter;
             var result = await PlayniteClient.Current.LaunchAsync(mode, MainWindow.PlayniteDisplayId());
             SetPlayniteStatus(result.Error ?? result.Value?.Message ?? (result.Value?.Outcome == "started" ? T("Playnite started.", "Playnite avviato.") : T("Done.", "Fatto.")));
-            if (result.Value is { Ok: true }) App.MainWin?.BeginPlayniteReturnWatch(baseline);
+            if (result.Succeeded && !App.IsShuttingDown &&
+                PlayniteLauncherAvailability.ConfirmOwnedLaunchReturn(result.Value) is { } anchor)
+                App.MainWin?.BeginPlayniteReturnWatch(anchor.BeforeCloseCounter, expectedLauncherEpoch: anchor.LauncherEpoch);
             await RefreshPlayniteAsync();
         }
 
@@ -467,9 +467,9 @@ namespace PaRuX.Views
                             "PaRuX non ha potuto confermare la prova Console. Controlla Playnite prima di riprovare.")
                 };
                 if (classification == ConsolePlayniteStartResult.Fullscreen && result.Value?.Outcome == "started"
-                    && status.Value.Session is { ProcessSnapshotUnavailable: false, LauncherEpoch: var epoch,
-                        PaRuXLaunchedClosedCounter: >= 0 and var counter } && epoch != Guid.Empty)
-                    App.MainWin?.BeginPlayniteReturnWatch(counter, forceReturn: true, expectedLauncherEpoch: epoch);
+                    && PlayniteLauncherAvailability.ConfirmOwnedLaunchReturn(result.Value) is { } anchor)
+                    App.MainWin?.BeginPlayniteReturnWatch(anchor.BeforeCloseCounter, forceReturn: true,
+                        expectedLauncherEpoch: anchor.LauncherEpoch);
                 await RefreshPlayniteAsync();
             }
             finally { _plConsoleTestBusy = false; }

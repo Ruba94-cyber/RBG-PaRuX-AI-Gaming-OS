@@ -1,3 +1,9 @@
+## 2026-12-14 - Use accepted owned return receipts across manual Playnite surfaces
+
+- Manual launcher and Settings discard speculative preflight counters when authorizing return. Only the exact accepted owned launch arms a matching Core watch; Settings Console Test may force return only on a newly started accepted Fullscreen. Target, page retirement and switch admission stay unchanged.
+- Compiled three exact launch-surface callbacks and return watcher with inert ports: 27 passed, including 26 comparable versus 11 before the change. Native WinUI, actual Core requests, Playnite and Windows focus remain NOT RUN.
+- Separate Linux .NET compile-only at exact `a70bfaf` succeeded with zero errors and 512 warnings; no test execution or native validation.
+
 ## 2026-12-14 - Compare the last saved storyboard prompt edit in normal Chat
 
 - An explicit normal Chat request compares only title, still or motion fields that changed on the current undoable storyboard edit. Local history must prove the same scene revision, predecessor and board activation. The comparison never edits or re-renders the scene and adds no fixed Story control; unrelated questions stay on their ordinary path.

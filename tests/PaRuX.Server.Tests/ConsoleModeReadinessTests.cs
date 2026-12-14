@@ -30,19 +30,48 @@ public sealed class ConsoleModeReadinessTests
     [Fact]
     public void Settings_console_test_is_bound_to_its_card_and_reports_only_classified_fullscreen()
     {
-        const string relative = "src/PaRuX.App/Views/SettingsView.Playnite.cs";
-        DirectoryInfo? root = new(AppContext.BaseDirectory);
-        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
-        Assert.NotNull(root);
-        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        string view = ReadViewSource("SettingsView.Playnite.cs");
         string method = view[view.IndexOf("private async Task TestConsoleModeAsync(", StringComparison.Ordinal)
             ..view.IndexOf("// Streaming screen, mode and consent", StringComparison.Ordinal)];
         Assert.Contains("TestConsoleModeAsync(consoleTestOutput)", view);
         Assert.Contains("ReferenceEquals(output, _plConsoleTestStatus)", method);
         Assert.Contains("ConsoleModeReadiness.ClassifyStart(result.Value)", method);
         Assert.Contains("ConsolePlayniteStartResult.DesktopFallback", method);
-        Assert.Contains("BeginPlayniteReturnWatch(counter, forceReturn: true, expectedLauncherEpoch: epoch)", method);
+        Assert.Contains("PlayniteLauncherAvailability.ConfirmOwnedLaunchReturn(result.Value)", method);
+        Assert.Contains("BeginPlayniteReturnWatch(anchor.BeforeCloseCounter, forceReturn: true,", method);
+        Assert.Contains("expectedLauncherEpoch: anchor.LauncherEpoch", method);
+        Assert.DoesNotContain("status.Value.Session", method);
         Assert.DoesNotContain("SetPlayniteStatus", method);
+    }
+
+    [Fact]
+    public void Manual_launch_surfaces_arm_return_only_from_the_accepted_owned_launch()
+    {
+        string settings = ReadViewSource("SettingsView.Playnite.cs");
+        string settingsLaunch = settings[settings.IndexOf("private async Task LaunchPlayniteAsync(", StringComparison.Ordinal)
+            ..settings.IndexOf("private bool _plSwitching;", StringComparison.Ordinal)];
+        Assert.Contains("result.Succeeded && !App.IsShuttingDown", settingsLaunch);
+        Assert.Contains("ConfirmOwnedLaunchReturn(result.Value)", settingsLaunch);
+        Assert.DoesNotContain("GetStatusAsync", settingsLaunch);
+        Assert.Contains("BeginPlayniteReturnWatch(anchor.BeforeCloseCounter, expectedLauncherEpoch: anchor.LauncherEpoch)", settingsLaunch);
+
+        string launcher = ReadViewSource("PlayniteLauncherSurface.cs");
+        string manualLaunch = launcher[launcher.IndexOf("private async Task LaunchAsync(string mode, bool fromRequest)", StringComparison.Ordinal)
+            ..launcher.IndexOf("private async Task SwitchAsync()", StringComparison.Ordinal)];
+        Assert.Contains("if (!IsCurrent()) return;", manualLaunch);
+        Assert.Contains("|| receipt.Mode != mode", manualLaunch);
+        Assert.Contains("ConfirmOwnedLaunchReturn(receipt)", manualLaunch);
+        Assert.DoesNotContain("current?.Session", manualLaunch);
+        Assert.Contains("BeginPlayniteReturnWatch(anchor.BeforeCloseCounter, expectedLauncherEpoch: anchor.LauncherEpoch)", manualLaunch);
+    }
+
+    private static string ReadViewSource(string filename)
+    {
+        string relative = Path.Combine("src", "PaRuX.App", "Views", filename);
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        return File.ReadAllText(Path.Combine(root.FullName, relative));
     }
 
     private static string T(string en, string it) => en;
