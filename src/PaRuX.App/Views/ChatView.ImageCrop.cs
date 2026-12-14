@@ -219,7 +219,7 @@ public sealed partial class ChatView
             ChatImageCropBounds? selected = null, rectangleAtPress = null, previousShape = null;
             bool updatingFields = false, lassoAtPress = false, ovalAtPress = false, overflow = false;
             var trace = new List<ChatImageLassoPoint>();
-            ChatImageLassoPoint[]? reviewedLasso = null;
+            ChatImageLassoPoint[]? reviewedLasso = null, lassoBeforePress = null;
             foreach (var (button, area) in presets)
             {
                 button.IsEnabled = area.HasValue;
@@ -281,6 +281,7 @@ public sealed partial class ChatView
                 ovalAtPress = oval.IsChecked == true;
                 previousShape = !lassoAtPress ? selected : null;
                 rectangleAtPress = StillMoving() ? selected : null;
+                lassoBeforePress = lassoAtPress ? reviewedLasso : null;
                 if (lassoAtPress)
                 {
                     ClearLasso();
@@ -321,6 +322,7 @@ public sealed partial class ChatView
                     return;
                 }
                 rectangleAtPress = previousShape = null;
+                lassoBeforePress = null;
                 if (lassoAtPress)
                 {
                     if (!overflow && ChatImageRegionPixels.LassoBounds(width, height, trace) is { } bounds)
@@ -335,6 +337,13 @@ public sealed partial class ChatView
                     SetFields(selected);
                     Select(ReadFields());
                 }
+            };
+            canvas.PointerCanceled += (_, e) =>
+            {
+                if (pointerId != e.Pointer.PointerId) return;
+                pointerId = null;
+                canvas.ReleasePointerCapture(e.Pointer);
+                RestoreUncommittedSelection();
             };
             canvas.PointerCaptureLost += (_, e) =>
             {
@@ -391,14 +400,24 @@ public sealed partial class ChatView
 
             void RestoreUncommittedSelection()
             {
-                // A cancelled replacement does not erase the previous crop.
+                // A cancelled replacement does not erase the previous crop or reviewed outline.
                 // Restore only the same shape mode in the original active review.
                 ChatImageCropBounds? originalRectangle = rectangleAtPress;
                 if (originalRectangle is null && !lassoAtPress && lasso.IsChecked != true
                     && ovalAtPress == (oval.IsChecked == true) && CanEditSelection())
                     originalRectangle = previousShape;
                 rectangleAtPress = previousShape = null;
+                ChatImageLassoPoint[]? priorLasso = lassoBeforePress;
+                lassoBeforePress = null;
                 ClearLasso();
+                if (lassoAtPress && lasso.IsChecked == true && CanEditSelection()
+                    && priorLasso is not null && ChatImageRegionPixels.LassoBounds(width, height, priorLasso) is { } bounds)
+                {
+                    reviewedLasso = priorLasso;
+                    foreach (ChatImageLassoPoint point in priorLasso) AppendLassoPreviewPoint(point);
+                    Select(bounds);
+                    return;
+                }
                 SetFields(originalRectangle);
                 Select(originalRectangle);
             }
@@ -428,6 +447,7 @@ public sealed partial class ChatView
             void SwitchLasso(bool next)
             {
                 previousShape = null;
+                lassoBeforePress = null;
                 if (next)
                 {
                     moveSelection.IsChecked = false;
@@ -460,9 +480,12 @@ public sealed partial class ChatView
                     return;
                 }
                 trace.Add(point);
-                lassoBorder.Points.Add(new Point(point.X * (double)previewWidth / width, point.Y * (double)previewHeight / height));
+                AppendLassoPreviewPoint(point);
                 lassoBorder.Visibility = Visibility.Visible;
             }
+
+            void AppendLassoPreviewPoint(ChatImageLassoPoint point) =>
+                lassoBorder.Points.Add(new Point(point.X * (double)previewWidth / width, point.Y * (double)previewHeight / height));
 
             Button Preset(string ratio, string english, string italian)
             {

@@ -65,6 +65,16 @@ public sealed class ChatImageCropOrientationContractTests
         int update = source.IndexOf("void Update(Point end)", StringComparison.Ordinal);
         Assert.True(capture >= 0 && capture < move && move < lost && lost < dialog && dialog < restore && restore < update);
         Assert.Contains("previousShape = !lassoAtPress ? selected : null;", source[capture..move]);
+        int canceled = source.IndexOf("canvas.PointerCanceled +=", StringComparison.Ordinal);
+        Assert.True(move < canceled && canceled < lost);
+        string cancelledHandler = source[canceled..lost];
+        int retirePointer = cancelledHandler.IndexOf("pointerId = null;", StringComparison.Ordinal);
+        int release = cancelledHandler.IndexOf("ReleasePointerCapture", StringComparison.Ordinal);
+        int restoreLasso = cancelledHandler.IndexOf("RestoreUncommittedSelection();", StringComparison.Ordinal);
+        Assert.True(retirePointer >= 0 && retirePointer < release && release < restoreLasso);
+        Assert.Contains("lassoBeforePress = lassoAtPress ? reviewedLasso : null;", source[capture..move]);
+        Assert.Contains("lassoAtPress && lasso.IsChecked == true && CanEditSelection()", source[restore..update]);
+        Assert.Contains("reviewedLasso = priorLasso;", source[restore..update]);
         Assert.Contains("RestoreUncommittedSelection();", source[lost..dialog]);
         Assert.Contains("ovalAtPress == (oval.IsChecked == true) && CanEditSelection()", source[restore..update]);
         Assert.Contains("SetFields(originalRectangle);", source[restore..update]);

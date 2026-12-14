@@ -1,3 +1,8 @@
+## 2026-12-14 - Restore the reviewed lasso when a redraw is cancelled
+
+- An interrupted ordinary Chat lasso redraw restores the exact reviewed predecessor for that same live visit and mode. The pointer retires before capture release, so a second cancellation cannot restore again. A completed redraw keeps existing behavior and no source, output or dispatch is touched.
+- Compiled exact gesture handlers and geometry with inert pointer events: 32 passed versus 30 before the change, plus four linked source contracts. Native pointer/touch, WinUI/WIC, actual images, runtime, network and TestHost remain NOT RUN.
+
 ## 2026-12-14 - Reset an armed media idle timer only for an exact managed start
 
 - An already-armed media inactivity timer now gets a full existing window after an exact positively owned Media Start. Both managed listener identities and the pre-queue Gaming epoch remain fenced through passive cache and assistant release. Unproved, cancelled or failed starts do not mark the writer; no timer starts just because a runtime was explicitly requested. There is no new stop authority or image acceptance claim.
