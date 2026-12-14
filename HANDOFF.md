@@ -1,3 +1,8 @@
+## 2026-12-14 — Download-review-ready Discover recommendations
+
+- The highlighted remote recommendation uses the same proven publisher-file and freshness gate as its existing Review Download entry. An incomplete revision, file list, size or SHA-256 no longer produces an unusable recommendation. Installed-model suggestions, manual discovery and actual transfer consent remain unchanged.
+- Linux: 198/198 exact managed policy/source cases versus 191/198 on the baseline, plus 2/2 extracted banner-choice cases with inert ports versus 1/2. Live Hub listings, native WinUI, downloaded bytes, inference, and GPU measurements: NOT RUN.
+
 ## 2026-12-14 — Exact passage continuity for named document overviews
 
 - A common prefix on another cited page no longer hides the actual leading overview. The ordinary named-document overview refuses to construct a passage when overlapping indexed chunks disagree. Exact version, retained-copy labelling, bounds and archive behavior are unchanged.

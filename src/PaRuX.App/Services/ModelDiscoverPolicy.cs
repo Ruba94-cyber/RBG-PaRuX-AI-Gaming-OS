@@ -870,12 +870,12 @@ public static class ModelDiscoverPolicy
         }
         else
         {
-            if (!internetConfirmedOn || advice.OfflineMode || advice.CatalogFreshness != "live"
-                || !IsFreshUtc(advice.DiscoveryLastSuccessUtc, utcNow)
-                || !IsFreshUtc(model.ProviderObservedUtc, utcNow)
-                || model.SourceKind != "discovered" || model.RequiredBackend != "text"
+            // A highlighted Review download must be eligible to open the
+            // exact publisher-file review, not just have a fresh repo and fit.
+            if (!internetConfirmedOn || utcNow.Kind != DateTimeKind.Utc
+                || !ModelHubSplitSetPresentation.IsCurrentDiscoveryRecommendation(advice, advice, model, new DateTimeOffset(utcNow))
+                || model.RequiredBackend != "text"
                 || model.SizeBasis != "exact_hf_listing" || string.IsNullOrWhiteSpace(model.HuggingFaceRepoId)
-                || !model.PublicUngatedVerified || model.IsGated || candidate.LicenseStatus != "permissive"
                 || string.IsNullOrWhiteSpace(model.ChosenQuant) || model.EstimatedSizeBytes <= 0
                 || model.QuantVariants.Count(variant => variant.TotalBytes == model.EstimatedSizeBytes
                     && string.Equals(variant.Label, model.ChosenQuant, StringComparison.OrdinalIgnoreCase)) != 1
@@ -899,10 +899,6 @@ public static class ModelDiscoverPolicy
             && string.Equals(match.RepoId, model.HuggingFaceRepoId, StringComparison.Ordinal)
             ? match : null;
     }
-
-    private static bool IsFreshUtc(DateTime? observed, DateTime utcNow) =>
-        observed is { Kind: DateTimeKind.Utc } timestamp && utcNow.Kind == DateTimeKind.Utc
-        && timestamp <= utcNow && utcNow - timestamp <= TimeSpan.FromHours(24);
 
     /// <summary>
     /// Builds browse suggestions from local size and hardware estimates. The tier names are

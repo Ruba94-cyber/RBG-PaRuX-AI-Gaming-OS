@@ -981,7 +981,7 @@ public sealed class ModelDiscoverPolicyTests
         { SourceKind = "discovered", LicenseStatus = "permissive" };
         FirstModelAdvice advice = new()
         {
-            RecommendedId = "disc:one", CatalogFreshness = "live", DiscoveryLastSuccessUtc = HeroNow.AddHours(-2),
+            RecommendedId = "disc:one", DiscoveryFirst = true, CatalogFreshness = "live", DiscoveryLastSuccessUtc = HeroNow.AddHours(-2),
             Candidates = new()
             {
                 new()
@@ -993,7 +993,9 @@ public sealed class ModelDiscoverPolicyTests
                         SourceKind = "discovered", RequiredBackend = "text", SizeBasis = "exact_hf_listing",
                         PublicUngatedVerified = true, ProviderObservedUtc = HeroNow.AddHours(-2),
                         CapabilityIds = new() { ModelCapabilityIds.GeneralChat }, ChosenQuant = "Q4_K_M",
-                        QuantVariants = new() { new() { Label = "Q4_K_M", TotalBytes = listed.SizeBytes } }
+                        QuantVariants = new() { new() { Label = "Q4_K_M", TotalBytes = listed.SizeBytes } },
+                        ProviderRevision = new string('a', 40),
+                        ProviderFiles = new() { new() { Path = "fixture-Q4_K_M.gguf", SizeBytes = listed.SizeBytes, Sha256 = new string('b', 64) } }
                     }
                 }
             }
@@ -1084,6 +1086,50 @@ public sealed class ModelDiscoverPolicyTests
         var entries = new List<DiscoverEntry> { E("seed", size: 10 * GiB), listed };
         if (issue == "duplicate-entry") entries.Add(listed);
         Assert.Null(ModelDiscoverPolicy.RecommendForThisPc(advice, entries, issue != "internet-unconfirmed", HeroNow));
+    }
+
+    [Theory]
+    [InlineData("legacy-setup")]
+    [InlineData("absent-revision")]
+    [InlineData("mutable-revision")]
+    [InlineData("missing-files")]
+    [InlineData("partial-size")]
+    [InlineData("unknown-hash")]
+    [InlineData("duplicate-part")]
+    public void Hero_does_not_offer_a_download_review_that_cannot_verify_the_publisher_set(string issue)
+    {
+        var (advice, listed) = HeroFixture();
+        RecommendedModel model = advice.Candidates[0].Model;
+        switch (issue)
+        {
+            case "legacy-setup": advice.DiscoveryFirst = false; break;
+            case "absent-revision": model.ProviderRevision = null; break;
+            case "mutable-revision": model.ProviderRevision = "main"; break;
+            case "missing-files": model.ProviderFiles.Clear(); break;
+            case "partial-size": model.ProviderFiles[0].SizeBytes--; break;
+            case "unknown-hash": model.ProviderFiles[0].Sha256 = string.Empty; break;
+            case "duplicate-part":
+                model.ProviderFiles[0].SizeBytes /= 2;
+                model.ProviderFiles.Add(model.ProviderFiles[0]);
+                break;
+        }
+
+        Assert.False(ModelHubSplitSetPresentation.IsCurrentDiscoveryRecommendation(advice, advice, model, new DateTimeOffset(HeroNow)));
+        Assert.Null(ModelDiscoverPolicy.RecommendForThisPc(advice, [listed], internetConfirmedOn: true, HeroNow));
+        Assert.Equal(ModelDiscoverPolicy.CardAction.Download,
+            ModelDiscoverPolicy.DescribeCard(listed, null, true, null, false).Primary);
+    }
+
+    [Fact]
+    public void Discover_review_banner_uses_the_same_recommendation_on_render_and_post_admission()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Views", "ModelHubView.Discover.cs"));
+        Assert.Contains("ModelDiscoverPolicy.RecommendForThisPc(_firstAdvice, _discoverEntries,", view);
+        Assert.Contains("DiscoverEntry? pick = DiscoverHeroPick();", view);
+        Assert.Contains("if (!confirmedOn || !ReferenceEquals(pick, DiscoverHeroPick()))", view);
     }
 
     [Theory]
