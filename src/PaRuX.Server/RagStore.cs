@@ -28,14 +28,18 @@ public sealed partial class RagStore
         float[]? Embedding,
         string? EmbeddingProviderKey);
 
-    // Provenance is only for classic direct PPTX. A raw historical SHA can never
-    // authorize old extracted text; non-PowerPoint documents keep their current checksum semantics.
+    // A raw historical SHA cannot certify the current Word or presentation
+    // projection. Other formats retain their existing checksum semantics.
     private const string PptxCachePrefix = "pptx-live-slides-v1:";
+    private const string DocxCachePrefix = "docx-current-revisions-v1:";
     private static readonly string ReadableDocumentSql =
-        $"(lower(substr(d.file_path, -5)) <> '.pptx' OR (" +
-        $"length(d.checksum) = {PptxCachePrefix.Length + 64} AND " +
-        $"substr(d.checksum, 1, {PptxCachePrefix.Length}) = '{PptxCachePrefix}' AND " +
-        $"substr(d.checksum, {PptxCachePrefix.Length + 1}) NOT GLOB '*[^0-9A-F]*'))";
+        $"({ReadableDocumentKindSql(".pptx", PptxCachePrefix)} AND {ReadableDocumentKindSql(".docx", DocxCachePrefix)})";
+
+    private static string ReadableDocumentKindSql(string extension, string prefix) =>
+        $"(lower(substr(d.file_path, -5)) <> '{extension}' OR (" +
+        $"length(d.checksum) = {prefix.Length + 64} AND " +
+        $"substr(d.checksum, 1, {prefix.Length}) = '{prefix}' AND " +
+        $"substr(d.checksum, {prefix.Length + 1}) NOT GLOB '*[^0-9A-F]*'))";
 
     private const int ChunkSize = 900;
     private const int ChunkOverlap = 150;
@@ -1101,6 +1105,7 @@ WHERE s.enabled = 1 AND {ReadableDocumentSql};";
             string raw = string.Join(
                 "|",
                 PptxCachePrefix,
+                DocxCachePrefix,
                 providerKey,
                 chunkCount.ToString(),
                 textBytes.ToString(),
@@ -1132,14 +1137,17 @@ WHERE s.enabled = 1 AND {ReadableDocumentSql};";
         return chunks;
     }
 
-    private static bool IsPresentationPath(string path) =>
-        string.Equals(Path.GetExtension(path), ".pptx", StringComparison.OrdinalIgnoreCase);
-
     private static string ComputeChecksum(string filePath)
     {
         using var stream = File.OpenRead(filePath);
         byte[] hash = SHA256.HashData(stream);
-        return (IsPresentationPath(filePath) ? PptxCachePrefix : string.Empty) + Convert.ToHexString(hash);
+        string prefix = Path.GetExtension(filePath).ToLowerInvariant() switch
+        {
+            ".pptx" => PptxCachePrefix,
+            ".docx" => DocxCachePrefix,
+            _ => string.Empty
+        };
+        return prefix + Convert.ToHexString(hash);
     }
 
     private static bool SourceChecksumStillMatches(string filePath, string checksum)

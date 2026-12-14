@@ -1,3 +1,9 @@
+## 2026-12-14 - Keep removed Word revisions out of standalone document retrieval
+
+- BIC-08: both standalone Word extractors prune exact deleted or moved-away revision subtrees, preserving current/inserted/moved-to text and headings/cells. Both stores withhold old standalone Word projections until an explicit successful rescan. Older physical rows remain, and the owner sees source-scoped rescan guidance. Provider cache identity includes the new Word projection stamp.
+- Compiled actual OpenXML extractors and SQLite views using synthetic Word files: four focused checks versus zero before the change, plus 13 Office/archive/Word neighboring checks. Native Office/WinUI, any real user documents or rescan, inference, network and TestHost remain NOT RUN.
+- Separate Linux .NET compile-only at exact `beb81b9` succeeded with zero errors and 512 warnings; it no longer reports the introduced shortlist CS8602. No native validation or test execution from that command.
+
 ## 2026-12-14 - Validate resident Diffusers worker protocol before using evidence
 
 - BIC-13: exact resident-worker READY and DONE events reject missing or ambiguous identity and telemetry, contradictory errors and inconsistent memory. Explicit zero is preserved; DONE is checked before artifact intake. This does not independently prove installed snapshot bytes.

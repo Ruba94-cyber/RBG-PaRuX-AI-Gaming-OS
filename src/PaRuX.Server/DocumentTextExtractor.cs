@@ -3,6 +3,7 @@ using DocumentFormat.OpenXml.Packaging;
 using DocumentFormat.OpenXml.Wordprocessing;
 using ExcelDataReader;
 using PaRuX.Documents;
+using PaRuX.Server.Knowledge;
 
 namespace PaRuX.Server;
 
@@ -44,7 +45,7 @@ public static class DocumentTextExtractor
         string extension = Path.GetExtension(path).ToLowerInvariant();
         string text;
         if (IsTextDocument(path)) text = ReadTextCapped(path);
-        else if (extension == ".docx") text = ExtractWord(path);
+        else if (extension == ".docx") text = ExtractWord(path, ct);
         else if (extension == ".pptx") text = PresentationSdkText.ExtractWithoutNotes(path, MaximumCharacters, ct);
         else if (extension is ".xls" or ".xlsx" or ".xlsb") text = ExtractWorkbook(path, ct);
         else throw new InvalidDataException("This document format is not supported.");
@@ -67,13 +68,14 @@ public static class DocumentTextExtractor
         return new string(buffer, 0, total);
     }
 
-    private static string ExtractWord(string path)
+    private static string ExtractWord(string path, CancellationToken ct)
     {
         using WordprocessingDocument document = WordprocessingDocument.Open(path, false);
         var builder = new StringBuilder();
-        foreach (Paragraph paragraph in document.MainDocumentPart?.Document?.Body?.Descendants<Paragraph>() ?? Enumerable.Empty<Paragraph>())
+        if (document.MainDocumentPart?.Document?.Body is not { } body) return string.Empty;
+        foreach (Paragraph paragraph in WordCurrentText.CurrentSubtree(body, ct).OfType<Paragraph>())
         {
-            string value = paragraph.InnerText.Trim();
+            string value = WordCurrentText.Read(paragraph, ct).Trim();
             if (!string.IsNullOrWhiteSpace(value)) builder.AppendLine(value);
         }
         return builder.ToString();

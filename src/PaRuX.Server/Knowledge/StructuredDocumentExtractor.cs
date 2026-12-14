@@ -243,7 +243,10 @@ internal sealed class PdfExtractor : IDocumentExtractor
 // ------------------------------------------------------------------------------------------------------------------ Word
 internal sealed class WordExtractor : IDocumentExtractor
 {
-    public string Name => "docx";
+    internal const string PriorName = "docx";
+    internal const string CurrentName = "docx-current-revisions-v1";
+
+    public string Name => CurrentName;
     public bool CanHandle(string path) => Path.GetExtension(path).ToLowerInvariant() is ".docx" or ".docm";
 
     public ExtractedDocument Extract(string path, ExtractionLimits limits, CancellationToken ct)
@@ -270,7 +273,7 @@ internal sealed class WordExtractor : IDocumentExtractor
             if (total >= limits.MaxCharacters) { truncated = true; break; }
             if (block is Paragraph paragraph)
             {
-                string text = paragraph.InnerText.Trim();
+                string text = WordCurrentText.Read(paragraph, ct).Trim();
                 if (text.Length == 0) continue;
                 int level = HeadingLevel(paragraph);
                 if (level > 0)
@@ -288,7 +291,7 @@ internal sealed class WordExtractor : IDocumentExtractor
             {
                 foreach (TableRow row in table.Elements<TableRow>())
                 {
-                    string line = string.Join("\t", row.Elements<TableCell>().Select(c => c.InnerText.Trim()));
+                    string line = string.Join("\t", row.Elements<TableCell>().Select(c => WordCurrentText.Read(c, ct).Trim()));
                     if (string.IsNullOrWhiteSpace(line)) continue;
                     if (buffer.Length == 0) sectionStart = offset;
                     buffer.AppendLine(line);

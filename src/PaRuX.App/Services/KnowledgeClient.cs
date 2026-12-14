@@ -19,10 +19,12 @@ namespace PaRuX.Services
 
     public enum KnowledgeArchiveCacheGuidance { RescanRequired }
     public enum KnowledgePresentationCacheGuidance { RescanRequired }
+    public enum KnowledgeWordCacheGuidance { RescanRequired }
 
     public sealed record KnowledgeFullStatus(string State, KnowledgeProgress? Progress, int Files, int Chunks,
         IReadOnlyList<KnowledgeProblem> Problems, string? Error, KnowledgeArchiveCacheGuidance? ArchiveCacheGuidance = null,
-        KnowledgePresentationCacheGuidance? PresentationCacheGuidance = null);
+        KnowledgePresentationCacheGuidance? PresentationCacheGuidance = null,
+        KnowledgeWordCacheGuidance? WordCacheGuidance = null);
 
     public sealed record KnowledgeSettingsView(bool OcrEnabled, bool StrictOffline, bool CorporateOffline, string Profile, bool ProfileIsAutomatic,
         string RecommendedProfile, int MemoryBudgetMb, int EmbeddingThreads, int TotalRamMb, bool? OcrAvailable, string? OcrReason, string OcrLanguages);
@@ -167,8 +169,12 @@ namespace PaRuX.Services
             if (e.TryGetProperty("presentationCacheGuidance", out JsonElement presentation) && presentation.ValueKind == JsonValueKind.Object
                 && NullableStr(presentation, "code") == "presentation_rescan_required")
                 presentationCacheGuidance = KnowledgePresentationCacheGuidance.RescanRequired;
+            KnowledgeWordCacheGuidance? wordCacheGuidance = null;
+            if (e.TryGetProperty("wordCacheGuidance", out JsonElement word) && word.ValueKind == JsonValueKind.Object
+                && NullableStr(word, "code") == "word_rescan_required")
+                wordCacheGuidance = KnowledgeWordCacheGuidance.RescanRequired;
             return new KnowledgeFullStatus(state, progress, Int(e, "files"), Int(e, "chunks"), problems, error,
-                archiveCacheGuidance, presentationCacheGuidance);
+                archiveCacheGuidance, presentationCacheGuidance, wordCacheGuidance);
         }
 
         public async Task<KnowledgeSettingsView> GetSettingsAsync(bool probeOcr, CancellationToken ct)

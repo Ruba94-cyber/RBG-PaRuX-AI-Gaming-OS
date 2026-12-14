@@ -101,6 +101,10 @@ namespace PaRuX.Views
                         ? " · " + current : string.Empty;
                 ui.Status.Text = stateText + " · " + st.Files + KT(" documents", " documenti")
                     + ", " + st.Chunks + KT(" passages", " passaggi") + counts + location;
+                if (st.WordCacheGuidance == KnowledgeWordCacheGuidance.RescanRequired)
+                    ui.Status.Text += "\n" + KT(
+                        "Older Word results are hidden. Rescan this source to index the current text. Original files are unchanged.",
+                        "I risultati Word precedenti sono nascosti. Indicizza di nuovo questa fonte per leggere il testo attuale. I file originali non sono stati modificati.");
                 if (st.PresentationCacheGuidance == KnowledgePresentationCacheGuidance.RescanRequired)
                     ui.Status.Text += "\n" + KT(
                         "Some older results are hidden until you rescan this source. Source files have not been changed.",

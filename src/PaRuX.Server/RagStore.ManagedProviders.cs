@@ -587,6 +587,7 @@ WHERE s.enabled = 1 AND {ReadableDocumentSql};";
             string raw = string.Join(
                 "|",
                 PptxCachePrefix,
+                DocxCachePrefix,
                 providerKey,
                 chunkCount.ToString(),
                 textBytes.ToString(),

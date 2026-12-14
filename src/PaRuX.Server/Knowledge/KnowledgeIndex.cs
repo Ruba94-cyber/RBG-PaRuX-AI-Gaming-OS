@@ -296,9 +296,12 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
         + PriorEmlExtractor + "', '" + PriorMsgExtractor + "', '"
         + EmailExtractor.PriorAttachmentName + "', '" + MsgExtractor.PriorAttachmentName + "'";
 
+    private const string PriorWordExtractorsSql = "'" + WordExtractor.PriorName + "'";
+
     private static string? VisibilityRefreshTarget(string? extractor) => extractor switch
     {
         PriorPresentationExtractor => "pptx-visible-slides-v2",
+        WordExtractor.PriorName => WordExtractor.CurrentName,
         LegacyPptExtractor.PriorName => LegacyPptExtractor.CurrentName,
         PriorEmlExtractor or EmailExtractor.PriorAttachmentName => EmailExtractor.CurrentName,
         PriorMsgExtractor or MsgExtractor.PriorAttachmentName => MsgExtractor.CurrentName,
@@ -307,11 +310,11 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
 
     private static void EnsureSearchableFilesView(SqliteConnection c)
     {
-        // Prior presentations and containers (including mail nested in archives) may
-        // have included non-visible legacy slide text. Old rows lack
-        // proof of safe extraction. Change retrieval eligibility, not stored content or source settings.
+        // Previous Office and container extractors can include removed revisions
+        // or non-visible slide text. Old rows lack proof of current text.
+        // Change retrieval eligibility, not stored content or source settings.
         const string sql = "CREATE VIEW kn_searchable_files AS SELECT * FROM kn_files WHERE extractor IS NULL OR extractor NOT IN ("
-            + PriorArchiveExtractorsSql + ", " + PriorPresentationExtractorsSql + ")";
+            + PriorArchiveExtractorsSql + ", " + PriorPresentationExtractorsSql + ", " + PriorWordExtractorsSql + ")";
         const string currentViewQuery = "SELECT sql FROM sqlite_master WHERE type='view' AND name='kn_searchable_files';";
         string? previous = Scalar(c, currentViewQuery) as string;
         if (string.Equals(previous, sql, StringComparison.Ordinal)) return;
@@ -997,6 +1000,9 @@ VALUES($f,$o,$t,$h,$pg,$sh,$cr,$sl,$co,$e,$ek,$archive_path); SELECT last_insert
     /// <summary>Whether this source has withheld standalone presentation or mail-container rows.</summary>
     internal bool HasWithheldPresentationRows(string sourceId) =>
         HasWithheldExtractorRows(sourceId, PriorPresentationExtractorsSql);
+
+    internal bool HasWithheldWordRows(string sourceId) =>
+        HasWithheldExtractorRows(sourceId, PriorWordExtractorsSql);
 
     private bool HasWithheldExtractorRows(string sourceId, string extractorConstants)
     {
