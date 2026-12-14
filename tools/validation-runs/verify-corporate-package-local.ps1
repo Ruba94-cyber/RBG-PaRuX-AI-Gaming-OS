@@ -69,6 +69,53 @@ function Test-PaRuXCanonicalCorporateKeys($Actual, [string[]]$Required) {
     return $true
 }
 
+function Assert-PaRuXCorporateRawSummary([byte[]]$Utf8, [string[]]$SummaryKeys,
+    [string[]]$PackageKeys, [string[]]$StageKeys) {
+    # The framework JSON reader preserves decoded member occurrences on both supported
+    # PowerShell editions. ConvertFrom-Json alone can collapse duplicates or unwrap an array.
+    if ($PSVersionTable.PSEdition -eq 'Desktop') {
+        Add-Type -AssemblyName System.Runtime.Serialization -ErrorAction Stop
+    }
+    $quotas = [Xml.XmlDictionaryReaderQuotas]::new()
+    $quotas.MaxDepth = 32
+    $quotas.MaxStringContentLength = 64KB
+    $quotas.MaxNameTableCharCount = 64KB
+    $seenSummary = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $seenPackage = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $seenStages = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $reader = [System.Runtime.Serialization.Json.JsonReaderWriterFactory]::CreateJsonReader($Utf8, $quotas)
+    try {
+        if (-not $reader.Read() -or $reader.GetAttribute('type') -cne 'object') {
+            throw 'Expected one Corporate harness summary object.'
+        }
+        $group = ''
+        while ($reader.Read()) {
+            if ($reader.NodeType -ne [Xml.XmlNodeType]::Element -or $reader.Depth -gt 2) { continue }
+            # The framework maps names not representable as XML element names (including
+            # escaped aliases) to an item element with the decoded name in its attribute.
+            $name = $reader.GetAttribute('item')
+            if ($null -eq $name) { $name = $reader.LocalName }
+            if ($reader.Depth -eq 1) {
+                $group = ''
+                if ($name -in $SummaryKeys -and ($name -cnotin $SummaryKeys -or -not $seenSummary.Add($name))) {
+                    throw 'A required Corporate harness summary field is ambiguous.'
+                }
+                if ($name -cin @('package', 'stages')) {
+                    if ($reader.GetAttribute('type') -cne 'object') { throw 'A Corporate evidence group is not an object.' }
+                    $group = $name
+                }
+            } elseif ($reader.Depth -eq 2) {
+                if (($group -ceq 'package' -and $name -in $PackageKeys -and
+                        ($name -cnotin $PackageKeys -or -not $seenPackage.Add($name))) -or
+                    ($group -ceq 'stages' -and $name -in $StageKeys -and
+                        ($name -cnotin $StageKeys -or -not $seenStages.Add($name)))) {
+                    throw 'A required Corporate package or stage field is ambiguous.'
+                }
+            }
+        }
+    } finally { $reader.Dispose() }
+}
+
 function Read-PaRuXCorporateLaneReceipt([string]$Directory, [string]$Sha, [string]$Commit,
     [DateTime]$StartedUtc, [DateTime]$FinishedUtc, [bool]$Windows) {
     $folder = Get-PaRuXPlainCorporatePath $Directory $true $Windows
@@ -91,8 +138,13 @@ function Read-PaRuXCorporateLaneReceipt([string]$Directory, [string]$Sha, [strin
     try { $summaryHash = [BitConverter]::ToString($shaEngine.ComputeHash($buffer)).Replace('-', '').ToLowerInvariant() }
     finally { $shaEngine.Dispose() }
     $raw = [Text.UTF8Encoding]::new($false, $true).GetString($buffer).TrimStart([char]0xfeff)
+    $summaryKeys = @('schemaVersion', 'runId', 'scope', 'status', 'acceptanceFailureCount', 'package', 'stages')
+    $packageKeys = @('bindingStatus', 'exactArtifactVerified', 'sha256', 'manifestSourceCommit', 'memberHashesVerified')
+    $requiredStages = @('portable_stage_killrecovery', 'portable_stage_unicode', 'portable_stage_readonly', 'portable_stage_lowmemory')
+    try { Assert-PaRuXCorporateRawSummary ([Text.Encoding]::UTF8.GetBytes($raw)) $summaryKeys $packageKeys $requiredStages }
+    catch { throw 'Corporate harness summary is malformed or has ambiguous evidence fields.' }
     $item = ConvertFrom-Json -InputObject $raw -ErrorAction Stop
-    if (-not (Test-PaRuXCanonicalCorporateKeys $item @('schemaVersion', 'runId', 'scope', 'status', 'acceptanceFailureCount', 'package', 'stages')) -or
+    if (-not (Test-PaRuXCanonicalCorporateKeys $item $summaryKeys) -or
         ($item.schemaVersion -isnot [int] -and $item.schemaVersion -isnot [long]) -or
         $item.schemaVersion -ne 1 -or
         -not (Test-PaRuXExactCorporateText $item.scope 'synthetic-corpus offline package; clean-machine certification is separate')) {
@@ -108,7 +160,7 @@ function Read-PaRuXCorporateLaneReceipt([string]$Directory, [string]$Sha, [strin
         $declared -lt $StartedUtc.AddSeconds(-1) -or $declared -gt $FinishedUtc.AddSeconds(1)) {
         throw 'Corporate harness summary is stale or outside the current run window.'
     }
-    if (-not (Test-PaRuXCanonicalCorporateKeys $item.package @('bindingStatus', 'exactArtifactVerified', 'sha256', 'manifestSourceCommit', 'memberHashesVerified')) -or
+    if (-not (Test-PaRuXCanonicalCorporateKeys $item.package $packageKeys) -or
         -not (Test-PaRuXExactCorporateText $item.package.bindingStatus 'PASS') -or
         $item.package.exactArtifactVerified -isnot [bool] -or -not $item.package.exactArtifactVerified -or
         -not (Test-PaRuXExactCorporateText $item.package.sha256 $Sha) -or
@@ -123,7 +175,6 @@ function Read-PaRuXCorporateLaneReceipt([string]$Directory, [string]$Sha, [strin
         ($item.acceptanceFailureCount -isnot [int] -and $item.acceptanceFailureCount -isnot [long]) -or
         $item.acceptanceFailureCount -ne 0) { throw 'The strict Corporate harness did not pass.' }
     $stages = [ordered]@{}
-    $requiredStages = @('portable_stage_killrecovery', 'portable_stage_unicode', 'portable_stage_readonly', 'portable_stage_lowmemory')
     if (-not (Test-PaRuXCanonicalCorporateKeys $item.stages $requiredStages)) {
         throw 'Corporate harness summary does not contain the exact required stage names.'
     }

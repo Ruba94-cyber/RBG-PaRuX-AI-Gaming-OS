@@ -1,3 +1,8 @@
+## 2026-12-14 — Reject ambiguous Corporate Portable acceptance receipts
+
+- BIC-07: the exact offline verifier checks bounded raw summary structure before materialization. A singleton outer array, non-object required package/stage groups or duplicate decoded required names cannot earn acceptance even when a later PASS hides an earlier NOT RUN. The existing byte limit, identity/digest and stage proof gates remain; structural depth is capped, and independent extension members still work. PowerShell production functions pass 70/70 neutral fixture assertions, exact original 57/57, expanded exact parent 59/70; root independently reproduced 70/70 on the tested files. Independent review approved the scoped read-only check.
+- No package bytes, execution, installation, signing or native harness were used. Windows PowerShell 5.1 and clean Corporate Windows acceptance remain NOT RUN.
+
 ## 2026-12-14 — Find literal changed text in a published finding diff
 
 - BIC-09: the existing read-only finding diff optionally searches the exact admitted raw changed line, not its display escape notation, while displaying the same safe escaped snapshot. Addition and removal filters remain exact; context/headers are not matched, and default search is unchanged. No file read, Git operation, network action or apply capability is added. Source-linked production planner plus inert dialog checks passed 82/82; matched cohort 67/67 versus 66/67 exact original. Independent review approved the bounded behavior. Native WinUI, Git, real files and Core remain NOT RUN.

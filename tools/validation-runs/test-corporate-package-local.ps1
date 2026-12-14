@@ -74,6 +74,37 @@ try {
     Check ((Read-Fixture).runId -ceq $id) 'decoded canonical name and independent extension accepted'
     $canonical | Set-Content -LiteralPath $file -Encoding UTF8
 
+    # Do not let a later canonical PASS overwrite a conflicting decoded member.
+    $duplicates = @(
+        @{ Label = 'duplicate summary status'; Key = '"status"'; Replacement = '"status":"FAIL","status"' },
+        @{ Label = 'duplicate package group'; Key = '"package"'; Replacement = '"package":{},"package"' },
+        @{ Label = 'duplicate stages group'; Key = '"stages"'; Replacement = '"stages":{},"stages"' },
+        @{ Label = 'duplicate package verification'; Key = '"memberHashesVerified"'; Replacement = '"memberHashesVerified":false,"memberHashesVerified"' },
+        @{ Label = 'duplicate low-memory stage'; Key = '"portable_stage_lowmemory"'; Replacement = '"portable_stage_lowmemory":"NOT RUN","portable_stage_lowmemory"' },
+        @{ Label = 'escaped duplicate summary status'; Key = '"status"'; Replacement = '"st\u0061tus":"FAIL","status"' },
+        @{ Label = 'escaped duplicate package verification'; Key = '"memberHashesVerified"'; Replacement = '"memberHashesVerifi\u0065d":false,"memberHashesVerified"' },
+        @{ Label = 'last escaped duplicate low-memory stage'; Key = '"portable_stage_lowmemory"'; Replacement = '"portable_stage_lowmemory":"NOT RUN","portable_stage_lowmem\u006fry"' },
+        @{ Label = 'identical duplicate status'; Key = '"status"'; Replacement = '"status":"PASS","status"' }
+    )
+    foreach ($case in $duplicates) {
+        [IO.File]::WriteAllText($file, $canonical.Replace($case.Key, $case.Replacement))
+        Check-Rejected { Read-Fixture } $case.Label
+    }
+    [IO.File]::WriteAllText($file, "[$canonical]")
+    Check-Rejected { Read-Fixture } 'singleton array is not a summary object'
+    [IO.File]::WriteAllText($file, ([regex]::Replace($canonical, '("package"\s*:\s*)(\{[^{}]*\})', '$1[$2]')))
+    Check-Rejected { Read-Fixture } 'package group must be one object'
+    $deep = $canonical.TrimEnd()
+    $deep = $deep.Substring(0, $deep.Length - 1) + ', "future":' + ('[' * 64) + '0' + (']' * 64) + '}'
+    [IO.File]::WriteAllText($file, $deep)
+    Check-Rejected { Read-Fixture } 'extension over bounded JSON depth'
+    $independent = $canonical.TrimEnd()
+    $independent = $independent.Substring(0, $independent.Length - 1) +
+        ', "future": [{"status":"not a receipt","package":{"sha256":"unrelated"}},{"memberHashesVerified":false}]}'
+    [IO.File]::WriteAllText($file, $independent)
+    Check ((Read-Fixture).runId -ceq $id) 'same names in independent additive extension do not count as evidence'
+    $canonical | Set-Content -LiteralPath $file -Encoding UTF8
+
     $extra = Join-Path $base 'corporate-lite-measurements-extra.json'
     $canonical | Set-Content -LiteralPath $extra -Encoding UTF8
     Check-Rejected { Read-Fixture } 'ambiguous summaries rejected'
