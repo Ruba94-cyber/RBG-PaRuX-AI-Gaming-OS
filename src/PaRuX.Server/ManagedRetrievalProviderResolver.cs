@@ -263,41 +263,22 @@ public sealed class ManagedRetrievalProviderResolver : IAsyncDisposable
         if (_runtime.GamingActive) return false;
         long estimate = EstimateResidentBytes(model.SizeBytes);
         List<GpuPerformanceTelemetryDto> telemetry = await _telemetry.QueryAsync(cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (_runtime.GamingActive) return false;
         List<VramAdapterCapacity> adapters;
         List<VramResidentAllocation> residents;
 
-        if (telemetry.Count > 0 && telemetry.Any(gpu => gpu.MemoryTotalMib > 0))
+        if (telemetry.Count > 0)
         {
-            adapters = telemetry
-                .Where(gpu => gpu.MemoryTotalMib > 0)
-                .Select(gpu => new VramAdapterCapacity(
-                    gpu.Index,
-                    gpu.Name,
-                    (long)gpu.MemoryTotalMib!.Value * MiB))
-                .ToList();
-            residents = telemetry
-                .Where(gpu => gpu.MemoryUsedMib > 0)
-                .Select(gpu => new VramResidentAllocation(
-                    "observed-gpu-usage",
-                    "adapter-" + gpu.Index,
-                    new[] { new VramAllocationSlice(gpu.Index, (long)gpu.MemoryUsedMib!.Value * MiB) },
-                    VramWorkloadPriority.Critical,
-                    InUse: true,
-                    Pinned: true,
-                    LastUsedUtc: DateTime.UtcNow))
-                .ToList();
+            // A present-but-incomplete reading is not an empty or idle device.
+            // Never replace it with a nominal capacity from a different inventory.
+            (adapters, residents) = BuildObservedRetrievalBudget(telemetry);
         }
         else
         {
-            GpuInventoryStatus inventory = new GpuInventoryService().GetStatus();
-            adapters = inventory.Adapters
-                .Where(adapter => !adapter.IsSoftware && adapter.DedicatedVideoMemoryBytes > 0)
-                .Select(adapter => new VramAdapterCapacity(
-                    adapter.Index,
-                    adapter.Name,
-                    adapter.DedicatedVideoMemoryBytes))
-                .ToList();
             if (_runtime.GetTextProcessId() != null) return false;
+            GpuInventoryStatus inventory = new GpuInventoryService().GetStatus();
+            adapters = BuildColdRetrievalBudget(inventory);
             residents = new();
         }
 
@@ -314,6 +295,44 @@ public sealed class ManagedRetrievalProviderResolver : IAsyncDisposable
                 EngineSupportsMultiGpu: false));
         return plan.Decision is VramScheduleDecision.Load or VramScheduleDecision.KeepResident;
     }
+
+    internal static (List<VramAdapterCapacity> Adapters, List<VramResidentAllocation> Residents)
+        BuildObservedRetrievalBudget(IReadOnlyList<GpuPerformanceTelemetryDto> telemetry)
+    {
+        var adapters = new List<VramAdapterCapacity>();
+        var residents = new List<VramResidentAllocation>();
+        foreach (var group in telemetry.Where(row => row is not null).GroupBy(row => row.Index))
+        {
+            if (group.Key < 0 || group.Take(2).ToArray() is not [var gpu]
+                || string.IsNullOrWhiteSpace(gpu.Name) || gpu.MemoryTotalMib is not (> 0 and int total))
+                continue;
+            int? used = InCapacity(gpu.MemoryUsedMib, total);
+            int? free = InCapacity(gpu.MemoryFreeMib, total);
+            if (used is null && free is null) continue;
+            // Each counter is independently bounded. Include the larger known
+            // occupied amount (including driver reservations reflected in free).
+            int occupied = Math.Max(used ?? 0, free is { } reported ? total - reported : 0);
+            adapters.Add(new(gpu.Index, gpu.Name, (long)total * MiB));
+            if (occupied > 0)
+                residents.Add(new("observed-gpu-usage", "adapter-" + gpu.Index,
+                    [new VramAllocationSlice(gpu.Index, (long)occupied * MiB)],
+                    VramWorkloadPriority.Critical, InUse: true, Pinned: true, LastUsedUtc: gpu.SampledUtc));
+        }
+        return (adapters, residents);
+
+        static int? InCapacity(int? counter, int total) =>
+            counter is >= 0 && counter <= total ? counter : null;
+    }
+
+    internal static List<VramAdapterCapacity> BuildColdRetrievalBudget(GpuInventoryStatus inventory) =>
+        !inventory.Available ? [] : inventory.Adapters
+            .Where(adapter => adapter is not null)
+            .GroupBy(adapter => adapter.Index)
+            .Select(group => group.Take(2).ToArray())
+            .Where(group => group is [{ IsSoftware: false, DedicatedVideoMemoryBytes: > 0, Index: >= 0 } adapter]
+                && !GpuMemoryTopology.IsSharedMemoryPrimary(adapter))
+            .Select(group => new VramAdapterCapacity(group[0].Index, group[0].Name, group[0].DedicatedVideoMemoryBytes))
+            .ToList();
 
     internal static long EstimateResidentBytes(long modelBytes)
     {

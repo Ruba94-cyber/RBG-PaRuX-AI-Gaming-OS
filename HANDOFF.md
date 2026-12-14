@@ -1,3 +1,8 @@
+## 2026-12-14 - Respect occupied GPU memory before managed retrieval loading
+
+- BIC-04: admission uses a per-adapter conservative occupied floor from valid used and free telemetry. Explicit zero free is not treated as an empty adapter; incomplete or duplicate observation cannot borrow a different nominal capacity. The existing cold-only DXGI fallback excludes known shared UMA reservations. Gaming and cancellation are rechecked after the observation.
+- Actual source-linked reachable admission, planner and DTO fixtures: 26 passed, including 14 comparable versus four on prior behavior. No live telemetry, GPU, retrieval runtime, device selection or native Windows performance was exercised.
+
 ## 2026-12-14 - Keep Workflow editor history on its newest refresh
 
 - PRX-AUTO: a delayed older history response cannot replace the just-revised head, retire the comparison view, replace the current error or end its loading indicator. The newest refresh owns publication, error and completion on the existing UI thread. Workflow save, permissions and transport remain unchanged.
