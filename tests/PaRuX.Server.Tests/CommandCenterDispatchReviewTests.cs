@@ -179,6 +179,11 @@ public sealed class CommandCenterDispatchReviewTests
         Assert.Contains("AgentOrchestratorClient.Current.GetAsync", action);
         Assert.Contains("WindowsComputerUseReceiptKey.TryVerifyActionDispatches", action);
         Assert.Contains("if (!IsReviewCurrent()", action);
+        int reset = action.IndexOf("evidenceLine.Text = guiReceiptLine;", StringComparison.Ordinal);
+        int check = action.IndexOf("await review.CheckAsync", StringComparison.Ordinal);
+        int finalFence = action.IndexOf("checkedReview.State == CommandCenterDispatchReviewState.Retired", StringComparison.Ordinal);
+        int verified = action.IndexOf("review.BuildVerifiedTaskLine(checkedReview)", StringComparison.Ordinal);
+        Assert.True(reset >= 0 && reset < check && check < finalFence && finalFence < verified);
         Assert.DoesNotContain("TrySign", action);
         Assert.DoesNotContain("CreateAsync", action);
     }

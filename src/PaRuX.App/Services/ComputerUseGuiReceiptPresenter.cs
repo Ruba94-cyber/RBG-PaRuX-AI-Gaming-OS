@@ -44,6 +44,12 @@ namespace PaRuX.Services
             && string.Equals(current.VerificationStatus, _verificationStatus, StringComparison.Ordinal)
             && current.ComputerUseRunId == _runId && string.Equals(current.ResultJson, _receipt, StringComparison.Ordinal);
 
+        internal string? BuildVerifiedTaskLine(CommandCenterDispatchReviewResult result) =>
+            result is { State: CommandCenterDispatchReviewState.Verified, Dispatches: { } dispatches }
+                ? ComputerUseGuiReceiptPresenter.BuildLine("computer-use", _receipt, _status, _verificationStatus,
+                    boundRunSignatureVerified: true, verifiedDispatches: dispatches)
+                : null;
+
         internal async Task<CommandCenterDispatchReviewResult> CheckAsync(
             Func<string, Task<AgentTaskDto?>> readTask,
             Func<string, Guid, string, Task<ComputerUseRunAttestation.VerifiedActionDispatches?>> verify,
@@ -88,14 +94,16 @@ namespace PaRuX.Services
 
         // A persisted Chat receipt intentionally has no task status. Command
         // Center is a different boundary: its task must supply a canonical state.
-        internal static string? BuildTaskLine(AgentTaskDto task, bool boundRunSignatureVerified = false) =>
+        internal static string? BuildTaskLine(AgentTaskDto task, bool boundRunSignatureVerified = false,
+            ComputerUseRunAttestation.VerifiedActionDispatches? verifiedDispatches = null) =>
             task.Status is null ? null : BuildLine(
-                task.Role, task.ResultJson, task.Status, task.VerificationStatus, boundRunSignatureVerified);
+                task.Role, task.ResultJson, task.Status, task.VerificationStatus, boundRunSignatureVerified, verifiedDispatches);
 
         internal static string? BuildLine(
             string? role, string? resultJson,
             string? taskStatus = null, string? verificationStatus = null,
-            bool boundRunSignatureVerified = false)
+            bool boundRunSignatureVerified = false,
+            ComputerUseRunAttestation.VerifiedActionDispatches? verifiedDispatches = null)
         {
             if (!string.Equals(role, "computer-use", StringComparison.OrdinalIgnoreCase)
                 // Older Core builds may retain a preceding run receipt while a retry is active.
@@ -135,11 +143,15 @@ namespace PaRuX.Services
                         || passed + failed > attempts || checks > attempts)))
                     return null;
 
-                if (receipt.TryGetProperty("actionDeliveryOrdinalMask", out JsonElement ordinals)
-                    && (ordinals.ValueKind != JsonValueKind.Number || !ordinals.TryGetUInt32(out uint mask)
+                uint? deliveryMask = null;
+                if (receipt.TryGetProperty("actionDeliveryOrdinalMask", out JsonElement ordinals))
+                {
+                    if (ordinals.ValueKind != JsonValueKind.Number || !ordinals.TryGetUInt32(out uint mask)
                         || !TryInt(receipt, "stepsTaken", 0, ComputerUseActionDeliveryPolicy.MaximumActionOrdinals, out int steps)
-                        || attempts > steps || !ComputerUseActionDeliveryPolicy.IsConsistent(mask, attempts, delivered)))
-                    return null;
+                        || attempts > steps || !ComputerUseActionDeliveryPolicy.IsConsistent(mask, attempts, delivered))
+                        return null;
+                    deliveryMask = mask;
+                }
 
                 // Older v1 receipts may lack this additive field. Newly
                 // emitted receipts show the number of DISTINCT controls, not
@@ -174,10 +186,17 @@ namespace PaRuX.Services
                     _ => string.Empty
                 };
                 if (status.Length == 0) return null;
-                // The receipt alone never says PASS. A later PASS may be
-                // shown only when the reported verdict has current, locally
-                // verified run provenance. This still does not prove OS effects.
-                bool reportsPass = ready && boundRunSignatureVerified
+                // The run signature does not cover the separate signatures
+                // supplied for action dispatches. Keep the verdict unbound
+                // while such a set is unchecked, malformed or unverified.
+                bool hasSuppliedActions = root.TryGetProperty(ComputerUseActionDeliveryPolicy.ActionAttestationsField, out JsonElement actions)
+                    && actions.ValueKind != JsonValueKind.Null;
+                bool actionsVerified = !hasSuppliedActions || (actions.ValueKind == JsonValueKind.Array
+                    && attempts is > 0 and <= ComputerUseActionDeliveryPolicy.MaximumActionOrdinals
+                    && actions.GetArrayLength() == attempts && deliveryMask is uint expectedMask
+                    && verifiedDispatches is { } checkedSet
+                    && checkedSet.Attempted == attempts && checkedSet.Mask == expectedMask);
+                bool reportsPass = ready && boundRunSignatureVerified && actionsVerified
                     && taskStatus == AgentTaskStatus.Completed
                     && verificationStatus == "pass";
                 bool failedTask = ready && string.Equals(taskStatus, AgentTaskStatus.Failed,

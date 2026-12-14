@@ -7171,17 +7171,19 @@ namespace PaRuX.Views
                 bool executorSignatureVerified = receiptJson is not null
                     && task.ComputerUseRunId is Guid expectedRun
                     && WindowsComputerUseReceiptKey.TryVerify(task.Id, expectedRun, receiptJson, out hasActionSet);
-                // Keep historical task status readable, but do not attribute a
-                // reported PASS to this receipt without its exact task/run signature.
+                // Keep historical task status readable. Summary-only legacy
+                // receipts can show a reported verdict; a supplied dispatch set
+                // must pass the separate, explicit signature review below.
                 if (executorSignatureVerified && task.Status == AgentTaskStatus.Completed && task.VerificationStatus == "pass")
                     guiReceiptLine = ComputerUseGuiReceiptPresenter.BuildTaskLine(task,
                         boundRunSignatureVerified: true) ?? guiReceiptLine;
-                guiReceiptLine += executorSignatureVerified
-                    ? T(" · Local executor signature verified (not goal proof)", " · Firma dell'esecutore locale verificata (non prova dell'esito)")
-                    : T(" · Local executor signature unverified", " · Firma dell'esecutore locale non verificata");
+                string signatureCaption = executorSignatureVerified
+                    ? T(" · Local run summary signature verified (not goal proof)", " · Firma del riepilogo locale verificata (non prova dell'esito)")
+                    : T(" · Local run summary signature unverified", " · Firma del riepilogo locale non verificata");
+                string initialEvidence = guiReceiptLine + signatureCaption;
                 var evidenceLine = new TextBlock
                 {
-                    Text = guiReceiptLine,
+                    Text = initialEvidence,
                     TextWrapping = TextWrapping.Wrap,
                     Margin = new Thickness(0, 3, 0, 0)
                 };
@@ -7205,6 +7207,8 @@ namespace PaRuX.Views
                     {
                         if (!IsReviewCurrent() || !verifyActions.IsEnabled) return;
                         verifyActions.IsEnabled = false;
+                        // Retire the earlier verdict and summary-key label until this read succeeds.
+                        evidenceLine.Text = guiReceiptLine;
                         actionEvidence.Text = T("Checking the current local receipt…", "Verifica della ricevuta locale attuale…");
                         var checkedReview = await review.CheckAsync(
                             async id => await AgentOrchestratorClient.Current.GetAsync(id, CancellationToken.None),
@@ -7222,6 +7226,8 @@ namespace PaRuX.Views
                                 "Impossibile leggere la ricevuta locale attuale. Nessuna firma delle azioni è stata confermata."),
                             _ => ComputerUseGuiReceiptPresenter.BuildVerifiedDispatchReview(checkedReview.Dispatches, UiText.IsItalian)
                         };
+                        if (review.BuildVerifiedTaskLine(checkedReview) is { } checkedLine)
+                            evidenceLine.Text = checkedLine + signatureCaption;
                         verifyActions.IsEnabled = checkedReview.State != CommandCenterDispatchReviewState.Changed;
                     };
                     stack.Children.Add(verifyActions);

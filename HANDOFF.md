@@ -1,3 +1,8 @@
+## 2026-12-14 - Do not bind a verifier verdict to unchecked action signatures
+
+- UAI-07: the Command Center does not attach a reported goal-verifier PASS to a signed summary with an unchecked, malformed or stale action set. The existing explicit action review rebinds only the exact current stored task, signed run and verified ordinal set. Legacy summary-only evidence stays readable; no permission, action execution or independent effect attestation is added.
+- Compiled actual presenter, review flow and ephemeral P-256 receipts: 80 passed versus 76 before the change. Native UI/store, existing user keys, live app actions, network and TestHost remain NOT RUN.
+
 ## 2026-12-14 - Stage exact comic panel bytes in a dormant private archive
 
 - A dormant device-local storage prerequisite atomically stages one exact accepted panel identity and bounded structurally verified PNG in a separate private SQLite archive. The Windows factory is bound to the current user using DPAPI. Ordinary history, sync and backups never receive this asset as an attachment, and the journal still refuses Completed. No route or renderer activates this seam.

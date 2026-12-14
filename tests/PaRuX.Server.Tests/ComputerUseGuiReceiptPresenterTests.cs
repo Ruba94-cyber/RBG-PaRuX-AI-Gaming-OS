@@ -1,5 +1,7 @@
 using System;
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Security.Cryptography;
 using PaRuX.Contracts;
 using PaRuX.Services;
 using Xunit;
@@ -82,6 +84,84 @@ public sealed class ComputerUseGuiReceiptPresenterTests
         Assert.NotNull(line);
         Assert.Contains("independent goal verification required", line);
         Assert.DoesNotContain("reports PASS", line);
+    }
+
+    [Theory]
+    [InlineData("unchecked")]
+    [InlineData("wrong-dispatch-signature")]
+    [InlineData("malformed-action-set")]
+    [InlineData("short-action-set")]
+    [InlineData("legacy-null")]
+    [InlineData("legacy-absent")]
+    public void An_authentic_run_summary_cannot_attribute_pass_to_unverified_supplied_dispatches(string scenario)
+    {
+        using ECDsa signer = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using ECDsa trusted = ECDsa.Create();
+        trusted.ImportSubjectPublicKeyInfo(signer.ExportSubjectPublicKeyInfo(), out _);
+        string taskId = Guid.NewGuid().ToString("N");
+        Guid runId = Guid.NewGuid();
+        var now = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        var receipt = new ComputerUseGuiRunReceipt
+        {
+            SchemaVersion = 1, Outcome = "ready_for_independent_verifier", ReasonCode = "handoff_only",
+            Assurance = "executor-reported-not-independently-attested", GoalReported = true,
+            ReadyForIndependentVerifier = true, ActionsAttempted = 2, ActionsDelivered = 1,
+            ActionDeliveryOrdinalMask = 1, StepsTaken = 2
+        };
+        var run = Assert.IsType<ComputerUseReceiptAttestation>(ComputerUseRunAttestation.Sign(signer, taskId, runId, now, receipt));
+        var actions = Assert.IsType<ComputerUseActionAttestation[]>(ComputerUseRunAttestation.SignActions(signer, taskId, run, receipt));
+        var wire = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        var envelope = JsonSerializer.SerializeToNode(new
+        {
+            guiRunReceipt = receipt, guiRunAttestation = run, guiActionAttestations = actions
+        }, wire)!.AsObject();
+        switch (scenario)
+        {
+            case "wrong-dispatch-signature":
+                envelope["guiActionAttestations"]![1]!["signature"] = actions[0].Signature;
+                break;
+            case "malformed-action-set":
+                envelope["guiActionAttestations"] = new JsonObject();
+                break;
+            case "short-action-set":
+                envelope["guiActionAttestations"]!.AsArray().RemoveAt(1);
+                break;
+            case "legacy-null":
+                envelope["guiActionAttestations"] = null;
+                break;
+            case "legacy-absent":
+                envelope.Remove("guiActionAttestations");
+                break;
+        }
+
+        string bytes = envelope.ToJsonString(wire);
+        var task = new AgentTaskDto
+        {
+            Id = taskId, Goal = "Read fixture", CreatedUtc = now.UtcDateTime, UpdatedUtc = now.UtcDateTime,
+            Role = "computer-use", Status = AgentTaskStatus.Completed, VerificationStatus = "pass",
+            ComputerUseRunId = runId, ResultJson = bytes
+        };
+        bool signedSummary = ComputerUseRunAttestation.Verify(trusted, taskId, bytes, now, out _, runId);
+        Assert.True(signedSummary); // each malformed action case still carries an authentic aggregate summary
+        bool legacy = scenario is "legacy-null" or "legacy-absent";
+        string pending = Assert.IsType<string>(ComputerUseGuiReceiptPresenter.BuildTaskLine(task, signedSummary));
+        Assert.Equal(legacy, pending.Contains("goal verifier reports PASS", StringComparison.Ordinal));
+
+        var dispatches = ComputerUseRunAttestation.VerifyActionDispatches(trusted, taskId, bytes, now, runId);
+        if (scenario == "unchecked")
+        {
+            Assert.NotNull(dispatches);
+            Assert.Contains("goal verifier reports PASS",
+                ComputerUseGuiReceiptPresenter.BuildTaskLine(task, signedSummary, dispatches));
+            Assert.DoesNotContain("reports PASS", ComputerUseGuiReceiptPresenter.BuildTaskLine(
+                task, signedSummary, new ComputerUseRunAttestation.VerifiedActionDispatches(2, 2)));
+        }
+        else
+        {
+            Assert.Null(dispatches);
+            Assert.Equal(legacy, ComputerUseGuiReceiptPresenter.BuildTaskLine(task, signedSummary, dispatches)!
+                .Contains("goal verifier reports PASS", StringComparison.Ordinal));
+        }
     }
 
     [Theory]
