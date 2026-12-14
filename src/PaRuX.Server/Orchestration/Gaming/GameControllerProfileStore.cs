@@ -21,6 +21,7 @@ public sealed class GameControllerProfileStore
     {
         UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow,
     };
+    private static readonly System.Text.UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
     private readonly string _path;
     private readonly object _gate = new();
     private Dictionary<string, GamingControllerProfile> _profiles = new(StringComparer.Ordinal);
@@ -43,6 +44,10 @@ public sealed class GameControllerProfileStore
         if (string.IsNullOrWhiteSpace(key)) return "A game key is required.";
         if (key.Length > MaximumKeyLength) return "The game key is too long.";
         if (key.Any(char.IsControl)) return "The game key contains control characters.";
+        // JSON serialization replaces lone UTF-16 surrogates with U+FFFD. A game
+        // key must retain its exact identity across an atomic save and reopen.
+        try { StrictUtf8.GetByteCount(key); }
+        catch (System.Text.EncoderFallbackException) { return "The game key contains invalid Unicode."; }
         return null;
     }
 

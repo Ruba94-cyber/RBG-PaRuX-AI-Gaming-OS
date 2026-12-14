@@ -1,3 +1,8 @@
+## 2026-12-14 - Preserve exact Unicode keys in game controller profiles
+
+- The common game-profile key gate refuses lone UTF-16 surrogates before saving. Previously serialization could replace a malformed key and overwrite a distinct admitted profile after reopening. Valid supplementary characters and explicit replacement characters retain their existing exact identities.
+- Compiled actual profile store and contracts against temporary files: 24 passed versus 22 before the change. Native Windows, Playnite, physical controllers and TestHost remain NOT RUN.
+
 ## 2026-12-14 - Keep passive media cleanup retired after a Gaming interruption
 
 - A passive media idle cycle now carries its original Gaming observation through the existing in-flight cache and exact assistant commit checks. A completed Gaming round trip cannot reactivate an old cycle; existing process ownership, stop authority and observations stay in force. This does not establish GPU memory recovery.

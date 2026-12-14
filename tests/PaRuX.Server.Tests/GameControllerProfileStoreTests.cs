@@ -73,6 +73,36 @@ public sealed class GameControllerProfileStoreTests : IDisposable
         Assert.False(File.Exists(FilePath));
     }
 
+    [Theory]
+    [InlineData(0xD800)]
+    [InlineData(0xDC00)]
+    public void A_key_that_cannot_round_trip_never_replaces_a_distinct_unicode_profile(int loneSurrogate)
+    {
+        // Build the malformed key inside the test; attribute strings cannot
+        // reliably transport lone UTF-16 surrogates.
+        const string existingKey = "gog:local-\uFFFD";
+        string invalidKey = "gog:local-" + (char)loneSurrogate;
+        var store = new GameControllerProfileStore(FilePath);
+        Assert.Null(store.Save(existingKey, Inverted()));
+        byte[] admitted = File.ReadAllBytes(FilePath);
+
+        Assert.NotNull(store.Save(invalidKey, GamingControllerProfile.Default));
+        Assert.Equal(admitted, File.ReadAllBytes(FilePath));
+        Assert.Null(store.Get(invalidKey));
+        Assert.True(new GameControllerProfileStore(FilePath).Get(existingKey)!.InvertLeftY);
+    }
+
+    [Fact]
+    public void A_valid_supplementary_character_round_trips_as_the_exact_game_key()
+    {
+        const string key = "gog:local-\U0001F3AE";
+        var store = new GameControllerProfileStore(FilePath);
+        Assert.Null(store.Save(key, Inverted()));
+        var reopened = new GameControllerProfileStore(FilePath);
+        Assert.True(reopened.Get(key)!.InvertLeftY);
+        Assert.Null(reopened.Get("gog:local-\uFFFD"));
+    }
+
     [Fact]
     public void Remove_returns_a_game_to_the_global_profile()
     {
