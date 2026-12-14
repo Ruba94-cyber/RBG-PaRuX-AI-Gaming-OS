@@ -499,6 +499,7 @@ public sealed class ComfyWorkflowRunner
             }
             if (paths.Count < intent.VideoClips.Count)
             {
+                contract.RequireContinuationPlan(intent);
                 // A durable client ID is written before POST; a lost response
                 // leaves it indistinguishable from an accepted submission.
                 // Only recovered output can close that prior attempt.

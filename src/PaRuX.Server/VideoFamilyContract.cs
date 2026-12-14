@@ -89,6 +89,28 @@ internal sealed record VideoFamilyContract(
         return new VideoRenderPlan(width, height, fps, (int)frames, clipFrames);
     }
 
+    /// <summary>A new recovery submission must still fit this family's existing planner.
+    /// This does not reclassify already encoded outputs or change the saved layout.</summary>
+    internal void RequireContinuationPlan(MediaJobRecord intent)
+    {
+        // A capped family can legitimately scale one axis below the original
+        // request's 256-pixel floor. Validate its fitted canvas, not the raw input.
+        int minimumDimension = MaxPixels > 0 ? Math.Max(8, SizeMultiple) : 256;
+        if (intent.VideoRequestedFrames < 1
+            || intent.VideoRequestedFrames > (long)MediaJobStore.MaximumVideoClips * MaxClipFrames
+            || intent.Width < minimumDimension || intent.Width > 3840
+            || intent.Height < minimumDimension || intent.Height > 3840
+            || intent.Width % 8 != 0 || intent.Height % 8 != 0
+            || FitSize(intent.Width, intent.Height) != (intent.Width, intent.Height))
+            throw new InvalidDataException("The saved video size or frame plan is outside the supported continuation. No remaining clips were submitted.");
+
+        int[] expected = PlanClipFrameCounts(intent.VideoRequestedFrames);
+        if (expected.Length > MediaJobStore.MaximumVideoClips
+            || !expected.SequenceEqual(intent.VideoClips.Select(clip => clip.FrameCount)))
+            throw new InvalidDataException("The saved video frame plan no longer matches this workflow. No remaining clips were submitted.");
+        ComfyWorkflowRunner.EnsureClipPlanRunnable(this, expected, intent.HasSourceImage, intent.Fps);
+    }
+
     /// <summary>Clip lengths for a video of <paramref name="requestedFrames"/> unique frames. Clips after the first repeat the
     /// previous clip's last frame (it is the start image), which the finalizer drops again.</summary>
     internal int[] PlanClipFrameCounts(int requestedFrames)

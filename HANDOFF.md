@@ -1,3 +1,8 @@
+## 2026-12-14 - Validate the exact video plan before resuming clips
+
+- BIC-13: new continuation work first verifies the saved fitted canvas, frame count sequence and the same family constraints used at initial planning. Invalid dimensions or changed clip counts never reach new preparation or submission. Reattachment of already generated output is unchanged.
+- Executed the exact production recovery method and saved JSON over local fixtures and recording ports: eight passed versus four of eight on the baseline. Eleven compiled planner and source checkpoints passed. No ComfyUI, Windows, model, GPU or actual clip rendering was exercised.
+
 ## 2026-12-14 - Require production attribution in VRAM acceptance evidence
 
 - BIC-04 test harness only: a native sample must agree with the exact whole-adapter usage reported by production for that adapter. A process-only floor can still inform headroom, but does not confirm total usage. Valid measured zero and existing LUID checks are unchanged.
