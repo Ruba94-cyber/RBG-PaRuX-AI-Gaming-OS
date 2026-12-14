@@ -1,3 +1,8 @@
+## 2026-12-14 - Report exact storyboard narration playback failures in Chat
+
+- Story narration can distinguish native playback failure from ordinary finish after verified WAV intake. The localized error and playback retirement only apply to the exact current attempt and scene; a later preview is not stopped or repainted. Other shared voice consumers retain their existing completion defaults.
+- Compiled actual player and Story control bodies with inert native callbacks, synthetic WAVs and existing attempt fences: 29 passed versus 27 before the change. Native MediaPlayer/WinUI/audio, user files, network and TestHost remain NOT RUN.
+
 ## 2026-12-14 - Bind an Android workflow proposal to the displayed paired PC
 
 - The Android proposal form keeps the exact displayed paired identity rather than reading a newer device identity when the Submit callback fires. The existing controller rejects a retired form even at the same address. No network, pairing, privacy or workflow authority changes.

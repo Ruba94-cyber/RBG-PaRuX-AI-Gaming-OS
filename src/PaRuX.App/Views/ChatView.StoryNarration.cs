@@ -142,7 +142,15 @@ public sealed partial class ChatView
             }
             var outcome = await attempt.RunWaveAsync(ExactScene,
                 ct => ChatSession.Current.ReadStoryNarrationAsync(marker, ct),
-                (wave, ct) => _wavPlayer.PlayVerifiedAsync(wave, ct, ReadAloudCompletionFor(attempt)));
+                (wave, ct) => _wavPlayer.PlayVerifiedAsync(wave, ct, ReadAloudCompletionFor(attempt),
+                    failedForAttempt: ChatReadAloudCompletion.ForAttempt(attempt,
+                        () => Volatile.Read(ref _readAloudAttempt), work => _dispatcher.TryEnqueue(() => work()), () =>
+                        {
+                            if (ExactScene())
+                                ShowTransientStatus(T("The local narration was verified, but could not be played.",
+                                    "La narrazione locale è stata verificata, ma non è stato possibile riprodurla."));
+                            StopReadAloudIf(attempt);
+                        })));
             if (outcome == ChatReadAloudOutcome.PlaybackStarted) return;
             if (Owns() && outcome == ChatReadAloudOutcome.NoWave) ShowStaleNarration();
             StopReadAloudIf(attempt);
