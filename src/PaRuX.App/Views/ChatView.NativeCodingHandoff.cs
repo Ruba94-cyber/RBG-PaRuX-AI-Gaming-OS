@@ -50,6 +50,18 @@ namespace PaRuX.Views
                 _ => T(verification.Badge, "Completato, verifica non confermata")
             };
 
+        private static string LocalizeCodingReviewChangeKind(string kind) => kind switch
+        {
+            "Lines inserted" => T(kind, "Righe aggiunte"),
+            "Lines removed" => T(kind, "Righe rimosse"),
+            "Modified" => T(kind, "Modificato"),
+            "Added" => T(kind, "Aggiunto"),
+            "Deleted" => T(kind, "Eliminato"),
+            "Renamed" => T(kind, "Rinominato"),
+            "Binary" => T(kind, "Binario"),
+            _ => T("Changed", "Variato")
+        };
+
         private static string LocalizeCodingReviewStatus(CodingTaskReviewModel review) =>
             T(review.FormatReviewStatus(),
                 review.TotalFiles == 0 ? "Nessuna modifica da rivedere."
@@ -782,7 +794,7 @@ namespace PaRuX.Views
                         var cb = AutoId(new CheckBox
                         {
                             IsChecked = fileItem.IsAccepted,
-                            Content = $"{fileItem.RelativePath} ({fileItem.ChangeKind})",
+                            Content = $"{fileItem.RelativePath} ({LocalizeCodingReviewChangeKind(fileItem.ChangeKind)})",
                             FontSize = 12
                         }, "Chat_CodingTask_ReviewFile_" + fileItem.AutomationIdSafePath);
                         cb.Checked += (_, _) =>

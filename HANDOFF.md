@@ -1,3 +1,8 @@
+## 2026-12-14 - Distinguish changed lines from file lifecycle in coding review
+
+- Native review uses bilingual line-direction labels when Git diffstat cannot prove file lifecycle. Explicit untracked or porcelain statuses keep lifecycle labels. Exact selection, approval and apply admission are unchanged.
+- Compiled review model and exact linked checkbox/locale and admission checks: 43 passed, versus 38 before the change. A disposable non-project Git repository separately reproduced the one-direction stat for two already tracked files. Native WinUI, TestHost and real project apply remain NOT RUN.
+
 ## 2026-12-14 - Require a new controller shortcut edge after a polling interruption
 
 - Raw and XInput shortcut engines discard unseen hold/tap state across an interrupted dispatcher. The first returned sample sets a fresh baseline without dispatch; a new observed edge still works. Clock regression clears the debounce, scan and retry timestamps for the retired clock.

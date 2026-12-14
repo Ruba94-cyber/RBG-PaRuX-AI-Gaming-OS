@@ -275,12 +275,14 @@ namespace PaRuX.Services
                         && !filePath.Contains("file changed", StringComparison.OrdinalIgnoreCase)
                         && seen.Add(filePath))
                     {
-                        string kind = statSummary.Contains("Bin", StringComparison.OrdinalIgnoreCase)
+                        // Diffstat reports line totals, not path lifecycle. A file with
+                        // only insertions or deletions may be an ordinary modified file.
+                        string kind = statSummary.StartsWith("Bin ", StringComparison.Ordinal)
                             ? "Binary"
                             : statSummary.Contains('-') && !statSummary.Contains('+')
-                                ? "Deleted"
+                                ? "Lines removed"
                                 : statSummary.Contains('+') && !statSummary.Contains('-')
-                                    ? "Added"
+                                    ? "Lines inserted"
                                     : "Modified";
 
                         model.Files.Add(new CodingReviewFileItem

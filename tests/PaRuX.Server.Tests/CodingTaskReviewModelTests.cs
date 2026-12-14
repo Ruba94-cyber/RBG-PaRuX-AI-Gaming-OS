@@ -181,13 +181,13 @@ namespace PaRuX.Server.Tests
         }
 
         [Fact]
-        public void Parse_DiffStatOutput_ExtractsFilesAndChangeKinds()
+        public void Parse_DiffStatOutput_Reports_line_direction_without_claiming_file_creation_or_deletion()
         {
             string diffStat =
                 " src/PaRuX.App/Views/ChatView.cs | 14 ++++++++------\r\n"
                 + " README.md                       |  2 +-\r\n"
-                + " deleted.txt                     | 10 ----------\r\n"
-                + " new_added.cs                    | 25 +++++++++++++++++++++++++\r\n"
+                + " src/existing_trimmed.txt        | 10 ----------\r\n"
+                + " src/existing_extended.cs        | 25 +++++++++++++++++++++++++\r\n"
                 + " 4 files changed, 28 insertions(+), 23 deletions(-)";
 
             var model = CodingTaskReviewModel.Parse(diffStat);
@@ -203,11 +203,29 @@ namespace PaRuX.Server.Tests
             Assert.Equal("README.md", model.Files[1].RelativePath);
             Assert.Equal("Modified", model.Files[1].ChangeKind);
 
-            Assert.Equal("deleted.txt", model.Files[2].RelativePath);
-            Assert.Equal("Deleted", model.Files[2].ChangeKind);
+            Assert.Equal("src/existing_trimmed.txt", model.Files[2].RelativePath);
+            Assert.Equal("Lines removed", model.Files[2].ChangeKind);
 
-            Assert.Equal("new_added.cs", model.Files[3].RelativePath);
-            Assert.Equal("Added", model.Files[3].ChangeKind);
+            Assert.Equal("src/existing_extended.cs", model.Files[3].RelativePath);
+            Assert.Equal("Lines inserted", model.Files[3].ChangeKind);
+        }
+
+        [Theory]
+        [InlineData("src/growing.cs | 15 +++++++++++++++", "src/growing.cs", "Lines inserted")]
+        [InlineData("src/shrinking.cs | 2 --", "src/shrinking.cs", "Lines removed")]
+        [InlineData("src/normal.cs | 8 ++++----", "src/normal.cs", "Modified")]
+        [InlineData("src/assets.dat | Bin 200 -> 100 bytes", "src/assets.dat", "Binary")]
+        [InlineData("src/mode_only.cs | 0", "src/mode_only.cs", "Modified")]
+        [InlineData("- src/untracked.cs", "src/untracked.cs", "Added")]
+        [InlineData("D src/really_deleted.cs", "src/really_deleted.cs", "Deleted")]
+        public void Display_kind_does_not_change_the_exact_selected_path(string summary, string path, string kind)
+        {
+            var model = CodingTaskReviewModel.Parse(summary);
+            var file = Assert.Single(model.Files);
+            Assert.Equal(kind, file.ChangeKind);
+            Assert.Equal(path, Assert.Single(model.CaptureSelection().AcceptedPaths));
+            Assert.True(model.SetFileAccepted(path, false));
+            Assert.Equal(path, Assert.Single(model.CaptureSelection().RejectedPaths));
         }
 
         [Fact]
