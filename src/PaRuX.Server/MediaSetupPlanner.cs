@@ -455,6 +455,31 @@ internal static class MediaSetupPlanner
                 && ModelDiscoveryIdentity.PinnedUrl(variant.Repository!, variant.Revision!, variant.Path!) == reviewed.DownloadUrl;
         }) == 1;
 
+    // Music and cutout have exact workflow-specific artefacts, not an
+    // arbitrary media-registry loader. Reuse their existing publisher rules.
+    internal static bool IsCurrentGuidedFixedCheckpointOffer(
+        string type, MediaSetupStep reviewed, MediaDiscoveryLive.Snapshot snapshot, DateTime nowUtc)
+    {
+        if (!reviewed.IsDiscovered || reviewed.State != MediaSetupStepState.Pending || reviewed.RegistryFamilyId is not null
+            || !MediaDiscoveryLive.IsCurrentDiscovery(snapshot.Status, nowUtc))
+            return false;
+
+        MediaDiscoveredCandidate? candidate = type switch
+        {
+            "music" when reviewed.Id == MusicStepId && snapshot.ReviewedMusic is { } music
+                && MusicDiscoveryOffer.IsEligible(music) => music,
+            "cutout" when reviewed.Id == CutoutModelStepId && snapshot.ReviewedCutout is { } cutout
+                && CutoutDiscoveryOffer.IsEligible(cutout) => cutout,
+            _ => null
+        };
+        return candidate is { LastSeenUtc.Kind: DateTimeKind.Utc }
+            && candidate.LastSeenUtc == snapshot.Status.LastSuccess
+            && candidate.RegistryFamilyId == reviewed.FamilyId && candidate.FileName == reviewed.FileName
+            && candidate.RepoId == reviewed.RepoId && candidate.Revision == reviewed.Revision
+            && candidate.SizeBytes == reviewed.SizeBytes && candidate.Sha256 == reviewed.Sha256 && candidate.License == reviewed.License
+            && ModelDiscoveryIdentity.PinnedUrl(candidate.RepoId, candidate.Revision, candidate.Path) == reviewed.DownloadUrl;
+    }
+
     /// <summary>Binds the owner click to exactly what the setup would download, not the current winner at worker start.</summary>
     internal static string? CheckpointOfferToken(MediaSetupPlan plan, string type)
     {

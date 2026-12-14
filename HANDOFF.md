@@ -1,3 +1,8 @@
+## 2026-12-14 — Exact Music/Cutout model re-admission
+
+- Before the fixed guided checkpoint step, Music and Cutout re-observe the passive current publisher catalogue after prerequisites finish. The exact reviewed family, revision, path, licence, size and SHA-256 must still match; an equivalent fresh observation is allowed. No extra online refresh, substitute, authority, or legacy runtime action was added.
+- Linux: 12/12 linked production entry-path cases (4/12 baseline) and 18/18 extended Internet-revocation cases (10/18 baseline), using synthetic catalogue data and inert setup ports. No actual network, software or model installation, ComfyUI execution or hardware evidence.
+
 ## 2026-12-14 — Native typed comic comparison fixture
 
 - Added a focused Windows FlaUI test using an isolated two-revision synthetic comic and the existing refusing loopback Core. It enters the command through real Chat, checks exact previous/current text, and checks incognito refusal without dispatch, saved history changes or consuming the command. It can be run on its own with the documented filter; production code and real accounts are untouched.

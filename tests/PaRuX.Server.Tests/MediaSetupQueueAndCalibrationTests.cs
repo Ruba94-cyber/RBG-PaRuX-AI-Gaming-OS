@@ -713,11 +713,12 @@ public sealed class MediaSetupQueueAndCalibrationTests : IDisposable
 
     private static MediaSetupPlan GuidedCheckpointFixture(string type, bool includeNextStep = false)
     {
-        var steps = new List<MediaSetupStep>
-        {
-            new(MediaSetupPlanner.GuidedCheckpointStepId(type), "Model", MediaSetupStepState.Pending,
-                100, "Download", FileName: "test.safetensors", Sha256: new string('a', 64), IsDiscovered: true)
-        };
+        var steps = new List<MediaSetupStep>();
+        if (includeNextStep && type is ("music" or "cutout"))
+            steps.Add(new(type == "music" ? MediaSetupPlanner.ComfyStepId : MediaSetupPlanner.CutoutRuntimeStepId,
+                "Prerequisite", MediaSetupStepState.Pending, 100, "Acquire prerequisite"));
+        steps.Add(new(MediaSetupPlanner.GuidedCheckpointStepId(type), "Model", MediaSetupStepState.Pending,
+            100, "Download", FileName: "test.safetensors", Sha256: new string('a', 64), IsDiscovered: true));
         if (includeNextStep)
             steps.Add(new MediaSetupStep(MediaSetupPlanner.CompanionsStepIdFor(type), "Companions",
                 MediaSetupStepState.Pending, 100, "Download companions"));

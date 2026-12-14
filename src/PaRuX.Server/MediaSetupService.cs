@@ -36,6 +36,7 @@ public sealed class MediaSetupService
     internal Func<MediaSetupStep, string, CancellationToken, Task>? StepOverride { get; init; }
     internal Func<string, CancellationToken, Task<string>>? MusicVerifyOverride { get; init; }
     internal Func<DateTime>? MusicStatusObservationClock { get; init; }
+    internal Func<MediaDiscoveryLive.Snapshot>? FixedOfferSnapshotOverride { get; init; }
 
     public MediaSetupService(RuntimeInstallService runtime, ModelDownloadService downloads, SpeechService? speech = null,
         ThreedService? threed = null, CutoutService? cutout = null, InternetSettingsService? internet = null)
@@ -512,6 +513,16 @@ public sealed class MediaSetupService
                     ct.ThrowIfCancellationRequested();
                     if (requiresInternet) RequireCurrentInternetEpoch(request, step.Id);
                     stepTimeout.Token.ThrowIfCancellationRequested();
+                    if (request.Discover && step.IsDiscovered
+                        && step.Id is MediaSetupPlanner.MusicStepId or MediaSetupPlanner.CutoutModelStepId)
+                    {
+                        // A prerequisite install may have outlived the reviewed listing.
+                        // Reobserve only the passive catalogue; do not refresh or choose a replacement.
+                        var snapshot = FixedOfferSnapshotOverride?.Invoke() ?? MediaDiscoveryLive.ReadSnapshot();
+                        if (!MediaSetupPlanner.IsCurrentGuidedFixedCheckpointOffer(type, step, snapshot, DateTime.UtcNow))
+                            throw new MediaSetupException(step.Id, "The reviewed publisher offer is no longer current. Review setup again; no model download was started.");
+                        stepTimeout.Token.ThrowIfCancellationRequested();
+                    }
                     if (StepOverride is { } stepOverride) await stepOverride(step, type, stepTimeout.Token);
                     else if (step.Id == MediaSetupPlanner.CutoutRuntimeStepId) await InstallCutoutRuntimeAsync(step, stepTimeout.Token);
                     else if (step.Id == MediaSetupPlanner.CutoutModelStepId) await InstallCutoutModelAsync(step, stepTimeout.Token);
