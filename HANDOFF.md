@@ -1,3 +1,8 @@
+## 2026-12-14 - Refuse empty finished legacy video outputs during recovery
+
+- A saved legacy video job without a bound clip plan now checks the length of the exact opened reported file and observes cancellation before restoring its path-only reference. Missing, unreadable and empty outputs do not become completed. Nonempty files remain path-only, even for large outputs. No decoding, recopying, or validity claim for the container was added.
+- Linux: 9/9 checks from the exact extracted recovery arm with real temporary artifacts versus 7/9 before the change. The repository also contains a full recovery regression with two synthetic ComfyUI jobs; the full loopback integration, native Windows and actual ComfyUI output were NOT RUN.
+
 ## 2026-12-14 - Filter recent Corporate audit entries after checkpoint verification
 
 - Corporate Activity Log offers a local category filter only for the current checkpoint-verified recent window with more than one category. It preserves source order and distinguishes an access request from an actual saved role change. The latest-window filter has no persistence, clipboard action, extra read or impact on earlier pages and checkpoint-wide counts. Unverified recent preview remains unchanged.

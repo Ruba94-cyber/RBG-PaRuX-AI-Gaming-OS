@@ -328,6 +328,43 @@ public sealed class MediaJobRecoveryTests : IDisposable
     }
 
     [Fact]
+    public async Task An_empty_legacy_video_cannot_complete_or_prevent_recovery_of_a_sibling()
+    {
+        await using FakeComfyUi comfy = await FakeComfyUi.StartAsync(startRunning: true);
+        const string emptyClient = "parux-client-empty-legacy-video", goodClient = "parux-client-good-legacy-video";
+        string emptyPrompt = await PostRawPromptAsync(comfy.BaseUrl, emptyClient);
+        string goodPrompt = await PostRawPromptAsync(comfy.BaseUrl, goodClient);
+        string emptyPath = WriteFakeOutput(emptyPrompt);
+        string goodPath = WriteFakeOutput(goodPrompt);
+        File.WriteAllBytes(emptyPath, []);
+        comfy.CompleteAll();
+
+        var store = new MediaJobStore(StateDir);
+        store.Save(() => new[]
+        {
+            Record("video-empty", "running", DateTime.UtcNow, emptyClient, emptyPrompt, type: "video"),
+            Record("video-good", "running", DateTime.UtcNow, goodClient, goodPrompt, type: "video")
+        });
+        ComfyWorkflowRunner runner = NewRunner(comfy.BaseUrl);
+        MediaJobService jobs = NewService(store, runner);
+
+        await jobs.RecoverAsync(runner, CancellationToken.None, TimeSpan.FromSeconds(5));
+
+        MediaJobStatus failed = jobs.Get("video-empty")!;
+        Assert.Equal("failed", failed.Status);
+        Assert.Equal("media_recovery_output_failed", failed.ErrorCode);
+        Assert.Null(failed.Asset);
+        Assert.Null(store.Load().Single(row => row.Id == "video-empty").AssetFilePath);
+        Assert.Equal(0, new FileInfo(emptyPath).Length);
+
+        MediaJobStatus good = jobs.Get("video-good")!;
+        Assert.Equal("completed", good.Status);
+        Assert.Equal(goodPath, good.Asset!.FilePath);
+        Assert.Empty(good.Asset.Base64Data);
+        Assert.Equal(FinishedImage, File.ReadAllBytes(goodPath));
+    }
+
+    [Fact]
     public async Task Recovery_collection_failure_uses_a_typed_status_and_logs_raw_exception_locally()
     {
         await using FakeComfyUi comfy = await FakeComfyUi.StartAsync(startRunning: true);

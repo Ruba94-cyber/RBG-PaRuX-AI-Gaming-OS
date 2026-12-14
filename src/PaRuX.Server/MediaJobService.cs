@@ -1143,13 +1143,35 @@ public sealed class MediaJobService
                 }
                 return;
             case ComfyPromptRecovery.State.Finished when entry.Status.Type == "video":
-                if (probe.OutputPath == null || !File.Exists(probe.OutputPath))
+                if (probe.OutputPath is not { } outputPath)
                 {
                     FailInterrupted(entry, lastStage,
                         "ComfyUI finished a video prompt, but its output file is not available after restart.");
                     return;
                 }
-                Complete(entry, OutputReference(probe.OutputPath, entry.Intent));
+                try
+                {
+                    recoveryToken.ThrowIfCancellationRequested();
+                    // Legacy jobs have no exact saved clip plan and must stay path-only.
+                    // Existence alone does not establish that the output is usable even as a reference.
+                    using var output = File.Open(outputPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+                    long length = output.Length;
+                    recoveryToken.ThrowIfCancellationRequested();
+                    if (length <= 0)
+                    {
+                        FailInterrupted(entry, lastStage, "The finished video output is empty.",
+                            "media_recovery_output_failed");
+                        return;
+                    }
+                    Complete(entry, OutputReference(outputPath, entry.Intent));
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    LogRecoveryFailure(entry, "opening the finished legacy video output", ex);
+                    FailInterrupted(entry, lastStage,
+                        "The finished media output could not be collected after restart.",
+                        "media_recovery_output_failed");
+                }
                 return;
             case ComfyPromptRecovery.State.Running:
                 ComfyCancelReport stop = await comfy
