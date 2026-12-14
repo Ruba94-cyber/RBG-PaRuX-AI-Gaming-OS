@@ -10,7 +10,7 @@ $ast = [System.Management.Automation.Language.Parser]::ParseFile($Verifier, [ref
 if ($parseErrors.Count -ne 0) { throw 'The release verifier did not parse.' }
 $items = @($ast.EndBlock.Statements)
 $begin = @($items | Where-Object { $_ -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $_.Name -ceq 'Get-CanonicalHash' })
-$end = @($items | Where-Object { $_ -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $_.Name -ceq 'Get-TreeHashes' })
+$end = @($items | Where-Object { $_ -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $_.Name -ceq 'Test-EmbeddedCommit' })
 if ($begin.Count -ne 1 -or $end.Count -ne 1) { throw 'The verifier provenance section no longer has the expected boundaries.' }
 $offset = $begin[0].Extent.StartOffset
 $body = [scriptblock]::Create($ast.Extent.Text.Substring($offset, $end[0].Extent.StartOffset - $offset))
@@ -20,12 +20,13 @@ $null = New-Item -ItemType Directory -Path $root
 $msi = Join-Path $root 'candidate.fixture'
 $envelope = Join-Path $root 'envelope.fixture'
 $provenancePath = Join-Path $root 'receipt.json'
+$payloadRoot = Join-Path $root 'neutral-payload'
 $Version = '1.9.4'
 $SourceCommit = '0123456789abcdef0123456789abcdef01234567'
 $counts = @{ Pass = 0; Fail = 0 }
 
 function New-ProvenanceFixture {
-    $payload = @('PaRuX.exe', 'PaRuX.Server/PaRuX.Server.exe', 'Cli/parux.exe', 'UpdateHelper/PaRuX.UpdateHelper.exe')
+    $payload = @('PaRuX.exe', 'PaRuX.Server/PaRuX.Server.exe', 'Cli/parux.exe', 'UpdateHelper/PaRuX.UpdateHelper.exe', 'empty.fixture')
     return [ordered]@{
         schemaVersion = 1
         repository = 'Ruba94-cyber/PaRuX-AI-Gaming-OS'
@@ -34,7 +35,10 @@ function New-ProvenanceFixture {
         signingVerification = 'rsa-sha256-self-verified'
         buildMode = 'release'
         sourceTreeClean = $true
-        payloadFiles = @($payload | ForEach-Object { [ordered]@{ path = $_; sha256 = 'a' * 64 } })
+        payloadFiles = @($payload | ForEach-Object {
+            $file = Get-Item -LiteralPath (Join-Path $payloadRoot $_)
+            [ordered]@{ path = $_; sizeBytes = $file.Length; sha256 = (Get-FileHash -LiteralPath $file.FullName).Hash.ToLowerInvariant() }
+        })
         artifacts = @(@($msi, $envelope) | ForEach-Object {
             [ordered]@{
                 fileName = [IO.Path]::GetFileName($_)
@@ -45,20 +49,28 @@ function New-ProvenanceFixture {
     }
 }
 
-function Check([string]$Label, [bool]$Expected, [scriptblock]$Change) {
+function Check([string]$Label, [bool]$Expected, [scriptblock]$Change, [switch]$VerifyTree, [switch]$VerifyRedist, [string]$ExpectedError = '') {
     $data = New-ProvenanceFixture
     & $Change $data
     $json = ConvertTo-Json -InputObject $data -Depth 6
     if ($Label -ceq 'root wrapper array') { $json = '[' + $json + ']' }
     [IO.File]::WriteAllText($provenancePath, $json, [Text.UTF8Encoding]::new($false))
     $ok = $false
+    $errorMessage = ''
     try {
         # Dot-source only the bounded AST slice, not the native entrypoint.
         . $body
-        $ok = ($manifestAssets.Count -eq 2 -and $expectedPayload.Count -eq 4)
+        $ok = ($manifestAssets.Count -eq 2 -and $expectedPayload.Count -eq 5)
+        if ($VerifyTree -or $VerifyRedist) {
+            $ok = $false
+            $tree = Get-TreeHashes $payloadRoot
+            if ($VerifyRedist) { $tree = Split-AndAssertRedistPayload $tree }
+            Assert-TreeMatchesProvenance $tree 'Inert expected payload'
+            $ok = $true
+        }
     }
-    catch { }
-    if ($ok -eq $Expected) {
+    catch { $errorMessage = $_.Exception.Message }
+    if ($ok -eq $Expected -and ($ExpectedError.Length -eq 0 -or $errorMessage -like "*$ExpectedError*")) {
         $counts.Pass++
         Write-Host "PASS $Label"
     } else {
@@ -70,6 +82,14 @@ function Check([string]$Label, [bool]$Expected, [scriptblock]$Change) {
 try {
     [IO.File]::WriteAllBytes($msi, [byte[]](1, 2, 3, 4, 5, 6))
     [IO.File]::WriteAllBytes($envelope, [byte[]](7, 8, 9))
+    foreach ($path in @('PaRuX.exe', 'PaRuX.Server/PaRuX.Server.exe', 'Cli/parux.exe', 'UpdateHelper/PaRuX.UpdateHelper.exe', 'empty.fixture')) {
+        $file = Join-Path $payloadRoot $path
+        $null = New-Item -ItemType Directory -Force -Path (Split-Path -Parent $file)
+        $bytes = if ($path -eq 'empty.fixture') { [byte[]]@() } else { [Text.Encoding]::UTF8.GetBytes($path) }
+        # The fixture tree is never interpreted as an application or MSI.
+        if ($null -eq $bytes) { $bytes = [byte[]]@() }
+        [IO.File]::WriteAllBytes($file, $bytes)
+    }
     Check 'canonical typed object' $true {}
     Check 'compatible extensions' $true { param($d) $d.note = 'fixture'; $d.artifacts[0].kind = 'windows-msi'; $d.payloadFiles[0].annotation = 'fixture' }
     Check 'explicit dirty source' $false { param($d) $d.sourceTreeClean = $false }
@@ -97,8 +117,32 @@ try {
     Check 'payload key alias' $false { param($d) $x = $d.payloadFiles[0].path; $d.payloadFiles[0].Remove('path'); $d.payloadFiles[0]['Path'] = $x }
     Check 'payload false hash type' $false { param($d) $d.payloadFiles[0].sha256 = $true }
     Check 'payload uppercase digest' $false { param($d) $d.payloadFiles[0].sha256 = 'A' * 64 }
-    Check 'payload existing case-colliding paths' $false { param($d) $d.payloadFiles += [ordered]@{ path = 'parux.EXE'; sha256 = 'a' * 64 } }
+    Check 'payload existing case-colliding paths' $false { param($d) $d.payloadFiles += [ordered]@{ path = 'parux.EXE'; sizeBytes = 9; sha256 = 'a' * 64 } }
+    Check 'exact tree with an empty ordinary file' $true {} -VerifyTree
+    Check 'matching hash but contradictory size' $false { param($d) $d.payloadFiles[0].sizeBytes++ } -VerifyTree -ExpectedError 'size mismatch PaRuX.exe'
+    Check 'matching size but contradictory hash' $false { param($d) $d.payloadFiles[0].sha256 = 'a' * 64 } -VerifyTree -ExpectedError 'hash mismatch PaRuX.exe'
+    Check 'payload size absent' $false { param($d) $d.payloadFiles[0].Remove('sizeBytes') }
+    Check 'payload noncanonical size key' $false { param($d) $d.payloadFiles[0].Remove('sizeBytes'); $d.payloadFiles[0]['SizeBytes'] = 9 }
+    Check 'payload size negative' $false { param($d) $d.payloadFiles[0].sizeBytes = -1 }
+    Check 'payload size Boolean' $false { param($d) $d.payloadFiles[0].sizeBytes = $true }
+    Check 'payload size numeric string' $false { param($d) $d.payloadFiles[0].sizeBytes = '9' }
+    Check 'payload size floating' $false { param($d) $d.payloadFiles[0].sizeBytes = 9.0 }
+    Check 'payload size large integer retained at preflight' $true { param($d) $d.payloadFiles[0].sizeBytes = 2147483648L }
     Check 'missing primary entry' $false { param($d) $d.payloadFiles = @($d.payloadFiles[1], $d.payloadFiles[2], $d.payloadFiles[3]) }
+    $fakeLock = Join-Path $root 'packaging/redist-installers.lock.json'
+    $fakeHelper = Join-Path $root 'scripts/redist/Invoke-PaRuXRedist.ps1'
+    $redist = Join-Path $payloadRoot 'Redist'
+    foreach ($directory in @((Split-Path -Parent $fakeLock), (Split-Path -Parent $fakeHelper), $redist)) {
+        $null = New-Item -ItemType Directory -Force -Path $directory
+    }
+    # Empty independent lock plus a neutral repository helper fixture, never executed.
+    [IO.File]::WriteAllText($fakeLock, '{"components":[]}')
+    [IO.File]::WriteAllText($fakeHelper, 'neutral nonexecuted fixture')
+    Copy-Item -LiteralPath $fakeLock, $fakeHelper -Destination $redist
+    Check 'Redist stays independently hash-verified and separate from the core tree' $true {} -VerifyRedist
+    [IO.File]::WriteAllText((Join-Path $redist 'Invoke-PaRuXRedist.ps1'), 'different neutral fixture')
+    Check 'Redist independent hash mismatch remains rejected' $false {} -VerifyRedist -ExpectedError 'hash mismatch Redist/Invoke-PaRuXRedist.ps1'
+
 }
 finally { Remove-Item -LiteralPath $root -Recurse -Force }
 

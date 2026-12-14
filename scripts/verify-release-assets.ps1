@@ -19,7 +19,7 @@
     consecutive numbering, no parts without their checksum list or unlisted parts, the streamed concatenation equal to the listed joined-file hash and,
     when the joined file is present, byte-identical to it. Nothing is relaxed for unsplit assets.
 
-    Payload binding: provenance records the SHA-256 of every file that was harvested into the MSI.
+    Payload binding: provenance records the byte length and SHA-256 of every file that was harvested into the MSI.
     The verifier extracts the MSI with an administrative image (msiexec /a into a temp directory; this
     installs nothing), requires that tree to equal the provenance payload exactly, requires the four
     primary binaries inside it to embed the source commit, and, when -PublishDirectory is given,
@@ -181,11 +181,13 @@ $expectedPayload = @{}
 foreach ($entry in @($provenance.payloadFiles)) {
     if ($entry -isnot [pscustomobject] -or $entry.PSObject.Properties.Name -cnotcontains 'path' -or
         $entry.path -isnot [string] -or [string]::IsNullOrWhiteSpace($entry.path) -or
+        $entry.PSObject.Properties.Name -cnotcontains 'sizeBytes' -or
+        ($entry.sizeBytes -isnot [int] -and $entry.sizeBytes -isnot [long]) -or $entry.sizeBytes -lt 0 -or
         $entry.PSObject.Properties.Name -cnotcontains 'sha256' -or $entry.sha256 -isnot [string] -or
         $entry.sha256 -cnotmatch '\A[0-9a-f]{64}\z') { throw "Windows provenance contains a malformed payload row." }
     $key = ([string]$entry.path).Replace('\', '/')
     if ($expectedPayload.ContainsKey($key)) { throw "Windows provenance payload lists $key more than once." }
-    $expectedPayload[$key] = [string]$entry.sha256
+    $expectedPayload[$key] = @{ sizeBytes = [long]$entry.sizeBytes; sha256 = [string]$entry.sha256 }
 }
 $primaryBinaries = @("PaRuX.exe", "PaRuX.Server/PaRuX.Server.exe", "Cli/parux.exe", "UpdateHelper/PaRuX.UpdateHelper.exe")
 foreach ($binary in $primaryBinaries) {
@@ -195,11 +197,20 @@ foreach ($binary in $primaryBinaries) {
 Write-Host "[release verify] Windows provenance: PASS"
 
 function Get-TreeHashes([string]$directory) {
-    $directory = [IO.Path]::GetFullPath($directory).TrimEnd('\')
+    $directory = [IO.Path]::GetFullPath($directory).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
     $result = @{}
     foreach ($file in Get-ChildItem -LiteralPath $directory -Recurse -File) {
         $relative = $file.FullName.Substring($directory.Length + 1).Replace('\', '/')
-        $result[$relative] = Get-CanonicalHash $file.FullName
+        $stream = [IO.File]::Open($file.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+        try {
+            $length = $stream.Length
+            $digest = (Get-FileHash -InputStream $stream -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($stream.Position -ne $length -or $stream.Length -ne $length) {
+                throw "Payload file length changed while it was read: $relative"
+            }
+            $result[$relative] = @{ sizeBytes = $length; sha256 = $digest }
+        }
+        finally { $stream.Dispose() }
     }
     return $result
 }
@@ -208,7 +219,8 @@ function Assert-TreeMatchesProvenance([hashtable]$actual, [string]$what) {
     $problems = @()
     foreach ($key in $expectedPayload.Keys) {
         if (-not $actual.ContainsKey($key)) { $problems += "missing $key" }
-        elseif ($actual[$key] -cne $expectedPayload[$key]) { $problems += "hash mismatch $key" }
+        elseif ($actual[$key].sizeBytes -ne $expectedPayload[$key].sizeBytes) { $problems += "size mismatch $key" }
+        elseif ($actual[$key].sha256 -cne $expectedPayload[$key].sha256) { $problems += "hash mismatch $key" }
     }
     foreach ($key in $actual.Keys) {
         if (-not $expectedPayload.ContainsKey($key)) { $problems += "unexpected $key" }
@@ -248,7 +260,7 @@ function Split-AndAssertRedistPayload([hashtable]$actual) {
     $problems = @()
     foreach ($key in $expected.Keys) {
         if (-not $actual.ContainsKey($key)) { $problems += "missing $key" }
-        elseif ($actual[$key] -cne $expected[$key]) { $problems += "hash mismatch $key" }
+        elseif ($actual[$key].sha256 -cne $expected[$key]) { $problems += "hash mismatch $key" }
     }
     foreach ($key in $redistKeys) { if (-not $expected.ContainsKey($key)) { $problems += "unexpected $key" } }
     if ($problems.Count -gt 0) {
@@ -615,7 +627,7 @@ if ($RequireAndroid) {
 Write-Host "[release verify] PASS - release assets are internally consistent for $Version @ $SourceCommit"
 
 if (-not [string]::IsNullOrWhiteSpace($ManifestOutput)) {
-    $treeLines = ($expectedPayload.Keys | Sort-Object { $_ } -CaseSensitive | ForEach-Object { "$_`:$($expectedPayload[$_])" }) -join "`n"
+    $treeLines = ($expectedPayload.Keys | Sort-Object { $_ } -CaseSensitive | ForEach-Object { "$_`:$($expectedPayload[$_].sha256)" }) -join "`n"
     $payloadTreeHash = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($treeLines))).Replace('-', '').ToLowerInvariant()
     $manifest = [ordered]@{
         schemaVersion = 1
