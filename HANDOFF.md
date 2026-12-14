@@ -1,3 +1,8 @@
+## 2026-12-14 - Restore the last reviewed GLB transform draft
+
+- The contextual GLB editor can restore settings from the exact last successful preview. It holds only settings, not reviewed output bytes or permission to save. Reset discards recovery even if the user already reverted the controls to identity; a fresh preview is required before saving a new copy. The original model and camera are unchanged.
+- Compiled actual transform and extracted editor bodies with inert controls and a synthetic GLB: 50 passed versus 44 before the change. Native WinUI, input, slicer, printing and TestHost remain NOT RUN.
+
 ## 2026-12-14 - Withhold exact external token counts for hidden choice output
 
 - External Chat keeps the actual streamed text and reasoning, but reports no exact aggregate counts if a choice carries substantive, malformed or ambiguous legacy content the bridge does not deliver. An explicit zero completion count remains eligible for an empty reply, not one with relayed text or reasoning. No new provider behavior, networking or routing.

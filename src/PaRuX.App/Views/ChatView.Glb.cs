@@ -15,6 +15,11 @@ namespace PaRuX.Views;
 
 public sealed partial class ChatView
 {
+    private sealed record GlbEditDraft(double Yaw, double Pitch, double Roll, double Scale,
+        double XScale, double YScale, double ZScale, bool AxesInitialized, bool Separate,
+        bool TargetMode, string Target, bool Ground, bool KeepGroundXZ, bool BoundsPivot, bool CenterXZ,
+        string XOffset, string YOffset, string ZOffset);
+
     private async void PreviewLocalGlb_Click(object sender, RoutedEventArgs args) =>
         await OpenLocalGlbAsync();
 
@@ -162,6 +167,7 @@ public sealed partial class ChatView
             Slider xScale = AxisScale("X"), yScale = AxisScale("Y"), zScale = AxisScale("Z");
             axes.Children.Add(xScale); axes.Children.Add(yScale); axes.Children.Add(zScale);
             bool axesInitialized = false, resettingModel = false;
+            GlbEditDraft? lastReviewedDraft = null;
             long reviewVersion = 0;
             var ground = new CheckBox { Content = T("Place on the ground plane (Y = 0)", "Appoggia sul piano a terra (Y = 0)") };
             AutomationProperties.SetAutomationId(ground, "Chat_GLB_GroundModel");
@@ -203,6 +209,15 @@ public sealed partial class ChatView
             AutomationProperties.SetHelpText(resetModel, T(
                 "Discard model edits and the pending copy. This does not reset the original camera or save a file.",
                 "Annulla le modifiche al modello e scarta la copia in preparazione. Non reimposta la vista originale e non salva il file."));
+            var restoreDraft = new Button
+            {
+                Content = T("Restore last reviewed settings", "Ripristina ultime impostazioni verificate"),
+                IsEnabled = false
+            };
+            AutomationProperties.SetAutomationId(restoreDraft, "Chat_GLB_RestoreReviewedSettings");
+            AutomationProperties.SetHelpText(restoreDraft, T(
+                "Restore the last successfully previewed settings. Preview the restored settings again before saving a copy.",
+                "Ripristina le impostazioni dell’ultima anteprima riuscita. Controlla di nuovo l’anteprima prima di salvare una copia."));
             AutomationProperties.SetAutomationId(yaw, "Chat_GLB_Orientation_Yaw");
             AutomationProperties.SetAutomationId(pitch, "Chat_GLB_Orientation_Pitch");
             AutomationProperties.SetAutomationId(roll, "Chat_GLB_Orientation_Roll");
@@ -214,7 +229,9 @@ public sealed partial class ChatView
             content.Children.Add(targetMode); content.Children.Add(targetMm); content.Children.Add(separateAxes);
             content.Children.Add(scale); content.Children.Add(axes);
             content.Children.Add(boundsPivot); content.Children.Add(ground); content.Children.Add(keepGroundXZ); content.Children.Add(centerXZ); content.Children.Add(displacement); content.Children.Add(review);
+            content.Children.Add(restoreDraft);
             content.Children.Add(resetModel);
+            restoreDraft.Click += (_, _) => RestoreReviewedSettings();
             resetModel.Click += (_, _) => ResetModelChanges();
             foreach (TextBox axis in new[] { xOffset, yOffset, zOffset })
                 axis.TextChanged += (_, _) => Invalidate();
@@ -258,6 +275,7 @@ public sealed partial class ChatView
                 bool centerXZRequested = CentersXZ();
                 if (!TryOffset(out LocalGlbOffset offset) || !TryTarget(out LocalGlbTargetSize? target) || !HasChanges()) return;
                 long requestedReview = reviewVersion;
+                GlbEditDraft requestedDraft = CaptureDraft();
                 bool InputsStillMatch() =>
                     reviewVersion == requestedReview && TryTarget(out LocalGlbTargetSize? currentTarget) && currentTarget == target
                     && !((int)yaw.Value != y || (int)pitch.Value != p || (int)roll.Value != r
@@ -313,6 +331,7 @@ public sealed partial class ChatView
                         + "\n" + T("Use Keep model positions and switch versions to see the move. The coordinates above report both models’ verified bounds.",
                             "Attiva Mantieni le posizioni dei modelli e alterna le versioni per vedere lo spostamento. Le coordinate sopra riportano gli ingombri verificati dei due modelli.")
                         + "\n" + T("Save a new copy in this chat.", "Salva una nuova copia in questa chat.");
+                    lastReviewedDraft = requestedDraft;
                 }
                 catch (OperationCanceledException) when (editToken.IsCancellationRequested) { }
                 catch (Exception ex) when (GlbError(ex))
@@ -407,6 +426,7 @@ public sealed partial class ChatView
             void SetEditControlsEnabled(bool enabled)
             {
                 resetModel.IsEnabled = enabled && HasPendingModelEdits();
+                restoreDraft.IsEnabled = enabled && CanRestoreDraft();
                 keepGroundXZ.IsEnabled = enabled && ground.IsChecked == true;
                 boundsPivot.IsEnabled = enabled && ground.IsChecked != true;
                 centerXZ.IsEnabled = enabled && CanCenterXZ();
@@ -418,15 +438,51 @@ public sealed partial class ChatView
             bool HasChanges() => TryOffset(out LocalGlbOffset offset) && TryTarget(out LocalGlbTargetSize? target)
                 && (target.HasValue || (int)yaw.Value != 0 || (int)pitch.Value != 0 || (int)roll.Value != 0
                     || !ReadScale().IsIdentity || ground.IsChecked == true || CentersXZ() || !offset.IsIdentity);
-            bool HasPendingModelEdits() => revised != null || targetMode.IsChecked == true || targetMm.Text.Length != 0
+            bool HasPendingModelEdits() => revised != null || lastReviewedDraft is not null || targetMode.IsChecked == true || targetMm.Text.Length != 0
                 || separateAxes.IsChecked == true || yaw.Value != 0 || pitch.Value != 0 || roll.Value != 0
                 || scale.Value != 100 || xScale.Value != 100 || yScale.Value != 100 || zScale.Value != 100
                 || ground.IsChecked == true || keepGroundXZ.IsChecked == true || boundsPivot.IsChecked == true || centerXZ.IsChecked == true
                 || xOffset.Text != "0" || yOffset.Text != "0" || zOffset.Text != "0";
 
+            GlbEditDraft CaptureDraft() => new(yaw.Value, pitch.Value, roll.Value, scale.Value,
+                xScale.Value, yScale.Value, zScale.Value, axesInitialized, separateAxes.IsChecked == true,
+                targetMode.IsChecked == true, targetMm.Text, ground.IsChecked == true, keepGroundXZ.IsChecked == true,
+                boundsPivot.IsChecked == true, centerXZ.IsChecked == true, xOffset.Text, yOffset.Text, zOffset.Text);
+
+            bool CanRestoreDraft() => lastReviewedDraft is { } reviewed && reviewed != CaptureDraft();
+
+            void RestoreReviewedSettings()
+            {
+                if (closed || busy || resettingModel || !StillHere() || !session.CanSaveGlbCopy(owner)
+                    || lastReviewedDraft is not { } settings || settings == CaptureDraft()) return;
+                resettingModel = true;
+                try
+                {
+                    axesInitialized = settings.AxesInitialized;
+                    targetMode.IsChecked = settings.TargetMode;
+                    separateAxes.IsChecked = settings.Separate;
+                    targetMm.Text = settings.Target;
+                    yaw.Value = settings.Yaw; pitch.Value = settings.Pitch; roll.Value = settings.Roll;
+                    scale.Value = settings.Scale;
+                    xScale.Value = settings.XScale; yScale.Value = settings.YScale; zScale.Value = settings.ZScale;
+                    xOffset.Text = settings.XOffset; yOffset.Text = settings.YOffset; zOffset.Text = settings.ZOffset;
+                    ground.IsChecked = settings.Ground;
+                    keepGroundXZ.IsChecked = settings.KeepGroundXZ;
+                    boundsPivot.IsChecked = settings.BoundsPivot;
+                    centerXZ.IsChecked = settings.CenterXZ;
+                    ScaleModeChanged();
+                }
+                finally
+                {
+                    resettingModel = false;
+                    GroundModeChanged(); // Invalidates all old preview and save authority.
+                }
+            }
+
             void ResetModelChanges()
             {
                 if (closed || busy || resettingModel || !StillHere() || !session.CanSaveGlbCopy(owner) || !HasPendingModelEdits()) return;
+                lastReviewedDraft = null;
                 resettingModel = true;
                 try
                 {
@@ -460,6 +516,7 @@ public sealed partial class ChatView
                 dialog.IsPrimaryButtonEnabled = false;
                 review.IsEnabled = !busy && HasChanges();
                 resetModel.IsEnabled = !busy && HasPendingModelEdits();
+                restoreDraft.IsEnabled = !busy && CanRestoreDraft();
                 status.Text = !TryOffset(out _)
                     ? T("Enter a valid offset for all three axes before previewing.",
                         "Inserisci uno spostamento valido per tutti e tre gli assi prima di visualizzare l’anteprima.")
