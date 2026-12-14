@@ -57,4 +57,24 @@ public sealed class PlayniteLauncherRequestPolicyTests
         int fence = closingHandler.IndexOf("if (!args.Cancel) Interlocked.Exchange(ref _playniteLauncherClosing, 1);", StringComparison.Ordinal);
         Assert.True(owner >= 0 && back > owner && fence > back);
     }
+
+    [Fact]
+    public void Opened_focus_stays_with_the_live_launcher_dialog()
+    {
+        const string relative = "src/PaRuX.App/MainWindow.PlayniteLauncher.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root!.FullName, relative));
+        int begin = view.IndexOf("dialog.Opened +=", StringComparison.Ordinal);
+        int end = view.IndexOf("_plSurface = surface;", begin, StringComparison.Ordinal);
+        string handler = view[begin..end];
+        int focus = handler.IndexOf("FindFirstFocusableElement(surface.Root)", StringComparison.Ordinal);
+        Assert.True(focus > 0);
+        string guard = handler[..focus];
+        Assert.Contains("App.IsShuttingDown", guard);
+        Assert.Contains("!ReferenceEquals(_plSurface, surface)", guard);
+        Assert.Contains("!ReferenceEquals(_plDialog, dialog)", guard);
+        Assert.Contains("Volatile.Read(ref _playniteLauncherClosing) != 0) return;", guard);
+    }
 }

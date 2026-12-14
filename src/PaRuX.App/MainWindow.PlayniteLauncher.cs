@@ -147,7 +147,12 @@ public sealed partial class MainWindow
                 // The dialog has accepted closing but ShowAsync may not have resumed yet.
                 if (!args.Cancel) Interlocked.Exchange(ref _playniteLauncherClosing, 1);
             };
-            dialog.Opened += (_, _) => (Microsoft.UI.Xaml.Input.FocusManager.FindFirstFocusableElement(surface.Root) as Control)?.Focus(FocusState.Programmatic);
+            dialog.Opened += (_, _) =>
+            {
+                if (App.IsShuttingDown || !ReferenceEquals(_plSurface, surface) || !ReferenceEquals(_plDialog, dialog)
+                    || Volatile.Read(ref _playniteLauncherClosing) != 0) return;
+                (Microsoft.UI.Xaml.Input.FocusManager.FindFirstFocusableElement(surface.Root) as Control)?.Focus(FocusState.Programmatic);
+            };
 
             _plSurface = surface;
             _plDialog = dialog;

@@ -1,3 +1,8 @@
+## 2026-12-14 - Keep Playnite launcher focus on the live dialog
+
+- The existing Opened callback focuses only the current surface and dialog, and skips accepted closing or shutdown. Back handled within the dialog stays live. No new launcher, startup, hot-plug, controller or game dispatch behavior.
+- Five source-linked launcher policy checks passed (four on the exact parent). An inert-event probe executing the exact Opened and Closing callbacks passed seven cases (two on the exact parent); it does not prove that native WinUI emits late Opened. Native WinUI, Playnite and the physical controller remain NOT RUN.
+
 ## 2026-12-14 - Respect observed host RAM in Model Hub advice
 
 - BIC-16: a known available amount within installed RAM can only reduce the existing host budget. Observed zero is distinct from unmeasured memory. Missing or incoherent readings, the GPU budget and manual choice retain their behavior. No probes, downloads or approval changes.
