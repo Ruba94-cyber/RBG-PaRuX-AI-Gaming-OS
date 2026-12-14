@@ -104,9 +104,14 @@ public sealed class RetrievalEvaluationService
             IReadOnlyList<string> results = await retrieve(
                 evalCase, topK, cancellationToken).ConfigureAwait(false) ?? Array.Empty<string>();
             timer.Stop();
+            // The final provider result can arrive even after the caller
+            // closed the operation. It is not evidence for a cancelled race.
+            cancellationToken.ThrowIfCancellationRequested();
             observations.Add((evalCase, results, timer.Elapsed.TotalMilliseconds));
         }
-        return Score(profileId, cases, observations, topK, estimatedResidentBytes);
+        RetrievalEvalMetrics metrics = Score(profileId, cases, observations, topK, estimatedResidentBytes);
+        cancellationToken.ThrowIfCancellationRequested();
+        return metrics;
     }
 
     public RetrievalPromotionDecision Compare(

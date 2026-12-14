@@ -1,3 +1,8 @@
+## 2026-12-14 - Retire late RAG evaluation evidence after cancellation
+
+- BIC-08: cancellation after a provider returns its final answer prevents metrics publication. Embedding and reranking comparisons pass the same cancellation through unpublished local staging and selection checkpoints; an open SQLite transaction rolls back and the exact prior selection is kept. Already committed publication is not rolled back.
+- Actual compiled evaluator plus temporary SQLite and selection ledger: 11 passed versus five of 11 on exact previous behavior. No real provider, ONNX, model run, network, TestHost or native Windows was exercised.
+
 ## 2026-12-14 - Open inline Create audio preview only on explicit request
 
 - BIC-13: generated audio no longer attaches a player source automatically. Explicit preview first observes a materialized ordinary local path and exact current result. Leaving Create, result replacement or Gaming retires only that owned audio source. Opening the file or folder remains separate and unchecked streams are not activated.

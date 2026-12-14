@@ -51,15 +51,24 @@ public sealed class RetrievalProviderPromotionStore
     }
 
     public RetrievalProviderPromotionRecord PromoteEmbedding(
+        RetrievalEmbeddingIdentity identity, string repoId, string fileName, string localSha256,
+        RetrievalEvalMetrics baseline, RetrievalEvalMetrics candidate, float relevanceThreshold = -1f,
+        RetrievalPromotionOptions? options = null) =>
+        PromoteEmbedding(identity, repoId, fileName, localSha256, baseline, candidate,
+            CancellationToken.None, relevanceThreshold, options);
+
+    internal RetrievalProviderPromotionRecord PromoteEmbedding(
         RetrievalEmbeddingIdentity identity,
         string repoId,
         string fileName,
         string localSha256,
         RetrievalEvalMetrics baseline,
         RetrievalEvalMetrics candidate,
+        CancellationToken cancellationToken,
         float relevanceThreshold = -1f,
         RetrievalPromotionOptions? options = null)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         ValidateArtifact(repoId, fileName, localSha256);
         if (!float.IsFinite(relevanceThreshold) || relevanceThreshold is < -1 or > 1)
             throw new InvalidDataException("Embedding relevance threshold must be a finite cosine score in [-1, 1].");
@@ -92,22 +101,31 @@ public sealed class RetrievalProviderPromotionStore
         };
         lock (_gate)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             RetrievalProviderPromotionDocument document = LoadUnsafe();
             document.Embedding = record;
-            SaveUnsafe(document);
+            SaveUnsafe(document, cancellationToken);
         }
         return Clone(record);
     }
 
     public RetrievalProviderPromotionRecord PromoteReranker(
+        RetrievalRerankerIdentity identity, string repoId, string fileName, string localSha256,
+        RetrievalEvalMetrics baseline, RetrievalEvalMetrics candidate, RetrievalPromotionOptions? options = null) =>
+        PromoteReranker(identity, repoId, fileName, localSha256, baseline, candidate,
+            CancellationToken.None, options);
+
+    internal RetrievalProviderPromotionRecord PromoteReranker(
         RetrievalRerankerIdentity identity,
         string repoId,
         string fileName,
         string localSha256,
         RetrievalEvalMetrics baseline,
         RetrievalEvalMetrics candidate,
+        CancellationToken cancellationToken,
         RetrievalPromotionOptions? options = null)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         ValidateArtifact(repoId, fileName, localSha256);
         RetrievalPromotionDecision decision = new RetrievalEvaluationService().Compare(baseline, candidate, options);
         if (!decision.Promote)
@@ -137,9 +155,10 @@ public sealed class RetrievalProviderPromotionStore
         };
         lock (_gate)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             RetrievalProviderPromotionDocument document = LoadUnsafe();
             document.Reranker = record;
-            SaveUnsafe(document);
+            SaveUnsafe(document, cancellationToken);
         }
         return Clone(record);
     }
@@ -198,12 +217,36 @@ public sealed class RetrievalProviderPromotionStore
         catch { return new(); }
     }
 
-    private void SaveUnsafe(RetrievalProviderPromotionDocument document)
+    private void SaveUnsafe(RetrievalProviderPromotionDocument document, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+        string payload = JsonSerializer.Serialize(document, JsonOptions);
+        cancellationToken.ThrowIfCancellationRequested();
         Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-        string temp = _path + ".tmp";
-        File.WriteAllText(temp, JsonSerializer.Serialize(document, JsonOptions));
-        File.Move(temp, _path, overwrite: true);
+        string temp = _path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        bool ownsTemp = false;
+        try
+        {
+            using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                ownsTemp = true;
+                using var writer = new StreamWriter(stream);
+                writer.Write(payload);
+            }
+            // The previous selection stays untouched until this last check.
+            // After publication there is no cancellation check or rollback.
+            cancellationToken.ThrowIfCancellationRequested();
+            File.Move(temp, _path, overwrite: true);
+            ownsTemp = false;
+        }
+        finally
+        {
+            if (ownsTemp)
+            {
+                try { File.Delete(temp); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            }
+        }
     }
 
     private static RetrievalProviderPromotionDocument Clone(RetrievalProviderPromotionDocument value) => new()

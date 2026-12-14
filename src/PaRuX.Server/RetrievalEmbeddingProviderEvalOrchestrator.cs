@@ -120,6 +120,7 @@ public sealed class RetrievalEmbeddingProviderEvalOrchestrator
             estimatedResidentBytes: EstimateResidentBytes(model.SizeBytes),
             cancellationToken).ConfigureAwait(false);
 
+        cancellationToken.ThrowIfCancellationRequested();
         RetrievalPromotionDecision decision = evaluator.Compare(
             baselineEvaluation.Metrics, candidateEvaluation.Metrics, options);
         int enabledChunks = corpus.TotalEnabledChunks;
@@ -139,8 +140,9 @@ public sealed class RetrievalEmbeddingProviderEvalOrchestrator
                 identity,
                 candidateEvaluation.Vectors
                     .Select(vector => (vector.ChunkId, vector.Vector))
-                    .ToList());
+                    .ToList(), cancellationToken);
 
+            cancellationToken.ThrowIfCancellationRequested();
             (enabledChunks, coveredChunks) = _rag.GetProviderEmbeddingCoverage(identity);
             decision = EnforcePostStageCoverage(
                 decision,
@@ -157,6 +159,7 @@ public sealed class RetrievalEmbeddingProviderEvalOrchestrator
                     sha,
                     baselineEvaluation.Metrics,
                     candidateEvaluation.Metrics,
+                    cancellationToken,
                     request.RelevanceThreshold,
                     options);
                 _rag.InvalidateManagedProviderState();
@@ -168,6 +171,7 @@ public sealed class RetrievalEmbeddingProviderEvalOrchestrator
             (enabledChunks, coveredChunks) = _rag.GetProviderEmbeddingCoverage(identity);
         }
 
+        if (!promoted) cancellationToken.ThrowIfCancellationRequested();
         return new RagEmbeddingProviderEvalResult
         {
             Promoted = promoted,

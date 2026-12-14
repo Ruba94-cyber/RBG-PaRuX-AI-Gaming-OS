@@ -51,14 +51,17 @@ WHERE embedding IS NOT NULL
 
     internal void StageProviderEmbeddings(
         RetrievalEmbeddingIdentity identity,
-        IReadOnlyList<(string ChunkId, float[] Vector)> vectors)
+        IReadOnlyList<(string ChunkId, float[] Vector)> vectors,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(identity);
         if (vectors == null) throw new ArgumentNullException(nameof(vectors));
+        cancellationToken.ThrowIfCancellationRequested();
         if (vectors.Count == 0) return;
 
         lock (Gate)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             using SqliteConnection connection = Open();
             EnsureEmbeddingSideTableSchema(connection);
             using SqliteTransaction tx = connection.BeginTransaction();
@@ -84,6 +87,7 @@ ON CONFLICT(chunk_id, provider_key) DO UPDATE SET
             var seen = new HashSet<string>(StringComparer.Ordinal);
             foreach ((string chunkId, float[] vector) in vectors)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 if (string.IsNullOrWhiteSpace(chunkId) || !seen.Add(chunkId))
                     throw new InvalidDataException("Staged embedding chunk ids must be unique and non-empty.");
                 float[]? valid = ValidateVector(vector, identity.Dimensions);
@@ -94,6 +98,9 @@ ON CONFLICT(chunk_id, provider_key) DO UPDATE SET
                 if (command.ExecuteNonQuery() != 1)
                     throw new InvalidDataException("A staged embedding referenced a chunk that no longer exists: " + chunkId);
             }
+            // Cancellation before this checkpoint rolls back only this staged
+            // batch. A committed batch still needs its usual cache invalidation.
+            cancellationToken.ThrowIfCancellationRequested();
             tx.Commit();
         }
         InvalidateVectorAcceleration();

@@ -136,6 +136,7 @@ public sealed class RetrievalRerankerProviderEvalOrchestrator
             EstimateResidentBytes(model.SizeBytes),
             cancellationToken).ConfigureAwait(false);
 
+        cancellationToken.ThrowIfCancellationRequested();
         RetrievalPromotionDecision decision = new RetrievalEvaluationService().Compare(
             baseline.Metrics, candidateEvaluation.Metrics, options);
         decision = EnforceReadiness(decision, corpus, catalogCandidate, candidateEvaluation);
@@ -149,11 +150,12 @@ public sealed class RetrievalRerankerProviderEvalOrchestrator
                 sha,
                 baseline.Metrics,
                 candidateEvaluation.Metrics,
-                options);
+                cancellationToken, options);
             _rag.InvalidateManagedProviderState();
             promoted = true;
         }
 
+        if (!promoted) cancellationToken.ThrowIfCancellationRequested();
         return new RagRerankerProviderEvalResult
         {
             Promoted = promoted,
