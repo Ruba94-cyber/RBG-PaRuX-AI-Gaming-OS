@@ -28,4 +28,19 @@ public sealed class StoryboardRenderPinAdmissionTests
         Assert.Contains("gaming.StateChanged += RetireForGaming", render);
         Assert.Contains("gaming.StateChanged -= RetireForGaming", render);
     }
+    [Fact]
+    public void Missing_storyboard_checkpoint_can_verify_but_never_dispatch_a_scene()
+    {
+        const string relative = "src/PaRuX.App/Services/ChatSession.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string source = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int method = source.IndexOf("private async Task RenderCharacterStoryAsync(", StringComparison.Ordinal);
+        int checkSelection = source.IndexOf("if (needsGeneration && allowed is null)", method, StringComparison.Ordinal);
+        int dispatch = source.IndexOf("await SendCharacterTurnAsync", method, StringComparison.Ordinal);
+        Assert.True(method >= 0 && checkSelection > method && dispatch > checkSelection);
+        Assert.Contains("""throw new StoryMediaException("story_selection_unverified");""", source[checkSelection..dispatch]);
+        Assert.Contains("|| allowed?.Contains(scene.RevisionId) != true", source[checkSelection..dispatch]);
+    }
 }

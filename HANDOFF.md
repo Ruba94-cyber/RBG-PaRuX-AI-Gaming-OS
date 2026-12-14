@@ -1,3 +1,8 @@
+## 2026-12-14 - Require a saved storyboard selection before generation
+
+- Normal Chat storyboard batches cannot start new still or video jobs without an admitted saved selection. Valid initial and matching resume selections keep the existing behavior; exact completed clips can still be verified without a new dispatch. The separate comic renderer and private output adoption remain inactive.
+- Executed the exact production render method and selection/SQLite archive policies under recording transport: nine passed versus seven of nine against the baseline. The source contract and real archive cohort passed eight versus seven. Native Core, media inference and WinUI remain NOT RUN.
+
 ## 2026-12-14 - Reject ambiguous Corporate package evidence names
 
 - BIC-07: the offline evidence collector applies canonical spelling to known Corporate summary, package, stage and optional wrapper fields. Unrelated extension data and independent MSI lanes are unchanged. This rejects contradictory reports without claiming their authenticity or running a package.

@@ -1640,8 +1640,10 @@ namespace PaRuX.Services
                     if (stage == ChatCharacterReferencePolicy.SceneRenderStage.Ambiguous)
                         throw new StoryMediaException("story_scene_unverified");
                     bool needsGeneration = stage != ChatCharacterReferencePolicy.SceneRenderStage.Verify;
+                    if (needsGeneration && allowed is null)
+                        throw new StoryMediaException("story_selection_unverified");
                     if (needsGeneration && (rendered >= newSceneLimit
-                        || (allowed != null && !allowed.Contains(scene.RevisionId))))
+                        || allowed?.Contains(scene.RevisionId) != true))
                         break;
 
                     Status = T($"Story scene {sceneNumber}/{board.Scenes.Count}…", $"Scena {sceneNumber}/{board.Scenes.Count}…");
@@ -1714,6 +1716,8 @@ namespace PaRuX.Services
                         "Il riferimento locale fissato manca, è cambiato o non è più un’immagine supportata. Ripristina il file già verificato prima di avviare la generazione."),
                     "story_scope_changed" => T("The character reference, scene order or revision changed.",
                         "Il riferimento del personaggio, l’ordine o la revisione delle scene è cambiato."),
+                    "story_selection_unverified" => T("No verified render selection was saved. Review the storyboard and try again.",
+                        "Non è stata salvata una selezione di generazione verificata. Controlla lo storyboard e riprova."),
                     "story_job_pending" => T("A story job is already running. Check its result before continuing.",
                         "C’è già un lavoro della storia in corso. Controlla l’esito prima di continuare."),
                     "story_scene_unverified" => T("Check or explicitly retry the preceding scene job. This batch will not replace an uncertain result.",
