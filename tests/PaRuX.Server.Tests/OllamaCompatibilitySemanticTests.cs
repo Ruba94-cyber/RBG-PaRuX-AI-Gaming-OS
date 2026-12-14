@@ -484,23 +484,24 @@ public sealed class OllamaCompatibilitySemanticTests
     [Fact]
     public void HandleEmbeddings_rejects_missing_or_empty_prompt()
     {
-        MethodInfo method = EndpointType.GetMethod(
-            "HandleEmbeddings", BindingFlags.NonPublic | BindingFlags.Static)!;
-
-        var missing = (Microsoft.AspNetCore.Http.IResult)method.Invoke(null, new object?[] { "{}", null })!;
-        Assert.NotNull(missing);
-
-        var empty = (Microsoft.AspNetCore.Http.IResult)method.Invoke(null, new object?[] { "{\"prompt\":\"\"}", null })!;
-        Assert.NotNull(empty);
+        AssertInvalidEmbeddingInput(OllamaCompatibilityEndpoints.HandleEmbeddings("{}", null!, CancellationToken.None),
+            "prompt is required");
+        AssertInvalidEmbeddingInput(OllamaCompatibilityEndpoints.HandleEmbeddings(
+            "{\"prompt\":\"\"}", null!, CancellationToken.None), "prompt must be a non-empty string");
     }
 
     [Fact]
     public void HandleEmbed_rejects_missing_input()
     {
-        MethodInfo method = EndpointType.GetMethod(
-            "HandleEmbed", BindingFlags.NonPublic | BindingFlags.Static)!;
+        AssertInvalidEmbeddingInput(OllamaCompatibilityEndpoints.HandleEmbed("{}", null!, CancellationToken.None),
+            "input is required");
+    }
 
-        var missing = (Microsoft.AspNetCore.Http.IResult)method.Invoke(null, new object?[] { "{}", null })!;
-        Assert.NotNull(missing);
+    private static void AssertInvalidEmbeddingInput(Microsoft.AspNetCore.Http.IResult result, string expectedMessage)
+    {
+        Assert.Equal(400, Assert.IsAssignableFrom<Microsoft.AspNetCore.Http.IStatusCodeHttpResult>(result).StatusCode);
+        var payload = Assert.IsAssignableFrom<Microsoft.AspNetCore.Http.IValueHttpResult>(result);
+        JsonElement json = JsonSerializer.SerializeToElement(payload.Value);
+        Assert.Equal(expectedMessage, json.GetProperty("error").GetString());
     }
 }

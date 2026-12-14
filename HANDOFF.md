@@ -1,3 +1,9 @@
+## 2026-12-14 — Restore real invalid-request checks for the embedding handlers
+
+- BIC-05 test only. The existing reflection used two arguments despite both existing handlers already accepting an optional CancellationToken on the exact official baseline. The first combined run exposed two TargetParameterCountException failures (414 passed, 2 failed). The production handler signatures and failing tests were byte-unchanged in both functional candidates. These two tests now call the real typed handlers and verify 400 plus the precise missing/empty-input error. They require rejection before service use; no skips, replacements, or production/dispatch changes. Independent review approved the baseline harness repair.
+
+- Reran the same full selected cohort without exclusions after correcting the two calls: 416 passed, 0 failed, 0 skipped. The exact test-only source is unchanged by the intervening TV integration. This is not a native runtime or provider gate.
+
 ## 2026-12-14 — Recover one missing chosen-TV baseline without launching anything
 
 - A transient unavailable initial snapshot has one passive baseline retry on the exact watcher, selection and ticket. The existing authenticated running Core is read only; no Core start or launch action is allowed. A two-second linked attempt deadline covers authentication, headers, bounded body and parsing; watcher cancellation remains cancellation, a timeout is not display evidence. An already-connected TV is baseline only. A later real display event still uses the existing checked appearance rules.
