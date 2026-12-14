@@ -5661,7 +5661,7 @@ namespace PaRuX.Views
                 ModelHubSplitSetPresentation.RecommendedSetOption selected =
                     ModelHubSplitSetPresentation.PickDiscoverySet(matches, recommendation)
                     ?? throw new InvalidOperationException(
-                        T("The current listing no longer has one unambiguous set at the recommended quantization and size. ", "L’elenco attuale non contiene più un unico set con la quantizzazione e la dimensione consigliate. ")
+                        T("The current listing does not identify one complete set matching the recommended publisher files. ", "L’elenco attuale non identifica un solo set completo corrispondente ai file del publisher consigliati. ")
                         + T("Search Model Hub to inspect other models or refresh the recommendations.", "Cerca nel Model Hub per vedere altri modelli o aggiorna i consigli."));
 
                 // Use the same revision-pinned multipart download planner and license review

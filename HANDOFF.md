@@ -1,3 +1,8 @@
+## 2026-12-14 - Identify exact publisher files in guided Model Hub listing review
+
+- BIC-16: a verified publisher file set distinguishes matching size and quantization rows during guided review. Exact ordered paths and any observed revision, sizes or digests must agree. A missing optional listing digest makes the listing only a selector; the existing authoritative plan, license and explicit consent still gate any transfer. No AUTO or download-request authority change.
+- Actual compiled picker and exact extracted plan/consent guards with inert listing fixtures: 37 passed versus 26 before the change. No live listing, model, TestHost, download or native Windows run.
+
 ## 2026-12-14 - Preserve only the exact reviewed onboarding model selection
 
 - BIC-16: a manual first-model choice records its repository, backend/lane, quant, size, ordered publisher revision/files/digests or installed inventory observation. A matching refresh can show improved fit information, but a recycled or ambiguous ID does not inherit manual intent. A current distinct recommendation remains labeled automatic. No download or AUTO authority change.

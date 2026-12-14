@@ -128,6 +128,74 @@ public sealed class ModelHubSplitSetPresentationTests
     }
 
     [Theory]
+    [InlineData("paths-only")]
+    [InlineData("full-listing")]
+    public void Exact_publisher_parts_disambiguate_equal_quantization_and_total_bytes(string evidence)
+    {
+        var (model, exact, repo) = PinnedListingFixture();
+        if (evidence == "paths-only")
+        {
+            repo.RepositoryRevision = null;
+            exact.PartSizeBytes.Clear();
+            exact.PartSha256 = [null, null];
+        }
+        var wrong = new ModelQuantChoice
+        {
+            Complete = true, Quantization = exact.Quantization, SizeBytes = exact.SizeBytes,
+            SetName = "another", PartCount = 2, FilePaths = ["other-first.gguf", "other-second.gguf"]
+        };
+        repo.QuantChoices.Insert(0, wrong);
+        Assert.Same(exact, ModelHubSplitSetPresentation.PickDiscoverySet([repo], model)?.Choice);
+    }
+
+    [Theory]
+    [InlineData("other-path")]
+    [InlineData("different-case")]
+    [InlineData("part-order")]
+    [InlineData("part-size")]
+    [InlineData("part-digest")]
+    [InlineData("new-revision")]
+    [InlineData("malformed-revision")]
+    [InlineData("duplicated-option")]
+    [InlineData("missing-pin-list")]
+    [InlineData("incomplete-hash-list")]
+    public void Pinned_listing_cannot_fall_back_to_another_or_contradictory_set(string scenario)
+    {
+        var (model, exact, repo) = PinnedListingFixture();
+        switch (scenario)
+        {
+            case "other-path": exact.FilePaths[0] = "another.gguf"; break;
+            case "different-case": exact.FilePaths[0] = exact.FilePaths[0].ToUpperInvariant(); break;
+            case "part-order": exact.FilePaths.Reverse(); break;
+            case "part-size": exact.PartSizeBytes[0]++; break;
+            case "part-digest": exact.PartSha256[0] = new string('b', 64); break;
+            case "new-revision": repo.RepositoryRevision = new string('2', 40); break;
+            case "malformed-revision": repo.RepositoryRevision = "main"; break;
+            case "duplicated-option": repo.QuantChoices.Add(exact); break;
+            case "missing-pin-list": model.ProviderFiles.Clear(); break;
+            case "incomplete-hash-list": exact.PartSha256.RemoveAt(0); break;
+        }
+        Assert.Null(ModelHubSplitSetPresentation.PickDiscoverySet([repo], model));
+    }
+
+    private static (RecommendedModel Model, ModelQuantChoice Choice, ModelSearchResult Repo) PinnedListingFixture()
+    {
+        var (model, _, _, _) = PinnedRecommendationFixture();
+        model.EstimatedSizeBytes = 200;
+        model.ProviderFiles.Add(new() { Path = "another-part.gguf", SizeBytes = 100, Sha256 = new string('c', 64) });
+        var choice = new ModelQuantChoice
+        {
+            Complete = true, IsSplit = true, Quantization = model.ChosenQuant!, SizeBytes = 200,
+            SetName = "fixture-set", PartCount = 2, FilePaths = model.ProviderFiles.Select(pin => pin.Path).ToList(),
+            PartSizeBytes = [100, 100], PartSha256 = model.ProviderFiles.Select(pin => (string?)pin.Sha256).ToList()
+        };
+        return (model, choice, new ModelSearchResult
+        {
+            RepoId = model.HuggingFaceRepoId, RepositoryRevision = model.ProviderRevision, QuantChoices = [choice]
+        });
+    }
+
+    [Theory]
     [InlineData("exact", true)]
     [InlineData("new-revision-same-size", false)]
     [InlineData("different-path-same-size", false)]

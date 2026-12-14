@@ -318,7 +318,7 @@ namespace PaRuX.Services
             && now.UtcDateTime - utc >= TimeSpan.Zero
             && now.UtcDateTime - utc <= TimeSpan.FromHours(24);
 
-        private static bool CompletePublisherInventory(RecommendedModel model)
+        internal static bool CompletePublisherInventory(RecommendedModel model)
         {
             if (!ModelRevisionIdentity.IsValid(model.ProviderRevision)
                 || model.ProviderFiles is not { Count: > 0 } files)
