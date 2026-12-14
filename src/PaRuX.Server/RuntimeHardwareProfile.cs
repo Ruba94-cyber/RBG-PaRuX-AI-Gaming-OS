@@ -26,6 +26,9 @@ public readonly record struct RuntimeHardwareProfile(
     // Advisory NVIDIA usage needs a unique label on both sides of the
     // DXGI/CLI join. This is not a shared physical device identifier.
     internal bool SelectedNvidiaNameUnique { get; init; }
+    // An observed collision is stronger than unavailable identity evidence.
+    // Even a single CLI row can belong to a different same-label DXGI adapter.
+    internal bool SelectedNvidiaNameCollision { get; init; }
 
     public bool UsesSharedSystemMemoryAsPrimary => AcceleratorEligible && SharedMemoryPrimary;
 
@@ -157,6 +160,13 @@ public static class RuntimeHardwareProfileResolver
         // it would be added to the same system RAM that backs the shared aperture.
         long effectiveDedicated = sharedMemoryPrimary ? 0 : dedicated;
 
+        int matchingNvidiaLabels = profileAdapter is { VendorId: NvidiaVendorId } nvidia
+            && RuntimeGpuMemoryBudget.NormalizeName(nvidia.Name) is { Length: > 0 } selectedName
+            ? inventory.Adapters.Where(a => a is { IsSoftware: false, VendorId: NvidiaVendorId }
+                && string.Equals(RuntimeGpuMemoryBudget.NormalizeName(a.Name), selectedName, StringComparison.OrdinalIgnoreCase))
+                .Take(2).Count()
+            : 0;
+
         return new RuntimeHardwareProfile(
             GpuPresent: hardwareAdapters.Count > 0,
             AcceleratorEligible: selected != null,
@@ -172,11 +182,8 @@ public static class RuntimeHardwareProfileResolver
             SelectedDxgiLuid = profileAdapter?.DxgiLuid,
             SelectedDxgiDeviceId = profileAdapter?.DeviceId,
             SelectedNvidiaNameUnique = inspectUsageAttribution && inventory.Error is null && inventory.Source == "dxgi"
-                && profileAdapter is { VendorId: NvidiaVendorId } nvidia
-                && RuntimeGpuMemoryBudget.NormalizeName(nvidia.Name) is { Length: > 0 } selectedName
-                && hardwareAdapters.Where(a => a.VendorId == NvidiaVendorId &&
-                    string.Equals(RuntimeGpuMemoryBudget.NormalizeName(a.Name), selectedName, StringComparison.OrdinalIgnoreCase))
-                    .Take(2).Count() == 1
+                && matchingNvidiaLabels == 1,
+            SelectedNvidiaNameCollision = matchingNvidiaLabels > 1
         };
     }
 

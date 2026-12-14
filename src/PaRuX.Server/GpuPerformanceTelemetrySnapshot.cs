@@ -321,6 +321,7 @@ internal static class RuntimeGpuMemoryBudget
         if (string.Equals(hardware.Vendor, "nvidia", StringComparison.OrdinalIgnoreCase)
             && !string.IsNullOrWhiteSpace(hardware.AdapterName))
         {
+            if (hardware.SelectedNvidiaNameCollision) return null;
             string selectedName = NormalizeName(hardware.AdapterName);
             candidates = snapshot.Devices.Where(device =>
                 string.Equals(NormalizeName(device.Name), selectedName, StringComparison.OrdinalIgnoreCase));

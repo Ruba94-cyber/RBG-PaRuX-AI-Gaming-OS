@@ -1,3 +1,8 @@
+## 2026-12-14 - Do not assign free VRAM to ambiguous same-name NVIDIA adapters
+
+- BIC-04: an explicit collision in observed NVIDIA adapter names refuses free and used attribution even when one matching CLI row is present. The selection does not borrow another adapter's capacity; unique adapters and legacy unavailable evidence retain existing behavior. Unknown measurements still do not imply measured exhaustion.
+- Actual linked hardware resolver, telemetry and memory decision tests through passive fixtures: 33 passed versus 30 before the change. No GPU, native tool/driver, hardware measurement, performance benchmark or TestHost.
+
 ## 2026-12-14 - Verify soundtrack presence before publishing a Chat clip copy
 
 - An ordinary Chat trim checks the exact input clip for audio tracks before allocating output and verifies that the rendered copy preserves track presence. Explicit mute still requires zero tracks. Missing metadata, a missing audio profile or a mismatch refuses the copy; the existing owned cleanup leaves the original unchanged. This does not prove sample fidelity, channel count or synchronization.

@@ -299,6 +299,38 @@ public sealed class GpuPerformanceTelemetrySnapshotTests
     }
 
     [Theory]
+    [InlineData(false, 0, true)]
+    [InlineData(false, 16, true)]
+    [InlineData(true, 16, true)]
+    [InlineData(false, 16, false)]
+    [InlineData(true, 16, false)]
+    public void One_nvidia_cli_row_cannot_supply_headroom_when_the_observed_dxgi_label_collides(
+        bool reportingStatus, int otherGib, bool sameLabel)
+    {
+        var runtime = new RuntimeManagerStatus { Backends = [new RuntimeBackendStatus { Backend = "text-cuda", Installed = true }] };
+        var inventory = new GpuInventoryStatus
+        {
+            Available = true, Source = "dxgi",
+            Adapters =
+            [
+                new GpuAdapterStatus { Name = "Fixture GPU", VendorId = 0x10de, DedicatedVideoMemoryBytes = 16 * Gib, DxgiLuid = 11 },
+                new GpuAdapterStatus { Name = sameLabel ? "  fixture   gpu " : "Other GPU", VendorId = 0x10de,
+                    DedicatedVideoMemoryBytes = otherGib * Gib, DxgiLuid = 22 }
+            ]
+        };
+        var hardware = reportingStatus
+            ? RuntimeHardwareProfileResolver.ResolveForDedicatedVramStatus(runtime, inventory, 32 * Gib)
+            : RuntimeHardwareProfileResolver.Resolve(runtime, inventory, 32 * Gib);
+        var telemetry = new GpuPerformanceTelemetrySnapshot(Now, [Nvidia(name: "Fixture GPU")]);
+
+        Assert.Equal(11L, hardware.SelectedDxgiLuid);
+        Assert.Equal(sameLabel ? null : 8 * Gib,
+            RuntimeGpuMemoryBudget.TryResolveAvailableDedicatedGpuBytes(hardware, telemetry, Now, out long? measuredUsed));
+        Assert.Equal(reportingStatus && !sameLabel ? 8 * Gib : null, measuredUsed);
+        Assert.Equal(sameLabel ? 0L : 8 * Gib, RuntimeGpuMemoryBudget.ResolveAvailableDedicatedGpuBytes(hardware, telemetry, Now));
+    }
+
+    [Theory]
     [InlineData("amd", 0x1002u)]
     [InlineData("intel", 0x8086u)]
     public void Whole_adapter_use_is_the_exact_system_counter_not_budget_minus_headroom(string vendor, uint vendorId)
