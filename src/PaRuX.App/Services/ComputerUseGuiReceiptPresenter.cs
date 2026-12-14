@@ -86,6 +86,12 @@ namespace PaRuX.Services
     {
         private const int MaxResultCharacters = 32_768;
 
+        // A persisted Chat receipt intentionally has no task status. Command
+        // Center is a different boundary: its task must supply a canonical state.
+        internal static string? BuildTaskLine(AgentTaskDto task, bool boundRunSignatureVerified = false) =>
+            task.Status is null ? null : BuildLine(
+                task.Role, task.ResultJson, task.Status, task.VerificationStatus, boundRunSignatureVerified);
+
         internal static string? BuildLine(
             string? role, string? resultJson,
             string? taskStatus = null, string? verificationStatus = null,
@@ -93,7 +99,8 @@ namespace PaRuX.Services
         {
             if (!string.Equals(role, "computer-use", StringComparison.OrdinalIgnoreCase)
                 // Older Core builds may retain a preceding run receipt while a retry is active.
-                || taskStatus is AgentTaskStatus.Queued or AgentTaskStatus.Waiting or AgentTaskStatus.Running
+                || (taskStatus is not null && (!AgentTaskStatus.All.Contains(taskStatus)
+                    || taskStatus is AgentTaskStatus.Queued or AgentTaskStatus.Waiting or AgentTaskStatus.Running))
                 || string.IsNullOrWhiteSpace(resultJson)
                 || resultJson.Length > MaxResultCharacters)
                 return null;
@@ -171,8 +178,8 @@ namespace PaRuX.Services
                 // shown only when the reported verdict has current, locally
                 // verified run provenance. This still does not prove OS effects.
                 bool reportsPass = ready && boundRunSignatureVerified
-                    && string.Equals(taskStatus, AgentTaskStatus.Completed, StringComparison.OrdinalIgnoreCase)
-                    && string.Equals(verificationStatus, "pass", StringComparison.OrdinalIgnoreCase);
+                    && taskStatus == AgentTaskStatus.Completed
+                    && verificationStatus == "pass";
                 bool failedTask = ready && string.Equals(taskStatus, AgentTaskStatus.Failed,
                     StringComparison.OrdinalIgnoreCase);
                 if (reportsPass)

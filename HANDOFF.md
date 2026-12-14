@@ -1,3 +1,8 @@
+## 2026-12-14 - Require a canonical task state for Command Center receipts
+
+- UAI-07: the Command Center withholds old or ambiguous receipt display when the current task state is missing, unrecognized, or a case/whitespace alias. A reported verifier PASS still requires the exact signed task/run and now also the canonical completed state and pass verdict. Local Chat retains its separate status-free receipt path. The read-only display does not affect execution, signatures or effect proof.
+- Actual compiled receipt presenter and its focused fixtures: 61 passed versus 52 of 61 under prior observation rules. Native WinUI, CNG and execution were not exercised.
+
 ## 2026-12-14 - Confirm storyboard restore only after saving the exact undo event
 
 - The existing normal Chat restore command uses the scoped checkpoint already used for removal. It binds the exact pending undo and scene revision and restores that scene at its original position without changing prior media or narration. A same-layout replacement undo is not equivalent. SQLite refusal rolls back the staged event and success row, leaving the original undo retryable.

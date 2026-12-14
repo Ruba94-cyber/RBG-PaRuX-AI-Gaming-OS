@@ -94,6 +94,46 @@ public sealed class ComputerUseGuiReceiptPresenterTests
             "computer-use", Receipt(), status, null));
     }
 
+    [Fact]
+    public void Task_view_withholds_a_receipt_when_the_task_state_is_missing() =>
+        Task_view_withholds_a_receipt_when_the_task_state_is_not_canonical(null);
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("Queued")]
+    [InlineData("RUNNING")]
+    [InlineData("completed ")]
+    [InlineData("Completed")]
+    [InlineData("unknown")]
+    public void Task_view_withholds_a_receipt_when_the_task_state_is_not_canonical(string? status)
+    {
+        var task = new AgentTaskDto
+        {
+            Id = "fixture", Goal = "Read fixture", CreatedUtc = DateTime.UnixEpoch, UpdatedUtc = DateTime.UnixEpoch,
+            Role = "computer-use", Status = status!, ResultJson = Receipt(), VerificationStatus = "pass"
+        };
+        Assert.Null(ComputerUseGuiReceiptPresenter.BuildTaskLine(task, boundRunSignatureVerified: true));
+        Assert.NotNull(ComputerUseGuiReceiptPresenter.BuildLine(task.Role, task.ResultJson)); // Local receipt.
+    }
+
+    [Theory]
+    [InlineData("pass", true)]
+    [InlineData("PASS", false)]
+    [InlineData("Pass", false)]
+    [InlineData("pass ", false)]
+    [InlineData(null, false)]
+    public void Task_view_reports_only_the_canonical_verifier_outcome(string? verdict, bool reportedPass)
+    {
+        var task = new AgentTaskDto
+        {
+            Id = "fixture", Goal = "Read fixture", CreatedUtc = DateTime.UnixEpoch, UpdatedUtc = DateTime.UnixEpoch,
+            Role = "computer-use", Status = AgentTaskStatus.Completed, ResultJson = Receipt(), VerificationStatus = verdict
+        };
+        string? text = ComputerUseGuiReceiptPresenter.BuildTaskLine(task, boundRunSignatureVerified: true);
+        Assert.NotNull(text);
+        Assert.Equal(reportedPass, text.Contains("goal verifier reports PASS", StringComparison.Ordinal));
+    }
+
     [Theory]
     [InlineData("unverified", "GUI result unverified")]
     [InlineData("incomplete", "GUI task incomplete")]

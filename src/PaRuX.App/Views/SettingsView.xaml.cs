@@ -7163,8 +7163,7 @@ namespace PaRuX.Views
             // Never display model-authored app values or raw ResultJson. The
             // presenter accepts only a fixed, redacted worker receipt schema
             // and explicitly does NOT call the goal independently verified.
-            string? guiReceiptLine = ComputerUseGuiReceiptPresenter.BuildLine(
-                task.Role, task.ResultJson, task.Status, task.VerificationStatus);
+            string? guiReceiptLine = ComputerUseGuiReceiptPresenter.BuildTaskLine(task);
             if (guiReceiptLine != null)
             {
                 string? receiptJson = task.ResultJson;
@@ -7174,11 +7173,9 @@ namespace PaRuX.Views
                     && WindowsComputerUseReceiptKey.TryVerify(task.Id, expectedRun, receiptJson, out hasActionSet);
                 // Keep historical task status readable, but do not attribute a
                 // reported PASS to this receipt without its exact task/run signature.
-                if (executorSignatureVerified
-                    && string.Equals(task.Status, AgentTaskStatus.Completed, StringComparison.OrdinalIgnoreCase)
-                    && string.Equals(task.VerificationStatus, "pass", StringComparison.OrdinalIgnoreCase))
-                    guiReceiptLine = ComputerUseGuiReceiptPresenter.BuildLine(task.Role, receiptJson, task.Status,
-                        task.VerificationStatus, boundRunSignatureVerified: true) ?? guiReceiptLine;
+                if (executorSignatureVerified && task.Status == AgentTaskStatus.Completed && task.VerificationStatus == "pass")
+                    guiReceiptLine = ComputerUseGuiReceiptPresenter.BuildTaskLine(task,
+                        boundRunSignatureVerified: true) ?? guiReceiptLine;
                 guiReceiptLine += executorSignatureVerified
                     ? T(" · Local executor signature verified (not goal proof)", " · Firma dell'esecutore locale verificata (non prova dell'esito)")
                     : T(" · Local executor signature unverified", " · Firma dell'esecutore locale non verificata");
