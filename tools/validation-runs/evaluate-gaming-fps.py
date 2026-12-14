@@ -73,7 +73,9 @@ LOSS_LIMIT = Decimal("2")
 HEX64 = re.compile(r"[a-fA-F0-9]{64}\Z")
 HEX40 = re.compile(r"[a-fA-F0-9]{40}\Z")
 CHAIN = re.compile(r"(?:0x)?[a-fA-F0-9]{1,16}\Z", re.IGNORECASE)
-INTERVAL = re.compile(r"[0-9]{1,8}(?:\.[0-9]{1,9})?\Z")
+# PresentMon v1 CsvOutput writes MsBetweenPresents as DBL_DIG - 1
+# fractional places (14 for the Windows console's double).
+INTERVAL = re.compile(r"[0-9]{1,8}(?:\.[0-9]{1,14})?\Z")
 PAIR_ID = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}\Z")
 PID = re.compile(r"[0-9]{1,10}\Z")
 RUN_FOLDER = re.compile(r"presentmon-[a-f0-9]{32}\Z")
@@ -274,7 +276,7 @@ def identify_capture(root, capture, used_paths, used_hashes, used_files, receipt
 
 
 def evaluate(manifest, *, expected_source_commit=None, expected_artifact_sha256=None):
-    # Each accepted interval has at most 8 integral and 9 fractional digits.
+    # Each accepted interval has at most 8 integral and 14 fractional digits.
     # Even the sum of MAX_ROWS, multiplied by its paired row count and by 100,
     # stays under 40 significant digits. Keep these comparisons exact without
     # inheriting a caller's rounding, precision or traps. Only summary rates divide.

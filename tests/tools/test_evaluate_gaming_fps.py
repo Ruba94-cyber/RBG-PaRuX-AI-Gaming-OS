@@ -149,6 +149,33 @@ class EvaluateGamingFpsTests(unittest.TestCase):
                          result["pairs"][0]["baseline"]["receipt_sha256"])
         self.assertIn("unverified", result["scope"])
 
+    def test_official_console_fractional_precision_is_accepted_from_receipt_bound_csv(self):
+        self.bind_receipts(requested=45, frame_ms="45.00000000012345")
+        code, result = self.invoke()
+        self.assertEqual(0, code)
+        self.assertEqual("PASS", result["status"])
+        self.assertEqual("MATCHED SUPPLIED RECEIPTS", result["capture_receipt_binding"])
+        self.assertAlmostEqual(45000.00000012345, result["pairs"][0]["baseline"]["duration_ms"], places=8)
+        self.assertIn("unverified", result["scope"])
+
+    def test_fourteenth_decimal_place_does_not_round_the_strict_two_percent_gate(self):
+        baseline, candidate = [self.data["pairs"][0][role] for role in ("baseline", "parux")]
+        self.capture(baseline, pid=101, duration="49.00000000000000")
+        for interval, expected in (("49.99999999999999", "PASS"),
+                                   ("50.00000000000000", "FAIL"),
+                                   ("50.00000000000001", "FAIL")):
+            with self.subTest(interval=interval):
+                self.capture(candidate, pid=102, duration=interval)
+                code, result = self.invoke()
+                self.assertEqual(0 if expected == "PASS" else 1, code)
+                self.assertEqual(expected, result["status"])
+                self.assertEqual(expected, result["pairs"][0]["status"])
+
+    def test_beyond_official_fractional_precision_is_not_silently_truncated(self):
+        record = self.data["pairs"][0]["baseline"]
+        self.capture(record, pid=101, duration="32.000000000000001")
+        self.assert_invalid("invalid present interval")
+
     def test_requested_duration_cannot_credit_a_shorter_or_longer_measured_window(self):
         for frame_ms in (32, 49):
             with self.subTest(frame_ms=frame_ms), tempfile.TemporaryDirectory() as root:

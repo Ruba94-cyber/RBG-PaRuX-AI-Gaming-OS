@@ -1,3 +1,8 @@
+## 2026-12-14 - Accept PresentMon v1 frame interval precision
+
+- FPS evidence validation now admits the [PresentMon v1 CSV](https://github.com/GameTechDev/PresentMon/blob/main/PresentMon/CsvOutput.cpp) interval precision of up to 14 fractional digits. The strict 2% decision still uses exact decimals; over-precision and receipt rules remain unchanged. No game or capture was started.
+- Offline evaluator: 35 passed versus 33 of 35 on the exact script baseline, including samples immediately below, at and above 2%. The PowerShell inert CSV, argument and platform guard check passed; real Windows captures and performance remain NOT RUN.
+
 ## 2026-12-14 - Verify the current Playnite support-session contract
 
 - Test only: Fullscreen must precede allocation of one support-session identity. The real admission gate, same-session start and stop, and return watcher ownership are all required; power and Game Bar hooks still checked. Exact source passed the stronger contract and all four deliberate regressions were detected. No native Playnite or production behavior changed.
