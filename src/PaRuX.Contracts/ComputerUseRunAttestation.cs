@@ -272,7 +272,13 @@ internal static class ComputerUseRunAttestation
                     && r.UiAssertionsPassed + r.UiAssertionsFailed <= r.ActionsAttempted
                     && r.FinalReadbackChecks <= r.ActionsAttempted))
             && r.FinalDistinctControlsVerified is >= 0 and <= 8 && r.FinalDistinctWindowsVerified is >= 0 and <= 8
-            && r.FinalDistinctWindowsVerified <= r.FinalDistinctControlsVerified && r.StepsTaken is >= 0 and <= 15;
+            && r.FinalDistinctWindowsVerified <= r.FinalDistinctControlsVerified
+            // Match the status and verifier boundaries: signing cannot turn
+            // impossible distinct-target counters into trusted observations.
+            && r.FinalDistinctControlsVerified <= r.UiAssertionsPassed
+            && (r.GuiTestRequired || r.FinalDistinctControlsVerified == 0)
+            && (!r.GuiTestRequired || !r.ReadyForIndependentVerifier || r.FinalDistinctWindowsVerified > 0)
+            && r.StepsTaken is >= 0 and <= 15;
     }
 
     private static bool IsRedactedLocalLaunchDispatch(ComputerUseGuiRunReceipt r) =>

@@ -202,6 +202,47 @@ public sealed class ComputerUseRunAttestationTests
             Assert.True(ComputerUseRunAttestation.Verify(signer, TaskId, Envelope(signer, receipt), Stamp));
     }
 
+    [Theory]
+    [InlineData(true, 1, 1, true)]
+    [InlineData(true, 0, 0, false)]
+    [InlineData(true, 1, 0, false)]
+    [InlineData(true, 2, 1, false)]
+    [InlineData(false, 0, 0, true)]
+    [InlineData(false, 1, 1, false)]
+    public void Signed_summary_requires_consistent_distinct_control_and_window_counts(
+        bool guiTest, int controls, int windows, bool expected)
+    {
+        using ECDsa signer = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var receipt = new ComputerUseGuiRunReceipt
+        {
+            SchemaVersion = 1, Outcome = "ready_for_independent_verifier", ReasonCode = "handoff_only",
+            Assurance = "executor-reported-not-independently-attested",
+            GuiTestRequired = guiTest, GoalReported = true, ReadyForIndependentVerifier = true,
+            ActionsAttempted = 1, ActionsDelivered = 1, ActionDeliveryOrdinalMask = 1, StepsTaken = 1,
+            UiAssertionsPassed = 1, FinalReadbackChecks = guiTest ? 1 : 0,
+            FinalDistinctControlsVerified = controls, FinalDistinctWindowsVerified = windows,
+            FinalControlReadbackVerified = guiTest
+        };
+
+        // Exercise both the canonical signer and a separately generated
+        // synthetic envelope, so Verify is tested even when Sign refuses.
+        bool signed = ComputerUseRunAttestation.Sign(signer, TaskId, RunId, Stamp, receipt) is not null;
+        long seconds = Stamp.ToUnixTimeSeconds();
+        string canonical = JsonSerializer.Serialize(receipt, Wire);
+        byte[] payload = System.Text.Encoding.UTF8.GetBytes(string.Concat(
+            "PaRuX.ComputerUse.WorkerOutcome.v1\n", TaskId, "\n", RunId.ToString("N"), "\n",
+            seconds.ToString(System.Globalization.CultureInfo.InvariantCulture), "\n", canonical));
+        string fixture = JsonSerializer.Serialize(new
+        {
+            guiRunReceipt = receipt,
+            guiRunAttestation = new ComputerUseReceiptAttestation(1, RunId.ToString("N"), seconds,
+                Convert.ToBase64String(signer.SignData(payload, HashAlgorithmName.SHA256,
+                    DSASignatureFormat.IeeeP1363FixedFieldConcatenation)))
+        }, Wire);
+        bool verified = ComputerUseRunAttestation.Verify(signer, TaskId, fixture, Stamp, out _, RunId);
+        Assert.Equal((expected, expected), (signed, verified));
+    }
+
     [Fact]
     public void Action_signatures_cover_all_ordinals_with_distinct_dispatch_outcomes()
     {

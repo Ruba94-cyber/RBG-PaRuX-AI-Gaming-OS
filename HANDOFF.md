@@ -1,3 +1,8 @@
+## 2026-12-14 - Reject inconsistent signed GUI receipt counters
+
+- UAI-07: the shared signer and verifier refuse distinct target counts greater than the recorded passing assertions, ordinary receipts with distinct GUI target counts, and a ready GUI receipt with no confirmed window. These checks match the existing Core and Settings evidence gates. They change no action permission, key handling or trust source.
+- Compiled production ECDSA signer/verifier with synthetic signatures: 42 passed versus 38 of 42 on the exact source baseline. No real Computer Use action, Windows/CNG storage or native UI was exercised.
+
 ## 2026-12-14 - Resume only a verified HTTP replacement prefix
 
 - An ordinary full replacement retires the old partial and validator before creating its own file. A new exact strong validator must be saved and read back before its interrupted bytes may be resumed by Range. Without this proof, a complete response can still finish, but an interrupted one restarts from zero. Explicit held resumes still refuse HTTP 200 or 416 without restarting; no claim of OS-atomic path protection.
