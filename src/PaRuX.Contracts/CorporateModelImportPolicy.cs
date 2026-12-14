@@ -6,9 +6,6 @@ namespace PaRuX.Contracts;
 /// a valid or hardware-compatible model.</summary>
 public static class CorporateModelImportPolicy
 {
-    // Windows RecallOnOpen and RecallOnDataAccess can require content from a remote provider.
-    private const FileAttributes RecallAttributes = (FileAttributes)0x00440000;
-
     internal static bool IsMaterializedLocalSource(string? path,
         Func<string, FileAttributes>? readAttributes = null,
         Func<string, DriveType>? readDriveType = null)
@@ -29,14 +26,9 @@ public static class CorporateModelImportPolicy
                 return false;
 
             readAttributes ??= File.GetAttributes;
-            const FileAttributes unavailable = CorporatePackagePathObservation.UnavailableLocalPath | RecallAttributes;
-            if (CorporatePackagePathObservation.InspectDirectoryChain(parent, directory =>
-                {
-                    FileAttributes observed = readAttributes(directory);
-                    return (observed & RecallAttributes) != 0 ? FileAttributes.Offline : observed;
-                }) != DirectoryObservation.Ordinary)
+            if (CorporatePackagePathObservation.InspectDirectoryChain(parent, readAttributes) != DirectoryObservation.Ordinary)
                 return false;
-            return (readAttributes(fullPath) & (unavailable | FileAttributes.Directory)) == 0;
+            return (readAttributes(fullPath) & (CorporatePackagePathObservation.UnavailableLocalPath | FileAttributes.Directory)) == 0;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {

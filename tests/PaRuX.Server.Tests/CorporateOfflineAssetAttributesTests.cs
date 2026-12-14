@@ -8,9 +8,11 @@ public sealed class CorporateOfflineAssetAttributesTests : IDisposable
     private readonly string _root = Path.Combine(Path.GetTempPath(), "px-offline-asset-fixture-" + Guid.NewGuid().ToString("N"));
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void Offline_ancestor_is_unconfirmed_before_reading_any_descendant(bool flagOffline)
+    [InlineData(FileAttributes.Offline)]
+    [InlineData((FileAttributes)0x00040000)]
+    [InlineData((FileAttributes)0x00400000)]
+    [InlineData((FileAttributes)0)]
+    public void A_deferred_ancestor_is_unconfirmed_before_reading_any_descendant(FileAttributes flag)
     {
         string final = Path.Combine(_root, "models", "cpu");
         Directory.CreateDirectory(final);
@@ -18,21 +20,27 @@ public sealed class CorporateOfflineAssetAttributesTests : IDisposable
         var status = CorporatePackagePathObservation.InspectDirectoryChain(final, path =>
         {
             visited.Add(path);
-            return FileAttributes.Directory | (flagOffline && path == _root ? FileAttributes.Offline : 0);
+            return FileAttributes.Directory | (path == _root ? flag : 0);
         });
 
-        Assert.Equal(flagOffline ? DirectoryObservation.Unconfirmed : DirectoryObservation.Ordinary, status);
-        if (flagOffline) Assert.DoesNotContain(final, visited);
+        Assert.Equal(flag != 0 ? DirectoryObservation.Unconfirmed : DirectoryObservation.Ordinary, status);
+        if (flag != 0) Assert.DoesNotContain(final, visited);
         else Assert.Equal(final, visited[^1]);
     }
 
     [Theory]
-    [InlineData("ancestor", true)]
-    [InlineData("bundle-folder", true)]
-    [InlineData("executable", true)]
-    [InlineData("missing-executable", false)]
-    [InlineData("ordinary", false)]
-    public void Cpu_preflight_does_not_replace_an_offline_newest_bundle(string location, bool unavailable)
+    [InlineData("ancestor", FileAttributes.Offline, true)]
+    [InlineData("ancestor", (FileAttributes)0x00040000, true)]
+    [InlineData("ancestor", (FileAttributes)0x00400000, true)]
+    [InlineData("bundle-folder", FileAttributes.Offline, true)]
+    [InlineData("bundle-folder", (FileAttributes)0x00040000, true)]
+    [InlineData("bundle-folder", (FileAttributes)0x00400000, true)]
+    [InlineData("executable", FileAttributes.Offline, true)]
+    [InlineData("executable", (FileAttributes)0x00040000, true)]
+    [InlineData("executable", (FileAttributes)0x00400000, true)]
+    [InlineData("missing-executable", (FileAttributes)0, false)]
+    [InlineData("ordinary", (FileAttributes)0, false)]
+    public void Cpu_preflight_does_not_replace_a_deferred_newest_bundle(string location, FileAttributes flag, bool unavailable)
     {
         string runtime = Path.Combine(_root, "runtime");
         string older = Path.Combine(runtime, "llama.cpp-b10549-cpu");
@@ -51,7 +59,7 @@ public sealed class CorporateOfflineAssetAttributesTests : IDisposable
             FileAttributes attributes = File.GetAttributes(path);
             return attributes | ((location == "ancestor" && path == _root) ||
                 (location == "bundle-folder" && path == newer) ||
-                (location == "executable" && path == newerExe) ? FileAttributes.Offline : 0);
+                (location == "executable" && path == newerExe) ? flag : 0);
         });
 
         Assert.Equal(unavailable ? CorporateCpuBundleState.Unconfirmed : CorporateCpuBundleState.Present, selected.State);
@@ -65,12 +73,20 @@ public sealed class CorporateOfflineAssetAttributesTests : IDisposable
     }
 
     [Theory]
-    [InlineData("root")]
-    [InlineData("marker")]
-    [InlineData("pinned-model")]
-    [InlineData("ordinary")]
-    [InlineData("legacy-model")]
-    public void Offline_marker_and_model_follow_existing_pinned_or_legacy_fallback_rules(string location)
+    [InlineData("root", FileAttributes.Offline)]
+    [InlineData("root", (FileAttributes)0x00040000)]
+    [InlineData("root", (FileAttributes)0x00400000)]
+    [InlineData("marker", FileAttributes.Offline)]
+    [InlineData("marker", (FileAttributes)0x00040000)]
+    [InlineData("marker", (FileAttributes)0x00400000)]
+    [InlineData("pinned-model", FileAttributes.Offline)]
+    [InlineData("pinned-model", (FileAttributes)0x00040000)]
+    [InlineData("pinned-model", (FileAttributes)0x00400000)]
+    [InlineData("legacy-model", FileAttributes.Offline)]
+    [InlineData("legacy-model", (FileAttributes)0x00040000)]
+    [InlineData("legacy-model", (FileAttributes)0x00400000)]
+    [InlineData("ordinary", (FileAttributes)0)]
+    public void Deferred_marker_and_model_follow_existing_pinned_or_legacy_fallback_rules(string location, FileAttributes flag)
     {
         string models = Path.Combine(_root, "models");
         Directory.CreateDirectory(models);
@@ -89,7 +105,7 @@ public sealed class CorporateOfflineAssetAttributesTests : IDisposable
             visited.Add(path);
             return File.GetAttributes(path) | ((location == "root" && path == models) ||
                 (location == "marker" && path == marker) ||
-                ((location is "pinned-model" or "legacy-model") && path == pinned) ? FileAttributes.Offline : 0);
+                ((location is "pinned-model" or "legacy-model") && path == pinned) ? flag : 0);
         });
 
         if (location == "root")

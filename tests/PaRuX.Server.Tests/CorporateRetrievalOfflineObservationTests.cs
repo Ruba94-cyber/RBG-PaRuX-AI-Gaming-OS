@@ -8,6 +8,10 @@ public sealed class CorporateRetrievalOfflineObservationTests
     [Theory]
     [InlineData("redirected-directory")]
     [InlineData("offline-leaf")]
+    [InlineData("recall-open-directory")]
+    [InlineData("recall-access-directory")]
+    [InlineData("recall-open-leaf")]
+    [InlineData("recall-access-leaf")]
     [InlineData("denied-leaf")]
     [InlineData("io-length")]
     [InlineData("disappeared-after-attributes")]
@@ -22,10 +26,18 @@ public sealed class CorporateRetrievalOfflineObservationTests
             path =>
             {
                 attributes.Add(path);
-                if (path == miniLm && scenario == "redirected-directory")
-                    return FileAttributes.Directory | FileAttributes.ReparsePoint;
+                FileAttributes deferred = scenario switch
+                {
+                    "redirected-directory" => FileAttributes.ReparsePoint,
+                    "offline-leaf" => FileAttributes.Offline,
+                    "recall-open-directory" or "recall-open-leaf" => (FileAttributes)0x00040000,
+                    "recall-access-directory" or "recall-access-leaf" => (FileAttributes)0x00400000,
+                    _ => 0
+                };
                 if (path == vocab && scenario == "denied-leaf") throw new UnauthorizedAccessException("fixture");
-                return File.GetAttributes(path) | (path == vocab && scenario == "offline-leaf" ? FileAttributes.Offline : 0);
+                bool flagged = path == miniLm && scenario.EndsWith("-directory", StringComparison.Ordinal)
+                    || path == vocab && scenario.EndsWith("-leaf", StringComparison.Ordinal);
+                return File.GetAttributes(path) | (flagged ? deferred : 0);
             },
             path =>
             {
@@ -42,8 +54,8 @@ public sealed class CorporateRetrievalOfflineObservationTests
         Assert.Contains("document semantic search present (multilingual E5); MiniLM UNCONFIRMED", english);
         Assert.Contains("ricerca semantica documenti presente (multilingue E5); MiniLM NON CONFERMATO", result.ToStatusText(true));
         Assert.DoesNotContain(root.Path, english);
-        if (scenario == "redirected-directory") Assert.DoesNotContain(vocab, attributes);
-        if (scenario is "redirected-directory" or "offline-leaf" or "denied-leaf") Assert.DoesNotContain(vocab, lengths);
+        if (scenario.EndsWith("-directory", StringComparison.Ordinal)) Assert.DoesNotContain(vocab, attributes);
+        if (scenario is not ("io-length" or "disappeared-after-attributes")) Assert.DoesNotContain(vocab, lengths);
     }
 
     [Theory]

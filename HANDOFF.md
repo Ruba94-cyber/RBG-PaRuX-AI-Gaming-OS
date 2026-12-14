@@ -1,3 +1,8 @@
+## 2026-12-14 - Exclude deferred cloud assets from Corporate offline readiness
+
+- Corporate readiness: the shared package metadata gate now treats recall-on-open and recall-on-data-access as unavailable even without an Offline flag. CPU selection, starter model and retrieval checks cannot treat deferred assets as ready; independent local lanes remain unaffected. The Corporate picker keeps its existing equivalent gate.
+- Exact compiled package/CPU/readiness/import policies with inert metadata and temporary fixture files: 97 passed versus 77 of 97 on the baseline. No real cloud, storage provider, app/runtime, network or native Windows was exercised.
+
 ## 2026-12-14 - Report the verifier verdict on the exact signed Computer Use run
 
 - UAI-07 read-only status: an existing current-run signature check can support attribution of a reported PASS for an ordinary completed receipt. This does not claim operating-system effects or strengthen the action signature. Pending, historical, unsigned and Direct Chat evidence cannot inherit the verdict.

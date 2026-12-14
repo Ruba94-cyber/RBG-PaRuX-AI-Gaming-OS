@@ -5,8 +5,11 @@ internal enum DirectoryObservation { Missing, Ordinary, Unconfirmed }
 /// <summary>Read-only observations of package metadata, never a filesystem lease.</summary>
 internal static class CorporatePackagePathObservation
 {
+    // RecallOnOpen and RecallOnDataAccess can require a cloud provider even
+    // when the same Windows metadata does not carry the Offline flag.
+    private const FileAttributes RecallAttributes = (FileAttributes)0x00440000;
     internal const FileAttributes UnavailableLocalPath =
-        FileAttributes.ReparsePoint | FileAttributes.Device | FileAttributes.Offline;
+        FileAttributes.ReparsePoint | FileAttributes.Device | FileAttributes.Offline | RecallAttributes;
 
     internal static DirectoryObservation InspectDirectoryChain(string fullPath, Func<string, FileAttributes>? readAttributes = null)
     {
