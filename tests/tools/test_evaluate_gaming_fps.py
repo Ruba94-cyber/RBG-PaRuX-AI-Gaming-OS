@@ -207,6 +207,11 @@ class EvaluateGamingFpsTests(unittest.TestCase):
                 elapsed = 49950 + Fraction(last)
                 self.assertEqual(100 * (elapsed - 49000) / elapsed, Fraction(pair["loss_percent_exact_ratio"]))
                 self.assertIn("approximate", result["loss_reporting"])
+                strict_code, strict = self.invoke(None, "--physical-acceptance",
+                                                  "--expected-source-commit", "a" * 40,
+                                                  "--expected-artifact-sha256", "b" * 64)
+                self.assertEqual(code, strict_code)
+                self.assertEqual(result["pairs"], strict["pairs"])
 
     def test_beyond_official_fractional_precision_is_not_silently_truncated(self):
         record = self.data["pairs"][0]["baseline"]
@@ -233,6 +238,59 @@ class EvaluateGamingFpsTests(unittest.TestCase):
         self.assertEqual(0, code)
         self.assertEqual(28500, result["pairs"][0]["baseline"]["duration_ms"])
 
+    def test_physical_acceptance_requires_exact_measured_window_without_changing_diagnostic_receipts(self):
+        original_root, original_manifest, original_data = self.root, self.manifest, self.data
+        for frame_ms, qualified in (("28.5", False), ("29.99999999999999", False),
+                                    ("30.00000000000000", True), ("30.00000000000001", True)):
+            with self.subTest(frame_ms=frame_ms), tempfile.TemporaryDirectory() as root:
+                try:
+                    self.root = Path(root)
+                    (self.root / "captures").mkdir()
+                    self.manifest = self.root / "evidence.json"
+                    self.data = copy.deepcopy(original_data)
+                    self.declare_attempts(requested=30, frame_ms=frame_ms)
+                    diagnostic_code, diagnostic = self.invoke()
+                    self.assertEqual(0, diagnostic_code)
+                    self.assertEqual("MATCHED SUPPLIED RECEIPTS", diagnostic["capture_receipt_binding"])
+                    self.assertNotIn("minimum_measured_window_seconds", diagnostic)
+
+                    code, result = self.invoke(None, "--physical-acceptance",
+                                               "--expected-source-commit", "a" * 40,
+                                               "--expected-artifact-sha256", "b" * 64)
+                    if qualified:
+                        self.assertEqual(0, code)
+                        self.assertEqual("PASS", result["status"])
+                        self.assertEqual(30, result["minimum_measured_window_seconds"])
+                        self.assertEqual("MATCHED EXPECTED IDENTIFIERS", result["candidate_pin_binding"])
+                    else:
+                        self.assertEqual(2, code)
+                        self.assertEqual("INVALID", result["status"])
+                        self.assertIn("less than 30 measured seconds", result["error"])
+                        self.assertNotIn("pairs", result)
+                finally:
+                    self.root, self.manifest, self.data = original_root, original_manifest, original_data
+
+    def test_physical_acceptance_does_not_borrow_duration_from_another_chain_or_the_first_row(self):
+        self.bind_receipts(requested=30, frame_ms=30)
+        candidate = self.data["pairs"][0]["parux"]
+        candidate["swap_chain"] = "ABC"
+        self.capture(candidate, pid=102, duration="29.99", first="50",
+                     rows=[("game.exe", 102, "DEF", "500", "0") for _ in range(150)])
+        csv_file = self.root / candidate["path"]
+        receipt_file = csv_file.with_name("receipt.json")
+        receipt = json.loads(receipt_file.read_text(encoding="utf-8"))
+        receipt["capture"]["sizeBytes"] = csv_file.stat().st_size
+        receipt["capture"]["sha256"] = candidate["sha256"]
+        receipt_file.write_text(json.dumps(receipt), encoding="utf-8")
+
+        diagnostic_code, diagnostic = self.invoke()
+        self.assertEqual(0, diagnostic_code)
+        self.assertEqual(29990, diagnostic["pairs"][0]["parux"]["duration_ms"])
+        code, result = self.invoke(None, "--physical-acceptance")
+        self.assertEqual(2, code)
+        self.assertEqual("INVALID", result["status"])
+        self.assertIn("pair-0: selected chain has less than 30 measured seconds", result["error"])
+
     def test_old_manifest_remains_unbound_diagnostic(self):
         code, result = self.invoke()
         self.assertEqual(0, code)
@@ -240,8 +298,8 @@ class EvaluateGamingFpsTests(unittest.TestCase):
         self.assertEqual("NOT SUPPLIED", result["candidate_pin_binding"])
         self.assertNotIn("attempt_summary", result)
 
-    def declare_attempts(self):
-        self.bind_receipts()
+    def declare_attempts(self, **receipt_options):
+        self.bind_receipts(**receipt_options)
         self.data.update(version=3, attempts=[
             {"id": pair["id"], "first": ("baseline", "parux")[index % 2], "outcome": "captured"}
             for index, pair in enumerate(self.data["pairs"])

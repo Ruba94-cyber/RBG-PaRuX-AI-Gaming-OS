@@ -5,6 +5,9 @@ Invocation: python tools/validation-runs/evaluate-gaming-fps.py PATH/manifest.js
 For a reviewed candidate, supply both --expected-source-commit and
 --expected-artifact-sha256 from independent evidence, not from the manifest.
 A match checks declarations only; it does not identify what actually ran.
+For the physical acceptance procedure, add --physical-acceptance to require at
+least 30 measured seconds in every selected chain. This is only an offline
+window check, not physical capture or machine/build attestation.
 Exit: 0 all qualifying pairs strictly <2% loss; 1 at least one valid pair fails;
 2 invalid or incomplete evidence.
 The tool emits JSON on stdout and never captures, uploads, edits, or attests the source files.
@@ -246,7 +249,8 @@ def match_receipt(path, capture_digest, capture_size, process_id, expected_tool,
     return hashlib.sha256(data).hexdigest()
 
 
-def identify_capture(root, capture, used_paths, used_hashes, used_files, used_run_ids, receipt_context):
+def identify_capture(root, capture, used_paths, used_hashes, used_files, used_run_ids, receipt_context,
+                     *, require_measured_window=False):
     fields(capture, {"path", "sha256", "context"}, {"swap_chain"})
     context = capture["context"]
     fields(context, CONTEXT_KEYS)
@@ -282,17 +286,22 @@ def identify_capture(root, capture, used_paths, used_hashes, used_files, used_ru
         requested_ms = 1000 * receipt_context[1]
         require(abs(metrics["duration_ms"] - requested_ms) <= requested_ms * MAX_DURATION_RELATIVE_DELTA,
                 "measured capture window differs from requested duration by more than 5%")
+    if require_measured_window:
+        require(metrics["duration_ms"] >= MIN_DURATION_MS,
+                "selected chain has less than 30 measured seconds required for physical acceptance")
     return result
 
 
-def evaluate(manifest, *, expected_source_commit=None, expected_artifact_sha256=None):
+def evaluate(manifest, *, expected_source_commit=None, expected_artifact_sha256=None,
+             require_measured_window=False):
     # Each accepted interval has at most 8 integral and 14 fractional digits.
     # Even the sum of MAX_ROWS, multiplied by its paired row count and by 100,
     # stays under 40 significant digits. Keep these comparisons exact without
     # inheriting a caller's rounding, precision or traps. Only summary rates divide.
     with localcontext(Context(prec=64)):
         return evaluate_exact(manifest, expected_source_commit=expected_source_commit,
-                              expected_artifact_sha256=expected_artifact_sha256)
+                              expected_artifact_sha256=expected_artifact_sha256,
+                              require_measured_window=require_measured_window)
 
 
 def parse_attempts(attempts):
@@ -315,7 +324,8 @@ def parse_attempts(attempts):
     return captured, uncaptured
 
 
-def evaluate_exact(manifest, *, expected_source_commit=None, expected_artifact_sha256=None):
+def evaluate_exact(manifest, *, expected_source_commit=None, expected_artifact_sha256=None,
+                   require_measured_window=False):
     require((expected_source_commit is None) == (expected_artifact_sha256 is None),
             "supply both expected candidate identifiers or neither")
     pinned = expected_source_commit is not None
@@ -376,7 +386,8 @@ def evaluate_exact(manifest, *, expected_source_commit=None, expected_artifact_s
             for role in ("baseline", "parux"):
                 capture = pair[role]
                 metrics = identify_capture(source.parent, capture, used_paths, used_hashes, used_files,
-                                           used_run_ids, receipt_context)
+                                           used_run_ids, receipt_context,
+                                           require_measured_window=require_measured_window)
                 if context is None:
                     context = capture["context"]
                 require(capture["context"] == context, "declared capture context does not match the experiment")
@@ -426,6 +437,7 @@ def evaluate_exact(manifest, *, expected_source_commit=None, expected_artifact_s
                                "p99_interval_change_percent": spread("application_present_interval_p99_change_percent"),
                                "scope": "supplied valid pairs only; uncaptured or omitted attempts are not counted"},
             **({"attempt_summary": attempt_summary} if attempt_summary is not None else {}),
+            **({"minimum_measured_window_seconds": MIN_DURATION_MS // 1000} if require_measured_window else {}),
             "loss_limit_percent_exclusive": 2, "metric": "application-present FPS (not displayed FPS)",
             "loss_reporting": "numeric loss and spread are approximate; each exact loss ratio is in percent, and the comparison is to the exclusive limit",
             "interval_diagnostics": "nearest-rank p95/p99 and maximum, same application-present chain; not displayed-frame time or an acceptance gate",
@@ -443,10 +455,13 @@ def main():
     parser.add_argument("manifest", type=Path)
     parser.add_argument("--expected-source-commit", help="independently reviewed full candidate commit")
     parser.add_argument("--expected-artifact-sha256", help="independently reviewed candidate artifact SHA-256")
+    parser.add_argument("--physical-acceptance", action="store_true",
+                        help="require at least 30 measured seconds per selected chain (offline window check only)")
     args = parser.parse_args()
     try:
         result = evaluate(args.manifest, expected_source_commit=args.expected_source_commit,
-                          expected_artifact_sha256=args.expected_artifact_sha256)
+                          expected_artifact_sha256=args.expected_artifact_sha256,
+                          require_measured_window=args.physical_acceptance)
     except (OSError, ValueError, RuntimeError) as error:
         message = str(error) if isinstance(error, InvalidEvidence) else "manifest unreadable or malformed"
         print(json.dumps({"status": "INVALID", "error": message}))

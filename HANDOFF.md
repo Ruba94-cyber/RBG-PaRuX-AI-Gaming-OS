@@ -1,3 +1,8 @@
+## 2026-12-14 — Physical FPS window separate from receipt tolerance
+
+- The documented Windows procedure uses the offline `--physical-acceptance` check, requiring at least 30 measured seconds in each selected capture chain. The ordinary diagnostic command and existing requested-window receipt tolerance stay compatible; a short but consistent receipt cannot qualify against the stricter measured floor. Strict loss math, role declarations and hardware provenance are unchanged.
+- Linux: 40/40 actual offline CLI cases with synthetic original-folder receipts. Covered exact below/at/above-duration boundaries without borrowing intervals from other chains. No physical Windows capture or FPS acceptance was performed.
+
 ## 2026-12-14 — Stronger Corporate low-memory probe evidence
 
 - The Corporate low-memory harness now requires two valid buffered assistant readiness answers and one identical owned llama-server process identity across both observations. Blank, malformed, truncated or error replies; multiple processes; recycled PIDs; and unobservable or ambiguous start timestamps cannot prove acceptance. The approved small fallback and busy-notice alternatives remain unchanged.

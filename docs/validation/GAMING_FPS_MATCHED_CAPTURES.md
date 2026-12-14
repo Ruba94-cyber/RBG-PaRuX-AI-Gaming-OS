@@ -19,7 +19,9 @@ does not control the game, assemble matched pairs or decide the performance gate
    run use the candidate and its real Gaming workload handoff. Use separate
    whole-run CSV files with the same game application, an unambiguous or
    explicitly selected game swap chain, and at least 30 seconds of measured
-   data after warm-up. Keep the underlying capture data.
+   data after warm-up. Use the default 45-second request to leave room for
+   the selected chain’s retained interval boundaries. Keep the underlying
+   capture data.
 3. Place a version-3 manifest next to the original capture folders and
    receipts. Record attempts (including uncaptured pairs), exact distinct
    relative CSV paths and their SHA-256 values. Include the candidate's full
@@ -29,11 +31,15 @@ does not control the game, assemble matched pairs or decide the performance gate
 
    ```powershell
    python tools/validation-runs/evaluate-gaming-fps.py evidence/manifest.json `
-     --expected-source-commit <full-commit> --expected-artifact-sha256 <sha256>
+     --physical-acceptance --expected-source-commit <full-commit> --expected-artifact-sha256 <sha256>
    ```
 
-   The expected values gate consistency with the claimed candidate, not
-   which process ran. Version 1 remains a diagnostic without capture
+   The switch requires at least 30 measured seconds in each selected chain,
+   in addition to the existing receipt and paired-span tolerances. Captures
+   below that floor can still be reviewed diagnostically without the switch,
+   but cannot qualify in this procedure. The switch does not prove physical
+   execution. The expected values gate consistency with the claimed candidate,
+   not which process ran. Version 1 remains a diagnostic without capture
    receipts; omitting both flags leaves the candidate comparison unbound.
 
 Exit 0 means every valid pair came in below 2%; 1 means at least one pair did
