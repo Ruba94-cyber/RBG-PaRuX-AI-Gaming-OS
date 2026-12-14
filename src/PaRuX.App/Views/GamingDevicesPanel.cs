@@ -60,6 +60,7 @@ internal sealed class GamingDevicesPanel : StackPanel
     private readonly NumberBox _rawRt = RawIndex(-1);
     private readonly NumberBox _rawDeadzone = new() { Minimum = 0, Maximum = 0.6, Value = 0.1, SmallChange = 0.02, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact };
     private readonly CheckBox _rawInvertY = new() { IsChecked = true };
+    private readonly CheckBox _rawInvertRightY = new() { IsChecked = true };
     private readonly CheckBox _rawDpad = new() { IsChecked = true };
 
     // Full mapping (beyond A/B): every Xbox button, digital triggers, X inversion and where the hat goes.
@@ -86,6 +87,7 @@ internal sealed class GamingDevicesPanel : StackPanel
     // Trigger axis range of the loaded/detected mapping (Windows normally reports -1..1, rest -1).
     private bool _triggerSigned = true;
     private readonly CheckBox _rawInvertX = new() { IsChecked = false };
+    private readonly CheckBox _rawInvertRightX = new() { IsChecked = false };
     private readonly ComboBox _rawHatTarget = new();
     private readonly ComboBox _gameChoice = new() { MinWidth = 260 };
 
@@ -446,7 +448,7 @@ internal sealed class GamingDevicesPanel : StackPanel
             new MappingStep("the left stick click (L3)", "il clic della levetta sinistra (L3)", _rawL3, true), new MappingStep("the right stick click (R3)", "il clic della levetta destra (R3)", _rawR3, true),
             new MappingStep("the left stick sideways", "la levetta sinistra di lato", _rawLx, false),
             new MappingStep("the left stick up", "la levetta sinistra in su", _rawLy, false)
-                { Control = WizardControl.StickUp, OnDetected = d => { _rawInvertY.IsChecked = RawMappingWizardModel.StickUpNeedsInvert(d); return 0; } },
+                { Control = WizardControl.StickUp, OnDetected = d => FillGuidedVerticalInversion(RawMappingWizardModel.StickUpNeedsInvert(d)) },
             new MappingStep("the right stick sideways", "la levetta destra di lato", _rawRx, false), new MappingStep("the right stick up", "la levetta destra in su", _rawRy, false),
             new MappingStep("the left trigger (LT)", "il grilletto sinistro (LT)", null, false)
                 { Control = WizardControl.Trigger, OnDetected = d => ApplyDetected(m => RawMappingWizardModel.ApplyTrigger(m, true, d)) },
@@ -486,7 +488,8 @@ internal sealed class GamingDevicesPanel : StackPanel
         _rawRx.Header = T("Right X", "X destra"); _rawRy.Header = T("Right Y", "Y destra");
         _rawLt.Header = "LT"; _rawRt.Header = "RT";
         _rawDeadzone.Header = T("Stick deadzone", "Deadzone levette");
-        _rawInvertY.Content = T("Invert vertical axes", "Inverti assi verticali");
+        _rawInvertY.Content = T("Invert left stick Y", "Inverti Y levetta sinistra");
+        _rawInvertRightY.Content = T("Invert right stick Y", "Inverti Y levetta destra");
         _rawDpad.Content = T("Use first hat as D-pad", "Usa prima croce direzionale");
         var buttonRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         var stickRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
@@ -497,8 +500,9 @@ internal sealed class GamingDevicesPanel : StackPanel
         Children.Add(buttonRow);
         Children.Add(stickRow);
         Children.Add(triggerRow);
-        var rawFlags = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        var rawFlags = new WrapRowPanel { ColumnSpacing = 8, RowSpacing = 8 };
         rawFlags.Children.Add(_rawInvertY);
+        rawFlags.Children.Add(_rawInvertRightY);
         rawFlags.Children.Add(_rawDpad);
         Children.Add(rawFlags);
         var loadMapping = MakeButton(T("Load mapping", "Carica mappatura"),
@@ -543,6 +547,7 @@ internal sealed class GamingDevicesPanel : StackPanel
         AutomationProperties.SetAutomationId(_rawDeadzone, "GameDevices_RawMapping_Deadzone");
         AutomationProperties.SetAutomationId(_rawDpad, "GameDevices_RawMapping_HatEnabled_CheckBox");
         AutomationProperties.SetAutomationId(_rawInvertY, "GameDevices_RawMapping_InvertY_CheckBox");
+        AutomationProperties.SetAutomationId(_rawInvertRightY, "GameDevices_RawMapping_InvertRightY_CheckBox");
         BuildDriverlessSection();
         BuildGuidedSection();
         ApplyToUi(GamingControllerProfile.Default);
@@ -738,7 +743,8 @@ internal sealed class GamingDevicesPanel : StackPanel
         _rawL3.Header = "L3"; _rawR3.Header = "R3"; _rawGuide.Header = T("Guide", "Guida");
         _rawLtButton.Header = T("LT as button", "LT come pulsante");
         _rawRtButton.Header = T("RT as button", "RT come pulsante");
-        _rawInvertX.Content = T("Invert horizontal axes", "Inverti assi orizzontali");
+        _rawInvertX.Content = T("Invert left stick X", "Inverti X levetta sinistra");
+        _rawInvertRightX.Content = T("Invert right stick X", "Inverti X levetta destra");
         _rawHatTarget.Header = T("Hat switch goes to", "La croce direzionale va a");
         _rawHatTarget.Items.Add(new ComboBoxItem { Content = T("D-pad", "Croce direzionale"), Tag = PadHatTarget.Dpad });
         _rawHatTarget.Items.Add(new ComboBoxItem { Content = T("Left stick", "Levetta sinistra"), Tag = PadHatTarget.LeftStick });
@@ -756,6 +762,7 @@ internal sealed class GamingDevicesPanel : StackPanel
         AutomationProperties.SetAutomationId(_rawLtButton, "GameDevices_RawMapping_LtButton_Index");
         AutomationProperties.SetAutomationId(_rawRtButton, "GameDevices_RawMapping_RtButton_Index");
         AutomationProperties.SetAutomationId(_rawInvertX, "GameDevices_RawMapping_InvertX_CheckBox");
+        AutomationProperties.SetAutomationId(_rawInvertRightX, "GameDevices_RawMapping_InvertRightX_CheckBox");
         AutomationProperties.SetAutomationId(_rawHatTarget, "GameDevices_RawMapping_HatTarget_ComboBox");
         _rawDpadX.Header = T("D-pad X axis", "Asse X croce"); _rawDpadY.Header = T("D-pad Y axis", "Asse Y croce");
         _rawInvertDpadX.Content = T("Invert D-pad X", "Inverti X croce"); _rawInvertDpadY.Content = T("Invert D-pad Y", "Inverti Y croce");
@@ -778,11 +785,12 @@ internal sealed class GamingDevicesPanel : StackPanel
         foreach (NumberBox n in new[] { _rawX, _rawY, _rawLb, _rawRb }) rowA.Children.Add(n);
         var rowB = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         foreach (NumberBox n in new[] { _rawBack, _rawStart, _rawL3, _rawR3, _rawGuide }) rowB.Children.Add(n);
-        var rowC = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        var rowC = new WrapRowPanel { ColumnSpacing = 8, RowSpacing = 8 };
         rowC.Children.Add(_rawLtButton);
         rowC.Children.Add(_rawRtButton);
         rowC.Children.Add(_rawHatTarget);
         rowC.Children.Add(_rawInvertX);
+        rowC.Children.Add(_rawInvertRightX);
         var body = new StackPanel { Spacing = 8 };
         body.Children.Add(new TextBlock
         {
@@ -1000,8 +1008,7 @@ internal sealed class GamingDevicesPanel : StackPanel
             _rawDeviceStatus.Text = T("No game profile or controller mapping is saved. The editor was left unchanged.",
                 "Nessun profilo di gioco o mappatura del controller salvati. L’editor non è stato modificato.");
         else if (resolved.Source == PadMappingSource.DeviceMapping &&
-            (loaded.InvertLeftX != loaded.InvertRightX || loaded.InvertLeftY != loaded.InvertRightY ||
-             loaded.Buttons.Values.Distinct().Count() != loaded.Buttons.Count ||
+            (loaded.Buttons.Values.Distinct().Count() != loaded.Buttons.Count ||
              loaded.Buttons.Values.Any(bit => !ButtonBoxes.Any(box => box.Bit == bit))))
             _rawDeviceStatus.Text = T("The game's controller mapping cannot be shown accurately in this editor. Nothing was changed.",
                 "La mappatura del controller usata dal gioco non può essere mostrata fedelmente in questo editor. Nessuna modifica.");
@@ -1099,6 +1106,15 @@ internal sealed class GamingDevicesPanel : StackPanel
 
     private static int DpadIndexOf(DpadDirection d) => d switch { DpadDirection.Up => 0, DpadDirection.Down => 1, DpadDirection.Left => 2, _ => 3 };
 
+    private int FillGuidedVerticalInversion(bool invert)
+    {
+        // Guided mapping keeps its existing paired suggestion; the owner can
+        // independently adjust either stick in the editor afterward.
+        _rawInvertY.IsChecked = invert;
+        _rawInvertRightY.IsChecked = invert;
+        return 0;
+    }
+
     private void ApplyRawMapping(PadMapping loaded)
     {
         foreach (var (box, bit) in ButtonBoxes)
@@ -1120,8 +1136,10 @@ internal sealed class GamingDevicesPanel : StackPanel
         _rawInvertDpadY.IsChecked = loaded.InvertDpadY;
         _triggerSigned = loaded.TriggerAxisIsSigned;
         _rawDeadzone.Value = loaded.StickDeadzone;
-        _rawInvertY.IsChecked = loaded.InvertLeftY && loaded.InvertRightY;
-        _rawInvertX.IsChecked = loaded.InvertLeftX && loaded.InvertRightX;
+        _rawInvertY.IsChecked = loaded.InvertLeftY;
+        _rawInvertRightY.IsChecked = loaded.InvertRightY;
+        _rawInvertX.IsChecked = loaded.InvertLeftX;
+        _rawInvertRightX.IsChecked = loaded.InvertRightX;
         _rawDpad.IsChecked = loaded.HatIsDpad;
         int target = Math.Clamp((int)loaded.HatTarget, 0, _rawHatTarget.Items.Count - 1);
         _rawHatTarget.SelectedIndex = target;
@@ -1141,9 +1159,9 @@ internal sealed class GamingDevicesPanel : StackPanel
             DpadXAxis = SelectedIndex(_rawDpadX), DpadYAxis = SelectedIndex(_rawDpadY),
             InvertDpadX = _rawInvertDpadX.IsChecked == true, InvertDpadY = _rawInvertDpadY.IsChecked == true,
             InvertLeftY = _rawInvertY.IsChecked == true,
-            InvertRightY = _rawInvertY.IsChecked == true,
+            InvertRightY = _rawInvertRightY.IsChecked == true,
             InvertLeftX = _rawInvertX.IsChecked == true,
-            InvertRightX = _rawInvertX.IsChecked == true,
+            InvertRightX = _rawInvertRightX.IsChecked == true,
             HatIsDpad = _rawDpad.IsChecked == true,
             HatTarget = (_rawHatTarget.SelectedItem as ComboBoxItem)?.Tag is PadHatTarget t ? t : PadHatTarget.Dpad,
             StickDeadzone = double.IsNaN(_rawDeadzone.Value) ? double.NaN : _rawDeadzone.Value

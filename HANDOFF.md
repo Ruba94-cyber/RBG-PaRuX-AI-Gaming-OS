@@ -1,3 +1,9 @@
+## 2026-12-14 — Keep both controller sticks' inversion settings independent
+
+- Existing raw input controls expose left and right X/Y separately. Device and per-game load/save preserve all four flags; a valid asymmetric device default is not refused or collapsed. Existing symmetric defaults, paired Y calibration and invalid button/duplicate checks are unchanged. No new permission, activation, schema, or actual device write. Actual raw mapper and whole selected projection with recording ports passed 25/25 versus 7/25 exact original, including every four-bit combination. Independent review approved. Native WinUI, physical controller, forwarding and Playnite remain NOT RUN.
+
+- Exact combined managed regression on the admitted source snapshot: 157 passed, 0 failed, 0 skipped after repairing two stale unrelated source contracts. No actual controller, settings, or Playnite operation.
+
 ## 2026-12-14 — Keep indexed-folder removal confirmation on its exact visible source
 
 - BIC-08: explicit Primary can enter the existing ID-only removal only from the same sticky cached Documents visit, live row and unique latest observation of its source ID, local displayed path and AddedUtc. A hidden/rebuilt page or changed/withdrawn observation retires the dialog without dispatch; an ordinary same-source observation does not. This does not add a server compare-and-remove contract. Actual UI confirmation member under inert recording ports passed 15/15 versus 3/15 exact parent. Independent review approved. No source was removed and no native WinUI or live Core was run.
