@@ -1,3 +1,9 @@
+## 2026-12-14 - Bind interrupted video recovery to one saved clip
+
+- Video restart recovery only adopts the saved clip uniquely identified by coherent prompt and client receipts. Scoped reattach rechecks the same clip and provider reply before collecting or timing out, and uses only its unambiguous client or exact saved prompt. Ordinary image recovery and whole-job explicit cancellation keep their scope.
+- Compiled actual binder, reattach and collection control flow with temporary fixtures and inert ports: 28 passed versus five on the compatible parent comparison. Native Windows, rendering, live provider and TestHost remain NOT RUN.
+- A separate Linux .NET build at exact `79933f6` completed with zero errors and 483 warnings in that invocation. The direct sequential runner passed 773 compiled cases in 25 selected suites with zero failures or skips. It did not use VSTest/TestHost, real network, models, native Windows or physical hardware.
+
 ## 2026-12-14 - Keep owner shortlist comparisons on the same observed Windows GPU
 
 - The explicit Windows shortlist checks that eligible DXGI adapter instances remain the same through existing host/runtime observations and before and after exact comparison. It refuses missing, duplicate or replaced evidence; CUDA ignores unrelated non-NVIDIA adapters. The observation is not persisted or returned, and AUTO, durable evidence and fallback outside the Windows continuity gate are unchanged.

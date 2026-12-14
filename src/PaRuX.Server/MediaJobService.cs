@@ -1085,7 +1085,7 @@ public sealed class MediaJobService
                 _ = RunOwnedAsync(child, async () =>
                 {
                     Update(entry, "running", "Reattached to a ComfyUI prompt that is still running", entry.Status.ProgressPercent, null);
-                    await ReattachAsync(entry, comfy, probe.PromptId!, runningClipIndex, reattachBound).ConfigureAwait(false);
+                    await ReattachAsync(entry, comfy, probe.PromptId!, runningClipIndex, probe.ClientId, reattachBound).ConfigureAwait(false);
                 });
                 return;
             case ComfyPromptRecovery.State.Finished when collectable:
@@ -1102,7 +1102,8 @@ public sealed class MediaJobService
                         {
                             admission.Token.ThrowIfCancellationRequested();
                             if (entry.Work?.StopRequested == true) return;
-                            Complete(entry, await CompleteRecoveredVideoAsync(entry, comfy, probe.PromptId, probe.OutputPath, -1, entry.Cancellation.Token).ConfigureAwait(false));
+                            Complete(entry, await CompleteRecoveredVideoAsync(entry, comfy, probe.PromptId,
+                                probe.OutputPath, -1, entry.Cancellation.Token, probe.ClientId).ConfigureAwait(false));
                         }
                         finally
                         {
@@ -1176,7 +1177,8 @@ public sealed class MediaJobService
 
     // Waits for a prompt that was still running when Core restarted, then collects its output as a normal run would. It holds
     // the execution gate while ComfyUI can be checked, but yields it between retries when ComfyUI is unreachable.
-    private async Task ReattachAsync(Entry entry, ComfyWorkflowRunner comfy, string promptId, int clipIndex, TimeSpan bound)
+    private async Task ReattachAsync(Entry entry, ComfyWorkflowRunner comfy, string promptId, int clipIndex,
+        string? recoveredClientId, TimeSpan bound)
     {
         bool gateHeld = false;
         try
@@ -1185,15 +1187,37 @@ public sealed class MediaJobService
             await _executionGate.WaitAsync(entry.Cancellation.Token).ConfigureAwait(false);
             gateHeld = true;
             DateTime deadline = DateTime.UtcNow + bound;
+            bool video = entry.Status.Type == "video";
             while (true)
             {
+                IReadOnlyCollection<string> clientIds = entry.Intent.ClientIds;
+                if (video && !TryGetReattachedVideoClients(entry.Intent, promptId, clipIndex, recoveredClientId, out clientIds))
+                {
+                    Fail(entry, "The reattached ComfyUI prompt no longer matches an exact saved video clip.");
+                    return;
+                }
                 ComfyPromptRecovery.Probe probe = await comfy
-                    .ProbeRecoveryAsync(entry.Intent.ClientIds, new[] { promptId }, entry.Cancellation.Token, entry.Intent.SaveNodeId)
+                    .ProbeRecoveryAsync(clientIds, new[] { promptId }, entry.Cancellation.Token, entry.Intent.SaveNodeId)
                     .ConfigureAwait(false);
+                // Recheck the same scope after the wait. Neither collection nor
+                // timeout settlement may act on replaced evidence or a sibling.
+                if (video
+                    && (!TryGetReattachedVideoClients(entry.Intent, promptId, clipIndex, recoveredClientId, out var currentClients)
+                        || !clientIds.SequenceEqual(currentClients, StringComparer.Ordinal)
+                        || (probe.State is ComfyPromptRecovery.State.Running or ComfyPromptRecovery.State.Finished
+                            && (!string.Equals(probe.PromptId, promptId, StringComparison.Ordinal)
+                                || (probe.ClientId is not null && recoveredClientId is not null
+                                    && !string.Equals(probe.ClientId, recoveredClientId, StringComparison.Ordinal))
+                                || FindVideoClipIndex(entry.Intent, promptId, probe.ClientId ?? recoveredClientId) != clipIndex))))
+                {
+                    Fail(entry, "The reattached ComfyUI prompt no longer matches an exact saved video clip.");
+                    return;
+                }
                 if (probe.State == ComfyPromptRecovery.State.Finished)
                 {
-                    if (entry.Status.Type == "video")
-                        Complete(entry, await CompleteRecoveredVideoAsync(entry, comfy, promptId, probe.OutputPath, clipIndex, entry.Cancellation.Token).ConfigureAwait(false));
+                    if (video)
+                        Complete(entry, await CompleteRecoveredVideoAsync(entry, comfy, promptId, probe.OutputPath, clipIndex,
+                            entry.Cancellation.Token, recoveredClientId: probe.ClientId ?? recoveredClientId).ConfigureAwait(false));
                     else
                     {
                         try
@@ -1217,7 +1241,7 @@ public sealed class MediaJobService
                 if (DateTime.UtcNow >= deadline)
                 {
                     ComfyCancelReport stop = await comfy
-                        .SettleForCancelAsync(entry.Intent.ClientIds, new[] { promptId })
+                        .SettleForCancelAsync(clientIds, new[] { promptId })
                         .ConfigureAwait(false);
                     Fail(entry, "The reattached ComfyUI prompt was still running after " + (int)bound.TotalSeconds + " s. "
                         + (StopNotice(stop) ?? "It was stopped."));
@@ -1288,23 +1312,60 @@ public sealed class MediaJobService
         && record.VideoClips.Count is > 0 and <= MediaJobStore.MaximumVideoClips
         && record.VideoClips.All(clip => clip.FrameCount > 0);
 
-    private static int FindVideoClipIndex(MediaJobRecord record, string? promptId, string? clientId)
+    internal static int FindVideoClipIndex(MediaJobRecord record, string? promptId, string? clientId)
     {
+        if (string.IsNullOrWhiteSpace(promptId) || record.VideoClips.Count is < 1 or > MediaJobStore.MaximumVideoClips)
+            return -1;
+
+        int promptClip = -1, clientClip = -1;
         for (int i = 0; i < record.VideoClips.Count; i++)
         {
             MediaVideoClipRecord clip = record.VideoClips[i];
-            if (promptId != null && string.Equals(clip.PromptId, promptId, StringComparison.Ordinal)) return i;
-            if (clientId != null && string.Equals(clip.ClientId, clientId, StringComparison.Ordinal)) return i;
+            if (string.Equals(clip.PromptId, promptId, StringComparison.Ordinal))
+            {
+                if (promptClip >= 0) return -1;
+                promptClip = i;
+            }
+            if (!string.IsNullOrWhiteSpace(clientId) && string.Equals(clip.ClientId, clientId, StringComparison.Ordinal))
+            {
+                if (clientClip >= 0) return -1;
+                clientClip = i;
+            }
         }
-        return -1;
+
+        if (promptClip >= 0)
+        {
+            string? savedClient = record.VideoClips[promptClip].ClientId;
+            return (clientClip < 0 || clientClip == promptClip)
+                && (clientId is null || savedClient is null || string.Equals(savedClient, clientId, StringComparison.Ordinal))
+                ? promptClip : -1;
+        }
+        // The pre-POST client receipt can identify a lost acknowledgement,
+        // but must never override a different persisted prompt identifier.
+        return clientClip >= 0 && record.VideoClips[clientClip].PromptId is null ? clientClip : -1;
+    }
+
+    internal static bool TryGetReattachedVideoClients(MediaJobRecord record, string promptId, int clipIndex,
+        string? recoveredClientId, out IReadOnlyCollection<string> clientIds)
+    {
+        clientIds = Array.Empty<string>();
+        if (clipIndex < 0 || FindVideoClipIndex(record, promptId, recoveredClientId) != clipIndex)
+            return false;
+
+        // If the saved client is missing or shared, an exact known prompt can
+        // still be polled. Never broaden that probe to a sibling's client.
+        string? savedClient = record.VideoClips[clipIndex].ClientId;
+        if (!string.IsNullOrWhiteSpace(savedClient) && FindVideoClipIndex(record, promptId, savedClient) == clipIndex)
+            clientIds = new[] { savedClient };
+        return true;
     }
 
     private async Task<MediaAsset> CompleteRecoveredVideoAsync(Entry entry, ComfyWorkflowRunner comfy,
-        string? promptId, string? outputPath, int knownClipIndex, CancellationToken ct)
+        string? promptId, string? outputPath, int knownClipIndex, CancellationToken ct, string? recoveredClientId)
     {
         if (!HasVideoPlan(entry.Intent)) throw new InvalidDataException("The saved video clip plan is incomplete.");
-        int clipIndex = knownClipIndex >= 0 ? knownClipIndex : FindVideoClipIndex(entry.Intent, promptId, null);
-        if (clipIndex < 0 || promptId == null || outputPath == null)
+        int clipIndex = FindVideoClipIndex(entry.Intent, promptId, recoveredClientId);
+        if (clipIndex < 0 || (knownClipIndex >= 0 && knownClipIndex != clipIndex) || promptId == null || outputPath == null)
             throw new InvalidDataException("The completed ComfyUI prompt could not be matched to a saved video clip.");
 
         SetJobObservers(entry);
