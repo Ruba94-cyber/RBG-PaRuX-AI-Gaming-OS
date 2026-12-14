@@ -446,7 +446,9 @@ namespace PaRuX.Services
             if (query is not null && (query.Length > MaximumChangedTextFilterLength
                 || query.Any(ch => (char.IsControl(ch) && !(literalSource && ch == '\t')) || ch is '\u2028' or '\u2029')))
                 return false;
-            bool unrestrictedText = literalSource ? string.IsNullOrEmpty(query) : string.IsNullOrWhiteSpace(query);
+            // Spaces are searchable content (for example, changed indentation).
+            // Only a truly empty filter matches all text.
+            bool unrestrictedText = string.IsNullOrEmpty(query);
             if (unrestrictedText && side == ChangedSide.Both) return true;
 
             ReadOnlySpan<char> remaining = changedBody.AsSpan();

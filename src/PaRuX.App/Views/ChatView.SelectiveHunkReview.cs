@@ -487,8 +487,8 @@ namespace PaRuX.Views
             };
             AutomationProperties.SetAutomationId(filter, "Chat_CodingTask_FindingDiffFilter");
             AutomationProperties.SetHelpText(filter, GameUi.T(
-                "Search added or removed lines in this verified snapshot. Matching blocks keep their context.",
-                "Cerca nelle righe aggiunte o rimosse di questa istantanea verificata. I blocchi corrispondenti mantengono il contesto."));
+                "Search added or removed lines in this verified snapshot. Spaces can match indentation. Matching blocks keep their context.",
+                "Cerca nelle righe aggiunte o rimosse di questa istantanea verificata. Gli spazi possono corrispondere al rientro. I blocchi corrispondenti mantengono il contesto."));
             var literalFilter = new CheckBox
             {
                 Content = new TextBlock

@@ -1,3 +1,8 @@
+## 2026-12-14 - Find indentation in the read-only coding diff filter
+
+- The read-only changed-text filter now distinguishes searching for spaces from an empty query. Only added or removed lines can match; unchanged context remains visible only alongside matching blocks. Existing literal mode, side filters and escaped whitespace remain unchanged.
+- Compiled the actual diff reader and planner with synthetic review text: 22 passed versus 20 before the change. Native WinUI, Git process and user worktree writes remain NOT RUN.
+
 ## 2026-12-14 - Keep Chat Computer Use receipts scoped to the exact displayed reply
 
 - Chat binds receipt presentation and review to the current ordinary conversation, exact assistant reply, IDs, text, receipt identity and current message membership. A removed, replaced, streaming, or private row cannot reuse earlier cached receipt text or action details. This does not change receipt bytes, authorization, dispatch or verification policy.

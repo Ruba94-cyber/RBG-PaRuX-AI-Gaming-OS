@@ -27,6 +27,24 @@ public sealed class CodingFindingLiteralFilterTests
     }
 
     [Theory]
+    [InlineData("  ", 0, true)]
+    [InlineData("  ", 1, true)]
+    [InlineData("  ", 2, false)]
+    [InlineData("   ", 0, false)]
+    [InlineData("", 2, true)]
+    [InlineData(@"\t", 2, true)]
+    [InlineData(@"\s", 2, true)]
+    public void Display_search_distinguishes_indentation_from_empty_filter_and_escaped_whitespace(
+        string query, int side, bool expected)
+    {
+        var hunk = Assert.Single(Parse("diff --git a/layout.txt b/layout.txt\n--- a/layout.txt\n+++ b/layout.txt\n"
+            + "@@ -1,2 +1,2 @@ Header   Only\n     unchanged context\n"
+            + "-\toldLabel  \n+  newLabel\n"));
+        var display = Assert.Single(FormatPickerHunks([hunk])!);
+        Assert.Equal(expected, MatchesChangedText(display, query, (ChangedSide)side));
+    }
+
+    [Theory]
     [InlineData("Saved", 1, true)]
     [InlineData("saved", 1, false)]
     [InlineData("saved", 2, true)]
