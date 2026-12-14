@@ -114,15 +114,15 @@ public static class DocumentSkills
         // allocate gigabytes simply because the user selected /diff.
         // Never compare only the first N chunks while claiming a complete diff.
         const int MaxWholeDocumentDiffChunks = 12_000;
-        int firstChunks = index.PassageChunkCount(a.Id);
-        int secondChunks = index.PassageChunkCount(b.Id);
+        int firstChunks = index.ComparisonPassageChunkCount(a.Id);
+        int secondChunks = index.ComparisonPassageChunkCount(b.Id);
         if (firstChunks > MaxWholeDocumentDiffChunks || secondChunks > MaxWholeDocumentDiffChunks)
             return NotEnough("These manuals are too large for a safe complete in-memory diff (A: "
                 + firstChunks.ToString("N0") + " chunks; B: " + secondChunks.ToString("N0")
                 + "). Nothing was compared or silently truncated. Use precise identifiers, page references,"
                 + " or scoped section searches; streaming large-document diff is a separate feature.");
 
-        List<Unit> ua = Units(index.GetPassages(a.Id)), ub = Units(index.GetPassages(b.Id));
+        List<Unit> ua = Units(index.GetComparisonPassages(a.Id)), ub = Units(index.GetComparisonPassages(b.Id));
         if (ua.Count == 0 || ub.Count == 0)
             return NotEnough((ua.Count == 0 ? Label(a) : Label(b)) + " has no readable text in the index (metadata-only or empty), so its content cannot be compared.");
 
@@ -252,12 +252,14 @@ public static class DocumentSkills
         sb.Append("A = ").Append(Label(a)).Append('\n').Append("B = ").Append(Label(b)).Append('\n');
         if (diff.Changes.Count == 0)
         {
-            sb.Append("\nThe two files have different bytes but the same readable text (formatting or metadata changes only): no passage changed.");
+            sb.Append(diff.SetMode
+                ? "\nNo unique text passage was added or removed in the indexed comparison. Ordering and repetition may differ."
+                : "\nNo differences were found in the normalized indexed text. Other content or unindexed portions were not compared.");
             return new(DocumentChatKind.Deterministic, sb.ToString(), Array.Empty<string>(), Array.Empty<KnowledgeHit>());
         }
         sb.Append("Passages: A ").Append(unitsA).Append(", B ").Append(unitsB).Append(" - ")
           .Append(changed.Count).Append(" changed, ").Append(added.Count).Append(" added in B, ").Append(removed.Count).Append(" removed from A.");
-        if (diff.SetMode) sb.Append(" (Very large files: compared as sets of passages, so moved text is not reported as a change and ordering changes are not detected.)");
+        if (diff.SetMode) sb.Append(" (Very large files: compared as sets of passages, so ordering and repetition changes are not detected.)");
         sb.Append('\n');
 
         const int Cap = 12;

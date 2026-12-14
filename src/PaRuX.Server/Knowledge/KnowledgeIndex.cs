@@ -1224,10 +1224,31 @@ VALUES($f,$o,$t,$h,$pg,$sh,$cr,$sl,$co,$e,$ek,$archive_path); SELECT last_insert
         }
     }
 
+    // Revision comparisons need readable content, not the separate
+    // file/type/size/mtime fallback. The existing pin projection is unchanged.
+    private const string ComparisonTierClause = " AND f.tier IN ('Text','Structured')";
+
+    internal int ComparisonPassageChunkCount(long fileId)
+    {
+        EnsureSchema();
+        lock (_gate)
+        {
+            using SqliteConnection c = Open();
+            return Convert.ToInt32(Scalar(c,
+                "SELECT COUNT(*) FROM kn_chunks k JOIN kn_searchable_files f ON f.id=k.file_id"
+                    + " WHERE f.id=$f AND k.ord>0" + ComparisonTierClause + ";",
+                ("$f", fileId)));
+        }
+    }
+
     /// <summary>The text of one indexed file as passages (overlapping chunks are merged back).</summary>
     // The regular and staged PDF writers both reserve ordinal zero for the
     // synthetic file-name chunk; a document heading is never an internal discriminator.
-    public IReadOnlyList<IndexedPassage> GetPassages(long fileId)
+    public IReadOnlyList<IndexedPassage> GetPassages(long fileId) => ReadPassages(fileId, comparison: false);
+
+    internal IReadOnlyList<IndexedPassage> GetComparisonPassages(long fileId) => ReadPassages(fileId, comparison: true);
+
+    private IReadOnlyList<IndexedPassage> ReadPassages(long fileId, bool comparison)
     {
         EnsureSchema();
         var result = new List<IndexedPassage>();
@@ -1236,7 +1257,8 @@ VALUES($f,$o,$t,$h,$pg,$sh,$cr,$sl,$co,$e,$ek,$archive_path); SELECT last_insert
             using SqliteConnection c = Open();
             using SqliteCommand cmd = c.CreateCommand();
             cmd.CommandText = @"SELECT k.text,k.heading,k.page,k.sheet,k.cell_range,k.slide,k.char_offset,k.archive_member_path
-FROM kn_chunks k JOIN kn_searchable_files f ON f.id=k.file_id WHERE f.id=$f AND k.ord>0 ORDER BY k.ord;";
+FROM kn_chunks k JOIN kn_searchable_files f ON f.id=k.file_id WHERE f.id=$f AND k.ord>0"
+                + (comparison ? ComparisonTierClause : string.Empty) + " ORDER BY k.ord;";
             cmd.Parameters.AddWithValue("$f", fileId);
             using SqliteDataReader r = cmd.ExecuteReader();
             DocumentPosition? groupPos = null;

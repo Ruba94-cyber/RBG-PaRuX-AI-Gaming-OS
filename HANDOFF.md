@@ -1,3 +1,8 @@
+## 2026-12-14 — Indexed document revision evidence
+
+- Deterministic `/diff` counts and compares readable text or structured passages, not fallback filename, size, or modified-time records. Equal normalized indexed text no longer implies formatting-only changes; set comparisons also disclose the ordering and repetition limits. Metadata search and existing workspace pins retain their prior projection.
+- Linux: 15/15 focused managed cases with real SQLite, synthetic documents and exact scope/citation checks (12/15 on the baseline). Native Windows, Office integration and the full release suite: NOT RUN.
+
 ## 2026-12-14 — Coding-review Git record fixtures
 
 - The selected-range and published-finding tests now model newline-terminated Git diff records, including the terminal no-newline marker where appropriate. One focused test still requires an unterminated record to be rejected; a spaces-only query must not match a changed line with no spaces. No application code changed.
