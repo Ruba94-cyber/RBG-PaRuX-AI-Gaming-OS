@@ -258,7 +258,8 @@ internal sealed class CandidateRecommendationService
             Guid transaction = Guid.NewGuid();
             // The store invokes this proof guard both before Pending and against the durable
             // Pending proof at the final Active CAS. The same proof also supplies the exact load.
-            RecommendationTransitionChecks checks = PromoteChecks(automatic, candidateKey, managedFileName, reviewedPublisherPin);
+            RecommendationTransitionChecks checks = PromoteChecks(automatic, candidateKey, managedFileName, reviewedPublisherPin)
+                with { Cancellation = cancellationToken };
             using (IDisposable? licenseReadLease = await _proofs.CaptureLicenseEvidenceReadLeaseAsync(
                 candidateKey, managedFileName, proof.Challenger, cancellationToken).ConfigureAwait(false))
             {
@@ -270,12 +271,18 @@ internal sealed class CandidateRecommendationService
                 }
 
                 Crash("before_pending");
-                if (!_store.TryBeginPending(expectedGeneration, transaction, proof, admission, checks))
+                try
                 {
-                    string reason = !checks.HasCurrentAuthority() ? AutomaticAuthorityRequired
-                        : _proofs.CheckLicenseEvidence(candidateKey, managedFileName, proof.Challenger) ?? "intent_rejected";
-                    return Refuse(reason, expectedGeneration);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (!_store.TryBeginPending(expectedGeneration, transaction, proof, admission, checks))
+                    {
+                        string reason = !checks.HasCurrentAuthority() ? AutomaticAuthorityRequired
+                            : _proofs.CheckLicenseEvidence(candidateKey, managedFileName, proof.Challenger) ?? "intent_rejected";
+                        return Refuse(reason, expectedGeneration);
+                    }
                 }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                { return Refuse("cancelled_before_load", expectedGeneration); }
             }
             Crash("after_pending");
 
@@ -346,14 +353,21 @@ internal sealed class CandidateRecommendationService
             if (admission is null) return Refuse("live_winner_not_admissible", expectedGeneration);
 
             Guid transaction = Guid.NewGuid();
+            RecommendationTransitionChecks checks = RollbackChecks() with { Cancellation = cancellationToken };
             Crash("before_pending");
-            if (!_store.TryBeginRollback(expectedGeneration, transaction, admission, RollbackChecks()))
-                return Refuse("rollback_rejected", expectedGeneration);
+            try
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!_store.TryBeginRollback(expectedGeneration, transaction, admission, checks))
+                    return Refuse("rollback_rejected", expectedGeneration);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            { return Refuse("cancelled_before_load", expectedGeneration); }
             Crash("after_pending");
 
             return await RunLoadAndCommitAsync(writer, transaction, expectedGeneration + 1, target,
                 liveBefore: active.Challenger, target: target.Challenger,
-                targetPath: ManagedPath(target.Challenger), livePath, admission, RollbackChecks(), cancellationToken)
+                targetPath: ManagedPath(target.Challenger), livePath, admission, checks, cancellationToken)
                 .ConfigureAwait(false);
         }
         finally { _single.Release(); }
@@ -390,6 +404,7 @@ internal sealed class CandidateRecommendationService
             if (admission is null)
                 return await FailAsync(writer, transaction, pendingGeneration, liveBefore, liveBeforePath, "challenger_not_admissible");
             Crash("before_commit");
+            cancellationToken.ThrowIfCancellationRequested();
             if (!_store.TryCommitPending(pendingGeneration, transaction, admission, checks))
                 return await FailAsync(writer, transaction, pendingGeneration, liveBefore, liveBeforePath,
                     !checks.HasCurrentAuthority() ? AutomaticAuthorityRequired : "commit_rejected");

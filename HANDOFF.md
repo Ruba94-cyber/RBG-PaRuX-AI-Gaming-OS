@@ -1,3 +1,9 @@
+## 2026-12-14 - Fence durable model selection publication against cancellation
+
+- BIC-16: keep the original cancellation token through Pending, Active, rollback and withdrawal writes. A cancellation observed before the final file replacement cannot publish a winner or withdraw the previous one. Cleanup or recovery retains its separate token and scope. Cancellation after a completed replacement does not negate its result. No AUTO or authority change.
+- Actual compiled coordinator and recommendation store with temporary durable JSON and inert admission/runtime: six passed versus one of six before the change. No live model, VSTest execution, provider or native Windows was exercised.
+- Separate Linux .NET compile-only at exact `aff4aea` completed with zero errors and 512 warnings; it neither ran server tests nor replaces native acceptance.
+
 ## 2026-12-14 - Do not certify hidden output in external Chat token totals
 
 - BIC-11: a terminal provider report cannot certify the text reply's exact totals when it includes audio tokens the adapter did not emit or rejected prediction tokens outside the completion text. The exact known fields must be absent, null, or zero. Accepted predictions and valid relayed reasoning retain existing accounting; display text, routing and requests are unchanged.

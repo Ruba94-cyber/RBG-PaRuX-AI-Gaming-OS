@@ -24,6 +24,8 @@ internal sealed record RecommendationTransitionChecks(Func<TextLaunchDescriptor?
     Func<string, string, bool> LiveModelIsExact, Func<CandidateUtilityComparisonProof, bool> ProofSnapshotCurrent,
     Func<bool> NoManualPin, Func<bool>? AutomaticAuthorityCurrent = null)
 {
+    internal CancellationToken Cancellation { get; init; }
+
     internal bool HasCurrentAuthority() => AutomaticAuthorityCurrent?.Invoke() ?? true;
 
     /// <summary>The production wiring: live verified fence, exact live bytes, current policy/provenance/ledger
@@ -157,6 +159,7 @@ internal sealed class CandidateRecommendationStore : ICandidateRecommendationSto
         if (transactionId == Guid.Empty || !ValidProof(proof))
             throw new InvalidDataException("Recommendation intent lacks a valid, scoped proof.");
         ArgumentNullException.ThrowIfNull(checks);
+        checks.Cancellation.ThrowIfCancellationRequested();
         if (!AdmissionMatches(admission, proof, proof.Incumbent)) return false;
         return Transition(() =>
         {
@@ -176,7 +179,7 @@ internal sealed class CandidateRecommendationStore : ICandidateRecommendationSto
                 Pending = new CandidateRecommendationPending(transactionId, expectedGeneration,
                     proof, DateTime.UtcNow)
             };
-            SaveCore(next);
+            SaveCore(next, checks.Cancellation);
             return true;
         });
     }
@@ -188,6 +191,7 @@ internal sealed class CandidateRecommendationStore : ICandidateRecommendationSto
         CandidateLaunchAdmission admission, RecommendationTransitionChecks checks)
     {
         ArgumentNullException.ThrowIfNull(checks);
+        checks.Cancellation.ThrowIfCancellationRequested();
         return Transition(() =>
         {
             Document current = LoadCore();
@@ -207,7 +211,7 @@ internal sealed class CandidateRecommendationStore : ICandidateRecommendationSto
                     Generation = checked(current.Generation + 1),
                     Active = current.Previous with { PromotedUtc = DateTime.UtcNow },
                     Previous = null, Fallback = null, Pending = null
-                });
+                }, checks.Cancellation);
                 return true;
             }
             Document next = current with
@@ -221,7 +225,7 @@ internal sealed class CandidateRecommendationStore : ICandidateRecommendationSto
                     : null,
                 Pending = null
             };
-            SaveCore(next);
+            SaveCore(next, checks.Cancellation);
             return true;
         });
     }
@@ -238,6 +242,7 @@ internal sealed class CandidateRecommendationStore : ICandidateRecommendationSto
     {
         if (transactionId == Guid.Empty) throw new ArgumentException("A transaction id is required.", nameof(transactionId));
         ArgumentNullException.ThrowIfNull(checks);
+        checks.Cancellation.ThrowIfCancellationRequested();
         return Transition(() =>
         {
             Document current = LoadCore();
@@ -252,7 +257,7 @@ internal sealed class CandidateRecommendationStore : ICandidateRecommendationSto
             {
                 Generation = checked(current.Generation + 1),
                 Pending = new CandidateRecommendationPending(transactionId, expectedGeneration, target, DateTime.UtcNow)
-            });
+            }, checks.Cancellation);
             return true;
         });
     }
@@ -295,7 +300,8 @@ internal sealed class CandidateRecommendationStore : ICandidateRecommendationSto
                 if (readPolicyBlock() is { } reason) return Refuse(reason);
                 cancellationToken.ThrowIfCancellationRequested();
                 long generation = checked(current.Generation + 1);
-                SaveCore(current with { Generation = generation, Active = null, Previous = null, Fallback = null });
+                SaveCore(current with { Generation = generation, Active = null, Previous = null, Fallback = null },
+                    cancellationToken);
                 return new RecommendationTransitionResult(RecommendationTransitionResult.Committed,
                     "recommendation_withdrawn", generation);
             });
@@ -373,8 +379,9 @@ internal sealed class CandidateRecommendationStore : ICandidateRecommendationSto
         { throw new InvalidDataException("Recommendation document is malformed.", ex); }
     }
 
-    private void SaveCore(Document value)
+    private void SaveCore(Document value, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         Document signed = value with { DocumentSha256 = Digest(value) };
         if (!ValidDocument(signed))
             throw new InvalidDataException("Recommendation transition is invalid.");
@@ -395,6 +402,9 @@ internal sealed class CandidateRecommendationStore : ICandidateRecommendationSto
                 stream.Flush(flushToDisk: true);
             }
             _beforeReplace?.Invoke();
+            // The old authority remains intact up to this commit boundary.
+            // Abort/reconciliation deliberately do not inherit the cancelled request.
+            cancellationToken.ThrowIfCancellationRequested();
             File.Move(temporary, _path, overwrite: true);
         }
         finally
