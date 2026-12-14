@@ -577,7 +577,7 @@ public static class LocalAiPaths
     public static string? UncensoredVision => GetRoleOverride("uncensored") != null
         ? null : GetBundledVisionProjectorForModel("uncensored", UncensoredModel);
 
-    private const string StandardAssistantFileName = "Qwen3.5-4B-Q4_K_M.gguf";
+    internal const string StandardAssistantFileName = "Qwen3.5-4B-Q4_K_M.gguf";
     public static string SmallModel => ResolveAssistantModel(StandardAssistantFileName);
     // Media setup provisions this exact standard variant. A local portable role marker is not a media lane choice.
     internal static string StandardMediaAssistantModel => ResolveAssistantModel(StandardAssistantFileName, allowPortableRoleFallback: false);

@@ -827,11 +827,14 @@ public sealed class MediaSetupService
 
     private async Task DownloadAssistantAsync(MediaSetupStep step, CancellationToken ct)
     {
-        // The assistant is PaRuX's own pinned, permissively licensed (Apache-2.0) choice; the download service still
-        // requires the exact commit it will fetch, so the plan is read first and its revision is the one passed on.
-        ModelDownloadPlan plan = await _downloads.PlanModelDownloadAsync(step.RepoId!, "Q4_K_M", ct);
+        // The runtime only looks for the standard assistant leaf. A quantization
+        // alone can match a different file or become ambiguous when the repo grows.
+        string setName = Path.GetFileNameWithoutExtension(LocalAiPaths.StandardAssistantFileName);
+        ModelDownloadPlan plan = await _downloads.PlanModelDownloadAsync(step.RepoId!, "Q4_K_M", ct,
+            setName: setName, partCount: 1);
         IReadOnlyList<ModelDownloadStatus> jobs = await _downloads.StartModelDownloadPlanAsync(
-            step.RepoId!, "Q4_K_M", null, ct, expectedRevision: plan.Revision);
+            step.RepoId!, "Q4_K_M", null, ct, setName: setName, expectedRevision: plan.Revision,
+            directory: plan.Directory, partCount: 1);
         // The plan start may reuse jobs admitted by another caller. This setup may stop
         // observing those jobs, but does not own their transfer lifecycle.
         await WaitForDownloadsAsync(step, jobs.Select(j => j.Id).ToList(), ct, ownsJobs: false);

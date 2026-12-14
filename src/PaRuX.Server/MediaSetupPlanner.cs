@@ -281,7 +281,7 @@ internal static class MediaSetupPlanner
                 ? new(AssistantStepId, "Prompt assistant model", MediaSetupStepState.Done, 0, "Installed.", License: AssistantLicense)
                 : new(AssistantStepId, "Prompt assistant model", MediaSetupStepState.Pending, AssistantApproxBytes,
                     "A small local text model (Qwen3.5-4B Q4_K_M) that prepares prompts for the image engine.",
-                    "Qwen3.5-4B-Q4_K_M.gguf", "unsloth/Qwen3.5-4B-GGUF", License: AssistantLicense),
+                    LocalAiPaths.StandardAssistantFileName, "unsloth/Qwen3.5-4B-GGUF", License: AssistantLicense),
             checkpoint
         };
         if (requireCurrentDiscovery && !facts.ComfyInstalled)

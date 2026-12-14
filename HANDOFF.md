@@ -1,3 +1,9 @@
+## 2026-12-14 — Plan the exact Standard prompt-assistant file the runtime expects
+
+- Guided media shares the shipped Standard assistant leaf with the runtime and requests that exact single-part GGUF rather than picking by quantization alone. Missing/split and competing exact stems fail before the existing transfer; the selected directory and immutable reviewed revision are retained at replan. No new provider, catalog, request, ownership, or activation change. Licenses, download hashes and existing independent projector eligibility stay. Production planner and source-linked managed replan passed 14/14 versus 9/14 exact parent; scoped own-source review approved. Live publisher/runtime, download, install and Windows remain NOT RUN.
+
+- Exact combined managed regression on the admitted source snapshot: 225 passed, 0 failed, 0 skipped across selected setup, video range and active-plan contracts. No live setup or runtime.
+
 ## 2026-12-14 — Admit Ollama top-k sampling on the existing managed local route
 
 - BIC-05: supported native Chat and Generate options now include a nonnegative Int32 top_k, forwarded once unchanged through the existing managed route in both buffered and streamed requests. Zero stays explicit; null or omission leaves the model default; malformed, negative and out-of-range values are rejected before dispatch. No alternative route, provider capability, or authorization change. Upstream protocol references: Ollama API Options and the llama.cpp server sampling documentation. Production translator xUnit 36/36 versus 24/36 expanded exact parent; actual endpoint handler with inert upstream passed 20/20 versus 0/20 exact original. Independent review approved. Native runtime, real sampling and live SDK remain NOT RUN.
