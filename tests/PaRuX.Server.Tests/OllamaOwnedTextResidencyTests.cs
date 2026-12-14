@@ -79,4 +79,47 @@ public sealed class OllamaOwnedTextResidencyTests
             + new string('x', OllamaOwnedTextResidency.MaximumPropsBytes) + "\"}"));
         Assert.False(await OllamaOwnedTextResidency.ReadAwakePropsAsync(oversized, path, CancellationToken.None));
     }
+    [Theory]
+    [InlineData("timely", true, 1)]
+    [InlineData("expired-before-read", false, 0)]
+    [InlineData("expired-during-read", false, 1)]
+    public async Task Only_a_timely_status_result_can_attest_residency(string scenario, bool expected, int expectedReads)
+    {
+        using var caller = new CancellationTokenSource();
+        using var timeout = new CancellationTokenSource();
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(caller.Token, timeout.Token);
+        if (scenario == "expired-before-read") timeout.Cancel();
+        int reads = 0;
+        bool result = await OllamaOwnedTextResidency.ReadWithinStatusDeadlineAsync(
+            async token =>
+            {
+                Assert.Equal(deadline.Token, token);
+                reads++;
+                await Task.Yield();
+                if (scenario == "expired-during-read") timeout.Cancel();
+                return true; // An observation that ignored cancellation.
+            }, false, caller.Token, deadline.Token);
+        Assert.Equal(expected, result);
+        Assert.Equal(expectedReads, reads);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Original_caller_cancellation_is_propagated_even_when_the_reader_reports_success(bool timeoutAlso)
+    {
+        using var caller = new CancellationTokenSource();
+        using var timeout = new CancellationTokenSource();
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(caller.Token, timeout.Token);
+        var failure = await Assert.ThrowsAsync<OperationCanceledException>(() =>
+            OllamaOwnedTextResidency.ReadWithinStatusDeadlineAsync(
+                async _ =>
+                {
+                    await Task.Yield();
+                    if (timeoutAlso) timeout.Cancel();
+                    caller.Cancel();
+                    return true;
+                }, false, caller.Token, deadline.Token));
+        Assert.Equal(caller.Token, failure.CancellationToken);
+    }
 }

@@ -1,3 +1,9 @@
+## 2026-12-14 - Do not attest Ollama residency from an expired status read
+
+- BIC-05: supported passive status probes check the same linked observation deadline after headers, stream acquisition and full parsing. A late successful observation cannot confirm residency. Caller cancellation still terminates the operation, and no replacement probe or model wake is added.
+- Actual compiled read path through inert handler and in-memory inputs: 48 passed, including 43 comparable versus 40 before the change. No socket, provider, SDK, model process, native Windows or TestHost was exercised.
+- Separate current Linux .NET compile-only at exact `c0ab4d9` succeeded with zero errors and 512 warnings; no test execution or native validation.
+
 ## 2026-12-14 - Compare RAG embedding providers only on valid measured queries
 
 - BIC-08: a partial reference corpus cannot create a benchmark against the challenger. Both comparison lanes require one valid vector for each labeled query; a failed inference is not zero recall. Partial challenger diagnostics remain available without promotion authority.

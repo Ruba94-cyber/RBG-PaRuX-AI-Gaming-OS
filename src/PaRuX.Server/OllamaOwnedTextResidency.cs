@@ -57,17 +57,33 @@ internal static class OllamaOwnedTextResidency
             connectedPeerCheck: ManagedListenerOwnership.IsConnectedPeerStrictlyOwnedBy)));
         try
         {
-            using HttpResponseMessage response = await client.GetAsync(
-                "http://127.0.0.1:" + port.ToString(System.Globalization.CultureInfo.InvariantCulture) + route,
-                HttpCompletionOption.ResponseHeadersRead, budget.Token).ConfigureAwait(false);
-            if (!response.IsSuccessStatusCode || response.Content.Headers.ContentLength > MaximumPropsBytes)
-                return unavailable;
-            using Stream content = await response.Content.ReadAsStreamAsync(budget.Token).ConfigureAwait(false);
-            return await read(content, budget.Token).ConfigureAwait(false);
+            return await ReadWithinStatusDeadlineAsync(async deadline =>
+            {
+                using HttpResponseMessage response = await client.GetAsync(
+                    "http://127.0.0.1:" + port.ToString(System.Globalization.CultureInfo.InvariantCulture) + route,
+                    HttpCompletionOption.ResponseHeadersRead, deadline).ConfigureAwait(false);
+                deadline.ThrowIfCancellationRequested();
+                if (!response.IsSuccessStatusCode || response.Content.Headers.ContentLength > MaximumPropsBytes)
+                    return unavailable;
+                using Stream content = await response.Content.ReadAsStreamAsync(deadline).ConfigureAwait(false);
+                deadline.ThrowIfCancellationRequested();
+                return await read(content, deadline).ConfigureAwait(false);
+            }, unavailable, ct, budget.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception ex) when (ex is OperationCanceledException or HttpRequestException or IOException
             or JsonException or PeerAttestationException) { return unavailable; }
+    }
+
+    /// <summary>A cooperative timeout cannot turn a late status read into current residency evidence.</summary>
+    internal static async Task<T> ReadWithinStatusDeadlineAsync<T>(Func<CancellationToken, Task<T>> observe,
+        T unavailable, CancellationToken caller, CancellationToken deadline)
+    {
+        caller.ThrowIfCancellationRequested();
+        if (deadline.IsCancellationRequested) return unavailable;
+        T result = await observe(deadline).ConfigureAwait(false);
+        caller.ThrowIfCancellationRequested();
+        return deadline.IsCancellationRequested ? unavailable : result;
     }
 
     internal static async Task<bool> ReadAwakePropsAsync(Stream content, string expectedModelPath, CancellationToken ct)
