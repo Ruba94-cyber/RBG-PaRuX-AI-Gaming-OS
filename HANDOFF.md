@@ -1,3 +1,8 @@
+## 2026-12-14 — Exact model evidence in the competitive matrix
+
+- The candidate and reference responses now require the exact requested model ID in the selected completion, valid terminal, or matched usage evidence. Missing or contradictory model evidence retains diagnostic timings but cannot drive a winner. The report identifies the evidence status without exposing another model ID; the test does not establish physical weight equivalence.
+- Linux: 81/81 offline PowerShell AST and inert stream/cell cases, versus 74/81 on the baseline. Live provider benchmarks, equivalent local weights, native hardware, and claims of competitive superiority: NOT RUN.
+
 ## 2026-12-14 — Honest recent Corporate audit times
 
 - Recent owner audit rows show an explicit localized unavailable label for unset or non-UTC timestamps. Actual UTC observations still display in the local time zone, and access, audit history, chain verification, and permissions do not change.

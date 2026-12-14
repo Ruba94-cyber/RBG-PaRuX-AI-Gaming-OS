@@ -27,8 +27,17 @@ if (-not ('PaRuXVisibleFrameClock' -as [type])) {
 }
 
 $clockChecks = 0
+$clockFailures = 0
+function New-ModelClock([string]$model = 'fixture') {
+    $clockType = [PaRuXVisibleFrameClock]
+    # Test-only compatibility for differential runs against the pre-binding code.
+    if ($null -eq $clockType.GetConstructor([type[]]@([string]))) {
+        return [Activator]::CreateInstance($clockType)
+    }
+    return [Activator]::CreateInstance($clockType, [object[]]@($model))
+}
 function Check-Clock($case, [string[]]$lines, [long]$first, [long]$last, [bool]$complete) {
-    $clock = [PaRuXVisibleFrameClock]::new()
+    $clock = New-ModelClock
     $tick = 0
     foreach ($line in $lines) { $clock.ObserveLine($line, ++$tick) }
     if ($clock.FirstTicks -ne $first -or $clock.LastTicks -ne $last -or $clock.Complete -ne $complete) {
@@ -69,9 +78,12 @@ if (-not $text.Contains('visibleFrames.ObserveLine(line, watch.ElapsedTicks)') -
 $clockChecks++
 
 function Check-Proof($case, [string[]]$lines, [bool]$qualified) {
-    $clock = [PaRuXVisibleFrameClock]::new()
+    $clock = New-ModelClock
     $tick = 0
-    foreach ($line in $lines) { $clock.ObserveLine($line, ++$tick) }
+    foreach ($line in $lines) {
+        if ($line -ceq $one) { $line = $line.Replace('{"choices"', '{"model":"fixture","choices"') }
+        $clock.ObserveLine($line, ++$tick)
+    }
     if ($clock.CanCertifyWinner -ne $qualified) { throw "$case failed: $($clock.CanCertifyWinner)" }
     if ($qualified -and ($clock.PromptTokens -ne 40 -or $clock.CompletionTokens -ne 3 -or $clock.FinishReason -cne 'stop')) {
         throw "$case did not have the exact expected counts and finish."
@@ -95,6 +107,7 @@ Check-Proof 'successful same response with alternate provider model midstream' @
     ($one.Replace('{"choices"', '{"model":"fixture","choices"')),'',
     ($two.Replace('{"choices"', '{"model":"other","choices"')),'',$finish,'',$usage,'') $false
 $withId = @($one,$two,$finish,$usage | ForEach-Object { $_.Replace('{"choices"', '{"id":"fixture","choices"') })
+$withId[0] = $withId[0].Replace('{"id"', '{"model":"fixture","id"')
 Check-Proof 'optional same completion ID' @($withId[0],'',$withId[1],'',$withId[2],'',$withId[3],'') $true
 Check-Proof 'usage only tied to a foreign completion ID' @(
     $withId[0],'',$withId[1],'',$withId[2],'',($withId[3].Replace('fixture','foreign')),'') $false
@@ -105,6 +118,30 @@ Check-Proof 'nested hidden reasoning tokens are not comparable visible work' ($h
     ($usage.Replace('"total_tokens":43','"total_tokens":43,"completion_tokens_details":{"reasoning_tokens":1}')),'')) $false
 Check-Proof 'finish and usage can share one exact standard terminal choice' ($head + @(
     'data: {"choices":[{"finish_reason":"stop"}],"usage":{"prompt_tokens":40,"completion_tokens":3,"total_tokens":43}}','')) $true
+
+function Check-ModelProof($case, [string[]]$lines, [bool]$qualified, [string]$expected = 'fixture') {
+    $clock = New-ModelClock $expected
+    $tick = 0
+    foreach ($line in $lines) { $clock.ObserveLine($line, ++$tick) }
+    if ($clock.CanCertifyWinner -ne $qualified) {
+        Write-Host "FAIL ${case}: model proof was $($clock.CanCertifyWinner)"
+        $script:clockFailures++
+    } else {
+        $script:clockChecks++
+    }
+}
+$matchFirst = $one.Replace('{"choices"', '{"model":"fixture","choices"')
+$foreignFirst = $one.Replace('{"choices"', '{"model":"different","choices"')
+$aliasedModel = $one.Replace('{"choices"', '{"Model":"fixture","choices"')
+Check-ModelProof 'exact requested model on selected answer' (@($matchFirst,'',$two,'') + $terminal) $true
+Check-ModelProof 'requested model on the exact verified usage receipt' ($head + @($finish,'',($usage.Replace('{"choices"', '{"model":"fixture","choices"')),'')) $true
+Check-ModelProof 'valid typed timing without a reported model cannot win' ($head + $terminal) $false
+Check-ModelProof 'consistently different provider model cannot win' (@($foreignFirst,'',$two,'') + $terminal) $false
+Check-ModelProof 'different case is a different model ID' (@($matchFirst,'',$two,'') + $terminal) $false 'Fixture'
+Check-ModelProof 'matching model in metadata alone is not a model attestation' (@('data: {"model":"fixture"}','') + $head + $terminal) $false
+Check-ModelProof 'matching role-only model packet is not a model attestation' (@('data: {"model":"fixture","choices":[{"delta":{"role":"assistant"}}]}','') + $head + $terminal) $false
+Check-ModelProof 'model field alias cannot certify the evidence' (@($aliasedModel,'',$two,'') + $terminal) $false
+Check-ModelProof 'incompatible usage model invalidates otherwise exact evidence' (@($matchFirst,'',$two,'',$finish,'',($usage.Replace('{"choices"', '{"model":"different","choices"')),'')) $false
 
 $start = $text.IndexOf('$cells=New-Object', [StringComparison]::Ordinal)
 $end = $text.IndexOf('# The per-request rows are the evidence', $start, [StringComparison]::Ordinal)
@@ -119,6 +156,7 @@ function Row($stack, $run, $slot, $parallel) {
     $batchRate = if ($better) { 30.0 } else { 28.0 }
     [pscustomobject]@{
         stack = $stack; run = $run; requestIndex = $slot; contextTargetTokens = 8192; concurrency = $parallel
+        model = if ($better) { 'parux-fixture' } else { 'competitor-fixture' }; responseModelEvidence = 'matched'
         success = $true; comparable = $true; promptTokens = 8192; completionTokens = 100
         tokenSource = 'openai-usage'; ttftMs = $first; lastVisibleMs = $last; endToEndMs = $last + 20
         decodeTokensPerSecond = $decode; aggregateBatchTokensPerSecond = $batchRate
@@ -136,9 +174,10 @@ function Cohort([int]$runs = 2, [int]$parallel = 2) {
     }
 }
 
-$failed = 0; $passed = $clockChecks
+$failed = $clockFailures; $passed = $clockChecks
 function Check($case, $all, $wantWin, $wantInconclusive, $RunsPerCell = 2, $parallel = 2) {
     $ContextTargets = @(8192); $Concurrency = @($parallel)
+    $PaRuXModel = 'parux-fixture'; $CompetitorModel = 'competitor-fixture'
     try {
         $summary = @(& $build)
         if ($summary.Count -ne 1 -or $summary[0].paRuXWin -ne $wantWin -or $summary[0].inconclusive -ne $wantInconclusive) {
@@ -201,6 +240,10 @@ foreach ($i in 1,5) { $rows[$i].winnerDecodeTps = [Math]::Round(100000.0 / ($row
 foreach ($i in 0,1,4,5) { $rows[$i].winnerBatchTps = [Math]::Round(201000.0 / $rows[$i].winnerBatchMs, 3) }
 Check 'different workloads between rounds allowed when respective slots match' $rows $true $false
 
+$rows = @(Cohort); $rows[5].responseModelEvidence = 'missing'
+Check 'typed timing without an exact response model cannot certify a mandatory cell' $rows $false $true
+$rows = @(Cohort); $rows[5].model = 'parux-fixture'
+Check 'a response from a different configured slot model cannot certify the cell' $rows $false $true
 $rows = @(Cohort); $rows[5].winnerComparable = $false
 Check 'ambiguous dispatch cannot qualify despite finite timing diagnostics' $rows $false $true
 $rows = @(Cohort); $rows[5].lastVisibleMs = $rows[5].winnerTtftMs
@@ -238,7 +281,8 @@ function Project-Batch([bool]$secondProof) {
             Success=$true; Comparable=$true; Error=''; InconclusiveReason=''; FinishReason='stop'
             ReasoningObserved=$false; ReasoningTokens=0; OutputCharacters=10; TtftMs=400
             LastVisibleMs=3000; EndToEndMs=4000; WinnerFirstVisibleMs=1000
-            VisibleTimingComplete=$proof; WinnerFinishReason='stop'; WinnerPromptTokens=40; WinnerCompletionTokens=3
+            VisibleTimingComplete=$proof; ResponseModelEvidence=if ($proof) { 'matched' } else { 'missing' }
+            WinnerFinishReason='stop'; WinnerPromptTokens=40; WinnerCompletionTokens=3
             PromptTokens=45; CompletionTokens=50; TokenSource='openai-usage'
         }
     })

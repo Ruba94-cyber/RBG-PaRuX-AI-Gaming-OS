@@ -22,10 +22,11 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
-# Pure external HTTP benchmark. No competitor implementation is loaded by PaRuX. The same exact
-# request body bytes are sent to both OpenAI-compatible endpoints. A completed HTTP response is not
+# External HTTP benchmark. PaRuX does not load competitor code. The OpenAI-compatible endpoints
+# receive the same prompt and sampling settings with their respective model IDs. A completed HTTP response is not
 # automatically comparable: winner metrics require visible output, a non-length finish reason,
-# exact OpenAI usage and no hidden-reasoning ambiguity. Missing evidence is INCONCLUSIVE, never
+# exact OpenAI usage, attestation of the requested model ID in the same response,
+# and no hidden-reasoning ambiguity. Missing evidence is INCONCLUSIVE, never
 # estimated as characters/4 and never allowed to promote a winner.
 if (-not ('PaRuXCompetitiveHttpBench' -as [type])) {
     # Reference the assemblies that actually back the using directives below, resolved from the
@@ -69,6 +70,7 @@ public sealed class PaRuXBenchResult
     public double TtftMs { get; set; }
     public double LastVisibleMs { get; set; }
     public bool VisibleTimingComplete { get; set; }
+    public string ResponseModelEvidence { get; set; }
     public double WinnerFirstVisibleMs { get; set; }
     public int WinnerPromptTokens { get; set; }
     public int WinnerCompletionTokens { get; set; }
@@ -97,10 +99,16 @@ internal sealed class PaRuXVisibleFrameClock
     private string replyId;
     private string usageId;
     private string observedModel;
+    private readonly string expectedModel;
+    private bool matchedModelEvidence;
+    private bool modelConflict;
+    public PaRuXVisibleFrameClock(string expectedModel) { this.expectedModel = expectedModel; }
+    public string ModelEvidence => modelConflict ? "mismatch"
+        : matchedModelEvidence ? "matched" : "missing";
     public int PromptTokens { get; private set; }
     public int CompletionTokens { get; private set; }
     public string FinishReason => finished ? "stop" : null;
-    public bool CanCertifyWinner => Complete && finished && reportedUsage &&
+    public bool CanCertifyWinner => Complete && finished && reportedUsage && ModelEvidence == "matched" &&
         ((replyId == null && usageId == null) || (!replyWithoutId && replyId != null && replyId == usageId));
     public long FirstTicks { get; private set; } = -1;
     public long LastTicks { get; private set; } = -1;
@@ -183,6 +191,7 @@ internal sealed class PaRuXVisibleFrameClock
                 {
                     if (finish.ValueKind != JsonValueKind.String || finish.GetString() != "stop") return Unconfirm();
                     finished = true;
+                    AttestModel(model);
                 }
                 if (!Absent(usage)) CertifyUsage(usage, id, model);
                 if (Absent(delta)) return false;
@@ -202,7 +211,9 @@ internal sealed class PaRuXVisibleFrameClock
                 }
                 if (content.ValueKind == JsonValueKind.Undefined || content.ValueKind == JsonValueKind.Null) return false;
                 if (content.ValueKind != JsonValueKind.String) return Unconfirm();
-                return !string.IsNullOrEmpty(content.GetString());
+                if (string.IsNullOrEmpty(content.GetString())) return false;
+                AttestModel(model);
+                return true;
             }
         }
         catch (Exception ex) when (ex is JsonException || ex is InvalidOperationException)
@@ -223,6 +234,7 @@ internal sealed class PaRuXVisibleFrameClock
             return Unconfirm();
 
         reportedUsage = true;
+        AttestModel(model);
         PromptTokens = prompt;
         CompletionTokens = completion;
         return false; // Usage is never visible text.
@@ -245,7 +257,12 @@ internal sealed class PaRuXVisibleFrameClock
         if (model.ValueKind != JsonValueKind.Undefined)
         {
             string modelId = ReadIdentity(model);
-            if (modelId == null || (observedModel != null && observedModel != modelId)) return false;
+            if (modelId == null || (observedModel != null && observedModel != modelId))
+            {
+                modelConflict = true;
+                return false;
+            }
+            if (modelId != expectedModel) modelConflict = true;
             observedModel = modelId;
         }
         if (id.ValueKind == JsonValueKind.Undefined)
@@ -262,6 +279,15 @@ internal sealed class PaRuXVisibleFrameClock
             replyId = completionId;
         }
         return true;
+    }
+
+    // A matching model name in unrelated metadata or role-only scaffolding
+    // cannot stand in for the selected answer or its validated usage.
+    private void AttestModel(JsonElement model)
+    {
+        if (model.ValueKind == JsonValueKind.String && !modelConflict
+            && string.Equals(model.GetString(), expectedModel, StringComparison.Ordinal))
+            matchedModelEvidence = true;
     }
 
     private static string ReadIdentity(JsonElement member)
@@ -306,7 +332,7 @@ public static class PaRuXCompetitiveHttpBench
     private static readonly Regex ReasoningContent = new Regex("\\\"(?:reasoning_content|reasoning|thinking)\\\"\\s*:\\s*\\\"((?:\\\\.|[^\\\"])*)\\\"", RegexOptions.Compiled);
     private static readonly Regex FinishReason = new Regex("\\\"finish_reason\\\"\\s*:\\s*\\\"([^\\\"]+)\\\"", RegexOptions.Compiled);
 
-    public static PaRuXBenchResult[] RunMany(string endpoint, string authHeader, string token, string body, int concurrency, int timeoutSeconds, int requestedPromptTokens)
+    public static PaRuXBenchResult[] RunMany(string endpoint, string authHeader, string token, string body, int concurrency, int timeoutSeconds, int requestedPromptTokens, string expectedModel)
     {
         using (var client = new HttpClient())
         {
@@ -320,21 +346,22 @@ public static class PaRuXCompetitiveHttpBench
             }
             client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
             Task<PaRuXBenchResult>[] tasks = Enumerable.Range(0, concurrency)
-                .Select(_ => RunOne(client, endpoint, body, timeoutSeconds, requestedPromptTokens)).ToArray();
+                .Select(_ => RunOne(client, endpoint, body, timeoutSeconds, requestedPromptTokens, expectedModel)).ToArray();
             return Task.WhenAll(tasks).GetAwaiter().GetResult();
         }
     }
 
-    private static async Task<PaRuXBenchResult> RunOne(HttpClient client, string endpoint, string body, int timeoutSeconds, int requestedPromptTokens)
+    private static async Task<PaRuXBenchResult> RunOne(HttpClient client, string endpoint, string body, int timeoutSeconds, int requestedPromptTokens, string expectedModel)
     {
         var result = new PaRuXBenchResult {
             PromptTokens = 0,
             CompletionTokens = 0,
             ReasoningTokens = 0,
             TokenSource = "unavailable",
+            ResponseModelEvidence = "missing",
             InconclusiveReason = "request did not complete"
         };
-        var visibleFrames = new PaRuXVisibleFrameClock();
+        var visibleFrames = new PaRuXVisibleFrameClock(expectedModel);
         long rawFirstVisibleTicks = -1;
         var watch = Stopwatch.StartNew();
         var raw = new StringBuilder();
@@ -403,6 +430,7 @@ public static class PaRuXCompetitiveHttpBench
                     ? 1000.0 * visibleFrames.LastTicks / Stopwatch.Frequency
                     : 0;
                 result.VisibleTimingComplete = visibleFrames.CanCertifyWinner;
+                result.ResponseModelEvidence = visibleFrames.ModelEvidence;
                 if (result.VisibleTimingComplete)
                 {
                     result.WinnerPromptTokens = visibleFrames.PromptTokens;
@@ -540,11 +568,11 @@ function Invoke-StackMatrix([string]$name,[string]$endpoint,[string]$authHeader,
         foreach ($c in $Concurrency) {
             Write-Host ("{0}: context≈{1:N0}, concurrency={2}" -f $name,$context,$c)
             for ($warm=0; $warm -lt $WarmupRuns; $warm++) {
-                [void][PaRuXCompetitiveHttpBench]::RunMany($endpoint,$authHeader,$token,$body,$c,$TimeoutSeconds,$context)
+                [void][PaRuXCompetitiveHttpBench]::RunMany($endpoint,$authHeader,$token,$body,$c,$TimeoutSeconds,$context,$model)
             }
             for ($run=1; $run -le $RunsPerCell; $run++) {
                 $batchWatch=[Diagnostics.Stopwatch]::StartNew()
-                $results=[PaRuXCompetitiveHttpBench]::RunMany($endpoint,$authHeader,$token,$body,$c,$TimeoutSeconds,$context)
+                $results=[PaRuXCompetitiveHttpBench]::RunMany($endpoint,$authHeader,$token,$body,$c,$TimeoutSeconds,$context,$model)
                 $batchWatch.Stop()
                 # Keep the independent whole-request batch diagnostic even when
                 # a response provides no usable visible-decode span.
@@ -591,6 +619,7 @@ function Invoke-StackMatrix([string]$name,[string]$endpoint,[string]$authHeader,
                         outputCharacters=$r.OutputCharacters; ttftMs=if($r.TtftMs -gt 0){$r.TtftMs}else{$null};
                         lastVisibleMs=if($r.LastVisibleMs -gt 0){$r.LastVisibleMs}else{$null};
                         winnerComparable=$null -ne $winnerDecode -and $null -ne $winnerBatchTps;
+                        responseModelEvidence=$r.ResponseModelEvidence;
                         winnerFinishReason=$r.WinnerFinishReason; winnerTtftMs=$r.WinnerFirstVisibleMs;
                         winnerPromptTokens=$r.WinnerPromptTokens; winnerCompletionTokens=$r.WinnerCompletionTokens;
                         winnerDecodeTps=Round3 $winnerDecode; winnerBatchMs=$winnerBatchMs; winnerBatchTps=Round3 $winnerBatchTps;
@@ -610,7 +639,7 @@ function Invoke-StackMatrix([string]$name,[string]$endpoint,[string]$authHeader,
                             success=$false; comparable=$false; error=[string]$_.Exception.Message;
                             inconclusiveReason='row-construction-failed'; finishReason=''; reasoningObserved=$false;
                             reasoningTokens=$null; outputCharacters=$null; ttftMs=$null; lastVisibleMs=$null; endToEndMs=$null;
-                            winnerComparable=$false; winnerFinishReason=$null; winnerTtftMs=$null;
+                            winnerComparable=$false; responseModelEvidence='missing'; winnerFinishReason=$null; winnerTtftMs=$null;
                             winnerPromptTokens=$null; winnerCompletionTokens=$null;
                             winnerDecodeTps=$null; winnerBatchMs=$null; winnerBatchTps=$null;
                             promptTokens=$null; completionTokens=$null; tokenSource='';
@@ -664,19 +693,20 @@ function Test-PositiveFiniteMetric($value) {
         -not [double]::IsInfinity([double]$value)
 }
 
-function Test-PairedCellEvidence($left, $right, [int]$runs, [int]$parallel) {
+function Test-PairedCellEvidence($left, $right, [int]$runs, [int]$parallel,
+    [string]$leftModel, [string]$rightModel) {
     if ($runs -le 0 -or $parallel -le 0) { return $false }
     $expected = [long]$runs * $parallel
     if ($left.Count -ne $expected -or $right.Count -ne $expected) { return $false }
     $slots = @{}
     foreach ($row in $left) {
-        if (-not (Test-ComparableCellRow $row $runs $parallel)) { return $false }
+        if (-not (Test-ComparableCellRow $row $runs $parallel $leftModel)) { return $false }
         $slot = '{0}/{1}' -f $row.run,$row.requestIndex
         if ($slots.ContainsKey($slot)) { return $false }
         $slots.Add($slot, $row)
     }
     foreach ($row in $right) {
-        if (-not (Test-ComparableCellRow $row $runs $parallel)) { return $false }
+        if (-not (Test-ComparableCellRow $row $runs $parallel $rightModel)) { return $false }
         $slot = '{0}/{1}' -f $row.run,$row.requestIndex
         if (-not $slots.ContainsKey($slot)) { return $false }
         $matched = $slots[$slot]
@@ -702,9 +732,10 @@ function Test-WinnerBatches($rows) {
     return $true
 }
 
-function Test-ComparableCellRow($row, [int]$runs, [int]$parallel) {
+function Test-ComparableCellRow($row, [int]$runs, [int]$parallel, [string]$expectedModel) {
     $observedDecode = Get-ObservedVisibleDecodeTps $row.winnerTtftMs $row.lastVisibleMs $row.endToEndMs $row.winnerCompletionTokens
     return $row.success -and $row.winnerComparable -and $row.winnerFinishReason -ceq 'stop' -and
+        $row.responseModelEvidence -ceq 'matched' -and $row.model -ceq $expectedModel -and
         $row.run -ge 1 -and $row.run -le $runs -and
         $row.requestIndex -ge 1 -and $row.requestIndex -le $parallel -and
         $row.winnerPromptTokens -gt 0 -and $row.winnerCompletionTokens -gt 1 -and
@@ -738,7 +769,7 @@ foreach($context in $ContextTargets){
             }
         }
         $p=$stats['PaRuX'];$x=$stats['Competitor']
-        $paired = Test-PairedCellEvidence $samples['PaRuX'] $samples['Competitor'] $RunsPerCell $c
+        $paired = Test-PairedCellEvidence $samples['PaRuX'] $samples['Competitor'] $RunsPerCell $c $PaRuXModel $CompetitorModel
         $inconclusive = -not $paired
         $win=$paired -and
             $p.p50DecodeTps -ge $x.p50DecodeTps -and $p.p50TtftMs -le $x.p50TtftMs -and
@@ -757,14 +788,14 @@ Write-Host "Per-request evidence: $rawCsv"
 $losses=@($cells|Where-Object{-not $_.paRuXWin})
 $inconclusive=@($cells|Where-Object{$_.inconclusive})
 $summary=[pscustomobject]@{
-    schemaVersion=5; benchmark='external-openai-compatible-same-hardware-v5';
+    schemaVersion=6; benchmark='external-openai-compatible-same-hardware-v6';
     startedUtc=$started.ToString('o');completedUtc=[DateTime]::UtcNow.ToString('o');
     fairness=[pscustomobject]@{
         samePromptBytes=$true;sequentialStacks=$true;manualGpuResidencyHandoff=$PauseBetweenStacks;
         contextTargets=$ContextTargets;concurrency=$Concurrency;maxOutputTokens=$MaxOutputTokens;
         runsPerCell=$RunsPerCell;warmupRuns=$WarmupRuns;
         paRuXAuthHeader=$PaRuXAuthHeader;competitorAuthHeader=$CompetitorAuthHeader;
-        note='Before publication verify same physical GPU/driver and equivalent model weights/quantization/quality. Effective prompt tok/s is client-observed exact prompt usage divided by visible TTFT, not a server-kernel-only timing. Empty output, missing usage, hidden reasoning and finish_reason=length are inconclusive. A win requires every scheduled slot on both stacks, matching prompted and completed token counts from one exact standard-dispatched usage object after a standard stop, and positive finite latency and throughput evidence. Legacy regex rows diagnose the transport only and never award a win. Decode is a client-side proxy using reported completion tokens and a strictly positive first-to-last visible frame interval, not server kernel or per-token timing. An EOF or usage trailer is not a visible frame.'
+        note='Before publication verify same physical GPU/driver and equivalent model weights/quantization/quality. Effective prompt tok/s is client-observed exact prompt usage divided by visible TTFT, not a server-kernel-only timing. Empty output, missing usage, hidden reasoning and finish_reason=length are inconclusive. A win requires every scheduled slot on both stacks, the exact requested API model ID reported in evidence from its response, matching prompted and completed token counts from one exact standard-dispatched usage object on or after a standard stop, and positive finite latency and throughput evidence. Legacy regex rows diagnose the transport only and never award a win. Decode is a client-side proxy using reported completion tokens and a strictly positive first-to-last visible frame interval, not server kernel or per-token timing. An EOF or usage trailer is not a visible frame.'
     };
     mandatoryCells=$cells.Count;paRuXWins=@($cells|Where-Object{$_.paRuXWin}).Count;paRuXLosses=$losses.Count;
     inconclusiveCells=$inconclusive.Count;
