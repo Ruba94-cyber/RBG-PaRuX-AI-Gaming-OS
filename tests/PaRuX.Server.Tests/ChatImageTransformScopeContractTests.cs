@@ -16,7 +16,7 @@ public sealed class ChatImageTransformScopeContractTests
         Assert.Contains("bool acceptedGrayscale = grayscale.IsChecked == true;", source);
         Assert.Contains("!acceptedGeometry && !acceptedGrayscale", source);
         Assert.Contains("acceptedTurns, ct, acceptedMirror, acceptedVerticalMirror, acceptedGrayscale", source);
-        Assert.Contains("acceptedGeometry && (acceptedMirror || acceptedVerticalMirror), acceptedGrayscale, ct) && StillAllowed()", source);
+        Assert.Contains("acceptedGeometry && (acceptedMirror || acceptedVerticalMirror), acceptedGrayscale, acceptedBrightness, ct) && StillAllowed()", source);
         Assert.Contains("session.ConversationChanged += Revoke;", source);
         Assert.Contains("view.Unloaded += OnUnloaded;", source);
         Assert.Contains("_gaming.StateChanged += OnGamingChanged;", source);
@@ -36,6 +36,29 @@ public sealed class ChatImageTransformScopeContractTests
         Assert.Contains("retained = PublishMediaCopy(owner, copy, notice, StillOwned);", source);
         Assert.Contains("if (!stillOwned()) return false;", source);
         Assert.Contains("if (owned && !retained)", source);
+    }
+
+    [Fact]
+    public void Contextual_reset_restores_only_pending_controls_and_never_calls_save()
+    {
+        string source = ReadSource("src", "PaRuX.App", "Views", "ChatView.ImageRotation.cs");
+        Assert.Contains("Chat_ImageRotation_Reset", source);
+        Assert.Contains("reset.Click += (_, _) => ResetPendingEdits();", source);
+        Assert.Contains("if (!resetting && StillAllowed()) Refresh();", source);
+        int start = source.IndexOf("void ResetPendingEdits()", StringComparison.Ordinal);
+        int end = source.IndexOf("void Refresh()", start, StringComparison.Ordinal);
+        Assert.True(start >= 0 && end > start);
+        string reset = source[start..end];
+        Assert.Contains("if (resetting || !reset.IsEnabled || !StillAllowed()) return;", reset);
+        Assert.Contains("turns = 0;", reset);
+        Assert.Contains("mirror.IsChecked = false;", reset);
+        Assert.Contains("verticalMirror.IsChecked = false;", reset);
+        Assert.Contains("grayscale.IsChecked = false;", reset);
+        Assert.Contains("brightness.Value = ChatImageQuarterTurn.NeutralBrightness;", reset);
+        Assert.Contains("if (StillAllowed()) Refresh();", reset);
+        Assert.DoesNotContain("Save", reset);
+        Assert.DoesNotContain("BitmapEncoder", reset);
+        Assert.Contains("dialog.IsPrimaryButtonEnabled = !identity;", source);
     }
 
     private static string ReadSource(params string[] relative)

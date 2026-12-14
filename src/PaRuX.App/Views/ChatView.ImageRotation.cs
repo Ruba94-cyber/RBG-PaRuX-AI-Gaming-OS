@@ -94,6 +94,11 @@ public sealed partial class ChatView
             AutomationProperties.SetAutomationId(brightness, "Chat_ImageRotation_Brightness");
             AutomationProperties.SetHelpText(brightness, T("100% is unchanged. Preview only until you save a separate copy.",
                 "Il 100% lascia l’immagine invariata. È solo un’anteprima finché non salvi una copia separata."));
+            var reset = new Button { Content = T("Reset edits", "Azzera modifiche"), IsEnabled = false };
+            AutomationProperties.SetAutomationId(reset, "Chat_ImageRotation_Reset");
+            AutomationProperties.SetHelpText(reset, T("Restore the original preview without saving.",
+                "Ripristina l’anteprima originale senza salvare."));
+            bool resetting = false;
             var content = new StackPanel { Spacing = 8, MaxWidth = 440 };
             content.Children.Add(image);
             content.Children.Add(ArrangeImageViewerCommands(2, left, right));
@@ -101,6 +106,7 @@ public sealed partial class ChatView
             content.Children.Add(verticalMirror);
             content.Children.Add(grayscale);
             content.Children.Add(brightness);
+            content.Children.Add(reset);
             content.Children.Add(details);
             var dialog = new ContentDialog
             {
@@ -114,13 +120,14 @@ public sealed partial class ChatView
             AutomationProperties.SetAutomationId(dialog, "Chat_ImageRotation_Dialog");
             left.Click += (_, _) => Step(3);
             right.Click += (_, _) => Step(1);
-            mirror.Checked += (_, _) => { if (StillAllowed()) Refresh(); };
-            mirror.Unchecked += (_, _) => { if (StillAllowed()) Refresh(); };
-            verticalMirror.Checked += (_, _) => { if (StillAllowed()) Refresh(); };
-            verticalMirror.Unchecked += (_, _) => { if (StillAllowed()) Refresh(); };
-            grayscale.Checked += (_, _) => { if (StillAllowed()) Refresh(); };
-            grayscale.Unchecked += (_, _) => { if (StillAllowed()) Refresh(); };
-            brightness.ValueChanged += (_, _) => { if (StillAllowed()) Refresh(); };
+            mirror.Checked += (_, _) => RefreshFromControl();
+            mirror.Unchecked += (_, _) => RefreshFromControl();
+            verticalMirror.Checked += (_, _) => RefreshFromControl();
+            verticalMirror.Unchecked += (_, _) => RefreshFromControl();
+            grayscale.Checked += (_, _) => RefreshFromControl();
+            grayscale.Unchecked += (_, _) => RefreshFromControl();
+            brightness.ValueChanged += (_, _) => RefreshFromControl();
+            reset.Click += (_, _) => ResetPendingEdits();
             Refresh();
             if (!StillAllowed()) return;
             ContentDialogResult choice = await scope.ShowAsync(dialog);
@@ -165,6 +172,27 @@ public sealed partial class ChatView
 
             int BrightnessPercent() => (int)Math.Round(brightness.Value);
 
+            void RefreshFromControl()
+            {
+                if (!resetting && StillAllowed()) Refresh();
+            }
+
+            void ResetPendingEdits()
+            {
+                if (resetting || !reset.IsEnabled || !StillAllowed()) return;
+                resetting = true;
+                try
+                {
+                    turns = 0;
+                    mirror.IsChecked = false;
+                    verticalMirror.IsChecked = false;
+                    grayscale.IsChecked = false;
+                    brightness.Value = ChatImageQuarterTurn.NeutralBrightness;
+                }
+                finally { resetting = false; }
+                if (StillAllowed()) Refresh();
+            }
+
             void Refresh()
             {
                 bool mirrored = mirror.IsChecked == true, mirroredVertically = verticalMirror.IsChecked == true;
@@ -193,6 +221,8 @@ public sealed partial class ChatView
                     details.Text = T("These edits cancel each other. No copy is needed.",
                         "Queste modifiche si annullano a vicenda. Non serve salvare una copia.");
                 dialog.IsPrimaryButtonEnabled = !identity;
+                reset.IsEnabled = turns != 0 || mirrored || mirroredVertically || gray
+                    || brightnessPercent != ChatImageQuarterTurn.NeutralBrightness;
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }

@@ -1,3 +1,8 @@
+## 2026-12-14 - Reset pending edits in a Chat image copy
+
+- The existing contextual image-copy editor restores the original preview in one action, including rotation, both mirrors, grayscale and brightness. It refreshes once and does not encode, save or publish; the identity preview cannot be saved as a new copy. The prior source contract now also tracks the already-present accepted brightness through verification.
+- Compiled geometry and scope checks: 26 passed versus 25 of 26 on the normalized source baseline. Four tests executed the exact reset and refresh handlers under inert UI controls. Native WinUI, WIC and real image save remain NOT RUN.
+
 ## 2026-12-14 - Do not count unrelayed external reasoning as visible usage
 
 - BIC-11: a positive reported reasoning subset requires actual reasoning in the same relayed reply before showing exact provider totals. Impossible, malformed or ambiguous known subsets are not certified. Zero, null, missing details and valid relayed reasoning preserve the existing treatment. The change does not derive exact counts per text field or alter requests, routes or content.
