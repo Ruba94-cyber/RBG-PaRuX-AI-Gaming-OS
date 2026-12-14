@@ -66,6 +66,26 @@ public sealed partial class ChatSession
         }
     }
 
+    // Dormant deletion prerequisite. A future delete coordinator must supply
+    // acknowledgement of the exact user-requested deletion; absence alone is not consent.
+    // This does not retry, alter or coordinate the normal history/sync operation.
+    private static ProtectedComicPanelDeletion InvalidateAcknowledgedComicChatDeletion(
+        SqliteConnection history, string exactDeletedChatId, CancellationToken ct)
+    {
+        if (!Guid.TryParseExact(exactDeletedChatId, "N", out var id) || id == Guid.Empty || exactDeletedChatId != id.ToString("N"))
+            return ProtectedComicPanelDeletion.Invalid;
+        ct.ThrowIfCancellationRequested();
+        try
+        {
+            using var command = history.CreateCommand();
+            command.CommandText = "SELECT 1 FROM conversations WHERE id=$chat;";
+            command.Parameters.AddWithValue("$chat", exactDeletedChatId);
+            if (command.ExecuteScalar() is not null) return ProtectedComicPanelDeletion.Unavailable;
+            return ProtectedComicPanelArchive.ForCurrentDevice().InvalidateDeletedChat(exactDeletedChatId, ct);
+        }
+        catch (SqliteException) { return ProtectedComicPanelDeletion.Unavailable; }
+    }
+
     private bool TryBuildProtectedComicPanelKey(SqliteConnection history, Conversation owner, ChatMessage marker,
         ComicStoryDraft draft, ComicPanelReference? reference, ComicPanelPlan panel, ComicPanelState accepted,
         ComicPanelAsset asset, long visit, out ProtectedComicPanelKey key)

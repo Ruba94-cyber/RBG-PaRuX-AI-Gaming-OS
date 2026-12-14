@@ -13,6 +13,7 @@ public sealed class ProtectedComicPanelArchiveTests : IDisposable
     private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("comic-private-test-");
     private readonly ComicPanelScope _scope = new(Id(), Id(), Id());
     private string ArchivePath => Path.Combine(_root.FullName, "protected-fixture.sqlite");
+    private DateTimeOffset _clock = new(2025, 1, 1, 0, 0, 0, TimeSpan.Zero);
     private string JournalPath => Path.Combine(_root.FullName, "history-fixture.sqlite");
     private static byte[] Png() => Convert.FromBase64String(
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGOo/w8AAgABf//RyUkAAAAASUVORK5CYII=");
@@ -30,8 +31,9 @@ public sealed class ProtectedComicPanelArchiveTests : IDisposable
     }
 
     private ProtectedComicPanelArchive Archive(Func<byte[], byte[], byte[]>? unprotect = null) =>
-        new(write => write || File.Exists(ArchivePath) ? Open(ArchivePath, write) : null,
-            FixtureTransform, unprotect ?? FixtureTransform);
+        new(mode => mode == ProtectedComicPanelOpenMode.CreateForAcceptedPanel || File.Exists(ArchivePath)
+                ? Open(ArchivePath) : null,
+            FixtureTransform, unprotect ?? FixtureTransform, () => _clock);
 
     // Reversible inert test transform (not encryption). Windows DPAPI remains untested here.
     private static byte[] FixtureTransform(byte[] data, byte[] identity) =>
@@ -214,6 +216,132 @@ public sealed class ProtectedComicPanelArchiveTests : IDisposable
         Assert.Null(archive.Read(overflow, () => true, default));
         Assert.Equal(256, Count());
         Assert.Equal(png, archive.Read(first, () => true, default));
+    }
+
+    [Fact]
+    public void Deleting_an_unrelated_chat_never_creates_a_missing_archive()
+    {
+        Assert.Equal(ProtectedComicPanelDeletion.Invalid, Archive().InvalidateDeletedChat("other path", default));
+        Assert.Equal(ProtectedComicPanelDeletion.Absent, Archive().InvalidateDeletedChat(Id(), default));
+        Assert.Equal(0, Archive().ExpireChatCiphertext(Id(), default));
+        Assert.False(File.Exists(ArchivePath));
+    }
+
+    [Fact]
+    public void Durable_chat_tombstone_retires_bytes_and_refuses_a_later_restored_proof()
+    {
+        byte[] png = Png();
+        var key = Key(png);
+        var other = Key(png);
+        other = other with { Scope = other.Scope with { ChatId = Id() } };
+        Assert.True(Archive().TryStage(key, png, () => true, default));
+        Assert.True(Archive().TryStage(other, png, () => true, default));
+        Assert.Equal(ProtectedComicPanelDeletion.Invalidated, Archive().InvalidateDeletedChat(_scope.ChatId, default));
+        Assert.Equal(ProtectedComicPanelDeletion.Invalidated, Archive().InvalidateDeletedChat(_scope.ChatId, default));
+        Assert.Null(Archive().Read(key, () => true, default));
+        Assert.False(Archive().TryStage(key, png, () => true, default));
+        Assert.False(Archive().TryStage(Key(png), png, () => true, default));
+        Assert.Equal(png, Archive().Read(other, () => true, default));
+        Assert.Equal(1, Count());
+    }
+
+    [Fact]
+    public void Deletion_after_the_accepted_panel_was_read_but_before_release_refuses_plaintext()
+    {
+        byte[] png = Png();
+        var key = Key(png);
+        Assert.True(Archive().TryStage(key, png, () => true, default));
+        var read = Archive((data, entropy) =>
+        {
+            Assert.Equal(ProtectedComicPanelDeletion.Invalidated, Archive().InvalidateDeletedChat(_scope.ChatId, default));
+            return FixtureTransform(data, entropy);
+        });
+        Assert.Null(read.Read(key, () => true, default));
+        Assert.Equal(0, Count());
+    }
+
+    [Fact]
+    public void Failed_exact_delete_rolls_back_both_tombstone_and_ciphertext()
+    {
+        byte[] png = Png();
+        var key = Key(png);
+        Assert.True(Archive().TryStage(key, png, () => true, default));
+        using (var c = Open(ArchivePath))
+            Execute(c, "CREATE TRIGGER refused BEFORE DELETE ON private_comic_panel_pixels BEGIN SELECT RAISE(ABORT,'fixture'); END;");
+        Assert.Equal(ProtectedComicPanelDeletion.Unavailable, Archive().InvalidateDeletedChat(_scope.ChatId, default));
+        Assert.Equal(png, Archive().Read(key, () => true, default));
+        using (var c = Open(ArchivePath))
+            Execute(c, "DROP TRIGGER refused;");
+        Assert.Equal(ProtectedComicPanelDeletion.Invalidated, Archive().InvalidateDeletedChat(_scope.ChatId, default));
+        Assert.Null(Archive().Read(key, () => true, default));
+    }
+
+    [Fact]
+    public void Bounded_tombstones_seal_instead_of_eviction_that_could_revive_deleted_chats()
+    {
+        byte[] png = Png();
+        var key = Key(png);
+        Assert.True(Archive().TryStage(key, png, () => true, default));
+        using (var c = Open(ArchivePath))
+            Execute(c, """
+                WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<1024)
+                INSERT INTO private_comic_deleted_chats(chat) SELECT printf('%032x',i) FROM seq;
+                """);
+        // Saturation is conservative for other chats, not an eviction of a prior denial.
+        Assert.Equal(ProtectedComicPanelDeletion.Invalidated, Archive().InvalidateDeletedChat(Id(), default));
+        Assert.Null(Archive().Read(key, () => true, default));
+        Assert.False(Archive().TryStage(Key(png), png, () => true, default));
+        Assert.Equal(1, Count());
+    }
+
+    [Fact]
+    public void Expiry_is_owner_bounded_and_sticky_across_clock_rollback_without_reusing_identity()
+    {
+        byte[] png = Png();
+        var archive = Archive();
+        var original = _clock;
+        var first = Key(png);
+        Assert.True(archive.TryStage(first, png, () => true, default));
+        for (int i = 0; i < 16; i++)
+            Assert.True(archive.TryStage(Key(png), png, () => true, default));
+        var other = Key(png);
+        other = other with { Scope = other.Scope with { ChatId = Id() } };
+        Assert.True(archive.TryStage(other, png, () => true, default));
+        _clock += ProtectedComicPanelArchive.Retention;
+        Assert.Null(archive.Read(first, () => true, default)); // Exact boundary.
+        _clock = original;
+        Assert.Null(Archive().Read(first, () => true, default));
+        Assert.Equal(16, Archive().ExpireChatCiphertext(_scope.ChatId, default));
+        Assert.Equal(2, CountPayloads());
+        Assert.Equal(1, Archive().ExpireChatCiphertext(_scope.ChatId, default));
+        Assert.Equal(1, CountPayloads()); // Other chat's ciphertext was not swept.
+        Assert.Equal(18, Count());
+        Assert.False(Archive().TryStage(first, png, () => true, default));
+        Assert.Equal(1, Archive().ExpireChatCiphertext(other.Scope.ChatId, default));
+        Assert.Equal(0, CountPayloads());
+    }
+
+    [Fact]
+    public void Tampering_with_retention_or_an_unaged_legacy_row_cannot_extend_access()
+    {
+        byte[] png = Png();
+        var key = Key(png);
+        Assert.True(Archive().TryStage(key, png, () => true, default));
+        using (var c = Open(ArchivePath)) Execute(c, "UPDATE private_comic_panel_retention SET expires_ticks=expires_ticks+1024;");
+        Assert.Null(Archive().Read(key, () => true, default));
+        using (var c = Open(ArchivePath)) Execute(c, "DELETE FROM private_comic_panel_retention;");
+        Assert.Null(Archive().Read(key, () => true, default));
+        Assert.Equal(1, Archive().ExpireChatCiphertext(_scope.ChatId, default));
+        Assert.Equal(0, CountPayloads());
+        Assert.False(Archive().TryStage(key, png, () => true, default));
+    }
+
+    private int CountPayloads()
+    {
+        using var c = Open(ArchivePath);
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "SELECT COUNT(*) FROM private_comic_panel_pixels WHERE length(payload)>0;";
+        return Convert.ToInt32(cmd.ExecuteScalar());
     }
 
     [Fact]

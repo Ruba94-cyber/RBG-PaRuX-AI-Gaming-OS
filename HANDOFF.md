@@ -1,3 +1,9 @@
+## 2026-12-14 - Retire protected comic payloads inside the dormant archive
+
+- The dormant archive can atomically tombstone one exact acknowledged deleted chat and clear its ciphertext. Bounded seven-day expiry retains occupied attempt identities and a durable nondecreasing clock so rollback cannot re-admit expired bytes. Missing stores are not created; the bounded tombstone set seals instead of evicting deletion proof. No physical erasure is claimed. Normal deletion/restore coordination across stores, non-dormant adoption and renderer remain held.
+- Compiled real temporary SQLite and inert protection: 27 checks passed, including 20 existing and seven new invalidation/expiry checks. Production device binding compiled with an inert owner; real DPAPI, Windows, physical deletion, rendering, network and TestHost remain NOT RUN.
+- Separate Linux .NET compile-only at exact `4e50c09` succeeded with zero errors and 512 warnings; no test execution or native validation.
+
 ## 2026-12-14 - Verify one pinned snapshot before the Diffusers cold and warm benchmark
 
 - BIC-13: the dedicated cold/warm benchmark admits one exact verified local snapshot before stop/prepare/timing and retains its handles through both arms and exact worker exit handling. At most one uncertain cold worker retains the input pin and blocks further campaigns; this is not a GPU quarantine or a new signal/kill. Ordinary generation gets no new hashing or policy.
