@@ -1,3 +1,8 @@
+## 2026-12-14 - Keep controller trigger range calibration independent
+
+- Learning the second trigger no longer overrides the first trigger range. The wizard, raw editor, mapping clone and saved profile preserve distinct calibration. A manually selected different axis uses the prior shared default instead of inheriting stale calibration; legacy profiles and digital trigger behavior remain compatible.
+- Compiled actual controller mapper, wizard and temporary profile persistence: 55 passed versus 52 before the change. The extracted editor with inert controls passed four versus one. Physical controller, virtual pad, game launch, Playnite, WinUI and TestHost remain NOT RUN.
+
 ## 2026-12-14 - Keep ambiguous Playnite actions out of manual game import
 
 - Read-only Playnite import no longer treats explicitly auxiliary actions, conflicting Play markers, or multiple unmarked actions as a manual game. A unique marked action and the existing sole unmarked manual-library fallback remain supported. Store discovery and the original Playnite database are not modified. Playnite's [game actions guide](https://api.playnite.link/docs/manual/library/games/gameActions.html) distinguishes non-play tools and describes its startup chooser for multiple Play actions.

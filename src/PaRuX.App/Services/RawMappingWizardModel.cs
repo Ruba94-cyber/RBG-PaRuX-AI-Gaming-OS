@@ -136,14 +136,34 @@ namespace PaRuX.Services
         {
             if (found.Kind == DetectedKind.Axis)
             {
-                if (left) { mapping.LeftTriggerAxis = found.Index; mapping.LeftTriggerButton = null; }
-                else { mapping.RightTriggerAxis = found.Index; mapping.RightTriggerButton = null; }
-                mapping.TriggerAxisIsSigned = found.Rest < -0.5;
+                bool signed = found.Rest < -0.5;
+                if (left)
+                {
+                    mapping.LeftTriggerAxis = found.Index;
+                    mapping.LeftTriggerButton = null;
+                    mapping.LeftTriggerAxisIsSigned = signed;
+                }
+                else
+                {
+                    mapping.RightTriggerAxis = found.Index;
+                    mapping.RightTriggerButton = null;
+                    mapping.RightTriggerAxisIsSigned = signed;
+                }
             }
             else if (found.Kind == DetectedKind.Button)
             {
-                if (left) { mapping.LeftTriggerButton = found.Index; mapping.LeftTriggerAxis = null; }
-                else { mapping.RightTriggerButton = found.Index; mapping.RightTriggerAxis = null; }
+                if (left)
+                {
+                    mapping.LeftTriggerButton = found.Index;
+                    mapping.LeftTriggerAxis = null;
+                    mapping.LeftTriggerAxisIsSigned = null;
+                }
+                else
+                {
+                    mapping.RightTriggerButton = found.Index;
+                    mapping.RightTriggerAxis = null;
+                    mapping.RightTriggerAxisIsSigned = null;
+                }
             }
         }
 

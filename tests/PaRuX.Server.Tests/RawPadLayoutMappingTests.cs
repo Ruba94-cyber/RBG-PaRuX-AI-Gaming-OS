@@ -299,13 +299,13 @@ public sealed class RawPadLayoutMappingTests
         var map = new PadMapping();
         RawMappingWizardModel.ApplyTrigger(map, left: true, axis);
         Assert.Equal(5, map.LeftTriggerAxis);
-        Assert.True(map.TriggerAxisIsSigned);
+        Assert.Equal(true, map.LeftTriggerAxisIsSigned ?? map.TriggerAxisIsSigned);
 
         // Unsigned (rest 0..1) trigger.
         var unsignedNow = State(12, 6, moved: new[] { (5, 1.0) });
         DetectedControl u = RawMappingWizardModel.Detect(WizardControl.Trigger, State(12, 6), unsignedNow);
         RawMappingWizardModel.ApplyTrigger(map, left: false, u);
-        Assert.False(map.TriggerAxisIsSigned);
+        Assert.Equal(false, map.RightTriggerAxisIsSigned ?? map.TriggerAxisIsSigned);
         Assert.Equal((byte)255, GenericPadMapper.Map(unsignedNow, map).RightTrigger);
 
         // Digital trigger: only a button changes.
@@ -314,6 +314,36 @@ public sealed class RawPadLayoutMappingTests
         RawMappingWizardModel.ApplyTrigger(map, left: true, btn);
         Assert.Null(map.LeftTriggerAxis);
         Assert.Equal(6, map.LeftTriggerButton);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Learning_the_second_analogue_trigger_does_not_change_the_first_range(bool signedFirst)
+    {
+        var map = new PadMapping { TriggerAxisIsSigned = true };
+        var signed = new DetectedControl(DetectedKind.Axis, 0, 1, -1.0);
+        var unsigned = new DetectedControl(DetectedKind.Axis, 1, 1, 0.0);
+        if (signedFirst)
+        {
+            RawMappingWizardModel.ApplyTrigger(map, true, signed);
+            RawMappingWizardModel.ApplyTrigger(map, false, unsigned);
+        }
+        else
+        {
+            RawMappingWizardModel.ApplyTrigger(map, false, unsigned);
+            RawMappingWizardModel.ApplyTrigger(map, true, signed);
+        }
+
+        var copy = map.Clone();
+        var rest = GenericPadMapper.Map(State(4, 2, moved: [(0, -1.0)]), copy);
+        Assert.Equal((0, 0), ((int)rest.LeftTrigger, (int)rest.RightTrigger));
+        var bothHalf = GenericPadMapper.Map(State(4, 2, moved: [(1, 0.5)]), copy);
+        Assert.Equal((128, 128), ((int)bothHalf.LeftTrigger, (int)bothHalf.RightTrigger));
+        RawMappingWizardModel.ApplyTrigger(copy, true, new(DetectedKind.Button, 2));
+        Assert.Null(copy.LeftTriggerAxis);
+        Assert.Equal((byte)255, GenericPadMapper.Map(State(4, 2, pressed: [2]), copy).LeftTrigger);
+        Assert.Equal((byte)0, GenericPadMapper.Map(State(4, 2, pressed: [2]), copy).RightTrigger);
     }
 
     // ---------------------------------------------------------------- wizard model: D-pad kinds and a full build for a pad with no preset

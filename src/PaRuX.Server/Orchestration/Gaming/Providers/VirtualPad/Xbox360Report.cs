@@ -39,8 +39,11 @@ public sealed class PadMapping
     /// <summary>Digital triggers: source button index that presses the trigger fully.</summary>
     public int? LeftTriggerButton { get; set; }
     public int? RightTriggerButton { get; set; }
-    /// <summary>Axis range of the trigger source: true = -1..1 (rest at -1), false = 0..1.</summary>
+    /// <summary>Legacy/shared trigger default: true = -1..1 (rest at -1), false = 0..1.</summary>
     public bool TriggerAxisIsSigned { get; set; }
+    /// <summary>An independently observed range, or null to retain the legacy default.</summary>
+    public bool? LeftTriggerAxisIsSigned { get; set; }
+    public bool? RightTriggerAxisIsSigned { get; set; }
     public double StickDeadzone { get; set; } = 0.1;
     /// <summary>Hat routing is enabled (historic name; the destination is <see cref="HatTarget"/>).</summary>
     public bool HatIsDpad { get; set; } = true;
@@ -62,7 +65,8 @@ public sealed class PadMapping
         InvertLeftY = InvertLeftY, InvertRightY = InvertRightY,
         LeftTriggerAxis = LeftTriggerAxis, RightTriggerAxis = RightTriggerAxis,
         LeftTriggerButton = LeftTriggerButton, RightTriggerButton = RightTriggerButton,
-        TriggerAxisIsSigned = TriggerAxisIsSigned, StickDeadzone = StickDeadzone,
+        TriggerAxisIsSigned = TriggerAxisIsSigned, LeftTriggerAxisIsSigned = LeftTriggerAxisIsSigned,
+        RightTriggerAxisIsSigned = RightTriggerAxisIsSigned, StickDeadzone = StickDeadzone,
         HatIsDpad = HatIsDpad, HatTarget = HatTarget,
         DpadXAxis = DpadXAxis, DpadYAxis = DpadYAxis, InvertDpadX = InvertDpadX, InvertDpadY = InvertDpadY
     };
@@ -106,8 +110,10 @@ public static class GenericPadMapper
             if (mapping.HatTarget == PadHatTarget.LeftStick) { lx = hat.X; ly = hat.Y; }
             else { rx = hat.X; ry = hat.Y; }
         }
-        byte lt = Trigger(state, mapping.LeftTriggerAxis, mapping.LeftTriggerButton, mapping.TriggerAxisIsSigned);
-        byte rt = Trigger(state, mapping.RightTriggerAxis, mapping.RightTriggerButton, mapping.TriggerAxisIsSigned);
+        byte lt = Trigger(state, mapping.LeftTriggerAxis, mapping.LeftTriggerButton,
+            mapping.LeftTriggerAxisIsSigned ?? mapping.TriggerAxisIsSigned);
+        byte rt = Trigger(state, mapping.RightTriggerAxis, mapping.RightTriggerButton,
+            mapping.RightTriggerAxisIsSigned ?? mapping.TriggerAxisIsSigned);
         return new Xbox360Report(buttons, lt, rt, lx, ly, rx, ry);
     }
 

@@ -84,8 +84,11 @@ internal sealed class GamingDevicesPanel : StackPanel
     private readonly NumberBox _rawDpadDown = RawIndex(-1);
     private readonly NumberBox _rawDpadLeft = RawIndex(-1);
     private readonly NumberBox _rawDpadRight = RawIndex(-1);
-    // Trigger axis range of the loaded/detected mapping (Windows normally reports -1..1, rest -1).
+    // The existing normalized Windows fallback remains the default. Keep
+    // learned side-specific observations bound to their physical axis index.
     private bool _triggerSigned = true;
+    private (int? Axis, bool? Signed) _leftTriggerRange;
+    private (int? Axis, bool? Signed) _rightTriggerRange;
     private readonly CheckBox _rawInvertX = new() { IsChecked = false };
     private readonly CheckBox _rawInvertRightX = new() { IsChecked = false };
     private readonly ComboBox _rawHatTarget = new();
@@ -1135,6 +1138,8 @@ internal sealed class GamingDevicesPanel : StackPanel
         _rawInvertDpadX.IsChecked = loaded.InvertDpadX;
         _rawInvertDpadY.IsChecked = loaded.InvertDpadY;
         _triggerSigned = loaded.TriggerAxisIsSigned;
+        _leftTriggerRange = (loaded.LeftTriggerAxis, loaded.LeftTriggerAxisIsSigned);
+        _rightTriggerRange = (loaded.RightTriggerAxis, loaded.RightTriggerAxisIsSigned);
         _rawDeadzone.Value = loaded.StickDeadzone;
         _rawInvertY.IsChecked = loaded.InvertLeftY;
         _rawInvertRightY.IsChecked = loaded.InvertRightY;
@@ -1149,13 +1154,17 @@ internal sealed class GamingDevicesPanel : StackPanel
     private PadMapping? BuildRawMapping(out string? problem, bool lenient = false)
     {
         problem = null;
+        int? leftTriggerAxis = SelectedIndex(_rawLt);
+        int? rightTriggerAxis = SelectedIndex(_rawRt);
         var mapping = new PadMapping
         {
             LeftXAxis = SelectedIndex(_rawLx), LeftYAxis = SelectedIndex(_rawLy),
             RightXAxis = SelectedIndex(_rawRx), RightYAxis = SelectedIndex(_rawRy),
-            LeftTriggerAxis = SelectedIndex(_rawLt), RightTriggerAxis = SelectedIndex(_rawRt),
+            LeftTriggerAxis = leftTriggerAxis, RightTriggerAxis = rightTriggerAxis,
             LeftTriggerButton = SelectedIndex(_rawLtButton), RightTriggerButton = SelectedIndex(_rawRtButton),
-            TriggerAxisIsSigned = _triggerSigned, // Windows RawGameController axes are normalised to -1..1 (rest -1); the guided mapping reads the real rest value.
+            TriggerAxisIsSigned = _triggerSigned,
+            LeftTriggerAxisIsSigned = leftTriggerAxis.HasValue && leftTriggerAxis == _leftTriggerRange.Axis ? _leftTriggerRange.Signed : null,
+            RightTriggerAxisIsSigned = rightTriggerAxis.HasValue && rightTriggerAxis == _rightTriggerRange.Axis ? _rightTriggerRange.Signed : null,
             DpadXAxis = SelectedIndex(_rawDpadX), DpadYAxis = SelectedIndex(_rawDpadY),
             InvertDpadX = _rawInvertDpadX.IsChecked == true, InvertDpadY = _rawInvertDpadY.IsChecked == true,
             InvertLeftY = _rawInvertY.IsChecked == true,

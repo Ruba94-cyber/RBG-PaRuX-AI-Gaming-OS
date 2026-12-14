@@ -23,6 +23,26 @@ public sealed class RawPadMappingStoreTests : IDisposable
     };
 
     [Fact]
+    public void Independently_learned_trigger_ranges_survive_a_profile_reload()
+    {
+        var temporary = Directory.CreateTempSubdirectory("parux-trigger-mapping-");
+        try
+        {
+            const string id = "synthetic-trigger-layout";
+            var map = new PadMapping { TriggerAxisIsSigned = true };
+            PaRuX.Services.RawMappingWizardModel.ApplyTrigger(map, true, new(PaRuX.Services.DetectedKind.Axis, 0, 1, -1.0));
+            PaRuX.Services.RawMappingWizardModel.ApplyTrigger(map, false, new(PaRuX.Services.DetectedKind.Axis, 1, 1, 0.0));
+            var store = new RawPadMappingStore(temporary.FullName);
+            Assert.True(store.Save(id, map, out _));
+
+            var restored = Assert.IsType<PadMapping>(new RawPadMappingStore(temporary.FullName).Load(id, out _));
+            var report = GenericPadMapper.Map(new RawGamepadState([], [0.0, 0.0], -1), restored);
+            Assert.Equal((128, 0), ((int)report.LeftTrigger, (int)report.RightTrigger));
+        }
+        finally { temporary.Delete(recursive: true); }
+    }
+
+    [Fact]
     public void Saved_mapping_round_trips_without_exposing_device_identity()
     {
         const string identity = "private-device-012345";
