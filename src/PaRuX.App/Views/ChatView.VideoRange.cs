@@ -208,7 +208,9 @@ public sealed partial class ChatView
         ChatVideoReviewLifetime visit)
     {
         ChatSession session = ChatSession.Current;
-        string? selectedId = attachment?.Id;
+        string? selectedId = attachment?.Id, selectedName = attachment?.FileName,
+            selectedType = attachment?.MediaType, selectedJob = attachment?.MediaJobId;
+        long? selectedSize = attachment?.SizeBytes;
         if (!StillInChat()) return;
         try
         {
@@ -682,10 +684,10 @@ public sealed partial class ChatView
 
             if (canExportSource && choice == ContentDialogResult.Primary && clipToSave is { } reviewed
                 && !GamingManager.Current.IsActive && StillInChat() && CanSaveCopy())
-                await ExportChatVideoClipAsync(owner, attachment, selectedPath, file, reviewed);
+                await ExportChatVideoClipAsync(owner, attachment, selectedPath, file, reviewed, visit, StillInChat);
             else if (canExportSource && choice == ContentDialogResult.Secondary && frameToSave is { } frame
                 && !GamingManager.Current.IsActive && StillInChat() && CanSaveCopy())
-                await ExportChatVideoFrameAsync(owner, attachment, selectedPath, file, frame);
+                await ExportChatVideoFrameAsync(owner, attachment, selectedPath, file, frame, visit, StillInChat);
 
             ChatVideoFrameRequest? CaptureFrameRequest() => ChatVideoRangePolicy.ResolveFrameAtMark(duration,
                 player.PlaybackSession.Position, frameField.Text, player.PlaybackSession.NaturalVideoWidth,
@@ -822,7 +824,9 @@ public sealed partial class ChatView
         }
 
         bool StillInChat() => visit.IsCurrent && ReferenceEquals(owner, session.Conversation)
-            && (attachment is null || (attachment.Id == selectedId && IsChatVideoRangeSource(attachment)
+            && (attachment is null || (attachment.Id == selectedId && attachment.FileName == selectedName
+                && attachment.MediaType == selectedType && attachment.MediaJobId == selectedJob && attachment.SizeBytes == selectedSize
+                && IsChatVideoRangeSource(attachment)
                 && string.Equals(attachment.LocalPath, selectedPath, StringComparison.Ordinal)
                 && owner.Messages.Any(message => message.Attachments?.Any(a => ReferenceEquals(a, attachment)) == true)));
 

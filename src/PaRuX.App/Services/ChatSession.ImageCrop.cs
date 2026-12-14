@@ -117,29 +117,35 @@ public sealed partial class ChatSession
     }
 
     internal bool PublishLocalMediaCopy(Conversation owner, ChatAttachment source, string selectedPath,
-        ChatAttachment copy, string notice, bool requireGamingIdle = false)
+        ChatAttachment copy, string notice, bool requireGamingIdle = false, Func<bool>? ownsReview = null)
         => PublishMediaCopy(owner, copy, notice, () => CanEditChatMedia(owner, source, selectedPath)
-            && (!requireGamingIdle || !GamingManager.Current.IsActive));
+            && (!requireGamingIdle || !GamingManager.Current.IsActive), ownsReview);
 
     internal bool CanSavePickedMediaCopy(Conversation owner) =>
         ReferenceEquals(owner, Conversation) && !owner.IsIncognito && !IsBusy && !GamingManager.Current.IsActive;
 
-    internal bool PublishPickedMediaCopy(Conversation owner, ChatAttachment copy, string notice) =>
-        PublishMediaCopy(owner, copy, notice, () => CanSavePickedMediaCopy(owner));
+    internal bool PublishPickedMediaCopy(Conversation owner, ChatAttachment copy, string notice, Func<bool>? ownsReview = null) =>
+        PublishMediaCopy(owner, copy, notice, () => CanSavePickedMediaCopy(owner), ownsReview);
 
-    private bool PublishMediaCopy(Conversation owner, ChatAttachment copy, string notice, Func<bool> stillOwned)
+    private bool PublishMediaCopy(Conversation owner, ChatAttachment copy, string notice, Func<bool> stillOwned,
+        Func<bool>? ownsReview = null)
     {
         var result = new ChatMessage { Role = "assistant", Content = notice, Attachments = [copy] };
         lock (_persistGate)
         {
-            if (!stillOwned()) return false;
+            if (ownsReview?.Invoke() == false || !stillOwned()) return false;
+            if (ownsReview?.Invoke() == false) return false;
             owner.Messages.Add(result);
             bool saved = false;
             try { saved = HistoryStore.Save(owner); }
             finally { if (!saved) owner.Messages.Remove(result); }
             if (!saved) return false;
         }
-        try { MessageAdded?.Invoke(result); ConversationPersisted?.Invoke(); }
+        try
+        {
+            if (ownsReview?.Invoke() != false) MessageAdded?.Invoke(result);
+            if (ownsReview?.Invoke() != false) ConversationPersisted?.Invoke();
+        }
         catch (Exception) { }
         return true;
     }

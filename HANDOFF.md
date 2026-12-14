@@ -1,3 +1,8 @@
+## 2026-12-14 - Keep video export scoped to the exact Chat preview
+
+- The existing clip and frame workflows retain the exact reviewing visit, attachment metadata and existing source lease during asynchronous media work and publication. A retired visit cancels only its own operation and cleans up unpublished output. Once the ordinary checkpoint succeeds, the output is retained even if its old view cannot show a confirmation. Media settings, marks, transport and ordinary image-copy behavior are unchanged.
+- Actual compiled export methods and scoped publication with inert media, storage and WinUI-shaped ports: 20 passed versus four before the change, plus 161 linked policy and wiring checks. Real files, encoder, extractor, native Windows and SQLite were not exercised in this test.
+
 ## 2026-12-14 - Require observed ownership before streaming HDR rollback
 
 - Streaming HDR now prepares the exact same-display baseline and requested setting, then seals the existing journal only after verified apply/readback. An intent-only or legacy row can clear if the previous state is already present, but cannot authorize a setting change. An already matching HDR request performs no native write. The observation is not an atomic native identity guarantee.

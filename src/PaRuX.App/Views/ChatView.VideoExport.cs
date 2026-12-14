@@ -16,20 +16,21 @@ namespace PaRuX.Views;
 public sealed partial class ChatView
 {
     private async Task ExportChatVideoClipAsync(Conversation owner, ChatAttachment? source, string selectedPath,
-        StorageFile input, ChatVideoClipRequest request)
+        StorageFile input, ChatVideoClipRequest request, ChatVideoReviewLifetime visit, Func<bool> ownsReview)
     {
         ChatVideoRange selected = request.Range;
         ChatSession session = ChatSession.Current;
-        bool CanSaveCopy() => !GamingManager.Current.IsActive && (source is null
+        bool CanSaveCopy() => visit.IsCurrent && ownsReview() && !GamingManager.Current.IsActive && (source is null
             ? session.CanSavePickedMediaCopy(owner) : session.CanEditChatMedia(owner, source, selectedPath));
         if (XamlRoot == null || !ChatVideoRangePolicy.CanExport(selected) || !CanSaveCopy()) return;
 
         using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(3));
-        EventHandler stopForGaming = (_, _) =>
+        bool OwnsExportPublication() => !cts.IsCancellationRequested && visit.IsCurrent && ownsReview();
+        void RequireCurrent()
         {
-            if (GamingManager.Current.IsActive)
-                try { cts.Cancel(); } catch (ObjectDisposedException) { }
-        };
+            cts.Token.ThrowIfCancellationRequested();
+            if (!CanSaveCopy()) throw new OperationCanceledException(cts.Token);
+        }
         bool finishing = false, retained = false;
         StorageFile? output = null;
         var progress = new ContentDialog
@@ -40,15 +41,28 @@ public sealed partial class ChatView
             CloseButtonText = T("Cancel", "Annulla"), DefaultButton = ContentDialogButton.Close
         };
         progress.Closing += (_, _) => { if (!finishing) cts.Cancel(); };
-        GamingManager.Current.StateChanged += stopForGaming;
+        void CancelRetiredExport()
+        {
+            try { cts.Cancel(); } catch (ObjectDisposedException) { }
+            void HideRetiredPanel()
+            {
+                if (finishing) return;
+                try { progress.Hide(); }
+                catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
+            }
+            if (DispatcherQueue.HasThreadAccess) HideRetiredPanel();
+            else DispatcherQueue.TryEnqueue(HideRetiredPanel);
+        }
+        // The review player was already closed; this visit now owns the export.
+        visit.ReleaseOnRetire(CancelRetiredExport);
         Task<ContentDialogResult>? panel = null;
         try
         {
+            RequireCurrent();
             panel = ShowProgressAsync();
-            if (GamingManager.Current.IsActive) cts.Cancel();
-            cts.Token.ThrowIfCancellationRequested();
+            RequireCurrent();
             MediaClip clip = await MediaClip.CreateFromFileAsync(input);
-            cts.Token.ThrowIfCancellationRequested();
+            RequireCurrent();
             if (!ChatVideoRangePolicy.MatchesClipTimeline(request, clip.OriginalDuration))
             {
                 if (CanSaveCopy())
@@ -64,8 +78,9 @@ public sealed partial class ChatView
             AppPaths.EnsureCreated();
             StorageQuotaService.EnsureCapacity(ChatVideoRangePolicy.MaximumClipBytes);
             var folder = await StorageFolder.GetFolderFromPathAsync(AppPaths.GeneratedVideosDir);
+            RequireCurrent();
             output = await folder.CreateFileAsync("clip-" + Guid.NewGuid().ToString("N") + ".mp4", CreationCollisionOption.FailIfExists);
-            cts.Token.ThrowIfCancellationRequested();
+            RequireCurrent();
             var profile = MediaEncodingProfile.CreateMp4(VideoEncodingQuality.Auto);
             var video = profile.Video ?? throw new InvalidOperationException("The local MP4 encoder profile is unavailable.");
             video.Bitrate = video.Bitrate == 0 ? 12_000_000u : Math.Min(video.Bitrate, 12_000_000u);
@@ -82,13 +97,14 @@ public sealed partial class ChatView
                 if (await render != TranscodeFailureReason.None)
                     throw new InvalidOperationException("The local video encoder did not complete successfully.");
             }
-            cts.Token.ThrowIfCancellationRequested();
+            RequireCurrent();
             var result = await MediaClip.CreateFromFileAsync(output);
+            RequireCurrent();
             long bytes = new FileInfo(output.Path).Length;
             int? audioTracks = request.RemoveAudio ? result.EmbeddedAudioTracks?.Count : null;
             if (!ChatVideoRangePolicy.MatchesClipOutput(request, result.OriginalDuration, bytes, audioTracks))
                 throw new InvalidDataException("The encoded clip did not match the reviewed export settings.");
-            cts.Token.ThrowIfCancellationRequested();
+            RequireCurrent();
             var copy = new ChatAttachment
             {
                 FileName = output.Name, LocalPath = output.Path, MediaType = "video/mp4", SizeBytes = bytes
@@ -98,27 +114,26 @@ public sealed partial class ChatView
                     "Ho salvato una clip separata senza tracce audio. Il video originale è invariato.")
                 : T("Saved a separate clip from the selected interval. The original video is unchanged.",
                     "Ho salvato una clip separata dall’intervallo selezionato. Il video originale è invariato.");
-            retained = CanSaveCopy() && (source is null
-                ? session.PublishPickedMediaCopy(owner, copy, notice)
-                : session.PublishLocalMediaCopy(owner, source, selectedPath, copy, notice, requireGamingIdle: true));
-            if (!retained)
+            retained = OwnsExportPublication() && CanSaveCopy() && (source is null
+                ? session.PublishPickedMediaCopy(owner, copy, notice, OwnsExportPublication)
+                : session.PublishLocalMediaCopy(owner, source, selectedPath, copy, notice, requireGamingIdle: true, ownsReview: OwnsExportPublication));
+            if (!retained && ownsReview())
                 ShowTransientStatus(T("The clip no longer belongs to the active chat; it was not added.",
                     "La clip non appartiene più alla chat attiva e non è stata aggiunta."));
         }
         catch (OperationCanceledException)
         {
-            ShowTransientStatus(T("Clip export cancelled. The original is unchanged.",
+            if (ownsReview()) ShowTransientStatus(T("Clip export cancelled. The original is unchanged.",
                 "Esportazione annullata. Il video originale è invariato."));
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
             or ArgumentException or InvalidOperationException or System.Runtime.InteropServices.COMException)
         {
             Log.Write("Local video clip export failed: " + ex.GetType().Name);
-            ShowTransientStatus(T("The selected clip could not be saved locally.", "Non è stato possibile salvare la clip selezionata in locale."));
+            if (ownsReview()) ShowTransientStatus(T("The selected clip could not be saved locally.", "Non è stato possibile salvare la clip selezionata in locale."));
         }
         finally
         {
-            GamingManager.Current.StateChanged -= stopForGaming;
             finishing = true;
             if (panel != null && !panel.IsCompleted)
             {

@@ -14,19 +14,20 @@ namespace PaRuX.Views;
 public sealed partial class ChatView
 {
     private async Task ExportChatVideoFrameAsync(Conversation owner, ChatAttachment? source, string selectedPath,
-        StorageFile input, ChatVideoFrameRequest request)
+        StorageFile input, ChatVideoFrameRequest request, ChatVideoReviewLifetime visit, Func<bool> ownsReview)
     {
         ChatSession session = ChatSession.Current;
-        bool CanSaveCopy() => !GamingManager.Current.IsActive && (source is null
+        bool CanSaveCopy() => visit.IsCurrent && ownsReview() && !GamingManager.Current.IsActive && (source is null
             ? session.CanSavePickedMediaCopy(owner) : session.CanEditChatMedia(owner, source, selectedPath));
         if (XamlRoot == null || !CanSaveCopy()) return;
 
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(45));
-        EventHandler stopForGaming = (_, _) =>
+        bool OwnsExportPublication() => !cts.IsCancellationRequested && visit.IsCurrent && ownsReview();
+        void RequireCurrent()
         {
-            if (GamingManager.Current.IsActive)
-                try { cts.Cancel(); } catch (ObjectDisposedException) { }
-        };
+            cts.Token.ThrowIfCancellationRequested();
+            if (!CanSaveCopy()) throw new OperationCanceledException(cts.Token);
+        }
         bool finishing = false, retained = false, owned = false;
         string? output = null;
         var progress = new ContentDialog
@@ -37,15 +38,28 @@ public sealed partial class ChatView
             CloseButtonText = T("Cancel", "Annulla"), DefaultButton = ContentDialogButton.Close
         };
         progress.Closing += (_, _) => { if (!finishing) cts.Cancel(); };
-        GamingManager.Current.StateChanged += stopForGaming;
+        void CancelRetiredExport()
+        {
+            try { cts.Cancel(); } catch (ObjectDisposedException) { }
+            void HideRetiredPanel()
+            {
+                if (finishing) return;
+                try { progress.Hide(); }
+                catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
+            }
+            if (DispatcherQueue.HasThreadAccess) HideRetiredPanel();
+            else DispatcherQueue.TryEnqueue(HideRetiredPanel);
+        }
+        // The review player was already closed; this visit now owns the export.
+        visit.ReleaseOnRetire(CancelRetiredExport);
         Task<ContentDialogResult>? panel = null;
         try
         {
+            RequireCurrent();
             panel = ShowProgressAsync();
-            if (!CanSaveCopy()) cts.Cancel();
-            cts.Token.ThrowIfCancellationRequested();
+            RequireCurrent();
             MediaClip clip = await MediaClip.CreateFromFileAsync(input);
-            cts.Token.ThrowIfCancellationRequested();
+            RequireCurrent();
             if (!ChatVideoRangePolicy.MatchesFrameTimeline(request, clip.OriginalDuration))
                 throw new InvalidDataException("The selected video frame is outside the reviewed duration.");
             var composition = new MediaComposition();
@@ -58,27 +72,27 @@ public sealed partial class ChatView
                 catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
             });
             using var thumbnail = await extract;
-            cts.Token.ThrowIfCancellationRequested();
+            RequireCurrent();
             if (thumbnail.Size is 0 or > (ulong)ChatVideoRangePolicy.MaximumFrameBytes)
                 throw new InvalidDataException("The local frame stream exceeds its byte limit.");
             thumbnail.Seek(0);
             var decoder = await BitmapDecoder.CreateAsync(thumbnail);
+            RequireCurrent();
             if (!ChatVideoRangePolicy.SupportsFrameOutput(decoder.PixelWidth, decoder.PixelHeight))
                 throw new InvalidDataException("The local frame exceeds its dimension limit.");
             var pixels = await decoder.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied,
                 new BitmapTransform(), ExifOrientationMode.IgnoreExifOrientation, ColorManagementMode.DoNotColorManage);
+            RequireCurrent();
             byte[] data = pixels.DetachPixelData();
             int width = (int)decoder.PixelWidth, height = (int)decoder.PixelHeight;
             if (data.Length != width * height * 4)
                 throw new InvalidDataException("The decoded local frame has inconsistent pixel storage.");
 
-            cts.Token.ThrowIfCancellationRequested();
-            if (!CanSaveCopy()) return;
+            RequireCurrent();
             byte[] png = await EncodePreviewPngAsync(data, width, height);
+            RequireCurrent();
             if (png.LongLength is <= 0 or > ChatVideoRangePolicy.MaximumFrameBytes)
                 throw new InvalidDataException("The encoded frame exceeds its byte limit.");
-            cts.Token.ThrowIfCancellationRequested();
-            if (!CanSaveCopy()) return;
 
             AppPaths.EnsureCreated();
             StorageQuotaService.EnsureCapacity(png.LongLength);
@@ -88,7 +102,7 @@ public sealed partial class ChatView
                 owned = true;
                 await stream.WriteAsync(png, cts.Token);
             }
-            cts.Token.ThrowIfCancellationRequested();
+            RequireCurrent();
             var copy = new ChatAttachment
             {
                 FileName = Path.GetFileName(output), LocalPath = output, MediaType = "image/png", SizeBytes = png.LongLength
@@ -96,27 +110,26 @@ public sealed partial class ChatView
             string time = ChatVideoRangePolicy.FormatMark(request.Position);
             string notice = T($"Saved the nearest frame to {time} s as a separate image. The video is unchanged.",
                 $"Ho salvato il fotogramma più vicino a {time} s come immagine separata. Il video è invariato.");
-            retained = CanSaveCopy() && (source is null
-                ? session.PublishPickedMediaCopy(owner, copy, notice)
-                : session.PublishLocalMediaCopy(owner, source, selectedPath, copy, notice, requireGamingIdle: true));
-            if (!retained)
+            retained = OwnsExportPublication() && CanSaveCopy() && (source is null
+                ? session.PublishPickedMediaCopy(owner, copy, notice, OwnsExportPublication)
+                : session.PublishLocalMediaCopy(owner, source, selectedPath, copy, notice, requireGamingIdle: true, ownsReview: OwnsExportPublication));
+            if (!retained && ownsReview())
                 ShowTransientStatus(T("The frame was not added to the active chat.", "Il fotogramma non è stato aggiunto alla chat attiva."));
         }
         catch (OperationCanceledException)
         {
-            ShowTransientStatus(T("Frame export cancelled. The video is unchanged.",
+            if (ownsReview()) ShowTransientStatus(T("Frame export cancelled. The video is unchanged.",
                 "Esportazione annullata. Il video è invariato."));
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
             or ArgumentException or InvalidOperationException or System.Runtime.InteropServices.COMException)
         {
             Log.Write("Local video frame export failed: " + ex.GetType().Name);
-            ShowTransientStatus(T("The selected frame could not be saved locally.",
+            if (ownsReview()) ShowTransientStatus(T("The selected frame could not be saved locally.",
                 "Non è stato possibile salvare il fotogramma in locale."));
         }
         finally
         {
-            GamingManager.Current.StateChanged -= stopForGaming;
             finishing = true;
             if (panel != null && !panel.IsCompleted)
             {
