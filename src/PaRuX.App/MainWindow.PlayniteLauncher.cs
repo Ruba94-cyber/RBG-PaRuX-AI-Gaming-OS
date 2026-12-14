@@ -47,8 +47,11 @@ public sealed partial class MainWindow
         {
             if (App.IsShuttingDown || CorporateMode.IsActive) return;
             if (action == PlayniteLauncherAction.None) action = PlayniteLauncherAction.Open;
+            var requestedSurface = _plSurface;
+            bool BorrowedVisitIsCurrent() => requestedSurface is null
+                || (ReferenceEquals(_plSurface, requestedSurface) && Volatile.Read(ref _playniteLauncherClosing) == 0);
             PlayniteLauncherRequestDisposition disposition = PlayniteLauncherRequestPolicy.Decide(
-                _plSurface is not null,
+                requestedSurface is not null,
                 Volatile.Read(ref _playniteLauncherOpening) != 0,
                 Volatile.Read(ref _playniteLauncherClosing) != 0);
             if (disposition == PlayniteLauncherRequestDisposition.QueueLatest)
@@ -64,7 +67,7 @@ public sealed partial class MainWindow
             // Requests arriving while a surface is being created must not
             // race the async preflight into creating a second dialog. Once a
             // surface exists, requests continue to run inside that surface.
-            if (_plSurface is null)
+            if (requestedSurface is null)
             {
                 if (Interlocked.Exchange(ref _playniteLauncherOpening, 1) != 0) return;
                 ownsOpening = true;
@@ -81,6 +84,9 @@ public sealed partial class MainWindow
                     return;
                 }
                 GamingCallResult<PlayniteStatusDto> before = await PlayniteClient.Current.GetStatusAsync();
+                // A request forwarded to an open launcher belongs only to that dialog visit.
+                // Its status read must not foreground, reopen, or run inside a replacement.
+                if (!BorrowedVisitIsCurrent() || App.IsShuttingDown || CorporateMode.IsActive) return;
                 if (!before.Succeeded ||
                     !PlayniteLauncherForegroundPolicy.MayOpen(action,
                         GamingManager.Current.IsActive || LocalAiController.Current.IsGameActive(), before.Value))
@@ -94,7 +100,9 @@ public sealed partial class MainWindow
             // Console Mode shortcut, without a dialog. If it cannot start, the launcher below shows the reason and the setup.
             if (action == PlayniteLauncherAction.Console && fromRequest && _plSurface is null && await TryDirectPlayniteConsoleAsync())
                 return;
+            if (!BorrowedVisitIsCurrent() || App.IsShuttingDown || CorporateMode.IsActive) return;
             PadBringForward();
+            if (!BorrowedVisitIsCurrent() || App.IsShuttingDown || CorporateMode.IsActive) return;
             if (_plSurface is { } open)
             {
                 if (Volatile.Read(ref _playniteLauncherClosing) != 0)
@@ -132,7 +140,13 @@ public sealed partial class MainWindow
             surface.SetWindowWidth(RootGrid.ActualWidth);
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(dialog, "PlayniteLauncher_Dialog");
             // B / Escape / the close button: on Settings or Shortcuts they go back one page first; only on the main page they close.
-            dialog.Closing += (_, args) => { if (args.Result == ContentDialogResult.None && surface.TryBack()) args.Cancel = true; };
+            dialog.Closing += (_, args) =>
+            {
+                if (!ReferenceEquals(_plSurface, surface) || !ReferenceEquals(_plDialog, dialog)) return;
+                if (args.Result == ContentDialogResult.None && surface.TryBack()) args.Cancel = true;
+                // The dialog has accepted closing but ShowAsync may not have resumed yet.
+                if (!args.Cancel) Interlocked.Exchange(ref _playniteLauncherClosing, 1);
+            };
             dialog.Opened += (_, _) => (Microsoft.UI.Xaml.Input.FocusManager.FindFirstFocusableElement(surface.Root) as Control)?.Focus(FocusState.Programmatic);
 
             _plSurface = surface;
