@@ -233,8 +233,14 @@ fun ChatScreen(viewModel: ChatViewModel) {
                 LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = listState, contentPadding = PaddingValues(12.dp)) {
                     val lastAnswerId = state.current.messages.lastOrNull { it.role == "assistant" }?.id
                     items(state.current.messages, key = { it.id }) { message ->
+                        val copyScope = ChatReplyCopyScope.capture(state, localCore, message)
                         MessageBubble(
                             message,
+                            onCopy = copyScope?.let { scope ->
+                                { write -> scope.copyIfCurrent(
+                                    viewModel.state.value, viewModel.localCoreConnection.value, write
+                                ) }
+                            },
                             canRegenerate = message.id == lastAnswerId && !state.isStreaming,
                             onRegenerate = { viewModel.regenerateLast() }
                         )
@@ -569,7 +575,12 @@ private fun EmptyState(modifier: Modifier = Modifier, projectScoped: Boolean = f
 }
 
 @Composable
-private fun MessageBubble(message: UiMessage, canRegenerate: Boolean = false, onRegenerate: () -> Unit = {}) {
+private fun MessageBubble(
+    message: UiMessage,
+    onCopy: (((String) -> Unit) -> Boolean)?,
+    canRegenerate: Boolean = false,
+    onRegenerate: () -> Unit = {},
+) {
     val isUser = message.role == "user"
     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start) {
         Column(horizontalAlignment = if (isUser) Alignment.End else Alignment.Start) {
@@ -599,13 +610,17 @@ private fun MessageBubble(message: UiMessage, canRegenerate: Boolean = false, on
                 }
             }
             if (!isUser && !message.isStreaming && message.content.isNotBlank()) {
-                val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
-                var copied by remember(message.id) { mutableStateOf(false) }
                 Row {
-                    TextButton(onClick = {
-                        clipboard.setText(androidx.compose.ui.text.AnnotatedString(message.content))
-                        copied = true
-                    }) { Text(stringResource(if (copied) R.string.chat_copied else R.string.common_copy), style = MaterialTheme.typography.labelSmall) }
+                    if (onCopy != null) {
+                        val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+                        var copied by remember(message.id) { mutableStateOf(false) }
+                        TextButton(onClick = {
+                            if (onCopy { text ->
+                                clipboard.setText(androidx.compose.ui.text.AnnotatedString(text))
+                            }) copied = true
+                        }) { Text(stringResource(if (copied) R.string.chat_copied else R.string.common_copy),
+                            style = MaterialTheme.typography.labelSmall) }
+                    }
                     if (canRegenerate) TextButton(onClick = onRegenerate) {
                         Text(stringResource(R.string.chat_regenerate), style = MaterialTheme.typography.labelSmall)
                     }
