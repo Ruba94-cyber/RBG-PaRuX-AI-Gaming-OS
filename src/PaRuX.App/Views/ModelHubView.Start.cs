@@ -46,6 +46,7 @@ namespace PaRuX.Views
         private int _startCheckingRetries;
         private readonly HashSet<string> _startInFlight = new HashSet<string>(StringComparer.Ordinal);
         private DispatcherTimer? _startPoll;
+        private CancellationTokenSource? _startEngineReview;
         private RoleProfilePanel? _roleProfilePanel;
 
         private UIElement BuildStartPanel()
@@ -120,7 +121,11 @@ namespace PaRuX.Views
             }
             panel.Children.Add(more);
 
-            Unloaded += (_, _) => _startPoll?.Stop();
+            Unloaded += (_, _) =>
+            {
+                _startPoll?.Stop();
+                RetireStartEngineReview();
+            };
             RenderStart(ModelHubStartPresenter.Build(BuildStartInputs(null, false), it));
             return panel;
         }
@@ -175,7 +180,7 @@ namespace PaRuX.Views
             bool completedNow = false;
             try
             {
-                MediaSetupStatus status = await MediaSetupClient.Current.GetAsync(type, CancellationToken.None);
+                MediaSetupStatus status = await MediaSetupClient.Current.GetGuidedAsync(type, CancellationToken.None);
                 _startEngineStatuses[type] = status;
                 completedNow = wasActive && !IsActiveEngineState(status.State);
             }
@@ -627,6 +632,13 @@ namespace PaRuX.Views
             }
         }
 
+        private void RetireStartEngineReview()
+        {
+            var review = _startEngineReview;
+            _startEngineReview = null;
+            review?.Cancel();
+        }
+
         /// <summary>Engines are large downloads with their own licences, so the person confirms them first, with the sizes and
         /// licences in front of them. Cancelling changes nothing.</summary>
         private async Task InstallStartEngineAsync(string type, Button button)
@@ -638,49 +650,109 @@ namespace PaRuX.Views
                 _status.Text = it ? "Non disponibile nell'edizione Microsoft Store." : PaRuX.Contracts.StoreEditionPolicy.Reason;
                 return;
             }
-            _startEngineStatuses.TryGetValue(type, out MediaSetupStatus? status);
-            MediaEngineDefinition? engine = MediaEngineHubPresenter.Engines.FirstOrDefault(e => e.Type == type);
-            string name = StartEngineTitle(type, engine?.Title ?? type, it);
-            long pending = status == null ? 0 : status.Steps.Where(s => s.State != "done").Sum(s => s.SizeBytes);
-            string size = ModelHubStartPresenter.FormatSize(pending);
-            string licence = status == null ? string.Empty : MediaEngineHubPresenter.LicenseLine(status);
+            if (_startEngineReview is not null || !button.IsLoaded || !IsLoaded ||
+                _activeTab != ModelHubTab.Start || XamlRoot is not { } origin ||
+                CorporateMode.IsActive || GamingManager.Current.IsActive || App.IsShuttingDown) return;
 
-            var body = new StackPanel { Spacing = 8, MaxWidth = 480 };
-            body.Children.Add(new TextBlock
-            {
-                Text = it
-                    ? name + " verrà installato sul tuo PC" + (size.Length > 0 ? " (circa " + size + " da scaricare)" : string.Empty)
-                        + ". Funziona in locale: nulla viene inviato al cloud."
-                    : name + " will be installed on your PC" + (size.Length > 0 ? " (about " + size + " to download)" : string.Empty)
-                        + ". It runs locally: nothing is sent to the cloud.",
-                TextWrapping = TextWrapping.Wrap
-            });
-            if (licence.Length > 0) body.Children.Add(new TextBlock { Text = licence, TextWrapping = TextWrapping.Wrap, FontSize = 12, Opacity = 0.8 });
-            body.Children.Add(new TextBlock
-            {
-                Text = it ? "Puoi annullare l'installazione in qualsiasi momento." : "You can cancel the installation at any time.",
-                TextWrapping = TextWrapping.Wrap, FontSize = 12, Opacity = 0.8
-            });
+            using var lifetime = new CancellationTokenSource();
+            _startEngineReview = lifetime;
+            CancellationToken ct = lifetime.Token;
+            bool Owns() => ReferenceEquals(_startEngineReview, lifetime) && !ct.IsCancellationRequested
+                && IsLoaded && _activeTab == ModelHubTab.Start && ReferenceEquals(XamlRoot, origin)
+                && !CorporateMode.IsActive && !GamingManager.Current.IsActive && !App.IsShuttingDown;
 
-            var dialog = new ContentDialog
+            bool dispatched = false;
+            try
             {
-                Title = it ? "Installare il motore?" : "Install this engine?",
-                Content = body,
-                PrimaryButtonText = it ? "Installa" : "Install",
-                CloseButtonText = it ? "Annulla" : "Cancel",
-                DefaultButton = ContentDialogButton.Primary,
-                XamlRoot = XamlRoot
-            };
-            if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+                var status = await MediaSetupClient.Current.GetGuidedAsync(type, ct);
+                if (!Owns()) return;
+                _startEngineStatuses[type] = status;
+                if (status.Ready || IsActiveEngineState(status.State)) { RenderStartNow(); return; }
+                var state = MediaSetupPresenter.ReadCheckpointReview(type, status, out var reviewed);
+                if (status.State == "blocked" || state == MediaSetupPresenter.CheckpointReviewState.Unconfirmed
+                    || reviewed is { Source: not "discovered" })
+                {
+                    _status.Text = status.State == "blocked" && !string.IsNullOrWhiteSpace(status.Message) ? status.Message
+                        : T("No current checkpoint can be verified. Review the catalogue in Create before trying again.",
+                            "Nessun checkpoint aggiornato verificabile. Controlla il catalogo in Crea prima di riprovare.");
+                    RenderStartNow();
+                    return;
+                }
 
-            button.IsEnabled = false;
-            MediaSetupStatus started = await MediaSetupClient.Current.StartAsync(type, CancellationToken.None);
-            if (started.Steps.Count == 0 && status != null && status.Steps.Count > 0)
-                started.Steps = status.Steps.ToList();
-            _startEngineStatuses[type] = started;
-            if (!string.IsNullOrWhiteSpace(started.Message)) _status.Text = started.Message;
-            RenderStartNow();
-            await RefreshStartAsync();
+                bool verifyOnly = status.InventoryReady;
+                MediaEngineDefinition? engine = MediaEngineHubPresenter.Engines.FirstOrDefault(e => e.Type == type);
+                string name = StartEngineTitle(type, engine?.Title ?? type, it);
+                long pending = status.Steps.Where(s => s.State != "done").Sum(s => s.SizeBytes);
+                string size = ModelHubStartPresenter.FormatSize(pending);
+                string licence = MediaEngineHubPresenter.LicenseLine(status);
+
+                var body = new StackPanel { Spacing = 8, MaxWidth = 480 };
+                body.Children.Add(new TextBlock
+                {
+                    Text = verifyOnly
+                        ? T("Verify the existing local files without installing or downloading anything?",
+                            "Verificare i file locali esistenti senza installare né scaricare nulla?")
+                        : it
+                        ? name + " verrà installato sul tuo PC" + (size.Length > 0 ? " (circa " + size + " da scaricare)" : string.Empty)
+                            + ". Funziona in locale: nulla viene inviato al cloud."
+                        : name + " will be installed on your PC" + (size.Length > 0 ? " (about " + size + " to download)" : string.Empty)
+                            + ". It runs locally: nothing is sent to the cloud.",
+                    TextWrapping = TextWrapping.Wrap
+                });
+                if (licence.Length > 0) body.Children.Add(new TextBlock { Text = licence, TextWrapping = TextWrapping.Wrap, FontSize = 12, Opacity = 0.8 });
+                if (reviewed is not null)
+                    body.Children.Add(new TextBlock
+                    {
+                        Text = MediaSetupPresenter.CheckpointReviewNote(reviewed, it),
+                        TextWrapping = TextWrapping.Wrap, FontSize = 12
+                    });
+                if (!verifyOnly)
+                    body.Children.Add(new TextBlock
+                    {
+                        Text = it ? "Puoi annullare l'installazione in qualsiasi momento." : "You can cancel the installation at any time.",
+                        TextWrapping = TextWrapping.Wrap, FontSize = 12, Opacity = 0.8
+                    });
+
+                var dialog = new ContentDialog
+                {
+                    Title = verifyOnly ? T("Verify local files?", "Verificare i file locali?") : T("Install this engine?", "Installare il motore?"),
+                    Content = body,
+                    PrimaryButtonText = verifyOnly ? T("Verify", "Verifica") : T("Install", "Installa"),
+                    CloseButtonText = it ? "Annulla" : "Cancel",
+                    DefaultButton = ContentDialogButton.Close,
+                    XamlRoot = origin
+                };
+                if (await dialog.ShowAsync() != ContentDialogResult.Primary || !Owns()) return;
+                if (!_startEngineStatuses.TryGetValue(type, out var latest) || !ReferenceEquals(latest, status)
+                    || MediaSetupPresenter.ReadCheckpointReview(type, status, out var currentReview) != state
+                    || currentReview != reviewed)
+                {
+                    _status.Text = T("The setup plan changed. Review it again before continuing.",
+                        "Il piano di configurazione è cambiato. Controllalo di nuovo prima di continuare.");
+                    return;
+                }
+
+                button.IsEnabled = false;
+                dispatched = true;
+                MediaSetupStatus started = await MediaSetupClient.Current.StartGuidedAsync(type, reviewed?.Offer, ct, verifyOnly);
+                if (!Owns()) return;
+                if (started.Steps.Count == 0 && status.Steps.Count > 0) started.Steps = status.Steps.ToList();
+                _startEngineStatuses[type] = started;
+                if (!string.IsNullOrWhiteSpace(started.Message)) _status.Text = started.Message;
+                RenderStartNow();
+                await RefreshStartAsync();
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+            catch (Exception) when (dispatched || !Owns())
+            {
+                if (Owns())
+                    _status.Text = T("Setup request not confirmed. Core may already have accepted it. Check its current status before trying again.",
+                        "Richiesta di configurazione non confermata. Core potrebbe averla già accettata. Controlla lo stato prima di riprovare.");
+            }
+            finally
+            {
+                if (ReferenceEquals(_startEngineReview, lifetime)) _startEngineReview = null;
+            }
         }
     }
 }

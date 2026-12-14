@@ -1,3 +1,9 @@
+## 2026-12-14 - Use guided discovery for media setup from Model Hub Start
+
+- BIC-13: Simple Install Engine requests the guided plan and shows the exact discovered checkpoint and license before explicit consent. Changes to the plan or visit retire the approval; an inventory-only plan uses the existing local verification route, and a lost acknowledgment does not automatically retry. Advanced/manual and Corporate behaviors are unchanged.
+- Exact extracted handlers and real presenter with inert status and dialog ports: 20 passed versus one of 20 on the baseline. No publisher request, transfer, Core, Windows or runtime was exercised.
+- Separate Linux .NET compile-only check at exact `1bea891`: zero errors and the same 512 warnings (264 platform-analysis CA1416, 207 xUnit analyzer, 41 compiler diagnostics at test source locations). No tests or native Windows were launched.
+
 ## 2026-12-14 - Refuse ambiguous project document pins before reading passages
 
 - BIC-08: a name-only project pin resolves uniquely inside the exact selected source, using ordinal Unicode case matching. Two same-name rows, including a withheld row, retire that pin rather than selecting a different document by recency. The bilingual warning discloses no indexed path or text.

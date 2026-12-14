@@ -100,6 +100,7 @@ namespace PaRuX.Views
                 InvalidateLegacyCheckpointCopy();
             }
             bool tabChanged = _activeTab != tab;
+            if (tabChanged && _activeTab == ModelHubTab.Start) RetireStartEngineReview();
             if (tabChanged)
             {
                 if (_activeTab == ModelHubTab.Text)
