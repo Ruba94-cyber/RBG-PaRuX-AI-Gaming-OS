@@ -6,17 +6,106 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
 # Compile only production evidence functions and the bounded summary block. Do not execute the
-# benchmark entrypoint, HTTP transport, Add-Type, file/report writes or stack handoff.
+# benchmark entrypoint, full embedded transport compiler, file/report writes or stack handoff.
 $tokens = $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($Source, [ref]$tokens, [ref]$errors)
 if ($errors.Count -ne 0) { throw ('Benchmark source parse failed: ' + $errors[0].Message) }
-$names = @('Percentile','Mean','Test-PositiveFiniteMetric','Test-PairedCellEvidence','Test-ComparableCellRow')
+$names = @('Percentile','Mean','Round3','Get-ObservedVisibleDecodeTps','Get-WinnerBatchTps','Test-WinnerBatches','Test-PositiveFiniteMetric','Test-PairedCellEvidence','Test-ComparableCellRow')
 foreach ($fn in $ast.FindAll({
     param($node)
     $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -in $names
 }, $false)) { . ([scriptblock]::Create($fn.Extent.Text)) }
 
 $text = $ast.Extent.Text
+$clockStart = $text.IndexOf('// A standard dispatched SSE message', [StringComparison]::Ordinal)
+$clockEnd = $text.IndexOf('public static class PaRuXCompetitiveHttpBench', [StringComparison]::Ordinal)
+if ($clockStart -lt 0 -or $clockEnd -le $clockStart) { throw 'Visible frame clock not found.' }
+# Compile only the inert production clock, with no transport type or benchmark entrypoint.
+if (-not ('PaRuXVisibleFrameClock' -as [type])) {
+    $clockSource = $text.Substring($clockStart, $clockEnd - $clockStart).Replace('internal sealed class', 'public sealed class')
+    Add-Type -TypeDefinition ("using System; using System.Linq; using System.Text; using System.Text.Json;`n" + $clockSource)
+}
+
+$clockChecks = 0
+function Check-Clock($case, [string[]]$lines, [long]$first, [long]$last, [bool]$complete) {
+    $clock = [PaRuXVisibleFrameClock]::new()
+    $tick = 0
+    foreach ($line in $lines) { $clock.ObserveLine($line, ++$tick) }
+    if ($clock.FirstTicks -ne $first -or $clock.LastTicks -ne $last -or $clock.Complete -ne $complete) {
+        throw "$case failed: $($clock.FirstTicks) $($clock.LastTicks) $($clock.Complete)"
+    }
+    $script:clockChecks++
+}
+
+$one = 'data: {"choices":[{"index":0,"delta":{"role":"assistant","content":"one"}}]}'
+$two = 'data: {"choices":[{"delta":{"content":"two"}}]}'
+Check-Clock 'one line without dispatch' @($one) -1 -1 $false
+Check-Clock 'joined multiline dispatch counts once' @('data: {"choices":[', 'data: {"index":0,"delta":{"content":"one"}}]}', '') 3 3 $true
+Check-Clock 'two exact visible dispatches' @($one,'','event: message',$two,'') 2 5 $true
+Check-Clock 'custom, metadata, usage, annotation and finish do not advance' @(
+    $one,'','event: diagnostic',$two,'',
+    'data: {"choices":[{"index":0,"delta":{"annotation":{"content":"not visible"}}}]}', '',
+    'data: {"choices":[{"index":0,"finish_reason":"stop"}]}', '',
+    'data: {"usage":{"content":"not the selected delta","prompt_tokens":40,"completion_tokens":3,"total_tokens":43},"choices":[]}', '') 2 2 $true
+Check-Clock 'later complete visible before incomplete EOF tail stays unusable' @($one,'',$two,'',$two) 2 4 $false
+Check-Clock 'malformed JSON cannot recertify earlier and later valid frames' @(
+    $one,'','data: {"choices":[{"delta":{"content":"fake"}}]} trailing','',$two,'') 2 6 $false
+Check-Clock 'two JSON values in one event cannot create a timing observation' @($one,$two,'') -1 -1 $false
+Check-Clock 'choice other than zero cannot create a visible time' @('data: {"choices":[{"index":1,"delta":{"content":"wrong"}}]}','') -1 -1 $false
+Check-Clock 'aggregate across choices cannot create a visible time' @('data: {"choices":[{"delta":{"content":"one"}},{"delta":{"content":"two"}}]}','') -1 -1 $false
+Check-Clock 'duplicated or case-aliased content cannot pick a winner' @(
+    'data: {"choices":[{"delta":{"content":"one","Content":"two"}}]}','') -1 -1 $false
+Check-Clock 'non-assistant content cannot advance visible time' @(
+    'data: {"choices":[{"delta":{"role":"tool","content":"not visible"}}]}','') -1 -1 $false
+Check-Clock 'hidden reasoning or mixed hidden and text cannot certify visible usage' @(
+    'data: {"choices":[{"delta":{"thinking":"not visible","content":"ambiguous"}}]}','') -1 -1 $false
+Check-Clock 'null and empty known output placeholders preserve ordinary content' @(
+    'data: {"choices":[{"delta":{"content":null,"reasoning":null}}]}','',
+    'data: {"choices":[{"delta":{"content":"one","thinking":"","tool_calls":[]}}]}','') 4 4 $true
+Check-Clock 'oversized accumulated dispatch cannot certify timing' @(
+    'data: ' + ('x' * 131072), 'data: x', '') -1 -1 $false
+if (-not $text.Contains('visibleFrames.ObserveLine(line, watch.ElapsedTicks)') -or
+    -not $text.Contains('result.VisibleTimingComplete = visibleFrames.CanCertifyWinner')) { throw 'Transport is not using the visible dispatch clock.' }
+$clockChecks++
+
+function Check-Proof($case, [string[]]$lines, [bool]$qualified) {
+    $clock = [PaRuXVisibleFrameClock]::new()
+    $tick = 0
+    foreach ($line in $lines) { $clock.ObserveLine($line, ++$tick) }
+    if ($clock.CanCertifyWinner -ne $qualified) { throw "$case failed: $($clock.CanCertifyWinner)" }
+    if ($qualified -and ($clock.PromptTokens -ne 40 -or $clock.CompletionTokens -ne 3 -or $clock.FinishReason -cne 'stop')) {
+        throw "$case did not have the exact expected counts and finish."
+    }
+    $script:clockChecks++
+}
+$finish = 'data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}'
+$usage = 'data: {"choices":[],"usage":{"prompt_tokens":40,"completion_tokens":3,"total_tokens":43}}'
+$head = @($one,'',$two,'')
+$terminal = @($finish,'',$usage,'')
+Check-Proof 'valid same response with normal finish and usage' ($head + $terminal + @('data: [DONE]','')) $true
+Check-Proof 'clean EOF after dispatched finish and usage' ($head + $terminal) $true
+Check-Proof 'canonical counts joined across usage fields' ($head + @($finish,'','data: {"choices":[],"usage":{',
+    'data: "prompt_tokens":40,"completion_tokens":3,"total_tokens":43}}','')) $true
+Check-Proof 'usage appearing only in a custom event' ($head + @($finish,'','event: diagnostic',$usage,'')) $false
+Check-Proof 'finish appearing only in a custom event' ($head + @('event: diagnostic',$finish,'',$usage,'')) $false
+Check-Proof 'usage in an undispatched EOF message' ($head + @($finish,'',$usage)) $false
+Check-Proof 'finish in an undispatched EOF message' ($head + @($usage,'',$finish)) $false
+Check-Proof 'DONE alone cannot invent a normal finish' ($head + @($usage,'','data: [DONE]','')) $false
+Check-Proof 'successful same response with alternate provider model midstream' @(
+    ($one.Replace('{"choices"', '{"model":"fixture","choices"')),'',
+    ($two.Replace('{"choices"', '{"model":"other","choices"')),'',$finish,'',$usage,'') $false
+$withId = @($one,$two,$finish,$usage | ForEach-Object { $_.Replace('{"choices"', '{"id":"fixture","choices"') })
+Check-Proof 'optional same completion ID' @($withId[0],'',$withId[1],'',$withId[2],'',$withId[3],'') $true
+Check-Proof 'usage only tied to a foreign completion ID' @(
+    $withId[0],'',$withId[1],'',$withId[2],'',($withId[3].Replace('fixture','foreign')),'') $false
+Check-Proof 'bad, aliased or inconsistent counts' ($head + @($finish,'',($usage.Replace('"total_tokens":43','"TOTAL_TOKENS":42')),'')) $false
+Check-Proof 'duplicate standard usage cannot overwrite the first report' ($head + $terminal + @($usage,'')) $false
+Check-Proof 'visible output after the exact finish invalidates prior counters' ($head + $terminal + @($two,'')) $false
+Check-Proof 'nested hidden reasoning tokens are not comparable visible work' ($head + @($finish,'',
+    ($usage.Replace('"total_tokens":43','"total_tokens":43,"completion_tokens_details":{"reasoning_tokens":1}')),'')) $false
+Check-Proof 'finish and usage can share one exact standard terminal choice' ($head + @(
+    'data: {"choices":[{"finish_reason":"stop"}],"usage":{"prompt_tokens":40,"completion_tokens":3,"total_tokens":43}}','')) $true
+
 $start = $text.IndexOf('$cells=New-Object', [StringComparison]::Ordinal)
 $end = $text.IndexOf('# The per-request rows are the evidence', $start, [StringComparison]::Ordinal)
 if ($start -lt 0 -or $end -le $start) { throw 'Cell summary block not found.' }
@@ -24,13 +113,19 @@ $build = [scriptblock]::Create($text.Substring($start, $end - $start) + "`n" + '
 
 function Row($stack, $run, $slot, $parallel) {
     $better = $stack -eq 'PaRuX'
+    $first = if ($better) { 5.0 } else { 6.0 }
+    $decode = if ($better) { 15.0 } else { 14.0 }
+    $last = $first + 99000.0 / $decode
+    $batchRate = if ($better) { 30.0 } else { 28.0 }
     [pscustomobject]@{
         stack = $stack; run = $run; requestIndex = $slot; contextTargetTokens = 8192; concurrency = $parallel
         success = $true; comparable = $true; promptTokens = 8192; completionTokens = 100
-        tokenSource = 'openai-usage'; ttftMs = if ($better) { 5.0 } else { 6.0 }
-        decodeTokensPerSecond = if ($better) { 15.0 } else { 14.0 }
-        aggregateBatchTokensPerSecond = if ($better) { 30.0 } else { 28.0 }
-        effectivePromptTokensPerSecond = 100
+        tokenSource = 'openai-usage'; ttftMs = $first; lastVisibleMs = $last; endToEndMs = $last + 20
+        decodeTokensPerSecond = $decode; aggregateBatchTokensPerSecond = $batchRate
+        effectivePromptTokensPerSecond = 100; visibleTimingComplete = $true
+        winnerComparable = $true; winnerFinishReason = 'stop'; winnerTtftMs = $first;
+        winnerPromptTokens = 8192; winnerCompletionTokens = 100; winnerDecodeTps = $decode
+        winnerBatchMs = 100000.0 * $parallel / $batchRate; winnerBatchTps = $batchRate
     }
 }
 function Cohort([int]$runs = 2, [int]$parallel = 2) {
@@ -41,7 +136,7 @@ function Cohort([int]$runs = 2, [int]$parallel = 2) {
     }
 }
 
-$failed = 0; $passed = 0
+$failed = 0; $passed = $clockChecks
 function Check($case, $all, $wantWin, $wantInconclusive, $RunsPerCell = 2, $parallel = 2) {
     $ContextTargets = @(8192); $Concurrency = @($parallel)
     try {
@@ -61,13 +156,13 @@ function Check($case, $all, $wantWin, $wantInconclusive, $RunsPerCell = 2, $para
 Check 'complete matched evidence; PaRuX dominates' @(Cohort) $true $false
 $rows = @(Cohort); [Array]::Reverse($rows)
 Check 'slot presentation order does not matter' $rows $true $false
-$rows = @(Cohort); foreach ($r in $rows) { if ($r.stack -eq 'PaRuX') { $r.ttftMs = 7 } }
+$rows = @(Cohort); foreach ($r in $rows) { if ($r.stack -eq 'PaRuX') { $r.winnerTtftMs += 2; $r.lastVisibleMs += 2; $r.endToEndMs += 2 } }
 Check 'complete matched evidence; real loss is conclusive' $rows $false $false
-$rows = @(Cohort); $rows[5].promptTokens++
+$rows = @(Cohort); $rows[5].winnerPromptTokens++
 Check 'unequal prompt workload' $rows $false $true
-$rows = @(Cohort); $rows[5].completionTokens++
+$rows = @(Cohort); $rows[5].winnerCompletionTokens++
 Check 'unequal completion workload' $rows $false $true
-$rows = @(Cohort); $rows[5].completionTokens++; $rows[4].completionTokens--
+$rows = @(Cohort); $rows[5].winnerCompletionTokens++; $rows[4].winnerCompletionTokens--
 Check 'equal batch token totals conceal unequal individual slots' $rows $false $true
 $rows = @(Cohort); $rows[5].requestIndex = 1
 Check 'duplicate competitor slot' $rows $false $true
@@ -80,28 +175,97 @@ Check 'unexpected request slot' $rows $false $true
 $rows = @(Cohort)
 Check 'missing competitor slot is not 100 percent evidence' $rows[0..6] $false $true
 Check 'extra competitor slot' ($rows + $rows[-1]) $false $true
-$rows = @(Cohort -runs 20 -parallel 5); $rows[10].comparable = $false
+$rows = @(Cohort -runs 20 -parallel 5); $rows[10].winnerComparable = $false
 Check '99 percent qualifying evidence omits a scheduled request' $rows $false $true 20 5
-$rows = @(Cohort); $rows[5].aggregateBatchTokensPerSecond = $null
+$rows = @(Cohort); $rows[5].winnerBatchTps = $null
 Check 'batch rate absent' $rows $false $true
-$rows = @(Cohort); $rows[5].aggregateBatchTokensPerSecond = 27.1
+$rows = @(Cohort); $rows[5].winnerBatchTps = 27.1
 Check 'inconsistent batch-level observation within one round' $rows $false $true
-$rows = @(Cohort); $rows[5].ttftMs = $null
+$rows = @(Cohort); $rows[5].winnerTtftMs = $null
 Check 'TTFT absent' $rows $false $true
-$rows = @(Cohort); $rows[5].decodeTokensPerSecond = 0
+$rows = @(Cohort); $rows[5].winnerDecodeTps = 0
 Check 'zero decode rate' $rows $false $true
-$rows = @(Cohort); $rows[5].ttftMs = [double]::PositiveInfinity
+$rows = @(Cohort); $rows[5].winnerTtftMs = [double]::PositiveInfinity
 Check 'nonfinite TTFT' $rows $false $true
-$rows = @(Cohort); $rows[5].decodeTokensPerSecond = [double]::NaN
+$rows = @(Cohort); $rows[5].winnerDecodeTps = [double]::NaN
 Check 'NaN decode' $rows $false $true
-$rows = @(Cohort); $rows[5].tokenSource = 'unavailable'
-Check 'non-usage number cannot refill missing counter evidence' $rows $false $true
-$rows = @(Cohort); $rows[1].promptTokens = $rows[5].promptTokens = 0
+$rows = @(Cohort); $rows[5].tokenSource = 'unavailable'; $rows[5].comparable = $false
+$rows[5].promptTokens = 10; $rows[5].completionTokens = 999; $rows[5].aggregateBatchTokensPerSecond = 900
+Check 'legacy diagnostics do not affect a real standard-dispatched proof' $rows $true $false
+$rows = @(Cohort); $rows[1].winnerPromptTokens = $rows[5].winnerPromptTokens = 0
 Check 'equally missing prompt work is not a matched measurement' $rows $false $true
-$rows = @(Cohort); $rows[1].completionTokens = $rows[5].completionTokens = 1
+$rows = @(Cohort); $rows[1].winnerCompletionTokens = $rows[5].winnerCompletionTokens = 1
 Check 'one token permits no after-first-token decode' $rows $false $true
-$rows = @(Cohort); $rows[1].completionTokens = $rows[5].completionTokens = 101
+$rows = @(Cohort); $rows[1].winnerCompletionTokens = $rows[5].winnerCompletionTokens = 101
+foreach ($i in 1,5) { $rows[$i].winnerDecodeTps = [Math]::Round(100000.0 / ($rows[$i].lastVisibleMs - $rows[$i].winnerTtftMs), 3) }
+foreach ($i in 0,1,4,5) { $rows[$i].winnerBatchTps = [Math]::Round(201000.0 / $rows[$i].winnerBatchMs, 3) }
 Check 'different workloads between rounds allowed when respective slots match' $rows $true $false
+
+$rows = @(Cohort); $rows[5].winnerComparable = $false
+Check 'ambiguous dispatch cannot qualify despite finite timing diagnostics' $rows $false $true
+$rows = @(Cohort); $rows[5].lastVisibleMs = $rows[5].winnerTtftMs
+Check 'a buffered reply and later EOF cannot produce a visible decode interval' $rows $false $true
+$rows = @(Cohort); $rows[5].lastVisibleMs = $null
+Check 'missing last visible frame remains inconclusive' $rows $false $true
+$rows = @(Cohort); $rows[5].lastVisibleMs = [double]::NaN
+Check 'nonfinite last visible timing remains inconclusive' $rows $false $true
+$rows = @(Cohort); $rows[5].lastVisibleMs = $rows[5].endToEndMs + 1
+Check 'last visible frame after EOF is not credible' $rows $false $true
+$rows = @(Cohort); $rows[5].winnerDecodeTps = 99
+Check 'claimed rate must match the measured visible interval' $rows $false $true
+$rows = @(Cohort); $rows[5].endToEndMs += 10
+Check 'a late usage trailer does not change the visible decode proxy' $rows $true $false
+
+$rows = @(Cohort); $rows[5].winnerFinishReason = $null
+Check 'legacy finish and counts cannot rescue missing typed finish' $rows $false $true
+$rows = @(Cohort); $rows[4].winnerBatchTps = $rows[5].winnerBatchTps = 77
+Check 'same reported batch rate must equal own exact token sum divided by elapsed time' $rows $false $true
+$rows = @(Cohort); $rows[5].winnerBatchMs += 1
+Check 'two requests in one batch must reference the same elapsed time' $rows $false $true
+$rows = @(Cohort); $rows[5].endToEndMs = $rows[5].winnerBatchMs + 1
+Check 'a request cannot finish after its own batch' $rows $false $true
+# Exercise actual row/batch projection only, never RunMany or the benchmark entrypoint.
+$rowStart = $text.IndexOf('                # Keep the independent whole-request batch diagnostic', [StringComparison]::Ordinal)
+$rowEnd = $text.IndexOf("            }`n        }`n    }`n    # `$rows.ToArray()", $rowStart, [StringComparison]::Ordinal)
+if ($rowStart -lt 0 -or $rowEnd -le $rowStart) { throw 'Actual batch-row projection not found.' }
+$project = [scriptblock]::Create($text.Substring($rowStart, $rowEnd - $rowStart))
+function Project-Batch([bool]$secondProof) {
+    $rows = [System.Collections.Generic.List[object]]::new()
+    $name = 'PaRuX'; $endpoint = 'redacted fixture'; $model = 'fixture'; $context = 40; $c = 2; $run = 1; $prompt = 'fixture'
+    $batchWatch = [pscustomobject]@{ Elapsed = [TimeSpan]::FromSeconds(10) }
+    $results = @(foreach ($proof in @($true,$secondProof)) {
+        [pscustomobject]@{
+            Success=$true; Comparable=$true; Error=''; InconclusiveReason=''; FinishReason='stop'
+            ReasoningObserved=$false; ReasoningTokens=0; OutputCharacters=10; TtftMs=400
+            LastVisibleMs=3000; EndToEndMs=4000; WinnerFirstVisibleMs=1000
+            VisibleTimingComplete=$proof; WinnerFinishReason='stop'; WinnerPromptTokens=40; WinnerCompletionTokens=3
+            PromptTokens=45; CompletionTokens=50; TokenSource='openai-usage'
+        }
+    })
+    & $project
+    return $rows.ToArray()
+}
+$proofRows = @(Project-Batch $true)
+if ($proofRows.Count -ne 2 -or -not $proofRows[0].winnerComparable -or -not $proofRows[1].winnerComparable -or
+    $proofRows[0].winnerBatchTps -ne 0.6 -or $proofRows[0].aggregateBatchTokensPerSecond -ne 10 -or
+    $proofRows[0].winnerDecodeTps -ne 1 -or $proofRows[0].winnerPromptTokens -ne 40) {
+    throw 'The actual row/batch projection must use the exact stream counts for winner rates only.'
+}
+$missingProofRows = @(Project-Batch $false)
+if ($missingProofRows.Count -ne 2 -or $missingProofRows[0].winnerComparable -or $missingProofRows[1].winnerComparable -or
+    $null -ne $missingProofRows[0].winnerBatchTps -or $missingProofRows[0].aggregateBatchTokensPerSecond -ne 10) {
+    throw 'One missing standard request proof must withhold the whole winner batch and preserve the legacy batch.'
+}
+$passed += 2
+
+$fast = Get-ObservedVisibleDecodeTps 10.0 10.5 500.0 3
+if ($fast -ne 4000) { throw 'Sub-millisecond visible intervals must not be floored to synthetic 1 ms.' }
+$late = Get-ObservedVisibleDecodeTps 10.0 10.5 900.0 3
+if ($late -ne $fast) { throw 'A later end/usage trailer must not change the visible rate.' }
+if ($null -ne (Get-ObservedVisibleDecodeTps 10.0 10.0 900.0 3)) {
+    throw 'One visible timestamp and much later EOF must not synthesize a decode rate.'
+}
+$passed += 3
 
 Write-Host "$passed/$($passed + $failed)"
 if ($failed) { exit 1 }
