@@ -181,9 +181,16 @@ internal static class ChatVideoRangePolicy
         && Resolve(request.ReviewedDuration, request.Range.Start, request.Range.End) == request.Range
         && Resolve(actualDuration, request.Range.Start, request.Range.End) == request.Range;
 
-    internal static bool MatchesClipOutput(ChatVideoClipRequest request, TimeSpan actualDuration, long bytes, int? audioTracks) =>
+    // Track presence is decoder metadata, not proof of audio samples, synchronization,
+    // or preservation of individual channels when the composition mixes tracks.
+    internal static bool? ExpectedClipAudio(ChatVideoClipRequest request, int? sourceTracks) =>
+        request.RemoveAudio ? false : sourceTracks is >= 0 ? sourceTracks > 0 : null;
+
+    internal static bool MatchesClipOutput(ChatVideoClipRequest request, TimeSpan actualDuration, long bytes,
+        bool? expectAudio, int? outputTracks) =>
         bytes is > 0 and <= MaximumClipBytes && DurationMatches(request.Range, actualDuration)
-        && (!request.RemoveAudio || audioTracks == 0);
+        && (!request.RemoveAudio || expectAudio == false)
+        && (expectAudio switch { true => outputTracks is > 0, false => outputTracks == 0, null => false });
 
     internal static bool DurationMatches(ChatVideoRange range, TimeSpan outputDuration) =>
         CanExport(range) && outputDuration > TimeSpan.Zero

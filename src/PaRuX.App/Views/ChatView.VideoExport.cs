@@ -70,6 +70,18 @@ public sealed partial class ChatView
                         "La durata del video non coincide più con l’anteprima. Riapri il video e controlla i riferimenti; nessuna clip è stata salvata."));
                 return;
             }
+            bool? expectAudio = ChatVideoRangePolicy.ExpectedClipAudio(request, request.RemoveAudio ? null : clip.EmbeddedAudioTracks?.Count);
+            if (expectAudio is null)
+                throw new InvalidDataException("The selected video’s audio tracks could not be verified.");
+            var profile = MediaEncodingProfile.CreateMp4(VideoEncodingQuality.Auto);
+            var video = profile.Video ?? throw new InvalidOperationException("The local MP4 encoder profile is unavailable.");
+            video.Bitrate = video.Bitrate == 0 ? 12_000_000u : Math.Min(video.Bitrate, 12_000_000u);
+            if (expectAudio == false) profile.Audio = null;
+            else
+            {
+                var audio = profile.Audio ?? throw new InvalidOperationException("The local MP4 audio profile is unavailable.");
+                audio.Bitrate = audio.Bitrate == 0 ? 256_000u : Math.Min(audio.Bitrate, 256_000u);
+            }
             clip.TrimTimeFromStart = selected.Start;
             clip.TrimTimeFromEnd = clip.OriginalDuration - selected.End;
             var composition = new MediaComposition();
@@ -81,12 +93,6 @@ public sealed partial class ChatView
             RequireCurrent();
             output = await folder.CreateFileAsync("clip-" + Guid.NewGuid().ToString("N") + ".mp4", CreationCollisionOption.FailIfExists);
             RequireCurrent();
-            var profile = MediaEncodingProfile.CreateMp4(VideoEncodingQuality.Auto);
-            var video = profile.Video ?? throw new InvalidOperationException("The local MP4 encoder profile is unavailable.");
-            video.Bitrate = video.Bitrate == 0 ? 12_000_000u : Math.Min(video.Bitrate, 12_000_000u);
-            if (request.RemoveAudio) profile.Audio = null;
-            else if (profile.Audio is { } audio)
-                audio.Bitrate = audio.Bitrate == 0 ? 256_000u : Math.Min(audio.Bitrate, 256_000u);
             var render = composition.RenderToFileAsync(output, MediaTrimmingPreference.Precise, profile);
             using (cts.Token.Register(() =>
             {
@@ -101,8 +107,8 @@ public sealed partial class ChatView
             var result = await MediaClip.CreateFromFileAsync(output);
             RequireCurrent();
             long bytes = new FileInfo(output.Path).Length;
-            int? audioTracks = request.RemoveAudio ? result.EmbeddedAudioTracks?.Count : null;
-            if (!ChatVideoRangePolicy.MatchesClipOutput(request, result.OriginalDuration, bytes, audioTracks))
+            if (!ChatVideoRangePolicy.MatchesClipOutput(request, result.OriginalDuration, bytes, expectAudio,
+                result.EmbeddedAudioTracks?.Count))
                 throw new InvalidDataException("The encoded clip did not match the reviewed export settings.");
             RequireCurrent();
             var copy = new ChatAttachment

@@ -1,3 +1,8 @@
+## 2026-12-14 - Verify soundtrack presence before publishing a Chat clip copy
+
+- An ordinary Chat trim checks the exact input clip for audio tracks before allocating output and verifies that the rendered copy preserves track presence. Explicit mute still requires zero tracks. Missing metadata, a missing audio profile or a mismatch refuses the copy; the existing owned cleanup leaves the original unchanged. This does not prove sample fidelity, channel count or synchronization.
+- Actual compiled export/frame/publication methods with inert media and storage ports: 32 passed versus 26 before the change, plus 168 linked policy and wiring checks. Real MediaClip, codec/storage, native WinUI, TestHost and network were not exercised.
+
 ## 2026-12-14 - Preserve the exact pending journal in whole-shadow apply recovery
 
 - BIC-09: the full shadow apply path consumes the original same-project typed refusal rather than rescanning for a newly found journal after an unspecified error. Only the exact refusal can nominate recovery. An already started apply keeps existing rollback and ambiguous-edit preservation, with no automatic retry or new file authority.

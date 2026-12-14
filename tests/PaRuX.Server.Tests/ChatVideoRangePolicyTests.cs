@@ -120,22 +120,30 @@ public sealed class ChatVideoRangePolicyTests
     }
 
     [Theory]
-    [InlineData(true, 0, true)]
-    [InlineData(true, 1, false)]
-    [InlineData(true, null, false)]
-    [InlineData(false, null, true)]
-    [InlineData(false, 1, true)]
-    public void Soundtrack_removal_requires_explicit_review_and_verified_absence_of_output_audio_tracks(
-        bool removeAudio, int? tracks, bool publish)
+    [InlineData(true, null, 0, false, true)]
+    [InlineData(true, 1, 1, false, false)]
+    [InlineData(true, 1, null, false, false)]
+    [InlineData(false, null, 1, null, false)]
+    [InlineData(false, -1, 1, null, false)]
+    [InlineData(false, 1, null, true, false)]
+    [InlineData(false, 1, 0, true, false)]
+    [InlineData(false, 1, 1, true, true)]
+    [InlineData(false, 2, 1, true, true)]
+    [InlineData(false, 0, 0, false, true)]
+    [InlineData(false, 0, 1, false, false)]
+    [InlineData(false, 0, null, false, false)]
+    public void Clip_export_requires_verified_audio_presence_or_explicitly_requested_absence(
+        bool removeAudio, int? sourceTracks, int? outputTracks, bool? expectedAudio, bool publish)
     {
         var range = new ChatVideoRange(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(4));
         var request = Assert.IsType<ChatVideoClipRequest>(ChatVideoRangePolicy.ResolveClipRequest(TimeSpan.FromSeconds(4), range, removeAudio));
         Assert.Equal(range, request.Range);
         Assert.Equal(removeAudio, request.RemoveAudio);
-        Assert.Equal(publish, ChatVideoRangePolicy.MatchesClipOutput(request, range.Length, 1_024, tracks));
-        Assert.False(ChatVideoRangePolicy.MatchesClipOutput(request, TimeSpan.FromSeconds(2), 1_024, tracks));
-        Assert.False(ChatVideoRangePolicy.MatchesClipOutput(request, range.Length, 0, tracks));
-        Assert.False(ChatVideoRangePolicy.MatchesClipOutput(request, range.Length, ChatVideoRangePolicy.MaximumClipBytes + 1, tracks));
+        Assert.Equal(expectedAudio, ChatVideoRangePolicy.ExpectedClipAudio(request, sourceTracks));
+        Assert.Equal(publish, ChatVideoRangePolicy.MatchesClipOutput(request, range.Length, 1_024, expectedAudio, outputTracks));
+        Assert.False(ChatVideoRangePolicy.MatchesClipOutput(request, TimeSpan.FromSeconds(2), 1_024, expectedAudio, outputTracks));
+        Assert.False(ChatVideoRangePolicy.MatchesClipOutput(request, range.Length, 0, expectedAudio, outputTracks));
+        Assert.False(ChatVideoRangePolicy.MatchesClipOutput(request, range.Length, ChatVideoRangePolicy.MaximumClipBytes + 1, expectedAudio, outputTracks));
         Assert.Null(ChatVideoRangePolicy.ResolveClipRequest(TimeSpan.FromSeconds(4), null, removeAudio));
         Assert.Null(ChatVideoRangePolicy.ResolveClipRequest(TimeSpan.FromSeconds(121), new ChatVideoRange(TimeSpan.Zero, TimeSpan.FromSeconds(121)), removeAudio));
     }
