@@ -220,6 +220,45 @@ public sealed class MediaSetupPlannerTests
     }
 
     [Theory]
+    [InlineData("same", true)]
+    [InlineData("refreshed", true)]
+    [InlineData("missing", false)]
+    [InlineData("digest", false)]
+    [InlineData("size", false)]
+    [InlineData("revision", false)]
+    [InlineData("licence", false)]
+    [InlineData("lane", false)]
+    [InlineData("historical", false)]
+    [InlineData("path", false)]
+    [InlineData("family", false)]
+    [InlineData("type", false)]
+    public void Guided_runner_only_keeps_the_exact_current_reviewed_offer(string change, bool allowed)
+    {
+        string sha = new('a', 64);
+        var original = DiscoveredCatalogue(sha);
+        var plan = MediaSetupPlanner.Plan(original, Hw(24, 64), Facts(), NoSpeed,
+            allowDiscovered: true, discoveryLastSuccessUtc: DiscoveryObserved, requireCurrentDiscovery: true);
+        var selection = plan.Steps.Single(step => step.IsDiscovered);
+        DateTime batch = DiscoveryObserved.AddMinutes(2);
+        MediaCatalogue next = change switch
+        {
+            "missing" => MediaCatalogue.Shipped,
+            "digest" => DiscoveredCatalogue(new string('b', 64), seen: batch),
+            "size" => DiscoveredCatalogue(sha, size: 4 * Gib, seen: batch),
+            "revision" => DiscoveredCatalogue(sha, revision: new string('b', 40), seen: batch),
+            "licence" => DiscoveredCatalogue(sha, license: "MIT", seen: batch),
+            "lane" => DiscoveredCatalogue(sha, lane: "uncensored", seen: batch),
+            "same" or "historical" => original,
+            _ => DiscoveredCatalogue(sha, seen: batch)
+        };
+        if (change == "same") batch = DiscoveryObserved;
+        if (change == "path") selection = selection with { DownloadUrl = selection.DownloadUrl!.Replace("weights/", "other/") };
+        if (change == "family") selection = selection with { RegistryFamilyId = "sdxl" };
+        Assert.Equal(allowed, MediaSetupPlanner.IsCurrentGuidedCheckpointOffer(next, batch,
+            selection, change == "type" ? "edit" : "image"));
+    }
+
+    [Theory]
     [InlineData("mixed-adequate", true, 16)]
     [InlineData("mixed-insufficient", false, 4)]
     [InlineData("non-nvidia", false, 0)]

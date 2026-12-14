@@ -522,6 +522,7 @@ public sealed class MediaSetupService
                     {
                         if (request.PriorMediaOverride is null)
                             throw new MediaSetupException(step.Id, "The current model selection could not be read. Review setup again.");
+                        RequireCurrentGuidedCheckpointOffer(request, step);
                         prepared = await PrepareCheckpointAsync(step, type, stepTimeout.Token);
                     }
                     else if (step.Id == companionsStepId && type == "3d")
@@ -898,6 +899,17 @@ public sealed class MediaSetupService
         return plan;
     }
 
+    private static void RequireCurrentGuidedCheckpointOffer(SetupRequest request, MediaSetupStep step)
+    {
+        if (!request.Discover || !step.IsDiscovered) return;
+        // Passive local catalogue read only. The existing internet epoch, byte/companion
+        // checks, Gaming fence and settings CAS remain separate requirements.
+        MediaDiscoveryLive.Snapshot snapshot = MediaDiscoveryLive.ReadSnapshot();
+        if (!MediaDiscoveryLive.IsCurrentDiscovery(snapshot.Status, DateTime.UtcNow)
+            || !MediaSetupPlanner.IsCurrentGuidedCheckpointOffer(snapshot.Catalogue, snapshot.Status.LastSuccess, step, request.Type))
+            throw new MediaSetupException(step.Id, "The reviewed publisher offer is no longer current. Review setup again; the previous checkpoint was not changed.");
+    }
+
     private async Task ActivatePreparedCheckpointAsync(SetupRequest request, PreparedGuidedCheckpoint prepared,
         MediaCompanionActivationLease heldCompanions, string verifiedStamp,
         CancellationToken ct)
@@ -916,6 +928,7 @@ public sealed class MediaSetupService
                 || !string.Equals(CompanionInventoryStamp(observed), verifiedStamp, StringComparison.Ordinal)
                 || !CandidateLaunchScope.SamePath(LocalAiPaths.MainModelPath(reviewed.FileName), prepared.Destination))
                 throw new MediaSetupException(step.Id, "The reviewed model or companion inventory changed. The previous checkpoint was not changed.");
+            RequireCurrentGuidedCheckpointOffer(request, step);
             if (RequiresInternetEpoch(request, step)) RequireCurrentInternetEpoch(request, step.Id);
             if (GamingHardOffWatch.MarkerActive())
                 throw new MediaSetupException(step.Id, "Gaming Mode started before setup completed. The previous checkpoint was not changed.");

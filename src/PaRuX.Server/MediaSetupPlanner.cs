@@ -419,11 +419,12 @@ internal static class MediaSetupPlanner
         && string.Equals(facts.CompanionCheckpointName, value.Variant.FileName, StringComparison.Ordinal)
         && string.Equals(facts.SupportedCompanionCheckpointFamily, value.Family.RegistryFamily, StringComparison.Ordinal);
 
-    private static bool IsGuidedDiscoveryOffer(MediaEvaluatedVariant value)
-    {
-        MediaCatalogueVariant v = value.Variant;
-        return v.IsDiscovered && v.Lane == "standard" && value.Family.AutoSelect
-            && (value.Fit.Class == MediaFitClass.Fits || value.Fit.IsLightOffload)
+    private static bool IsGuidedDiscoveryOffer(MediaEvaluatedVariant value) =>
+        (value.Fit.Class == MediaFitClass.Fits || value.Fit.IsLightOffload)
+        && HasGuidedDiscoveryMetadata(value.Family, value.Variant);
+
+    private static bool HasGuidedDiscoveryMetadata(MediaCatalogueFamily catalogueFamily, MediaCatalogueVariant v) =>
+        v.IsDiscovered && v.Lane == "standard" && catalogueFamily.AutoSelect
             && v.ListingVerified && !v.Bundled && v.SizeBasis == "exact_listing"
             && v.SizeBytes is >= MediaDiscoveryPolicy.MinFileBytes and <= MediaDiscoveryPolicy.MaxFileBytes
             && v.Path is { } path && ModelDiscoveryIdentity.IsSafeRepoFilePath(path)
@@ -432,13 +433,27 @@ internal static class MediaSetupPlanner
             && path.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase)
             && path[(path.LastIndexOf('/') + 1)..] == v.FileName
             && ModelDownloadProvenanceManifestStore.IsSafeFileName(v.FileName)
-            && value.Family.RegistryFamily is { } family
-            && MediaCatalogue.PipelineOf(value.Family.Capability) is { } pipeline
+            && catalogueFamily.RegistryFamily is { } family
+            && MediaCatalogue.PipelineOf(catalogueFamily.Capability) is { } pipeline
             && MediaCompanionRegistry.Shipped.FindFamily(family) is { IsSupported: true } registry
             && registry.Pipelines.Contains(pipeline, StringComparer.Ordinal)
             && MediaDiscoveryPolicy.LiveExecutionBlock(path, v.Precision) is null
             && ModelLicenseReviewRules.IsConservativePermissiveSpdx(v.License);
-    }
+
+    // Check the reviewed artifact, not the current winner or its installed flag: a
+    // valid independent offer can reorder, and setup may already have copied this file.
+    internal static bool IsCurrentGuidedCheckpointOffer(MediaCatalogue catalogue, DateTime? batch, MediaSetupStep reviewed, string type) =>
+        type is "image" or "edit" or "video" && reviewed.IsDiscovered && reviewed.Id == CheckpointStepIdFor(type)
+        && catalogue.VariantsFor(CapabilityFor(type)).Count(row =>
+        {
+            var (family, variant) = row;
+            return family.Id == reviewed.FamilyId && family.RegistryFamily == reviewed.RegistryFamilyId
+                && variant.FileName == reviewed.FileName && variant.Repository == reviewed.RepoId
+                && variant.Revision == reviewed.Revision && variant.SizeBytes == reviewed.SizeBytes
+                && variant.Sha256 == reviewed.Sha256 && variant.License == reviewed.License
+                && HasGuidedDiscoveryMetadata(family, variant) && MediaDiscoveryCatalogue.IsCurrentOffer(variant, batch)
+                && ModelDiscoveryIdentity.PinnedUrl(variant.Repository!, variant.Revision!, variant.Path!) == reviewed.DownloadUrl;
+        }) == 1;
 
     /// <summary>Binds the owner click to exactly what the setup would download, not the current winner at worker start.</summary>
     internal static string? CheckpointOfferToken(MediaSetupPlan plan, string type)

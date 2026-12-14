@@ -1,3 +1,8 @@
+## 2026-12-14 - Recheck the exact guided media offer before preparing and selecting
+
+- Discovery-first image/edit/video setup verifies that the exact publisher file, checksum, licence and workflow remain a current verified local-catalogue offer before preparation and immediately before the existing selection checks. A later batch can preserve the reviewed offer, not substitute a different winner. Existing bytes, companion leases, prior-selection CAS, Gaming and consent are unchanged; no already prepared file is removed.
+- Compiled actual planner and exact setup runner with inert catalogue/ports: 83 passed, including 18 comparable cases versus six before the change. Native setup, actual download/model inference, network and TestHost remain NOT RUN.
+
 ## 2026-12-14 - Bind narration restore to the reviewed storyboard activation and position
 
 - A saved narration restore retains the exact scene ordinal and active storyboard identity through the existing WAV verification and marker save. A reordered selection or same-board close/reopen cannot inherit an old pending review. A new review can use the same verified retained file without duplication or storage/sync changes.
