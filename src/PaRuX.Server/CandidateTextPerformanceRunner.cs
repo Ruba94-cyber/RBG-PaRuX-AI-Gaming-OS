@@ -299,10 +299,18 @@ internal sealed class CandidateTextPerformanceRunner : IProfiledCandidateTextPer
     private async Task<CandidateTextPerformanceRunResult> CommitAsync(CandidatePerformanceEvidence record,
         string status, CancellationToken runToken)
     {
-        if (status == "Completed" && (runToken.IsCancellationRequested || _gamingActive())) status = "Cancelled";
-        record.ExecutionStatus = status;
-        record.Completed = status == "Completed";
-        record.Cancelled = status == "Cancelled";
+        bool gamingObserved = false;
+        bool GamingObserved() => gamingObserved |= _gamingActive();
+        bool StopObserved() => runToken.IsCancellationRequested || GamingObserved();
+        void SetStatus(string value)
+        {
+            record.ExecutionStatus = value;
+            record.Completed = value == "Completed";
+            record.Cancelled = value == "Cancelled";
+        }
+
+        if (status == "Completed" && StopObserved()) status = "Cancelled";
+        SetStatus(status);
         record.Repetitions = record.Samples.Count;
         record.TokenCount = record.Samples.Sum(s => (long)s.GeneratedTokens);
         using var timeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
@@ -311,29 +319,43 @@ internal sealed class CandidateTextPerformanceRunner : IProfiledCandidateTextPer
         CancellationToken commitToken = record.Completed ? positiveCts.Token : timeoutCts.Token;
         try
         {
-            if (record.Completed && (runToken.IsCancellationRequested || _gamingActive()))
-            {
-                record.ExecutionStatus = "Cancelled"; record.Completed = false; record.Cancelled = true;
-                return new("Cancelled", false, record);
-            }
+            if (record.Completed && StopObserved())
+                return await RetainLateCancellationAsync().ConfigureAwait(false);
             bool committed = await _evidence.TryCommitPerformanceAsync(record, commitToken,
-                record.Completed ? _gamingActive : null).ConfigureAwait(false);
-            if (!committed && record.Completed && (runToken.IsCancellationRequested || _gamingActive()))
-            {
-                record.ExecutionStatus = "Cancelled"; record.Completed = false; record.Cancelled = true;
-                return new("Cancelled", false, record);
-            }
+                record.Completed ? GamingObserved : null).ConfigureAwait(false);
+            if (!committed && record.Completed && StopObserved())
+                return await RetainLateCancellationAsync().ConfigureAwait(false);
             return new(status, committed, record);
         }
         catch (OperationCanceledException) when (record.Completed)
         {
-            record.ExecutionStatus = "Cancelled"; record.Completed = false; record.Cancelled = true;
+            if (StopObserved())
+                return await RetainLateCancellationAsync().ConfigureAwait(false);
+            SetStatus("Cancelled"); // An internal commit deadline alone is not a recorded interruption.
             return new("Cancelled", false, record);
         }
         catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException
             or OperationCanceledException)
         {
             return new(status, false, record);
+        }
+
+        async Task<CandidateTextPerformanceRunResult> RetainLateCancellationAsync()
+        {
+            // The positive write was refused before replacement. Make only one
+            // bounded non-positive write for these exact observations, without
+            // retrying the workload or supplying a fresh positive sample.
+            SetStatus("Cancelled");
+            try
+            {
+                bool saved = await _evidence.TryCommitPerformanceAsync(record, timeoutCts.Token).ConfigureAwait(false);
+                return new("Cancelled", saved, record);
+            }
+            catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException
+                or OperationCanceledException)
+            {
+                return new("Cancelled", false, record);
+            }
         }
     }
 }

@@ -16,6 +16,7 @@ public sealed class CandidateTextPerformanceRunnerTests : IDisposable
     private readonly ModelDiscoveryCatalogStore _catalog;
     private readonly CandidateEvidenceService _service;
     private readonly CandidateEvidenceStore _ledger;
+    private Action? _onEvidenceCommit;
 
     public CandidateTextPerformanceRunnerTests()
     {
@@ -34,7 +35,11 @@ public sealed class CandidateTextPerformanceRunnerTests : IDisposable
         _catalog = new ModelDiscoveryCatalogStore(state);
         _catalog.Save(new ModelDiscoveryCatalog { Candidates = new List<ModelDiscoveryCandidate> { _candidate } });
         _ledger = new CandidateEvidenceStore(state);
-        _service = new CandidateEvidenceService(_catalog, _ledger, _models, () => Now);
+        _service = new CandidateEvidenceService(_catalog, _ledger, _models, () =>
+        {
+            _onEvidenceCommit?.Invoke();
+            return Now;
+        });
         File.WriteAllText(Path.Combine(_models, "model.gguf"), "payload-1");
         ModelDownloadProvenanceManifestStore.Upsert(_models, "model.gguf", new ModelDownloadProvenance
         {
@@ -391,6 +396,49 @@ public sealed class CandidateTextPerformanceRunnerTests : IDisposable
         Assert.False(stopped.Evidence!.Completed);
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task Stop_during_a_positive_write_retains_only_cancelled_measurements(bool cancel, bool retire)
+    {
+        using var cts = new CancellationTokenSource();
+        int commitAttempts = 0, gaming = 0;
+        _onEvidenceCommit = () =>
+        {
+            if (Interlocked.Increment(ref commitAttempts) != 1) return;
+            if (retire)
+            {
+                _candidate.Disposition = "ignored";
+                _candidate.IgnoredUtc = Now;
+                _catalog.Save(new ModelDiscoveryCatalog { Candidates = new() { _candidate } });
+            }
+            if (cancel) cts.Cancel();
+            else Volatile.Write(ref gaming, 1);
+        };
+
+        var runtime = new FakeRuntime((_, _) => Task.FromResult(Valid()));
+        CandidateTextPerformanceRunResult run = await Runner(runtime, () => Volatile.Read(ref gaming) == 1)
+            .RunAsync(_candidate.Key, "model.gguf", cts.Token);
+        Assert.Equal(!retire, run.Committed);
+        Assert.Equal("Cancelled", run.Status);
+        Assert.Equal(2, commitAttempts);
+        Assert.True(runtime.Disposed);
+        Assert.Equal(3, runtime.Calls);
+        if (retire)
+        {
+            Assert.Empty(_ledger.Load().Performance);
+            return;
+        }
+
+        CandidatePerformanceEvidence stored = Assert.Single(_ledger.Load().Performance);
+        Assert.Equal("Cancelled", stored.ExecutionStatus);
+        Assert.False(stored.Completed);
+        Assert.True(stored.Cancelled);
+        Assert.Equal(3, stored.Repetitions);
+        Assert.Equal(90, stored.TokenCount);
+    }
+
     private const string CapturedAlias = "parux-performance-test";
 
     private static TextPerformanceCompletion ParseCapture(string fileName, Func<string, string>? mutate = null)
@@ -575,11 +623,22 @@ public sealed class CandidateTextPerformanceRunnerTests : IDisposable
         string finish = "data: {\"choices\":[{\"finish_reason\":\"stop\",\"index\":0,\"delta\":{}}],\"model\":\"" + CapturedAlias + "\"}\n\n";
         string late = "data: {\"choices\":[{\"finish_reason\":null,\"index\":0,\"delta\":{\"content\":\"x\"}}],\"model\":\"" + CapturedAlias + "\"}\n\n";
         InvalidDataException repeated = Assert.Throws<InvalidDataException>(() => ParseCapture("qwen3-4b-q4km-b10549-stop.sse",
-            text => text.Replace("data: {\"choices\":[],", finish + "data: {\"choices\":[],")));
+            text => InsertBoundFrame(text, finish)));
         Assert.Equal("finish_reason_repeated", PerformanceStreamException.CodeOf(repeated));
         InvalidDataException after = Assert.Throws<InvalidDataException>(() => ParseCapture("qwen3-4b-q4km-b10549-stop.sse",
-            text => text.Replace("data: {\"choices\":[],", late + "data: {\"choices\":[],")));
+            text => InsertBoundFrame(text, late)));
         Assert.Equal("content_after_finish", PerformanceStreamException.CodeOf(after));
+
+        static string InsertBoundFrame(string capture, string frame)
+        {
+            // Keep the original completion identity so the frame reaches the
+            // finish-order rule rather than the separate missing-ID rule.
+            using var first = System.Text.Json.JsonDocument.Parse(capture["data: ".Length..capture.IndexOf('\n')]);
+            string identity = first.RootElement.GetProperty("id").GetRawText();
+            const string terminal = "data: {\"choices\":[],";
+            return capture.Replace(terminal, frame.Insert("data: {".Length, "\"id\":" + identity + ",")
+                + terminal, StringComparison.Ordinal);
+        }
     }
 
     private CandidateTextPerformanceRunner Runner(FakeRuntime runtime, Func<bool>? gaming = null) =>

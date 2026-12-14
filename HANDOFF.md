@@ -1,3 +1,8 @@
+## 2026-12-14 - Preserve late performance stops without certifying speed
+
+- Make one bounded attempt to retain already sampled performance observations as Cancelled when a positive write is interrupted by Gaming Mode or cancellation. The exact model is still checked and there is no second benchmark or positive speed record. No new history, authority, or recovery claim for a truncated ledger.
+- Linux: 58/58 direct source-linked performance runner, SSE parser and real ledger tests versus 55/58 on the previous production code with the same tests. The three new cases cover Gaming Mode, caller cancellation and a retired model; the finish-order fixtures now retain the captured completion identity so they exercise the intended checks. No live model inference, hardware speed comparison or Windows gate was run.
+
 ## 2026-12-14 - Preserve a late quality stop as non-positive evidence
 
 - If Gaming Mode or cancellation is observed before a positive quality write completes, make one bounded attempt to retain the same invocation as Cancelled without rerunning inference. A retired or changed identity cannot publish a replacement. An internal write deadline alone does not create a durable interruption; failed writes and truncated-cohort recovery are still not completeness evidence. No promotion or AUTO authority change.
