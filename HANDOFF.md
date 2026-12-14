@@ -1,3 +1,9 @@
+## 2026-12-14 — Keep fenced Markdown examples out of narrative citations
+
+- BIC-08: Markdown citation extraction matches the opening fence marker and width, checks closing whitespace and invalid opening info across bounded fragments, and restores the former narrative heading only on a real close. Oversized lines stream constant-size marker facts without guessing an info language or promoting continuations as headings. Shared legacy line-reader fragments and visible text remain; unchanged existing Markdown needs fresh extraction, not an ordinary same-hash retain pass. Source-linked extraction and position tests passed 14/14 versus 11/14 held and 3/14 exact original. Independent review approved the bounded parser, not full Markdown-renderer parity. No live RAG, indexing migration or Windows execution.
+
+- Exact combined managed regression on the shared source snapshot: 56 passed, 0 failed, 0 skipped across selected media journal, provenance, Markdown extraction and active-plan contracts. Intervening Console and journal commits changed none of these admitted Markdown sources.
+
 ## 2026-12-14 — Admit a complete valid media-job journal before recovery
 
 - BIC-13: whole decoded journal version/shape and unique IDs must be valid before any job is returned for recovery. An incompatible or duplicate batch keeps its exact original bytes and refuses Save without a valid reread. Valid legacy and empty journals still load; existing syntax-damage quarantine and missing-file handling are separate. No runtime, job runner, reattachment, encoder, or dispatch behavior is broadened. Actual temporary store checks passed 17/17 versus 4/17 exact original with expanded fixtures. Independent review approved the decoded-shape boundary, not raw JSON key analysis or concurrent external-file ownership. Native Windows and real recovery are NOT RUN.

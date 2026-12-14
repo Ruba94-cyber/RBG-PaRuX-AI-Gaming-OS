@@ -20,19 +20,21 @@ internal sealed class MarkdownExtractor : StreamExtractor
         if (reader == null) return;
         var lines = new LineReader(reader, sink.Limits.SegmentCharacters);
         var stack = new HeadingStack();
-        bool inFence = false;
         char fenceChar = '`';
-        string? pending = lines.ReadLine();
+        long fenceLength = 0;
+        FragmentedFence? fragmentedFence = null;
+        string? pending = lines.ReadLine(out bool starts, out bool ends);
 
-        if (pending?.Trim() == "---")
+        if (starts && ends && pending?.Trim() == "---")
         {
             var front = new List<string>();
             string? l;
             bool closed = false;
-            while ((l = lines.ReadLine()) != null)
+            while ((l = lines.ReadLine(out bool frontComplete)) != null)
             {
+                sink.Ct.ThrowIfCancellationRequested();
                 string t = l.Trim();
-                if (t == "---" || t == "...") { closed = true; break; }
+                if (frontComplete && (t == "---" || t == "...")) { closed = true; break; }
                 front.Add(l);
                 if (front.Count > 500) break;
             }
@@ -40,7 +42,7 @@ internal sealed class MarkdownExtractor : StreamExtractor
             {
                 sink.Section("front matter");
                 foreach (string f in front) if (f.Trim().Length > 0) sink.Line(f);
-                pending = lines.ReadLine();
+                pending = lines.ReadLine(out starts, out ends);
             }
             else
             {
@@ -51,28 +53,57 @@ internal sealed class MarkdownExtractor : StreamExtractor
             }
         }
 
-        for (string? line = pending; line != null && !sink.Exhausted; line = lines.ReadLine())
+        for (string? line = pending; line != null && !sink.Exhausted; line = lines.ReadLine(out starts, out ends))
         {
-            string trimmed = line.TrimStart();
-            if (inFence)
+            sink.Ct.ThrowIfCancellationRequested();
+            if (!starts || !ends)
             {
-                sink.Line(line);
-                if (trimmed.Length >= 3 && trimmed[0] == fenceChar && trimmed.TrimStart(fenceChar).Trim().Length == 0 && trimmed.StartsWith(new string(fenceChar, 3)))
+                // Recognize an oversized delimiter by streaming its run width and
+                // suffix properties. Never concatenate its pieces or adopt a
+                // standalone heading/fence from a continuation fragment.
+                if (starts)
                 {
-                    inFence = false;
-                    sink.Section(stack.Path);
+                    int marker = FenceMarkerStart(line);
+                    fragmentedFence = marker < 0 ? null : new FragmentedFence(line[marker]);
+                    fragmentedFence?.Observe(line.AsSpan(marker));
+                }
+                else
+                    fragmentedFence?.Observe(line.AsSpan());
+
+                if (fenceLength != 0 || !string.IsNullOrWhiteSpace(line)) sink.Line(line);
+                if (ends && fragmentedFence is { } delimiter)
+                {
+                    if (fenceLength != 0)
+                    {
+                        if (delimiter.Mark == fenceChar && delimiter.Length >= fenceLength && delimiter.OnlyHorizontalSpace)
+                            CloseFence();
+                    }
+                    else if (delimiter.Length >= 3 && delimiter.ValidInfo)
+                    {
+                        // Only the width and validity were witnessed; do not
+                        // invent a language label from the oversized info text.
+                        OpenFence(delimiter.Mark, delimiter.Length, "code");
+                    }
+                    fragmentedFence = null;
                 }
                 continue;
             }
-            if (trimmed.StartsWith("```") || trimmed.StartsWith("~~~"))
+
+            var (mark, length, suffix) = ReadFence(line);
+            if (fenceLength != 0)
             {
-                inFence = true;
-                fenceChar = trimmed[0];
-                string lang = trimmed.TrimStart(fenceChar).Trim();
+                sink.Line(line);
+                if (mark == fenceChar && length >= fenceLength
+                    && suffix.All(c => c is ' ' or '\t'))
+                    CloseFence();
+                continue;
+            }
+            if (length >= 3 && (mark != '`' || !suffix.Contains('`')))
+            {
+                string lang = suffix.Trim();
                 int space = lang.IndexOf(' ');
                 if (space > 0) lang = lang[..space];
-                string label = lang.Length > 0 ? "code (" + lang + ")" : "code";
-                sink.Section(stack.Path == null ? label : stack.Path + " > " + label);
+                OpenFence(mark, length, lang.Length > 0 ? "code (" + lang + ")" : "code");
                 sink.Line(line);
                 continue;
             }
@@ -86,6 +117,61 @@ internal sealed class MarkdownExtractor : StreamExtractor
             }
             if (line.Trim().Length > 0) sink.Line(line);
         }
+        void OpenFence(char mark, long length, string label)
+        {
+            fenceChar = mark;
+            fenceLength = length;
+            sink.Section(stack.Path == null ? label : stack.Path + " > " + label);
+        }
+
+        void CloseFence()
+        {
+            fenceLength = 0;
+            sink.Section(stack.Path);
+        }
+    }
+
+    private sealed class FragmentedFence(char mark)
+    {
+        private bool _readingRun = true;
+        internal char Mark => mark;
+        internal long Length { get; private set; }
+        internal bool OnlyHorizontalSpace { get; private set; } = true;
+        internal bool ValidInfo { get; private set; } = true;
+
+        internal void Observe(ReadOnlySpan<char> fragment)
+        {
+            int after = 0;
+            if (_readingRun)
+            {
+                while (after < fragment.Length && fragment[after] == mark) after++;
+                Length += after;
+                if (after == fragment.Length) return;
+                _readingRun = false;
+            }
+            foreach (char character in fragment[after..])
+            {
+                if (character is not (' ' or '\t')) OnlyHorizontalSpace = false;
+                if (mark == '`' && character == '`') ValidInfo = false;
+            }
+        }
+    }
+
+    private static int FenceMarkerStart(string line)
+    {
+        int start = 0;
+        while (start < line.Length && start < 4 && line[start] == ' ') start++;
+        return start <= 3 && start < line.Length && (line[start] is '`' or '~') ? start : -1;
+    }
+
+    private static (char Mark, int Length, string Suffix) ReadFence(string line)
+    {
+        int start = FenceMarkerStart(line);
+        if (start < 0) return ('\0', 0, string.Empty);
+        char mark = line[start];
+        int end = start + 1;
+        while (end < line.Length && line[end] == mark) end++;
+        return end - start >= 3 ? (mark, end - start, line[end..]) : ('\0', 0, string.Empty);
     }
 }
 

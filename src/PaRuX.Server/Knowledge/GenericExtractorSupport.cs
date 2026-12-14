@@ -166,12 +166,25 @@ internal sealed class LineReader
     private readonly StringBuilder _sb = new();
     private readonly int _max;
     private int _pos, _len;
-    private bool _skipLf;
+    private bool _skipLf, _continuing;
 
     public LineReader(TextReader reader, int maxLineLength) { _reader = reader; _max = Math.Max(256, maxLineLength); }
 
-    public string? ReadLine()
+    public string? ReadLine() => ReadLine(out _);
+
+    // The existing bounded fragments remain available to other extractors.
+    // Syntax-sensitive readers can tell whether a fragment proves one full line.
+    public string? ReadLine(out bool completePhysicalLine)
     {
+        string? text = ReadLine(out bool startsPhysicalLine, out bool endsPhysicalLine);
+        completePhysicalLine = text is not null && startsPhysicalLine && endsPhysicalLine;
+        return text;
+    }
+
+    public string? ReadLine(out bool startsPhysicalLine, out bool endsPhysicalLine)
+    {
+        startsPhysicalLine = !_continuing;
+        endsPhysicalLine = false;
         _sb.Clear();
         bool any = false;
         while (true)
@@ -179,15 +192,29 @@ internal sealed class LineReader
             if (_pos >= _len)
             {
                 _len = _reader.Read(_buf, 0, _buf.Length); _pos = 0;
-                if (_len <= 0) { _len = 0; return any ? _sb.ToString() : null; }
+                if (_len <= 0)
+                {
+                    _len = 0;
+                    endsPhysicalLine = any;
+                    return any ? _sb.ToString() : null;
+                }
             }
             if (_skipLf) { _skipLf = false; if (_buf[_pos] == '\n') { _pos++; continue; } }
             char c = _buf[_pos++];
             any = true;
-            if (c == '\n') return _sb.ToString();
-            if (c == '\r') { _skipLf = true; return _sb.ToString(); }
+            if (c is '\r' or '\n')
+            {
+                _skipLf = c == '\r';
+                _continuing = false;
+                endsPhysicalLine = true;
+                return _sb.ToString();
+            }
             _sb.Append(c);
-            if (_sb.Length >= _max) return _sb.ToString();
+            if (_sb.Length >= _max)
+            {
+                _continuing = true;
+                return _sb.ToString();
+            }
         }
     }
 }
