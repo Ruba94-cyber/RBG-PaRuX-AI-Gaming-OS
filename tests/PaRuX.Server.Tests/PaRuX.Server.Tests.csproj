@@ -404,6 +404,7 @@
     <Compile Include="..\..\src\PaRuX.App\Services\UserFailureRecoveryMapper.cs" Link="Diagnostics\UserFailureRecoveryMapper.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\AnsweringModelLabelFormatter.cs" Link="Chat\AnsweringModelLabelFormatter.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\BackgroundWorkNotificationPolicy.cs" Link="Notifications\BackgroundWorkNotificationPolicy.cs" />
+    <Compile Include="..\..\src\PaRuX.App\Services\RuntimeInstallObservation.cs" Link="Runtime\RuntimeInstallObservation.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\BackgroundWorkTracker.cs" Link="Notifications\BackgroundWorkTracker.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\WcagContrastCalculator.cs" Link="Accessibility\WcagContrastCalculator.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\OverlayEscapePolicy.cs" Link="Accessibility\OverlayEscapePolicy.cs" />

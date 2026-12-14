@@ -73,7 +73,7 @@ namespace PaRuX.Services
                 ct.ThrowIfCancellationRequested();
                 RuntimeInstallStatus status = await GetInstallAsync(id, ct).ConfigureAwait(false);
                 progress?.Invoke(status);
-                if (status.Stage == "completed" || status.Stage == "failed" || status.Stage == "cancelled")
+                if (RuntimeInstallObservation.IsTerminal(status.Stage))
                     return status;
                 await Task.Delay(TimeSpan.FromMilliseconds(700), ct).ConfigureAwait(false);
             }

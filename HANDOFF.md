@@ -1,3 +1,9 @@
+## 2026-12-14 - Return interrupted runtime install receipts to the waiting view
+
+- The shared runtime install wait returns the exact durable interrupted status and lets the existing view show the outcome. It neither starts another operation nor treats interruption as success; ongoing stages and explicit cancellation remain unchanged.
+- Compiled the actual polling client with inert GET-only transport and real JSON receipts: six passed versus four before the change. Twelve terminal-stage classification checks passed. Real setup, activation, Windows, WinUI and TestHost remain NOT RUN.
+- Separate follow-up on exact `36a2836`: 21 managed geometry/receipt cases passed, including the two new reproducible opposite-height edits, shorter-height checks, restore/remove-bore/exact-extent checks and exact Chat/Core receipt wiring. This was not a slicer or native print test.
+
 ## 2026-12-14 - Keep standalone workbook citations tied to exact cell coordinates
 
 - Structured standalone XLSX/XLSM extraction uses explicit row and cell anchors when preserving sparse coordinates. It omits conflicting or unanchored positions rather than making up citations. Older structured projections are not searched until a successful rescan. The source workbook, classic plain-text extraction and archive reader are unchanged.
