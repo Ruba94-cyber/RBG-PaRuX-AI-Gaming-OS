@@ -1,3 +1,8 @@
+## 2026-12-14 - Unregistered Core queue for private comic rendering
+
+- Private comic job state now has a bounded, volatile foundation separate from normal jobs, assets and conversation history. A request needs an exact reviewed local model admission and one desktop lease, and the worker re-admits before claiming the reservation. Observation cannot submit or restart a job; it returns metadata, while a separate exact receipt read exposes only a validated bounded PNG copy. Timeout does not prove the worker exited. The queue has no route, health advertisement or renderer; native isolation and explicit alternate lane integration remain open.
+- Linux: 22/22 queue, concurrency, expiry, payload and registration-boundary checks. Separately, exact public c4770ba7dfc1f6b807620bc7bf980c115fb2b9d9 compiled with 0 errors and 508 warnings; 2,053/2,053 cases passed across 75 selected compiled classes. Not full-suite coverage. Real endpoint, ComfyUI isolation, native DPAPI/WinUI and generated panel content: NOT RUN.
+
 ## 2026-12-14 - Exact restart recovery for protected comic staging
 
 - A staged panel stores its protected descriptor, protected PNG, and retention record in one device-archive transaction. Recovery starts from the exact saved Accepted attempt, without a transcript asset ID. It validates retained bytes, ownership and descriptor identity again; expiry, deletion, and corrupt or legacy missing descriptors cannot report recovered art. The ordinary history journal stays Accepted and exports no new panel receipt. Renderer dispatch and a private Core transport are not enabled.
