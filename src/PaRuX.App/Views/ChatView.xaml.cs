@@ -3738,6 +3738,18 @@ namespace PaRuX.Views
                 return;
             }
             if (ChatSession.Current.IsBusy || _isSwitchingProfile) return;
+            (string? skillId, string stripped) slash = ParseSlashCommand(text.TrimStart());
+            if (ComicStoryChat.ComparePreviousPanelNumber(slash.stripped) is { } comicPanelNumber)
+            {
+                if (owner.IsIncognito || _pendingAttachments.Count != 0 || !string.IsNullOrEmpty(slash.skillId))
+                    ShowTransientStatus(T("Compare a panel in its saved comic chat, without new attachments or a one-time skill.",
+                        "Confronta una vignetta nella chat in cui hai salvato il fumetto, senza nuovi allegati o skill per il singolo invio."));
+                else if (comicPanelNumber == 0)
+                    ShowTransientStatus(T("Use a comic panel number from 1 to 12.", "Indica un numero di vignetta da 1 a 12."));
+                else
+                    _ = ShowPreviousComicPanelComparisonAsync(owner, comicPanelNumber, text);
+                return;
+            }
             if (CharacterReferenceFileReview.CheckReferenceNumber(text) is { } referenceNumber)
             {
                 if (owner.IsIncognito || _pendingAttachments.Count != 0)
@@ -3796,7 +3808,6 @@ namespace PaRuX.Views
             SetRoutePreview(null);
             DismissOpenFlyouts();
 
-            (string? skillId, string stripped) slash = ParseSlashCommand(text.TrimStart());
             if (slash.skillId != null)
                 _ = ChatSession.Current.SendAsync(slash.stripped, attachments, slash.skillId);
             else

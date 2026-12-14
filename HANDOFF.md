@@ -1,3 +1,9 @@
+## 2026-12-14 — Ephemeral comparison of one saved comic panel
+
+- Desktop normal Chat can compare the exact previous and current caption or image description for one saved panel, including an unpinned comic. It refuses stale, moved or ambiguous panels. An ephemeral local review adds no transcript row and makes no model request. In incognito or with incompatible attachments or a one-time skill, it leaves the original draft and attachments untouched.
+- Linux: 58/58 focused policy, exact composer dispatch and saved history cases using real SQLite and inert view ports. Native WinUI dialog, keyboard, rendering and physical model continuity: NOT RUN.
+- Separately, exact managed build `ea5b9dfc96cf5d68997396cef2306e9d8fa17e4f` finished with 0 errors and 508 warnings. The 56 allowlisted compiled classes passed 1,627/1,627 cases, with no failures or skips, using the direct managed runner. This is not the full suite, instrumented coverage, or Windows release acceptance.
+
 ## 2026-12-14 — Evidence paths from blocked package lanes
 
 - The offline report collector rejects duplicate declared paths before deciding which package lanes need to open a report. A blocked Corporate package or skipped wrapper cannot leave an incompatible reused MSI claim passing. Separate lane reports and existing observed inode checks retain their behavior; no unnecessary file is read.

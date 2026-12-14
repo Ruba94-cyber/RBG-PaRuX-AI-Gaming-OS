@@ -14,6 +14,83 @@ namespace PaRuX.Views;
 
 public sealed partial class ChatView
 {
+    private async Task ShowPreviousComicPanelComparisonAsync(Conversation owner, int number, string exactCommand)
+    {
+        var session = ChatSession.Current;
+        var gaming = GamingManager.Current;
+        var visit = _boundAttachmentVisit;
+        if (!IsLoaded || XamlRoot is not { } root) return;
+        int retired = 0;
+        bool Current() => Volatile.Read(ref retired) == 0 && IsLoaded && XamlRoot == root && !gaming.IsActive
+            && !owner.IsIncognito && OwnsComposerVisit(owner, visit)
+            && _pendingAttachments.Count == 0 && InputBox.Text == exactCommand;
+        if (!Current()) return;
+        var comparison = session.ReadPreviouslySavedComicPanel(owner, number);
+        if (!Current()) return;
+        if (comparison is null)
+        {
+            ShowTransientStatus(T("No exact saved previous version for that one panel. A move, an insertion or another draft is not compared by position.",
+                "Non c’è una versione precedente salvata per quella singola vignetta. Spostamenti, inserimenti o altre bozze non sono confrontati per posizione."));
+            return;
+        }
+
+        var lines = new System.Collections.Generic.List<string>();
+        Add(T("Caption", "Didascalia"), comparison.Previous.Caption, comparison.Current.Caption);
+        Add(T("Image description", "Descrizione dell’immagine"), comparison.Previous.ImagePrompt, comparison.Current.ImagePrompt);
+        lines.Add(T("Saved text only. No comic text or image changed.",
+            "Solo testo salvato. Il testo del fumetto e le immagini non sono cambiati."));
+        void Add(string label, string previous, string current)
+        {
+            if (previous != current)
+                lines.Add(label + "\n" + T("Before: ", "Prima: ") + previous + "\n" + T("Now: ", "Ora: ") + current);
+        }
+
+        var dialog = new ContentDialog
+        {
+            XamlRoot = root,
+            Title = T($"Comic panel {number}: previous and current text", $"Vignetta {number}: testo precedente e attuale"),
+            CloseButtonText = T("Close", "Chiudi"),
+            DefaultButton = ContentDialogButton.Close,
+            Content = new ScrollViewer { MaxHeight = 340, Content = new TextBlock
+            { Text = string.Join("\n\n", lines), TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = false } }
+        };
+        AutomationProperties.SetAutomationId(dialog, "Chat_ComicPanelPreviousText");
+        void Retire()
+        {
+            if (Interlocked.Exchange(ref retired, 1) != 0) return;
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                try { dialog.Hide(); }
+                catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
+            });
+        }
+        void RetireOnUnload(object sender, RoutedEventArgs args) => Retire();
+        void RetireOnGaming(object? sender, EventArgs args) { if (gaming.IsActive) Retire(); }
+        session.ConversationChanged += Retire;
+        Unloaded += RetireOnUnload;
+        gaming.StateChanged += RetireOnGaming;
+        try
+        {
+            if (!Current()) return;
+            await dialog.ShowAsync();
+            if (!Current()) return;
+            ChatDraftCoordinator.Current.ClearDraft(owner.Id);
+            InputBox.Text = string.Empty;
+            SetRoutePreview(null);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
+        {
+            if (Current())
+                ShowTransientStatus(T("The comic comparison could not open.", "Non è stato possibile aprire il confronto del fumetto."));
+        }
+        finally
+        {
+            session.ConversationChanged -= Retire;
+            Unloaded -= RetireOnUnload;
+            gaming.StateChanged -= RetireOnGaming;
+        }
+    }
+
     private async Task ShowComicBriefAsync(ChatMessage message)
     {
         var session = ChatSession.Current;

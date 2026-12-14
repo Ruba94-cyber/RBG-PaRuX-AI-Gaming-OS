@@ -109,11 +109,11 @@ internal static class ComicPreviousDraft
         return previous with { Panels = previous.Panels.ToArray() };
     }
 
-    internal static ComicStoryDraft? RestorePanelField(ComicStoryDraft? current, ComicStoryDraft? previous,
-        int number, ComicPanelField field)
+    internal sealed record PanelTextComparison(ComicStoryPanel Previous, ComicStoryPanel Current);
+
+    internal static PanelTextComparison? ComparePanelText(ComicStoryDraft? current, ComicStoryDraft? previous, int number)
     {
         if (current is not { Panels: { } latest } || previous is not { Panels: { } prior }
-            || field is not (ComicPanelField.Caption or ComicPanelField.ImagePrompt)
             || latest.Length != prior.Length || number < 1 || number > latest.Length
             || !current.IsValid(latest.Length) || !previous.IsValid(prior.Length)
             || current.Title != previous.Title || current.Narrative != previous.Narrative
@@ -124,8 +124,15 @@ internal static class ComicPreviousDraft
         for (int i = 0; i < latest.Length; i++)
             if (i != number - 1 && latest[i] != prior[i]) return null;
 
-        var old = prior[number - 1];
-        return current.EditPanel(number, field, field == ComicPanelField.Caption ? old.Caption : old.ImagePrompt);
+        return latest[number - 1] == prior[number - 1] ? null : new(prior[number - 1], latest[number - 1]);
+    }
+
+    internal static ComicStoryDraft? RestorePanelField(ComicStoryDraft? current, ComicStoryDraft? previous,
+        int number, ComicPanelField field)
+    {
+        if (field is not (ComicPanelField.Caption or ComicPanelField.ImagePrompt)
+            || ComparePanelText(current, previous, number) is not { Previous: { } old }) return null;
+        return current!.EditPanel(number, field, field == ComicPanelField.Caption ? old.Caption : old.ImagePrompt);
     }
 
     private static bool IsOwnedDraft(Conversation owner, ChatMessage candidate) =>

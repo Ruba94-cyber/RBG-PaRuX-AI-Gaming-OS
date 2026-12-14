@@ -69,6 +69,28 @@ internal static class ComicStoryChat
         _ => ComicDiscussionControl.None
     };
 
+    // null is ordinary Chat; zero is a recognized local review with an unsupported ordinal.
+    internal static int? ComparePreviousPanelNumber(string? text)
+    {
+        if (text is null || text.Length > 120 || text.Any(char.IsControl)) return null;
+        string request = text.Trim();
+        if (request.EndsWith(".", StringComparison.Ordinal)) request = request[..^1];
+        return Match("Compare the previous text of comic panel ") ?? Match("Confronta il testo precedente della vignetta ");
+
+        int? Match(string prefix)
+        {
+            if (!request.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return null;
+            var ordinal = request.AsSpan(prefix.Length);
+            if (ordinal.Length is < 1 or > 2) return null;
+            foreach (char ch in ordinal)
+                if (ch is < '0' or > '9') return null; // A continued sentence stays in general Chat.
+            if (ordinal[0] == '0') return 0;
+            int number = ordinal[0] - '0';
+            if (ordinal.Length == 2) number = number * 10 + ordinal[1] - '0';
+            return number <= ComicStoryDraft.MaximumPanels ? number : 0;
+        }
+    }
+
     // A draft's panel array is mutable even though the records and their text are not.
     // Send an independent request copy and fence the exact reviewed text until publication.
     internal static ComicStoryDraft? CaptureRequestDraft(ComicStoryDraft? draft) =>
