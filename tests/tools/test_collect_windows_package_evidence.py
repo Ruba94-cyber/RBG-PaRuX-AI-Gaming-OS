@@ -613,6 +613,88 @@ class WindowsPackageEvidenceTests(unittest.TestCase):
                         stages=self.offline["stages"],
                     ))
 
+    def test_corporate_summary_rejects_case_aliases_of_admitted_fields(self):
+        for location, alias, value in (
+            (None, "Status", "FAIL"),
+            (None, "RunID", "not a run ID"),
+            (None, "Package", {}),
+            ("package", "SHA256", "0" * 64),
+            ("package", "MemberHashesVerified", False),
+            ("stages", "Portable_Stage_Unicode", "FAIL"),
+            ("stages", "PORTABLE_STAGE_LOWMEMORY", "NOT RUN"),
+        ):
+            with self.subTest(location=location, alias=alias):
+                data = self.offline | ({alias: value} if location is None
+                                       else {location: self.offline[location] | {alias: value}})
+                self.emit("corp.json", data)
+                self.emit("wrapper.json", self.wrapper_receipt())
+
+                for options in ({}, {"wrapper": "wrapper.json"}):
+                    code, report = self.run_collector(**options)
+                    self.assertEqual(1, code)
+                    self.assertEqual("INCONSISTENT", report["collectionStatus"])
+                    self.assertEqual("FAIL", report["lanes"]["corporateSyntheticPackage"]["status"])
+                    self.assertIn("ambiguous Corporate", report["lanes"]["corporateSyntheticPackage"]["reasons"][0])
+                    self.assertEqual("PASS", report["lanes"]["msiClean"]["status"])
+                    self.assertEqual("PASS", report["lanes"]["msiUpgrade"]["status"])
+                    self.assertEqual("NOT MATCHED" if options else "NOT SUPPLIED", report["corporateWrapperReceipt"])
+                    self.assertIsNone(report["corporateWrapperSha256"])
+
+    def test_only_the_requested_wrapper_is_rejected_for_ambiguous_evidence(self):
+        for location, alias, value in (
+            (None, "Status", "FAIL"),
+            (None, "Corporate", {}),
+            (None, "ByteIdentity", "FAIL"),
+            ("corporate", "SummarySHA256", "0" * 64),
+            ("corporate", "Stages", {}),
+            ("stages", "Portable_Stage_Unicode", "FAIL"),
+        ):
+            with self.subTest(location=location, alias=alias):
+                receipt = self.wrapper_receipt()
+                if location is None:
+                    receipt[alias] = value
+                else:
+                    group = receipt["corporate"]
+                    if location == "corporate":
+                        group[alias] = value
+                    else:
+                        group["stages"] = group["stages"] | {alias: value}
+                self.emit("wrapper.json", receipt)
+
+                code, report = self.run_collector(wrapper="wrapper.json")
+                self.assertEqual(1, code)
+                self.assertEqual("INCONSISTENT", report["collectionStatus"])
+                self.assertEqual("FAIL", report["lanes"]["corporateSyntheticPackage"]["status"])
+                self.assertEqual("PASS", report["lanes"]["msiClean"]["status"])
+                self.assertEqual("PASS", report["lanes"]["msiUpgrade"]["status"])
+                self.assertEqual("NOT MATCHED", report["corporateWrapperReceipt"])
+                self.assertIsNone(report["corporateWrapperSha256"])
+
+                code, report = self.run_collector()
+                self.assertEqual(0, code)
+                self.assertEqual("PASS", report["lanes"]["corporateSyntheticPackage"]["status"])
+                self.assertEqual("NOT SUPPLIED", report["corporateWrapperReceipt"])
+
+    def test_unrelated_extension_fields_are_not_case_folded_or_interpreted_as_evidence(self):
+        extension = {"Status": "FAIL", "status": "PASS", "Package": {"MemberHashesVerified": False}}
+        self.emit("corp.json", self.offline | {
+            "future": extension,
+            "Future": None,
+            "package": self.offline["package"] | {"extension": extension, "Status": "diagnostic"},
+            "stages": self.offline["stages"] | {"Future_Stage": "NOT RUN"},
+        })
+        wrapper = self.wrapper_receipt() | {"Future": extension, "future": 0}
+        wrapper["corporate"]["extension"] = extension
+        self.emit("wrapper.json", wrapper)
+
+        code, report = self.run_collector(wrapper="wrapper.json")
+
+        self.assertEqual(0, code)
+        self.assertEqual("REPORTS MATCHED", report["collectionStatus"])
+        self.assertEqual("MATCHED SUPPLIED RECEIPT", report["corporateWrapperReceipt"])
+        self.assertEqual("NOT VERIFIED", report["outsideScope"]["reportAuthenticity"])
+        self.assertEqual("NOT EVALUATED", report["outsideScope"]["releaseReadiness"])
+
     def test_corporate_pass_requires_affirmative_exact_package_binding(self):
         for changes in ({"bindingStatus": "FAIL"}, {"bindingStatus": None},
                         {"exactArtifactVerified": False}, {"exactArtifactVerified": "true"},

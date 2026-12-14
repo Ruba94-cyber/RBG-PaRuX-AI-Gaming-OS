@@ -26,6 +26,12 @@ CORPORATE_STAGES = (
     "portable_stage_readonly",
     "portable_stage_lowmemory",
 )
+CORPORATE_SUMMARY_FIELDS = ("schemaVersion", "runId", "scope", "status", "acceptanceFailureCount", "package", "stages")
+CORPORATE_PACKAGE_FIELDS = ("bindingStatus", "exactArtifactVerified", "sha256", "manifestSourceCommit", "memberHashesVerified")
+CORPORATE_WRAPPER_FIELDS = (
+    "schemaVersion", "scope", "status", "byteIdentity", "failure", "expectedZipSha256", "expectedSourceCommit", "corporate",
+)
+CORPORATE_WRAPPER_SUMMARY_FIELDS = ("runId", "summaryFile", "summarySha256", "stages")
 RUN_ID = re.compile(r"([0-9]{8}T[0-9]{6}Z)-([0-9a-f]{32})\Z")
 
 
@@ -62,11 +68,26 @@ def validate_msi(report, current, previous, is_upgrade, not_before=None, baselin
     return lane("FAIL" if problems else "PASS", problems, timestamp)
 
 
+def has_evidence_case_alias(value, known_fields):
+    # The native Corporate wrapper requires canonical spelling for its evidence
+    # fields. Apply that rule only to the same group, not additive metadata.
+    if not isinstance(value, dict):
+        return False
+    canonical = {key.casefold(): key for key in known_fields}
+    return any(key.casefold() in canonical and key != canonical[key.casefold()] for key in value)
+
+
 def validate_corporate(report, candidate_zip, revision, cutoff):
+    if has_evidence_case_alias(report, CORPORATE_SUMMARY_FIELDS):
+        return lane("FAIL", ["ambiguous Corporate summary evidence fields"])
     schema = report.get("schemaVersion")
     if type(schema) is not int or schema != 1 or report.get("scope") != CORPORATE_SCENE:
         return lane("FAIL", ["unsupported Corporate evidence schema or scope"])
     package = report.get("package")
+    stages = report.get("stages")
+    if (has_evidence_case_alias(package, CORPORATE_PACKAGE_FIELDS)
+            or has_evidence_case_alias(stages, CORPORATE_STAGES)):
+        return lane("FAIL", ["ambiguous Corporate package or stage evidence fields"])
     if (not isinstance(package, dict) or package.get("manifestSourceCommit") != revision
             or package.get("sha256") != candidate_zip["sha256"]):
         return lane("FAIL", ["tested Corporate ZIP or source revision differs from the exact candidate"])
@@ -94,7 +115,6 @@ def validate_corporate(report, candidate_zip, revision, cutoff):
         problems.append("Corporate harness did not confirm individual ZIP member hashes")
     if type(report.get("acceptanceFailureCount")) is not int or report["acceptanceFailureCount"] != 0:
         problems.append("Corporate acceptance failures were reported or not counted")
-    stages = report.get("stages")
     for key in CORPORATE_STAGES:
         if not isinstance(stages, dict) or stages.get(key) != "PASS":
             problems.append(f"{key} must report PASS")
@@ -104,20 +124,23 @@ def validate_corporate(report, candidate_zip, revision, cutoff):
 def corporate_wrapper_matches(wrapper, report, summary_digest, candidate_zip, revision):
     """Match the wrapper to the exact summary bytes, not a path or a reconstructed JSON object."""
     schema = wrapper.get("schemaVersion")
-    if (type(schema) is not int or schema != 1 or wrapper.get("scope") != CORPORATE_WRAPPER_SCOPE
+    if (has_evidence_case_alias(wrapper, CORPORATE_WRAPPER_FIELDS)
+            or type(schema) is not int or schema != 1 or wrapper.get("scope") != CORPORATE_WRAPPER_SCOPE
             or wrapper.get("status") != "PASS" or wrapper.get("byteIdentity") != "PASS"
             or "failure" not in wrapper or wrapper["failure"] is not None
             or wrapper.get("expectedZipSha256") != candidate_zip["sha256"]
             or wrapper.get("expectedSourceCommit") != revision):
         return False
     summary = wrapper.get("corporate")
-    if not isinstance(summary, dict) or summary.get("runId") != report["runId"]:
+    if (not isinstance(summary, dict) or has_evidence_case_alias(summary, CORPORATE_WRAPPER_SUMMARY_FIELDS)
+            or summary.get("runId") != report["runId"]):
         return False
     if (summary.get("summaryFile") != f"corporate-lite-measurements-{report['runId']}.json"
             or summary.get("summarySha256") != summary_digest):
         return False
     stages = summary.get("stages")
-    return isinstance(stages, dict) and all(stages.get(key) == "PASS" for key in CORPORATE_STAGES)
+    return (isinstance(stages, dict) and not has_evidence_case_alias(stages, CORPORATE_STAGES)
+            and all(stages.get(key) == "PASS" for key in CORPORATE_STAGES))
 
 
 def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previous=None, cutoff=None,

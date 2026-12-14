@@ -1,3 +1,8 @@
+## 2026-12-14 - Reject ambiguous Corporate package evidence names
+
+- BIC-07: the offline evidence collector applies canonical spelling to known Corporate summary, package, stage and optional wrapper fields. Unrelated extension data and independent MSI lanes are unchanged. This rejects contradictory reports without claiming their authenticity or running a package.
+- Python collector 44 passed versus 42 of 44 against the old script, with 13 negative subcases corrected. PowerShell offline Corporate checks: 70 passed. No native package, installation or signing was performed. Separate managed regression at exact `750b0e0`: 276 passed, zero failed, four Windows-only recovery checks skipped (NOT RUN).
+
 ## 2026-12-14 - Keep local image-region edits on the reviewed chat
 
 - The existing crop-to-inpaint operation now carries the same reviewed scope through the instruction, preparation, Core create guard and final copy. A retired chat, source or Gaming interval cannot create a stale job or publish a late result. Already handed-off work is not claimed to be unsent; original exterior pixels and source remain unchanged.
