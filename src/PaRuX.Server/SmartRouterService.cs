@@ -844,6 +844,7 @@ public sealed class SmartRouterService : IRoleRouter
 
         bool fellBack = false;
         List<CandidateEvidenceDto>? fallbackEvidence = null;
+        CandidateEvidenceDto? fallbackRankedCandidate = null;
         bool wasTextRoleRequest = normalizedTextRole != null;
         if (ShouldFallBackToStandard(exactForced || capOverride?.Mode == ScopedRouteMode.Force, scopedPrefer,
                 scopedPreferenceFallbackReason is not null, result.Success, wasTextRoleRequest, result.Role))
@@ -860,9 +861,15 @@ public sealed class SmartRouterService : IRoleRouter
             result = await SelectAndLoadAsync(
                 "standard", "standard", requestedRole, fallbackEvidence, mode,
                 request.PromptText ?? request.TaskType, autoProfile, autoTuning, ct,
-                evidence => selectedEvidence = evidence, note => escalationNote = note,
+                evidence => selectedEvidence = fallbackRankedCandidate = evidence, note => escalationNote = note,
                 minimumAutomaticCandidateBytes, markStageSizeRefusal);
         }
+
+        // A selected proposal is not evidence that the operation loaded it.
+        // On SMART role fallback, never reuse the failed role's proposal.
+        CandidateEvidenceDto? smartEvidence = mode == RouteMode.Smart
+            ? BindSmartRouteEvidence(result, fellBack ? fallbackRankedCandidate : selectedEvidence)
+            : null;
 
         if (selectedEvidence == null && result.ModelPath != null)
         {
@@ -891,15 +898,18 @@ public sealed class SmartRouterService : IRoleRouter
         }
 
         stopwatch.Stop();
+        CandidateEvidenceDto? reportedEvidence = mode == RouteMode.Smart ? smartEvidence : selectedEvidence;
+        string? smartOutcomeNote = mode == RouteMode.Smart && !scopedForce && !scopedPreferApplied && !exactForced
+            ? DescribeUnverifiedSmartEvidence(result, smartEvidence) : null;
         string selectionReason = scopedForce ? "explicit_user_scoped_force_fresh_exact_candidate"
             : scopedPreferApplied ? "explicit_user_scoped_prefer_fresh_exact_candidate"
             : recommendedApplied ? ChatModelSelectionBasisWire.LegacyRecommendationReason
-            : ExplainSelection(
+            : smartOutcomeNote ?? (ExplainSelection(
             mode, requestedRole, exactRegisteredForced, exactManagedForced,
-            candidatesConsidered, selectedEvidence, autoProfile, requiredIntelligence,
+            candidatesConsidered, reportedEvidence, autoProfile, requiredIntelligence,
             managedLibraryExpanded, autoTuning)
             + (recommendationSkip is null ? string.Empty : " (recommendation not used: " + recommendationSkip + ")")
-            + (escalationNote is null ? string.Empty : " " + escalationNote);
+            + (escalationNote is null ? string.Empty : " " + escalationNote));
         string decisionMessage = fellBack
             ? "Requested role \"" + requestedRole + "\" unavailable; fell back to standard. " + result.Message
             : result.Message;
@@ -921,9 +931,9 @@ public sealed class SmartRouterService : IRoleRouter
             ExactManagedModelForced = exactManagedForced,
             AutoProfile = mode == RouteMode.Auto ? autoProfile : null,
             RequiredIntelligenceScore = requiredIntelligence,
-            SelectedIntelligenceScore = selectedEvidence?.IntelligenceScore,
-            SelectedBenchmarkTokensPerSecond = selectedEvidence?.BenchmarkTokensPerSecond,
-            SelectedBenchmarkIsHistorical = selectedEvidence?.BenchmarkIsHistorical == true,
+            SelectedIntelligenceScore = reportedEvidence?.IntelligenceScore,
+            SelectedBenchmarkTokensPerSecond = reportedEvidence?.BenchmarkTokensPerSecond,
+            SelectedBenchmarkIsHistorical = reportedEvidence?.BenchmarkIsHistorical == true,
             SelectionReason = selectionReason,
             SelectionBasis = recommendedApplied && admittedWinnerSha256 is not null && result.Success && !fellBack && !scopedPrefer
                 && (capOverride is null || capOverride.Mode == ScopedRouteMode.Automatic)
@@ -1264,6 +1274,16 @@ public sealed class SmartRouterService : IRoleRouter
         Message = message
     };
 
+    internal static CandidateEvidenceDto? BindSmartRouteEvidence(RuntimeLoadResult result, CandidateEvidenceDto? proposed) =>
+        result.Success && !string.IsNullOrWhiteSpace(result.ModelPath) && proposed is not null
+            && !string.IsNullOrWhiteSpace(proposed.FilePath) && PathsEqual(result.ModelPath, proposed.FilePath)
+        ? proposed : null;
+
+    internal static string? DescribeUnverifiedSmartEvidence(RuntimeLoadResult result, CandidateEvidenceDto? matched) =>
+        !result.Success ? "SMART did not confirm a local model for this operation."
+        : matched is null ? "The runtime reported success, but no ranked candidate evidence matched this operation."
+        : null;
+
     private static string ExplainSelection(
         string mode,
         string? role,
@@ -1293,7 +1313,7 @@ public sealed class SmartRouterService : IRoleRouter
         string quality = selected.IntelligenceScore.HasValue
             ? (string.Equals(selected.IntelligenceEvidence, "scale-prior-unmeasured", StringComparison.Ordinal)
                 ? "unmeasured filename size heuristic "
-                : "measured capability score ")
+                : mode == RouteMode.Smart ? "capability ranking score " : "measured capability score ")
                 + selected.IntelligenceScore.Value.ToString("0.000")
                 + " (" + selected.IntelligenceEvidence + ")"
             : "capability unmeasured";

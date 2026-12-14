@@ -903,7 +903,10 @@ namespace PaRuX.Views
             string model = string.IsNullOrWhiteSpace(result.ModelPath)
                 ? "no model" : Path.GetFileName(result.ModelPath);
             string quality = result.SelectedIntelligenceScore.HasValue
-                ? " · capability " + (result.SelectedIntelligenceScore.Value * 100).ToString("0.0") + "%" : string.Empty;
+                ? result.Mode == RouteMode.Smart
+                    ? T(" · capability ranking score ", " · punteggio di idoneità ") + result.SelectedIntelligenceScore.Value.ToString("0.000")
+                    : " · capability " + (result.SelectedIntelligenceScore.Value * 100).ToString("0.0") + "%"
+                : string.Empty;
             string speed = result.SelectedBenchmarkTokensPerSecond.HasValue
                 ? " · " + result.SelectedBenchmarkTokensPerSecond.Value.ToString("0.0") + " tok/s"
                     + (result.SelectedBenchmarkIsHistorical ? T(" (historical)", " (storico)") : string.Empty)
