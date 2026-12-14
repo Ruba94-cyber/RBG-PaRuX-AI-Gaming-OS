@@ -1,3 +1,8 @@
+## 2026-12-14 - Confirm storyboard renames only after a saved checkpoint
+
+- BIC-13: a title-only edit reuses the owner/visit-bound scene checkpoint and exact projection. Failed persistence rolls back the edit and success row; revision, photos, narration and other scenes remain unchanged. The ordinary successful rename retains its existing shared-history eligibility; incomplete text and whole-scene edits stay local.
+- Exact extracted title path and production HistoryStore on temporary SQLite, including a real aborted write: seven passed versus two of seven on the baseline. Separately, 316 linked story, policy and source checks passed. No actual sync, user record, renderer or native Windows run.
+
 ## 2026-12-14 - Refuse deferred or remote sources during Corporate model import
 
 - Corporate offline import: picker and Core check a positively local volume, directory ancestry and materialized leaf before accessing GGUF content; Core rechecks before header and copy. Remote, unknown, redirected or recall-on-access sources cannot proceed. Local fixed and removable volumes remain eligible; ordinary import is unchanged. The observations are not source leases or OS egress isolation.

@@ -125,6 +125,7 @@ public sealed partial class ChatSession
         ChatMessage? edit = null, notice = null;
         string? text = null;
         bool error = true;
+        bool titleOnly = command.Operation == "rename-scene", notifySharedSave = false;
         string? ownerId = null;
         lock (_persistGate)
         {
@@ -132,10 +133,23 @@ public sealed partial class ChatSession
                 || IsBusy || _characterIntake || GamingManager.Current.IsActive) return;
             ownerId = owner.Id;
             var (pin, digest) = ChooseEditSource(owner, null, CharacterImageLimit);
-            var (admission, proposed) = PrepareWholeSceneEdit(owner, board, command, pin, digest,
-                HistoryStore.ReadStoryRenderResume(owner));
+            StoryRenderResumeTicket? resume = HistoryStore.ReadStoryRenderResume(owner);
+            string fields = command.Text;
+            SceneDuplicateAdmission admission;
+            Scene? proposed;
+            if (titleOnly)
+            {
+                (admission, string? titleFields) = PrepareSceneTitleChange(owner, board, command.Number, command.Text, pin, digest, resume);
+                fields = titleFields ?? string.Empty;
+                proposed = titleFields is null ? null : board.Scenes[command.Number - 1] with { Title = command.Text };
+            }
+            else
+                (admission, proposed) = PrepareWholeSceneEdit(owner, board, command, pin, digest, resume);
             if (admission == SceneDuplicateAdmission.HasResume)
                 text = StoryResumePendingNotice();
+            else if (admission == SceneDuplicateAdmission.Busy && titleOnly)
+                text = T("Wait for the current storyboard job to finish before renaming a scene.",
+                    "Attendi la fine del lavoro sullo storyboard prima di rinominare una scena.");
             else if (admission == SceneDuplicateAdmission.MissingScene)
                 text = T("That scene number does not exist in this storyboard.",
                     "Quel numero di scena non esiste in questo storyboard.");
@@ -149,7 +163,9 @@ public sealed partial class ChatSession
                 bool promptsChanged = current.Still != proposed.Still || current.Motion != proposed.Motion;
                 if (!promptsChanged && current.Title == proposed.Title)
                 {
-                    text = T("The title and both prompts already match. Nothing was changed.",
+                    text = titleOnly
+                        ? T("This scene already has that title.", "Questa scena ha già questo titolo.")
+                        : T("The title and both prompts already match. Nothing was changed.",
                         "Il titolo e le due descrizioni coincidono già. Nessuna modifica effettuata.");
                     error = false;
                 }
@@ -157,7 +173,7 @@ public sealed partial class ChatSession
                 {
                     edit = new ChatMessage
                     {
-                        Role = "user", MessageId = Guid.NewGuid().ToString("N"), Content = command.Text,
+                        Role = "user", MessageId = Guid.NewGuid().ToString("N"), Content = fields,
                         CharacterReferenceAction = StoryEdit, CharacterReferenceOwnerId = owner.Id,
                         CharacterStorySceneId = current.Id, CharacterStoryScopeId = board.ScopeId
                     };
@@ -173,14 +189,20 @@ public sealed partial class ChatSession
                     try
                     {
                         var projected = ReadStoryboard(owner);
-                        if (projected is not null && projected.ScopeId == board.ScopeId && projected.Title == board.Title
+                        if (Current() && !IsBusy && !_characterIntake
+                            && projected is not null && projected.ScopeId == board.ScopeId && projected.Title == board.Title
                             && projected.ReopenedById == board.ReopenedById
                             && projected.Scenes.SequenceEqual(board.Scenes.Select((scene, i) =>
                                 i == command.Number - 1 ? expected : scene)))
                         {
                             notice = MakeNotice(success, false);
                             owner.Messages.Add(notice);
-                            saved = HistoryStore.Save(owner, localCheckpoint: true);
+                            // Title-only edits previously used ordinary Persist. Preserve
+                            // its sync eligibility; whole-scene edits stay local checkpoints.
+                            bool localCheckpoint = !titleOnly
+                                || owner.Messages.Any(message => message.IsStreaming && message.TextGenerationId != null);
+                            saved = HistoryStore.Save(owner, localCheckpoint);
+                            notifySharedSave = saved && !localCheckpoint;
                         }
                     }
                     finally
@@ -214,5 +236,6 @@ public sealed partial class ChatSession
         if (ownerId is null || !Current()) return;
         if (edit is not null) PublishWholeSceneEditRow(new(owner, ownerId, revision, edit, null));
         if (notice is not null) PublishWholeSceneEditRow(new(owner, ownerId, revision, notice, edit));
+        if (notifySharedSave && Current()) ConversationPersisted?.Invoke();
     }
 }

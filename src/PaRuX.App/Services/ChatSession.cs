@@ -823,7 +823,7 @@ namespace PaRuX.Services
                 return;
             }
 
-            if (board is not null && command.Operation == "edit")
+            if (board is not null && command.Operation is ("edit" or "rename-scene"))
             {
                 CommitWholeStoryboardSceneEdit(boardOwner, boardVisit, board, command);
                 return;
@@ -1379,41 +1379,6 @@ namespace PaRuX.Services
                         "Movimento aggiornato. Puoi animare l’immagine già generata dopo la verifica del file. Le clip e la narrazione precedenti restano nella chat, ma non fanno parte di questa revisione.")
                     : T("Prompt updated. Earlier files remain in this chat; the new revision needs its own media.",
                         "Descrizione aggiornata. I file precedenti restano nella chat; la nuova revisione richiede nuovi media."));
-                return;
-            }
-            if (command.Operation == "rename-scene")
-            {
-                if (IsBusy || _characterIntake) return;
-                var (pin, digest) = ChatCharacterReferencePolicy.ChooseEditSource(Conversation, null, CharacterImageLimit);
-                var (admission, fields) = ChatCharacterReferencePolicy.PrepareSceneTitleChange(Conversation, board, command.Number,
-                    command.Text, pin, digest, HistoryStore.ReadStoryRenderResume(Conversation));
-                if (admission != ChatCharacterReferencePolicy.SceneDuplicateAdmission.Allowed || fields is null)
-                {
-                    RecordStoryNotice(admission switch
-                    {
-                        ChatCharacterReferencePolicy.SceneDuplicateAdmission.Busy => T(
-                            "Wait for the current storyboard job to finish before renaming a scene.",
-                            "Attendi la fine del lavoro sullo storyboard prima di rinominare una scena."),
-                        ChatCharacterReferencePolicy.SceneDuplicateAdmission.HasResume => StoryResumePendingNotice(),
-                        ChatCharacterReferencePolicy.SceneDuplicateAdmission.MissingScene => T(
-                            "That scene number does not exist in this storyboard.",
-                            "Quel numero di scena non esiste in questo storyboard."),
-                        _ => T("The active storyboard could not be confirmed; nothing was changed.",
-                            "Impossibile confermare lo storyboard attivo; nessuna modifica è stata effettuata.")
-                    }, error: true);
-                    return;
-                }
-
-                var scene = board.Scenes[command.Number - 1];
-                if (scene.Title == command.Text)
-                {
-                    RecordStoryNotice(T("This scene already has that title.", "Questa scena ha già questo titolo."));
-                    return;
-                }
-                AddCharacterMessage("user", ChatCharacterReferencePolicy.StoryEdit, fields, storySceneId: scene.Id,
-                    storyScopeId: board.ScopeId);
-                RecordStoryNotice(T("Scene renamed. Its prompts and existing media were kept.",
-                    "Scena rinominata. Le descrizioni e i media sono rimasti invariati."));
                 return;
             }
             if (command.Number < 1 || command.Number > board.Scenes.Count)

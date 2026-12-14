@@ -27,6 +27,30 @@ public sealed class ChatStoryboardWholeSceneEditTests
         return row;
     }
 
+    [Fact]
+    public void Title_only_entry_point_cannot_publish_success_before_the_exact_storyboard_save()
+    {
+        const string relative = "src/PaRuX.App/Services/ChatSession.StoryWholeSceneEdit.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string session = File.ReadAllText(Path.Combine(root.FullName, "src/PaRuX.App/Services/ChatSession.cs"));
+        Assert.Contains("""command.Operation is ("edit" or "rename-scene")""", session);
+        Assert.DoesNotContain("Scene renamed. Its prompts and existing media were kept.", session);
+
+        string source = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int commit = source.IndexOf("private void CommitWholeStoryboardSceneEdit", StringComparison.Ordinal);
+        Assert.True(commit >= 0);
+        string method = source[commit..];
+        Assert.Contains("PrepareSceneTitleChange(owner, board", method);
+        Assert.Contains("current with { Title = proposed.Title }", method);
+        int save = method.IndexOf("saved = HistoryStore.Save(owner, localCheckpoint);", StringComparison.Ordinal);
+        int rollback = method.IndexOf("owner.Messages.Remove(edit);", StringComparison.Ordinal);
+        int publish = method.IndexOf("PublishWholeSceneEditRow(new(owner", StringComparison.Ordinal);
+        Assert.True(save >= 0 && save < rollback && rollback < publish);
+        Assert.Contains("if (ownerId is null || !Current()) return;", method);
+    }
+
     [Theory]
     [InlineData("Edit storyboard scene 1: New porch | Morning | Pan")]
     [InlineData("Modifica la scena 1 dello storyboard: New porch | Morning | Pan")]
