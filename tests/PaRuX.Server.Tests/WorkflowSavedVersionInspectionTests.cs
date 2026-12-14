@@ -62,7 +62,7 @@ public sealed class WorkflowSavedVersionInspectionTests
             directory = directory.Parent;
         Assert.NotNull(directory);
         string view = File.ReadAllText(Path.Combine(directory.FullName, "src", "PaRuX.App", "Views", "WorkflowWorkspaceView.cs"));
-        Assert.Contains("inspect.Click += async (_, _) => await InspectSavedVersionAsync(workflow);", view);
+        Assert.Contains("inspect.Click += async (_, _) => await InspectSavedVersionAsync(workflow, inspect);", view);
         int start = view.IndexOf("private async Task InspectSavedVersionAsync", StringComparison.Ordinal);
         Assert.True(start >= 0);
         int end = view.IndexOf("private async Task ImportTemplateTextAsync()", start, StringComparison.Ordinal);
@@ -73,5 +73,10 @@ public sealed class WorkflowSavedVersionInspectionTests
         Assert.Contains("CloseButtonText", inspection);
         Assert.DoesNotContain("PrimaryButtonText", inspection);
         Assert.DoesNotContain("WorkflowClient", inspection);
+        Assert.Contains("ReferenceEquals(v, workflow)", inspection);
+        Assert.Contains("origin.Unloaded += unloaded", inspection);
+        Assert.Contains("choice != ContentDialogResult.Secondary || !OwnsReview()", inspection);
+        Assert.Contains("if (preview is not null) preview.Text = string.Empty;", inspection);
+        Assert.Contains("_retireVersionInspection?.Invoke();", view);
     }
 }

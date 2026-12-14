@@ -1,3 +1,9 @@
+## 2026-12-14 - Retire workflow template text with its originating review row
+
+- Saved workflow inspection and the optional portable text modal keep one exact mounted row and workspace visit. Refresh or retirement clears enclosed private text; a delayed click cannot reopen the replaced view. Valid manual inspection stays read-only and no sharing or workflow action was added.
+- Compiled exact handler with inert async dialogs and view lifetimes: 13 passed versus two before the change. Native WinUI, actual workflow, external sharing, network and TestHost remain NOT RUN.
+- Separate Linux .NET compile-only at exact `397772f` succeeded with zero errors and 512 warnings; no test execution or native validation.
+
 ## 2026-12-14 - Do not present disputed standalone GPU use as current
 
 - BIC-04: Desktop Diagnostics withholds live-looking standalone NVIDIA usage when a complete successful profile-less DXGI inventory contradicts it. The conflict is not proof of GPU absence. Unknown/incomplete inventories, raw DTO/sample values and GPU execution budgets are unchanged.

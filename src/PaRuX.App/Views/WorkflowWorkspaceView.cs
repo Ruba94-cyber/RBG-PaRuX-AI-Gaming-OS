@@ -36,6 +36,7 @@ namespace PaRuX.Views
         private List<WorkflowDto> _snapshot = new();
         private Action? _retireDraftRevision;
         private Action? _retireVersionComparison;
+        private Action? _retireVersionInspection;
 
         public WorkflowWorkspaceView()
         {
@@ -1198,6 +1199,7 @@ namespace PaRuX.Views
         private void Render()
         {
             _retireVersionComparison?.Invoke();
+            _retireVersionInspection?.Invoke();
             _families.Children.Clear();
             if (_snapshot.Count == 0)
             {
@@ -1356,7 +1358,7 @@ namespace PaRuX.Views
             var inspect = new Button { Content = T("Inspect…", "Ispeziona…"), FontSize = 12 };
             AutomationProperties.SetAutomationId(inspect, "Workflows_InspectVersion_Button");
             AutomationProperties.SetName(inspect, T("Inspect saved workflow version ", "Ispeziona la versione salvata ") + workflow.VersionNumber);
-            inspect.Click += async (_, _) => await InspectSavedVersionAsync(workflow);
+            inspect.Click += async (_, _) => await InspectSavedVersionAsync(workflow, inspect);
             var actions = new StackPanel { Spacing = 4 };
             var copy = new Button { Content = T("Use as new workflow…", "Usa come nuovo workflow…"), FontSize = 12 };
             AutomationProperties.SetAutomationId(copy, "Workflows_CopyVersion_Button");
@@ -1470,8 +1472,15 @@ namespace PaRuX.Views
             return grid;
         }
 
-        private async Task InspectSavedVersionAsync(WorkflowDto workflow)
+        private async Task InspectSavedVersionAsync(WorkflowDto workflow, Button origin)
         {
+            var root = XamlRoot;
+            bool retired = false;
+            bool OwnsReview() => !retired && IsLoaded && origin.IsLoaded && Visibility == Visibility.Visible
+                && root is not null && ReferenceEquals(XamlRoot, root) && ReferenceEquals(origin.XamlRoot, root)
+                && _snapshot.Any(v => ReferenceEquals(v, workflow));
+            if (_retireVersionInspection is not null || !OwnsReview()) return;
+
             string? snapshot = WorkflowStepEditor.InspectSavedSteps(workflow.Steps, T("en", "it") == "it");
             var content = new TextBox
             {
@@ -1489,30 +1498,71 @@ namespace PaRuX.Views
                 SecondaryButtonText = T("Show template text…", "Mostra testo modello…"),
                 CloseButtonText = T("Close", "Chiudi"),
                 DefaultButton = ContentDialogButton.Close,
-                XamlRoot = XamlRoot
+                XamlRoot = root
             };
-            if (await dialog.ShowAsync() != ContentDialogResult.Secondary) return;
-            string? template = WorkflowTemplateExchange.Format(workflow);
-            if (template is null)
+            ContentDialog? showing = null;
+            TextBox? preview = null;
+            void RetireReview()
             {
-                _status.Text = T("This version cannot be shown in the portable template format. Nothing was shared.",
-                    "Questa versione non può essere mostrata come modello trasferibile. Non è stato condiviso nulla.");
-                return;
+                if (retired) return;
+                retired = true;
+                content.Text = string.Empty;
+                dialog.Title = string.Empty;
+                if (preview is not null) preview.Text = string.Empty;
+                showing?.Hide();
             }
-            var preview = new TextBox
+
+            RoutedEventHandler unloaded = (_, _) => RetireReview();
+            _retireVersionInspection = RetireReview;
+            Unloaded += unloaded;
+            origin.Unloaded += unloaded;
+            long visibilityCallback = RegisterPropertyChangedCallback(VisibilityProperty, (_, _) =>
             {
-                Header = T("Template only. Review it for private text before sharing manually.",
-                    "Solo modello. Controlla che non contenga testo riservato prima di condividerlo manualmente."),
-                Text = template, IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MaxHeight = 440
-            };
-            AutomationProperties.SetAutomationId(preview, "Workflows_TemplateText_ReadOnly");
-            ScrollViewer.SetVerticalScrollBarVisibility(preview, ScrollBarVisibility.Auto);
-            await new ContentDialog
+                if (Visibility != Visibility.Visible) RetireReview();
+            });
+
+            try
             {
-                Title = T("Workflow template text", "Testo del modello workflow"),
-                Content = preview, CloseButtonText = T("Close", "Chiudi"), DefaultButton = ContentDialogButton.Close,
-                XamlRoot = XamlRoot
-            }.ShowAsync();
+                if (!OwnsReview()) return;
+                showing = dialog;
+                ContentDialogResult choice = await dialog.ShowAsync();
+                showing = null;
+                content.Text = string.Empty;
+                if (choice != ContentDialogResult.Secondary || !OwnsReview()) return;
+
+                string? template = WorkflowTemplateExchange.Format(workflow);
+                if (template is null)
+                {
+                    _status.Text = T("This version cannot be shown in the portable template format. Nothing was shared.",
+                        "Questa versione non può essere mostrata come modello trasferibile. Non è stato condiviso nulla.");
+                    return;
+                }
+                preview = new TextBox
+                {
+                    Header = T("Template only. Review it for private text before sharing manually.",
+                        "Solo modello. Controlla che non contenga testo riservato prima di condividerlo manualmente."),
+                    Text = template, IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MaxHeight = 440
+                };
+                AutomationProperties.SetAutomationId(preview, "Workflows_TemplateText_ReadOnly");
+                ScrollViewer.SetVerticalScrollBarVisibility(preview, ScrollBarVisibility.Auto);
+                if (!OwnsReview()) return;
+                showing = new ContentDialog
+                {
+                    Title = T("Workflow template text", "Testo del modello workflow"),
+                    Content = preview, CloseButtonText = T("Close", "Chiudi"), DefaultButton = ContentDialogButton.Close,
+                    XamlRoot = root
+                };
+                await showing.ShowAsync();
+            }
+            finally
+            {
+                showing = null;
+                RetireReview();
+                Unloaded -= unloaded;
+                origin.Unloaded -= unloaded;
+                UnregisterPropertyChangedCallback(VisibilityProperty, visibilityCallback);
+                if (_retireVersionInspection == RetireReview) _retireVersionInspection = null;
+            }
         }
 
         private async Task ImportTemplateTextAsync()
