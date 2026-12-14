@@ -1,3 +1,9 @@
+## 2026-12-14 - Preserve the exact pending journal in whole-shadow apply recovery
+
+- BIC-09: the full shadow apply path consumes the original same-project typed refusal rather than rescanning for a newly found journal after an unspecified error. Only the exact refusal can nominate recovery. An already started apply keeps existing rollback and ambiguous-edit preservation, with no automatic retry or new file authority.
+- Actual extracted failure path with temporary text/journal fixtures: four passed versus two before the change. The two regressions concerned a substituted older journal and a false recovery offer for an unrelated error. Native Git, WinUI, TestHost and user projects were not exercised.
+- Separate current Linux .NET compile-only at exact `8d19748` succeeded with zero errors and 512 warnings; no test execution or native validation.
+
 ## 2026-12-14 - Preserve exact recent dialogue within one numbered comic panel
 
 - BIC-13: the existing ordinary Chat discussion mode carries up to three accepted recent turns from the exact selected numbered panel and current draft/reference only. Whole-story and sibling histories remain separate; revision or lost ownership retires the transient context. Invalid scoped payloads fail closed; an older Core rejects this previously unsupported context rather than silently rerouting it.

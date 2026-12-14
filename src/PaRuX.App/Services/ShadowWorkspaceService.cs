@@ -439,36 +439,7 @@ namespace PaRuX.Services
                 // attempted, and when it is incomplete the caller is told which recovery folder to inspect.
                 catch (Exception ex)
                 {
-                    bool restored = transaction?.TryRollback() ?? true;
-                    string detail = ex.Message.Length > 500 ? ex.Message[..500] : ex.Message;
-                    // The user-facing text is deliberately generic, so the exception type goes to the diagnostic log.
-                    Log.Write("Shadow apply failed (" + ex.GetType().Name + "): " + detail);
-                    // Only a refusal before any write can be the pending-journal check. Lease contention is an
-                    // IOException and never names a journal, because another live apply may own it.
-                    string? unresolved = null;
-                    if (transaction == null && ex is InvalidOperationException)
-                    {
-                        try { unresolved = ShadowApplyTransaction.FindUnresolvedJournal(originalPath); }
-                        catch (Exception lookup) when (lookup is IOException or UnauthorizedAccessException) { }
-                    }
-                    if (unresolved != null)
-                        return new CodeApplyResult(false,
-                            "Shadow apply was refused because an earlier non-Git apply is unresolved. "
-                            + "The original project was not changed by this attempt. "
-                            + "Resolve the recovery journal, then apply again.",
-                            UnresolvedRecoveryDirectory: unresolved);
-                    return new CodeApplyResult(false,
-                        transaction == null
-                            ? "Shadow apply could not start. The original project was not changed by "
-                              + "this attempt. " + detail
-                            : restored
-                                ? "Shadow apply did not complete. Earlier PaRuX writes were "
-                                  + "restored from recovery snapshots. The shadow baseline may "
-                                  + "need refreshing before another attempt. " + detail
-                                : "Shadow apply failed; safe automatic rollback could not "
-                                  + "restore every original file. Do NOT retry automatically. "
-                                  + "Inspect the preserved recovery folder: "
-                                  + transaction.RecoveryPath + ". " + detail);
+                    return DescribeApplyFailure(transaction, ex);
                 }
                 finally
                 {
@@ -493,6 +464,34 @@ namespace PaRuX.Services
                     catch { }
                 }
             }
+        }
+
+        internal static CodeApplyResult DescribeApplyFailure(ShadowApplyTransaction? transaction, Exception error)
+        {
+            bool restored = transaction?.TryRollback() ?? true;
+            string detail = error.Message.Length > 500 ? error.Message[..500] : error.Message;
+            Log.Write("Shadow apply failed (" + error.GetType().Name + "): " + detail);
+            // Only Begin's same-project lease can identify the journal which
+            // blocked this attempt. A later directory scan could name a
+            // different journal or confuse an unrelated failure with recovery.
+            if (transaction is null && error is ShadowApplyTransaction.PendingJournalException pending)
+                return new CodeApplyResult(false,
+                    "Shadow apply was refused because an earlier non-Git apply is unresolved. "
+                    + "The original project was not changed by this attempt. "
+                    + "Resolve the recovery journal, then apply again.",
+                    UnresolvedRecoveryDirectory: pending.RecoveryDirectory);
+            return new CodeApplyResult(false,
+                transaction is null
+                    ? "Shadow apply could not start. The original project was not changed by "
+                      + "this attempt. " + detail
+                    : restored
+                        ? "Shadow apply did not complete. Earlier PaRuX writes were "
+                          + "restored from recovery snapshots. The shadow baseline may "
+                          + "need refreshing before another attempt. " + detail
+                        : "Shadow apply failed; safe automatic rollback could not "
+                          + "restore every original file. Do NOT retry automatically. "
+                          + "Inspect the preserved recovery folder: "
+                          + transaction.RecoveryPath + ". " + detail);
         }
 
         /// <summary>
