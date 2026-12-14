@@ -797,6 +797,68 @@ public sealed class MediaIdleReleaseServiceTests
     }
 
     [Theory]
+    [InlineData("refused", false)]
+    [InlineData("unconfirmed", false)]
+    [InlineData("failed", false)]
+    [InlineData("failed", true)]
+    public async Task A_retired_assistant_phase_preserves_raw_observations_without_certifying_a_passive_failure(
+        string outcome, bool cacheAcknowledged)
+    {
+        bool retired = false;
+        Func<bool> current = () => retired;
+        var enteredAssistant = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var assistant = new TaskCompletionSource<bool?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var rig = new Rig(captureEpoch: () => current) { FreeResult = () => cacheAcknowledged };
+        rig.ReleaseAssistantAsync = (_, _) => { enteredAssistant.SetResult(); return assistant.Task; };
+
+        (await rig.Coordinator.AcquireAsync("media:image", default)).Dispose();
+        var armed = rig.Service.Snapshot();
+        (await rig.WaitForDelayAsync(0)).SetResult();
+        await enteredAssistant.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        rig.Gaming = true;
+        retired = true;
+        rig.Gaming = false;
+        current = () => false; // The new Desktop epoch does not restore the old cycle.
+        if (outcome == "failed") assistant.SetException(new InvalidOperationException("fixture"));
+        else assistant.SetResult(outcome == "refused" ? false : null);
+        await rig.Service.WhenIdleForTests();
+
+        var settled = rig.Service.Snapshot();
+        Assert.Equal("skipped", settled.State);
+        Assert.Contains("interrupted passive-release observation", settled.Message);
+        Assert.Equal(cacheAcknowledged, settled.CachedModelsReleased);
+        Assert.Equal(outcome == "unconfirmed" ? (bool?)null : false, settled.AssistantUnloaded);
+        Assert.Equal(armed.Cycle, settled.Cycle);
+        Assert.Equal(armed.ObservationScope, settled.ObservationScope);
+        Assert.Equal(1, rig.FreeCalls);
+        Assert.Equal(1, rig.AssistantCalls);
+        Assert.Null(rig.Coordinator.Snapshot().ActiveOwner);
+    }
+
+    [Fact]
+    public async Task A_faulting_timer_after_epoch_retirement_cannot_be_reported_as_passive_failure()
+    {
+        bool retired = false;
+        var rig = new Rig(captureEpoch: () => () => retired);
+        (await rig.Coordinator.AcquireAsync("media:image", default)).Dispose();
+        TaskCompletionSource delay = await rig.WaitForDelayAsync(0);
+
+        retired = true;
+        delay.SetException(new InvalidOperationException("fixture"));
+        await rig.Service.WhenIdleForTests();
+
+        var settled = rig.Service.Snapshot();
+        Assert.Equal("skipped", settled.State);
+        Assert.Contains("interrupted passive-release observation", settled.Message);
+        Assert.Null(settled.CachedModelsReleased);
+        Assert.Null(settled.AssistantUnloaded);
+        Assert.Equal(0, rig.FreeCalls);
+        Assert.Equal(0, rig.AssistantCalls);
+        Assert.Null(rig.Coordinator.Snapshot().ActiveOwner);
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task A_gaming_epoch_change_cannot_be_hidden_by_reopening_before_observation(bool beforeRelease)

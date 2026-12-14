@@ -189,8 +189,9 @@ public sealed class MediaIdleReleaseService
         lock (_gate)
         {
             if (!ReferenceEquals(_timer, timer)) return;
-            if (state is "released" or "partially-released"
-                && _gamingEpochRetired?.Invoke() == true)
+            // A retired in-flight phase cannot establish either a passive
+            // release or a passive failure. Keep its raw acknowledgements.
+            if (state != "skipped" && _gamingEpochRetired?.Invoke() == true)
             {
                 state = "skipped";
                 message = GamingInterruptedObservation;
@@ -313,10 +314,9 @@ public sealed class MediaIdleReleaseService
             }
 
             timer.Token.ThrowIfCancellationRequested();
-            bool gamingNow = _hooks.GamingActive();
-            if (gamingNow && assistantReleased is null)
+            if (GamingBlocksCleanup())
             {
-                Publish(timer, "skipped", "Gaming Mode started during idle release; no assistant release was confirmed.", freed);
+                Publish(timer, "skipped", GamingInterruptedObservation, freed, assistantReleased);
                 return;
             }
 
@@ -333,10 +333,7 @@ public sealed class MediaIdleReleaseService
             string state = freed && assistantReleased == true ? "released"
                 : freed || assistantReleased == true ? "partially-released"
                 : freeError is not null || assistantError is not null ? "failed" : "not-released";
-            if (gamingNow && state is ("released" or "partially-released"))
-                Publish(timer, "skipped", GamingInterruptedObservation, freed, assistantReleased);
-            else
-                Publish(timer, state, media + assistant, freed, assistantReleased);
+            Publish(timer, state, media + assistant, freed, assistantReleased);
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)

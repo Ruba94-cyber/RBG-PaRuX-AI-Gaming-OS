@@ -1,3 +1,8 @@
+## 2026-12-14 — Interrupted passive media-release observations
+
+- If Gaming retired the exact passive cycle, its terminal result is skipped even when the old callbacks return an unconfirmed or failed result after Desktop resumes. The raw cache and assistant acknowledgements, existing lease and process ownership, and genuine uninterrupted failures are preserved. No new stop or runtime authority was added.
+- Linux: 65/65 actual linked timer/coordinator cases with inert hooks versus 61/65 on the baseline. Native ComfyUI/4B process confirmations and reference-PC VRAM recovery were NOT RUN.
+
 ## 2026-12-14 — Consistent time evidence in earlier audit pages
 
 - Earlier redacted audit rows now use the same validity rule as Recent. A default value marked UTC shows as unavailable, not as year 0001, and a filtered copy cannot present the affected selection as observed time. Valid rows, chain review and categorization remain unchanged.
