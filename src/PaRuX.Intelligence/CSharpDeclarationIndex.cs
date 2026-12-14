@@ -601,6 +601,8 @@ public static class CSharpDeclarationIndex
             AddPropertyLocalLocations(ordinaryProperties);
         if (result.Count < MaxDeclarations && !operatorsOverflow && operators.Count != 0)
             AddQualifiedOperators();
+        if (result.Count < MaxDeclarations && ordinaryIndexers is not null)
+            AddIndexerLocalLocations(ordinaryIndexers);
         cancellationToken.ThrowIfCancellationRequested();
         return result;
 
@@ -757,6 +759,66 @@ public static class CSharpDeclarationIndex
                 cancellationToken.ThrowIfCancellationRequested();
                 if (result.Count == MaxDeclarations) break;
                 if (counts[name] == 1) Add(identifier, label, name);
+            }
+        }
+
+        void AddIndexerLocalLocations(List<(TypeDeclarationSyntax Owner, SyntaxToken Keyword, int Arity)> declarations)
+        {
+            const string prefix = "indexer local ";
+            const int maximumNameLength = 256;
+            var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+            var indexers = new List<(IndexerDeclarationSyntax Indexer, string Name, string Label)>();
+            foreach (var (owner, keyword, arity) in declarations)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!TryReadPrimaryOwner(owner, MaxSignatureCharacters, out var type)) return;
+                string suffix = ".this[]/" + arity.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                string name = prefix + type.Name + suffix;
+                counts[name] = counts.GetValueOrDefault(name) + 1;
+                if (keyword.Parent is IndexerDeclarationSyntax { AccessorList: not null } indexer)
+                    indexers.Add((indexer, name, prefix + type.Label + suffix));
+            }
+
+            var locations = new List<(SyntaxToken Identifier, string Name, string Label)>();
+            var localCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+            int candidates = 0;
+            foreach (var (indexer, name, label) in indexers)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                // Another declaration with the same owner and arity can hide
+                // an overload even when it is expression-bodied or bodyless.
+                if (counts[name] != 1) continue;
+                var accessors = indexer.AccessorList!.Accessors;
+                if (accessors.Count(a => a.IsKind(SyntaxKind.GetAccessorDeclaration)) > 1
+                    || accessors.Count(a => a.IsKind(SyntaxKind.SetAccessorDeclaration)) > 1)
+                    continue;
+                foreach (AccessorDeclarationSyntax accessor in accessors)
+                {
+                    if (accessor.Keyword.IsMissing || accessor.Body is not { } body
+                        || accessor.Kind() is not (SyntaxKind.GetAccessorDeclaration or SyntaxKind.SetAccessorDeclaration))
+                        continue;
+                    string scope = name + "." + accessor.Keyword.ValueText;
+                    foreach (SyntaxNode node in body.DescendantNodes(
+                        descendIntoChildren: child => child is not (AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax)))
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        if (node is not LocalFunctionStatementSyntax { Identifier.IsMissing: false } local) continue;
+                        if (++candidates > MaxDeclarations) return;
+                        string candidate = scope + "." + local.Identifier.ValueText;
+                        if (candidate.Length > maximumNameLength) continue;
+                        localCounts[candidate] = localCounts.GetValueOrDefault(candidate) + 1;
+                        string display = label + "." + accessor.Keyword.Text + "." + local.Identifier.Text;
+                        if (display.Length <= MaxSignatureCharacters)
+                            locations.Add((local.Identifier, candidate, display));
+                    }
+                }
+            }
+
+            foreach (var (identifier, name, label) in locations)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (result.Count == MaxDeclarations) break;
+                if (localCounts[name] == 1) Add(identifier, label, name);
             }
         }
 

@@ -1,3 +1,8 @@
+## 2026-12-14 - Navigate to local functions in ordinary C# indexer accessors
+
+- Saved Symbols now locates direct local functions in ordinary C# indexer get/set scopes by exact owner, arity and physical token line. It does not guess same-arity overloads, duplicated locals, explicit indexers or nested scopes. Unchanged C# source is reprojected without replacing earlier IDs or manual edges, and a subsequent sync is a no-op.
+- Compiled actual Roslyn and SQLite projection logic: 12 passed versus nine before the change. Native LSP, Windows and the 50,000-file benchmark remain NOT RUN.
+
 ## 2026-12-14 - Guard native monitor identity reads at the Windows boundary
 
 - The read-only monitor identity helper now exits with an unknown identity before calling Windows-only display and registry APIs on other hosts. Windows topology and chosen-TV behavior are unchanged.
