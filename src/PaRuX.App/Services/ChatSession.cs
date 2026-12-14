@@ -817,6 +817,12 @@ namespace PaRuX.Services
                 return;
             }
 
+            if (board is not null && command.Operation == "duplicate")
+            {
+                CommitStoryboardSceneDuplicate(boardOwner, boardVisit, board, command.Number);
+                return;
+            }
+
             if (board is not null && command.Operation == "edit")
             {
                 CommitWholeStoryboardSceneEdit(boardOwner, boardVisit, board, command);
@@ -1375,56 +1381,39 @@ namespace PaRuX.Services
                         "Descrizione aggiornata. I file precedenti restano nella chat; la nuova revisione richiede nuovi media."));
                 return;
             }
-            if (command.Operation is "duplicate" or "rename-scene")
+            if (command.Operation == "rename-scene")
             {
                 if (IsBusy || _characterIntake) return;
                 var (pin, digest) = ChatCharacterReferencePolicy.ChooseEditSource(Conversation, null, CharacterImageLimit);
-                bool renameScene = command.Operation == "rename-scene";
-                var resume = HistoryStore.ReadStoryRenderResume(Conversation);
-                var (admission, fields) = renameScene
-                    ? ChatCharacterReferencePolicy.PrepareSceneTitleChange(Conversation, board, command.Number,
-                        command.Text, pin, digest, resume)
-                    : ChatCharacterReferencePolicy.PrepareSceneDuplicate(Conversation, board, command.Number, pin, digest, resume);
+                var (admission, fields) = ChatCharacterReferencePolicy.PrepareSceneTitleChange(Conversation, board, command.Number,
+                    command.Text, pin, digest, HistoryStore.ReadStoryRenderResume(Conversation));
                 if (admission != ChatCharacterReferencePolicy.SceneDuplicateAdmission.Allowed || fields is null)
                 {
                     RecordStoryNotice(admission switch
                     {
-                        ChatCharacterReferencePolicy.SceneDuplicateAdmission.Busy when renameScene => T(
+                        ChatCharacterReferencePolicy.SceneDuplicateAdmission.Busy => T(
                             "Wait for the current storyboard job to finish before renaming a scene.",
                             "Attendi la fine del lavoro sullo storyboard prima di rinominare una scena."),
-                        ChatCharacterReferencePolicy.SceneDuplicateAdmission.Busy => T(
-                            "Wait for the current storyboard job to finish before duplicating a scene.",
-                            "Attendi la fine del lavoro sullo storyboard prima di duplicare una scena."),
                         ChatCharacterReferencePolicy.SceneDuplicateAdmission.HasResume => StoryResumePendingNotice(),
                         ChatCharacterReferencePolicy.SceneDuplicateAdmission.MissingScene => T(
                             "That scene number does not exist in this storyboard.",
                             "Quel numero di scena non esiste in questo storyboard."),
-                        ChatCharacterReferencePolicy.SceneDuplicateAdmission.FullBoard => T(
-                            "The storyboard is full. Remove a scene before duplicating one.",
-                            "Lo storyboard è pieno. Rimuovi una scena prima di duplicarne una."),
                         _ => T("The active storyboard could not be confirmed; nothing was changed.",
                             "Impossibile confermare lo storyboard attivo; nessuna modifica è stata effettuata.")
                     }, error: true);
                     return;
                 }
 
-                if (renameScene)
+                var scene = board.Scenes[command.Number - 1];
+                if (scene.Title == command.Text)
                 {
-                    var scene = board.Scenes[command.Number - 1];
-                    if (scene.Title == command.Text)
-                    {
-                        RecordStoryNotice(T("This scene already has that title.", "Questa scena ha già questo titolo."));
-                        return;
-                    }
-                    AddCharacterMessage("user", ChatCharacterReferencePolicy.StoryEdit, fields, storySceneId: scene.Id,
-                        storyScopeId: board.ScopeId);
-                    RecordStoryNotice(T("Scene renamed. Its prompts and existing media were kept.",
-                        "Scena rinominata. Le descrizioni e i media sono rimasti invariati."));
+                    RecordStoryNotice(T("This scene already has that title.", "Questa scena ha già questo titolo."));
                     return;
                 }
-                AddCharacterMessage("user", ChatCharacterReferencePolicy.StoryScene, fields, storyScopeId: board.ScopeId);
-                RecordStoryNotice(T($"Scene copied to position {board.Scenes.Count + 1}. Only the title and prompts were copied.",
-                    $"Scena copiata in posizione {board.Scenes.Count + 1}. Sono stati copiati solo il titolo e le descrizioni."));
+                AddCharacterMessage("user", ChatCharacterReferencePolicy.StoryEdit, fields, storySceneId: scene.Id,
+                    storyScopeId: board.ScopeId);
+                RecordStoryNotice(T("Scene renamed. Its prompts and existing media were kept.",
+                    "Scena rinominata. Le descrizioni e i media sono rimasti invariati."));
                 return;
             }
             if (command.Number < 1 || command.Number > board.Scenes.Count)

@@ -31,6 +31,95 @@ public sealed partial class ChatSession
         catch (Exception) { } // An observer cannot undo the local checkpoint.
     }
 
+    private void CommitStoryboardSceneDuplicate(Conversation owner, long revision, Storyboard board, int number)
+    {
+        ChatMessage? copy = null;
+        WholeSceneEditRow noticeRow;
+        string ownerId = owner.Id;
+        bool Current() => ReferenceEquals(owner, Conversation) && revision == ConversationRevision
+            && owner.Id == ownerId && !owner.IsIncognito && !GamingManager.Current.IsActive && !IsBusy && !_characterIntake;
+
+        lock (_persistGate)
+        {
+            if (!Current()) return;
+            ChatMessage? pinEvent = CurrentComicPin(owner);
+            var (pin, digest) = ChooseEditSource(owner, null, CharacterImageLimit);
+            var (admission, fields) = PrepareSceneDuplicate(owner, board, number, pin, digest,
+                HistoryStore.ReadStoryRenderResume(owner));
+            if (!Current()) return;
+            ChatMessage Notice(string content, bool error) => new()
+            {
+                Role = "assistant", Content = content, IsError = error, CharacterReferenceAction = StorySummary,
+                CharacterReferenceOwnerId = ownerId
+            };
+
+            ChatMessage notice;
+            if (admission == SceneDuplicateAdmission.Allowed && fields is not null && pinEvent is not null
+                && ReferenceEquals(CurrentComicPin(owner), pinEvent) && pin is not null && IsDigest(digest)
+                && string.Equals(pinEvent.CharacterReferenceDigest, digest, StringComparison.OrdinalIgnoreCase)
+                && LocalStoryboardRenderArchive.IsCanonicalId(board.Scenes[number - 1].Id)
+                && LocalStoryboardRenderArchive.IsCanonicalId(board.Scenes[number - 1].RevisionId))
+            {
+                string copyId = Guid.NewGuid().ToString("N");
+                Scene source = board.Scenes[number - 1];
+                Scene expected = new(copyId, copyId, source.Title, source.Still, source.Motion);
+                copy = new ChatMessage
+                {
+                    Role = "user", MessageId = copyId, Content = fields, CharacterReferenceAction = StoryScene,
+                    CharacterReferenceOwnerId = ownerId, CharacterStoryScopeId = board.ScopeId
+                };
+                notice = Notice(T($"Scene copied to position {board.Scenes.Count + 1}. Only the title and prompts were copied.",
+                    $"Scena copiata in posizione {board.Scenes.Count + 1}. Sono stati copiati solo il titolo e le descrizioni."), false);
+                owner.Messages.Add(copy);
+                owner.Messages.Add(notice);
+                bool saved = false;
+                try
+                {
+                    var projected = ReadStoryboard(owner);
+                    if (Current() && ReferenceEquals(CurrentComicPin(owner), pinEvent)
+                        && projected is not null && projected.ScopeId == board.ScopeId && projected.Title == board.Title
+                        && projected.ReopenedById == board.ReopenedById && projected.Scenes.SequenceEqual(board.Scenes.Append(expected)))
+                        saved = HistoryStore.Save(owner, localCheckpoint: true);
+                }
+                finally
+                {
+                    if (!saved)
+                    {
+                        owner.Messages.Remove(notice);
+                        owner.Messages.Remove(copy);
+                        copy = null;
+                    }
+                }
+                if (!saved)
+                {
+                    notice = Notice(T("The scene copy could not be saved. Nothing was changed.",
+                        "Impossibile salvare la copia della scena. Nessuna modifica effettuata."), true);
+                    owner.Messages.Add(notice);
+                }
+            }
+            else
+            {
+                notice = Notice(admission switch
+                {
+                    SceneDuplicateAdmission.Busy => T("Wait for the current storyboard job to finish before duplicating a scene.",
+                        "Attendi la fine del lavoro sullo storyboard prima di duplicare una scena."),
+                    SceneDuplicateAdmission.HasResume => StoryResumePendingNotice(),
+                    SceneDuplicateAdmission.MissingScene => T("That scene number does not exist in this storyboard.",
+                        "Quel numero di scena non esiste in questo storyboard."),
+                    SceneDuplicateAdmission.FullBoard => T("The storyboard is full. Remove a scene before duplicating one.",
+                        "Lo storyboard è pieno. Rimuovi una scena prima di duplicarne una."),
+                    _ => T("The active storyboard or character reference could not be confirmed. Nothing was changed.",
+                        "Impossibile confermare lo storyboard o il riferimento del personaggio. Nessuna modifica effettuata.")
+                }, true);
+                owner.Messages.Add(notice);
+            }
+            noticeRow = new(owner, ownerId, revision, notice, copy);
+        }
+        // Use the existing exact visit and membership guarded visual channel, not MessageAdded.
+        if (copy is not null) PublishWholeSceneEditRow(new(owner, ownerId, revision, copy, null));
+        PublishWholeSceneEditRow(noticeRow);
+    }
+
     private void CommitWholeStoryboardSceneEdit(Conversation owner, long revision, Storyboard board, StoryCommand command)
     {
         ChatMessage? edit = null, notice = null;
