@@ -1,3 +1,8 @@
+## 2026-12-14 - Reject ambiguous publisher file pins
+
+- BIC-16: Hugging Face GGUF discovery and the guided immutable revision tree reject noncanonical filename, size, LFS and digest fields. Ambiguous values cannot be made trustworthy by a different canonical digest. Independent publisher rows and older historical observations stay separate. No catalog source, licensing policy or AUTO authority changed.
+- Compiled discovery/provider/catalog and license fixtures: 50 passed versus 44 of 50. Compiled guided tree and planner fixtures: 21 passed versus 18 of 21. No live publisher request, transfer or Windows was run. The separate Candidate new-start route can still reuse a historical exact digest and requires its own fresh publisher admission; this change does not close that gate.
+
 ## 2026-12-14 - Reject contradictory native DPI report rows
 
 - BIC-06: the DPI evidence verifier only accepts the flat xUnit result shape for its exact scenarios. Nested results, duplicate output nodes, row-level errors or an explicit NOT RUN marker cannot hide behind passing outer counters. Clean diagnostics and unrelated metadata remain supported; no evidence or display mode is fabricated.

@@ -191,7 +191,7 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
         }
         // These declarations control public/ungated and lane eligibility. A
         // differently cased alias cannot be ignored as unrelated metadata.
-        if (HasNoncanonicalAdmissionField(root))
+        if (HasNoncanonicalField(root, ["private", "gated", "disabled", "tags"]))
             throw new ModelDiscoveryFetchException(required ? "invalid_repository_details" : "invalid_feed");
 
         // The API id is the stable publisher spelling, not a feed or user alias.
@@ -257,7 +257,8 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
         // or complete a split model whose observed file set would be incomplete.
         foreach (JsonElement sibling in siblings.EnumerateArray())
         {
-            if (ModelDiscoveryIdentity.RepeatsAnyMember(sibling, ["rfilename"]))
+            if (ModelDiscoveryIdentity.RepeatsAnyMember(sibling, ["rfilename"])
+                || HasNoncanonicalField(sibling, ["rfilename"]))
                 throw new ModelDiscoveryFetchException("invalid_feed");
             string? path = ReadString(sibling, "rfilename", 512);
             if (!ModelDiscoveryIdentity.IsSafeRepoFilePath(path))
@@ -274,7 +275,9 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
 
             JsonElement lfs = sibling.TryGetProperty("lfs", out JsonElement value) ? value : default;
             if (runnableGguf && (ModelDiscoveryIdentity.RepeatsAnyMember(sibling, ["size", "lfs"])
-                || ModelDiscoveryIdentity.RepeatsAnyMember(lfs, ["sha256", "oid", "size"])))
+                || ModelDiscoveryIdentity.RepeatsAnyMember(lfs, ["sha256", "oid", "size"])
+                || HasNoncanonicalField(sibling, ["size", "lfs"])
+                || HasNoncanonicalField(lfs, ["sha256", "oid", "size"])))
                 throw new ModelDiscoveryFetchException("invalid_feed");
             string? sha256 = ModelDiscoveryIdentity.NormalizeSha256(ReadString(lfs, "sha256", 72));
             string? oid = ModelDiscoveryIdentity.NormalizeSha256(ReadString(lfs, "oid", 72));
@@ -414,10 +417,10 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
         return bytes > 0 ? bytes : null;
     }
 
-    private static bool HasNoncanonicalAdmissionField(JsonElement root)
+    private static bool HasNoncanonicalField(JsonElement source, ReadOnlySpan<string> names)
     {
-        ReadOnlySpan<string> names = ["private", "gated", "disabled", "tags"];
-        foreach (JsonProperty property in root.EnumerateObject())
+        if (source.ValueKind != JsonValueKind.Object) return false;
+        foreach (JsonProperty property in source.EnumerateObject())
         {
             string field;
             try { field = property.Name; }

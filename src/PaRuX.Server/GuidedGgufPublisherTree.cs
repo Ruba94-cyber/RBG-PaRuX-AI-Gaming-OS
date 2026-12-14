@@ -91,7 +91,7 @@ internal static class GuidedGgufPublisherTree
         foreach (JsonElement row in tree.EnumerateArray())
         {
             ct.ThrowIfCancellationRequested();
-            if (!Unique(row) || Text(row, "path") is not { } path
+            if (!UniqueCanonical(row, ["path", "type", "size", "lfs"]) || Text(row, "path") is not { } path
                 || !ModelDiscoveryIdentity.IsSafeRepoFilePath(path) || !paths.Add(path))
                 throw new InvalidDataException(Failure);
             string? type = Text(row, "type");
@@ -106,7 +106,7 @@ internal static class GuidedGgufPublisherTree
                 files.Add(new GgufSplitSetGrouper.Entry(path, listed, null));
                 continue;
             }
-            if (!Unique(lfs) || !lfs.TryGetProperty("size", out JsonElement lfsSize)
+            if (!UniqueCanonical(lfs, ["size", "sha256", "oid"]) || !lfs.TryGetProperty("size", out JsonElement lfsSize)
                 || !Positive(lfsSize, out long authoritative) || authoritative != listed)
                 throw new InvalidDataException(Failure);
             string? sha = Digest(lfs, "sha256"), oid = Digest(lfs, "oid");
@@ -152,11 +152,19 @@ internal static class GuidedGgufPublisherTree
         return result;
     }
 
-    private static bool Unique(JsonElement element)
+    private static bool UniqueCanonical(JsonElement element, ReadOnlySpan<string> pinFields)
     {
         if (element.ValueKind != JsonValueKind.Object) return false;
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        return element.EnumerateObject().All(property => seen.Add(property.Name));
+        foreach (JsonProperty property in element.EnumerateObject())
+        {
+            string name = property.Name;
+            if (!seen.Add(name)) return false;
+            foreach (string pinField in pinFields)
+                if (name != pinField && string.Equals(name, pinField, StringComparison.OrdinalIgnoreCase))
+                    return false;
+        }
+        return true;
     }
 
     private static string? Text(JsonElement element, string key) =>

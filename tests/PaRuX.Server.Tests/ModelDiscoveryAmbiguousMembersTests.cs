@@ -41,6 +41,33 @@ public sealed class ModelDiscoveryAmbiguousMembersTests
         Assert.Equal("invalid_feed", refusal.Code);
     }
 
+    [Theory]
+    [InlineData("\"sha256\":\"HASH\"", "\"sha256\":\"HASH\",\"OID\":\"ALT_HASH\"")]
+    [InlineData("\"sha256\":\"HASH\"", "\"oid\":\"HASH\",\"Sha256\":\"ALT_HASH\"")]
+    [InlineData("\"size\":2048,\"lfs\":", "\"Size\":1024,\"lfs\":")]
+    [InlineData("\"size\":2048,\"lfs\":", "\"size\":2048,\"LFS\":{\"size\":1024},\"lfs\":")]
+    [InlineData("\"rfilename\":\"model.gguf\"", "\"rfilename\":\"model.gguf\",\"Rfilename\":\"other.gguf\"")]
+    public async Task Noncanonical_publisher_pin_fields_do_not_admit_a_partial_pin(string before, string after)
+    {
+        string json = ValidDetails.Replace(Fill(before), Fill(after), StringComparison.Ordinal);
+        using var http = new HttpClient(new InertHandler(uri => uri.AbsolutePath switch
+        {
+            "/api/models" => """[{"id":"org/safe"},{"id":"org/independent"}]""",
+            "/api/models/org/safe" => json,
+            "/api/models/org/independent" => ValidDetails.Replace("org/safe", "org/independent", StringComparison.Ordinal),
+            _ => throw new InvalidOperationException("Unexpected canned route.")
+        }));
+        var provider = new HuggingFaceModelDiscoveryProvider(http);
+
+        var refusal = await Assert.ThrowsAsync<ModelDiscoveryFetchException>(() =>
+            provider.DiscoverExplicitAsync(["org/safe"], CancellationToken.None));
+        Assert.Equal("invalid_feed", refusal.Code);
+        var independent = Assert.Single(await provider.DiscoverAsync(CancellationToken.None));
+        Assert.Equal("org/independent", independent.RepoId);
+        Assert.Equal(Hash, independent.DeclaredSha256);
+        Assert.Contains("trending", independent.DiscoveryCohorts);
+    }
+
     [Fact]
     public async Task Broad_discovery_keeps_an_independent_repo_and_never_looks_up_an_ambiguous_feed_row()
     {
@@ -96,8 +123,10 @@ public sealed class ModelDiscoveryAmbiguousMembersTests
         Assert.Equal("invalid_feed", refusal.Code);
     }
 
-    [Fact]
-    public async Task Exact_refresh_preserves_the_previous_catalogue_and_its_observation()
+    [Theory]
+    [InlineData("sha256")]
+    [InlineData("OID")]
+    public async Task Exact_refresh_preserves_the_previous_catalogue_and_its_observation(string conflictingField)
     {
         using var policy = ModelNetworkPolicy.OverrideForTests(false);
         var directory = Directory.CreateTempSubdirectory("discovery-exact-fields-");
@@ -114,7 +143,7 @@ public sealed class ModelDiscoveryAmbiguousMembersTests
             DateTime prior = now;
             now = now.AddHours(1);
             body = body.Replace("\"sha256\":\"" + Hash + "\"", "\"sha256\":\"" + Hash
-                + "\",\"sha256\":\"" + SecondHash + "\"", StringComparison.Ordinal);
+                + "\",\"" + conflictingField + "\":\"" + SecondHash + "\"", StringComparison.Ordinal);
 
             var failed = await service.RefreshExplicitAsync(request, CancellationToken.None);
             Assert.Equal("failed", failed.Outcome);

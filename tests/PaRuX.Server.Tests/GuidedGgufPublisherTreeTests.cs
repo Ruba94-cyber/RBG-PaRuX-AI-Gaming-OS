@@ -84,6 +84,25 @@ public sealed class GuidedGgufPublisherTreeTests
         Assert.Single(handler.Requests);
     }
 
+    [Theory]
+    [InlineData("\"oid\":\"DIGEST\"", "\"oid\":\"DIGEST\",\"Sha256\":\"OTHER\"")]
+    [InlineData("\"oid\":\"DIGEST\"", "\"sha256\":\"DIGEST\",\"OID\":\"OTHER\"")]
+    [InlineData("\"oid\":\"DIGEST\"", "\"oid\":\"DIGEST\",\"Sha256\":\"DIGEST\"")]
+    public async Task Refuses_a_noncanonical_second_digest_before_the_next_tree_page(string before, string after)
+    {
+        string ReplaceDigest(string text) => text.Replace("DIGEST", Digest, StringComparison.Ordinal)
+            .Replace("OTHER", new string('c', 64), StringComparison.Ordinal);
+        string body = Body(First).Replace(ReplaceDigest(before), ReplaceDigest(after), StringComparison.Ordinal);
+        using var handler = new Handler((_, call) => call == 0
+            ? Page(body, "<?cursor=next>; rel=next")
+            : Page(Body(Second)));
+        using var client = new HttpClient(handler);
+
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            GuidedGgufPublisherTree.VerifyAsync(client, Reviewed(), CancellationToken.None));
+        Assert.Single(handler.Requests);
+    }
+
     [Fact]
     public async Task Refuses_a_full_page_without_a_continuation_even_when_all_reviewed_files_are_present()
     {
