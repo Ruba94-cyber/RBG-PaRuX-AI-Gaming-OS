@@ -15,6 +15,13 @@ internal static class ArchiveWordTextReader
     private const string StrictWordNamespace = "http://purl.oclc.org/ooxml/wordprocessingml/main";
     private const string MarkupCompatibilityNamespace = "http://schemas.openxmlformats.org/markup-compatibility/2006";
 
+    private sealed class RunProjection(int depth, int offset)
+    {
+        internal readonly int Depth = depth, Offset = offset;
+        internal int PropertiesDepth = -1;
+        internal bool Hidden;
+    }
+
     /// <returns>False if the package part count or XML size/depth exceeds the allowed budget.</returns>
     internal static bool Read(Stream package, ExtractionSink sink, long expandedBytesRemaining)
     {
@@ -47,6 +54,7 @@ internal static class ArchiveWordTextReader
         // Verify the complete bounded main part before publishing any visible text.
         var paragraphs = new List<string>();
         var paragraph = new StringBuilder();
+        var runs = new Stack<RunProjection>();
         string? wordNamespace = null;
         int paragraphDepth = -1, textDepth = -1, excludedSubtreeDepth = -1;
         bool inBody = false, foundBody = false, skippedAlternates = false;
@@ -112,13 +120,32 @@ internal static class ArchiveWordTextReader
                     paragraphDepth = reader.Depth;
                 else if (paragraphDepth >= 0)
                 {
-                    if (reader.LocalName == "t" && !reader.IsEmptyElement) textDepth = reader.Depth;
+                    if (reader.LocalName == "r" && !reader.IsEmptyElement)
+                        runs.Push(new RunProjection(reader.Depth, paragraph.Length));
+                    else if (runs.TryPeek(out var activeRun) && reader.LocalName == "rPr"
+                        && reader.Depth == activeRun.Depth + 1 && !reader.IsEmptyElement)
+                        activeRun.PropertiesDepth = reader.Depth;
+                    else if (runs.TryPeek(out activeRun) && reader.LocalName == "vanish"
+                        && activeRun.PropertiesDepth >= 0 && reader.Depth == activeRun.PropertiesDepth + 1)
+                        activeRun.Hidden |= reader.GetAttribute("val", wordNamespace)?.Trim() is not ("0" or "false" or "off");
+                    else if (reader.LocalName == "t" && !reader.IsEmptyElement) textDepth = reader.Depth;
                     else if (reader.LocalName is "tab" or "ptab") paragraph.Append('\t');
                     // This is a plain-text projection, so normalize the visible
                     // nonbreaking hyphen for ordinary identifier searches.
                     else if (reader.LocalName == "noBreakHyphen") paragraph.Append('-');
                     else if (reader.LocalName is "br" or "cr") paragraph.Append('\n');
                 }
+            }
+            else if (reader.NodeType == XmlNodeType.EndElement && runs.TryPeek(out var activeRun)
+                && reader.Depth == activeRun.PropertiesDepth && reader.LocalName == "rPr")
+                activeRun.PropertiesDepth = -1;
+            else if (reader.NodeType == XmlNodeType.EndElement && runs.TryPeek(out activeRun)
+                && reader.Depth == activeRun.Depth && reader.LocalName == "r")
+            {
+                runs.Pop();
+                // Text remains staged until the full part passes validation; a
+                // late declaration can still retire all text from this run.
+                if (activeRun.Hidden) paragraph.Length = activeRun.Offset;
             }
             else if (reader.NodeType == XmlNodeType.EndElement && reader.Depth == paragraphDepth && reader.LocalName == "p")
             {

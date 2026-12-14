@@ -31,12 +31,14 @@ internal sealed class ArchiveExtractor : StreamExtractor
     internal const string PriorAttachmentName = "archive-visible-attachments-v6";
     internal const string PriorMiniLegacySlidesName = "archive-visible-legacy-slides-v7";
     internal const string PriorRegularLegacySlidesName = "archive-visible-legacy-regular-v8";
-    // These versions are already privacy-safe and stay searchable; additive refresh only.
+    // These versions keep their additive legacy-slide eligibility when no older
+    // Word body passages are present (see KnowledgeIndex).
     internal const string PriorSafeStoredLegacyName = "archive-visible-legacy-mail-v9";
     internal const string PriorSafeDeflatedLegacyName = "archive-visible-legacy-deflate-v10";
     internal const string PriorSafeExpandedLegacyName = "archive-visible-legacy-root-names-v11";
     internal const string PriorSafeUtf8LegacyName = "archive-visible-legacy-utf8-root-v12";
-    internal const string CurrentName = "archive-visible-legacy-dos-root-v13";
+    internal const string PriorDosLegacyName = "archive-visible-legacy-dos-root-v13";
+    internal const string CurrentName = "archive-visible-word-runs-v14";
     public override string Name => CurrentName;
     internal static bool IsArchivePath(string path) => Exts.Contains(Path.GetExtension(path));
 

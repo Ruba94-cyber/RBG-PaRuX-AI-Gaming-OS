@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using System.IO.Compression;
 using System.Text;
 using System.Xml;
+using Microsoft.Data.Sqlite;
 using PaRuX.Server.Knowledge;
 using Xunit;
 
@@ -173,6 +174,103 @@ public sealed class ArchiveWordRevisionTests
         var invalid = new ExtractionSink(ExtractionLimits.Default, default);
         Assert.Throws<XmlException>(() => ArchiveWordTextReader.Read(malformed, invalid, malformed.Length * 4));
         Assert.Empty(invalid.Build("fixture.zip", "archive").Segments);
+    }
+
+    [Theory]
+    [InlineData("http://schemas.openxmlformats.org/wordprocessingml/2006/main")]
+    [InlineData("http://purl.oclc.org/ooxml/wordprocessingml/main")]
+    public void Hidden_current_runs_do_not_project_text_or_separators(string ns)
+    {
+        using var package = WordPackage(ns, """
+            <w:p>
+              <w:r><w:t>Visible</w:t><w:noBreakHyphen/></w:r>
+              <w:r><w:rPr><w:vanish/></w:rPr><w:t>secret</w:t><w:tab/><w:br/></w:r>
+              <w:r><w:rPr><w:vanish w:val="false"/></w:rPr><w:t>current</w:t></w:r>
+              <w:r><w:rPr><w:rPrChange><w:rPr><w:vanish/></w:rPr></w:rPrChange></w:rPr><w:t> text</w:t></w:r>
+              <w:r><w:t>late</w:t><w:rPr><w:vanish w:val="unknown"/></w:rPr></w:r>
+              <w:r><w:rPr><w:vanish w:val="0"/><w:vanish/></w:rPr><w:t>ambiguous</w:t></w:r>
+              <w:r><w:t>!</w:t></w:r>
+            </w:p>
+            """);
+        var sink = new ExtractionSink(ExtractionLimits.Default, default);
+        Assert.True(ArchiveWordTextReader.Read(package, sink, package.Length * 4));
+        Assert.Equal("Visible-current text!", sink.Build("fixture.zip", "archive").FullText);
+    }
+
+    [Theory]
+    [InlineData("archive-visible-legacy-mail-v9", false)]
+    [InlineData("archive-visible-legacy-deflate-v10", true)]
+    [InlineData("archive-visible-legacy-root-names-v11", false)]
+    [InlineData("archive-visible-legacy-utf8-root-v12", true)]
+    [InlineData("archive-visible-legacy-dos-root-v13", false)]
+    public async Task Earlier_archived_Word_cache_is_withheld_until_rescan_without_hiding_other_archives(
+        string priorVersion, bool moved)
+    {
+        string root = Path.Combine(Path.GetTempPath(), "parux-archive-word-" + Guid.NewGuid().ToString("N"));
+        string content = Path.Combine(root, "content");
+        Directory.CreateDirectory(content);
+        string db = Path.Combine(root, "knowledge.db");
+        string archive = Path.Combine(content, "report.zip");
+        string ordinary = Path.Combine(content, "ordinary.zip");
+        try
+        {
+            using var word = WordPackage("http://schemas.openxmlformats.org/wordprocessingml/2006/main", """
+                <w:p><w:r><w:t>publishedstatement</w:t></w:r>
+                <w:r><w:rPr><w:vanish/></w:rPr><w:t>privateplaceholder</w:t></w:r></w:p>
+                """);
+            using (ZipArchive target = ZipFile.Open(archive, ZipArchiveMode.Create))
+            using (Stream member = target.CreateEntry("documents/Report.DoCx").Open())
+                word.CopyTo(member);
+            using (ZipArchive target = ZipFile.Open(ordinary, ZipArchiveMode.Create))
+            using (var member = new StreamWriter(target.CreateEntry("notes.docx.txt").Open()))
+                member.WriteLine("ordinarystatement");
+
+            long id;
+            using (var seed = new KnowledgeIndex(db))
+            {
+                Assert.Equal(2, (await seed.IndexFolderAsync("chosen", content)).Indexed);
+                id = Assert.Single(seed.FindFiles("report.zip", ["chosen"])).Id;
+            }
+            using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = db }.ToString()))
+            {
+                connection.Open();
+                using SqliteCommand cmd = connection.CreateCommand();
+                cmd.CommandText = """
+                    UPDATE kn_files SET extractor=$prior;
+                    UPDATE kn_chunks SET text='publishedstatement privateplaceholder'
+                        WHERE file_id=$file AND archive_member_path IS NOT NULL;
+                    INSERT INTO kn_fts(kn_fts) VALUES('rebuild');
+                    INSERT INTO kn_tri(kn_tri) VALUES('rebuild');
+                    """;
+                cmd.Parameters.AddWithValue("$prior", priorVersion);
+                cmd.Parameters.AddWithValue("$file", id);
+                cmd.ExecuteNonQuery();
+            }
+            using var index = new KnowledgeIndex(db);
+            Assert.True(index.HasWithheldArchiveRows("chosen"));
+            Assert.Empty(index.GetPassages(id));
+            Assert.Empty(index.Search("privateplaceholder", KnowledgeSearchMode.Lexical, sourceIds: ["chosen"]));
+            Assert.Single(index.Search("ordinarystatement", KnowledgeSearchMode.Lexical, sourceIds: ["chosen"]));
+
+            if (moved)
+            {
+                string renamed = Path.Combine(content, "moved.zip");
+                File.Move(archive, renamed);
+                archive = renamed;
+            }
+            IndexProgress rescan = await index.IndexFolderAsync("chosen", content);
+            Assert.True(rescan.Indexed == 1, $"{rescan}; {string.Join("; ", index.Problems("chosen"))}");
+            Assert.False(index.HasWithheldArchiveRows("chosen"));
+            Assert.Equal(archive, Assert.Single(index.Search("publishedstatement", KnowledgeSearchMode.Lexical,
+                sourceIds: ["chosen"])).FilePath);
+            Assert.Empty(index.Search("privateplaceholder", KnowledgeSearchMode.Lexical, sourceIds: ["chosen"]));
+            Assert.Single(index.Search("ordinarystatement", KnowledgeSearchMode.Lexical, sourceIds: ["chosen"]));
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            Directory.Delete(root, recursive: true);
+        }
     }
 
     private static MemoryStream WordPackage(string ns, string body)

@@ -1,3 +1,8 @@
+## 2026-12-14 - Directly hidden Word runs stay out of archive retrieval
+
+- Bounded DOCX body extraction inside an archive omits directly hidden Word runs and their separators, without resolving inherited styles. The v14 visibility refresh withholds earlier archives only when typed DOCX passages were stored (in addition to earlier blanket rules). Checked the v9-v13 source writers for canonical member-path persistence; unrelated archives and the existing additive legacy slide refresh do not lose eligibility. Failed refreshes cannot republish the old Word passages.
+- Linux: 48/48 source-linked bounded reader, legacy PowerPoint archive, and real SQLite refresh/search cases versus 41/48 with the prior code. The new cases cover strict/transitional markup, mixed-case member identity and a moved archive. Full suite, native Office and native Windows indexing: NOT RUN.
+
 ## 2026-12-14 - Candidate quality evidence is fenced at atomic ledger publication
 
 - The quality writer retains the checked model read lease and rechecks the same model provenance, cancellation and Gaming Mode after preparing the temporary ledger and before replacement. The evidence schema, retention bounds and recommendation authority are unchanged. Recording every late interrupted invocation and renewing a truncated cohort remain open.
