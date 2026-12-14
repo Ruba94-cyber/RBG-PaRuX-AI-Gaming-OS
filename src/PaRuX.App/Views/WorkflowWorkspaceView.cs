@@ -32,6 +32,7 @@ namespace PaRuX.Views
         private readonly TextBlock _status = new TextBlock { TextWrapping = TextWrapping.Wrap };
         private readonly ProgressBar _busy = new ProgressBar { IsIndeterminate = true, Visibility = Visibility.Collapsed };
         private readonly StackPanel _families = new StackPanel { Spacing = 12 };
+        private readonly WorkflowHistoryRefresh _historyRefresh = new();
         private List<WorkflowDto> _snapshot = new();
         private Action? _retireDraftRevision;
         private Action? _retireVersionComparison;
@@ -1171,19 +1172,21 @@ namespace PaRuX.Views
             return saved is null ? state : state + " • " + saved;
         }
 
-        private async Task RefreshAsync()
+        private Task RefreshAsync()
         {
             SetBusy(true, "Loading workflow history…");
-            try
-            {
-                _snapshot = await WorkflowClient.Current.ListAsync(CancellationToken.None);
-                Render();
-                _status.Text = _snapshot.Count == 0
-                    ? T("No workflows yet.", "Nessun workflow per ora.")
-                    : _snapshot.Count + T(" immutable workflow version(s) loaded.", " versioni di workflow immutabili caricate.");
-            }
-            catch (Exception ex) { _status.Text = T("Workflow refresh failed: ", "Aggiornamento dei workflow non riuscito: ") + ex.Message; }
-            finally { SetBusy(false); }
+            return _historyRefresh.RunAsync(
+                () => WorkflowClient.Current.ListAsync(CancellationToken.None),
+                rows =>
+                {
+                    _snapshot = rows;
+                    Render();
+                    _status.Text = _snapshot.Count == 0
+                        ? T("No workflows yet.", "Nessun workflow per ora.")
+                        : _snapshot.Count + T(" immutable workflow version(s) loaded.", " versioni di workflow immutabili caricate.");
+                },
+                ex => _status.Text = T("Workflow refresh failed: ", "Aggiornamento dei workflow non riuscito: ") + ex.Message,
+                () => SetBusy(false));
         }
 
         private void Render()

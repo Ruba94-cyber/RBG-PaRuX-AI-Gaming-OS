@@ -1,3 +1,8 @@
+## 2026-12-14 - Keep Workflow editor history on its newest refresh
+
+- PRX-AUTO: a delayed older history response cannot replace the just-revised head, retire the comparison view, replace the current error or end its loading indicator. The newest refresh owns publication, error and completion on the existing UI thread. Workflow save, permissions and transport remain unchanged.
+- Five direct helper and five exact extracted view checks passed using reordered inert task completions. All five comparable view checks failed on the exact previous implementation. No real client, server task, native WinUI or TestHost was exercised.
+
 ## 2026-12-14 - Keep video export scoped to the exact Chat preview
 
 - The existing clip and frame workflows retain the exact reviewing visit, attachment metadata and existing source lease during asynchronous media work and publication. A retired visit cancels only its own operation and cleans up unpublished output. Once the ordinary checkpoint succeeds, the output is retained even if its old view cannot show a confirmation. Media settings, marks, transport and ordinary image-copy behavior are unchanged.
