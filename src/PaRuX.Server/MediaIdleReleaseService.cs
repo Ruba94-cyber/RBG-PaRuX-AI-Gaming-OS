@@ -107,7 +107,8 @@ public sealed class MediaIdleReleaseService
             var timer = new CancellationTokenSource();
             _timer = timer;
             _status = new IdleReleaseStatus("armed", "Idle release will be checked after " + (int)_hooks.IdleExpiry.TotalMinutes + " idle minutes; no unload or memory recovery has been confirmed.", _hooks.UtcNow(), ObservationScope: _observationScope, Cycle: cycle, ImageCycle: imageCycle);
-            _running = Task.Run(() => RunAsync(timer, transition));
+            Func<bool>? epochRetired = _gamingEpochRetired;
+            _running = Task.Run(() => RunAsync(timer, transition, epochRetired));
         }
     }
 
@@ -164,8 +165,12 @@ public sealed class MediaIdleReleaseService
     private const string GamingInterruptedObservation =
         "Gaming Mode interrupted passive-release observation. Any recorded acknowledgements do not establish passive memory recovery.";
 
-    private async Task RunAsync(CancellationTokenSource timer, long endedTransition)
+    private async Task RunAsync(CancellationTokenSource timer, long endedTransition, Func<bool>? epochRetired)
     {
+        // Do not admit a new cleanup phase from a pre-Gaming cycle even if the
+        // desktop has already reopened. A started callback keeps its own fences.
+        bool GamingBlocksCleanup() => _hooks.GamingActive() || epochRetired?.Invoke() == true;
+
         try
         {
             await _hooks.Delay(_hooks.IdleExpiry, timer.Token).ConfigureAwait(false);
@@ -176,9 +181,9 @@ public sealed class MediaIdleReleaseService
             {
                 timer.Token.ThrowIfCancellationRequested();
                 if (!IsCurrent(timer)) return;
-                if (_hooks.GamingActive())
+                if (GamingBlocksCleanup())
                 {
-                    Publish(timer, "skipped", "Gaming Mode is active; the idle timer did not attempt release.");
+                    Publish(timer, "skipped", "Gaming Mode interrupted this idle cycle; the timer did not attempt release.");
                     return;
                 }
 
@@ -207,9 +212,9 @@ public sealed class MediaIdleReleaseService
             await using MediaExecutionCoordinator.Lease lease = acquired;
             timer.Token.ThrowIfCancellationRequested();
             if (!IsCurrent(timer)) return;
-            if (_hooks.GamingActive())
+            if (GamingBlocksCleanup())
             {
-                Publish(timer, "skipped", "Gaming Mode is active; the idle timer did not attempt release.");
+                Publish(timer, "skipped", "Gaming Mode interrupted this idle cycle; the timer did not attempt release.");
                 return;
             }
 
@@ -221,9 +226,9 @@ public sealed class MediaIdleReleaseService
 
             timer.Token.ThrowIfCancellationRequested();
             if (!IsCurrent(timer)) return;
-            if (_hooks.GamingActive())
+            if (GamingBlocksCleanup())
             {
-                Publish(timer, "skipped", "Gaming Mode started during cache release; the idle timer did not touch the media assistant.", freed);
+                Publish(timer, "skipped", "Gaming Mode interrupted the idle cycle during cache release; the timer did not touch the media assistant.", freed);
                 return;
             }
 

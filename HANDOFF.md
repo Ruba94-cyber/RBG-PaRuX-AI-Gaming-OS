@@ -1,3 +1,9 @@
+## 2026-12-14 — Retire passive media cleanup across the Gaming epoch
+
+- A media timer captures its launch-era Gaming witness and checks it before and after the existing maintenance lease and between cache and assistant cleanup. A cycle that crossed Gaming cannot start a new cleanup phase on a reopened Desktop. A cache operation already acknowledged stays measured only as its own acknowledgement; assistant unload and VRAM are not inferred. No process target, stop policy, fallback, or bound changes; already-started callbacks retain their own fences. Source-linked idle service and coordinator passed 45/45, exact original fixtures 43/43, expanded exact parent 42/45. Independent review approved the scoped checkpoints, not OS-level mutual exclusion. Native Windows, Gaming, process ownership and same-device VRAM remain NOT RUN.
+
+- Exact combined managed regression on the integration parent: 104 passed, 0 failed, 0 skipped across selected idle, JavaScript index and active-plan contracts; no native inference, process termination or VRAM observation.
+
 ## 2026-12-14 — Reject ambiguous Corporate Portable acceptance receipts
 
 - BIC-07: the exact offline verifier checks bounded raw summary structure before materialization. A singleton outer array, non-object required package/stage groups or duplicate decoded required names cannot earn acceptance even when a later PASS hides an earlier NOT RUN. The existing byte limit, identity/digest and stage proof gates remain; structural depth is capped, and independent extension members still work. PowerShell production functions pass 70/70 neutral fixture assertions, exact original 57/57, expanded exact parent 59/70; root independently reproduced 70/70 on the tested files. Independent review approved the scoped read-only check.

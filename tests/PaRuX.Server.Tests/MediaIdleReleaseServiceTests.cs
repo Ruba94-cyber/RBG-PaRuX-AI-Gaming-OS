@@ -16,6 +16,7 @@ public sealed class MediaIdleReleaseServiceTests
         public bool Gaming;
         public Func<bool> FreeResult = () => true;
         public Func<bool?>? ReleaseAssistant;
+        public Action? OnAcquiredMaintenance;
         public readonly MediaIdleReleaseService Service;
 
         public Rig(Func<DateTime>? utcNow = null, Func<Func<bool>>? captureEpoch = null)
@@ -24,7 +25,12 @@ public sealed class MediaIdleReleaseServiceTests
                 () => Gaming,
                 _ => { Interlocked.Increment(ref FreeCalls); return Task.FromResult(FreeResult()); },
                 _ => { Interlocked.Increment(ref AssistantCalls); return Task.FromResult(ReleaseAssistant is { } release ? release() : AssistantResult); },
-                Coordinator.TryAcquireIdleRelease,
+                transition =>
+                {
+                    var admission = Coordinator.TryAcquireIdleRelease(transition);
+                    if (admission.Lease is not null) OnAcquiredMaintenance?.Invoke();
+                    return admission;
+                },
                 (delay, ct) =>
                 {
                     var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -542,14 +548,48 @@ public sealed class MediaIdleReleaseServiceTests
         Assert.Equal("skipped", interrupted.State);
         Assert.Equal(armed.Cycle, interrupted.Cycle);
         Assert.Equal(armed.ObservationScope, interrupted.ObservationScope);
-        Assert.True(interrupted.CachedModelsReleased);
-        Assert.True(interrupted.AssistantUnloaded);
+        Assert.Equal(beforeRelease ? null : (bool?)true, interrupted.CachedModelsReleased);
+        Assert.Equal(beforeRelease ? null : (bool?)true, interrupted.AssistantUnloaded);
+        Assert.Equal(beforeRelease ? 0 : 1, rig.FreeCalls);
+        Assert.Equal(beforeRelease ? 0 : 1, rig.AssistantCalls);
 
         // A later uninterrupted cycle takes its own fresh observation epoch.
         (await rig.Coordinator.AcquireAsync("media:image", CancellationToken.None)).Dispose();
         (await rig.WaitForDelayAsync(1)).SetResult();
         await rig.Service.WhenIdleForTests();
         Assert.Equal("released", rig.Service.Snapshot().State);
+
+        void RetireAndReopen()
+        {
+            retired = true;
+            capturedEpoch = () => false;
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Reopening_after_gaming_does_not_admit_a_new_cleanup_phase(bool duringCache)
+    {
+        bool retired = false;
+        Func<bool> capturedEpoch = () => retired;
+        var rig = new Rig(captureEpoch: () => capturedEpoch) { AssistantResult = true };
+        if (duringCache)
+            rig.FreeResult = () => { RetireAndReopen(); return true; };
+        else
+            rig.OnAcquiredMaintenance = RetireAndReopen;
+
+        (await rig.Coordinator.AcquireAsync("media:image", CancellationToken.None)).Dispose();
+        (await rig.WaitForDelayAsync(0)).SetResult();
+        await rig.Service.WhenIdleForTests();
+        var result = rig.Service.Snapshot();
+
+        Assert.Equal("skipped", result.State);
+        Assert.Equal(duringCache ? (bool?)true : null, result.CachedModelsReleased);
+        Assert.Null(result.AssistantUnloaded);
+        Assert.Equal(duringCache ? 1 : 0, rig.FreeCalls);
+        Assert.Equal(0, rig.AssistantCalls);
+        Assert.Null(rig.Coordinator.Snapshot().ActiveOwner);
 
         void RetireAndReopen()
         {
