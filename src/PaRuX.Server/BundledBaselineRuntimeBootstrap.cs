@@ -101,7 +101,10 @@ internal static class BundledBaselineRuntimeBootstrap
             string source = Path.Combine(AppContext.BaseDirectory, payloadRelative.Replace('/', Path.DirectorySeparatorChar));
             if (!File.Exists(Path.Combine(source, LocalAiPaths.LlamaServerExecutable))) return; // dev build / no MSI staging
 
-            string root = ResolveLocalAiRoot();
+            // The extracted package and Core must see the same runtime.
+            // Reuse the canonical root; a copied host config is not authority
+            // to install outside a Portable's own data directory.
+            string root = LocalAiPaths.Root;
             string target = Path.Combine(root, "runtime", runtimeFolder);
             bool installedByThisBootstrap = false;
             if (!File.Exists(Path.Combine(target, LocalAiPaths.LlamaServerExecutable)))
@@ -255,35 +258,5 @@ internal static class BundledBaselineRuntimeBootstrap
             Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
             File.Copy(file, destination, overwrite: false);
         }
-    }
-
-    private static string ResolveLocalAiRoot()
-    {
-        // Through PaRuXDataRoot, so this follows the one-time folder rename instead of reading a
-        // path that no longer exists after it.
-        string config = PaRuX.Contracts.PaRuXDataRoot.Combine("localai-paths.json");
-        try
-        {
-            if (File.Exists(config))
-            {
-                using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(config));
-                if (doc.RootElement.TryGetProperty("Root", out JsonElement rootElement) ||
-                    doc.RootElement.TryGetProperty("root", out rootElement))
-                {
-                    string? configured = rootElement.GetString();
-                    if (!string.IsNullOrWhiteSpace(configured) && Directory.Exists(configured)) return configured;
-                }
-            }
-        }
-        catch { }
-
-        string legacy = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "LocalAI");
-        return PortableLocalAiRootPolicy.Resolve(
-            PaRuX.Contracts.PaRuXDataRoot.Path,
-            Environment.GetEnvironmentVariable("PARUX_DATA_ROOT"),
-            legacy,
-            Directory.Exists(Path.Combine(legacy, "runtime")) ||
-            Directory.Exists(Path.Combine(legacy, "models")));
     }
 }

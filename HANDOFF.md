@@ -1,3 +1,8 @@
+## 2026-12-14 - Use the canonical runtime root for bundled baseline bootstrap
+
+- BIC-07: bundled runtime bootstrap resolves its destination through the same canonical root as Core. An extracted Portable or Corporate package cannot use a duplicated resolver to stage into its inherited host location. Existing installed configuration and manifest verification remain in effect.
+- Exact compiled managed bootstrap and root resolution over inert temporary payloads: 16 passed versus 13 of 16 on the baseline, including five comparable copy cases versus three before. No actual Windows app, runtime install, vendor executable or host configuration was accessed.
+
 ## 2026-12-14 - Bound Discover cards without narrowing the catalogue
 
 - BIC-16: Discover starts with six unpinned cards per task and keeps installed entries and observed active/paused transfers in their original order. Local bilingual reveal controls keep all results available, are scoped to the current render and do not change discovery, ranking or selection authority.

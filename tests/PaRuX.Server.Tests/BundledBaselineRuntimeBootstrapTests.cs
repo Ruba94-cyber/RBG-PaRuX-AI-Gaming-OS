@@ -46,4 +46,20 @@ public sealed class BundledBaselineRuntimeBootstrapTests
         Assert.Equal(expected, BundledBaselineRuntimeBootstrap.SelectRuntimeTarget(
             inventoryAvailable, hasNvidiaAdapter, computeCapability, driverVersion).ToString());
     }
+    [Fact]
+    public void Baseline_bootstrap_uses_the_canonical_runtime_root_and_keeps_payload_verification()
+    {
+        const string relative = "src/PaRuX.Server/BundledBaselineRuntimeBootstrap.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string source = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int begin = source.IndexOf("private static void InstallBaseline(", StringComparison.Ordinal);
+        int target = source.IndexOf("string root = LocalAiPaths.Root;", StringComparison.Ordinal);
+        int verify = source.IndexOf("VerifyBundledPayload(", begin, StringComparison.Ordinal);
+        Assert.True(begin >= 0 && begin < target && target < verify);
+        Assert.DoesNotContain("ResolveLocalAiRoot(", source);
+        Assert.DoesNotContain("GetFolderPath(", source);
+        Assert.DoesNotContain("localai-paths.json", source);
+    }
 }
