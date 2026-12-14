@@ -106,6 +106,54 @@ public sealed class WorkflowSavedVersionComparisonTests
         Assert.Contains("Alcune coppie di valori", diff);
     }
 
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void Explicit_value_review_distinguishes_an_unmatched_step_from_empty_and_default_fields(bool added, bool italian)
+    {
+        var previous = Snapshot(Prior, null, 1);
+        var newer = Snapshot(Next, Prior, 2);
+        var step = new WorkflowStepTemplate { Goal = "  Review literal notes.\n", DependsOnStepIndexes = [2, 0, 1] };
+        (added ? newer : previous).Steps.Add(step);
+        var summary = Assert.IsType<string>(WorkflowStepEditor.CompareSavedVersions(newer, previous, italian));
+        Assert.DoesNotContain(step.Goal.Trim(), summary);
+
+        var detail = Assert.IsType<string>(WorkflowStepEditor.CompareSavedVersions(newer, previous, italian, showValues: true));
+        string pos = italian ? "Passaggio 4" : "Step 4";
+        string missing = italian ? "[nessun passaggio]" : "[no step]";
+        string old = italian ? "  Precedente: " : "  Previous: ";
+        string next = italian ? "  Più recente: " : "  Newer: ";
+        string Pair(string field, string literal) => pos + " · " + field + Environment.NewLine
+            + old + (added ? missing : literal) + Environment.NewLine
+            + next + (added ? literal : missing);
+
+        Assert.Contains(Pair(italian ? "nome" : "name", "\"\""), detail);
+        Assert.Contains(Pair(italian ? "obiettivo" : "goal", System.Text.Json.JsonSerializer.Serialize(step.Goal)), detail);
+        Assert.Contains(Pair(italian ? "ruolo" : "role", "null"), detail);
+        Assert.Contains(Pair(italian ? "posizioni o ordine delle dipendenze" : "dependency positions or order",
+            "\"[3, 1, 2]\""), detail);
+        Assert.Equal(new[] { 2, 0, 1 }, step.DependsOnStepIndexes);
+        Assert.Equal("  Review literal notes.\n", step.Goal);
+    }
+
+    [Fact]
+    public void Unmatched_steps_respect_both_field_and_escaped_output_bounds()
+    {
+        var previous = Snapshot(Prior, null, 1);
+        var newer = Snapshot(Next, Prior, 2);
+        newer.Steps.Add(new() { Goal = new string('x', 4097), Name = "Visible unmatched name", Role = "\uD800" });
+        for (int i = 0; i < 50; i++)
+            newer.Steps.Add(new() { Goal = new string('\u0001', 4000) });
+
+        var detail = Assert.IsType<string>(WorkflowStepEditor.CompareSavedVersions(newer, previous, false, showValues: true));
+        Assert.Contains("Step 54: Only in the newer version", detail);
+        Assert.Contains("Visible unmatched name", detail);
+        Assert.Contains("Newer: \"[]\"", detail);
+        Assert.Contains("Some value pairs could not be shown", detail);
+        Assert.DoesNotContain(new string('x', 50), detail);
+        Assert.True(detail.Length < 38_000);
+    }
+
     [Fact]
     public void Value_reveal_is_explicit_read_only_and_rechecks_the_current_version_pair()
     {

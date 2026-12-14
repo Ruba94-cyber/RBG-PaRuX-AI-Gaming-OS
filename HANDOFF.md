@@ -1,3 +1,8 @@
+## 2026-12-14 - Show added or removed workflow step values in saved comparisons
+
+- PRX-AUTO: the explicit details view compares names, goals, roles and ordered input positions even when a step exists in only one saved version. Bilingual missing-step labels are distinct from empty/null values. Existing length, Unicode and review scope limits hold; no edit, save, run, permissions or clipboard changes.
+- Exact WorkflowStepEditor, contracts and inert UI source checks: 17 passed versus 14 of 17 on the baseline. Native Windows and real workflow execution remain NOT RUN.
+
 ## 2026-12-14 - Retry the exact saved media status on Android
 
 - Android companion: a failed saved-media metadata lookup can retry the same selected ordinary-chat item even when it is the only result. The request and response remain bound to the exact visit, item, attempt and paired client. Old/private visits cannot adopt it; no asset download, re-generation or link is added.

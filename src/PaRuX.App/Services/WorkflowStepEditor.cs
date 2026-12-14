@@ -126,7 +126,8 @@ internal static class WorkflowStepEditor
         const int maximumFieldCharacters = 4_096;
         var values = new StringBuilder();
         bool omittedValues = false;
-        void AddValue(string label, string? oldValue, string? newValue)
+        void AddValue(string label, string? oldValue, string? newValue,
+            bool oldStepExists = true, bool newStepExists = true)
         {
             if (!showValues) return;
             if (oldValue?.Length > maximumFieldCharacters || newValue?.Length > maximumFieldCharacters
@@ -138,9 +139,12 @@ internal static class WorkflowStepEditor
             }
 
             // JSON string literals keep whitespace, empty/missing and line breaks unambiguous in plain text.
+            string Render(string? value, bool stepExists) => stepExists
+                ? System.Text.Json.JsonSerializer.Serialize(value)
+                : T("[no step]", "[nessun passaggio]");
             string pair = label + Environment.NewLine
-                + T("  Previous: ", "  Precedente: ") + System.Text.Json.JsonSerializer.Serialize(oldValue) + Environment.NewLine
-                + T("  Newer: ", "  Più recente: ") + System.Text.Json.JsonSerializer.Serialize(newValue);
+                + T("  Previous: ", "  Precedente: ") + Render(oldValue, oldStepExists) + Environment.NewLine
+                + T("  Newer: ", "  Più recente: ") + Render(newValue, newStepExists);
             if (values.Length + pair.Length + Environment.NewLine.Length > maximumDetailCharacters)
             {
                 omittedValues = true;
@@ -165,8 +169,25 @@ internal static class WorkflowStepEditor
         {
             string position = T("Step ", "Passaggio ") + (i + 1);
             string? summary = null;
-            if (i >= before.Count) summary = T("Only in the newer version", "Solo nella versione più recente");
-            else if (i >= after.Count) summary = T("Only in the previous version", "Solo nella versione precedente");
+            if (i >= before.Count || i >= after.Count)
+            {
+                bool newStepExists = i < after.Count;
+                summary = newStepExists
+                    ? T("Only in the newer version", "Solo nella versione più recente")
+                    : T("Only in the previous version", "Solo nella versione precedente");
+                if (showValues)
+                {
+                    WorkflowStepTemplate step = newStepExists ? after[i] : before[i];
+                    void AddUnmatchedField(string field, string? value) =>
+                        AddValue(position + " · " + field, newStepExists ? null : value,
+                            newStepExists ? value : null, oldStepExists: !newStepExists, newStepExists: newStepExists);
+                    AddUnmatchedField(T("name", "nome"), step.Name);
+                    AddUnmatchedField(T("goal", "obiettivo"), step.Goal);
+                    AddUnmatchedField(T("role", "ruolo"), step.Role);
+                    AddUnmatchedField(T("dependency positions or order", "posizioni o ordine delle dipendenze"),
+                        FormatDependencies(step));
+                }
+            }
             else
             {
                 var fields = new List<string>(4);
@@ -186,8 +207,7 @@ internal static class WorkflowStepEditor
                     fields.Add(field);
                     if (showValues)
                         AddValue(position + " · " + field,
-                            "[" + string.Join(", ", before[i].DependsOnStepIndexes.Select(index => index + 1)) + "]",
-                            "[" + string.Join(", ", after[i].DependsOnStepIndexes.Select(index => index + 1)) + "]");
+                            FormatDependencies(before[i]), FormatDependencies(after[i]));
                 }
                 if (fields.Count > 0) summary = string.Join(", ", fields);
             }
@@ -198,14 +218,17 @@ internal static class WorkflowStepEditor
             text.AppendLine().Append(T("No step fields changed.", "Nessun campo dei passaggi è cambiato."));
         if (values.Length > 0)
             text.AppendLine().AppendLine().Append(T(
-                "Changed values at matching positions (quoted and escaped; null means not set):",
-                "Valori modificati nelle stesse posizioni (tra virgolette e con escape; null indica un valore non impostato):"))
+                "Changed values by saved position (quoted and escaped; null means not set):",
+                "Valori modificati per posizione salvata (tra virgolette e con escape; null indica un valore non impostato):"))
                 .Append(values);
         if (omittedValues)
             text.AppendLine().AppendLine().Append(T(
                 "Some value pairs could not be shown safely within the comparison limits. Inspect each saved version to review its steps.",
                 "Alcune coppie di valori non possono essere mostrate in sicurezza entro i limiti del confronto. Ispeziona ogni versione salvata per controllarne i passaggi."));
         return text.ToString();
+
+        static string FormatDependencies(WorkflowStepTemplate step) =>
+            "[" + string.Join(", ", step.DependsOnStepIndexes.Select(index => index + 1)) + "]";
     }
 
     internal static bool HasBoundedSavedSteps(IReadOnlyList<WorkflowStepTemplate> steps, bool allowLegacyRunDuplicates = false)
