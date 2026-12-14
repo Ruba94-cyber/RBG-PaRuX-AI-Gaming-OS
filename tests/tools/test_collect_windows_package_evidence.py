@@ -376,6 +376,41 @@ class WindowsPackageEvidenceTests(unittest.TestCase):
         self.assertNotIn(package.name, json.dumps(report))
         self.assertNotIn(str(self.root), json.dumps(report))
 
+    def test_wrapper_enforces_producer_depth_including_arrays_objects_and_scalar_leaves(self):
+        for leaf in ("leaf", None, {}, []):
+            value = leaf
+            # The report root and the leaf also count toward the producer quota.
+            for level in range(30):
+                value = [value] if level % 2 == 0 else {"trace": value}
+            for accepted, field in ((True, value), (False, [value])):
+                with self.subTest(leaf=leaf, accepted=accepted):
+                    self.emit("corp.json", self.offline | {"additiveFixture": field})
+                    self.emit("wrapper.json", self.wrapper_receipt())
+                    _, report = self.run_collector(wrapper="wrapper.json")
+                    lane = report["lanes"]["corporateSyntheticPackage"]
+                    self.assertEqual("PASS" if accepted else "FAIL", lane["status"])
+                    self.assertEqual("MATCHED SUPPLIED RECEIPT" if accepted else "NOT MATCHED",
+                                     report["corporateWrapperReceipt"])
+                    if not accepted:
+                        self.assertEqual(["Corporate summary exceeds the wrapper's JSON depth bound"], lane["reasons"])
+                    self.assertEqual("PASS", report["lanes"]["msiClean"]["status"])
+                    self.assertEqual("PASS", report["lanes"]["msiUpgrade"]["status"])
+
+        _, bare = self.run_collector()
+        self.assertEqual("PASS", bare["lanes"]["corporateSyntheticPackage"]["status"])
+        self.assertEqual("NOT SUPPLIED", bare["corporateWrapperReceipt"])
+
+    def test_overdeep_summary_keeps_the_supplied_incompatible_wrapper_alias_visible(self):
+        nested = "leaf"
+        for _ in range(31):
+            nested = [nested]
+        self.emit("corp.json", self.offline | {"additiveFixture": nested})
+        _, report = self.run_collector(wrapper="clean.json")
+        self.assertEqual("FAIL", report["lanes"]["corporateSyntheticPackage"]["status"])
+        self.assertEqual("FAIL", report["lanes"]["msiClean"]["status"])
+        self.assertEqual("PASS", report["lanes"]["msiUpgrade"]["status"])
+        self.assertEqual("NOT MATCHED", report["corporateWrapperReceipt"])
+
     def test_receipt_digest_catches_same_stat_edit_and_resets_outer_corporate_receipt(self):
         receipt = self.root / "corporate-portable.json"
 

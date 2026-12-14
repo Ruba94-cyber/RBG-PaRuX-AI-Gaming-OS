@@ -23,6 +23,9 @@ CORPORATE_WRAPPER_SCOPE = "strict Windows Corporate synthetic package only"
 # The native wrapper accepts at most this many exact summary bytes before
 # issuing a receipt (verify-corporate-package-local.ps1, Read-PaRuXCorporateLaneReceipt).
 CORPORATE_WRAPPER_MAX_SUMMARY_BYTES = 64 * 1024
+# Its raw JSON-to-XML reader quota counts the document root and each
+# nested JSON value, including scalars, as one element level.
+CORPORATE_WRAPPER_MAX_SUMMARY_LEVELS = 32
 CORPORATE_STAGES = (
     "portable_stage_killrecovery",
     "portable_stage_unicode",
@@ -126,6 +129,20 @@ def validate_corporate(report, candidate_zip, revision, cutoff):
     return lane("FAIL" if problems else "PASS", problems, time_evidence)
 
 
+def corporate_wrapper_summary_depth_supported(report):
+    """Match the producer's depth bound on the parsed exact summary snapshot."""
+    pending = [(report, 1)]
+    while pending:
+        value, level = pending.pop()
+        if level > CORPORATE_WRAPPER_MAX_SUMMARY_LEVELS:
+            return False
+        if isinstance(value, dict):
+            pending.extend((child, level + 1) for child in value.values())
+        elif isinstance(value, list):
+            pending.extend((child, level + 1) for child in value)
+    return True
+
+
 def corporate_wrapper_matches(wrapper, report, summary_digest, candidate_zip, revision):
     """Match the wrapper to the exact summary bytes, not a path or a reconstructed JSON object."""
     schema = wrapper.get("schemaVersion")
@@ -226,6 +243,9 @@ def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previ
                             result["timestampEvidence"])
             if size > CORPORATE_WRAPPER_MAX_SUMMARY_BYTES:
                 return lane("FAIL", ["Corporate summary exceeds the wrapper's 64 KiB input bound"],
+                            result["timestampEvidence"])
+            if not corporate_wrapper_summary_depth_supported(report):
+                return lane("FAIL", ["Corporate summary exceeds the wrapper's JSON depth bound"],
                             result["timestampEvidence"])
             if not corporate_wrapper_matches(wrapper, report, digest, corporate_zip, revision):
                 return lane("FAIL", ["Corporate wrapper does not match the candidate and exact summary"],

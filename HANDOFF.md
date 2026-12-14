@@ -1,3 +1,8 @@
+## 2026-12-14 - Match the Corporate package wrapper depth during verification
+
+- The offline package collector cannot credit an exact Corporate summary claiming a wrapper receipt if the producer's JSON reader would reject its nesting depth. The bound includes the document root and scalar values. Bare historical evidence, independent installer lanes, and incompatible artifact alias handling are unchanged.
+- Verified 70 depth boundaries against the extracted production PowerShell reader and 50 collector tests on synthetic reports and inert artifacts. Four over-depth subcases passed incorrectly before this change. Native Windows wrapper execution, real packages, MSI, signing and UAC remain NOT RUN.
+
 ## 2026-12-14 - Check one saved character reference from ordinary Chat
 
 - A whole-message EN/IT command such as “Check character reference 2” checks only the requested saved file in the exact current ordinary chat. It does not select a different image, change the record, publish a report, or send a model prompt. Both batch and numbered review refuse redirected or unavailable local ancestry. A matching digest verifies file bytes, not visual identity.
