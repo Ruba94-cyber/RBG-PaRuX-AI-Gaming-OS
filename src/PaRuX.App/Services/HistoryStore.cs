@@ -488,6 +488,21 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
                 && ComicStoryboardBridge.MatchesBoard(ComicStoryboardBridge.ExpectedAfterAppend(reviewed, append, sceneId),
                     ChatCharacterReferencePolicy.ReadStoryboard(candidate)));
 
+        internal static bool SaveComicStoryboardCopy(Conversation conversation, NamedStoryboardCheckpoint checkpoint,
+            ChatCharacterReferencePolicy.Storyboard reviewed, ComicStoryboardBridge.Review review, string editId, string fields) =>
+            SaveCore(conversation, localCheckpoint: true, checkpoint, (candidate, durable) =>
+                MatchesStoryboardEditableHistory(candidate, durable, stagedSuffix: 2)
+                && ComicStoryboardBridge.MatchesBoard(reviewed, ChatCharacterReferencePolicy.ReadStoryboard(durable))
+                && candidate.Messages is { Count: >= 2 } messages
+                && messages[^2] is { Role: "user" } edit && edit.MessageId == editId && edit.Content == fields
+                && edit.CharacterReferenceAction == ChatCharacterReferencePolicy.StoryEdit
+                && edit.CharacterReferenceOwnerId == candidate.Id && edit.CharacterStorySceneId == review.Scene.Id
+                && edit.CharacterStoryScopeId == reviewed.ScopeId
+                && messages[^1] is { Role: "assistant", CharacterReferenceAction: ChatCharacterReferencePolicy.StorySummary } notice
+                && notice.CharacterReferenceOwnerId == candidate.Id
+                && ComicStoryboardBridge.MatchesBoard(ComicStoryboardBridge.ExpectedAfterCopy(reviewed, review, editId),
+                    ChatCharacterReferencePolicy.ReadStoryboard(candidate)));
+
         private static bool SaveCore(Conversation conversation, bool localCheckpoint, NamedStoryboardCheckpoint? checkpoint,
             Func<Conversation, Conversation, bool>? matchesCheckpoint)
         {

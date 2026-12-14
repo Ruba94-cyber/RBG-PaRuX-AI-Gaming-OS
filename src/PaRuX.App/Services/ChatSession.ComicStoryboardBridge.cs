@@ -112,11 +112,16 @@ public sealed partial class ChatSession
     internal bool SaveComicStoryboardCopy(ComicStoryboardSelection selection, ComicStoryboardBridge.Review review,
         Func<bool> stillCurrent)
     {
-        var owner = selection.Owner;
+        Conversation owner = selection.Owner;
+        string ownerId = owner.Id;
+        long revision = ConversationRevision;
+        bool Current() => stillCurrent() && ReferenceEquals(owner, Conversation) && owner.Id == ownerId
+            && ConversationRevision == revision && !owner.IsIncognito && !IsBusy && !_characterIntake
+            && !GamingManager.Current.IsActive && _comicDiscussion is null;
         ChatMessage edit, notice;
         lock (_persistGate)
         {
-            if (!stillCurrent() || !ReferenceEquals(owner, Conversation) || _comicDiscussion is not null
+            if (!Current()
                 || CaptureComicDraft(selection.DraftMessage, selection.Comic) is null
                 || selection.DraftMessage.ComicStory is not { } draft
                 || ComicStoryboardBridge.Select(draft, selection.Board, review.PanelNumber, review.SceneNumber) != review
@@ -136,12 +141,15 @@ public sealed partial class ChatSession
             var command = new StoryCommand("edit-still", review.Panel.ImagePrompt, review.SceneNumber);
             var (admission, fields) = PrepareScenePromptChange(owner, selection.Board, command, pin, digest,
                 HistoryStore.ReadStoryRenderResume(owner));
-            if (admission != SceneDuplicateAdmission.Allowed || fields is null || !ReferenceEquals(owner, Conversation)
-                || owner.IsIncognito || IsBusy || _characterIntake || GamingManager.Current.IsActive || !stillCurrent()) return false;
+            if (admission != SceneDuplicateAdmission.Allowed || fields is null
+                || HistoryStore.CaptureNamedStoryboardCheckpoint(ownerId) is not { } checkpoint
+                || !HistoryStore.MatchesNamedStoryboardEditableHistory(owner, checkpoint) || !Current()) return false;
+
+            string editId = Guid.NewGuid().ToString("N");
 
             edit = new ChatMessage
             {
-                Role = "user", MessageId = Guid.NewGuid().ToString("N"), Content = fields,
+                Role = "user", MessageId = editId, Content = fields,
                 CharacterReferenceAction = StoryEdit, CharacterReferenceOwnerId = owner.Id,
                 CharacterStorySceneId = review.Scene.Id, CharacterStoryScopeId = selection.Board.ScopeId
                 // No parent still or media fields: the new scene cannot inherit any old output.
@@ -154,13 +162,13 @@ public sealed partial class ChatSession
                     $"Copiata la descrizione della vignetta {review.PanelNumber} nella scena {review.SceneNumber}. Titolo e movimento sono invariati. Nessun media copiato o creato. Scrivi «Annulla l’ultima modifica dei prompt dello storyboard» per ripristinare la descrizione.")
             };
             owner.Messages.Add(edit);
+            owner.Messages.Add(notice);
             bool saved = false;
             try
             {
-                if (!ComicStoryboardBridge.MatchesBoard(ComicStoryboardBridge.ExpectedAfterCopy(selection.Board, review,
-                        edit.MessageId!), ReadStoryboard(owner)) || !stillCurrent()) return false;
-                owner.Messages.Add(notice);
-                saved = HistoryStore.Save(owner, localCheckpoint: true);
+                if (Current() && ComicStoryboardBridge.MatchesBoard(
+                        ComicStoryboardBridge.ExpectedAfterCopy(selection.Board, review, editId), ReadStoryboard(owner)))
+                    saved = HistoryStore.SaveComicStoryboardCopy(owner, checkpoint, selection.Board, review, editId, fields);
             }
             finally
             {
@@ -169,12 +177,11 @@ public sealed partial class ChatSession
             if (!saved) return false;
         }
 
-        try
+        if (Current())
         {
-            if (ReferenceEquals(owner, Conversation)) MessageAdded?.Invoke(edit);
-            if (ReferenceEquals(owner, Conversation)) MessageAdded?.Invoke(notice);
+            PublishWholeSceneEditRow(new(owner, ownerId, revision, edit, null));
+            PublishWholeSceneEditRow(new(owner, ownerId, revision, notice, edit));
         }
-        catch (Exception) { } // View observers do not roll back a committed local change.
         return true;
     }
 }

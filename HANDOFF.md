@@ -1,3 +1,8 @@
+## 2026-12-14 - Conflict-safe comic prompt transfer to an existing scene
+
+- Applying a reviewed comic panel's description to an existing storyboard scene now uses an exact SQLite history checkpoint. New turns, attachment changes or metadata saved before capture or during confirmation cannot be overwritten by a stale edit. Only the selected description changes; old media is kept as history and not copied. Visual rows are bound to the originating chat revision.
+- Linux: 8/8 cases invoking the actual commit method and SQLite history persistence, versus 3/8 on the prior exact implementation; 34/34 focused projection, parser and source contracts. Native WinUI, live models and rendering: NOT RUN.
+
 ## 2026-12-14 - Exact saved workflow model display
 
 - Saved PRX-AUTO stage summaries in Windows show a selected model only for an exact, well-formed GGUF basename. Empty stems, unsupported extensions, malformed UTF-16 and unsafe or visually invisible separators cannot be represented as verified routing. Valid supplementary characters, existing role resolution and fallback decisions are preserved.

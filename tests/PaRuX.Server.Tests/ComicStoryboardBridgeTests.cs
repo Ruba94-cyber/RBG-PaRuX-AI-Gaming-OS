@@ -96,9 +96,32 @@ public sealed class ComicStoryboardBridgeTests
         Assert.Contains("PrepareScenePromptChange(", service, StringComparison.Ordinal);
         Assert.Contains("HistoryStore.ReadStoryRenderResume(owner)", service, StringComparison.Ordinal);
         Assert.Contains("CharacterReferenceAction = StoryEdit", service, StringComparison.Ordinal);
-        Assert.Contains("HistoryStore.Save(owner, localCheckpoint: true)", service, StringComparison.Ordinal);
+        string copy = service[service.IndexOf("internal bool SaveComicStoryboardCopy", StringComparison.Ordinal)..];
+        Assert.Contains("HistoryStore.CaptureNamedStoryboardCheckpoint(ownerId)", copy, StringComparison.Ordinal);
+        Assert.Contains("HistoryStore.MatchesNamedStoryboardEditableHistory(owner, checkpoint)", copy, StringComparison.Ordinal);
+        Assert.Contains("HistoryStore.SaveComicStoryboardCopy(owner, checkpoint", copy, StringComparison.Ordinal);
+        Assert.Contains("PublishWholeSceneEditRow(new(owner, ownerId, revision, notice, edit))", copy, StringComparison.Ordinal);
+        Assert.DoesNotContain("HistoryStore.Save(owner", copy, StringComparison.Ordinal);
+        Assert.DoesNotContain("MessageAdded?.Invoke", copy, StringComparison.Ordinal);
         Assert.DoesNotContain("CharacterStoryStillParentRevisionId =", service, StringComparison.Ordinal);
         Assert.DoesNotContain("RenderAsync(", service, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Copy_uses_the_durable_reviewed_predecessor_and_only_the_exact_replacement()
+    {
+        string history = Read("Services", "HistoryStore.cs");
+        int method = history.IndexOf("internal static bool SaveComicStoryboardCopy", StringComparison.Ordinal);
+        int core = history.IndexOf("private static bool SaveCore", StringComparison.Ordinal);
+        Assert.True(method >= 0 && core > method);
+        string copy = history[method..core];
+        Assert.Contains("SaveCore(conversation, localCheckpoint: true, checkpoint", copy);
+        Assert.Contains("MatchesStoryboardEditableHistory(candidate, durable, stagedSuffix: 2)", copy);
+        Assert.Contains("MatchesBoard(reviewed, ChatCharacterReferencePolicy.ReadStoryboard(durable))", copy);
+        Assert.Contains("edit.CharacterStorySceneId == review.Scene.Id", copy);
+        Assert.Contains("ComicStoryboardBridge.ExpectedAfterCopy(reviewed, review, editId)", copy);
+        Assert.Contains("ReadNamedStoryboardCheckpoint(connection, candidate.Id, guardedWrite)", history[core..]);
+        Assert.Contains("durable.Identity != checkpoint.Identity", history[core..]);
     }
 
     [Theory]
