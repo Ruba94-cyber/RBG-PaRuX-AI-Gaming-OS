@@ -1166,6 +1166,9 @@ namespace PaRuX.Views
             {
                 GoalResearchCheckpointNames.SourcesSaved => T("Sources saved for this run", "Fonti salvate per questa esecuzione"),
                 GoalResearchCheckpointNames.EvidenceSelected => T("Evidence selected and saved", "Evidenze selezionate e salvate"),
+                GoalResearchCheckpointNames.TextDraftSaved when overview.LocalDraft && overview.Running
+                    && overview.ActiveRunId is Guid run && run != Guid.Empty && overview.LastSettledRunId != run =>
+                    T("Draft text saved; result not yet available", "Testo della bozza salvato; risultato non ancora disponibile"),
                 GoalResearchCheckpointNames.PrintableDraftSaved => T("Design text saved; files not yet published", "Testo salvato; file non ancora disponibili"),
                 _ => null
             };

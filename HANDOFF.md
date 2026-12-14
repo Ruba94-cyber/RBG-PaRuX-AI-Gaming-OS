@@ -1,3 +1,8 @@
+## 2026-12-14 - Show private draft checkpoint progress only to the workflow owner
+
+- PRX-AUTO: the exact active or parked owner view identifies a durable non-printable text draft, including a social draft, as saved but not yet available. Pending text is not returned or published. The phone projection, even for an existing share grant, continues to hide this checkpoint. Stop, completed and mismatched runs cannot advertise pending text. No dispatch or authority change.
+- Actual compiled schedule storage and projections, exact status presenters and temporary park/reopen/Stop fixtures: 88 passed versus 82 before the change. Native WinUI, paired phone, real provider and workflow dispatch were not exercised.
+
 ## 2026-12-14 - Reject ambiguous provider envelopes in native Ollama routing
 
 - BIC-05: native buffered and streamed Chat/Generate responses no longer overlook noncanonical root error or choices aliases. An ambiguous response cannot emit a native success termination, while canonical null errors, unrelated nested extensions, normal text, tool and usage translation remain unchanged. No change to the raw OpenAI proxy.

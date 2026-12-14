@@ -60,6 +60,9 @@ internal static class GoalResearchSavedCollectionPresenter
         {
             GoalResearchCheckpointNames.SourcesSaved => Text("Sources saved for this run.", "Fonti salvate per questa esecuzione."),
             GoalResearchCheckpointNames.EvidenceSelected => Text("Evidence selected and saved.", "Evidenze selezionate e salvate."),
+            GoalResearchCheckpointNames.TextDraftSaved when observed.LocalDraft => Text(
+                "Draft text saved for this run; the result is not yet available.",
+                "Testo della bozza salvato per questa esecuzione; il risultato non è ancora disponibile."),
             GoalResearchCheckpointNames.PrintableDraftSaved => Text("Design text saved; printable files not yet available.",
                 "Testo del progetto salvato; file stampabili non ancora disponibili."),
             _ => null

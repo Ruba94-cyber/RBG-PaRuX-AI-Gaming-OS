@@ -57,6 +57,7 @@ public static class GoalResearchCheckpointNames
 {
     public const string SourcesSaved = "sources_saved";
     public const string EvidenceSelected = "evidence_selected";
+    public const string TextDraftSaved = "text_draft_saved";
     public const string PrintableDraftSaved = "printable_draft_saved";
 }
 
