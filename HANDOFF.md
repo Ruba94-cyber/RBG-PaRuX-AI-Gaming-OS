@@ -1,3 +1,8 @@
+## 2026-12-14 - Save only the exact reviewed Chat image transform
+
+- The normal Chat rotation, mirror, grayscale and brightness dialog binds Save to the last successfully rendered preview and one explicit confirmation. A late control change, even if reverted, retires the pending operation and its linked copy cancellation. No-op, cancel, storage scope and the original image are unchanged.
+- Actual compiled view handlers and production BGRA transforms with synthetic pixels and inert codec/UI: 12 passed versus seven of 12 before the change, plus 29 linked checks. Native WIC, real image files, generation and WinUI were not exercised.
+
 ## 2026-12-14 - Accept only canonical wire fields at the Incognito Chat boundary
 
 - The dedicated private text route now reads the canonical DTO property spelling. Nested message and root aliases are rejected before invoking the local dispatch delegate, keeping the duplicate-property and unmapped-field guards intact. Valid private text and exact sampling fields continue to work. Ordinary Chat behavior is unchanged.

@@ -11,12 +11,12 @@ public sealed class ChatImageTransformScopeContractTests
         int capture = source.IndexOf("using var scope = new ImageTransformScope(", StringComparison.Ordinal);
         int decode = source.IndexOf("await BitmapDecoder.CreateAsync(stream)", StringComparison.Ordinal);
         Assert.True(capture >= 0 && decode > capture);
-        Assert.Contains("CancellationToken ct = scope.Token;", source);
+        Assert.Contains("using var editLifetime = CancellationTokenSource.CreateLinkedTokenSource(scope.Token);", source);
         Assert.Contains("ContentDialogResult choice = await scope.ShowAsync(dialog)", source);
-        Assert.Contains("bool acceptedGrayscale = grayscale.IsChecked == true;", source);
-        Assert.Contains("!acceptedGeometry && !acceptedGrayscale", source);
-        Assert.Contains("acceptedTurns, ct, acceptedMirror, acceptedVerticalMirror, acceptedGrayscale", source);
-        Assert.Contains("acceptedGeometry && (acceptedMirror || acceptedVerticalMirror), acceptedGrayscale, acceptedBrightness, ct) && StillAllowed()", source);
+        Assert.Contains("review.TryConfirm(ReadChoice())", source);
+        Assert.Contains("review.Accepted is not { } accepted || !StillReviewed()", source);
+        Assert.Contains("ChatImageQuarterTurn.CopyBgra(original, width, height, accepted, ct)", source);
+        Assert.Contains("geometryChanged && (accepted.Mirror || accepted.VerticalMirror), accepted.Grayscale, accepted.Brightness, ct) && StillReviewed()", source);
         Assert.Contains("session.ConversationChanged += Revoke;", source);
         Assert.Contains("view.Unloaded += OnUnloaded;", source);
         Assert.Contains("_gaming.StateChanged += OnGamingChanged;", source);
@@ -34,7 +34,7 @@ public sealed class ChatImageTransformScopeContractTests
         Assert.Contains("FileMode.CreateNew, FileAccess.Write, FileShare.None", source);
         Assert.Contains("await stream.WriteAsync(png.AsMemory(), ct);", source);
         Assert.Contains("retained = PublishMediaCopy(owner, copy, notice, StillOwned);", source);
-        Assert.Contains("if (!stillOwned()) return false;", source);
+        Assert.Contains("if (ownsReview?.Invoke() == false || !stillOwned()) return false;", source);
         Assert.Contains("if (owned && !retained)", source);
     }
 
@@ -58,7 +58,7 @@ public sealed class ChatImageTransformScopeContractTests
         Assert.Contains("if (StillAllowed()) Refresh();", reset);
         Assert.DoesNotContain("Save", reset);
         Assert.DoesNotContain("BitmapEncoder", reset);
-        Assert.Contains("dialog.IsPrimaryButtonEnabled = !identity;", source);
+        Assert.Contains("dialog.IsPrimaryButtonEnabled = !next.IsIdentity;", source);
     }
 
     private static string ReadSource(params string[] relative)

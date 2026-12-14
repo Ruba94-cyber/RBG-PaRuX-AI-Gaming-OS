@@ -17,6 +17,44 @@ internal static class ChatImageQuarterTurn
         (clockwiseTurns == 0 && !mirrorHorizontally && !mirrorVertically)
         || (clockwiseTurns == 2 && mirrorHorizontally && mirrorVertically);
 
+    internal readonly record struct Choice(int Turns, bool Mirror, bool VerticalMirror, bool Grayscale, int Brightness)
+    {
+        internal bool IsIdentity => HasIdenticalGeometry && !Grayscale && Brightness == NeutralBrightness;
+        internal bool HasIdenticalGeometry => ChatImageQuarterTurn.IsIdentity(Turns, Mirror, VerticalMirror);
+        internal bool IsValid => Turns is >= 0 and <= 3 && IsSupportedBrightness(Brightness);
+    }
+
+    /// <summary>A save can use only the last rendered settings accepted by the user.</summary>
+    internal sealed class Review
+    {
+        private Choice? _preview;
+        internal Choice? Accepted { get; private set; }
+
+        internal bool BeginPreview()
+        {
+            _preview = null;
+            return Accepted is null;
+        }
+
+        internal void MarkRendered(Choice choice)
+        {
+            if (Accepted is null && choice.IsValid) _preview = choice;
+        }
+
+        internal bool TryConfirm(Choice choice)
+        {
+            if (Accepted is not null || _preview != choice || choice.IsIdentity) return false;
+            Accepted = choice;
+            return true;
+        }
+
+        internal bool CanSave(Choice choice) => Accepted == choice && _preview == choice;
+    }
+
+    internal static (byte[] Pixels, int Width, int Height) CopyBgra(
+        byte[] source, int width, int height, Choice choice, CancellationToken ct = default) =>
+        CopyBgra(source, width, height, choice.Turns, ct, choice.Mirror, choice.VerticalMirror, choice.Grayscale, choice.Brightness);
+
     internal static (byte[] Pixels, int Width, int Height) CopyBgra(
         byte[] source, int width, int height, int clockwiseTurns, CancellationToken ct = default,
         bool mirrorHorizontally = false, bool mirrorVertically = false, bool grayscale = false,

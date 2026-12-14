@@ -24,8 +24,9 @@ public sealed partial class ChatView
             || !session.CanEditChatMedia(owner, source, selectedPath)) return;
 
         using var scope = new ImageTransformScope(this, root, session, owner, source, selectedPath);
-        CancellationToken ct = scope.Token;
-        bool StillAllowed() => scope.IsCurrent();
+        using var editLifetime = CancellationTokenSource.CreateLinkedTokenSource(scope.Token);
+        CancellationToken ct = editLifetime.Token;
+        bool StillAllowed() => !ct.IsCancellationRequested && scope.IsCurrent();
         try
         {
             if (!StillAllowed()) return;
@@ -115,8 +116,13 @@ public sealed partial class ChatView
                 Content = new ScrollViewer { Content = content, MaxHeight = 450 },
                 PrimaryButtonText = T("Save image copy", "Salva copia dell’immagine"),
                 CloseButtonText = T("Cancel", "Annulla"),
-                DefaultButton = ContentDialogButton.Close
+                DefaultButton = ContentDialogButton.Close,
+                IsPrimaryButtonEnabled = false
             };
+            var review = new ChatImageQuarterTurn.Review();
+            ChatImageQuarterTurn.Choice ReadChoice() => new(turns, mirror.IsChecked == true,
+                verticalMirror.IsChecked == true, grayscale.IsChecked == true, (int)Math.Round(brightness.Value));
+            bool StillReviewed() => StillAllowed() && review.CanSave(ReadChoice());
             AutomationProperties.SetAutomationId(dialog, "Chat_ImageRotation_Dialog");
             left.Click += (_, _) => Step(3);
             right.Click += (_, _) => Step(1);
@@ -128,21 +134,17 @@ public sealed partial class ChatView
             grayscale.Unchecked += (_, _) => RefreshFromControl();
             brightness.ValueChanged += (_, _) => RefreshFromControl();
             reset.Click += (_, _) => ResetPendingEdits();
+            dialog.PrimaryButtonClick += (_, args) =>
+            {
+                if (resetting || !StillAllowed() || !review.TryConfirm(ReadChoice())) args.Cancel = true;
+            };
             Refresh();
             if (!StillAllowed()) return;
             ContentDialogResult choice = await scope.ShowAsync(dialog);
-            int acceptedTurns = turns;
-            bool acceptedMirror = mirror.IsChecked == true, acceptedVerticalMirror = verticalMirror.IsChecked == true;
-            bool acceptedGrayscale = grayscale.IsChecked == true;
-            int acceptedBrightness = BrightnessPercent();
-            bool acceptedGeometry = !ChatImageQuarterTurn.IsIdentity(acceptedTurns, acceptedMirror, acceptedVerticalMirror);
-            if (choice != ContentDialogResult.Primary
-                || (!acceptedGeometry && !acceptedGrayscale && acceptedBrightness == ChatImageQuarterTurn.NeutralBrightness)
-                || !StillAllowed()) return;
+            if (choice != ContentDialogResult.Primary || review.Accepted is not { } accepted || !StillReviewed()) return;
 
-            var result = await Task.Run(() => ChatImageQuarterTurn.CopyBgra(original, width, height,
-                acceptedTurns, ct, acceptedMirror, acceptedVerticalMirror, acceptedGrayscale, acceptedBrightness), ct);
-            if (!StillAllowed()) return;
+            var result = await Task.Run(() => ChatImageQuarterTurn.CopyBgra(original, width, height, accepted, ct), ct);
+            if (!StillReviewed()) return;
             using var output = new MemoryStream();
             using (var outputStream = output.AsRandomAccessStream())
             {
@@ -150,17 +152,18 @@ public sealed partial class ChatView
                 encoder.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied,
                     (uint)result.Width, (uint)result.Height, 96, 96, result.Pixels);
                 await encoder.FlushAsync();
-                if (!StillAllowed()) return;
+                if (!StillReviewed()) return;
                 outputStream.Seek(0);
                 BitmapDecoder savedCopy = await BitmapDecoder.CreateAsync(outputStream);
                 if (savedCopy.DecoderInformation.CodecId != BitmapDecoder.PngDecoderId
                     || savedCopy.OrientedPixelWidth != (uint)result.Width || savedCopy.OrientedPixelHeight != (uint)result.Height)
                     throw new InvalidDataException("The generated image copy did not match its reviewed dimensions.");
             }
-            if (!StillAllowed()) return;
+            if (!StillReviewed()) return;
+            bool geometryChanged = !accepted.HasIdenticalGeometry;
             if (!await session.SaveTransformedImageCopyAsync(owner, source, selectedPath, output.ToArray(),
-                result.Width, result.Height, acceptedGeometry && acceptedTurns != 0,
-                acceptedGeometry && (acceptedMirror || acceptedVerticalMirror), acceptedGrayscale, acceptedBrightness, ct) && StillAllowed())
+                result.Width, result.Height, geometryChanged && accepted.Turns != 0,
+                geometryChanged && (accepted.Mirror || accepted.VerticalMirror), accepted.Grayscale, accepted.Brightness, ct) && StillReviewed())
                 ShowTransientStatus(T("The image copy was not added to this chat.", "La copia dell’immagine non è stata aggiunta alla chat."));
 
             void Step(int delta)
@@ -169,8 +172,6 @@ public sealed partial class ChatView
                 turns = (turns + delta) % 4;
                 Refresh();
             }
-
-            int BrightnessPercent() => (int)Math.Round(brightness.Value);
 
             void RefreshFromControl()
             {
@@ -195,34 +196,37 @@ public sealed partial class ChatView
 
             void Refresh()
             {
-                bool mirrored = mirror.IsChecked == true, mirroredVertically = verticalMirror.IsChecked == true;
-                bool gray = grayscale.IsChecked == true;
-                int brightnessPercent = BrightnessPercent();
-                bool identity = !gray && brightnessPercent == ChatImageQuarterTurn.NeutralBrightness
-                    && ChatImageQuarterTurn.IsIdentity(turns, mirrored, mirroredVertically);
-                var preview = identity
+                dialog.IsPrimaryButtonEnabled = false;
+                if (!review.BeginPreview())
+                {
+                    editLifetime.Cancel();
+                    return;
+                }
+                var next = ReadChoice();
+                if (!next.IsValid) return;
+                var preview = next.IsIdentity
                     ? (Pixels: thumbnail, Width: previewWidth, Height: previewHeight)
-                    : ChatImageQuarterTurn.CopyBgra(thumbnail, previewWidth, previewHeight, turns,
-                        mirrorHorizontally: mirrored, mirrorVertically: mirroredVertically, grayscale: gray,
-                        brightnessPercent: brightnessPercent);
+                    : ChatImageQuarterTurn.CopyBgra(thumbnail, previewWidth, previewHeight, next, ct);
                 var bitmap = new WriteableBitmap(preview.Width, preview.Height);
                 using (Stream pixels = bitmap.PixelBuffer.AsStream())
                     pixels.Write(preview.Pixels, 0, preview.Pixels.Length);
                 bitmap.Invalidate();
                 image.Source = bitmap;
-                int outputWidth = (turns & 1) == 0 ? width : height;
-                int outputHeight = (turns & 1) == 0 ? height : width;
-                details.Text = T($"{turns * 90}° clockwise · {outputWidth} × {outputHeight} px. The original is unchanged.",
-                    $"{turns * 90}° in senso orario · {outputWidth} × {outputHeight} px. L’originale non cambia.");
-                if (gray) details.Text += T(" Grayscale.", " Scala di grigi.");
-                if (brightnessPercent != ChatImageQuarterTurn.NeutralBrightness)
-                    details.Text += T($" Brightness: {brightnessPercent}%.", $" Luminosità: {brightnessPercent}%.");
-                if (identity && turns != 0)
+                int outputWidth = (next.Turns & 1) == 0 ? width : height;
+                int outputHeight = (next.Turns & 1) == 0 ? height : width;
+                details.Text = T($"{next.Turns * 90}° clockwise · {outputWidth} × {outputHeight} px. The original is unchanged.",
+                    $"{next.Turns * 90}° in senso orario · {outputWidth} × {outputHeight} px. L’originale non cambia.");
+                if (next.Grayscale) details.Text += T(" Grayscale.", " Scala di grigi.");
+                if (next.Brightness != ChatImageQuarterTurn.NeutralBrightness)
+                    details.Text += T($" Brightness: {next.Brightness}%.", $" Luminosità: {next.Brightness}%.");
+                if (next.IsIdentity && next.Turns != 0)
                     details.Text = T("These edits cancel each other. No copy is needed.",
                         "Queste modifiche si annullano a vicenda. Non serve salvare una copia.");
-                dialog.IsPrimaryButtonEnabled = !identity;
-                reset.IsEnabled = turns != 0 || mirrored || mirroredVertically || gray
-                    || brightnessPercent != ChatImageQuarterTurn.NeutralBrightness;
+                if (!StillAllowed() || ReadChoice() != next) return;
+                review.MarkRendered(next);
+                dialog.IsPrimaryButtonEnabled = !next.IsIdentity;
+                reset.IsEnabled = next.Turns != 0 || next.Mirror || next.VerticalMirror || next.Grayscale
+                    || next.Brightness != ChatImageQuarterTurn.NeutralBrightness;
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
