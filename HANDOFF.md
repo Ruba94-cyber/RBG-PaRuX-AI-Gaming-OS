@@ -1,3 +1,8 @@
+## 2026-12-14 - Report the verifier verdict on the exact signed Computer Use run
+
+- UAI-07 read-only status: an existing current-run signature check can support attribution of a reported PASS for an ordinary completed receipt. This does not claim operating-system effects or strengthen the action signature. Pending, historical, unsigned and Direct Chat evidence cannot inherit the verdict.
+- Exact compiled presenter and existing Command Center wiring with inert signature outcomes: 49 passed versus 45 of 49 on the baseline. No signer, key access, executor, approval, effect observation, native CNG or WinUI was exercised.
+
 ## 2026-12-14 - Stage only manifest-verified bundled runtime files
 
 - BIC-07: stage only the selected runtime's canonical manifest-listed files, reject duplicate/noncanonical evidence, and verify exact size and SHA-256 from the staged bytes before the existing non-replacing publication. Unlisted bytes and other payloads are not read or copied. This is not a signature or complete filesystem isolation verdict.

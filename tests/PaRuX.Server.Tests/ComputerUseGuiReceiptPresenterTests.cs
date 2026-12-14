@@ -121,6 +121,43 @@ public sealed class ComputerUseGuiReceiptPresenterTests
     }
 
     [Theory]
+    [InlineData(AgentTaskStatus.Completed, "pass", true, true, true, "Computer Use evidence recorded; goal verifier reports PASS")]
+    [InlineData(AgentTaskStatus.Completed, "pass", false, true, false, "goal verification required")]
+    [InlineData(AgentTaskStatus.Completed, "pass", true, false, false, "Computer Use did not complete")]
+    [InlineData(AgentTaskStatus.Completed, "unverified", true, true, false, "goal verification required")]
+    [InlineData(AgentTaskStatus.Verifying, "pass", true, true, false, "goal verification required")]
+    [InlineData(AgentTaskStatus.Failed, "pass", true, true, false, "Computer Use task failed; goal completion was not verified")]
+    [InlineData(AgentTaskStatus.Failed, "fail", false, true, false, "Computer Use task failed; goal completion was not verified")]
+    public void Ordinary_history_only_attributes_a_reported_verdict_to_current_signed_ready_completion(
+        string status, string verdict, bool signatureVerified, bool ready, bool reportedPass, string expected)
+    {
+        string json = JsonSerializer.Serialize(new
+        {
+            response = "Private fixture text",
+            guiRunReceipt = new ComputerUseGuiRunReceipt
+            {
+                SchemaVersion = 1,
+                Outcome = ready ? "ready_for_independent_verifier" : "incomplete",
+                ReasonCode = ready ? "handoff_only" : "goal_not_reported",
+                Assurance = "executor-reported-not-independently-attested",
+                ActionsAttempted = 1,
+                ActionsDelivered = 1,
+                ActionDeliveryOrdinalMask = 1,
+                StepsTaken = 1,
+                GoalReported = ready,
+                ReadyForIndependentVerifier = ready
+            }
+        }, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        string? line = ComputerUseGuiReceiptPresenter.BuildLine("computer-use", json, status, verdict, signatureVerified);
+        Assert.NotNull(line);
+        Assert.Contains(expected, line);
+        Assert.Equal(reportedPass, line.Contains("reports PASS", StringComparison.Ordinal));
+        Assert.DoesNotContain("Private fixture", line);
+        Assert.DoesNotContain("GUI evidence recorded", line);
+        Assert.DoesNotContain("effects verified", line);
+    }
+
+    [Theory]
     [InlineData("coding")]
     [InlineData("planner")]
     [InlineData("browser")]

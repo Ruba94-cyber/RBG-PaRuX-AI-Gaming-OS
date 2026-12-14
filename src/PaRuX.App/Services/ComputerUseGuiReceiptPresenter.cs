@@ -170,15 +170,18 @@ namespace PaRuX.Services
                 // The receipt alone never says PASS. A later PASS may be
                 // shown only when the reported verdict has current, locally
                 // verified run provenance. This still does not prove OS effects.
-                if (ready && boundRunSignatureVerified && string.Equals(taskStatus, "completed",
-                        StringComparison.OrdinalIgnoreCase)
-                    && string.Equals(verificationStatus, "pass",
-                        StringComparison.OrdinalIgnoreCase))
-                    status = "GUI evidence recorded; goal verifier reports PASS";
-                else if (ready && string.Equals(taskStatus, "failed",
-                        StringComparison.OrdinalIgnoreCase))
-                    status = "GUI evidence recorded; goal verification did not pass";
-                if (!guiTest)
+                bool reportsPass = ready && boundRunSignatureVerified
+                    && string.Equals(taskStatus, AgentTaskStatus.Completed, StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(verificationStatus, "pass", StringComparison.OrdinalIgnoreCase);
+                bool failedTask = ready && string.Equals(taskStatus, AgentTaskStatus.Failed,
+                    StringComparison.OrdinalIgnoreCase);
+                if (reportsPass)
+                    status = guiTest ? "GUI evidence recorded; goal verifier reports PASS"
+                        : "Computer Use evidence recorded; goal verifier reports PASS";
+                else if (failedTask)
+                    status = guiTest ? "GUI evidence recorded; goal verification did not pass"
+                        : "Computer Use task failed; goal completion was not verified";
+                else if (!guiTest)
                     status = ready ? "Computer Use reported completion; goal verification required"
                         : "Computer Use did not complete";
 
