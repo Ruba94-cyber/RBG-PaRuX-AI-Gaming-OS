@@ -1657,22 +1657,24 @@ internal static class ChatCharacterReferencePolicy
         && ReferenceEquals(current.Marker, selection.Marker) && current.MarkerAction == selection.MarkerAction
         && ReferenceEquals(current.Receipt, selection.Receipt);
 
-    internal sealed record NarrationRestore(NarrationTarget Target, ChatMessage Detach, ChatMessage Prior, StoryNarrationReceipt Receipt);
+    internal sealed record NarrationRestore(NarrationPickerSelection Selection, ChatMessage Detach, ChatMessage Prior, StoryNarrationReceipt Receipt)
+    {
+        internal NarrationTarget Target => Selection.Target;
+    }
 
     internal static NarrationRestore? CaptureNarrationRestore(Conversation chat, int number)
     {
-        if (MakeNarrationTarget(chat, number) is not { } target || HasActiveStoryJobs(chat)
-            || LatestNarrationMarker(chat, target) is not { CharacterReferenceAction: StoryNarrationClear,
-                CharacterStoryNarration: null } detach)
+        if (HasActiveStoryJobs(chat) || CaptureNarrationPickerSelection(chat, number) is not { } selection
+            || selection.Marker is not { CharacterReferenceAction: StoryNarrationClear, CharacterStoryNarration: null } detach)
             return null;
-        var prior = NarrationMarkerBefore(chat, target, chat.Messages.IndexOf(detach));
+        var prior = NarrationMarkerBefore(chat, selection.Target, chat.Messages.IndexOf(detach));
         return prior is { CharacterReferenceAction: StoryNarration, CharacterStoryNarration: { } receipt }
-            && StoryNarrationWav.IsReceipt(receipt) ? new(target, detach, prior, receipt) : null;
+            && StoryNarrationWav.IsReceipt(receipt) ? new(selection, detach, prior, receipt) : null;
     }
 
     internal static bool MatchesNarrationRestore(Conversation chat, NarrationRestore restore) =>
-        !HasActiveStoryJobs(chat) && MatchesNarrationTarget(chat, restore.Target)
-        && ReferenceEquals(LatestNarrationMarker(chat, restore.Target), restore.Detach)
+        !HasActiveStoryJobs(chat) && MatchesNarrationPickerSelection(chat, restore.Selection)
+        && ReferenceEquals(restore.Selection.Marker, restore.Detach)
         && restore.Detach is { CharacterReferenceAction: StoryNarrationClear, CharacterStoryNarration: null }
         && ReferenceEquals(NarrationMarkerBefore(chat, restore.Target, chat.Messages.IndexOf(restore.Detach)), restore.Prior)
         && restore.Prior.CharacterReferenceAction == StoryNarration

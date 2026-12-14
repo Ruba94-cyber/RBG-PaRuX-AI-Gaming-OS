@@ -85,6 +85,60 @@ public sealed class ChatStoryNarrationRestoreTests
         Assert.Null(ChatCharacterReferencePolicy.CaptureNarrationRestore(story.Chat, 1));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Earlier_restore_does_not_follow_a_reordered_scene_or_a_reopened_board(bool reopen)
+    {
+        using var root = new Fixture();
+        var story = new Story();
+        var original = ChatCharacterReferencePolicy.ReadStoryboard(story.Chat)!;
+        story.Append("user", ChatCharacterReferencePolicy.StoryScene, "Second | Rain | Stop", original.ScopeId);
+        var target = ChatCharacterReferencePolicy.MakeNarrationTarget(story.Chat, 1)!;
+        var saved = await StoryNarrationWav.SaveAsync(StoryNarrationWav.ScopedDirectory(root.Root, target),
+            StoryNarrationWav.Parse(Wave()), default);
+        story.Attach(saved.Receipt);
+        story.Detach();
+        var before = Assert.IsType<ChatCharacterReferencePolicy.NarrationRestore>(
+            ChatCharacterReferencePolicy.CaptureNarrationRestore(story.Chat, 1));
+        await StoryNarrationWav.VerifyRestoreAsync(root.Root, story.Chat, before, default);
+        story.Chat.Messages.Add(new ChatMessage { Role = "user", Content = "Unrelated ordinary turn." });
+        Assert.True(ChatCharacterReferencePolicy.MatchesNarrationRestore(story.Chat, before));
+
+        int nextPosition;
+        if (reopen)
+        {
+            var close = story.Append("user", ChatCharacterReferencePolicy.StoryClose, "close", original.ScopeId);
+            close.CharacterStoryLifecycleParentId = original.ScopeId;
+            Assert.Null(ChatCharacterReferencePolicy.ReadStoryboard(story.Chat));
+            var opened = story.Append("user", ChatCharacterReferencePolicy.StoryReopen, "reopen", original.ScopeId);
+            opened.CharacterStoryLifecycleParentId = close.MessageId;
+            opened.CharacterReferenceDigest = story.Chat.Messages[0].CharacterReferenceDigest;
+            Assert.Equal(opened.MessageId, ChatCharacterReferencePolicy.ReadStoryboard(story.Chat)!.ReopenedById);
+            nextPosition = 1;
+        }
+        else
+        {
+            story.Append("user", ChatCharacterReferencePolicy.StoryMove, "2", original.ScopeId, target.SceneId);
+            nextPosition = 2;
+            Assert.Null(ChatCharacterReferencePolicy.CaptureNarrationRestore(story.Chat, 1));
+        }
+
+        Assert.False(ChatCharacterReferencePolicy.MatchesNarrationRestore(story.Chat, before));
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            StoryNarrationWav.VerifyRestoreAsync(root.Root, story.Chat, before, default));
+        Assert.Null(ChatCharacterReferencePolicy.ActiveNarration(story.Chat, target));
+
+        var reloaded = JsonSerializer.Deserialize<Conversation>(JsonSerializer.Serialize(story.Chat))!;
+        var fresh = Assert.IsType<ChatCharacterReferencePolicy.NarrationRestore>(
+            ChatCharacterReferencePolicy.CaptureNarrationRestore(reloaded, nextPosition));
+        Assert.Equal(target, fresh.Target);
+        Assert.Equal(saved.Receipt, fresh.Receipt);
+        await StoryNarrationWav.VerifyRestoreAsync(root.Root, reloaded, fresh, default);
+        Assert.Equal(Wave(), await File.ReadAllBytesAsync(saved.FullPath));
+        Assert.Single(Directory.GetFiles(Path.GetDirectoryName(saved.FullPath)!));
+    }
+
     [Fact]
     public void Bounded_transcript_rechecks_active_narration_before_skipping_an_already_drawn_row()
     {

@@ -1,3 +1,8 @@
+## 2026-12-14 - Bind narration restore to the reviewed storyboard activation and position
+
+- A saved narration restore retains the exact scene ordinal and active storyboard identity through the existing WAV verification and marker save. A reordered selection or same-board close/reopen cannot inherit an old pending review. A new review can use the same verified retained file without duplication or storage/sync changes.
+- Compiled actual storyboard and WAV policy with temporary synthetic PCM and serialized reload: 68 passed versus 66 before the change. Native playback/WinUI, real files, network and TestHost remain NOT RUN.
+
 ## 2026-12-14 - Refuse an ambiguous Corporate portable data root
 
 - Corporate portable Desktop and Core use existing redacted startup refusal if both canonical and nested data directories are observed. Nothing is opened, combined, moved or created in those candidate workspaces, and the host profile is not substituted. Supported single layouts and Standard behavior remain unchanged.
