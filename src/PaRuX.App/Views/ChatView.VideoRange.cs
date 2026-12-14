@@ -142,33 +142,74 @@ public sealed partial class ChatView
         string.Equals(attachment.MediaType, "video/mp4", StringComparison.OrdinalIgnoreCase)
         && string.Equals(Path.GetExtension(attachment.LocalPath), ".mp4", StringComparison.OrdinalIgnoreCase);
 
+    private ChatVideoReviewLifetime? CaptureVideoReviewVisit(Conversation owner)
+    {
+        var session = ChatSession.Current;
+        var gaming = GamingManager.Current;
+        var visit = _boundAttachmentVisit;
+        if (XamlRoot is not { } root) return null;
+        long revision = session.ConversationRevision;
+        bool OwnsView() => IsLoaded && Visibility == Visibility.Visible && ReferenceEquals(XamlRoot, root)
+            && !gaming.IsActive && session.ConversationRevision == revision && OwnsComposerVisit(owner, visit);
+        if (!OwnsView()) return null;
+
+        var scope = new ChatVideoReviewLifetime(OwnsView);
+        void RetireOnUnload(object sender, RoutedEventArgs args) => scope.Retire();
+        void RetireOnGaming(object? sender, EventArgs args) { if (gaming.IsActive) scope.Retire(); }
+        long visibility = RegisterPropertyChangedCallback(VisibilityProperty, (_, _) =>
+        {
+            if (Visibility != Visibility.Visible) scope.Retire();
+        });
+        session.ConversationChanged += scope.Retire;
+        Unloaded += RetireOnUnload;
+        gaming.StateChanged += RetireOnGaming;
+        scope.Detach = () =>
+        {
+            UnregisterPropertyChangedCallback(VisibilityProperty, visibility);
+            gaming.StateChanged -= RetireOnGaming;
+            Unloaded -= RetireOnUnload;
+            session.ConversationChanged -= scope.Retire;
+        };
+        return scope;
+    }
+
     private async void PreviewLocalMp4_Click(object sender, RoutedEventArgs args)
     {
-        if (XamlRoot == null || GamingManager.Current.IsActive || App.MainWin == null) return;
+        if (App.MainWin == null) return;
         Conversation owner = ChatSession.Current.Conversation;
+        using var visit = CaptureVideoReviewVisit(owner);
+        if (visit is null || !visit.IsCurrent) return;
         try
         {
             var picker = new Windows.Storage.Pickers.FileOpenPicker();
             picker.FileTypeFilter.Add(".mp4");
             WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(App.MainWin));
-            StorageFile? selected = await picker.PickSingleFileAsync();
-            if (selected != null) await ShowChatVideoRangeAsync(owner, selected.Path, null);
+            StorageFile? selected = await visit.ReadIfCurrentAsync<StorageFile>(async () => await picker.PickSingleFileAsync());
+            if (selected != null && visit.IsCurrent) await ShowChatVideoRangeAsync(owner, selected.Path, null, visit);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException
             or System.Runtime.InteropServices.COMException)
         {
-            ShowTransientStatus(T("This video could not be selected locally.", "Non è stato possibile selezionare questo video in locale."));
+            if (visit.IsCurrent)
+                ShowTransientStatus(T("This video could not be selected locally.", "Non è stato possibile selezionare questo video in locale."));
         }
     }
 
-    private Task ShowChatVideoRangeAsync(ChatAttachment attachment) => IsChatVideoRangeSource(attachment)
-        ? ShowChatVideoRangeAsync(ChatSession.Current.Conversation, attachment.LocalPath, attachment)
-        : Task.CompletedTask;
+    private async Task ShowChatVideoRangeAsync(ChatAttachment attachment)
+    {
+        if (!IsChatVideoRangeSource(attachment)) return;
+        Conversation owner = ChatSession.Current.Conversation;
+        using var visit = CaptureVideoReviewVisit(owner);
+        if (visit is not null && visit.IsCurrent)
+            await ShowChatVideoRangeAsync(owner, attachment.LocalPath, attachment, visit);
+    }
 
-    private async Task ShowChatVideoRangeAsync(Conversation owner, string selectedPath, ChatAttachment? attachment)
+    private async Task ShowChatVideoRangeAsync(Conversation owner, string selectedPath, ChatAttachment? attachment,
+        ChatVideoReviewLifetime visit)
     {
         ChatSession session = ChatSession.Current;
-        if (XamlRoot is not { } reviewRoot || GamingManager.Current.IsActive || !StillInChat()) return;
+        string? selectedId = attachment?.Id;
+        if (!StillInChat()) return;
         try
         {
             if (!Path.IsPathFullyQualified(selectedPath)) throw new InvalidDataException("A local video is required.");
@@ -200,8 +241,8 @@ public sealed partial class ChatView
             if (!ChatVideoRangePolicy.HasPlausibleMp4TypeBox(prefix, sourceBytes))
                 throw new InvalidDataException("The selected source has no plausible MP4 file type box.");
             bool canExportSource = sourceBytes <= 512L * 1024 * 1024;
-            StorageFile file = await StorageFile.GetFileFromPathAsync(path);
-            if (XamlRoot == null || GamingManager.Current.IsActive || !StillInChat()) return;
+            StorageFile? file = await visit.ReadIfCurrentAsync<StorageFile>(async () => await StorageFile.GetFileFromPathAsync(path));
+            if (file is null || !StillInChat()) return;
 
             using var source = MediaSource.CreateFromStorageFile(file);
             using var player = new MediaPlayer { AutoPlay = false };
@@ -313,7 +354,7 @@ public sealed partial class ChatView
             ChatVideoClipRequest? clipToSave = null;
             ChatVideoFrameRequest? frameToSave = null;
             bool closed = false, release = false, settingMarks = false;
-            int updatePending = 0, keptViewRetired = 0;
+            int updatePending = 0;
             Action? refreshKeptMarks = null;
             var dialog = new ContentDialog
             {
@@ -330,8 +371,7 @@ public sealed partial class ChatView
                 IsSecondaryButtonEnabled = false, DefaultButton = ContentDialogButton.Close
             };
             var keptMarks = CreateKeptVideoMarks(
-                () => Volatile.Read(ref keptViewRetired) == 0 && !closed && !release && IsLoaded
-                    && ReferenceEquals(XamlRoot, reviewRoot) && !GamingManager.Current.IsActive && StillInChat()
+                () => !closed && !release && StillInChat()
                     && startField.IsEnabled && endField.IsEnabled && player.PlaybackSession.NaturalDuration == duration,
                 () => duration, ReadRange, SetRangeMarks);
             content.Children.Add(keptMarks.Panel);
@@ -453,7 +493,7 @@ public sealed partial class ChatView
             };
             player.MediaOpened += (_, _) => DispatcherQueue.TryEnqueue(() =>
             {
-                if (closed || release) return;
+                if (closed || release || !StillInChat()) return;
                 keptMarks.Clear();
                 duration = player.PlaybackSession.NaturalDuration;
                 bool supported = ChatVideoRangePolicy.SupportsDuration(duration);
@@ -473,7 +513,7 @@ public sealed partial class ChatView
             });
             player.MediaFailed += (_, _) => DispatcherQueue.TryEnqueue(() =>
             {
-                if (closed || release) return;
+                if (closed || release || !StillInChat()) return;
                 duration = TimeSpan.Zero;
                 keptMarks.Clear();
                 playing = null;
@@ -500,36 +540,29 @@ public sealed partial class ChatView
                     }
                 })) Interlocked.Exchange(ref updatePending, 0);
             };
-            void RetireKeptReview()
+            void RetirePreview()
             {
-                Interlocked.Exchange(ref keptViewRetired, 1);
-                DispatcherQueue.TryEnqueue(() => keptMarks.Clear());
-            }
-            Action onChatChange = RetireKeptReview;
-            RoutedEventHandler onReviewUnloaded = (_, _) => RetireKeptReview();
-            EventHandler onGamingChange = (_, _) =>
-            {
-                if (GamingManager.Current.IsActive)
+                void ReleaseOwnedPreview()
                 {
-                    Interlocked.Exchange(ref keptViewRetired, 1);
-                    DispatcherQueue.TryEnqueue(() => { if (!closed) Release(); });
+                    if (closed) return;
+                    Release();
+                    try { dialog.Hide(); }
+                    catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
                 }
-            };
-            GamingManager.Current.StateChanged += onGamingChange;
-            session.ConversationChanged += onChatChange;
-            Unloaded += onReviewUnloaded;
+                if (DispatcherQueue.HasThreadAccess) ReleaseOwnedPreview();
+                else DispatcherQueue.TryEnqueue(ReleaseOwnedPreview);
+            }
+            visit.ReleaseOnRetire(RetirePreview);
             try
             {
-                if (GamingManager.Current.IsActive || !StillInChat()) return;
+                if (!StillInChat()) return;
                 player.Source = source;
+                if (!StillInChat()) return;
                 choice = await dialog.ShowAsync();
             }
             finally
             {
                 closed = true;
-                Unloaded -= onReviewUnloaded;
-                session.ConversationChanged -= onChatChange;
-                GamingManager.Current.StateChanged -= onGamingChange;
                 Release();
             }
 
@@ -649,11 +682,13 @@ public sealed partial class ChatView
             or ArgumentException or InvalidOperationException or System.Runtime.InteropServices.COMException)
         {
             Log.Write("Local video range preview failed: " + ex.GetType().Name);
-            ShowTransientStatus(T("This video could not be opened locally.", "Non è stato possibile aprire questo video in locale."));
+            if (StillInChat())
+                ShowTransientStatus(T("This video could not be opened locally.", "Non è stato possibile aprire questo video in locale."));
         }
 
-        bool StillInChat() => ReferenceEquals(owner, session.Conversation)
-            && (attachment is null || (string.Equals(attachment.LocalPath, selectedPath, StringComparison.Ordinal)
+        bool StillInChat() => visit.IsCurrent && ReferenceEquals(owner, session.Conversation)
+            && (attachment is null || (attachment.Id == selectedId && IsChatVideoRangeSource(attachment)
+                && string.Equals(attachment.LocalPath, selectedPath, StringComparison.Ordinal)
                 && owner.Messages.Any(message => message.Attachments?.Any(a => ReferenceEquals(a, attachment)) == true)));
 
         bool CanSaveCopy() => attachment is null

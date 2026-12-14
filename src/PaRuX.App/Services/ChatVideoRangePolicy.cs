@@ -1,6 +1,8 @@
 using System;
 using System.Buffers.Binary;
 using System.Globalization;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace PaRuX.Services;
 
@@ -29,6 +31,44 @@ internal readonly record struct ChatVideoKeptMarks
 
     internal ChatVideoRange? Restore(TimeSpan duration, ChatVideoRange? current) =>
         duration == Duration && current != Range && Keep(duration, Range) == this ? Range : null;
+}
+
+/// <summary>One initiating visual visit. A retired picker or preview cannot be revived.</summary>
+internal sealed class ChatVideoReviewLifetime(Func<bool> ownsView) : IDisposable
+{
+    private int _retired;
+    private Action? _onRetired;
+    private Action? _detach;
+    internal Action? Detach { set => _detach = value; }
+    internal bool IsCurrent => Volatile.Read(ref _retired) == 0 && ownsView();
+
+    internal async Task<T?> ReadIfCurrentAsync<T>(Func<Task<T?>> read) where T : class
+    {
+        if (!IsCurrent) return null;
+        T? result = await read();
+        return IsCurrent ? result : null;
+    }
+
+    internal void Retire()
+    {
+        if (Interlocked.Exchange(ref _retired, 1) == 0)
+            Interlocked.Exchange(ref _onRetired, null)?.Invoke();
+    }
+
+    // One preview registers release. Retire can happen while its decoder is being prepared.
+    internal void ReleaseOnRetire(Action release)
+    {
+        Volatile.Write(ref _onRetired, release);
+        if (Volatile.Read(ref _retired) != 0)
+            Interlocked.Exchange(ref _onRetired, null)?.Invoke();
+    }
+
+    public void Dispose()
+    {
+        Interlocked.Exchange(ref _retired, 1);
+        Interlocked.Exchange(ref _onRetired, null);
+        Interlocked.Exchange(ref _detach, null)?.Invoke();
+    }
 }
 
 internal static class ChatVideoRangePolicy

@@ -53,7 +53,7 @@ public sealed class ChatVideoReviewReachabilityTests
         Assert.NotNull(root);
         string view = File.ReadAllText(Path.Combine(root.FullName, relative));
         string panel = view.Split("private sealed class AdaptiveVideoReviewPanel")[1]
-            .Split("private static bool IsChatVideoRangeSource")[0];
+            .Split("private static (StackPanel Panel, Action Refresh, Action Clear) CreateKeptVideoMarks")[0];
         Assert.Contains("WorkflowActionLayout.FitsOneRow(availableSize.Width, naturalWidths)", panel);
         Assert.Contains("child.Measure(new Size(availableSize.Width", panel);
         Assert.DoesNotContain("Children.Add", panel);

@@ -65,9 +65,12 @@ public sealed class ChatVideoKeptMarksTests
         Assert.Contains("setMarks(pair);", helper);
         Assert.Contains("() => duration, ReadRange, SetRangeMarks", view);
         Assert.Contains("player.PlaybackSession.NaturalDuration == duration", view);
-        Assert.Contains("Volatile.Read(ref keptViewRetired) == 0 && !closed && !release", view);
-        Assert.Contains("session.ConversationChanged += onChatChange;", view);
-        Assert.Contains("session.ConversationChanged -= onChatChange;", view);
+        Assert.Contains("() => !closed && !release && StillInChat()", view);
+        Assert.Contains("bool StillInChat() => visit.IsCurrent && ReferenceEquals(owner, session.Conversation)", view);
+        Assert.Contains("session.ConversationChanged += scope.Retire;", view);
+        Assert.Contains("session.ConversationChanged -= scope.Retire;", view);
+        Assert.Contains("visit.ReleaseOnRetire(RetirePreview);", view);
+        Assert.Contains("keptMarks.Clear();", view[view.IndexOf("void Release()", StringComparison.Ordinal)..]);
         Assert.DoesNotContain("player.", helper);
         Assert.DoesNotContain("clipToSave", helper);
         Assert.DoesNotContain("Export", helper);
