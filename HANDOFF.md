@@ -1,3 +1,9 @@
+## 2026-12-14 - Confirm the exact discovered checkpoint in Create guided setup
+
+- BIC-13: Create uses explicit bilingual confirmation for an exact publisher checkpoint, including revision, file, size, license and hash. An observed offer/step change, lost view, cancellation or Gaming retires unsubmitted approval. An equivalent refresh retains it. Local verification, explicit setup cancellation and independent Core plan admission remain unchanged.
+- Actual compiled relevant card methods and presenter with inert metadata and WinUI-shaped ports: 19 passed versus four before the change, plus 71 linked approval and wiring checks. No Core, network, install, live models, or Windows were exercised.
+- Separate Linux .NET compile-only at exact `e694f7c` completed with zero errors and 512 warnings. No VSTest execution or native validation.
+
 ## 2026-12-14 - Bind published workflow receipt chronology to its staging evidence
 
 - PRX-AUTO-003: completion must not predate the latest durable collection, extraction or draft checkpoint, and every recorded retrieval must fall within the exact claim-to-save interval. Equality at the bounds is allowed. Refusal leaves prior receipt, active claim and staged bytes intact at this store boundary; Stop and legacy reads are unchanged.

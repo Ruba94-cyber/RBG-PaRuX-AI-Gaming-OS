@@ -1,10 +1,12 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using PaRuX.Contracts;
 using PaRuX.Services;
 using Windows.Storage.Pickers;
@@ -37,6 +39,8 @@ namespace PaRuX.Views
         private CancellationTokenSource? _discoveryCts;
         private CancellationTokenSource? _locateDepthPackCts;
         private CancellationTokenSource? _setupChange;
+        private sealed record PendingCheckpointApproval(MediaSetupPresenter.CheckpointApproval Offer, Action Retire);
+        private PendingCheckpointApproval? _checkpointApproval;
         private bool ChangingSetup => _setupChange is not null;
         private bool _setupOutcomeUnconfirmed;
         private long _presentationVersion;
@@ -100,9 +104,12 @@ namespace PaRuX.Views
         {
             Interlocked.Increment(ref _presentationVersion);
             _setupChange = null;
+            var pending = _checkpointApproval;
+            _checkpointApproval = null;
             _pollCts?.Cancel();
             _pollCts = null;
             _status = null;
+            pending?.Retire();
             _setupOutcomeUnconfirmed = false;
             _discoveryCts?.Cancel();
             _locateDepthPackCts?.Cancel();
@@ -136,6 +143,7 @@ namespace PaRuX.Views
                         _headline.Text = T("The ", "Lo stato di configurazione di ") + _label + T(" setup status is unavailable", " non è disponibile");
                         _detail.Text = ex.Message;
                         _status = null;
+                        _checkpointApproval?.Retire();
                         _checkpointReview.Text = string.Empty;
                         _checkpointReview.Visibility = Visibility.Collapsed;
                         _button.IsEnabled = false;
@@ -162,6 +170,12 @@ namespace PaRuX.Views
                 _discoveryFeedback.Text = string.Empty;
             }
             _status = status;
+            if (_checkpointApproval is { } pending && !pending.Offer.Matches(_type, status))
+            {
+                pending.Retire();
+                _discoveryFeedback.Text = T("The setup offer changed. Review the current offer before continuing.",
+                    "La proposta di configurazione è cambiata. Controlla la proposta attuale prima di continuare.");
+            }
             MediaSetupCardModel card = MediaSetupPresenter.Present(status, _label, PaRuX.Services.UiText.IsItalian);
             Visibility = card.Visible ? Visibility.Visible : Visibility.Collapsed;
             _headline.Text = card.Headline;
@@ -180,7 +194,7 @@ namespace PaRuX.Views
                     ? T("Resume with this checkpoint", "Riprendi con questo checkpoint")
                     : T("Set up with this checkpoint", "Configura con questo checkpoint")
                 : card.ButtonLabel;
-            bool canAct = _discoveryCts is null && _locateDepthPackCts is null && !ChangingSetup;
+            bool canAct = _checkpointApproval is null && _discoveryCts is null && _locateDepthPackCts is null && !ChangingSetup;
             _button.IsEnabled = card.ButtonEnabled && canAct && reviewState != MediaSetupPresenter.CheckpointReviewState.Unconfirmed;
             bool canRefresh = MediaSetupPresenter.CanRefreshCatalogue(_type, status);
             _refresh.Visibility = canRefresh ? Visibility.Visible : Visibility.Collapsed;
@@ -203,7 +217,7 @@ namespace PaRuX.Views
 
         private async Task RefreshCatalogueAsync()
         {
-            if (_status is null || _discoveryCts is not null || _locateDepthPackCts is not null || ChangingSetup
+            if (_status is null || _checkpointApproval is not null || _discoveryCts is not null || _locateDepthPackCts is not null || ChangingSetup
                 || !MediaSetupPresenter.CanRefreshCatalogue(_type, _status)) return;
 
             var cts = _discoveryCts = new CancellationTokenSource();
@@ -243,7 +257,7 @@ namespace PaRuX.Views
             var gaming = GamingManager.Current;
             if (gaming.IsActive || App.MainWin is not { } mainWindow
                 || _pollCts is not { IsCancellationRequested: false } lifetime || _status is not { } shown
-                || _discoveryCts is not null || _locateDepthPackCts is not null || ChangingSetup
+                || _checkpointApproval is not null || _discoveryCts is not null || _locateDepthPackCts is not null || ChangingSetup
                 || !MediaSetupPresenter.CanLocateLocalDepthPack(_type, shown)) return;
 
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
@@ -322,11 +336,118 @@ namespace PaRuX.Views
             bool IsCurrent() => IsSameView() && !cts.IsCancellationRequested && !gaming.IsActive;
         }
 
+        private async Task ConfirmExactCheckpointAsync(MediaSetupPresenter.CheckpointApproval offer,
+            CancellationTokenSource lifetime, Func<Func<bool>, CancellationToken, Task> dispatch)
+        {
+            var gaming = GamingManager.Current;
+            if (gaming.IsActive || XamlRoot is not { } root || !IsLoaded) return;
+            var ancestry = new List<DependencyObject>();
+            for (DependencyObject? node = this; node is not null; node = VisualTreeHelper.GetParent(node))
+            {
+                if (ancestry.Count == 64 || node is UIElement { Visibility: not Visibility.Visible }) return;
+                ancestry.Add(node);
+            }
+
+            var details = new StackPanel { Spacing = 8, MaxWidth = 480 };
+            details.Children.Add(new TextBlock
+            {
+                Text = T("Continuing can download this checkpoint and required setup components.",
+                    "Continuando potresti scaricare questo checkpoint e i componenti necessari alla configurazione."),
+                TextWrapping = TextWrapping.Wrap
+            });
+            details.Children.Add(new TextBlock
+            {
+                Text = MediaSetupPresenter.CheckpointReviewNote(offer.Review, UiText.IsItalian),
+                TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true
+            });
+            var dialog = new ContentDialog
+            {
+                Title = T("Set up with this exact checkpoint?", "Configurare con questo checkpoint esatto?"),
+                XamlRoot = root, Content = new ScrollViewer { Content = details, MaxHeight = 420 },
+                PrimaryButtonText = T("Continue setup", "Continua configurazione"),
+                CloseButtonText = T("Cancel", "Annulla"), DefaultButton = ContentDialogButton.Close
+            };
+            using var approvalLifetime = new CancellationTokenSource();
+            int retired = 0;
+            void Retire()
+            {
+                if (Interlocked.Exchange(ref retired, 1) != 0) return;
+                try { approvalLifetime.Cancel(); } catch (ObjectDisposedException) { }
+                void Hide()
+                {
+                    try { dialog.Hide(); }
+                    catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
+                }
+                if (_dispatcher.HasThreadAccess) Hide();
+                else _dispatcher.TryEnqueue(Hide);
+            }
+            var pending = new PendingCheckpointApproval(offer, Retire);
+            bool Owns()
+            {
+                if (Volatile.Read(ref retired) != 0 || !ReferenceEquals(_checkpointApproval, pending)
+                    || !ReferenceEquals(_pollCts, lifetime) || lifetime.IsCancellationRequested || !IsLoaded
+                    || !ReferenceEquals(XamlRoot, root) || gaming.IsActive || !offer.Matches(_type, _status))
+                    return false;
+                DependencyObject? current = this;
+                foreach (DependencyObject expected in ancestry)
+                {
+                    if (!ReferenceEquals(current, expected) || current is UIElement { Visibility: not Visibility.Visible })
+                        return false;
+                    current = VisualTreeHelper.GetParent(expected);
+                }
+                return current is null;
+            }
+
+            void OnUnloaded(object sender, RoutedEventArgs args) => Retire();
+            void OnGaming(object? sender, EventArgs args) { if (gaming.IsActive) Retire(); }
+            var watches = new List<(UIElement Element, long Token)>();
+            var unloadWatches = new List<FrameworkElement>();
+            _checkpointApproval = pending;
+            _button.IsEnabled = _refresh.IsEnabled = _locateDepthPack.IsEnabled = _verifyMusicCheckpoint.IsEnabled = false;
+            gaming.StateChanged += OnGaming;
+            try
+            {
+                foreach (DependencyObject node in ancestry)
+                {
+                    if (node is UIElement element)
+                    {
+                        long token = element.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (sender, _) =>
+                        {
+                            if (sender is UIElement { Visibility: not Visibility.Visible }) Retire();
+                        });
+                        watches.Add((element, token));
+                    }
+                    if (node is FrameworkElement framework)
+                    {
+                        framework.Unloaded += OnUnloaded;
+                        unloadWatches.Add(framework);
+                    }
+                }
+                dialog.PrimaryButtonClick += (_, args) =>
+                {
+                    if (!Owns()) args.Cancel = true;
+                };
+                if (Owns() && await dialog.ShowAsync() == ContentDialogResult.Primary && Owns())
+                    await dispatch(Owns, approvalLifetime.Token);
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
+            finally
+            {
+                Interlocked.Exchange(ref retired, 1);
+                gaming.StateChanged -= OnGaming;
+                foreach (var (element, token) in watches) element.UnregisterPropertyChangedCallback(UIElement.VisibilityProperty, token);
+                foreach (FrameworkElement framework in unloadWatches) framework.Unloaded -= OnUnloaded;
+                if (ReferenceEquals(_checkpointApproval, pending)) _checkpointApproval = null;
+                if (!lifetime.IsCancellationRequested && ReferenceEquals(lifetime, _pollCts) && _status is { } displayed)
+                    Apply(displayed);
+            }
+        }
+
         private async Task ButtonClickedAsync(bool verifyMusicCheckpoint = false)
         {
             MediaSetupStatus? shown = _status;
             if (shown is null || shown.Ready || _pollCts is not { IsCancellationRequested: false } lifetime
-                || _discoveryCts is not null || _locateDepthPackCts is not null || ChangingSetup) return;
+                || _checkpointApproval is not null || _discoveryCts is not null || _locateDepthPackCts is not null || ChangingSetup) return;
             if (!(verifyMusicCheckpoint ? _verifyMusicCheckpoint : _button).IsEnabled) return;
             MediaSetupCheckpointReview? reviewed = null;
             if (!verifyMusicCheckpoint && (shown.State is "queued" or "waiting" or "blocked"
@@ -338,7 +459,25 @@ namespace PaRuX.Views
             if (verifyMusicCheckpoint && (GamingManager.Current.IsActive
                 || !MediaSetupPresenter.CanVerifyMusicCheckpointBeforeRuntime(_type, shown))) return;
 
-            using var request = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+            if (reviewed is not null)
+            {
+                if (MediaSetupPresenter.CheckpointApproval.Capture(_type, shown) is { } approval)
+                    await ConfirmExactCheckpointAsync(approval, lifetime,
+                        (owns, approvalToken) => DispatchSetupAsync(_status!, lifetime, reviewed, verifyMusicCheckpoint: false,
+                            ownsApproval: owns, approvalToken: approvalToken));
+                return;
+            }
+
+            await DispatchSetupAsync(shown, lifetime, reviewed: null, verifyMusicCheckpoint: verifyMusicCheckpoint);
+        }
+
+        private async Task DispatchSetupAsync(MediaSetupStatus shown, CancellationTokenSource lifetime,
+            MediaSetupCheckpointReview? reviewed, bool verifyMusicCheckpoint, Func<bool>? ownsApproval = null, CancellationToken approvalToken = default)
+        {
+            if (!ReferenceEquals(lifetime, _pollCts) || lifetime.IsCancellationRequested || ChangingSetup
+                || _discoveryCts is not null || _locateDepthPackCts is not null || ownsApproval?.Invoke() == false)
+                return;
+            using var request = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, approvalToken);
             _setupChange = request;
             long version = Interlocked.Increment(ref _presentationVersion);
             _button.IsEnabled = _refresh.IsEnabled = _locateDepthPack.IsEnabled = _verifyMusicCheckpoint.IsEnabled = false;
@@ -365,7 +504,11 @@ namespace PaRuX.Views
                     if (stillCurrent)
                     {
                         Interlocked.Increment(ref _presentationVersion);
-                        if (next is not null) Apply(next);
+                        if (next is not null)
+                        {
+                            if (_checkpointApproval is null) Apply(next);
+                            else _status = next; // The review scope applies the returned status after retiring.
+                        }
                         else
                         {
                             _status = null;

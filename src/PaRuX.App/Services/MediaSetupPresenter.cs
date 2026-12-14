@@ -88,6 +88,36 @@ namespace PaRuX.Services
             return CheckpointReviewState.Confirmed;
         }
 
+        internal sealed class CheckpointApproval
+        {
+            private sealed record Step(string Id, string State, long Bytes, string License);
+            private readonly string _state;
+            private readonly Step[] _steps;
+            internal MediaSetupCheckpointReview Review { get; }
+
+            private CheckpointApproval(MediaSetupStatus status, MediaSetupCheckpointReview review)
+            {
+                Review = review;
+                _state = status.State;
+                _steps = status.Steps.Select(ToStep).ToArray();
+            }
+
+            internal static CheckpointApproval? Capture(string type, MediaSetupStatus status)
+                => IsReviewable(status) && ReadCheckpointReview(type, status, out var review) == CheckpointReviewState.Confirmed
+                    && review is not null ? new(status, review) : null;
+
+            internal bool Matches(string type, MediaSetupStatus? status)
+                => status is not null && IsReviewable(status) && status.State == _state
+                    && ReadCheckpointReview(type, status, out var review) == CheckpointReviewState.Confirmed
+                    && review == Review && status.Steps.Select(ToStep).SequenceEqual(_steps);
+
+            private static Step ToStep(MediaSetupStepDto step) => new(step.Id, step.State, step.SizeBytes, step.License);
+
+            private static bool IsReviewable(MediaSetupStatus status) => !status.Ready && !status.InventoryReady
+                && status.State is ("idle" or "failed" or "cancelled")
+                && status.Steps is { Count: > 0 and <= 64 } && status.Steps.All(step => step is not null);
+        }
+
         private static bool IsCurrentObservation(DateTime? observed, DateTime nowUtc) =>
             nowUtc.Kind == DateTimeKind.Utc && observed is { Kind: DateTimeKind.Utc } value && value != default
             && value <= nowUtc && nowUtc - value <= TimeSpan.FromHours(24);

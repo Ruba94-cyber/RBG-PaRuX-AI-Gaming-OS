@@ -122,7 +122,7 @@ public sealed class MediaSetupCheckpointReviewTests
         int action = view.IndexOf("private async Task ButtonClickedAsync", StringComparison.Ordinal);
         Assert.True(action >= 0);
         string handler = view[action..];
-        Assert.Contains("CreateLinkedTokenSource(lifetime.Token)", handler);
+        Assert.Contains("CreateLinkedTokenSource(lifetime.Token, approvalToken)", handler);
         Assert.Contains("ReferenceEquals(_setupChange, request)", handler);
         Assert.Contains("ReferenceEquals(lifetime, _pollCts)", handler);
         Assert.DoesNotContain("Apply(next ?? shown)", handler);
