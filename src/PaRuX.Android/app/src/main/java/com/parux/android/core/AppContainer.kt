@@ -58,7 +58,8 @@ class AppContainer(context: Context) {
             val reported = client.api.remoteAddress().tunnelEndpoint
             val replacement = clientOwner.updateIfCurrent(client) { stored ->
                 val updated = TunnelAddressRefresh.newAddressToStore(stored.tunnelEndpoint, reported)
-                if (updated == null && reported.isNotBlank()) client.router?.clearTunnelStale()
+                // A Core configuration report can arrive over LAN. Leave stale state
+                // to the tunnel transport, not this configuration read.
                 updated?.let { stored.copy(tunnelEndpoint = it) }
             } ?: return
             if (clientOwner.isCurrent(replacement)) replacement.router?.let { if (it.hasBoth) it.refresh() }

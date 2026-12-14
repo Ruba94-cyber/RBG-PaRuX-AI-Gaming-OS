@@ -1,3 +1,8 @@
+## 2026-12-14 - Do not mistake a tunnel configuration read for recovery
+
+- Android companion: a reachable Core can return its tunnel address over LAN. An unchanged or malformed configured address does not prove that the tunnel is reachable or clear its stale badge. A valid replacement retains the paired token and existing transport verification.
+- Exact compiled Kotlin refresh method, paired owner and tunnel router with an inert API: six passed versus four of six on the baseline. No real tunnel, Android framework, HTTP, pairing or restart was exercised.
+
 ## 2026-12-14 - Prepare deterministic same-length churn for the 50k benchmark
 
 - BIC-10 benchmark only: the exact 500-file fixture records separate representable timestamps and unchanged lengths before measuring the incremental path. Metadata-equivalent rewrites on coarse volumes cannot silently lower the input cohort. No forced hashing, production change or no-op mutation.
