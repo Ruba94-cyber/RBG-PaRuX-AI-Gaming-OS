@@ -423,11 +423,11 @@ internal sealed class PlayniteSessionService : BackgroundService
         }
 
         if (tryEnter && _settings.Get() is { AiYieldEnabled: true, Skipped: false })
-            await TryEnterAsync(result, elapsed, ct).ConfigureAwait(false);
-        if (tryExit && version is { } v) await TryExitAsync(v, elapsed, ct).ConfigureAwait(false);
+            await TryEnterAsync(result, ct).ConfigureAwait(false);
+        if (tryExit && version is { } v) await TryExitAsync(v, ct).ConfigureAwait(false);
     }
 
-    private async Task TryEnterAsync(PlayniteTrackerResult result, TimeSpan elapsed, CancellationToken ct)
+    private async Task TryEnterAsync(PlayniteTrackerResult result, CancellationToken ct)
     {
         lock (_gate) { _attempts++; _state = "yielding"; }
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -466,7 +466,7 @@ internal sealed class PlayniteSessionService : BackgroundService
             else
             {
                 _state = "game-detected";
-                _nextAttempt = elapsed + Backoff[Math.Min(_attempts, Backoff.Length - 1)];
+                _nextAttempt = RetryAfterFailure(_attempts);
             }
         }
     }
@@ -488,7 +488,7 @@ internal sealed class PlayniteSessionService : BackgroundService
         _target.RegisterOwnedGame(game.Pid, game.StartUtc, path, version);
     }
 
-    private async Task TryExitAsync(long version, TimeSpan elapsed, CancellationToken ct)
+    private async Task TryExitAsync(long version, CancellationToken ct)
     {
         lock (_gate) _exitAttempts++;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -520,7 +520,11 @@ internal sealed class PlayniteSessionService : BackgroundService
                 _drivenVersion = null;
                 _state = "failed";
             }
-            else _nextExitAttempt = elapsed + Backoff[Math.Min(_exitAttempts, Backoff.Length - 1)];
+            else _nextExitAttempt = RetryAfterFailure(_exitAttempts);
         }
     }
+
+    // A slow failed transition must not consume the backoff for its own retry.
+    private TimeSpan RetryAfterFailure(int attempts) =>
+        _elapsedClock() + Backoff[Math.Min(attempts, Backoff.Length - 1)];
 }

@@ -1,3 +1,9 @@
+## 2026-12-14 - Start Playnite Gaming retry backoff at the observed failure
+
+- The original two- and five-second backoff begins when a Gaming yield or AI restoration failure is observed, not when the previous transition started. A slow failure cannot consume its own delay. Existing attempt bounds, Gaming admission and exact ownership are unchanged.
+- Actual compiled session and supporting services with inert game/runtime ports and synthetic clock/settings: 105 passed versus 103 on prior behavior. Both new slow-failure cases check the complete retry boundary. No game, process action, TestHost or native Windows was exercised.
+- Separate current Linux .NET compile-only at exact `fb90689` succeeded with zero errors and 512 warnings; no test execution or native validation.
+
 ## 2026-12-14 - Ground visible GLB geometry together with exact proportional sizing
 
 - Normal Chat GLB editing can apply exact longest dimension and ground placement in one reviewed copy. It computes the floor and lateral alignment from indexed surface geometry, not unused accessor points. The resulting bytes are parsed again to check floor, offsets, centering or preserved X/Z, each extent and any exact target. Original bytes, geometry topology, and conflicting independent-axis or pivot refusals are preserved.

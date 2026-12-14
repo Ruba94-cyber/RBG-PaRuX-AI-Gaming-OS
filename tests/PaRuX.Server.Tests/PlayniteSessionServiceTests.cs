@@ -13,27 +13,38 @@ internal sealed class FakeYieldTarget : IPlayniteYieldTarget
     public long NextVersion = 7;
     public bool EnterThrows;
     public Action? OnEntered;
+    public Func<Task>? OnEnterFailure, OnExitFailure;
     public List<(int Pid, long Version)> Registered = new();
     public List<long> Cleared = new();
 
-    public Task<long?> EnterAsync(CancellationToken ct)
+    public async Task<long?> EnterAsync(CancellationToken ct)
     {
         EnterCalls++;
         if (EnterThrows) throw new InvalidOperationException("boom");
-        if (EnterFailures > 0) { EnterFailures--; return Task.FromResult<long?>(null); }
+        if (EnterFailures > 0)
+        {
+            EnterFailures--;
+            if (OnEnterFailure is { } fail) await fail();
+            return null;
+        }
         CurrentState = "GamingLocal";
         ActiveSessionVersion = NextVersion;
         OnEntered?.Invoke();
-        return Task.FromResult<long?>(NextVersion);
+        return NextVersion;
     }
 
-    public Task<bool> ExitAsync(long version, CancellationToken ct)
+    public async Task<bool> ExitAsync(long version, CancellationToken ct)
     {
         ExitCalls++;
-        if (ExitFailures > 0) { ExitFailures--; return Task.FromResult(false); }
+        if (ExitFailures > 0)
+        {
+            ExitFailures--;
+            if (OnExitFailure is { } fail) await fail();
+            return false;
+        }
         CurrentState = "AiReady";
         ActiveSessionVersion = null;
-        return Task.FromResult(true);
+        return true;
     }
 
     public void RegisterOwnedGame(int pid, DateTime startUtc, string imagePath, long version) => Registered.Add((pid, version));
@@ -550,6 +561,59 @@ public sealed class PlayniteSessionServiceTests : IDisposable
             return LastReceipt;
         }
         public void Finish(ManualGamePadSessionIdentity identity, bool confirmed) => Ledger.Finish(identity, confirmed);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Slow_transition_failures_do_not_spend_their_own_retry_backoff(bool entering)
+    {
+        TimeSpan elapsed = TimeSpan.Zero;
+        var env = new FakeEnv();
+        var service = new PlayniteSessionService(_settings, new PlayniteLocator(env),
+            new PlayniteLauncher(_host, env, _ => true), _world, _target,
+            new PlayniteGameSessionTracker(9999, TimeSpan.Zero, TimeSpan.Zero),
+            () => FakeProcessWorld.T0.AddSeconds(10) + elapsed, elapsedClock: () => elapsed);
+        _world.Add(200, 100, "game.exe", 10);
+
+        async Task CrossSlowFailure()
+        {
+            await Task.Yield();
+            elapsed += TimeSpan.FromSeconds(30);
+        }
+
+        if (entering)
+        {
+            _target.EnterFailures = 2;
+            _target.OnEnterFailure = CrossSlowFailure;
+        }
+        else
+        {
+            await service.TickAsync(default);
+            Assert.Equal(1, _target.EnterCalls);
+            _world.Remove(200);
+            _target.ExitFailures = 2;
+            _target.OnExitFailure = CrossSlowFailure;
+        }
+
+        int Calls() => entering ? _target.EnterCalls : _target.ExitCalls;
+        await service.TickAsync(default);
+        Assert.Equal(1, Calls());
+        Assert.Equal(TimeSpan.FromSeconds(30), elapsed);
+        elapsed += TimeSpan.FromMilliseconds(1999);
+        await service.TickAsync(default);
+        Assert.Equal(1, Calls());
+        elapsed += TimeSpan.FromMilliseconds(1);
+        await service.TickAsync(default);
+        Assert.Equal(2, Calls());
+        Assert.Equal(TimeSpan.FromSeconds(62), elapsed);
+        elapsed += TimeSpan.FromMilliseconds(4999);
+        await service.TickAsync(default);
+        Assert.Equal(2, Calls());
+        elapsed += TimeSpan.FromMilliseconds(1);
+        await service.TickAsync(default);
+        Assert.Equal(3, Calls());
+        Assert.Equal(entering ? "yielded" : "idle", service.GetSession().State);
     }
 
     [Fact]
