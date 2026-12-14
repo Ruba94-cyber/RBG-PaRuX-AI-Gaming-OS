@@ -1042,7 +1042,10 @@ public sealed class MediaJobService
                 // Apply the same metadata gate as resumed clips without altering the file.
                 if (entry.Intent.VideoFamilyId != null || HasVideoPlan(entry.Intent))
                     ComfyWorkflowRunner.ValidateRecoveredVideoClock(entry.Intent);
-                Complete(entry, CollectVideoOutput(entry, comfy.ValidateRecoveredVideoFinalPath(entry.Intent.VideoFinalPath)));
+                string finalPath = comfy.ValidateRecoveredVideoFinalPath(entry.Intent.VideoFinalPath);
+                MediaAsset recovered = await CollectVideoOutputAsync(entry, finalPath, recoveryToken).ConfigureAwait(false);
+                recoveryToken.ThrowIfCancellationRequested();
+                Complete(entry, recovered);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
             {
@@ -1309,7 +1312,7 @@ public sealed class MediaJobService
         {
             string finalPath = await comfy.ResumeVideoAfterRestartAsync(entry.Intent, clipIndex, promptId, outputPath, ct)
                 .ConfigureAwait(false);
-            return CollectVideoOutput(entry, finalPath);
+            return await CollectVideoOutputAsync(entry, finalPath, ct).ConfigureAwait(false);
         }
         finally
         {
@@ -1376,13 +1379,15 @@ public sealed class MediaJobService
         Steps = intent.Steps
     };
 
-    private static MediaAsset CollectVideoOutput(Entry entry, string outputPath)
+    private static async Task<MediaAsset> CollectVideoOutputAsync(Entry entry, string outputPath, CancellationToken ct)
     {
-        if (!File.Exists(outputPath)) throw new FileNotFoundException("The finished ComfyUI video output is not on disk.", outputPath);
-        // A video above the inline limit is kept on disk and referenced by path, so recovery never reads it into memory.
-        if (new FileInfo(outputPath).Length > MaximumRecoveredArtifactBytes)
-            return OutputReference(outputPath, entry.Intent);
-        byte[] bytes = File.ReadAllBytes(outputPath);
+        ct.ThrowIfCancellationRequested();
+        await using var stream = new FileStream(outputPath, FileMode.Open, FileAccess.Read, FileShare.Read,
+            bufferSize: 64 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        byte[]? bytes = await ReadRecoveredVideoInlineAsync(stream, ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        // A larger artifact is kept as a path-only reference without collecting its bytes.
+        if (bytes is null) return OutputReference(outputPath, entry.Intent);
         var asset = new MediaAsset
         {
             FileName = Path.GetFileName(outputPath),
@@ -1397,7 +1402,26 @@ public sealed class MediaJobService
         };
         if (entry.Intent.StoryClip != null)
             StoryClipProvenance.RecordOutput(asset, outputPath, bytes, LocalAiPaths.ComfyOutputRoot);
+        ct.ThrowIfCancellationRequested();
         return asset;
+    }
+
+    internal static async Task<byte[]?> ReadRecoveredVideoInlineAsync(Stream stream, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        long length = stream.Length;
+        if (length <= 0) throw new InvalidDataException("The finished video output is empty.");
+        if (length > MaximumRecoveredArtifactBytes) return null;
+
+        var bytes = new byte[(int)length];
+        await stream.ReadExactlyAsync(bytes, ct).ConfigureAwait(false);
+        // Reject growth instead of handing an incomplete prefix to the caller. A
+        // one-byte read is the most extra work allowed by the inline length fence.
+        var extra = new byte[1];
+        if (await stream.ReadAsync(extra, ct).ConfigureAwait(false) != 0)
+            throw new InvalidDataException("The finished video output changed size during recovery.");
+        ct.ThrowIfCancellationRequested();
+        return bytes;
     }
 
     private static MediaJobProvenance? CloneProvenance(MediaJobProvenance? provenance) =>
