@@ -680,6 +680,7 @@
     <string name="chatvm_stream_interrupted">La connessione si è interrotta prima della conferma della risposta. Il testo parziale resta solo qui. Controlla la connessione prima di inviare di nuovo.</string>
     <string name="chatvm_history_save_unconfirmed">Impossibile confermare il salvataggio della conversazione sul PC. Per ora resta visibile qui.</string>
     <string name="chat_media_history_unconfirmed">Il lavoro è stato accettato. Il salvataggio in questa chat non è confermato. Lo trovi in Lavori.</string>
+    <string name="chat_media_history_retry">Riprova stato del media salvato</string>
     <string name="chat_media_history_unavailable">Il risultato multimediale selezionato non è disponibile.</string>
     <string name="chat_media_history_newer">Più recente</string>
     <string name="chat_media_history_older">Meno recente</string>

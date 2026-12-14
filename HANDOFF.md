@@ -1,3 +1,8 @@
+## 2026-12-14 - Retry the exact saved media status on Android
+
+- Android companion: a failed saved-media metadata lookup can retry the same selected ordinary-chat item even when it is the only result. The request and response remain bound to the exact visit, item, attempt and paired client. Old/private visits cannot adopt it; no asset download, re-generation or link is added.
+- Actual policy and extracted Kotlin ViewModel methods with inert coroutine/API ports: 12 passed versus eight of 12 on the baseline, and affected Kotlin files parsed cleanly. No real network, Android UI, paired device or native media execution.
+
 ## 2026-12-14 - Commit explicit TV routing changes only after settings save
 
 - Gaming: select-as-TV and clear operations stage the exact Settings routing projection synchronously and publish it only on a successful write. Failure restores the same staged projection without overwriting an independent replacement and shows the previous choice was kept. Automatic TV startup, target selection defaults and display OS settings are unchanged.

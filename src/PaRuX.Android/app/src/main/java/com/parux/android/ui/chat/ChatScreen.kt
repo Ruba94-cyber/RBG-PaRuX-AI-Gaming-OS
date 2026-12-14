@@ -287,6 +287,12 @@ fun ChatScreen(viewModel: ChatViewModel) {
                         }
                     }
                 }
+                val savedMediaRetry = state.mediaHistoryRetry
+                if (savedMediaRetry != null && viewModel.canRetrySavedMedia(savedMediaRetry)) {
+                    TextButton(onClick = { viewModel.retrySavedMedia(savedMediaRetry) }) {
+                        Text(stringResource(R.string.chat_media_history_retry))
+                    }
+                }
                 visibleReceipt?.let { receipt ->
                     ChatMediaResultCard(receipt, state.mediaReceiptStale, receiptClient,
                         onRefresh = { mediaRefresh++ }, onDismiss = viewModel::dismissMediaReceipt)

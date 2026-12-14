@@ -74,6 +74,8 @@ data class ChatUiState(
     val mediaHistoryConversation: String? = null,
     val mediaHistoryReferences: List<String> = emptyList(),
     val mediaHistoryIndex: Int = 0,
+    internal val mediaHistoryRetry: Any? = null,
+    internal val mediaHistoryRetryPending: Boolean = false,
 )
 
 private fun ChatUiState.hasExactPendingTextTurn(
@@ -144,6 +146,10 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     init {
         viewModelScope.launch {
             container.client.collect { client ->
+                val retry = _state.value.mediaHistoryRetry as? ChatSavedMediaRetry
+                if (retry != null && retry.jobIfCurrent(_state.value, client) == null) {
+                    _state.value = _state.value.copy(mediaHistoryRetry = null, mediaHistoryRetryPending = false)
+                }
                 val token = client?.deviceToken
                 if (token != null && conversationDeviceToken != token) {
                     conversationDeviceToken = token
@@ -219,7 +225,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                         mediaHistoryClient = java.lang.ref.WeakReference(client)
                         _state.value = state.copy(mediaHistoryConversation = expectedConversation,
                             mediaHistoryReferences = ChatMediaResultPolicy.validatedReferences(listOf(receipt.id) + prior),
-                            mediaHistoryIndex = 0)
+                            mediaHistoryIndex = 0, mediaHistoryRetry = null, mediaHistoryRetryPending = false)
                         refreshConversationList()
                     } else {
                         _state.value = _state.value.copy(mediaError =
@@ -413,7 +419,8 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         historyOpenJob?.cancel()
         mediaHistoryJob?.cancel()
         if (_state.value.voiceModeEnabled) stopVoiceMode()
-        _state.value = _state.value.copy(current = UiConversation())
+        _state.value = _state.value.copy(current = UiConversation(),
+            mediaHistoryRetry = null, mediaHistoryRetryPending = false)
     }
 
     /** Switching modes always starts a fresh conversation so a saved chat never becomes incognito (or vice versa) mid-way. */
@@ -425,7 +432,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         _state.value = _state.value.copy(incognito = enabled, sharedRoutingVisit = if (enabled) null else Any(),
             modelRoutingClient = null,
             current = UiConversation(), errorMessage = null,
-            voiceLastTranscript = null)
+            voiceLastTranscript = null, mediaHistoryRetry = null, mediaHistoryRetryPending = false)
         refreshConversationList()
     }
 
@@ -547,7 +554,8 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 if (canApply()) {
                     val opened = parsed.toUi()
                     val priorReceipt = _state.value.mediaReceipt
-                    _state.value = _state.value.copy(current = opened, mediaError = null)
+                    _state.value = _state.value.copy(current = opened, mediaError = null,
+                        mediaHistoryRetry = null, mediaHistoryRetryPending = false)
                     restoreMediaHistory(id, client) {
                         val state = _state.value
                         scope.isCurrent() && state.current === opened &&
@@ -584,7 +592,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         if (!canApply()) return
         mediaHistoryClient = java.lang.ref.WeakReference(client)
         _state.value = _state.value.copy(mediaHistoryConversation = conversationId, mediaHistoryReferences = ids,
-            mediaHistoryIndex = 0)
+            mediaHistoryIndex = 0, mediaHistoryRetry = null, mediaHistoryRetryPending = false)
         val id = ids.firstOrNull() ?: return
         loadHistoryMedia(id, conversationId, client) {
             val state = _state.value
@@ -603,13 +611,43 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         mediaHistoryJob?.cancel()
         mediaReceiptClient = null
         _state.value = state.copy(mediaHistoryIndex = position, mediaReceipt = null,
-            mediaReceiptStale = false, mediaError = null)
+            mediaReceiptStale = false, mediaError = null, mediaHistoryRetry = null, mediaHistoryRetryPending = false)
         mediaHistoryJob = viewModelScope.launch {
             loadHistoryMedia(id, conversation, client) {
                 val current = _state.value
                 container.client.value === client && !current.incognito && !current.mediaSubmitting &&
                     current.current.id == conversation && current.mediaHistoryConversation == conversation &&
                     current.mediaHistoryReferences.getOrNull(current.mediaHistoryIndex) == id
+            }
+        }
+    }
+
+    internal fun canRetrySavedMedia(expected: Any?): Boolean {
+        val state = _state.value
+        val retry = expected as? ChatSavedMediaRetry ?: return false
+        return state.mediaHistoryRetry === retry && !state.mediaHistoryRetryPending &&
+            retry.jobIfCurrent(state, currentPairedRoutingClient()) != null
+    }
+
+    internal fun retrySavedMedia(expected: Any?) {
+        val state = _state.value
+        val retry = expected as? ChatSavedMediaRetry ?: return
+        if (state.mediaHistoryRetry !== retry || state.mediaHistoryRetryPending) return
+        val client = currentPairedRoutingClient() ?: return
+        val id = retry.jobIfCurrent(state, client) ?: return
+        mediaHistoryJob?.cancel()
+        _state.value = state.copy(mediaHistoryRetryPending = true, mediaError = null)
+        mediaHistoryJob = viewModelScope.launch {
+            try {
+                loadHistoryMedia(id, retry.conversationId, client) {
+                    val current = _state.value
+                    current.mediaHistoryRetry === retry && retry.jobIfCurrent(current, currentPairedRoutingClient()) == id
+                }
+            } finally {
+                val current = _state.value
+                if (current.mediaHistoryRetry === retry) {
+                    _state.value = current.copy(mediaHistoryRetryPending = false)
+                }
             }
         }
     }
@@ -621,18 +659,27 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         canApply: () -> Boolean,
     ) {
         try {
+            currentCoroutineContext().ensureActive()
+            if (!canApply()) return
             val status = client.api.getJobMetadata(id)
-            if (canApply() && status.id != id) throw IllegalStateException("Mismatched job status")
-            if (canApply()) {
-                mediaReceiptClient = java.lang.ref.WeakReference(client)
-                _state.value = _state.value.copy(mediaReceipt = status.copy(asset = status.asset?.copy(base64Data = "")),
-                    mediaReceiptConversation = conversationId, mediaReceiptStale = false)
-            }
+            currentCoroutineContext().ensureActive()
+            if (!canApply()) return
+            if (status.id != id) throw IllegalStateException("Mismatched job status")
+            mediaReceiptClient = java.lang.ref.WeakReference(client)
+            _state.value = _state.value.copy(mediaReceipt = status.copy(asset = status.asset?.copy(base64Data = "")),
+                mediaReceiptConversation = conversationId, mediaReceiptStale = false,
+                mediaHistoryRetry = null, mediaHistoryRetryPending = false, mediaError = null)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            if (canApply()) _state.value = _state.value.copy(mediaError =
-                container.appContext.getString(R.string.chat_media_history_unavailable))
+            currentCoroutineContext().ensureActive()
+            if (canApply()) {
+                val current = _state.value
+                _state.value = current.copy(
+                    mediaError = container.appContext.getString(R.string.chat_media_history_unavailable),
+                    mediaHistoryRetry = ChatSavedMediaRetry.capture(current, conversationId, id, client),
+                    mediaHistoryRetryPending = false)
+            }
         }
     }
 
