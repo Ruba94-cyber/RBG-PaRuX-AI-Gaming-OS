@@ -463,8 +463,9 @@ public static class FirstModelAdvisor
     {
         model = ChooseQuantForThisPc(model, vram, ram, sharedMemoryPrimary, usableSystemRamOverride,
             out bool floorAdmitted, out RecommendedModelQuantVariant? chosen);
+        bool publisherPolicyConflict = false;
         if (floorAdmitted && chosen != null && discoveryFiles != null && model.PublicUngatedVerified)
-            BindPublisherArtifact(model, chosen, discoveryFiles);
+            BindPublisherArtifact(model, chosen, discoveryFiles, out publisherPolicyConflict);
         double runtimeMemoryFactor = RuntimeMemoryFactorFor(model);
         ModelSuitability suitability = Classify(
             ResidentBytes(model, ram), vram, ram, runtimeMemoryFactor, sharedMemoryPrimary, usableSystemRamOverride);
@@ -490,6 +491,12 @@ public static class FirstModelAdvisor
         {
             rank = 0;
             reason += " No listed quantization fits at the automatic quality floor; this is a manual review only.";
+        }
+
+        if (publisherPolicyConflict)
+        {
+            rank = 0;
+            reason += " The selected publisher file has inconsistent licence or capability information; review it manually.";
         }
 
         var candidate = new FirstModelCandidate
@@ -1132,8 +1139,9 @@ public static class FirstModelAdvisor
         files.Select(f => new GgufSplitSetGrouper.Entry(f.RepoFilePath, f.DeclaredSizeBytes ?? 0, f.DeclaredSha256));
 
     private static void BindPublisherArtifact(RecommendedModel model, RecommendedModelQuantVariant chosen,
-        IReadOnlyList<ModelDiscoveryCandidate> files)
+        IReadOnlyList<ModelDiscoveryCandidate> files, out bool publisherPolicyConflict)
     {
+        publisherPolicyConflict = false;
         // The fit variant records the set name, but does not identify a directory. Never infer one
         // from ordering or size if several publisher choices share that quantisation and set name.
         ModelQuantChoice[] matches = ModelDownloadPlanner.BuildQuantChoices(ToListing(files))
@@ -1150,6 +1158,8 @@ public static class FirstModelAdvisor
         if (revision == null || files.Any(file => !string.Equals(file.Revision, revision, StringComparison.Ordinal))) return;
 
         var distinctPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var sourceRows = files.ToLookup(file => file.RepoFilePath, StringComparer.Ordinal);
+        var advertisedCapabilities = new HashSet<string>(model.CapabilityIds, StringComparer.Ordinal);
         var parts = new List<RecommendedModelPublisherFile>(match.PartCount);
         for (int i = 0; i < match.PartCount; i++)
         {
@@ -1158,6 +1168,18 @@ public static class FirstModelAdvisor
             long bytes = match.PartSizeBytes[i];
             if (!ModelDiscoveryIdentity.IsSafeRepoFilePath(path) || !distinctPaths.Add(path) || bytes <= 0 || digest == null)
                 return;
+            // Hardware fit chooses an artifact, not the repository's representative row.
+            // Every selected part must support the same policy claim as the proposed model.
+            ModelDiscoveryCandidate[] exactRows = sourceRows[path].Take(2).ToArray();
+            if (exactRows is not [var file] || file.DeclaredSizeBytes != bytes
+                || ModelDiscoveryIdentity.NormalizeSha256(file.DeclaredSha256) != digest)
+                return;
+            if (!string.Equals(file.DeclaredLicense?.Trim(), model.DeclaredLicense?.Trim(), StringComparison.OrdinalIgnoreCase)
+                || !advertisedCapabilities.SetEquals(InferCapabilities(file.RepoFilePath, null, file.RepoId, file.DeclaredTags)))
+            {
+                publisherPolicyConflict = true;
+                return;
+            }
             parts.Add(new RecommendedModelPublisherFile { Path = path, SizeBytes = bytes, Sha256 = digest });
         }
 

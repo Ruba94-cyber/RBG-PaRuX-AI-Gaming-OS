@@ -454,6 +454,63 @@ public sealed class FirstModelAdvisorTests
         Assert.Equal(new[] { part1.DeclaredSha256, part2.DeclaredSha256 }, candidate.Model.ProviderFiles.Select(pin => pin.Sha256));
     }
 
+    [Theory]
+    [InlineData("llama-8b.Q4_K_M.gguf", "mit", false)]
+    [InlineData("llama-8b-reranker.Q4_K_M.gguf", "apache-2.0", false)]
+    [InlineData("llama-8b.Q4_K_M.gguf", "Apache-2.0 ", true)]
+    public void Fitting_publisher_file_cannot_borrow_the_representative_files_policy_claims(
+        string selectedFile, string? declaredLicense, bool recommendable)
+    {
+        ModelDiscoveryCandidate selected = PublishedRow("fixture/llama-8b", 'a');
+        selected.RepoFilePath = selectedFile;
+        selected.DeclaredLicense = declaredLicense;
+        ModelDiscoveryCandidate larger = PublishedRow(selected.RepoId, 'a');
+        larger.Key = new string('b', 64);
+        larger.RepoFilePath = "llama-8b.Q8_0.gguf";
+        larger.DeclaredSizeBytes = 100 * Gb;
+        larger.DeclaredSha256 = new string('b', 64);
+
+        FirstModelAdvice advice = DiscoveryFirstAdvice(false, PublishedCatalog(larger, selected));
+
+        FirstModelCandidate candidate = Assert.Single(advice.Candidates);
+        Assert.Equal("Q4_K_M", candidate.Model.ChosenQuant);
+        if (!recommendable)
+        {
+            Assert.Null(advice.RecommendedId);
+            Assert.False(FirstModelStarterEligibility.CanRecommend(candidate));
+            Assert.Empty(PaRuX.Services.FirstModelRecommendationPresenter.PickDiscoveryHints(advice, PublishedDate));
+            Assert.Contains("review it manually", candidate.Reason);
+            Assert.Null(candidate.Model.ProviderRevision);
+            Assert.Empty(candidate.Model.ProviderFiles);
+        }
+        else
+        {
+            Assert.True(FirstModelStarterEligibility.CanRecommend(candidate));
+            Assert.Same(candidate, Assert.Single(
+                PaRuX.Services.FirstModelRecommendationPresenter.PickDiscoveryHints(advice, PublishedDate)));
+            Assert.Equal(candidate.Model.Id, advice.RecommendedId);
+            Assert.Equal(selected.Revision, candidate.Model.ProviderRevision);
+            Assert.Equal(selectedFile, Assert.Single(candidate.Model.ProviderFiles).Path);
+        }
+    }
+
+    [Fact]
+    public void A_split_starter_cannot_inherit_its_license_for_a_disputed_part()
+    {
+        ModelDiscoveryCandidate part1 = PublishedRow("fixture/llama-8b", 'a');
+        part1.RepoFilePath = "Q4_K_M/llama-8b-00001-of-00002.gguf";
+        ModelDiscoveryCandidate part2 = PublishedRow(part1.RepoId, 'a');
+        part2.Key = new string('b', 64);
+        part2.RepoFilePath = "Q4_K_M/llama-8b-00002-of-00002.gguf";
+        part2.DeclaredSha256 = new string('b', 64);
+        part2.DeclaredLicense = "mit";
+
+        FirstModelAdvice advice = DiscoveryFirstAdvice(false, PublishedCatalog(part1, part2));
+
+        Assert.Null(advice.RecommendedId);
+        Assert.Empty(Assert.Single(advice.Candidates).Model.ProviderFiles);
+    }
+
     [Fact]
     public void An_ambiguous_quantisation_set_name_across_directories_is_browseable_but_has_no_exact_pick()
     {

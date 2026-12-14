@@ -1,3 +1,8 @@
+## 2026-12-14 - Bind starter recommendations to the selected publisher file policy
+
+- BIC-16: first-run advice checks the exact file/set selected by hardware fit against the advertised publisher licence and capability set. Disputes remove automatic eligibility and exact pins rather than silently switching artefacts. Coherent single/split files, manual review, installed and user-managed models and AUTO authority are unchanged.
+- Compiled actual first model advice, publisher quantisation and discovery hint presenter using inert catalog metadata: 75 passed versus 72 before the change. Native onboarding, online publisher, actual download/weights, inference, Windows and TestHost remain NOT RUN.
+
 ## 2026-12-14 - Center the keyboard STL ruler on the projected model
 
 - The keyboard ruler starts from the projected STL model origin after pan/zoom and when replacing an unrelated elevation. Home returns only the crosshair, not the camera or measured points. Exact review and source bytes are unchanged; opposite-view reflection is preserved.
