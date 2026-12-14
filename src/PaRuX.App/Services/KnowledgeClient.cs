@@ -20,11 +20,12 @@ namespace PaRuX.Services
     public enum KnowledgeArchiveCacheGuidance { RescanRequired }
     public enum KnowledgePresentationCacheGuidance { RescanRequired }
     public enum KnowledgeWordCacheGuidance { RescanRequired }
+    public enum KnowledgeWorkbookCacheGuidance { RescanRequired }
 
     public sealed record KnowledgeFullStatus(string State, KnowledgeProgress? Progress, int Files, int Chunks,
         IReadOnlyList<KnowledgeProblem> Problems, string? Error, KnowledgeArchiveCacheGuidance? ArchiveCacheGuidance = null,
         KnowledgePresentationCacheGuidance? PresentationCacheGuidance = null,
-        KnowledgeWordCacheGuidance? WordCacheGuidance = null);
+        KnowledgeWordCacheGuidance? WordCacheGuidance = null, KnowledgeWorkbookCacheGuidance? WorkbookCacheGuidance = null);
 
     public sealed record KnowledgeSettingsView(bool OcrEnabled, bool StrictOffline, bool CorporateOffline, string Profile, bool ProfileIsAutomatic,
         string RecommendedProfile, int MemoryBudgetMb, int EmbeddingThreads, int TotalRamMb, bool? OcrAvailable, string? OcrReason, string OcrLanguages);
@@ -173,8 +174,12 @@ namespace PaRuX.Services
             if (e.TryGetProperty("wordCacheGuidance", out JsonElement word) && word.ValueKind == JsonValueKind.Object
                 && NullableStr(word, "code") == "word_rescan_required")
                 wordCacheGuidance = KnowledgeWordCacheGuidance.RescanRequired;
+            KnowledgeWorkbookCacheGuidance? workbookCacheGuidance = null;
+            if (e.TryGetProperty("workbookCacheGuidance", out JsonElement workbook) && workbook.ValueKind == JsonValueKind.Object
+                && NullableStr(workbook, "code") == "workbook_rescan_required")
+                workbookCacheGuidance = KnowledgeWorkbookCacheGuidance.RescanRequired;
             return new KnowledgeFullStatus(state, progress, Int(e, "files"), Int(e, "chunks"), problems, error,
-                archiveCacheGuidance, presentationCacheGuidance, wordCacheGuidance);
+                archiveCacheGuidance, presentationCacheGuidance, wordCacheGuidance, workbookCacheGuidance);
         }
 
         public async Task<KnowledgeSettingsView> GetSettingsAsync(bool probeOcr, CancellationToken ct)

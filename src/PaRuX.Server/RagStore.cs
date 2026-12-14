@@ -28,12 +28,13 @@ public sealed partial class RagStore
         float[]? Embedding,
         string? EmbeddingProviderKey);
 
-    // A raw historical SHA cannot certify the current Word or presentation
+    // A raw historical SHA cannot certify the current Word, workbook or presentation
     // projection. Other formats retain their existing checksum semantics.
     private const string PptxCachePrefix = "pptx-live-slides-v1:";
     private const string DocxCachePrefix = "docx-current-revisions-v1:";
+    private const string XlsxCachePrefix = "xlsx-visible-sheets-v1:";
     private static readonly string ReadableDocumentSql =
-        $"({ReadableDocumentKindSql(".pptx", PptxCachePrefix)} AND {ReadableDocumentKindSql(".docx", DocxCachePrefix)})";
+        $"({ReadableDocumentKindSql(".pptx", PptxCachePrefix)} AND {ReadableDocumentKindSql(".docx", DocxCachePrefix)} AND {ReadableDocumentKindSql(".xlsx", XlsxCachePrefix)})";
 
     private static string ReadableDocumentKindSql(string extension, string prefix) =>
         $"(lower(substr(d.file_path, -5)) <> '{extension}' OR (" +
@@ -1106,6 +1107,7 @@ WHERE s.enabled = 1 AND {ReadableDocumentSql};";
                 "|",
                 PptxCachePrefix,
                 DocxCachePrefix,
+                XlsxCachePrefix,
                 providerKey,
                 chunkCount.ToString(),
                 textBytes.ToString(),
@@ -1145,6 +1147,7 @@ WHERE s.enabled = 1 AND {ReadableDocumentSql};";
         {
             ".pptx" => PptxCachePrefix,
             ".docx" => DocxCachePrefix,
+            ".xlsx" => XlsxCachePrefix,
             _ => string.Empty
         };
         return prefix + Convert.ToHexString(hash);

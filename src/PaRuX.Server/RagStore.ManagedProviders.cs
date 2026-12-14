@@ -588,6 +588,7 @@ WHERE s.enabled = 1 AND {ReadableDocumentSql};";
                 "|",
                 PptxCachePrefix,
                 DocxCachePrefix,
+                XlsxCachePrefix,
                 providerKey,
                 chunkCount.ToString(),
                 textBytes.ToString(),

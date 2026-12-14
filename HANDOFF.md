@@ -1,3 +1,8 @@
+## 2026-12-14 - Exclude hidden workbook sheets from local document search
+
+- Local search omits hidden and very hidden worksheets from standalone XLSX/XLSM structured extraction and classic XLSX retrieval. Visible sheet names and cell coordinates remain exact. Earlier workbook projections remain stored but are ineligible for results until a successful rescan; the owner gets source-specific guidance without private paths. Original files, archive behavior, legacy XLS/XLSB and hidden row or column policy are unchanged.
+- Compiled actual OpenXML and ExcelDataReader extraction with SQLite and synthetic workbook fixtures, including Word regressions: ten passed versus four before the change. Native Office/Windows, live application UI and TestHost remain NOT RUN.
+
 ## 2026-12-14 - Restore the last reviewed GLB transform draft
 
 - The contextual GLB editor can restore settings from the exact last successful preview. It holds only settings, not reviewed output bytes or permission to save. Reset discards recovery even if the user already reverted the controls to identity; a fresh preview is required before saving a new copy. The original model and camera are unchanged.

@@ -87,8 +87,11 @@ public static class DocumentTextExtractor
         using FileStream stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read);
         using IExcelDataReader reader = ExcelReaderFactory.CreateReader(stream);
         var builder = new StringBuilder();
+        bool visibleSheetsOnly = Path.GetExtension(path).Equals(".xlsx", StringComparison.OrdinalIgnoreCase);
         do
         {
+            ct.ThrowIfCancellationRequested();
+            if (visibleSheetsOnly && reader.VisibleState is not (null or "visible")) continue;
             builder.AppendLine("[Sheet: " + reader.Name + "]");
             int rows = 0;
             while (rows++ < 1000 && reader.Read())

@@ -297,11 +297,13 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
         + EmailExtractor.PriorAttachmentName + "', '" + MsgExtractor.PriorAttachmentName + "'";
 
     private const string PriorWordExtractorsSql = "'" + WordExtractor.PriorName + "'";
+    private const string PriorWorkbookExtractorsSql = "'" + OpenXmlSpreadsheetExtractor.PriorName + "'";
 
     private static string? VisibilityRefreshTarget(string? extractor) => extractor switch
     {
         PriorPresentationExtractor => "pptx-visible-slides-v2",
         WordExtractor.PriorName => WordExtractor.CurrentName,
+        OpenXmlSpreadsheetExtractor.PriorName => OpenXmlSpreadsheetExtractor.CurrentName,
         LegacyPptExtractor.PriorName => LegacyPptExtractor.CurrentName,
         PriorEmlExtractor or EmailExtractor.PriorAttachmentName => EmailExtractor.CurrentName,
         PriorMsgExtractor or MsgExtractor.PriorAttachmentName => MsgExtractor.CurrentName,
@@ -311,10 +313,10 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
     private static void EnsureSearchableFilesView(SqliteConnection c)
     {
         // Previous Office and container extractors can include removed revisions
-        // or non-visible slide text. Old rows lack proof of current text.
+        // or non-visible slide and sheet text. Old rows lack proof of current text.
         // Change retrieval eligibility, not stored content or source settings.
         const string sql = "CREATE VIEW kn_searchable_files AS SELECT * FROM kn_files WHERE extractor IS NULL OR extractor NOT IN ("
-            + PriorArchiveExtractorsSql + ", " + PriorPresentationExtractorsSql + ", " + PriorWordExtractorsSql + ")";
+            + PriorArchiveExtractorsSql + ", " + PriorPresentationExtractorsSql + ", " + PriorWordExtractorsSql + ", " + PriorWorkbookExtractorsSql + ")";
         const string currentViewQuery = "SELECT sql FROM sqlite_master WHERE type='view' AND name='kn_searchable_files';";
         string? previous = Scalar(c, currentViewQuery) as string;
         if (string.Equals(previous, sql, StringComparison.Ordinal)) return;
@@ -1003,6 +1005,9 @@ VALUES($f,$o,$t,$h,$pg,$sh,$cr,$sl,$co,$e,$ek,$archive_path); SELECT last_insert
 
     internal bool HasWithheldWordRows(string sourceId) =>
         HasWithheldExtractorRows(sourceId, PriorWordExtractorsSql);
+
+    internal bool HasWithheldWorkbookRows(string sourceId) =>
+        HasWithheldExtractorRows(sourceId, PriorWorkbookExtractorsSql);
 
     private bool HasWithheldExtractorRows(string sourceId, string extractorConstants)
     {

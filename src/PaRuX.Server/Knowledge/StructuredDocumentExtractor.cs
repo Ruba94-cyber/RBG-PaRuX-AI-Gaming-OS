@@ -373,7 +373,9 @@ internal sealed class PresentationExtractor : IDocumentExtractor
 // ------------------------------------------------------------------------------------------------------------------ XLSX (A1 coordinates)
 internal sealed class OpenXmlSpreadsheetExtractor : IDocumentExtractor
 {
-    public string Name => "xlsx";
+    internal const string PriorName = "xlsx";
+    internal const string CurrentName = "xlsx-visible-sheets-v1";
+    public string Name => CurrentName;
     public bool CanHandle(string path) => Path.GetExtension(path).ToLowerInvariant() is ".xlsx" or ".xlsm";
 
     public ExtractedDocument Extract(string path, ExtractionLimits limits, CancellationToken ct)
@@ -391,6 +393,10 @@ internal sealed class OpenXmlSpreadsheetExtractor : IDocumentExtractor
             : Array.Empty<string>();
         foreach (Sheet sheet in workbookRoot.Sheets?.Elements<Sheet>() ?? Enumerable.Empty<Sheet>())
         {
+            ct.ThrowIfCancellationRequested();
+            // The saved state is explicit workbook metadata. Skip a non-visible
+            // or malformed state before opening the corresponding sheet part.
+            if (sheet.State is { } state && state.InnerText != "visible") continue;
             if (workbook.GetPartById(sheet.Id!) is not WorksheetPart part) continue;
             string sheetName = sheet.Name?.Value ?? "Sheet";
             var block = new List<string>();
