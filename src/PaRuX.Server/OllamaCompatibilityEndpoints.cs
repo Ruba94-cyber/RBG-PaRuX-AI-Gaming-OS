@@ -20,7 +20,7 @@ public static class OllamaCompatibilityEndpoints
     private const int MaximumImagesPerMessage = 4;
     private const int MaximumImageBase64Characters = 16 * 1024 * 1024;
     private static readonly IReadOnlyList<string> SupportedSamplingOptions = Array.AsReadOnly(
-        new[] { "temperature", "top_p", "top_k", "seed", "stop", "num_predict", "frequency_penalty", "presence_penalty" });
+        new[] { "temperature", "top_p", "top_k", "min_p", "seed", "stop", "num_predict", "frequency_penalty", "presence_penalty" });
 
     public static void MapOllamaCompatibilityEndpoints(this WebApplication app)
     {
@@ -1030,13 +1030,8 @@ public static class OllamaCompatibilityEndpoints
         }
 
         CopyNumber(options, request, "temperature", "temperature");
-        if (options["top_p"] is JsonNode topPNode)
-        {
-            if (topPNode is not JsonValue topPValue || !topPValue.TryGetValue(out double topP)
-                || !double.IsFinite(topP) || topP is < 0 or > 1)
-                throw new OllamaCompatibilityException("options.top_p must be a finite number from 0 to 1");
-            request["top_p"] = topP;
-        }
+        CopyProbability(options, request, "top_p");
+        CopyProbability(options, request, "min_p");
         // This compatibility route forwards to PaRuX's owned llama-server.
         // Match the existing local chat sampling domain, without coercion.
         if (options["top_k"] is JsonNode topKNode)
@@ -1074,6 +1069,15 @@ public static class OllamaCompatibilityEndpoints
         if (source[sourceName] is not JsonValue value || !value.TryGetValue(out double number) || !double.IsFinite(number))
             throw new OllamaCompatibilityException("options." + sourceName + " must be a finite number");
         destination[destinationName] = number;
+    }
+
+    private static void CopyProbability(JsonObject options, JsonObject request, string name)
+    {
+        if (options[name] is not JsonNode node) return;
+        if (node is not JsonValue value || !value.TryGetValue(out double number)
+            || !double.IsFinite(number) || number is < 0 or > 1)
+            throw new OllamaCompatibilityException("options." + name + " must be a finite number from 0 to 1");
+        request[name] = number;
     }
 
     // Keep these options in the common downstream chat-completions range.

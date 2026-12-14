@@ -55,6 +55,8 @@ public sealed class OllamaSamplingPenaltyTests
         Assert.Contains("frequency_penalty", options);
         Assert.Contains("presence_penalty", options);
         Assert.Contains("top_k", options);
+        Assert.Contains("min_p", options);
+        Assert.DoesNotContain("repeat_penalty", options);
         Assert.DoesNotContain("num_ctx", options);
         Assert.False(capability.GetProperty("chat").GetProperty("keep_alive").GetBoolean());
     }
@@ -180,6 +182,52 @@ public sealed class OllamaSamplingPenaltyTests
         using var request = JsonDocument.Parse(OllamaCompatibilityEndpoints.ToOpenAiRequest(
             Body(options, generate), "local-model", generate));
         Assert.False(request.RootElement.TryGetProperty("top_p", out _));
+    }
+
+    [Theory]
+    [InlineData(false, 0.0)]
+    [InlineData(true, 0.0)]
+    [InlineData(false, 1.0)]
+    [InlineData(true, 1.0)]
+    [InlineData(false, 0.15)]
+    [InlineData(true, 0.85)]
+    public void Native_min_p_preserves_explicit_values_without_replacing_top_p(bool generate, double minP)
+    {
+        string body = Body(JsonSerializer.Serialize(new { min_p = minP, top_p = 0.6 }), generate);
+        using var request = JsonDocument.Parse(OllamaCompatibilityEndpoints.ToOpenAiRequest(body, "local-model", generate));
+        Assert.Equal(minP, request.RootElement.GetProperty("min_p").GetDouble());
+        Assert.Equal(0.6, request.RootElement.GetProperty("top_p").GetDouble());
+    }
+
+    [Theory]
+    [InlineData(false, "-0.01")]
+    [InlineData(true, "-0.01")]
+    [InlineData(false, "1.01")]
+    [InlineData(true, "1.01")]
+    [InlineData(false, "1e300")]
+    [InlineData(true, "1e400")]
+    [InlineData(false, "\"0.4\"")]
+    [InlineData(true, "false")]
+    [InlineData(false, "[]")]
+    [InlineData(true, "{}")]
+    public void Invalid_native_min_p_is_refused_without_coercion(bool generate, string minP)
+    {
+        string body = Body($$"""{"min_p":{{minP}}}""", generate);
+        var error = Assert.ThrowsAny<Exception>(() =>
+            OllamaCompatibilityEndpoints.ToOpenAiRequest(body, "local-model", generate));
+        Assert.Equal("options.min_p must be a finite number from 0 to 1", error.Message);
+    }
+
+    [Theory]
+    [InlineData(false, "{}")]
+    [InlineData(true, "{}")]
+    [InlineData(false, """{"min_p":null}""")]
+    [InlineData(true, """{"min_p":null}""")]
+    public void Missing_or_null_min_p_keeps_managed_provider_default(bool generate, string options)
+    {
+        using var request = JsonDocument.Parse(OllamaCompatibilityEndpoints.ToOpenAiRequest(
+            Body(options, generate), "local-model", generate));
+        Assert.False(request.RootElement.TryGetProperty("min_p", out _));
     }
 
     private static string Body(string options, bool generate) => generate

@@ -1070,6 +1070,50 @@ public sealed class OllamaCompatibilityIntegrationTests : IClassFixture<ApiSecur
     }
 
     [Theory]
+    [InlineData("/api/chat", 0.0)]
+    [InlineData("/api/chat", 0.21)]
+    [InlineData("/api/generate", 1.0)]
+    [InlineData("/api/generate", 0.43)]
+    public async Task Native_stream_keeps_the_explicit_min_p_in_the_provider_request(string route, double minP)
+    {
+        const string sse = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+        using var provider = new RecordingProviderHandler(sse, "text/event-stream");
+        using var providerHttp = new HttpClient(provider);
+        using var appFactory = CreateConfiguredFactory(new FakeRoleRouter { Succeed = true }, providerHttp);
+        using HttpClient client = CreateAuthenticatedClient(appFactory);
+        string content = route == "/api/chat" ? ChatMsg : "\"prompt\":\"test\"";
+        string body = $$"""{"model":"parux-main",{{content}},"stream":true,"options":{{JsonSerializer.Serialize(new { min_p = minP })}} }""";
+
+        using HttpResponseMessage response = await client.PostAsync(route, JsonBody(body));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("application/x-ndjson", response.Content.Headers.ContentType?.MediaType);
+        string[] lines = (await response.Content.ReadAsStringAsync()).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        using JsonDocument terminal = JsonDocument.Parse(lines[^1]);
+        Assert.True(terminal.RootElement.GetProperty("done").GetBoolean());
+        using JsonDocument forwarded = JsonDocument.Parse(Assert.IsType<string>(provider.LastRequestBody));
+        Assert.Equal(minP, forwarded.RootElement.GetProperty("min_p").GetDouble());
+        Assert.True(forwarded.RootElement.GetProperty("stream").GetBoolean());
+    }
+
+    [Theory]
+    [InlineData("/api/chat", "-0.01")]
+    [InlineData("/api/generate", "1.01")]
+    public async Task Invalid_streamed_min_p_returns_a_typed_400_before_provider_dispatch(string route, string minP)
+    {
+        string content = route == "/api/chat" ? ChatMsg : "\"prompt\":\"test\"";
+        string body = $$"""{"model":"parux-main",{{content}},"stream":true,"options":{"min_p":{{minP}} } }""";
+        int callsBefore = _rejected.ProviderCalls;
+        using HttpResponseMessage response = await _rejected.PostAsync(route, body);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        using JsonDocument reply = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal("options.min_p must be a finite number from 0 to 1", reply.RootElement.GetProperty("error").GetString());
+        Assert.Equal(1, reply.RootElement.GetProperty("parux_ollama_compatibility").GetInt32());
+        Assert.Equal(callsBefore, _rejected.ProviderCalls);
+    }
+
+    [Theory]
     [InlineData("{\"model\":\"parux-main\"," + ChatMsg + ",\"options\":{\"temperature\":0.1,\"top_p\":0.5,\"seed\":7,\"num_predict\":33,\"stop\":[\"END\"]}}", "\"temperature\":0.1", "\"stop\":[\"END\"]")]
     [InlineData("{\"model\":\"parux-main\"," + ChatMsg + ",\"format\":\"json\"}", "response_format", "json_object")]
     [InlineData("{\"model\":\"parux-main\"," + ChatMsg + ",\"think\":false}", "enable_thinking", "false")]

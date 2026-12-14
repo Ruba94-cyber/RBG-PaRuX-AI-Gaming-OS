@@ -1,3 +1,8 @@
+## 2026-12-14 - Preserve explicit Ollama min-p sampling
+
+- BIC-05: Chat and Generate advertise and forward explicit finite min-p in the inclusive 0 to 1 interval. Invalid values return 400 before dispatch; null and omission retain the managed runtime default. Top-p stays independent, and unsupported options and ownership are unchanged.
+- Compiled endpoint, production local API streaming and routing, with inert ownership/provider and Linux Kestrel HTTP: 172 passed (76 direct and 96 HTTP) versus 109 of 172 against the exact prior endpoint. Full production app fixture, live SDK, model inference, runtime launch and native Windows remain NOT RUN.
+
 ## 2026-12-14 - Keep contextual comic insertion recoverable
 
 - Before saving a contextual insertion, the existing locked checkpoint now requires exactly one predecessor with that message ID. Ambiguous legacy history is refused before persistence; a uniquely bound insertion preserves recoverable previous text. Ordinary natural-language insertions were already covered and remain unchanged.
