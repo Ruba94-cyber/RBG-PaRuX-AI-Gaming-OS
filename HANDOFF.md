@@ -1,3 +1,8 @@
+## 2026-12-14 - Validate and redact the read-only raw controller inventory
+
+- Controller acceptance tool only: bound and validate native list and metadata lengths before reading; unstable devices leave an incomplete result while healthy siblings remain. The report retains model VID/PID and usage without an interface path or native exception text.
+- The exact embedded C# with recording RawInput responses and PowerShell parsing passed 17 checks versus zero of 17 on the baseline. No real Win32, WGI, XInput, Playnite, controllers or games were exercised.
+
 ## 2026-12-14 - Disable Windows Core ONNX telemetry before RAG sessions
 
 - BIC-08 privacy: request the official ONNX Runtime environment opt-out lazily once, before Core opens embedding or reranking sessions on Windows. The same guard protects pack activation and cold startup. If opt-out fails the affected engine cannot start; existing fallback and previous selection remain. WinML and unrelated startup are unchanged. This is not OS network isolation or attribution of the blocked validation suite.

@@ -18,23 +18,86 @@ public static class CtlProbe {
       sb.AppendLine("  slot "+i+": CONNECTED type="+c.Type+" subtype="+c.SubType+" flags=0x"+c.Flags.ToString("X")+" packet="+s.Packet+" buttons=0x"+s.Pad.Buttons.ToString("X4")+" LT="+s.Pad.LT+" RT="+s.Pad.RT+" L=("+s.Pad.LX+","+s.Pad.LY+") R=("+s.Pad.RX+","+s.Pad.RY+")");}
     return sb.ToString();}
   [StructLayout(LayoutKind.Sequential)] struct RIDL{public IntPtr h;public uint t;}
-  [StructLayout(LayoutKind.Sequential)] struct RIDI_HID{public uint Vid,Pid,Ver;public ushort UsagePage,Usage;}
   [DllImport("user32.dll")] static extern uint GetRawInputDeviceList([In,Out]RIDL[] l, ref uint n, uint sz);
-  [DllImport("user32.dll",EntryPoint="GetRawInputDeviceInfoW")] static extern uint GetRawInputDeviceInfoW(IntPtr h,uint cmd,IntPtr data,ref uint sz);
-  public static List<string> Raw(){var res=new List<string>();uint n=0;uint sz=(uint)Marshal.SizeOf(typeof(RIDL));
-    GetRawInputDeviceList(null,ref n,sz);var l=new RIDL[n];GetRawInputDeviceList(l,ref n,sz);
-    foreach(var d in l){ if(d.t!=2)continue; uint len=0; GetRawInputDeviceInfoW(d.h,0x20000007,IntPtr.Zero,ref len);
-      IntPtr b=Marshal.AllocHGlobal((int)len*2+2); GetRawInputDeviceInfoW(d.h,0x20000007,b,ref len); string name=Marshal.PtrToStringUni(b); Marshal.FreeHGlobal(b);
-      uint isz=(uint)Marshal.SizeOf(typeof(RIDI_HID))+8; IntPtr p=Marshal.AllocHGlobal(32); uint sz2=32;
-      // RID_DEVICE_INFO: cbSize, dwType, union
-      Marshal.WriteInt32(p,0,32); GetRawInputDeviceInfoW(d.h,0x2000000b,p,ref sz2);
-      uint vid=(uint)Marshal.ReadInt32(p,8),pid=(uint)Marshal.ReadInt32(p,12);ushort up=(ushort)Marshal.ReadInt16(p,20),us=(ushort)Marshal.ReadInt16(p,22);Marshal.FreeHGlobal(p);
-      if(up==1&&(us==4||us==5)||up==0xFF00||up==1&&us==8||name.Contains("IG_")) res.Add("  VID_"+vid.ToString("X4")+" PID_"+pid.ToString("X4")+" usagePage=0x"+up.ToString("X")+" usage=0x"+us.ToString("X")+" "+name);}
-    return res;}
+  [DllImport("user32.dll",EntryPoint="GetRawInputDeviceInfoW",ExactSpelling=true)] static extern uint GetRawInputDeviceInfoW(IntPtr h,uint cmd,IntPtr data,ref uint sz);
+
+  const uint Hid = 2, DeviceName = 0x20000007, DeviceInfo = 0x2000000b;
+  const uint MaxDevices = 1024, MaxNameCharacters = 4096, InfoBytes = 32;
+  const uint NativeError = uint.MaxValue;
+
+  public static List<string> Raw() {
+    var result = new List<string>();
+    uint count = 0, stride = (uint)Marshal.SizeOf(typeof(RIDL));
+    if (GetRawInputDeviceList(null, ref count, stride) != 0 || count > MaxDevices) {
+      result.Add("  RawInput inventory NOT RUN (unavailable or over limit)."); return result;
+    }
+    if (count == 0) return result;
+    var devices = new RIDL[count];
+    uint written = GetRawInputDeviceList(devices, ref count, stride);
+    if (written == NativeError || written > devices.Length) {
+      result.Add("  RawInput inventory NOT RUN (device list changed or unavailable)."); return result;
+    }
+    bool incomplete = false;
+    var handles = new HashSet<IntPtr>();
+    for (int i = 0; i < written; i++) {
+      var device = devices[i];
+      if (device.t != Hid) continue;
+      if (device.h == IntPtr.Zero || !handles.Add(device.h)) { incomplete = true; continue; }
+
+      IntPtr info = Marshal.AllocHGlobal((int)InfoBytes);
+      try {
+        Marshal.WriteInt32(info, (int)InfoBytes);
+        uint infoCapacity = InfoBytes;
+        uint infoWritten = GetRawInputDeviceInfoW(device.h, DeviceInfo, info, ref infoCapacity);
+        // All fields through the HID usage must be present in RID_DEVICE_INFO.
+        if (infoWritten < 24 || infoWritten > InfoBytes || Marshal.ReadInt32(info, 4) != Hid) {
+          incomplete = true; continue;
+        }
+
+        uint vid = (uint)Marshal.ReadInt32(info, 8), pid = (uint)Marshal.ReadInt32(info, 12);
+        ushort up = (ushort)Marshal.ReadInt16(info, 20), us = (ushort)Marshal.ReadInt16(info, 22);
+        bool gamepadUsage = up == 1 && (us == 4 || us == 5 || us == 8) || up == 0xFF00;
+        if (!gamepadUsage) {
+          // A path is only needed to recognize otherwise-unclassified XInput interfaces.
+          // It may contain a device identifier, and is never part of the shared report.
+          uint nameCapacity = 0;
+          if (GetRawInputDeviceInfoW(device.h, DeviceName, IntPtr.Zero, ref nameCapacity) != 0
+            || nameCapacity == 0 || nameCapacity > MaxNameCharacters) {
+            incomplete = true; continue;
+          }
+          var utf16 = new char[nameCapacity];
+          IntPtr name = Marshal.AllocHGlobal(checked(utf16.Length * 2));
+          try {
+            // RIDI_DEVICENAME takes character capacity. Inspect only this
+            // initialized buffer rather than trusting a returned length as an offset.
+            Marshal.Copy(utf16, 0, name, utf16.Length);
+            uint characters = nameCapacity;
+            uint nameWritten = GetRawInputDeviceInfoW(device.h, DeviceName, name, ref characters);
+            if (nameWritten == 0 || nameWritten > nameCapacity * 2 || characters > nameCapacity) {
+              incomplete = true; continue;
+            }
+            Marshal.Copy(name, utf16, 0, utf16.Length);
+            int length = Array.IndexOf(utf16, '\0');
+            if (length <= 0 || (nameWritten != length && nameWritten != length + 1
+              && nameWritten != length * 2 && nameWritten != (length + 1) * 2)) {
+              incomplete = true; continue;
+            }
+            if (new string(utf16, 0, length).IndexOf("IG_", StringComparison.OrdinalIgnoreCase) < 0) continue;
+          } finally { Marshal.FreeHGlobal(name); }
+        }
+        result.Add("  VID_"+vid.ToString("X4")+" PID_"+pid.ToString("X4")
+          +" usagePage=0x"+up.ToString("X")+" usage=0x"+us.ToString("X"));
+      } finally { Marshal.FreeHGlobal(info); }
+    }
+    if (incomplete) result.Add("  RawInput inventory INCOMPLETE (one or more device readings unavailable).");
+    return result;
+  }
 }
 '@
-"== XInput slots (xinput1_4, read-only GetState) =="; [CtlProbe]::XInput()
-"== Raw HID devices: gamepad/joystick usages and XInput-interface (IG_) nodes =="; [CtlProbe]::Raw()
+"== XInput slots (xinput1_4, read-only GetState) =="
+try { [CtlProbe]::XInput() } catch { "  XInput inventory NOT RUN (native reader unavailable)." }
+"== Raw HID devices: gamepad/joystick usages and XInput-interface (IG_) nodes =="
+try { [CtlProbe]::Raw() } catch { "  RawInput inventory NOT RUN (native reader unavailable)." }
 "== Windows.Gaming.Input =="
 try {
  [void][Windows.Gaming.Input.Gamepad,Windows.Gaming.Input,ContentType=WindowsRuntime]
@@ -42,4 +105,4 @@ try {
  $g=[Windows.Gaming.Input.Gamepad]::Gamepads; "  Gamepad class (XInput-style) count: $($g.Count)"
  $r=[Windows.Gaming.Input.RawGameController]::RawGameControllers; "  RawGameController count: $($r.Count)"
  foreach($c in $r){ "  - '$($c.DisplayName)' HardwareVID=0x{0:X4} PID=0x{1:X4} buttons=$($c.ButtonCount) axes=$($c.AxisCount) switches=$($c.SwitchCount) wireless=$($c.IsWireless) haptics=$($c.ForceFeedbackMotors.Count)" -f $c.HardwareVendorId,$c.HardwareProductId }
-} catch { "  WGI unavailable from this host: $($_.Exception.Message)" }
+} catch { "  WGI inventory NOT RUN (native reader unavailable)." }
