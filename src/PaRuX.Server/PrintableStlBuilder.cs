@@ -9,7 +9,7 @@ internal sealed record PrintablePart(string Op, string Shape, double X, double Y
 
 /// <summary>A closed mesh ready for a slicer, with the facts the owner needs before printing it.</summary>
 internal sealed record PrintableMesh(byte[] Stl, double WidthMm, double DepthMm, double HeightMm, double VolumeCm3,
-    int Triangles, bool NeedsSupports, double VolumeMm3, Vector2 WorldCenter);
+    int Triangles, bool NeedsSupports, double VolumeMm3, Vector2 WorldCenter, float UnscaledHeightMm);
 
 /// <summary>
 /// Turns a list of solids into one watertight STL: "add" parts are united, "cut" parts removed, everything below the bed
@@ -263,6 +263,9 @@ internal static class PrintableStlBuilder
         }
         var shift = new Vector3((min.X + max.X) / 2, (min.Y + max.Y) / 2, min.Z);
         Vector3 size = max - min;
+        // This is the same bed-shifted float extent as the STL at Z scale
+        // one, before either display rounding or the current output scaling.
+        float unscaledHeight = size.Z;
         size.Z *= heightScale;
         if (heightScale != 1 && size.Z > MaximumSizeMm)
             return (null, "the revised object would be taller than 200 mm");
@@ -308,7 +311,8 @@ internal static class PrintableStlBuilder
         byte[] stl = output.ToArray();
         ct.ThrowIfCancellationRequested();
         return (new PrintableMesh(stl, Math.Round(size.X, 1), Math.Round(size.Y, 1), Math.Round(size.Z, 1),
-            Math.Round(volumeMm3 / 1000, 1), kept.Count, overhang > 100, volumeMm3, new Vector2(shift.X, shift.Y)), null);
+            Math.Round(volumeMm3 / 1000, 1), kept.Count, overhang > 100, volumeMm3, new Vector2(shift.X, shift.Y),
+            unscaledHeight), null);
     }
 
     // The grid gives hundreds of thousands of triangles, mostly on flat faces. Edges are collapsed while the surface moves

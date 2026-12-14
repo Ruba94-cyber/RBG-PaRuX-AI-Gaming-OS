@@ -1,3 +1,8 @@
+## 2026-12-14 - Make small opposite STL height edits reversible
+
+- Deterministic millimetre-relative height edits now compare against the exact unscaled bed-shifted geometry, so tiny binary32 rounding cannot make an equal reversal appear to compress the original. A real reduction below the original still refuses, and the source receipt remains required. The positive and negative changes preserve the original recipe and exact STL bytes, including the drilled bore.
+- The new synthetic cable clip and drilled stand round trips passed two of two versus zero before the change. Four additional existing shorter-height tests passed using actual geometry and receipt code. Native Windows, preview, slicer, printing and physical fit remain NOT RUN.
+
 ## 2026-12-14 - Preserve exact Unicode keys in game controller profiles
 
 - The common game-profile key gate refuses lone UTF-16 surrogates before saving. Previously serialization could replace a malformed key and overwrite a distinct admitted profile after reopening. Valid supplementary characters and explicit replacement characters retain their existing exact identities.

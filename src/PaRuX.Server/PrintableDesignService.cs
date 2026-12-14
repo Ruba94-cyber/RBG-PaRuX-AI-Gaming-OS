@@ -236,9 +236,22 @@ public sealed class PrintableDesignService
                 requestedHeight = previousExtent + delta;
                 if (previousExtent <= 0 || requestedHeight <= 0 || requestedHeight > PrintableStlBuilder.MaximumSizeMm)
                     return Fail("not_printable", "The requested height exceeds the supported geometry bounds. The original was not changed.");
-                scale = recipe.HeightScale * requestedHeight / previousExtent;
-                if (scale < 1)
+                double baseExtent = current!.UnscaledHeightMm;
+                if (!double.IsFinite(baseExtent) || baseExtent <= 0)
+                    return Fail("not_printable", "The earlier geometry did not pass revalidation.");
+
+                // The prior output rounded both the scale and scaled Z to
+                // binary32. Undoing an equal millimetre change can land just
+                // above or below the true floor. Snap only floating-point
+                // noise (far less than the minimum 0.01 mm edit) to identity.
+                float prior = (float)previousExtent;
+                double roundoff = 2d * (MathF.BitIncrement(prior) - prior);
+                if (Math.Abs(requestedHeight - baseExtent) <= roundoff)
+                    scale = 1;
+                else if (requestedHeight < baseExtent)
                     return Fail("not_printable", "The requested height would compress the original geometry. The STL was not changed.");
+                else
+                    scale = requestedHeight / baseExtent;
             }
             else if (exact)
             {
