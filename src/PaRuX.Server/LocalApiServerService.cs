@@ -262,41 +262,82 @@ public sealed class LocalApiServerService
     /// <summary>Rewrites a chat.completion payload into the text_completion shape. If the upstream
     /// body is not the expected shape it is surfaced as an upstream failure rather than returned as
     /// a malformed completion the caller would have to guess about.</summary>
-    private static LocalApiCompletionResult TranslateChatToLegacy(string chatBody)
+    internal static LocalApiCompletionResult TranslateChatToLegacy(string chatBody)
     {
-        JsonNode? parsed;
-        try { parsed = JsonNode.Parse(chatBody); }
-        catch (JsonException)
+        try
+        {
+            using JsonDocument parsed = JsonDocument.Parse(chatBody);
+            JsonElement chat = parsed.RootElement;
+            if (chat.ValueKind != JsonValueKind.Object || !TryExactLegacyMember(chat, "choices", out var chatChoices)
+                || chatChoices.ValueKind != JsonValueKind.Array || chatChoices.GetArrayLength() == 0
+                || !TryExactLegacyMember(chat, "error", out var error) || !MissingOrNull(error))
+                return InvalidLegacyCompletion();
+
+            var choices = new JsonArray();
+            var indices = new HashSet<int>();
+            foreach (JsonElement choice in chatChoices.EnumerateArray())
+            {
+                if (choice.ValueKind != JsonValueKind.Object || !TryExactLegacyMember(choice, "message", out var message)
+                    || message.ValueKind != JsonValueKind.Object || !TryExactLegacyMember(message, "content", out var content)
+                    || content.ValueKind != JsonValueKind.String
+                    || !TryExactLegacyMember(message, "role", out var role)
+                    || (!MissingOrNull(role) && (role.ValueKind != JsonValueKind.String || role.GetString() != "assistant"))
+                    || !TryExactLegacyMember(choice, "index", out var index)
+                    || !TryExactLegacyMember(choice, "finish_reason", out var finish)
+                    || (!MissingOrNull(finish) && finish.ValueKind != JsonValueKind.String))
+                    return InvalidLegacyCompletion();
+
+                int ordinal = choices.Count;
+                if (!MissingOrNull(index) && (index.ValueKind != JsonValueKind.Number
+                    || !index.TryGetInt32(out ordinal) || ordinal < 0))
+                    return InvalidLegacyCompletion();
+                if (!indices.Add(ordinal)) return InvalidLegacyCompletion();
+                choices.Add(new JsonObject
+                {
+                    ["index"] = ordinal,
+                    ["text"] = content.GetString(),
+                    ["logprobs"] = null,
+                    ["finish_reason"] = MissingOrNull(finish) ? null : finish.GetString()
+                });
+            }
+
+            var legacy = new JsonObject
+            {
+                ["id"] = Keep("id") ?? ("cmpl-" + Guid.NewGuid().ToString("N")),
+                ["object"] = "text_completion",
+                ["created"] = Keep("created") ?? (JsonNode)0,
+                ["model"] = Keep("model"),
+                ["choices"] = choices
+            };
+            if (Keep("usage") is JsonNode usage) legacy["usage"] = usage;
+            return LocalApiCompletionResult.Ok(legacy.ToJsonString());
+
+            JsonNode? Keep(string name) => chat.TryGetProperty(name, out var value) && !MissingOrNull(value)
+                ? JsonNode.Parse(value.GetRawText()) : null;
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or ArgumentException)
         {
             return LocalApiCompletionResult.UpstreamFailure("The local model returned an unparseable response.");
         }
-        if (parsed is not JsonObject chat || chat["choices"] is not JsonArray chatChoices)
-            return LocalApiCompletionResult.UpstreamFailure("The local model returned an unexpected completion shape.");
 
-        var choices = new JsonArray();
-        for (int index = 0; index < chatChoices.Count; index++)
+        static bool MissingOrNull(JsonElement value) =>
+            value.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null;
+    }
+
+    private static LocalApiCompletionResult InvalidLegacyCompletion() =>
+        LocalApiCompletionResult.UpstreamFailure("The local model returned an unexpected text completion shape.");
+
+    private static bool TryExactLegacyMember(JsonElement element, string name, out JsonElement value)
+    {
+        value = default;
+        foreach (JsonProperty property in element.EnumerateObject())
         {
-            JsonNode? choice = chatChoices[index];
-            string text = choice?["message"]?["content"]?.GetValue<string>() ?? string.Empty;
-            choices.Add(new JsonObject
-            {
-                ["index"] = choice?["index"]?.DeepClone() ?? index,
-                ["text"] = text,
-                ["logprobs"] = null,
-                ["finish_reason"] = choice?["finish_reason"]?.DeepClone()
-            });
+            if (!string.Equals(property.Name, name, StringComparison.OrdinalIgnoreCase)) continue;
+            if (value.ValueKind != JsonValueKind.Undefined || !property.NameEquals(name)) return false;
+            value = property.Value;
         }
 
-        var legacy = new JsonObject
-        {
-            ["id"] = chat["id"]?.DeepClone() ?? "cmpl-" + Guid.NewGuid().ToString("N"),
-            ["object"] = "text_completion",
-            ["created"] = chat["created"]?.DeepClone() ?? 0,
-            ["model"] = chat["model"]?.DeepClone(),
-            ["choices"] = choices
-        };
-        if (chat["usage"] is JsonNode usage) legacy["usage"] = usage.DeepClone();
-        return LocalApiCompletionResult.Ok(legacy.ToJsonString());
+        return true;
     }
 
     /// <summary>

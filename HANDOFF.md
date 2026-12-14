@@ -1,3 +1,9 @@
+## 2026-12-14 — Buffered local completion choice validation
+
+- Local provider interoperability (BIC-05 adjacent) — The existing authenticated /v1/completions route calls CompleteLegacyAsync and translates the successful buffered Chat result. Its translator now requires at least one unambiguous assistant string choice, validates optional choice identity/finish shape, rejects repeated resolved ordinals and maps malformed provider payloads to a fixed JSON 502 for the full response. Explicit empty text, compatible omitted role/index, actual multiple options, compatible metadata and passthrough usage are unchanged. No request/stream route, runtime, dispatch or authorization changes. Source-linked actual translator/response record xUnit: 20/20, exact parent 4/20 using only an accessibility adjustment in the harness; 2 C# sources parse. No network, provider, model, SDK or native Windows run.
+
+- Managed Gallery, adapter and active-plan regression cohort on the exact shared code snapshot: 54 passed, 0 failed, 0 skipped. Native Windows and real SDK/provider validation remain NOT RUN; BIC-05 remains PARTIAL.
+
 ## 2026-12-14 — Gallery preview admission
 
 
