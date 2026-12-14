@@ -3,7 +3,7 @@ using DocumentFormat.OpenXml;
 
 namespace PaRuX.Server.Knowledge;
 
-/// <summary>Read the current Word projection, not the contents of removed or moved-away revisions.</summary>
+/// <summary>Read the current Word projection, without removed revisions or directly hidden text runs.</summary>
 internal static class WordCurrentText
 {
     internal static string Read(OpenXmlElement root, CancellationToken ct)
@@ -17,7 +17,7 @@ internal static class WordCurrentText
     internal static IEnumerable<OpenXmlElement> CurrentSubtree(OpenXmlElement root, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        if (Removed(root)) yield break;
+        if (Excluded(root)) yield break;
         yield return root;
         if (!root.HasChildren) yield break;
 
@@ -37,7 +37,7 @@ internal static class WordCurrentText
                     continue;
                 }
                 OpenXmlElement node = children.Current;
-                if (Removed(node)) continue;
+                if (Excluded(node)) continue;
                 yield return node;
                 if (node.HasChildren) branches.Push(node.ChildElements.GetEnumerator());
             }
@@ -48,8 +48,33 @@ internal static class WordCurrentText
         }
     }
 
-    private static bool Removed(OpenXmlElement node) =>
-        (node.NamespaceUri is "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
-            or "http://purl.oclc.org/ooxml/wordprocessingml/main")
-        && (node.LocalName is "del" or "delText" or "delInstrText" or "moveFrom");
+    private static bool Excluded(OpenXmlElement node) => IsWordNamespace(node.NamespaceUri)
+        && (node.LocalName is "del" or "delText" or "delInstrText" or "moveFrom"
+            || (node.LocalName == "r" && HasDirectHiddenText(node)));
+
+    private static bool HasDirectHiddenText(OpenXmlElement run)
+    {
+        // Only direct run formatting authorizes omission. Historical rPrChange
+        // entries, web-only flags and style inheritance are not expanded here.
+        foreach (OpenXmlElement properties in run.ChildElements)
+        {
+            if (properties.LocalName != "rPr" || !IsWordNamespace(properties.NamespaceUri)) continue;
+            foreach (OpenXmlElement flag in properties.ChildElements)
+            {
+                if (flag.LocalName != "vanish" || !IsWordNamespace(flag.NamespaceUri)) continue;
+                var values = flag.GetAttributes()
+                    .Where(attribute => attribute.LocalName == "val" && IsWordNamespace(attribute.NamespaceUri))
+                    .Take(2).ToArray();
+                // Absence means on; malformed/multiple declarations are not
+                // proof of visibility. A single explicit false remains visible.
+                if (values.Length != 1 || values[0].Value?.Trim() is not ("0" or "false" or "off"))
+                    return true;
+            }
+        }
+        return false;
+    }
+
+    private static bool IsWordNamespace(string? namespaceUri) => namespaceUri is
+        "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+        or "http://purl.oclc.org/ooxml/wordprocessingml/main";
 }

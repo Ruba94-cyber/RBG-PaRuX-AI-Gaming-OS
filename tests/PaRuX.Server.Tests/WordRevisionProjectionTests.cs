@@ -34,10 +34,17 @@ public sealed class WordRevisionProjectionTests : IDisposable
         Assert.DoesNotContain("deletedword", text);
         Assert.DoesNotContain("movedaway", text);
         Assert.DoesNotContain("tabledeleted", text);
+        Assert.DoesNotContain("explicitlyhidden", text);
+        Assert.DoesNotContain("unknowntoggle", text);
+        Assert.DoesNotContain("visibleinpastonly", text);
+        Assert.Contains("visiblefalse", text);
+        Assert.Contains("visibleafterpropertychange", text);
     }
 
-    [Fact]
-    public async Task Structured_word_cache_withholds_old_revisions_until_explicit_successful_rescan()
+    [Theory]
+    [InlineData("docx")]
+    [InlineData("docx-current-revisions-v1")]
+    public async Task Structured_word_cache_withholds_old_revisions_until_explicit_successful_rescan(string earlierExtractor)
     {
         string sourceFolder = Directory.CreateDirectory(Path.Combine(_root, "source")).FullName;
         string path = Path.Combine(sourceFolder, "sample.DOCX");
@@ -57,10 +64,13 @@ public sealed class WordRevisionProjectionTests : IDisposable
             command.CommandText = """
                 DROP VIEW kn_searchable_files;
                 CREATE VIEW kn_searchable_files AS SELECT * FROM kn_files;
-                UPDATE kn_files SET extractor='docx' WHERE id=$id;
-                UPDATE kn_chunks SET text='deletedword movedaway currentbody' WHERE file_id=$id;
+                UPDATE kn_files SET extractor=$extractor WHERE id=$id;
+                UPDATE kn_chunks SET text='deletedword movedaway explicitlyhidden currentbody' WHERE file_id=$id;
+                INSERT INTO kn_fts(kn_fts) VALUES('rebuild');
+                INSERT INTO kn_tri(kn_tri) VALUES('rebuild');
                 """;
             command.Parameters.AddWithValue("$id", oldId);
+            command.Parameters.AddWithValue("$extractor", earlierExtractor);
             command.ExecuteNonQuery();
         }
 
@@ -75,7 +85,7 @@ public sealed class WordRevisionProjectionTests : IDisposable
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
                 upgraded.IndexFolderAsync("fixture", sourceFolder, ct: cancelled.Token));
         }
-        Assert.Equal("docx", Select(db, "SELECT extractor FROM kn_files WHERE id=$id;", oldId));
+        Assert.Equal(earlierExtractor, Select(db, "SELECT extractor FROM kn_files WHERE id=$id;", oldId));
         Assert.Contains("deletedword", Assert.IsType<string>(Select(db, "SELECT text FROM kn_chunks WHERE file_id=$id;", oldId)));
 
         using (var constrained = new KnowledgeIndex(dbPath, new KnowledgeIndexOptions
@@ -83,21 +93,24 @@ public sealed class WordRevisionProjectionTests : IDisposable
         {
             Assert.Equal(1, (await constrained.IndexFolderAsync("fixture", sourceFolder)).Failed);
             Assert.Empty(constrained.GetPassages(oldId));
-            Assert.Equal("docx", Select(db, "SELECT extractor FROM kn_files WHERE id=$id;", oldId));
+            Assert.Equal(earlierExtractor, Select(db, "SELECT extractor FROM kn_files WHERE id=$id;", oldId));
         }
 
         Assert.Equal(1, (await upgraded.IndexFolderAsync("fixture", sourceFolder)).Indexed);
         var refreshed = Assert.Single(upgraded.FindFiles("sample.DOCX", ["fixture"]));
         Assert.Equal(path, refreshed.Path);
-        Assert.Equal("docx-current-revisions-v1", Select(db, "SELECT extractor FROM kn_files WHERE id=$id;", refreshed.Id));
+        Assert.Equal("docx-directly-visible-runs-v2", Select(db, "SELECT extractor FROM kn_files WHERE id=$id;", refreshed.Id));
         Assert.Empty(upgraded.Search("deletedword", KnowledgeSearchMode.Exact, sourceIds: ["fixture"]));
+        Assert.Empty(upgraded.Search("explicitlyhidden", KnowledgeSearchMode.Exact, sourceIds: ["fixture"]));
         Assert.Contains(upgraded.GetPassages(refreshed.Id),
             p => p.Position.Heading == "Current heading" && p.Text.Contains("movedhere", StringComparison.Ordinal));
         Assert.Equal(source, File.ReadAllBytes(path));
     }
 
-    [Fact]
-    public async Task Classic_word_cache_excludes_old_revisions_from_retrieval_and_evaluation_until_rescan()
+    [Theory]
+    [InlineData("")]
+    [InlineData("docx-current-revisions-v1:")]
+    public async Task Classic_word_cache_excludes_old_revisions_from_retrieval_and_evaluation_until_rescan(string earlierPrefix)
     {
         string source = Directory.CreateDirectory(Path.Combine(_root, "source")).FullName;
         string folder = Path.Combine(_root, "cache");
@@ -116,10 +129,10 @@ public sealed class WordRevisionProjectionTests : IDisposable
         {
             command.CommandText = """
                 UPDATE rag_documents SET checksum=$hash WHERE file_path=$path;
-                UPDATE rag_chunks SET content='deletedword movedaway currentbody' WHERE document_id=
+                UPDATE rag_chunks SET content='deletedword movedaway explicitlyhidden currentbody' WHERE document_id=
                     (SELECT id FROM rag_documents WHERE file_path=$path);
                 """;
-            command.Parameters.AddWithValue("$hash", originalHash);
+            command.Parameters.AddWithValue("$hash", earlierPrefix + originalHash);
             command.Parameters.AddWithValue("$path", path);
             command.ExecuteNonQuery();
         }
@@ -129,11 +142,12 @@ public sealed class WordRevisionProjectionTests : IDisposable
         Assert.DoesNotContain(upgraded.GetEvaluationCorpus().Chunks, chunk => chunk.FilePath == path);
         Assert.DoesNotContain(upgraded.GetEvaluationDocuments(), document => document.FilePath == path);
         Assert.Contains(upgraded.Retrieve("orchardneighbor"), hit => hit.FilePath == neighbor);
-        Assert.Equal(originalHash, Select(db, "SELECT checksum FROM rag_documents WHERE file_path=$id;", path));
+        Assert.Equal(earlierPrefix + originalHash, Select(db, "SELECT checksum FROM rag_documents WHERE file_path=$id;", path));
         await upgraded.IndexSourceAsync(sourceId, source, null, default);
-        Assert.Equal("docx-current-revisions-v1:" + originalHash,
+        Assert.Equal("docx-directly-visible-runs-v2:" + originalHash,
             Select(db, "SELECT checksum FROM rag_documents WHERE file_path=$id;", path));
         Assert.Empty(upgraded.Retrieve("deletedword"));
+        Assert.Empty(upgraded.Retrieve("explicitlyhidden"));
         Assert.Contains(upgraded.Retrieve("movedhere"), hit => hit.FilePath == path);
         Assert.Equal(original, File.ReadAllBytes(path));
     }
@@ -152,6 +166,11 @@ public sealed class WordRevisionProjectionTests : IDisposable
                   <w:moveFrom w:id="2" w:author="Fixture"><w:r><w:t> movedaway </w:t></w:r></w:moveFrom>
                   <w:ins w:id="3" w:author="Fixture"><w:r><w:t xml:space="preserve"> keptinsertion</w:t></w:r></w:ins>
                   <w:moveTo w:id="4" w:author="Fixture"><w:r><w:t xml:space="preserve"> movedhere</w:t></w:r></w:moveTo>
+                  <w:r><w:rPr><w:vanish/></w:rPr><w:t> explicitlyhidden </w:t></w:r>
+                  <w:r><w:rPr><w:vanish w:val="invalid"/></w:rPr><w:t> unknowntoggle </w:t></w:r>
+                  <w:r><w:rPr><w:vanish w:val="0"/></w:rPr><w:t xml:space="preserve"> visiblefalse </w:t></w:r>
+                  <w:r><w:rPr><w:rPrChange w:id="7" w:author="Fixture"><w:rPr><w:vanish/></w:rPr></w:rPrChange></w:rPr><w:t> visibleafterpropertychange </w:t></w:r>
+                  <w:ins w:id="8" w:author="Fixture"><w:r><w:rPr><w:vanish w:val="on"/></w:rPr><w:t> visibleinpastonly </w:t></w:r></w:ins>
                 </w:p>
                 <w:tbl><w:tr>
                   <w:tc><w:p><w:r><w:t>currentcell</w:t></w:r><w:del w:id="5" w:author="Fixture"><w:r><w:delText>tabledeleted</w:delText></w:r></w:del></w:p></w:tc>

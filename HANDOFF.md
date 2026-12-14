@@ -1,3 +1,8 @@
+## 2026-12-14 - Directly hidden Word runs stay out of standalone retrieval
+
+- Standalone DOCX/DOCM structured extraction and DOCX classic retrieval omit text with direct hidden-run formatting, while an explicit false or a retired run-property revision does not hide the current text. Both current index formats withhold older projections until a successful rescan. This is the [direct Word run rule](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.vanish?view=openxml-3.0.1), not inherited-style or full native document rendering.
+- Linux: 16/16 direct compiled Word, workbook and SQLite retrieval/migration cases versus 10/16 on the previous implementation. Native Office, Windows and actual user documents: NOT RUN.
+
 ## 2026-12-14 - No Playnite TV startup from a recycled display alias
 
 - When a complete display snapshot confirms that none of the chosen TVs is connected, the live target is the disconnected placeholder. The previous display alias is preserved only in monitor history. Playnite TV-only startup therefore honors Desktop/minimized fallback if Windows reused the alias for an unrelated monitor. Explicit Console, unreadable and incomplete observations, and the connected-TV identity path are unchanged.

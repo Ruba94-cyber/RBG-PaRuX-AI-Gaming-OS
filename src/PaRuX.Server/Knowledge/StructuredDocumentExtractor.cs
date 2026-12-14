@@ -245,7 +245,8 @@ internal sealed class PdfExtractor : IDocumentExtractor
 internal sealed class WordExtractor : IDocumentExtractor
 {
     internal const string PriorName = "docx";
-    internal const string CurrentName = "docx-current-revisions-v1";
+    internal const string RevisionsOnlyName = "docx-current-revisions-v1";
+    internal const string CurrentName = "docx-directly-visible-runs-v2";
 
     public string Name => CurrentName;
     public bool CanHandle(string path) => Path.GetExtension(path).ToLowerInvariant() is ".docx" or ".docm";
