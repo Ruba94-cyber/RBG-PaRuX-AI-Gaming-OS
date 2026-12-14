@@ -3,6 +3,7 @@ using System.Text;
 namespace PaRuX.Contracts;
 
 internal enum LegacyStarterInventory { Ordinary, LimitExceeded, AmbiguousNames }
+internal enum RetrievalAssetObservation { Missing, Present, Incomplete, Unconfirmed }
 
 /// <summary>
 /// Cheap, offline, read-only packaging preflight for Corporate Lite. This is intentionally
@@ -19,6 +20,10 @@ public sealed record CorporateOfflineReadiness(
     public bool StarterModelLocationUnconfirmed { get; init; }
     public CorporateCpuBundleState? CpuBundleState { get; init; }
     internal LegacyStarterInventory LegacyChatInventory { get; init; }
+    internal RetrievalAssetObservation MiniLmAssets { get; init; }
+    internal RetrievalAssetObservation E5Assets { get; init; }
+    internal RetrievalAssetObservation FallbackRerankerAssets { get; init; }
+    internal RetrievalAssetObservation MmarcoAssets { get; init; }
     internal const int MaximumLegacyStarterCandidates = 512;
 
     public bool HasChatAssets => CpuRuntimePresent && ChatModelPresent;
@@ -30,19 +35,43 @@ public sealed record CorporateOfflineReadiness(
             ? (italian ? "presente" : "present")
             : (italian ? "MANCANTE" : "MISSING");
 
-        string embeddingState = MultilingualEmbeddingPresent
-            ? (italian
-                ? "presente (multilingue E5" + (EmbeddingPresent ? " + MiniLM)" : ")")
-                : "present (multilingual E5" + (EmbeddingPresent ? " + MiniLM)" : ")"))
-            : EmbeddingPresent
-                ? (italian ? "presente (MiniLM)" : "present (MiniLM)")
-                : (italian ? "MANCANTE" : "MISSING");
+        static string AssetState(RetrievalAssetObservation state, bool it) => state switch
+        {
+            RetrievalAssetObservation.Unconfirmed => it ? "NON CONFERMATO" : "UNCONFIRMED",
+            RetrievalAssetObservation.Incomplete => it ? "INCOMPLETO" : "INCOMPLETE",
+            _ => Mark(false, it)
+        };
 
-        string rerankerState = MultilingualRerankerPresent
-            ? (italian
-                ? "presente (multilingue mmarco" + (RerankerPresent ? " + fallback)" : ")")
-                : "present (multilingual mmarco" + (RerankerPresent ? " + fallback)" : ")"))
-            : Mark(RerankerPresent, italian);
+        string DescribeRetrieval(bool fallback, bool multilingual, RetrievalAssetObservation fallbackState,
+            RetrievalAssetObservation multilingualState, string fallbackName, string? fallbackLabel, string multilingualName,
+            string multilingualLabel)
+        {
+            // Keep a positively observed alternative visible. Never turn its presence into
+            // a claim that the other bundle was present or even readable.
+            if (multilingual || fallback)
+            {
+                string positive = multilingual
+                    ? Mark(true, italian) + " (" + multilingualLabel + (fallback ? " + " + fallbackName : "") + ")"
+                    : Mark(true, italian) + (fallbackLabel is null ? "" : " (" + fallbackLabel + ")");
+                var other = multilingual ? fallbackState : multilingualState;
+                return (multilingual && fallback) || other == RetrievalAssetObservation.Missing
+                    ? positive : positive + "; " + (multilingual ? fallbackName : multilingualName) + " " + AssetState(other, italian);
+            }
+
+            var overall = fallbackState == RetrievalAssetObservation.Unconfirmed || multilingualState == RetrievalAssetObservation.Unconfirmed
+                ? RetrievalAssetObservation.Unconfirmed
+                : fallbackState == RetrievalAssetObservation.Incomplete || multilingualState == RetrievalAssetObservation.Incomplete
+                    ? RetrievalAssetObservation.Incomplete : RetrievalAssetObservation.Missing;
+            string headline = AssetState(overall, italian);
+            return fallbackState == multilingualState ? headline : headline + " (" +
+                fallbackName + ": " + AssetState(fallbackState, italian) + "; " +
+                multilingualName + ": " + AssetState(multilingualState, italian) + ")";
+        }
+
+        string embeddingState = DescribeRetrieval(EmbeddingPresent, MultilingualEmbeddingPresent, MiniLmAssets,
+            E5Assets, "MiniLM", "MiniLM", "E5", italian ? "multilingue E5" : "multilingual E5");
+        string rerankerState = DescribeRetrieval(RerankerPresent, MultilingualRerankerPresent, FallbackRerankerAssets,
+            MmarcoAssets, "fallback", null, "mmarco", italian ? "multilingue mmarco" : "multilingual mmarco");
 
         bool hasSemanticSearchFiles = EmbeddingPresent || MultilingualEmbeddingPresent;
         string chatGuidance = (CpuRuntimePresent, ChatModelPresent, italian) switch
@@ -102,9 +131,13 @@ public sealed record CorporateOfflineReadiness(
             ? " In Ricerca documenti, usa Esatta o Parole nelle cartelle già indicizzate: non serve un modello Chat."
             : " In Document Search, use Exact or Words in already indexed folders: no Chat model is needed.";
         if (!hasSemanticSearchFiles)
-            searchGuidance += italian
-                ? " Queste modalità non richiedono i file per la ricerca semantica."
-                : " These modes do not need the missing semantic-search files.";
+            searchGuidance += MiniLmAssets == RetrievalAssetObservation.Missing && E5Assets == RetrievalAssetObservation.Missing
+                ? (italian
+                    ? " Queste modalità non richiedono i file per la ricerca semantica."
+                    : " These modes do not need the missing semantic-search files.")
+                : (italian
+                    ? " Queste modalità non dipendono dai pacchetti di ricerca semantica."
+                    : " These modes do not depend on the semantic-search bundles.");
 
         if (italian)
             return "Verifica locale (solo file, non prova di funzionamento): motore CPU "
@@ -117,30 +150,42 @@ public sealed record CorporateOfflineReadiness(
             + " · reranker " + rerankerState + "." + chatGuidance + cpuGuidance + searchGuidance;
     }
 
-    public static CorporateOfflineReadiness Inspect(string? dataRoot)
+    public static CorporateOfflineReadiness Inspect(string? dataRoot) =>
+        Inspect(dataRoot, File.GetAttributes, path => new FileInfo(path).Length);
+
+    internal static CorporateOfflineReadiness Inspect(string? dataRoot,
+        Func<string, FileAttributes> readAttributes, Func<string, long> readLength)
     {
+        static CorporateOfflineReadiness UnconfirmedRoot() =>
+            new(false, false, false, false, null)
+            {
+                StarterModelLocationUnconfirmed = true,
+                CpuBundleState = CorporateCpuBundleState.Unconfirmed,
+                MiniLmAssets = RetrievalAssetObservation.Unconfirmed,
+                E5Assets = RetrievalAssetObservation.Unconfirmed,
+                FallbackRerankerAssets = RetrievalAssetObservation.Unconfirmed,
+                MmarcoAssets = RetrievalAssetObservation.Unconfirmed
+            };
         if (string.IsNullOrWhiteSpace(dataRoot))
-            return new(false, false, false, false, null);
+            return new(false, false, false, false, null)
+            {
+                MiniLmAssets = RetrievalAssetObservation.Unconfirmed,
+                E5Assets = RetrievalAssetObservation.Unconfirmed,
+                FallbackRerankerAssets = RetrievalAssetObservation.Unconfirmed,
+                MmarcoAssets = RetrievalAssetObservation.Unconfirmed
+            };
         try
         {
             dataRoot = Path.GetFullPath(dataRoot);
-            var rootStatus = CorporatePackagePathObservation.InspectDirectoryChain(dataRoot);
-            if (rootStatus != DirectoryObservation.Ordinary)
-                return new(false, false, false, false, null)
-                {
-                    StarterModelLocationUnconfirmed = rootStatus == DirectoryObservation.Unconfirmed,
-                    CpuBundleState = rootStatus == DirectoryObservation.Unconfirmed
-                        ? CorporateCpuBundleState.Unconfirmed : CorporateCpuBundleState.Missing
-                };
+            var rootStatus = CorporatePackagePathObservation.InspectDirectoryChain(dataRoot, readAttributes);
+            if (rootStatus == DirectoryObservation.Unconfirmed) return UnconfirmedRoot();
+            if (rootStatus == DirectoryObservation.Missing)
+                return new(false, false, false, false, null) { CpuBundleState = CorporateCpuBundleState.Missing };
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
             or ArgumentException or NotSupportedException)
         {
-            return new(false, false, false, false, null)
-            {
-                StarterModelLocationUnconfirmed = true,
-                CpuBundleState = CorporateCpuBundleState.Unconfirmed
-            };
+            return UnconfirmedRoot();
         }
 
         StarterCandidate chat = ObserveChatModelCandidate(Path.Combine(dataRoot, "models"));
@@ -149,46 +194,61 @@ public sealed record CorporateOfflineReadiness(
         var cpu = BundledCpuRuntimeSelection.ObserveCorporate(
             Path.Combine(dataRoot, "LocalAI", "runtime"), "llama-server.exe");
         string retrievalRoot = Path.Combine(dataRoot, "ai-runtimes");
-        bool embeddings = HasRetrievalBundle(Path.Combine(retrievalRoot, "embeddings"),
+        var embeddings = ObserveRetrievalBundle(Path.Combine(retrievalRoot, "embeddings"), readAttributes, readLength,
             ("model.onnx", 100_000), ("vocab.txt", 1_000), ("config.json", 1), ("tokenizer_config.json", 1));
-        bool reranker = HasRetrievalBundle(Path.Combine(retrievalRoot, "reranker"),
+        var reranker = ObserveRetrievalBundle(Path.Combine(retrievalRoot, "reranker"), readAttributes, readLength,
             ("model.onnx", 100_000), ("vocab.txt", 1_000));
-        bool e5Present = HasRetrievalBundle(Path.Combine(retrievalRoot, "embeddings-e5"),
+        var e5 = ObserveRetrievalBundle(Path.Combine(retrievalRoot, "embeddings-e5"), readAttributes, readLength,
             ("model.onnx", 100_000), ("tokenizer.json", 1_000));
-        bool mmarcoPresent = HasRetrievalBundle(Path.Combine(retrievalRoot, "rerank-mmarco"),
+        var mmarco = ObserveRetrievalBundle(Path.Combine(retrievalRoot, "rerank-mmarco"), readAttributes, readLength,
             ("model.onnx", 100_000), ("tokenizer.json", 1_000));
-        return new(cpu.Directory != null, selected != null, embeddings, reranker, selected, e5Present, mmarcoPresent)
+        return new(cpu.Directory != null, selected != null, embeddings == RetrievalAssetObservation.Present,
+            reranker == RetrievalAssetObservation.Present, selected, e5 == RetrievalAssetObservation.Present,
+            mmarco == RetrievalAssetObservation.Present)
         {
             PinnedChatModelUnavailable = chat.PinnedUnavailable,
             StarterModelLocationUnconfirmed = chat.LocationUnconfirmed,
             LegacyChatInventory = chat.LegacyInventory,
-            CpuBundleState = cpu.State
+            CpuBundleState = cpu.State,
+            MiniLmAssets = embeddings,
+            E5Assets = e5,
+            FallbackRerankerAssets = reranker,
+            MmarcoAssets = mmarco
         };
     }
 
-    private static bool HasRetrievalBundle(string directory, params (string Leaf, long MinimumBytes)[] leaves)
+    private static RetrievalAssetObservation ObserveRetrievalBundle(string directory,
+        Func<string, FileAttributes> readAttributes, Func<string, long> readLength,
+        params (string Leaf, long MinimumBytes)[] leaves)
     {
         try
         {
-            if (CorporatePackagePathObservation.InspectDirectoryChain(directory) != DirectoryObservation.Ordinary)
-                return false;
+            var location = CorporatePackagePathObservation.InspectDirectoryChain(directory, readAttributes);
+            if (location == DirectoryObservation.Missing) return RetrievalAssetObservation.Missing;
+            if (location != DirectoryObservation.Ordinary) return RetrievalAssetObservation.Unconfirmed;
+
+            bool incomplete = false;
             foreach (var (leaf, minimumBytes) in leaves)
             {
-                var file = new FileInfo(Path.Combine(directory, leaf));
-                // Observe metadata only; do not follow a redirection to treat external
-                // content as packaged assets. This does not hold a filesystem lease.
-                const FileAttributes unsupported = FileAttributes.Directory
-                    | CorporatePackagePathObservation.UnavailableLocalPath;
-                if ((file.Attributes & unsupported) != 0 || file.Length < minimumBytes)
-                    return false;
+                string path = Path.Combine(directory, leaf);
+                FileAttributes attributes;
+                try { attributes = readAttributes(path); }
+                catch (FileNotFoundException) { incomplete = true; continue; }
+
+                // Do not traverse or verify the length of redirected/offline entries.
+                if ((attributes & CorporatePackagePathObservation.UnavailableLocalPath) != 0)
+                    return RetrievalAssetObservation.Unconfirmed;
+                if ((attributes & FileAttributes.Directory) != 0 || readLength(path) < minimumBytes)
+                    incomplete = true;
             }
-            return true;
+            return incomplete ? RetrievalAssetObservation.Incomplete : RetrievalAssetObservation.Present;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
             or ArgumentException or NotSupportedException)
         {
-            // An unconfirmed bundle cannot erase an independent bundle observation.
-            return false;
+            // A read error (including a file disappearing after attributes) is not an
+            // ordinary missing observation and cannot erase independent alternatives.
+            return RetrievalAssetObservation.Unconfirmed;
         }
     }
 

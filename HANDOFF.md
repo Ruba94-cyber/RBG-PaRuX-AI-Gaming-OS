@@ -1,3 +1,9 @@
+## 2026-12-14 — Distinguish unconfirmed Corporate retrieval assets from missing files
+
+- The read-only Corporate Settings status distinguishes a confirmed missing directory, an observed incomplete bundle, and metadata it could not safely read. Known flagged parent or file paths are not traversed or measured. An independently observed embedding or reranker alternative stays visible without implying the sibling was checked. This is point-in-time file metadata, not content/hash proof, an OS lease, or inference verification. CPU/Chat status, Exact/Words search, loader and authorization are unchanged. Source-linked observer and presentation checks passed 37/37; matched real synthetic path tests passed 26/26 versus 21/26 exact original. Reviewed independently. Native Windows, ACL, ONNX and real corpus remain NOT RUN.
+
+- Exact combined managed regression on the admitted source snapshot: 322 passed, 0 failed, 0 skipped across selected Corporate readiness, comic draft/checkpoint and active-plan contracts. No native Windows or inference.
+
 ## 2026-12-14 — Undo an exact calculated video range in the same preview
 
 - The existing contextual Chat preview can restore both exact prior valid text marks once after a calculated replacement. The typed prior values and replacement must still belong to the same current source, decoded duration and visit; manual edits, replacement media and retirement withdraw it. An unchanged control action does not destroy a valid undo. Existing mark-edit pause, separate Keep/Restore and explicit export remain unchanged; undo does not seek, start playback, save, or export. Actual source-linked preview member and tracking tests passed 166/166; matched 159/159 versus 149/159 exact parent. Independent review approved the one-use local-only edit. Native WinUI, a real MP4/decoder/renderer, files and export remain NOT RUN.

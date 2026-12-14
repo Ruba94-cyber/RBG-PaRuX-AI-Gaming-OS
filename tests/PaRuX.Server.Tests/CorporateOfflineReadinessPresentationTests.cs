@@ -151,6 +151,14 @@ public sealed class CorporateOfflineReadinessPresentationTests
             Assert.Equal(selectedBundle != "reranker", available.RerankerPresent);
             Assert.Equal(selectedBundle != "embeddings-e5", available.MultilingualEmbeddingPresent);
             Assert.Equal(selectedBundle != "rerank-mmarco", available.MultilingualRerankerPresent);
+            string expectedEvidence = selectedBundle switch
+            {
+                "embeddings" => "multilingual E5); MiniLM UNCONFIRMED",
+                "embeddings-e5" => "MiniLM); E5 UNCONFIRMED",
+                "reranker" => "multilingual mmarco); fallback UNCONFIRMED",
+                _ => "reranker present; mmarco UNCONFIRMED"
+            };
+            Assert.Contains(expectedEvidence, available.ToStatusText(false));
             Assert.Equal(before.CpuRuntimePresent, available.CpuRuntimePresent);
             Assert.Equal(before.ChatModelPresent, available.ChatModelPresent);
         }
