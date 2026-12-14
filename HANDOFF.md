@@ -1,3 +1,8 @@
+## 2026-12-14 — Trustworthy model catalogue observation time
+
+- Broad and exact discovery preserve the last valid cache and retry state when an unusable or rolled-back clock cannot attest the same request. Ordinary failure/cooldown, caller cancellation, and the Internet switch retain their established semantics. Model Hub explains the clock refusal; no download, model launch, promotion or AUTO behavior changed.
+- Linux: 22/22 focused actual service and durable JSON tests with an inert async provider versus 15/22 on the baseline. Native WinUI, clock changes on the reference PC, live publisher discovery and real models: NOT RUN.
+
 ## 2026-12-14 — Stable indexed document comparisons
 
 - Both revisions, the size guard, and all comparison passages now use one SQLite read snapshot. Reindexing that replaces a selected revision before the read causes a retry instead of pairing stale identity or citations with newer text. The prior pin and ordinary metadata projections are unchanged.

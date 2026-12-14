@@ -124,6 +124,7 @@ internal sealed class ModelDiscoveryService
                 return Result("offline", current, "offline_mode", "Offline mode is active; using cached catalog.");
 
             DateTime now = _utcNow();
+            if (!CanScheduleFrom(now)) return UnconfirmedClock(current);
             if (HasCurrentCooldown(current, now))
                 return Result("cooldown", current);
 
@@ -245,6 +246,9 @@ internal sealed class ModelDiscoveryService
                 };
                 cancellationToken.ThrowIfCancellationRequested();
                 if (internetSwitchOffToken.IsCancellationRequested) return CancelledByInternet(current);
+                // A response is not a fresh catalogue observation if its clock
+                // can no longer attest the start of this exact request.
+                if (!CompletionClockConfirms(now)) return UnconfirmedClock(current);
                 _store.Save(updated);
                 return capacityLimited
                     ? Result("refreshed", updated, "catalogue_capacity_limited",
@@ -253,11 +257,14 @@ internal sealed class ModelDiscoveryService
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
-                current.LastAttemptUtc = now;
-                current.LastErrorCode = "cancelled";
-                if (explicitRepositoryIds is null) current.BroadRefreshFailed = true;
-                current.NextRefreshUtc = now + FailureCooldown;
-                _store.Save(current);
+                if (CompletionClockConfirms(now))
+                {
+                    current.LastAttemptUtc = now;
+                    current.LastErrorCode = "cancelled";
+                    if (explicitRepositoryIds is null) current.BroadRefreshFailed = true;
+                    current.NextRefreshUtc = now + FailureCooldown;
+                    _store.Save(current);
+                }
                 throw;
             }
             catch (OperationCanceledException) when (internetSwitchOffToken.IsCancellationRequested)
@@ -271,6 +278,7 @@ internal sealed class ModelDiscoveryService
             {
                 if (internetSwitchOffToken.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
                     return CancelledByInternet(current);
+                if (!CompletionClockConfirms(now)) return UnconfirmedClock(current);
                 string code = ex is ModelDiscoveryFetchException failure ? failure.Code
                     : ex is OperationCanceledException ? "timeout" : ex is HttpRequestException ? "network_unavailable"
                     : "invalid_feed";
@@ -287,6 +295,16 @@ internal sealed class ModelDiscoveryService
             }
         }
         finally { _refreshGate.Release(); }
+    }
+
+    // All attempt paths can add up to the maximum allowed Retry-After delay.
+    private static bool CanScheduleFrom(DateTime utc) => utc.Kind == DateTimeKind.Utc && utc != default
+        && utc <= DateTime.MaxValue - MaximumFailureCooldown;
+
+    private bool CompletionClockConfirms(DateTime started)
+    {
+        DateTime completed = _utcNow();
+        return completed.Kind == DateTimeKind.Utc && completed >= started;
     }
 
     private static DateTime? NotInFuture(DateTime? timestamp, DateTime now) => timestamp <= now ? timestamp : null;
@@ -419,6 +437,13 @@ internal sealed class ModelDiscoveryService
         ObservedUtc = outcome == "refreshed" ? catalog.LastSuccessUtc : null,
         NextRefreshUtc = catalog.NextRefreshUtc, ErrorCode = catalog.LastErrorCode,
         ReasonCode = reasonCode, Message = message
+    };
+
+    private static ModelDiscoveryRefreshResult UnconfirmedClock(ModelDiscoveryCatalog catalog) => new()
+    {
+        Outcome = "failed", CandidateCount = catalog.Candidates.Count,
+        ErrorCode = "observation_clock_unconfirmed",
+        Message = "The observation time could not be confirmed. Existing catalogue metadata was retained."
     };
 
     private static ModelDiscoveryRefreshResult CancelledByInternet(ModelDiscoveryCatalog catalog) => new()

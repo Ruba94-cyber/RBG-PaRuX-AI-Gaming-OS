@@ -1791,6 +1791,8 @@ namespace PaRuX.Views
                             + "Nessuna nuova richiesta effettuata; le schede esistenti rimangono."
                         : "Candidate metadata was checked recently. "
                             + "No new request was made; existing cards remain.";
+                else if (result.ErrorCode == "observation_clock_unconfirmed")
+                    _explicitDiscoveryStatus.Text = DiscoveryClockUnconfirmedMessage;
                 else
                     _explicitDiscoveryStatus.Text = (StartItalian ? "Controllo metadati repository non riuscito (" : "Repository metadata check failed (")
                         + LimitDisplay(result.ErrorCode, 40) + (StartItalian ? "). Le schede esistenti rimangono." : "). Existing cards remain.");
@@ -1843,6 +1845,10 @@ namespace PaRuX.Views
             ? "Impossibile aggiornare il catalogo dei candidati; visualizzazione dei dati precedenti."
             : "Candidate catalog could not be refreshed; showing earlier data.";
 
+        private string DiscoveryClockUnconfirmedMessage => StartItalian
+            ? "Impossibile confermare l'orario del controllo. Il catalogo precedente rimane disponibile; verifica l'orologio del PC e riprova."
+            : "The check time could not be confirmed. The previous catalog is unchanged; check the PC clock and try again.";
+
         private async Task RefreshCandidateCatalogAsync()
         {
             InvalidateExplicitDiscovery();
@@ -1873,6 +1879,7 @@ namespace PaRuX.Views
                         ? "Il catalogo dei candidati è stato controllato di recente; nessuna nuova richiesta effettuata."
                         : "Candidate catalog was checked recently; no new request was made.",
                     "offline" or "cancelled_internet_off" => DiscoveryOfflineMessage,
+                    "failed" when result.ErrorCode == "observation_clock_unconfirmed" => DiscoveryClockUnconfirmedMessage,
                     "failed" => (StartItalian ? "Aggiornamento dei metadati dei candidati non riuscito (" : "Candidate metadata refresh failed (")
                         + LimitDisplay(result.ErrorCode, 40)
                         + (StartItalian ? "). I dati del catalogo esistente rimangono disponibili; nessuna azione eseguita sui modelli." : "). Existing catalog data remains available; no model action was taken."),

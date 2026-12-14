@@ -86,6 +86,161 @@ public sealed class ModelDiscoveryRefreshClockTests
         Assert.False(candidate.NoticePending);
     }
 
+    [Theory]
+    [InlineData(false, "rollback")]
+    [InlineData(true, "rollback")]
+    [InlineData(false, "unspecified")]
+    [InlineData(true, "advances")]
+    public async Task Candidate_metadata_is_not_published_when_the_clock_loses_integrity_during_lookup(bool exact, string movement)
+    {
+        using var rig = new Rig();
+        var prior = Candidate();
+        prior.FirstSeenUtc = prior.LastSeenUtc = Now.AddHours(-1);
+        prior.DeclaredSha256 = new string('b', 64);
+        rig.Store.Save(new ModelDiscoveryCatalog
+        {
+            LastAttemptUtc = prior.LastSeenUtc,
+            LastSuccessUtc = prior.LastSeenUtc,
+            LastBroadSuccessUtc = prior.LastSeenUtc,
+            NextRefreshUtc = Now.AddMinutes(-30),
+            Candidates = [prior]
+        });
+        byte[] before = rig.CacheBytes();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        rig.Provider.Offer = true;
+        rig.Provider.BeforeReply = async token =>
+        {
+            entered.TrySetResult();
+            await release.Task.WaitAsync(token);
+        };
+        Task<ModelDiscoveryRefreshResult> pending = rig.RefreshAsync(exact);
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            rig.Clock = movement switch
+            {
+                "rollback" => Now.AddMinutes(-2),
+                "unspecified" => DateTime.SpecifyKind(Now, DateTimeKind.Unspecified),
+                _ => Now.AddSeconds(1)
+            };
+        }
+        finally { release.TrySetResult(); }
+
+        ModelDiscoveryRefreshResult result = await pending.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(1, rig.Provider.Calls);
+        if (movement == "advances")
+        {
+            Assert.Equal("refreshed", result.Outcome);
+            Assert.Equal(Now, result.ObservedUtc);
+            Assert.Equal(Now, Assert.Single(rig.Store.Load().Candidates).LastSeenUtc);
+            return;
+        }
+
+        Assert.Equal("failed", result.Outcome);
+        Assert.Equal("observation_clock_unconfirmed", result.ErrorCode);
+        Assert.Null(result.ObservedUtc);
+        Assert.Equal(before, rig.CacheBytes());
+        Assert.Equal(prior.LastSeenUtc, rig.Store.Load().LastBroadSuccessUtc);
+        Assert.Equal(prior.DeclaredSha256, Assert.Single(rig.Store.Load().Candidates).DeclaredSha256);
+    }
+
+    [Fact]
+    public async Task Before_request_an_unset_clock_neither_fetches_nor_rewrites_the_cache()
+    {
+        using var rig = new Rig();
+        rig.Store.Save(new ModelDiscoveryCatalog());
+        byte[] before = rig.CacheBytes();
+        rig.Clock = default;
+        ModelDiscoveryRefreshResult result = await rig.RefreshAsync(exact: false);
+        Assert.Equal("failed", result.Outcome);
+        Assert.Equal("observation_clock_unconfirmed", result.ErrorCode);
+        Assert.Equal(0, rig.Provider.Calls);
+        Assert.Equal(before, rig.CacheBytes());
+    }
+
+    [Theory]
+    [InlineData("provider failure", true)]
+    [InlineData("provider failure", false)]
+    [InlineData("caller cancellation", true)]
+    [InlineData("caller cancellation", false)]
+    [InlineData("internet switch-off", true)]
+    public async Task Failed_or_cancelled_lookup_persists_retry_state_only_on_a_confirmed_clock(string ending, bool rollback)
+    {
+        using var rig = new Rig();
+        DateTime historical = Now.AddHours(-2);
+        rig.Store.Save(new ModelDiscoveryCatalog
+        {
+            LastAttemptUtc = historical,
+            LastSuccessUtc = historical,
+            LastBroadSuccessUtc = historical,
+            NextRefreshUtc = historical.AddMinutes(5)
+        });
+        byte[] before = rig.CacheBytes();
+        using var caller = new CancellationTokenSource();
+        using var internet = new CancellationTokenSource();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        rig.Provider.BeforeReply = async token =>
+        {
+            entered.TrySetResult();
+            await release.Task.WaitAsync(token);
+            throw new HttpRequestException("Inert fixture provider failure.");
+        };
+
+        Task<ModelDiscoveryRefreshResult> pending = rig.RefreshAsync(exact: false, caller.Token, internet.Token);
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            rig.Clock = rollback ? Now.AddMinutes(-1) : Now.AddSeconds(1);
+            if (ending == "caller cancellation") caller.Cancel();
+            if (ending == "internet switch-off") internet.Cancel();
+        }
+        finally { release.TrySetResult(); }
+
+        if (ending == "caller cancellation")
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await pending.WaitAsync(TimeSpan.FromSeconds(5)));
+        else
+        {
+            var result = await pending.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(ending == "internet switch-off" ? "cancelled_internet_off" : "failed", result.Outcome);
+            Assert.Equal(ending == "internet switch-off" ? null : rollback
+                ? "observation_clock_unconfirmed" : "network_unavailable", result.ErrorCode);
+        }
+
+        Assert.Equal(1, rig.Provider.Calls);
+        var cached = rig.Store.Load();
+        Assert.Equal(historical, cached.LastBroadSuccessUtc);
+        if (rollback)
+        {
+            Assert.False(cached.BroadRefreshFailed);
+            Assert.Equal(before, rig.CacheBytes());
+        }
+        else
+        {
+            Assert.True(cached.BroadRefreshFailed);
+            Assert.Equal(Now, cached.LastAttemptUtc);
+            Assert.Equal(Now.AddMinutes(1), cached.NextRefreshUtc);
+            Assert.Equal(ending == "caller cancellation" ? "cancelled" : "network_unavailable", cached.LastErrorCode);
+            Assert.Equal("cooldown", (await rig.RefreshAsync(exact: false)).Outcome);
+            Assert.Equal(1, rig.Provider.Calls);
+        }
+    }
+
+    [Fact]
+    public async Task An_utc_clock_too_close_to_maximum_does_not_start_an_unschedulable_attempt()
+    {
+        using var rig = new Rig();
+        rig.Store.Save(new ModelDiscoveryCatalog());
+        byte[] before = rig.CacheBytes();
+        rig.Clock = DateTime.SpecifyKind(DateTime.MaxValue.AddMinutes(-30), DateTimeKind.Utc);
+        rig.Provider.BeforeReply = _ => throw new ModelDiscoveryFetchException("rate_limited", retryAfter: TimeSpan.FromHours(1));
+        var result = await rig.RefreshAsync(exact: false);
+        Assert.Equal("observation_clock_unconfirmed", result.ErrorCode);
+        Assert.Equal(0, rig.Provider.Calls);
+        Assert.Equal(before, rig.CacheBytes());
+    }
+
     private static ModelDiscoveryCandidate Candidate()
     {
         const string repo = "fixture/gguf";
@@ -107,16 +262,19 @@ public sealed class ModelDiscoveryRefreshClockTests
         private readonly ModelDiscoveryService _service;
         public ModelDiscoveryCatalogStore Store { get; }
         public RecordingProvider Provider { get; } = new();
+        public DateTime Clock { get; set; } = Now;
+        public byte[] CacheBytes() => File.ReadAllBytes(Path.Combine(_root, ModelDiscoveryCatalogStore.FileName));
 
         public Rig()
         {
             Store = new ModelDiscoveryCatalogStore(_root);
-            _service = new ModelDiscoveryService(Provider, Store, () => Now) { GroupNoticeRoot = _root };
+            _service = new ModelDiscoveryService(Provider, Store, () => Clock) { GroupNoticeRoot = _root };
         }
 
-        public Task<ModelDiscoveryRefreshResult> RefreshAsync(bool exact) => exact
-            ? _service.RefreshExplicitAsync(new ModelDiscoveryExplicitRefreshRequest { RepositoryIds = ["fixture/gguf"] }, default)
-            : _service.RefreshAsync(default);
+        public Task<ModelDiscoveryRefreshResult> RefreshAsync(bool exact, CancellationToken caller = default,
+            CancellationToken internet = default) => exact
+            ? _service.RefreshExplicitAsync(new ModelDiscoveryExplicitRefreshRequest { RepositoryIds = ["fixture/gguf"] }, caller, internet)
+            : _service.RefreshAsync(caller, internet);
 
         public void Dispose()
         {
@@ -129,10 +287,12 @@ public sealed class ModelDiscoveryRefreshClockTests
     {
         public int Calls { get; private set; }
         public bool Offer { get; set; }
-        public Task<IReadOnlyList<ModelDiscoveryCandidate>> DiscoverAsync(CancellationToken cancellationToken)
+        public Func<CancellationToken, Task>? BeforeReply { get; set; }
+        public async Task<IReadOnlyList<ModelDiscoveryCandidate>> DiscoverAsync(CancellationToken cancellationToken)
         {
             Calls++;
-            return Task.FromResult<IReadOnlyList<ModelDiscoveryCandidate>>(Offer ? [Candidate()] : []);
+            if (BeforeReply is { } wait) await wait(cancellationToken);
+            return Offer ? [Candidate()] : [];
         }
         public Task<IReadOnlyList<ModelDiscoveryCandidate>> DiscoverExplicitAsync(
             IReadOnlyList<string> repositoryIds, CancellationToken cancellationToken) => DiscoverAsync(cancellationToken);
