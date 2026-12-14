@@ -1,3 +1,8 @@
+## 2026-12-14 — Exact C# event accessor navigation
+
+- Saved Symbols now exposes ordinary custom C# event add/remove local functions at their exact physical identifier lines. Ambiguous named declarations and nested callable scopes are not guessed. The C# projection refresh appends eligible aliases without replacing prior IDs or saved links; unrelated JavaScript and existing property navigation remain unchanged.
+- Linux: 15/15 direct Roslyn and synthetic SQLite indexing/migration tests versus 12/15 on the baseline. Native editor, real LSP and the 50,000-file benchmark: NOT RUN.
+
 ## 2026-12-14 — Readback of parked and paused workflow runs
 
 - The Desktop workflow review distinguishes an enabled parked run waiting for the PC from a paused schedule that needs owner re-enablement. It preserves accurate checkpoint and pending Stop labels. Unreadable state cannot certify exact run results, controls, or a confirmed schedule change. Dispatch and participant permissions did not change.

@@ -598,11 +598,13 @@ public static class CSharpDeclarationIndex
         if (result.Count < MaxDeclarations && constructors is not null)
             AddConstructorLocalLocations(constructors);
         if (result.Count < MaxDeclarations && ordinaryProperties is not null)
-            AddPropertyLocalLocations(ordinaryProperties);
+            AddNamedAccessorLocalLocations(ordinaryProperties, events: false);
         if (result.Count < MaxDeclarations && !operatorsOverflow && operators.Count != 0)
             AddQualifiedOperators();
         if (result.Count < MaxDeclarations && ordinaryIndexers is not null)
             AddIndexerLocalLocations(ordinaryIndexers);
+        if (result.Count < MaxDeclarations && ordinaryEvents is not null)
+            AddNamedAccessorLocalLocations(ordinaryEvents, events: true);
         cancellationToken.ThrowIfCancellationRequested();
         return result;
 
@@ -704,38 +706,51 @@ public static class CSharpDeclarationIndex
             }
         }
 
-        void AddPropertyLocalLocations(List<(TypeDeclarationSyntax Owner, SyntaxToken Member)> declarations)
+        void AddNamedAccessorLocalLocations(List<(TypeDeclarationSyntax Owner, SyntaxToken Member)> declarations, bool events)
         {
-            const string prefix = "property local ";
-            var properties = new Dictionary<string, int>(StringComparer.Ordinal);
-            var bodies = new List<(PropertyDeclarationSyntax Property, string Name, string Label)>();
+            string prefix = events ? "event local " : "property local ";
+            var names = new Dictionary<string, int>(StringComparer.Ordinal);
+            var bodies = new List<(AccessorListSyntax Accessors, string Name, string Label)>();
             foreach (var (owner, member) in declarations)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (!TryReadPrimaryOwner(owner, MaxSignatureCharacters, out var type)) return;
                 string name = prefix + type.Name + "." + member.ValueText;
-                properties[name] = properties.GetValueOrDefault(name) + 1;
-                if (member.Parent is PropertyDeclarationSyntax { AccessorList: not null } property)
-                    bodies.Add((property, name, prefix + type.Label + "." + member.Text));
+                // Include even a field event or bodyless declaration in the
+                // uniqueness count, without inventing an accessor for it.
+                names[name] = names.GetValueOrDefault(name) + 1;
+                AccessorListSyntax? accessors = member.Parent switch
+                {
+                    EventDeclarationSyntax declaration when events => declaration.AccessorList,
+                    PropertyDeclarationSyntax declaration when !events => declaration.AccessorList,
+                    _ => null
+                };
+                if (accessors is not null)
+                    bodies.Add((accessors, name, prefix + type.Label + "." + member.Text));
             }
 
             var locations = new List<(SyntaxToken Identifier, string Name, string Label)>();
             var counts = new Dictionary<string, int>(StringComparer.Ordinal);
             int candidates = 0;
-            foreach (var (property, name, label) in bodies)
+            foreach (var (bodyAccessors, name, label) in bodies)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (properties[name] != 1) continue;
-                var accessors = property.AccessorList!.Accessors;
-                if (accessors.Count(a => a.IsKind(SyntaxKind.GetAccessorDeclaration)) > 1
-                    || accessors.Count(a => a.IsKind(SyntaxKind.SetAccessorDeclaration) || a.IsKind(SyntaxKind.InitAccessorDeclaration)) > 1)
-                    continue;
+                if (names[name] != 1) continue;
+                var accessors = bodyAccessors.Accessors;
+                bool ambiguous = events
+                    ? accessors.Count(a => a.IsKind(SyntaxKind.AddAccessorDeclaration)) > 1
+                        || accessors.Count(a => a.IsKind(SyntaxKind.RemoveAccessorDeclaration)) > 1
+                    : accessors.Count(a => a.IsKind(SyntaxKind.GetAccessorDeclaration)) > 1
+                        || accessors.Count(a => a.IsKind(SyntaxKind.SetAccessorDeclaration) || a.IsKind(SyntaxKind.InitAccessorDeclaration)) > 1;
+                if (ambiguous) continue;
 
                 foreach (AccessorDeclarationSyntax accessor in accessors)
                 {
-                    if (accessor.Keyword.IsMissing || accessor.Body is not { } body
-                        || accessor.Kind() is not (SyntaxKind.GetAccessorDeclaration or SyntaxKind.SetAccessorDeclaration
-                            or SyntaxKind.InitAccessorDeclaration)) continue;
+                    bool supported = events
+                        ? accessor.Kind() is SyntaxKind.AddAccessorDeclaration or SyntaxKind.RemoveAccessorDeclaration
+                        : accessor.Kind() is SyntaxKind.GetAccessorDeclaration or SyntaxKind.SetAccessorDeclaration
+                            or SyntaxKind.InitAccessorDeclaration;
+                    if (!supported || accessor.Keyword.IsMissing || accessor.Body is not { } body) continue;
 
                     string scope = name + "." + accessor.Keyword.ValueText;
                     foreach (SyntaxNode node in body.DescendantNodes(
