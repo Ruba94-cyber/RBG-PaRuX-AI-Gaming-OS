@@ -59,20 +59,20 @@ public sealed class CorporateGpuBackendTests : IDisposable
     public void Vulkan_is_chosen_only_when_corporate_runtime_present_and_adapter_usable()
     {
         var inventory = GpuInventoryFixtures.Inventory(GpuInventoryFixtures.Nvidia());
-        var decision = CorporateGpuBackendPolicy.Decide(true, null, true, inventory, false);
+        var decision = CorporateGpuBackendPolicy.Decide(true, null, true, inventory, _ => false);
         Assert.Equal(CorporateGpuBackendPolicy.Backend.Vulkan, decision.Backend);
         Assert.Equal("NVIDIA Test Adapter", decision.Adapter?.Name);
 
         Assert.Equal(CorporateGpuBackendPolicy.Backend.Cpu,
-            CorporateGpuBackendPolicy.Decide(true, null, false, inventory, false).Backend);          // runtime absent
+            CorporateGpuBackendPolicy.Decide(true, null, false, inventory, _ => false).Backend);          // runtime absent
         Assert.Equal(CorporateGpuBackendPolicy.Backend.Cpu,
-            CorporateGpuBackendPolicy.Decide(true, null, true, GpuInventoryFixtures.Unavailable(), false).Backend); // no adapter
+            CorporateGpuBackendPolicy.Decide(true, null, true, GpuInventoryFixtures.Unavailable(), _ => false).Backend); // no adapter
         Assert.Equal(CorporateGpuBackendPolicy.Backend.Cpu,
-            CorporateGpuBackendPolicy.Decide(true, null, true, null, false).Backend);                // inventory failed
+            CorporateGpuBackendPolicy.Decide(true, null, true, null, _ => false).Backend);                // inventory failed
         Assert.Equal(CorporateGpuBackendPolicy.Backend.Cpu,
-            CorporateGpuBackendPolicy.Decide(true, null, true, inventory, recentlyFailed: true).Backend); // failed a moment ago
+            CorporateGpuBackendPolicy.Decide(true, null, true, inventory, recentlyFailed: _ => true).Backend); // failed a moment ago
         Assert.Equal(CorporateGpuBackendPolicy.Backend.Cpu,
-            CorporateGpuBackendPolicy.Decide(false, null, true, inventory, false).Backend);          // not Corporate: never
+            CorporateGpuBackendPolicy.Decide(false, null, true, inventory, _ => false).Backend);          // not Corporate: never
     }
 
     [Fact]
@@ -82,7 +82,7 @@ public sealed class CorporateGpuBackendTests : IDisposable
         var inventory = GpuInventoryFixtures.Inventory(software);
         Assert.Null(CorporateGpuBackendPolicy.PickAdapter(inventory));
         Assert.Equal(CorporateGpuBackendPolicy.Backend.Cpu,
-            CorporateGpuBackendPolicy.Decide(true, null, true, inventory, false).Backend);
+            CorporateGpuBackendPolicy.Decide(true, null, true, inventory, _ => false).Backend);
     }
 
     [Theory]
@@ -92,7 +92,7 @@ public sealed class CorporateGpuBackendTests : IDisposable
     {
         Assert.Equal(disabled, CorporateGpuBackendPolicy.IsDisabledByEnvironment(value));
         var inventory = GpuInventoryFixtures.Inventory(GpuInventoryFixtures.Nvidia());
-        var decision = CorporateGpuBackendPolicy.Decide(true, value, true, inventory, false);
+        var decision = CorporateGpuBackendPolicy.Decide(true, value, true, inventory, _ => false);
         Assert.Equal(disabled ? CorporateGpuBackendPolicy.Backend.Cpu : CorporateGpuBackendPolicy.Backend.Vulkan, decision.Backend);
         if (disabled) Assert.Contains("PARUX_CORPORATE_GPU", decision.Reason);
     }
@@ -113,7 +113,7 @@ public sealed class CorporateGpuBackendTests : IDisposable
             DedicatedVideoMemoryBytes = 128L * 1024 * 1024, SharedSystemMemoryBytes = 8L * 1024 * 1024 * 1024
         };
         var inventory = GpuInventoryFixtures.Inventory(uhd);
-        var decision = CorporateGpuBackendPolicy.Decide(true, value, true, inventory, false);
+        var decision = CorporateGpuBackendPolicy.Decide(true, value, true, inventory, _ => false);
         Assert.Equal(vulkan ? CorporateGpuBackendPolicy.Backend.Vulkan : CorporateGpuBackendPolicy.Backend.Cpu, decision.Backend);
         if (!vulkan && value is not "0") Assert.Contains("integrated GPU", decision.Reason);
     }
@@ -136,7 +136,7 @@ public sealed class CorporateGpuBackendTests : IDisposable
             SharedSystemMemoryBytes = 8L * 1024 * 1024 * 1024
         };
         Assert.Equal(capable, CorporateGpuBackendPolicy.IsCapableIntegrated(adapter));
-        var decision = CorporateGpuBackendPolicy.Decide(true, null, true, GpuInventoryFixtures.Inventory(adapter), false);
+        var decision = CorporateGpuBackendPolicy.Decide(true, null, true, GpuInventoryFixtures.Inventory(adapter), _ => false);
         Assert.Equal(capable ? CorporateGpuBackendPolicy.Backend.Vulkan : CorporateGpuBackendPolicy.Backend.Cpu, decision.Backend);
     }
 
@@ -145,17 +145,17 @@ public sealed class CorporateGpuBackendTests : IDisposable
     {
         var inventory = GpuInventoryFixtures.Inventory(GpuInventoryFixtures.Nvidia());
         Assert.Equal(CorporateGpuBackendPolicy.Backend.Vulkan,
-            CorporateGpuBackendPolicy.Decide(true, null, true, inventory, false).Backend);
+            CorporateGpuBackendPolicy.Decide(true, null, true, inventory, _ => false).Backend);
     }
 
     [Fact]
     public void A_failed_model_stays_on_cpu_for_a_bounded_time_only()
     {
-        DateTime now = new(2026, 11, 24, 10, 0, 0, DateTimeKind.Utc);
-        CorporateGpuBackendPolicy.MarkFailed("m.gguf", now);
-        Assert.True(CorporateGpuBackendPolicy.RecentlyFailed("m.gguf", now.AddMinutes(9)));
-        Assert.False(CorporateGpuBackendPolicy.RecentlyFailed("m.gguf", now.AddMinutes(11)));
-        Assert.False(CorporateGpuBackendPolicy.RecentlyFailed("other.gguf", now));
+        var adapter = GpuInventoryFixtures.Nvidia();
+        CorporateGpuBackendPolicy.MarkFailed("m.gguf", adapter, 0);
+        Assert.True(CorporateGpuBackendPolicy.RecentlyFailed("m.gguf", adapter, System.Diagnostics.Stopwatch.Frequency * 540));
+        Assert.False(CorporateGpuBackendPolicy.RecentlyFailed("m.gguf", adapter, System.Diagnostics.Stopwatch.Frequency * 660));
+        Assert.False(CorporateGpuBackendPolicy.RecentlyFailed("other.gguf", adapter, 0));
     }
 
     [Fact]

@@ -1,3 +1,8 @@
+## 2026-12-14 - Scope Corporate Vulkan backoff to the verified adapter
+
+- BIC-04: use monotonic cooldown and exact nonzero DXGI adapter identity. A failure on one confirmed adapter no longer suppresses a different confirmed adapter for the same model. Unknown or zero identity retains conservative fallback, and returning to the failed adapter keeps its original cooldown. Normal hardware fit, CPU budget and launch gates are unchanged.
+- Exact compiled runtime decision with inert listing and launcher ports: nine passed, including three comparable manager cases versus two of three before. No Windows, physical GPU, hot-plug, native listing or Vulkan launch.
+
 ## 2026-12-14 - Bind reference throughput counters to a finished reply
 
 - BIC-03 benchmark evidence: requested-model reference SSE only certifies completion and reasoning counts independently when observed on or after the applicable finish. Early contradictions still invalidate usage, and later output retires prior final evidence. Existing visible-response and prompt observations remain separate.

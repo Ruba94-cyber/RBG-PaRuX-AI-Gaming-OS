@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using PaRuX.Contracts;
 
 namespace PaRuX.Server;
@@ -84,7 +85,7 @@ internal static class CorporateGpuBackendPolicy
 
     /// <summary>The pure backend decision. A Corporate-only edition rule: the standard editions never reach this code.</summary>
     internal static Decision Decide(bool corporate, string? disableEnvironmentValue, bool vulkanRuntimePresent,
-        GpuInventoryStatus? inventory, bool recentlyFailed)
+        GpuInventoryStatus? inventory, Func<GpuAdapterStatus, bool> recentlyFailed)
     {
         if (!corporate) return new Decision(Backend.Cpu, "Not a Corporate launch.");
         if (IsDisabledByEnvironment(disableEnvironmentValue))
@@ -94,8 +95,8 @@ internal static class CorporateGpuBackendPolicy
         GpuAdapterStatus? adapter = PickAdapter(inventory);
         if (adapter is null)
             return new Decision(Backend.Cpu, "No usable GPU adapter was detected; running on the CPU.");
-        if (recentlyFailed)
-            return new Decision(Backend.Cpu, "Vulkan failed for this model a few minutes ago; running on the CPU until it is retried.");
+        if (recentlyFailed(adapter))
+            return new Decision(Backend.Cpu, "Vulkan failed for this model on this or an unconfirmed adapter recently; running on the CPU until it is retried.");
         if (IsIntegrated(adapter) && !IsCapableIntegrated(adapter) && !AllowsIntegratedByEnvironment(disableEnvironmentValue))
             return new Decision(Backend.Cpu, "Only an older or entry-level integrated GPU (" + adapter.Name + ", shared memory) is present; such GPUs measured slower than the CPU engine, so the CPU is used. Set "
                 + DisableEnvironmentVariable + "=force to try the GPU anyway.", adapter);
@@ -127,39 +128,52 @@ internal static class CorporateGpuBackendPolicy
         }, maximumFootprintMib: AdapterCapacityMib(adapter));
     }
 
-    // ---- bounded memory of a failed Vulkan launch (per model) ----
+    // A runtime failure on one graphics adapter is not a failure on a separately
+    // observed adapter. A missing boot-local identity cannot prove a device change.
     private const int MaxRememberedFailures = 256;
     private static readonly object Gate = new();
-    private static readonly Dictionary<string, DateTime> FailedUntilUtc = new(StringComparer.OrdinalIgnoreCase);
+    private readonly record struct FailureKey(string ModelPath, long? AdapterLuid);
+    private static readonly Dictionary<FailureKey, long> FailedAt = new();
 
-    internal static void MarkFailed(string modelPath, DateTime? nowUtc = null)
+    private static long? ObservedLuid(GpuAdapterStatus adapter) =>
+        adapter.DxgiLuid is long luid && luid != 0 ? luid : null;
+
+    internal static void MarkFailed(string modelPath, GpuAdapterStatus adapter, long? timestamp = null)
     {
         if (string.IsNullOrWhiteSpace(modelPath)) return;
+        var key = new FailureKey(modelPath.ToUpperInvariant(), ObservedLuid(adapter));
         lock (Gate)
         {
-            DateTime now = nowUtc ?? DateTime.UtcNow;
-            if (FailedUntilUtc.Count >= MaxRememberedFailures && !FailedUntilUtc.ContainsKey(modelPath))
+            long now = timestamp ?? Stopwatch.GetTimestamp();
+            if (FailedAt.Count >= MaxRememberedFailures && !FailedAt.ContainsKey(key))
             {
-                // Expired entries sort first. Under sustained churn keep the
-                // longest remaining cooldowns, without growing the process state.
-                var earliest = FailedUntilUtc.MinBy(entry => entry.Value);
-                FailedUntilUtc.Remove(earliest.Key);
+                var earliest = FailedAt.MinBy(entry => entry.Value);
+                FailedAt.Remove(earliest.Key);
             }
-            FailedUntilUtc[modelPath] = now + FailureMemory;
+            FailedAt[key] = now;
         }
     }
 
-    internal static bool RecentlyFailed(string modelPath, DateTime? nowUtc = null)
+    internal static bool RecentlyFailed(string modelPath, GpuAdapterStatus adapter, long? timestamp = null)
     {
         if (string.IsNullOrWhiteSpace(modelPath)) return false;
+        string model = modelPath.ToUpperInvariant();
+        long? adapterLuid = ObservedLuid(adapter);
         lock (Gate)
         {
-            if (!FailedUntilUtc.TryGetValue(modelPath, out DateTime until)) return false;
-            if (until > (nowUtc ?? DateTime.UtcNow)) return true;
-            FailedUntilUtc.Remove(modelPath);
-            return false;
+            long now = timestamp ?? Stopwatch.GetTimestamp();
+            bool Active(long recorded) => now >= recorded && Stopwatch.GetElapsedTime(recorded, now) < FailureMemory;
+            if (adapterLuid is long luid)
+            {
+                // Both observed identities must be known to conclude that an older
+                // failure belonged to a different device.
+                return (FailedAt.TryGetValue(new FailureKey(model, luid), out long same) && Active(same))
+                    || (FailedAt.TryGetValue(new FailureKey(model, null), out long unknown) && Active(unknown));
+            }
+
+            return FailedAt.Any(entry => entry.Key.ModelPath == model && Active(entry.Value));
         }
     }
 
-    internal static void ResetForTests() { lock (Gate) FailedUntilUtc.Clear(); }
+    internal static void ResetForTests() { lock (Gate) FailedAt.Clear(); }
 }

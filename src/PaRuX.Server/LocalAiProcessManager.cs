@@ -2025,7 +2025,7 @@ public sealed class LocalAiProcessManager
             catch (Exception ex) when (ex is not OutOfMemoryException) { inventory = null; }
         }
         CorporateGpuBackendPolicy.Decision decision = CorporateGpuBackendPolicy.Decide(
-            corporate: true, disable, present, inventory, CorporateGpuBackendPolicy.RecentlyFailed(model));
+            corporate: true, disable, present, inventory, adapter => CorporateGpuBackendPolicy.RecentlyFailed(model, adapter));
         if (!decision.UseVulkan || decision.Adapter is null)
         {
             trace.Add("Corporate GPU: not used (" + decision.Reason + ")");
@@ -2082,7 +2082,7 @@ public sealed class LocalAiProcessManager
         if (!ct.IsCancellationRequested)
         {
             // Remember the failure so every following message does not wait for another GPU timeout.
-            CorporateGpuBackendPolicy.MarkFailed(model);
+            CorporateGpuBackendPolicy.MarkFailed(model, decision.Adapter);
             _lastLaunchPlanExplanation = "GPU launch failed; CPU fallback requires a fresh memory check.";
         }
         return (attempt, " GPU start failed (" + FirstLine(attempt.Message) + "); running on the CPU engine instead.");
