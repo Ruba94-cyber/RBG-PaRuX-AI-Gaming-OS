@@ -11,6 +11,41 @@ namespace PaRuX.Server.Tests;
 public sealed class RawPadLayoutMappingTests
 {
     [Theory]
+    [InlineData(WizardControl.Axis)]
+    [InlineData(WizardControl.StickUp)]
+    [InlineData(WizardControl.Trigger)]
+    [InlineData(WizardControl.Dpad)]
+    public void Equal_strongest_raw_axes_never_identify_a_control_even_with_a_new_button(WizardControl step)
+    {
+        var baseline = State(4, 3);
+        var tied = State(4, 3, pressed: [1], moved: [(0, 0.75), (2, -0.75)]);
+
+        Assert.True(RawMappingWizardModel.Detect(step, baseline, tied).IsNone);
+
+        var distinct = State(4, 3, pressed: [1], moved: [(0, 0.75), (1, -0.75), (2, -1.0)]);
+        Assert.Equal(new DetectedControl(DetectedKind.Axis, 2, -1), RawMappingWizardModel.Detect(step, baseline, distinct));
+    }
+
+    [Fact]
+    public void Ambiguous_axis_frame_breaks_the_settled_sequence_and_needs_three_fresh_hits()
+    {
+        var baseline = State(4, 3);
+        var distinct = State(4, 3, moved: [(2, 0.75)]);
+        var tied = State(4, 3, moved: [(0, -0.75), (2, 0.75)]);
+        var window = new RawMappingSampleWindow();
+        bool Observe(RawGamepadState state, int milliseconds) =>
+            window.Observe(RawMappingWizardModel.Detect(WizardControl.Axis, baseline, state),
+                TimeSpan.FromMilliseconds(milliseconds));
+
+        Assert.False(Observe(distinct, 600));
+        Assert.False(Observe(distinct, 650));
+        Assert.False(Observe(tied, 700));
+        Assert.False(Observe(distinct, 750));
+        Assert.False(Observe(distinct, 800));
+        Assert.True(Observe(distinct, 850));
+    }
+
+    [Theory]
     [InlineData(720, true)]
     [InlineData(721, false)]
     [InlineData(600, false)]

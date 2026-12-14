@@ -1,3 +1,8 @@
+## 2026-12-14 - Require unambiguous raw axis movement when mapping a controller
+
+- Equal strongest raw axis movement is not enough to determine the intended binding. Ties cannot fall through to a button or satisfy the settled sample window; a uniquely stronger axis, valid hat and ordinary digital mapping retain their behavior. Existing profiles are untouched.
+- Compiled actual raw mapping and timing policies with synthetic samples and temporary profile fixtures: 44 passed versus 39 before the change. Native controller, WinUI, Playnite, drivers, games, network and TestHost remain NOT RUN.
+
 ## 2026-12-14 - Index exact C Sharp property accessor local symbols
 
 - BIC-10: the syntax-only C# projection appends direct named property accessor local functions at their physical identifier tokens. It separates get, set, and init and refuses duplicate properties, accessors or local spellings. Existing indexer/interface/nested-callable handling stays unchanged; epoch 28 retains prior IDs and links.

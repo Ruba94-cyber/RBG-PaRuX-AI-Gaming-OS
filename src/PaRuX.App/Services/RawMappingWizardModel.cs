@@ -66,19 +66,19 @@ namespace PaRuX.Services
                     return NewButton(baseline, current);
                 case WizardControl.Axis:
                 case WizardControl.StickUp:
-                    return MovedAxis(baseline, current);
+                    return MovedAxis(baseline, current, out _);
                 case WizardControl.Trigger:
                     {
                         // An analogue trigger often also raises a button at the end of its travel: the axis wins, so the pressure is kept.
-                        DetectedControl axis = MovedAxis(baseline, current);
-                        return axis.IsNone ? NewButton(baseline, current) : axis;
+                        DetectedControl axis = MovedAxis(baseline, current, out bool ambiguous);
+                        return axis.IsNone && !ambiguous ? NewButton(baseline, current) : axis;
                     }
                 case WizardControl.Dpad:
                     {
                         if (current.HatDirection is >= 0 and <= 7 && baseline.HatDirection == -1)
                             return new(DetectedKind.Hat, current.HatDirection, current.HatDirection);
-                        DetectedControl axis = MovedAxis(baseline, current);
-                        return axis.IsNone ? NewButton(baseline, current) : axis;
+                        DetectedControl axis = MovedAxis(baseline, current, out bool ambiguous);
+                        return axis.IsNone && !ambiguous ? NewButton(baseline, current) : axis;
                     }
             }
             return default;
@@ -96,8 +96,9 @@ namespace PaRuX.Services
             return found < 0 ? default : new(DetectedKind.Button, found);
         }
 
-        private static DetectedControl MovedAxis(RawGamepadState baseline, RawGamepadState current)
+        private static DetectedControl MovedAxis(RawGamepadState baseline, RawGamepadState current, out bool ambiguous)
         {
+            ambiguous = false;
             int best = -1;
             double bestDelta = AxisDelta;
             for (int i = 0; i < current.Axes.Count; i++)
@@ -105,9 +106,19 @@ namespace PaRuX.Services
                 double before = baseline.Axes[i], after = current.Axes[i];
                 if (!double.IsFinite(before) || !double.IsFinite(after)) continue;
                 double delta = Math.Abs(after - before);
-                if (delta >= bestDelta) { best = i; bestDelta = delta; }
+                if (delta < bestDelta) continue;
+                if (best >= 0 && delta == bestDelta)
+                {
+                    ambiguous = true;
+                    continue;
+                }
+                best = i;
+                bestDelta = delta;
+                ambiguous = false;
             }
-            if (best < 0) return default;
+            // Equal strongest motion does not distinguish an intended axis;
+            // waiting for another sample is safer than binding by raw index.
+            if (best < 0 || ambiguous) return default;
             double rest = baseline.Axes[best];
             return new(DetectedKind.Axis, best, current.Axes[best] >= rest ? 1 : -1, rest);
         }
