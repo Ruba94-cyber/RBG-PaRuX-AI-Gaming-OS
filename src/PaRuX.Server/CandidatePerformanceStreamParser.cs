@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text;
 using System.Text.Json;
 
 namespace PaRuX.Server;
@@ -179,8 +181,9 @@ internal sealed class CandidatePerformanceStreamParser
                 {
                     if (content.ValueKind != JsonValueKind.String && content.ValueKind != JsonValueKind.Null)
                         throw new InvalidDataException("Invalid visible content delta.");
-                    if (content.ValueKind == JsonValueKind.String && !string.IsNullOrEmpty(content.GetString()))
-                        _firstVisibleMilliseconds ??= elapsedMilliseconds;
+                    if (_firstVisibleMilliseconds is null && content.ValueKind == JsonValueKind.String
+                        && ContainsVisibleText(content.GetString()))
+                        _firstVisibleMilliseconds = elapsedMilliseconds;
                 }
                 if (choice.EnumerateObject().Any(property => property.Name != "finish_reason"
                     && string.Equals(property.Name, "finish_reason", StringComparison.OrdinalIgnoreCase)))
@@ -237,6 +240,30 @@ internal sealed class CandidatePerformanceStreamParser
                 (promptTokens, promptMilliseconds, generatedTokens, decodeMilliseconds);
         }
     }
+
+    // Whitespace, control/format scalars and known default-ignorable ranges
+    // cannot witness output on their own. This is not a glyph/rendering check.
+    private static bool ContainsVisibleText(string? text)
+    {
+        if (string.IsNullOrEmpty(text)) return false;
+        foreach (Rune rune in text.EnumerateRunes())
+            if (!Rune.IsWhiteSpace(rune)
+                && Rune.GetUnicodeCategory(rune) is not (UnicodeCategory.Control or UnicodeCategory.Format)
+                && !IsDefaultIgnorableNonFormat(rune.Value))
+                return true;
+        return false;
+    }
+
+    // Non-Format portions of Unicode Default_Ignorable_Code_Point, including
+    // reserved positions. Do not ignore ordinary combining marks or punctuation.
+    private static bool IsDefaultIgnorableNonFormat(int value) => value is
+        0x034F or 0x115F or 0x1160 or 0x3164 or 0xFFA0
+        or (>= 0x17B4 and <= 0x17B5)
+        or (>= 0x180B and <= 0x180F)
+        or 0x2065
+        or (>= 0xFE00 and <= 0xFE0F)
+        or (>= 0xFFF0 and <= 0xFFF8)
+        or (>= 0xE0000 and <= 0xE0FFF);
 
     private static InvalidDataException BadFinish() =>
         PerformanceStreamException.Create("finish_reason_invalid", "Local performance stream reported an invalid finish reason.");

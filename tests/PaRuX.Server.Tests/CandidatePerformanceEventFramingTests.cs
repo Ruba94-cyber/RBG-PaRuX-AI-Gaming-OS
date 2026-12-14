@@ -224,6 +224,67 @@ public sealed class CandidatePerformanceEventFramingTests
         Assert.DoesNotContain("private", ex.Message);
     }
 
+    [Theory]
+    [InlineData(" ")]
+    [InlineData("\t\r\n\u00A0")]
+    [InlineData("\u200B\u200D\uFEFF")]
+    [InlineData("\u0000\u001F\u007F")]
+    [InlineData("\uFE0F")]
+    [InlineData("\U000E0100")]
+    [InlineData("\u034F")]
+    [InlineData("\u115F\u1160")]
+    [InlineData("\u3164")]
+    [InlineData("\uFFA0")]
+    [InlineData("\u17B4\u180F\u2065\uFFF0")]
+    public void No_visible_answer_cannot_become_a_successful_timed_sample(string invisible)
+    {
+        var parser = new CandidatePerformanceStreamParser(Alias);
+        AcceptVisibleFixture(parser, invisible, 5);
+        var error = Assert.Throws<InvalidDataException>(() => FinishVisibleFixture(parser));
+        Assert.Equal("stream_incomplete", PerformanceStreamException.CodeOf(error));
+    }
+
+    [Theory]
+    [InlineData("Then visible.")]
+    [InlineData(".")]
+    [InlineData("🌙")]
+    [InlineData("\u00A0\u200D文")]
+    [InlineData("e\u034F\u0301")]
+    [InlineData("☀\uFE0F")]
+    [InlineData("文\U000E0100")]
+    public void Leading_formatting_is_not_first_visible_but_the_first_real_text_is(string visible)
+    {
+        var parser = new CandidatePerformanceStreamParser(Alias);
+        AcceptVisibleFixture(parser, " \t\n\u00A0\u200D\uFE0F\U000E0100\u034F\u3164", 5);
+        AcceptVisibleFixture(parser, visible, 20);
+        AcceptVisibleFixture(parser, "Later.", 30);
+        TextPerformanceCompletion completion = FinishVisibleFixture(parser);
+        Assert.Equal(21, completion.TimeToFirstTokenMilliseconds);
+        Assert.Equal(3, completion.GeneratedTokens);
+        Assert.Equal("stop", completion.FinishReason);
+    }
+
+    private static void AcceptVisibleFixture(CandidatePerformanceStreamParser parser, string text, double elapsed)
+    {
+        string payload = System.Text.Json.JsonSerializer.Serialize(new
+        {
+            model = Alias, choices = new[] { new { index = 0, delta = new { content = text } } }
+        });
+        parser.AcceptLine("data: " + payload, elapsed);
+        parser.AcceptLine("", elapsed + 1);
+    }
+
+    private static TextPerformanceCompletion FinishVisibleFixture(CandidatePerformanceStreamParser parser)
+    {
+        parser.AcceptLine("""data: {"choices":[{"index":0,"finish_reason":"stop"}],"timings":{"prompt_n":40,"prompt_ms":9,"predicted_n":3,"predicted_ms":8}}""", 35);
+        parser.AcceptLine("", 36);
+        parser.AcceptLine("""data: {"choices":[],"usage":{"prompt_tokens":40,"completion_tokens":3,"total_tokens":43}}""", 38);
+        parser.AcceptLine("", 39);
+        parser.AcceptLine("data: [DONE]", 41);
+        parser.AcceptLine("", 42);
+        return parser.Complete(50);
+    }
+
     private static string WithFinishUsage(string file, string finishReason, string usage) =>
         Capture(file).Replace("data: {\"choices\":[{\"finish_reason\":\"" + finishReason + "\"",
             "data: {\"usage\":" + usage + ",\"choices\":[{\"finish_reason\":\"" + finishReason + "\"",
