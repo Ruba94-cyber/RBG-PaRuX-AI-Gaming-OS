@@ -38,7 +38,11 @@ does not control the game, assemble matched pairs or decide the performance gate
 
 Exit 0 means every valid pair came in below 2%; 1 means at least one pair did
 not; 2 means the evidence could not be validated. An exact 2% loss does not
-pass. The tool verifies capture bytes and consistency, not who ran them,
+pass. If the numeric `loss_percent` rounds to 2.0, use the pair’s
+`loss_limit_comparison` (`BELOW`, `AT`, or `ABOVE`) and
+`loss_percent_exact_ratio` (a fraction in percent) to read the decision.
+Only `BELOW` passes; the numeric spread is approximate. The tool verifies
+capture bytes and consistency, not who ran them,
 whether PaRuX was present or absent, or the declared hardware/build.
 Keep the original observations and candidate/package provenance with any
 accepted report. This diagnostic cannot by itself certify gaming performance

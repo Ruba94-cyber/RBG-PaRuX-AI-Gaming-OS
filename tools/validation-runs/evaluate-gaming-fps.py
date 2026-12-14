@@ -43,12 +43,15 @@ Those and other collection conditions are owner declarations, not facts provable
 Schema: https://github.com/GameTechDev/PresentMon/blob/main/README-ConsoleApplication.md
 Only application-present intervals are counted, not displayed or generated-frame FPS.
 P95/P99 present intervals and the longest interval are diagnostic, not part of the FPS gate.
+The numeric loss is a convenience approximation; each pair also reports its exact loss
+ratio (in percent) and how that loss compares with the exclusive limit.
 """
 from __future__ import annotations
 
 import argparse
 import csv
 from decimal import Context, Decimal, localcontext
+from fractions import Fraction
 import hashlib
 import io
 import json
@@ -389,7 +392,13 @@ def evaluate_exact(manifest, *, expected_source_commit=None, expected_artifact_s
         base_factor = base["intervals"] * elapsed_parux
         parux_factor = parux["intervals"] * elapsed_base
         passed = 100 * parux_factor > (100 - LOSS_LIMIT) * base_factor
-        loss = 100 * (base_factor - parux_factor) / base_factor
+        # Binary64 reporting can print 2.0 for either side of the strict boundary.
+        # Keep the numeric field for existing consumers and include exact
+        # decision evidence from the same measured intervals.
+        comparison = "BELOW" if passed else "AT" if 100 * parux_factor == (100 - LOSS_LIMIT) * base_factor else "ABOVE"
+        loss_numerator = 100 * (base_factor - parux_factor)
+        exact_loss = Fraction(loss_numerator) / Fraction(base_factor)
+        loss = loss_numerator / base_factor
         base_p99 = base["application_present_interval_p99_ms"]
         tail_change = 100 * (parux["application_present_interval_p99_ms"] - base_p99) / base_p99
         for capture in captures:
@@ -399,7 +408,10 @@ def evaluate_exact(manifest, *, expected_source_commit=None, expected_artifact_s
             capture["application_present_fps"] = float(1000 * capture["intervals"] / capture["duration_ms"])
             capture["duration_ms"] = float(capture["duration_ms"])
         results.append({"id": name, "baseline": base, "parux": parux, "loss_percent": float(loss),
-                        "application_present_interval_p99_change_percent": float(tail_change), "status": "PASS" if passed else "FAIL"})
+                        "loss_percent_exact_ratio": f"{exact_loss.numerator}/{exact_loss.denominator}",
+                        "loss_limit_comparison": comparison,
+                        "application_present_interval_p99_change_percent": float(tail_change),
+                        "status": "PASS" if passed else "FAIL"})
     failures = [item["id"] for item in results if item["status"] == "FAIL"]
     incomplete = attempt_summary is not None and (len(results) < 5 or bool(uncaptured))
     verdict = "FAIL" if failures else "INCOMPLETE" if incomplete else "PASS"
@@ -415,6 +427,7 @@ def evaluate_exact(manifest, *, expected_source_commit=None, expected_artifact_s
                                "scope": "supplied valid pairs only; uncaptured or omitted attempts are not counted"},
             **({"attempt_summary": attempt_summary} if attempt_summary is not None else {}),
             "loss_limit_percent_exclusive": 2, "metric": "application-present FPS (not displayed FPS)",
+            "loss_reporting": "numeric loss and spread are approximate; each exact loss ratio is in percent, and the comparison is to the exclusive limit",
             "interval_diagnostics": "nearest-rank p95/p99 and maximum, same application-present chain; not displayed-frame time or an acceptance gate",
             "scope": "provided digest-matched captures only; build identity, provenance and capture conditions are unverified owner declarations",
             "candidate_pin_binding": "MATCHED EXPECTED IDENTIFIERS" if pinned else "NOT SUPPLIED",

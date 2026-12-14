@@ -1,6 +1,7 @@
 import copy
 import csv
 from decimal import localcontext
+from fractions import Fraction
 import hashlib
 import json
 import os
@@ -170,6 +171,42 @@ class EvaluateGamingFpsTests(unittest.TestCase):
                 self.assertEqual(0 if expected == "PASS" else 1, code)
                 self.assertEqual(expected, result["status"])
                 self.assertEqual(expected, result["pairs"][0]["status"])
+
+    def test_receipt_bound_loss_rounded_to_two_still_exposes_which_side_of_the_exact_limit(self):
+        self.bind_receipts(requested=50, frame_ms=50)
+        baseline, candidate = [self.data["pairs"][0][role] for role in ("baseline", "parux")]
+
+        def renew_receipt(record):
+            csv_file = self.root / record["path"]
+            receipt_file = csv_file.with_name("receipt.json")
+            receipt = json.loads(receipt_file.read_text(encoding="utf-8"))
+            receipt["capture"]["sizeBytes"] = csv_file.stat().st_size
+            receipt["capture"]["sha256"] = record["sha256"]
+            receipt_file.write_text(json.dumps(receipt), encoding="utf-8")
+
+        self.capture(baseline, pid=101, duration=49)
+        renew_receipt(baseline)
+        for last, status, comparison in (
+            ("49.99999999999999", "PASS", "BELOW"),
+            ("50.00000000000000", "FAIL", "AT"),
+            ("50.00000000000001", "FAIL", "ABOVE"),
+        ):
+            with self.subTest(last=last):
+                self.capture(candidate, pid=102, duration=50, intervals=999,
+                             rows=[("game.exe", 102, "ABC", last, "0")])
+                renew_receipt(candidate)
+                code, result = self.invoke(None, "--expected-source-commit", "a" * 40,
+                                           "--expected-artifact-sha256", "b" * 64)
+                self.assertEqual(0 if status == "PASS" else 1, code)
+                self.assertEqual("MATCHED SUPPLIED RECEIPTS", result["capture_receipt_binding"])
+                self.assertEqual("MATCHED EXPECTED IDENTIFIERS", result["candidate_pin_binding"])
+                pair = result["pairs"][0]
+                self.assertEqual(status, pair["status"])
+                self.assertEqual(2.0, pair["loss_percent"])
+                self.assertEqual(comparison, pair["loss_limit_comparison"])
+                elapsed = 49950 + Fraction(last)
+                self.assertEqual(100 * (elapsed - 49000) / elapsed, Fraction(pair["loss_percent_exact_ratio"]))
+                self.assertIn("approximate", result["loss_reporting"])
 
     def test_beyond_official_fractional_precision_is_not_silently_truncated(self):
         record = self.data["pairs"][0]["baseline"]

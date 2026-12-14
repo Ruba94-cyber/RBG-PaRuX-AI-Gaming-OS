@@ -1,3 +1,9 @@
+## 2026-12-14 — Exact FPS loss reporting
+
+- The paired FPS report now displays the exact loss as a percent fraction and BELOW, AT, or ABOVE the exclusive 2 percent limit. Existing approximate numeric fields, capture receipts, and the strict gate decision are unchanged.
+- Linux: 38/38 actual offline CLI tests with synthetic captured intervals and receipts, including three losses that all display numerically as 2.0 but have different exact relations. No Windows/PresentMon session, hardware provenance, or physical FPS result is claimed.
+- Separate open acceptance discrepancy: the matched-captures procedure says at least 30 seconds of measured application-present intervals, while the receipt guide and its explicit tests allow 28.5 to 31.5 measured seconds for a requested 30 seconds. This slice does not change those checks or lower the stated physical acceptance requirement.
+
 ## 2026-12-14 — Exact Music/Cutout model re-admission
 
 - Before the fixed guided checkpoint step, Music and Cutout re-observe the passive current publisher catalogue after prerequisites finish. The exact reviewed family, revision, path, licence, size and SHA-256 must still match; an equivalent fresh observation is allowed. No extra online refresh, substitute, authority, or legacy runtime action was added.
