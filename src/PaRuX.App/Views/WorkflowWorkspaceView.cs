@@ -1700,12 +1700,36 @@ namespace PaRuX.Views
                 undoDuplicate.Visibility = lastDuplicate is null ? Visibility.Collapsed : Visibility.Visible;
             }
 
+            bool offersStarter = previous is null && copyFrom is null && imported is null;
+            bool starterVisitRetired = false;
+            bool StarterVisitCurrent() => !starterVisitRetired && ReconnectVisitCurrent();
+            WorkflowStepEditor.StarterReplacement? lastStarterReplacement = null;
+            var undoStarter = new Button
+            {
+                Content = new TextBlock { Text = T("Undo template replacement", "Annulla sostituzione con modello"), TextWrapping = TextWrapping.Wrap },
+                Visibility = Visibility.Collapsed
+            };
+            AutomationProperties.SetAutomationId(undoStarter, "Workflows_UndoStarterReplacement_Button");
+            void UpdateStarterUndo()
+            {
+                if (lastStarterReplacement is { } ticket && (!StarterVisitCurrent() || !ticket.CanUndo(steps)))
+                    lastStarterReplacement = null;
+                undoStarter.IsEnabled = lastStarterReplacement is not null;
+                undoStarter.Visibility = lastStarterReplacement is null ? Visibility.Collapsed : Visibility.Visible;
+            }
+            void RetireStarterVisit()
+            {
+                starterVisitRetired = true;
+                UpdateStarterUndo();
+            }
+
             long editorRender = 0;
             void RenderSteps(int focusIndex = -1, int focusDirection = 0, bool focusPosition = false,
                 bool focusGoal = false, int focusDependency = -1)
             {
                 long rendered = ++editorRender;
                 cards.Children.Clear();
+                UpdateStarterUndo();
                 UpdateSpliceUndo();
                 UpdateReplacementUndo();
                 UpdatePriorityUndo();
@@ -1738,14 +1762,27 @@ namespace PaRuX.Views
                     };
                     AutomationProperties.SetAutomationId(stepName, "Workflows_StepName_" + i);
                     AutomationProperties.SetAutomationId(goal, "Workflows_StepGoal_" + i);
+                    bool OwnsRenderedStep() => rendered == editorRender && index < steps.Count
+                        && ReferenceEquals(steps[index], step);
                     void CheckInsertedDraft()
                     {
                         reconnectDraftEpoch++;
+                        UpdateStarterUndo();
                         if (lastSplice?.Position == index) UpdateSpliceUndo();
                         if (lastDuplicate?.Position == index) UpdateDuplicateUndo();
                     }
-                    stepName.TextChanged += (_, _) => { step.Name = stepName.Text; CheckInsertedDraft(); };
-                    goal.TextChanged += (_, _) => { step.Goal = goal.Text; CheckInsertedDraft(); };
+                    stepName.TextChanged += (_, _) =>
+                    {
+                        if (!OwnsRenderedStep() || step.Name == stepName.Text) return;
+                        step.Name = stepName.Text;
+                        CheckInsertedDraft();
+                    };
+                    goal.TextChanged += (_, _) =>
+                    {
+                        if (!OwnsRenderedStep() || step.Goal == goal.Text) return;
+                        step.Goal = goal.Text;
+                        CheckInsertedDraft();
+                    };
                     if (index == focusIndex && focusGoal)
                         goal.Loaded += (_, _) => goal.Focus(FocusState.Programmatic);
 
@@ -1770,11 +1807,11 @@ namespace PaRuX.Views
                     role.SelectedItem = selectedRole;
                     role.SelectionChanged += (_, _) =>
                     {
-                        if (role.SelectedItem is ComboBoxItem selected)
-                        {
-                            step.Role = selected.Tag as string;
-                            CheckInsertedDraft();
-                        }
+                        if (!OwnsRenderedStep() || role.SelectedItem is not ComboBoxItem selected) return;
+                        string? selectedRoleName = selected.Tag as string;
+                        if (step.Role == selectedRoleName) return;
+                        step.Role = selectedRoleName;
+                        CheckInsertedDraft();
                     };
                     fields.Children.Add(stepName);
                     fields.Children.Add(goal);
@@ -1869,6 +1906,7 @@ namespace PaRuX.Views
                             var priorityActions = new List<(int Predecessor, Button First, Button Earlier, Button Later)>();
                             void UpdatePriorityActions()
                             {
+                                UpdateStarterUndo();
                                 UpdateSpliceUndo();
                                 UpdateReplacementUndo();
                                 UpdatePriorityUndo();
@@ -2429,7 +2467,7 @@ namespace PaRuX.Views
             var panel = new StackPanel { Spacing = 12 };
             panel.Children.Add(name);
             panel.Children.Add(description);
-            if (previous == null && copyFrom is null && imported is null)
+            if (offersStarter)
             {
                 var starter = new ComboBox { PlaceholderText = T("Optional template…", "Modello facoltativo…"), MinWidth = 250 };
                 foreach (WorkflowStarter template in WorkflowStarters)
@@ -2438,13 +2476,32 @@ namespace PaRuX.Views
                 var loadTemplate = new Button { Content = T("Replace draft steps with template", "Sostituisci i passaggi della bozza con il modello") };
                 loadTemplate.Click += (_, _) =>
                 {
-                    if (starter.SelectedItem is not ComboBoxItem { Tag: string json }) return;
-                    steps = JsonSerializer.Deserialize<List<WorkflowStepTemplate>>(json, JsonOptions)!;
-                    error.Text = string.Empty;
+                    if (!StarterVisitCurrent() || starter.SelectedItem is not ComboBoxItem { Tag: string json }) return;
+                    List<WorkflowStepTemplate>? selected = JsonSerializer.Deserialize<List<WorkflowStepTemplate>>(json, JsonOptions);
+                    if (selected is null || WorkflowStepEditor.ReplaceWithStarter(steps, selected) is not { } replacement)
+                        return; // A repeated no-op keeps the existing one-use undo.
+                    steps = replacement.Draft;
+                    lastStarterReplacement = replacement.Undo;
+                    error.Text = T("Template applied to the draft. You can undo it before changing the template steps.",
+                        "Modello applicato alla bozza. Puoi annullare prima di modificare i passaggi del modello.");
                     RenderSteps();
+                };
+                undoStarter.Click += (_, _) =>
+                {
+                    if (!StarterVisitCurrent() || lastStarterReplacement?.TryUndo(steps) is not { } restored)
+                    {
+                        UpdateStarterUndo();
+                        return;
+                    }
+                    steps = restored;
+                    lastStarterReplacement = null;
+                    error.Text = T("Previous draft steps restored. Nothing was saved or run.",
+                        "Passaggi precedenti ripristinati nella bozza. Nulla è stato salvato o eseguito.");
+                    RenderSteps(0, focusGoal: true);
                 };
                 panel.Children.Add(starter);
                 panel.Children.Add(loadTemplate);
+                panel.Children.Add(undoStarter);
             }
 
             panel.Children.Add(new TextBlock
@@ -2579,7 +2636,30 @@ namespace PaRuX.Views
                 }
             };
 
-            ContentDialogResult result = await dialog.ShowAsync();
+            ContentDialogResult result;
+            long? starterVisibility = null;
+            void OnStarterUnloaded(object sender, RoutedEventArgs args) => RetireStarterVisit();
+            try
+            {
+                if (offersStarter)
+                {
+                    Unloaded += OnStarterUnloaded;
+                    starterVisibility = RegisterPropertyChangedCallback(VisibilityProperty, (_, _) =>
+                    {
+                        if (Visibility != Visibility.Visible) RetireStarterVisit();
+                    });
+                }
+                result = await dialog.ShowAsync();
+            }
+            finally
+            {
+                if (offersStarter)
+                {
+                    if (starterVisibility is long callback) UnregisterPropertyChangedCallback(VisibilityProperty, callback);
+                    Unloaded -= OnStarterUnloaded;
+                    RetireStarterVisit();
+                }
+            }
             if (result != ContentDialogResult.Primary || created is null)
             {
                 if (refreshRequired) await RefreshAsync();

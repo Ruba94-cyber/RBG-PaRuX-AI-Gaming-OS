@@ -28,6 +28,54 @@ internal static class WorkflowStepEditor
             DependsOnStepIndexes = new List<int>(step.DependsOnStepIndexes)
         }).ToList();
 
+    internal sealed class StarterReplacement
+    {
+        private List<WorkflowStepTemplate>? _prior;
+        private readonly WorkflowStepTemplate[] _appliedCards;
+        private readonly List<WorkflowStepTemplate> _appliedFields;
+
+        internal StarterReplacement(IReadOnlyList<WorkflowStepTemplate> prior,
+            IReadOnlyList<WorkflowStepTemplate> applied)
+        {
+            _prior = Copy(prior);
+            _appliedCards = applied.ToArray();
+            _appliedFields = Copy(applied);
+        }
+
+        internal bool CanUndo(IReadOnlyList<WorkflowStepTemplate> draft)
+        {
+            if (_prior is null) return false;
+            if (draft.SequenceEqual(_appliedCards, ReferenceEqualityComparer.Instance)
+                && HasCanonicalEdges(draft) && SameStarterFields(draft, _appliedFields)) return true;
+            _prior = null;
+            return false;
+        }
+
+        internal List<WorkflowStepTemplate>? TryUndo(IReadOnlyList<WorkflowStepTemplate> draft)
+        {
+            if (!CanUndo(draft)) return null;
+            var prior = _prior;
+            _prior = null;
+            return prior;
+        }
+    }
+
+    internal static (List<WorkflowStepTemplate> Draft, StarterReplacement Undo)? ReplaceWithStarter(
+        IReadOnlyList<WorkflowStepTemplate> draft, IReadOnlyList<WorkflowStepTemplate> starter)
+    {
+        // Blank/incomplete user steps are still valuable draft text. Only require
+        // their graph shape here; the existing Save validation stays independent.
+        if (!HasCanonicalEdges(draft) || !HasCanonicalEdges(starter)
+            || !HasBoundedSavedSteps(starter) || SameStarterFields(draft, starter)) return null;
+
+        var applied = Copy(starter);
+        return (applied, new(draft, applied));
+    }
+
+    private static bool SameStarterFields(IReadOnlyList<WorkflowStepTemplate> a, IReadOnlyList<WorkflowStepTemplate> b) =>
+        a.Count == b.Count && a.Select((step, i) => step.Name == b[i].Name && step.Goal == b[i].Goal
+            && step.Role == b[i].Role && step.DependsOnStepIndexes.SequenceEqual(b[i].DependsOnStepIndexes)).All(same => same);
+
     internal static string StepLabel(WorkflowStepTemplate step, int index, bool italian)
     {
         string number = (italian ? "Passaggio " : "Step ") + (index + 1);
