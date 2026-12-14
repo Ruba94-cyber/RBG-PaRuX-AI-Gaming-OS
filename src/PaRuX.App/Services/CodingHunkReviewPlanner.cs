@@ -48,6 +48,12 @@ namespace PaRuX.Services
             if (unifiedDiff.Length > 2_000_000)
                 throw new ArgumentOutOfRangeException(nameof(unifiedDiff), "Diff preview too large.");
 
+            // Git terminates each diff record, including the explicit file
+            // EOF marker. A last fragment with matching counts is not a
+            // complete observation and must not invent a source delimiter.
+            if (!unifiedDiff.EndsWith('\n'))
+                throw new FormatException("Incomplete final diff record; refresh before reviewing changes.");
+
             string[] lines = unifiedDiff.Split('\n');
             bool HasCrLf(int i) => i < lines.Length - 1 && lines[i].EndsWith('\r');
             string DisplayLine(int i) => HasCrLf(i) ? lines[i][..^1] : lines[i];

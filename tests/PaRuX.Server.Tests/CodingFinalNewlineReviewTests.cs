@@ -20,6 +20,19 @@ public sealed class CodingFinalNewlineReviewTests
             "@@ -1 +1 @@\n--old\n+\\ No newline at end of file\n", 0, 0);
     }
 
+    [Theory]
+    [InlineData("@@ -1 +1 @@\n-old\n+new", "\n")]
+    [InlineData("@@ -1 +0,0 @@\n-old", "\n")]
+    [InlineData("@@ -1,2 +1,2 @@\n-old\n+new\n context", "\n")]
+    [InlineData("@@ -1 +1 @@\n-old\n+new\n\\ No newline at end of file", "\n")]
+    [InlineData("@@ -1 +1 @@\r\n-old\r\n+new", "\r\n")]
+    public void Count_matching_final_fragments_without_the_transport_delimiter_require_a_fresh_diff(string truncated, string delimiter)
+    {
+        Assert.Throws<FormatException>(() => CodingHunkReviewPlanner.Parse(Header + truncated));
+        // Complete Git output can still describe a source with no final newline.
+        Assert.Single(CodingHunkReviewPlanner.Parse(Header + truncated + delimiter));
+    }
+
     [Fact]
     public void Rejecting_terminal_hunk_preserves_original_unterminated_line()
     {
@@ -44,8 +57,10 @@ public sealed class CodingFinalNewlineReviewTests
         Refuse("old\n", "@@ -1 +1 @@\n-old\n" + Marker + "+new\n");
         Refuse("old", "@@ -1 +1 @@\n-old\n+new\n" + Marker);
         Refuse("old\nlater\n", "@@ -1 +1 @@\n-old\n+new\n" + Marker);
-        Refuse("old\n", "@@ -1 +1 @@\n-old\n+\n" + Marker);
-        Refuse("old\n", "@@ -1 +1,2 @@\n-old\n+new\n" + Marker + "+later\n");
+        Assert.Throws<FormatException>(() => CodingHunkReviewPlanner.Parse(
+            Header + "@@ -1 +1 @@\n-old\n+\n" + Marker));
+        Assert.Throws<FormatException>(() => CodingHunkReviewPlanner.Parse(
+            Header + "@@ -1 +1,2 @@\n-old\n+new\n" + Marker + "+later\n"));
     }
 
     private static void Check(string original, string expected, string diff, int pickerMarkers, int finalMarkers)

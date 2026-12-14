@@ -1,3 +1,8 @@
+## 2026-12-14 - Refuse truncated diff records in selective coding review
+
+- BIC-09: the selective review parser rejects an incomplete final framing record rather than inventing a newline or crediting a truncated EOF marker. Fully delimited LF and CRLF, including exact source EOF evidence, remain eligible. Only corrected transport framing was added to existing fixtures so their metadata/range assertions still exercise the intended checks.
+- Compiled actual parser/planner/preview through inert sources: 87 passed versus 82 before the change. A separate disposable non-project Git fixture confirmed transport delimiter after its source no-final-newline markers. Native Git integration, actual user files, WinUI, network and TestHost remain NOT RUN.
+
 ## 2026-12-14 - Keep invalid STL revision input open for correction
 
 - The contextual STL editor keeps an incomplete height/hole instruction available with localized inline validation. Exact valid text is captured at the owner's click and may dispatch only for the same current saved artifact; late mutable inputs and retired reviews do not substitute. Existing geometry, hash and edit routing remain unchanged.

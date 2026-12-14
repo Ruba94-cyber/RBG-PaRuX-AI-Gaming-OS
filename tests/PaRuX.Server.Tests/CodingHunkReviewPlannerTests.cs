@@ -146,7 +146,7 @@ public sealed class CodingHunkReviewPlannerTests
     public void Ordinary_text_index_modes_are_reviewable(string mode)
     {
         string diff = "diff --git a/file.txt b/file.txt\nindex 1234abcd..5678abcd " + mode
-            + "\n--- a/file.txt\n+++ b/file.txt\n@@ -1 +1 @@\n-old\n+new";
+            + "\n--- a/file.txt\n+++ b/file.txt\n@@ -1 +1 @@\n-old\n+new\n";
         Assert.Single(CodingHunkReviewPlanner.Parse(diff));
     }
 
@@ -159,7 +159,7 @@ public sealed class CodingHunkReviewPlannerTests
     public void Nonordinary_or_ambiguous_index_records_require_full_file_review(string metadata)
     {
         string diff = "diff --git a/file.txt b/file.txt\n" + metadata
-            + "\n--- a/file.txt\n+++ b/file.txt\n@@ -1 +1 @@\n-old\n+new";
+            + "\n--- a/file.txt\n+++ b/file.txt\n@@ -1 +1 @@\n-old\n+new\n";
         Assert.Throws<FormatException>(() => CodingHunkReviewPlanner.Parse(diff));
     }
 
@@ -173,7 +173,7 @@ public sealed class CodingHunkReviewPlannerTests
     public void Invalid_ranges_and_hunks_without_changes_are_not_reviewable(string hunk)
     {
         const string prefix = "diff --git a/demo.cs b/demo.cs\n--- a/demo.cs\n+++ b/demo.cs\n";
-        Assert.Throws<FormatException>(() => CodingHunkReviewPlanner.Parse(prefix + hunk));
+        Assert.Throws<FormatException>(() => CodingHunkReviewPlanner.Parse(prefix + hunk + "\n"));
     }
 
     [Theory]
@@ -183,7 +183,7 @@ public sealed class CodingHunkReviewPlannerTests
     public void Exact_boundary_ranges_keep_their_git_coordinates(string hunk, int oldStart, int oldCount, int newStart, int newCount)
     {
         const string prefix = "diff --git a/demo.cs b/demo.cs\n--- a/demo.cs\n+++ b/demo.cs\n";
-        var parsed = Assert.Single(CodingHunkReviewPlanner.Parse(prefix + hunk));
+        var parsed = Assert.Single(CodingHunkReviewPlanner.Parse(prefix + hunk + "\n"));
         Assert.Equal((oldStart, oldCount, newStart, newCount),
             (parsed.OldStart, parsed.OldCount, parsed.NewStart, parsed.NewCount));
     }
