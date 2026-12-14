@@ -223,4 +223,34 @@ public sealed class MediaSetupPresenterTests
         Assert.False(blocked.ButtonEnabled);
         Assert.Contains("No supported image model fits this PC.", blocked.Detail);
     }
+    [Fact]
+    public void Reopened_setup_poll_does_not_wait_for_retired_refresh_or_picker()
+    {
+        const string relative = "src/PaRuX.App/Views/MediaSetupCard.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        string stop = view.Split("public void StopPolling()", StringSplitOptions.None)[1]
+            .Split("private async Task PollAsync(", StringSplitOptions.None)[0];
+        int detach = stop.IndexOf("_pollCts = _discoveryCts = _locateDepthPackCts = null;", StringComparison.Ordinal);
+        int cancel = stop.IndexOf("poll?.Cancel();", StringComparison.Ordinal);
+        Assert.True(detach >= 0 && cancel > detach);
+        Assert.Contains("_progress.Visibility = Visibility.Collapsed;", stop);
+        string refresh = view.Split("private async Task RefreshCatalogueAsync()", StringSplitOptions.None)[1]
+            .Split("private async Task LocateDepthPackAsync()", StringSplitOptions.None)[0];
+        Assert.Contains("CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token)", refresh);
+        Assert.Contains("ReferenceEquals(_discoveryCts, cts) && ReferenceEquals(_pollCts, lifetime)", refresh);
+        int refreshed = refresh.IndexOf("RefreshDiscoveryAsync(cts.Token)", StringComparison.Ordinal);
+        int owned = refresh.IndexOf("if (!OwnsRefresh()) return;", refreshed, StringComparison.Ordinal);
+        int status = refresh.IndexOf("GetGuidedAsync(_type, cts.Token)", refreshed, StringComparison.Ordinal);
+        Assert.True(refreshed >= 0 && owned > refreshed && status > owned);
+        Assert.Contains("if (OwnsRefresh())", refresh);
+        string locate = view.Split("private async Task LocateDepthPackAsync()", StringSplitOptions.None)[1]
+            .Split("private async Task ConfirmExactCheckpointAsync(", StringSplitOptions.None)[0]
+            .Replace("\r\n", "\n");
+        Assert.Contains("IsSameView() => ReferenceEquals(_locateDepthPackCts, cts)", locate);
+        Assert.Contains("if (IsSameView())\n                {\n                    _locateDepthPackCts = null;", locate);
+    }
+
 }

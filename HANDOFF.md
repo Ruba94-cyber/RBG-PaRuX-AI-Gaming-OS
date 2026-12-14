@@ -1,3 +1,8 @@
+## 2026-12-14 - Resume current guided media setup status after reopening Create
+
+- Reopening Create no longer waits for a retired catalogue check or local folder picker to return before presenting the current setup status. Old operations cannot clear new controls, repaint old progress, initiate a follow-up read from their retired visit, or import a late folder selection. Existing setup permission and same-visit treatment remain unchanged; reopening does not start downloads.
+- Compiled actual poll, refresh and picker lifetime bodies with inert gates and the existing presenter/approval contracts: 80 passed versus 74 before the change. Native picker, WinUI, live Core/network and TestHost remain NOT RUN.
+
 ## 2026-12-14 - Require explicit trigger calibration in controller regressions
 
 - Controller regressions now require the wizard to store an explicit per-trigger value. The legacy fallback cannot accidentally satisfy that check. Three xUnit analyzer findings in the same suite are addressed by using the expected-argument order and dedicated boolean assertions. No controller runtime behavior changed.

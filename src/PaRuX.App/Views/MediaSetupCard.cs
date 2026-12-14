@@ -106,19 +106,21 @@ namespace PaRuX.Views
             _setupChange = null;
             var pending = _checkpointApproval;
             _checkpointApproval = null;
-            _pollCts?.Cancel();
-            _pollCts = null;
+            var poll = _pollCts;
+            // Detach old operations before cancelling their shared parent.
+            // A folder picker or transport can finish long after the next visit starts.
+            _pollCts = _discoveryCts = _locateDepthPackCts = null;
             _status = null;
             pending?.Retire();
             _setupOutcomeUnconfirmed = false;
-            _discoveryCts?.Cancel();
-            _locateDepthPackCts?.Cancel();
+            poll?.Cancel();
             _locateDepthPack.IsEnabled = false;
             _verifyMusicCheckpoint.IsEnabled = false;
             _button.IsEnabled = false;
             _refresh.IsEnabled = false;
             _checkpointReview.Text = string.Empty;
             _checkpointReview.Visibility = Visibility.Collapsed;
+            _progress.Visibility = Visibility.Collapsed;
             _discoveryFeedback.Text = string.Empty;
         }
 
@@ -227,11 +229,15 @@ namespace PaRuX.Views
 
         private async Task RefreshCatalogueAsync()
         {
-            if (_status is null || _checkpointApproval is not null || _discoveryCts is not null || _locateDepthPackCts is not null || ChangingSetup
+            if (_status is null || _pollCts is not { IsCancellationRequested: false } lifetime
+                || _checkpointApproval is not null || _discoveryCts is not null || _locateDepthPackCts is not null || ChangingSetup
                 || !MediaSetupPresenter.CanRefreshCatalogue(_type, _status)) return;
 
-            var cts = _discoveryCts = new CancellationTokenSource();
-            Interlocked.Increment(ref _presentationVersion);
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+            _discoveryCts = cts;
+            long version = Interlocked.Increment(ref _presentationVersion);
+            bool OwnsRefresh() => ReferenceEquals(_discoveryCts, cts) && ReferenceEquals(_pollCts, lifetime)
+                && !cts.IsCancellationRequested && version == Interlocked.Read(ref _presentationVersion);
             _button.IsEnabled = _refresh.IsEnabled = _locateDepthPack.IsEnabled = _verifyMusicCheckpoint.IsEnabled = false;
             _discoveryFeedback.Text = T("Checking public Hugging Face listings. No models are being downloaded.",
                 "Controllo degli elenchi pubblici di Hugging Face. Nessun modello verrà scaricato.");
@@ -239,14 +245,15 @@ namespace PaRuX.Views
             try
             {
                 var result = await MediaCheckpointsClient.Current.RefreshDiscoveryAsync(cts.Token);
+                if (!OwnsRefresh()) return;
                 refreshed = await MediaSetupClient.Current.GetGuidedAsync(_type, cts.Token);
-                if (cts.IsCancellationRequested) return;
+                if (!OwnsRefresh()) return;
                 _discoveryFeedback.Text = MediaSetupPresenter.DiscoveryRefreshFeedback(result.Outcome, PaRuX.Services.UiText.IsItalian);
             }
             catch (OperationCanceledException) when (cts.IsCancellationRequested) { }
             catch (Exception)
             {
-                if (!cts.IsCancellationRequested)
+                if (OwnsRefresh())
                 {
                     _status = null; // No assumptions about a result that may have reached Core.
                     _discoveryFeedback.Text = T("Catalogue refresh could not be confirmed. Waiting for the current setup offer.",
@@ -255,10 +262,12 @@ namespace PaRuX.Views
             }
             finally
             {
-                _discoveryCts = null;
-                Interlocked.Increment(ref _presentationVersion);
-                if (!cts.IsCancellationRequested && refreshed is not null) Apply(refreshed);
-                cts.Dispose();
+                if (OwnsRefresh())
+                {
+                    _discoveryCts = null;
+                    Interlocked.Increment(ref _presentationVersion);
+                    if (refreshed is not null) Apply(refreshed);
+                }
             }
         }
 
@@ -325,10 +334,9 @@ namespace PaRuX.Views
             finally
             {
                 gaming.StateChanged -= stopForGaming;
-                bool sameView = IsSameView();
-                _locateDepthPackCts = null;
-                if (sameView)
+                if (IsSameView())
                 {
+                    _locateDepthPackCts = null;
                     Interlocked.Increment(ref _presentationVersion);
                     if (cts.IsCancellationRequested || gaming.IsActive)
                     {
@@ -341,7 +349,8 @@ namespace PaRuX.Views
                 }
             }
 
-            bool IsSameView() => !lifetime.IsCancellationRequested && ReferenceEquals(lifetime, _pollCts)
+            bool IsSameView() => ReferenceEquals(_locateDepthPackCts, cts)
+                && !lifetime.IsCancellationRequested && ReferenceEquals(lifetime, _pollCts)
                 && version == Interlocked.Read(ref _presentationVersion);
             bool IsCurrent() => IsSameView() && !cts.IsCancellationRequested && !gaming.IsActive;
         }
