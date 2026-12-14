@@ -20,7 +20,7 @@ public sealed class PrintableStlRulerGuideTests
         Assert.InRange(ink.Length, 30, 48);
         Assert.InRange(ink[0], 0, 4);
         Assert.InRange(ink[^1], width - 5, width - 1);
-        Assert.True(ink.Zip(ink.Skip(1)).Any(pair => pair.Second - pair.First > 1));
+        Assert.Contains(ink.Zip(ink.Skip(1)), pair => pair.Second - pair.First > 1);
         for (int y = 0; y < height; y++)
             if (y != 13) Assert.All(backing.Skip(4 + y * width * 4).Take(width * 4), v => Assert.Equal(77, v));
         Assert.All(backing[..4], v => Assert.Equal(77, v));

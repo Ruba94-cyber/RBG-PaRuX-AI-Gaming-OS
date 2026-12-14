@@ -1,3 +1,8 @@
+## 2026-12-14 — Focused regression assertion corrections
+
+- The typed comic review test now checks the full local command guard and its early return, rather than assuming the append command is its last clause. The STL dashed-guide test uses a direct collection assertion for the same pixel-gap check, resolving its new xUnit2012 warning without reducing coverage. No application code changed.
+- Exact `aef9feb711414270b4da63c4428e28c2f5375647` compiled on Linux with 0 errors and 509 warnings. Its 61 selected compiled classes had 1,706/1,707 passing with no skips; the one failed source assertion and the one new warning were diagnosed above. Corrected targeted runs: 92/92 comic comparisons/bridge and 38/38 STL cases. The initial expanded run is not counted as green or as a native/whole-suite run.
+
 ## 2026-12-14 — Exact C# event accessor navigation
 
 - Saved Symbols now exposes ordinary custom C# event add/remove local functions at their exact physical identifier lines. Ambiguous named declarations and nested callable scopes are not guessed. The C# projection refresh appends eligible aliases without replacing prior IDs or saved links; unrelated JavaScript and existing property navigation remain unchanged.

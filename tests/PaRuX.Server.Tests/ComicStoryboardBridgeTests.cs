@@ -218,7 +218,12 @@ public sealed class ComicStoryboardBridgeTests
         Assert.Contains("InputBox.Text == composerText && _pendingAttachments.Count == 0", dialog);
         Assert.Contains("saved && composerText is not null && OwnsReview()", dialog);
         string session = Read("Services", "ChatSession.cs");
-        Assert.Contains("|| ComicStoryboardBridge.AppendPanelFromComposer(text) is not null) return Task.CompletedTask;", session);
+        int local = session.IndexOf("if (CharacterReferenceFileReview.CheckReferenceNumber(text) is not null", StringComparison.Ordinal);
+        int next = session.IndexOf("if (ChatCharacterReferencePolicy.IsReferenceReview(text))", StringComparison.Ordinal);
+        Assert.True(local >= 0 && next > local);
+        string localGuard = session[local..next];
+        Assert.Contains("|| ComicStoryboardBridge.AppendPanelFromComposer(text) is not null", localGuard);
+        Assert.Contains("return Task.CompletedTask;", localGuard);
     }
 
     private static string Id() => Guid.NewGuid().ToString("N");

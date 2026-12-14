@@ -27,6 +27,9 @@ is never DONE. GitHub Actions remains disabled: validation is local (`tools\vali
 - **Latest focused managed regression:** exact `ea5b9df` compiled on Linux with 0 errors and 508 warnings;
   1,627 of 1,627 cases passed in 56 selected compiled test classes with the direct runner. Not a full suite,
   an instrumented coverage result, or native Windows acceptance.
+- **Expanded managed check:** exact `aef9feb` compiled with 0 errors and 509 warnings. 1,706 of 1,707 cases in
+  61 selected classes passed; one source assertion still expected the earlier one-line Chat guard and was corrected
+  in the next focused test update. This expanded result is not counted as fully green.
 - **Focused managed regression:** exact `010e4d7`, 552 passed, zero failed, zero skipped on Linux. It confirms the
   repaired provider stream fixtures and also covers recent media, Ollama, model advice, Playnite and document paths.
   This is not a full release gate or native Windows run.
