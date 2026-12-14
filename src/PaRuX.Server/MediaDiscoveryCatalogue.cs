@@ -168,7 +168,8 @@ internal static class MediaDiscoveryLive
         DateTime? valid = ObservedAtOrBefore(status.LastSuccess, nowUtc);
         if (!networkAllowed) return (valid is null ? "offline_unavailable" : "offline_cached", valid);
         if (valid is null) return (status.Status == "never_refreshed" ? "never_refreshed" : "unavailable", null);
-        return (status.Status == "ok" && !IsCurrentDiscovery(status, nowUtc) ? "stale_cached" : status.Status, valid);
+        return ((status.Status is "ok" or "partial") && !IsCurrentDiscovery(status, nowUtc)
+            ? "stale_cached" : status.Status, valid);
     }
 
     [ThreadStatic] private static string? _directory;
@@ -215,8 +216,11 @@ internal static class MediaDiscoveryLive
                 string? error = file.LastErrorCode ?? (file.AccessProofVersion > MediaDiscoveryCatalog.CurrentAccessProofVersion
                     ? "newer_access_proof" : file.LastSuccessUtc is not null && !file.HasCurrentAccessProof
                         ? "access_proof_refresh_required" : null);
+                bool partial = file.LastIncompleteCardBatchUtc is { Kind: DateTimeKind.Utc } incomplete
+                    && incomplete != default && file.LastSuccessUtc is { Kind: DateTimeKind.Utc } published
+                    && incomplete == published;
                 string status = file.LastSuccessUtc is null && file.LastAttemptUtc is null ? "never_refreshed"
-                    : error is null ? "ok" : error == "access_proof_refresh_required" ? "refresh_required"
+                    : error is null ? (partial ? "partial" : "ok") : error == "access_proof_refresh_required" ? "refresh_required"
                     : error == "newer_access_proof" ? "newer_catalogue"
                     : error is "offline" or "timeout" ? "offline_cached" : "failed_cached";
                 // Explicit live keyword search can persist newer rows without changing the last full
@@ -321,7 +325,7 @@ internal static class MediaDiscoveryEndpoints
             try
             {
                 MediaDiscoveryRefreshResultDto result = await discovery.RefreshAsync(force: true, ct, internet.SwitchOffToken);
-                return result.Outcome is "ok" or "cooldown" or "offline_cached" or "failed_cached" or "skipped_gaming" or "busy" or "cancelled_internet_off"
+                return result.Outcome is "ok" or "partial" or "cooldown" or "offline_cached" or "failed_cached" or "skipped_gaming" or "busy" or "cancelled_internet_off"
                     ? Results.Ok(result) : Results.Json(result, statusCode: StatusCodes.Status503ServiceUnavailable);
             }
             catch (InvalidDataException)

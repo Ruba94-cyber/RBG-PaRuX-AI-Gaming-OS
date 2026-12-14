@@ -164,6 +164,8 @@ public static class MediaHubPresenter
         {
             ("ok", false) => "Discovered models last refreshed " + when + ".",
             ("ok", true) => "Modelli scoperti: ultimo aggiornamento " + when + ".",
+            ("partial", false) => "Discovery on " + since + " was incomplete. Only independently verified offers are current.",
+            ("partial", true) => "Ricerca del " + since + " incompleta. Solo le offerte verificate in modo indipendente sono aggiornate.",
             ("offline_cached", false) => "Offline: showing the saved list from " + since + ". Discovered downloads are unavailable.",
             ("offline_cached", true) => "Offline: elenco salvato del " + since + ". I download dei modelli scoperti non sono disponibili.",
             ("offline_unavailable", false) => "Offline: no successful discovery is saved.",

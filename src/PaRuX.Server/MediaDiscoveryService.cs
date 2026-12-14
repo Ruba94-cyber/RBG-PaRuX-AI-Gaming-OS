@@ -23,6 +23,7 @@ internal sealed class MediaDiscoveryService
     internal static readonly TimeSpan CandidateRetention = TimeSpan.FromDays(30);
     internal static readonly TimeSpan InspectionReuse = TimeSpan.FromDays(7);
     internal const int MaxRepositoryInspections = 40;
+    private const string UnavailableModelCard = "model_card_unavailable";
     /// <summary>Baseline repository inspections reserved for each capability before the shared popularity fill.</summary>
     internal const int CapabilityInspectionSlots = 10;
 
@@ -425,6 +426,10 @@ internal sealed class MediaDiscoveryService
             timeout.CancelAfter(TimeSpan.FromMinutes(4));
             var counters = new Counters();
             string? error = null;
+            // Do not carry inspection receipts from an old proof epoch into the new
+            // epoch, even for repositories this bounded pass does not visit. Preserve
+            // their dated candidates for browsing; an unverified row is not a new offer.
+            if (!catalog.HasCurrentAccessProof) catalog.Inspected.Clear();
             try { await RunAsync(catalog, now, counters, timeout.Token).ConfigureAwait(false); }
             catch (MediaDiscoveryFetchException ex) { error = ex.Code; }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested) { error = "timeout"; }
@@ -434,10 +439,20 @@ internal sealed class MediaDiscoveryService
             // not change the last successful catalogue or leave the next pass reusing partial evidence.
             if (error is not null) catalog = _store.Load();
             catalog.LastAttemptUtc = now;
-            if (error is null)
+            bool incompleteWithoutOffers = error is null && counters.IncompleteCards > 0
+                && !catalog.Candidates.Any(c => c.LastSeenUtc == now) && catalog.ReviewedCutout?.LastSeenUtc != now;
+            if (incompleteWithoutOffers)
+            {
+                // No independently admitted current offers: keep the previous batch's
+                // date and apply the existing failure retry window, not a new success.
+                catalog.LastErrorCode = UnavailableModelCard;
+                catalog.NextRefreshUtc = now + FailureCooldown;
+            }
+            else if (error is null)
             {
                 catalog.AccessProofVersion = MediaDiscoveryCatalog.CurrentAccessProofVersion;
                 catalog.LastSuccessUtc = now;
+                catalog.LastIncompleteCardBatchUtc = counters.IncompleteCards > 0 ? now : null;
                 catalog.LastErrorCode = null;
                 catalog.NextRefreshUtc = now + SuccessCooldown;
             }
@@ -448,15 +463,19 @@ internal sealed class MediaDiscoveryService
             }
             if (error is null) Prune(catalog, now);
             _store.Save(catalog);
-            return error is null
-                ? Result("ok", catalog, counters, $"Found {catalog.Candidates.Count} media checkpoint(s) PaRuX can run; {counters.Rejected} repositories were rejected.")
-                : Result(error is "offline" or "timeout" ? "offline_cached" : "failed_cached", catalog, counters,
+            if (error is not null)
+                return Result(error is "offline" or "timeout" ? "offline_cached" : "failed_cached", catalog, counters,
                     "Hugging Face could not be reached or refused (" + error + "); the last known list is kept.", error);
+            if (counters.IncompleteCards > 0)
+                return Result("partial", catalog, counters,
+                    $"Discovery incomplete: {counters.IncompleteCards} model card(s) could not be verified and did not produce current offers. Other verified offers and dated history remain available.",
+                    UnavailableModelCard);
+            return Result("ok", catalog, counters, $"Found {catalog.Candidates.Count} media checkpoint(s) PaRuX can run; {counters.Rejected} repositories were rejected.");
         }
         finally { _gate.Release(); }
     }
 
-    private sealed class Counters { public int Inspected; public int Rejected; }
+    private sealed class Counters { public int Inspected; public int Rejected; public int IncompleteCards; }
 
     private MediaDiscoveryRefreshResultDto Result(string outcome, MediaDiscoveryCatalog c, Counters? n, string message, string? error = null) => new()
     {
@@ -577,7 +596,17 @@ internal sealed class MediaDiscoveryService
             }
             await _pause(TimeSpan.FromMilliseconds(150), ct).ConfigureAwait(false);
             counters.Inspected++;
-            (List<MediaDiscoveredCandidate> accepted, string outcome) = await InspectAsync(repo, tag, now, ct).ConfigureAwait(false);
+            List<MediaDiscoveredCandidate> accepted;
+            string outcome;
+            try { (accepted, outcome) = await InspectAsync(repo, tag, now, ct).ConfigureAwait(false); }
+            catch (MediaDiscoveryFetchException ex) when (ex.Code == UnavailableModelCard)
+            {
+                // Keep earlier rows as dated history, but neither renew them nor memoize
+                // the unreadable card as a completed inspection of this revision.
+                catalog.Inspected.RemoveAll(i => string.Equals(i.RepoId, repo.Id, StringComparison.OrdinalIgnoreCase));
+                counters.IncompleteCards++;
+                continue;
+            }
             if (guidedCutout)
             {
                 if (accepted.Count == 1) catalog.ReviewedCutout = accepted[0];
@@ -794,9 +823,12 @@ internal sealed class MediaDiscoveryService
         if (hits.Count == 0) return (accepted, "rejected:" + lastReason);
 
         if (mayContinue?.Invoke() == false) return (accepted, "interrupted");
-        string? card = null;
+        string? card;
         try { card = await _provider.GetModelCardAsync(repo.Id, revision, ct).ConfigureAwait(false); }
-        catch (MediaDiscoveryFetchException ex) when (ex.Code is not ("offline" or "rate_limited" or "timeout")) { }
+        // The provider returns null for an observed missing README. Other errors
+        // cannot establish that the exact card contains no declared lane evidence.
+        catch (MediaDiscoveryFetchException ex) when (ex.Code is not ("offline" or "rate_limited" or "timeout"))
+        { throw new MediaDiscoveryFetchException(UnavailableModelCard); }
         (string lane, string? evidence) = MediaLaneClassifier.Classify(repo.Tags, card, repo.Id);
         string license = MediaDiscoveryPolicy.DisplayLicense(repo.License, repo.LicenseName);
         List<string> strengths = MediaDiscoveryPolicy.InferStrengths(repo.Tags, repo.Id);

@@ -1,3 +1,9 @@
+## 2026-12-14 - Keep incomplete model-card discovery distinct from a missing README
+
+- An unreadable exact publisher card is incomplete evidence, not proof of absent declarations. Independent verified offers stay current and dated history remains visible; the exact published partial timestamp survives reload without promoting stale rows. Old same-revision inspection proofs cannot re-attest under the new access proof. Confirmed absence, offline cache and cooldown retain their existing policy.
+- Compiled actual discovery, catalogue/merge and linked Desktop state through a typed inert provider: 17 passed versus 11 before the change. Real publisher access, Windows setup, downloads, inference, network and TestHost remain NOT RUN.
+- Separate Linux .NET compile-only at exact `86fa86d` succeeded with zero errors and 512 warnings; no test execution or native validation.
+
 ## 2026-12-14 - Refuse truncated diff records in selective coding review
 
 - BIC-09: the selective review parser rejects an incomplete final framing record rather than inventing a newline or crediting a truncated EOF marker. Fully delimited LF and CRLF, including exact source EOF evidence, remain eligible. Only corrected transport framing was added to existing fixtures so their metadata/range assertions still exercise the intended checks.

@@ -63,7 +63,7 @@ internal sealed class MediaSearchCacheEntry
 
 internal sealed class MediaDiscoveryCatalog
 {
-    internal const int CurrentAccessProofVersion = 6;
+    internal const int CurrentAccessProofVersion = 7;
     public int SchemaVersion { get; set; } = 1;
     public int AccessProofVersion { get; set; }
     internal bool HasCurrentAccessProof => AccessProofVersion == CurrentAccessProofVersion;
@@ -74,6 +74,9 @@ internal sealed class MediaDiscoveryCatalog
     public List<MediaSearchCacheEntry> SearchCache { get; set; } = new();
     public DateTime? LastAttemptUtc { get; set; }
     public DateTime? LastSuccessUtc { get; set; }
+    // Optional presentation marker for the exact published batch. It is not admission evidence.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public DateTime? LastIncompleteCardBatchUtc { get; set; }
     public DateTime? NextRefreshUtc { get; set; }
     public string? LastErrorCode { get; set; }
 }
