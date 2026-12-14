@@ -1,3 +1,8 @@
+## 2026-12-14 — Local review route label for prior comic text
+
+- The normal Chat composer identifies an exact prior-panel comparison as local text review before ordinary model classification. Private Chat, pending attachments or an unsupported ordinal show the route as unavailable instead of advertising inference. Sending, saved history and permission behavior are unchanged.
+- Linux: 59/59 focused managed comparison tests, including the new route-preview source assertion; both edited files passed Roslyn syntax. Native WinUI route pill, keyboard and real rendering: NOT RUN.
+
 ## 2026-12-14 — Read-only retry for unknown media engine status
 
 - A status-unavailable Media Hub card exposes a separate read-only Retry action. It refreshes the current Media surface without entering setup, including in the Store edition; retired cards cannot act. Existing reviewed install/cancel paths and executable-download restrictions are unchanged.

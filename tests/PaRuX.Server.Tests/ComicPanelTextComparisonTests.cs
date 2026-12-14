@@ -106,6 +106,23 @@ public sealed class ComicPanelTextComparisonTests
         Assert.DoesNotContain("RenderAsync", read);
     }
 
+    [Fact]
+    public void Route_preview_identifies_local_comparison_before_model_classification()
+    {
+        string view = File.ReadAllText(Source("ChatView.xaml.cs", "Views"));
+        int preview = view.IndexOf("private void UpdateRouteLabel()", StringComparison.Ordinal);
+        int check = view.IndexOf("ComicStoryChat.ComparePreviousPanelNumber(text)", preview, StringComparison.Ordinal);
+        int routing = view.IndexOf("RouterService.Classify(text)", preview, StringComparison.Ordinal);
+        Assert.True(preview >= 0 && check > preview && routing > check);
+        string branch = view[check..routing];
+        Assert.Contains("comicPanel > 0", branch);
+        Assert.Contains("!ChatSession.Current.Conversation.IsIncognito", branch);
+        Assert.Contains("_pendingAttachments.Count == 0", branch);
+        Assert.Contains("Panel text review · local", branch);
+        Assert.Contains("Panel review unavailable", branch);
+        Assert.Contains("return;", branch);
+    }
+
     private static ComicStoryDraft Draft() => new("Lighthouse", "A beacon shines.", "An old harbor.",
         [new(1, "First", "A boat heads out"), new(2, "Second", "Quiet pier")]);
 

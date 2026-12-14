@@ -3669,6 +3669,20 @@ namespace PaRuX.Views
                     "Apre una revisione locale della vignetta selezionata. L’invio non salva né genera nulla."));
                 return;
             }
+            if (ComicStoryChat.ComparePreviousPanelNumber(text) is { } comicPanel)
+            {
+                bool canOpenLocalReview = comicPanel > 0 && !ChatSession.Current.Conversation.IsIncognito
+                    && _pendingAttachments.Count == 0;
+                SetRoutePreview(canOpenLocalReview
+                    ? T("Panel text review · local", "Confronto vignetta · locale")
+                    : T("Panel review unavailable", "Confronto vignetta non disponibile"));
+                ToolTipService.SetToolTip(RoutePill, canOpenLocalReview
+                    ? T("Compares saved text in this chat. No model or image generation is used.",
+                        "Confronta il testo salvato in questa chat. Non usa modelli né genera immagini.")
+                    : T("Use one supported panel number in the saved comic’s chat, without new attachments.",
+                        "Indica un numero di vignetta valido nella chat del fumetto salvato, senza nuovi allegati."));
+                return;
+            }
             var character = ChatCharacterReferencePolicy.Parse(text, RouterService.Classify(text),
                 ChatCharacterReferencePolicy.HasPin(ChatSession.Current.Conversation));
             if (character.Action != null)
