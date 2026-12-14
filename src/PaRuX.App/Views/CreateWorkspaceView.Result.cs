@@ -350,6 +350,8 @@ namespace PaRuX.Views
         {
             if (!GamingManager.Current.IsActive && !LocalAiController.Current.IsGameActive())
                 return;
+            // A start-image preflight must not resume on returning from Gaming.
+            ++_videoInputVisit;
             bool hadAudio = _resultAudio.Visibility == Visibility.Visible;
             ReleaseInlineAudioPreview();
             ReleaseInlineVideoPreview();

@@ -1,3 +1,8 @@
+## 2026-12-14 — Exact picked video reference before enhancement
+
+- Create Video preflights any explicitly selected start image with one bounded header/dimension check before prompt enhancement. The same bytes are submitted. Mode, view, template, selection and Gaming changes retire that request before dispatch or companion retry, without revoking an already dispatched job. Deliberate no-image mode and missing-required-image behavior stay separate.
+- Linux: 21/21 exact source and managed GenerateMediaAsync cases, including 14 exercised paths with synthetic file bytes and inert enhancer/recovery/dispatch ports. The parent passed 4/14 equivalent behavior cases. Native WinUI, full image decoder, runtime downloads, ComfyUI and true video generation: NOT RUN.
+
 ## 2026-12-14 — Coherent managed Chat completion usage
 
 - The managed Chat streaming bridge suppresses a terminal zero exact completion count from WinML or ExLlama when that same response already emitted text or reasoning. The reply and terminal marker are unchanged. Valid positive usage and genuine empty-zero replies still retain exact counts; missing counts are not estimated.

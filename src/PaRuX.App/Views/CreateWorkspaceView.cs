@@ -772,13 +772,14 @@ namespace PaRuX.Views
             return panel;
         }
 
-        private bool IsCurrentRequiredVideoInput(long visit, long selection) =>
+        private bool IsCurrentPickedVideoInput(long visit, long selection, bool requiresStartImage) =>
             _createLoaded && Visibility == Visibility.Visible && _selectedMode == "Video" && !GamingManager.Current.IsActive
-            && _videoTemplateRequiresStartImage && _videoInputVisit == visit && _videoStartImageRevision == selection;
+            && _videoTemplateRequiresStartImage == requiresStartImage && _videoInputVisit == visit && _videoStartImageRevision == selection;
 
         private async Task GenerateMediaAsync(string type)
         {
             CreateOperationTicket? ticket = null;
+            Func<bool>? continuePickedVideo = null;
             try
             {
                 var request = new MediaJobRequest { Type = type, Seed = -1 };
@@ -786,6 +787,9 @@ namespace PaRuX.Views
                 long selectedStartImageRevision = _videoStartImageRevision;
                 long videoVisit = _videoInputVisit;
                 bool requiresVideoReference = type == "video" && _videoTemplateRequiresStartImage;
+                bool hasPickedVideoReference = !string.IsNullOrEmpty(selectedStartImage);
+                bool OwnsPickedVideoReference() => IsCurrentPickedVideoInput(videoVisit, selectedStartImageRevision, requiresVideoReference);
+                continuePickedVideo = hasPickedVideoReference ? OwnsPickedVideoReference : null;
                 byte[]? reviewedVideoReference = null;
                 if (type == "image")
                 {
@@ -811,42 +815,42 @@ namespace PaRuX.Views
                 }
                 else if (type == "video")
                 {
-                    if (requiresVideoReference && string.IsNullOrEmpty(selectedStartImage))
+                    if (requiresVideoReference && !hasPickedVideoReference)
                     {
                         FinishOperation(null, T("Choose a start image for this template, or explicitly use text only.",
                             "Scegli un’immagine iniziale per questo modello oppure scegli esplicitamente di usare solo il testo."));
                         return;
                     }
                     request.Prompt = RequireText(_videoPrompt.Text, T("A video prompt is required.", "Serve una descrizione del video."));
-                    if (requiresVideoReference)
+                    if (hasPickedVideoReference)
                     {
-                        if (!IsCurrentRequiredVideoInput(videoVisit, selectedStartImageRevision)) return;
+                        if (!OwnsPickedVideoReference()) return;
                         ticket = BeginOperation(T("Checking the selected start image…", "Verifica dell’immagine iniziale selezionata…"));
                         if (ticket is null) return;
                         try
                         {
                             reviewedVideoReference = await VideoStartImageUpload.ReadPickedFileAsync(selectedStartImage!, ticket.Token);
                             ticket.Token.ThrowIfCancellationRequested();
-                            if (!IsCurrentRequiredVideoInput(videoVisit, selectedStartImageRevision)) { FinishOperation(ticket); return; }
+                            if (!OwnsPickedVideoReference()) { FinishOperation(ticket); return; }
                             _ = VideoStartImageHeader.Inspect(reviewedVideoReference);
                         }
                         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
                         {
-                            if (!IsCurrentRequiredVideoInput(videoVisit, selectedStartImageRevision)) { FinishOperation(ticket); return; }
+                            if (!OwnsPickedVideoReference()) { FinishOperation(ticket); return; }
                             throw new InvalidOperationException(T("Choose a readable PNG, JPEG or WebP of at most 25 MiB, with both sides between 64 and 8192 pixels.",
                                 "Scegli un PNG, JPEG o WebP leggibile di massimo 25 MiB, con entrambi i lati tra 64 e 8192 pixel."));
                         }
                     }
                     if (!await ApplyPromptEnhancementAsync(_enhanceVideo, request, "video", ticket?.Token ?? CancellationToken.None,
-                        requiresVideoReference ? () => IsCurrentRequiredVideoInput(videoVisit, selectedStartImageRevision) : null))
+                        continuePickedVideo))
                     {
                         if (ticket is not null) FinishOperation(ticket);
                         return;
                     }
-                    if (requiresVideoReference)
+                    if (hasPickedVideoReference)
                     {
                         ticket!.Token.ThrowIfCancellationRequested();
-                        if (!IsCurrentRequiredVideoInput(videoVisit, selectedStartImageRevision)) { FinishOperation(ticket); return; }
+                        if (!OwnsPickedVideoReference()) { FinishOperation(ticket); return; }
                     }
                     if (selectedStartImageRevision != _videoStartImageRevision)
                         throw new InvalidOperationException(T("The selected video input changed. Review it and try again.",
@@ -877,23 +881,9 @@ namespace PaRuX.Views
                             "L’immagine iniziale selezionata è cambiata. Controllala e riprova."));
                     if (reviewedVideoReference is not null)
                     {
-                        if (!IsCurrentRequiredVideoInput(videoVisit, selectedStartImageRevision)) { FinishOperation(ticket); return; }
+                        if (!OwnsPickedVideoReference()) { FinishOperation(ticket); return; }
                         request.SourceImageBase64 = Convert.ToBase64String(reviewedVideoReference);
                         _status.Text = T("Generating video…", "Generazione del video…");
-                    }
-                    else if (!string.IsNullOrEmpty(selectedStartImage))
-                    {
-                        byte[] start;
-                        try { start = await VideoStartImageUpload.ReadPickedFileAsync(selectedStartImage, ticket.Token); }
-                        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
-                        {
-                            throw new InvalidOperationException(T("Choose a readable PNG, JPEG or WebP no larger than 25 MiB.",
-                                "Scegli un file PNG, JPEG o WebP leggibile di massimo 25 MiB."));
-                        }
-                        if (selectedStartImageRevision != _videoStartImageRevision)
-                            throw new InvalidOperationException(T("The selected start image changed. Review it and try again.",
-                                "L’immagine iniziale selezionata è cambiata. Controllala e riprova."));
-                        request.SourceImageBase64 = Convert.ToBase64String(start);
                     }
                 }
                 var jobClock = System.Diagnostics.Stopwatch.StartNew();
@@ -902,7 +892,7 @@ namespace PaRuX.Views
                     _progress.Value = Math.Clamp(job.ProgressPercent, 0, 100);
                     _status.Text = LongJobProgressPresenter.Line(job.Stage, job.ProgressPercent, job.EtaSeconds, jobClock.Elapsed, PaRuX.Services.UiText.IsItalian);
                 });
-                var (asset, jobProvenance) = await RunWithCompanionConsentAsync(request, type, progress, ticket.Token);
+                var (asset, jobProvenance) = await RunWithCompanionConsentAsync(request, type, progress, ticket.Token, continuePickedVideo);
                 string path = await SaveMediaAssetAsync(asset, type, ticket.Token);
                 _lastOutput.Text = T("Output: ", "Output: ") + path;
                 ShowResult(path);
@@ -936,7 +926,11 @@ namespace PaRuX.Views
                 FinishOperation(ticket, T("This image model cannot use What to avoid. Choose a compatible model or leave the field blank.",
                     "Questo modello immagine non può usare Cosa evitare. Scegli un modello compatibile o lascia vuoto il campo."));
             }
-            catch (OperationCanceledException) { FinishOperation(ticket, T("Generation cancelled.", "Generazione annullata.")); }
+            catch (OperationCanceledException)
+            {
+                FinishOperation(ticket, continuePickedVideo?.Invoke() == false ? null
+                    : T("Generation cancelled.", "Generazione annullata."));
+            }
             catch (MediaDependencyJobException ex) { FinishOperation(ticket, WorkspaceErrorExplainer.StatusLine(T("Generation failed: ", "Generazione non riuscita: "), ex.Message, PaRuX.Services.UiText.IsItalian)); }
             catch (Exception ex) { FinishOperation(ticket, WorkspaceErrorExplainer.StatusLine(T("Generation failed: ", "Generazione non riuscita: "), ex.Message, PaRuX.Services.UiText.IsItalian)); }
         }
@@ -945,10 +939,18 @@ namespace PaRuX.Views
             MediaJobRequest request,
             string jobType,
             IProgress<MediaJobStatus> progress,
-            CancellationToken ct)
+            CancellationToken ct,
+            Func<bool>? stillCurrent = null)
         {
+            void CheckCurrent()
+            {
+                ct.ThrowIfCancellationRequested();
+                if (stillCurrent?.Invoke() == false) throw new OperationCanceledException(ct);
+            }
+
             try
             {
+                CheckCurrent();
                 return await MediaJobClient.Current.RunWithReceiptAsync(request, progress, ct);
             }
             catch (MediaDependencyJobException failure)
@@ -959,6 +961,7 @@ namespace PaRuX.Views
                     || !string.Equals(error.Reason, "component_missing", StringComparison.Ordinal))
                     throw;
 
+                CheckCurrent();
                 MediaCompanionPlan plan;
                 try
                 {
@@ -973,7 +976,7 @@ namespace PaRuX.Views
                 if (!MediaCompanionRemediationText.CanOfferFetch(error, plan, companionType))
                     throw new MediaDependencyJobException(error, MediaCompanionRemediationText.FormatPlan(plan));
 
-                ct.ThrowIfCancellationRequested();
+                CheckCurrent();
                 var content = new ScrollViewer
                 {
                     MaxHeight = 440,
@@ -1001,7 +1004,7 @@ namespace PaRuX.Views
                     });
                 });
                 ContentDialogResult choice = await dialog.ShowAsync();
-                ct.ThrowIfCancellationRequested();
+                CheckCurrent();
                 if (choice != ContentDialogResult.Primary)
                     throw new MediaDependencyJobException(error, "No companion files were fetched because consent was not given.");
 
@@ -1025,6 +1028,7 @@ namespace PaRuX.Views
                 if (!MediaCompanionRemediationText.ShouldRetryAfterFetch(fetched.Ok, retryAlreadyAttempted: false))
                     throw new MediaDependencyJobException(error, "The job was not retried because the companion fetch did not complete.");
 
+                CheckCurrent();
                 _progress.Value = 0;
                 _status.Text = T("Companions installed. Retrying the media job once…", "Componenti installati. Nuovo tentativo del job multimediale una volta…");
                 return await MediaJobClient.Current.RunWithReceiptAsync(request, progress, ct);

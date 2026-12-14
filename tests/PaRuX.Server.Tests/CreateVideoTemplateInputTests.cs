@@ -31,11 +31,11 @@ public sealed class CreateVideoTemplateInputTests
     }
 
     [Fact]
-    public void Image_template_validates_and_reuses_one_exact_reference_before_enhancement()
+    public void Any_selected_video_reference_is_checked_once_before_enhancement()
     {
         string generation = Between(Read(), "private async Task GenerateMediaAsync(", "private async Task<(MediaAsset Asset");
         int block = generation.IndexOf("else if (type == \"video\")", StringComparison.Ordinal);
-        int missing = generation.IndexOf("requiresVideoReference && string.IsNullOrEmpty(selectedStartImage)",
+        int missing = generation.IndexOf("requiresVideoReference && !hasPickedVideoReference",
             block, StringComparison.Ordinal);
         Assert.True(missing >= 0);
         int read = generation.IndexOf("reviewedVideoReference = await VideoStartImageUpload.ReadPickedFileAsync(", missing, StringComparison.Ordinal);
@@ -45,13 +45,15 @@ public sealed class CreateVideoTemplateInputTests
         int enhance = generation.IndexOf("ApplyPromptEnhancementAsync(_enhanceVideo", check, StringComparison.Ordinal);
         Assert.True(enhance > check);
         Assert.Contains("return;", generation[missing..read]);
-        Assert.Contains("IsCurrentRequiredVideoInput(videoVisit, selectedStartImageRevision)", generation[read..check]);
-        int scope = generation.IndexOf("IsCurrentRequiredVideoInput(videoVisit, selectedStartImageRevision)", enhance, StringComparison.Ordinal);
+        Assert.Contains("OwnsPickedVideoReference()", generation[read..check]);
+        int scope = generation.IndexOf("OwnsPickedVideoReference()", enhance, StringComparison.Ordinal);
         int upload = generation.IndexOf("Convert.ToBase64String(reviewedVideoReference)", scope, StringComparison.Ordinal);
         Assert.True(scope > enhance && upload > scope);
-        int fallback = generation.IndexOf("else if (!string.IsNullOrEmpty(selectedStartImage))", upload, StringComparison.Ordinal);
-        Assert.True(fallback > upload);
-        Assert.DoesNotContain("ReadPickedFileAsync(", generation[enhance..fallback]);
+        Assert.Contains("hasPickedVideoReference = !string.IsNullOrEmpty(selectedStartImage);", generation[..check]);
+        Assert.Contains("if (hasPickedVideoReference)", generation[missing..read]);
+        Assert.Contains("continuePickedVideo", generation[enhance..scope]);
+        Assert.DoesNotContain("ReadPickedFileAsync(", generation[enhance..]);
+        Assert.DoesNotContain("SourceImageBase64 = Convert.ToBase64String(start)", generation);
     }
 
     [Fact]
@@ -63,7 +65,7 @@ public sealed class CreateVideoTemplateInputTests
         Assert.Contains("++_videoInputVisit;", exit);
         Assert.DoesNotContain("SetVideoStartImageAsync", exit);
         string view = Read();
-        Assert.Contains("_videoInputVisit == visit && _videoStartImageRevision == selection", view);
+        Assert.Contains("_videoTemplateRequiresStartImage == requiresStartImage && _videoInputVisit == visit && _videoStartImageRevision == selection", view);
         Assert.Contains("_selectedMode == \"Video\" && _createLoaded && Visibility == Visibility.Visible", view);
     }
 
@@ -96,6 +98,21 @@ public sealed class CreateVideoTemplateInputTests
         Assert.Contains("++_videoInputVisit;", retirement);
         Assert.DoesNotContain("SetVideoStartImageAsync", callback);
         Assert.DoesNotContain("SelectMode(", callback);
+    }
+
+    [Fact]
+    public void Picked_input_scope_retires_on_gaming_and_at_each_existing_retry_boundary()
+    {
+        string result = Read("src/PaRuX.App/Views/CreateWorkspaceView.Result.cs");
+        string game = Between(result, "private void OnCreateGamingStateChanged(", "private void LaunchResult(");
+        Assert.Contains("++_videoInputVisit;", game);
+        string view = Read();
+        string retry = Between(view, "private async Task<(MediaAsset Asset", "private async Task<string> SaveMediaAssetAsync");
+        Assert.Contains("if (stillCurrent?.Invoke() == false) throw new OperationCanceledException(ct);", retry);
+        Assert.Contains("await RunWithCompanionConsentAsync(request, type, progress, ticket.Token, continuePickedVideo)", view);
+        Assert.Contains("CheckCurrent();\n                var content", retry);
+        Assert.Contains("await dialog.ShowAsync();\n                CheckCurrent();", retry);
+        Assert.Contains("CheckCurrent();\n                _progress.Value = 0;", retry);
     }
 
     private static string Between(string text, string first, string last)
