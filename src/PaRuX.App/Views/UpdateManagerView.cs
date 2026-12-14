@@ -141,21 +141,25 @@ namespace PaRuX.Views
             _app.Children.Clear();
             _components.Children.Clear();
             _models.Children.Clear();
-            SetBusy(true, "Checking update state…");
+            SetBusy(true, T("Checking update state…", "Controllo lo stato degli aggiornamenti…"));
             try
             {
-                await RefreshAppAsync(revision);
-                if (!_session.IsCurrent(revision)) return;
-                await RefreshComponentsAsync(revision);
-                if (!_session.IsCurrent(revision)) return;
-                await RefreshModelsAsync(revision);
-                if (_session.IsCurrent(revision))
-                    _status.Text = T("Update state refreshed. No update is applied without an explicit action.", "Stato degli aggiornamenti aggiornato. Nessun aggiornamento viene applicato senza un'azione esplicita.");
-            }
-            catch (Exception ex)
-            {
-                if (_session.IsCurrent(revision))
-                    _status.Text = T("Update state refresh failed: ", "Aggiornamento dello stato degli aggiornamenti non riuscito: ") + ex.Message;
+                UpdateManagerRefreshReport? report = await UpdateManagerRefreshReport.ReadAsync(
+                    () => _session.IsCurrent(revision),
+                    new(() => RefreshAppAsync(revision), () => ShowReadUnavailable(_app,
+                        T("Application release could not be checked.", "Non è stato possibile verificare il rilascio dell’app."))),
+                    new(() => ReadInventoryAsync(RefreshComponentsAsync), () => ShowReadUnavailable(_components,
+                        T("Runtime inventory could not be read.", "Non è stato possibile leggere l’inventario dei runtime."))),
+                    new(() => ReadInventoryAsync(RefreshModelsAsync), () => ShowReadUnavailable(_models,
+                        T("Model inventory could not be read.", "Non è stato possibile leggere l’inventario dei modelli."))));
+                if (report is not null && _session.IsCurrent(revision))
+                    _status.Text = report.Summary(UiText.IsItalian);
+
+                async Task<UpdateSectionReadState> ReadInventoryAsync(Func<object, Task> refresh)
+                {
+                    await refresh(revision);
+                    return UpdateSectionReadState.Read;
+                }
             }
             finally
             {
@@ -167,10 +171,17 @@ namespace PaRuX.Views
             }
         }
 
-        private async Task RefreshAppAsync(object revision)
+        private static void ShowReadUnavailable(Panel pane, string message)
+        {
+            pane.Children.Clear();
+            pane.Children.Add(new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap, Opacity = 0.75 });
+        }
+
+        private async Task<UpdateSectionReadState> RefreshAppAsync(object revision)
         {
             AppReleaseStatus release = await AppUpdateClient.Current.CheckLatestAsync(CancellationToken.None);
-            if (!_session.IsCurrent(revision)) return;
+            if (!_session.IsCurrent(revision)) return UpdateSectionReadState.Unavailable;
+            UpdateSectionReadState state = UpdateManagerRefreshReport.ReleaseState(release);
             _app.Children.Clear();
             _app.Children.Add(new TextBlock
             {
@@ -191,13 +202,13 @@ namespace PaRuX.Views
                 _app.Children.Add(new TextBlock { Text = T("Published ", "Pubblicata ") + release.PublishedUtc.Value.ToLocalTime().ToString("g"), FontSize = 12, Opacity = 0.68 });
 
             var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-            if (ReviewedMsiUpdate.Capture(release) is { } reviewed)
+            if (state == UpdateSectionReadState.Read && ReviewedMsiUpdate.Capture(release) is { } reviewed)
             {
                 var install = new Button { Content = T("Download & install verified MSI", "Scarica e installa l'MSI verificato") };
                 install.Click += async (_, _) => await RunReviewedActionAsync(revision, action => InstallAppUpdateAsync(reviewed, action));
                 actions.Children.Add(install);
             }
-            if (release.UpdateAvailable && Uri.TryCreate(release.ReleaseUrl, UriKind.Absolute, out Uri? releaseUri))
+            if (state == UpdateSectionReadState.Read && release.UpdateAvailable && Uri.TryCreate(release.ReleaseUrl, UriKind.Absolute, out Uri? releaseUri))
             {
                 var open = new Button { Content = T("Review GitHub Release", "Vedi la GitHub Release") };
                 open.Click += async (_, _) => await Launcher.LaunchUriAsync(releaseUri);
@@ -206,13 +217,14 @@ namespace PaRuX.Views
             if (actions.Children.Count > 0) _app.Children.Add(actions);
 
             // Store edition: no MSI/GitHub self-update story to explain; the Store owns app updates.
-            if (!PaRuX.Contracts.PackageIdentity.AllowsInAppSelfUpdate) return;
+            if (!PaRuX.Contracts.PackageIdentity.AllowsInAppSelfUpdate) return state;
 
             _app.Children.Add(new TextBlock
             {
                 Text = T("Security boundary: a trusted in-app upgrade requires the detached PaRuX release signature, an exact GitHub version/asset match and MSI SHA-256 verification. After UAC, the installed Update Helper independently re-verifies that same signed envelope, copies the MSI into Program Files protected staging, verifies the protected copy again, waits for PaRuX to exit, and only then starts Windows Installer. Project/model/runtime state lives outside Program Files and is not part of the MSI replacement.", "Confine di sicurezza: un aggiornamento attendibile in-app richiede la firma di rilascio PaRuX separata, una corrispondenza esatta di versione/asset su GitHub e la verifica SHA-256 dell'MSI. Dopo l'UAC, l'Update Helper installato riverifica in modo indipendente la stessa busta firmata, copia l'MSI nella staging protetta di Program Files, verifica di nuovo la copia protetta, attende che PaRuX esca e solo allora avvia Windows Installer. I dati di progetti, modelli ed esecuzioni restano fuori dalla cartella di installazione dell'MSI."),
                 FontSize = 12, TextWrapping = TextWrapping.Wrap, Opacity = 0.68
             });
+            return state;
         }
 
         private async Task RunReviewedActionAsync(object revision, Func<UpdateManagerSession.ActionLease, Task> run)

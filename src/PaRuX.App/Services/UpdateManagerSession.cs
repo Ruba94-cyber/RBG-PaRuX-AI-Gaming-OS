@@ -1,4 +1,5 @@
 using System;
+using System.Threading.Tasks;
 
 namespace PaRuX.Services
 {
@@ -67,6 +68,67 @@ namespace PaRuX.Services
             _viewRevision = null;
             _refreshing = false;
             _refreshDeferred = false;
+        }
+    }
+
+    internal enum UpdateSectionReadState { Read, Unavailable, StoreManaged, CorporateOffline }
+
+    /// <summary>What was observed on this refresh; never a download or installation receipt.</summary>
+    internal sealed record UpdateManagerRefreshReport(
+        UpdateSectionReadState Application, UpdateSectionReadState Components, UpdateSectionReadState Models)
+    {
+        internal readonly record struct Section(
+            Func<Task<UpdateSectionReadState>> Read, Action MarkUnavailable);
+
+        internal static UpdateSectionReadState ReleaseState(AppReleaseStatus release) =>
+            (release.CheckSucceeded, release.DiscoveryState) switch
+            {
+                (true, "verified-release") => UpdateSectionReadState.Read,
+                (false, "managed-by-store") => UpdateSectionReadState.StoreManaged,
+                (false, "disabled-corporate-offline") => UpdateSectionReadState.CorporateOffline,
+                _ => UpdateSectionReadState.Unavailable
+            };
+
+        internal static async Task<UpdateManagerRefreshReport?> ReadAsync(
+            Func<bool> ownsView, Section app, Section components, Section models)
+        {
+            if (!ownsView()) return null;
+            var appState = await ReadSectionAsync(app);
+            if (!ownsView()) return null;
+            var componentsState = await ReadSectionAsync(components);
+            if (!ownsView()) return null;
+            var modelsState = await ReadSectionAsync(models);
+            return ownsView() ? new(appState, componentsState, modelsState) : null;
+
+            async Task<UpdateSectionReadState> ReadSectionAsync(Section section)
+            {
+                try { return await section.Read(); }
+                catch (Exception)
+                {
+                    if (ownsView()) section.MarkUnavailable();
+                    return UpdateSectionReadState.Unavailable;
+                }
+            }
+        }
+
+        internal string Summary(bool italian)
+        {
+            string T(string en, string it) => italian ? it : en;
+            string application = Application switch
+            {
+                UpdateSectionReadState.Read => T("Application release information checked.", "Informazioni sul rilascio dell’app controllate."),
+                UpdateSectionReadState.StoreManaged => T("Application updates are managed by Microsoft Store.", "Gli aggiornamenti dell’app sono gestiti da Microsoft Store."),
+                UpdateSectionReadState.CorporateOffline => T("Application updates are disabled in Corporate Offline.", "Gli aggiornamenti dell’app sono disattivati in Corporate Offline."),
+                _ => T("Application update availability is unknown.", "La disponibilità di aggiornamenti dell’app non è nota.")
+            };
+            string components = Components == UpdateSectionReadState.Read
+                ? T("Runtime inventory read.", "Inventario dei runtime letto.")
+                : T("Runtime inventory unavailable.", "Inventario dei runtime non disponibile.");
+            string models = Models == UpdateSectionReadState.Read
+                ? T("Model inventory read.", "Inventario dei modelli letto.")
+                : T("Model inventory unavailable.", "Inventario dei modelli non disponibile.");
+            return application + " " + components + " " + models + " "
+                + T("This check did not install anything.", "Questo controllo non ha installato nulla.");
         }
     }
 

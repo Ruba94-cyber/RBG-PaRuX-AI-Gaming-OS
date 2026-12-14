@@ -107,6 +107,87 @@ public sealed class UpdateManagerSessionTests
         Assert.Null(ReviewedMsiUpdate.Capture(release));
     }
 
+    [Theory]
+    [InlineData(true, "verified-release", "Application release information checked.", "Informazioni sul rilascio dell’app controllate.")]
+    [InlineData(false, "managed-by-store", "managed by Microsoft Store", "gestiti da Microsoft Store")]
+    [InlineData(false, "disabled-corporate-offline", "disabled in Corporate Offline", "disattivati in Corporate Offline")]
+    [InlineData(false, "timeout", "Application update availability is unknown.", "La disponibilità di aggiornamenti dell’app non è nota.")]
+    [InlineData(false, "forbidden-or-rate-limited", "Application update availability is unknown.", "La disponibilità di aggiornamenti dell’app non è nota.")]
+    [InlineData(false, "verified-release", "Application update availability is unknown.", "La disponibilità di aggiornamenti dell’app non è nota.")]
+    [InlineData(true, "unknown-state", "Application update availability is unknown.", "La disponibilità di aggiornamenti dell’app non è nota.")]
+    public void Refresh_summary_distinguishes_verified_policy_skipped_and_unconfirmed_discovery(
+        bool succeeded, string state, string english, string italian)
+    {
+        var release = new AppReleaseStatus { CheckSucceeded = succeeded, DiscoveryState = state };
+        var report = new UpdateManagerRefreshReport(UpdateManagerRefreshReport.ReleaseState(release),
+            UpdateSectionReadState.Read, UpdateSectionReadState.Unavailable);
+        string en = report.Summary(italian: false);
+        string it = report.Summary(italian: true);
+        Assert.Contains(english, en);
+        Assert.Contains(italian, it);
+        Assert.Contains("Runtime inventory read. Model inventory unavailable.", en);
+        Assert.Contains("Inventario dei runtime letto. Inventario dei modelli non disponibile.", it);
+        Assert.EndsWith("This check did not install anything.", en);
+        Assert.EndsWith("Questo controllo non ha installato nulla.", it);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task A_section_failure_cannot_erase_or_skip_the_independent_sections(int fails)
+    {
+        var order = new List<string>();
+        var report = await UpdateManagerRefreshReport.ReadAsync(() => true, Section("app", 0), Section("runtime", 1), Section("models", 2));
+        Assert.NotNull(report);
+        Assert.Equal(new[] { "app", "runtime", "models" }, order.Where(s => !s.EndsWith(" unavailable")));
+        Assert.Single(order.Where(s => s.EndsWith(" unavailable")));
+        var states = new[] { report.Application, report.Components, report.Models };
+        Assert.Equal(UpdateSectionReadState.Unavailable, states[fails]);
+        Assert.Equal(2, states.Count(s => s == UpdateSectionReadState.Read));
+
+        UpdateManagerRefreshReport.Section Section(string name, int index) => new(() =>
+        {
+            order.Add(name);
+            return index == fails ? Task.FromException<UpdateSectionReadState>(new IOException("fixture"))
+                : Task.FromResult(UpdateSectionReadState.Read);
+        }, () => order.Add(name + " unavailable"));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Retired_visit_publishes_neither_late_failure_nor_later_section(bool throws)
+    {
+        var lease = new UpdateManagerSession();
+        object revision = lease.BeginRefresh()!;
+        var pending = new TaskCompletionSource<UpdateSectionReadState>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var notCurrent = new UpdateManagerRefreshReport.Section(
+            () => throw new Exception("Retired visit began another section."),
+            () => throw new Exception("Retired visit wrote a section message."));
+        var report = UpdateManagerRefreshReport.ReadAsync(() => lease.IsCurrent(revision),
+            new(() => pending.Task, notCurrent.MarkUnavailable), notCurrent, notCurrent);
+        lease.Hide();
+        if (throws) pending.SetException(new IOException("fixture"));
+        else pending.SetResult(UpdateSectionReadState.Read);
+        Assert.Null(await report);
+    }
+
+    [Fact]
+    public void View_uses_section_report_and_preserves_explicit_installer_action()
+    {
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Views", "UpdateManagerView.cs"));
+        Assert.Contains("UpdateManagerRefreshReport.ReadAsync(", view);
+        Assert.Contains("_status.Text = report.Summary(UiText.IsItalian)", view);
+        Assert.Contains("state == UpdateSectionReadState.Read && ReviewedMsiUpdate.Capture(release)", view);
+        Assert.Contains("install.Click += async (_, _) => await RunReviewedActionAsync(revision, action => InstallAppUpdateAsync(reviewed, action))", view);
+        Assert.Contains("|| !_session.AcceptConsent(action)) return;", view);
+        Assert.DoesNotContain("Update state refreshed. No update is applied without an explicit action.", view);
+    }
+
     private static object Publish(UpdateManagerSession scope)
     {
         object revision = scope.BeginRefresh()!;

@@ -51,7 +51,8 @@ public sealed class UpdateManagerCoverageTests
                 ?? throw new InvalidOperationException("Opening Update Manager did not report the unverified release state.");
             Assert.StartsWith(OfflineResultPrefix, result.Name, StringComparison.Ordinal);
             Assert.NotNull(FindText(app,
-                name => name == "Update state refreshed. No update is applied without an explicit action."));
+                name => name.StartsWith("Application update availability is unknown.", StringComparison.Ordinal)
+                    && name.EndsWith("This check did not install anything.", StringComparison.Ordinal)));
             Assert.Null(FindText(app, name => name == "Downloading verified PaRuX MSI…"));
 
             AutomationElement? install = FindButton(app, "Download & install verified MSI");
