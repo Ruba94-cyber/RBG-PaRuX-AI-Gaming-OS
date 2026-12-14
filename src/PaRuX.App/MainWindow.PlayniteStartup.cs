@@ -329,7 +329,13 @@ public sealed partial class MainWindow
         try
         {
             if (App.IsShuttingDown) return;
-            if (GamingManager.Current.IsActive) { Log.Write("Playnite return skipped: a game became active."); return; }
+            // The Core marker and the Desktop Gaming projection may update on
+            // different ticks. Recheck both on the dispatcher before taking focus.
+            if (GamingManager.Current.IsActive || LocalAiController.Current.IsGameActive())
+            {
+                Log.Write("Playnite return skipped: a game became active.");
+                return;
+            }
             PadBringForward();
             ShowChat();
         }

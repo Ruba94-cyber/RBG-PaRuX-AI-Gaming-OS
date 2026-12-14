@@ -564,7 +564,9 @@ public sealed class PlayniteConsoleReturnTests
         Assert.Contains("GetLiveStatusAsync", src);
         Assert.Contains("ReturnToPaRuXAfterPlaynite", src);
         Assert.Contains("RaisePlayniteFullscreen();", src);
-        Assert.Contains("GamingManager.Current.IsActive", src);   // never raise or return over a running game
+        string returnMethod = src.Split("private void ReturnToPaRuXAfterPlaynite()", StringSplitOptions.None)[1]
+            .Split("private void RaisePlayniteFullscreen()", StringSplitOptions.None)[0];
+        Assert.Contains("GamingManager.Current.IsActive || LocalAiController.Current.IsGameActive()", returnMethod);
         Assert.Contains("PadBringForward();", src);
     }
 

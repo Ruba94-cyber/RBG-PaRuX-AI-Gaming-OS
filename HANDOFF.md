@@ -1,3 +1,8 @@
+## 2026-12-14 - Keep Playnite return from taking focus over a newly active game
+
+- A queued return after owned Playnite closes rechecks the Core game marker as well as the Desktop Gaming projection before bringing PaRuX forward. This prevents a fresh game signaled by Core from losing focus while the Desktop projection catches up. TV startup, watcher ownership and normal idle return are unchanged.
+- Compiled actual watcher and extracted dispatcher callbacks against inert gates: 61 passed versus 59 before the change. Native game launch, Windows, Playnite focus and TestHost remain NOT RUN.
+
 ## 2026-12-14 - Disambiguate shared C# operator locations in saved symbols
 
 - Saved Symbols can navigate to a shared C# operator spelling by exact owner, token, arity and checked form where syntax identifies one declaration. It keeps existing display rows and avoids ambiguous same-shape overloads without inferring operand types. The physical token line is reported even under a line directive.
