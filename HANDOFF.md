@@ -1,3 +1,8 @@
+## 2026-12-14 — Dashed STL ruler guide in normal Chat
+
+- The STL orthographic ruler now connects the reviewed pair with a dashed projected-distance guide. The guide clips to the viewport before rasterizing and remains visible when both selected points are outside the frame but the segment crosses it. It changes neither mesh bytes nor the projected measurement.
+- Linux: 38/38 linked managed tests with the software rasterizer, synthetic meshes and the actual extracted overlay branch. The prior overlay branch with the same pure geometry cases passed 37/38. Native WinUI input/rendering, slicer and printing acceptance: NOT RUN.
+
 ## 2026-12-14 — Local review route label for prior comic text
 
 - The normal Chat composer identifies an exact prior-panel comparison as local text review before ordinary model classification. Private Chat, pending attachments or an unsupported ordinal show the route as unavailable instead of advertising inference. Sending, saved history and permission behavior are unchanged.

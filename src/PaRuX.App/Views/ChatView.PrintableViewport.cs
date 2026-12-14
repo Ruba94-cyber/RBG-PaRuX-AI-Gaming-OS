@@ -518,6 +518,7 @@ public sealed partial class ChatView
             }
             if (ruler.IsChecked == true && CanMeasureProjection())
             {
+                scene.DrawRulerGuideInto(rulerSelection, frame, width, height, (float)zoom.Value, pan);
                 DrawRulerPoint(rulerSelection.First);
                 DrawRulerPoint(rulerSelection.Second);
                 if (showRulerCursor && move.IsChecked != true)
@@ -591,7 +592,8 @@ public sealed partial class ChatView
                 string dimensions = FormattableString.Invariant(
                     $"≈ {measure.Distance:0.0} mm · |Δ{axes[0]}| {measure.XSpan:0.0} mm · |Δ{axes[1]}| {measure.YSpan:0.0} mm");
                 measurement.Text = dimensions + "\n" + label + " "
-                    + T("Select another first point to measure again.", "Scegli un nuovo primo punto per misurare ancora.");
+                    + T("The dashed guide joins the selected points. Select another first point to measure again.",
+                        "La linea tratteggiata unisce i punti selezionati. Scegli un nuovo primo punto per misurare ancora.");
             }
             else
                 measurement.Text = (rulerSelection.First is null

@@ -378,6 +378,54 @@ internal sealed class PrintableStlViewport
         }
     }
 
+    /// <summary>Draw the selected distance guide in the preview bitmap only.</summary>
+    internal void DrawRulerGuideInto(TopRuler ruler, Span<byte> bgra, int width, int height, float zoom, Vector2 pan)
+    {
+        if (ruler.First is not { } a || ruler.Second is not { } b || !float.IsFinite(zoom)) return;
+        Vector2 first = ProjectOrthographic(width, height, zoom, new((float)a.X, (float)a.Y), pan);
+        Vector2 second = ProjectOrthographic(width, height, zoom, new((float)b.X, (float)b.Y), pan);
+        DrawProjectedRulerGuide(bgra, width, height, first, second);
+    }
+
+    internal static void DrawProjectedRulerGuide(Span<byte> bgra, int width, int height, Vector2 a, Vector2 b)
+    {
+        if (width <= 0 || height <= 0 || width > bgra.Length / 4 / height
+            || !float.IsFinite(a.X) || !float.IsFinite(a.Y) || !float.IsFinite(b.X) || !float.IsFinite(b.Y)
+            || a == b) return;
+
+        // Clip before rasterizing: a panned/zoomed pair may cross the frame
+        // even with both endpoints outside. Never iterate the off-screen span.
+        double dx = (double)b.X - a.X, dy = (double)b.Y - a.Y;
+        double first = 0, last = 1;
+        if (!Clip(-dx, a.X) || !Clip(dx, (double)width - 1 - a.X)
+            || !Clip(-dy, a.Y) || !Clip(dy, (double)height - 1 - a.Y)) return;
+
+        double length = Math.Max(Math.Abs(dx), Math.Abs(dy));
+        // Rounding in clipping must not put the work beyond the raster dimensions.
+        int steps = (int)Math.Min(Math.Ceiling(length * (last - first)), Math.Max(width, height));
+        for (int i = 0; i <= steps; i++)
+        {
+            double time = steps == 0 ? first : first + (last - first) * i / steps;
+            if (length * time % 8 >= 5) continue;
+            int x = (int)Math.Round(a.X + dx * time), y = (int)Math.Round(a.Y + dy * time);
+            if ((uint)x >= (uint)width || (uint)y >= (uint)height) continue;
+            int pixel = (y * width + x) * 4;
+            bgra[pixel] = 255;
+            bgra[pixel + 1] = 220;
+            bgra[pixel + 2] = 40;
+            bgra[pixel + 3] = 255;
+        }
+
+        bool Clip(double direction, double edge)
+        {
+            if (direction == 0) return edge >= 0;
+            double limit = edge / direction;
+            if (direction < 0) first = Math.Max(first, limit);
+            else last = Math.Min(last, limit);
+            return first <= last;
+        }
+    }
+
     // All orthographic planes share the same pixel transform after selecting
     // their two visible coordinates. Hidden depth never enters the ruler.
     internal Vector2 ProjectTop(int width, int height, float zoom, Vector2 offset, Vector2 pan = default) =>
