@@ -40,6 +40,39 @@ $sample = Build-ReferenceSample $r ([System.Diagnostics.Stopwatch]::StartNew())
 Assert-Case ($sample.comparable -and $sample.exactTokensPerSecond -gt 0 -and
     -not $r.invalidStream -and $r.finishReason -ceq 'stop' -and
     $r.completionTokens -eq 9 -and $r.reasoningTokens -eq 0 -and $r.text.ToString() -ceq 'sample') 'valid complete fixture'
+# All frames deliberately report the same exact model; only the per-reply ID varies.
+$identifiedVisible = $visible.Replace('{"choices"', '{"model":"fixture-exact","id":"reply-a","choices"')
+$identifiedStop = $stop.Replace('{"choices"', '{"id":"reply-a","choices"')
+$identifiedUsage = $usage.Replace('{"choices"', '{"id":"reply-a","choices"').Replace('"completion_tokens":9', '"completion_tokens":9,"prompt_tokens":31')
+$sameReply = $identifiedVisible + $identifiedStop + $identifiedUsage
+$sample = Build-ReferenceSample (Observe ($sameReply + $done) 'fixture-exact') ([System.Diagnostics.Stopwatch]::StartNew())
+Assert-Case ($sample.comparable -and $sample.promptTokens -eq 31 -and $sample.completionTokens -eq 9) 'matched completion IDs retain exact counters'
+
+$meta = 'data: {"id":"metadata-reply","usage":null}' + "`n`n"
+$custom = "event: custom`n" + $identifiedUsage.Replace('"reply-a"', '"unrelated-event"')
+$sample = Build-ReferenceSample (Observe ($identifiedVisible + $meta + $identifiedStop + $custom + $identifiedUsage + $done) 'fixture-exact') ([System.Diagnostics.Stopwatch]::StartNew())
+Assert-Case ($sample.comparable -and $sample.promptTokens -eq 31 -and $sample.completionTokens -eq 9) 'metadata-only and custom events cannot rebind the completion'
+
+$completionCases = [ordered]@{
+    'another reply cannot lend its usage to the same model' = $identifiedVisible + $identifiedStop + $identifiedUsage.Replace('"reply-a"', '"reply-b"')
+    'another reply cannot lend its finish to the same model' = $identifiedVisible + $identifiedStop.Replace('"reply-a"', '"reply-b"') + $identifiedUsage
+    'completion IDs compare ordinally' = $identifiedVisible + $identifiedStop + $identifiedUsage.Replace('"reply-a"', '"Reply-A"')
+    'identified output cannot borrow unidentified final usage' = $identifiedVisible + $identifiedStop + $identifiedUsage.Replace('"id":"reply-a",', '')
+    'unidentified output cannot borrow identified final usage' = $identifiedVisible.Replace('"id":"reply-a",', '') + $stop + $identifiedUsage
+    'non-canonical ID field cannot attest a reply' = $sameReply.Replace('"id":', '"ID":')
+    'numeric completion ID cannot attest a reply' = $identifiedVisible + $identifiedStop + $identifiedUsage.Replace('"reply-a"', '123')
+    'null completion ID cannot attest a reply' = $identifiedVisible + $identifiedStop + $identifiedUsage.Replace('"reply-a"', 'null')
+    'blank completion ID cannot attest a reply' = $identifiedVisible + $identifiedStop + $identifiedUsage.Replace('"reply-a"', '" "')
+    'oversized completion ID cannot attest a reply' = $identifiedVisible + $identifiedStop + $identifiedUsage.Replace('"reply-a"', ('"' + ('x' * 257) + '"'))
+}
+foreach ($case in $completionCases.GetEnumerator()) {
+    $sample = Build-ReferenceSample (Observe ($case.Value + $done) 'fixture-exact') ([System.Diagnostics.Stopwatch]::StartNew())
+    Assert-Case (-not $sample.comparable -and $null -eq $sample.promptTokens -and
+        $null -eq $sample.completionTokens -and $null -eq $sample.reasoningTokens -and
+        $null -eq $sample.exactTokensPerSecond -and $null -eq $sample.completionTokensPerSecondEndToEnd -and
+        $sample.output -ceq 'sample' -and $null -ne $sample.ttftMs) $case.Key
+}
+
 $earlyCompletionOnly = 'data: {"usage":{"completion_tokens":9}}' + "`n`n"
 $earlyReasoningOnly = 'data: {"usage":{"completion_tokens_details":{"reasoning_tokens":0}}}' + "`n`n"
 $exactEarlyUsage = $usage.Replace('"completion_tokens":9', '"prompt_tokens":31,"completion_tokens":9')

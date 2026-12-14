@@ -1,3 +1,8 @@
+## 2026-12-14 - Bind reference SSE benchmark counts to one completion
+
+- BIC-03: meaningful choice and usage events must identify the same completion when identification is present. A conflict or mixed identity withholds prompt, completion and reasoning evidence and does not award a comparison. The report retains visible output/timing and records a redacted status, not IDs. Legacy entirely ID-less streams remain transport-bound.
+- Actual PowerShell benchmark parser and sample logic extracted through AST with in-memory streams: 103 passed versus 93 before the change. No benchmark campaign, endpoint, provider, socket, TestHost or native Windows was exercised.
+
 ## 2026-12-14 - Save only the exact reviewed Chat image transform
 
 - The normal Chat rotation, mirror, grayscale and brightness dialog binds Save to the last successfully rendered preview and one explicit confirmation. A late control change, even if reverted, retires the pending operation and its linked copy cancellation. No-op, cancel, storage scope and the original image are unchanged.

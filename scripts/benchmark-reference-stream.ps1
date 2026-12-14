@@ -101,8 +101,11 @@ function Read-ReferenceSseEvidence([System.IO.TextReader]$Reader,
         promptTokens = $null; promptUsageConflict = $false; canonicalPromptModelObserved = $false
         reasoningObserved = $false; finishReason = $null; usageConflict = $false; invalidStream = $false
         modelIdentityRequired = $ExpectedModel.Length -gt 0; matchingModelObserved = $false; modelIdentityConflict = $false
+        completionIdentityObserved = $false; completionIdentityConflict = $false
         text = [System.Text.StringBuilder]::new()
     }
+    $observedCompletionId = $null
+    $missingCompletionId = $false
     $eventName = ''
     $fields = 0
     $data = ''
@@ -173,6 +176,28 @@ function Read-ReferenceSseEvidence([System.IO.TextReader]$Reader,
                     $outcome.invalidStream = $true
                     continue
                 }
+            }
+        }
+        # Exact model names do not distinguish two replies from the same
+        # model. Bind all dispatched choice and non-null usage evidence to one
+        # completion when the provider supplies an ID; metadata-only events do
+        # not supply or borrow an ID. Legacy fully ID-less streams remain
+        # transport-bound, but mixed identified/unidentified evidence cannot win.
+        if ($null -ne $choice -or ((Has-Property $chunk 'usage') -and $null -ne $chunk.usage)) {
+            if (Has-Property $chunk 'id') {
+                $idProperty = $chunk.PSObject.Properties['id']
+                $id = $idProperty.Value
+                if ($idProperty.Name -cne 'id' -or $id -isnot [string] -or
+                    $id.Length -lt 1 -or $id.Length -gt 256 -or $id -match '[\s\p{Cc}]') {
+                    $outcome.completionIdentityConflict = $true
+                } elseif ($null -eq $observedCompletionId) {
+                    $observedCompletionId = $id
+                    $outcome.completionIdentityObserved = $true
+                } elseif (-not [string]::Equals($observedCompletionId, $id, [StringComparison]::Ordinal)) {
+                    $outcome.completionIdentityConflict = $true
+                }
+            } else {
+                $missingCompletionId = $true
             }
         }
         $delta = if (Has-Property $choice 'delta') { $choice.delta } else { $null }
@@ -273,6 +298,9 @@ function Read-ReferenceSseEvidence([System.IO.TextReader]$Reader,
             }
         }
     }
+    if ($outcome.completionIdentityObserved -and $missingCompletionId) {
+        $outcome.completionIdentityConflict = $true
+    }
     return $outcome
 }
 
@@ -344,6 +372,10 @@ function Build-ReferenceSample([hashtable]$Evidence, [System.Diagnostics.Stopwat
         $completionTokens = $null
         $reasoningTokens = $null
         $inconclusiveReason = 'provider stream did not contain unambiguous dispatched evidence'
+    } elseif ($evidence.completionIdentityConflict) {
+        $completionTokens = $null
+        $reasoningTokens = $null
+        $inconclusiveReason = 'provider stream mixed or did not consistently identify its completion evidence'
     } elseif ($evidence.modelIdentityRequired -and
             ($evidence.modelIdentityConflict -or -not $evidence.matchingModelObserved)) {
         $completionTokens = $null
@@ -383,6 +415,9 @@ function Build-ReferenceSample([hashtable]$Evidence, [System.Diagnostics.Stopwat
             elseif ($evidence.modelIdentityConflict) { 'contradictory' }
             elseif ($evidence.matchingModelObserved) { 'matched' }
             else { 'not-observed' }
+        responseCompletionEvidence = if ($evidence.completionIdentityConflict) { 'contradictory' }
+            elseif ($evidence.completionIdentityObserved) { 'matched' }
+            else { 'transport-bound' }
         totalMs = [Math]::Round($clock.Elapsed.TotalMilliseconds, 2)
         ttftMs = [Math]::Round([double]$firstMs, 2)
         lastVisibleMs = [Math]::Round([double]$lastVisibleMs, 2)
@@ -390,7 +425,7 @@ function Build-ReferenceSample([hashtable]$Evidence, [System.Diagnostics.Stopwat
         # an ambiguous prompt observation. Output-only diagnostics retain their own rules.
         promptTokens = if ($evidence.modelIdentityRequired -and $evidence.canonicalPromptModelObserved -and
             -not $evidence.modelIdentityConflict -and -not $evidence.invalidStream -and
-            -not $evidence.promptUsageConflict) { $evidence.promptTokens } else { $null }
+            -not $evidence.promptUsageConflict -and -not $evidence.completionIdentityConflict) { $evidence.promptTokens } else { $null }
         completionTokens = $completionTokens
         completionTokensPerSecondEndToEnd = if ($null -eq $completionTokens) { $null } else {
             [Math]::Round($completionTokens / [Math]::Max(.001, $clock.Elapsed.TotalSeconds), 2)
