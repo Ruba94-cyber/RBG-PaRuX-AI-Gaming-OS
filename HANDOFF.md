@@ -1,3 +1,9 @@
+## 2026-12-14 - Test explicit discovery rejection for duplicate access metadata
+
+- BIC-16 test-only correction: duplicate private, gated or disabled metadata already rejected the explicit details feed before any file could be admitted. The test now requires the existing invalid_feed refusal; missing or nonboolean single declarations still test the independent unproven path.
+- Exact compiled discovery provider with recording fixtures: 12 passed versus nine of 12 with the old expectations. No production behavior, Candidate download authority or live publisher access changed. The earlier isolated full discovery run had 78 passes and these three fixture failures; a full rerun is tracked separately.
+- Separate official Linux VSTest at exact `04c5dc9`: 71 passed, zero failed, zero skipped for selected routed completions, worker, GLB and release status contracts. Native Windows and real runtime remain NOT RUN.
+
 ## 2026-12-14 - Preserve the reviewed crop after an interrupted drag
 
 - BIC-13: losing pointer capture during a replacement rectangle or oval restores the previous review bounds when that same review and mode remain active. Changing shape mode retires the temporary baseline. Completing a drag and explicit Save remain separate.

@@ -805,9 +805,6 @@ public sealed class ModelDiscoveryServiceTests : IDisposable
     [InlineData("\"private\":false,\"gated\":\"false\"", false)]
     [InlineData("\"private\":null,\"gated\":false", false)]
     [InlineData("\"private\":false,\"gated\":0", false)]
-    [InlineData("\"private\":true,\"private\":false,\"gated\":false", false)]
-    [InlineData("\"private\":false,\"gated\":false,\"gated\":false", false)]
-    [InlineData("\"private\":false,\"gated\":false,\"disabled\":true,\"disabled\":false", false)]
     public async Task Provider_access_proof_requires_unambiguous_native_json_false_values(string fields, bool proven)
     {
         string revision = new('a', 40);
@@ -818,6 +815,22 @@ public sealed class ModelDiscoveryServiceTests : IDisposable
         ModelDiscoveryCandidate candidate = Assert.Single(await provider.DiscoverExplicitAsync(["org/target"], CancellationToken.None));
 
         Assert.Equal(proven, candidate.PublicUngatedVerified);
+    }
+
+    [Theory]
+    [InlineData("\"private\":true,\"private\":false,\"gated\":false")]
+    [InlineData("\"private\":false,\"gated\":false,\"gated\":false")]
+    [InlineData("\"private\":false,\"gated\":false,\"disabled\":true,\"disabled\":false")]
+    public async Task Explicit_provider_refuses_ambiguous_access_metadata_before_publishing_a_candidate(string fields)
+    {
+        string revision = new('a', 40);
+        using var http = new HttpClient(new FakeHandler(_ => JsonResponse(TargetDetails(revision, "", fields))));
+        var provider = new HuggingFaceModelDiscoveryProvider(http);
+
+        var refusal = await Assert.ThrowsAsync<ModelDiscoveryFetchException>(() =>
+            provider.DiscoverExplicitAsync(["org/target"], CancellationToken.None));
+
+        Assert.Equal("invalid_feed", refusal.Code);
     }
 
     [Fact]
