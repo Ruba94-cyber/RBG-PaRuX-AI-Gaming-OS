@@ -1,3 +1,8 @@
+## 2026-12-14 — Local connector preview selection revision
+
+- The Windows Settings preview now sends the exact displayed local selection revision. The desktop-owner read-only route checks it under the existing selection lock before reading and returns a matching receipt; the client does not fall back to the unversioned read if the selection changed or Core is older. Existing readers, account authorization, and v1 behavior for existing clients are unchanged.
+- Linux: 10/10 exact mapped ASP.NET delegate cases over synthetic Markdown with no HTTP listener versus 6/10 against the former route, and 8/8 focused Settings source contracts. Native WinUI, real user documents, paired or cloud accounts, and outbound services were NOT RUN.
+
 ## 2026-12-14 — Distinct diagnostic and physical FPS evidence
 
 - The Windows plan now describes the default evaluator as diagnostic and its strict physical-acceptance procedure separately. It lists measured duration, v3 receipts and attempt ledger, independently expected candidate identifiers, and the existing required pair count without treating a synthetic or owner-declared receipt as proof of a native run.

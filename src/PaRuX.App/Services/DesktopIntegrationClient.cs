@@ -42,10 +42,10 @@ namespace PaRuX.Services
 
         /// <summary>A bounded look at exactly what PaRuX reads from a source, so trusting it with a
         /// question is a decision made after seeing the data rather than before.</summary>
-        public Task<List<DesktopIntegrationItem>> PreviewAsync(string id, int limit, CancellationToken ct) =>
-            SendAsync<List<DesktopIntegrationItem>>(
-                HttpMethod.Get,
-                "/api/v1/desktop/integrations/" + Uri.EscapeDataString(id) + "/preview?limit=" + limit,
+        public Task<LocalSourcePreviewReceipt> PreviewAsync(string id, Guid revision, int limit, CancellationToken ct) =>
+            SendAsync<LocalSourcePreviewReceipt>(HttpMethod.Get,
+                LocalSourcePreviewReceipt.Route.Replace("{id}", Uri.EscapeDataString(id), StringComparison.Ordinal)
+                    + "?revision=" + revision.ToString("D") + "&limit=" + limit,
                 null, ct);
 
         /// <summary>Where documents PaRuX generates are saved.</summary>

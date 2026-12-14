@@ -169,10 +169,10 @@ namespace PaRuX.Views
 
             if (status.Connected)
             {
-                if (!status.ReadsPaused)
+                if (!status.ReadsPaused && status.SelectionRevision is Guid previewRevision && previewRevision != Guid.Empty)
                 {
                     var preview = new Button { Content = T("Show me what it reads", "Mostrami cosa legge") };
-                    preview.Click += async (_, _) => await PreviewDesktopIntegrationAsync(id, status.DisplayName, rendered, preview);
+                    preview.Click += async (_, _) => await PreviewDesktopIntegrationAsync(id, previewRevision, status.DisplayName, rendered, preview);
                     buttons.Children.Add(preview);
                 }
 
@@ -357,16 +357,19 @@ namespace PaRuX.Views
         /// a claim and checking it, and it is cheap: the same read the model would do, capped.
         /// </summary>
         private async Task PreviewDesktopIntegrationAsync(
-            string id, string displayName, LocalSourceViewRevision.Refresh rendered, Button origin)
+            string id, Guid revision, string displayName, LocalSourceViewRevision.Refresh rendered, Button origin)
         {
             bool IsCurrent() => _localSourceView.CanPreview(rendered) && IsLocalSourcePreviewVisible(origin);
             if (!origin.IsEnabled || !IsCurrent() || !_localSourcePreviewsInFlight.Add(origin)) return;
             try
             {
-                List<DesktopIntegrationItem> items =
-                    await DesktopIntegrationClient.Current.PreviewAsync(id, 15, CancellationToken.None);
+                LocalSourcePreviewReceipt receipt =
+                    await DesktopIntegrationClient.Current.PreviewAsync(id, revision, 15, CancellationToken.None);
 
                 if (!IsCurrent()) return; // the response belongs to a prior local selection
+                if (!receipt.Matches(id, revision))
+                    throw new InvalidOperationException("The preview did not confirm the reviewed selection.");
+                List<DesktopIntegrationItem> items = receipt.Items;
 
                 var body = new StackPanel { Spacing = 10 };
                 if (items.Count == 0)
@@ -418,8 +421,8 @@ namespace PaRuX.Views
             catch (Exception)
             {
                 if (!IsCurrent()) return;
-                ShowLocalSourceFailure("Could not preview the local source. Check whether the file or folder is available and readable.",
-                    "Impossibile mostrare l’anteprima della fonte locale. Verifica che il file o la cartella siano disponibili e leggibili.");
+                ShowLocalSourceFailure("Could not preview the reviewed local source. Refresh the selection and check whether its file or folder is available and readable.",
+                    "Impossibile mostrare l’anteprima della fonte locale selezionata. Aggiorna la selezione e verifica che il file o la cartella siano disponibili e leggibili.");
             }
             finally { _localSourcePreviewsInFlight.Remove(origin); }
         }

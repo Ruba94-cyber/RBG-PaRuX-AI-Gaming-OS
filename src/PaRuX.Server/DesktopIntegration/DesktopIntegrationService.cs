@@ -212,6 +212,12 @@ public sealed class DesktopIntegrationService
     /// from a stale copy of someone's inbox is worse than no answer.
     /// </summary>
     public List<DesktopItem> Read(string id, DesktopReadLimits? limits = null)
+        => ReadCore(id, limits, expectedRevision: null);
+
+    internal List<DesktopItem> ReadReviewedSelection(string id, Guid expectedRevision, DesktopReadLimits limits)
+        => ReadCore(id, limits, expectedRevision);
+
+    private List<DesktopItem> ReadCore(string id, DesktopReadLimits? limits, Guid? expectedRevision)
     {
         limits ??= DesktopReadLimits.Default;
         DesktopSourceDefinition definition = DesktopIntegrationCatalog.Find(id)
@@ -221,6 +227,9 @@ public sealed class DesktopIntegrationService
         lock (_gate)
         {
             ConnectedSource? found = GetSelection(LoadUnsafe(), definition.Id, out bool paused);
+            if (expectedRevision is Guid reviewed && (reviewed == Guid.Empty || found?.Revision != reviewed
+                    || !string.Equals(definition.Id, id, StringComparison.Ordinal)))
+                throw new InvalidOperationException("The local source selection changed. Refresh before trying again.");
             if (paused) throw new InvalidOperationException("Reads are paused for this local source.");
             if (found is null) throw new InvalidOperationException(definition.DisplayName + " is not connected.");
             state = found;

@@ -377,6 +377,7 @@ DENY GET /api/v2/characters/{id}/images/{file}
 DENY GET /api/v2/characters/{id}/plan
 DENY GET /api/v2/characters/{id}/samples/{file}
 DENY GET /api/v2/connectors
+DENY GET /api/v2/connectors/local/{id}/selection/preview
 DENY GET /api/v2/execution-profiles
 DENY GET /api/v2/goals/tasks/{taskId}
 DENY GET /api/v2/goals/tasks/{taskId}/verification-records

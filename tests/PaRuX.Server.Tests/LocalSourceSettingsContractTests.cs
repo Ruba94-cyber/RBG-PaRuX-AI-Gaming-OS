@@ -39,7 +39,7 @@ public sealed class LocalSourceSettingsContractTests
         Assert.Contains("ShowLocalSourceFailure(\"Could not confirm the local source selection.", localSources);
         Assert.Contains("ShowLocalSourceFailure(\"Could not confirm removal of the reviewed local selection.", localSources);
         Assert.Contains("ShowLocalSourceFailure(\"Could not open the local file or folder picker.", localSources);
-        Assert.Contains("ShowLocalSourceFailure(\"Could not preview the local source.", localSources);
+        Assert.Contains("ShowLocalSourceFailure(\"Could not preview the reviewed local source.", localSources);
         Assert.Contains("Log.Write(english);", localSources);
         Assert.Contains("DesktopIntegrationsStatusText.Text = T(english, italian);", localSources);
         Assert.Contains("!string.IsNullOrWhiteSpace(status.LastError)", localSources);
@@ -56,7 +56,7 @@ public sealed class LocalSourceSettingsContractTests
         string source = File.ReadAllText(View("SettingsView.DesktopIntegrations.cs"));
         Assert.Contains("LocalSourceViewRevision.Refresh refresh = _localSourceView.BeginRefresh();", source);
         Assert.Contains("if (!IsCurrent()) return;\n                RenderDesktopIntegrations(statuses, refresh);", source);
-        Assert.Contains("PreviewDesktopIntegrationAsync(id, status.DisplayName, rendered, preview)", source);
+        Assert.Contains("PreviewDesktopIntegrationAsync(id, previewRevision, status.DisplayName, rendered, preview)", source);
         Assert.Contains("_localSourceView.CanPreview(rendered) && IsLocalSourcePreviewVisible(origin)", source);
         Assert.Contains("if (!origin.IsEnabled || !IsCurrent() || !_localSourcePreviewsInFlight.Add(origin)) return;", source);
         Assert.Contains("finally { _localSourcePreviewsInFlight.Remove(origin); }", source);
@@ -73,6 +73,32 @@ public sealed class LocalSourceSettingsContractTests
             Assert.Equal(2, method.Split("_localSourceView.ObserveMutationResult();").Length - 1);
             Assert.Contains("_localSourceView.EndMutation();", method);
         }
+    }
+
+    [Fact]
+    public void Local_preview_uses_only_the_reviewed_v2_receipt_before_rendering()
+    {
+        string view = View("SettingsView.DesktopIntegrations.cs");
+        string source = File.ReadAllText(view);
+        Assert.Contains("status.SelectionRevision is Guid previewRevision && previewRevision != Guid.Empty", source);
+        int start = source.IndexOf("private async Task PreviewDesktopIntegrationAsync(", StringComparison.Ordinal);
+        int end = source.IndexOf("finally { _localSourcePreviewsInFlight.Remove(origin); }", start, StringComparison.Ordinal);
+        Assert.True(start >= 0 && end > start);
+        string preview = source[start..end];
+        int read = preview.IndexOf("PreviewAsync(id, revision, 15, CancellationToken.None)", StringComparison.Ordinal);
+        int check = preview.IndexOf("if (!receipt.Matches(id, revision))", StringComparison.Ordinal);
+        int use = preview.IndexOf("List<DesktopIntegrationItem> items = receipt.Items;", StringComparison.Ordinal);
+        int display = preview.IndexOf("if (IsCurrent()) await dialog.ShowAsync();", StringComparison.Ordinal);
+        Assert.True(read >= 0 && check > read && use > check && display > use);
+        Assert.Contains("if (!receipt.Matches(id, revision))\n                    throw", preview);
+
+        string app = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(view)!, ".."));
+        string client = File.ReadAllText(Path.Combine(app, "Services", "DesktopIntegrationClient.cs"));
+        Assert.Contains("SendAsync<LocalSourcePreviewReceipt>(HttpMethod.Get,", client);
+        Assert.Contains("LocalSourcePreviewReceipt.Route.Replace", client);
+        Assert.Contains("revision.ToString(\"D\")", client);
+        Assert.DoesNotContain("/preview?limit=", client);
+        Assert.Equal("/api/v2/connectors/local/{id}/selection/preview", PaRuX.Contracts.LocalSourcePreviewReceipt.Route);
     }
 
     [Fact]

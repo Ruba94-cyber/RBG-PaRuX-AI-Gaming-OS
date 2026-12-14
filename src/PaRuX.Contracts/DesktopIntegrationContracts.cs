@@ -63,6 +63,15 @@ public sealed record LocalSourceRemovalReceipt(string SourceId, Guid RemovedRevi
     }
 }
 
+public sealed record LocalSourcePreviewReceipt(string SourceId, Guid SelectionRevision, List<DesktopIntegrationItem> Items)
+{
+    public const string Route = "/api/v2/connectors/local/{id}/selection/preview";
+
+    public bool Matches(string id, Guid revision) => revision != Guid.Empty && SelectionRevision == revision
+        && string.Equals(SourceId, id, StringComparison.Ordinal) && Items is not null
+        && Items.All(item => item is not null && string.Equals(item.SourceId, id, StringComparison.Ordinal));
+}
+
 public sealed class DesktopIntegrationItem
 {
     public string SourceId { get; set; } = string.Empty;

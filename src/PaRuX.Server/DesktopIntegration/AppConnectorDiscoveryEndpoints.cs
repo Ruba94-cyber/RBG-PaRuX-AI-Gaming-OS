@@ -12,7 +12,42 @@ internal static class AppConnectorDiscoveryEndpoints
             return TypedResults.Ok(AppConnectorDiscoveryCatalog.Describe(sources));
         }).RequireDesktopOwner();
 
+        app.MapGet(LocalSourcePreviewReceipt.Route, PreviewLocalSelection).RequireDesktopOwner();
         app.MapPost(LocalSourceRemovalRequest.Route, RemoveLocalSelection).RequireDesktopOwner();
+    }
+
+    internal static IResult PreviewLocalSelection(string id, Guid? revision, int? limit,
+        DesktopIntegrationService sources, HttpContext context)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        if (revision is not Guid expected || expected == Guid.Empty)
+            return Results.BadRequest(new { error = "An exact local source selection is required." });
+        try
+        {
+            int take = Math.Clamp(limit ?? 20, 1, 100);
+            var items = sources.ReadReviewedSelection(id, expected, new DesktopReadLimits(MaxItems: take))
+                .Select(item => new DesktopIntegrationItem
+                {
+                    SourceId = item.SourceId,
+                    Kind = item.Kind,
+                    Id = item.Id,
+                    Title = item.Title,
+                    Subtitle = item.Subtitle,
+                    Timestamp = item.Timestamp,
+                    Excerpt = item.Body.Length <= 400 ? item.Body : item.Body[..400] + "…",
+                    Location = item.Location
+                }).ToList();
+            return Results.Ok(new LocalSourcePreviewReceipt(id, expected, items));
+        }
+        catch (InvalidDataException) { return Results.BadRequest(new { error = "Unknown local source." }); }
+        catch (InvalidOperationException)
+        {
+            return Results.Conflict(new { error = "The local source selection changed or is paused. Refresh before trying again." });
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return Results.Problem("That source could not be read right now.");
+        }
     }
 
     internal static IResult RemoveLocalSelection(string id, LocalSourceRemovalRequest? request,
