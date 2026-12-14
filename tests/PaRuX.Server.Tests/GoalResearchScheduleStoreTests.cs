@@ -398,6 +398,86 @@ public sealed class GoalResearchScheduleStoreTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData("resume")]
+    [InlineData("run-stop")]
+    [InlineData("global-stop")]
+    [InlineData("expired-extraction")]
+    [InlineData("wrong-checkpoint-run")]
+    public void Paused_restart_before_parking_keeps_only_the_exact_resumable_checkpoint(string action)
+    {
+        string revision = Approvals.ApproveDraft(new(new("public trends", ["one.example.com"], 4), 60, true),
+            new(1, "Private draft goal", 3), true).Revision;
+        var store = Open();
+        store.SetEnabled(revision, true);
+        _clock.Now = _clock.Now.AddHours(1);
+        const string quote = "A compact stand was tested on a desk.";
+        var page = new GoalResearchPage("https://one.example.com/article", "Source", quote, false, _clock.Now,
+            new(_clock.Now.UtcDateTime.ToString("O", System.Globalization.CultureInfo.InvariantCulture), "instant"));
+        GoalResearchRunClaim exact;
+        using (var run = store.TryClaim(revision, allowLocalDraft: true)!)
+        {
+            exact = run.Claim;
+            Assert.True(run.TryStageCollection(new([page], 1, 0, 0, 0)));
+            Assert.True(run.TryStageExtraction(new(_clock.Now, [new(1, quote)], "fixture-extract.gguf", false, null)));
+            var paused = store.SetEnabled(revision, false);
+            Assert.False(paused.Enabled);
+            Assert.False(paused.ParkedForAvailability);
+            Assert.Throws<IOException>(() => Open().ReconcileInterruptedRun(revision));
+            Assert.Equal(exact, Open().Read(revision)!.ActiveRun);
+            if (action == "run-stop")
+                Assert.True(store.RequestRunStop(revision, exact.RunId, null, default));
+            // Releasing the execution lease without a park or outcome models process interruption.
+        }
+
+        if (action == "expired-extraction") _clock.Now = _clock.Now.AddDays(31);
+        var reopened = Open();
+        if (action == "wrong-checkpoint-run")
+        {
+            string path = Path.Combine(ScheduleDirectory, revision + ".json");
+            var document = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!;
+            document["StagedExtraction"]!["Run"]!["RunId"] = "1ef25c30-a068-4efa-8b7d-e397e265bc5a";
+            string changed = document.ToJsonString();
+            File.WriteAllText(path, changed);
+            Assert.Throws<InvalidOperationException>(() => reopened.ReconcileInterruptedRun(revision));
+            Assert.Throws<InvalidOperationException>(() => reopened.TryClaim(revision, allowLocalDraft: true));
+            Assert.Equal(changed, File.ReadAllText(path));
+            return;
+        }
+        if (action == "global-stop") reopened.ReconcileInterruptedRun(revision, globalStopObservedUtc: _clock.Now);
+        else reopened.ReconcileInterruptedRun(revision);
+        Assert.Null(reopened.TryClaim(revision, allowLocalDraft: true));
+        var state = reopened.Read(revision)!;
+        Assert.False(state.Enabled);
+        Assert.Null(state.NextDueUtc);
+        Assert.Null(state.LastCollection);
+
+        if (action != "resume")
+        {
+            Assert.Null(state.ActiveRun);
+            Assert.Null(state.StagedCollection);
+            Assert.Null(state.StagedExtraction);
+            Assert.Equal(exact, state.LastSettledRun);
+            Assert.Equal(GoalResearchRunOutcome.Interrupted, state.LastOutcome);
+            return;
+        }
+
+        Assert.True(state.ParkedForAvailability);
+        Assert.Equal(exact, state.ActiveRun);
+        Assert.Equal(exact, state.StagedCollection?.Run);
+        Assert.Equal(exact, state.StagedExtraction?.Run);
+        Assert.Equal(page, Assert.Single(state.StagedCollection!.Result.Pages));
+        Assert.False(reopened.RequestRunStop(revision, new Guid("1ef25c30-a068-4efa-8b7d-e397e265bc5a"), null, default));
+        Assert.Equal(exact, reopened.Read(revision)!.ActiveRun);
+
+        reopened.SetEnabled(revision, true);
+        using var resumed = reopened.TryClaim(revision, allowLocalDraft: true)!;
+        Assert.Equal(exact, resumed.Claim);
+        Assert.Equal(page, Assert.Single(resumed.RecoveredCollection!.Pages));
+        Assert.Equal(quote, Assert.Single(resumed.RecoveredExtraction!.Evidence).Quote);
+        Assert.False(reopened.Read(revision)!.ParkedForAvailability);
+    }
+
     [Fact]
     public void Recovery_of_a_paused_schedule_records_interruption_without_reenabling_it()
     {

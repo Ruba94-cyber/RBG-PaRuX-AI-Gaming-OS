@@ -232,7 +232,6 @@ internal sealed class GoalResearchScheduleStore
                 if (state.ActiveRun is not null)
                 {
                     if (reconciliation != ReconciliationMode.GlobalStopOrphans
-                        && (state.Enabled || state.ParkedForAvailability)
                         && state.StopRequestedRunId is null && state.StagedCollection is { } stage
                         && stage.SavedUtc <= now && (state.StagedDraft?.SavedUtc ?? stage.SavedUtc) <= now
                         && (state.StagedExtraction?.SavedUtc ?? stage.SavedUtc) <= now
@@ -248,10 +247,10 @@ internal sealed class GoalResearchScheduleStore
                         // repeat its public requests or execute a staged draft while unavailable.
                         if (state.StagedDraft is { } draftStage) VerifySourceBinding(draftStage, stage);
                         if (state.StagedExtraction is { } extractionStage) VerifyStagedExtraction(extractionStage, stage, exact: true);
-                        // Pausing an already parked run retains its exact checkpoint but never
-                        // grants execution. Explicit Stop and global Stop bypass this branch.
-                        if (!state.Enabled) return null;
-                        if (reconciliation != ReconciliationMode.None || !allowLocalDraft)
+                        // Pause does not revoke already staged work, including when Core
+                        // stopped before it could mark the claim parked. Retain the verified
+                        // checkpoint without dispatch. Explicit Stop still bypasses this branch.
+                        if (!state.Enabled || reconciliation != ReconciliationMode.None || !allowLocalDraft)
                         {
                             if (!state.ParkedForAvailability) Write(state with { ParkedForAvailability = true });
                             return null;

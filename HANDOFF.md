@@ -1,3 +1,8 @@
+## 2026-12-14 - Preserve a paused workflow checkpoint across an abrupt restart
+
+- PRX-AUTO-003: if Core stops after an exact stage has been saved but before a paused run could be parked, reconciliation now parks that verified stage. No paused work dispatches; Stop, global Stop, expired or foreign evidence and lease ownership retain their existing fences.
+- Actual schedule store and temporary files: 45 passed versus 44 of 45 on the baseline. Two independent standalone processes preserved the previous run and sources, refused work while paused, then recovered the same claim after re-enable. No request source, model, transport, Gaming, native Windows or real workflow was exercised.
+
 ## 2026-12-14 - Do not count unobserved Playnite time toward Gaming transitions
 
 - Gaming: long gaps or regressed observation timestamps restart pending Playnite game entry or exit intervals. Existing cadence and settings are retained. The change does not discard an active game or controller candidate that the current intact observation independently confirms.
