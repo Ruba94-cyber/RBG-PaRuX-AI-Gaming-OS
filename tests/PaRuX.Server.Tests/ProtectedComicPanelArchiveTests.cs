@@ -152,6 +152,55 @@ public sealed class ProtectedComicPanelArchiveTests : IDisposable
         Assert.Null(Archive().Read(key, () => true, default));
     }
 
+    [Theory]
+    [InlineData("payload")]
+    [InlineData("job")]
+    [InlineData("attempt")]
+    [InlineData("attachment")]
+    [InlineData("panel")]
+    [InlineData("mutated-protector-input")]
+    public void Replacing_the_backing_during_unprotect_refuses_the_original_even_if_its_PNG_hash_was_valid(string field)
+    {
+        byte[] png = Png();
+        var key = Key(png);
+        Assert.True(Archive().TryStage(key, png, () => true, default));
+        var read = Archive((data, entropy) =>
+        {
+            byte[] original = FixtureTransform(data, entropy);
+            using var c = Open(ArchivePath);
+            using var command = c.CreateCommand();
+            command.CommandText = field switch
+            {
+                "job" => "UPDATE private_comic_panel_pixels SET job=$replacement;",
+                "attempt" => "UPDATE private_comic_panel_pixels SET attempt=$replacement;",
+                "attachment" => "UPDATE private_comic_panel_pixels SET attachment=$replacement;",
+                "panel" => "UPDATE private_comic_panel_pixels SET panel=$replacement;",
+                _ => "UPDATE private_comic_panel_pixels SET payload=zeroblob(length(payload));"
+            };
+            command.Parameters.AddWithValue("$replacement", Id());
+            Assert.Equal(1, command.ExecuteNonQuery());
+            if (field == "mutated-protector-input") Array.Clear(data);
+            return original;
+        });
+        Assert.Null(read.Read(key, () => true, default));
+        Assert.Equal(1, Count()); // Reference change is a refusal, not authority to delete.
+    }
+
+    [Fact]
+    public void Identical_retained_bytes_remain_readable_after_a_non_divergent_rewrite()
+    {
+        byte[] png = Png();
+        var key = Key(png);
+        Assert.True(Archive().TryStage(key, png, () => true, default));
+        var read = Archive((data, entropy) =>
+        {
+            using var c = Open(ArchivePath);
+            Execute(c, "UPDATE private_comic_panel_pixels SET payload=payload;");
+            return FixtureTransform(data, entropy);
+        });
+        Assert.Equal(png, read.Read(key, () => true, default));
+    }
+
     [Fact]
     public void The_exact_saved_accepted_journal_can_stage_a_panel_but_cannot_complete_or_disclose_it_after_replacement()
     {

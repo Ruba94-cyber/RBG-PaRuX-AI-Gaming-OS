@@ -135,17 +135,26 @@ internal sealed partial class ProtectedComicPanelArchive(
                 tx.Commit();
             }
             if (ciphertext is null || !Current(ownsSavedAttempt, ct)) return null;
-            plaintext = unprotect(ciphertext, ProtectionEntropy(binding, expiresTicks));
+            // Keep the witness unchanged even if a protection adapter mutates its input.
+            // Neither the provider nor a caller receives this captured backing buffer.
+            byte[] decryptInput = ciphertext.ToArray();
+            try
+            {
+                plaintext = unprotect(decryptInput, ProtectionEntropy(binding, expiresTicks));
+                if (ReferenceEquals(plaintext, decryptInput)) return null;
+            }
+            finally { CryptographicOperations.ZeroMemory(decryptInput); }
             if (!ValidPayload(key, plaintext) || !Current(ownsSavedAttempt, ct)) return null;
             using (var verify = connection.BeginTransaction(deferred: false))
             {
                 long observed = ObserveClock(connection, verify);
-                bool present = AllowsChat(connection, verify, key.Scope.ChatId)
-                    && HasUnexpiredPayload(connection, verify, binding, expiresTicks, observed);
+                bool present = Current(ownsSavedAttempt, ct) && AllowsChat(connection, verify, key.Scope.ChatId)
+                    && MatchesRetainedPayload(connection, verify, key, binding, ciphertext, expiresTicks, observed);
                 verify.Commit();
                 if (!present) return null;
             }
-            if (!Current(ownsSavedAttempt, ct)) return null;
+            // Point-in-time backing proof only; consumers still own the live display fence.
+            ct.ThrowIfCancellationRequested();
             byte[] verified = plaintext;
             plaintext = null;
             return verified;
@@ -261,16 +270,20 @@ internal sealed partial class ProtectedComicPanelArchive(
         return command.ExecuteScalar() is long;
     }
 
-    private static bool HasUnexpiredPayload(SqliteConnection connection, SqliteTransaction tx, byte[] binding, long expiresTicks, long observed)
+    private static bool MatchesRetainedPayload(SqliteConnection connection, SqliteTransaction tx,
+        ProtectedComicPanelKey key, byte[] binding, byte[] ciphertext, long expiresTicks, long observed)
     {
         using var command = Command(connection, tx, """
             SELECT 1 FROM private_comic_panel_retention r
             JOIN private_comic_panel_pixels p ON p.binding=r.binding
-            WHERE r.binding=$binding AND r.expires_ticks=$expires AND r.expires_ticks>$observed AND length(p.payload)>0;
+            WHERE p.chat=$chat AND p.story=$story AND p.revision=$revision AND p.panel=$panel
+              AND p.attempt=$attempt AND p.job=$job AND p.attachment=$attachment AND p.binding=$binding
+              AND r.expires_ticks=$expires AND r.expires_ticks>$observed AND p.payload=$captured;
             """);
-        command.Parameters.AddWithValue("$binding", binding);
+        AddKey(command, key, binding);
         command.Parameters.AddWithValue("$expires", expiresTicks);
         command.Parameters.AddWithValue("$observed", observed);
+        command.Parameters.AddWithValue("$captured", ciphertext);
         return command.ExecuteScalar() is long;
     }
 

@@ -1,3 +1,8 @@
+## 2026-12-14 - Require exact retained ciphertext before returning a staged comic panel
+
+- The dormant private archive validates the same captured ciphertext and immutable panel/job/attempt/asset binding before returning a decrypted result. A same-length replacement, different row key or retired saved owner cannot borrow the earlier PNG. This is point-in-time evidence, not a display lifetime grant or a cross-store transaction.
+- 34 compiled checks on temporary SQLite with an inert protector passed versus 28 on the previous archive. Production DPAPI binding compiled through inert owner ports; native DPAPI, actual rendering, ordinary delete/restore coordination, network and TestHost remain NOT RUN or held as applicable.
+
 ## 2026-12-14 - Index exact C Sharp constructor-local symbols incrementally
 
 - BIC-10: the syntax-only C# projection adds exact ordinary constructor-local functions at their physical identifier locations. Unique owners/arity are required, and ambiguous or nested callable scopes are not guessed. Epoch 27 appends the new declaration projection without replacing existing symbol IDs or owner links.
