@@ -20,7 +20,7 @@ public static class OllamaCompatibilityEndpoints
     private const int MaximumImagesPerMessage = 4;
     private const int MaximumImageBase64Characters = 16 * 1024 * 1024;
     private static readonly IReadOnlyList<string> SupportedSamplingOptions = Array.AsReadOnly(
-        new[] { "temperature", "top_p", "seed", "stop", "num_predict", "frequency_penalty", "presence_penalty" });
+        new[] { "temperature", "top_p", "top_k", "seed", "stop", "num_predict", "frequency_penalty", "presence_penalty" });
 
     public static void MapOllamaCompatibilityEndpoints(this WebApplication app)
     {
@@ -1031,6 +1031,14 @@ public static class OllamaCompatibilityEndpoints
 
         CopyNumber(options, request, "temperature", "temperature");
         CopyNumber(options, request, "top_p", "top_p");
+        // This compatibility route forwards to PaRuX's owned llama-server.
+        // Match the existing local chat sampling domain, without coercion.
+        if (options["top_k"] is JsonNode topKNode)
+        {
+            if (topKNode is not JsonValue topKValue || !topKValue.TryGetValue(out int topK) || topK < 0)
+                throw new OllamaCompatibilityException("options.top_k must be a non-negative integer no larger than 2147483647");
+            request["top_k"] = topK;
+        }
         CopyPenalty(options, request, "frequency_penalty");
         CopyPenalty(options, request, "presence_penalty");
         // Ollama and llama-server both use -1 for a random seed. Keep it

@@ -1,3 +1,9 @@
+## 2026-12-14 — Admit Ollama top-k sampling on the existing managed local route
+
+- BIC-05: supported native Chat and Generate options now include a nonnegative Int32 top_k, forwarded once unchanged through the existing managed route in both buffered and streamed requests. Zero stays explicit; null or omission leaves the model default; malformed, negative and out-of-range values are rejected before dispatch. No alternative route, provider capability, or authorization change. Upstream protocol references: Ollama API Options and the llama.cpp server sampling documentation. Production translator xUnit 36/36 versus 24/36 expanded exact parent; actual endpoint handler with inert upstream passed 20/20 versus 0/20 exact original. Independent review approved. Native runtime, real sampling and live SDK remain NOT RUN.
+
+- Exact combined managed regression on the admitted source snapshot: 416 passed, 0 failed, 0 skipped after repairing two unrelated existing embedding test invocations. No real runtime sampling, Windows or live provider action.
+
 ## 2026-12-14 — Keep a same-chat storyboard when its active reference is selected again
 
 - The existing numbered-reference command treats an eligible selection of the current slot as a no-file, no-new-pin, no-immediate-save acknowledgement. Active and reopenable closed storyboards and pending resume keep their originating pin; a true alternate that would retire them is refused before reading its bytes. The ordinary pre-story alternate still checks the exact current saved reference context and follows its existing read-time digest and paired save route. This is not at-commit file custody or a change to the prior ineligible metadata refusal. Actual selected dispatcher with inert persistence passed 14/14 versus 6/14 exact parent; existing production digest fixture passed 5/5. Independent review approved the narrow scope. Native story rendering, WinUI and live storage/sync remain NOT RUN.

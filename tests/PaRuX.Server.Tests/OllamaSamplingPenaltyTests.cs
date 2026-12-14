@@ -54,6 +54,7 @@ public sealed class OllamaSamplingPenaltyTests
         string?[] options = capability.GetProperty("options").EnumerateArray().Select(value => value.GetString()).ToArray();
         Assert.Contains("frequency_penalty", options);
         Assert.Contains("presence_penalty", options);
+        Assert.Contains("top_k", options);
         Assert.DoesNotContain("num_ctx", options);
         Assert.False(capability.GetProperty("chat").GetProperty("keep_alive").GetBoolean());
     }
@@ -94,6 +95,45 @@ public sealed class OllamaSamplingPenaltyTests
         using var request = JsonDocument.Parse(OllamaCompatibilityEndpoints.ToOpenAiRequest(
             Body("""{"seed":null}""", generate: true), "local-model", generate: true));
         Assert.False(request.RootElement.TryGetProperty("seed", out _));
+    }
+
+    [Theory]
+    [InlineData(false, 0)]
+    [InlineData(true, 0)]
+    [InlineData(false, 40)]
+    [InlineData(true, 17)]
+    [InlineData(false, int.MaxValue)]
+    public void Native_top_k_is_forwarded_to_the_managed_sampler_without_coercion(bool generate, int topK)
+    {
+        string body = Body(JsonSerializer.Serialize(new { top_k = topK, top_p = 0.8 }), generate);
+        using var request = JsonDocument.Parse(OllamaCompatibilityEndpoints.ToOpenAiRequest(body, "local-model", generate));
+        Assert.Equal(topK, request.RootElement.GetProperty("top_k").GetInt32());
+        Assert.Equal(0.8, request.RootElement.GetProperty("top_p").GetDouble());
+    }
+
+    [Theory]
+    [InlineData(false, "-1")]
+    [InlineData(true, "2147483648")]
+    [InlineData(false, "1.5")]
+    [InlineData(true, "\"40\"")]
+    [InlineData(false, "true")]
+    [InlineData(true, "[]")]
+    public void Invalid_native_top_k_is_refused_before_dispatch(bool generate, string topK)
+    {
+        string body = Body($$"""{"top_k":{{topK}}}""", generate);
+        var error = Assert.ThrowsAny<Exception>(() =>
+            OllamaCompatibilityEndpoints.ToOpenAiRequest(body, "local-model", generate));
+        Assert.Contains("options.top_k must be a non-negative integer", error.Message);
+    }
+
+    [Theory]
+    [InlineData(false, "{}")]
+    [InlineData(true, """{"top_k":null}""")]
+    public void Missing_or_null_top_k_keeps_managed_provider_default(bool generate, string options)
+    {
+        using var request = JsonDocument.Parse(OllamaCompatibilityEndpoints.ToOpenAiRequest(
+            Body(options, generate), "local-model", generate));
+        Assert.False(request.RootElement.TryGetProperty("top_k", out _));
     }
 
     private static string Body(string options, bool generate) => generate
