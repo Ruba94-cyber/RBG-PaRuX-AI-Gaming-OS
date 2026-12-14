@@ -10,11 +10,21 @@ public enum PlayniteTvProbeTrigger
 /// <summary>
 /// Read-only connection evidence. The first valid observation for a stable selection is a baseline,
 /// not a connection. Require two consecutive appearances of exactly one previously absent selected TV.
-/// Every accepted or blocked transition is consumed until two consecutive absences; never polls or launches.
+/// Keep pending confirmation only within one monotonic observation window. Every accepted or blocked transition
+/// is consumed until two fresh consecutive absences; never polls or launches.
 /// Call from one serialized desktop event stream only.
 /// </summary>
 public sealed class PlayniteTvConnectionGate
 {
+    internal static readonly TimeSpan ObservationWindow = TimeSpan.FromSeconds(8);
+    private readonly TimeProvider _clock;
+    private long? _lastObservationAt;
+    private long? _appearanceAt;
+
+    public PlayniteTvConnectionGate() : this(TimeProvider.System) { }
+
+    internal PlayniteTvConnectionGate(TimeProvider clock) => _clock = clock;
+
     private HashSet<string>? _selection;
     private HashSet<string> _present = new(StringComparer.OrdinalIgnoreCase);
     private HashSet<string> _missingOnce = new(StringComparer.OrdinalIgnoreCase);
@@ -72,6 +82,7 @@ public sealed class PlayniteTvConnectionGate
     public void Reset()
     {
         _selection = null;
+        _lastObservationAt = null;
         _present.Clear();
         _lastKnownEndpoints.Clear();
         _lastUnidentifiedEndpoints.Clear();
@@ -83,14 +94,16 @@ public sealed class PlayniteTvConnectionGate
         _missingOnce.Clear();
         _candidate = null;
         _lastConfirmation = null;
+        _appearanceAt = null;
     }
+
+    private bool Expired(long previous, long now) =>
+        now < previous || _clock.GetElapsedTime(previous, now) > ObservationWindow;
 
     public PlayniteConnectedTvLaunchRequest? Observe(bool enabled, IEnumerable<ConsoleTvEntry?>? selected,
         GamingDisplaySnapshotDto? snapshot, bool canLaunch,
         PlayniteConnectedTvLaunchRequest? confirmFirstRead = null)
     {
-        PlayniteConnectedTvLaunchRequest? priorConfirmation = _lastConfirmation;
-        _lastConfirmation = null;
         if (!enabled)
         {
             Reset();
@@ -106,6 +119,20 @@ public sealed class PlayniteTvConnectionGate
         }
 
         if (_selection != null && !_selection.SetEquals(selection)) Reset();
+        long now = _clock.GetTimestamp();
+        if (_lastObservationAt is { } previous && Expired(previous, now))
+            ClearPending(); // Keep consumed TVs and their last known endpoints.
+        _lastObservationAt = now;
+        if (_appearanceAt is { } firstAppearance && Expired(firstAppearance, now))
+        {
+            _candidate = null;
+            _lastConfirmation = null;
+            _appearanceAt = null;
+        }
+        PlayniteConnectedTvLaunchRequest? priorConfirmation = _lastConfirmation;
+        _lastConfirmation = null;
+        if (_candidate is null) _appearanceAt = null;
+
         if (snapshot is not { Supported: true, InventoryIncomplete: false } supported)
         {
             // Unknown topology cancels pending witnesses, not the history of which TVs
@@ -193,7 +220,10 @@ public sealed class PlayniteTvConnectionGate
         // A newly readable identity on a continuously observed endpoint is not
         // evidence of physical connection. Still consume it as present.
         if (canLaunch && newDisplays.Length == 1 && !previousUnidentified.Contains(newDisplays[0].DisplayId))
+        {
             _candidate = new(newDisplays[0].DisplayId, newDisplays[0].StableId);
+            _appearanceAt = now;
+        }
         return null;
     }
 }

@@ -134,7 +134,7 @@ public sealed partial class MainWindow
         var previous = _tvConnectionProbe;
         bool allowLaunch = PlayniteTvConnectionGate.CoalesceLaunchIntent(trigger,
             previous is { IsCancellationRequested: false } && _tvProbeMayLaunch);
-        var ticket = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var ticket = new CancellationTokenSource(PlayniteTvConnectionGate.ObservationWindow);
         _tvConnectionProbe = ticket;
         _tvProbeMayLaunch = allowLaunch;
         previous?.Cancel();

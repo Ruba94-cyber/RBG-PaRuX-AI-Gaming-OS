@@ -1,3 +1,8 @@
+## 2026-12-14 - Limit Playnite hot-plug evidence to one live observation window
+
+- The selected-TV hot-plug gate now shares the existing eight-second watcher budget and timestamps its pending evidence on a monotonic clock. Expired or regressed observations cannot confirm an appearance or pair old absences. A successful intermediate read does not renew the original appearance; observed stable identities and ordinary event coalescing are retained.
+- Existing compiled TV gate suite plus seven synthetic timestamp cases: 54 passed versus 49 on the exact prior rules. Native observer scheduling, display topology, Playnite, controllers and Windows were not exercised.
+
 ## 2026-12-14 - Audit a persisted explicit Corporate block without a role change
 
 - A successful owner action that saves an explicit block for a principal already denied by Corporate now emits one `role.block.pin` Access event in the existing commit-order queue. The verified review requires the exact checkpoint, actor, and redacted target shape and does not display the identity. A failure or repeat emits no new pin event. Authorization and effective transitions are unchanged.

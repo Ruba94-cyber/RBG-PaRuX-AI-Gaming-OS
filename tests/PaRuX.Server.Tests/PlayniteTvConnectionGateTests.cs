@@ -13,6 +13,76 @@ public sealed class PlayniteTvConnectionGateTests
     private static ConsoleTvEntry[] Select(params string[] ids) => ids.Select(i =>
         new ConsoleTvEntry { StableId = i, Name = "Fixture", Selected = true }).ToArray();
 
+    private sealed class ObservationClock : TimeProvider
+    {
+        private long _ticks;
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+        public override long GetTimestamp() => _ticks;
+        internal void Advance(TimeSpan offset) => _ticks += offset.Ticks;
+    }
+
+    [Theory]
+    [InlineData(8000, true)]
+    [InlineData(8001, false)]
+    [InlineData(-1, false)]
+    public void The_same_present_tv_cannot_confirm_an_expired_or_regressed_first_appearance(int elapsed, bool expected)
+    {
+        var clock = new ObservationClock();
+        var gate = new PlayniteTvConnectionGate(clock);
+        var selected = Select(Tv);
+        var tv = Snapshot(Display("tv", Tv));
+        Assert.Null(gate.Observe(true, selected, Snapshot(), false));
+        Assert.Null(gate.Observe(true, selected, tv, true));
+        Assert.True(gate.HasPendingFirstAppearance);
+
+        clock.Advance(TimeSpan.FromMilliseconds(elapsed));
+        Assert.Equal(expected, gate.Observe(true, selected, tv, true) is not null);
+        Assert.False(gate.HasPendingFirstAppearance);
+        Assert.Null(gate.Observe(true, selected, tv, true)); // Keep the already consumed identity.
+    }
+
+    [Theory]
+    [InlineData(4000, 4000, true)]
+    [InlineData(4000, 4001, false)]
+    public void Extra_confirmation_cannot_renew_the_original_appearance_age(int first, int second, bool expected)
+    {
+        var clock = new ObservationClock();
+        var gate = new PlayniteTvConnectionGate(clock);
+        var selected = Select(Tv);
+        var tv = Snapshot(Display("tv", Tv));
+        Assert.Null(gate.Observe(true, selected, Snapshot(), false));
+        Assert.Null(gate.Observe(true, selected, tv, true));
+        clock.Advance(TimeSpan.FromMilliseconds(first));
+        var witness = Assert.IsType<PlayniteConnectedTvLaunchRequest>(gate.Observe(true, selected, tv, true));
+        clock.Advance(TimeSpan.FromMilliseconds(second));
+        Assert.Equal(expected, gate.Observe(true, selected, tv, true, witness) is not null);
+    }
+
+    [Theory]
+    [InlineData(8001)]
+    [InlineData(-1)]
+    public void Old_isolated_absence_does_not_rearm_but_fresh_disconnect_still_does(int elapsed)
+    {
+        var clock = new ObservationClock();
+        var gate = new PlayniteTvConnectionGate(clock);
+        var selected = Select(Tv);
+        var tv = Snapshot(Display("tv", Tv));
+        Assert.Null(gate.Observe(true, selected, tv, false));
+        Assert.Null(gate.Observe(true, selected, Snapshot(), false));
+        clock.Advance(TimeSpan.FromMilliseconds(elapsed));
+        Assert.Null(gate.Observe(true, selected, Snapshot(), false));
+        Assert.Null(gate.Observe(true, selected, tv, true));
+        Assert.Null(gate.Observe(true, selected, tv, true));
+
+        Assert.Null(gate.Observe(true, selected, Snapshot(), false));
+        clock.Advance(TimeSpan.FromMilliseconds(350));
+        Assert.Null(gate.Observe(true, selected, Snapshot(), false));
+        clock.Advance(TimeSpan.FromMilliseconds(350));
+        Assert.Null(gate.Observe(true, selected, tv, true));
+        clock.Advance(TimeSpan.FromMilliseconds(350));
+        Assert.Equal(new PlayniteConnectedTvLaunchRequest("tv", Tv), gate.Observe(true, selected, tv, true));
+    }
+
     [Theory]
     [InlineData("same", true, true)]
     [InlineData("changed-endpoint", true, false)]
