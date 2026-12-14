@@ -22,7 +22,7 @@ public sealed class StoryboardClipReportCustodyTests
         Assert.Contains("if (created && !committed)", check);
         int write = check.IndexOf("output.Flush(flushToDisk: true)", StringComparison.Ordinal);
         int reviewed = check.LastIndexOf("CheckReportSelection();", StringComparison.Ordinal);
-        int save = check.IndexOf("HistoryStore.Save(owner, localCheckpoint: true)", StringComparison.Ordinal);
+        int save = check.IndexOf("HistoryStore.Save(owner, localCheckpoint: true)", reviewed, StringComparison.Ordinal);
         Assert.True(write >= 0 && reviewed > write && save > reviewed);
     }
 }

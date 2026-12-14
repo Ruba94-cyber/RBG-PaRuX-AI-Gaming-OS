@@ -188,12 +188,39 @@ public sealed class ChatStoryExportSelectionTests : IDisposable
         int guard = view.IndexOf("MatchesStoryExportSelection(owner, reviewedBoard, manifest, CharacterImageLimit)", begin, StringComparison.Ordinal);
         int narrated = view.IndexOf("movie = await StoryMediaClient.AssembleNarratedAsync(", begin, StringComparison.Ordinal);
         int silent = view.IndexOf("movie = await StoryMediaClient.AssembleAsync(", begin, StringComparison.Ordinal);
-        int attach = view.IndexOf("AddCharacterMessage", silent, StringComparison.Ordinal);
+        int attach = view.IndexOf("owner.Messages.Add(result);", silent, StringComparison.Ordinal);
         Assert.True(start > begin && manifest > start && guard > manifest && narrated > guard && silent > narrated && attach > silent);
         Assert.True(view.LastIndexOf("CheckExportSelection();", narrated, StringComparison.Ordinal) > guard);
         Assert.True(view.LastIndexOf("CheckExportSelection();", silent, StringComparison.Ordinal) > narrated);
         Assert.Contains("CheckExportSelection();", view[silent..attach]);
         Assert.DoesNotContain("File.Delete(movie.LocalPath)", view[begin..attach]);
+    }
+
+    [Fact]
+    public void Montage_and_report_share_visit_retirement_and_only_a_saved_montage_is_displayed()
+    {
+        DirectoryInfo? directory = new(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "PaRuX.sln")))
+            directory = directory.Parent;
+        Assert.NotNull(directory);
+        string view = File.ReadAllText(Path.Combine(directory.FullName, "src", "PaRuX.App", "Services", "ChatSession.cs"));
+        int begin = view.IndexOf("private async Task CheckCharacterStoryAsync", StringComparison.Ordinal);
+        int end = view.IndexOf("internal async Task ProvisionStoryRuntimeFromPickerAsync", begin, StringComparison.Ordinal);
+        string method = view[begin..end];
+        Assert.Contains("ConversationRevision == ownerVisit", method);
+        Assert.Contains("ConversationChanged += RetireReport;", method);
+        Assert.Contains("gaming.StateChanged += RetireReportForGaming;", method);
+        int checkpoint = method.IndexOf("owner.Messages.Add(result);", StringComparison.Ordinal);
+        int confirmation = method.IndexOf("MessageAdded?.Invoke(result);", StringComparison.Ordinal);
+        Assert.True(checkpoint >= 0 && confirmation > checkpoint);
+        Assert.Contains("HistoryStore.Save(owner, localCheckpoint)", method[checkpoint..confirmation]);
+        Assert.Contains("IsStreaming && m.TextGenerationId != null", method[checkpoint..confirmation]);
+        Assert.Contains("PrepareConversationAttribution(owner);", method[checkpoint..confirmation]);
+        Assert.Contains("owner.Messages.Remove(result);", method[checkpoint..confirmation]);
+        Assert.Contains("owner.Title = previousTitle", method[checkpoint..confirmation]);
+        Assert.Contains("owner.ProjectId = previousProject", method[checkpoint..confirmation]);
+        Assert.Contains("if (!localCheckpoint && OwnsStoryVisit())", method[confirmation..]);
+        Assert.Contains("if (!saved) throw", method[checkpoint..confirmation]);
     }
 
     private sealed record Fixture(Conversation Chat, ChatCharacterReferencePolicy.Storyboard Board,

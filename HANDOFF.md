@@ -1,3 +1,8 @@
+## 2026-12-14 - Save a montage only for the exact current storyboard operation
+
+- Silent/narrated montage retains the exact chat visit, board/receipt review and Gaming retirement through preparation, dispatch, return and durable history save. A retired operation cannot adopt late output, and a failed checkpoint restores staged title/project and attachment while preserving the separately created local file. Normal eligible conversation sync and existing incomplete-generation exceptions remain unchanged. No preview or renderer authority changes.
+- Actual compiled story method with temporary production SQLite and inert assembly/sync ports: 17 passed versus three before the change, plus 20 linked checks. No real encode, transport, TestHost, network or native Windows run.
+
 ## 2026-12-14 - Bind retrieval promotion to the exact measured corpus
 
 - BIC-08: candidate staging and promotion now compare bounded ordered passage IDs, document identity, path and text from the same eligible-source definition. Embeddings validate within the existing staging writer transaction and recheck after coverage; reranking checks before promotion. Equal counts cannot approve a different corpus. Final observation remains point-in-time, not atomic against later edits.
