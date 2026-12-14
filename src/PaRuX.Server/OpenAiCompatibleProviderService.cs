@@ -638,6 +638,7 @@ public sealed class OpenAiCompatibleProviderService
             int total = 0;
             bool finished = false;
             bool usageSeen = false;
+            bool relayedReasoning = false;
             bool streamAccountingConsistent = true;
             ExternalChatTokenUsage? usage = null;
             var usageIdentity = new ExternalChatUsageIdentity();
@@ -733,7 +734,7 @@ public sealed class OpenAiCompatibleProviderService
                 {
                     // A usage-only terminal frame is advisory until normal completion.
                     // Ambiguous repeated or malformed reports must not become exact counts.
-                    usage = usageSeen ? null : ExternalChatTokenUsage.ReadFinalReport(data);
+                    usage = usageSeen ? null : ExternalChatTokenUsage.ReadFinalReport(data, relayedReasoning);
                     usageSeen = true;
                 }
 
@@ -751,6 +752,7 @@ public sealed class OpenAiCompatibleProviderService
                     }
                     // A usage-only frame cannot certify output that arrived after it.
                     if (usageSeen) streamAccountingConsistent = false;
+                    relayedReasoning |= !string.IsNullOrEmpty(reasoning);
                     yield return new LocalInferenceChunk(content, reasoning, false);
                 }
                 if (StringOf(choice?["finish_reason"]) is { Length: > 0 and <= 80 } reason

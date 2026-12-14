@@ -50,6 +50,44 @@ public sealed class ExternalChatTokenUsageTests
     }
 
     [Theory]
+    [InlineData("""{"reasoning_tokens":2}""", false, false)]
+    [InlineData("""{"reasoning_tokens":2}""", true, true)]
+    [InlineData("""{"reasoning_tokens":0}""", false, true)]
+    [InlineData("""{"reasoning_tokens":null}""", false, true)]
+    [InlineData("""{}""", false, true)]
+    [InlineData("null", false, true)]
+    [InlineData("""{"reasoning_tokens":4}""", true, false)]
+    [InlineData("""{"reasoning_tokens":-1}""", true, false)]
+    [InlineData("""{"reasoning_tokens":1.5}""", true, false)]
+    [InlineData("""{"reasoning_tokens":"1"}""", true, false)]
+    [InlineData("""{"reasoning_tokens":1,"reasoning_tokens":2}""", true, false)]
+    [InlineData("""{"reasoning_tokens":1,"Reasoning_Tokens":2}""", true, false)]
+    [InlineData("""{"Reasoning_Tokens":1}""", true, false)]
+    [InlineData("[]", true, false)]
+    public void Reported_reasoning_subset_must_be_well_formed_and_relayed_if_positive(
+        string details, bool relayedReasoning, bool exact)
+    {
+        string report = Report("""{"cached_tokens":7}""").Replace(
+            "\"prompt_tokens_details\":", "\"completion_tokens_details\":" + details + ",\"prompt_tokens_details\":", StringComparison.Ordinal);
+
+        var usage = ExternalChatTokenUsage.ReadFinalReport(report, relayedReasoning);
+
+        if (!exact) { Assert.Null(usage); return; }
+        Assert.NotNull(usage);
+        Assert.Equal(24, usage.Prompt);
+        Assert.Equal(3, usage.Completion);
+        Assert.Equal(7, usage.CachedPrompt);
+    }
+
+    [Fact]
+    public void Alternate_casing_cannot_hide_reported_reasoning_detail()
+    {
+        string report = Report("{}").Replace("\"prompt_tokens_details\":",
+            "\"Completion_Tokens_Details\":{\"reasoning_tokens\":1},\"prompt_tokens_details\":", StringComparison.Ordinal);
+        Assert.Null(ExternalChatTokenUsage.ReadFinalReport(report));
+    }
+
+    [Theory]
     [InlineData("\"Usage\":{},", true)]
     [InlineData("\"Choices\":[{\"index\":1}],", true)]
     [InlineData("\"ID\":\"foreign\",", true)]
@@ -420,7 +458,7 @@ public sealed class ExternalChatTokenUsageTests
         Assert.Contains("bool isUsageReport = ExternalChatUsageIdentity.IsTerminalUsageFrame(chunk);", provider, StringComparison.Ordinal);
         Assert.Contains("streamAccountingConsistent &= !dispatch.HasPendingMessage && usageIdentity.CanPublish", provider, StringComparison.Ordinal);
         Assert.Contains("streamAccountingConsistent &= usageIdentity.CanPublish", provider, StringComparison.Ordinal);
-        Assert.Contains("usageSeen ? null : ExternalChatTokenUsage.ReadFinalReport(data)", provider, StringComparison.Ordinal);
+        Assert.Contains("usageSeen ? null : ExternalChatTokenUsage.ReadFinalReport(data, relayedReasoning)", provider, StringComparison.Ordinal);
         Assert.Contains("ExternalUsage = streamAccountingConsistent ? usage : null", provider, StringComparison.Ordinal);
         Assert.Contains("string? content = StringOf(delta?[\"content\"]);", provider, StringComparison.Ordinal);
         Assert.Contains("StringOf(delta?[\"reasoning_content\"]) ?? StringOf(delta?[\"reasoning\"])", provider, StringComparison.Ordinal);

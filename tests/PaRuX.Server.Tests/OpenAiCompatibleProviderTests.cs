@@ -563,6 +563,34 @@ public sealed class OpenAiCompatibleProviderTests : IDisposable
     }
 
     [Theory]
+    [InlineData(null, 2, true, false)]
+    [InlineData(null, 2, false, false)]
+    [InlineData(null, 0, true, true)]
+    [InlineData("reasoning_content", 2, true, true)]
+    [InlineData("reasoning", 2, false, true)]
+    [InlineData("reasoning", 4, true, false)]
+    public async Task Reported_reasoning_tokens_require_reasoning_relayed_in_this_reply(
+        string? reasoningField, int counter, bool done, bool exact)
+    {
+        const string finish = """data: {"choices":[{"index":0,"finish_reason":"stop"}]}""";
+        string report = UsageFrame.Replace("\"provider_debug\":\"unused\"",
+            "\"completion_tokens_details\":" + System.Text.Json.JsonSerializer.Serialize(new { reasoning_tokens = counter }),
+            StringComparison.Ordinal);
+        var frames = new List<string> { Chunk("content", "Answer") };
+        if (reasoningField != null) frames.Add(Chunk(reasoningField, "Relayed reasoning"));
+        frames.Add(finish);
+        frames.Add(report);
+        if (done) frames.Add("data: [DONE]");
+        var run = await RunChat(ctx => Sse(ctx, frames.ToArray()));
+
+        Assert.True(run.Result.Completed);
+        Assert.Contains("Answer", run.Sse);
+        Assert.Equal(reasoningField != null, run.Sse.Contains("Relayed reasoning", StringComparison.Ordinal));
+        Assert.Equal(exact, run.Sse.Contains("\"completion_tokens\":3", StringComparison.Ordinal));
+        Assert.Contains("data: [DONE]", run.Sse);
+    }
+
+    [Theory]
     [InlineData("""data: {"choices":[],"usage":{"prompt_tokens":24,"completion_tokens":3,"total_tokens":26}}""")]
     [InlineData("""data: {"choices":[],"usage":{"prompt_tokens":24,"prompt_tokens":25,"completion_tokens":3,"total_tokens":27}}""")]
     [InlineData("""data: {"choices":[],"usage":{"prompt_tokens":"24","completion_tokens":3,"total_tokens":27}}""")]

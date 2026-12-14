@@ -1,3 +1,8 @@
+## 2026-12-14 - Do not count unrelayed external reasoning as visible usage
+
+- BIC-11: a positive reported reasoning subset requires actual reasoning in the same relayed reply before showing exact provider totals. Impossible, malformed or ambiguous known subsets are not certified. Zero, null, missing details and valid relayed reasoning preserve the existing treatment. The change does not derive exact counts per text field or alter requests, routes or content.
+- Compiled external provider service, stream parser and Chat bridge with synthetic Linux loopback HTTP: 143 passed versus 131 of 143 against the exact prior service and parser. Live vLLM, native Windows and model inference remain NOT RUN.
+
 ## 2026-12-14 - Pick an STL hole center from the keyboard
 
 - The existing receipt-bound Chat top-view picker exposes a contextual crosshair. Arrow keys move it, and Enter or Space select the same projected center as the pointer. Neither input directly edits the file; the existing separate revision review still decides whether to request the edit.

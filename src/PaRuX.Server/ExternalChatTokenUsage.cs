@@ -6,7 +6,7 @@ namespace PaRuX.Server;
 /// <summary>Exact provider counters from one external terminal report, never derived from timings.</summary>
 internal sealed record ExternalChatTokenUsage(int Prompt, int Completion, int? CachedPrompt = null)
 {
-    internal static ExternalChatTokenUsage? ReadFinalReport(string data)
+    internal static ExternalChatTokenUsage? ReadFinalReport(string data, bool relayedReasoning = false)
     {
         if (data.Length > 4096) return null;
         try
@@ -22,6 +22,21 @@ internal sealed record ExternalChatTokenUsage(int Prompt, int Completion, int? C
                 || !Count(usage, "completion_tokens", out int completion)
                 || !Count(usage, "total_tokens", out int total)
                 || (long)prompt + completion != total) return null;
+
+            // vLLM may report reasoning tokens even when its reasoning text was
+            // suppressed. Do not present that aggregate as the relayed reply's count.
+            if (HasCaseAlias(usage, "completion_tokens_details")) return null;
+            if (usage.TryGetProperty("completion_tokens_details", out var completionDetails)
+                && completionDetails.ValueKind != JsonValueKind.Null)
+            {
+                if (completionDetails.ValueKind != JsonValueKind.Object
+                    || HasCaseAlias(completionDetails, "reasoning_tokens")) return null;
+                if (completionDetails.TryGetProperty("reasoning_tokens", out var reasoning)
+                    && reasoning.ValueKind != JsonValueKind.Null
+                    && (!Count(completionDetails, "reasoning_tokens", out int reasoningCount)
+                        || reasoningCount > completion || (reasoningCount > 0 && !relayedReasoning)))
+                    return null;
+            }
 
             // Cache usage is optional. Only accept the provider's same-report prompt subset;
             // bad cache detail must not erase the otherwise validated independent totals.
