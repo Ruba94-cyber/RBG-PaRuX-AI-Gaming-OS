@@ -1,3 +1,8 @@
+## 2026-12-14 - Require assistant text for a Candidate benchmark measurement
+
+- BIC-16: a benchmark requesting one assistant text answer no longer accepts explicit foreign/malformed roles or produced tool, function, audio or refusal output in the measured completion. Legacy omitted role and supported native reasoning remain compatible. The change affects newly observed samples, not stored evidence or AUTO authority.
+- Actual compiled stream parser and production framing with recorded byte captures plus inert variants: 78 passed versus 66 before the change. No live runtime, model, TestHost, network or native Windows run.
+
 ## 2026-12-14 - Publish release manifests without replacing verified artifacts
 
 - BIC-07: the optional verifier manifest now uses an exclusively created sibling stage and a final no-replace move. A destination already holding an asset, earlier manifest or directory is refused; final verifier PASS follows any requested successful manifest write. The release guide shows a new output file. Signature checks, native gates and release publication remain unchanged.

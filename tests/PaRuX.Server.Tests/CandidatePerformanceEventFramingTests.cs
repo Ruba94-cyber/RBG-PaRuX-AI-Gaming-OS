@@ -264,6 +264,45 @@ public sealed class CandidatePerformanceEventFramingTests
         Assert.Equal("stop", completion.FinishReason);
     }
 
+    [Theory]
+    [InlineData(Stop, "\"role\":\"user\"")]
+    [InlineData(Stop, "\"role\":\"tool\"")]
+    [InlineData(Length, "\"role\":false")]
+    [InlineData(Length, "\"role\":\"assistant\",\"Role\":\"tool\"")]
+    [InlineData(Stop, "\"tool_calls\":[{\"id\":\"private-fixture\"}]")]
+    [InlineData(Stop, "\"function_call\":{\"name\":\"private-fixture\"}")]
+    [InlineData(Stop, "\"audio\":{\"data\":\"private-fixture\"}")]
+    [InlineData(Stop, "\"refusal\":\"private-fixture\"")]
+    [InlineData(Length, "\"TOOL_CALLS\":[]")]
+    [InlineData(Length, "\"Content\":\"private-fixture\"")]
+    public void Non_assistant_or_mixed_output_does_not_certify_an_otherwise_complete_measurement(
+        string file, string unexpected)
+    {
+        const string firstText = "\"delta\":{\"content\":";
+        string captured = Capture(file);
+        int start = captured.IndexOf(firstText, StringComparison.Ordinal);
+        Assert.True(start >= 0);
+        string crossed = captured.Insert(start + "\"delta\":{".Length, unexpected + ",");
+        var error = Assert.Throws<InvalidDataException>(() => Parse(crossed));
+        Assert.Equal("stream_invalid", PerformanceStreamException.CodeOf(error));
+        Assert.DoesNotContain("private-fixture", error.Message);
+    }
+
+    [Theory]
+    [InlineData(Stop, 49)]
+    [InlineData(Length, 96)]
+    public void Native_reasoning_and_empty_optional_output_fields_leave_text_evidence_unchanged(string file, int tokenCount)
+    {
+        string captured = Capture(file);
+        int start = captured.IndexOf("\"delta\":{\"content\":", StringComparison.Ordinal);
+        Assert.True(start >= 0);
+        string unchanged = captured.Insert(start + "\"delta\":{".Length,
+            "\"role\":null,\"reasoning_content\":\"private fixture\",\"tool_calls\":[],\"audio\":null,\"function_call\":null,\"refusal\":\"\",");
+        var result = Parse(unchanged);
+        Assert.Equal(tokenCount, result.GeneratedTokens);
+        Assert.Equal(Parse(captured).TimeToFirstTokenMilliseconds, result.TimeToFirstTokenMilliseconds);
+    }
+
     private static void AcceptVisibleFixture(CandidatePerformanceStreamParser parser, string text, double elapsed)
     {
         string payload = System.Text.Json.JsonSerializer.Serialize(new

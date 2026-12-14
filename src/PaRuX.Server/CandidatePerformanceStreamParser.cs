@@ -170,20 +170,25 @@ internal sealed class CandidatePerformanceStreamParser
                 if (choice.ValueKind != JsonValueKind.Object || !choice.TryGetProperty("index", out JsonElement index)
                     || index.ValueKind != JsonValueKind.Number || !index.TryGetInt32(out int ix) || ix != 0)
                     throw new InvalidDataException("Invalid local performance stream index.");
-                if (_finished && choice.TryGetProperty("delta", out JsonElement late)
-                    && late.ValueKind == JsonValueKind.Object && late.TryGetProperty("content", out JsonElement lateContent)
-                    && lateContent.ValueKind == JsonValueKind.String && !string.IsNullOrEmpty(lateContent.GetString()))
-                    throw PerformanceStreamException.Create("content_after_finish",
-                        "Performance stream carried content after the finish frame.");
-                if (choice.TryGetProperty("delta", out JsonElement delta)
-                    && delta.ValueKind == JsonValueKind.Object
-                    && delta.TryGetProperty("content", out JsonElement content))
+                if (choice.TryGetProperty("delta", out JsonElement delta) && delta.ValueKind != JsonValueKind.Null)
                 {
-                    if (content.ValueKind != JsonValueKind.String && content.ValueKind != JsonValueKind.Null)
-                        throw new InvalidDataException("Invalid visible content delta.");
-                    if (_firstVisibleMilliseconds is null && content.ValueKind == JsonValueKind.String
-                        && ContainsVisibleText(content.GetString()))
-                        _firstVisibleMilliseconds = elapsedMilliseconds;
+                    if (delta.ValueKind != JsonValueKind.Object)
+                        throw BadAssistantOutput();
+                    ValidateAssistantDelta(delta);
+                    if (delta.TryGetProperty("content", out JsonElement content))
+                    {
+                        if (content.ValueKind != JsonValueKind.String && content.ValueKind != JsonValueKind.Null)
+                            throw new InvalidDataException("Invalid visible content delta.");
+                        if (content.ValueKind == JsonValueKind.String)
+                        {
+                            string? text = content.GetString();
+                            if (_finished && !string.IsNullOrEmpty(text))
+                                throw PerformanceStreamException.Create("content_after_finish",
+                                    "Performance stream carried content after the finish frame.");
+                            if (_firstVisibleMilliseconds is null && ContainsVisibleText(text))
+                                _firstVisibleMilliseconds = elapsedMilliseconds;
+                        }
+                    }
                 }
                 if (choice.EnumerateObject().Any(property => property.Name != "finish_reason"
                     && string.Equals(property.Name, "finish_reason", StringComparison.OrdinalIgnoreCase)))
@@ -240,6 +245,42 @@ internal sealed class CandidatePerformanceStreamParser
                 (promptTokens, promptMilliseconds, generatedTokens, decodeMilliseconds);
         }
     }
+
+    // This workload asks for one assistant text answer (with optional local
+    // reasoning), not tool calls or a different output modality. A malformed
+    // role or a mixed completion cannot certify the recorded timing/count.
+    private static void ValidateAssistantDelta(JsonElement delta)
+    {
+        foreach (JsonProperty property in delta.EnumerateObject())
+        {
+            string name = property.Name;
+            if (name is not ("role" or "content" or "tool_calls" or "function_call" or "audio" or "refusal"))
+            {
+                if (name.Equals("role", StringComparison.OrdinalIgnoreCase)
+                    || name.Equals("content", StringComparison.OrdinalIgnoreCase)
+                    || name.Equals("tool_calls", StringComparison.OrdinalIgnoreCase)
+                    || name.Equals("function_call", StringComparison.OrdinalIgnoreCase)
+                    || name.Equals("audio", StringComparison.OrdinalIgnoreCase)
+                    || name.Equals("refusal", StringComparison.OrdinalIgnoreCase))
+                    throw BadAssistantOutput();
+                continue; // Runtime metadata and native reasoning are not changes of modality.
+            }
+
+            JsonElement value = property.Value;
+            if (value.ValueKind == JsonValueKind.Null || name == "content") continue;
+            bool valid = name switch
+            {
+                "role" => value.ValueKind == JsonValueKind.String && value.GetString() == "assistant",
+                "tool_calls" => value.ValueKind == JsonValueKind.Array && value.GetArrayLength() == 0,
+                "refusal" => value.ValueKind == JsonValueKind.String && value.GetString() == "",
+                _ => false
+            };
+            if (!valid) throw BadAssistantOutput();
+        }
+    }
+
+    private static InvalidDataException BadAssistantOutput() =>
+        PerformanceStreamException.Create("stream_invalid", "Local performance response was not one assistant text completion.");
 
     // Whitespace, control/format scalars and known default-ignorable ranges
     // cannot witness output on their own. This is not a glyph/rendering check.
