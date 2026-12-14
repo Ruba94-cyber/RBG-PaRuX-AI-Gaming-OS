@@ -1,3 +1,8 @@
+## 2026-12-14 - Duplicate a storyboard scene before an exact anchor
+
+- BIC-13: ordinary English and Italian Chat and the existing explicit command can duplicate a scene before another exact scene. The local checkpoint binds both ordinals and the destination revision and reopen scope. It copies title and prompts only with a fresh identity. Appending remains available; an invalid anchor never falls back to append. No fixed general Chat control or rendering is enabled.
+- Exact parsed command, projection and production HistoryStore on temporary SQLite: 11 passed versus five of 11 on the baseline, including forced persistence failure. Separately, 327 linked parser, story and source regressions passed. No actual sync, user media, generation or native WinUI.
+
 ## 2026-12-14 - Retire invalid Playnite Console startup requests during preflight
 
 - Gaming: manual and Console-first startup recheck shutdown, cancellation and active gameplay after status and topology. Retired topology is not published and a pending request cannot dispatch. If Core already accepted the launch, a retired request cannot apply late local changes; PaRuX does not claim to undo it. Automatic TV policy is unchanged.

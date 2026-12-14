@@ -31,7 +31,7 @@ public sealed partial class ChatSession
         catch (Exception) { } // An observer cannot undo the local checkpoint.
     }
 
-    private void CommitStoryboardSceneDuplicate(Conversation owner, long revision, Storyboard board, int number)
+    private void CommitStoryboardSceneDuplicate(Conversation owner, long revision, Storyboard board, int number, int before)
     {
         ChatMessage? copy = null;
         WholeSceneEditRow noticeRow;
@@ -44,8 +44,11 @@ public sealed partial class ChatSession
             if (!Current()) return;
             ChatMessage? pinEvent = CurrentComicPin(owner);
             var (pin, digest) = ChooseEditSource(owner, null, CharacterImageLimit);
-            var (admission, fields) = PrepareSceneDuplicate(owner, board, number, pin, digest,
-                HistoryStore.ReadStoryRenderResume(owner));
+            StoryRenderResumeTicket? resume = HistoryStore.ReadStoryRenderResume(owner);
+            var (admission, fields) = PrepareSceneDuplicate(owner, board, number, pin, digest, resume);
+            Scene? anchor = null;
+            if (before != 0 && admission == SceneDuplicateAdmission.Allowed && fields is not null)
+                (admission, anchor) = PrepareSceneInsertion(owner, board, before, fields, pin, digest, resume);
             if (!Current()) return;
             ChatMessage Notice(string content, bool error) => new()
             {
@@ -55,6 +58,7 @@ public sealed partial class ChatSession
 
             ChatMessage notice;
             if (admission == SceneDuplicateAdmission.Allowed && fields is not null && pinEvent is not null
+                && (before == 0 || anchor is not null)
                 && ReferenceEquals(CurrentComicPin(owner), pinEvent) && pin is not null && IsDigest(digest)
                 && string.Equals(pinEvent.CharacterReferenceDigest, digest, StringComparison.OrdinalIgnoreCase)
                 && LocalStoryboardRenderArchive.IsCanonicalId(board.Scenes[number - 1].Id)
@@ -63,13 +67,19 @@ public sealed partial class ChatSession
                 string copyId = Guid.NewGuid().ToString("N");
                 Scene source = board.Scenes[number - 1];
                 Scene expected = new(copyId, copyId, source.Title, source.Still, source.Motion);
+                int copyIndex = anchor is null ? board.Scenes.Count : before - 1;
                 copy = new ChatMessage
                 {
-                    Role = "user", MessageId = copyId, Content = fields, CharacterReferenceAction = StoryScene,
-                    CharacterReferenceOwnerId = ownerId, CharacterStoryScopeId = board.ScopeId
+                    Role = "user", MessageId = copyId, Content = fields,
+                    CharacterReferenceAction = anchor is null ? StoryScene : StoryInsert,
+                    CharacterReferenceOwnerId = ownerId, CharacterStoryScopeId = board.ScopeId,
+                    CharacterStorySceneId = anchor?.Id,
+                    CharacterReferenceDigest = anchor is null ? null : digest,
+                    CharacterStoryLifecycleParentId = anchor is null ? null : board.ReopenedById ?? board.ScopeId,
+                    CharacterStoryInsertion = anchor is null ? null : new StorySceneInsertionReceipt(before, anchor.RevisionId)
                 };
-                notice = Notice(T($"Scene copied to position {board.Scenes.Count + 1}. Only the title and prompts were copied.",
-                    $"Scena copiata in posizione {board.Scenes.Count + 1}. Sono stati copiati solo il titolo e le descrizioni."), false);
+                notice = Notice(T($"Scene copied to position {copyIndex + 1}. Only the title and prompts were copied.",
+                    $"Scena copiata in posizione {copyIndex + 1}. Sono stati copiati solo il titolo e le descrizioni."), false);
                 owner.Messages.Add(copy);
                 owner.Messages.Add(notice);
                 bool saved = false;
@@ -78,7 +88,8 @@ public sealed partial class ChatSession
                     var projected = ReadStoryboard(owner);
                     if (Current() && ReferenceEquals(CurrentComicPin(owner), pinEvent)
                         && projected is not null && projected.ScopeId == board.ScopeId && projected.Title == board.Title
-                        && projected.ReopenedById == board.ReopenedById && projected.Scenes.SequenceEqual(board.Scenes.Append(expected)))
+                        && projected.ReopenedById == board.ReopenedById
+                        && projected.Scenes.SequenceEqual(board.Scenes.Take(copyIndex).Append(expected).Concat(board.Scenes.Skip(copyIndex))))
                         saved = HistoryStore.Save(owner, localCheckpoint: true);
                 }
                 finally

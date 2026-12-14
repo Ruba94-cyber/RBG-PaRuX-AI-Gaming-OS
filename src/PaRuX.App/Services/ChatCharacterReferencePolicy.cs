@@ -564,7 +564,7 @@ internal static class ChatCharacterReferencePolicy
     }
 
     private static readonly Regex DuplicateSceneFollowUp = new(
-        @"^(?:duplicate storyboard scene (?<number>[0-9]{1,2})|duplica la scena (?<number>[0-9]{1,2}) dello storyboard)$",
+        @"^(?:duplicate storyboard scene (?<number>[0-9]{1,2})(?: before scene (?<before>[0-9]{1,2}))?|duplica la scena (?<number>[0-9]{1,2}) dello storyboard(?: prima della scena (?<before>[0-9]{1,2}))?)$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     private static string? TryStoryboardDuplicateFollowUp(string text)
@@ -584,8 +584,10 @@ internal static class ChatCharacterReferencePolicy
         if (!IsBoundedLine(text, 96)) return "invalid";
         if (text.EndsWith('.')) text = text[..^1].TrimEnd();
         Match match = DuplicateSceneFollowUp.Match(text);
-        return match.Success && TrySceneNumber(match.Groups["number"].Value, out int scene)
-            ? FormattableString.Invariant($"duplicate {scene}") : "invalid";
+        if (!match.Success || !TrySceneNumber(match.Groups["number"].Value, out int scene)) return "invalid";
+        if (!match.Groups["before"].Success) return FormattableString.Invariant($"duplicate {scene}");
+        return TrySceneNumber(match.Groups["before"].Value, out int before)
+            ? FormattableString.Invariant($"duplicate {scene} before {before}") : "invalid";
     }
 
     private static string? DuplicateArgument(string text, string prefix)
@@ -1122,8 +1124,14 @@ internal static class ChatCharacterReferencePolicy
                 ? new("insert", args[1].Trim(), position) : new("invalid", string.Empty);
         }
         if (command == "scene" && ParseScene("pending", value) != null) return new("scene", value);
-        if (command == "duplicate" && !input.Any(char.IsControl) && TrySceneNumber(value, out int duplicate))
-            return new(command, string.Empty, duplicate);
+        if (command == "duplicate" && !input.Any(char.IsControl))
+        {
+            if (TrySceneNumber(value, out int duplicate)) return new(command, string.Empty, duplicate);
+            string[] args = value.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (args.Length == 3 && args[1].Equals("before", StringComparison.OrdinalIgnoreCase)
+                && TrySceneNumber(args[0], out int source) && TrySceneNumber(args[2], out int before))
+                return new(command, string.Empty, source, before);
+        }
         if (command is "edit" or "move" or "rename-scene" or "edit-still" or "edit-motion" or "motion-copy" or "still-copy" or "narration-copy" or "swap")
         {
             string[] args = value.Split((char[]?)null, 2, StringSplitOptions.RemoveEmptyEntries);
