@@ -1,3 +1,8 @@
+## 2026-12-14 - Stage only manifest-verified bundled runtime files
+
+- BIC-07: stage only the selected runtime's canonical manifest-listed files, reject duplicate/noncanonical evidence, and verify exact size and SHA-256 from the staged bytes before the existing non-replacing publication. Unlisted bytes and other payloads are not read or copied. This is not a signature or complete filesystem isolation verdict.
+- Actual compiled bootstrap and staging with inert temporary byte payloads: 40 passed versus 24 of 40 on the exact canonical-root predecessor. No actual Windows package, installer, vendor runtime, signature or network was exercised.
+
 ## 2026-12-14 - Keep verified code visible in the read-only diff dialog
 
 - BIC-06/BIC-09: the read-only published-diff dialog separates filters and verified code into finite, independently scrollable, named regions. The code retains horizontal scrolling. Existing source receipt, filters, read-only scope and actions are unchanged.

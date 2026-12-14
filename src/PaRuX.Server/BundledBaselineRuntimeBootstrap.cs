@@ -116,13 +116,13 @@ internal static class BundledBaselineRuntimeBootstrap
                 string[] requiredFiles = kind == BundledBaselineRuntimeKind.Cuda13
                     ? new[] { LocalAiPaths.LlamaServerExecutable, "cudart64_13.dll", "cublas64_13.dll", "cublasLt64_13.dll" }
                     : new[] { LocalAiPaths.LlamaServerExecutable };
-                VerifyBundledPayload(source, payloadRelative, requiredFiles);
                 string parent = Path.GetDirectoryName(target)!;
                 Directory.CreateDirectory(parent);
                 string temp = Path.Combine(parent, "." + runtimeFolder + ".installing-" + Guid.NewGuid().ToString("N"));
                 try
                 {
-                    CopyDirectory(source, temp);
+                    string manifest = Path.Combine(AppContext.BaseDirectory, ManifestRelative.Replace('/', Path.DirectorySeparatorChar));
+                    StageVerifiedBundledPayload(source, manifest, payloadRelative, requiredFiles, temp);
                     if (File.Exists(Path.Combine(target, LocalAiPaths.LlamaServerExecutable)))
                     {
                         Directory.Delete(temp, recursive: true);
@@ -197,66 +197,94 @@ internal static class BundledBaselineRuntimeBootstrap
         return SelectRuntimeTarget(inventory.Available, hasNvidiaAdapter: true, computeCapability, nvidia.DriverVersion);
     }
 
-    private static void VerifyBundledPayload(string source, string payloadRelative, IReadOnlyCollection<string> requiredFiles)
+    private const FileAttributes NonLocalAttributes = FileAttributes.ReparsePoint | FileAttributes.Offline
+        | FileAttributes.Device | (FileAttributes)0x00440000; // Recall-on-open / recall-on-data-access.
+
+    internal static void StageVerifiedBundledPayload(string source, string manifestPath, string payloadRelative,
+        IReadOnlyCollection<string> requiredFiles, string staging)
     {
-        string manifestPath = Path.Combine(
-            AppContext.BaseDirectory, ManifestRelative.Replace('/', Path.DirectorySeparatorChar));
         if (!File.Exists(manifestPath))
             throw new InvalidDataException("The MSI baseline runtime manifest is missing.");
 
         using JsonDocument document = JsonDocument.Parse(File.ReadAllText(manifestPath));
-        if (!document.RootElement.TryGetProperty("schemaVersion", out JsonElement schema) || schema.GetInt32() != 1)
+        JsonElement schema = ReadManifestMember(document.RootElement, "schemaVersion");
+        if (schema.ValueKind != JsonValueKind.Number || !schema.TryGetInt32(out int version) || version != 1)
             throw new InvalidDataException("Unsupported MSI baseline runtime manifest schema.");
-        if (!document.RootElement.TryGetProperty("files", out JsonElement files) || files.ValueKind != JsonValueKind.Array)
+        JsonElement files = ReadManifestMember(document.RootElement, "files");
+        if (files.ValueKind != JsonValueKind.Array)
             throw new InvalidDataException("The MSI baseline runtime manifest has no file inventory.");
 
         string prefix = payloadRelative + "/";
-        int verified = 0;
-        var verifiedRequired = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var plan = new List<(string[] Parts, long Size, string Hash)>();
+        var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var required = new HashSet<string>(requiredFiles, StringComparer.Ordinal);
         foreach (JsonElement entry in files.EnumerateArray())
         {
-            string? relative = entry.TryGetProperty("path", out JsonElement pathElement) ? pathElement.GetString() : null;
-            if (string.IsNullOrWhiteSpace(relative) || !relative.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            JsonElement path = ReadManifestMember(entry, "path");
+            if (path.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(path.GetString()))
+                throw new InvalidDataException("A bundled runtime manifest path is not a file name.");
+            string relative = path.GetString()!;
+            if (!relative.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
                 continue;
-
-            string insidePayload = relative[prefix.Length..].Replace('/', Path.DirectorySeparatorChar);
-            string candidate = Path.GetFullPath(Path.Combine(source, insidePayload));
-            string sourceRoot = Path.GetFullPath(source).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
-            if (!candidate.StartsWith(sourceRoot, StringComparison.OrdinalIgnoreCase) || !File.Exists(candidate))
-                throw new InvalidDataException("Bundled runtime file is missing or escaped its payload root: " + relative);
-
-            long expectedSize = entry.GetProperty("sizeBytes").GetInt64();
-            string expectedHash = entry.GetProperty("sha256").GetString() ?? string.Empty;
-            var info = new FileInfo(candidate);
-            if (info.Length != expectedSize)
-                throw new InvalidDataException("Bundled runtime size verification failed: " + relative);
-            using FileStream stream = File.OpenRead(candidate);
-            string actualHash = Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
-            if (!string.Equals(actualHash, expectedHash, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("Bundled runtime SHA-256 verification failed: " + relative);
-            verified++;
-            if (requiredFiles.Contains(insidePayload, StringComparer.OrdinalIgnoreCase))
-                verifiedRequired.Add(insidePayload);
+            string inside = relative[prefix.Length..];
+            string[] parts = inside.Split('/');
+            if (parts.Any(part => !PortableLeafName.IsValid(part)) || !paths.Add(inside))
+                throw new InvalidDataException("Bundled runtime manifest contains a nonportable or ambiguous file name.");
+            JsonElement sizeMember = ReadManifestMember(entry, "sizeBytes");
+            JsonElement hashMember = ReadManifestMember(entry, "sha256");
+            string? hash = hashMember.ValueKind == JsonValueKind.String ? hashMember.GetString() : null;
+            if (sizeMember.ValueKind != JsonValueKind.Number || !sizeMember.TryGetInt64(out long size) ||
+                size < 0 || hash is not { Length: 64 } || !hash.All(char.IsAsciiHexDigit))
+                throw new InvalidDataException("Bundled runtime manifest lacks a valid size or SHA-256.");
+            required.Remove(inside);
+            plan.Add((parts, size, hash));
         }
+        if (plan.Count == 0 || required.Count != 0)
+            throw new InvalidDataException("The MSI baseline runtime manifest did not list every required file.");
 
-        if (verified == 0 || requiredFiles.Any(required => !verifiedRequired.Contains(required)))
-            throw new InvalidDataException("The MSI baseline runtime manifest did not verify every required file.");
+        // Only stage files the manifest actually describes. Verify the copied
+        // bytes, not a separately opened source that could have changed since
+        // the earlier check. Publication is the caller's single directory move.
+        foreach (var file in plan)
+        {
+            string from = source;
+            string to = staging;
+            if ((File.GetAttributes(from) & (FileAttributes.Directory | NonLocalAttributes)) != FileAttributes.Directory)
+                throw new InvalidDataException("Bundled runtime payload is not an ordinary local directory.");
+            for (int i = 0; i < file.Parts.Length; i++)
+            {
+                from = Path.Combine(from, file.Parts[i]);
+                to = Path.Combine(to, file.Parts[i]);
+                FileAttributes expected = i + 1 == file.Parts.Length ? 0 : FileAttributes.Directory;
+                if ((File.GetAttributes(from) & (FileAttributes.Directory | NonLocalAttributes)) != expected)
+                    throw new InvalidDataException("A listed runtime file or folder is not an ordinary local entry.");
+            }
+            if (new FileInfo(from).Length != file.Size)
+                throw new InvalidDataException("Bundled runtime size verification failed.");
+            Directory.CreateDirectory(Path.GetDirectoryName(to)!);
+            File.Copy(from, to, overwrite: false);
+            using FileStream copied = File.OpenRead(to);
+            if (copied.Length != file.Size ||
+                !string.Equals(Convert.ToHexString(SHA256.HashData(copied)), file.Hash, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Bundled runtime size or SHA-256 verification failed.");
+        }
     }
-
-    private static void CopyDirectory(string source, string target)
+    private static JsonElement ReadManifestMember(JsonElement scope, string name)
     {
-        Directory.CreateDirectory(target);
-        foreach (string directory in Directory.EnumerateDirectories(source, "*", SearchOption.AllDirectories))
+        if (scope.ValueKind != JsonValueKind.Object)
+            throw new InvalidDataException("The MSI baseline runtime manifest entry is not an object.");
+        JsonElement value = default;
+        bool found = false;
+        foreach (JsonProperty property in scope.EnumerateObject())
         {
-            string relative = Path.GetRelativePath(source, directory);
-            Directory.CreateDirectory(Path.Combine(target, relative));
+            if (!string.Equals(property.Name, name, StringComparison.OrdinalIgnoreCase)) continue;
+            if (found || !property.NameEquals(name))
+                throw new InvalidDataException("The MSI baseline runtime manifest member is ambiguous.");
+            value = property.Value;
+            found = true;
         }
-        foreach (string file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
-        {
-            string relative = Path.GetRelativePath(source, file);
-            string destination = Path.Combine(target, relative);
-            Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-            File.Copy(file, destination, overwrite: false);
-        }
+        if (!found)
+            throw new InvalidDataException("The MSI baseline runtime manifest member is missing.");
+        return value;
     }
 }
