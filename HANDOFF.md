@@ -1,3 +1,8 @@
+## 2026-12-14 - Recommend distinct fresh model files without colliding with installed names
+
+- BIC-16: live first-model discovery evaluates the exact new eligible publisher file even if an older file has the same repository and quantization. Existing managed checkpoint, projector and shard names are reserved case-insensitively; a partially filtered set cannot displace an installed shard or become a recommendation. Offline catalog and local reuse are unchanged, with no transfer or AUTO authority change.
+- Actual compiled advisor and supporting RAM/runtime/quant/download selection logic with inert hardware and publisher fixtures: 71 passed versus 67 before the change. No installed user inventory, downloads, provider, TestHost or native setup was exercised.
+
 ## 2026-12-14 - Verify bounded previous-clip PNG integrity before continuation
 
 - BIC-13: live and resumed clip continuation verify the exact bounded extracted PNG bytes, chunk checksums, header methods/depth, color and palette consistency, contiguous image data, still-image state and the existing pixel ceiling before dispatch. No second read or silent frame substitution. This is not a decoded-pixel or visual-continuity test.

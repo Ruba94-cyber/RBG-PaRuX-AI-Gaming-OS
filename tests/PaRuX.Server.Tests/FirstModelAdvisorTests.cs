@@ -275,6 +275,69 @@ public sealed class FirstModelAdvisorTests
     }
 
     [Fact]
+    public void An_unusable_older_filename_cannot_hide_a_distinct_live_file_at_the_same_quantization()
+    {
+        ModelDiscoveryCandidate file = PublishedRow("fixture/llama-8b", 'a');
+        FirstModelAdvice advice = DiscoveryFirstAdvice(false, PublishedCatalog(file), [new ManagedModelInfo
+        {
+            RepoId = file.RepoId, FileName = "llama-8b-old.Q4_K_M.gguf", FilePath = "llama-8b-old.Q4_K_M.gguf",
+            SizeBytes = 64 * Gb, Quantization = "Q4_K_M"
+        }]);
+
+        Assert.Equal("TooLarge", Assert.Single(advice.Candidates, c => c.IsInstalled).Suitability);
+        FirstModelCandidate recommendation = Assert.Single(advice.Candidates, c => !c.IsInstalled);
+        Assert.Equal(recommendation.Model.Id, advice.RecommendedId);
+        Assert.Equal("Q4_K_M", recommendation.Model.ChosenQuant);
+        Assert.Equal(file.Revision, recommendation.Model.ProviderRevision);
+        var selected = Assert.Single(recommendation.Model.ProviderFiles);
+        Assert.Equal(file.RepoFilePath, selected.Path);
+        Assert.Equal(file.DeclaredSha256, selected.Sha256);
+    }
+
+    [Theory]
+    [InlineData("ordinary")]
+    [InlineData("split-part")]
+    [InlineData("projector")]
+    public void An_occupied_managed_name_is_never_offered_as_a_new_guided_download(string collision)
+    {
+        ModelDiscoveryCandidate first = PublishedRow("fixture/llama-8b", 'a');
+        var installed = new ManagedModelInfo
+        {
+            RepoId = "fixture/older-distinct-repository", FileName = "existing.Q8_0.gguf",
+            FilePath = "existing.Q8_0.gguf", SizeBytes = 64 * Gb, Quantization = "Q8_0"
+        };
+        var publisherFiles = new List<ModelDiscoveryCandidate> { first };
+        if (collision == "split-part")
+        {
+            first.RepoFilePath = "split/llama-8b-Q4_K_M-00001-of-00002.gguf";
+            var last = PublishedRow(first.RepoId, 'a');
+            last.Key = new string('b', 64);
+            last.RepoFilePath = "split/llama-8b-Q4_K_M-00002-of-00002.gguf";
+            publisherFiles.Add(last);
+            installed.SplitSet = new ManagedModelSplitInfo
+            {
+                Complete = true, PartCount = 2,
+                PartFileNames = ["existing.Q8_0.gguf", "LLAMA-8B-Q4_K_M-00002-OF-00002.GGUF"]
+            };
+        }
+        else if (collision == "projector")
+        {
+            installed.ProjectorFileName = first.RepoFilePath.ToUpperInvariant();
+        }
+        else
+        {
+            installed.FileName = first.RepoFilePath.ToUpperInvariant();
+        }
+        var control = DiscoveryFirstAdvice(false, PublishedCatalog(publisherFiles.ToArray()));
+        Assert.Equal(publisherFiles.Count, Assert.Single(control.Candidates).Model.ProviderFiles.Count);
+        Assert.NotNull(control.RecommendedId);
+
+        FirstModelAdvice advice = DiscoveryFirstAdvice(false, PublishedCatalog(publisherFiles.ToArray()), [installed]);
+        Assert.True(Assert.Single(advice.Candidates).IsInstalled);
+        Assert.Null(advice.RecommendedId);
+    }
+
+    [Fact]
     public void A_small_below_floor_file_is_visible_but_never_preselected_for_setup()
     {
         ModelDiscoveryCandidate file = PublishedRow("fixture/llama-8b", 'a');

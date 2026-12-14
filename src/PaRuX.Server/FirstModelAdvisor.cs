@@ -181,6 +181,7 @@ public static class FirstModelAdvisor
     {
         var candidates = new List<FirstModelCandidate>();
         var seenRepoAndQuant = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var occupiedManagedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         bool isStore = context?.IsStoreEdition ?? false;
         bool offline = context?.OfflineMode ?? false;
@@ -194,6 +195,11 @@ public static class FirstModelAdvisor
         {
             foreach (ManagedModelInfo local in localModels)
             {
+                if (!string.IsNullOrWhiteSpace(local.FileName)) occupiedManagedNames.Add(local.FileName);
+                if (!string.IsNullOrWhiteSpace(local.ProjectorFileName)) occupiedManagedNames.Add(local.ProjectorFileName);
+                if (local.SplitSet?.PartFileNames is { } parts)
+                    foreach (string part in parts)
+                        if (!string.IsNullOrWhiteSpace(part)) occupiedManagedNames.Add(part);
                 if (local.SizeBytes <= 0 || string.IsNullOrWhiteSpace(local.FilePath)) continue;
                 string fileNameWithoutExt = Path.GetFileNameWithoutExtension(local.FileName);
                 string id = "local:" + fileNameWithoutExt;
@@ -283,11 +289,19 @@ public static class FirstModelAdvisor
             // Evaluate every active cached candidate before ranking. A popularity/RepoId pre-slice
             // can hide a newer or less popular model that is the only one fitting this machine.
             // The discovery catalog is already bounded by ModelDiscoveryCatalogStore.
-            foreach ((string repoId, List<ModelDiscoveryCandidate> files) in discoveredByRepo)
+            foreach ((string repoId, List<ModelDiscoveryCandidate> observedFiles) in discoveredByRepo)
             {
                 if (catalogRepos.Contains(repoId)) continue;      // a catalog model already advises this repository
+                // The live guided setup installs the exact publisher file (or every
+                // part of one complete set) into the flat managed library. A matching
+                // quantization is not an existing file, and an occupied basename is
+                // not an invitation to replace or update the installed model.
+                List<ModelDiscoveryCandidate> files = discoveryFirst && !offline
+                    ? observedFiles.Where(file => !occupiedManagedNames.Contains(file.RepoFilePath[(file.RepoFilePath.LastIndexOf('/') + 1)..])).ToList()
+                    : observedFiles;
                 List<RecommendedModelQuantVariant> variants = ListingVariants(files);
-                variants = variants.Where(v => !seenRepoAndQuant.Contains(repoId + "|" + v.Label)).ToList();
+                if (!discoveryFirst || offline)
+                    variants = variants.Where(v => !seenRepoAndQuant.Contains(repoId + "|" + v.Label)).ToList();
                 if (variants.Count == 0) continue;
 
                 ModelDiscoveryCandidate disc = files.OrderByDescending(f => f.DeclaredSizeBytes).First();
