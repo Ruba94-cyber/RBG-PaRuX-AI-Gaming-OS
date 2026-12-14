@@ -1,3 +1,8 @@
+## 2026-12-14 — Shared memory in older Core GPU diagnostics
+
+- Desktop Diagnostics now classifies profile-less GPU inventory using the same topology rule as Core. An 8 GiB firmware reservation on an integrated Radeon 780M is shown only as shared memory and does not outrank a discrete AMD/Intel pool. The raw DXGI inventory remains intact and no live usage or backend capability is inferred.
+- Linux: 42/42 focused managed topology and diagnostics cases versus 39/42 on the baseline. Real AMD/Intel dedicated-usage attribution, WinUI, eGPU and Windows driver checks: NOT RUN.
+
 ## 2026-12-14 — Distinct measured shortlist rates
 
 - When the compact label would hide a difference or turn a positive measured rate into zero, the verified Model Hub shortlist shows the exact localized round-trip digits. The already admitted files, evidence, times, ordering, real ties, review outcome and AUTO behavior do not change.

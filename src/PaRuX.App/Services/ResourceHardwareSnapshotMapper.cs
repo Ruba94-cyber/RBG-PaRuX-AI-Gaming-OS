@@ -186,10 +186,12 @@ namespace PaRuX.Services
             // Older Core builds do not return AcceleratorProfile. Inventory can
             // describe physical capacity, but cannot certify backend eligibility.
             snapshot.GpuBackendEligible = null;
-            GpuAdapterStatus? adapter = (status.GpuAdapters ?? new())
+            var (adapter, shared) = (status.GpuAdapters ?? new())
                 .Where(item => item is not null && !item.IsSoftware)
-                .OrderByDescending(item => item.DedicatedVideoMemoryBytes)
-                .ThenByDescending(item => item.SharedSystemMemoryBytes)
+                .Select(item => (Adapter: item, Shared: GpuMemoryTopology.IsSharedMemoryPrimary(item)))
+                // A firmware UMA reservation must not outrank an independent pool.
+                .OrderByDescending(item => item.Shared ? 0 : Math.Max(0, item.Adapter.DedicatedVideoMemoryBytes))
+                .ThenByDescending(item => item.Adapter.SharedSystemMemoryBytes)
                 .FirstOrDefault();
 
             if (adapter == null)
@@ -206,10 +208,6 @@ namespace PaRuX.Services
             }
             snapshot.GpuAvailable = true;
             snapshot.GpuName = adapter.Name;
-            bool shared = (adapter.VendorId == 0x1002 || adapter.VendorId == 0x8086)
-                && adapter.DedicatedVideoMemoryBytes <= 2L * 1024 * MiB
-                && adapter.SharedSystemMemoryBytes > adapter.DedicatedVideoMemoryBytes
-                && adapter.SharedSystemMemoryBytes >= 2L * 1024 * MiB;
             snapshot.GpuMemoryIsShared = shared;
             snapshot.SharedGpuMemoryLimitMb = shared
                 ? Math.Max(0, adapter.SharedSystemMemoryBytes) / MiB : 0;

@@ -369,6 +369,41 @@ public sealed class ResourceHardwareSnapshotMapperTests
         Assert.Contains("not confirmed", ResourceHardwareSnapshotMapper.DescribeGpu(state));
     }
 
+    [Theory]
+    [InlineData(0u, null)]
+    [InlineData(0x1002u, "AMD discrete")]
+    [InlineData(0x8086u, "Intel discrete")]
+    public void Legacy_core_uses_independent_capacity_not_a_large_firmware_reservation(
+        uint discreteVendor, string? discreteName)
+    {
+        var state = new ResourceSnapshot();
+        var adapters = new List<GpuAdapterStatus>
+        {
+            new() { Index = 1, Name = "AMD Radeon (TM) 780M Graphics", VendorId = 0x1002,
+                DedicatedVideoMemoryBytes = 8 * GiB, SharedSystemMemoryBytes = 16 * GiB },
+            new() { Index = 2, Name = "Software adapter", IsSoftware = true, DedicatedVideoMemoryBytes = 32 * GiB }
+        };
+        if (discreteName is not null)
+            adapters.Add(new() { Index = 3, Name = discreteName, VendorId = discreteVendor,
+                DedicatedVideoMemoryBytes = 4 * GiB, SharedSystemMemoryBytes = 8 * GiB });
+
+        ResourceHardwareSnapshotMapper.Apply(state, new RuntimeManagerHardwareStatus
+        {
+            GpuInventoryAvailable = true, GpuInventorySource = "dxgi", GpuAdapters = adapters
+        });
+
+        Assert.True(state.GpuAvailable);
+        Assert.Null(state.GpuBackendEligible);
+        Assert.False(state.GpuUsageMeasured);
+        Assert.Equal(discreteName ?? adapters[0].Name, state.GpuName);
+        Assert.Equal(discreteName is null, state.GpuMemoryIsShared);
+        Assert.Equal(discreteName is null ? 0 : 4 * 1024, state.VramTotalMb);
+        Assert.Equal(discreteName is null ? 16 * 1024 : 0, state.SharedGpuMemoryLimitMb);
+        Assert.Contains(discreteName is null ? "shared system RAM (not VRAM)" : "dedicated VRAM",
+            ResourceHardwareSnapshotMapper.DescribeGpu(state));
+        Assert.Equal(8 * GiB, adapters[0].DedicatedVideoMemoryBytes); // raw DXGI stays available
+    }
+
     [Fact]
     public void Software_only_adapter_does_not_turn_cpu_machine_into_gpu_machine()
     {
