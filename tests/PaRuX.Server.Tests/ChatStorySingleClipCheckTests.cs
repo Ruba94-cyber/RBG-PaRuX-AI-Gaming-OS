@@ -64,6 +64,57 @@ public sealed class ChatStorySingleClipCheckTests
         Assert.False(ChatCharacterReferencePolicy.MatchesSingleStoryClipSelection(story.Chat, story.Board, 2, single, Limit));
     }
 
+    [Theory]
+    [InlineData("Preview storyboard clip 2.", 2)]
+    [InlineData("Mostra l’anteprima della clip dello storyboard 1", 1)]
+    [InlineData("Mostra l’anteprima della clip 2 dello storyboard", 2)]
+    [InlineData("Could you preview storyboard clip 2", null)]
+    [InlineData("Preview storyboard clip 2 and publish it", null)]
+    public void Only_the_exact_contextual_command_enters_local_preview(string text, int? number) =>
+        Assert.Equal(number, ChatCharacterReferencePolicy.StoryClipPreviewNumber(text));
+
+    [Fact]
+    public async Task Ordinary_story_review_reads_just_the_exact_saved_local_mp4_and_never_adopts_substituted_bytes()
+    {
+        using var root = new Fixture();
+        var story = Build(root);
+        byte[] source = [0, 0, 0, 16, 102, 116, 121, 112, 105, 115, 111, 109, 0, 0, 0, 0,
+            0, 0, 0, 8, 102, 114, 101, 101];
+        File.WriteAllBytes(story.Clip.LocalPath, source);
+        story.Clip.SizeBytes = source.Length;
+        story.Chat.Messages[^1].CharacterReferenceDigest = Convert.ToHexString(SHA256.HashData(source));
+        var selected = Assert.IsType<ChatCharacterReferencePolicy.StoryClipPreview>(
+            ChatCharacterReferencePolicy.CaptureStoryClipPreview(story.Chat, 2, Limit));
+        Assert.Same(story.Clip, selected.Attachment);
+        Assert.Equal(story.Board.Scenes[1].RevisionId, selected.Receipt.RevisionId);
+        Assert.Null(ChatCharacterReferencePolicy.CaptureStoryClipPreview(story.Chat, 1, Limit));
+        Assert.Null(ChatCharacterReferencePolicy.CaptureStoryClipPreview(ConversationBranching.Duplicate(story.Chat), 2, Limit));
+
+        await using (var stream = File.OpenRead(story.Clip.LocalPath))
+        {
+            byte[] prefix = new byte[ChatVideoRangePolicy.Mp4InspectionBytes];
+            await stream.ReadExactlyAsync(prefix);
+            Assert.True(ChatVideoRangePolicy.HasPlausibleMp4TypeBox(prefix, stream.Length));
+            Assert.True(await ChatCharacterReferencePolicy.MatchesOpenStoryClipAsync(stream, selected.Receipt.SizeBytes,
+                selected.Receipt.Sha256, () => true));
+            stream.Position = prefix.Length;
+            int checks = 0;
+            Assert.False(await ChatCharacterReferencePolicy.MatchesOpenStoryClipAsync(stream, selected.Receipt.SizeBytes,
+                selected.Receipt.Sha256, () => ++checks < 3));
+        }
+        byte[] changed = source.ToArray();
+        changed[^1]++;
+        File.WriteAllBytes(story.Clip.LocalPath, changed);
+        await using (var substituted = File.OpenRead(story.Clip.LocalPath))
+        {
+            substituted.Position = ChatVideoRangePolicy.Mp4InspectionBytes;
+            Assert.False(await ChatCharacterReferencePolicy.MatchesOpenStoryClipAsync(substituted, selected.Receipt.SizeBytes,
+                selected.Receipt.Sha256, () => true));
+        }
+        story.Chat.Messages[^1].CharacterStoryScopeId = Guid.NewGuid().ToString("N");
+        Assert.Null(ChatCharacterReferencePolicy.CaptureStoryClipPreview(story.Chat, 2, Limit));
+    }
+
     private static (Conversation Chat, ChatCharacterReferencePolicy.Storyboard Board, ChatAttachment Clip) Build(Fixture root)
     {
         var chat = new Conversation();

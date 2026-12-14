@@ -3730,6 +3730,15 @@ namespace PaRuX.Views
             if (ChatSession.Current.IsBusy || _isSwitchingProfile) return;
             if (!owner.IsIncognito && TryStartStoryNarrationPicker(text)) return;
             if (!owner.IsIncognito && _pendingAttachments.Count == 0
+                && ChatCharacterReferencePolicy.StoryClipPreviewNumber(text) is { } previewScene)
+            {
+                ChatDraftCoordinator.Current.ClearDraft(owner.Id);
+                InputBox.Text = string.Empty;
+                SetRoutePreview(null);
+                _ = PreviewRecordedStoryboardClipAsync(owner, previewScene);
+                return;
+            }
+            if (!owner.IsIncognito && _pendingAttachments.Count == 0
                 && ChatCharacterReferencePolicy.Parse(text, RouteKind.ChatNormal) is { Action: ChatCharacterReferencePolicy.Story } story
                 && ChatCharacterReferencePolicy.ParseStoryCommand(story.Prompt).Operation == "runtime")
             {

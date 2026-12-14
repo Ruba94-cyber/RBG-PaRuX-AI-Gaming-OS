@@ -1,3 +1,8 @@
+## 2026-12-14 - Preview the exact recorded storyboard clip from ordinary Chat
+
+- Ordinary Chat accepts an exact EN/IT request such as “Preview storyboard clip 2” without a permanent Story control. It resolves only the current scene and stored clip lineage, rejects absent or replaced bytes, and offers the same checked local handle to the decoder without a second path lookup. This is preview-only: no export, state change, render or substitution. Existing general video review remains available.
+- Compiled actual send, source intake and custody policies with inert media ports and synthetic local byte fixtures, including ordinary export and visit contracts: 85 passed; 71 of 79 comparable checks passed before the change. Native Windows compilation, MediaPlayer decoding, WinUI, TestHost and real generation remain NOT RUN.
+
 ## 2026-12-14 - Keep candidate timing evidence bound through ledger publication
 
 - Candidate timing publication keeps one verified file-read lease through the ledger write. It rechecks exact provenance, cancellation and applicable Gaming pause before replacing the ledger; an interrupted writer does not change retained evidence. The redundant pre-commit hash is removed. No ranking, promotion, runtime or quality policy changes.

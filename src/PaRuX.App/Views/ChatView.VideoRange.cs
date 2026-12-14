@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices.WindowsRuntime;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
@@ -204,8 +205,47 @@ public sealed partial class ChatView
             await ShowChatVideoRangeAsync(owner, attachment.LocalPath, attachment, visit);
     }
 
+    private async Task PreviewRecordedStoryboardClipAsync(Conversation owner, int number)
+    {
+        using var visit = CaptureVideoReviewVisit(owner);
+        if (visit is null || !visit.IsCurrent) return;
+        var session = ChatSession.Current;
+        long imageLimit = ChatSession.CharacterImageLimit;
+        var selected = ChatCharacterReferencePolicy.CaptureStoryClipPreview(owner, number, imageLimit);
+        if (selected is null)
+        {
+            ShowTransientStatus(T("No recorded local MP4 matches that current storyboard scene.",
+                "Nessun MP4 locale registrato corrisponde alla scena corrente dello storyboard."));
+            return;
+        }
+
+        bool StillSelected()
+        {
+            try { return selected == ChatCharacterReferencePolicy.CaptureStoryClipPreview(owner, number, imageLimit); }
+            catch (Exception ex) when (ex is InvalidOperationException or ArgumentOutOfRangeException) { return false; }
+        }
+        void StoryChanged(ChatMessage changed)
+        {
+            if (changed.CharacterReferenceAction is not null && !StillSelected()) visit.Retire();
+        }
+
+        session.MessageAdded += StoryChanged;
+        session.MessageUpdated += StoryChanged;
+        try
+        {
+            if (visit.IsCurrent && StillSelected())
+                await ShowChatVideoRangeAsync(owner, selected.AttachmentPath, selected.Attachment, visit, selected, StillSelected);
+        }
+        finally
+        {
+            session.MessageUpdated -= StoryChanged;
+            session.MessageAdded -= StoryChanged;
+        }
+    }
+
     private async Task ShowChatVideoRangeAsync(Conversation owner, string selectedPath, ChatAttachment? attachment,
-        ChatVideoReviewLifetime visit)
+        ChatVideoReviewLifetime visit, ChatCharacterReferencePolicy.StoryClipPreview? story = null,
+        Func<bool>? stillSelected = null)
     {
         ChatSession session = ChatSession.Current;
         string? selectedId = attachment?.Id, selectedName = attachment?.FileName,
@@ -218,11 +258,20 @@ public sealed partial class ChatView
             string path = Path.GetFullPath(selectedPath);
             if (!ChatVideoRangePolicy.IsOrdinaryWindowsMp4Path(path)
                 || new DriveInfo(Path.GetPathRoot(path)!).DriveType is not (DriveType.Fixed or DriveType.Removable or DriveType.Ram)
-                || File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
+                || (story is null && File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint)))
                 throw new InvalidDataException("Redirected or network video is not previewed here.");
-            for (DirectoryInfo? directory = new(Path.GetDirectoryName(path)!); directory != null; directory = directory.Parent)
-                if (directory.Attributes.HasFlag(FileAttributes.ReparsePoint))
-                    throw new InvalidDataException("The selected video directory is redirected.");
+            if (story is not null)
+            {
+                if (PaRuX.Contracts.CorporatePackagePathObservation.InspectDirectoryChain(Path.GetDirectoryName(path)!)
+                        != PaRuX.Contracts.DirectoryObservation.Ordinary
+                    || (File.GetAttributes(path) & (PaRuX.Contracts.CorporatePackagePathObservation.UnavailableLocalPath
+                        | FileAttributes.Directory)) != 0)
+                    throw new InvalidDataException("The recorded video is not available as an ordinary local file.");
+            }
+            else
+                for (DirectoryInfo? directory = new(Path.GetDirectoryName(path)!); directory != null; directory = directory.Parent)
+                    if (directory.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                        throw new InvalidDataException("The selected video directory is redirected.");
             if (attachment != null)
             {
                 string configured = SettingsStore.Current.Data.GeneratedVideosFolder;
@@ -242,11 +291,29 @@ public sealed partial class ChatView
             checkedSource.ReadExactly(prefix);
             if (!ChatVideoRangePolicy.HasPlausibleMp4TypeBox(prefix, sourceBytes))
                 throw new InvalidDataException("The selected source has no plausible MP4 file type box.");
-            bool canExportSource = sourceBytes <= 512L * 1024 * 1024;
-            StorageFile? file = await visit.ReadIfCurrentAsync<StorageFile>(async () => await StorageFile.GetFileFromPathAsync(path));
-            if (file is null || !StillInChat()) return;
+            if (story is not null)
+            {
+                if (!OriginallySelected()) return;
+                if (!await ChatCharacterReferencePolicy.MatchesOpenStoryClipAsync(checkedSource, story.Receipt.SizeBytes,
+                    story.Receipt.Sha256, () => visit.IsCurrent))
+                    throw new InvalidDataException("The selected video did not match its saved storyboard receipt.");
+                if (!OriginallySelected()) return;
+                checkedSource.Position = 0;
+            }
+            bool canExportSource = story is null && sourceBytes <= 512L * 1024 * 1024;
+            StorageFile? file = null;
+            if (story is null)
+            {
+                file = await visit.ReadIfCurrentAsync<StorageFile>(async () => await StorageFile.GetFileFromPathAsync(path));
+                if (file is null || !StillInChat()) return;
+            }
 
-            using var source = MediaSource.CreateFromStorageFile(file);
+            // The storyboard decoder borrows the exact checked handle, not a path lookup.
+            // Player and media source dispose before the stream adapter and its file lease.
+            using var storyStream = story is null ? null : checkedSource.AsRandomAccessStream();
+            if (!OriginallySelected()) return;
+            using var source = storyStream is null ? MediaSource.CreateFromStorageFile(file!)
+                : MediaSource.CreateFromStream(storyStream, "video/mp4");
             using var player = new MediaPlayer { AutoPlay = false };
             var video = new MediaPlayerElement { AreTransportControlsEnabled = true, Height = 278, MaxWidth = 480 };
             AutomationProperties.SetAutomationId(video, "Chat_VideoRange_Player");
@@ -380,9 +447,9 @@ public sealed partial class ChatView
                     HorizontalScrollMode = ScrollMode.Disabled, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
                     VerticalScrollMode = ScrollMode.Enabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto
                 },
-                PrimaryButtonText = T("Save clip copy", "Salva copia clip"),
+                PrimaryButtonText = story is null ? T("Save clip copy", "Salva copia clip") : string.Empty,
                 IsPrimaryButtonEnabled = false, CloseButtonText = T("Done", "Fine"),
-                SecondaryButtonText = T("Save frame copy", "Salva copia fotogramma"),
+                SecondaryButtonText = story is null ? T("Save frame copy", "Salva copia fotogramma") : string.Empty,
                 IsSecondaryButtonEnabled = false, DefaultButton = ContentDialogButton.Close
             };
             var keptMarks = CreateKeptVideoMarks(
@@ -622,8 +689,10 @@ public sealed partial class ChatView
                 status.Text = supported
                     ? T("Mark the start and end in the player or type seconds (up to three decimals). The file is not changed.",
                         "Segna l’inizio e la fine nel video, oppure digita i secondi (fino a tre decimali). Il file non cambia.")
-                        + (canExportSource ? "" : T(" Preview only: the source exceeds the export limit.",
-                            " Solo anteprima: il sorgente supera il limite per l’esportazione."))
+                        + (story is not null ? T(" Preview only: the recorded storyboard clip was checked locally.",
+                            " Solo anteprima: la clip registrata dello storyboard è stata controllata in locale.")
+                            : canExportSource ? "" : T(" Preview only: the source exceeds the export limit.",
+                                " Solo anteprima: il sorgente supera il limite per l’esportazione."))
                     : T("A bounded duration could not be verified.", "Non è stato possibile verificare una durata supportata.");
             });
             player.MediaFailed += (_, _) => DispatcherQueue.TryEnqueue(() =>
@@ -671,9 +740,9 @@ public sealed partial class ChatView
             visit.ReleaseOnRetire(RetirePreview);
             try
             {
-                if (!StillInChat()) return;
+                if (!OriginallySelected()) return;
                 player.Source = source;
-                if (!StillInChat()) return;
+                if (!OriginallySelected()) return;
                 choice = await dialog.ShowAsync();
             }
             finally
@@ -682,10 +751,10 @@ public sealed partial class ChatView
                 Release();
             }
 
-            if (canExportSource && choice == ContentDialogResult.Primary && clipToSave is { } reviewed
+            if (canExportSource && choice == ContentDialogResult.Primary && file is not null && clipToSave is { } reviewed
                 && !GamingManager.Current.IsActive && StillInChat() && CanSaveCopy())
                 await ExportChatVideoClipAsync(owner, attachment, selectedPath, file, reviewed, visit, StillInChat);
-            else if (canExportSource && choice == ContentDialogResult.Secondary && frameToSave is { } frame
+            else if (canExportSource && choice == ContentDialogResult.Secondary && file is not null && frameToSave is { } frame
                 && !GamingManager.Current.IsActive && StillInChat() && CanSaveCopy())
                 await ExportChatVideoFrameAsync(owner, attachment, selectedPath, file, frame, visit, StillInChat);
 
@@ -818,7 +887,7 @@ public sealed partial class ChatView
             or ArgumentException or InvalidOperationException or System.Runtime.InteropServices.COMException)
         {
             Log.Write("Local video range preview failed: " + ex.GetType().Name);
-            if (StillInChat())
+            if (OriginallySelected())
                 ShowTransientStatus(T("This video could not be opened locally.", "Non è stato possibile aprire questo video in locale."));
         }
 
@@ -828,6 +897,8 @@ public sealed partial class ChatView
                 && IsChatVideoRangeSource(attachment)
                 && string.Equals(attachment.LocalPath, selectedPath, StringComparison.Ordinal)
                 && owner.Messages.Any(message => message.Attachments?.Any(a => ReferenceEquals(a, attachment)) == true)));
+
+        bool OriginallySelected() => StillInChat() && (stillSelected?.Invoke() ?? true);
 
         bool CanSaveCopy() => attachment is null
             ? session.CanSavePickedMediaCopy(owner)

@@ -2379,10 +2379,11 @@ internal static class ChatCharacterReferencePolicy
     }
 
     private static (SceneClipReceipt Receipt, ChatAttachment Attachment) ReadRecordedSceneClip(
-        Conversation chat, Storyboard board, long imageLimit, Scene scene, int order)
+        Conversation chat, Storyboard board, long imageLimit, Scene scene, int order, bool requireScope = false)
     {
         var (still, stillDigest, _) = ResolveStoryboardStill(chat, board, scene, imageLimit);
-        ChatMessage? render = FindSceneClip(chat, scene.RevisionId, still, stillDigest, scene.StillLineage is null ? null : board.ScopeId);
+        ChatMessage? render = FindSceneClip(chat, scene.RevisionId, still, stillDigest,
+            requireScope || scene.StillLineage is not null ? board.ScopeId : null);
         if (render == null || render.IsError || render.IsStreaming || render.MediaJobKind != "video"
             || render.MediaChainVideoPending || render.MediaJobState != ChatMediaJobReconciler.Completed
             || !Guid.TryParseExact(render.MediaJobId, "N", out _) || !IsDigest(render.CharacterReferenceDigest))
@@ -2434,6 +2435,60 @@ internal static class ChatCharacterReferencePolicy
                 && string.Equals(clip.LocalPath, expected.RecordedPath, StringComparison.Ordinal);
         }
         catch (StoryClipCheckException) { return false; }
+    }
+
+    private static readonly Regex PreviewStoryboardClip = new(
+        @"^(?:preview storyboard clip (?<number>[0-9]{1,2})|mostra l['’]anteprima della clip (?:dello storyboard (?<number>[0-9]{1,2})|(?<number>[0-9]{1,2}) dello storyboard))$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    internal static int? StoryClipPreviewNumber(string text)
+    {
+        if (text.Length > 90) return null;
+        var match = PreviewStoryboardClip.Match(text.Trim().TrimEnd('.', '!').Trim());
+        return match.Success && int.TryParse(match.Groups["number"].Value, NumberStyles.None, CultureInfo.InvariantCulture,
+            out int number) ? number : null;
+    }
+
+    internal sealed record StoryClipPreview(string OwnerId, string Scope, string? Activation, SceneClipReceipt Receipt,
+        ChatAttachment Attachment, string AttachmentId, string AttachmentPath, string AttachmentName);
+
+    internal static StoryClipPreview? CaptureStoryClipPreview(Conversation chat, int number, long imageLimit)
+    {
+        if (chat.IsIncognito || string.IsNullOrEmpty(chat.Id) || ReadStoryboard(chat) is not { } board
+            || !LocalStoryboardRenderArchive.IsCanonicalId(board.ScopeId) || NumberedScene(board, number) is not { } scene)
+            return null;
+        try
+        {
+            var (receipt, clip) = ReadRecordedSceneClip(chat, board, imageLimit, scene, number, requireScope: true);
+            if (receipt.MediaType != "video/mp4" || receipt.SizeBytes is < 24 or > MaximumStoryClipBytes
+                || !string.Equals(Path.GetExtension(clip.LocalPath), ".mp4", StringComparison.OrdinalIgnoreCase)
+                || !LocalStoryboardRenderArchive.IsCanonicalId(Path.GetFileNameWithoutExtension(clip.LocalPath)))
+                return null;
+            return new(chat.Id, board.ScopeId!, board.ReopenedById, receipt, clip, clip.Id, clip.LocalPath, clip.FileName);
+        }
+        catch (StoryClipCheckException) { return null; }
+    }
+
+    internal static async Task<bool> MatchesOpenStoryClipAsync(Stream stream, long size, string digest,
+        Func<bool> ownsVisit)
+    {
+        if (!ownsVisit() || size is < 24 or > MaximumStoryClipBytes
+            || stream.Position != ChatVideoRangePolicy.Mp4InspectionBytes || stream.Length != size || !IsDigest(digest))
+            return false;
+        stream.Position = 0;
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        byte[] buffer = new byte[64 * 1024];
+        long remaining = size;
+        while (remaining > 0)
+        {
+            if (!ownsVisit()) return false;
+            int read = await stream.ReadAsync(buffer.AsMemory(0, (int)Math.Min(remaining, buffer.Length)));
+            if (read == 0) return false;
+            hash.AppendData(buffer.AsSpan(0, read));
+            remaining -= read;
+        }
+        return ownsVisit() && await stream.ReadAsync(buffer.AsMemory(0, 1)) == 0 && ownsVisit()
+            && stream.Length == size && CryptographicOperations.FixedTimeEquals(hash.GetHashAndReset(), Convert.FromHexString(digest));
     }
 
     private static async Task VerifyClipAsync(SceneClipInput clip, string managedVideoRoot, CancellationToken ct)
