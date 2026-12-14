@@ -132,17 +132,7 @@ public static class PlayniteLibraryReader
         if (game.TryGetValue("Playtime", out BsonValue pt) && pt.IsNumber) playSeconds = Math.Max(0, pt.AsInt64);
         DateTime? last = game.TryGetValue("LastActivity", out BsonValue la) && la.IsDateTime ? la.AsDateTime.ToUniversalTime() : null;
 
-        BsonDocument? play = null;
-        if (game.TryGetValue("GameActions", out BsonValue actions) && actions.IsArray)
-        {
-            foreach (BsonValue a in actions.AsArray)
-            {
-                if (!a.IsDocument) continue;
-                BsonDocument doc = a.AsDocument;
-                if (play is null) play = doc;
-                if (doc.TryGetValue("IsPlayAction", out BsonValue ip) && ip.IsBoolean && ip.AsBoolean) { play = doc; break; }
-            }
-        }
+        BsonDocument? play = FindPlayAction(game, allowLegacyAction: !hasPlugin, out bool ambiguousPlayAction);
 
         string cover = ResolveCover(libraryFolder, Text(game, "CoverImage"));
         bool favorite = game.TryGetValue("Favorite", out BsonValue f) && f.IsBoolean && f.AsBoolean;
@@ -176,7 +166,41 @@ public static class PlayniteLibraryReader
             return Make("emulator", exe, "", "", definition.Id, rom, "");
         }
         if (hasPlugin) return Make("store", "", "", "", "", "", "Managed by a store library (Steam, Epic or GOG): PaRuX discovers installed store games itself.");
-        return Make("unsupported", "", "", "", "", "", type == "URL" ? "Starts through a web link, which PaRuX does not run." : "Playnite has no launch action for this game.");
+        return Make("unsupported", "", "", "", "", "", ambiguousPlayAction
+            ? "Playnite does not identify one unambiguous play action for this game."
+            : type == "URL" ? "Starts through a web link, which PaRuX does not run." : "Playnite has no launch action for this game.");
+    }
+
+    private static BsonDocument? FindPlayAction(BsonDocument game, bool allowLegacyAction, out bool ambiguous)
+    {
+        ambiguous = false;
+        if (!game.TryGetValue("GameActions", out BsonValue actions) || !actions.IsArray)
+            return null;
+
+        var rows = actions.AsArray;
+        BsonDocument? explicitPlay = null;
+        BsonDocument? singleLegacyAction = null;
+        bool unmarked = false;
+        foreach (BsonValue action in rows)
+        {
+            if (!action.IsDocument) continue;
+            var document = action.AsDocument;
+            if (!document.TryGetValue("IsPlayAction", out BsonValue flag))
+            {
+                unmarked = true;
+                if (allowLegacyAction && rows.Count == 1) singleLegacyAction = document;
+                continue;
+            }
+            if (!flag.IsBoolean || (flag.AsBoolean && explicitPlay is not null))
+            {
+                ambiguous = true;
+                return null;
+            }
+            if (flag.AsBoolean) explicitPlay = document;
+            // An explicit false is an auxiliary action, not legacy play evidence.
+        }
+        ambiguous = explicitPlay is null && singleLegacyAction is null && unmarked;
+        return explicitPlay ?? singleLegacyAction;
     }
 
     private static string? FindEmulatorExecutable(BsonDocument emulator, string profileId)

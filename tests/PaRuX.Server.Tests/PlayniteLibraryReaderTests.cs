@@ -117,6 +117,68 @@ public sealed class PlayniteLibraryReaderTests : IDisposable
         Assert.False(games.Single(g => g.Name == "Delta Link").Importable);
     }
 
+    [Theory]
+    [InlineData("false-only", "unsupported")]
+    [InlineData("store-auxiliary", "store")]
+    [InlineData("store-unmarked", "store")]
+    [InlineData("store-explicit", "program")]
+    [InlineData("two-marked", "unsupported")]
+    [InlineData("malformed", "unsupported")]
+    [InlineData("two-unmarked", "unsupported")]
+    [InlineData("single-legacy", "program")]
+    [InlineData("explicit-after-auxiliary", "program")]
+    [InlineData("explicit-after-unmarked", "program")]
+    public void Only_an_unambiguous_play_action_is_offered_for_manual_import(string shape, string kind)
+    {
+        string helper = Touch(Path.Combine("games", "configuration.exe"));
+        string game = Touch(Path.Combine("games", "game.exe"));
+        var auxiliary = Action("File", helper);
+        auxiliary["IsPlayAction"] = false;
+        var unknown = Action("File", helper);
+        unknown["IsPlayAction"] = "true";
+        var legacy = Action("File", game);
+        legacy.Remove("IsPlayAction");
+        var marked = Action("File", game);
+        BsonDocument[] actions = shape switch
+        {
+            "false-only" or "store-auxiliary" => [auxiliary],
+            "two-marked" => [Action("File", helper), marked],
+            "malformed" => [unknown, marked],
+            "two-unmarked" => [legacy, legacy],
+            "single-legacy" or "store-unmarked" => [legacy],
+            "store-explicit" => [marked],
+            "explicit-after-auxiliary" => [auxiliary, marked],
+            _ => [legacy, marked]
+        };
+        Write("games.db", "Game",
+            new BsonDocument
+            {
+                ["_id"] = Guid_(Guid.NewGuid()), ["Name"] = "Action fixture",
+                ["GameActions"] = new BsonArray(actions.Select(action => (BsonValue)action)),
+                ["PluginId"] = Guid_(shape.StartsWith("store-", StringComparison.Ordinal) ? Guid.NewGuid() : Guid.Empty)
+            },
+            new BsonDocument
+            {
+                ["_id"] = Guid_(Guid.NewGuid()), ["Name"] = "Independent fixture",
+                ["GameActions"] = new BsonArray { marked }
+            });
+        string database = Path.Combine(Library, "games.db");
+        byte[] before = SHA256.HashData(File.ReadAllBytes(database));
+
+        IReadOnlyList<PlayniteImportGame> rows = PlayniteLibraryReader.Read(Library);
+        PlayniteImportGame actual = Assert.Single(rows, row => row.Name == "Action fixture");
+        PlayniteImportGame independent = Assert.Single(rows, row => row.Name == "Independent fixture");
+
+        Assert.Equal(kind, actual.Kind);
+        Assert.Equal(kind == "program", actual.Importable);
+        Assert.Equal(actual.Importable ? game : "", actual.ExecutablePath);
+        Assert.True(independent.Importable);
+        string? receipt = PlayniteImportReview.Create(rows);
+        Assert.NotNull(receipt);
+        Assert.Equal(!actual.Importable, PlayniteImportReview.Matches([independent], receipt));
+        Assert.Equal(before, SHA256.HashData(File.ReadAllBytes(database)));
+    }
+
     [Fact]
     public void Cover_paths_cannot_leave_the_Playnite_files_folder()
     {

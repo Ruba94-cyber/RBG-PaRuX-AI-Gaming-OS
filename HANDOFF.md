@@ -1,3 +1,8 @@
+## 2026-12-14 - Keep ambiguous Playnite actions out of manual game import
+
+- Read-only Playnite import no longer treats explicitly auxiliary actions, conflicting Play markers, or multiple unmarked actions as a manual game. A unique marked action and the existing sole unmarked manual-library fallback remain supported. Store discovery and the original Playnite database are not modified. Playnite's [game actions guide](https://api.playnite.link/docs/manual/library/games/gameActions.html) distinguishes non-play tools and describes its startup chooser for multiple Play actions.
+- Compiled the actual reader and review receipt with LiteDB and synthetic library files: 36 passed versus 30 before the change, with source database hashes unchanged. Real Playnite, store behavior, game launch, controllers, TV and TestHost remain NOT RUN.
+
 ## 2026-12-14 - Bind a managed model download to the exact accepted update
 
 - A managed model download captures the exact proposal accepted by Core and checks ownership at claim, HTTP handoff and every terminal store transition. Rediscovery with a different publisher pin, including a change and restoration, cannot reuse the old approval or inherit its completion. An already authorized transfer may leave its verified side-by-side file without staging the replacement proposal. The compare-and-swap receipt is private to persistence; API shape, user-managed behavior and AUTO authority are unchanged.
