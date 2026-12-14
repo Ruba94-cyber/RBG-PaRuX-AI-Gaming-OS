@@ -630,24 +630,7 @@ namespace PaRuX.Services
             }
             if (action == ChatCharacterReferencePolicy.Pin)
             {
-                // A plain-language first pin must not silently replace an existing reference or its storyboard.
-                if (!ChatCharacterReferencePolicy.MaySetReference(owner, prompt))
-                {
-                    RecordCharacterNotice(T("This chat already has a character reference. Use /character pin explicitly if you want to replace it.",
-                        "Questa chat ha già un riferimento per il personaggio. Se vuoi sostituirlo, usa esplicitamente /character pin."), error: true);
-                    return;
-                }
-                ChatAttachment? source = ChatCharacterReferencePolicy.SelectPinImage(prompt, input, CharacterImageLimit);
-                string? hash = source == null ? null : await CaptureCharacterImageAsync(source);
-                if (!ReferenceEquals(owner, Conversation) || IsBusy) return;
-                if (source == null || hash == null)
-                    RecordCharacterNotice(ChatCharacterReferencePolicy.IsNumberedAttachmentPin(prompt)
-                        ? T("Choose the number of a supported local image in this message's attachments.",
-                            "Indica il numero di un’immagine locale supportata tra gli allegati di questo messaggio.")
-                        : T("Attach exactly one supported local image to use as the character reference.",
-                            "Allega una sola immagine locale supportata da usare come riferimento del personaggio."), error: true);
-                else
-                    RecordCharacterPin(source, hash);
+                await PinAttachedCharacterAsync(owner, prompt, input);
                 return;
             }
             if (action == ChatCharacterReferencePolicy.Clear)
@@ -2237,13 +2220,6 @@ namespace PaRuX.Services
             RecordCharacterNotice(T(
                 FormattableString.Invariant($"Saved {images.Count} references for this chat. Reference {index} is active; PaRuX uses one image at a time. Say Show character references to review the saved order, or Use character reference 2 to switch before creating a storyboard."),
                 FormattableString.Invariant($"Salvati {images.Count} riferimenti per questa chat. Il riferimento {index} è attivo: PaRuX usa un’immagine alla volta. Scrivi Mostra i riferimenti del personaggio per rivedere l’ordine salvato o Usa il riferimento 2 del personaggio per cambiarlo prima di creare uno storyboard.")));
-        }
-
-        private void RecordCharacterPin(ChatAttachment image, string digest)
-        {
-            AddCharacterMessage("user", ChatCharacterReferencePolicy.Pin, "/character pin", image, digest);
-            RecordCharacterNotice(T("Character reference pinned for this chat. Use /character followed by a new scene, or ask to draw the same character. For an exact pinned edit, say Edit the pinned character reference: followed by the change. To animate the scene, use /character video followed by the movement. To animate the pinned image itself, say Animate the pinned character reference: followed by the movement. Say Show character references to review it or use /character clear to remove it.",
-                "Riferimento fissato per questa chat. Usa /character seguito da una nuova scena, oppure chiedi di disegnare lo stesso personaggio. Per una modifica da questo riferimento esatto, scrivi Modifica il riferimento fissato del personaggio: seguito dalla modifica. Per animare la scena, usa /character video seguito dal movimento. Per animare direttamente l’immagine fissata, scrivi Anima il riferimento fissato del personaggio: seguito dal movimento. Scrivi Mostra i riferimenti del personaggio per rivederlo o usa /character clear per rimuoverlo."));
         }
 
         private void RecordCharacterNotice(string text, bool error = false)

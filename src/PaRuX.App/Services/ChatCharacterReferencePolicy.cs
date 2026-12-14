@@ -2322,13 +2322,16 @@ internal static class ChatCharacterReferencePolicy
     internal static bool MaySetReference(Conversation chat, string command) =>
         (command != FirstAttachedPin && !IsNumberedAttachmentPin(command)) || !HasPin(chat);
 
-    internal static ChatAttachment? SelectPinImage(string command, IReadOnlyList<ChatAttachment>? input, long limit)
+    internal static ChatAttachment? SelectPinImage(string command, IReadOnlyList<ChatAttachment>? input, long limit) =>
+        SelectPinAttachment(command, input) is { } attachment ? SingleImage([attachment], limit) : null;
+
+    internal static ChatAttachment? SelectPinAttachment(string command, IReadOnlyList<ChatAttachment>? input)
     {
-        if (!IsNumberedAttachmentPin(command)) return SingleImage(input, limit);
+        if (!IsNumberedAttachmentPin(command)) return input is { Count: 1 } ? input[0] : null;
         if (input is null || !TryAttachmentIndex(command.AsSpan(NumberedAttachmentPinPrefix.Length), out int number)
             || number > input.Count) return null;
         // Count the original display order, never re-number after filtering non-images.
-        return SingleImage([input[number - 1]], limit);
+        return input[number - 1];
     }
 
     private static readonly Regex ReferenceSetSeparator = new(@" *, *| +(?:and|e) +",

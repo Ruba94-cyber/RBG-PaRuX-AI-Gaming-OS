@@ -1,3 +1,8 @@
+## 2026-12-14 - Save the exact attached character reference before confirming its pin
+
+- The normal Chat pin command binds the original attachment slot and object, frozen image metadata, current chat visit and exact prior reference event. The existing bounded digest retires on a chat or Gaming transition. A successful ordinary history checkpoint is required before showing the pin as saved; failure rolls back the staged pin and notice. A committed pin is not undone by a retired view. Explicit replacement and generic generation remain unchanged.
+- Compiled targeted route and helper with synthetic image bytes and temporary production SQLite: 14 passed versus five before the change, plus 262 linked parser, policy and wiring checks. Native WinUI, live sync, real user images and rendering were not exercised.
+
 ## 2026-12-14 - Reject retained Console focus on a retired control
 
 - BIC-06 and Console controller navigation: scoped directions, raw accept and popup recovery require a bounded visible and enabled visual ancestry. A retained ComboBox item must have an eligible open owner and valid index. Back cannot refocus an item belonging to a different overlay. Ordinary mouse and keyboard interaction and Playnite launch policy are unchanged.
