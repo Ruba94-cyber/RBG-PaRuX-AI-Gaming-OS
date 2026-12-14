@@ -455,11 +455,40 @@ namespace PaRuX.Views
 
         private async Task ManageGoalSchedulesAsync()
         {
+            if (!IsLoaded || Visibility != Visibility.Visible || XamlRoot is not { } reviewRoot) return;
+            using var visitLifetime = new CancellationTokenSource();
+            bool reviewRetired = false;
+            ContentDialog? openDialog = null;
+            bool IsCurrentVisit() => !reviewRetired && IsLoaded && Visibility == Visibility.Visible
+                && ReferenceEquals(XamlRoot, reviewRoot);
+            void RetireReview()
+            {
+                if (reviewRetired) return;
+                reviewRetired = true;
+                visitLifetime.Cancel();
+                openDialog?.Hide();
+            }
+            void OnVisitDialogClosed(ContentDialog sender, ContentDialogClosedEventArgs args)
+            {
+                if (ReferenceEquals(openDialog, sender)) openDialog = null;
+            }
+            RoutedEventHandler onReviewUnloaded = (_, _) => RetireReview();
+            Unloaded += onReviewUnloaded;
+            long reviewVisibility = RegisterPropertyChangedCallback(VisibilityProperty, (_, _) =>
+            {
+                // MainWindow collapses the cached workspace without unloading it.
+                if (Visibility != Visibility.Visible) RetireReview();
+            });
             try
             {
                 List<GoalResearchScheduleOverview> entries;
-                using (var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15)))
+                using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(visitLifetime.Token))
+                {
+                    deadline.CancelAfter(TimeSpan.FromSeconds(15));
                     entries = await WorkflowClient.Current.ListGoalResearchSchedulesAsync(deadline.Token);
+                    deadline.Token.ThrowIfCancellationRequested();
+                }
+                if (!IsCurrentVisit()) return;
                 if (entries.Count == 0)
                 {
                     _status.Text = T("No saved research approval. Preview a goal and save its source scope first.",
@@ -485,12 +514,26 @@ namespace PaRuX.Views
                     IsPrimaryButtonEnabled = false, XamlRoot = XamlRoot
                 };
                 list.SelectionChanged += (_, _) => pick.IsPrimaryButtonEnabled = list.SelectedIndex >= 0;
-                if (await pick.ShowAsync() != ContentDialogResult.Primary || list.SelectedIndex is < 0
+                ContentDialogResult selected;
+                openDialog = pick;
+                pick.Closed += OnVisitDialogClosed;
+                try { selected = await pick.ShowAsync(); }
+                finally
+                {
+                    pick.Closed -= OnVisitDialogClosed;
+                    if (ReferenceEquals(openDialog, pick)) openDialog = null;
+                }
+                if (!IsCurrentVisit() || selected != ContentDialogResult.Primary || list.SelectedIndex is < 0
                     || list.SelectedIndex >= entries.Count) return;
                 var revision = entries[list.SelectedIndex].Approval.Revision;
                 GoalResearchScheduleDetails details;
-                using (var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15)))
+                using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(visitLifetime.Token))
+                {
+                    deadline.CancelAfter(TimeSpan.FromSeconds(15));
                     details = await WorkflowClient.Current.GetGoalResearchScheduleAsync(revision, deadline.Token);
+                    deadline.Token.ThrowIfCancellationRequested();
+                }
+                if (!IsCurrentVisit()) return;
                 if (!string.Equals(revision, details.Overview.Approval.Revision, StringComparison.Ordinal))
                     throw new InvalidOperationException(T("PaRuX returned a different schedule.", "PaRuX ha restituito una pianificazione diversa."));
                 var overview = details.Overview;
@@ -587,7 +630,7 @@ namespace PaRuX.Views
                             "Non è stato possibile confermare le fonti salvate per questa pianificazione."));
                     }
                 }
-                if (!IsLoaded || Visibility != Visibility.Visible || XamlRoot is not { } reviewRoot) return;
+                if (!IsCurrentVisit()) return;
                 var review = new ContentDialog
                 {
                     Title = T("Review recurring research", "Rivedi la ricerca ricorrente"),
@@ -606,7 +649,7 @@ namespace PaRuX.Views
                     revise.Click += (_, _) => { reviseDraft = true; review.Hide(); };
                     panel.Children.Insert(4, revise);
                 }
-                using var reviewLifetime = new CancellationTokenSource();
+                using var reviewLifetime = CancellationTokenSource.CreateLinkedTokenSource(visitLifetime.Token);
                 bool reviewOpen = true;
                 void EndReview()
                 {
@@ -614,11 +657,12 @@ namespace PaRuX.Views
                     reviewOpen = false;
                     reviewLifetime.Cancel();
                 }
-                bool reviewRetired = false;
-                RoutedEventHandler onReviewUnloaded = (_, _) => { reviewRetired = true; EndReview(); };
-                review.Closed += (_, _) => EndReview();
-                bool OwnsReview() => reviewOpen && IsLoaded && Visibility == Visibility.Visible
-                    && ReferenceEquals(XamlRoot, reviewRoot);
+                void OnReviewClosed(ContentDialog sender, ContentDialogClosedEventArgs args)
+                {
+                    OnVisitDialogClosed(sender, args);
+                    EndReview();
+                }
+                bool OwnsReview() => reviewOpen && IsCurrentVisit();
                 if (overview.ActiveRunId is { } runId && runId != Guid.Empty && overview.Running)
                 {
                     bool italian = T("en", "it") == "it";
@@ -734,14 +778,16 @@ namespace PaRuX.Views
                     Add(T("Stop status is unavailable for an unknown run.", "Lo stato dello stop non è disponibile per un’esecuzione non identificata."));
                 }
                 ContentDialogResult action;
-                Unloaded += onReviewUnloaded;
+                openDialog = review;
+                review.Closed += OnReviewClosed;
                 try { action = await review.ShowAsync(); }
                 finally
                 {
                     EndReview();
-                    Unloaded -= onReviewUnloaded;
+                    review.Closed -= OnReviewClosed;
+                    if (ReferenceEquals(openDialog, review)) openDialog = null;
                 }
-                if (reviewRetired || !IsLoaded || Visibility != Visibility.Visible || !ReferenceEquals(XamlRoot, reviewRoot)) return;
+                if (!IsCurrentVisit()) return;
                 if (reviseDraft)
                 {
                     await ReviseGoalResearchDraftAsync(details);
@@ -757,14 +803,21 @@ namespace PaRuX.Views
                 bool enable = !overview.Enabled;
                 var saved = await WorkflowClient.Current.SetGoalResearchScheduleAsync(revision,
                     new SetGoalResearchScheduleRequest(enable, ConfirmEnable: enable), changeDeadline.Token);
+                if (!IsCurrentVisit()) return;
                 if (!string.Equals(revision, saved.Overview.Approval.Revision, StringComparison.Ordinal) || saved.Overview.Enabled != enable)
                     throw new InvalidOperationException(T("The saved state could not be confirmed.", "Impossibile confermare lo stato salvato."));
                 _status.Text = ScheduleState(saved.Overview);
             }
             catch (Exception)
             {
+                if (!IsCurrentVisit()) return;
                 _status.Text = T("Could not confirm the schedule state. Reopen Scheduled research to check before trying again.",
                     "Impossibile confermare lo stato. Riapri Ricerche pianificate per controllare prima di riprovare.");
+            }
+            finally
+            {
+                Unloaded -= onReviewUnloaded;
+                UnregisterPropertyChangedCallback(VisibilityProperty, reviewVisibility);
             }
         }
 

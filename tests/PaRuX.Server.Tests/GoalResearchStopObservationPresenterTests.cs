@@ -300,7 +300,18 @@ public sealed class GoalResearchStopObservationPresenterTests
         Assert.Contains("if (!OwnsReview()) return;", check);
         Assert.Contains("stopControl.IsEnabled = !stopAttempted", check);
         Assert.DoesNotContain("Visibility = overview.StopRequested", view[..begin]);
-        Assert.Contains("Unloaded += onReviewUnloaded;", view);
+        int method = view.IndexOf("private async Task ManageGoalSchedulesAsync()", StringComparison.Ordinal);
+        int retire = view.IndexOf("void RetireReview()", method, StringComparison.Ordinal);
+        int hook = view.IndexOf("RegisterPropertyChangedCallback(VisibilityProperty", method, StringComparison.Ordinal);
+        int listRead = view.IndexOf("await WorkflowClient.Current.ListGoalResearchSchedulesAsync", method, StringComparison.Ordinal);
+        int firstDetail = view.IndexOf("await WorkflowClient.Current.GetGoalResearchScheduleAsync", method, StringComparison.Ordinal);
+        Assert.True(method >= 0 && retire > method && hook > retire && listRead > hook && firstDetail > listRead && firstDetail < begin);
+        Assert.Contains("reviewRetired = true;", view[retire..hook]);
+        Assert.Contains("visitLifetime.Cancel();", view[retire..hook]);
+        Assert.Contains("openDialog?.Hide();", view[retire..hook]);
+        Assert.Contains("Unloaded += onReviewUnloaded;", view[retire..hook]);
+        Assert.Contains("if (Visibility != Visibility.Visible) RetireReview();", view[hook..listRead]);
+        Assert.Contains("if (!IsCurrentVisit()) return;", view[firstDetail..begin]);
         Assert.DoesNotContain("StopGoalResearchRunAsync", check);
         Assert.DoesNotContain("SetGoalResearchScheduleAsync", check);
         int afterStop = view.IndexOf("action = await review.ShowAsync();", end, StringComparison.Ordinal);
@@ -309,5 +320,10 @@ public sealed class GoalResearchStopObservationPresenterTests
         Assert.Contains("stopAttempted = true;", view[end..afterStop]);
         Assert.Contains("checkRun.IsEnabled = false;", view[end..afterStop]);
         Assert.Contains("reviewLifetime.Cancel();", view[..begin]);
+        int authority = view.IndexOf("if (!IsCurrentVisit()) return;", afterStop, StringComparison.Ordinal);
+        int change = view.IndexOf("SetGoalResearchScheduleAsync(", afterStop, StringComparison.Ordinal);
+        int dispose = view.IndexOf("UnregisterPropertyChangedCallback(VisibilityProperty, reviewVisibility);", afterStop, StringComparison.Ordinal);
+        Assert.True(authority > afterStop && change > authority && dispose > change);
+        Assert.Contains("review.Closed -= OnReviewClosed;", view[afterStop..authority]);
     }
 }
