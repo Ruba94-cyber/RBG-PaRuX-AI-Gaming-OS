@@ -655,7 +655,7 @@ namespace PaRuX.Views
                 StopBoard(pair.Value.CaretAnimation);
                 StopBoard(pair.Value.ThinkingAnimation);
             }
-            _visuals.Clear();
+            ResetMessageVisuals();
 
             MessagesPanel.Children.Clear();
             _contentPanels.Clear();
@@ -1361,7 +1361,7 @@ namespace PaRuX.Views
             _contentPanels[message] = content;
 
             var visuals = new MessageVisuals();
-            _visuals[message] = visuals;
+            SetMessageVisual(message, visuals);
 
             string styleKey = message.Role == "user"
                 ? "PaRuXUserBubbleStyle"
@@ -2408,6 +2408,8 @@ namespace PaRuX.Views
             actions.Children.Add(copy);
             if (message.PrintableRevisionTargetId == null && !ChatCharacterReferencePolicy.IsPinnedImageEditRequest(message))
                 actions.Children.Add(edit);
+            if (BuildCharacterReferenceFileReviewAction(message) is { } checkReferenceFiles)
+                actions.Children.Add(checkReferenceFiles);
             actions.Children.Add(BuildMoreMessageActionsButton(message));
             return actions;
         }

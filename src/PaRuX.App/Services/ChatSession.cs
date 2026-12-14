@@ -586,7 +586,7 @@ namespace PaRuX.Services
             MessageAdded?.Invoke(notice);
         }
 
-        private static long CharacterImageLimit =>
+        internal static long CharacterImageLimit =>
             Math.Min(ChatCharacterReferencePolicy.MaximumBytes,
                 Math.Max(1L, SettingsStore.Current.Data.MaxImageMegabytes) * 1024L * 1024L);
 
@@ -2241,6 +2241,8 @@ namespace PaRuX.Services
                 lines.Add(FormattableString.Invariant($"{row.Number}. {name}")
                     + (row.Active ? T(" (active)", " (attivo)") : string.Empty));
             }
+            lines.Add(T("Use Check reference files on the current pin to verify the local files without switching.",
+                "Usa Controlla i file dei riferimenti sul riferimento fissato corrente per verificare i file locali senza cambiarlo."));
             RecordCharacterNotice(string.Join("\n", lines));
         }
 

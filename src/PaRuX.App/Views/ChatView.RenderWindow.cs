@@ -78,7 +78,7 @@ namespace PaRuX.Views
                 StopBoard(pair.Value.CaretAnimation);
                 StopBoard(pair.Value.ThinkingAnimation);
             }
-            _visuals.Clear();
+            ResetMessageVisuals();
 
             MessagesPanel.Children.Clear();
             _contentPanels.Clear();
