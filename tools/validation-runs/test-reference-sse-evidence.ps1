@@ -40,6 +40,31 @@ $sample = Build-ReferenceSample $r ([System.Diagnostics.Stopwatch]::StartNew())
 Assert-Case ($sample.comparable -and $sample.exactTokensPerSecond -gt 0 -and
     -not $r.invalidStream -and $r.finishReason -ceq 'stop' -and
     $r.completionTokens -eq 9 -and $r.reasoningTokens -eq 0 -and $r.text.ToString() -ceq 'sample') 'valid complete fixture'
+$earlyCompletionOnly = 'data: {"usage":{"completion_tokens":9}}' + "`n`n"
+$earlyReasoningOnly = 'data: {"usage":{"completion_tokens_details":{"reasoning_tokens":0}}}' + "`n`n"
+$exactEarlyUsage = $usage.Replace('"completion_tokens":9', '"prompt_tokens":31,"completion_tokens":9')
+$exactVisibleForEarlyUsage = $visible.Replace('"choices"', '"model":"fixture-exact","choices"')
+$sample = Build-ReferenceSample (Observe ($exactVisibleForEarlyUsage + $exactEarlyUsage + $stop + $done) 'fixture-exact') ([System.Diagnostics.Stopwatch]::StartNew())
+Assert-Case (-not $sample.comparable -and $null -eq $sample.exactTokensPerSecond -and
+    $null -eq $sample.completionTokensPerSecondEndToEnd -and $null -eq $sample.completionTokens -and
+    $null -eq $sample.reasoningTokens -and $sample.promptTokens -eq 31 -and $sample.output -ceq 'sample') 'finish alone cannot certify earlier output counts; prompt and visible output remain'
+$sample = Build-ReferenceSample (Observe ($visible + $earlyCompletionOnly + $stop + $earlyReasoningOnly + $done)) ([System.Diagnostics.Stopwatch]::StartNew())
+Assert-Case (-not $sample.comparable -and $null -eq $sample.completionTokens -and
+    $null -eq $sample.completionTokensPerSecondEndToEnd -and $sample.reasoningTokens -eq 0) 'only reasoning count appears after finish'
+$sample = Build-ReferenceSample (Observe ($visible + $earlyReasoningOnly + $stop + $earlyCompletionOnly + $done)) ([System.Diagnostics.Stopwatch]::StartNew())
+Assert-Case (-not $sample.comparable -and $null -eq $sample.exactTokensPerSecond -and
+    $sample.completionTokens -eq 9 -and $null -eq $sample.reasoningTokens) 'only total output count appears after finish'
+$sample = Build-ReferenceSample (Observe ($visible + $usage + $stop + $usage + $done)) ([System.Diagnostics.Stopwatch]::StartNew())
+Assert-Case ($sample.comparable -and $sample.completionTokens -eq 9 -and $sample.reasoningTokens -eq 0) 'same counters re-observed after finish qualify'
+$sample = Build-ReferenceSample (Observe ($visible + $usage + $stop + $newUsage + $done)) ([System.Diagnostics.Stopwatch]::StartNew())
+Assert-Case (-not $sample.comparable -and $null -eq $sample.completionTokens -and
+    $sample.inconclusiveReason -like '*contradictory*') 'early counters remain available for contradiction checks'
+$sameFrame = $stop.Replace('}]}','}],"usage":{"completion_tokens":9,"completion_tokens_details":{"reasoning_tokens":0}}}')
+$sample = Build-ReferenceSample (Observe ($visible + $sameFrame + $done)) ([System.Diagnostics.Stopwatch]::StartNew())
+Assert-Case ($sample.comparable -and $sample.completionTokens -eq 9 -and $sample.reasoningTokens -eq 0) 'finish and final usage in a single frame qualify'
+$sample = Build-ReferenceSample (Observe ($visible + $stop + $usage + $later + $newUsage + $stop + $done)) ([System.Diagnostics.Stopwatch]::StartNew())
+Assert-Case (-not $sample.comparable -and $null -eq $sample.completionTokens -and
+    $sample.output -ceq 'sample more') 'new visible output retires previously qualified counters'
 $r = Observe ($visible + $stop + $usage + $later + $done)
 Assert-Case (-not $r.invalidStream -and $null -eq $r.finishReason -and
     $null -eq $r.completionTokens -and $r.text.ToString() -ceq 'sample more') 'later text retires old metric'

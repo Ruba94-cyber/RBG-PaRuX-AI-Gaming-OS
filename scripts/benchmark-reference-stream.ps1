@@ -97,6 +97,7 @@ function Read-ReferenceSseEvidence([System.IO.TextReader]$Reader,
     [System.Diagnostics.Stopwatch]$Clock, [int]$TokenLimit, [int]$DeadlineSeconds, [string]$ExpectedModel = '') {
     $outcome = @{
         firstMs = $null; lastVisibleMs = $null; completionTokens = $null; reasoningTokens = $null
+        completionTokensAfterFinish = $false; reasoningTokensAfterFinish = $false
         promptTokens = $null; promptUsageConflict = $false; canonicalPromptModelObserved = $false
         reasoningObserved = $false; finishReason = $null; usageConflict = $false; invalidStream = $false
         modelIdentityRequired = $ExpectedModel.Length -gt 0; matchingModelObserved = $false; modelIdentityConflict = $false
@@ -200,6 +201,8 @@ function Read-ReferenceSseEvidence([System.IO.TextReader]$Reader,
             # evidence; a new report must account for the longer reply itself.
             $outcome.completionTokens = $null
             $outcome.reasoningTokens = $null
+            $outcome.completionTokensAfterFinish = $false
+            $outcome.reasoningTokensAfterFinish = $false
             $outcome.finishReason = $null
         }
         if ($toolOutput) { $outcome.invalidStream = $true }
@@ -248,7 +251,12 @@ function Read-ReferenceSseEvidence([System.IO.TextReader]$Reader,
                 if (-not (Test-ExactStreamCounter $reported) -or $reported -gt $TokenLimit -or
                     ($null -ne $outcome.completionTokens -and $outcome.completionTokens -ne $reported)) {
                     $outcome.usageConflict = $true
-                } else { $outcome.completionTokens = [int]$reported }
+                } else {
+                    $outcome.completionTokens = [int]$reported
+                    # Early repeats still detect contradictions, but only a
+                    # report on or after the finish can price this output.
+                    if ($null -ne $outcome.finishReason) { $outcome.completionTokensAfterFinish = $true }
+                }
             }
             if ((Has-Property $usage 'completion_tokens_details') -and
                 (Has-Property $usage.completion_tokens_details 'reasoning_tokens')) {
@@ -256,7 +264,12 @@ function Read-ReferenceSseEvidence([System.IO.TextReader]$Reader,
                 if (-not (Test-ExactStreamCounter $reported) -or
                     ($null -ne $outcome.reasoningTokens -and $outcome.reasoningTokens -ne $reported)) {
                     $outcome.usageConflict = $true
-                } else { $outcome.reasoningTokens = [int]$reported }
+                } else {
+                    $outcome.reasoningTokens = [int]$reported
+                    # Early repeats still detect contradictions, but only a
+                    # report on or after the finish can price this output.
+                    if ($null -ne $outcome.finishReason) { $outcome.reasoningTokensAfterFinish = $true }
+                }
             }
         }
     }
@@ -317,8 +330,10 @@ function Invoke-ReferenceRun([object]$Case, [hashtable]$Headers, [string]$Prompt
 function Build-ReferenceSample([hashtable]$Evidence, [System.Diagnostics.Stopwatch]$Clock) {
     $firstMs = $evidence.firstMs
     $lastVisibleMs = $evidence.lastVisibleMs
-    $completionTokens = $evidence.completionTokens
-    $reasoningTokens = $evidence.reasoningTokens
+    $reportedCompletionTokens = $evidence.completionTokens
+    $reportedReasoningTokens = $evidence.reasoningTokens
+    $completionTokens = if ($evidence.completionTokensAfterFinish) { $reportedCompletionTokens } else { $null }
+    $reasoningTokens = if ($evidence.reasoningTokensAfterFinish) { $reportedReasoningTokens } else { $null }
     $reasoningObserved = $evidence.reasoningObserved
     $finishReason = $evidence.finishReason
     $text = $evidence.text
@@ -336,8 +351,8 @@ function Build-ReferenceSample([hashtable]$Evidence, [System.Diagnostics.Stopwat
         $inconclusiveReason = if ($evidence.modelIdentityConflict) {
             'provider response model disagreed with the requested model ID or was malformed'
         } else { 'provider response did not identify the requested model in completion evidence' }
-    } elseif ($evidence.usageConflict -or ($null -ne $completionTokens -and $null -ne $reasoningTokens -and
-            $reasoningTokens -gt $completionTokens)) {
+    } elseif ($evidence.usageConflict -or ($null -ne $reportedCompletionTokens -and $null -ne $reportedReasoningTokens -and
+            $reportedReasoningTokens -gt $reportedCompletionTokens)) {
         $completionTokens = $null
         $reasoningTokens = $null
         $inconclusiveReason = 'provider usage contains malformed or contradictory counters'
@@ -1058,7 +1073,7 @@ foreach ($name in $report.providers.Keys) {
     $null = $md.AppendLine("| $name | $($entry.model) | $($entry.firstRequestMs) | $($entry.medianTtftMs) | $($entry.p95TtftMs) | $($entry.medianLastVisibleMs) | $($entry.p95LastVisibleMs) | $($entry.medianOutputCharsPerSecond) | $($entry.medianCompletionTokensPerSecondEndToEnd) | $exactText | $comparableText |")
 }
 $null = $md.AppendLine()
-$null = $md.AppendLine("First request does not prove a cold model load, and this script does not independently unload or verify a provider's warm/cold cache state. TTFT is request-submit to the first non-empty visible content delta; last-visible is request-submit to the last non-empty visible content delta and is distinct from stream closure. p95 is smoke-only below 20 repeated samples; 20 is a minimum sample-count floor, not a statistical confidence guarantee, and AssertProvider requires at least 20 repetitions. The stream-derived decode rate uses provider-reported token totals, not individual token timestamps. It requires visible output, a dispatched stop finish, consistent integer usage for the last generated output, explicit reasoning_tokens=0, no reasoning deltas and the requested model ID observed without contradiction in the same response; otherwise it is withheld as inconclusive. End-to-end token throughput includes all valid reported completion tokens. Quality must be assessed separately from the saved outputs; this report alone cannot prove superiority.")
+$null = $md.AppendLine("First request does not prove a cold model load, and this script does not independently unload or verify a provider's warm/cold cache state. TTFT is request-submit to the first non-empty visible content delta; last-visible is request-submit to the last non-empty visible content delta and is distinct from stream closure. p95 is smoke-only below 20 repeated samples; 20 is a minimum sample-count floor, not a statistical confidence guarantee, and AssertProvider requires at least 20 repetitions. The stream-derived decode rate uses provider-reported token totals, not individual token timestamps. It requires visible output, a dispatched stop finish, consistent integer usage reported on or after the finish for the last generated output, explicit reasoning_tokens=0, no reasoning deltas and the requested model ID observed without contradiction in the same response; otherwise it is withheld as inconclusive. End-to-end token throughput uses only a valid completion total reported on or after the finish. Quality must be assessed separately from the saved outputs; this report alone cannot prove superiority.")
 $mdPath = Join-Path $OutputDirectory 'reference-stream-benchmark.md'
 $md.ToString() | Set-Content -Path $mdPath -Encoding UTF8
 

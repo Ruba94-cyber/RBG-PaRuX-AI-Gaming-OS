@@ -1,3 +1,8 @@
+## 2026-12-14 - Bind reference throughput counters to a finished reply
+
+- BIC-03 benchmark evidence: requested-model reference SSE only certifies completion and reasoning counts independently when observed on or after the applicable finish. Early contradictions still invalidate usage, and later output retires prior final evidence. Existing visible-response and prompt observations remain separate.
+- In-memory PowerShell parsing of the exact source functions: 91 passed versus 87 of 91 on the baseline. No benchmark campaign, HTTP, provider or native Windows run.
+
 ## 2026-12-14 - Mark the current video frame independently of clip bounds
 
 - BIC-13: the existing local video review captures the current playhead in the frame field after exact view/duration checks. It rounds down to milliseconds before EOF, keeps the old marker for invalid positions, and does not change clip bounds, playback, export authority or files.
