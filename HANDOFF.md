@@ -1,3 +1,8 @@
+## 2026-12-14 — Corporate notice evidence scope
+
+- The low-memory report distinguishes exact API-reported notices from native presentation. Only an available object-shaped status response with typed expected fields can qualify; matching text in an unrelated field, an array, or an error is not proof. The summary schema and the approved busy/fallback modes are unchanged; native notice display remains NOT RUN.
+- Linux: 19/19 actual low-memory stage and summary projection checks extracted through PowerShell with inert runtime/process/API fixtures, including English-only and invalid-array-root cases. No Windows installation, actual service request or visual notice was executed.
+
 ## 2026-12-14 — Physical FPS window separate from receipt tolerance
 
 - The documented Windows procedure uses the offline `--physical-acceptance` check, requiring at least 30 measured seconds in each selected capture chain. The ordinary diagnostic command and existing requested-window receipt tolerance stay compatible; a short but consistent receipt cannot qualify against the stricter measured floor. Strict loss math, role declarations and hardware provenance are unchanged.

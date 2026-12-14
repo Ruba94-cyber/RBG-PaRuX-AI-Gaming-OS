@@ -58,3 +58,5 @@ Offline helper checks, with no Windows package/process launch:
 ```powershell
 pwsh -NoProfile -File tools/validation-runs/test-corporate-package-local.ps1
 ```
+
+The low-memory stage PASS uses the Core runtime status API for notice evidence. It does not verify that the native application displayed either notice; native notice UI acceptance is separate (NOT RUN by this harness).

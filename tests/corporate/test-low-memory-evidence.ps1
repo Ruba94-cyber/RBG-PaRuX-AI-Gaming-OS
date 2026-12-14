@@ -3,7 +3,7 @@ $scriptPath = Join-Path $PSScriptRoot 'measure-corporate-lite.ps1'
 $tokens = $null; $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($scriptPath, [ref]$tokens, [ref]$errors)
 if ($errors.Count) { throw "Corporate harness does not parse: $errors" }
-foreach ($name in @('Invoke-LowMemoryFallbackStage', 'Test-LowMemoryReadyAnswer', 'Get-LowMemoryServerIdentity')) {
+foreach ($name in @('Invoke-LowMemoryFallbackStage', 'Test-LowMemoryReadyAnswer', 'Get-LowMemoryServerIdentity', 'New-CorporateRunSummary')) {
     $fn = $ast.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq $name }, $true)
     if ($fn) { Invoke-Expression $fn.Extent.Text }
 }
@@ -45,6 +45,19 @@ function Api($Method, $Path, $Body, $Timeout) {
     switch -Exact ($Path) {
         '/api/v1/knowledge/search?q=ping' { return @{ Status = 200 } }
         '/api/v1/runtime/status' {
+            if ($script:busyCase) {
+                $status = @{ activeModelPath = 'Qwen3-4B-fixture.gguf' }
+                if ($script:busyCase -eq 'Unrelated') { $status.diagnostic = 'Your PC is busy; replies may be slower.' }
+                elseif ($script:busyCase -eq 'WrongType') { $status.corporateMemoryBusyNotice = @('Your PC is busy; replies may be slower.') }
+                elseif ($script:busyCase -eq 'English') { $status.corporateMemoryBusyNotice = 'Your PC is busy; replies may be slower.' }
+                else { $status.corporateMemoryBusyNoticeIt = 'Il PC è molto occupato: le risposte potrebbero essere più lente.' }
+                $json = if ($script:busyCase -eq 'ArrayRoot') { ,@($status) } else { $status }
+                return @{
+                    Status = if ($script:busyCase -eq 'HttpError') { 503 } else { 200 }
+                    Json = $json
+                    Text = ($status | ConvertTo-Json -Compress)
+                }
+            }
             return @{ Status = 200; Json = @{
                 activeModelPath = 'Qwen3-0.6B-fixture.gguf'
                 corporateMemoryFallbackNotice = 'Not enough memory for the default model'
@@ -70,6 +83,12 @@ $wrongChoice = $ready.Replace('"index":0', '"index":1')
 $applicationError = $ready.Insert(1, '"error":{"message":"fixture"},')
 $cases = @(
     @{ Label = 'Actual fallback and reused process'; First = $ready; Second = $ready; Count = 1; Pass = $true }
+    @{ Label = 'Busy notice from exact Italian status field only'; First = $ready; Second = $ready; Count = 1; Busy = 'Typed'; Pass = $true; Provenance = $true }
+    @{ Label = 'Busy notice from exact English status field only'; First = $ready; Second = $ready; Count = 1; Busy = 'English'; Pass = $true; Provenance = $true }
+    @{ Label = 'Busy notice from an array root is not a runtime status'; First = $ready; Second = $ready; Count = 1; Busy = 'ArrayRoot'; Pass = $false; Provenance = $true }
+    @{ Label = 'Busy phrase in unrelated status field'; First = $ready; Second = $ready; Count = 1; Busy = 'Unrelated'; Pass = $false; Provenance = $true }
+    @{ Label = 'Busy notice of the wrong JSON type'; First = $ready; Second = $ready; Count = 1; Busy = 'WrongType'; Pass = $false; Provenance = $true }
+    @{ Label = 'Busy notice on failed status response'; First = $ready; Second = $ready; Count = 1; Busy = 'HttpError'; Pass = $false; Provenance = $true }
     @{ Label = 'Blank first answer'; First = $blank; Second = $ready; Count = 1; Pass = $false }
     @{ Label = 'Wrong second answer'; First = $ready; Second = $wrong; Count = 1; Pass = $false }
     @{ Label = 'Malformed answer'; First = $malformed; Second = $ready; Count = 1; Pass = $false }
@@ -91,6 +110,7 @@ foreach ($case in $cases) {
     $script:fixtureRoot = Join-Path ([IO.Path]::GetTempPath()) ('parux-low-memory-fixture-' + [guid]::NewGuid().ToString('N'))
     $script:pidCount = $case.Count
     $script:startCase = $case.Start
+    $script:busyCase = $case.Busy
     $script:firstReply = $case.First
     $script:secondReply = $case.Second
     $script:exitRequested = $false
@@ -98,7 +118,13 @@ foreach ($case in $cases) {
     try {
         $result = Invoke-LowMemoryFallbackStage $script:fixtureRoot
         if ($result.error -or $script:chatCount -ne 2) { throw "Inert stage did not complete: $($result.error)" }
-        if ($result.pass -eq $case.Pass) { $passed++ } else { Write-Host "FAIL $($case.Label)" }
+        $summary = New-CorporateRunSummary @{ acceptance = @{ enforced = $true; passed = $result.pass }; portable_stage_lowmemory = $result } @{} @{} 'fixture'
+        $stageStatus = if ($case.Pass) { 'PASS' } else { 'FAIL' }
+        if ($result.pass -eq $case.Pass -and $summary.stages.portable_stage_lowmemory -ceq $stageStatus -and
+            (-not $case.Provenance -or ($result.notice_source -ceq 'Core runtime status API' -and
+                $result.native_notice_ui -ceq 'NOT RUN' -and -not $result.Contains('busy_notice_visible')))) {
+            $passed++
+        } else { Write-Host "FAIL $($case.Label)" }
     } finally {
         Remove-Item -LiteralPath $script:fixtureRoot -Recurse -Force -ErrorAction SilentlyContinue
     }

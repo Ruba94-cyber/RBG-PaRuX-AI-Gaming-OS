@@ -1021,7 +1021,7 @@ function Get-LowMemoryServerIdentity([object[]]$Processes) {
 # available. The main model (needs more than that) must be refused by admission and the very small alternative model must
 # answer chat instead. Nothing of the user's is touched; the helper is stopped and the package exited at the end.
 function Invoke-LowMemoryFallbackStage([string]$stageRoot) {
-    $stage = [ordered]@{ label = "low-memory-fallback"; folder = $stageRoot }
+    $stage = [ordered]@{ label = "low-memory-fallback"; folder = $stageRoot; notice_source = "Core runtime status API"; native_notice_ui = "NOT RUN" }
     $stageApp = Join-Path $stageRoot "PaRuX-Corporate-Lite"
     $stageData = Join-Path $stageApp "PaRuXData"
     $savedEnv = @{ PARUX_CORPORATE = $env:PARUX_CORPORATE; PARUX_DATA_ROOT = $env:PARUX_DATA_ROOT; PARUX_LOCALAI_STATE_DIR = $env:PARUX_LOCALAI_STATE_DIR }
@@ -1070,10 +1070,14 @@ while (-not (Test-Path '$hogStop')) { Start-Sleep -Milliseconds 500 }
         $stage.chat_answer_confirmed = Test-LowMemoryReadyAnswer $r
         $stage.chat_error = if ($r.Status -ne 200) { $r.Text.Substring(0, [math]::Min(400, $r.Text.Length)) } else { $null }
         $st = Api GET "/api/v1/runtime/status" $null 60
-        $stage.active_model = if ($st.Json -and $st.Json.activeModelPath) { Split-Path ([string]$st.Json.activeModelPath) -Leaf } else { $null }
+        $statusIsObject = $st.Json -is [pscustomobject] -or $st.Json -is [System.Collections.IDictionary]
+        $runtimeStatus = if ($st.Status -eq 200 -and $statusIsObject -and $null -eq $st.Json.error) { $st.Json } else { $null }
+        $stage.active_model = if ($runtimeStatus.activeModelPath -is [string] -and $runtimeStatus.activeModelPath) {
+            Split-Path $runtimeStatus.activeModelPath -Leaf
+        } else { $null }
         # The automatic fallback must be observable: runtime status carries the EN + IT notice while the small model serves.
-        $stage.fallback_notice_en = if ($st.Json) { [string]$st.Json.corporateMemoryFallbackNotice } else { "" }
-        $stage.fallback_notice_it = if ($st.Json) { [string]$st.Json.corporateMemoryFallbackNoticeIt } else { "" }
+        $stage.fallback_notice_en = if ($runtimeStatus.corporateMemoryFallbackNotice -is [string]) { $runtimeStatus.corporateMemoryFallbackNotice } else { "" }
+        $stage.fallback_notice_it = if ($runtimeStatus.corporateMemoryFallbackNoticeIt -is [string]) { $runtimeStatus.corporateMemoryFallbackNoticeIt } else { "" }
         # A second request must reuse the running small model (same llama-server process, no reload on every request).
         $server1 = Get-LowMemoryServerIdentity @(& $ours | Where-Object { $_.ProcessName -like "llama-server*" })
         $r2 = Api POST "/api/v1/chat/completions" $body 600
@@ -1083,11 +1087,16 @@ while (-not (Test-Path '$hogStop')) { Start-Sleep -Milliseconds 500 }
         $stage.llama_server_reused = [bool]($null -ne $server1 -and $null -ne $server2 -and
             $server1.Id -eq $server2.Id -and $server1.StartUtcTicks -eq $server2.StartUtcTicks)
         # Owner decision 2026-12-06: under pressure the default model may run "busy" with a visible notice, OR the planner
-        # refuses it and the small bundled model answers with its own notice. Either is a PASS only with its notice visible.
-        $stage.busy_notice_visible = [bool]($st.Text -match 'Your PC is busy|Il PC (è|è) molto occupato')
+        # refuses it and the small bundled model answers with its own notice. This probe
+        # observes the declared status field, not whether a native UI displayed the notice.
+        $stage.busy_notice_reported = [bool](
+            ($runtimeStatus.corporateMemoryBusyNotice -is [string] -and
+                $runtimeStatus.corporateMemoryBusyNotice -like 'Your PC is busy;*') -or
+            ($runtimeStatus.corporateMemoryBusyNoticeIt -is [string] -and
+                $runtimeStatus.corporateMemoryBusyNoticeIt -like 'Il PC è molto occupato:*'))
         $stage.runtime_status_fields = if ($st.Json) { (@($st.Json.PSObject.Properties.Name) -join ',') } else { '' }
         $fallbackPass = [bool]($stage.active_model -like "Qwen3-0.6B*" -and $stage.fallback_notice_en -like "Not enough memory for*" -and $stage.fallback_notice_it -like "Memoria insufficiente per*")
-        $busyPass = [bool]($stage.active_model -like "Qwen3-4B*" -and $stage.busy_notice_visible)
+        $busyPass = [bool]($stage.active_model -like "Qwen3-4B*" -and $stage.busy_notice_reported)
         $stage.mode = if ($fallbackPass) { "small-model-fallback" } elseif ($busyPass) { "default-model-busy-notice" } elseif ($stage.active_model -like "Qwen3-4B*") { "default-model-without-notice" } else { "other" }
         $stage.pass = [bool]($stage.chat_answer_confirmed -and ($fallbackPass -or $busyPass) -and $stage.second_chat_answer_confirmed -and $stage.llama_server_reused)
     } catch { $stage.error = $_.Exception.Message; $stage.pass = $false }
