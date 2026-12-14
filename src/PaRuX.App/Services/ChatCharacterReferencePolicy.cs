@@ -2281,8 +2281,20 @@ internal static class ChatCharacterReferencePolicy
     private static bool IsStoryboardRenameTitle(string? title) =>
         IsBoundedLine(title, 96) && string.Equals(title, title!.Trim(), StringComparison.Ordinal);
 
-    private static bool IsBoundedLine(string? value, int maximum) =>
-        value is { Length: > 0 } && value.Length <= maximum && !System.Linq.Enumerable.Any(value, char.IsControl);
+    private static bool IsBoundedLine(string? value, int maximum)
+    {
+        if (value is not { Length: > 0 } || value.Length > maximum) return false;
+        // A JSON checkpoint can replace lone surrogates, making saved text differ
+        // from the scene or direction the user reviewed. Accept complete pairs only.
+        for (int i = 0; i < value.Length; i++)
+        {
+            char current = value[i];
+            if (char.IsControl(current) || char.IsLowSurrogate(current)) return false;
+            if (char.IsHighSurrogate(current)
+                && (++i == value.Length || !char.IsLowSurrogate(value[i]))) return false;
+        }
+        return true;
+    }
 
     internal static bool IsVideoOutput(string? mediaType) => mediaType?.ToLowerInvariant() is "video/mp4" or "video/webm";
 

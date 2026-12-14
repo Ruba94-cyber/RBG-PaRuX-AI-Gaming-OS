@@ -1,3 +1,8 @@
+## 2026-12-14 - Preserve exact reviewed storyboard text
+
+- BIC-13: the bounded character and storyboard text validator rejects lone UTF-16 surrogates instead of accepting text that JSON would silently replace. Valid Unicode pairs and intentionally entered replacement characters are preserved. No existing records, renderer or routing authority changed.
+- Exact policy and production conversation shape: 58 checks passed versus 54 of 58 on the exact baseline, including create, edit, insert and JSON reopening. Native WinUI and the production SQLite store were not exercised.
+
 ## 2026-12-14 - Bind local text specialists to their routed model
 
 - PRX-AUTO-002: ordinary text specialists use the alias of the routed file in the exact verified process launch. A different default member, changed launch, ambiguous path, missing model echo or oversized reply cannot supply the result. Provider response bounds apply from the headers, under a cancellation deadline. Other completion and tool paths are unchanged.
