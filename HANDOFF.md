@@ -1,3 +1,9 @@
+## 2026-12-14 — Withhold uncertain model attribution in Simple Chat
+
+- BIC-16: if a settled reply carries existing remote metadata inconsistent with or absent from the earlier route indication, the badge and Why this model show generic unverified provider/model instead of claiming the preliminary local selection or its speed. The text does not claim that a fallback happened, who sent an event, or what model answered. Exact reviewed local and comic evidence remains first, and an unchanged announced remote identity keeps the existing display, not a new verification claim. No SSE, storage, policy or network changes. Source-linked presentation checks passed 56/56; two exact original cases had shown stale local identity/speed. Independent review approved the reduced display-only scope. WinUI and a live provider remain NOT RUN.
+
+- Exact combined managed regression on the admitted source snapshot: 157 passed, 0 failed, 0 skipped after repairing two stale unrelated source contracts. No live provider authority or WinUI.
+
 ## 2026-12-14 — Keep Android and Gallery contracts tied to actual ownership gates
 
 - Test-only: the old Android inline dispatch literal and Gallery direct decoder release literals no longer match their previously integrated production paths. On the exact unchanged baseline, the two class members fail (21/23 source-linked); selected wider cohort initially exposed 155 passes and those two failures. The tests now pin accepted-only composer clearing, ordinary/private admission and persistence, dedicated private wire, exact preview ancestry, current decoder ownership, stale callback/retirement behavior and complete device release. Six targeted guard-removal probes fail as expected. The style-final source-only class passes 23/23, and no production code, test exclusion, or native claim is introduced. Independent review approved.

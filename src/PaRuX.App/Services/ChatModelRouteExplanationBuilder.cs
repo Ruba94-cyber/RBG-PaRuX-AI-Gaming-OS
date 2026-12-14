@@ -41,6 +41,11 @@ namespace PaRuX.Services
                         AnsweringModelLabelFormatter.ComicReplyDetail(route, italian))
                 };
 
+            if (route.IsUnverifiedReplyRoute)
+                return new[] { new ChatModelRouteExplanationLine(
+                    AnsweringModelLabelFormatter.UnverifiedReplyHeading(italian),
+                    AnsweringModelLabelFormatter.UnverifiedReplyDetail(italian)) };
+
             var lines = new List<ChatModelRouteExplanationLine>
             {
                 new("Selected model", SafeModelName(route.SelectedModel)),

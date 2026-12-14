@@ -28,6 +28,20 @@ namespace PaRuX.Services
                 ? modelFile! : string.Empty
         };
 
+        // This is a conservative display check, not an attestation of either
+        // source. In particular provider output can carry lookalike control frames.
+        internal bool IsUnverifiedReplyRoute { get; private init; }
+        private string? AnnouncedRemoteModelId { get; init; }
+
+        internal static ChatModelRouteInfo? UnverifiedSettledReplyRoute(
+            ChatModelRouteInfo? preliminary, string? replyLocality, string? replyModel, bool streaming)
+        {
+            if (streaming || replyLocality != ChatProvenance.RemoteLocality) return null;
+            if (!string.IsNullOrWhiteSpace(replyModel)
+                && string.Equals(preliminary?.AnnouncedRemoteModelId, replyModel, System.StringComparison.Ordinal)) return null;
+            return new() { IsUnverifiedReplyRoute = true };
+        }
+
         public string SelectedModel { get; set; } = string.Empty;
         public string Mode { get; set; } = string.Empty;
         public string AutoProfile { get; set; } = string.Empty;
@@ -68,6 +82,8 @@ namespace PaRuX.Services
                 return new ChatModelRouteInfo
                 {
                     SelectedModel = SanitizeModelName(ReadString(root, "selectedModel")),
+                    AnnouncedRemoteModelId = ReadString(root, "locality") == ChatProvenance.RemoteLocality
+                        ? ReadString(root, "selectedModel") : null,
                     Mode = ReadString(root, "mode") ?? "auto",
                     AutoProfile = ReadString(root, "autoProfile") ?? string.Empty,
                     RequiredIntelligence = ReadDouble(root, "requiredIntelligence"),

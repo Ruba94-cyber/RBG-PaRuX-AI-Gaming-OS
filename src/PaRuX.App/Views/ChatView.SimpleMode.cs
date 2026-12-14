@@ -594,7 +594,7 @@ namespace PaRuX.Views
             AnsweringModelDisplayInfo info = AnsweringModelLabelFormatter.Format(route, ChatItalian);
             if (SimpleModeAnsweringModelLabel != null)
             {
-                string badge = route is { IsComicReplyProjection: true }
+                string badge = route is { IsComicReplyProjection: true } or { IsUnverifiedReplyRoute: true }
                     ? info.BadgeText : ApplyManualChoiceToBadge(info.BadgeText);
                 // The composer footer badge is built in English by the formatter; keep the screen in one language.
                 badge = T(badge, badge.Replace("Model: ", "Modello: ", StringComparison.Ordinal).Replace("(Manual)", "(Manuale)", StringComparison.Ordinal));

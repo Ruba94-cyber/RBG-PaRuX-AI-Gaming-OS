@@ -56,6 +56,20 @@ namespace PaRuX.Services
                 };
             }
 
+            if (route is { IsUnverifiedReplyRoute: true })
+            {
+                bool it = italian ?? UiText.IsItalian;
+                string badge = UnverifiedReplyHeading(it);
+                string detail = UnverifiedReplyDetail(it);
+                return new AnsweringModelDisplayInfo
+                {
+                    BadgeText = badge,
+                    OneLineReason = detail,
+                    AccessibleName = badge + ". " + detail,
+                    TooltipText = badge + "\n\n" + detail
+                };
+            }
+
             if (route == null || string.IsNullOrWhiteSpace(route.SelectedModel))
             {
                 return new AnsweringModelDisplayInfo
@@ -112,6 +126,13 @@ namespace PaRuX.Services
                 HasRoute = true
             };
         }
+
+        internal static string UnverifiedReplyHeading(bool italian) =>
+            italian ? "Provider e modello non verificati" : "Provider and model unverified";
+
+        internal static string UnverifiedReplyDetail(bool italian) => italian
+            ? "I dati della risposta non confermano quale provider o modello abbia risposto. Nessuna velocità è mostrata."
+            : "The reply metadata does not establish which provider or model answered. No speed is shown.";
 
         internal static string ComicReplyDetail(ChatModelRouteInfo route, bool italian)
         {

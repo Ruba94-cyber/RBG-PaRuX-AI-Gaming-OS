@@ -72,6 +72,11 @@ namespace PaRuX.Views
                     lastAssistant.Locality == "local" && ChatCharacterReferencePolicy.IsOwnedBy(conversation, lastAssistant),
                     lastAssistant.ComicTextRuntimeBackend, lastAssistant.ComicTextRoles, lastAssistant.ComicTextSelection);
             if (lastAssistant?.VerifiedSelectionFor(conversation) is { } receipt) return receipt;
+            // Do not turn contradictory reply metadata into either a claim
+            // that the initial local model answered or a remote attribution.
+            if (lastAssistant is not null && ChatModelRouteInfo.UnverifiedSettledReplyRoute(
+                _lastChatModelRoute, lastAssistant.Locality, lastAssistant.ModelId, lastAssistant.IsStreaming) is { } unverified)
+                return unverified;
             if (_lastChatModelRoute is not null) return _lastChatModelRoute;
             lastAssistant = conversation.Messages.LastOrDefault(
                 message => message.Role == "assistant" && !string.IsNullOrWhiteSpace(message.ModelId));
