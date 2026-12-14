@@ -46,6 +46,7 @@ public sealed partial class MainWindow
     private bool ApplyConsoleAction(ConsoleNavigationAction action)
     {
         if (!PlayniteLauncherOpen || action == ConsoleNavigationAction.None) return false;
+        if (!ConsolePadInputActive) return true; // Consume mapped input until the closing visit retires.
 
         // The launcher is a ContentDialog: B closes the top dialog/flyout/drop-down/keyboard, directions stay inside it.
         if (ConsoleOverlayOpen) return HandleConsoleOverlayAction(action);
@@ -58,17 +59,24 @@ public sealed partial class MainWindow
             ConsoleNavigationAction.Right => FocusNavigationDirection.Right,
             _ => null
         };
-        if (TryAdjustFocusedSlider(action)) return true;
-        return direction.HasValue && TryMoveConsoleFocus(direction.Value);
+        if (!direction.HasValue) return false;
+        var (root, _) = ConsoleFocusScope();
+        if (root is not null)
+        {
+            var focused = ConsoleFocusedElement();
+            if (!(IsInside(focused, root) && TryAdjustFocusedSlider(action, focused)))
+                TryMoveConsoleFocus(direction.Value, root);
+        }
+        // The launcher owns mapped directions even at the edge or before focus attaches.
+        return true;
     }
 
     /// <summary>
     /// Moves the keyboard-style focus one step. The parameterless FocusManager.TryMoveFocus throws in this WinUI 3 desktop window (found
     /// with a real controller), so the search root is given explicitly through the options overload.
     /// </summary>
-    private bool TryMoveConsoleFocus(FocusNavigationDirection direction)
+    private static bool TryMoveConsoleFocus(FocusNavigationDirection direction, DependencyObject root)
     {
-        if (ConsoleFocusSearchRoot() is not DependencyObject root) return false;
         var options = new FindNextElementOptions { SearchRoot = root };
         return FocusManager.TryMoveFocus(direction, options);
     }
@@ -87,7 +95,7 @@ public sealed partial class MainWindow
                 _consoleRawPad = new ConsoleRawPadNavigator();
                 _consoleRawPad.ActionRaised += action => { if (PlayniteLauncherOpen) ApplyConsoleAction(action); };
                 _consoleRawPad.AcceptRequested += AcceptFocusedConsoleControl;
-                _consoleRawPad.PadKeyRaised += vk => { if (PlayniteLauncherOpen && _keyboardOverlay?.IsOpen == true) _keyboardOverlay.HandlePadKey(vk); };
+                _consoleRawPad.PadKeyRaised += HandleRawConsoleKeyboardKey;
             }
             _consoleRawPad.OverlayOpen = () => ConsoleOverlayOpen;
             _consoleRawPad.Start(DispatcherQueue, () => GameLibraryBusy);
@@ -104,13 +112,27 @@ public sealed partial class MainWindow
         catch (Exception ex) { Log.Write("Console raw-pad navigation stop failed: " + ex.GetType().Name); }
     }
 
+    private void HandleRawConsoleKeyboardKey(int vk)
+    {
+        // These are keyboard-surface commands (caret, space, backspace, Done), not
+        // focused-control activation. They must still belong to the exact live keyboard.
+        if (_keyboardOverlay is { IsOpen: true } keyboard &&
+            ReferenceEquals(ConsoleFocusScope().Root, keyboard))
+            keyboard.HandlePadKey(vk);
+    }
+
     /// <summary>Accept (A) from a raw pad: invoke the focused control through UI Automation, exactly what a screen reader's Invoke does.
     /// No mouse or keyboard input is synthesized.</summary>
     private void AcceptFocusedConsoleControl()
     {
-        if (!PlayniteLauncherOpen || RootGrid.XamlRoot is null) return;
-        if (_keyboardOverlay?.IsOpen != true && TopInteractivePopup() is { } popup && RescueOverlayFocus(popup)) return;
-        if (FocusManager.GetFocusedElement(RootGrid.XamlRoot) is not UIElement focused) return;
+        var (root, popup) = ConsoleFocusScope();
+        if (root is null) return;
+        var focused = ConsoleFocusedElement();
+        if (focused is null || !IsInside(focused, root))
+        {
+            if (popup is not null) RescueOverlayFocus(popup);
+            return; // Failed recovery is not admission to invoke the old, outside control.
+        }
         try
         {
             if (TryAcceptSpecialConsoleControl(focused)) return;

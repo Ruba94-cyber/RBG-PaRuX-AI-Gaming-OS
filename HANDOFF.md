@@ -1,3 +1,8 @@
+## 2026-12-14 — Keep Console controller events inside the active dialog
+
+- Raw Accept and directional control act only on the foremost attached keyboard, interactive popup or launcher scope. Failed focus rescue does not activate the previous focused control. The owned launcher consumes mapped directions even if focus cannot move; outside it remains unhandled. Direct raw keyboard commands recheck the same-root live keyboard and accepted Closing, and nonvisual focus does not enter the bounded visual ancestor walk. No display, Playnite startup, system or launch decision is changed.
+- Exact compiled MainWindow event wiring and behavior with inert focus/automation ports passed 16/16, versus 10/16 for the first held patch and 2/16 exact original; root reran 16/16 and compared every staged file to those inputs. Independent review approved the refined scope. Native WinUI/FlaUI, physical controller, game launch and Playnite remain NOT RUN.
+
 ## 2026-12-14 — Navigate to exact JavaScript static method declarations
 
 - BIC-10: Saved Symbols and exact-file search gain unambiguous class-qualified static declaration names for direct named classes and constant class bindings. Locations use the Acornima key's physical line. Ambiguous static keys and dynamic or indirect owners do not create an alias. Existing bare declarations, IDs, manual relations and budget ordering are retained through a JS-only appending epoch; topology and other languages are unchanged. Real source-linked Acornima, SQLite and Saved Symbols tests passed 34/34 versus 29/34 exact parent with prior AST assertions intact. Independent review approved lexical-only scope. No source was executed. Native WinUI, LSP and the 50,000-file benchmark remain NOT RUN.

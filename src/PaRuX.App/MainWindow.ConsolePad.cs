@@ -45,12 +45,18 @@ public sealed partial class MainWindow
     /// <summary>True while a dialog, flyout, drop-down or the on-screen keyboard is what the pad is operating.</summary>
     private bool ConsoleOverlayOpen => _keyboardOverlay?.IsOpen == true || TopInteractivePopup() is not null;
 
-    /// <summary>The element directional focus may move within: the keyboard, else the topmost popup, else the whole window content.</summary>
-    private DependencyObject? ConsoleFocusSearchRoot()
+    private bool ConsolePadInputActive =>
+        PlayniteLauncherOpen && System.Threading.Volatile.Read(ref _playniteLauncherClosing) == 0;
+
+    /// <summary>Scope to the foremost live Console input surface, never the main window behind it.</summary>
+    private (DependencyObject? Root, Popup? Popup) ConsoleFocusScope()
     {
-        if (_keyboardOverlay?.IsOpen == true) return _keyboardOverlay;
-        if (TopInteractivePopup()?.Child is { } popupChild) return popupChild;
-        return RootGrid.XamlRoot?.Content;
+        if (!ConsolePadInputActive || RootGrid.XamlRoot is not { } xamlRoot ||
+            _plDialog is null || !ReferenceEquals(_plDialog.XamlRoot, xamlRoot)) return (null, null);
+        if (_keyboardOverlay is { IsOpen: true } keyboard)
+            return ReferenceEquals(keyboard.XamlRoot, xamlRoot) ? (keyboard, null) : (null, null);
+        var popup = TopInteractivePopup();
+        return popup?.Child is { } popupChild ? (popupChild, popup) : (_plDialog, null);
     }
 
     /// <summary>Handles any pad action while an overlay is open. Returns true (the action is consumed): B closes the overlay,
@@ -63,9 +69,16 @@ public sealed partial class MainWindow
                 CloseTopConsoleOverlay();
                 return true;
             case ConsoleNavigationAction.Up or ConsoleNavigationAction.Down or ConsoleNavigationAction.Left or ConsoleNavigationAction.Right:
-                if (TryAdjustFocusedSlider(action)) return true;
-                if (_keyboardOverlay?.IsOpen != true && TopInteractivePopup() is { } popup && RescueOverlayFocus(popup)) return true;
-                TryMoveConsoleFocus(ToDirection(action));
+                var (root, popup) = ConsoleFocusScope();
+                if (root is null) return true;
+                var focused = ConsoleFocusedElement();
+                if (!IsInside(focused, root))
+                {
+                    if (popup is not null) RescueOverlayFocus(popup);
+                    else TryMoveConsoleFocus(ToDirection(action), root);
+                    return true; // An outside press can recover focus, never adjust the old control.
+                }
+                if (!TryAdjustFocusedSlider(action, focused)) TryMoveConsoleFocus(ToDirection(action), root);
                 return true;
             default:
                 return true;
@@ -80,11 +93,14 @@ public sealed partial class MainWindow
         _ => FocusNavigationDirection.Right
     };
 
+    private UIElement? ConsoleFocusedElement() => RootGrid.XamlRoot is { } root
+        ? FocusManager.GetFocusedElement(root) as UIElement : null;
+
     /// <summary>D-pad left/right on a focused Slider changes its value (a Slider owns the horizontal axis).</summary>
-    private bool TryAdjustFocusedSlider(ConsoleNavigationAction action)
+    private static bool TryAdjustFocusedSlider(ConsoleNavigationAction action, DependencyObject? focused)
     {
         if (action is not (ConsoleNavigationAction.Left or ConsoleNavigationAction.Right)) return false;
-        if (RootGrid.XamlRoot is null || FocusManager.GetFocusedElement(RootGrid.XamlRoot) is not Slider slider || !slider.IsEnabled) return false;
+        if (focused is not Slider slider || !slider.IsEnabled) return false;
         double coarse = ConsolePadOverlayPolicy.CoarseSliderStep(slider.Minimum, slider.Maximum, slider.StepFrequency);
         slider.Value = ConsolePadOverlayPolicy.NextSliderValue(slider.Value, slider.Minimum, slider.Maximum, coarse,
             action == ConsoleNavigationAction.Right ? 1 : -1);
@@ -138,8 +154,13 @@ public sealed partial class MainWindow
 
     private static bool IsInside(DependencyObject? element, DependencyObject container)
     {
-        for (DependencyObject? d = element; d != null; d = VisualTreeHelper.GetParent(d))
-            if (ReferenceEquals(d, container)) return true;
+        // FocusManager can return nonvisual elements (e.g. Hyperlink), which do not admit
+        // a VisualTreeHelper walk. Only a bounded, visual ancestry can own the input.
+        for (int depth = 0; depth < 256 && element is UIElement visual; depth++)
+        {
+            if (ReferenceEquals(visual, container)) return true;
+            element = VisualTreeHelper.GetParent(visual);
+        }
         return false;
     }
 
@@ -148,7 +169,7 @@ public sealed partial class MainWindow
     private bool RescueOverlayFocus(Popup popup)
     {
         if (RootGrid.XamlRoot is null || popup.Child is not DependencyObject child) return false;
-        if (IsInside(FocusManager.GetFocusedElement(RootGrid.XamlRoot) as DependencyObject, child)) return false;
+        if (IsInside(ConsoleFocusedElement(), child)) return false;
 
         if (FindDialog(child) is { } dialog)
         {
