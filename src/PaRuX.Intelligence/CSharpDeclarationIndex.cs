@@ -31,6 +31,7 @@ public static class CSharpDeclarationIndex
 
         var result = new List<(string, string, int)>();
         var operators = new List<OperatorDeclarationSyntax>();
+        bool operatorsOverflow = false;
         List<EnumMemberDeclarationSyntax>? enumMembers = null;
         List<ConversionOperatorDeclarationSyntax>? conversions = null;
         List<(SyntaxToken Record, SyntaxToken Parameter)>? recordParameters = null;
@@ -85,6 +86,7 @@ public static class CSharpDeclarationIndex
             {
                 // Keep the existing declaration budget/order; operators occupy only spare rows.
                 if (operators.Count < MaxDeclarations) operators.Add(op);
+                else operatorsOverflow = true;
                 continue;
             }
 
@@ -597,8 +599,46 @@ public static class CSharpDeclarationIndex
             AddConstructorLocalLocations(constructors);
         if (result.Count < MaxDeclarations && ordinaryProperties is not null)
             AddPropertyLocalLocations(ordinaryProperties);
+        if (result.Count < MaxDeclarations && !operatorsOverflow && operators.Count != 0)
+            AddQualifiedOperators();
         cancellationToken.ThrowIfCancellationRequested();
         return result;
+
+        void AddQualifiedOperators()
+        {
+            var locations = new List<(SyntaxToken Token, string Name, string Label, string Unqualified)>();
+            var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+            var unqualifiedCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (OperatorDeclarationSyntax declaration in operators)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                SyntaxToken token = declaration.OperatorToken;
+                int arity = declaration.ParameterList.Parameters.Count;
+                if (declaration.Parent is not TypeDeclarationSyntax owner || token.IsMissing
+                    || declaration.ParameterList.OpenParenToken.IsMissing || declaration.ParameterList.CloseParenToken.IsMissing
+                    || arity is not (1 or 2)) continue;
+
+                // Operand types and overload binding are deliberately not inferred.
+                string prefix = declaration.CheckedKeyword.RawKind == 0 ? "operator " : "operator checked ";
+                string suffix = "." + token.Text + (arity == 1 ? "/1" : "/2");
+                if (!TryReadPrimaryOwner(owner, MaxSignatureCharacters - prefix.Length - suffix.Length, out var type))
+                    return; // A spelling beyond the bound could conceal a normalized duplicate.
+                string name = prefix + type.Name + suffix;
+                string label = prefix + type.Label + suffix;
+                counts[name] = counts.GetValueOrDefault(name) + 1;
+                string unqualified = prefix + token.Text;
+                unqualifiedCounts[unqualified] = unqualifiedCounts.GetValueOrDefault(unqualified) + 1;
+                if (label.Length <= MaxSignatureCharacters) locations.Add((token, name, label, unqualified));
+            }
+
+            // Disambiguate shared short spellings without disturbing existing row IDs.
+            foreach (var (token, name, label, unqualified) in locations)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (result.Count == MaxDeclarations) break;
+                if (unqualifiedCounts[unqualified] > 1 && counts[name] == 1) Add(token, label, name);
+            }
+        }
 
         void AddConstructorLocalLocations(List<(TypeDeclarationSyntax Owner, SyntaxToken Identifier, int Arity)> declarations)
         {

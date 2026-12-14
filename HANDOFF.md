@@ -1,3 +1,8 @@
+## 2026-12-14 - Disambiguate shared C# operator locations in saved symbols
+
+- Saved Symbols can navigate to a shared C# operator spelling by exact owner, token, arity and checked form where syntax identifies one declaration. It keeps existing display rows and avoids ambiguous same-shape overloads without inferring operand types. The physical token line is reported even under a line directive.
+- Compiled actual Roslyn and SQLite projection tests: 21 passed versus 19 before the change. A separate exact two-process v28-to-v29 database handoff verified existing file/type/operator IDs and the manual relationship survive, only unchanged C# source is reprojected, and the next sync is a no-op. Native Windows, LSP and the 50,000-file benchmark remain NOT RUN.
+
 ## 2026-12-14 - Verify unchanged members before reporting a completed game save restore
 
 - A mixed save restore verifies previously unchanged backup members after the writes it applied. If one disappears or changes, PaRuX reports a partial outcome, leaves that file alone, and retains the verified pre-restore safety copy. It does not roll back automatically or imply a filesystem-wide atomic operation. No-op and scoped emulator restore behavior are unchanged.
