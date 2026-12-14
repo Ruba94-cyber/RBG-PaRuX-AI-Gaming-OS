@@ -1,3 +1,9 @@
+## 2026-12-14 - Retire Game Bar consent with its exact Console handoff
+
+- The optional Game Bar block cannot be armed by consent from a retired or replaced Console session or a failed settings save. The common mutation lane checks exact dispatch authority and orders automatic/explicit restoration behind an already admitted application. An open consent dialog does not delay return. Existing opt-in, permanent setting, Power and support-app rules are unchanged.
+- Actual compiled shell consent/client/return callbacks with inert settings, UI and transport: 12 passed overall, including 11 comparable versus three before the change. No real request, Windows HKCU, Playnite, WinUI or TestHost. Shell ordering is not proof of undo after an ambiguous real transport.
+- Separate current Linux .NET compile-only at exact `399689b` succeeded with zero errors and 512 warnings; no test execution or native validation.
+
 ## 2026-12-14 - Inspect a saved storyboard scene by its exact title
 
 - Normal Chat supports explicit quoted EN/IT requests to show one named scene in the exact current saved storyboard. A duplicated title reports current candidate numbers, and no title or similar title is guessed. The local summary neither opens media nor changes the board. Ordinary questions, the general Chat surface and privacy rules are unchanged.

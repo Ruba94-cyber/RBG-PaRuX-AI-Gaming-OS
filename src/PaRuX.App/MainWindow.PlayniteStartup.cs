@@ -299,8 +299,12 @@ public sealed partial class MainWindow
                     try
                     {
                         _ = RestoreConsolePowerProfileAsync();
-                        _ = RestoreConsoleGameBarBlockAsync();
-                        if (support is not null) await support.EndAsync(retryUnconfirmedEarlyStop: confirmedConsoleExit);
+                        Task gameBarRestore = RestoreConsoleGameBarBlockAsync(consoleEpoch);
+                        try
+                        {
+                            if (support is not null) await support.EndAsync(retryUnconfirmedEarlyStop: confirmedConsoleExit);
+                        }
+                        finally { await gameBarRestore.ConfigureAwait(false); }
                     }
                     finally
                     {

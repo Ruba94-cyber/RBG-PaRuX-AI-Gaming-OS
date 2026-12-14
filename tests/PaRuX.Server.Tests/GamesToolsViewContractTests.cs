@@ -160,6 +160,32 @@ public sealed class GamesToolsViewContractTests
     }
 
     [Fact]
+    public void Console_Game_Bar_restoration_and_settings_opt_out_share_the_exact_apply_dispatch_lane()
+    {
+        string gameBar = Read("src", "PaRuX.App", "MainWindow.ConsoleGameBar.cs");
+        int prompt = gameBar.IndexOf("await AskGameBarConsentAsync()", StringComparison.Ordinal);
+        int live = gameBar.IndexOf("!OwnsConsoleGameBarRequest(epoch)", prompt, StringComparison.Ordinal);
+        int save = gameBar.IndexOf("if (!SettingsStore.Current.TrySave())", live, StringComparison.Ordinal);
+        int apply = gameBar.IndexOf("ApplyGameBarBlockAsync(permanent, MayDispatch)", save, StringComparison.Ordinal);
+        Assert.True(prompt >= 0 && live > prompt && save > live && apply > save);
+        int retired = gameBar.IndexOf("Volatile.Write(ref _retiredGameBarConsoleEpoch, epoch);", StringComparison.Ordinal);
+        Assert.True(retired >= 0 &&
+            gameBar.IndexOf("RestoreGameBarAsync(includePermanent: false)", retired, StringComparison.Ordinal) > retired);
+
+        string client = Read("src", "PaRuX.App", "Services", "PlayniteClient.cs");
+        Assert.Contains("SendGameBarMutationAsync(\"/api/v1/gaming/game-bar/apply\"", client, StringComparison.Ordinal);
+        Assert.Contains("SendGameBarMutationAsync(\"/api/v1/gaming/game-bar/restore\"", client, StringComparison.Ordinal);
+        int gate = client.IndexOf("await GameBarMutationGate.WaitAsync", StringComparison.Ordinal);
+        int send = client.IndexOf("return await SendAsync<JsonElement>", gate, StringComparison.Ordinal);
+        int release = client.IndexOf("GameBarMutationGate.Release();", send, StringComparison.Ordinal);
+        Assert.True(gate >= 0 && send > gate && release > send);
+        int bootstrap = client.IndexOf("ServerBootstrap bootstrap = await", release, StringComparison.Ordinal);
+        int verify = client.IndexOf("mayDispatch?.Invoke() == false", bootstrap, StringComparison.Ordinal);
+        int dispatch = client.IndexOf("await Http.SendAsync(request", bootstrap, StringComparison.Ordinal);
+        Assert.True(bootstrap > release && verify > bootstrap && dispatch > verify);
+    }
+
+    [Fact]
     public void Console_mode_is_Playnite_Fullscreen_and_keeps_its_Game_Bar_power_and_support_app_hooks()
     {
         // Gaming-removal step 3: no native PaRuX Console/TV presenter. Console = Playnite Fullscreen (owner's theme untouched).
@@ -182,7 +208,11 @@ public sealed class GamesToolsViewContractTests
         // The Console-owned watcher restores power and Game Bar and awaits the support
         // session's ordered cleanup (only dispatched starts require a matching stop).
         Assert.Contains("RestoreConsolePowerProfileAsync();", start, StringComparison.Ordinal);
-        Assert.Contains("RestoreConsoleGameBarBlockAsync();", start, StringComparison.Ordinal);
+        Assert.Contains("RestoreConsoleGameBarBlockAsync(consoleEpoch);", start, StringComparison.Ordinal);
+        int restore = start.IndexOf("Task gameBarRestore = RestoreConsoleGameBarBlockAsync(consoleEpoch);", StringComparison.Ordinal);
+        int waitRestore = start.IndexOf("await gameBarRestore.ConfigureAwait(false);", restore, StringComparison.Ordinal);
+        int retireHandoff = start.IndexOf("_playniteConsoleHandoffActive = false;", restore, StringComparison.Ordinal);
+        Assert.True(restore >= 0 && waitRestore > restore && retireHandoff > waitRestore);
         Assert.Contains("await support.EndAsync(retryUnconfirmedEarlyStop: confirmedConsoleExit)", start, StringComparison.Ordinal);
 
         // Reachable from the Games tools page, the Gaming-tab footer button, the command palette, sign-in start and the pad.

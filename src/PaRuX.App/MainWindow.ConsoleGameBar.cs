@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml.Controls;
 using PaRuX.Services;
@@ -13,34 +14,76 @@ namespace PaRuX;
 /// </summary>
 public sealed partial class MainWindow
 {
+    private readonly object _gameBarConsoleGate = new();
+    private long _retiredGameBarConsoleEpoch;
+
+    private bool OwnsConsoleGameBarRequest(long epoch) =>
+        !App.IsShuttingDown && _playniteConsoleHandoffActive && epoch != 0 &&
+        Volatile.Read(ref _playniteConsoleEpoch) == epoch && Volatile.Read(ref _retiredGameBarConsoleEpoch) != epoch;
+
     internal async Task ApplyConsoleGameBarBlockAsync()
     {
         try
         {
-            var data = SettingsStore.Current.Data;
-            if (!data.BlockXboxGameBar || App.IsShuttingDown) return;
-            if (!data.GameBarBlockConsentAsked && !await AskGameBarConsentAsync()) return;
-            var result = await PlayniteClient.Current.ApplyGameBarBlockAsync(SettingsStore.Current.Data.GameBarBlockPermanent);
+            long epoch = Volatile.Read(ref _playniteConsoleEpoch);
+            var reviewed = SettingsStore.Current.Data;
+            if (!reviewed.BlockXboxGameBar || !OwnsConsoleGameBarRequest(epoch)) return;
+            if (!reviewed.GameBarBlockConsentAsked)
+            {
+                bool reviewedPermanent = reviewed.GameBarBlockPermanent;
+                bool? allow = await AskGameBarConsentAsync();
+                lock (_gameBarConsoleGate)
+                {
+                    if (allow is null || !OwnsConsoleGameBarRequest(epoch) ||
+                        !ReferenceEquals(reviewed, SettingsStore.Current.Data) ||
+                        reviewed.GameBarBlockConsentAsked || !reviewed.BlockXboxGameBar ||
+                        reviewed.GameBarBlockPermanent != reviewedPermanent)
+                        return;
+                    reviewed.GameBarBlockConsentAsked = true;
+                    reviewed.BlockXboxGameBar = allow.Value;
+                    if (!SettingsStore.Current.TrySave())
+                    {
+                        reviewed.GameBarBlockConsentAsked = false;
+                        reviewed.BlockXboxGameBar = true;
+                        return;
+                    }
+                    if (!allow.Value) return;
+                }
+            }
+
+            bool permanent = reviewed.GameBarBlockPermanent;
+            bool MayDispatch() => OwnsConsoleGameBarRequest(epoch) &&
+                ReferenceEquals(reviewed, SettingsStore.Current.Data) &&
+                reviewed.BlockXboxGameBar && reviewed.GameBarBlockConsentAsked &&
+                reviewed.GameBarBlockPermanent == permanent;
+            if (!MayDispatch()) return;
+            var result = await PlayniteClient.Current.ApplyGameBarBlockAsync(permanent, MayDispatch);
             Log.Write("Xbox Game Bar block: " + (result.Succeeded ? "applied" : "not applied (" + result.Error + ")"));
         }
         catch (Exception ex) { Log.Write("Xbox Game Bar block apply failed: " + ex.GetType().Name); }
     }
 
-    internal async Task RestoreConsoleGameBarBlockAsync()
+    private async Task RestoreConsoleGameBarBlockAsync(long epoch)
     {
+        lock (_gameBarConsoleGate)
+        {
+            if (Volatile.Read(ref _playniteConsoleEpoch) != epoch || _retiredGameBarConsoleEpoch == epoch) return;
+            Volatile.Write(ref _retiredGameBarConsoleEpoch, epoch);
+        }
+
         try
         {
-            // A permanent block stays (the Core keeps it unless includePermanent). Restore is harmless when nothing is applied.
+            // The common mutation lane waits for an already admitted apply, but
+            // an open consent dialog has not entered that lane and cannot delay restore.
             var result = await PlayniteClient.Current.RestoreGameBarAsync(includePermanent: false);
             if (!result.Succeeded) Log.Write("Xbox Game Bar restore failed: " + result.Error);
         }
         catch (Exception ex) { Log.Write("Xbox Game Bar restore failed: " + ex.GetType().Name); }
     }
 
-    /// <summary>Shows the one-time explanation. "Not now" turns the option off; nothing in Windows is touched either way until Allow.</summary>
-    private async Task<bool> AskGameBarConsentAsync()
+    private async Task<bool?> AskGameBarConsentAsync()
     {
-        if (RootGrid.XamlRoot is null) return false;
+        if (RootGrid.XamlRoot is null) return null;
         var dialog = new ContentDialog
         {
             XamlRoot = RootGrid.XamlRoot,
@@ -52,11 +95,6 @@ public sealed partial class MainWindow
             CloseButtonText = ConsoleText("Not now", "Non ora"),
             DefaultButton = ContentDialogButton.Primary,
         };
-        bool allow = await dialog.ShowAsync() == ContentDialogResult.Primary;
-        var data = SettingsStore.Current.Data;
-        data.GameBarBlockConsentAsked = true;
-        data.BlockXboxGameBar = allow;
-        SettingsStore.Current.Save();
-        return allow;
+        return await dialog.ShowAsync() == ContentDialogResult.Primary;
     }
 }

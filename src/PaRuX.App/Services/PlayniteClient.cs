@@ -20,6 +20,7 @@ namespace PaRuX.Services
         public static PlayniteClient Current { get; } = new PlayniteClient();
         private const string Root = "/api/v1/gaming/playnite";
         private static readonly HttpClient Http = PaRuXServerController.CreateControlPlaneClient(TimeSpan.FromSeconds(40));
+        private static readonly SemaphoreSlim GameBarMutationGate = new(1, 1);
         private static readonly JsonSerializerOptions JsonOptions = new JsonSerializerOptions(JsonSerializerDefaults.Web);
 
         private PlayniteClient() { }
@@ -162,14 +163,29 @@ namespace PaRuX.Services
         public Task<GamingCallResult<JsonElement>> GetGameBarAsync(CancellationToken ct = default) =>
             SendAsync<JsonElement>(HttpMethod.Get, "/api/v1/gaming/game-bar", null, ct);
 
-        public Task<GamingCallResult<JsonElement>> ApplyGameBarBlockAsync(bool permanent, CancellationToken ct = default) =>
-            SendAsync<JsonElement>(HttpMethod.Post, "/api/v1/gaming/game-bar/apply", new { allowGameBarChange = true, permanent }, ct);
+        internal Task<GamingCallResult<JsonElement>> ApplyGameBarBlockAsync(bool permanent, Func<bool> mayDispatch,
+            CancellationToken ct = default) =>
+            SendGameBarMutationAsync("/api/v1/gaming/game-bar/apply", new { allowGameBarChange = true, permanent }, ct, mayDispatch);
 
         public Task<GamingCallResult<JsonElement>> RestoreGameBarAsync(bool includePermanent = false, CancellationToken ct = default) =>
-            SendAsync<JsonElement>(HttpMethod.Post, "/api/v1/gaming/game-bar/restore", new { includePermanent }, ct);
+            SendGameBarMutationAsync("/api/v1/gaming/game-bar/restore", new { includePermanent }, ct);
+
+        private static async Task<GamingCallResult<JsonElement>> SendGameBarMutationAsync(string path, object body,
+            CancellationToken ct, Func<bool>? mayDispatch = null)
+        {
+            await GameBarMutationGate.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                if (mayDispatch?.Invoke() == false)
+                    return GamingCallResult<JsonElement>.Fail("The Console Game Bar request is no longer current.");
+                return await SendAsync<JsonElement>(HttpMethod.Post, path, body, ct, mayDispatch: mayDispatch)
+                    .ConfigureAwait(false);
+            }
+            finally { GameBarMutationGate.Release(); }
+        }
 
         private static async Task<GamingCallResult<T>> SendAsync<T>(HttpMethod method, string path, object? body,
-            CancellationToken ct, HttpStatusCode? expectedSuccess = null)
+            CancellationToken ct, HttpStatusCode? expectedSuccess = null, Func<bool>? mayDispatch = null)
         {
             try
             {
@@ -177,6 +193,8 @@ namespace PaRuX.Services
                 using var request = new HttpRequestMessage(method, bootstrap.Endpoint.TrimEnd('/') + path);
                 request.Headers.Add("X-PaRuX-Token", bootstrap.Token);
                 if (body != null) request.Content = JsonContent.Create(body, options: JsonOptions);
+                if (mayDispatch?.Invoke() == false)
+                    return GamingCallResult<T>.Fail("The Console Game Bar request is no longer current.");
                 using HttpResponseMessage response = await Http.SendAsync(request, ct).ConfigureAwait(false);
                 if (expectedSuccess is { } expected && response.IsSuccessStatusCode && response.StatusCode != expected)
                     return GamingCallResult<T>.Fail("The gaming service did not return the expected confirmation.");
