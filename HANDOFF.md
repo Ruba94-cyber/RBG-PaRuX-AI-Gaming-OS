@@ -1,3 +1,8 @@
+## 2026-12-14 — 69-class managed regression checkpoint
+
+- Exact public source `176a31be928a0ae4534491c6475ef083c5638f49` compiled on Linux in one capped managed run with 0 errors and 508 warnings. The direct runner passed all 1,844 test cases across 69 allowlisted compiled classes without skips. The expanded selection includes earlier audit projection and retired idle-media observations.
+- The named runtime, WinUI and hardware acceptance remain separate and NOT RUN here. This is not full-suite coverage, a performance measurement, or release approval; later source changes have their own focused evidence in this handoff.
+
 ## 2026-12-14 — Precision wheel input in Chat mesh previews
 
 - STL and GLB wheel zoom now follows the full vertical delta while preserving the existing pointer anchor and zoom limits. Horizontal, zero and clamped no-change events do not prevent the surrounding view from scrolling. Neither mesh bytes nor export behavior changes. The delta/axis convention follows [Windows App SDK](https://learn.microsoft.com/en-us/windows/windows-app-sdk/api/winrt/microsoft.ui.input.pointerpointproperties.mousewheeldelta?view=windows-app-sdk-1.8).
