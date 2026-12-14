@@ -23,6 +23,8 @@ public sealed class ChatReplyStreamReader(TextReader source)
     private int? _reportedCacheCount;
     private int? _observedTimingCache;
     private bool _timingCacheConflict;
+    private bool _timingPromptConflict;
+    private bool _timingCompletionConflict;
     private bool _timingPromptWithoutCache;
     private bool _hasExplicitCache;
     private bool _reportedCacheConflict;
@@ -40,12 +42,14 @@ public sealed class ChatReplyStreamReader(TextReader source)
                 // A timing-derived prompt needs a coherent prefix. A positive
                 // cache reported on another frame cannot certify the assumed zero
                 // prefix, and a cache without a prompt does not certify its subset.
-                bool promptUnconfirmed = _reportedCacheConflict || (_timingPromptWithoutCache && _observedTimingCache > 0);
-                if (!promptUnconfirmed && _pendingUsage.PromptTokens is not null) return _pendingUsage;
+                bool promptUnconfirmed = _timingPromptConflict || _reportedCacheConflict
+                    || (_timingPromptWithoutCache && _observedTimingCache > 0);
                 var remaining = _pendingUsage with
                 {
                     PromptTokens = promptUnconfirmed ? null : _pendingUsage.PromptTokens,
-                    CachedPromptTokens = null
+                    CompletionTokens = _timingCompletionConflict ? null : _pendingUsage.CompletionTokens,
+                    CachedPromptTokens = promptUnconfirmed || _pendingUsage.PromptTokens is null
+                        ? null : _pendingUsage.CachedPromptTokens
                 };
                 return remaining.HasAnyData ? remaining : null;
             }
@@ -106,6 +110,8 @@ public sealed class ChatReplyStreamReader(TextReader source)
         _reportedCacheCount = null;
         _observedTimingCache = null;
         _timingCacheConflict = false;
+        _timingPromptConflict = false;
+        _timingCompletionConflict = false;
         _timingPromptWithoutCache = false;
         _hasExplicitCache = false;
         _reportedCacheConflict = false;
@@ -151,7 +157,17 @@ public sealed class ChatReplyStreamReader(TextReader source)
             }
             else _reportedCacheCount = cache;
         }
-        if (usage != null) _pendingUsage = ChatTokenUsageParser.Merge(_pendingUsage, usage);
+        if (usage != null)
+        {
+            // A completed timing-only reply needs one coherent observation per direction.
+            // Repeated counts may agree; conflicting totals do not become exact by arriving last.
+            if (!_reportedUsage.HasCounts)
+            {
+                _timingPromptConflict |= Conflicts(_pendingUsage?.PromptTokens, usage.PromptTokens);
+                _timingCompletionConflict |= Conflicts(_pendingUsage?.CompletionTokens, usage.CompletionTokens);
+            }
+            _pendingUsage = ChatTokenUsageParser.Merge(_pendingUsage, usage);
+        }
         else if (reported.Prompt.HasValue || reported.Completion.HasValue)
             _pendingUsage ??= new ChatTokenUsage();
     }

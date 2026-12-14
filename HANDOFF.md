@@ -1,3 +1,9 @@
+## 2026-12-14 — Withhold disputed timing-only Chat token counts
+
+- BIC-11: Desktop Chat stream completion never treats contradictory timing-only counts as exact. Conflicts are direction-scoped; an input conflict also retires its dependent cache count. The other exact count, visible text, rates, explicit authoritative usage and existing route-local resets are unchanged. Direct xUnit of the production reader passed 50/50 versus 47/50 with expanded fixtures on exact parent; existing exact parent subset was 44/44. Independent review approved the scoped change. No live Core, provider, or native WinUI.
+
+- Exact combined managed regression on the integration parent: 216 passed, 0 failed, 0 skipped across selected Chat stream reader, finding/hunk review and active-plan contracts. No live provider or WinUI.
+
 ## 2026-12-14 — Keep Android Regenerate on its exact visible chat and paired route
 
 - Regenerate checks the finished reply, adjacent prompt, visible visit, privacy lane, pending turn and paired credentials at the actual cold streaming enqueue. The reviewed call is constructed on IO and its local enqueue handoff is serialized with the existing paired credential guard on the collecting dispatcher. Retirement or cancellation before handoff restores only the exact pending unsent turn; an already-admitted call is not represented as unsent. Ordinary Send and stripping of private history/skill/project identifiers are unchanged. This does not recall a preflight metadata request or retract data already enqueued.

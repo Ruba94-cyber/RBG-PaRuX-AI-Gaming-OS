@@ -199,6 +199,46 @@ public sealed class ChatReplyStreamReaderTests
         Assert.Null(usage.CachedPromptTokens);
     }
 
+    [Theory]
+    [InlineData(10, 4, 12, null)]
+    [InlineData(11, 3, null, 3)]
+    [InlineData(11, 4, null, null)]
+    [InlineData(10, 3, 12, 3)]
+    public async Task Timing_only_counts_require_per_direction_agreement(
+        int secondPrompt, int secondCompletion, int? expectedPrompt, int? expectedCompletion)
+    {
+        const string first = """{"timings":{"prompt_n":10,"cache_n":2,"predicted_n":3}}""";
+        string second = $$$"""{"timings":{"prompt_n":{{{secondPrompt}}},"cache_n":2,"predicted_n":{{{secondCompletion}}},"predicted_per_second":4.5}}""";
+        const string rateOnly = """{"timings":{"predicted_per_second":5}}""";
+        foreach (var usage in new[]
+        {
+            await ReadCompletedTimingsAsync(first, second, rateOnly),
+            await ReadCompletedTimingsAsync(second, first, rateOnly),
+            await ReadCompletedTimingsAsync(first, second, first, rateOnly)
+        })
+        {
+            Assert.Equal(expectedPrompt, usage.PromptTokens);
+            Assert.Equal(expectedCompletion, usage.CompletionTokens);
+            Assert.Equal(expectedPrompt.HasValue ? (int?)2 : null, usage.CachedPromptTokens);
+            Assert.Equal(5, usage.CompletionTokensPerSecond);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Explicit_usage_or_new_route_is_independent_of_previous_timing_count_conflicts(bool newRoute)
+    {
+        const string first = """{"timings":{"prompt_n":9,"predicted_n":5}}""";
+        const string conflicting = """{"timings":{"prompt_n":10,"predicted_n":4}}""";
+        const string route = """{"parux_event":"engine_fallback"}""";
+        const string measured = """{"timings":{"prompt_n":10,"cache_n":2,"predicted_n":3}}""";
+        var usage = newRoute
+            ? await ReadCompletedTimingsAsync(first, conflicting, route, measured)
+            : await ReadCompletedTimingsAsync(first, conflicting, Usage);
+        Assert.Equal(15, usage.TotalTokens);
+    }
+
     private static async Task<ChatTokenUsage> ReadCompletedTimingsAsync(params string[] payloads)
     {
         const string visibleText = """{"choices":[{"delta":{"content":"Keep the answer."}}]}""";
