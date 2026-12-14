@@ -1,3 +1,8 @@
+## 2026-12-14 - Reject unusable local E5 embedding output
+
+- BIC-08: the local E5 probe no longer reports a usable dimension for zero or nonfinite vectors. Single and batch embedding leave those rows unavailable so existing keyword fallback can apply. Double-precision pooling and normalization retain tiny and large finite vectors, with the same token mask and row ordering.
+- Real Linux ONNX Runtime with an authored constant fixture: 20 passed versus 12 of 20 on the exact source baseline. The probe, single and batch paths were exercised; no publisher weights were fetched or verified. Native Windows and real RAG/Office acceptance remain NOT RUN.
+
 ## 2026-12-14 - Preserve exact reviewed storyboard text
 
 - BIC-13: the bounded character and storyboard text validator rejects lone UTF-16 surrogates instead of accepting text that JSON would silently replace. Valid Unicode pairs and intentionally entered replacement characters are preserved. No existing records, renderer or routing authority changed.

@@ -306,16 +306,31 @@ public sealed class MultilingualE5EmbeddingProvider : IRetrievalEmbeddingProvide
             if (_inputNames.Contains("token_type_ids")) inputs.Add(NamedOnnxValue.CreateFromTensor("token_type_ids", types));
             using IDisposableReadOnlyCollection<DisposableNamedOnnxValue> run = _session!.Run(inputs);
             Tensor<float> hidden = run.First().AsTensor<float>();
+            Span<double> pooled = stackalloc double[Dimensions];
             for (int b = 0; b < batch; b++)
             {
-                var pooled = new float[Dimensions]; int real = ids[b].Length;
-                for (int t = 0; t < real; t++)
-                    for (int d = 0; d < Dimensions; d++) pooled[d] += hidden[b, t, d];
-                double sum = 0;
-                for (int d = 0; d < Dimensions; d++) { pooled[d] /= real; sum += (double)pooled[d] * pooled[d]; }
-                float norm = (float)Math.Sqrt(sum);
-                if (norm > 1e-12f) for (int d = 0; d < Dimensions; d++) pooled[d] /= norm;
-                output[b] = pooled;
+                pooled.Clear();
+                int real = ids[b].Length;
+                bool finite = true;
+                for (int t = 0; t < real && finite; t++)
+                    for (int d = 0; d < Dimensions; d++)
+                    {
+                        float value = hidden[b, t, d];
+                        if (!float.IsFinite(value)) { finite = false; break; }
+                        pooled[d] += value;
+                    }
+                if (!finite) continue;
+
+                // Dividing by the unmasked token count cancels out in L2 normalization.
+                // Keep both the sum and norm in double: finite float activations can
+                // overflow a float sum or be too small to normalize with a fixed cutoff.
+                double squaredNorm = 0;
+                foreach (double value in pooled) squaredNorm += value * value;
+                if (squaredNorm <= 0 || !double.IsFinite(squaredNorm)) continue;
+                double norm = Math.Sqrt(squaredNorm);
+                var embedding = new float[Dimensions];
+                for (int d = 0; d < Dimensions; d++) embedding[d] = (float)(pooled[d] / norm);
+                output[b] = embedding;
             }
             return output;
         }
