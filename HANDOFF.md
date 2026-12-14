@@ -1,3 +1,8 @@
+## 2026-12-14 - Verify unchanged members before reporting a completed game save restore
+
+- A mixed save restore verifies previously unchanged backup members after the writes it applied. If one disappears or changes, PaRuX reports a partial outcome, leaves that file alone, and retains the verified pre-restore safety copy. It does not roll back automatically or imply a filesystem-wide atomic operation. No-op and scoped emulator restore behavior are unchanged.
+- Compiled actual local backup and restore, including synthetic ZIPs, staged writes, hash checks and safety copies: 52 passed versus 50 before the change. Real user saves, game, Playnite, native Windows and TestHost remain NOT RUN.
+
 ## 2026-12-14 - Resume current guided media setup status after reopening Create
 
 - Reopening Create no longer waits for a retired catalogue check or local folder picker to return before presenting the current setup status. Old operations cannot clear new controls, repaint old progress, initiate a follow-up read from their retired visit, or import a late folder selection. Existing setup permission and same-visit treatment remain unchanged; reopening does not start downloads.

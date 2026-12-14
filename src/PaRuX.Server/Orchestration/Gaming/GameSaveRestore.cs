@@ -564,6 +564,23 @@ public sealed partial class GameSaveBackupService
                     if (!string.Equals(restoredDigest, item.Sha256, StringComparison.OrdinalIgnoreCase))
                         return Stopped("A restored file failed its post-restore SHA-256 check.");
                 }
+                // Files reviewed as unchanged were intentionally not written. Their earlier
+                // digest does not prove they still match after the other files were restored.
+                foreach (Item item in manifest.Items.Where(i => !changed.ContainsKey(i.Name)))
+                {
+                    RequireRestoreIdle();
+                    if (!TryResolveInside(target, item.Name, out string dest) ||
+                        FirstLinkBelow(target, dest) is not null ||
+                        GetScopedDestinationLength(target, dest) != item.Bytes)
+                        return Stopped("A save previously marked unchanged no longer matches the backup.");
+                    string currentDigest;
+                    await using (var current = OpenScopedRegularFile(dest))
+                        currentDigest = await HashBoundedExactAsync(current, item.Bytes,
+                            item.Bytes, RequireRestoreIdle, linked.Token);
+                    RequireRestoreIdle();
+                    if (!currentDigest.Equals(item.Sha256, StringComparison.OrdinalIgnoreCase))
+                        return Stopped("A save previously marked unchanged no longer matches the backup.");
+                }
                 return new(id, true, written + " file(s) restored and verified.", written, preId);
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested)

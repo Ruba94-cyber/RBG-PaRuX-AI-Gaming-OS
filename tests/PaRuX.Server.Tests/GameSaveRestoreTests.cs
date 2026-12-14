@@ -96,6 +96,48 @@ public sealed class GameSaveRestoreTests : IDisposable
         Assert.Equal("progress-after-backup", await File.ReadAllTextAsync(Path.Combine(other, "settings.ini")));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_unchanged_member_that_diverges_during_apply_prevents_verified_success(bool remove)
+    {
+        var service = Make();
+        var backup = await BackupOfSampleAsync(service);
+        string changed = Path.Combine(_source, "settings.ini");
+        string unchanged = Path.Combine(_source, "slot1", "profile.dat");
+        await File.WriteAllTextAsync(changed, "progress");
+        var plan = await service.PlanRestoreAsync(backup.Id, _source, default);
+        Assert.True(plan.Ok);
+        Assert.Equal("unchanged", plan.Items.Single(i => i.Name == "slot1/profile.dat").Action);
+
+        bool diverged = false;
+        bool ObserveIdle()
+        {
+            if (!diverged && File.ReadAllText(changed) == "saves=true")
+            {
+                diverged = true;
+                if (remove) File.Delete(unchanged);
+                else File.WriteAllText(unchanged, "modified-profile");
+            }
+            return false;
+        }
+
+        var result = await service.ApplyReviewedRestoreAsync(backup.Id,
+            new GameSaveRestoreRequest(_source, true) { ReviewedFingerprint = plan.ReviewedFingerprint },
+            default, ObserveIdle);
+
+        Assert.True(diverged);
+        Assert.False(result.Success);
+        Assert.Equal(1, result.FilesWritten);
+        Assert.Contains("marked unchanged", result.Message);
+        Assert.Contains("No automatic rollback", result.Message);
+        Assert.NotNull(result.PreRestoreBackupId);
+        Assert.True((await service.VerifyAsync(result.PreRestoreBackupId, default)).Valid);
+        Assert.Equal("saves=true", File.ReadAllText(changed));
+        if (remove) Assert.False(File.Exists(unchanged));
+        else Assert.Equal("modified-profile", File.ReadAllText(unchanged));
+    }
+
     [Fact]
     public async Task Restore_into_empty_target_needs_no_pre_restore_backup()
     {
