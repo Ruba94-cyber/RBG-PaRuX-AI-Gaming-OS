@@ -299,6 +299,33 @@ class EvaluateGamingFpsTests(unittest.TestCase):
                 path.write_text(json.dumps(original | change), encoding="utf-8")
                 self.assert_invalid(expected)
 
+    def assert_reused_run_rejected(self, second_pair):
+        first = self.root / self.data["pairs"][0]["baseline"]["path"]
+        repeated = self.data["pairs"][second_pair]["parux"]
+        original = self.root / repeated["path"]
+        self.assertNotEqual(first.read_bytes(), original.read_bytes())
+        code, result = self.invoke()
+        self.assertEqual((0, "PASS"), (code, result["status"]))
+
+        nested = self.root / "independent-location"
+        nested.mkdir()
+        replacement = nested / first.parent.name
+        original.parent.rename(replacement)
+        receipt_path = replacement / "receipt.json"
+        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+        receipt["outputFolder"] = replacement.name
+        receipt_path.write_text(json.dumps(receipt), encoding="utf-8")
+        repeated["path"] = (replacement / "capture.csv").relative_to(self.root).as_posix()
+        self.assert_invalid("reused PresentMon capture run ID")
+
+    def test_distinct_nested_paths_cannot_repeat_an_original_run_in_one_pair(self):
+        self.bind_receipts()
+        self.assert_reused_run_rejected(0)
+
+    def test_distinct_nested_paths_cannot_repeat_an_original_run_across_attempts(self):
+        self.declare_attempts()
+        self.assert_reused_run_rejected(4)
+
     def test_exact_fps_counts_all_presents_and_ignores_first_interval(self):
         role = self.data["pairs"][0]["baseline"]
         self.capture(role, duration=32, first="4000")

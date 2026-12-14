@@ -1,3 +1,8 @@
+## 2026-12-14 - Reject reused PresentMon run identity in offline FPS evidence
+
+- Receipt-bound FPS v2/v3 comparisons refuse an original PresentMon run ID reused by any role, pair or attempt, including distinct nested folders and different CSV bytes. v1 diagnostics and independent runs are unchanged. This check is not proof of capture authenticity.
+- Offline evaluator tests using only synthetic CSV and JSON: 37 passed versus 35 before the change. Both reused-ID fixtures previously returned PASS. Native PresentMon, physical FPS and gaming regression remain NOT RUN; no capture or traffic was collected.
+
 ## 2026-12-14 - Use accepted owned return receipts across manual Playnite surfaces
 
 - Manual launcher and Settings discard speculative preflight counters when authorizing return. Only the exact accepted owned launch arms a matching Core watch; Settings Console Test may force return only on a newly started accepted Fullscreen. Target, page retirement and switch admission stay unchanged.

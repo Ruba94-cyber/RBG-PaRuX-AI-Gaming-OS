@@ -33,7 +33,8 @@ Version 3 adds an owner-declared ordered attempts list. It records uncaptured
 pairs and requires alternating run order, without attesting to actual order.
 
 Paths are manifest-relative regular .csv files, not aliases; hashes and file identities cannot
-repeat. Optional swap_chain is per capture, because addresses are not stable across processes.
+repeat. Receipt-bound comparisons also require distinct original capture run IDs.
+Optional swap_chain is per capture, because addresses are not stable across processes.
 Use the official PresentMon console's --v1_metrics output with a single target process and
 without --exclude_dropped. Capture matching timed benchmark windows after the same warm-up;
 baseline means PaRuX absent, parux means PaRuX in the intended Gaming Mode configuration.
@@ -242,7 +243,7 @@ def match_receipt(path, capture_digest, capture_size, process_id, expected_tool,
     return hashlib.sha256(data).hexdigest()
 
 
-def identify_capture(root, capture, used_paths, used_hashes, used_files, receipt_context):
+def identify_capture(root, capture, used_paths, used_hashes, used_files, used_run_ids, receipt_context):
     fields(capture, {"path", "sha256", "context"}, {"swap_chain"})
     context = capture["context"]
     fields(context, CONTEXT_KEYS)
@@ -269,6 +270,12 @@ def identify_capture(root, capture, used_paths, used_hashes, used_files, receipt
     result = {"path": capture["path"], "sha256": digest, **metrics}
     if receipt_context is not None:
         result["receipt_sha256"] = match_receipt(path, digest, len(data), metrics["process_id"], *receipt_context)
+        # The native helper creates exactly one capture and receipt for a run
+        # GUID. Different relative locations or CSV digests do not make a
+        # repeated, receipt-bound run an independent measurement.
+        run_id = path.parent.name
+        require(run_id not in used_run_ids, "reused PresentMon capture run ID")
+        used_run_ids.add(run_id)
         requested_ms = 1000 * receipt_context[1]
         require(abs(metrics["duration_ms"] - requested_ms) <= requested_ms * MAX_DURATION_RELATIVE_DELTA,
                 "measured capture window differs from requested duration by more than 5%")
@@ -352,7 +359,7 @@ def evaluate_exact(manifest, *, expected_source_commit=None, expected_artifact_s
                            "scope": "owner-declared order and attempts; omitted attempts cannot be detected"}
     else:
         require(5 <= len(records) <= 20, "expected 5–20 matched pairs")
-    used_ids, used_paths, used_hashes, used_files = set(), set(), set(), set()
+    used_ids, used_paths, used_hashes, used_files, used_run_ids = set(), set(), set(), set(), set()
     context = None
     results = []
     for pair in records:
@@ -365,7 +372,8 @@ def evaluate_exact(manifest, *, expected_source_commit=None, expected_artifact_s
         try:
             for role in ("baseline", "parux"):
                 capture = pair[role]
-                metrics = identify_capture(source.parent, capture, used_paths, used_hashes, used_files, receipt_context)
+                metrics = identify_capture(source.parent, capture, used_paths, used_hashes, used_files,
+                                           used_run_ids, receipt_context)
                 if context is None:
                     context = capture["context"]
                 require(capture["context"] == context, "declared capture context does not match the experiment")
