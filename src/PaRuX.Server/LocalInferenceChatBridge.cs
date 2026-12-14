@@ -178,7 +178,9 @@ public sealed class LocalInferenceChatBridge
                     await _engines.ReportServingSuccessAsync(selection, CancellationToken.None).ConfigureAwait(false);
                     cancellationToken.ThrowIfCancellationRequested();
                     if (selection.Engine.Descriptor.Id is (LocalInferenceEngineRegistry.WindowsMlGenAiId or LocalInferenceEngineRegistry.ExLlamaV3Id)
-                        && chunk.OwnedUsage is { } usage)
+                        && chunk.OwnedUsage is { } usage
+                        // A terminal zero can describe an empty reply, not output already relayed to Chat.
+                        && (usage.Completion > 0 || usage.Completion == 0 && !emittedModelDelta))
                     {
                         // A failed wire write may already have exposed a partial usage frame.
                         // Never let a baseline fallback follow that response.

@@ -1,3 +1,8 @@
+## 2026-12-14 — Coherent managed Chat completion usage
+
+- The managed Chat streaming bridge suppresses a terminal zero exact completion count from WinML or ExLlama when that same response already emitted text or reasoning. The reply and terminal marker are unchanged. Valid positive usage and genuine empty-zero replies still retain exact counts; missing counts are not estimated.
+- Linux: 20/20 focused production streaming bridge cases with an inert engine and actual response-stream output versus 17/20 on the baseline. Real runtime, live MCP/provider measurements and Windows acceptance: NOT RUN.
+
 ## 2026-12-14 — Focused regression assertion corrections
 
 - The typed comic review test now checks the full local command guard and its early return, rather than assuming the append command is its last clause. The STL dashed-guide test uses a direct collection assertion for the same pixel-gap check, resolving its new xUnit2012 warning without reducing coverage. No application code changed.

@@ -75,6 +75,11 @@ public sealed class LocalInferenceChatBridgeTests
     [InlineData("wrong-engine", false)]
     [InlineData("exl3-exact", true)]
     [InlineData("exl3-legacy", false)]
+    [InlineData("owned-zero-text", false)]
+    [InlineData("owned-zero-reasoning", false)]
+    [InlineData("owned-zero-empty", true)]
+    [InlineData("exl3-zero-text", false)]
+    [InlineData("exl3-zero-empty", true)]
     [InlineData("cancelled", false)]
     public async Task Managed_bridge_only_emits_exact_owned_worker_usage_before_done(string mode, bool emitsUsage)
     {
@@ -83,7 +88,7 @@ public sealed class LocalInferenceChatBridgeTests
         string engineId = mode switch
         {
             "wrong-engine" => "unrelated-fixture",
-            "exl3-exact" or "exl3-legacy" => LocalInferenceEngineRegistry.ExLlamaV3Id,
+            "exl3-exact" or "exl3-legacy" or "exl3-zero-text" or "exl3-zero-empty" => LocalInferenceEngineRegistry.ExLlamaV3Id,
             _ => LocalInferenceEngineRegistry.WindowsMlGenAiId
         };
         var engine = new FixtureEngine(engineId, variant.StableKey, mode, cancellation);
@@ -112,7 +117,10 @@ public sealed class LocalInferenceChatBridgeTests
 
         string[] frames = Encoding.UTF8.GetString(body.ToArray()).Split("\n\n", StringSplitOptions.RemoveEmptyEntries);
         Assert.StartsWith("data: ", frames[0]);
-        Assert.Contains("fixture text", frames[0]);
+        bool emptyReply = mode.EndsWith("-empty", StringComparison.Ordinal);
+        if (!emptyReply)
+            Assert.Contains(mode == "owned-zero-reasoning" ? "fixture reasoning" : "fixture text", frames[0]);
+        if (mode == "owned-zero-reasoning") Assert.Contains("reasoning_content", frames[0]);
         if (mode == "cancelled")
         {
             Assert.Single(frames);
@@ -121,13 +129,13 @@ public sealed class LocalInferenceChatBridgeTests
         Assert.Equal("data: [DONE]", frames[^1]);
         if (emitsUsage)
         {
-            Assert.Equal(3, frames.Length);
-            using JsonDocument usageFrame = JsonDocument.Parse(frames[1]["data: ".Length..]);
+            Assert.Equal(emptyReply ? 2 : 3, frames.Length);
+            using JsonDocument usageFrame = JsonDocument.Parse(frames[^2]["data: ".Length..]);
             Assert.Empty(usageFrame.RootElement.GetProperty("choices").EnumerateArray());
             JsonElement usage = usageFrame.RootElement.GetProperty("usage");
             Assert.Equal(41, usage.GetProperty("prompt_tokens").GetInt32());
-            Assert.Equal(3, usage.GetProperty("completion_tokens").GetInt32());
-            Assert.Equal(44, usage.GetProperty("total_tokens").GetInt64());
+            Assert.Equal(emptyReply ? 0 : 3, usage.GetProperty("completion_tokens").GetInt32());
+            Assert.Equal(emptyReply ? 41 : 44, usage.GetProperty("total_tokens").GetInt64());
         }
         else
         {
@@ -153,12 +161,16 @@ public sealed class LocalInferenceChatBridgeTests
             [EnumeratorCancellation] CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            yield return new LocalInferenceChunk("fixture text", null, Completed: false);
+            if (!mode.EndsWith("-empty", StringComparison.Ordinal))
+                yield return mode == "owned-zero-reasoning"
+                    ? new LocalInferenceChunk(null, "fixture reasoning", Completed: false)
+                    : new LocalInferenceChunk("fixture text", null, Completed: false);
             await Task.Yield();
             string fields = mode switch
             {
                 "missing" => "",
                 "duplicate" => ""","promptTokens":40,"promptTokens":41,"generatedTokens":3""",
+                "owned-zero-text" or "owned-zero-empty" or "owned-zero-reasoning" => ""","promptTokens":41,"generatedTokens":0""",
                 _ => ""","promptTokens":41,"generatedTokens":3"""
             };
             var evt = WindowsMlGenAiProtocol.ParseWorkerEvent(
@@ -166,8 +178,14 @@ public sealed class LocalInferenceChatBridgeTests
                 allowOptionalCompletionUsage: true);
             OwnedChatTokenUsage? usage = mode.StartsWith("exl3-", StringComparison.Ordinal)
                 ? ExLlamaV3LocalInferenceEngine.ParseWorkerEvent(
-                    "{\"apiVersion\":2,\"id\":\"fixture\",\"type\":\"done\",\"promptTokens\":41,\"generatedTokens\":3"
-                    + (mode == "exl3-exact" ? ""","completionUsage":{"promptTokens":41,"completionTokens":3}""" : "")
+                    "{\"apiVersion\":2,\"id\":\"fixture\",\"type\":\"done\",\"promptTokens\":41,\"generatedTokens\":"
+                    + (mode.StartsWith("exl3-zero", StringComparison.Ordinal) ? "0" : "3")
+                    + (mode switch
+                    {
+                        "exl3-exact" => ""","completionUsage":{"promptTokens":41,"completionTokens":3}""",
+                        "exl3-zero-text" or "exl3-zero-empty" => ""","completionUsage":{"promptTokens":41,"completionTokens":0}""",
+                        _ => ""
+                    })
                     + "}").GetCompletionUsage("fixture", request.MaxOutputTokens)
                 : evt.GetCompletionUsage("fixture", request.MaxOutputTokens);
             if (mode == "cancelled") cancellation.Cancel();
