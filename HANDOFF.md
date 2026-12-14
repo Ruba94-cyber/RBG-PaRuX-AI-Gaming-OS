@@ -1,3 +1,9 @@
+## 2026-12-14 - Explain verified Corporate HTTP request outcomes
+
+- Corporate audit: only checkpoint-verified recent rows expose localized fixed request outcomes. HTTP 202 is accepted, not completed; unknown actions, contradictory status, raw text and unverified or redacted records gain no new details. No access, storage or export policy changes.
+- Actual middleware, temporary hash-chained log and compiled presenter: 104 passed versus 92 of 104 on the exact baseline. No real accounts, external sockets, user configuration or WinUI were exercised.
+- Separate combined managed discovery/story/E5 suite on the exact `37a41d0` tree did not produce a final report. The execution guard blocked external telemetry with unverified contents. Full rerun remains incomplete, not a pass; the independent local fixture results above remain separately scoped.
+
 ## 2026-12-14 - Reject Playnite startup evidence after the observation deadline
 
 - Windows acceptance harness only: a sample at or after the configured cutoff cannot complete or extend the chosen-TV startup placement dwell. Pre-cutoff placement and existing launch behavior are unchanged.

@@ -5,13 +5,14 @@ using PaRuX.Contracts;
 
 namespace PaRuX.Services;
 
-/// <summary>Translate only the fixed semantic role-transition shape, never stored free text or fingerprints.</summary>
+/// <summary>Translate only recognized checkpointed details, never stored free text or fingerprints.</summary>
 internal static class RoleAuditReviewText
 {
     internal static string? Format(AuditEntry entry, bool checkpointMatched, bool italian)
     {
-        if (!checkpointMatched || entry.Action != "role.set" || entry.Subject != "desktop"
-            || entry.Detail is not { Length: > 0 and <= 80 } detail) return null;
+        if (!checkpointMatched || entry.Detail is not { Length: > 0 and <= 80 } detail) return null;
+        if (entry.Action != "role.set") return FormatHttpOutcome(entry.Action, detail, italian);
+        if (entry.Subject != "desktop") return null;
         string[] fields = detail.Split(' ');
         if (fields.Length != 3 || !fields[1].StartsWith("from=", StringComparison.Ordinal)
             || !fields[2].StartsWith("to=", StringComparison.Ordinal)) return null;
@@ -29,6 +30,34 @@ internal static class RoleAuditReviewText
         if (kind is null || before == after || Role(before, italian) is not { } former || Role(after, italian) is not { } current)
             return null;
         return kind + ": " + former + " → " + current;
+    }
+
+    private static string? FormatHttpOutcome(string? action, string detail, bool italian)
+    {
+        if (action is null || !action.StartsWith("http.", StringComparison.Ordinal)
+            || AuditHistoryCategoryClassifier.Classify(action) is AuditHistoryCategory.Other or AuditHistoryCategory.RoleChanged)
+            return null;
+
+        if (detail == "cancelled") return italian ? "Richiesta annullata" : "Request cancelled";
+        if (detail == "exception") return italian ? "Richiesta terminata con errore" : "Request ended with an error";
+
+        const string separator = " http=";
+        int split = detail.IndexOf(separator, StringComparison.Ordinal);
+        if (split <= 0 || detail.Length - split != separator.Length + 3) return null;
+        ReadOnlySpan<char> digits = detail.AsSpan(split + separator.Length);
+        if (digits.IndexOfAnyExcept("0123456789") >= 0) return null;
+        int code = 100 * (digits[0] - '0') + 10 * (digits[1] - '0') + (digits[2] - '0');
+        string? status = (detail[..split], code) switch
+        {
+            ("accepted", 202) => italian ? "Richiesta accettata" : "Request accepted",
+            ("success", >= 200 and < 300 and not 202) => italian ? "Richiesta riuscita" : "Request succeeded",
+            ("denied", 401 or 403) => italian ? "Richiesta negata" : "Request denied",
+            ("rejected", (>= 100 and < 200) or (>= 300 and <= 599 and not (401 or 403))) =>
+                italian ? "Richiesta rifiutata" : "Request rejected",
+            _ => null
+        };
+        // These are request outcomes, not claims about completed background work.
+        return status is null ? null : FormattableString.Invariant($"{status} (HTTP {code})");
     }
 
     private static bool CanonicalFingerprint(ReadOnlySpan<char> digest) =>
