@@ -77,7 +77,9 @@ internal sealed class ExternalChatUsageIdentity
 {
     private const int MaximumIdCharacters = 256;
     private static readonly string[] FrameEvidenceFields = ["usage", "choices", "id", "model"];
-    private static readonly string[] ChoiceEvidenceFields = ["index", "finish_reason"];
+    private static readonly string[] ChoiceEvidenceFields = ["index", "finish_reason", "delta"];
+    private static readonly string[] DeltaOutputFields =
+        ["content", "reasoning_content", "reasoning", "thinking", "tool_calls", "function_call", "refusal", "audio"];
     private string? _replyId;
     private string? _usageId;
     private string? _observedModel;
@@ -123,6 +125,7 @@ internal sealed class ExternalChatUsageIdentity
                 if (choices is JsonArray { Count: 0 }) return; // Compatible heartbeat.
                 if (choices is not JsonArray { Count: 1 } only || only[0] is not JsonObject visible
                     || visible.Any(property => ExternalChatTokenUsage.IsCaseAlias(property.Key, ChoiceEvidenceFields))
+                    || HasUnrenderedOutput(visible["delta"])
                     || (visible.TryGetPropertyValue("index", out JsonNode? index)
                         && (index is not JsonValue literal || !literal.TryGetValue<int>(out int number) || number != 0)))
                 {
@@ -142,7 +145,8 @@ internal sealed class ExternalChatUsageIdentity
                     if (reportedFinish is not JsonValue finish
                         || !finish.TryGetValue<string>(out string? reason)
                         || reason is not { Length: > 0 and <= 80 }
-                        || string.IsNullOrWhiteSpace(reason))
+                        || string.IsNullOrWhiteSpace(reason)
+                        || reason is "tool_calls" or "function_call")
                     {
                         _ambiguous = true;
                         return;
@@ -196,6 +200,37 @@ internal sealed class ExternalChatUsageIdentity
             // An unusable provider ID is accounting failure, not a visible answer failure.
             _ambiguous = true;
         }
+    }
+
+    // This adapter only emits delta text and reasoning. A provider's completion
+    // total also covers other output from that choice, which is not relayed here.
+    private static bool HasUnrenderedOutput(JsonNode? delta)
+    {
+        if (delta is null) return false;
+        if (delta is not JsonObject fields) return true;
+        if (fields.Any(property => ExternalChatTokenUsage.IsCaseAlias(property.Key, DeltaOutputFields))
+            || !TryReadOptionalText(fields["content"], out _)
+            || !TryReadOptionalText(fields["reasoning_content"], out string? primaryReasoning)
+            || !TryReadOptionalText(fields["reasoning"], out string? alternateReasoning))
+            return true;
+
+        // The adapter uses StringOf(reasoning_content) ?? StringOf(reasoning).
+        // Even a present empty primary string masks populated secondary text.
+        return (primaryReasoning is not null && alternateReasoning is { Length: > 0 })
+            || fields["tool_calls"] is not (null or JsonArray { Count: 0 })
+            || fields["function_call"] is not null
+            || fields["audio"] is not null
+            || !IsEmptyText(fields["refusal"])
+            || !IsEmptyText(fields["thinking"]);
+
+        static bool TryReadOptionalText(JsonNode? value, out string? text)
+        {
+            text = null;
+            return value is null || value is JsonValue literal && literal.TryGetValue(out text);
+        }
+
+        static bool IsEmptyText(JsonNode? value) =>
+            TryReadOptionalText(value, out string? text) && string.IsNullOrEmpty(text);
     }
 
     internal bool CanPublish => _sawUsageReport && !_ambiguous && (_replyId is null && _usageId is null

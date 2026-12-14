@@ -92,6 +92,54 @@ public sealed class ExternalChatTokenUsageTests
         Assert.False(seen.CanPublish);
     }
 
+    [Theory]
+    [InlineData("""{"delta":{"content":"visible"}}""", true)]
+    [InlineData("""{"delta":{"reasoning_content":"rendered reason","content":"visible","tool_calls":[],"function_call":null,"refusal":"","audio":null}}""", true)]
+    [InlineData("""{"delta":{"content":"","reasoning_content":null,"reasoning":"relayed","thinking":"","refusal":null}}""", true)]
+    [InlineData("""{"delta":{"content":null,"reasoning_content":"relayed","reasoning":"","thinking":null}}""", true)]
+    [InlineData("""{"delta":{"content":"visible","reasoning_content":"relayed","reasoning":"not relayed"}}""", false)]
+    [InlineData("""{"delta":{"reasoning_content":"","reasoning":"masked"}}""", false)]
+    [InlineData("""{"delta":{"reasoning_content":"same","reasoning":"same"}}""", false)]
+    [InlineData("""{"delta":{"reasoning_content":"relayed","REASONING_CONTENT":"alias"}}""", false)]
+    [InlineData("""{"delta":{"content":"visible","Content":"alias"}}""", false)]
+    [InlineData("""{"delta":{"content":["not relayed"]}}""", false)]
+    [InlineData("""{"delta":{"reasoning_content":{"text":"not relayed"},"reasoning":"relayed"}}""", false)]
+    [InlineData("""{"delta":{"reasoning":42}}""", false)]
+    [InlineData("""{"delta":{"thinking":"not relayed","content":"visible"}}""", false)]
+    [InlineData("""{"delta":{"thinking":{"text":"not relayed"}}}""", false)]
+    [InlineData("""{"delta":{"content":"visible","tool_calls":[{"index":0}]}}""", false)]
+    [InlineData("""{"delta":{"function_call":{"name":"fixture"}}}""", false)]
+    [InlineData("""{"delta":{"content":"visible","refusal":"not relayed"}}""", false)]
+    [InlineData("""{"delta":{"audio":{"id":"fixture"}}}""", false)]
+    [InlineData("""{"delta":{"content":"visible","tool_calls":{}}}""", false)]
+    [InlineData("""{"delta":{"content":"visible","refusal":false}}""", false)]
+    [InlineData("""{"delta":{"content":"visible","Tool_Calls":[]}}""", false)]
+    [InlineData("""{"delta":{"content":"visible"},"Delta":{}}""", false)]
+    [InlineData("""{"finish_reason":"tool_calls"}""", false)]
+    [InlineData("""{"finish_reason":"function_call"}""", false)]
+    public void Undelivered_choice_output_cannot_certify_visible_chat_usage(string choice, bool allows)
+    {
+        var identity = new ExternalChatUsageIdentity();
+        var dispatch = new ExternalChatSseDispatch();
+        Observe("""{"choices":[{"index":0,"delta":{"content":"initial"}}]}""");
+        Observe("{\"choices\":[" + choice + "]}");
+        if (!choice.Contains("finish_reason", StringComparison.Ordinal))
+            Observe("""{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}""");
+        string report = Report("""{"cached_tokens":7}""");
+        Observe(report, usageReport: true);
+        Assert.Equal(24, ExternalChatTokenUsage.ReadFinalReport(report)?.Prompt);
+        Assert.Null(dispatch.AcceptTerminatedLine("data: [DONE]"));
+        Assert.Equal("[DONE]", dispatch.AcceptTerminatedLine(string.Empty));
+        Assert.Equal(allows, identity.CanPublish);
+
+        void Observe(string body, bool usageReport = false)
+        {
+            Assert.Null(dispatch.AcceptTerminatedLine("data: " + body));
+            string message = Assert.IsType<string>(dispatch.AcceptTerminatedLine(string.Empty));
+            identity.Observe(Assert.IsType<JsonObject>(JsonNode.Parse(message)), usageReport);
+        }
+    }
+
     [Fact]
     public void Duplicated_or_inconsistent_report_cannot_certify_any_usage()
     {
@@ -374,6 +422,8 @@ public sealed class ExternalChatTokenUsageTests
         Assert.Contains("streamAccountingConsistent &= usageIdentity.CanPublish", provider, StringComparison.Ordinal);
         Assert.Contains("usageSeen ? null : ExternalChatTokenUsage.ReadFinalReport(data)", provider, StringComparison.Ordinal);
         Assert.Contains("ExternalUsage = streamAccountingConsistent ? usage : null", provider, StringComparison.Ordinal);
+        Assert.Contains("string? content = StringOf(delta?[\"content\"]);", provider, StringComparison.Ordinal);
+        Assert.Contains("StringOf(delta?[\"reasoning_content\"]) ?? StringOf(delta?[\"reasoning\"])", provider, StringComparison.Ordinal);
         string bridge = File.ReadAllText(Path.Combine(server, "LocalInferenceChatBridge.cs"));
         Assert.Contains("if (chunk.ExternalUsage is { } usage)", bridge, StringComparison.Ordinal);
         Assert.Contains("await downstream.WriteAsync(usage.ToUsageFrame(), cancellationToken)", bridge, StringComparison.Ordinal);
