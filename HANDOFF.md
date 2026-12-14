@@ -1,3 +1,8 @@
+## 2026-12-14 - Reject Playnite startup evidence after the observation deadline
+
+- Windows acceptance harness only: a sample at or after the configured cutoff cannot complete or extend the chosen-TV startup placement dwell. Pre-cutoff placement and existing launch behavior are unchanged.
+- Actual PowerShell observation policy and observer source checks: 52 passed versus 48 of 52 on the baseline. No real Windows startup, TV, Playnite or game run.
+
 ## 2026-12-14 - Count incomplete game save backups toward capacity
 
 - Gaming backup and mirror recovery: one logical archive/manifest pair occupies one slot. Orphan halves and ambiguous case variants are charged without becoming selectable or being overwritten or deleted. A newly published ZIP still reserves a slot if its completion manifest could not be published.

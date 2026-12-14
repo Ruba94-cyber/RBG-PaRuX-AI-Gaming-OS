@@ -53,6 +53,21 @@ Assert-Result 'Placement sustained less than three seconds does not pass' (Updat
 $d.Seconds = 4
 Assert-Result 'Same exact identities with stable placement pass' (Update-PlayniteTvStartupObservation -State $s @d) 'PASS:one-fullscreen-window-on-target-after-parux-startup'
 
+# The native caller marks the cutoff inclusively. A viable uninterrupted
+# dwell still cannot use the sample at that cutoff or after a polling overrun.
+foreach ($cutoffSample in @(4, 4.25)) {
+    $s = New-PlayniteTvStartupObservation
+    $d = New-Sample
+    foreach ($seconds in @(1, 1.75, 2.5, 3.5)) {
+        $d.Seconds = $seconds
+        $null = Update-PlayniteTvStartupObservation -State $s @d
+    }
+    $d.Seconds = $cutoffSample
+    Assert-Result "Deadline sample at ${cutoffSample}s cannot complete placement" (
+        Update-PlayniteTvStartupObservation -State $s @d -Deadline) 'FAIL:fullscreen-placement-not-confirmed-after-parux-startup'
+    Assert-Result "Deadline sample at ${cutoffSample}s does not extend saved dwell" $s.placement.last 3.5
+}
+
 $s = New-PlayniteTvStartupObservation
 $d = New-Sample
 $null = Update-PlayniteTvStartupObservation -State $s @d

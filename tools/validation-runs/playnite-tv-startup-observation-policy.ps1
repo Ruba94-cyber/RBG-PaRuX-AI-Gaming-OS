@@ -78,7 +78,9 @@ function Update-PlayniteTvStartupObservation {
     $State.fullscreenObserved = $true
     $State.fullscreenIdentity = $PlayniteIdentity
     $State.visibleOnTarget = $WindowOnTarget -and $WindowIdentity -ne 0
-    if (Update-PlayniteTvPlacementDwell $State.placement $State.visibleOnTarget $Seconds $WindowIdentity) {
+    # As in HotPlug, a placement sampled at or after the configured cutoff
+    # cannot finish the dwell, even when the last poll overshot only slightly.
+    if (-not $Deadline -and (Update-PlayniteTvPlacementDwell $State.placement $State.visibleOnTarget $Seconds $WindowIdentity)) {
         return 'PASS:one-fullscreen-window-on-target-after-parux-startup'
     }
     if ($Deadline) { return 'FAIL:fullscreen-placement-not-confirmed-after-parux-startup' }
