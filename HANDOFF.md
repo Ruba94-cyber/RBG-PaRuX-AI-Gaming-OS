@@ -1,3 +1,8 @@
+## 2026-12-14 - Bind a managed model download to the exact accepted update
+
+- A managed model download captures the exact proposal accepted by Core and checks ownership at claim, HTTP handoff and every terminal store transition. Rediscovery with a different publisher pin, including a change and restoration, cannot reuse the old approval or inherit its completion. An already authorized transfer may leave its verified side-by-side file without staging the replacement proposal. The compare-and-swap receipt is private to persistence; API shape, user-managed behavior and AUTO authority are unchanged.
+- Compiled the actual durable store and job service with temporary files and inert HTTP: 15 passed, including 10 comparable cases versus one before the change. Real Hub access, Windows download, installation, inference and TestHost remain NOT RUN.
+
 ## 2026-12-14 - Keep workflow version actions readable in narrow windows
 
 - Saved workflow history measures its translated action controls and places them below the version details when the inline layout would leave less than 160 DIPs for the details. Labels wrap, and the same controls and callbacks retain their order.

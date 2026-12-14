@@ -39,8 +39,11 @@ public sealed class ManagedModelUpdateInstallJobService : IDisposable
         public readonly ManagedModelUpdateInstallJobStatus Status;
         public readonly CancellationTokenSource Cancellation = new();
         public readonly RuntimeDependencyInternetAdmission? Internet;
-        public Entry(ManagedModelUpdateInstallJobStatus status, RuntimeDependencyInternetAdmission? internet)
-            => (Status, Internet) = (status, internet);
+        public readonly ManagedAiUpdateRecord? ReviewedModelPlan;
+        public ManagedAiUpdateRecord? OwnedModelPlan;
+        public Entry(ManagedModelUpdateInstallJobStatus status, RuntimeDependencyInternetAdmission? internet,
+            ManagedAiUpdateRecord? reviewedModelPlan)
+            => (Status, Internet, ReviewedModelPlan) = (status, internet, reviewedModelPlan);
     }
 
     private static readonly HttpClient SharedHttp = CreateHttp();
@@ -93,7 +96,7 @@ public sealed class ManagedModelUpdateInstallJobService : IDisposable
             CreatedUtc = DateTime.UtcNow,
             UpdatedUtc = DateTime.UtcNow
         };
-        var entry = new Entry(status, internet);
+        var entry = new Entry(status, internet, asset.Kind == ManagedAiAssetKind.Model ? record : null);
         _jobs[status.Id] = entry;
         _ = Task.Run(() => RunAsync(entry));
         return Clone(status);
@@ -131,18 +134,18 @@ public sealed class ManagedModelUpdateInstallJobService : IDisposable
         }
         catch (OperationCanceledException)
         {
+            TryFinishFailedOperation(entry, ManagedAiUpdateState.Cancelled, "Managed update cancelled.");
             Set(entry, "cancelled");
-            TryTransition(entry.Status.Asset, ManagedAiUpdateState.Cancelled, "Managed update cancelled.");
         }
         catch (Exception ex)
         {
+            TryFinishFailedOperation(entry, ManagedAiUpdateState.Failed, "Managed update failed: " + ex.Message);
             lock (entry.Gate)
             {
                 entry.Status.State = "failed";
                 entry.Status.Error = ex.Message;
                 entry.Status.UpdatedUtc = DateTime.UtcNow;
             }
-            TryTransition(entry.Status.Asset, ManagedAiUpdateState.Failed, "Managed update failed: " + ex.Message);
         }
         finally
         {
@@ -152,23 +155,31 @@ public sealed class ManagedModelUpdateInstallJobService : IDisposable
 
     private async Task RunModelAsync(Entry entry, CancellationToken ct)
     {
-        ManagedAiUpdateRecord update = _updates.Find(entry.Status.Asset)
-            ?? throw new InvalidOperationException("Model update disappeared before installation.");
-        _updates.Transition(entry.Status.Asset, ManagedAiUpdateState.Downloading, "Downloading model update side-by-side…");
+        ct.ThrowIfCancellationRequested();
+        ManagedAiUpdateRecord reviewed = entry.ReviewedModelPlan
+            ?? throw new InvalidOperationException("The reviewed model update is unavailable.");
+        const string changed = "The reviewed model update changed. Check Update Center before retrying.";
+        ManagedAiUpdateRecord owned = _updates.TransitionExactModelPlan(reviewed, ManagedAiUpdateState.Downloading,
+            "Downloading model update side-by-side…") ?? throw new InvalidOperationException(changed);
+        entry.OwnedModelPlan = owned;
         Set(entry, "downloading");
-        string staged = await DownloadAndStageAsync(entry, update, ct).ConfigureAwait(false);
+
+        string staged = await DownloadAndStageAsync(entry, owned, ct).ConfigureAwait(false);
         lock (entry.Gate)
         {
+            ct.ThrowIfCancellationRequested();
+            // The verified side-by-side bytes belong to this operation, not a
+            // superseding proposal. Publish completion only after the durable CAS.
+            if (_updates.TransitionExactModelPlan(owned, ManagedAiUpdateState.Staged,
+                "Model update downloaded and SHA-256 verified side-by-side at " + Path.GetFileName(staged)
+                    + ". The previous model remains untouched until promotion.") is null)
+                throw new InvalidOperationException(changed);
+            entry.OwnedModelPlan = null;
             entry.Status.State = "completed";
             entry.Status.StagedFilePath = staged;
-            entry.Status.InstalledVersion = update.SourceRevision ?? update.AvailableVersion;
+            entry.Status.InstalledVersion = owned.SourceRevision ?? owned.AvailableVersion;
             entry.Status.UpdatedUtc = DateTime.UtcNow;
         }
-        _updates.Transition(
-            entry.Status.Asset,
-            ManagedAiUpdateState.Staged,
-            "Model update downloaded and SHA-256 verified side-by-side at " + Path.GetFileName(staged)
-                + ". The previous model remains untouched until promotion.");
     }
 
     private async Task RunWindowsMlAsync(Entry entry, CancellationToken ct)
@@ -242,7 +253,8 @@ public sealed class ManagedModelUpdateInstallJobService : IDisposable
 
         using var request = new HttpRequestMessage(HttpMethod.Get, source);
         using HttpResponseMessage response = await admission.Start(() =>
-            _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct)).ConfigureAwait(false);
+            _updates.StartExactModelPlanDownload(update, () =>
+                _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct))).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
         ValidateFinalDownloadHost(response.RequestMessage?.RequestUri);
         long total = response.Content.Headers.ContentLength ?? 0;
@@ -400,9 +412,14 @@ public sealed class ManagedModelUpdateInstallJobService : IDisposable
         asset.Kind == ManagedAiAssetKind.InferenceEngine
         && string.Equals(asset.AssetId, WindowsMlPerformancePackService.TensorRtEngineId, StringComparison.OrdinalIgnoreCase);
 
-    private void TryTransition(ManagedAiAssetIdentity asset, ManagedAiUpdateState state, string message)
+    private void TryFinishFailedOperation(Entry entry, ManagedAiUpdateState state, string message)
     {
-        try { _updates.Transition(asset, state, message); } catch { }
+        try
+        {
+            if (entry.Status.Asset.Kind != ManagedAiAssetKind.Model) _updates.Transition(entry.Status.Asset, state, message);
+            else if (entry.OwnedModelPlan is { } owned) _updates.TransitionExactModelPlan(owned, state, message);
+        }
+        catch { }
     }
 
     private static void Set(Entry entry, string state)

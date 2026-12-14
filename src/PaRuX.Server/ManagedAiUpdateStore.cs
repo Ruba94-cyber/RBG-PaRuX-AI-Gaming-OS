@@ -59,6 +59,10 @@ public sealed class ManagedAiUpdateRecord
     public string? RollbackVersion { get; set; }
     public bool UserManaged { get; set; }
     public bool NotificationAcknowledged { get; set; }
+    // A durable, model-only CAS receipt. Null is a readable legacy observation,
+    // never an owned in-flight operation.
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal Guid? ModelPlanReceipt { get; set; }
 }
 
 /// <summary>
@@ -69,11 +73,25 @@ public sealed class ManagedAiUpdateRecord
 /// </summary>
 public sealed class ManagedAiUpdateStore
 {
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
-    {
-        WriteIndented = true
-    };
+    private static readonly JsonSerializerOptions JsonOptions = CreatePersistenceOptions();
     private static readonly object Gate = new();
+
+    private static JsonSerializerOptions CreatePersistenceOptions()
+    {
+        // This contract is private to the durable store. The regular record
+        // serializer (API results, discovery summary) has no receipt property.
+        var resolver = new System.Text.Json.Serialization.Metadata.DefaultJsonTypeInfoResolver();
+        resolver.Modifiers.Add(info =>
+        {
+            if (info.Type != typeof(ManagedAiUpdateRecord)) return;
+            var receipt = info.CreateJsonPropertyInfo(typeof(Guid?), "modelPlanReceipt");
+            receipt.Get = record => ((ManagedAiUpdateRecord)record).ModelPlanReceipt;
+            receipt.Set = (record, value) => ((ManagedAiUpdateRecord)record).ModelPlanReceipt = (Guid?)value;
+            receipt.ShouldSerialize = (_, value) => value is Guid;
+            info.Properties.Add(receipt);
+        });
+        return new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = true, TypeInfoResolver = resolver };
+    }
 
     private readonly string _path;
 
@@ -121,6 +139,7 @@ public sealed class ManagedAiUpdateStore
             List<ManagedAiUpdateRecord> items = LoadUnsafe();
             ManagedAiUpdateRecord? existing = items.FirstOrDefault(candidate => SameAsset(candidate.Asset, asset));
             DateTime now = DateTime.UtcNow;
+            string? normalizedSha = NormalizeSha(expectedSha256);
             if (existing == null)
             {
                 existing = new ManagedAiUpdateRecord
@@ -130,7 +149,8 @@ public sealed class ManagedAiUpdateStore
                     AvailableVersion = availableVersion,
                     SourceRevision = sourceRevision,
                     SourceUri = sourceUri,
-                    ExpectedSha256 = NormalizeSha(expectedSha256),
+                    ExpectedSha256 = normalizedSha,
+                    ModelPlanReceipt = asset.Kind == ManagedAiAssetKind.Model ? Guid.NewGuid() : null,
                     State = ManagedAiUpdateState.Available,
                     DiscoveredUtc = now,
                     UpdatedUtc = now,
@@ -143,19 +163,23 @@ public sealed class ManagedAiUpdateStore
             else
             {
                 bool changedVersion = !string.Equals(existing.AvailableVersion, availableVersion, StringComparison.Ordinal);
+                bool changedModelPlan = asset.Kind == ManagedAiAssetKind.Model
+                    && !MatchesModelPlan(existing, asset, installedVersion, availableVersion,
+                        sourceRevision, sourceUri, normalizedSha, userManaged);
+                if (changedModelPlan) existing.ModelPlanReceipt = Guid.NewGuid();
                 existing.Asset = asset;
                 existing.InstalledVersion = installedVersion;
                 existing.AvailableVersion = availableVersion;
                 existing.SourceRevision = sourceRevision;
                 existing.SourceUri = sourceUri;
-                existing.ExpectedSha256 = NormalizeSha(expectedSha256);
+                existing.ExpectedSha256 = normalizedSha;
                 existing.UserManaged = userManaged;
                 existing.UpdatedUtc = now;
 
-                // Dismissed/failed/cancelled work stays truthful for that exact version. A later
-                // periodic check may refresh metadata, but only a genuinely newer version becomes
-                // a fresh "available" notification automatically.
-                if (changedVersion)
+                // Unchanged observations may refresh advisory metadata, but cannot take over an
+                // exact model operation. A different model pin requires a fresh review even
+                // when the publisher reuses a version label.
+                if (changedVersion || changedModelPlan)
                 {
                     existing.State = ManagedAiUpdateState.Available;
                     existing.NotificationAcknowledged = false;
@@ -219,6 +243,7 @@ public sealed class ManagedAiUpdateStore
             existing.SourceRevision = sourceRevision;
             existing.SourceUri = sourceUri;
             existing.ExpectedSha256 = normalizedSha;
+            if (asset.Kind == ManagedAiAssetKind.Model) existing.ModelPlanReceipt = Guid.NewGuid();
             existing.State = ManagedAiUpdateState.Installed;
             existing.DiscoveredUtc = now;
             existing.UpdatedUtc = now;
@@ -243,6 +268,7 @@ public sealed class ManagedAiUpdateStore
             ManagedAiUpdateRecord item = items.FirstOrDefault(candidate => SameAsset(candidate.Asset, asset))
                 ?? throw new KeyNotFoundException("Managed AI update state does not exist for " + asset.StableKey + ".");
             ValidateTransition(item.State, state);
+            if (asset.Kind == ManagedAiAssetKind.Model && item.State != state) item.ModelPlanReceipt = Guid.NewGuid();
             item.State = state;
             item.UpdatedUtc = DateTime.UtcNow;
             if (message != null) item.Message = message;
@@ -263,6 +289,71 @@ public sealed class ManagedAiUpdateStore
             return Clone(item);
         }
     }
+
+    internal ManagedAiUpdateRecord? TransitionExactModelPlan(ManagedAiUpdateRecord expected,
+        ManagedAiUpdateState state, string message)
+    {
+        if (expected.Asset.Kind != ManagedAiAssetKind.Model || expected.UserManaged
+            || state is not (ManagedAiUpdateState.Downloading or ManagedAiUpdateState.Staged
+                or ManagedAiUpdateState.Cancelled or ManagedAiUpdateState.Failed))
+            return null;
+        if (state == ManagedAiUpdateState.Downloading)
+        {
+            if (expected.State is not (ManagedAiUpdateState.Available or ManagedAiUpdateState.Failed
+                or ManagedAiUpdateState.Cancelled or ManagedAiUpdateState.Dismissed)) return null;
+        }
+        else if (expected.State != ManagedAiUpdateState.Downloading || expected.ModelPlanReceipt is null)
+            return null;
+
+        lock (Gate)
+        {
+            List<ManagedAiUpdateRecord> items = LoadUnsafe();
+            if (FindExactModelPlan(items, expected) is not { } item) return null;
+            ValidateTransition(item.State, state);
+            item.ModelPlanReceipt = Guid.NewGuid();
+            item.State = state;
+            item.Message = message;
+            item.UpdatedUtc = DateTime.UtcNow;
+            if (state is ManagedAiUpdateState.Staged or ManagedAiUpdateState.Failed)
+                item.NotificationAcknowledged = false;
+            else if (state == ManagedAiUpdateState.Cancelled)
+                item.NotificationAcknowledged = true;
+            SaveUnsafe(items);
+            return Clone(item);
+        }
+    }
+
+    // Only the synchronous handoff is in the transaction; no response or download
+    // work is awaited under the state-store gate.
+    internal Task<T> StartExactModelPlanDownload<T>(ManagedAiUpdateRecord owned, Func<Task<T>> start)
+    {
+        lock (Gate)
+        {
+            if (owned.State != ManagedAiUpdateState.Downloading || owned.ModelPlanReceipt is null || owned.UserManaged
+                || FindExactModelPlan(LoadUnsafe(), owned) is null)
+                throw new InvalidOperationException("The reviewed model update changed. Check Update Center before retrying.");
+            return start();
+        }
+    }
+
+    private static ManagedAiUpdateRecord? FindExactModelPlan(List<ManagedAiUpdateRecord> items, ManagedAiUpdateRecord expected)
+    {
+        var matches = items.Where(candidate => SameAsset(candidate.Asset, expected.Asset)).Take(2).ToArray();
+        return matches is [var item] && item.State == expected.State
+            && item.ModelPlanReceipt == expected.ModelPlanReceipt
+            && MatchesModelPlan(item, expected.Asset, expected.InstalledVersion, expected.AvailableVersion,
+                expected.SourceRevision, expected.SourceUri, expected.ExpectedSha256, expected.UserManaged)
+            ? item : null;
+    }
+
+    private static bool MatchesModelPlan(ManagedAiUpdateRecord item, ManagedAiAssetIdentity asset,
+        string? installedVersion, string availableVersion, string? sourceRevision, string? sourceUri,
+        string? expectedSha256, bool userManaged) =>
+        item.Asset.Kind == ManagedAiAssetKind.Model && asset.Kind == ManagedAiAssetKind.Model
+        && item.Asset.AssetId == asset.AssetId && item.Asset.VariantId == asset.VariantId && item.Asset.EngineId == asset.EngineId
+        && item.InstalledVersion == installedVersion && item.AvailableVersion == availableVersion
+        && item.SourceRevision == sourceRevision && item.SourceUri == sourceUri && item.ExpectedSha256 == expectedSha256
+        && item.UserManaged == userManaged;
 
     public void Acknowledge(ManagedAiAssetIdentity asset)
     {
@@ -354,6 +445,7 @@ public sealed class ManagedAiUpdateStore
         Message = value.Message,
         RollbackVersion = value.RollbackVersion,
         UserManaged = value.UserManaged,
-        NotificationAcknowledged = value.NotificationAcknowledged
+        NotificationAcknowledged = value.NotificationAcknowledged,
+        ModelPlanReceipt = value.ModelPlanReceipt
     };
 }
