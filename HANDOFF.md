@@ -1,3 +1,8 @@
+## 2026-12-14 - Do not certify hidden output in external Chat token totals
+
+- BIC-11: a terminal provider report cannot certify the text reply's exact totals when it includes audio tokens the adapter did not emit or rejected prediction tokens outside the completion text. The exact known fields must be absent, null, or zero. Accepted predictions and valid relayed reasoning retain existing accounting; display text, routing and requests are unchanged.
+- Actual compiled parser, dispatch and bridge-contract fixtures: 161 passed versus 150 of 161 on the exact prior parser. No live provider, TestHost, runtime or native Windows was exercised. The public provider field semantics are documented in the [OpenAI generated usage schema](https://github.com/openai/openai-python/blob/main/src/openai/types/completion_usage.py).
+
 ## 2026-12-14 - Recheck the reviewed Playnite shortcut before removal
 
 - Optional Console shortcut removal now uses the exact desktop, executable, direct ordinary shell-link path, decoded target and bounded byte digest reviewed in Preview. It skips changed, missing and unsupported rows and reports skips separately. The explicit action and taskbar policy are unchanged. The final path delete is not atomic by file identity.

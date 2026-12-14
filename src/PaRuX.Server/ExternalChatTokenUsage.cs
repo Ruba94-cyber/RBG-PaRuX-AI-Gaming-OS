@@ -23,14 +23,16 @@ internal sealed record ExternalChatTokenUsage(int Prompt, int Completion, int? C
                 || !Count(usage, "total_tokens", out int total)
                 || (long)prompt + completion != total) return null;
 
-            // vLLM may report reasoning tokens even when its reasoning text was
-            // suppressed. Do not present that aggregate as the relayed reply's count.
+            // A provider can include tokens for output this text bridge did
+            // not relay, even without sending the corresponding output delta.
             if (HasCaseAlias(usage, "completion_tokens_details")) return null;
             if (usage.TryGetProperty("completion_tokens_details", out var completionDetails)
                 && completionDetails.ValueKind != JsonValueKind.Null)
             {
                 if (completionDetails.ValueKind != JsonValueKind.Object
-                    || HasCaseAlias(completionDetails, "reasoning_tokens")) return null;
+                    || HasCaseAlias(completionDetails, "reasoning_tokens", "audio_tokens", "rejected_prediction_tokens")
+                    || HasUnrelayedSubset(completionDetails, "audio_tokens")
+                    || HasUnrelayedSubset(completionDetails, "rejected_prediction_tokens")) return null;
                 if (completionDetails.TryGetProperty("reasoning_tokens", out var reasoning)
                     && reasoning.ValueKind != JsonValueKind.Null
                     && (!Count(completionDetails, "reasoning_tokens", out int reasoningCount)
@@ -48,6 +50,13 @@ internal sealed record ExternalChatTokenUsage(int Prompt, int Completion, int? C
             return new(prompt, completion, cached);
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException) { return null; }
+
+        // This bridge does not relay audio or rejected predicted output.
+        // Missing/null/zero is compatible; malformed or positive evidence is not.
+        static bool HasUnrelayedSubset(JsonElement details, string name) =>
+            details.TryGetProperty(name, out JsonElement value)
+            && value.ValueKind != JsonValueKind.Null
+            && (!Count(details, name, out int count) || count != 0);
 
         static bool Count(JsonElement usage, string name, out int value)
         {

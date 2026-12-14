@@ -79,6 +79,39 @@ public sealed class ExternalChatTokenUsageTests
         Assert.Equal(7, usage.CachedPrompt);
     }
 
+    [Theory]
+    [InlineData("""{"audio_tokens":0,"rejected_prediction_tokens":null}""", true)]
+    [InlineData("""{"audio_tokens":null,"rejected_prediction_tokens":0}""", true)]
+    [InlineData("""{"accepted_prediction_tokens":2,"audio_tokens":0,"rejected_prediction_tokens":0}""", true)]
+    [InlineData("""{"reasoning_tokens":2,"audio_tokens":0,"rejected_prediction_tokens":0}""", true)]
+    [InlineData("""{"audio_tokens":1}""", false)]
+    [InlineData("""{"audio_tokens":-1}""", false)]
+    [InlineData("""{"audio_tokens":"0"}""", false)]
+    [InlineData("""{"audio_tokens":0.5}""", false)]
+    [InlineData("""{"Audio_Tokens":0}""", false)]
+    [InlineData("""{"audio_tokens":0,"Audio_Tokens":1}""", false)]
+    [InlineData("""{"audio_tokens":0,"audio_tokens":1}""", false)]
+    [InlineData("""{"rejected_prediction_tokens":2}""", false)]
+    [InlineData("""{"rejected_prediction_tokens":false}""", false)]
+    [InlineData("""{"rejected_prediction_tokens":-1}""", false)]
+    [InlineData("""{"REJECTED_PREDICTION_TOKENS":1}""", false)]
+    [InlineData("""{"rejected_prediction_tokens":0,"Rejected_Prediction_Tokens":1}""", false)]
+    [InlineData("""{"rejected_prediction_tokens":0,"rejected_prediction_tokens":1}""", false)]
+    public void Terminal_details_cannot_certify_unrelayed_audio_or_rejected_prediction_tokens(
+        string details, bool exact)
+    {
+        string report = Report("""{"cached_tokens":7}""").Replace(
+            "\"prompt_tokens_details\":", "\"completion_tokens_details\":" + details + ",\"prompt_tokens_details\":", StringComparison.Ordinal);
+
+        var usage = ExternalChatTokenUsage.ReadFinalReport(report, relayedReasoning: true);
+
+        if (!exact) { Assert.Null(usage); return; }
+        Assert.NotNull(usage);
+        Assert.Equal(24, usage.Prompt);
+        Assert.Equal(3, usage.Completion);
+        Assert.Equal(7, usage.CachedPrompt);
+    }
+
     [Fact]
     public void Alternate_casing_cannot_hide_reported_reasoning_detail()
     {
