@@ -23,25 +23,54 @@ public sealed partial class ChatView
             return false;
         var command = ChatCharacterReferencePolicy.ParseStoryCommand(story.Prompt);
         if (command.Operation != "narration") return false;
-        Conversation owner = ChatSession.Current.Conversation;
-        var target = ChatSession.Current.ChooseStoryNarrationTarget(command.Number);
-        if (target == null)
+        var session = ChatSession.Current;
+        Conversation owner = session.Conversation;
+        var visit = _boundAttachmentVisit;
+        if (XamlRoot is not { } root
+            || !IsLoaded || Visibility != Visibility.Visible || !OwnsComposerVisit(owner, visit)
+            || session.ChooseStoryNarrationPickerSelection(command.Number) is not { } selection)
         {
-            ShowTransientStatus(T("Choose an existing scene in the current saved storyboard. Incognito does not store narration.",
-                "Scegli una scena esistente nello storyboard corrente. La modalità in incognito non conserva la narrazione."));
+            ShowTransientStatus(T("Choose an existing scene in the current saved storyboard outside Gaming Mode. Incognito does not store narration.",
+                "Scegli una scena esistente nello storyboard corrente fuori dalla modalità Gaming. La modalità in incognito non conserva la narrazione."));
             return true;
         }
+        long revision = session.ConversationRevision;
         ChatDraftCoordinator.Current.ClearDraft(owner.Id);
         InputBox.Text = string.Empty;
         SetRoutePreview(null);
-        _ = PickStoryNarrationWavAsync(owner, target);
+        _ = PickStoryNarrationWavAsync(owner, selection, root, visit, revision);
         return true;
     }
 
-    private async Task PickStoryNarrationWavAsync(Conversation owner, ChatCharacterReferencePolicy.NarrationTarget target)
+    private async Task PickStoryNarrationWavAsync(Conversation owner, ChatCharacterReferencePolicy.NarrationPickerSelection selection,
+        XamlRoot root, ComposerAttachmentVisit? visit, long revision)
     {
+        using var lifetime = new CancellationTokenSource();
+        var session = ChatSession.Current;
+        var gaming = GamingManager.Current;
+        bool OwnsView() => !lifetime.IsCancellationRequested && !gaming.IsActive && IsLoaded
+            && Visibility == Visibility.Visible && ReferenceEquals(XamlRoot, root) && session.ConversationRevision == revision
+            && !owner.IsIncognito && OwnsComposerVisit(owner, visit);
+        bool PickerSelectionIsCurrent() => session.CanReviewStoryNarrationPicker
+            && ChatCharacterReferencePolicy.MatchesNarrationPickerSelection(owner, selection);
+        void Retire()
+        {
+            try { lifetime.Cancel(); }
+            catch (Exception ex) when (ex is ObjectDisposedException or AggregateException) { }
+        }
+        void RetireOnUnload(object sender, RoutedEventArgs args) => Retire();
+        void RetireDuringGaming(object? sender, EventArgs args) { if (gaming.IsActive) Retire(); }
+        if (!OwnsView() || !PickerSelectionIsCurrent()) return;
+        session.ConversationChanged += Retire;
+        Unloaded += RetireOnUnload;
+        gaming.StateChanged += RetireDuringGaming;
+        long? visibilityToken = null;
         try
         {
+            visibilityToken = RegisterPropertyChangedCallback(VisibilityProperty, (_, _) =>
+            {
+                if (Visibility != Visibility.Visible) Retire();
+            });
             var picker = new FileOpenPicker
             {
                 SuggestedStartLocation = PickerLocationId.DocumentsLibrary,
@@ -49,13 +78,22 @@ public sealed partial class ChatView
             };
             picker.FileTypeFilter.Add(".wav");
             WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(App.MainWin));
+            if (!OwnsView() || !PickerSelectionIsCurrent()) return;
             StorageFile? file = await picker.PickSingleFileAsync();
-            if (file != null && ReferenceEquals(owner, ChatSession.Current.Conversation))
-                await ChatSession.Current.AttachStoryNarrationFromPickerAsync(owner, target, file.Path);
+            if (file != null && OwnsView() && PickerSelectionIsCurrent())
+                await session.AttachStoryNarrationFromPickerAsync(owner, selection, file.Path, revision, OwnsView, lifetime.Token);
         }
         catch (Exception)
         {
-            ShowTransientStatus(T("Couldn't open the local WAV picker.", "Impossibile aprire il selettore dei WAV locali."));
+            if (OwnsView())
+                ShowTransientStatus(T("Couldn't open the local WAV picker.", "Impossibile aprire il selettore dei WAV locali."));
+        }
+        finally
+        {
+            if (visibilityToken is long callback) UnregisterPropertyChangedCallback(VisibilityProperty, callback);
+            gaming.StateChanged -= RetireDuringGaming;
+            Unloaded -= RetireOnUnload;
+            session.ConversationChanged -= Retire;
         }
     }
 

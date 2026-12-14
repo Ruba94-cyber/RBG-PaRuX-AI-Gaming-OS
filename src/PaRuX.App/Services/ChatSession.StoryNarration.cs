@@ -19,12 +19,24 @@ public sealed partial class ChatSession
         return ChatCharacterReferencePolicy.MakeNarrationTarget(Conversation, number);
     }
 
+    internal bool CanReviewStoryNarrationPicker => !IsBusy && !_characterIntake && !GamingManager.Current.IsActive;
+
+    internal ChatCharacterReferencePolicy.NarrationPickerSelection? ChooseStoryNarrationPickerSelection(int number) =>
+        CanReviewStoryNarrationPicker ? ChatCharacterReferencePolicy.CaptureNarrationPickerSelection(Conversation, number) : null;
+
     // Only the native file chooser calls this. The composer supplies a scene number, never a path.
     internal Task AttachStoryNarrationFromPickerAsync(Conversation owner,
-        ChatCharacterReferencePolicy.NarrationTarget target, string selectedFilePath) =>
-        SaveStoryNarrationAsync(owner, target, generated: false, token =>
+        ChatCharacterReferencePolicy.NarrationPickerSelection selection, string selectedFilePath,
+        long revision, Func<bool> ownsView, CancellationToken pickerToken)
+    {
+        bool OwnsIntake() => ownsView() && ConversationRevision == revision
+            && ReferenceEquals(owner, Conversation) && !GamingManager.Current.IsActive
+            && ChatCharacterReferencePolicy.MatchesNarrationPickerSelection(owner, selection);
+        return SaveStoryNarrationAsync(owner, selection.Target, generated: false, token =>
             StoryNarrationWav.ReadPickedAsync(selectedFilePath,
-                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), token));
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), token),
+            ownsIntake: OwnsIntake, pickerToken: pickerToken);
+    }
 
     private async Task GenerateStoryNarrationAsync(int scene, string text, string? voice, bool replace)
     {
@@ -113,20 +125,22 @@ public sealed partial class ChatSession
         ChatCharacterReferencePolicy.NarrationTarget target, bool generated,
         Func<CancellationToken, Task<StoryNarrationWav.Audio>> intake, string? voice = null,
         ChatCharacterReferencePolicy.NarrationReplacement? replacement = null, ChatCharacterReferencePolicy.NarrationCopy? copy = null,
-        bool trim = false, bool silence = false, ChatCharacterReferencePolicy.NarrationGain? gain = null)
+        bool trim = false, bool silence = false, ChatCharacterReferencePolicy.NarrationGain? gain = null,
+        Func<bool>? ownsIntake = null, CancellationToken pickerToken = default)
     {
         var gaming = GamingManager.Current;
         bool rangeEdit = trim || silence;
         if (rangeEdit && replacement is null) return;
         bool editExistingPcm = rangeEdit || gain is not null;
         bool fenceReplacement = generated || editExistingPcm;
-        bool StillOwnsScene() => ReferenceEquals(owner, Conversation)
+        bool StillOwnsIntake() => ownsIntake is null || (!pickerToken.IsCancellationRequested && ownsIntake());
+        bool StillOwnsScene() => ReferenceEquals(owner, Conversation) && StillOwnsIntake()
             && ChatCharacterReferencePolicy.MatchesNarrationTarget(owner, target)
             && (copy is null || (copy.Destination == target && ChatCharacterReferencePolicy.MatchesNarrationCopy(owner, copy)))
             && (gain is null || (gain.Target == target && ChatCharacterReferencePolicy.MatchesNarrationGain(owner, gain, gaming.IsActive)))
             && (!fenceReplacement || ChatCharacterReferencePolicy.MayWriteGeneratedNarration(owner, target, gaming.IsActive, replacement));
         if (IsBusy || _characterIntake || !StillOwnsScene()) return;
-        using var cts = new CancellationTokenSource();
+        using var cts = ownsIntake is null ? new CancellationTokenSource() : CancellationTokenSource.CreateLinkedTokenSource(pickerToken);
         _cts = cts;
         IsBusy = true;
         Status = generated ? T("Generating narration with the offline voice…", "Generazione della narrazione con la voce offline…")
@@ -152,7 +166,7 @@ public sealed partial class ChatSession
             cts.Token.ThrowIfCancellationRequested();
             if (!ReferenceEquals(_cts, cts) || !StillOwnsScene()) return;
             StorageQuotaService.EnsureCapacity(audio.Bytes.LongLength);
-            if (editExistingPcm)
+            if (editExistingPcm || ownsIntake is not null)
             {
                 cts.Token.ThrowIfCancellationRequested();
                 if (!ReferenceEquals(_cts, cts) || !StillOwnsScene()) return;
@@ -196,17 +210,18 @@ public sealed partial class ChatSession
                 : T($"Local narration attached ({duration} s). Play it here or use /character story assemble-narrated to include it in the export.",
                     $"Narrazione locale associata ({duration} s). Puoi ascoltarla qui o includerla nel filmato con /character story assemble-narrated.");
             if (voice != null) notice += T($" Voice preset: {voice}.", $" Preset voce: {voice}.");
-            if (!PersistStoryNarrationMarker(owner, target, saved.Receipt, notice, fenceReplacement, replacement, cts, copy, gain: gain))
+            if (!PersistStoryNarrationMarker(owner, target, saved.Receipt, notice, fenceReplacement, replacement, cts, copy, gain: gain, ownsIntake: ownsIntake is null ? null : StillOwnsIntake))
             {
-                RecordStoryNotice(T("The narration could not be linked to this scene. The new copy was not kept.",
-                    "Non è stato possibile associare la narrazione a questa scena. La nuova copia non è stata conservata."), error: true);
+                if (StillOwnsIntake())
+                    RecordStoryNotice(T("The narration could not be linked to this scene. The new copy was not kept.",
+                        "Non è stato possibile associare la narrazione a questa scena. La nuova copia non è stata conservata."), error: true);
                 return;
             }
             pendingPath = null;
         }
         catch (OperationCanceledException)
         {
-            if (ReferenceEquals(owner, Conversation))
+            if (ReferenceEquals(owner, Conversation) && StillOwnsIntake())
                 RecordStoryNotice(gain is not null ? T("Narration volume change stopped.", "Modifica del volume della narrazione interrotta.")
                     : silence ? T("Narration silencing stopped.", "Silenziamento della narrazione interrotto.")
                     : trim ? T("Narration trim stopped.", "Taglio della narrazione interrotto.") : generated
@@ -218,7 +233,7 @@ public sealed partial class ChatSession
             or FormatException or System.Net.Http.HttpRequestException
             || (gain is not null && ex is InvalidOperationException))
         {
-            if (ReferenceEquals(owner, Conversation))
+            if (ReferenceEquals(owner, Conversation) && StillOwnsIntake())
                 RecordStoryNotice(gain is not null
                     ? T("Choose an unchanged, non-silent verified WAV. The previous narration was kept.",
                         "Scegli un WAV verificato, invariato e non silenzioso. La narrazione precedente è stata conservata.")
@@ -379,7 +394,7 @@ public sealed partial class ChatSession
         StoryNarrationReceipt? receipt, string text, bool fenceReplacement = false,
         ChatCharacterReferencePolicy.NarrationReplacement? replacement = null, CancellationTokenSource? writeOperation = null,
         ChatCharacterReferencePolicy.NarrationCopy? copy = null, ChatCharacterReferencePolicy.NarrationRestore? restore = null,
-        ChatCharacterReferencePolicy.NarrationGain? gain = null)
+        ChatCharacterReferencePolicy.NarrationGain? gain = null, Func<bool>? ownsIntake = null)
     {
         var marker = new ChatMessage
         {
@@ -394,6 +409,7 @@ public sealed partial class ChatSession
         lock (_persistGate)
         {
             if (writeOperation is not null && (!ReferenceEquals(_cts, writeOperation) || writeOperation.IsCancellationRequested)
+                || (ownsIntake is not null && !ownsIntake())
                 || !ReferenceEquals(owner, Conversation) || !ChatCharacterReferencePolicy.MatchesNarrationTarget(owner, target)
                 || (copy is not null && (copy.Destination != target || !ChatCharacterReferencePolicy.MatchesNarrationCopy(owner, copy)))
                 || (gain is not null && (gain.Target != target || !ChatCharacterReferencePolicy.MatchesNarrationGain(owner, gain, GamingManager.Current.IsActive)))

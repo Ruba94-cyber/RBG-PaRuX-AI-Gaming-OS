@@ -1589,6 +1589,23 @@ internal static class ChatCharacterReferencePolicy
             scene => scene.Id == target.SceneId && scene.RevisionId == target.RevisionId);
     }
 
+    internal sealed record NarrationPickerSelection(NarrationTarget Target, int Number, string? BoardActivation,
+        ChatMessage? Marker, string? MarkerAction, StoryNarrationReceipt? Receipt);
+
+    internal static NarrationPickerSelection? CaptureNarrationPickerSelection(Conversation chat, int number)
+    {
+        if (MakeNarrationTarget(chat, number) is not { } target || ReadStoryboard(chat) is not { } board
+            || board.ScopeId != target.ScopeId) return null;
+        ChatMessage? marker = LatestNarrationMarker(chat, target);
+        return new(target, number, board.ReopenedById, marker, marker?.CharacterReferenceAction, marker?.CharacterStoryNarration);
+    }
+
+    internal static bool MatchesNarrationPickerSelection(Conversation chat, NarrationPickerSelection selection) =>
+        CaptureNarrationPickerSelection(chat, selection.Number) is { } current
+        && current.Target == selection.Target && current.BoardActivation == selection.BoardActivation
+        && ReferenceEquals(current.Marker, selection.Marker) && current.MarkerAction == selection.MarkerAction
+        && ReferenceEquals(current.Receipt, selection.Receipt);
+
     internal sealed record NarrationRestore(NarrationTarget Target, ChatMessage Detach, ChatMessage Prior, StoryNarrationReceipt Receipt);
 
     internal static NarrationRestore? CaptureNarrationRestore(Conversation chat, int number)

@@ -1,3 +1,8 @@
+## 2026-12-14 - Bind a picked narration WAV to its exact storyboard selection
+
+- A selected local WAV cannot reach file intake or the SQLite history marker after the exact chat, scene or track review is retired. A deliberate replacement of the same reviewed track remains available and does not change sibling narration. No fixed Story control or alternate route is added.
+- Compiled picker return and narration methods with an inert picker, synthetic WAVs and production SQLite in a temporary directory: 12 passed, versus five on the old behavior. 65 linked selection/copy/restore/trim/gain checks passed. Native WinUI picker, playback, real user files, sync, network and TestHost remain NOT RUN.
+
 ## 2026-12-14 - Distinguish changed lines from file lifecycle in coding review
 
 - Native review uses bilingual line-direction labels when Git diffstat cannot prove file lifecycle. Explicit untracked or porcelain statuses keep lifecycle labels. Exact selection, approval and apply admission are unchanged.
