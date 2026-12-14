@@ -349,13 +349,18 @@ public sealed class ManagedModelUpdateInstallJobService : IDisposable
             throw new InvalidDataException("User-managed model updates cannot be staged automatically.");
         if (update.Asset.VariantId is { } variant && GgufFileNaming.TryParseSplitPart(variant, out _))
             throw new InvalidDataException("Split model updates require a verified whole set.");
+        string revision = ModelRevisionIdentity.Normalize(update.SourceRevision)
+            ?? throw new InvalidDataException("The saved model update has no immutable publisher revision. Check again before staging.");
+        string revisionPrefix = "/" + update.Asset.AssetId + "/resolve/" + revision + "/";
+        if (!source.AbsolutePath.StartsWith(revisionPrefix, StringComparison.Ordinal))
+            throw new InvalidDataException("The model update URL does not match the saved publisher revision. Check again before staging.");
         if (string.IsNullOrWhiteSpace(provenance?.RepoFilePath))
             return; // Old installs have only the existing repository+basename boundary.
         if (!string.Equals(provenance.RepoId, update.Asset.AssetId, StringComparison.Ordinal)
             || !ModelDiscoveryIdentity.IsSafeRepoFilePath(provenance.RepoFilePath))
             throw new InvalidDataException("The update does not match the installed publisher identity.");
         string expected = HuggingFaceManagedModelUpdateSource.BuildResolveUrl(
-            update.Asset.AssetId, update.SourceRevision ?? "main", provenance.RepoFilePath);
+            update.Asset.AssetId, revision, provenance.RepoFilePath);
         if (!string.Equals(source.AbsoluteUri, new Uri(expected).AbsoluteUri, StringComparison.Ordinal))
             throw new InvalidDataException("The update does not match the installed publisher file path.");
     }

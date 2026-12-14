@@ -9,6 +9,15 @@ namespace PaRuX.Server.Tests;
 
 public sealed class HuggingFaceManagedModelUpdateSourceTests : IDisposable
 {
+    private const string RevisionA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    private const string RevisionB = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    private const string RevisionC = "cccccccccccccccccccccccccccccccccccccccc";
+    private const string RevisionD = "dddddddddddddddddddddddddddddddddddddddd";
+    private const string RevisionE = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+    private const string RevisionF = "ffffffffffffffffffffffffffffffffffffffff";
+    private const string Revision1 = "1111111111111111111111111111111111111111";
+    private const string Revision2 = "2222222222222222222222222222222222222222";
+
     private readonly string _root = Path.Combine(Path.GetTempPath(), "parux-model-update-" + Guid.NewGuid().ToString("N"));
 
     private readonly InternetSettingsService _internet;
@@ -31,7 +40,7 @@ public sealed class HuggingFaceManagedModelUpdateSourceTests : IDisposable
         byte[] bytes = Encoding.UTF8.GetBytes("same model bytes");
         ManagedModelInfo model = WriteModel("model-Q4_K_M.gguf", bytes);
         string sha = Sha(bytes);
-        var http = Client(Json("rev-new", model.FileName, sha));
+        var http = Client(Json(RevisionC, model.FileName, sha));
         var revisions = new ManagedModelRevisionStore(Path.Combine(_root, "revisions.json"));
         var source = new HuggingFaceManagedModelUpdateSource(model, revisions, http, _internet);
 
@@ -40,7 +49,7 @@ public sealed class HuggingFaceManagedModelUpdateSourceTests : IDisposable
         Assert.False(result.UpdateAvailable);
         ManagedModelRevisionRecord? record = revisions.Find(model.FileName, model.RepoId!);
         Assert.NotNull(record);
-        Assert.Equal("rev-new", record!.RepoRevision);
+        Assert.Equal(RevisionC, record!.RepoRevision);
         Assert.Equal(sha, record.LocalSha256);
     }
 
@@ -54,14 +63,14 @@ public sealed class HuggingFaceManagedModelUpdateSourceTests : IDisposable
         var source = new HuggingFaceManagedModelUpdateSource(
             model,
             new ManagedModelRevisionStore(Path.Combine(_root, "revisions.json")),
-            Client(Json("rev-b", model.FileName, upstreamSha)), _internet);
+            Client(Json(RevisionB, model.FileName, upstreamSha)), _internet);
 
         ManagedAiUpdateCheckResult result = await source.CheckAsync(CancellationToken.None);
 
         Assert.True(result.UpdateAvailable);
-        Assert.Equal("rev-b", result.AvailableVersion);
+        Assert.Equal(RevisionB, result.AvailableVersion);
         Assert.Equal(upstreamSha, result.ExpectedSha256);
-        Assert.Contains("/resolve/rev-b/", result.SourceUri, StringComparison.Ordinal);
+        Assert.Contains("/resolve/" + RevisionB + "/", result.SourceUri, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -70,7 +79,7 @@ public sealed class HuggingFaceManagedModelUpdateSourceTests : IDisposable
         byte[] local = Encoding.UTF8.GetBytes("model");
         ManagedModelInfo model = WriteModel("model.gguf", local);
         string sha = Sha(local);
-        string json = "{\"sha\":\"rev-b\",\"siblings\":["
+        string json = "{\"sha\":\"" + RevisionB + "\",\"siblings\":["
             + "{\"rfilename\":\"a/model.gguf\",\"lfs\":{\"sha256\":\"" + sha + "\"}},"
             + "{\"rfilename\":\"b/model.gguf\",\"lfs\":{\"sha256\":\"" + sha + "\"}}]}";
         var source = new HuggingFaceManagedModelUpdateSource(
@@ -92,7 +101,7 @@ public sealed class HuggingFaceManagedModelUpdateSourceTests : IDisposable
         ManagedModelInfo model = WriteModel("model.gguf", Encoding.UTF8.GetBytes("installed"));
         model.Provenance = new ModelDownloadProvenance { RepoFilePath = "reviewed/model.gguf" };
         var revisions = new ManagedModelRevisionStore(Path.Combine(_root, "revisions.json"));
-        using var http = Client(Json("rev-b", alternate, Sha(Encoding.UTF8.GetBytes("different"))));
+        using var http = Client(Json(RevisionB, alternate, Sha(Encoding.UTF8.GetBytes("different"))));
         var source = new HuggingFaceManagedModelUpdateSource(model, revisions, http, _internet);
 
         Assert.False((await source.CheckAsync(CancellationToken.None)).UpdateAvailable);
@@ -111,7 +120,7 @@ public sealed class HuggingFaceManagedModelUpdateSourceTests : IDisposable
         string decoySha = Sha(Encoding.UTF8.GetBytes("decoy"));
         string json = System.Text.Json.JsonSerializer.Serialize(new
         {
-            sha = "rev-b",
+            sha = RevisionB,
             siblings = new[]
             {
                 new { rfilename = additionalPath, lfs = new { sha256 = decoySha } },
@@ -134,16 +143,16 @@ public sealed class HuggingFaceManagedModelUpdateSourceTests : IDisposable
     }
 
     [Theory]
-    [InlineData("reviewed/model.gguf", "rev-b", true)]
-    [InlineData("different/model.gguf", "rev-b", false)]
-    [InlineData("Reviewed/model.gguf", "rev-b", false)]
-    [InlineData("reviewed/model.gguf", "rev-a", false)]
+    [InlineData("reviewed/model.gguf", RevisionB, true)]
+    [InlineData("different/model.gguf", RevisionB, false)]
+    [InlineData("Reviewed/model.gguf", RevisionB, false)]
+    [InlineData("reviewed/model.gguf", RevisionA, false)]
     public void Stored_update_is_rechecked_against_the_current_publisher_path(string path, string revision, bool allowed)
     {
         var update = new ManagedAiUpdateRecord
         {
             Asset = new(ManagedAiAssetKind.Model, "owner/repo", "Model", VariantId: "model.gguf"),
-            SourceRevision = "rev-b"
+            SourceRevision = RevisionB
         };
         var provenance = new ModelDownloadProvenance { RepoId = "owner/repo", RepoFilePath = "reviewed/model.gguf" };
         Uri uri = new(HuggingFaceManagedModelUpdateSource.BuildResolveUrl("owner/repo", revision, path));
@@ -164,7 +173,7 @@ public sealed class HuggingFaceManagedModelUpdateSourceTests : IDisposable
 
         Assert.False((await source.CheckAsync(CancellationToken.None)).UpdateAvailable);
         var update = new ManagedAiUpdateRecord { Asset = source.Asset };
-        Uri uri = new(HuggingFaceManagedModelUpdateSource.BuildResolveUrl("owner/repo", "rev-b", model.FileName));
+        Uri uri = new(HuggingFaceManagedModelUpdateSource.BuildResolveUrl("owner/repo", RevisionB, model.FileName));
         Assert.Throws<InvalidDataException>(() =>
             ManagedModelUpdateInstallJobService.ValidateRecordedPublisherSource(update, uri, null));
     }
@@ -209,8 +218,8 @@ public sealed class HuggingFaceManagedModelUpdateSourceTests : IDisposable
         var internet = new InternetSettingsService(_root);
         var store = new ManagedAiUpdateStore(Path.Combine(_root, "updates.json"));
         var asset = new ManagedAiAssetIdentity(ManagedAiAssetKind.Model, "owner/repo", "Model", VariantId: "model.gguf");
-        store.UpsertAvailable(asset, "rev-a", "rev-b", "rev-b",
-            HuggingFaceManagedModelUpdateSource.BuildResolveUrl("owner/repo", "rev-b", "model.gguf"), new string('c', 64));
+        store.UpsertAvailable(asset, RevisionA, RevisionB, RevisionB,
+            HuggingFaceManagedModelUpdateSource.BuildResolveUrl("owner/repo", RevisionB, "model.gguf"), new string('c', 64));
         var transport = new PendingUpdateHandler();
         using var http = new HttpClient(transport);
         var jobs = new ManagedModelUpdateInstallJobService(store, httpClient: http, internet: internet);
@@ -287,8 +296,8 @@ public sealed class HuggingFaceManagedModelUpdateSourceTests : IDisposable
     }
 
     [Theory]
-    [InlineData("\"sha\":\"rev-new\"", "\"sha\":\"rev-first\",\"SHA\":\"rev-new\"")]
-    [InlineData("\"sha\":\"rev-new\"", "\"sha\":\"rev-first\",\"\\u0073ha\":\"rev-new\"")]
+    [InlineData("\"sha\":\"" + RevisionC + "\"", "\"sha\":\"" + RevisionD + "\",\"SHA\":\"" + RevisionC + "\"")]
+    [InlineData("\"sha\":\"" + RevisionC + "\"", "\"sha\":\"" + RevisionD + "\",\"\\u0073ha\":\"" + RevisionC + "\"")]
     [InlineData("\"siblings\":", "\"siblings\":[],\"siblings\":")]
     [InlineData("\"rfilename\":", "\"rfilename\":\"other/model.gguf\",\"RFileName\":")]
     [InlineData("\"lfs\":", "\"lfs\":null,\"LFS\":")]
@@ -306,18 +315,18 @@ public sealed class HuggingFaceManagedModelUpdateSourceTests : IDisposable
         var offers = new ManagedAiUpdateStore(Path.Combine(_root, "updates.json"));
         string knownSha = new('a', 64);
         string nextSha = new('b', 64);
-        using var installedHttp = Client(Json("rev-installed", "reviewed/model.gguf", Sha(File.ReadAllBytes(model.FilePath))));
+        using var installedHttp = Client(Json(RevisionE, "reviewed/model.gguf", Sha(File.ReadAllBytes(model.FilePath))));
         var installed = new HuggingFaceManagedModelUpdateSource(model, revisions, installedHttp, _internet);
         Assert.False((await installed.CheckAsync(CancellationToken.None)).UpdateAvailable);
-        Assert.Equal("rev-installed", revisions.Find(model.FileName, model.RepoId!)!.RepoRevision);
-        using var firstHttp = Client(Json("rev-known", "reviewed/model.gguf", knownSha));
+        Assert.Equal(RevisionE, revisions.Find(model.FileName, model.RepoId!)!.RepoRevision);
+        using var firstHttp = Client(Json(RevisionF, "reviewed/model.gguf", knownSha));
         var first = new HuggingFaceManagedModelUpdateSource(model, revisions, firstHttp, _internet);
         var firstCheck = await new ManagedAiUpdateDiscoveryService(offers, [first]).CheckAllAsync(CancellationToken.None);
         Assert.Equal(1, firstCheck.UpdatesFound);
-        Assert.Equal("rev-known", offers.Find(first.Asset)!.SourceRevision);
+        Assert.Equal(RevisionF, offers.Find(first.Asset)!.SourceRevision);
         string priorRevisionCache = File.ReadAllText(path);
 
-        string json = Json("rev-new", "reviewed/model.gguf", nextSha)
+        string json = Json(RevisionC, "reviewed/model.gguf", nextSha)
             .Replace(original, duplicate.Replace("FIRST_HASH", knownSha, StringComparison.Ordinal), StringComparison.Ordinal);
         using var nextHttp = Client(json);
         var next = new HuggingFaceManagedModelUpdateSource(model, revisions, nextHttp, _internet);
@@ -325,7 +334,7 @@ public sealed class HuggingFaceManagedModelUpdateSourceTests : IDisposable
 
         Assert.Single(nextCheck.Errors);
         Assert.Equal(0, nextCheck.UpdatesFound);
-        Assert.Equal("rev-known", offers.Find(first.Asset)!.SourceRevision);
+        Assert.Equal(RevisionF, offers.Find(first.Asset)!.SourceRevision);
         Assert.Equal(priorRevisionCache, File.ReadAllText(path));
         Assert.Equal(knownSha, revisions.Find(model.FileName, model.RepoId!)!.UpstreamArtifactSha256);
     }
@@ -337,7 +346,7 @@ public sealed class HuggingFaceManagedModelUpdateSourceTests : IDisposable
         var model = WriteModel("model.gguf", Encoding.UTF8.GetBytes("installed fixture"));
         model.Provenance = new ModelDownloadProvenance { RepoFilePath = "reviewed/model.gguf" };
         string upstreamSha = new('a', 64);
-        string json = Json("rev-new", "reviewed/model.gguf", upstreamSha)
+        string json = Json(RevisionC, "reviewed/model.gguf", upstreamSha)
             .Replace("\"sha\":", "\"extra\":0,\"extra\":1,\"SHA\":", StringComparison.Ordinal)
             .Replace("\"siblings\":", "\"SIBLINGS\":", StringComparison.Ordinal)
             .Replace("\"rfilename\":", "\"RFileName\":", StringComparison.Ordinal)
@@ -350,7 +359,7 @@ public sealed class HuggingFaceManagedModelUpdateSourceTests : IDisposable
         var result = await source.CheckAsync(CancellationToken.None);
 
         Assert.True(result.UpdateAvailable);
-        Assert.Equal("rev-new", result.SourceRevision);
+        Assert.Equal(RevisionC, result.SourceRevision);
         Assert.EndsWith("/reviewed/model.gguf", result.SourceUri, StringComparison.Ordinal);
         Assert.Equal(upstreamSha, result.ExpectedSha256);
     }
@@ -372,7 +381,7 @@ public sealed class HuggingFaceManagedModelUpdateSourceTests : IDisposable
         var offers = new ManagedAiUpdateStore(Path.Combine(_root, "updates.json"));
         string known = new('a', 64);
         string next = new('b', 64);
-        using var knownHttp = Client(Json("known-revision", "reviewed/model.gguf", known));
+        using var knownHttp = Client(Json(Revision1, "reviewed/model.gguf", known));
         var knownSource = new HuggingFaceManagedModelUpdateSource(model, revisions, knownHttp, _internet);
         Assert.Equal(1, (await new ManagedAiUpdateDiscoveryService(offers, [knownSource]).CheckAllAsync(CancellationToken.None)).UpdatesFound);
         byte[] before = File.ReadAllBytes(revisionPath);
@@ -389,7 +398,7 @@ public sealed class HuggingFaceManagedModelUpdateSourceTests : IDisposable
         // A contradictory digest on an unselected same-basename sibling is not advice about this exact source.
         string json = System.Text.Json.JsonSerializer.Serialize(new
         {
-            sha = "next-revision",
+            sha = Revision2,
             siblings = new[]
             {
                 new { rfilename = "other/model.gguf", lfs = new { sha256 = (string?)known, oid = (string?)next } },
@@ -403,7 +412,7 @@ public sealed class HuggingFaceManagedModelUpdateSourceTests : IDisposable
         {
             Assert.Empty(check.Errors);
             Assert.Equal(1, check.UpdatesFound);
-            Assert.Equal("next-revision", offers.Find(source.Asset)!.SourceRevision);
+            Assert.Equal(Revision2, offers.Find(source.Asset)!.SourceRevision);
             Assert.Equal(next, offers.Find(source.Asset)!.ExpectedSha256);
             return;
         }
@@ -413,9 +422,69 @@ public sealed class HuggingFaceManagedModelUpdateSourceTests : IDisposable
         Assert.Contains("LFS digests", error);
         Assert.DoesNotContain(known, error);
         Assert.DoesNotContain(next, error);
-        Assert.Equal("known-revision", offers.Find(source.Asset)!.SourceRevision);
+        Assert.Equal(Revision1, offers.Find(source.Asset)!.SourceRevision);
         Assert.Equal(known, offers.Find(source.Asset)!.ExpectedSha256);
         Assert.Equal(before, File.ReadAllBytes(revisionPath));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("main")]
+    [InlineData("release")]
+    [InlineData("0123456789ab")]
+    public async Task Discovery_does_not_replace_an_exact_saved_offer_with_a_mutable_revision(string? revision)
+    {
+        using var policy = ModelNetworkPolicy.OverrideForTests(false);
+        var model = WriteModel("model.gguf", Encoding.UTF8.GetBytes("installed fixture"));
+        model.Provenance = new ModelDownloadProvenance { RepoFilePath = "reviewed/model.gguf" };
+        string revisionPath = Path.Combine(_root, "revisions.json");
+        var revisions = new ManagedModelRevisionStore(revisionPath);
+        var offers = new ManagedAiUpdateStore(Path.Combine(_root, "updates.json"));
+        string known = new('a', 64);
+        using var knownHttp = Client(Json(RevisionA, "reviewed/model.gguf", known));
+        var knownSource = new HuggingFaceManagedModelUpdateSource(model, revisions, knownHttp, _internet);
+        Assert.Equal(1, (await new ManagedAiUpdateDiscoveryService(offers, [knownSource]).CheckAllAsync(CancellationToken.None)).UpdatesFound);
+        var priorBytes = File.ReadAllBytes(revisionPath);
+
+        var sibling = new { rfilename = "reviewed/model.gguf", lfs = new { sha256 = new string('b', 64) } };
+        string json = revision == null
+            ? System.Text.Json.JsonSerializer.Serialize(new { siblings = new[] { sibling } })
+            : System.Text.Json.JsonSerializer.Serialize(new { sha = revision, siblings = new[] { sibling } });
+        using var http = Client(json);
+        var source = new HuggingFaceManagedModelUpdateSource(model, revisions, http, _internet);
+        var check = await new ManagedAiUpdateDiscoveryService(offers, [source]).CheckAllAsync(CancellationToken.None);
+
+        Assert.Contains("no immutable repository revision", Assert.Single(check.Errors));
+        Assert.Equal(0, check.UpdatesFound);
+        Assert.Equal(RevisionA, offers.Find(source.Asset)!.SourceRevision);
+        Assert.Equal(known, offers.Find(source.Asset)!.ExpectedSha256);
+        Assert.Equal(priorBytes, File.ReadAllBytes(revisionPath));
+    }
+
+    [Theory]
+    [InlineData(null, "main", false)]
+    [InlineData("main", "main", false)]
+    [InlineData("release", "release", false)]
+    [InlineData(RevisionA, "main", false)]
+    [InlineData(RevisionA, RevisionB, false)]
+    [InlineData("EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE",
+        "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", true)]
+    [InlineData(RevisionA, RevisionA, true)]
+    public void A_saved_offer_requires_one_exact_immutable_url_revision_even_without_a_publisher_path(
+        string? revision, string urlRevision, bool accepted)
+    {
+        var update = new ManagedAiUpdateRecord
+        {
+            Asset = new(ManagedAiAssetKind.Model, "owner/repo", "Model", VariantId: "model.gguf"),
+            SourceRevision = revision
+        };
+        Uri uri = new(HuggingFaceManagedModelUpdateSource.BuildResolveUrl("owner/repo", urlRevision, "model.gguf"));
+        if (accepted)
+            ManagedModelUpdateInstallJobService.ValidateRecordedPublisherSource(update, uri, null);
+        else
+            Assert.Throws<InvalidDataException>(() =>
+                ManagedModelUpdateInstallJobService.ValidateRecordedPublisherSource(update, uri, null));
     }
 
     private ManagedModelInfo WriteModel(string name, byte[] bytes)

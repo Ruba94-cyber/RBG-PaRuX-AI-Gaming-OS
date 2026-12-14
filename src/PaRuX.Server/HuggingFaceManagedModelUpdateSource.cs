@@ -92,6 +92,10 @@ public sealed class HuggingFaceManagedModelUpdateSource : IManagedAiUpdateSource
                 ? "The installed variant no longer exists in the upstream repository."
                 : "Multiple upstream files share this basename; PaRuX will not guess which artifact is installed.");
 
+        // A declared object hash cannot turn a writable branch or a missing
+        // publisher revision into an exact, reviewable source identity.
+        string revision = ModelRevisionIdentity.Normalize(snapshot.Revision)
+            ?? throw new InvalidDataException("The selected publisher file has no immutable repository revision; update status remains unverified.");
         SnapshotFile upstream = sameBasename[0];
         string? upstreamDigest = ReconcileLfsSha256(upstream.Lfs);
         if (string.IsNullOrWhiteSpace(upstreamDigest))
@@ -118,7 +122,7 @@ public sealed class HuggingFaceManagedModelUpdateSource : IManagedAiUpdateSource
         {
             FileName = _model.FileName,
             RepoId = _model.RepoId!,
-            RepoRevision = currentArtifact ? snapshot.Revision : cached?.RepoRevision,
+            RepoRevision = currentArtifact ? revision : cached?.RepoRevision,
             LocalSha256 = localSha,
             UpstreamArtifactSha256 = upstreamSha,
             SizeBytes = file.Length,
@@ -129,21 +133,18 @@ public sealed class HuggingFaceManagedModelUpdateSource : IManagedAiUpdateSource
             return NoUpdate("Internet permission changed; online update check deferred.");
 
         if (currentArtifact)
-            return NoUpdate("Installed artifact matches the current upstream LFS SHA-256.", snapshot.Revision);
+            return NoUpdate("Installed artifact matches the current upstream LFS SHA-256.", revision);
 
         string installed = !string.IsNullOrWhiteSpace(stored.RepoRevision)
             ? stored.RepoRevision!
             : "artifact:" + localSha[..12];
-        string version = string.IsNullOrWhiteSpace(snapshot.Revision)
-            ? "artifact:" + upstreamSha[..12]
-            : snapshot.Revision!;
-        string source = BuildResolveUrl(_model.RepoId!, snapshot.Revision ?? "main", upstream.Path);
+        string source = BuildResolveUrl(_model.RepoId!, revision, upstream.Path);
         return new ManagedAiUpdateCheckResult(
             Asset,
             UpdateAvailable: true,
             InstalledVersion: installed,
-            AvailableVersion: version,
-            SourceRevision: snapshot.Revision,
+            AvailableVersion: revision,
+            SourceRevision: revision,
             SourceUri: source,
             ExpectedSha256: upstreamSha,
             Message: "The installed model artifact differs from the current upstream variant. PaRuX can stage the new revision side-by-side before promotion.");
