@@ -1,3 +1,8 @@
+## 2026-12-14 — Consistent time evidence in earlier audit pages
+
+- Earlier redacted audit rows now use the same validity rule as Recent. A default value marked UTC shows as unavailable, not as year 0001, and a filtered copy cannot present the affected selection as observed time. Valid rows, chain review and categorization remain unchanged.
+- Linux: 29/29 focused presenter/source checks, versus 28/29 on the baseline. Real audit records, native WinUI and clipboard: NOT RUN.
+
 ## 2026-12-14 — 68-class managed regression checkpoint
 
 - Exact public source `a3ac6b2bbda061e618637269c8a163dc93ed9347` built on Linux in one capped managed invocation: 0 errors and 508 warnings. All 1,810 cases in 68 allowlisted compiled classes passed, with no skips. The selected classes now include named document overview continuity, publisher-pinned Discover advice and the Music/Cutout pre-acquisition recheck.

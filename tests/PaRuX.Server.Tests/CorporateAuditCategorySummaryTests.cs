@@ -207,15 +207,18 @@ public sealed class CorporateAuditCategorySummaryTests
         Assert.Null(projection.BuildRedactedCopy(AuditHistoryCategory.Documents));
     }
 
-    [Fact]
-    public void Earlier_redacted_copy_does_not_label_unknown_clock_as_utc()
+    [Theory]
+    [InlineData(DateTimeKind.Unspecified)]
+    [InlineData(DateTimeKind.Utc)]
+    public void Earlier_redacted_copy_does_not_label_unknown_clock_as_utc(DateTimeKind kind)
     {
         var cursor = AuditHistoryCursor.FromLatest(Snapshot(104))!;
         var page = Page(cursor, AuditHistoryCategory.Access);
         var rows = page.Rows.ToArray();
-        rows[0] = rows[0] with { Category = AuditHistoryCategory.Backup, TimestampUtc = DateTime.MinValue };
+        rows[0] = rows[0] with { Category = AuditHistoryCategory.Backup, TimestampUtc = DateTime.SpecifyKind(DateTime.MinValue, kind) };
         var projection = AuditVerifiedPageFilter.Capture(cursor, page with { Rows = rows })!;
 
+        Assert.Null(AuditVerifiedPageFilter.FormatObservedUtc(rows[0].TimestampUtc));
         Assert.Null(projection.BuildRedactedCopy(null));
         Assert.Null(projection.BuildRedactedCopy(AuditHistoryCategory.Backup));
         Assert.NotNull(projection.BuildRedactedCopy(AuditHistoryCategory.Access));

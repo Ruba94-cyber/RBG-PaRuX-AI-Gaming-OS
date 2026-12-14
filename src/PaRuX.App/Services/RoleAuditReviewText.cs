@@ -87,8 +87,11 @@ internal static class ActivityLogReviewWindow
 {
     internal const int Limit = 100;
 
+    internal static bool HasObservedUtcTimestamp(DateTime timestamp) =>
+        timestamp.Kind == DateTimeKind.Utc && timestamp != default;
+
     internal static string FormatRecentTimestamp(DateTime timestamp, CultureInfo culture, bool italian) =>
-        timestamp.Kind == DateTimeKind.Utc && timestamp != default
+        HasObservedUtcTimestamp(timestamp)
             ? timestamp.ToLocalTime().ToString("g", culture)
             : italian ? "Ora non disponibile" : "Time unavailable";
 
@@ -227,14 +230,14 @@ internal sealed class AuditVerifiedPageFilter
             : Categories;
 
     internal static string? FormatObservedUtc(DateTime timestamp) =>
-        timestamp.Kind == DateTimeKind.Utc ? FormattableString.Invariant($"{timestamp:O}") : null;
+        ActivityLogReviewWindow.HasObservedUtcTimestamp(timestamp) ? FormattableString.Invariant($"{timestamp:O}") : null;
 
     // Stable, redacted plain-text rows for an explicit local copy. Do not copy
     // an empty filter or present an unspecified/local clock as an observed UTC time.
     internal string? BuildRedactedCopy(AuditHistoryCategory? category)
     {
         var visible = RowsFor(category);
-        if (visible.Count == 0 || visible.Any(row => row.TimestampUtc.Kind != DateTimeKind.Utc)) return null;
+        if (visible.Count == 0 || visible.Any(row => !ActivityLogReviewWindow.HasObservedUtcTimestamp(row.TimestampUtc))) return null;
         return string.Join("\n", visible.Select(row =>
             FormattableString.Invariant($"#{row.Sequence} · {FormatObservedUtc(row.TimestampUtc)} · {row.Category}")));
     }
