@@ -303,6 +303,103 @@ public sealed class CandidatePerformanceEventFramingTests
         Assert.Equal(Parse(captured).TimeToFirstTokenMilliseconds, result.TimeToFirstTokenMilliseconds);
     }
 
+    [Theory]
+    [InlineData("data: {\"choices\":[],", "\"Error\":true,", "stream_invalid")]
+    [InlineData("data: {\"choices\":[],", "\"Model\":\"private-foreign\",", "stream_invalid")]
+    [InlineData("data: {\"choices\":[],", "\"Choices\":[{}],", "stream_invalid")]
+    [InlineData("data: {\"choices\":[],", "\"Usage\":{},", "stream_invalid")]
+    [InlineData("data: {\"choices\":[],", "\"Timings\":{},", "stream_invalid")]
+    [InlineData("data: {\"choices\":[],", "\"System_Fingerprint\":\"private-foreign\",", "stream_invalid")]
+    [InlineData("\"index\":0,", "\"Index\":1,", "stream_invalid")]
+    [InlineData("\"index\":0,", "\"Delta\":{},", "stream_invalid")]
+    [InlineData("\"usage\":{", "\"Completion_Tokens\":1,", "stream_invalid")]
+    [InlineData("\"timings\":{", "\"Prompt_N\":1,", "stream_invalid")]
+    [InlineData("\"timings\":{", "\"Prompt_Ms\":1,", "stream_invalid")]
+    [InlineData("\"timings\":{", "\"Predicted_N\":1,", "stream_invalid")]
+    [InlineData("\"timings\":{", "\"Predicted_Ms\":1,", "stream_invalid")]
+    public void Contradictory_case_aliases_never_admit_a_captured_benchmark_sample(string anchor, string injected, string code)
+    {
+        string captured = Capture(Stop);
+        int start = captured.LastIndexOf(anchor, StringComparison.Ordinal);
+        Assert.True(start >= 0);
+        string crossed = captured.Insert(start + anchor.Length, injected);
+
+        var error = Assert.Throws<InvalidDataException>(() => Parse(crossed));
+
+        Assert.Equal(code, PerformanceStreamException.CodeOf(error));
+        Assert.DoesNotContain("private-foreign", error.Message);
+    }
+
+    [Theory]
+    [InlineData("\"private-foreign\"", false)]
+    [InlineData("\"private value\"", false)]
+    [InlineData("19", false)]
+    [InlineData("null", true)]
+    public void Reported_benchmark_fingerprint_may_be_absent_but_must_not_contradict_this_response(
+        string later, bool accepted)
+    {
+        string captured = Capture(Stop);
+        const string prefix = "\"system_fingerprint\":";
+        int start = captured.LastIndexOf(prefix, StringComparison.Ordinal) + prefix.Length;
+        int end = captured.IndexOf(',', start);
+        string changed = captured[..start] + later + captured[end..];
+
+        if (accepted)
+            Assert.Equal(49, Parse(changed).GeneratedTokens);
+        else
+        {
+            var error = Assert.Throws<InvalidDataException>(() => Parse(changed));
+            Assert.Equal("stream_provider_fingerprint_invalid", PerformanceStreamException.CodeOf(error));
+            Assert.DoesNotContain("private", error.Message);
+        }
+    }
+
+    [Fact]
+    public void Older_fingerprintless_benchmark_and_unrelated_extensions_keep_supported_measurements()
+    {
+        string captured = Capture(Stop);
+        string legacy = System.Text.RegularExpressions.Regex.Replace(captured,
+            "\"system_fingerprint\":\"[^\"]+\",", "");
+        legacy = legacy.Replace("\"timings\":{", "\"timings\":{\"External_Timing_Metadata\":true,", StringComparison.Ordinal);
+        Assert.Equal(Parse(captured), Parse(legacy));
+    }
+
+    [Theory]
+    [InlineData("stable", null)]
+    [InlineData("timing", "stream_invalid")]
+    [InlineData("fingerprint", "stream_provider_fingerprint_invalid")]
+    [InlineData("alias-null-error", "stream_invalid")]
+    [InlineData("canonical-error", "stream_provider_error")]
+    public async Task Benchmark_response_reader_only_yields_coherent_timing_from_the_same_response(
+        string change, string? failure)
+    {
+        string captured = Capture(Stop);
+        if (change == "timing")
+            captured = captured.Replace("\"predicted_n\":49,", "\"predicted_n\":49,\"Predicted_N\":1,", StringComparison.Ordinal);
+        else if (change == "fingerprint")
+        {
+            const string token = "\"system_fingerprint\":\"";
+            int start = captured.LastIndexOf(token, StringComparison.Ordinal) + token.Length;
+            int end = captured.IndexOf('"', start);
+            captured = captured[..start] + "other-build" + captured[end..];
+        }
+        if (change == "alias-null-error")
+            captured = "data: {\"Error\":null}\n\n" + captured;
+        else if (change == "canonical-error")
+            captured = "data: {\"error\":{\"message\":\"private fixture\"}}\n\n" + captured;
+        using var wire = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(captured), writable: false);
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        if (failure is null)
+        {
+            var result = await LlamaTextQualitySession.ReadPerformanceResponseAsync(wire, Alias, timer, default);
+            Assert.Equal(49, result.GeneratedTokens);
+            return;
+        }
+        var error = await Assert.ThrowsAsync<InvalidDataException>(() =>
+            LlamaTextQualitySession.ReadPerformanceResponseAsync(wire, Alias, timer, default));
+        Assert.Equal(failure, PerformanceStreamException.CodeOf(error));
+    }
+
     private static void AcceptVisibleFixture(CandidatePerformanceStreamParser parser, string text, double elapsed)
     {
         string payload = System.Text.Json.JsonSerializer.Serialize(new

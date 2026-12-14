@@ -1,3 +1,8 @@
+## 2026-12-14 - Refuse contradictory measurements in candidate benchmark streams
+
+- The Candidate performance response parser excludes measurements with ambiguous scoped event fields or conflicting reported fingerprints. A canonical provider error is kept distinct from a noncanonical alias; consistent optional or absent fingerprints and unrelated extensions remain compatible. This is response coherence, not independent runtime attestation, a ranking change or validation of older samples.
+- Compiled the actual parser and frame reader with recorded and synthetic stream fixtures: 101 passed versus 82 before the change. Native benchmark/runtime, GPU, Windows, network and TestHost remain NOT RUN.
+
 ## 2026-12-14 - Exclude hidden workbook sheets from local document search
 
 - Local search omits hidden and very hidden worksheets from standalone XLSX/XLSM structured extraction and classic XLSX retrieval. Visible sheet names and cell coordinates remain exact. Earlier workbook projections remain stored but are ineligible for results until a successful rescan; the owner gets source-specific guidance without private paths. Original files, archive behavior, legacy XLS/XLSB and hidden row or column policy are unchanged.

@@ -21,6 +21,11 @@ internal static class PerformanceStreamException
 /// <summary>Strict parser for the bounded OpenAI-compatible SSE stream used by the Candidate workload.</summary>
 internal sealed class CandidatePerformanceStreamParser
 {
+    private static readonly string[] FrameFields = ["error", "model", "choices", "timings", "usage", "system_fingerprint"];
+    private static readonly string[] ChoiceFields = ["index", "delta"];
+    private static readonly string[] UsageFields = ["completion_tokens"];
+    private static readonly string[] TimingFields = ["prompt_n", "prompt_ms", "predicted_n", "predicted_ms"];
+
     private readonly string _alias;
     private readonly int _maxTokens;
     private string _finishReason = "";
@@ -28,6 +33,7 @@ internal sealed class CandidatePerformanceStreamParser
     private readonly List<string> _data = new();
     private string _eventName = "";
     private string? _completionId;
+    private string? _providerFingerprint;
     private bool _sawUnidentifiedEvidence;
     private bool IsMessage => _eventName is "" or "message";
     private double? _firstVisibleMilliseconds;
@@ -120,7 +126,20 @@ internal sealed class CandidatePerformanceStreamParser
             throw new InvalidDataException("Invalid local performance stream event.");
         if (root.TryGetProperty("error", out JsonElement error) && error.ValueKind != JsonValueKind.Null)
             throw PerformanceStreamException.Create("stream_provider_error", "Local performance stream reported a provider error.");
+        if (HasCaseAlias(root, FrameFields)) throw AmbiguousMeasurement();
         if (_sawUsageOnlyFrame) throw new InvalidDataException("Data followed the terminal usage frame.");
+        if (root.TryGetProperty("system_fingerprint", out JsonElement fingerprint)
+            && fingerprint.ValueKind != JsonValueKind.Null)
+        {
+            string? observed = fingerprint.ValueKind == JsonValueKind.String ? fingerprint.GetString() : null;
+            // Optional provider metadata is not evidence of trust, but conflicting
+            // reports cannot describe one measured runtime in this completion.
+            if (observed is not { Length: > 0 and <= 160 } || observed.Any(ch => ch is < '!' or > '~')
+                || (_providerFingerprint is not null && _providerFingerprint != observed))
+                throw PerformanceStreamException.Create("stream_provider_fingerprint_invalid",
+                    "Local performance events did not identify one provider fingerprint.");
+            _providerFingerprint ??= observed;
+        }
         // The benchmark issues one completion. Do not combine visible output,
         // finish or timing evidence from two explicitly identified completions.
         // Entirely ID-less older responses remain transport-bound. Once an ID
@@ -170,6 +189,7 @@ internal sealed class CandidatePerformanceStreamParser
                 if (choice.ValueKind != JsonValueKind.Object || !choice.TryGetProperty("index", out JsonElement index)
                     || index.ValueKind != JsonValueKind.Number || !index.TryGetInt32(out int ix) || ix != 0)
                     throw new InvalidDataException("Invalid local performance stream index.");
+                if (HasCaseAlias(choice, ChoiceFields)) throw AmbiguousMeasurement();
                 if (choice.TryGetProperty("delta", out JsonElement delta) && delta.ValueKind != JsonValueKind.Null)
                 {
                     if (delta.ValueKind != JsonValueKind.Object)
@@ -215,6 +235,7 @@ internal sealed class CandidatePerformanceStreamParser
         {
             if (usage.ValueKind != JsonValueKind.Object)
                 throw PerformanceStreamException.Create("stream_invalid", "Invalid local performance stream usage.");
+            if (HasCaseAlias(usage, UsageFields)) throw AmbiguousMeasurement();
             if (usage.TryGetProperty("completion_tokens", out JsonElement count))
             {
                 if (count.ValueKind != JsonValueKind.Number || !count.TryGetInt32(out int tokens) || tokens <= 0)
@@ -228,6 +249,7 @@ internal sealed class CandidatePerformanceStreamParser
         }
         if (root.TryGetProperty("timings", out JsonElement timings))
         {
+            if (timings.ValueKind == JsonValueKind.Object && HasCaseAlias(timings, TimingFields)) throw AmbiguousMeasurement();
             if (!PositiveInt(timings, "prompt_n", out int promptTokens)
                 || !PositiveDouble(timings, "prompt_ms", out double promptMilliseconds)
                 || !PositiveInt(timings, "predicted_n", out int generatedTokens)
@@ -305,6 +327,20 @@ internal sealed class CandidatePerformanceStreamParser
         or (>= 0xFE00 and <= 0xFE0F)
         or (>= 0xFFF0 and <= 0xFFF8)
         or (>= 0xE0000 and <= 0xE0FFF);
+
+    private static bool HasCaseAlias(JsonElement element, params string[] canonicalFields)
+    {
+        foreach (JsonProperty property in element.EnumerateObject())
+        {
+            string name = property.Name;
+            foreach (string field in canonicalFields)
+                if (name != field && string.Equals(name, field, StringComparison.OrdinalIgnoreCase)) return true;
+        }
+        return false;
+    }
+
+    private static InvalidDataException AmbiguousMeasurement() =>
+        PerformanceStreamException.Create("stream_invalid", "Local performance stream supplied ambiguous measurement fields.");
 
     private static InvalidDataException BadFinish() =>
         PerformanceStreamException.Create("finish_reason_invalid", "Local performance stream reported an invalid finish reason.");
