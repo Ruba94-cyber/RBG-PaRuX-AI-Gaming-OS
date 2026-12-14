@@ -136,6 +136,7 @@ public sealed partial class ChatSession
         ChatMessage? edit = null, notice = null;
         string? text = null;
         bool error = true;
+        bool namedEdit = command.Operation == NamedSceneEdit;
         bool titleOnly = command.Operation == "rename-scene", notifySharedSave = false;
         string? ownerId = null;
         lock (_persistGate)
@@ -143,91 +144,114 @@ public sealed partial class ChatSession
             if (!ReferenceEquals(owner, Conversation) || revision != ConversationRevision || owner.IsIncognito
                 || IsBusy || _characterIntake || GamingManager.Current.IsActive) return;
             ownerId = owner.Id;
-            var (pin, digest) = ChooseEditSource(owner, null, CharacterImageLimit);
-            StoryRenderResumeTicket? resume = HistoryStore.ReadStoryRenderResume(owner);
-            string fields = command.Text;
-            SceneDuplicateAdmission admission;
-            Scene? proposed;
-            if (titleOnly)
+            HistoryStore.NamedStoryboardCheckpoint? checkpoint = null;
+            if (namedEdit)
             {
-                (admission, string? titleFields) = PrepareSceneTitleChange(owner, board, command.Number, command.Text, pin, digest, resume);
-                fields = titleFields ?? string.Empty;
-                proposed = titleFields is null ? null : board.Scenes[command.Number - 1] with { Title = command.Text };
-            }
-            else
-                (admission, proposed) = PrepareWholeSceneEdit(owner, board, command, pin, digest, resume);
-            if (admission == SceneDuplicateAdmission.HasResume)
-                text = StoryResumePendingNotice();
-            else if (admission == SceneDuplicateAdmission.Busy && titleOnly)
-                text = T("Wait for the current storyboard job to finish before renaming a scene.",
-                    "Attendi la fine del lavoro sullo storyboard prima di rinominare una scena.");
-            else if (admission == SceneDuplicateAdmission.MissingScene)
-                text = T("That scene number does not exist in this storyboard.",
-                    "Quel numero di scena non esiste in questo storyboard.");
-            else if (admission != SceneDuplicateAdmission.Allowed || proposed is null)
-                text = T("The idle storyboard and scene could not be confirmed. Nothing was changed.",
-                    "Impossibile confermare lo storyboard inattivo e la scena. Nessuna modifica effettuata.");
-            else
-            {
+                int[] matches = command.TargetTitle is { } title ? NamedSceneOrdinals(board, title) : [];
+                if (matches.Length != 1)
+                    text = matches.Length == 0
+                        ? T("No scene has that full title. Nothing was changed.", "Nessuna scena ha quel titolo completo. Nessuna modifica effettuata.")
+                        : T($"More than one scene matches that title ({string.Join(", ", matches)}). Use its scene number.",
+                            $"Più scene corrispondono a quel titolo ({string.Join(", ", matches)}). Usa il numero della scena.");
+                else if ((checkpoint = HistoryStore.CaptureNamedStoryboardCheckpoint(owner.Id)) is null
+                    || !MatchesNamedSceneEditCheckpoint(owner, checkpoint.Conversation, board)
+                    || !HistoryStore.MatchesNamedStoryboardEditableHistory(owner, checkpoint))
+                    text = T("The open chat or selected scene does not match the saved storyboard. Reopen the chat before editing.",
+                        "La chat aperta o la scena selezionata non coincide con lo storyboard salvato. Riapri la chat prima di modificarla.");
+                else
+                    command = command with { Operation = "edit", Number = matches[0] };
                 if (!Current() || IsBusy || _characterIntake) return;
-                Scene current = board.Scenes[command.Number - 1];
-                bool promptsChanged = current.Still != proposed.Still || current.Motion != proposed.Motion;
-                if (!promptsChanged && current.Title == proposed.Title)
+            }
+            if (text is null)
+            {
+                var (pin, digest) = ChooseEditSource(owner, null, CharacterImageLimit);
+                StoryRenderResumeTicket? resume = HistoryStore.ReadStoryRenderResume(owner);
+                string fields = command.Text;
+                SceneDuplicateAdmission admission;
+                Scene? proposed;
+                if (titleOnly)
                 {
-                    text = titleOnly
-                        ? T("This scene already has that title.", "Questa scena ha già questo titolo.")
-                        : T("The title and both prompts already match. Nothing was changed.",
-                        "Il titolo e le due descrizioni coincidono già. Nessuna modifica effettuata.");
-                    error = false;
+                    (admission, string? titleFields) = PrepareSceneTitleChange(owner, board, command.Number, command.Text, pin, digest, resume);
+                    fields = titleFields ?? string.Empty;
+                    proposed = titleFields is null ? null : board.Scenes[command.Number - 1] with { Title = command.Text };
                 }
                 else
+                    (admission, proposed) = PrepareWholeSceneEdit(owner, board, command, pin, digest, resume);
+                if (admission == SceneDuplicateAdmission.HasResume)
+                    text = StoryResumePendingNotice();
+                else if (admission == SceneDuplicateAdmission.Busy && titleOnly)
+                    text = T("Wait for the current storyboard job to finish before renaming a scene.",
+                        "Attendi la fine del lavoro sullo storyboard prima di rinominare una scena.");
+                else if (admission == SceneDuplicateAdmission.MissingScene)
+                    text = T("That scene number does not exist in this storyboard.",
+                        "Quel numero di scena non esiste in questo storyboard.");
+                else if (admission != SceneDuplicateAdmission.Allowed || proposed is null)
+                    text = T("The idle storyboard and scene could not be confirmed. Nothing was changed.",
+                        "Impossibile confermare lo storyboard inattivo e la scena. Nessuna modifica effettuata.");
+                else
                 {
-                    edit = new ChatMessage
+                    if (!Current() || IsBusy || _characterIntake) return;
+                    Scene current = board.Scenes[command.Number - 1];
+                    bool promptsChanged = current.Still != proposed.Still || current.Motion != proposed.Motion;
+                    if (!promptsChanged && current.Title == proposed.Title)
                     {
-                        Role = "user", MessageId = Guid.NewGuid().ToString("N"), Content = fields,
-                        CharacterReferenceAction = StoryEdit, CharacterReferenceOwnerId = owner.Id,
-                        CharacterStorySceneId = current.Id, CharacterStoryScopeId = board.ScopeId
-                    };
-                    Scene expected = promptsChanged ? proposed with { RevisionId = edit.MessageId! }
-                        : current with { Title = proposed.Title };
-                    string success = promptsChanged
-                        ? T("Scene updated. The new revision needs its own media. Nothing was generated.",
-                            "Scena aggiornata. La nuova revisione richiede propri media. Non è stato generato nulla.")
-                        : T("Scene title updated. Its prompts and existing media links were kept.",
-                            "Titolo della scena aggiornato. Descrizioni e collegamenti ai media invariati.");
-                    owner.Messages.Add(edit);
-                    bool saved = false;
-                    try
-                    {
-                        var projected = ReadStoryboard(owner);
-                        if (Current() && !IsBusy && !_characterIntake
-                            && projected is not null && projected.ScopeId == board.ScopeId && projected.Title == board.Title
-                            && projected.ReopenedById == board.ReopenedById
-                            && projected.Scenes.SequenceEqual(board.Scenes.Select((scene, i) =>
-                                i == command.Number - 1 ? expected : scene)))
-                        {
-                            notice = MakeNotice(success, false);
-                            owner.Messages.Add(notice);
-                            // Title-only edits previously used ordinary Persist. Preserve
-                            // its sync eligibility; whole-scene edits stay local checkpoints.
-                            bool localCheckpoint = !titleOnly
-                                || owner.Messages.Any(message => message.IsStreaming && message.TextGenerationId != null);
-                            saved = HistoryStore.Save(owner, localCheckpoint);
-                            notifySharedSave = saved && !localCheckpoint;
-                        }
+                        text = titleOnly
+                            ? T("This scene already has that title.", "Questa scena ha già questo titolo.")
+                            : T("The title and both prompts already match. Nothing was changed.",
+                            "Il titolo e le due descrizioni coincidono già. Nessuna modifica effettuata.");
+                        error = false;
                     }
-                    finally
+                    else
                     {
+                        edit = new ChatMessage
+                        {
+                            Role = "user", MessageId = Guid.NewGuid().ToString("N"), Content = fields,
+                            CharacterReferenceAction = StoryEdit, CharacterReferenceOwnerId = owner.Id,
+                            CharacterStorySceneId = current.Id, CharacterStoryScopeId = board.ScopeId
+                        };
+                        Scene expected = promptsChanged ? proposed with { RevisionId = edit.MessageId! }
+                            : current with { Title = proposed.Title };
+                        string success = promptsChanged
+                            ? T("Scene updated. The new revision needs its own media. Nothing was generated.",
+                                "Scena aggiornata. La nuova revisione richiede propri media. Non è stato generato nulla.")
+                            : T("Scene title updated. Its prompts and existing media links were kept.",
+                                "Titolo della scena aggiornato. Descrizioni e collegamenti ai media invariati.");
+                        owner.Messages.Add(edit);
+                        bool saved = false;
+                        try
+                        {
+                            var projected = ReadStoryboard(owner);
+                            if (Current() && !IsBusy && !_characterIntake
+                                && projected is not null && projected.ScopeId == board.ScopeId && projected.Title == board.Title
+                                && projected.ReopenedById == board.ReopenedById
+                                && projected.Scenes.SequenceEqual(board.Scenes.Select((scene, i) =>
+                                    i == command.Number - 1 ? expected : scene)))
+                            {
+                                notice = MakeNotice(success, false);
+                                owner.Messages.Add(notice);
+                                // Title-only edits previously used ordinary Persist. Preserve
+                                // its sync eligibility; whole-scene edits stay local checkpoints.
+                                bool localCheckpoint = !titleOnly
+                                    || owner.Messages.Any(message => message.IsStreaming && message.TextGenerationId != null);
+                                saved = namedEdit
+                                    ? HistoryStore.SaveNamedStoryboardSceneEdit(owner, board, checkpoint!)
+                                    : HistoryStore.Save(owner, localCheckpoint);
+                                notifySharedSave = saved && !localCheckpoint;
+                            }
+                        }
+                        finally
+                        {
+                            if (!saved)
+                            {
+                                if (notice is not null) owner.Messages.Remove(notice);
+                                owner.Messages.Remove(edit);
+                                edit = notice = null;
+                            }
+                        }
                         if (!saved)
-                        {
-                            if (notice is not null) owner.Messages.Remove(notice);
-                            owner.Messages.Remove(edit);
-                            edit = notice = null;
-                        }
+                            text = T("The scene change could not be saved. Nothing was changed.",
+                                "Impossibile salvare la modifica della scena. Nessuna modifica effettuata.");
                     }
-                    if (!saved)
-                        text = T("The scene change could not be saved. Nothing was changed.",
-                            "Impossibile salvare la modifica della scena. Nessuna modifica effettuata.");
                 }
             }
             if (notice is null && text is not null)

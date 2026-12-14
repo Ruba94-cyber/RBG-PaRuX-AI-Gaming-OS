@@ -389,12 +389,81 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
         /// </summary>
         public static bool Save(Conversation conversation) => Save(conversation, localCheckpoint: false);
 
-        public static bool Save(Conversation conversation, bool localCheckpoint)
+        public static bool Save(Conversation conversation, bool localCheckpoint) =>
+            SaveCore(conversation, localCheckpoint, checkpoint: null, reviewed: null);
+
+        internal sealed record NamedStoryboardRowIdentity(string DocumentSha256, string Title, string CreatedUtc, string UpdatedUtc);
+        internal sealed record NamedStoryboardCheckpoint(Conversation Conversation, NamedStoryboardRowIdentity Identity);
+        private const int MaximumNamedStoryboardDocumentBytes = 16 * 1024 * 1024;
+
+        private static readonly JsonSerializerOptions NamedStoryboardJson = new(JsonOpts)
+        {
+            AllowDuplicateProperties = false,
+            UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow
+        };
+
+        // Don't replace a newer ordinary turn, attachment or metadata already present
+        // before capture. Only exact, trailing, unsaved text-only StorySummary notices may
+        // be extra in the active view. All persisted messages/branches/metadata still match.
+        internal static bool MatchesNamedStoryboardEditableHistory(Conversation owner, NamedStoryboardCheckpoint checkpoint)
+        {
+            Conversation saved = checkpoint.Conversation;
+            if (owner.IsIncognito || saved.IsIncognito || owner.Id != saved.Id
+                || owner.Messages is null || saved.Messages is null || owner.Messages.Count < saved.Messages.Count)
+                return false;
+            try
+            {
+                foreach (ChatMessage tail in owner.Messages.Skip(saved.Messages.Count))
+                {
+                    if (tail is null || tail.LocalComputerUseReceipt is not null || tail.VerifiedSelection is not null
+                        || tail.Content is not { Length: > 0 and <= 12_000 }) return false;
+                    var notice = new ChatMessage
+                    {
+                        Role = "assistant", Content = tail.Content, TimestampUtc = tail.TimestampUtc, IsError = tail.IsError,
+                        CharacterReferenceAction = ChatCharacterReferencePolicy.StorySummary, CharacterReferenceOwnerId = owner.Id
+                    };
+                    if (!JsonSerializer.SerializeToUtf8Bytes(tail, JsonOpts).AsSpan()
+                        .SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(notice, JsonOpts))) return false;
+                }
+                Conversation? view = CloneConversation(owner);
+                if (view is null) return false;
+                view.Messages.RemoveRange(saved.Messages.Count, view.Messages.Count - saved.Messages.Count);
+                return JsonSerializer.SerializeToUtf8Bytes(view, JsonOpts).AsSpan()
+                    .SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(saved, JsonOpts));
+            }
+            catch (Exception ex) when (ex is JsonException or InvalidOperationException or NotSupportedException)
+            {
+                return false;
+            }
+        }
+
+        internal static NamedStoryboardCheckpoint? CaptureNamedStoryboardCheckpoint(string id)
+        {
+            try
+            {
+                lock (Gate)
+                {
+                    using var connection = Open();
+                    return ReadNamedStoryboardCheckpoint(connection, id, transaction: null);
+                }
+            }
+            catch (Exception ex) when (ex is SqliteException or JsonException or InvalidOperationException
+                or System.Text.DecoderFallbackException or IOException or UnauthorizedAccessException)
+            {
+                return null;
+            }
+        }
+
+        internal static bool SaveNamedStoryboardSceneEdit(Conversation conversation, ChatCharacterReferencePolicy.Storyboard reviewed,
+            NamedStoryboardCheckpoint checkpoint) => SaveCore(conversation, localCheckpoint: true, checkpoint, reviewed);
+
+        private static bool SaveCore(Conversation conversation, bool localCheckpoint, NamedStoryboardCheckpoint? checkpoint,
+            ChatCharacterReferencePolicy.Storyboard? reviewed)
         {
             System.Threading.Interlocked.Increment(ref _writeVersion);
             if (conversation == null || conversation.IsIncognito) return false;
             // An untouched empty conversation is intentionally not materialized on disk.
-            if (conversation.Messages == null || conversation.Messages.Count == 0) return true;
+            if (conversation.Messages == null || conversation.Messages.Count == 0) return checkpoint is null;
 
             Conversation? candidate = CloneConversation(conversation);
             if (candidate == null)
@@ -410,7 +479,20 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
                 {
                     using (SqliteConnection connection = Open())
                     {
-                        Conversation? previous = LoadExisting(connection, candidate.Id);
+                        // Only the named edit adds a write reservation, so its
+                        // saved predecessor cannot be replaced between comparison and save.
+                        using SqliteTransaction? guardedWrite = checkpoint is null ? null : connection.BeginTransaction(deferred: false);
+                        Conversation? previous;
+                        if (checkpoint is null)
+                            previous = LoadExisting(connection, candidate.Id);
+                        else
+                        {
+                            NamedStoryboardCheckpoint? durable = ReadNamedStoryboardCheckpoint(connection, candidate.Id, guardedWrite);
+                            if (durable is null || durable.Identity != checkpoint.Identity || reviewed is null
+                                || !ChatCharacterReferencePolicy.MatchesNamedSceneEditPredecessor(candidate, durable.Conversation, reviewed))
+                                return false;
+                            previous = durable.Conversation;
+                        }
                         prunedBranches = RetainSupersededPath(candidate, previous);
 
                         // If the conversation already exists and has not changed in content, preserve UpdatedUtc
@@ -428,6 +510,7 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
 
                         using (SqliteCommand command = connection.CreateCommand())
                         {
+                            if (guardedWrite is not null) command.Transaction = guardedWrite;
                             command.CommandText = @"
 INSERT INTO conversations(id, title, created_utc, updated_utc, document_json)
 VALUES($id, $title, $created, $updated, $json)
@@ -442,6 +525,7 @@ ON CONFLICT(id) DO UPDATE SET
                             command.Parameters.AddWithValue("$json", json);
                             command.ExecuteNonQuery();
                         }
+                        guardedWrite?.Commit();
                         // Fresh installs skip their empty startup backup. Make
                         // the first durable conversation eligible for a real
                         // daily recovery snapshot without changing Save success
@@ -549,6 +633,28 @@ ON CONFLICT(id) DO UPDATE SET
             if (candBranches.Count != prevBranches.Count) return true;
 
             return false;
+        }
+
+        private static NamedStoryboardCheckpoint? ReadNamedStoryboardCheckpoint(SqliteConnection connection, string id, SqliteTransaction? transaction)
+        {
+            using var command = connection.CreateCommand();
+            if (transaction is not null) command.Transaction = transaction;
+            command.CommandText = """
+                SELECT CAST(document_json AS BLOB), title, created_utc, updated_utc
+                FROM conversations WHERE id = $id AND typeof(document_json) = 'text'
+                  AND length(CAST(document_json AS BLOB)) BETWEEN 1 AND $maximum;
+                """;
+            command.Parameters.AddWithValue("$id", id);
+            command.Parameters.AddWithValue("$maximum", MaximumNamedStoryboardDocumentBytes);
+            using var reader = command.ExecuteReader();
+            if (!reader.Read() || reader.GetValue(0) is not byte[] document) return null;
+            string json = new System.Text.UTF8Encoding(false, true).GetString(document);
+            if (!DesktopChatWireHistory.HasShareablePrivacyMarker(json)
+                || JsonSerializer.Deserialize<Conversation>(document, NamedStoryboardJson) is not { IsIncognito: false } saved
+                || saved.Id != id) return null;
+            return new(saved, new NamedStoryboardRowIdentity(
+                Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(document)),
+                reader.GetString(1), reader.GetString(2), reader.GetString(3)));
         }
 
         private static Conversation? LoadExisting(SqliteConnection connection, string id)

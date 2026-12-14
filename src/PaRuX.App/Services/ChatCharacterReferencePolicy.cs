@@ -128,6 +128,7 @@ internal static class ChatCharacterReferencePolicy
         if (TryScenePromptFollowUp(trimmed) is { } scenePrompt) return (Story, scenePrompt);
         if (IsReopenStoryFollowUp(trimmed)) return (Story, "reopen");
         if (IsStoryboardPromptComparisonFollowUp(trimmed)) return (Story, ComparePromptEdit);
+        if (TryNamedStoryboardSceneEditFollowUp(trimmed) is { } namedEdit) return (Story, namedEdit);
         if (TryNamedStoryboardSceneFollowUp(trimmed) is { } namedInspection) return (Story, namedInspection);
         if (TryStoryboardSceneRangeFollowUp(trimmed) is { } inspection) return (Story, inspection);
         if (IsStoryboardChecklistFollowUp(trimmed)) return (Story, "checklist");
@@ -646,6 +647,38 @@ internal static class ChatCharacterReferencePolicy
             || text.Equals("confronta l'ultima modifica dei prompt dello storyboard", StringComparison.OrdinalIgnoreCase);
     }
 
+    internal const string NamedSceneEdit = "edit-named";
+
+    internal static bool IsNamedStoryboardSceneEditCommand(string command) =>
+        command.StartsWith(NamedSceneEdit, StringComparison.OrdinalIgnoreCase)
+        && (command.Length == NamedSceneEdit.Length || char.IsWhiteSpace(command[NamedSceneEdit.Length]));
+
+    private static string? TryNamedStoryboardSceneEditFollowUp(string text)
+    {
+        int prefix = PrefixLength(text, "edit storyboard scene named", "modifica la scena dello storyboard intitolata");
+        if (prefix == 0 || text.Length <= prefix || !char.IsWhiteSpace(text[prefix])) return null;
+        ReadOnlySpan<char> tail = text.AsSpan(prefix).TrimStart();
+        if (tail.IsEmpty || MatchingSceneQuote(tail[0]) == default) return null;
+        return IsBoundedLine(text, 2400) ? NamedSceneEdit + " " + tail.ToString() : NamedSceneEdit;
+    }
+
+    private static char MatchingSceneQuote(char first) => first switch { '"' => '"', '“' => '”', '«' => '»', _ => default };
+
+    private static StoryCommand ParseNamedStoryboardSceneEdit(string value)
+    {
+        if (value.Length < 4) return new("invalid", string.Empty);
+        char closing = MatchingSceneQuote(value[0]);
+        if (closing == default) return new("invalid", string.Empty);
+        int close = value.IndexOf(closing, 1);
+        if (close < 2 || !TryReadQuotedSceneTitle(value.AsSpan(0, close + 1), out var title))
+            return new("invalid", string.Empty);
+        ReadOnlySpan<char> rest = value.AsSpan(close + 1).TrimStart(' ');
+        if (rest.IsEmpty || rest[0] != ':') return new("invalid", string.Empty);
+        string fields = rest[1..].Trim().ToString();
+        return ParseScene("pending", fields) is not null
+            ? new(NamedSceneEdit, fields, TargetTitle: title) : new("invalid", string.Empty);
+    }
+
     private const string NamedSceneInspection = "show-scene-title";
 
     internal static bool IsNamedStoryboardSceneInspection(string command) =>
@@ -670,7 +703,7 @@ internal static class ChatCharacterReferencePolicy
     {
         title = string.Empty;
         if (quoted.Length is < 3 or > 98) return false;
-        char closing = quoted[0] switch { '"' => '"', '“' => '”', '«' => '»', _ => default };
+        char closing = MatchingSceneQuote(quoted[0]);
         if (closing == default || quoted[^1] != closing || quoted[1..^1].IndexOfAny(quoted[0], closing) >= 0)
             return false;
         string candidate = quoted[1..^1].ToString();
@@ -1151,7 +1184,7 @@ internal static class ChatCharacterReferencePolicy
         internal string? ReopenedById { get; init; }
     }
     internal sealed record ClosedStoryboard(string ScopeId, string CloseId, string PinDigest);
-    internal sealed record StoryCommand(string Operation, string Text, int Number = 0, int Destination = 0, string? Voice = null, int Milliseconds = 0, int StartMilliseconds = 0, int GainPercent = 0);
+    internal sealed record StoryCommand(string Operation, string Text, int Number = 0, int Destination = 0, string? Voice = null, int Milliseconds = 0, int StartMilliseconds = 0, int GainPercent = 0, string? TargetTitle = null);
 
     internal static StoryCommand ParseStoryCommand(string input)
     {
@@ -1245,6 +1278,8 @@ internal static class ChatCharacterReferencePolicy
                 return new(command, narration[1].Trim(), scene);
             return new("invalid", string.Empty);
         }
+        if (command == NamedSceneEdit)
+            return input.Any(char.IsControl) ? new("invalid", string.Empty) : ParseNamedStoryboardSceneEdit(value);
         if (command == NamedSceneInspection)
             return !input.Any(char.IsControl) && TryReadQuotedSceneTitle(value.AsSpan(), out string namedTitle)
                 ? new(command, namedTitle) : new("invalid", string.Empty);
@@ -1865,6 +1900,26 @@ internal static class ChatCharacterReferencePolicy
         Add(StoryPromptField.Motion, edit.Previous.Motion, edit.Edited.Motion);
         return changes.Count == 0 ? null : new(edit.Index + 1, edit.Edited.Title, changes.AsReadOnly());
     }
+
+    internal static bool MatchesNamedSceneEditCheckpoint(Conversation owner, Conversation? saved, Storyboard reviewed) =>
+        MatchesNamedSceneEditBoard(ReadStoryboard(owner), reviewed) && MatchesNamedSceneEditPredecessor(owner, saved, reviewed);
+
+    internal static bool MatchesNamedSceneEditPredecessor(Conversation owner, Conversation? saved, Storyboard reviewed)
+    {
+        if (owner.IsIncognito || saved is null || saved.IsIncognito || saved.Id != owner.Id
+            || !LocalStoryboardRenderArchive.IsCanonicalId(reviewed.ScopeId)
+            || CurrentComicPin(owner) is not { } currentPin || CurrentComicPin(saved) is not { } savedPin
+            || !LocalStoryboardRenderArchive.IsCanonicalId(currentPin.MessageId) || currentPin.MessageId != savedPin.MessageId
+            || currentPin.CharacterReferenceIndex != savedPin.CharacterReferenceIndex
+            || !IsDigest(currentPin.CharacterReferenceDigest) || currentPin.CharacterReferenceDigest != savedPin.CharacterReferenceDigest)
+            return false;
+        return MatchesNamedSceneEditBoard(ReadStoryboard(saved), reviewed);
+    }
+
+    private static bool MatchesNamedSceneEditBoard(Storyboard? board, Storyboard reviewed) =>
+        board is not null && board.ScopeId == reviewed.ScopeId
+        && board.ReopenedById == reviewed.ReopenedById && board.Title == reviewed.Title
+        && board.Scenes.SequenceEqual(reviewed.Scenes) && board.UndoPromptEdit == reviewed.UndoPromptEdit;
 
     internal enum SceneDuplicateAdmission { Allowed, ChangedBoard, Busy, HasResume, MissingScene, FullBoard }
 

@@ -1,3 +1,8 @@
+## 2026-12-14 - Edit an exact named storyboard scene from normal Chat
+
+- An explicit English/Italian quoted-title request edits exactly one saved scene from normal Chat, using the existing literal three fields. An ambiguous title, stale active document or intervening SQLite revision refuses instead of guessing or overwriting ordinary messages. The named-only compare-and-write does not alter ordinary write or sync behavior. Text changes keep old files; title-only changes keep existing media links.
+- Compiled exact handlers and production SQLite in a disposable store: 20 comparable checks passed versus two before the change, five additional intervening-write cases passed, and 14 linked parser/undo/write checks passed. Native WinUI, actual media/model, network and TestHost remain NOT RUN.
+
 ## 2026-12-14 - Keep the verified reference descriptor nonnullable in shortlist admission
 
 - Linux compile-only at exact `26ebbf2`: zero errors, 513 warnings. The only new warning versus the preceding 512-warning scope was CS8602 in the shortlist following a redundant conditional access to its already verified non-null descriptor. Pass the proven value directly; the missing-descriptor refusal and reference admission are unchanged.

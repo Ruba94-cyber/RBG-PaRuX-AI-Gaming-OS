@@ -44,7 +44,7 @@ public sealed class ChatStoryboardWholeSceneEditTests
         string method = source[commit..];
         Assert.Contains("PrepareSceneTitleChange(owner, board", method);
         Assert.Contains("current with { Title = proposed.Title }", method);
-        int save = method.IndexOf("saved = HistoryStore.Save(owner, localCheckpoint);", StringComparison.Ordinal);
+        int save = method.IndexOf(": HistoryStore.Save(owner, localCheckpoint);", StringComparison.Ordinal);
         int rollback = method.IndexOf("owner.Messages.Remove(edit);", StringComparison.Ordinal);
         int publish = method.IndexOf("PublishWholeSceneEditRow(new(owner", StringComparison.Ordinal);
         Assert.True(save >= 0 && save < rollback && rollback < publish);
@@ -60,6 +60,66 @@ public sealed class ChatStoryboardWholeSceneEditTests
         var route = Parse(input,RouteKind.ChatNormal,hasPin:true);
         Assert.Equal(Story,route.Action);
         Assert.Equal(new StoryCommand("edit","New porch | Morning | Pan",1),ParseStoryCommand(route.Prompt));
+    }
+
+    [Theory]
+    [InlineData("Edit storyboard scene named \"Porch: dusk\": New porch | Morning | Pan", "Porch: dusk")]
+    [InlineData("Modifica la scena dello storyboard intitolata «L’alba 🌅»: New porch | Morning | Pan", "L’alba 🌅")]
+    [InlineData("/character story edit-named “Porch”: New porch | Morning | Pan", "Porch")]
+    public void Exact_named_edits_carry_literal_fields_only(string input, string target)
+    {
+        foreach (bool hasPin in new[] { false, true })
+        {
+            var (action, prompt) = Parse(input, RouteKind.ChatNormal, hasPin);
+            Assert.Equal(Story, action);
+            var parsed = ParseStoryCommand(prompt);
+            Assert.Equal(new StoryCommand(NamedSceneEdit, "New porch | Morning | Pan", TargetTitle: target), parsed);
+        }
+    }
+
+    [Theory]
+    [InlineData("Edit storyboard scene named \"Porch: New porch | Morning | Pan")]
+    [InlineData("Edit storyboard scene named \"Porch\" and \"Roof\": New porch | Morning | Pan")]
+    [InlineData("Edit storyboard scene named \"Porch\": New porch | Morning")]
+    public void Malformed_explicit_named_edit_cannot_escape_to_an_ordinary_model(string input)
+    {
+        var (action, prompt) = Parse(input, RouteKind.ChatNormal, hasPin: false);
+        Assert.Equal(Story, action);
+        Assert.Equal("invalid", ParseStoryCommand(prompt).Operation);
+    }
+
+    [Fact]
+    public void Named_edit_needs_same_full_checkpoint_and_reference_identity()
+    {
+        var chat = Fixture();
+        var board = ReadStoryboard(chat)!;
+        var saved = System.Text.Json.JsonSerializer.Deserialize<Conversation>(
+            System.Text.Json.JsonSerializer.Serialize(chat))!;
+        Assert.True(MatchesNamedSceneEditCheckpoint(chat, saved, board));
+        chat.Messages[0].MessageId = Guid.NewGuid().ToString("N");
+        Assert.False(MatchesNamedSceneEditCheckpoint(chat, saved, board));
+        chat.Messages[0].MessageId = saved.Messages[0].MessageId;
+        Add(chat, StoryRename, "Different title", board.ScopeId);
+        Assert.False(MatchesNamedSceneEditCheckpoint(chat, saved, ReadStoryboard(chat)!));
+        Assert.False(MatchesNamedSceneEditCheckpoint(chat, saved, board));
+    }
+
+    [Fact]
+    public void Named_edit_compares_and_writes_the_predecessor_under_one_SQLite_reservation()
+    {
+        const string relative = "src/PaRuX.App/Services/HistoryStore.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string source = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int begin = source.IndexOf("private static bool SaveCore", StringComparison.Ordinal);
+        int start = source.IndexOf("connection.BeginTransaction(deferred: false)", begin, StringComparison.Ordinal);
+        int compare = source.IndexOf("durable.Identity != checkpoint.Identity", start, StringComparison.Ordinal);
+        int execute = source.IndexOf("command.ExecuteNonQuery()", compare, StringComparison.Ordinal);
+        int commit = source.IndexOf("guardedWrite?.Commit()", execute, StringComparison.Ordinal);
+        Assert.True(begin >= 0 && start > begin && compare > start && execute > compare && commit > execute);
+        Assert.Contains("ReadNamedStoryboardCheckpoint(connection, candidate.Id, guardedWrite)", source[start..compare]);
+        Assert.Contains("command.Transaction = guardedWrite", source[compare..execute]);
     }
 
     [Fact]
