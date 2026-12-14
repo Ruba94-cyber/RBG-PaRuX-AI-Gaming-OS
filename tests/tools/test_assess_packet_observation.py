@@ -127,6 +127,19 @@ class PacketObservationTests(unittest.TestCase):
                 reason = "windows_not_ordered_and_separate" if (first, last) in ((0, 10), (5, 15)) else "invalid_operator_summary"
                 self.assert_assessment(data, "INCONCLUSIVE", reason)
 
+    def test_shared_whole_second_cannot_establish_window_separation(self):
+        for directional, attributed in ((True, 0), (True, 1), (False, 1)):
+            with self.subTest(directional=directional, attributed=attributed):
+                data = fixture(directional=directional)
+                data["workload"].update(startSecond=10, endSecond=20, attributedOutbound=attributed)
+                shared = self.assert_assessment(data, "INCONCLUSIVE", "windows_not_ordered_and_separate")
+                self.assertNotIn("startSecond", shared)
+                self.assertNotIn("endSecond", shared)
+                data["workload"].update(startSecond=11, endSecond=21)
+                separated = ("OUTBOUND_OBSERVED", "attributed_events_in_scoped_window") if attributed else (
+                    "NONE_DETECTED_IN_SCOPED_WINDOW", "observed_scope_only")
+                self.assert_assessment(data, *separated)
+
     def test_loopback_and_other_workloads_do_not_certify_egress(self):
         data = fixture()
         data["control"]["pathKind"] = data["workload"]["pathKind"] = "loopback"

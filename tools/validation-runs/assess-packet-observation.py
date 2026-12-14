@@ -76,7 +76,9 @@ def assess(summary):
             or (workload["attributionComplete"] and workload["unattributedOutbound"] != 0)):
         raise ValueError("invalid observation")
 
-    if control["endSecond"] > workload["startSecond"]:
+    # Whole-second observations that share a boundary second cannot show
+    # that the control stopped before the workload began at this precision.
+    if control["endSecond"] >= workload["startSecond"]:
         return report("INCONCLUSIVE", "windows_not_ordered_and_separate")
     if (control["component"] != summary["component"] or workload["component"] != summary["component"]
             or not summary["samePathConfirmed"]

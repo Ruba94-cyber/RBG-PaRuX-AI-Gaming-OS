@@ -1,3 +1,8 @@
+## 2026-12-14 - Require distinct recorded seconds in packet evidence
+
+- BIC-15: the offline assessor cannot infer control/workload separation from a shared whole-second boundary. Such input is inconclusive; properly separated windows retain the existing scoped interpretation and report redaction. No packet capture, network action or isolation certification was performed.
+- Python synthetic tests: 13 passed versus 12 of 13 on the exact script baseline, which certified three ambiguous subcases. Separate official Linux VSTest at exact `2ed4b5a`: 423 passed, zero failed, zero skipped on updater, cutout, coding review, audit and provider tests. Real Windows acceptance remains NOT RUN.
+
 ## 2026-12-14 - Verify continuity of encoded video audio
 
 - BIC-13: the optional audio check adds adjacent decoded AAC/ALAC sample continuity with bounded output and one-tick timebase tolerance. Stream bounds and video-only checks remain separate. Schema 4 identifies the new audio evidence, not a speech-sync or native rendering verdict.
