@@ -152,6 +152,8 @@ public sealed class ModelDiscoverPolicyTests
             [], null, null, null, null);
         string text = ModelDiscoverPolicy.MeasuredShortlistText(result, new string('a', 64), DateTimeOffset.UtcNow, italian);
         Assert.Contains(explanation, text);
+        Assert.DoesNotContain(italian ? "riferimento attivo verificato" : "verified active comparison reference", text);
+        Assert.DoesNotContain(italian ? "Verifica velocità misurata" : "Check measured speed", text);
         Assert.DoesNotContain("tok/s", text);
     }
 
@@ -261,6 +263,7 @@ public sealed class ModelDiscoverPolicyTests
         string text = ModelDiscoverPolicy.MeasuredShortlistText(result, selected, now, false);
         Assert.Contains("Eligible for human review only", text);
         Assert.Contains("Historical decode measurements", text);
+        Assert.Contains("Active model: 10 tok/s", text);
         Assert.Contains("12.5 tok/s", text);
         Assert.Contains("11:57:00Z", text);
         Assert.Contains("12,5 tok/s", ModelDiscoverPolicy.MeasuredShortlistText(result, selected, now, true));
@@ -286,16 +289,29 @@ public sealed class ModelDiscoverPolicyTests
         }
     }
 
-    [Fact]
-    public void Measured_shortlist_no_winner_explains_known_refusal_without_echoing_unknown_data()
+    [Theory]
+    [InlineData(false, "No winner.", "There is no verified active comparison reference.",
+        "Check measured speed", "Comparable verified evidence is unavailable.", "No activation, recommendation or routing change.")]
+    [InlineData(true, "Nessun vincitore.", "Non c’è un riferimento attivo verificato per il confronto.",
+        "Verifica velocità misurata", "Non sono disponibili prove verificate comparabili.", "Nessuna attivazione, raccomandazione o modifica dell'instradamento.")]
+    public void Measured_shortlist_no_winner_explains_known_refusal_without_echoing_unknown_data(
+        bool italian, string noWinner, string missingReference, string separateCheck, string genericRefusal, string noChange)
     {
         var result = new CandidateMeasuredShortlistRead("NoWinner", "active_reference_unavailable",
             [], null, null, null, null);
-        string refused = ModelDiscoverPolicy.MeasuredShortlistText(result, new string('a', 64), DateTimeOffset.UtcNow, true);
-        Assert.Contains("Nessun vincitore", refused);
-        Assert.Contains("modello attivo non ha prove corrispondenti", refused);
-        Assert.DoesNotContain("<unexpected>", ModelDiscoverPolicy.MeasuredShortlistText(
-            result with { ReasonCode = "<unexpected>" }, new string('a', 64), DateTimeOffset.UtcNow, false));
+        string key = new('a', 64);
+        var now = new DateTimeOffset(2026, 12, 8, 12, 0, 0, TimeSpan.Zero);
+
+        string refused = ModelDiscoverPolicy.MeasuredShortlistText(result, key, now, italian);
+        Assert.StartsWith(noWinner, refused);
+        Assert.Contains(missingReference, refused);
+        Assert.Contains(separateCheck, refused);
+        Assert.EndsWith(noChange, refused);
+        Assert.DoesNotContain("tok/s", refused);
+
+        string unknown = ModelDiscoverPolicy.MeasuredShortlistText(result with { ReasonCode = "<unexpected>" }, key, now, italian);
+        Assert.Equal(noWinner + " " + genericRefusal + " " + noChange, unknown);
+        Assert.DoesNotContain("<unexpected>", unknown);
     }
 
     [Fact]
