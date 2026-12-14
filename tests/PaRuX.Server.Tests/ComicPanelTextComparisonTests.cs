@@ -13,6 +13,11 @@ public sealed class ComicPanelTextComparisonTests
     [InlineData("Confronta il testo precedente della vignetta 12.", 12)]
     [InlineData("Compare the previous text of comic panel 13.", 0)]
     [InlineData("Confronta il testo precedente della vignetta 02", 0)]
+    [InlineData("Compare the previous text of comic panel 2?", 2)]
+    [InlineData("  Confronta il testo precedente della vignetta 12!  ", 12)]
+    [InlineData("Compare the previous text of comic panel 100?", 0)]
+    [InlineData("Confronta il testo precedente della vignetta 2147483648.", 0)]
+    [InlineData("Compare the previous text of comic panel 0000000000000000000000000001", 0)]
     public void Exact_local_command_accepts_one_number(string text, int expected) =>
         Assert.Equal(expected, ComicStoryChat.ComparePreviousPanelNumber(text));
 
@@ -20,6 +25,8 @@ public sealed class ComicPanelTextComparisonTests
     [InlineData("Can you compare the previous text of comic panel 2?")]
     [InlineData("Compare the previous text of comic panel 2 and then render it")]
     [InlineData("Compare the previous text of comic panel 2 and 3")]
+    [InlineData("Compare the previous text of comic panel 100 before deciding?")]
+    [InlineData("Confronta il testo precedente della vignetta 2? Poi spiegamelo.")]
     [InlineData("Confronta il testo precedente della vignetta 2\npoi modificala")]
     public void Comparison_never_claims_a_general_chat_request(string text) =>
         Assert.Null(ComicStoryChat.ComparePreviousPanelNumber(text));

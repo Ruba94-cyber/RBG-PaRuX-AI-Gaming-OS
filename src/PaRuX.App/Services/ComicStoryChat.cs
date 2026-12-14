@@ -74,19 +74,20 @@ internal static class ComicStoryChat
     {
         if (text is null || text.Length > 120 || text.Any(char.IsControl)) return null;
         string request = text.Trim();
-        if (request.EndsWith(".", StringComparison.Ordinal)) request = request[..^1];
+        if (request.Length != 0 && request[^1] is '.' or '?' or '!') request = request[..^1];
         return Match("Compare the previous text of comic panel ") ?? Match("Confronta il testo precedente della vignetta ");
 
         int? Match(string prefix)
         {
             if (!request.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return null;
             var ordinal = request.AsSpan(prefix.Length);
-            if (ordinal.Length is < 1 or > 2) return null;
+            if (ordinal.IsEmpty) return null;
             foreach (char ch in ordinal)
                 if (ch is < '0' or > '9') return null; // A continued sentence stays in general Chat.
-            if (ordinal[0] == '0') return 0;
-            int number = ordinal[0] - '0';
-            if (ordinal.Length == 2) number = number * 10 + ordinal[1] - '0';
+            // A well-formed but unsupported number is still a local review request.
+            // Refuse it rather than sending it on an ordinary model route.
+            if (ordinal[0] == '0' || !int.TryParse(ordinal, NumberStyles.None, CultureInfo.InvariantCulture, out int number))
+                return 0;
             return number <= ComicStoryDraft.MaximumPanels ? number : 0;
         }
     }

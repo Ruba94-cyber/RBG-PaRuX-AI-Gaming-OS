@@ -1,3 +1,8 @@
+## 2026-12-14 - Keep exact comic panel comparisons on the local review path
+
+- Exact English and Italian text-review requests accept one terminal question or exclamation mark. Unsupported numeric ordinals, including overflow, are refused locally before ordinary routing. Continued general-chat sentences keep their previous behavior. There is no new fixed button, rendering, or saved-history write.
+- Linux: 18/18 directly compiled parser and source-routing checks versus 13/18 on the previous parser. Saved-history behavior was unchanged; its two tests, native WinUI, inference and rendering were NOT RUN by this slice.
+
 ## 2026-12-14 - Isolate media lease observers from one another
 
 - Deliver the same ordered media lease notification to every observer even when one observer fails. A rejected acquire or release notification in a predecessor cannot leave the idle tracker blind to the image cycle or suppress a later activity observer. GPU lease acquisition, queue priority, and eviction admission are unchanged.
