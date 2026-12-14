@@ -59,6 +59,7 @@ namespace PaRuX.Services
             bool priorDiffHasHunk = false;
             bool indexSeen = false, fileHasLf = false, fileHasCrLf = false;
             long oldEnd = 0, newEnd = 0;
+            bool oldEof = false, newEof = false;
             for (int i = 0; i < lines.Length; i++)
             {
                 string line = DisplayLine(i);
@@ -70,6 +71,7 @@ namespace PaRuX.Services
                     indexSeen = false;
                     fileHasLf = fileHasCrLf = false;
                     oldEnd = newEnd = 0;
+                    oldEof = newEof = false;
                     path = string.Empty;
                     oldPath = string.Empty;
                     expectedPath = string.Empty; // Never carry identity into the next file.
@@ -155,6 +157,8 @@ namespace PaRuX.Services
                 long newOffset = newCount == 0 ? newStart : (long)newStart - 1;
                 if (oldOffset < oldEnd || newOffset < newEnd || oldOffset - oldEnd != newOffset - newEnd)
                     throw new FormatException("Diff hunks do not describe matching file line ranges.");
+                if ((oldEof && oldOffset + oldCount > oldEnd) || (newEof && newOffset + newCount > newEnd))
+                    throw new FormatException("Diff range continues beyond a marked end of file.");
 
                 var body = new List<string>();
                 int oldLines = 0, newLines = 0;
@@ -166,6 +170,16 @@ namespace PaRuX.Services
                     {
                         if (body.Count == 0 || body[^1] == NoFinalNewline)
                             throw new FormatException("A final-newline marker must follow its exact diff line.");
+                        string finalLine = body[^1];
+                        bool marksOld = finalLine[0] is ' ' or '-';
+                        bool marksNew = finalLine[0] is ' ' or '+';
+                        // The marker closes only the corresponding side(s).
+                        // A deletion marker may still be followed by added lines.
+                        if (finalLine.Length <= 1 || (marksOld && (oldEof || oldLines != oldCount))
+                            || (marksNew && (newEof || newLines != newCount)))
+                            throw new FormatException("A final-newline marker must end its exact file side.");
+                        oldEof |= marksOld;
+                        newEof |= marksNew;
                         body.Add(next);
                         i++;
                         continue;

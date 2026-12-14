@@ -22,6 +22,30 @@ public sealed class CodingHunkCoordinateReviewTests
         Assert.Throws<FormatException>(() => CodingHunkReviewPlanner.Parse(Header + body));
     }
 
+    [Theory]
+    [InlineData("@@ -1,2 +1,2 @@\n-old shelf\n\\ No newline at end of file\n+new shelf\n second shelf\n")]
+    [InlineData("@@ -1,2 +1,2 @@\n-old shelf\n+new shelf\n\\ No newline at end of file\n second shelf\n")]
+    [InlineData("@@ -1 +1 @@\n-old shelf\n\\ No newline at end of file\n+new shelf\n@@ -3 +3 @@\n-old bins\n+new bins\n")]
+    [InlineData("@@ -1 +1 @@\n-old shelf\n+new shelf\n\\ No newline at end of file\n@@ -3 +3 @@\n-old bins\n+new bins\n")]
+    [InlineData("@@ -1 +1 @@\n-old shelf\n+\n\\ No newline at end of file\n")]
+    public void Contradictory_end_of_file_markers_are_rejected_before_hunk_selection(string body)
+    {
+        Assert.Throws<FormatException>(() => CodingHunkReviewPlanner.Parse(Header + body));
+    }
+
+    [Fact]
+    public void Both_final_sides_can_end_without_a_delimiter_and_a_second_file_remains_independent()
+    {
+        const string body = "@@ -1 +1 @@\n-old shelf\n\\ No newline at end of file\n+new shelf\n\\ No newline at end of file\n";
+        var hunk = Assert.Single(CodingHunkReviewPlanner.Parse(Header + body));
+        var preview = CodingSelectiveHunkPreview.Create("inventory.txt", "old shelf", [hunk],
+            [new(hunk.Id, CodingHunkDecision.Accept)]);
+        Assert.True(preview.Ready);
+        Assert.Equal("new shelf", preview.CandidateText);
+        var second = Header.Replace("inventory.txt", "labels.txt", StringComparison.Ordinal);
+        Assert.Equal(2, CodingHunkReviewPlanner.Parse(Header + body + second + Replace).Count);
+    }
+
     [Fact]
     public void Full_picker_and_accepted_subset_show_their_own_exact_coordinates()
     {

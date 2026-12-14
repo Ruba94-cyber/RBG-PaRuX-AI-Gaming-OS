@@ -1,3 +1,8 @@
+## 2026-12-14 - Reject contradictory end-of-file markers before patch selection
+
+- BIC-09: the selective review parser verifies that a no-newline marker terminates the corresponding old or new file side. A later consuming line or hunk cannot follow a closed side. Valid exact missing-newline replacements and independent subsequent files are unchanged.
+- Compiled planner, selective preview and source wiring checks: 94 passed versus 89 of 94 on the exact expanded baseline. No real Git adapter, file edit, native editor or Windows acceptance was exercised.
+
 ## 2026-12-14 - Do not admit providers from error-bearing model catalogs
 
 - BIC-03: Settings connection test and Chat preflight share one catalog parser. Application errors, contradictory fields and wholly malformed model data do not certify a Chat target. Explicit valid empty lists remain distinct; good entries keep their case, order and model selection. No network authority, request or authentication change.
