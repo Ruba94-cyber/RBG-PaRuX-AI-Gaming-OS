@@ -347,26 +347,24 @@ namespace PaRuX.Views
 
         private UIElement BuildArtifactRow(ArtifactDto artifact, bool linked)
         {
-            var row = new Grid { ColumnSpacing = 8 };
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            // The history button owns its own row; long translated actions cannot
+            // consume its entire width or force actions off the horizontal viewport.
+            var row = new StackPanel { Spacing = 6 };
             bool isMedia = string.Equals(artifact.ArtifactType, "image", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(artifact.ArtifactType, "video", StringComparison.OrdinalIgnoreCase);
             string iconPrefix = string.Equals(artifact.ArtifactType, "video", StringComparison.OrdinalIgnoreCase) ? "🎬 " : isMedia ? "🖼 " : string.Empty;
 
-            var label = new Button
-            {
-                Content = iconPrefix + artifact.Title + " · " + artifact.ArtifactType + " · " + artifact.Status + " · v" + artifact.CurrentVersionNumber,
-                HorizontalAlignment = HorizontalAlignment.Stretch,
-                HorizontalContentAlignment = HorizontalAlignment.Left
-            };
+            var label = ArtifactRowButton(
+                iconPrefix + artifact.Title + " · " + artifact.ArtifactType + " · " + artifact.Status + " · v" + artifact.CurrentVersionNumber);
+            label.HorizontalAlignment = HorizontalAlignment.Stretch;
+            label.HorizontalContentAlignment = HorizontalAlignment.Left;
             label.Click += async (_, _) => await ShowVersionsAsync(artifact);
-            Grid.SetColumn(label, 0); row.Children.Add(label);
+            row.Children.Add(label);
 
-            var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            var actions = new WrapRowPanel { ColumnSpacing = 6, RowSpacing = 6 };
             if (string.Equals(artifact.ArtifactType, "image", StringComparison.OrdinalIgnoreCase))
             {
-                var reuse = new Button { Content = T("Reuse as edit source", "Riusa come origine di modifica") };
+                var reuse = ArtifactRowButton(T("Reuse as edit source", "Riusa come origine di modifica"));
                 reuse.Click += async (_, _) =>
                 {
                     try
@@ -385,11 +383,11 @@ namespace PaRuX.Views
             }
             if (!linked && !string.IsNullOrWhiteSpace(ProjectWorkspaceSession.Current.ProjectId))
             {
-                var link = new Button { Content = T("Link to active Project", "Collega al progetto attivo") };
+                var link = ArtifactRowButton(T("Link to active Project", "Collega al progetto attivo"));
                 link.Click += async (_, _) => await LinkArtifactAsync(artifact);
                 actions.Children.Add(link);
             }
-            var status = new Button { Content = artifact.Status == "final" ? T("Set draft", "Imposta come bozza") : T("Set final", "Imposta come finale") };
+            var status = ArtifactRowButton(artifact.Status == "final" ? T("Set draft", "Imposta come bozza") : T("Set final", "Imposta come finale"));
             status.Click += async (_, _) =>
             {
                 try
@@ -400,8 +398,15 @@ namespace PaRuX.Views
                 catch (Exception ex) { _status.Text = T("Artifact status update failed: ", "Aggiornamento dello stato dell'artefatto non riuscito: ") + ex.Message; }
             };
             actions.Children.Add(status);
-            Grid.SetColumn(actions, 1); row.Children.Add(actions);
+            row.Children.Add(actions);
             return row;
+        }
+
+        private static Button ArtifactRowButton(string title)
+        {
+            var button = new Button { Content = new TextBlock { Text = title, TextWrapping = TextWrapping.Wrap } };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, title);
+            return button;
         }
 
         private async Task LinkArtifactAsync(ArtifactDto artifact)
