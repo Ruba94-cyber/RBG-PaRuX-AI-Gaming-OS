@@ -88,9 +88,10 @@ public sealed class StreamingHdrReadbackTests : IDisposable
     public void Apply_cannot_complete_if_monitor_changes_inside_post_write_read(bool incomplete)
     {
         var f = new Fixture();
+        var entry = Assert.IsType<DisplayJournalEntry>(f.Controller.PrepareJournaled(Entry()));
         f.DuringRead = () => { if (f.Writes == 1) f.Interrupt(incomplete); };
 
-        Assert.False(f.Controller.ApplyJournaled(Entry()));
+        Assert.False(f.Controller.ApplyJournaled(entry));
         Assert.Equal("on", f.Value); // Setter did run, but cannot prove completion.
         Assert.Equal(1, f.Writes);
     }
@@ -100,16 +101,19 @@ public sealed class StreamingHdrReadbackTests : IDisposable
     [InlineData(false)]
     public void Recovery_preserves_receipt_until_post_write_read_is_bound_to_the_same_monitor(bool incomplete)
     {
-        var f = new Fixture { Value = "on" };
+        var f = new Fixture();
         var journal = new DisplayChangeJournal(Path.Combine(_dir, "display.json"));
-        var entry = Entry();
-        journal.Begin(entry);
-        f.DuringRead = () => { if (f.Writes == 1) f.Interrupt(incomplete); };
+        var prepared = Assert.IsType<DisplayJournalEntry>(f.Controller.PrepareJournaled(Entry()));
+        journal.Begin(prepared);
+        Assert.True(f.Controller.ApplyJournaled(prepared));
+        Assert.True(journal.ConfirmObservedMode(prepared));
+        var entry = Assert.Single(journal.Pending());
+        f.DuringRead = () => { if (f.Writes == 2) f.Interrupt(incomplete); };
 
         Assert.Equal(1, journal.RecoverAfterCrash(f.Controller, StreamingModeService.JournalOwner).Failed);
         Assert.Equal(entry, Assert.Single(journal.Pending()));
         Assert.Equal("off", f.Value);
-        Assert.Equal(1, f.Writes);
+        Assert.Equal(2, f.Writes);
 
         f.DuringRead = null;
         f.ReconnectAtAnotherAlias();
@@ -117,6 +121,57 @@ public sealed class StreamingHdrReadbackTests : IDisposable
         Assert.Equal(1, report.Restored);
         Assert.True(report.Clean);
         Assert.Empty(journal.Pending());
-        Assert.Equal(1, f.Writes); // Already restored, so recovery performs no second write.
+        Assert.Equal(2, f.Writes); // Already restored, so recovery performs no second restore write.
     }
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Requested_hdr_state_does_not_authorize_rollback_without_an_observed_receipt(bool legacy)
+    {
+        var f = new Fixture();
+        var journal = new DisplayChangeJournal(Path.Combine(_dir, "display.json"));
+        var entry = legacy ? Entry() : Assert.IsType<DisplayJournalEntry>(f.Controller.PrepareJournaled(Entry()));
+        journal.Begin(entry);
+        f.Value = "on"; // A user/driver changed the setting; PaRuX did not call a setter.
+
+        Assert.Equal(1, journal.RecoverAfterCrash(f.Controller, StreamingModeService.JournalOwner).Failed);
+        Assert.Equal(entry, Assert.Single(journal.Pending()));
+        Assert.Equal(0, f.Writes);
+        Assert.Equal("on", f.Value);
+
+        f.Value = "off";
+        Assert.True(journal.RecoverAfterCrash(f.Controller, StreamingModeService.JournalOwner).Clean);
+        Assert.Empty(journal.Pending());
+        Assert.Equal(0, f.Writes); // Exact observed baseline permits no-write cleanup.
+    }
+
+    [Fact]
+    public void A_prepared_no_op_requires_exact_readback_but_never_calls_the_setter()
+    {
+        var f = new Fixture();
+        var entry = Assert.IsType<DisplayJournalEntry>(
+            f.Controller.PrepareJournaled(Entry() with { AppliedValue = "off" }));
+        Assert.True(f.Controller.ApplyJournaled(entry));
+        Assert.Equal(0, f.Writes);
+    }
+
+    [Fact]
+    public void A_late_hdr_readback_without_its_original_identity_stays_unconfirmed_after_reconnect()
+    {
+        var f = new Fixture();
+        var journal = new DisplayChangeJournal(Path.Combine(_dir, "display.json"));
+        var entry = Assert.IsType<DisplayJournalEntry>(f.Controller.PrepareJournaled(Entry()));
+        journal.Begin(entry);
+        f.DuringRead = () => { if (f.Writes > 0) f.Interrupt(incomplete: false); };
+        Assert.False(f.Controller.ApplyJournaled(entry));
+        f.DuringRead = null;
+        f.ReconnectAtAnotherAlias();
+
+        var pending = journal.RecoverAfterCrash(f.Controller, StreamingModeService.JournalOwner);
+        Assert.Equal(1, pending.Failed);
+        Assert.Equal(entry, Assert.Single(journal.Pending()));
+        Assert.Equal(1, f.Writes);
+        Assert.Equal("on", f.Value);
+    }
+
 }

@@ -162,7 +162,10 @@ public sealed class StreamingModeIntegrationTests : IDisposable
             new StreamingDisplayTarget("D1", DisplayChangeKind.Hdr, "on", "tvA"), true), default);
         Assert.Equal(StreamingState.Active, start.State);
         Assert.Equal("on", states["D1"]);
-        Assert.Equal("off", Assert.Single(journal.Pending()).PreviousValue);
+        var confirmed = Assert.Single(journal.Pending());
+        Assert.Equal("off", confirmed.PreviousValue);
+        Assert.Equal("on", confirmed.ExpectedAppliedMode);
+        Assert.True(confirmed.AppliedModeObserved);
         monitors = new[] { Monitor("D1", "tvB") };
         Assert.Equal(StreamingState.Failed, (await svc.StopAsync()).State);
         Assert.Single(journal.Pending());
@@ -173,6 +176,34 @@ public sealed class StreamingModeIntegrationTests : IDisposable
         Assert.Equal("on", states["D1"]);
         Assert.Equal(new[] { "D1:on", "D2:off" }, writes);
         Assert.Empty(journal.Pending());
+    }
+
+    [Fact]
+    public async Task Hdr_start_refusal_cannot_undo_an_independent_change_after_the_journal_is_written()
+    {
+        var topology = new GamingDisplayTopologyService(() =>
+            [new GamingDisplayModeDto("D1", true, 0, 0, 1920, 1080, 60) { StableId = "tvA" }]);
+        var journal = new DisplayChangeJournal(JournalPath);
+        string current = "off";
+        int writes = 0;
+        var controller = new WindowsStreamingDisplayController(new FakeModeApi(), topology,
+            _ =>
+            {
+                if (journal.Pending().Count != 0 && current == "off") current = "on";
+                return current;
+            },
+            (_, _, value) => { writes++; current = value; return true; });
+        var svc = new StreamingModeService(new FakeHost(), controller, journal, TimeSpan.FromSeconds(2),
+            () => StreamingModeService.FromTopology(topology.Snapshot()));
+
+        var start = await svc.StartAsync(new StreamingStartRequest(true,
+            new StreamingDisplayTarget("D1", DisplayChangeKind.Hdr, "on", "tvA"), true), default);
+
+        Assert.Equal(StreamingState.Failed, start.State);
+        Assert.True(start.DisplayRestorePending);
+        Assert.False(Assert.Single(journal.Pending()).AppliedModeObserved);
+        Assert.Equal("on", current);
+        Assert.Equal(0, writes);
     }
 
     [Theory]
@@ -210,6 +241,7 @@ public sealed class StreamingModeIntegrationTests : IDisposable
         var entry = new DisplayJournalEntry("e", DisplayChangeKind.Resolution, "D1",
             "1920,1080,60,32,0,0", "3840x2160", DateTime.UtcNow, StreamingModeService.JournalOwner, "tvA");
 
+        entry = entry with { ExpectedAppliedMode = "on" };
         Assert.False(controller.ApplyJournaled(entry));
         Assert.False(controller.ApplyJournaled(entry with { StableId = null }));
         Assert.Equal(RestoreOutcome.Failed, controller.Restore(entry));
@@ -258,6 +290,7 @@ public sealed class StreamingModeIntegrationTests : IDisposable
             _ => "on", (_, _, _) => { writes++; return true; });
         var entry = new DisplayJournalEntry("h", DisplayChangeKind.Hdr, "D1", "off", "on",
             DateTime.UtcNow, StreamingModeService.JournalOwner, "tvA");
+        entry = entry with { ExpectedAppliedMode = "on" };
         Assert.False(controller.ApplyJournaled(entry));
         Assert.False(controller.ApplyJournaled(entry with { StableId = null }));
         Assert.Equal(0, writes);

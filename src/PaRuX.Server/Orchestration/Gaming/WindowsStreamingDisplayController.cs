@@ -52,7 +52,17 @@ internal sealed class WindowsStreamingDisplayController : IStreamingDisplayContr
     {
         if (proposed.Owner != StreamingModeService.JournalOwner || proposed.ExpectedAppliedMode is not null
             || proposed.AppliedModeObserved) return null;
-        if (proposed.Kind == DisplayChangeKind.Hdr) return proposed; // Already stores exact on/off tokens.
+        if (proposed.Kind == DisplayChangeKind.Hdr)
+        {
+            if (proposed.StableId is not { } stable || proposed.PreviousValue is not ("on" or "off")
+                || proposed.AppliedValue is not ("on" or "off")) return null;
+            try
+            {
+                return ReadHdrForMonitor(proposed.DisplayId, stable) == proposed.PreviousValue
+                    ? proposed with { ExpectedAppliedMode = proposed.AppliedValue } : null;
+            }
+            catch (Exception ex) when (IsApiFailure(ex)) { return null; }
+        }
         if (proposed.Kind is not (DisplayChangeKind.Resolution or DisplayChangeKind.RefreshRate)
             || Decode(proposed.PreviousValue) is not { } previous) return null;
         try
@@ -115,12 +125,14 @@ internal sealed class WindowsStreamingDisplayController : IStreamingDisplayContr
             return string.Equals(entry.Owner, StreamingModeService.JournalOwner, StringComparison.Ordinal)
                 && ApplyMode(entry.DisplayId, entry.Kind, entry.AppliedValue, entry);
         if (entry.PreviousValue is not ("on" or "off") || entry.AppliedValue is not ("on" or "off") ||
-            !string.Equals(entry.Owner, StreamingModeService.JournalOwner, StringComparison.Ordinal)) return false;
+            !string.Equals(entry.Owner, StreamingModeService.JournalOwner, StringComparison.Ordinal) ||
+            entry.ExpectedAppliedMode != entry.AppliedValue || entry.AppliedModeObserved) return false;
         try
         {
             if (entry.StableId is not { } stable || ResolveStableMonitor(stable) is not { } id
                 || !string.Equals(id, entry.DisplayId, StringComparison.OrdinalIgnoreCase)
                 || ReadHdrAfterIdentityCheck(id, stable) != entry.PreviousValue) return false;
+            if (entry.PreviousValue == entry.AppliedValue) return true; // Exact already-present state; no write.
             return _setHdr(id, entry.PreviousValue, entry.AppliedValue) &&
                 ReadHdrForMonitor(id, stable) == entry.AppliedValue;
         }
@@ -164,7 +176,10 @@ internal sealed class WindowsStreamingDisplayController : IStreamingDisplayContr
                 return RestoreOutcome.Failed;
             string? current = ReadHdrAfterIdentityCheck(id, stable);
             if (current == entry.PreviousValue) return RestoreOutcome.Restored;
-            if (current != entry.AppliedValue) return RestoreOutcome.Failed;
+            // The requested value alone does not distinguish an admitted PaRuX
+            // write from another actor or a driver transition after a refusal.
+            if (!entry.AppliedModeObserved || entry.ExpectedAppliedMode != entry.AppliedValue
+                || current != entry.ExpectedAppliedMode) return RestoreOutcome.Failed;
             return _setHdr(id, current, entry.PreviousValue) &&
                 ReadHdrForMonitor(id, stable) == entry.PreviousValue ? RestoreOutcome.Restored : RestoreOutcome.Failed;
         }

@@ -158,9 +158,13 @@ internal sealed class DisplayChangeJournal
         e.AppliedValue is { Length: > 0 and <= 512 } &&
         (e.StableId is null || e.StableId is { Length: > 0 and <= 128 }) &&
         (!e.AppliedModeObserved || e.ExpectedAppliedMode is not null) &&
-        (e.ExpectedAppliedMode is null || (e.Owner == StreamingModeService.JournalOwner
-            && e.Kind is DisplayChangeKind.Resolution or DisplayChangeKind.RefreshRate
-            && e.ExpectedAppliedMode.Length is > 0 and <= 128));
+        (e.ExpectedAppliedMode is null || (e.Owner == StreamingModeService.JournalOwner && (e.Kind switch
+        {
+            DisplayChangeKind.Resolution or DisplayChangeKind.RefreshRate => e.ExpectedAppliedMode.Length is > 0 and <= 128,
+            DisplayChangeKind.Hdr => e.StableId is not null && e.PreviousValue is ("on" or "off")
+                && e.AppliedValue is ("on" or "off") && e.ExpectedAppliedMode == e.AppliedValue,
+            _ => false
+        })));
 
     private void Save(List<DisplayJournalEntry> list)
     {

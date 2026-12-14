@@ -245,8 +245,7 @@ internal sealed class StreamingModeService
                     return await FailAsync("The current display value could not be read, so it cannot be restored; nothing was changed.", "display", StreamingStepOutcome.Failed);
                 string id = Guid.NewGuid().ToString("N");
                 var proposed = new DisplayJournalEntry(id, t.Kind, t.DisplayId, previous, t.Value, DateTime.UtcNow, JournalOwner, t.StableId);
-                DisplayJournalEntry? entry = t.Kind == DisplayChangeKind.Hdr ? proposed
-                    : await Task.Run(() => _display.PrepareJournaled(proposed), ct)
+                DisplayJournalEntry? entry = await Task.Run(() => _display.PrepareJournaled(proposed), ct)
                         .WaitAsync(_stepTimeout, ct).ConfigureAwait(false);
                 if (entry is null)
                     return await FailAsync("The exact display mode could not be prepared for safe restoration. No display change was made.",
@@ -268,7 +267,10 @@ internal sealed class StreamingModeService
                 _pendingApply = null;
                 if (!ok)
                     return await FailAsync("Windows rejected or could not verify the display change.", "display", StreamingStepOutcome.Failed);
-                AddStep("display", StreamingStepOutcome.Done, "Display changed; it will be restored when streaming mode stops.");
+                AddStep("display", StreamingStepOutcome.Done,
+                    t.Kind == DisplayChangeKind.Hdr && previous == t.Value
+                        ? "The display already had the requested HDR setting; no change was needed."
+                        : "Display changed; it will be restored when streaming mode stops.");
             }
             lock (_gate) { _state = StreamingState.Active; _message = "Streaming mode is active."; }
         }

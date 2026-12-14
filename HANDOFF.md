@@ -1,3 +1,8 @@
+## 2026-12-14 - Require observed ownership before streaming HDR rollback
+
+- Streaming HDR now prepares the exact same-display baseline and requested setting, then seals the existing journal only after verified apply/readback. An intent-only or legacy row can clear if the previous state is already present, but cannot authorize a setting change. An already matching HDR request performs no native write. The observation is not an atomic native identity guarantee.
+- Actual service, controller, journal and topology with temporary journal and inert Windows/Sunshine ports: 28 passed versus 23 before the change. No Windows display, HDR/VRR, native change, or Sunshine was exercised.
+
 ## 2026-12-14 - Reject empty startup files in the exact Corporate Portable package
 
 - BIC-07: the offline package binding refuses zero-byte root, Desktop and Core executables or the required launch script before expanding any payload. A matching inventory and digest cannot make an empty startup file executable. Ordinary empty files and the edition marker are allowed; identity and failed-binding semantics are unchanged.
