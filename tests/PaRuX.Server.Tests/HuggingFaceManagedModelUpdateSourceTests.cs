@@ -355,6 +355,69 @@ public sealed class HuggingFaceManagedModelUpdateSourceTests : IDisposable
         Assert.Equal(upstreamSha, result.ExpectedSha256);
     }
 
+    [Theory]
+    [InlineData("different", false)]
+    [InlineData("malformed", false)]
+    [InlineData("malformed-primary", false)]
+    [InlineData("equal-prefixed", true)]
+    [InlineData("oid-only", true)]
+    [InlineData("sha-only", true)]
+    public async Task Selected_publisher_file_needs_consistent_lfs_digest_evidence(string fields, bool admits)
+    {
+        using var policy = ModelNetworkPolicy.OverrideForTests(false);
+        var model = WriteModel("model.gguf", Encoding.UTF8.GetBytes("installed fixture"));
+        model.Provenance = new ModelDownloadProvenance { RepoFilePath = "reviewed/model.gguf" };
+        string revisionPath = Path.Combine(_root, "revisions.json");
+        var revisions = new ManagedModelRevisionStore(revisionPath);
+        var offers = new ManagedAiUpdateStore(Path.Combine(_root, "updates.json"));
+        string known = new('a', 64);
+        string next = new('b', 64);
+        using var knownHttp = Client(Json("known-revision", "reviewed/model.gguf", known));
+        var knownSource = new HuggingFaceManagedModelUpdateSource(model, revisions, knownHttp, _internet);
+        Assert.Equal(1, (await new ManagedAiUpdateDiscoveryService(offers, [knownSource]).CheckAllAsync(CancellationToken.None)).UpdatesFound);
+        byte[] before = File.ReadAllBytes(revisionPath);
+
+        var lfs = fields switch
+        {
+            "different" => new { sha256 = (string?)next, oid = (string?)known },
+            "malformed" => new { sha256 = (string?)next, oid = (string?)"not-a-digest" },
+            "malformed-primary" => new { sha256 = (string?)"not-a-digest", oid = (string?)next },
+            "equal-prefixed" => new { sha256 = (string?)next, oid = (string?)("sha256:" + next.ToUpperInvariant()) },
+            "oid-only" => new { sha256 = (string?)null, oid = (string?)next },
+            _ => new { sha256 = (string?)next, oid = (string?)null }
+        };
+        // A contradictory digest on an unselected same-basename sibling is not advice about this exact source.
+        string json = System.Text.Json.JsonSerializer.Serialize(new
+        {
+            sha = "next-revision",
+            siblings = new[]
+            {
+                new { rfilename = "other/model.gguf", lfs = new { sha256 = (string?)known, oid = (string?)next } },
+                new { rfilename = "reviewed/model.gguf", lfs }
+            }
+        });
+        using var http = Client(json);
+        var source = new HuggingFaceManagedModelUpdateSource(model, revisions, http, _internet);
+        var check = await new ManagedAiUpdateDiscoveryService(offers, [source]).CheckAllAsync(CancellationToken.None);
+        if (admits)
+        {
+            Assert.Empty(check.Errors);
+            Assert.Equal(1, check.UpdatesFound);
+            Assert.Equal("next-revision", offers.Find(source.Asset)!.SourceRevision);
+            Assert.Equal(next, offers.Find(source.Asset)!.ExpectedSha256);
+            return;
+        }
+
+        Assert.Equal(0, check.UpdatesFound);
+        string error = Assert.Single(check.Errors);
+        Assert.Contains("LFS digests", error);
+        Assert.DoesNotContain(known, error);
+        Assert.DoesNotContain(next, error);
+        Assert.Equal("known-revision", offers.Find(source.Asset)!.SourceRevision);
+        Assert.Equal(known, offers.Find(source.Asset)!.ExpectedSha256);
+        Assert.Equal(before, File.ReadAllBytes(revisionPath));
+    }
+
     private ManagedModelInfo WriteModel(string name, byte[] bytes)
     {
         string path = Path.Combine(_root, name);

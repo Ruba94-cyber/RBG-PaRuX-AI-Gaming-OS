@@ -93,7 +93,8 @@ public sealed class HuggingFaceManagedModelUpdateSource : IManagedAiUpdateSource
                 : "Multiple upstream files share this basename; PaRuX will not guess which artifact is installed.");
 
         SnapshotFile upstream = sameBasename[0];
-        if (string.IsNullOrWhiteSpace(upstream.Sha256))
+        string? upstreamDigest = ReconcileLfsSha256(upstream.Lfs);
+        if (string.IsNullOrWhiteSpace(upstreamDigest))
             return NoUpdate("Hugging Face did not expose an LFS SHA-256 for this variant; update status remains unverified.");
 
         FileInfo file = new(_model.FilePath);
@@ -110,7 +111,7 @@ public sealed class HuggingFaceManagedModelUpdateSource : IManagedAiUpdateSource
                 await SHA256.HashDataAsync(input, cancellationToken).ConfigureAwait(false)).ToLowerInvariant();
         }
 
-        string upstreamSha = upstream.Sha256!.ToLowerInvariant();
+        string upstreamSha = upstreamDigest;
         bool currentArtifact = string.Equals(localSha, upstreamSha, StringComparison.OrdinalIgnoreCase);
         cancellationToken.ThrowIfCancellationRequested();
         ManagedModelRevisionRecord stored = admission.Start(() => _revisions.Save(new ManagedModelRevisionRecord
@@ -173,8 +174,7 @@ public sealed class HuggingFaceManagedModelUpdateSource : IManagedAiUpdateSource
         var files = (info.Siblings ?? new())
             .Select(sibling => new SnapshotFile(
                 sibling.RFilename,
-                NormalizeSha(sibling.Lfs?.Sha256 ?? sibling.Lfs?.Oid),
-                sibling.Size ?? sibling.Lfs?.Size))
+                sibling.Lfs))
             .ToList();
         return new Snapshot(info.Sha, files);
     }
@@ -206,6 +206,19 @@ public sealed class HuggingFaceManagedModelUpdateSource : IManagedAiUpdateSource
         return ModelDiscoveryIdentity.IsSafeRepoFilePath(path) ? path : null;
     }
 
+    private static string? ReconcileLfsSha256(HfLfs? lfs)
+    {
+        if (lfs is null) return null;
+        string? sha256 = NormalizeSha(lfs.Sha256);
+        string? oid = NormalizeSha(lfs.Oid);
+        // Both properties describe the same selected Git LFS object. A bad or
+        // different declaration cannot be resolved by preferring one property.
+        if (lfs.Sha256 is not null && lfs.Oid is not null
+            && (sha256 is null || oid is null || sha256 != oid))
+            throw new InvalidDataException("The selected publisher file has contradictory or invalid LFS digests; update status remains unverified.");
+        return sha256 ?? oid;
+    }
+
     private static string? NormalizeSha(string? value)
     {
         if (string.IsNullOrWhiteSpace(value)) return null;
@@ -222,7 +235,7 @@ public sealed class HuggingFaceManagedModelUpdateSource : IManagedAiUpdateSource
     }
 
     private sealed record Snapshot(string? Revision, List<SnapshotFile> Files);
-    private sealed record SnapshotFile(string Path, string? Sha256, long? Size);
+    private sealed record SnapshotFile(string Path, HfLfs? Lfs);
 
     private sealed class HfInfo
     {
