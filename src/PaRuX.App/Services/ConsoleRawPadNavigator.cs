@@ -174,6 +174,7 @@ public sealed class ConsoleRawPadNavigator : IDisposable
     /// <summary>One poll step (internal so a test can drive it without a dispatcher).</summary>
     internal void Poll()
     {
+        DispatcherQueueTimer? visit = _timer;
         if (SafeGameActive())
         {
             if (!_suspendedLogged) { Log.Write("ConsoleRawPad: suspended, a game or Gaming mode is active."); _suspendedLogged = true; }
@@ -187,7 +188,7 @@ public sealed class ConsoleRawPadNavigator : IDisposable
         // Any pad Windows exposes as an XInput gamepad (a real Xbox pad, DS4Windows/Steam Input output, or a pad forwarded to a virtual
         // Xbox pad) is read directly: a WinUI 3 desktop window does not turn it into navigation keys on its own. Connected slots are
         // read every tick; disconnected slots are probed about once a second (probing an empty slot every frame is slow).
-        PollXInputSlots();
+        if (!PollXInputSlots(visit)) return;
 
         // A pad Windows already exposes as XInput (including a Stadia/other pad forwarded to a virtual Xbox pad) is THE navigation pad:
         // the physical raw device it comes from stays unread, otherwise one press would move the focus twice.
@@ -223,8 +224,7 @@ public sealed class ConsoleRawPadNavigator : IDisposable
         bool busy;
         try { busy = _busy?.Invoke() ?? false; } catch (Exception) { busy = true; }
         Xbox360Report report = GenericPadMapper.Map(state, _mapping);
-        foreach (RawPadNavigationEvent e in _translator.Feed(report, _clock(), busy, OverlayOpenNow()))
-            Dispatch(e);
+        DispatchOwned(visit, _translator.Feed(report, _clock(), busy, OverlayOpenNow()));
     }
 
     private void TryConnect()
@@ -296,7 +296,7 @@ public sealed class ConsoleRawPadNavigator : IDisposable
         }
     }
 
-    private void PollXInputSlots()
+    private bool PollXInputSlots(DispatcherQueueTimer? visit)
     {
         bool probe = _xinputScanTicks-- <= 0;
         if (probe) _xinputScanTicks = ScanEveryTicks;
@@ -304,6 +304,7 @@ public sealed class ConsoleRawPadNavigator : IDisposable
         try { busy = _busy?.Invoke() ?? false; } catch (Exception) { busy = true; }
         for (int slot = 0; slot < 4; slot++)
         {
+            if (!ReferenceEquals(visit, _timer) || _winUiKeysSeen) return false;
             if (!_xinputConnected[slot] && !probe) continue;
             if (!TryReadXInput(slot, out Xbox360Report report))
             {
@@ -321,9 +322,25 @@ public sealed class ConsoleRawPadNavigator : IDisposable
                 _xinputTranslators[slot].Reset();   // the first frame after connecting is only a baseline
                 Log.Write("ConsoleRawPad: navigating with the XInput (Xbox-class) pad in slot " + slot + ".");
             }
-            foreach (RawPadNavigationEvent e in _xinputTranslators[slot].Feed(report, _clock(), busy, OverlayOpenNow()))
-                Dispatch(e);
+            if (!DispatchOwned(visit, _xinputTranslators[slot].Feed(report, _clock(), busy, OverlayOpenNow()))) return false;
         }
+        return true;
+    }
+
+    private bool OwnsPoll(DispatcherQueueTimer? visit) =>
+        ReferenceEquals(visit, _timer) && !_winUiKeysSeen && !SafeGameActive();
+
+    private bool DispatchOwned(DispatcherQueueTimer? visit, IReadOnlyList<RawPadNavigationEvent> events)
+    {
+        if (events.Count == 0) return true;
+        // An event can synchronously close/reopen the launcher or hand input to
+        // WinUI/Gaming. Its remaining edges belong to the old input owner.
+        foreach (RawPadNavigationEvent @event in events)
+        {
+            if (!OwnsPoll(visit)) return false;
+            Dispatch(@event);
+        }
+        return OwnsPoll(visit);
     }
 
     private static bool TryReadXInput(int slot, out Xbox360Report report)

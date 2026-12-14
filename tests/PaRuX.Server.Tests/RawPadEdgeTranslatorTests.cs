@@ -32,8 +32,8 @@ public sealed class RawPadEdgeTranslatorTests
         string poll = view[view.IndexOf("internal void Poll()", StringComparison.Ordinal)
             ..view.IndexOf("private void TryConnect()", StringComparison.Ordinal)];
         string connect = view[view.IndexOf("private void TryConnect()", StringComparison.Ordinal)
-            ..view.IndexOf("private void PollXInputSlots()", StringComparison.Ordinal)];
-        int xinput = poll.IndexOf("PollXInputSlots();", StringComparison.Ordinal);
+            ..view.IndexOf(" PollXInputSlots(", view.IndexOf("private void TryConnect()", StringComparison.Ordinal), StringComparison.Ordinal)];
+        int xinput = poll.IndexOf("PollXInputSlots(", StringComparison.Ordinal);
         Assert.True(xinput >= 0 && xinput < poll.IndexOf("TryConnect();", StringComparison.Ordinal));
         Assert.Contains("_list().Take(MaximumRawScanCandidates)", connect);
         Assert.Contains("duplicate.Contains(pick.Id)", connect);
@@ -59,6 +59,23 @@ public sealed class RawPadEdgeTranslatorTests
         Assert.True(alreadyRunning >= 0 && retire > alreadyRunning && create > retire);
         int tick = view.IndexOf("private void OnTick(", StringComparison.Ordinal);
         Assert.Contains("if (!ReferenceEquals(sender, _timer)) return;", view[tick..view.IndexOf("internal void Poll()", tick, StringComparison.Ordinal)]);
+    }
+
+    [Fact]
+    public void Raw_and_XInput_dispatch_bind_each_edge_to_the_polling_visit()
+    {
+        const string relative = "src/PaRuX.App/Services/ConsoleRawPadNavigator.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        Assert.Contains("if (!PollXInputSlots(visit)) return;", view);
+        Assert.Contains("DispatchOwned(visit, _translator.Feed(", view);
+        Assert.Contains("if (!DispatchOwned(visit, _xinputTranslators[slot].Feed(", view);
+        Assert.Contains("ReferenceEquals(visit, _timer) && !_winUiKeysSeen && !SafeGameActive()", view);
+        int check = view.IndexOf("if (!OwnsPoll(visit)) return false;", StringComparison.Ordinal);
+        int dispatch = view.IndexOf("Dispatch(@event);", StringComparison.Ordinal);
+        Assert.True(check >= 0 && check < dispatch);
     }
 
     [Fact]

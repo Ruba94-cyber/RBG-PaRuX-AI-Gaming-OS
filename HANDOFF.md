@@ -1,3 +1,8 @@
+## 2026-12-14 - Stop controller batches when the launcher loses input ownership
+
+- Playnite Console: verify exact launcher timer, WinUI arbitration and Gaming before each raw or XInput edge. Once an earlier edge changes that ownership, remaining edges and subsequent slot polling from the same visit stop. Stable input ordering, routing precedence and launch triggers are unchanged.
+- Exact compiled navigator and real translators with inert native/WinUI ports: 10 passed versus two of 10 on the baseline, plus 27 linked translator/source regressions. Real controllers, Windows and Playnite remain NOT RUN.
+
 ## 2026-12-14 - Bind onboarding model choices to the exact reviewed advice
 
 - BIC-16: a first-model choice must belong to the same advice object, refresh epoch, loaded Setup visit and open dialog. Closed or replayed choices cannot change selection or populate Model Hub. The active General Chat choice and specialist browse-only handoff remain separate.
