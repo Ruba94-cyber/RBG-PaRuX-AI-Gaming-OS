@@ -3,7 +3,7 @@
 .SYNOPSIS
   Check encoded video size, average frame rate, decoded frame count and stream
   duration against an independently recorded render plan. -RequireAudio also
-  checks one decoded audio stream and its encoded start, duration and end.
+  checks one AAC or ALAC audio stream, encoded bounds and gaps between decoded samples.
   -RequireFrameCadence checks every decoded video presentation timestamp.
   -ExpectedSha256 also requires the independently recorded clip digest before decoding.
 .EXAMPLE
@@ -93,6 +93,39 @@ function Test-FrameCadence($Decoded, [long]$Count, [hashtable]$Clock) {
     }
 }
 
+function Test-AudioContinuity($Decoded, [long]$Count, [hashtable]$Clock, [long]$SampleRate) {
+    if ($Decoded -isnot [array] -or $Decoded.Count -ne $Count -or $Count -gt 4096) {
+        throw 'A complete bounded sequence of decoded audio frames is required.'
+    }
+    $oneTick = [decimal]$Clock.numerator * $SampleRate
+    $previous = $null
+    $previousSamples = 0
+    $totalSamples = 0L
+    $maximumError = [decimal]0
+    $matches = $true
+    foreach ($frame in $Decoded) {
+        $current = Read-BoundedTicks $frame['pts']
+        $samples = Read-PositiveInteger $frame['nb_samples']
+        if ($samples -gt $SampleRate * 10) { throw 'The decoded audio sample count is outside the bounded check.' }
+        if ($null -ne $previous) {
+            $delta = [Math]::Abs(([decimal]$current - $previous) * $oneTick -
+                [decimal]$previousSamples * $Clock.denominator)
+            $maximumError = [Math]::Max($maximumError, $delta)
+            if ($current -le $previous -or $delta -gt $oneTick) { $matches = $false }
+        }
+        $totalSamples += $samples
+        $previous = $current
+        $previousSamples = $samples
+    }
+    # This measures adjacent decoded presentation timestamps, not the sound content.
+    return [ordered]@{
+        matches = $matches
+        decodedSamples = $totalSamples
+        maxDiscontinuityTicks = $maximumError / $oneTick
+        toleranceTicks = 1
+    }
+}
+
 function Invoke-StreamProbe([string]$Probe, [string]$InputFile, [bool]$Audio) {
     $start = [Diagnostics.ProcessStartInfo]::new($Probe)
     $start.UseShellExecute = $false
@@ -101,14 +134,16 @@ function Invoke-StreamProbe([string]$Probe, [string]$InputFile, [bool]$Audio) {
     $start.RedirectStandardError = $true
     $streamKind = if ($Audio) { 'a' } else { 'v' }
     $entries = if ($Audio) {
-        'stream=sample_rate,channels,nb_read_frames,start_pts,duration_ts,time_base'
+        'stream=codec_name,sample_rate,channels,nb_read_frames,start_pts,duration_ts,time_base:frame=pts,nb_samples'
     } elseif ($RequireAudio) {
         'stream=width,height,avg_frame_rate,nb_read_frames,start_pts,duration_ts,time_base:stream_disposition=attached_pic'
     } else {
         'stream=width,height,avg_frame_rate,nb_read_frames,duration_ts,time_base:stream_disposition=attached_pic'
     }
     $maxOutput = 65536
-    if (!$Audio -and $RequireFrameCadence) {
+    if ($Audio) {
+        $maxOutput = 393216
+    } elseif ($RequireFrameCadence) {
         $entries += ':frame=pts'
         $maxOutput = 393216
     }
@@ -141,7 +176,7 @@ function Invoke-StreamProbe([string]$Probe, [string]$InputFile, [bool]$Audio) {
 }
 
 $report = [ordered]@{
-    schemaVersion = if ($RequireFrameCadence) { 3 } elseif ($RequireAudio) { 2 } else { 1 }
+    schemaVersion = if ($RequireAudio) { 4 } elseif ($RequireFrameCadence) { 3 } else { 1 }
     scope = if ($RequireAudio) { 'encoded-video-and-audio' } else { 'encoded-video-only' }
     platform = if ($IsWindows) { 'windows' } else { 'non-windows' }
     status = 'BLOCKED'
@@ -206,9 +241,17 @@ try {
             durationMatches = $false
             startMatches = $false
             endMatches = $false
+            continuityMatches = $false
         }
         if ($audioStreams.Count -eq 1) {
             $audio = $audioStreams[0]
+            $report.code = 'encoded_audio_codec_unverified'
+            $codec = $audio['codec_name']
+            if ($codec -isnot [string] -or $codec -cnotin @('aac', 'alac')) {
+                throw 'Audio continuity verification requires AAC or ALAC.'
+            }
+            $report.code = 'encoded_audio_metadata_unavailable'
+            $audioEvidence.codec = $codec
             $sampleRate = Read-PositiveInteger $audio['sample_rate']
             $channels = Read-PositiveInteger $audio['channels']
             $audioFrames = Read-PositiveInteger $audio['nb_read_frames']
@@ -224,6 +267,10 @@ try {
             $audioEvidence.sampleRate = $sampleRate
             $audioEvidence.channels = $channels
             $audioEvidence.decodedFrames = $audioFrames
+            $report.code = 'encoded_audio_continuity_unavailable'
+            $continuity = Test-AudioContinuity $audioResult['frames'] $audioFrames $audioBase $sampleRate
+            $audioEvidence.continuityMatches = $continuity.matches
+            $audioEvidence.continuity = $continuity
             $audioEvidence.durationTicks = $audioTicks
             $audioEvidence.timeBaseNumerator = $audioBase.numerator
             $audioEvidence.timeBaseDenominator = $audioBase.denominator
@@ -272,6 +319,7 @@ try {
         $report.checks.audioDuration = $audioEvidence.durationMatches
         $report.checks.audioStart = $audioEvidence.startMatches
         $report.checks.audioEnd = $audioEvidence.endMatches
+        $report.checks.audioContinuity = $audioEvidence.continuityMatches
     }
     if ($RequireFrameCadence) {
         $report.observed.cadence = $cadenceEvidence

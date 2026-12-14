@@ -22,15 +22,26 @@ function New-Clip([string]$Name, [int]$Rate, [int]$Count, [bool]$AddSecondVideo 
 }
 
 function New-AudioClip([string]$Name, [string]$Duration = '1', [string]$Offset = '0',
-    [bool]$AddSecondAudio = $false, [string]$AudioCodec = 'aac') {
+    [bool]$AddSecondAudio = $false, [string]$AudioCodec = 'aac', [int]$SampleRate = 16000) {
     $file = Join-Path $root $Name
     $args = @('-v','error','-filter_threads','1','-f','lavfi','-i','testsrc2=s=640x352:r=16:d=1',
-        '-itsoffset',$Offset,'-f','lavfi','-i',"sine=frequency=440:sample_rate=16000:duration=$Duration",
+        '-itsoffset',$Offset,'-f','lavfi','-i',"sine=frequency=440:sample_rate=${SampleRate}:duration=$Duration",
         '-map','0:v:0','-map','1:a:0')
     if ($AddSecondAudio) { $args += @('-map','1:a:0') }
     $args += @('-threads','1','-c:v','mpeg4','-pix_fmt','yuv420p','-c:a',$AudioCodec,$file)
     & $FfmpegPath @args
     if ($LASTEXITCODE -ne 0) { throw 'Synthetic audio fixture encoding failed.' }
+    return $file
+}
+
+function New-GappedAudioClip {
+    $file = Join-Path $root 'audio timestamps with a gap.mp4'
+    # Drop audio chunks in the middle while leaving the first/last timestamps intact.
+    & $FfmpegPath '-v' 'error' '-filter_threads' '1' '-f' 'lavfi' '-i' 'testsrc2=s=640x352:r=16:d=1' `
+        '-f' 'lavfi' '-i' 'sine=frequency=440:sample_rate=16000:duration=1' `
+        '-af' 'aselect=not(between(t\,0.25\,0.70))' '-threads' '1' '-c:v' 'mpeg4' '-pix_fmt' 'yuv420p' `
+        '-c:a' 'alac' $file
+    if ($LASTEXITCODE -ne 0) { throw 'Synthetic gapped-audio fixture encoding failed.' }
     return $file
 }
 
@@ -60,7 +71,7 @@ function Invoke-Check([string]$File, [int]$ExpectedCode, [string]$ExpectedStatus
     $output = $raw -join [Environment]::NewLine
     $report = $output | ConvertFrom-Json -AsHashtable
     $expectedScope = if ($RequireAudio) { 'encoded-video-and-audio' } else { 'encoded-video-only' }
-    $expectedSchema = if ($RequireFrameCadence) { 3 } elseif ($RequireAudio) { 2 } else { 1 }
+    $expectedSchema = if ($RequireAudio) { 4 } elseif ($RequireFrameCadence) { 3 } else { 1 }
     if ($code -ne $ExpectedCode -or $report.status -cne $ExpectedStatus -or
         $report.code -cne $ExpectedReason -or $report.scope -cne $expectedScope -or
         $report.schemaVersion -ne $expectedSchema) {
@@ -109,6 +120,21 @@ try {
         $aligned.observed.audio.sampleRate -ne 16000 -or $aligned.observed.audio.decodedFrames -lt 1) {
         throw 'A report must show one decoded audio stream and all timing checks.'
     }
+    if (!$aligned.checks.audioContinuity -or $aligned.observed.audio.continuity.decodedSamples -lt 16000) {
+        throw 'Ordinary aligned AAC must report a contiguous decoded sample sequence.'
+    }
+    $lossless = Invoke-Check (New-AudioClip 'matched lossless.mp4' -AudioCodec alac) 0 PASS encoded_plan_matches -RequireAudio
+    if (!$lossless.checks.audioContinuity -or $lossless.observed.audio.codec -cne 'alac' -or
+        $lossless.observed.audio.continuity.decodedSamples -ne 16000) { throw 'Aligned ALAC must pass exact sample continuity.' }
+    $null = Invoke-Check (New-AudioClip 'unsupported audio codec.mp4' -AudioCodec ac3 -SampleRate 48000) `
+        2 BLOCKED encoded_audio_codec_unverified -RequireAudio
+    $null = Invoke-Check (New-AudioClip 'outside bounded audio frame count.mp4' -Duration '48' -SampleRate 96000) `
+        2 BLOCKED encoded_audio_continuity_unavailable -RequireAudio
+    $gapped = Invoke-Check (New-GappedAudioClip) 1 FAIL encoded_plan_mismatch -RequireAudio
+    if ($gapped.checks.audioContinuity -or !$gapped.checks.audioDuration -or !$gapped.checks.audioStart -or
+        !$gapped.checks.audioEnd -or $gapped.observed.audio.continuity.maxDiscontinuityTicks -le 1) {
+        throw 'Missing interior audio must fail even when encoded bounds all match.'
+    }
     $missing = Invoke-Check $good 1 FAIL encoded_plan_mismatch -RequireAudio
     if ($missing.checks.audioStream -or $missing.observed.audio.streamCount -ne 0) { throw 'Video-only must not pass audio acceptance.' }
     $multi = Invoke-Check (New-AudioClip 'two audio.mp4' -AddSecondAudio $true) 1 FAIL encoded_plan_mismatch -RequireAudio
@@ -140,7 +166,7 @@ try {
     if (!$combined.checks.frameCadence -or !$combined.checks.audioStream) {
         throw 'Cadence and audio can be checked together.'
     }
-    '20 video, optional audio, cadence and reviewed digest output probe checks PASS.'
+    '24 video, optional audio, cadence and reviewed digest output probe checks PASS.'
 }
 finally {
     Remove-Item -LiteralPath $root -Recurse -Force

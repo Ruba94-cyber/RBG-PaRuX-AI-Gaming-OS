@@ -1,3 +1,8 @@
+## 2026-12-14 - Verify continuity of encoded video audio
+
+- BIC-13: the optional audio check adds adjacent decoded AAC/ALAC sample continuity with bounded output and one-tick timebase tolerance. Stream bounds and video-only checks remain separate. Schema 4 identifies the new audio evidence, not a speech-sync or native rendering verdict.
+- 24 actual FFmpeg/ffprobe synthetic fixture checks passed. A real container fixture with a 448 ms interior audio gap passed the old verifier with matching bounds and now fails the continuity check. Unknown codecs, excessive probe output and probe timeout cannot pass. No Windows renderer or model inference was exercised.
+
 ## 2026-12-14 - Reject ambiguous publisher file pins
 
 - BIC-16: Hugging Face GGUF discovery and the guided immutable revision tree reject noncanonical filename, size, LFS and digest fields. Ambiguous values cannot be made trustworthy by a different canonical digest. Independent publisher rows and older historical observations stay separate. No catalog source, licensing policy or AUTO authority changed.
