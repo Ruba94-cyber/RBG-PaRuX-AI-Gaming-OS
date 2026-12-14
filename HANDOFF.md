@@ -1,3 +1,8 @@
+## 2026-12-14 - Keep candidate history when the prepared ledger base changes
+
+- Before a normal append or retention-marker replacement, compare the bounded opened ledger byte-for-byte with the prepared base. Changed content, a new file, a missing prior file and an unsafe path do not overwrite current history. The held model lease and production model/Gaming/cancellation checks still fence publication after the read. This is not an atomic compare-and-swap against external editors and cannot reconstruct lost observations. No recommendation authority changes.
+- Linux: 88/88 direct store and 32/32 exact linked service checks. Six contention regressions failed on the parent with the first 84 cases, including same length and restored mtime; the final four cover late-fence ordering and refusal for appends and markers. Native Windows filesystem and model testing remain NOT RUN.
+
 ## 2026-12-14 - Refuse empty finished legacy video outputs during recovery
 
 - A saved legacy video job without a bound clip plan now checks the length of the exact opened reported file and observes cancellation before restoring its path-only reference. Missing, unreadable and empty outputs do not become completed. Nonempty files remain path-only, even for large outputs. No decoding, recopying, or validity claim for the container was added.

@@ -30,7 +30,7 @@ internal sealed class CandidateEvidenceStore
         new UnicodeEncoding(false, true, true), new UnicodeEncoding(true, true, true),
         new UTF8Encoding(true, true)
     ];
-    private sealed record LedgerSnapshot(string Json, Encoding Encoding);
+    private sealed record LedgerSnapshot(byte[] Bytes, string Json, Encoding Encoding);
     private readonly string _path;
 
     internal CandidateEvidenceStore() : this(ServerState.StateDirectory) { }
@@ -59,7 +59,7 @@ internal sealed class CandidateEvidenceStore
 
     internal void AddQuality(CandidateQualityEvidence evidence) => TryAddQuality(evidence);
 
-    internal bool TryAddQuality(CandidateQualityEvidence evidence, Func<bool>? publish = null)
+    internal bool TryAddQuality(CandidateQualityEvidence evidence, Func<bool>? publish = null, Func<bool>? finalFence = null)
     {
         Validate(evidence);
         lock (Gate)
@@ -68,13 +68,13 @@ internal sealed class CandidateEvidenceStore
             var quality = previous.Quality.Prepend(evidence).OrderByDescending(item => item.RecordedUtc)
                 .Take(MaximumRecordsPerKind).ToList();
             return quality.Any(item => ReferenceEquals(item, evidence))
-                && SaveBounded(previous, snapshot, quality, previous.Performance, QualityLoss, publish);
+                && SaveBounded(previous, snapshot, quality, previous.Performance, QualityLoss, publish, finalFence);
         }
     }
 
     internal void AddPerformance(CandidatePerformanceEvidence evidence) => TryAddPerformance(evidence, null);
 
-    internal bool TryAddPerformance(CandidatePerformanceEvidence evidence, Func<bool>? publish)
+    internal bool TryAddPerformance(CandidatePerformanceEvidence evidence, Func<bool>? publish = null, Func<bool>? finalFence = null)
     {
         Validate(evidence);
         lock (Gate)
@@ -85,7 +85,7 @@ internal sealed class CandidateEvidenceStore
             // The row may already fall outside count retention. Never report
             // that row as committed or replace the ledger in that case.
             return performance.Any(item => ReferenceEquals(item, evidence))
-                && SaveBounded(previous, snapshot, previous.Quality, performance, PerformanceLoss, publish);
+                && SaveBounded(previous, snapshot, previous.Quality, performance, PerformanceLoss, publish, finalFence);
         }
     }
 
@@ -103,16 +103,15 @@ internal sealed class CandidateEvidenceStore
     private CandidateEvidenceLedger LoadCore(out LedgerSnapshot? snapshot)
     {
         snapshot = null;
-        if (!File.Exists(_path)) return new CandidateEvidenceLedger();
         try
         {
-            if (File.GetAttributes(_path).HasFlag(FileAttributes.ReparsePoint))
-                throw new InvalidDataException("The Candidate evidence ledger is unsafe.");
-            string json;
-            int byteLength;
-            Encoding encoding;
-            using (var file = new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.Read))
-                json = ReadLedgerText(file, out byteLength, out encoding);
+            byte[] bytes;
+            using (var file = OpenLedgerIfPresent())
+            {
+                if (file is null) return new CandidateEvidenceLedger();
+                bytes = ReadLedgerBytes(file);
+            }
+            string json = DecodeLedgerText(bytes, out Encoding encoding);
             using JsonDocument document = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = JsonOptions.MaxDepth });
             if (document.RootElement.ValueKind != JsonValueKind.Object
                 || !document.RootElement.TryGetProperty("schemaVersion", out _)
@@ -128,8 +127,8 @@ internal sealed class CandidateEvidenceStore
                     || marker.ValueKind != JsonValueKind.Number || !marker.TryGetInt32(out int mask)
                     || mask != ledger.RetentionLossMask)))
                 throw new InvalidDataException("Invalid Candidate retention accounting marker.");
-            ledger.LoadedNearByteLimit = byteLength > MaximumDocumentBytes - LossMarkerReserveBytes;
-            snapshot = new LedgerSnapshot(json, encoding);
+            ledger.LoadedNearByteLimit = bytes.Length > MaximumDocumentBytes - LossMarkerReserveBytes;
+            snapshot = new LedgerSnapshot(bytes, json, encoding);
             return ledger;
         }
         catch (Exception ex) when (ex is JsonException or NotSupportedException)
@@ -138,9 +137,20 @@ internal sealed class CandidateEvidenceStore
         }
     }
 
-    internal static string ReadLedgerText(Stream file) => ReadLedgerText(file, out _, out _);
+    private FileStream? OpenLedgerIfPresent()
+    {
+        FileAttributes attributes;
+        try { attributes = File.GetAttributes(_path); }
+        catch (FileNotFoundException) { return null; }
+        catch (DirectoryNotFoundException) { return null; }
+        if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
+            throw new InvalidDataException("The Candidate evidence ledger is unsafe.");
+        return new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.Read);
+    }
 
-    private static string ReadLedgerText(Stream file, out int byteLength, out Encoding encoding)
+    internal static string ReadLedgerText(Stream file) => DecodeLedgerText(ReadLedgerBytes(file), out _);
+
+    private static byte[] ReadLedgerBytes(Stream file)
     {
         // Bound the bytes read from the opened file, not just an earlier path
         // observation. Refuse a shrinking or growing snapshot without parsing
@@ -148,8 +158,7 @@ internal sealed class CandidateEvidenceStore
         long length = file.Length;
         if (length is < 0 or > MaximumDocumentBytes)
             throw new InvalidDataException("The Candidate evidence ledger is oversized.");
-        byteLength = (int)length;
-        byte[] bytes = new byte[byteLength];
+        byte[] bytes = new byte[(int)length];
         try
         {
             file.ReadExactly(bytes);
@@ -161,6 +170,11 @@ internal sealed class CandidateEvidenceStore
         if (file.ReadByte() != -1)
             throw new InvalidDataException("The Candidate evidence ledger changed while being read.");
 
+        return bytes;
+    }
+
+    private static string DecodeLedgerText(byte[] bytes, out Encoding encoding)
+    {
         // Retain legacy encodings, but reject malformed bytes. Replacement
         // characters would enlarge a later marker-only rewrite beyond the
         // space proven available in the original file.
@@ -204,7 +218,7 @@ internal sealed class CandidateEvidenceStore
     }
 
     private bool SaveBounded(CandidateEvidenceLedger previous, LedgerSnapshot? snapshot, List<CandidateQualityEvidence> quality,
-        List<CandidatePerformanceEvidence> performance, int attemptedKind, Func<bool>? publish)
+        List<CandidatePerformanceEvidence> performance, int attemptedKind, Func<bool>? publish, Func<bool>? finalFence)
     {
         int priorLoss = previous.LoadedNearByteLimit ? BothLosses : previous.RetentionLossMask;
         var proposed = new CandidateEvidenceLedger
@@ -217,7 +231,7 @@ internal sealed class CandidateEvidenceStore
         Validate(proposed);
         string json = JsonSerializer.Serialize(proposed, JsonOptions);
         if (Encoding.UTF8.GetByteCount(json) <= MaximumDocumentBytes - LossMarkerReserveBytes)
-            return PublishLedger(json, publish);
+            return PublishLedger(json, snapshot, publish, finalFence);
 
         int newLoss = priorLoss | attemptedKind;
         if (previous.RetentionLossMask == newLoss) return false;
@@ -226,7 +240,7 @@ internal sealed class CandidateEvidenceStore
         Encoding encoding = snapshot?.Encoding ?? LedgerEncoding;
         string marker = MarkHistoryLoss(snapshot?.Json ?? "{\"schemaVersion\":1,\"quality\":[],\"performance\":[]}", newLoss);
         if (encoding.GetByteCount(marker) + encoding.Preamble.Length <= MaximumDocumentBytes)
-            PublishLedger(marker, publish, encoding);
+            PublishLedger(marker, snapshot, publish, finalFence, encoding);
         return false;
     }
 
@@ -272,7 +286,31 @@ internal sealed class CandidateEvidenceStore
         return Encoding.UTF8.GetString(updated.GetBuffer(), 0, (int)updated.Length);
     }
 
-    private bool PublishLedger(string json, Func<bool>? publish, Encoding? encoding = null)
+    // Match the exact prepared base, including encoding and whitespace. This
+    // is a bounded re-observation, not an atomic CAS against outside editors.
+    private bool PreparedBaseAllowsPublication(LedgerSnapshot? expected, Func<bool>? finalFence)
+    {
+        using var file = OpenLedgerIfPresent();
+        if (file is null || expected is null)
+            return file is null && expected is null && finalFence?.Invoke() != false;
+        ReadOnlySpan<byte> original = expected.Bytes;
+        if (file.Length != original.Length) return false;
+        Span<byte> chunk = stackalloc byte[4096];
+        while (!original.IsEmpty)
+        {
+            int length = Math.Min(original.Length, chunk.Length);
+            Span<byte> observed = chunk[..length];
+            if (file.ReadAtLeast(observed, length, false) != length
+                || !observed.SequenceEqual(original[..length])) return false;
+            original = original[length..];
+        }
+        // Keep the read-sharing handle until the production fence has observed
+        // the current model, Gaming and cancellation after the bounded read.
+        return file.ReadByte() == -1 && finalFence?.Invoke() != false;
+    }
+
+    private bool PublishLedger(string json, LedgerSnapshot? expected, Func<bool>? publish,
+        Func<bool>? finalFence, Encoding? encoding = null)
     {
         string directory = Path.GetDirectoryName(_path)!;
         Directory.CreateDirectory(directory);
@@ -280,7 +318,7 @@ internal sealed class CandidateEvidenceStore
         try
         {
             File.WriteAllText(temporary, json, encoding ?? LedgerEncoding);
-            if (publish?.Invoke() == false) return false;
+            if (publish?.Invoke() == false || !PreparedBaseAllowsPublication(expected, finalFence)) return false;
             File.Move(temporary, _path, overwrite: true);
             return true;
         }

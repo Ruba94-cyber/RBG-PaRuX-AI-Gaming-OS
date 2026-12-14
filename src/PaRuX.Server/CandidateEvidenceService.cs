@@ -1345,7 +1345,7 @@ internal sealed partial class CandidateEvidenceService
         lock (CandidateEvidenceMetadataGate.SyncRoot)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            return _ledger.TryAddQuality(evidence, () =>
+            return _ledger.TryAddQuality(evidence, finalFence: () =>
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (!IsManagedFilePathCurrent(measured.Identity.ManagedFileName, measured.Identity.SizeBytes)
@@ -1375,7 +1375,7 @@ internal sealed partial class CandidateEvidenceService
         lock (CandidateEvidenceMetadataGate.SyncRoot)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            return _ledger.TryAddPerformance(evidence, () =>
+            return _ledger.TryAddPerformance(evidence, finalFence: () =>
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (!IsManagedFilePathCurrent(measured.Identity.ManagedFileName, measured.Identity.SizeBytes)

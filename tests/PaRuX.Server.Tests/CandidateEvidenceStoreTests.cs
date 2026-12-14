@@ -26,6 +26,125 @@ public sealed class CandidateEvidenceStoreTests : IDisposable
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Publication_does_not_replace_a_same_length_revision_observed_after_preparation(bool quality)
+    {
+        CandidateQualityEvidence prior = CandidateEvidenceServiceTests.Quality(Identity());
+        Store.AddQuality(prior);
+        string before = File.ReadAllText(PathToLedger);
+        string nextId = Guid.NewGuid().ToString("N");
+        string changed = before.Replace(prior.InvocationId, nextId, StringComparison.Ordinal);
+        Assert.NotEqual(before, changed);
+        Assert.Equal(before.Length, changed.Length);
+        DateTime fileTime = File.GetLastWriteTimeUtc(PathToLedger);
+        bool ReplaceBase()
+        {
+            File.WriteAllText(PathToLedger, changed);
+            File.SetLastWriteTimeUtc(PathToLedger, fileTime);
+            return true;
+        }
+
+        bool result = quality ? Store.TryAddQuality(CandidateEvidenceServiceTests.Quality(Identity()), ReplaceBase)
+            : Store.TryAddPerformance(CandidateEvidenceServiceTests.Performance(Identity()), ReplaceBase);
+        Assert.False(result);
+        Assert.Equal(changed, File.ReadAllText(PathToLedger));
+        Assert.Equal(nextId, Assert.Single(Store.Load().Quality).InvocationId);
+        Assert.Empty(Directory.GetFiles(_directory, "*.tmp"));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Publication_does_not_overwrite_newly_present_or_restore_removed_ledger(bool appears)
+    {
+        const string alternate = """{"schemaVersion":2,"retentionLossMask":2,"quality":[],"performance":[]}""";
+        if (!appears) Store.AddQuality(CandidateEvidenceServiceTests.Quality(Identity()));
+        Assert.False(Store.TryAddQuality(CandidateEvidenceServiceTests.Quality(Identity()), () =>
+        {
+            if (appears) File.WriteAllText(PathToLedger, alternate);
+            else File.Delete(PathToLedger);
+            return true;
+        }));
+        if (appears) Assert.Equal(alternate, File.ReadAllText(PathToLedger));
+        else Assert.False(File.Exists(PathToLedger));
+    }
+
+    [Fact]
+    public void Marker_only_publication_cannot_replace_a_changed_ledger()
+    {
+        const int boundary = 2 * 1024 * 1024;
+        CandidateQualityEvidence prior = CandidateEvidenceServiceTests.Quality(Identity());
+        prior.RecordVersion = 1;
+        var seed = new CandidateEvidenceLedger { Quality = [prior] };
+        string Serialize() => JsonSerializer.Serialize(seed, new JsonSerializerOptions(JsonSerializerDefaults.Web)
+            { WriteIndented = true });
+        int initial = Serialize().Length;
+        prior.Cases[0].FinishReason = new string('a', boundary - initial - 512 + prior.Cases[0].FinishReason.Length);
+        Directory.CreateDirectory(_directory);
+        string before = Serialize();
+        Assert.Equal(boundary - 512, before.Length);
+        File.WriteAllText(PathToLedger, before);
+        prior.Cases[0].FinishReason = "b" + prior.Cases[0].FinishReason[1..];
+        string changed = Serialize();
+        int callbackCount = 0;
+        Assert.False(Store.TryAddQuality(CandidateEvidenceServiceTests.Quality(Identity()), () =>
+        {
+            callbackCount++;
+            File.WriteAllText(PathToLedger, changed);
+            return true;
+        }));
+        Assert.Equal(1, callbackCount);
+        Assert.Equal(changed, File.ReadAllText(PathToLedger));
+        Assert.Equal(0, Store.Load().RetentionLossMask);
+        Assert.Empty(Directory.GetFiles(_directory, "*.tmp"));
+    }
+
+    [Fact]
+    public void Directory_at_the_ledger_path_is_not_missing_evidence()
+    {
+        Directory.CreateDirectory(PathToLedger);
+        Assert.Throws<InvalidDataException>(() => Store.Load());
+        Assert.Throws<InvalidDataException>(() => Store.TryAddQuality(CandidateEvidenceServiceTests.Quality(Identity()),
+            () => throw new InvalidOperationException("The writer must not prepare a replacement.")));
+        Assert.True(Directory.Exists(PathToLedger));
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public void Final_fence_runs_after_the_unchanged_base_observation_and_before_publication(bool quality, bool baseChanges)
+    {
+        CandidateQualityEvidence prior = CandidateEvidenceServiceTests.Quality(Identity());
+        Store.AddQuality(prior);
+        string before = File.ReadAllText(PathToLedger);
+        string expected = baseChanges ? before.Replace(prior.InvocationId, Guid.NewGuid().ToString("N"),
+            StringComparison.Ordinal) : before;
+        var calls = new List<string>();
+        bool BeforeCheck()
+        {
+            calls.Add("prepared");
+            if (baseChanges) File.WriteAllText(PathToLedger, expected);
+            return true;
+        }
+        bool RefuseAtMove()
+        {
+            calls.Add("final-fence");
+            Assert.Equal(before, File.ReadAllText(PathToLedger));
+            Assert.Single(Directory.GetFiles(_directory, "*.tmp"));
+            return false;
+        }
+
+        Assert.False(quality ? Store.TryAddQuality(CandidateEvidenceServiceTests.Quality(Identity()), BeforeCheck, RefuseAtMove)
+            : Store.TryAddPerformance(CandidateEvidenceServiceTests.Performance(Identity()), BeforeCheck, RefuseAtMove));
+        Assert.Equal(baseChanges ? new[] { "prepared" } : ["prepared", "final-fence"], calls);
+        Assert.Equal(expected, File.ReadAllText(PathToLedger));
+        Assert.Empty(Directory.GetFiles(_directory, "*.tmp"));
+    }
+
+    [Theory]
     [InlineData("{broken")]
     [InlineData("{}")]
     [InlineData("{\"schemaVersion\":2,\"quality\":[],\"performance\":[]}")]
