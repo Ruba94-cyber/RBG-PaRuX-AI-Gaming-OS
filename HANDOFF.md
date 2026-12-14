@@ -1,3 +1,8 @@
+## 2026-12-14 - Reset pending GLB model changes independently of the view
+
+- BIC-13: the existing Chat GLB editor adds a contextual model reset. It clears pending edits including hidden modes and invalid offsets, retires the reviewed copy, disables unchanged preview/save and restores the original viewport and its camera without writing a file.
+- Exact extracted reset handlers with inert controls: nine passed versus five of nine on the baseline. Real GLB byte, geometry, viewport and source-contract checks: 50 passed. No native WinUI, slicer, vendor renderer or file save was exercised.
+
 ## 2026-12-14 - Scope Android history operations to the active ordinary visit
 
 - Android history Open, Rename, Delete and list refresh retain the exact ordinary visit and paired credential. After a private-mode round trip, a stale callback cannot start a queued mutation or apply a returned result to the replacement visit. Already dispatched changes are not treated as undone.

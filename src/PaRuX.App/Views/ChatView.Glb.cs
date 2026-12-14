@@ -161,7 +161,7 @@ public sealed partial class ChatView
             var axes = new StackPanel { Spacing = 4, Visibility = Visibility.Collapsed };
             Slider xScale = AxisScale("X"), yScale = AxisScale("Y"), zScale = AxisScale("Z");
             axes.Children.Add(xScale); axes.Children.Add(yScale); axes.Children.Add(zScale);
-            bool axesInitialized = false;
+            bool axesInitialized = false, resettingModel = false;
             long reviewVersion = 0;
             var ground = new CheckBox { Content = T("Place on the ground plane (Y = 0)", "Appoggia sul piano a terra (Y = 0)") };
             AutomationProperties.SetAutomationId(ground, "Chat_GLB_GroundModel");
@@ -198,6 +198,11 @@ public sealed partial class ChatView
             TextBox xOffset = AxisOffset("X"), yOffset = AxisOffset("Y"), zOffset = AxisOffset("Z");
             displacement.Children.Add(xOffset); displacement.Children.Add(yOffset); displacement.Children.Add(zOffset);
             var review = new Button { Content = T("Preview model change", "Anteprima modifica modello"), IsEnabled = false };
+            var resetModel = new Button { Content = T("Reset model changes", "Annulla modifiche al modello"), IsEnabled = false };
+            AutomationProperties.SetAutomationId(resetModel, "Chat_GLB_Orientation_ResetModel");
+            AutomationProperties.SetHelpText(resetModel, T(
+                "Discard model edits and the pending copy. This does not reset the original camera or save a file.",
+                "Annulla le modifiche al modello e scarta la copia in preparazione. Non reimposta la vista originale e non salva il file."));
             AutomationProperties.SetAutomationId(yaw, "Chat_GLB_Orientation_Yaw");
             AutomationProperties.SetAutomationId(pitch, "Chat_GLB_Orientation_Pitch");
             AutomationProperties.SetAutomationId(roll, "Chat_GLB_Orientation_Roll");
@@ -209,6 +214,8 @@ public sealed partial class ChatView
             content.Children.Add(targetMode); content.Children.Add(targetMm); content.Children.Add(separateAxes);
             content.Children.Add(scale); content.Children.Add(axes);
             content.Children.Add(boundsPivot); content.Children.Add(ground); content.Children.Add(keepGroundXZ); content.Children.Add(centerXZ); content.Children.Add(displacement); content.Children.Add(review);
+            content.Children.Add(resetModel);
+            resetModel.Click += (_, _) => ResetModelChanges();
             foreach (TextBox axis in new[] { xOffset, yOffset, zOffset })
                 axis.TextChanged += (_, _) => Invalidate();
             targetMode.Checked += (_, _) => ScaleModeChanged();
@@ -396,6 +403,7 @@ public sealed partial class ChatView
 
             void SetEditControlsEnabled(bool enabled)
             {
+                resetModel.IsEnabled = enabled && HasPendingModelEdits();
                 keepGroundXZ.IsEnabled = enabled && ground.IsChecked == true;
                 boundsPivot.IsEnabled = enabled && ground.IsChecked != true;
                 centerXZ.IsEnabled = enabled && CanCenterXZ();
@@ -407,8 +415,37 @@ public sealed partial class ChatView
             bool HasChanges() => TryOffset(out LocalGlbOffset offset) && TryTarget(out LocalGlbTargetSize? target)
                 && (target.HasValue || (int)yaw.Value != 0 || (int)pitch.Value != 0 || (int)roll.Value != 0
                     || !ReadScale().IsIdentity || ground.IsChecked == true || CentersXZ() || !offset.IsIdentity);
+            bool HasPendingModelEdits() => revised != null || targetMode.IsChecked == true || targetMm.Text.Length != 0
+                || separateAxes.IsChecked == true || yaw.Value != 0 || pitch.Value != 0 || roll.Value != 0
+                || scale.Value != 100 || xScale.Value != 100 || yScale.Value != 100 || zScale.Value != 100
+                || ground.IsChecked == true || keepGroundXZ.IsChecked == true || boundsPivot.IsChecked == true || centerXZ.IsChecked == true
+                || xOffset.Text != "0" || yOffset.Text != "0" || zOffset.Text != "0";
+
+            void ResetModelChanges()
+            {
+                if (closed || busy || resettingModel || !StillHere() || !session.CanSaveGlbCopy(owner) || !HasPendingModelEdits()) return;
+                resettingModel = true;
+                try
+                {
+                    targetMode.IsChecked = separateAxes.IsChecked = false;
+                    ground.IsChecked = keepGroundXZ.IsChecked = boundsPivot.IsChecked = centerXZ.IsChecked = false;
+                    targetMm.Text = string.Empty;
+                    xOffset.Text = yOffset.Text = zOffset.Text = "0";
+                    yaw.Value = pitch.Value = roll.Value = 0;
+                    scale.Value = xScale.Value = yScale.Value = zScale.Value = 100;
+                    axesInitialized = false;
+                    ScaleModeChanged();
+                }
+                finally
+                {
+                    resettingModel = false;
+                    GroundModeChanged();
+                }
+            }
+
             void Invalidate()
             {
+                if (resettingModel) return;
                 reviewVersion++;
                 if (revised != null)
                 {
@@ -419,6 +456,7 @@ public sealed partial class ChatView
                 matchesReview = null;
                 dialog.IsPrimaryButtonEnabled = false;
                 review.IsEnabled = !busy && HasChanges();
+                resetModel.IsEnabled = !busy && HasPendingModelEdits();
                 status.Text = !TryOffset(out _)
                     ? T("Enter a valid offset for all three axes before previewing.",
                         "Inserisci uno spostamento valido per tutti e tre gli assi prima di visualizzare l’anteprima.")
