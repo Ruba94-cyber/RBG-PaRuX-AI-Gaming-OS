@@ -1,3 +1,8 @@
+## 2026-12-14 - Require production attribution in VRAM acceptance evidence
+
+- BIC-04 test harness only: a native sample must agree with the exact whole-adapter usage reported by production for that adapter. A process-only floor can still inform headroom, but does not confirm total usage. Valid measured zero and existing LUID checks are unchanged.
+- Compiled actual budget policy and harness against local AMD/Intel tuples: 17 passed versus 13 of 17 on the exact source baseline. No real telemetry, hardware probe, native DXGI or Windows run.
+
 ## 2026-12-14 - Require distinct recorded seconds in packet evidence
 
 - BIC-15: the offline assessor cannot infer control/workload separation from a shared whole-second boundary. Such input is inconclusive; properly separated windows retain the existing scoped interpretation and report redaction. No packet capture, network action or isolation certification was performed.

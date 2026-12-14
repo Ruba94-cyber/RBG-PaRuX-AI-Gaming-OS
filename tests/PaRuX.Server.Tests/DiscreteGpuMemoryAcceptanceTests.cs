@@ -117,9 +117,14 @@ public sealed class DiscreteGpuMemoryAcceptanceTests(ITestOutputHelper output)
         };
         // Keep every sample so production checks the original evidence, not a preselected singleton.
         var snapshot = new GpuPerformanceTelemetrySnapshot(now, Array.Empty<GpuPerformanceTelemetryDto>(), samples);
-        long? headroom = RuntimeGpuMemoryBudget.TryResolveAvailableDedicatedGpuBytes(hardware, snapshot, now);
+        long? headroom = RuntimeGpuMemoryBudget.TryResolveAvailableDedicatedGpuBytes(hardware, snapshot, now,
+            out long? observedUsageBytes);
         Assert.True(headroom is >= 0 && headroom <= sample.DedicatedBytes && headroom <= sample.BudgetBytes,
             "Production admission did not expose a valid dedicated headroom measurement.");
+        // The per-process usage can floor headroom without establishing whole-adapter usage.
+        // Confirm that the real status policy independently admits the same system-wide reading.
+        Assert.True(observedUsageBytes is long observed && observed == sample.SystemDedicatedUsageBytes,
+            "BLOCKED: production status could not attribute the system-wide dedicated usage to this adapter.");
         return sample;
     }
 
@@ -191,6 +196,29 @@ public sealed class DiscreteGpuMemoryAcceptanceTests(ITestOutputHelper output)
         var sample = MakeSample(target) with { SystemDedicatedUsageBytes = target.DedicatedVideoMemoryBytes };
         Assert.Same(sample, ConfirmObservation(target, vendor,
             [sample with { Luid = 2 }, sample], sample.SampledUtc, sample.SampledUtc));
+    }
+
+    [Theory]
+    [InlineData("amd", 0x1002u, 256L, 0L, false)]
+    [InlineData("amd", 0x1002u, 256L, 255L, false)]
+    [InlineData("amd", 0x1002u, 0L, 0L, true)]
+    [InlineData("amd", 0x1002u, 256L, 256L, true)]
+    [InlineData("amd", 0x1002u, 256L, 512L, true)]
+    [InlineData("intel", 0x8086u, 256L, 0L, false)]
+    [InlineData("intel", 0x8086u, 256L, 255L, false)]
+    [InlineData("intel", 0x8086u, 0L, 0L, true)]
+    [InlineData("intel", 0x8086u, 256L, 256L, true)]
+    [InlineData("intel", 0x8086u, 256L, 512L, true)]
+    public void Acceptance_requires_the_production_status_to_observe_system_wide_usage(
+        string vendor, uint vendorId, long processUsage, long systemUsage, bool accepted)
+    {
+        GpuAdapterStatus target = MakeTarget(vendorId);
+        var sample = MakeSample(target) with { CurrentUsageBytes = processUsage, SystemDedicatedUsageBytes = systemUsage };
+        if (accepted)
+            Assert.Same(sample, ConfirmObservation(target, vendor, [sample], sample.SampledUtc, sample.SampledUtc));
+        else
+            Assert.ThrowsAny<Xunit.Sdk.XunitException>(() =>
+                ConfirmObservation(target, vendor, [sample], sample.SampledUtc, sample.SampledUtc));
     }
 
     private static GpuAdapterStatus MakeTarget(uint vendorId) => new()
