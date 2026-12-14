@@ -160,6 +160,128 @@ public sealed class GameSaveBackupSyncTests : IDisposable
         Assert.True((await a.VerifyAsync(id, default)).Valid);
     }
 
+    private static void OccupyArchiveSlots(string directory, int first, int count)
+    {
+        Directory.CreateDirectory(directory);
+        for (int i = first; i < first + count; i++)
+            File.WriteAllText(Path.Combine(directory, $"save-{i:x32}.zip"), "previously retained bytes");
+    }
+
+    [Fact]
+    public async Task A_mirror_pair_counts_once_but_archive_only_slots_are_not_free()
+    {
+        var pc = Pc("A");
+        string mirror = Mirror();
+        pc.SetSyncFolder(mirror);
+        await Backup(pc, "Existing", "paired");
+        Assert.Equal(1, (await pc.SyncAsync(default)).Pushed);
+        string data = Path.Combine(mirror, "PaRuX-save-backups");
+        OccupyArchiveSlots(data, first: 1, count: 198);
+
+        await Backup(pc, "New", "second complete pair");
+        var admitted = await pc.SyncAsync(default);
+        Assert.Equal(1, admitted.Pushed);
+        Assert.Equal(1, admitted.AlreadyThere);
+        Assert.Empty(admitted.Problems);
+
+        string blocked = await Backup(pc, "Blocked", "remaining unrelated save");
+        var atLimit = await pc.SyncAsync(default);
+        Assert.Equal(0, atLimit.Pushed);
+        Assert.Equal(2, atLimit.AlreadyThere);
+        Assert.Contains("capacity", Assert.Single(atLimit.Problems));
+        Assert.False(File.Exists(Path.Combine(data, $"save-{blocked}.zip")));
+        Assert.Equal(200, Directory.EnumerateFiles(data, "*.zip").Count());
+        Assert.Equal(2, Directory.EnumerateFiles(data, "*.json").Count());
+        Assert.Equal("previously retained bytes", File.ReadAllText(Path.Combine(data, $"save-{1:x32}.zip")));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Archive_only_local_records_count_for_both_pulling_and_creating(bool pull)
+    {
+        var origin = Pc("A");
+        var destination = Pc("B");
+        await Backup(origin, "Slot", "owned backup");
+        string mirror = Mirror();
+        origin.SetSyncFolder(mirror);
+        destination.SetSyncFolder(mirror);
+        Assert.Equal(1, (await origin.SyncAsync(default)).Pushed);
+        string local = Path.Combine(_root, "B", "backups");
+        OccupyArchiveSlots(local, first: 1, count: 100);
+
+        if (pull)
+        {
+            var result = await destination.SyncAsync(default);
+            Assert.Equal(0, result.Pulled);
+            Assert.Contains("capacity", Assert.Single(result.Problems));
+        }
+        else
+        {
+            var error = await Assert.ThrowsAsync<InvalidDataException>(() => Backup(destination, "New", "new local backup"));
+            Assert.Contains("capacity", error.Message);
+        }
+        Assert.Equal(100, Directory.EnumerateFiles(local, "*.zip").Count());
+        Assert.Empty(Directory.EnumerateFiles(local, "*.json"));
+    }
+
+    [Fact]
+    public async Task A_case_variant_archive_occupies_its_exact_logical_slot_without_holding_unrelated_slots()
+    {
+        var pc = Pc("A");
+        string held = await Backup(pc, "Existing", "local bytes");
+        string independent = await Backup(pc, "Independent", "another save");
+        string mirror = Mirror();
+        pc.SetSyncFolder(mirror);
+        string data = Directory.CreateDirectory(Path.Combine(mirror, "PaRuX-save-backups")).FullName;
+        string occupied = Path.Combine(data, $"SAVE-{held}.ZIP");
+        File.WriteAllText(occupied, "previously retained");
+        var result = await pc.SyncAsync(default);
+        Assert.Equal(1, result.Pushed);
+        Assert.Single(result.Problems);
+        Assert.Equal("previously retained", File.ReadAllText(occupied));
+        Assert.False(File.Exists(Path.Combine(data, $"save-{held}.json")));
+        Assert.True(File.Exists(Path.Combine(data, $"save-{independent}.json")));
+    }
+
+    [Fact]
+    public async Task A_newly_retained_destination_archive_consumes_the_last_slot_in_the_same_sync()
+    {
+        var origin = Pc("A");
+        string oldest = await Backup(origin, "Older", "first source archive");
+        string newest = await Backup(origin, "Newer", "second source archive");
+        string mirror = Mirror();
+        origin.SetSyncFolder(mirror);
+        string data = Path.Combine(mirror, "PaRuX-save-backups");
+        OccupyArchiveSlots(data, first: 1, count: 199);
+        string? collidedId = null;
+        bool ObserveOtherWriter()
+        {
+            if (collidedId is not null) return false;
+            foreach (string candidate in new[] { oldest, newest })
+            {
+                string zip = Path.Combine(data, $"save-{candidate}.zip");
+                string manifest = Path.Combine(data, $"save-{candidate}.json");
+                if (!File.Exists(zip) || File.Exists(manifest)) continue;
+                File.WriteAllText(manifest, "another sync writer's marker");
+                collidedId = candidate;
+                break;
+            }
+            return false;
+        }
+        var sync = new GameSaveBackupService(Path.Combine(_root, "A", "backups"), ObserveOtherWriter, () => CancellationToken.None);
+        var result = await sync.SyncAsync(default);
+        Assert.NotNull(collidedId);
+        Assert.Equal(0, result.Pushed);
+        Assert.Equal(2, result.Problems.Count);
+        Assert.Contains(result.Problems, problem => problem.Contains("capacity", StringComparison.Ordinal));
+        Assert.True(File.Exists(Path.Combine(data, $"save-{collidedId}.zip")));
+        Assert.Equal("another sync writer's marker", File.ReadAllText(Path.Combine(data, $"save-{collidedId}.json")));
+        string blocked = collidedId == newest ? oldest : newest;
+        Assert.False(File.Exists(Path.Combine(data, $"save-{blocked}.zip")));
+        Assert.Equal(200, Directory.EnumerateFiles(data, "*.zip").Count());
+    }
+
     [Fact]
     public async Task A_manifest_collision_after_verified_archive_publication_preserves_both_files_for_owner_review()
     {

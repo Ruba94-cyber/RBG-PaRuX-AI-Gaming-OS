@@ -183,8 +183,15 @@ public sealed partial class GameSaveBackupService
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _gamingToken());
         using var lease = await AcquireLeaseAsync(linked.Token);
         if (GameActive()) throw new InvalidOperationException("Exit Gaming and close the game before backing up saves.");
-        if (Directory.GetFiles(_root, "save-*.json").Length >= MaxArchives)
-            throw new InvalidDataException("The local backup capacity of 100 archives was reached.");
+        const string capacity = "The local backup capacity of 100 archives was reached.";
+        if (ReadSaveSlots(_root, MaxArchives, capacity, CheckInventory).Count >= MaxArchives)
+            throw new InvalidDataException(capacity);
+
+        void CheckInventory()
+        {
+            linked.Token.ThrowIfCancellationRequested();
+            if (GameActive()) throw new InvalidOperationException("Exit Gaming and close the game before backing up saves.");
+        }
         var files = Inspect(source);
         string id = Guid.NewGuid().ToString("N");
         string temp = Path.Combine(_root, "." + id + ".partial");

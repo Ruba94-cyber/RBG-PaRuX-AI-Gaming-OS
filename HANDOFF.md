@@ -1,3 +1,8 @@
+## 2026-12-14 - Count incomplete game save backups toward capacity
+
+- Gaming backup and mirror recovery: one logical archive/manifest pair occupies one slot. Orphan halves and ambiguous case variants are charged without becoming selectable or being overwritten or deleted. A newly published ZIP still reserves a slot if its completion manifest could not be published.
+- The actual backup, mirror, conflict and restore sources over temporary files: 35 passed versus 30 of 35 on the exact baseline. No real game save, network/NAS mirror, cross-device transactional quota, native Windows or Playnite test was exercised.
+
 ## 2026-12-14 - Revalidate discovered Candidate pins before a new transfer
 
 - BIC-16: a saved row records history, not present publisher authority. An owner-authorized new transfer verifies exact file, revision, URL, accessibility, size, SHA-256, license and lane before file probing. Providers without exact revalidation cannot start a new discovered transfer. The captured Internet switch epoch fences initial and redirected HEAD through final job admission; existing matching transfers, local verified reuse, catalog history and the separate Official-file route are unchanged.

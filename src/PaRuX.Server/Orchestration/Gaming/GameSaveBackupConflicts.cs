@@ -62,9 +62,41 @@ public sealed partial class GameSaveBackupService
     private static string ReviewRevision(string target, Divergence divergence) =>
         ConflictRevisionPrefix + Digest(new { Target = Path.TrimEndingDirectorySeparator(target), divergence.Fingerprint });
 
-    private const int MaxMirrorManifests = MaxArchives * 2;
+    private const int MaxMirrorSlots = MaxArchives * 2;
 
-    private (IReadOnlyList<GameSaveBackupDto> Backups, int Occupied) ReadSyncInventory(
+    private readonly record struct SaveSlot(bool Manifest, bool Archive, bool Ambiguous);
+
+    private static Dictionary<string, SaveSlot> ReadSaveSlots(string folder, int limit, string overLimit,
+        Action? check = null)
+    {
+        var slots = new Dictionary<string, SaveSlot>(StringComparer.OrdinalIgnoreCase);
+        var options = new EnumerationOptions
+        {
+            AttributesToSkip = 0, IgnoreInaccessible = false, MatchCasing = MatchCasing.CaseInsensitive
+        };
+        foreach (string path in Directory.EnumerateFileSystemEntries(folder, "save-*", options))
+        {
+            check?.Invoke();
+            string extension = Path.GetExtension(path);
+            bool manifest = extension.Equals(".json", StringComparison.OrdinalIgnoreCase);
+            if (!manifest && !extension.Equals(".zip", StringComparison.OrdinalIgnoreCase)) continue;
+            string stem = Path.GetFileNameWithoutExtension(path);
+            if (!stem.StartsWith("save-", StringComparison.OrdinalIgnoreCase)) continue;
+
+            slots.TryGetValue(stem, out SaveSlot existing);
+            // Completion metadata and its archive share one slot. An incomplete
+            // archive still occupies the name. A case variant reserves that same
+            // logical slot without becoming a selectable canonical record.
+            bool canonicalName = stem.StartsWith("save-", StringComparison.Ordinal)
+                && stem == stem.ToLowerInvariant() && extension == (manifest ? ".json" : ".zip");
+            bool ambiguous = existing.Ambiguous || !canonicalName || (manifest ? existing.Manifest : existing.Archive);
+            slots[stem] = new(existing.Manifest || manifest, existing.Archive || !manifest, ambiguous);
+            if (slots.Count > limit) throw new InvalidDataException(overLimit);
+        }
+        return slots;
+    }
+
+    private (IReadOnlyList<GameSaveBackupDto> Backups, Dictionary<string, SaveSlot> Occupied) ReadSyncInventory(
         string folder, bool mirror, Action? check = null, bool allowMissingMirror = false)
     {
         if (mirror)
@@ -75,31 +107,25 @@ public sealed partial class GameSaveBackupService
             catch (Exception ex) when (allowMissingMirror && ex is (FileNotFoundException or DirectoryNotFoundException))
             {
                 EnsurePlainSyncDirectory(Path.GetDirectoryName(folder)!);
-                return (Array.Empty<GameSaveBackupDto>(), 0);
+                return (Array.Empty<GameSaveBackupDto>(), new(StringComparer.OrdinalIgnoreCase));
             }
         }
         else CheckLocalDirectory(folder);
 
-        int limit = mirror ? MaxMirrorManifests : MaxArchives;
-        int occupied = 0;
+        var slots = ReadSaveSlots(folder, mirror ? MaxMirrorSlots : MaxArchives, mirror
+            ? "The sync folder has more than 200 backup records. Review its backups before syncing."
+            : "This PC has more than 100 backup records. Review its backups before syncing.", check);
         var list = new List<GameSaveBackupDto>();
-        foreach (string path in Directory.EnumerateFiles(folder, "save-*.json"))
+        foreach ((string stem, SaveSlot slot) in slots)
         {
             check?.Invoke();
-            // Count incomplete manifests against the same bounded inventory.
-            // Never make a conflict decision from an arbitrary truncated prefix.
-            if (++occupied > limit)
-                throw new InvalidDataException(mirror
-                    ? "The sync folder has more than 200 backup records. Review its backups before syncing."
-                    : "This PC has more than 100 backup records. Review its backups before syncing.");
-            string name = Path.GetFileNameWithoutExtension(path);
-            if (name.Length != 37) continue;
-            string id = name[5..];
+            if (slot.Ambiguous || !slot.Manifest || !slot.Archive || stem.Length != 37) continue;
+            string id = stem[5..];
             Manifest? manifest = ReadManifestIn(folder, id);
-            if (manifest is not null && File.Exists(Path.Combine(folder, "save-" + id + ".zip")))
+            if (manifest is not null && File.Exists(Path.Combine(folder, stem + ".zip")))
                 list.Add(manifest.Backup);
         }
-        return (list.OrderByDescending(x => x.CreatedUtc).ToArray(), occupied);
+        return (list.OrderByDescending(x => x.CreatedUtc).ToArray(), slots);
     }
 
     private string? MirrorTarget()

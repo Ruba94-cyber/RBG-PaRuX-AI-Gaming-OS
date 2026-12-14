@@ -182,12 +182,8 @@ public sealed partial class GameSaveBackupService
             try
             {
                 SyncTransfer transfer = await TransferSyncPairAsync(backup, _root, target, allowAlreadyThere: true,
-                    hasSpace: mirrorOccupied < MaxMirrorManifests, ct, gameRunning);
-                if (transfer == SyncTransfer.Copied)
-                {
-                    pushed++;
-                    mirrorOccupied++;
-                }
+                    mirrorOccupied, MaxMirrorSlots, ct, gameRunning);
+                if (transfer == SyncTransfer.Copied) pushed++;
                 else if (transfer == SyncTransfer.AlreadyThere) already++;
                 else if (!mirrorCapacityReported)
                 {
@@ -206,12 +202,12 @@ public sealed partial class GameSaveBackupService
             RequireSyncIdle(ct, gameRunning);
             string id = backup.Id;
             if (local.Contains(id) || held.Contains(id)) continue;
-            if (localOccupied >= MaxArchives) { problems.Add("The local capacity of 100 backups was reached."); break; }
+            if (localOccupied.Count >= MaxArchives) { problems.Add("The local capacity of 100 backups was reached."); break; }
             try
             {
-                await TransferSyncPairAsync(backup, target, _root, allowAlreadyThere: false, hasSpace: true, ct, gameRunning);
+                await TransferSyncPairAsync(backup, target, _root, allowAlreadyThere: false,
+                    localOccupied, MaxArchives, ct, gameRunning);
                 local.Add(id);
-                localOccupied++;
                 pulled++;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException)
@@ -244,7 +240,8 @@ public sealed partial class GameSaveBackupService
 
     private enum SyncTransfer { Copied, AlreadyThere, DestinationFull }
 
-    private async Task<SyncTransfer> TransferSyncPairAsync(GameSaveBackupDto admitted, string from, string to, bool allowAlreadyThere, bool hasSpace, CancellationToken ct, Func<bool> gameRunning)
+    private async Task<SyncTransfer> TransferSyncPairAsync(GameSaveBackupDto admitted, string from, string to,
+        bool allowAlreadyThere, Dictionary<string, SaveSlot> occupied, int limit, CancellationToken ct, Func<bool> gameRunning)
     {
         RequireSyncIdle(ct, gameRunning);
         const long maxArchiveBytes = MaxBytes + 16L * 1024 * 1024;
@@ -256,9 +253,12 @@ public sealed partial class GameSaveBackupService
         string sourceZip = Path.Combine(from, stem + ".zip");
         string finalJson = Path.Combine(to, stem + ".json");
         string finalZip = Path.Combine(to, stem + ".zip");
+        if (occupied.TryGetValue(stem, out SaveSlot known) && known.Ambiguous)
+            throw new InvalidDataException("A differently cased destination backup filename is already occupied.");
         bool occupiedJson = SyncPathOccupied(finalJson), occupiedZip = SyncPathOccupied(finalZip);
         if (occupiedJson || occupiedZip)
         {
+            occupied.TryAdd(stem, new(occupiedJson, occupiedZip, false));
             if (!allowAlreadyThere || !occupiedJson || !occupiedZip)
                 throw new InvalidDataException("A destination backup filename is already occupied.");
 
@@ -279,7 +279,9 @@ public sealed partial class GameSaveBackupService
             return SyncTransfer.AlreadyThere;
         }
 
-        if (!hasSpace) return SyncTransfer.DestinationFull;
+        if (occupied.ContainsKey(stem))
+            throw new InvalidDataException("A destination backup filename changed during sync.");
+        if (occupied.Count >= limit) return SyncTransfer.DestinationFull;
 
         // Random, create-new, same-volume staging names do not match the
         // canonical save-* listing. Verify the exact staged pair first.
@@ -314,11 +316,15 @@ public sealed partial class GameSaveBackupService
 
             EnsurePlainSyncDirectory(to);
             if (SyncPathOccupied(finalJson) || SyncPathOccupied(finalZip))
+            {
+                occupied.TryAdd(stem, default);
                 throw new InvalidDataException("A destination backup filename became occupied.");
+            }
 
             RequireSyncIdle(ct, gameRunning);
             File.Move(stagedZip, finalZip, overwrite: false);
             ownsZip = false;
+            occupied.TryAdd(stem, new(Manifest: false, Archive: true, Ambiguous: false));
             // A manifest is the completion marker. If publication fails or
             // stops here, leave even our archive untouched; it may already
             // be observed by a sync client. Never retract a canonical name.
