@@ -829,8 +829,14 @@ namespace PaRuX.Services
                 return;
             }
 
+            if (board is not null && command.Operation == "remove")
+            {
+                CommitStoryboardSceneRemoval(boardOwner, boardVisit, board, command.Number);
+                return;
+            }
+
             // These existing storyboard mutations also respect the saved-render admission.
-            if (board is not null && command.Operation is ("new" or "scene" or "restore" or "move" or "remove" or "image" or "video"))
+            if (board is not null && command.Operation is ("new" or "scene" or "restore" or "move" or "image" or "video"))
             {
                 var (pin, digest) = ChatCharacterReferencePolicy.ChooseEditSource(Conversation, null, CharacterImageLimit);
                 var admission = ChatCharacterReferencePolicy.AdmitIdleStoryboardChange(Conversation, board, pin, digest,
@@ -1452,26 +1458,6 @@ namespace PaRuX.Services
                     storyScopeId: board.ScopeId);
                 RecordStoryNotice(T("Scene moved. Existing media is unchanged. Say Undo the last storyboard move before the next scene edit to reverse it.",
                     "Scena spostata. I media non cambiano. Scrivi Annulla l’ultimo spostamento dello storyboard prima di modificare un’altra scena."));
-                return;
-            }
-            if (command.Operation == "remove")
-            {
-                if (!Guid.TryParseExact(board.ScopeId, "N", out _))
-                {
-                    RecordStoryNotice(T("This storyboard cannot be edited safely. Start a new storyboard in this chat.",
-                        "Non è possibile modificare in sicurezza questo storyboard. Creane uno nuovo in questa chat."), error: true);
-                    return;
-                }
-                if (ChatCharacterReferencePolicy.HasActiveStoryJobs(Conversation))
-                {
-                    RecordStoryNotice(T("Wait for the current storyboard job to finish before removing a scene.",
-                        "Attendi la fine del lavoro sullo storyboard prima di rimuovere una scena."), error: true);
-                    return;
-                }
-                AddCharacterMessage("user", ChatCharacterReferencePolicy.StoryRemove, "remove",
-                    storySceneId: chosen.Id, storyScopeId: board.ScopeId);
-                RecordStoryNotice(T("Scene removed. Its files were kept. To undo before the next scene edit, say Restore the last removed storyboard scene.",
-                    "Scena rimossa. I file sono stati conservati. Per annullare prima di un’altra modifica, scrivi Ripristina l’ultima scena rimossa dallo storyboard."));
                 return;
             }
             if (command.Operation == "image")

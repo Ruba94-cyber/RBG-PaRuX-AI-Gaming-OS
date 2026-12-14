@@ -1,3 +1,8 @@
+## 2026-12-14 - Save a storyboard removal before reporting success
+
+- BIC-13: ordinary numbered scene removal verifies the current saved board and exact undo receipt before committing. Failed writes roll back staged removal and success; sibling scenes and media remain unchanged. Successful removal preserves same-chat restore on reopen and the ordinary shared-history eligibility without deleting files.
+- Actual extracted entry routing, complete checkpoint and production HistoryStore on temporary SQLite: nine passed versus four of nine, including a forced abort and reopen/restore. Separately 327 linked parser/story/source regressions passed. No actual sync, user data, renderer, native Windows or media deletion.
+
 ## 2026-12-14 - Preserve a paused workflow checkpoint across an abrupt restart
 
 - PRX-AUTO-003: if Core stops after an exact stage has been saved but before a paused run could be parked, reconciliation now parks that verified stage. No paused work dispatches; Stop, global Stop, expired or foreign evidence and lease ownership retain their existing fences.
