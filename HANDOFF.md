@@ -1,3 +1,8 @@
+## 2026-12-14 - Refuse ambiguous project document pins before reading passages
+
+- BIC-08: a name-only project pin resolves uniquely inside the exact selected source, using ordinal Unicode case matching. Two same-name rows, including a withheld row, retire that pin rather than selecting a different document by recency. The bilingual warning discloses no indexed path or text.
+- Exact production query and context/pin policies on temporary SQLite: seven passed versus two of seven on the baseline. Unique pins, independent sources and zero passage reads on ambiguity were checked; no user records, live inference, full indexing or native Windows were exercised.
+
 ## 2026-12-14 - Bind required HDR launch to the exact active display
 
 - Gaming: the explicit Require HDR mode now needs the same uniquely identified active display at preflight and final process admission. A new monitor reusing the OS alias cannot inherit the prior proof. Prefer and System remain advisory/default; Windows settings are not changed.

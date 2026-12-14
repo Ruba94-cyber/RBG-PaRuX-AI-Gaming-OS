@@ -2,7 +2,10 @@ using System.Text;
 
 namespace PaRuX.Intelligence;
 
-public sealed record PinCandidate(string Name, string? Text, bool Found);
+public sealed record PinCandidate(string Name, string? Text, bool Found)
+{
+    public bool Ambiguous { get; init; }
+}
 
 public sealed record PinnedDocumentPlan(string Name, bool Included, bool Truncated, int Tokens, string Text, string? Problem);
 
@@ -35,9 +38,10 @@ public static class DocumentPinPolicy
         bool exceeds = pins.Count > MaxPins;
         foreach (PinCandidate pin in pins.Take(MaxPins))
         {
-            if (!pin.Found || string.IsNullOrWhiteSpace(pin.Text))
+            if (pin.Ambiguous || !pin.Found || string.IsNullOrWhiteSpace(pin.Text))
             {
-                docs.Add(new PinnedDocumentPlan(pin.Name, false, false, 0, string.Empty, pin.Found ? "empty" : "not_found"));
+                docs.Add(new PinnedDocumentPlan(pin.Name, false, false, 0, string.Empty,
+                    pin.Ambiguous ? "ambiguous_name" : pin.Found ? "empty" : "not_found"));
                 continue;
             }
             int remaining = budget - used;
@@ -91,6 +95,9 @@ public static class DocumentPinPolicy
                 case "truncated": notes.Add(italian ? d.Name + " troncato" : d.Name + " truncated"); break;
                 case "over_budget": notes.Add(italian ? d.Name + " escluso" : d.Name + " left out"); break;
                 case "not_found": notes.Add(italian ? d.Name + " non trovato nell'indice" : d.Name + " not found in the index"); break;
+                case "ambiguous_name": notes.Add(italian
+                    ? d.Name + " escluso: più documenti indicizzati hanno questo nome nella fonte scelta"
+                    : d.Name + " left out: more than one indexed document in the selected source has that name"); break;
                 case "empty": notes.Add(italian ? d.Name + " vuoto" : d.Name + " is empty"); break;
             }
         }

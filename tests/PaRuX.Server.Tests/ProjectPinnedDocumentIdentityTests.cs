@@ -1,0 +1,131 @@
+using Microsoft.Data.Sqlite;
+using PaRuX.Contracts;
+using PaRuX.Intelligence;
+using PaRuX.Server.Knowledge;
+using Xunit;
+
+namespace PaRuX.Server.Tests;
+
+public sealed class ProjectPinnedDocumentIdentityTests : IDisposable
+{
+    private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("parux-pin-identity-");
+    private string Database => Path.Combine(_root.FullName, "knowledge.db");
+
+    [Theory]
+    [InlineData("Notes.md", "notes.md")]
+    [InlineData("Résumé.md", "RÉSUMÉ.md")]
+    public void Same_source_names_are_never_resolved_by_recency_or_insert_order(string name, string variant)
+    {
+        using var index = Open();
+        Seed("source-a", "one/" + name, name, "FIRST PRIVATE FIXTURE");
+        Seed("source-a", "two/" + variant, variant, "SECOND PRIVATE FIXTURE");
+        int opens = 0;
+        index.ConfigureConnectionForTests = _ => opens++;
+
+        var result = Compose(index, name, "source-a");
+        Assert.Empty(result.PinnedText);
+        var pin = Assert.Single(result.Preview.Pins);
+        Assert.False(pin.Included);
+        Assert.Equal("ambiguous_name", pin.Problem);
+        Assert.Equal(0, result.Preview.PinUsedTokens);
+        Assert.Equal(1, opens); // Ambiguity must not open the passage reader.
+        Assert.Contains("more than one indexed document", result.Preview.PinWarning);
+        Assert.DoesNotContain("FIRST PRIVATE", result.Preview.PinWarning);
+        Assert.DoesNotContain("SECOND PRIVATE", result.Preview.PinWarning);
+        Assert.DoesNotContain("one/", result.Preview.PinWarning);
+    }
+
+    [Theory]
+    [InlineData("Résumé.md", "RÉSUMÉ.md")]
+    [InlineData("Notes.md", "NOTES.md")]
+    public void The_unique_exact_pin_keeps_existing_content_even_with_other_scopes_and_partial_names(
+        string name, string variant)
+    {
+        using var index = Open();
+        Seed("source-a", "matched/" + variant, variant, "Expected exact local content.");
+        Seed("source-a", "partial/" + name + ".backup", name + ".backup", "Partial name, not the pin.");
+        Seed("source-b", "neighbor/" + name, name, "Same name in another scope.");
+        Seed("Source-a", "different-token/" + name, name, "Case-distinct source token.");
+
+        var result = Compose(index, name, "source-a");
+        Assert.True(Assert.Single(result.Preview.Pins).Included);
+        Assert.Null(result.Preview.PinWarning);
+        Assert.Contains("Expected exact local content.", result.PinnedText);
+        Assert.DoesNotContain("Partial name", result.PinnedText);
+        Assert.DoesNotContain("another scope", result.PinnedText);
+        Assert.DoesNotContain("Case-distinct", result.PinnedText);
+        Assert.DoesNotContain("matched/", result.PinnedText);
+    }
+
+    [Fact]
+    public void A_partial_name_is_not_a_substitute_for_a_missing_pin()
+    {
+        using var index = Open();
+        Seed("source-a", "partial/notes.md.backup", "notes.md.backup", "Not the missing pin.");
+        var result = Compose(index, "notes.md", "source-a");
+        Assert.Empty(result.PinnedText);
+        Assert.Equal("not_found", Assert.Single(result.Preview.Pins).Problem);
+    }
+
+    [Fact]
+    public void A_same_name_withheld_index_row_cannot_redirect_a_saved_pin()
+    {
+        using var index = Open();
+        Seed("source-a", "prior/notes.md", "notes.md", "Withheld old text", "archive");
+        Seed("source-a", "other/notes.md", "notes.md", "Another eligible file");
+        var result = Compose(index, "notes.md", "source-a");
+        Assert.Empty(result.PinnedText);
+        Assert.Equal("ambiguous_name", Assert.Single(result.Preview.Pins).Problem);
+    }
+
+    [Fact]
+    public void Ambiguous_legacy_pin_warns_in_italian_without_using_content_or_budget()
+    {
+        using var index = Open();
+        Seed("source-a", "one/notes.md", "notes.md", "First");
+        Seed("source-a", "two/notes.md", "notes.md", "Second");
+        var candidate = KnowledgePinnedDocumentSource.Resolve(index, new() { Name = "notes.md", SourceId = "source-a" });
+        var plan = DocumentPinPolicy.Plan([candidate], 1000, text => text.Length);
+        Assert.Equal(0, plan.UsedTokens);
+        Assert.Null(candidate.Text);
+        Assert.Contains("più documenti indicizzati", DocumentPinPolicy.FormatWarning(plan, true));
+    }
+
+    private KnowledgeIndex Open()
+    {
+        var index = new KnowledgeIndex(Database);
+        _ = index.HasFts5;
+        return index;
+    }
+
+    private void Seed(string source, string path, string name, string text, string? extractor = null)
+    {
+        using var db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = Database, Pooling = false }.ToString());
+        db.Open();
+        using var sql = db.CreateCommand();
+        sql.CommandText = @"INSERT INTO kn_files(source_id,path,name,size,mtime_ticks,hash,tier,extractor,indexed_utc)
+VALUES ($source,$path,$name,100,100,$hash,'full',$extractor,'2020-01-01T00:00:00Z');
+INSERT INTO kn_chunks(file_id,ord,text,char_offset) VALUES(last_insert_rowid(),1,$text,0);";
+        sql.Parameters.AddWithValue("$source", source);
+        sql.Parameters.AddWithValue("$path", path);
+        sql.Parameters.AddWithValue("$name", name);
+        sql.Parameters.AddWithValue("$hash", new string('A', 64));
+        sql.Parameters.AddWithValue("$text", text);
+        sql.Parameters.AddWithValue("$extractor", (object?)extractor ?? DBNull.Value);
+        sql.ExecuteNonQuery();
+    }
+
+    private static ProjectChatContext.Result Compose(KnowledgeIndex index, string name, string scope) =>
+        ProjectChatContext.Compose(new ProjectDto { Goal = "Local fixture project" }, new ProjectChatSettingsDto
+        {
+            PinnedDocuments = [new() { Name = name, SourceId = scope }]
+        }, new Docs(index), DateTimeOffset.UnixEpoch, "en", text => text.Length);
+
+    private sealed class Docs(KnowledgeIndex index) : IPinnedDocumentSource
+    {
+        public PinCandidate Resolve(PinnedDocumentRef pin) => KnowledgePinnedDocumentSource.Resolve(index, pin);
+        public IReadOnlyList<PinnableDocumentDto> Search(string query) => throw new InvalidOperationException("No search expected.");
+    }
+
+    public void Dispose() => _root.Delete(recursive: true);
+}

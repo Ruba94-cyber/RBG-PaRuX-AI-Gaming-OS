@@ -119,15 +119,16 @@ public sealed class KnowledgePinnedDocumentSource : IPinnedDocumentSource
     private readonly KnowledgeJobService _knowledge;
     public KnowledgePinnedDocumentSource(KnowledgeJobService knowledge) => _knowledge = knowledge;
 
-    public PinCandidate Resolve(PinnedDocumentRef pin)
+    public PinCandidate Resolve(PinnedDocumentRef pin) => Resolve(_knowledge.Index, pin);
+
+    internal static PinCandidate Resolve(KnowledgeIndex index, PinnedDocumentRef pin)
     {
         try
         {
-            IndexedFile? file = _knowledge.Index.FindFiles(pin.Name, new[] { pin.SourceId }, 5)
-                .FirstOrDefault(f => f.Name.Equals(pin.Name, StringComparison.OrdinalIgnoreCase));
-            if (file == null) return new PinCandidate(pin.Name, null, false);
+            var passages = index.ReadPinnedPassages(pin.SourceId, pin.Name, out bool ambiguous);
+            if (passages is null) return new PinCandidate(pin.Name, null, false) { Ambiguous = ambiguous };
             var text = new StringBuilder();
-            foreach (IndexedPassage passage in _knowledge.Index.GetPassages(file.Id))
+            foreach (IndexedPassage passage in passages)
             {
                 if (text.Length > 0) text.Append("\n\n");
                 text.Append(passage.Text);

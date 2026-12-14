@@ -24,7 +24,7 @@ public sealed class PinnedDocumentStatusDto
     public bool Included { get; set; }
     public bool Truncated { get; set; }
     public int Tokens { get; set; }
-    /// <summary>null, "truncated", "over_budget", "not_found" or "empty".</summary>
+    /// <summary>null, "truncated", "over_budget", "not_found", "ambiguous_name" or "empty".</summary>
     public string? Problem { get; set; }
 }
 
