@@ -1,3 +1,8 @@
+## 2026-12-14 - Keep Chat Computer Use receipts scoped to the exact displayed reply
+
+- Chat binds receipt presentation and review to the current ordinary conversation, exact assistant reply, IDs, text, receipt identity and current message membership. A removed, replaced, streaming, or private row cannot reuse earlier cached receipt text or action details. This does not change receipt bytes, authorization, dispatch or verification policy.
+- Compiled actual display-scope helpers with synthetic contexts: ten passed. The compatibility differential passed ten versus three before the change. No native Windows verification, signing keys, Computer Use actions or TestHost were used.
+
 ## 2026-12-14 - Keep Guided Media progress visible until setup settles
 
 - Guided status distinguishes newly present files from a settled setup. Speech and Cutout retain the existing progress and Cancel while their worker is active, or the waiting status while queued. Completed readiness and existing checksum, discovery and approval policy are unchanged.

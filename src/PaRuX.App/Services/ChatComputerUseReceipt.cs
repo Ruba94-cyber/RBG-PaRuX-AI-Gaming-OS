@@ -87,6 +87,28 @@ internal static class ChatComputerUseReceipt
             guiActionAttestations = attestation?.Actions
         }, WireOptions);
 
+    // Keep the display cache bound to the same conversation/reply identity
+    // as the verified bytes, not just to the text and receipt object.
+    internal sealed class PresentationScope(Conversation owner, ChatMessage reply, LocalChatComputerUseOutcome outcome)
+    {
+        private readonly string _ownerId = owner.Id;
+        private readonly string? _messageId = reply.MessageId;
+        private readonly string _content = reply.Content;
+
+        internal bool Matches(Conversation current, ChatMessage displayed) =>
+            ReferenceEquals(owner, current) && OwnsDisplayedReceipt(current, displayed)
+            && ReferenceEquals(reply, displayed) && current.Id == _ownerId && displayed.MessageId == _messageId
+            && displayed.Content == _content && ReferenceEquals(displayed.LocalComputerUseReceipt, outcome);
+    }
+
+    internal static bool IsEligibleForPresentation(Conversation owner, ChatMessage reply) =>
+        !owner.IsIncognito && reply.Role == "assistant" && !reply.IsStreaming
+        && reply.LocalComputerUseReceipt != null;
+
+    internal static bool OwnsDisplayedReceipt(Conversation owner, ChatMessage reply) =>
+        IsEligibleForPresentation(owner, reply)
+        && owner.Messages?.Exists(message => ReferenceEquals(message, reply)) == true;
+
     /// <summary>Read-only review of the exact displayed assistant reply. A
     /// review carries the original bytes; the signature check never reloads history.</summary>
     internal sealed class DispatchReview(Conversation owner, ChatMessage reply,

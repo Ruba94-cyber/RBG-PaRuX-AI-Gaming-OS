@@ -57,8 +57,7 @@ namespace PaRuX.Views
             public TextBlock? LocalComputerUseActions;
             public ChatComputerUseReceipt.DispatchReview? LocalComputerUseReview;
             public long LocalComputerUseReviewRevision;
-            public LocalChatComputerUseOutcome? DisplayedComputerUseReceipt;
-            public string? DisplayedComputerUseText;
+            public ChatComputerUseReceipt.PresentationScope? DisplayedComputerUseScope;
             public Storyboard? ThinkingAnimation;
             public bool ErrorStyleApplied;
             public FrameworkElement? MediaPanel;
@@ -1206,7 +1205,8 @@ namespace PaRuX.Views
                     && _visuals.TryGetValue(message, out MessageVisuals? live) && ReferenceEquals(visuals, live)
                     && ReferenceEquals(visuals.LocalComputerUseReview, review)
                     && visuals.LocalComputerUseReviewRevision == revision
-                    && review.Matches(ChatSession.Current.Conversation, message);
+                    && review.Matches(ChatSession.Current.Conversation, message)
+                    && ChatComputerUseReceipt.OwnsDisplayedReceipt(ChatSession.Current.Conversation, message);
                 if (!IsCurrent() || !check.IsEnabled || review is null) return;
                 check.IsEnabled = false;
                 details.Text = string.Empty;
@@ -1236,21 +1236,24 @@ namespace PaRuX.Views
 
             if (visuals.LocalComputerUseReceipt is { } receiptLine)
             {
-                if (streaming || message.LocalComputerUseReceipt == null)
+                Conversation owner = ChatSession.Current.Conversation;
+                if (!ChatComputerUseReceipt.OwnsDisplayedReceipt(owner, message)
+                    || message.LocalComputerUseReceipt is not { } outcome)
                 {
+                    receiptLine.Text = string.Empty;
                     receiptLine.Visibility = Visibility.Collapsed;
-                    visuals.DisplayedComputerUseReceipt = null;
+                    visuals.DisplayedComputerUseScope = null;
                     RetireLocalComputerUseReview(visuals, null);
                 }
-                else if (!ReferenceEquals(visuals.DisplayedComputerUseReceipt, message.LocalComputerUseReceipt)
-                    || !string.Equals(visuals.DisplayedComputerUseText, message.Content, StringComparison.Ordinal))
+                else if (visuals.DisplayedComputerUseScope?.Matches(owner, message) != true)
                 {
-                    visuals.DisplayedComputerUseReceipt = message.LocalComputerUseReceipt;
-                    visuals.DisplayedComputerUseText = message.Content;
-                    receiptLine.Text = ChatComputerUseReceipt.BuildLine(ChatSession.Current.Conversation.Id,
-                        message, message.LocalComputerUseReceipt) ?? string.Empty;
+                    visuals.DisplayedComputerUseScope = new(owner, message, outcome);
+                    // Retire an existing detail result before checking the new scope.
+                    RetireLocalComputerUseReview(visuals, null);
+                    receiptLine.Text = ChatComputerUseReceipt.BuildLine(owner.Id,
+                        message, outcome) ?? string.Empty;
                     receiptLine.Visibility = receiptLine.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-                    var review = ChatComputerUseReceipt.CaptureDispatchReview(ChatSession.Current.Conversation, message);
+                    var review = ChatComputerUseReceipt.CaptureDispatchReview(owner, message);
                     if (review != null && visuals.CheckLocalComputerUseActions is null &&
                         visuals.LocalComputerUseReviewColumn is { } reviewColumn)
                         AddLocalComputerUseReview(reviewColumn, message, visuals, receiptLine.Style);
