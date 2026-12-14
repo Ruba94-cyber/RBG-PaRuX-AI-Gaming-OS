@@ -81,10 +81,11 @@ internal sealed class CandidateEvidenceStore
         if (!File.Exists(_path)) return new CandidateEvidenceLedger();
         try
         {
-            if (File.GetAttributes(_path).HasFlag(FileAttributes.ReparsePoint)
-                || new FileInfo(_path).Length > MaximumDocumentBytes)
-                throw new InvalidDataException("The Candidate evidence ledger is unsafe or oversized.");
-            string json = File.ReadAllText(_path);
+            if (File.GetAttributes(_path).HasFlag(FileAttributes.ReparsePoint))
+                throw new InvalidDataException("The Candidate evidence ledger is unsafe.");
+            string json;
+            using (var file = new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.Read))
+                json = ReadLedgerText(file);
             using JsonDocument document = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = JsonOptions.MaxDepth });
             if (document.RootElement.ValueKind != JsonValueKind.Object
                 || !document.RootElement.TryGetProperty("schemaVersion", out _)
@@ -100,6 +101,33 @@ internal sealed class CandidateEvidenceStore
         {
             throw new InvalidDataException("The Candidate evidence ledger is malformed.", ex);
         }
+    }
+
+    internal static string ReadLedgerText(Stream file)
+    {
+        // Bound the bytes read from the opened file, not just an earlier path
+        // observation. Refuse a shrinking or growing snapshot without parsing
+        // any of it or allocating for unexpected additional bytes.
+        long length = file.Length;
+        if (length is < 0 or > MaximumDocumentBytes)
+            throw new InvalidDataException("The Candidate evidence ledger is oversized.");
+        byte[] bytes = new byte[(int)length];
+        try
+        {
+            file.ReadExactly(bytes);
+        }
+        catch (EndOfStreamException ex)
+        {
+            throw new InvalidDataException("The Candidate evidence ledger changed while being read.", ex);
+        }
+        if (file.ReadByte() != -1)
+            throw new InvalidDataException("The Candidate evidence ledger changed while being read.");
+
+        // Preserve the reader's existing UTF-8 default and BOM handling for
+        // legacy saved files; parsing still enforces the same schema.
+        using var buffer = new MemoryStream(bytes, writable: false);
+        using var reader = new StreamReader(buffer, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+        return reader.ReadToEnd();
     }
 
     private static void RejectAmbiguousProperties(JsonElement element)

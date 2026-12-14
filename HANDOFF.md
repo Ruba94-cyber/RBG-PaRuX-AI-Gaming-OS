@@ -1,3 +1,8 @@
+## 2026-12-14 - Bound Candidate ledger reads on the opened file
+
+- Enforce the 2 MiB limit on the read handle, not only path metadata. Early EOF and excess bytes reject the snapshot before parsing, while existing BOM handling is preserved. This does not claim atomic detection of every external same-length edit or add any retention or recommendation authority.
+- Linux: 65/65 direct source-linked store cases, including deterministic growth/shrink observations and real byte-limit and legacy BOM boundaries. Windows filesystem behavior and real model runs remain NOT RUN.
+
 ## 2026-12-14 - Require hardware fit for guided reuse of installed media checkpoints
 
 - Discovery-first Simple setup no longer marks a curated Standard checkpoint ready when its hardware fit is unknown or requires more than light offload. It can still propose a smaller verified current publisher offer for review. Existing ordinary curated and legacy setup behavior, consent and supported formats are unchanged.

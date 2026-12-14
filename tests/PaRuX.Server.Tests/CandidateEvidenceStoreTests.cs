@@ -102,6 +102,38 @@ public sealed class CandidateEvidenceStoreTests : IDisposable
         Assert.True(Assert.Single(Store.Load().Quality).Completed);
     }
 
+    [Theory]
+    [InlineData(2, 1, 2)]
+    [InlineData(1, 3, 1)]
+    public void Snapshot_size_changes_are_refused_with_bounded_reads(int actual, int advertised, int consumed)
+    {
+        using var stream = new LedgerReadFixture(actual, advertised);
+        Assert.Throws<InvalidDataException>(() => CandidateEvidenceStore.ReadLedgerText(stream));
+        Assert.Equal(consumed, stream.Position);
+    }
+
+    [Fact]
+    public void Ledger_reads_the_limit_rejects_larger_files_and_preserves_legacy_bom()
+    {
+        const int boundary = 2 * 1024 * 1024;
+        const string empty = """{"schemaVersion":1,"quality":[],"performance":[]}""";
+        Directory.CreateDirectory(_directory);
+        string padded = empty.PadRight(boundary);
+        File.WriteAllText(PathToLedger, padded);
+        Assert.Empty(Store.Load().Quality);
+        File.AppendAllText(PathToLedger, " ");
+        Assert.Throws<InvalidDataException>(() => Store.Load());
+        Assert.Equal(boundary + 1, new FileInfo(PathToLedger).Length);
+
+        File.WriteAllText(PathToLedger, empty, System.Text.Encoding.Unicode);
+        Assert.Empty(Store.Load().Performance);
+    }
+
+    private sealed class LedgerReadFixture(int actual, int advertised) : MemoryStream(new byte[actual], writable: false)
+    {
+        public override long Length => advertised;
+    }
+
     [Fact]
     public void RetentionKeepsNewestBoundedEvidenceAcrossRestart()
     {
