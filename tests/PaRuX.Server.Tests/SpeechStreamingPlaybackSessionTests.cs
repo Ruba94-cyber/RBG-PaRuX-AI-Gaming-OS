@@ -104,6 +104,8 @@ public sealed class SpeechStreamingPlaybackSessionTests
     [Theory]
     [InlineData("speech_timeout", false, "TimedOut")]
     [InlineData("speech_timeout", true, "Stopped")]
+    [InlineData(SpeechSynthesisFailure.LocalAssetsUnavailable, false, "LocalAssetsUnavailable")]
+    [InlineData(SpeechSynthesisFailure.LocalAssetsUnavailable, true, "Stopped")]
     [InlineData("unknown_future_code", false, "ProviderFailed")]
     [InlineData(null, false, "ProviderFailed")]
     public async Task Server_terminal_cause_survives_sink_exit_before_transport_disposal(

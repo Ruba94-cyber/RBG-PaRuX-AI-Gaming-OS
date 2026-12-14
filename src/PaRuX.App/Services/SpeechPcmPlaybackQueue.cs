@@ -7,7 +7,7 @@ namespace PaRuX.Services;
 
 internal enum SpeechPcmReadState { Data, AwaitingData, Drained, Aborted }
 
-internal enum SpeechPcmProviderFailure { None, Failed, TimedOut }
+internal enum SpeechPcmProviderFailure { None, Failed, TimedOut, LocalAssetsUnavailable }
 
 internal readonly record struct SpeechPcmReadResult(SpeechPcmReadState State, int BytesRead);
 

@@ -4,7 +4,7 @@ using System.Threading.Tasks;
 
 namespace PaRuX.Services;
 
-internal enum SpeechPlaybackOutcome { Completed, Stopped, TimedOut, ProviderFailed, SinkFailed, StopUnconfirmed, Busy }
+internal enum SpeechPlaybackOutcome { Completed, Stopped, TimedOut, ProviderFailed, SinkFailed, StopUnconfirmed, Busy, LocalAssetsUnavailable }
 internal enum SpeechSinkExit { DeviceDrained, EndedEarly }
 
 /// <summary>The sink's read-only view of one PCM FIFO; only one sink may read it.</summary>
@@ -127,6 +127,7 @@ internal sealed class SpeechStreamingPlaybackSession
         queue.ProviderFailure switch
         {
             SpeechPcmProviderFailure.TimedOut => SpeechPlaybackOutcome.TimedOut,
+            SpeechPcmProviderFailure.LocalAssetsUnavailable => SpeechPlaybackOutcome.LocalAssetsUnavailable,
             SpeechPcmProviderFailure.Failed => SpeechPlaybackOutcome.ProviderFailed,
             _ => null
         };

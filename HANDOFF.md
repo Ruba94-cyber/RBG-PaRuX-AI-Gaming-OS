@@ -1,3 +1,8 @@
+## 2026-12-14 - Explain missing assets in the streaming voice preview
+
+- Settings now offers the same local setup and alternate-voice guidance for an exact streaming missing-assets terminal as for the buffered preview. Other failures remain generic and Stop/Gaming still win. No new request, dependency probe or asset download is performed.
+- Compiled playback pump, queue and session through recording ports: 16 passed, versus 15 of 16 on the exact source baseline. No real speaker, model inference, Settings WinUI or Windows acceptance was run.
+
 ## 2026-12-14 - Accept PresentMon v1 frame interval precision
 
 - FPS evidence validation now admits the [PresentMon v1 CSV](https://github.com/GameTechDev/PresentMon/blob/main/PresentMon/CsvOutput.cpp) interval precision of up to 14 fractional digits. The strict 2% decision still uses exact decimals; over-precision and receipt rules remain unchanged. No game or capture was started.

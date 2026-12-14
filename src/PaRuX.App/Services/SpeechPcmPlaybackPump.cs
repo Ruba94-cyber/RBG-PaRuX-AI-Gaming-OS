@@ -71,8 +71,12 @@ internal static class SpeechPcmPlaybackPump
                 {
                     // Record the terminal cause before the sink sees the abort or transport disposal
                     // delays completion of the producer task. Never copy provider diagnostic text.
-                    queue.Abort(string.Equals(frame.ErrorCode, "speech_timeout", StringComparison.Ordinal)
-                        ? SpeechPcmProviderFailure.TimedOut : SpeechPcmProviderFailure.Failed);
+                    queue.Abort(frame.ErrorCode switch
+                    {
+                        "speech_timeout" => SpeechPcmProviderFailure.TimedOut,
+                        SpeechSynthesisFailure.LocalAssetsUnavailable => SpeechPcmProviderFailure.LocalAssetsUnavailable,
+                        _ => SpeechPcmProviderFailure.Failed
+                    });
                     throw InvalidStream();
                 }
                 else throw InvalidStream();

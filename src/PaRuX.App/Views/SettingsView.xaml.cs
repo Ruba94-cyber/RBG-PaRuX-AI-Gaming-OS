@@ -4378,6 +4378,9 @@ namespace PaRuX.Views
             string Stopped() => gamingToken.IsCancellationRequested
                 ? T("Preview stopped for Gaming Mode.", "Anteprima fermata per la modalità Gaming.")
                 : T("Preview stopped.", "Anteprima interrotta.");
+            string MissingVoiceAssets() => T(
+                "The selected local voice or its dependencies are missing. No files were downloaded. Check Speech setup or choose another voice.",
+                "La voce locale selezionata o le sue dipendenze mancano. Nessun file è stato scaricato. Controlla la configurazione vocale o scegli un’altra voce.");
             gaming.StateChanged += OnGamingChanged;
             try
             {
@@ -4406,6 +4409,7 @@ namespace PaRuX.Views
                         SpeechPlaybackOutcome.TimedOut => T("Preview timed out. Try a shorter text.", "Tempo scaduto. Prova con un testo più breve."),
                         SpeechPlaybackOutcome.StopUnconfirmed => T("The preview has not confirmed that it stopped. Wait before trying again.", "L’anteprima non ha ancora confermato l’arresto. Attendi prima di riprovare."),
                         SpeechPlaybackOutcome.Busy => T("The previous preview is still running or stopping.", "L’anteprima precedente è ancora in corso o in fase di arresto."),
+                        SpeechPlaybackOutcome.LocalAssetsUnavailable => MissingVoiceAssets(),
                         SpeechPlaybackOutcome.ProviderFailed => T("Could not stream from the local speech engine.", "Impossibile ricevere l’audio dal motore vocale locale."),
                         _ => T("Could not play the local voice preview.", "Impossibile riprodurre l’anteprima vocale locale.")
                     };
@@ -4433,8 +4437,7 @@ namespace PaRuX.Views
             catch (LocalTtsFilesUnavailableException)
             {
                 if (IsCurrent())
-                    TtsStatus.Text = T("The selected local voice or its dependencies are missing. No files were downloaded. Check Speech setup or choose another voice.",
-                        "La voce locale selezionata o le sue dipendenze mancano. Nessun file è stato scaricato. Controlla la configurazione vocale o scegli un’altra voce.");
+                    TtsStatus.Text = MissingVoiceAssets();
             }
             catch (Exception ex)
             {
