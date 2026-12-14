@@ -364,7 +364,13 @@ public static class ConsoleTvRegistry
         if (connected.Count > 0) target = connected[0].DisplayId;
         else if (snapshot is not { Supported: true }) target = legacyTargetId ?? string.Empty;   // unreadable topology: keep what was saved
         else if (tvs.Any(e => e.Selected))
-            target = tvs.Where(e => e.Selected).Select(e => e.LastDisplayId).FirstOrDefault(ConsoleDisplaySelectionPolicy.ValidDisplayId) ?? DisconnectedTargetPlaceholder;
+        {
+            // A complete observation with no chosen TV must never project its historical alias:
+            // Windows can reuse the alias for an unrelated monitor before the next launch.
+            target = !snapshot.InventoryIncomplete ? DisconnectedTargetPlaceholder
+                : tvs.Where(e => e.Selected).Select(e => e.LastDisplayId).FirstOrDefault(ConsoleDisplaySelectionPolicy.ValidDisplayId)
+                    ?? DisconnectedTargetPlaceholder;
+        }
         else target = string.Empty;
         return new ConsoleTvSyncResult(tvs, connected, roles, target);
     }

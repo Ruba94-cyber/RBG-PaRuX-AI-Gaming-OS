@@ -2,6 +2,7 @@ using System.Text.Json;
 using PaRuX.Contracts;
 using PaRuX.Models;
 using PaRuX.Server.Orchestration.Gaming;
+using PaRuX.Server.Orchestration.Gaming.Playnite;
 using PaRuX.Services;
 using Xunit;
 using Xunit.Abstractions;
@@ -284,6 +285,36 @@ public sealed class ConsoleTvSelectorTests
         var sync2 = ConsoleTvRegistry.Sync(noHint, Snapshot(pc), null, null, Now);
         Assert.Equal(ConsoleTvRegistry.DisconnectedTargetPlaceholder, sync2.TargetDisplayId);
         Assert.Null(ConsoleDisplaySelectionPolicy.SelectTarget(Snapshot(pc), sync2.Roles, sync2.TargetDisplayId));
+    }
+
+    [Theory]
+    [InlineData(false, false, "normal", PlayniteModes.Desktop, false)]
+    [InlineData(false, false, "minimized", PlayniteModes.Desktop, true)]
+    [InlineData(false, true, "normal", PlayniteModes.Console, false)]
+    [InlineData(true, false, "minimized", PlayniteModes.Console, false)]
+    public void Playnite_startup_does_not_treat_a_recycled_windows_alias_as_the_selected_tv(bool tvConnected,
+        bool explicitRequest, string fallback, string expectedMode, bool expectedMinimized)
+    {
+        var pc = Monitor(@"\\.\DISPLAY1", true, "AAA0001-aaaaaaaaaaaa", "PC", "AAA0001");
+        var tv = Monitor(@"\\.\DISPLAY2", false, "BBB0002-bbbbbbbbbbbb", "TV", "BBB0002", x: 1920);
+        var unrelated = Monitor(tv.DisplayId, false, "CCC0003-cccccccccccc", "Other monitor", "CCC0003", x: 1920);
+        var history = ConsoleTvRegistry.SetSelected(ConsoleTvRegistry.RecordSeen(null, Snapshot(pc, tv), Now), tv.StableId!, true);
+        var current = Snapshot(pc, tvConnected ? tv : unrelated);
+        var sync = ConsoleTvRegistry.Sync(history, current, null, tv.DisplayId, Now.AddDays(1));
+        Assert.Equal(tv.DisplayId, Assert.Single(sync.Tvs, entry => entry.Selected).LastDisplayId);
+        if (!explicitRequest)
+            Assert.Equal(tvConnected ? tv.DisplayId : ConsoleTvRegistry.DisconnectedTargetPlaceholder, sync.TargetDisplayId);
+        // ResolveMode does not use a process host or environment. The supplied topology probe is the
+        // actual managed Windows admission predicate, tested over this synthetic snapshot.
+        var launcher = new PlayniteLauncher(null!, null!,
+            alias => OwnedGameWindowPlacementService.HasConnectedTargetInSnapshot(current, alias));
+        var resolved = launcher.ResolveMode(new PlayniteSettingsDto
+        {
+            StartMode = PlayniteModes.Console, ConsoleOnlyWhenTargetConnected = true,
+            FallbackWithoutDisplay = fallback, TargetDisplayId = sync.TargetDisplayId
+        }, requestedMode: null, requestedDisplay: null, explicitRequest: explicitRequest);
+        Assert.Equal(expectedMode, resolved.Mode);
+        Assert.Equal(expectedMinimized, resolved.Minimized);
     }
 
     [Fact]

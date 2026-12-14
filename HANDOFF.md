@@ -1,3 +1,8 @@
+## 2026-12-14 - No Playnite TV startup from a recycled display alias
+
+- When a complete display snapshot confirms that none of the chosen TVs is connected, the live target is the disconnected placeholder. The previous display alias is preserved only in monitor history. Playnite TV-only startup therefore honors Desktop/minimized fallback if Windows reused the alias for an unrelated monitor. Explicit Console, unreadable and incomplete observations, and the connected-TV identity path are unchanged.
+- Linux: 5/5 exact registry, display-admission and Playnite startup decision fixtures versus 3/5 on the prior source. Native TV, display reassignment, Playnite launch and controller behavior: NOT RUN.
+
 ## 2026-12-14 - Hidden standalone workbook rows and columns stay out of retrieval
 
 - Structured XLSX/XLSM and classic XLSX extraction now omit declared hidden rows and columns while retaining visible coordinates and unrelated documents. Old extractor/cache versions do not prove visibility, so previously indexed rows are withheld from retrieval until a successful rescan; the source and existing stored rows are not silently changed. Classic visibility uses the installed ExcelDataReader row height and column width conventions ([project documentation](https://github.com/ExcelDataReader/ExcelDataReader)).
