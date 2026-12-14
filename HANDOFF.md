@@ -1,3 +1,8 @@
+## 2026-12-14 - Disable Windows Core ONNX telemetry before RAG sessions
+
+- BIC-08 privacy: request the official ONNX Runtime environment opt-out lazily once, before Core opens embedding or reranking sessions on Windows. The same guard protects pack activation and cold startup. If opt-out fails the affected engine cannot start; existing fallback and previous selection remain. WinML and unrelated startup are unchanged. This is not OS network isolation or attribution of the blocked validation suite.
+- All four loader sources compiled against the pinned managed API; the standalone harness passed six fake-delegate and source checks, with no ONNX vendor assembly or test host loaded. No external traffic or Windows behavior was exercised; the combined managed suite remains incomplete.
+
 ## 2026-12-14 - Require public access proof for the Trending comparison
 
 - BIC-16: a public Trending comparison needs positive public/ungated publisher evidence. Losing that evidence retires a reviewed witness even if file, timestamp and pin are unchanged. Browse/history, installed/local comparisons, ranking and AUTO are not changed.

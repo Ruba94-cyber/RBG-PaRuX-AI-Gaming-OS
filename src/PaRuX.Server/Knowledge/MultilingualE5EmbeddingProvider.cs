@@ -167,7 +167,7 @@ public sealed class MultilingualE5EmbeddingProvider : IRetrievalEmbeddingProvide
             await EmbeddingPackReplacement.RunAsync(drain.Task, PackDrainBudget, RetireServing,
                 () =>
                 {
-                    try { return OpenNative(candidateFolder); }
+                    try { return OpenNative(candidateFolder, token); }
                     catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
                     {
                         throw new InvalidOperationException("The verified multilingual embedding pack could not start. The previous pack remains selected.");
@@ -340,9 +340,10 @@ public sealed class MultilingualE5EmbeddingProvider : IRetrievalEmbeddingProvide
         }
     }
 
-    private static NativeEngine OpenNative(string directory)
+    private static NativeEngine OpenNative(string directory, CancellationToken cancellationToken)
     {
         var tokenizer = UnigramTokenizer.Load(Path.Combine(directory, "tokenizer.json"));
+        OnnxRuntimeTelemetryGuard.Process.EnsureDisabled(cancellationToken);
         using var options = new Microsoft.ML.OnnxRuntime.SessionOptions
         {
             IntraOpNumThreads = Math.Max(1, Environment.ProcessorCount / 2),
@@ -396,7 +397,7 @@ public sealed class MultilingualE5EmbeddingProvider : IRetrievalEmbeddingProvide
                 return false;
             }
             _shutdown.Token.ThrowIfCancellationRequested();
-            candidate = OpenNative(directory);
+            candidate = OpenNative(directory, _shutdown.Token);
             lock (_gate)
             {
                 if (_closed || _switchDrain != null) return false;

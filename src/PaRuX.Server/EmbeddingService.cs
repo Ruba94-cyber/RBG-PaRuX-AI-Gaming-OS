@@ -178,7 +178,7 @@ public sealed class EmbeddingService : IDisposable, PaRuX.Server.Knowledge.IUnlo
             await EmbeddingPackReplacement.RunAsync(drain.Task, PackDrainBudget, RetireServing,
                 () =>
                 {
-                    try { return OpenNative(candidateFolder); }
+                    try { return OpenNative(candidateFolder, token); }
                     catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
                     {
                         throw new InvalidOperationException("The verified embedding pack could not start. The previous pack remains selected.");
@@ -472,9 +472,10 @@ public sealed class EmbeddingService : IDisposable, PaRuX.Server.Knowledge.IUnlo
         return vector;
     }
 
-    private NativeEngine OpenNative(string directory)
+    private NativeEngine OpenNative(string directory, CancellationToken cancellationToken)
     {
         var tokenizer = BertTokenizer.Create(Path.Combine(directory, "vocab.txt"));
+        OnnxRuntimeTelemetryGuard.Process.EnsureDisabled(cancellationToken);
         using var options = new Microsoft.ML.OnnxRuntime.SessionOptions();
         if (ThreadLimit > 0) { options.IntraOpNumThreads = ThreadLimit; options.InterOpNumThreads = 1; }
         return new(new InferenceSession(Path.Combine(directory, "model.onnx"), options), tokenizer);
@@ -523,7 +524,7 @@ public sealed class EmbeddingService : IDisposable, PaRuX.Server.Knowledge.IUnlo
                 return false;
             }
             _shutdown.Token.ThrowIfCancellationRequested();
-            candidate = OpenNative(directory);
+            candidate = OpenNative(directory, _shutdown.Token);
             lock (_loadGate)
             {
                 if (_closed || _switchDrain != null) return false;

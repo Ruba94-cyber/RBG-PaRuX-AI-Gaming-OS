@@ -197,7 +197,7 @@ public sealed class RerankerService : IDisposable, PaRuX.Server.Knowledge.IUnloa
             await EmbeddingPackReplacement.RunAsync(drain.Task, PackDrainBudget, RetireServing,
                 () =>
                 {
-                    try { return OpenNative(candidateFolder); }
+                    try { return OpenNative(candidateFolder, token); }
                     catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
                     {
                         throw new InvalidOperationException("The verified reranking pack could not start. The previous pack remains selected.");
@@ -376,9 +376,10 @@ public sealed class RerankerService : IDisposable, PaRuX.Server.Knowledge.IUnloa
         return topK.HasValue && topK.Value >= 0 ? scored.Take(topK.Value).ToList() : scored;
     }
 
-    private static NativeEngine OpenNative(string directory)
+    private static NativeEngine OpenNative(string directory, CancellationToken cancellationToken)
     {
         var tokenizer = BertTokenizer.Create(Path.Combine(directory, "vocab.txt"));
+        OnnxRuntimeTelemetryGuard.Process.EnsureDisabled(cancellationToken);
         var session = new InferenceSession(Path.Combine(directory, "model.onnx"));
         try
         {
@@ -437,7 +438,7 @@ public sealed class RerankerService : IDisposable, PaRuX.Server.Knowledge.IUnloa
                 return false;
             }
             _shutdown.Token.ThrowIfCancellationRequested();
-            candidate = OpenNative(directory);
+            candidate = OpenNative(directory, _shutdown.Token);
             lock (_loadGate)
             {
                 if (_closed || _switchDrain != null) return false;
