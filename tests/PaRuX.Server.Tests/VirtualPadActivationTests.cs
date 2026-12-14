@@ -1008,7 +1008,7 @@ public sealed class VirtualPadActivationTests : IDisposable
     {
         Assert.True(_gameStore.Save("game-2", Pad, MapTo(Xbox360Report.X), out _));
         await using var rig = MakeRig(feel: (game, _) => game == "game-2"
-            ? throw new InvalidOperationException("fixture: settings unavailable")
+            ? throw new IOException("fixture: settings unavailable")
             : Task.FromResult<GamingControllerProfile?>(SwapAToB));
         await rig.Service.StartAsync(Identity(), false, "game-1", allowUnhidden: true);
         await WaitUntil(() => rig.Backend.Pad.Last?.Buttons == Xbox360Report.B, "working feel");
@@ -1021,6 +1021,67 @@ public sealed class VirtualPadActivationTests : IDisposable
         Assert.Equal(Xbox360Report.B, rig.Backend.Pad.Last?.Buttons);
         Assert.Contains("could not be verified", status.Message);
         Assert.Contains(VirtualPadForwardingService.UnhiddenWarning, status.Message);
+    }
+
+    [Fact]
+    public async Task Expired_successful_feel_reply_preserves_the_working_pad_without_reopening()
+    {
+        Assert.True(_gameStore.Save("late-game", Pad, MapTo(Xbox360Report.X), out _));
+        await using var rig = MakeRig(feel: async (_, token) =>
+        {
+            // Observe the real linked deadline deterministically, then return a
+            // positive result despite cancellation, as a late transport might.
+            var expired = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var monitor = token.Register(() => expired.TrySetResult());
+            await expired.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            return new GamingControllerProfile { ButtonRemap = new() { [Xbox360Report.X] = Xbox360Report.B } };
+        });
+        await rig.Service.StartAsync(Identity(), false, null, allowUnhidden: true);
+        await WaitUntil(() => rig.Backend.Pad.Last?.Buttons == Xbox360Report.A, "working device mapping");
+        int opens = rig.Opens;
+
+        var status = await rig.Service.OnGameStartedAsync("late-game");
+
+        Assert.Equal(VirtualPadPhase.Running, status.Phase);
+        Assert.Equal(PadMappingSource.DeviceMapping, status.MappingSource);
+        Assert.Equal(opens, rig.Opens);
+        Assert.Equal(1, rig.Backend.Attempts);
+        Assert.Equal(0, rig.Backend.Pad.Disposals);
+        Assert.Equal(Xbox360Report.A, rig.Backend.Pad.Last?.Buttons);
+        Assert.Contains("could not be verified", status.Message);
+
+        var restored = await rig.Service.OnGameStoppedAsync();
+        Assert.Null(restored.GameId);
+        Assert.Equal(PadMappingSource.DeviceMapping, restored.MappingSource);
+        Assert.DoesNotContain("could not be verified", restored.Message);
+        Assert.Equal(opens, rig.Opens);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Owner_cancellation_of_an_ongoing_feel_read_still_propagates(bool throwIo)
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var rig = MakeRig(feel: async (_, token) =>
+        {
+            var canceled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var monitor = token.Register(() => canceled.TrySetResult());
+            entered.TrySetResult();
+            await canceled.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            if (throwIo) throw new IOException("fixture: transport closed after caller cancellation");
+            return null;
+        });
+        await rig.Service.StartAsync(Identity(), false, null, allowUnhidden: true);
+        using var owner = new CancellationTokenSource();
+        var operation = rig.Service.OnGameStartedAsync("canceled-game", owner.Token);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        owner.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => operation);
+        Assert.Equal(1, rig.Backend.Attempts);
+        Assert.Equal(0, rig.Backend.Pad.Disposals);
+        Assert.Equal(VirtualPadPhase.Running, rig.Service.Status.Phase);
+        Assert.Equal(PadMappingSource.DeviceMapping, rig.Service.Status.MappingSource);
     }
 
     [Fact]

@@ -547,20 +547,29 @@ public sealed class VirtualPadForwardingService : IAsyncDisposable
         message.Contains("Stop the previous", StringComparison.OrdinalIgnoreCase) ||
         message.Contains("could not be used", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>The game's own controller feel, or null (no resolver, no own profile, or the lookup failed: forwarding then
-    /// continues with the plain mapping rather than dropping input).</summary>
+    /// <summary>Returns the game's own verified feel, a known plain mapping, or unknown on read failure/expiry.</summary>
     private async Task<(bool Known, PaRuX.Contracts.GamingControllerProfile? Profile)> ResolveFeelAsync(string? gameId, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         if (_feelResolver is null || string.IsNullOrWhiteSpace(gameId)) return (true, null);
         try
         {
-            // Bounded: a slow Core must not hold the operation lock (and so Stop) for a whole HTTP timeout.
+            // Ask a slow Core read to stop, and do not accept success from a
+            // resolver that ignored cancellation and returned after the deadline.
             using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
             limit.CancelAfter(TimeSpan.FromSeconds(3));
-            return (true, await _feelResolver(gameId, limit.Token).ConfigureAwait(false));
+            var feel = await _feelResolver(gameId, limit.Token).ConfigureAwait(false);
+            limit.Token.ThrowIfCancellationRequested();
+            return (true, feel);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-        catch (Exception) { return (false, null); }
+        catch (Exception)
+        {
+            // A cancellation-aware transport may report IO failure instead of
+            // throwing OperationCanceledException. Caller cancellation still wins.
+            ct.ThrowIfCancellationRequested();
+            return (false, null);
+        }
     }
 
     private static string Fingerprint(PadMapping mapping) => JsonSerializer.Serialize(mapping);
