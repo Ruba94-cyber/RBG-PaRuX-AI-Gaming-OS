@@ -1,3 +1,8 @@
+## 2026-12-14 - Measure centered STL clearance along either horizontal axis
+
+- Normal Chat's local STL preview measures one unambiguous interior gap along either X or Y, across the midpoint of the other axis at the entered height above the actual base. Changing the height or axis retires the displayed measurement. The original verified single-shell mesh is never rewritten or reopened by the probe. This is not a continuous clearance, fit, or printability claim.
+- Linux: 71/71 direct compiled viewport, geometry, and topology checks. The two new rotated/translated clip measurements reproduce missing results with a deliberately X-only test build. Native WinUI, physical fit, slicer and printing remain NOT RUN.
+
 ## 2026-12-14 - Keep exact comic panel comparisons on the local review path
 
 - Exact English and Italian text-review requests accept one terminal question or exclamation mark. Unsupported numeric ordinals, including overflow, are refused locally before ordinary routing. Continued general-chat sentences keep their previous behavior. There is no new fixed button, rendering, or saved-history write.

@@ -26,11 +26,47 @@ public sealed class PrintableStlInteriorGapTests
         var scene = PrintableStlViewport.Read(bytes);
         Assert.Equal(PrintableTopologyObservation.Closed, PrintableStlViewport.ObserveTopology(bytes, digest, digest, out int? shells));
         Assert.Equal(1, shells);
-        double channel = Assert.IsType<double>(scene.MeasureCenteredXGap(bytes, 5.7, default));
-        double mouth = Assert.IsType<double>(scene.MeasureCenteredXGap(bytes, 9.5, default));
+        double channel = Assert.IsType<double>(scene.MeasureCenteredGap(bytes, 5.7, PrintableGapAxis.X, default));
+        double mouth = Assert.IsType<double>(scene.MeasureCenteredGap(bytes, 9.5, PrintableGapAxis.X, default));
         Assert.InRange(channel, 5.57, 5.62);
         Assert.InRange(mouth, 3.73, 3.78);
         Assert.Equal(digest, Digest(bytes));
+    }
+
+    [Theory]
+    [InlineData(5.7)]
+    [InlineData(9.5)]
+    public void Rotated_clip_has_the_same_centered_clearance_along_y(double height)
+    {
+        byte[] source = Clip();
+        var original = PrintableStlViewport.Read(source);
+        double expected = Assert.IsType<double>(original.MeasureCenteredGap(source, height, PrintableGapAxis.X, default));
+        Assert.Null(original.MeasureCenteredGap(source, height, PrintableGapAxis.Y, default));
+
+        byte[] rotated = (byte[])source.Clone();
+        for (int face = 0; face < original.TriangleCount; face++)
+        {
+            for (int point = 0; point < 4; point++)
+            {
+                var xy = rotated.AsSpan(84 + 50 * face + point * 12, 8);
+                float x = BinaryPrimitives.ReadSingleLittleEndian(xy);
+                float y = BinaryPrimitives.ReadSingleLittleEndian(xy[4..]);
+                // Rotate both normal and vertices by 90 degrees; translate the
+                // vertices so the proof cannot rely on absolute zero centers.
+                BinaryPrimitives.WriteSingleLittleEndian(xy, -y + (point == 0 ? 0 : 20));
+                BinaryPrimitives.WriteSingleLittleEndian(xy[4..], x + (point == 0 ? 0 : 30));
+            }
+        }
+
+        string digest = Digest(rotated);
+        var scene = PrintableStlViewport.Read(rotated);
+        Assert.Equal(PrintableTopologyObservation.Closed, PrintableStlViewport.ObserveTopology(rotated, digest, digest, out int? shells));
+        Assert.Equal(1, shells);
+        double observed = Assert.IsType<double>(scene.MeasureCenteredGap(rotated, height, PrintableGapAxis.Y, default));
+        Assert.InRange(Math.Abs(observed - expected), 0, 0.00001);
+        Assert.Null(scene.MeasureCenteredGap(rotated, height, PrintableGapAxis.X, default));
+        Assert.Null(scene.MeasureCenteredGap(rotated, height, (PrintableGapAxis)999, default));
+        Assert.Equal(digest, Digest(rotated));
     }
 
     [Fact]
@@ -38,9 +74,9 @@ public sealed class PrintableStlInteriorGapTests
     {
         byte[] bytes = Clip(1.25);
         var scene = PrintableStlViewport.Read(bytes);
-        double gap = Assert.IsType<double>(scene.MeasureCenteredXGap(bytes, 9.5 * 1.25, default));
+        double gap = Assert.IsType<double>(scene.MeasureCenteredGap(bytes, 9.5 * 1.25, PrintableGapAxis.X, default));
         Assert.InRange(gap, 3.73, 3.78);
-        Assert.NotEqual(gap, scene.MeasureCenteredXGap(bytes, 9.5, default));
+        Assert.NotEqual(gap, scene.MeasureCenteredGap(bytes, 9.5, PrintableGapAxis.X, default));
     }
 
     [Fact]
@@ -50,10 +86,10 @@ public sealed class PrintableStlInteriorGapTests
         Assert.True(mesh is not null, problem);
         byte[] bytes = mesh!.Stl;
         var scene = PrintableStlViewport.Read(bytes);
-        Assert.Null(scene.MeasureCenteredXGap(bytes, 5.7, default));
-        Assert.Null(scene.MeasureCenteredXGap(bytes.AsSpan(0, bytes.Length - 1), 5.7, default));
+        Assert.Null(scene.MeasureCenteredGap(bytes, 5.7, PrintableGapAxis.X, default));
+        Assert.Null(scene.MeasureCenteredGap(bytes.AsSpan(0, bytes.Length - 1), 5.7, PrintableGapAxis.X, default));
         Assert.Throws<OperationCanceledException>(() =>
-            scene.MeasureCenteredXGap(bytes, 5.7, new CancellationToken(canceled: true)));
+            scene.MeasureCenteredGap(bytes, 5.7, PrintableGapAxis.X, new CancellationToken(canceled: true)));
     }
 
     [Theory]
@@ -66,7 +102,7 @@ public sealed class PrintableStlInteriorGapTests
     {
         byte[] bytes = Clip();
         var scene = PrintableStlViewport.Read(bytes);
-        Assert.Null(scene.MeasureCenteredXGap(bytes, height, default));
+        Assert.Null(scene.MeasureCenteredGap(bytes, height, PrintableGapAxis.X, default));
     }
 
     [Fact]
@@ -92,8 +128,8 @@ public sealed class PrintableStlInteriorGapTests
             }
         }
         Assert.NotNull(chosen);
-        Assert.Null(scene.MeasureCenteredXGap(bytes, chosen.Value, default));
-        Assert.NotNull(scene.MeasureCenteredXGap(bytes, 9.5, default));
+        Assert.Null(scene.MeasureCenteredGap(bytes, chosen.Value, PrintableGapAxis.X, default));
+        Assert.NotNull(scene.MeasureCenteredGap(bytes, 9.5, PrintableGapAxis.X, default));
 
         double Single(int start) => BinaryPrimitives.ReadSingleLittleEndian(bytes.AsSpan(start, 4));
     }
@@ -108,8 +144,10 @@ public sealed class PrintableStlInteriorGapTests
         string view = File.ReadAllText(Path.Combine(root.FullName, relative));
         Assert.Contains("topology == PrintableTopologyObservation.Closed && shells == 1 ? bytes : null", view);
         Assert.Contains("BuildPrintableGapReview(scene, gapSource, () => !closed && scope.IsCurrent(), scope.Token)", view);
-        Assert.Contains("!ownsView() || ct.IsCancellationRequested || revision != heightRevision", view);
-        Assert.Contains("scene.MeasureCenteredXGap(heldBytes, z, ct)", view);
+        Assert.Contains("!ownsView() || ct.IsCancellationRequested || revision != inputRevision", view);
+        Assert.Contains("scene.MeasureCenteredGap(heldBytes, z, direction, ct)", view);
+        Assert.Contains("axis.SelectionChanged += (_, _) => RetireMeasurement()", view);
+        Assert.Contains("axis.SelectedIndex is not (0 or 1)", view);
     }
 
     internal static string Digest(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes));

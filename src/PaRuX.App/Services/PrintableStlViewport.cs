@@ -11,6 +11,7 @@ using PaRuX.Server;
 namespace PaRuX.Services;
 
 internal enum PrintableTopologyObservation { NotChecked, Closed, Issue }
+internal enum PrintableGapAxis { X, Y }
 
 /// <summary>A bounded, local binary-STL wireframe for inspection. This is not a mesh edit or validation result.</summary>
 internal sealed class PrintableStlViewport
@@ -188,18 +189,20 @@ internal sealed class PrintableStlViewport
 
     // A single exact cross-section line, not a fit test. Call only with the
     // held bytes of this viewport after verifying the receipt and one closed shell.
-    internal double? MeasureCenteredXGap(ReadOnlySpan<byte> bytes, double heightAboveBaseMm, CancellationToken ct)
+    internal double? MeasureCenteredGap(ReadOnlySpan<byte> bytes, double heightAboveBaseMm,
+        PrintableGapAxis axis, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        if (!double.IsFinite(heightAboveBaseMm) || heightAboveBaseMm <= 0 ||
+        if (axis is not (PrintableGapAxis.X or PrintableGapAxis.Y) || !double.IsFinite(heightAboveBaseMm) || heightAboveBaseMm <= 0 ||
             heightAboveBaseMm >= (double)_max.Z - _min.Z ||
             TriangleCount > MaximumTopologyTriangles ||
             bytes.Length != Prefix + TriangleBytes * TriangleCount ||
             BinaryPrimitives.ReadUInt32LittleEndian(bytes.Slice(80, 4)) != TriangleCount) return null;
 
-        double targetY = ((double)_min.Y + _max.Y) / 2;
+        bool alongX = axis == PrintableGapAxis.X;
+        double targetY = alongX ? ((double)_min.Y + _max.Y) / 2 : ((double)_min.X + _max.X) / 2;
         double targetZ = _min.Z + heightAboveBaseMm;
-        double centerX = ((double)_min.X + _max.X) / 2;
+        double centerX = alongX ? ((double)_min.X + _max.X) / 2 : ((double)_min.Y + _max.Y) / 2;
         const double edgeToleranceMm = 1e-8;
         Span<(double X, int Direction)> crossings = stackalloc (double, int)[4];
         int n = 0;
@@ -255,9 +258,14 @@ internal sealed class PrintableStlViewport
                 crossings[i].Direction == crossings[i - 1].Direction) return null;
         return crossings[2].X - crossings[1].X;
 
-        static (double X, double Y, double Z) Point(ReadOnlySpan<byte> raw) =>
-            (BinaryPrimitives.ReadSingleLittleEndian(raw), BinaryPrimitives.ReadSingleLittleEndian(raw[4..]),
-                BinaryPrimitives.ReadSingleLittleEndian(raw[8..]));
+        // Treat the chosen horizontal axis as the probe's X and the other
+        // horizontal axis as its fixed Y. Z stays relative to the same mesh base.
+        (double X, double Y, double Z) Point(ReadOnlySpan<byte> raw)
+        {
+            double u = BinaryPrimitives.ReadSingleLittleEndian(raw);
+            double v = BinaryPrimitives.ReadSingleLittleEndian(raw[4..]);
+            return (alongX ? u : v, alongX ? v : u, BinaryPrimitives.ReadSingleLittleEndian(raw[8..]));
+        }
 
         static double Cross(double ay, double az, double by, double bz) => ay * bz - az * by;
 

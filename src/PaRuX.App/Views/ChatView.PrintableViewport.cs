@@ -807,22 +807,33 @@ public sealed partial class ChatView
             MaxLength = 12
         };
         AutomationProperties.SetAutomationId(height, "Chat_Printable_GapHeight");
-        var measure = new Button { Content = T("Measure inner gap along X", "Misura il varco interno lungo X") };
+        var axis = new ComboBox
+        {
+            Header = T("Measurement direction", "Direzione di misura"),
+            ItemsSource = new[] { T("Along X (Y center)", "Lungo X (centro Y)"),
+                T("Along Y (X center)", "Lungo Y (centro X)") },
+            SelectedIndex = 0
+        };
+        AutomationProperties.SetAutomationId(axis, "Chat_Printable_GapAxis");
+        var measure = new Button { Content = T("Measure inner gap", "Misura il varco interno") };
         AutomationProperties.SetAutomationId(measure, "Chat_Printable_MeasureInnerGap");
         var result = new TextBlock { TextWrapping = TextWrapping.Wrap };
         AutomationProperties.SetAutomationId(result, "Chat_Printable_InnerGapResult");
         AutomationProperties.SetLiveSetting(result, Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Polite);
         panel.Children.Add(new TextBlock
         {
-            Text = T("Check a single line across the middle of the mesh (Y center). Try two heights to compare a clip's entrance and channel. This does not verify fit or printability.",
-                "Controlla una singola linea al centro della mesh (centro Y). Prova due quote per confrontare l’imbocco e il canale di una clip. Non verifica la vestibilità o la stampabilità."),
+            Text = T("Check one line across the middle of the mesh along the selected axis. Try two heights to compare a clip's entrance and channel. This does not verify fit or printability.",
+                "Controlla una linea al centro della mesh lungo l’asse selezionato. Prova due quote per confrontare l’imbocco e il canale di una clip. Non verifica la vestibilità o la stampabilità."),
             TextWrapping = TextWrapping.Wrap
         });
         panel.Children.Add(height);
+        panel.Children.Add(axis);
         panel.Children.Add(measure);
         panel.Children.Add(result);
-        int heightRevision = 0;
-        height.TextChanged += (_, _) => { heightRevision++; result.Text = string.Empty; };
+        int inputRevision = 0;
+        void RetireMeasurement() { inputRevision++; result.Text = string.Empty; }
+        height.TextChanged += (_, _) => RetireMeasurement();
+        axis.SelectionChanged += (_, _) => RetireMeasurement();
         measure.Click += async (_, _) =>
         {
             if (!ownsView() || ct.IsCancellationRequested || !measure.IsEnabled) return;
@@ -836,16 +847,20 @@ public sealed partial class ChatView
                     "Inserisci una quota in mm sopra la base e sotto la sommità.");
                 return;
             }
-            int revision = heightRevision;
+            if (axis.SelectedIndex is not (0 or 1)) return;
+            var direction = axis.SelectedIndex == 0 ? PrintableGapAxis.X : PrintableGapAxis.Y;
+            string gapAxis = direction == PrintableGapAxis.X ? "X" : "Y";
+            string fixedAxis = direction == PrintableGapAxis.X ? "Y" : "X";
+            int revision = inputRevision;
             measure.IsEnabled = false;
             result.Text = T("Checking the opened mesh snapshot…", "Controllo dell’istantanea della mesh aperta…");
             try
             {
-                var width = await Task.Run(() => scene.MeasureCenteredXGap(heldBytes, z, ct), ct);
-                if (!ownsView() || ct.IsCancellationRequested || revision != heightRevision) return;
+                var width = await Task.Run(() => scene.MeasureCenteredGap(heldBytes, z, direction, ct), ct);
+                if (!ownsView() || ct.IsCancellationRequested || revision != inputRevision) return;
                 result.Text = width is double gap
-                    ? T($"Inner X gap: ≈ {gap:0.00} mm at {z:G} mm above the base (Y center).",
-                        $"Varco interno in X: ≈ {gap:0.00} mm a {z:G} mm sopra la base (centro Y).")
+                    ? T($"Inner {gapAxis} gap: ≈ {gap:0.00} mm at {z:G} mm above the base ({fixedAxis} center).",
+                        $"Varco interno in {gapAxis}: ≈ {gap:0.00} mm a {z:G} mm sopra la base (centro {fixedAxis}).")
                     : T("No unambiguous single inner gap at this height. Try another height.",
                         "Nessun varco interno singolo e non ambiguo a questa quota. Prova un’altra quota.");
             }
