@@ -1,3 +1,8 @@
+## 2026-12-14 - Passive Playnite controller switch and return trial
+
+- The Windows validation observer can now measure one reviewed Playnite Desktop-to-Fullscreen switch on the chosen connected TV and the original PaRuX foreground return after Fullscreen exits. Its two operator-driven phases require stable process/window identity and uninterrupted dwell. It does not launch, configure, inject input, move a window, or collect identifying details in the receipt.
+- Linux: 76/76 PowerShell observation, regression and declaration checks; all three native scenarios correctly returned NOT RUN on the non-Windows platform. Physical controller, actual Playnite/TV switch, real focus, cold boot, HDR and in-game input: NOT RUN. No controller causality or release acceptance is inferred from the observer alone.
+
 ## 2026-12-14 - Conflict-safe comic prompt transfer to an existing scene
 
 - Applying a reviewed comic panel's description to an existing storyboard scene now uses an exact SQLite history checkpoint. New turns, attachment changes or metadata saved before capture or during confirmation cannot be overwritten by a stale edit. Only the selected description changes; old media is kept as history and not copied. Visual rows are bound to the originating chat revision.

@@ -186,3 +186,97 @@ Assert-Result 'HotPlug monitor query and dwell consume the same captured handle'
     $source.Contains('$window = $process.MainWindowHandle') -and
     $source.Contains('::WindowMonitor($window, [uint32]$process.Id)') -and
     $source.Contains('Update-PlayniteTvPlacementDwell $placement $matchesPlacement $elapsed ($window.ToInt64())')) $true
+
+function New-SwitchSample {
+    @{
+        TopologyUnchanged = $true; PaRuXIdentity = 'p1'
+        DesktopIdentities = @(); FullscreenIdentities = @('f1')
+        FullscreenMatchesInstallation = $true; FullscreenForegroundOnTarget = 44L
+        PaRuXForegroundWindow = 0L; Seconds = 1
+    }
+}
+function Confirm-Switch($State, $Sample) {
+    $result = $null
+    foreach ($t in 1..4) {
+        $Sample.Seconds = $t
+        $result = Update-PlayniteControllerSwitchObservation -State $State @Sample
+    }
+    $result
+}
+$s = New-PlayniteControllerSwitchObservation 'p1' 'd1'
+$d = New-SwitchSample
+Assert-Result 'New switch observes its own target dwell before requesting close' (Confirm-Switch $s $d) 'AWAIT CLOSE'
+$d.FullscreenIdentities = @()
+$d.FullscreenForegroundOnTarget = 0L
+$d.PaRuXForegroundWindow = 77L
+foreach ($t in 1..3) {
+    $d.Seconds = $t
+    Assert-Result "No foreground PASS at return sample $t" (Update-PlayniteControllerSwitchObservation -State $s @d) $null
+}
+$d.Seconds = 4
+Assert-Result 'Observed Fullscreen exit and exact stable PaRuX focus pass' (
+    Update-PlayniteControllerSwitchObservation -State $s @d) 'PASS:fullscreen-switch-target-and-parux-foreground-return-observed'
+
+$s = New-PlayniteControllerSwitchObservation 'p1' 'd1'
+$d = New-SwitchSample
+$d.DesktopIdentities = @('d1')
+Assert-Result 'Concurrent original Desktop does not accrue fullscreen placement dwell' (Confirm-Switch $s $d) $null
+Assert-Result 'Fullscreen does not certify a switch when Desktop never exits' (
+    Update-PlayniteControllerSwitchObservation -State $s @d -Deadline) 'FAIL:desktop-did-not-exit'
+$d.FullscreenIdentities = @()
+$s = New-PlayniteControllerSwitchObservation 'p1' 'd1'
+Assert-Result 'No observed switch does not claim a controller failure' (
+    Update-PlayniteControllerSwitchObservation -State $s @d -Deadline) 'NOT RUN:no-switch-observed'
+
+function Check-SwitchVariant($Name, $Expected, [hashtable]$Overrides, [switch]$AfterFirst, [switch]$AfterPlaced, [switch]$Deadline) {
+    $s = New-PlayniteControllerSwitchObservation 'p1' 'd1'
+    $d = New-SwitchSample
+    if ($AfterFirst) { $null = Update-PlayniteControllerSwitchObservation -State $s @d }
+    if ($AfterPlaced) { $null = Confirm-Switch $s $d }
+    foreach ($key in $Overrides.Keys) { $d[$key] = $Overrides[$key] }
+    Assert-Result $Name (Update-PlayniteControllerSwitchObservation -State $s @d -Deadline:$Deadline) $Expected
+}
+
+Check-SwitchVariant 'Changing topology invalidates the switch sample' 'NOT RUN:target-display-topology-changed' @{ TopologyUnchanged = $false } -AfterFirst
+Check-SwitchVariant 'Another PaRuX cannot supply the return focus' 'NOT RUN:parux-identity-changed-or-ambiguous' @{ PaRuXIdentity = 'p2' } -AfterPlaced
+Check-SwitchVariant 'Ambiguous instances do not establish fullscreen' 'NOT RUN:ambiguous-playnite-processes' @{ FullscreenIdentities = @('f1','f2') }
+Check-SwitchVariant 'Different installation is not the eligible fullscreen' 'NOT RUN:fullscreen-installation-or-identity-not-correlated' @{ FullscreenMatchesInstallation = $false }
+Check-SwitchVariant 'An unrelated Desktop cannot replace the baseline' 'NOT RUN:desktop-reappeared-or-changed' @{ DesktopIdentities = @('d2') }
+Check-SwitchVariant 'The exited Desktop cannot reappear during return' 'NOT RUN:desktop-reappeared-or-changed' @{ DesktopIdentities = @('d1') } -AfterPlaced
+Check-SwitchVariant 'A recycled Fullscreen identity cannot extend placement' 'NOT RUN:fullscreen-reappeared-or-changed' @{ FullscreenIdentities = @('f2') } -AfterFirst
+Check-SwitchVariant 'Fullscreen exit before target dwell cannot qualify' 'FAIL:fullscreen-exited-before-target-placement' @{ FullscreenIdentities = @() } -AfterFirst
+Check-SwitchVariant 'A wrong monitor or background window cannot pass' 'FAIL:fullscreen-foreground-on-target-not-confirmed' @{ FullscreenForegroundOnTarget = 0 } -Deadline
+Check-SwitchVariant 'No observed closure is not proof of a return failure' 'NOT RUN:no-fullscreen-closure-observed' @{} -AfterPlaced -Deadline
+Check-SwitchVariant 'Observed closure without PaRuX focus fails' 'FAIL:parux-foreground-return-not-confirmed' @{ FullscreenIdentities = @() } -AfterPlaced -Deadline
+
+$s = New-PlayniteControllerSwitchObservation 'p1' 'd1'
+$d = New-SwitchSample
+$null = Confirm-Switch $s $d
+$d.FullscreenIdentities = @()
+$d.PaRuXForegroundWindow = 88L
+foreach ($t in 1..3) {
+    $d.Seconds = $t
+    $null = Update-PlayniteControllerSwitchObservation -State $s @d
+}
+$d.Seconds = 4
+$d.PaRuXForegroundWindow = 99L
+Assert-Result 'A different foreground window cannot inherit return dwell' (
+    Update-PlayniteControllerSwitchObservation -State $s @d) $null
+$d.FullscreenIdentities = @('f1')
+Assert-Result 'A reappearing fullscreen after closure retires the run' (
+    Update-PlayniteControllerSwitchObservation -State $s @d) 'NOT RUN:fullscreen-reappeared-or-changed'
+
+# Compile only the read-only Windows observer declaration; no P/Invoke is called.
+$native = $observerAst.Find({param($node)
+    $node -is [System.Management.Automation.Language.StringConstantExpressionAst] -and
+        $node.Value -like '*public static class ParuxPlayniteTvObservation*'
+}, $true)
+if (-not $native) { throw 'Native observation declaration not found.' }
+Add-Type -TypeDefinition $native.Value -ErrorAction Stop
+Assert-Result 'Observer native declarations compile without invoking Windows' ($null -ne ('ParuxPlayniteTvObservation' -as [type])) $true
+Assert-Result 'Both phases use the read-only identity-bound foreground observer' (
+    $source.Contains('Get-ObservedForegroundWindow $app $fullscreenSample[0] $StartupDisplayDevice') -and
+    $source.Contains("Get-ObservedForegroundWindow " + '$parux[0] $paruxSample') -and
+    $source.Contains('$Process.MainWindowHandle -ne $handle')) $true
+Assert-Result 'Observer does not inject input, start an app, or take focus' (
+    $source -notmatch '(?i)\b(?:SendInput|SendKeys|Start-Process|SetForegroundWindow|SwitchToThisWindow)\b') $true

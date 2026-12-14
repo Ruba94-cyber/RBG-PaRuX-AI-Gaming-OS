@@ -4,8 +4,9 @@ param(
     [ValidateRange(10, 180)]
     [int]$TimeoutSeconds = 45,
     [switch]$ConfiguredForTest,
-    [ValidateSet('HotPlug', 'PaRuXStartup')]
+    [ValidateSet('HotPlug', 'PaRuXStartup', 'ControllerSwitchReturn')]
     [string]$Scenario = 'HotPlug',
+    [Alias('TargetDisplayDevice')]
     [string]$StartupDisplayDevice,
     [string]$ExpectedRemovedDisplay
 )
@@ -37,6 +38,20 @@ if ($Scenario -eq 'PaRuXStartup') {
     $report.windowsBootAndControllerAcceptance = 'NOT RUN'
 }
 
+if ($Scenario -eq 'ControllerSwitchReturn') {
+    $report = [ordered]@{
+        schema = 1
+        scenario = 'playnite-controller-switch-return-observation'
+        status = 'NOT RUN'
+        reason = 'native-windows-interactive-session-required'
+        desktopExitObserved = $false
+        fullscreenOnTargetConfirmed = $false
+        fullscreenExitObserved = $false
+        exactPaRuXForegroundReturnConfirmed = $false
+        controllerAttribution = 'operator-driven-no-independent-input-proof'
+    }
+}
+
 $expectsRemoval = $PSBoundParameters.ContainsKey('ExpectedRemovedDisplay')
 if ($Scenario -eq 'HotPlug' -and $expectsRemoval) {
     $report.schema = 2
@@ -54,7 +69,7 @@ function Complete-Observation([string]$Status, [string]$Reason, [int]$ExitCode) 
 if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT -or -not [Environment]::UserInteractive) {
     Complete-Observation 'NOT RUN' 'native-windows-interactive-session-required' 2
 }
-if ($Scenario -eq 'PaRuXStartup' -and $StartupDisplayDevice -notmatch '^\\\\\.\\DISPLAY[1-9][0-9]{0,2}$') {
+if ($Scenario -ne 'HotPlug' -and $StartupDisplayDevice -notmatch '^\\\\\.\\DISPLAY[1-9][0-9]{0,2}$') {
     Complete-Observation 'NOT RUN' 'exact-active-windows-display-alias-required' 2
 }
 if ($expectsRemoval -and ($Scenario -ne 'HotPlug' -or
@@ -62,7 +77,9 @@ if ($expectsRemoval -and ($Scenario -ne 'HotPlug' -or
     Complete-Observation 'NOT RUN' 'expected-removal-requires-exact-hotplug-display-alias' 2
 }
 if (-not $ConfiguredForTest) {
-    if ($Scenario -eq 'PaRuXStartup') {
+    if ($Scenario -eq 'ControllerSwitchReturn') {
+        Write-Information 'Open PaRuX and one authorized Playnite Desktop instance. Configure the chosen connected TV and the controller Switch binding beforehand. Rerun with -ConfiguredForTest and -TargetDisplayDevice. Do not open apps, launch a game, or change display configuration during observation.' -InformationAction Continue
+    } elseif ($Scenario -eq 'PaRuXStartup') {
         Write-Information 'Choose the connected TV in PaRuX and in Playnite, enable only the PaRuX startup-on-TV option, disable standalone Playnite autostart and quit PaRuX and Playnite. Rerun with -ConfiguredForTest. At ARMED, start only PaRuX normally, with no launcher arguments.' -InformationAction Continue
     } else {
         Write-Information 'Select the TV in PaRuX, enable the TV-connection option, choose the TV monitor in Playnite, close Playnite, and unplug the TV. Rerun with -ConfiguredForTest. Do not start Playnite manually or launch a game during observation.' -InformationAction Continue
@@ -103,6 +120,8 @@ public static class ParuxPlayniteTvObservation
     [DllImport("user32.dll")]
     private static extern bool IsIconic(IntPtr window);
     [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
 
     private static string DeviceName(IntPtr monitor)
@@ -133,6 +152,13 @@ public static class ParuxPlayniteTvObservation
         return result;
     }
 
+    public static string ForegroundMonitor(IntPtr hwnd, uint expectedProcess)
+    {
+        if (hwnd == IntPtr.Zero || GetForegroundWindow() != hwnd) return null;
+        string device = WindowMonitor(hwnd, expectedProcess);
+        return GetForegroundWindow() == hwnd ? device : null;
+    }
+
     public static string WindowMonitor(IntPtr hwnd, uint expectedProcess)
     {
         if (hwnd == IntPtr.Zero || !IsWindowVisible(hwnd) || IsIconic(hwnd)
@@ -157,6 +183,87 @@ public static class ParuxPlayniteTvObservation
     }
     function Get-ObservedProcessIdentity($Process) {
         "$($Process.Id):$($Process.StartTime.ToUniversalTime().Ticks)"
+    }
+    function Get-ObservedForegroundWindow($Process, [string]$ExpectedIdentity, [string]$Target) {
+        if ($Process.HasExited -or (Get-ObservedProcessIdentity $Process) -cne $ExpectedIdentity) { return 0L }
+        $handle = $Process.MainWindowHandle
+        $device = [ParuxPlayniteTvObservation]::ForegroundMonitor($handle, [uint32]$Process.Id)
+        $Process.Refresh()
+        if (-not $device -or ($Target -and $device -ne $Target) -or $Process.HasExited -or
+            (Get-ObservedProcessIdentity $Process) -cne $ExpectedIdentity -or $Process.MainWindowHandle -ne $handle) {
+            return 0L
+        }
+        return $handle.ToInt64()
+    }
+
+    if ($Scenario -eq 'ControllerSwitchReturn') {
+        $monitors = @([ParuxPlayniteTvObservation]::ActiveMonitors())
+        $parux = @(Get-ObservedPaRuX)
+        $playnite = @(Get-ObservedPlaynite)
+        if ($StartupDisplayDevice -notin $monitors -or $parux.Count -ne 1 -or $playnite.Count -ne 1 -or
+            $playnite[0].ProcessName -ne 'Playnite.DesktopApp' -or -not $playnite[0].Path -or
+            -not [ParuxPlayniteTvObservation]::WindowMonitor($playnite[0].MainWindowHandle, [uint32]$playnite[0].Id)) {
+            Complete-Observation 'NOT RUN' 'connected-target-one-parux-and-one-visible-playnite-desktop-required' 2
+        }
+        $paruxIdentity = Get-ObservedProcessIdentity $parux[0]
+        $desktopIdentity = Get-ObservedProcessIdentity $playnite[0]
+        $installation = [IO.Path]::GetDirectoryName($playnite[0].Path)
+        Start-Sleep -Milliseconds 250
+        $parux = @(Get-ObservedPaRuX)
+        $playnite = @(Get-ObservedPlaynite)
+        if ($parux.Count -ne 1 -or $playnite.Count -ne 1 -or
+            (Get-ObservedProcessIdentity $parux[0]) -cne $paruxIdentity -or
+            (Get-ObservedProcessIdentity $playnite[0]) -cne $desktopIdentity -or
+            @(Compare-Object $monitors @([ParuxPlayniteTvObservation]::ActiveMonitors())).Count -ne 0) {
+            Complete-Observation 'NOT RUN' 'baseline-not-stable' 2
+        }
+        $state = New-PlayniteControllerSwitchObservation $paruxIdentity $desktopIdentity
+        Write-Information 'ARMED. Use only the configured controller switch. Wait for CLOSE NOW before closing Playnite Fullscreen. Do not refocus PaRuX manually.' -InformationAction Continue
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        while ($true) {
+            Start-Sleep -Milliseconds 300
+            $sameDisplays = @(Compare-Object $monitors @([ParuxPlayniteTvObservation]::ActiveMonitors())).Count -eq 0
+            $parux = @(Get-ObservedPaRuX)
+            $playnite = @(Get-ObservedPlaynite)
+            $desktop = @($playnite | Where-Object ProcessName -EQ 'Playnite.DesktopApp')
+            $fullscreen = @($playnite | Where-Object ProcessName -EQ 'Playnite.FullscreenApp')
+            $desktopSample = @($desktop | ForEach-Object { Get-ObservedProcessIdentity $_ })
+            $fullscreenSample = @($fullscreen | ForEach-Object { Get-ObservedProcessIdentity $_ })
+            $sameInstallation = $false
+            $fullscreenWindow = 0L
+            $paruxWindow = 0L
+            $paruxSample = ''
+            if ($fullscreen.Count -eq 1) {
+                $app = $fullscreen[0]
+                $sameInstallation = -not [string]::IsNullOrEmpty($app.Path) -and
+                    [IO.Path]::GetDirectoryName($app.Path) -eq $installation
+                $fullscreenWindow = Get-ObservedForegroundWindow $app $fullscreenSample[0] $StartupDisplayDevice
+            }
+            if ($parux.Count -eq 1) {
+                $paruxSample = Get-ObservedProcessIdentity $parux[0]
+                $paruxWindow = Get-ObservedForegroundWindow $parux[0] $paruxSample ''
+            }
+            $elapsed = $clock.Elapsed.TotalSeconds
+            $observation = @{
+                State = $state; TopologyUnchanged = $sameDisplays; PaRuXIdentity = $paruxSample
+                DesktopIdentities = $desktopSample; FullscreenIdentities = $fullscreenSample
+                FullscreenMatchesInstallation = $sameInstallation; FullscreenForegroundOnTarget = $fullscreenWindow
+                PaRuXForegroundWindow = $paruxWindow; Seconds = $elapsed; Deadline = $elapsed -ge $TimeoutSeconds
+            }
+            $verdict = Update-PlayniteControllerSwitchObservation @observation
+            $report.desktopExitObserved = $state.desktopExited
+            $report.fullscreenOnTargetConfirmed = $state.placementConfirmed
+            $report.fullscreenExitObserved = $state.closure
+            if ($verdict -eq 'AWAIT CLOSE') {
+                Write-Information 'CLOSE NOW. Close only Playnite Fullscreen normally. Do not focus PaRuX yourself.' -InformationAction Continue
+                $clock.Restart()
+            } elseif ($verdict) {
+                $status, $reason = $verdict -split ':', 2
+                $report.exactPaRuXForegroundReturnConfirmed = $status -eq 'PASS'
+                $exitCodes = @{ 'PASS' = 0; 'FAIL' = 1; 'NOT RUN' = 2 }
+                Complete-Observation $status $reason $exitCodes[$status]
+            }
+        }
     }
     if ($Scenario -eq 'PaRuXStartup') {
         $startupBaseline = @([ParuxPlayniteTvObservation]::ActiveMonitors())

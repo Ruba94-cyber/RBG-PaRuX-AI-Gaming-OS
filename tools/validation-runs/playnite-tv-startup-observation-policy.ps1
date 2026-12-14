@@ -111,3 +111,71 @@ function Update-PlayniteTvHotPlugTopology {
     if ($Removed.Count -eq 1) { $State.expectedRemovalObserved = $true }
     if ($Added.Count -eq 1) { $State.target = $Added[0] }
 }
+
+# Correlate a switch and return. The observations cannot attribute them to a controller event.
+function New-PlayniteControllerSwitchObservation {
+    param([string]$PaRuXIdentity, [string]$DesktopIdentity)
+    @{
+        parux = $PaRuXIdentity
+        desktop = $DesktopIdentity
+        desktopExited = $false
+        fullscreen = $null
+        placement = New-PlayniteTvPlacementDwell
+        placementConfirmed = $false
+        closure = $false
+        focus = New-PlayniteTvPlacementDwell
+    }
+}
+
+function Update-PlayniteControllerSwitchObservation {
+    param(
+        [hashtable]$State, [bool]$TopologyUnchanged, [string]$PaRuXIdentity,
+        [string[]]$DesktopIdentities, [string[]]$FullscreenIdentities,
+        [bool]$FullscreenMatchesInstallation, [long]$FullscreenForegroundOnTarget,
+        [long]$PaRuXForegroundWindow, [double]$Seconds, [switch]$Deadline
+    )
+
+    if (-not $TopologyUnchanged) { return 'NOT RUN:target-display-topology-changed' }
+    if (-not $PaRuXIdentity -or $PaRuXIdentity -cne $State.parux) { return 'NOT RUN:parux-identity-changed-or-ambiguous' }
+    if ($DesktopIdentities.Count -gt 1 -or $FullscreenIdentities.Count -gt 1) { return 'NOT RUN:ambiguous-playnite-processes' }
+    if ($DesktopIdentities.Count -eq 1 -and ($DesktopIdentities[0] -cne $State.desktop -or $State.desktopExited)) {
+        return 'NOT RUN:desktop-reappeared-or-changed'
+    }
+    if ($DesktopIdentities.Count -eq 0) { $State.desktopExited = $true }
+    if ($FullscreenIdentities.Count -eq 1) {
+        if (-not $FullscreenMatchesInstallation -or -not $FullscreenIdentities[0] -or
+            $FullscreenIdentities[0] -ceq $State.desktop) {
+            return 'NOT RUN:fullscreen-installation-or-identity-not-correlated'
+        }
+        if ($State.closure -or ($State.fullscreen -and $FullscreenIdentities[0] -cne $State.fullscreen)) {
+            return 'NOT RUN:fullscreen-reappeared-or-changed'
+        }
+        $State.fullscreen = $FullscreenIdentities[0]
+    }
+
+    if (-not $State.placementConfirmed) {
+        if ($State.fullscreen -and $FullscreenIdentities.Count -eq 0) {
+            return 'FAIL:fullscreen-exited-before-target-placement'
+        }
+        if ($Deadline) {
+            if (-not $State.fullscreen -and -not $State.desktopExited) { return 'NOT RUN:no-switch-observed' }
+            if (-not $State.desktopExited) { return 'FAIL:desktop-did-not-exit' }
+            return 'FAIL:fullscreen-foreground-on-target-not-confirmed'
+        }
+        $matchesPlacement = $State.desktopExited -and $FullscreenIdentities.Count -eq 1
+        if (Update-PlayniteTvPlacementDwell $State.placement $matchesPlacement $Seconds $FullscreenForegroundOnTarget) {
+            $State.placementConfirmed = $true
+            return 'AWAIT CLOSE'
+        }
+        return
+    }
+
+    if ($FullscreenIdentities.Count -eq 0) { $State.closure = $true }
+    if ($Deadline) {
+        if (-not $State.closure) { return 'NOT RUN:no-fullscreen-closure-observed' }
+        return 'FAIL:parux-foreground-return-not-confirmed'
+    }
+    if (Update-PlayniteTvPlacementDwell $State.focus $State.closure $Seconds $PaRuXForegroundWindow) {
+        return 'PASS:fullscreen-switch-target-and-parux-foreground-return-observed'
+    }
+}

@@ -292,8 +292,8 @@ pass rate, coverage, FPS or Windows/phone readiness from this rehearsal.
 
 ### Read-only Playnite TV observation
 
-Hot-plug and startup are separate observations. Neither command starts or
-configures PaRuX, Playnite, games or displays.
+Hot-plug, startup and controller switch/return are separate observations.
+None of these commands starts or configures PaRuX, Playnite, games or displays.
 
 - **Hot-plug:** On an interactive Windows desktop, leave PaRuX running and
   Playnite closed. Select the TV and enable the TV-connection preference in
@@ -325,6 +325,24 @@ configures PaRuX, Playnite, games or displays.
   instance, whose visible, non-minimized window stays on the operator-identified
   display for at least three seconds. Increase `-TimeoutSeconds` (maximum 180)
   when the test machine starts slowly.
+
+- **Controller switch and return:** With the TV active, leave PaRuX and just one
+  authorized, visible Playnite Desktop instance open. Use the configured
+  PaRuX controller Switch binding. Keep the display arrangement unchanged.
+
+  ```powershell
+  pwsh -File tools/validation-runs/watch-playnite-tv-connection.ps1 -Scenario ControllerSwitchReturn -TargetDisplayDevice '\\.\DISPLAY2' -ConfiguredForTest
+  ```
+
+  Substitute the TV's current Windows display alias. At **ARMED**, use the
+  binding without manually launching another app. At **CLOSE NOW**, close
+  Playnite Fullscreen normally and do not bring PaRuX to the foreground
+  yourself. The observer checks that Desktop exits, one same-installation
+  Fullscreen window is in the foreground on the target for three seconds,
+  and the original PaRuX instance regains the foreground for three seconds
+  after Fullscreen exits. Each phase gets its own timeout. Controller input
+  attribution is operator-reported, not independently measured; this does
+  not validate in-game controller mapping, HDR, boot or hot-plug.
 
 The machine-readable result is PASS (exit 0), FAIL (exit 1), or NOT RUN (exit 2).
 Observation alone cannot attribute the launch to PaRuX if the operator
