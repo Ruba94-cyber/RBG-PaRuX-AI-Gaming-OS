@@ -41,7 +41,10 @@ namespace PaRuX.Services
         public static AppUpdateClient Current { get; } = new AppUpdateClient();
         private static readonly HttpClient ApiHttp = CreateApiClient();
         private static readonly HttpClient DownloadHttp = CreateDownloadClient();
-        private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+        private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
+        {
+            AllowDuplicateProperties = false
+        };
         private AppUpdateClient() { }
 
         public string CurrentVersion => NormalizeInstalledVersion(
@@ -67,6 +70,16 @@ namespace PaRuX.Services
             HttpClient apiHttp, string latestReleaseUrl, string? githubToken, string current, CancellationToken ct)
         {
             bool authenticated = githubToken != null;
+            if (ReadStableMsiVersionTag(current) is not { } installed ||
+                !string.Equals(installed, current, StringComparison.Ordinal))
+                return new AppReleaseStatus
+                {
+                    CurrentVersion = current,
+                    CheckSucceeded = false,
+                    DiscoveryState = "invalid-installed-version",
+                    Message = "The installed PaRuX version could not be verified; update availability is unknown.",
+                    SecureInstallerMessage = "Secure installer metadata was not checked."
+                };
             try
             {
                 using var request = new HttpRequestMessage(HttpMethod.Get, latestReleaseUrl);
@@ -78,19 +91,19 @@ namespace PaRuX.Services
                 await using Stream stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
                 ReleaseResponse? release = await JsonSerializer.DeserializeAsync<ReleaseResponse>(stream, JsonOptions, ct)
                     .ConfigureAwait(false);
-                if (release == null || string.IsNullOrWhiteSpace(release.TagName))
+                if (release is null || release.Draft || release.Prerelease ||
+                    ReadStableMsiVersionTag(release.TagName) is not { } latest)
                     return new AppReleaseStatus
                     {
                         CurrentVersion = current,
                         CheckSucceeded = false,
                         DiscoveryState = "invalid-release-metadata",
                         DiscoveryAuthenticated = authenticated,
-                        Message = "Release metadata was empty or invalid; PaRuX cannot prove whether an update exists.",
+                        Message = "Release metadata did not identify a published stable MSI version; update availability is unknown.",
                         SecureInstallerMessage = "Secure installer metadata was unavailable."
                     };
 
-                string latest = NormalizeVersion(release.TagName);
-                bool updateAvailable = CompareVersions(latest, current) > 0;
+                bool updateAvailable = Version.Parse(latest).CompareTo(Version.Parse(installed)) > 0;
                 var status = new AppReleaseStatus
                 {
                     CurrentVersion = current,
@@ -300,12 +313,12 @@ namespace PaRuX.Services
             }
         }
 
-        internal static int CompareVersions(string left, string right)
+        private static string? ReadStableMsiVersionTag(string? tag)
         {
-            if (Version.TryParse(NumericVersion(left), out Version? l)
-                && Version.TryParse(NumericVersion(right), out Version? r))
-                return l.CompareTo(r);
-            return string.Compare(left, right, StringComparison.OrdinalIgnoreCase);
+            if (tag is not { Length: >= 5 and <= 14 }) return null;
+            string numeric = tag[0] is 'v' or 'V' ? tag[1..] : tag;
+            return SignedAppUpdateVerifier.TryNormalizeMsiVersion(numeric, out string? canonical)
+                && string.Equals(numeric, canonical, StringComparison.Ordinal) ? canonical : null;
         }
 
         internal static AppReleaseStatus DiscoveryHttpFailure(
@@ -519,6 +532,8 @@ namespace PaRuX.Services
         private sealed class ReleaseResponse
         {
             [JsonPropertyName("tag_name")] public string TagName { get; set; } = string.Empty;
+            [JsonPropertyName("draft")] public bool Draft { get; set; }
+            [JsonPropertyName("prerelease")] public bool Prerelease { get; set; }
             [JsonPropertyName("name")] public string Name { get; set; } = string.Empty;
             [JsonPropertyName("html_url")] public string? HtmlUrl { get; set; }
             [JsonPropertyName("published_at")] public DateTime? PublishedAt { get; set; }
@@ -543,7 +558,7 @@ namespace PaRuX.Services
         public DateTime? PublishedUtc { get; set; }
         public bool CheckSucceeded { get; set; }
         /// <summary>Machine-readable discovery truth: verified-release, unknown-not-found-or-inaccessible,
-        /// authentication-rejected, forbidden-or-rate-limited, invalid-release-metadata, timeout,
+        /// authentication-rejected, forbidden-or-rate-limited, invalid-release-metadata, invalid-installed-version, timeout,
         /// transport-or-validation-error or http-error.</summary>
         public string DiscoveryState { get; set; } = "not-checked";
         public bool DiscoveryAuthenticated { get; set; }

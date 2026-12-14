@@ -1,3 +1,8 @@
+## 2026-12-14 - Keep stable app update discovery unconfirmed on invalid metadata
+
+- BIC-07: stable Update Manager discovery compares canonical three-component MSI versions. Noncanonical tags, contradictory metadata, drafts and previews cannot certify availability. If the installed version is invalid, there is no lookup. Secure installer approval and signature checks remain separate and unchanged.
+- Compiled discovery, asset and install-boundary services over recording HTTP: 87 passed versus 74 of 87 on the exact prior client. No real release lookup, asset download, installation or signing was performed. Separate official Linux VSTest at exact `0e73922`: 322 passed, zero failed, zero skipped on provider, model advice, story and media lanes.
+
 ## 2026-12-14 - Bound background-removal input before Core startup
 
 - The existing local Cutout client reads its source once, within the same 25 MiB binary limit the independent Core inspector uses, before the client starts Core. Empty, oversized, short or growing input is refused locally. A path replacement during startup cannot substitute another image. Chat's separate readiness preflight is unchanged.

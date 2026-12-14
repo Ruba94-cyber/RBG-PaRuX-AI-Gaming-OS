@@ -72,10 +72,11 @@ public sealed class AppUpdateDiscoveryTests
     }
 
     private static Task<AppReleaseStatus> Check(
-        Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> f, TimeSpan? timeout = null, CancellationToken ct = default)
+        Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> f, TimeSpan? timeout = null,
+        CancellationToken ct = default, string installedVersion = "1.8.0")
         => AppUpdateClient.Current.CheckLatestAsync(
             new HttpClient(new StubHandler(f)) { Timeout = timeout ?? TimeSpan.FromSeconds(5) },
-            "http://127.0.0.1/releases/latest", null, "1.8.0", ct);
+            "http://127.0.0.1/releases/latest", null, installedVersion, ct);
 
     private static Task<HttpResponseMessage> Respond(HttpStatusCode c, string body = "")
         => Task.FromResult(new HttpResponseMessage(c) { Content = new StringContent(body) });
@@ -129,6 +130,84 @@ public sealed class AppUpdateDiscoveryTests
             await Task.Delay(Timeout.Infinite, ct);
             return new HttpResponseMessage();
         }, null, cts.Token));
+    }
+
+    [Theory]
+    [InlineData("""{"tag_name":"nightly","draft":false,"prerelease":false}""")]
+    [InlineData("""{"tag_name":"v1.8.0-rc.2","draft":false,"prerelease":false}""")]
+    [InlineData("""{"tag_name":"v1.8.0+build","draft":false,"prerelease":false}""")]
+    [InlineData("""{"tag_name":"v1.8.0.0","draft":false,"prerelease":false}""")]
+    [InlineData("""{"tag_name":"v256.0.0","draft":false,"prerelease":false}""")]
+    [InlineData("""{"tag_name":"v1.08.0","draft":false,"prerelease":false}""")]
+    [InlineData("""{"tag_name":"vv1.8.0","draft":false,"prerelease":false}""")]
+    [InlineData("""{"tag_name":" v1.8.0 ","draft":false,"prerelease":false}""")]
+    [InlineData("""{"tag_name":"v1.9.0","draft":true,"prerelease":false}""")]
+    [InlineData("""{"tag_name":"v1.7.0","draft":false,"prerelease":true}""")]
+    [InlineData("""{"tag_name":"v1.9.0","draft":true,"draft":false}""")]
+    [InlineData("""{"tag_name":"v1.9.0","PreRelease":true,"prerelease":false}""")]
+    public async Task Nonstable_or_invalid_release_metadata_cannot_confirm_update_availability(string body)
+    {
+        int calls = 0;
+        AppReleaseStatus release = await Check((request, _) =>
+        {
+            calls++;
+            Assert.Equal("/releases/latest", request.RequestUri?.AbsolutePath);
+            return Respond(HttpStatusCode.OK, body);
+        });
+
+        Assert.Equal(1, calls);
+        Assert.False(release.CheckSucceeded);
+        Assert.False(release.UpdateAvailable);
+        Assert.False(release.SecureInstallerReady);
+        Assert.Null(release.LatestVersion);
+        Assert.Equal("invalid-release-metadata", release.DiscoveryState);
+        Assert.DoesNotContain("not older", release.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
+    [InlineData("v4.10.0", "4.9.9", "4.10.0", true)]
+    [InlineData("v4.10.0", "4.10.0", "4.10.0", false)]
+    [InlineData("v4.10.0", "4.11.0", "4.10.0", false)]
+    [InlineData("1.8.0", "1.8.0", "1.8.0", false)]
+    [InlineData("V1.8.0", "1.7.9", "1.8.0", true)]
+    public async Task Stable_release_catalogs_compare_numerically_without_certifying_missing_assets(
+        string tag, string installed, string expected, bool newer)
+    {
+        int calls = 0;
+        AppReleaseStatus release = await Check((request, _) =>
+        {
+            calls++;
+            Assert.Equal("/releases/latest", request.RequestUri?.AbsolutePath);
+            return Respond(HttpStatusCode.OK, System.Text.Json.JsonSerializer.Serialize(new
+            {
+                tag_name = tag, draft = false, prerelease = false, published_at = "2026-01-01T10:00:00Z",
+                name = "Stable fixture", assets = Array.Empty<object>()
+            }));
+        }, installedVersion: installed);
+
+        Assert.Equal(1, calls);
+        Assert.True(release.CheckSucceeded);
+        Assert.Equal("verified-release", release.DiscoveryState);
+        Assert.Equal(expected, release.LatestVersion);
+        Assert.Equal(newer, release.UpdateAvailable);
+        Assert.False(release.SecureInstallerReady);
+    }
+
+    [Fact]
+    public async Task Unknown_installed_version_cannot_certify_any_comparison_or_request_assets()
+    {
+        int calls = 0;
+        AppReleaseStatus release = await Check((_, _) =>
+        {
+            calls++;
+            return Respond(HttpStatusCode.OK, """{"tag_name":"v4.10.0","draft":false,"prerelease":false}""");
+        }, installedVersion: "unconfirmed");
+
+        Assert.Equal(0, calls);
+        Assert.False(release.CheckSucceeded);
+        Assert.False(release.UpdateAvailable);
+        Assert.False(release.SecureInstallerReady);
+        Assert.Equal("invalid-installed-version", release.DiscoveryState);
     }
 
     [Fact]
