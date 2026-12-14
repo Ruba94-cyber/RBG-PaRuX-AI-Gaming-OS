@@ -39,7 +39,11 @@ public sealed class JavaScriptLiteralMemberNavigationTests
             ("refresh-view", "method refresh-view", 2),
             ("draw-card", "callable field draw-card", 3),
             ("paint-frame", "method paint-frame", 10),
-            ("read-preview", "callable field read-preview", 12)
+            ("read-preview", "callable field read-preview", 12),
+            ("Panel.prototype.refresh-view", "instance method Panel.prototype.refresh-view", 2),
+            ("Panel.prototype.oldMethod", "instance method Panel.prototype.oldMethod", 4),
+            ("Preview.prototype.oldPreview", "instance method Preview.prototype.oldPreview", 8),
+            ("Preview.prototype.paint-frame", "instance method Preview.prototype.paint-frame", 10)
         }, rows);
     }
 

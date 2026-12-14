@@ -37,7 +37,8 @@ public sealed class JavaScriptStaticMethodNavigationTests
             ("Codec.decode", "static method Codec.decode", 3),
             ("Codec.encode-item", "static method Codec.encode-item", 5),
             ("Reader.next", "static method Reader.next", 9),
-        }, rows.TakeLast(4));
+            ("Codec.prototype.decode", "instance method Codec.prototype.decode", 7),
+        }, rows.TakeLast(5));
     }
 
     [Fact]

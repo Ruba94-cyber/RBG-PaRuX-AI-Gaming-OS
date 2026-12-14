@@ -200,7 +200,14 @@ internal static class JavaScriptDeclarationIndex
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (rows.Count == MaxDeclarations) break;
-                if (eligible && ownerCounts[binding.Name] == 1) AppendStaticClassMethods(binding, body);
+                if (eligible && ownerCounts[binding.Name] == 1) AppendClassMethods(binding, body, isStatic: true);
+            }
+            // Append instance declarations only after all older static aliases.
+            foreach (var (binding, body, eligible) in staticClassOwners)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (rows.Count == MaxDeclarations) break;
+                if (eligible && ownerCounts[binding.Name] == 1) AppendClassMethods(binding, body, isStatic: false);
             }
         }
         cancellationToken.ThrowIfCancellationRequested();
@@ -216,9 +223,9 @@ internal static class JavaScriptDeclarationIndex
             (staticClassOwners ??= []).Add((binding, body, eligible));
         }
 
-        void AppendStaticClassMethods(Identifier binding, ClassBody body)
+        void AppendClassMethods(Identifier binding, ClassBody body, bool isStatic)
         {
-            // Another public static declaration can shadow this key. An
+            // Another public declaration on the same side can shadow this key. An
             // unknown computed key or static block prevents precise guidance
             // for this class, but cannot suppress another exact class.
             var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -229,8 +236,8 @@ internal static class JavaScriptDeclarationIndex
                 if (member is StaticBlock) return;
                 (Expression? key, bool computed) = member switch
                 {
-                    MethodDefinition { Static: true } method => (method.Key, method.Computed),
-                    PropertyDefinition { Static: true } field => (field.Key, field.Computed),
+                    MethodDefinition method when method.Static == isStatic => (method.Key, method.Computed),
+                    PropertyDefinition field when field.Static == isStatic => (field.Key, field.Computed),
                     _ => (null, false)
                 };
                 if (key is null or PrivateIdentifier) continue;
@@ -242,12 +249,12 @@ internal static class JavaScriptDeclarationIndex
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (rows.Count == MaxDeclarations) return;
-                if (member is not MethodDefinition { Static: true, Kind: PropertyKind.Method } method
+                if (member is not MethodDefinition { Kind: PropertyKind.Method } method || method.Static != isStatic
                     || ReadStaticClassKey(method.Key, method.Computed) is not { } key || duplicates.Contains(key)
                     || key is "constructor" or "__proto__" || key.Contains('.') || key != key.Trim()) continue;
-                string qualified = binding.Name + "." + key;
+                string qualified = binding.Name + (isStatic ? "." : ".prototype.") + key;
                 if (SavedRepoSymbolSearchPolicy.IsSafeName(key) && SavedRepoSymbolSearchPolicy.IsSafeName(qualified))
-                    AddAt(qualified, "static method", method.Key.Location.Start.Line);
+                    AddAt(qualified, isStatic ? "static method" : "instance method", method.Key.Location.Start.Line);
             }
         }
 

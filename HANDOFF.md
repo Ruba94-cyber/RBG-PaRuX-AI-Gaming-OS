@@ -1,3 +1,8 @@
+## 2026-12-14 - Navigate directly to JavaScript instance declarations
+
+- BIC-10: Saved Symbols adds exact class-qualified instance definitions after earlier declarations and aliases. Static and instance methods resolve independently. Inherited methods, callable fields, dynamic keys and ambiguous owners are not guessed. Incremental JavaScript repair keeps existing symbol identities, unrelated languages and manual links.
+- Compiled Acornima, production projection and navigation over real SQLite: 46 passed, versus 32 of 46 on the exact expanded source baseline. No runtime source execution, native LSP, Windows UI or 50,000-file benchmark.
+
 ## 2026-12-14 - Exercise named document overview against real SQLite
 
 - BIC-08 test only: add 14 real-index cases for exact owner-admitted source/identity/version and rename, retained copies, bounded passages, legacy discontinuities and exact workbook/presentation citations. Includes the new class in the existing critical filter; no production code or coverage scope reduction.
