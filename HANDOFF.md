@@ -1,3 +1,8 @@
+## 2026-12-14 — Expanded managed regression checkpoint
+
+- Exact public source `9ac6a2d231f20b0f9116059826094b332cf03c3c` built on Linux in a capped serial invocation: 0 errors and 508 warnings. The direct test runner then passed 1,778/1,778 cases in 66 allowlisted compiled classes, without failures or skips. The previously failing Chat source-contract case is included.
+- Comparison with the previous expanded build confirms that the extra STL xUnit2012 warning is gone; warning counts by file and category match the earlier green managed build. This is not a broader warning waiver, full VSTest, coverage measurement, native WinUI build, or Windows acceptance.
+
 ## 2026-12-14 — Download-review-ready Discover recommendations
 
 - The highlighted remote recommendation uses the same proven publisher-file and freshness gate as its existing Review Download entry. An incomplete revision, file list, size or SHA-256 no longer produces an unusable recommendation. Installed-model suggestions, manual discovery and actual transfer consent remain unchanged.
