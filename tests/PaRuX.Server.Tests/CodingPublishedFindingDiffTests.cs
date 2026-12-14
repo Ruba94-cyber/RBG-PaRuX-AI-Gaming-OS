@@ -19,7 +19,7 @@ public sealed class CodingPublishedFindingDiffTests
         @@ -9 +9 @@
         -old
         +new
-        """;
+        """ + "\n";
 
     [Theory]
     [InlineData("-old\n+new", 1, 1)]
@@ -199,7 +199,7 @@ public sealed class CodingPublishedFindingDiffTests
             -removedValue oldSuffix
             +newPrefix New[Value]
             \ No newline at end of file
-            """;
+            """ + "\n";
         var first = Read(body);
         var target = Target(Finding());
         var hunks = target.ReadOnlyPreview(first, first, Fingerprint, Fingerprint);
@@ -217,7 +217,7 @@ public sealed class CodingPublishedFindingDiffTests
     [InlineData(2, "rEmOvEd", true)]
     [InlineData(2, "contextOnly", false)]
     [InlineData(1, "", true)]
-    [InlineData(2, " ", true)]
+    [InlineData(2, " ", false)]
     [InlineData(9, "", false)]
     public void Direction_and_literal_query_apply_to_the_same_changed_line(int side, string query, bool expected)
     {
@@ -259,7 +259,7 @@ public sealed class CodingPublishedFindingDiffTests
              third context
             -visibleTarget
             +something else
-            """;
+            """ + "\n";
         var first = Read(body);
         var hunks = Target(Finding()).ReadOnlyPreview(first, first, Fingerprint, Fingerprint);
         Assert.NotNull(hunks);

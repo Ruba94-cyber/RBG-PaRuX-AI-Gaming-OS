@@ -1,3 +1,8 @@
+## 2026-12-14 — Coding-review Git record fixtures
+
+- The selected-range and published-finding tests now model newline-terminated Git diff records, including the terminal no-newline marker where appropriate. One focused test still requires an unterminated record to be rejected; a spaces-only query must not match a changed line with no spaces. No application code changed.
+- Linux direct managed runner: 6/6 selected-range cases and 58/58 published-finding cases. The corresponding source fixtures compiled at `c897f68` had 1/5 and 32/58 passing respectively. Native Windows editor, real Git application and full VSTest suite: NOT RUN.
+
 ## 2026-12-14 — Chosen-TV status after a topology read failure
 
 - In the Playnite launcher, a failed optional read now completes the current TV observation as unknown and refreshes the visible status. Cancellation and disposal retain their existing behavior; no launch or display configuration behavior changed.

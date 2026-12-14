@@ -23,7 +23,14 @@ public sealed class CodingSelectedHunkRangeTests
         @@ -10 +12 @@
         -ten
         +updated ten
-        """;
+        """ + "\n";
+
+    [Fact]
+    public void Selected_range_fixture_preserves_the_final_git_record_boundary()
+    {
+        Assert.Equal(5, CodingHunkReviewPlanner.Parse(Diff).Count);
+        Assert.Throws<FormatException>(() => CodingHunkReviewPlanner.Parse(Diff[..^1]));
+    }
 
     [Fact]
     public void Rejected_insertion_does_not_shift_the_selected_result_ranges()
@@ -88,7 +95,7 @@ public sealed class CodingSelectedHunkRangeTests
             -first
             @@ -2,0 +2 @@
             +last
-            """;
+            """ + "\n";
         IReadOnlyList<CodingReviewHunk> hunks = CodingHunkReviewPlanner.Parse(changes);
         CodingReviewChoice[] decisions = Choose(hunks, rejectIndex: 0);
         CodingHunkPreviewResult preview = CodingSelectiveHunkPreview.Create("example.txt", "first\nsecond\n", hunks, decisions);
