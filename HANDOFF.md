@@ -1,3 +1,8 @@
+## 2026-12-14 - Respect interrupted storyboard selections in manual scene generation
+
+- Individual image and clip commands from normal Chat now reuse the board/pin admission fence used by existing storyboard recovery. An exact resumable checkpoint takes precedence; the owner can explicitly Resume or Discard. Active work, changed boards and retired visits do not dispatch. Neither refusal changes the saved checkpoint or history. The ordinary no-checkpoint and post-discard routes keep the exact scene selection.
+- Linux: 272/272 direct and linked character/story checks versus 263/272 on the previous branch. Includes the exact extracted command tail with real temporary SQLite checkpoint write/read and inert generation dispatch. Native WinUI, actual media worker dispatch, rendering, and resulting character continuity remain NOT RUN.
+
 ## 2026-12-14 - Keep Stop disabled after a verified workflow run ends
 
 - The Windows workflow review remembers terminal evidence only for the exact reviewed run and dialog. An older active or Stop-pending result, or an unavailable status, cannot reactivate Stop or present old active progress as current. This keeps only a boolean; unconfirmed results still clear and no endpoint or workflow authority changes.

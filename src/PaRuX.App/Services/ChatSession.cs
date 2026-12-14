@@ -1509,6 +1509,25 @@ namespace PaRuX.Services
                     "Scena spostata. I media non cambiano. Scrivi Annulla l’ultimo spostamento dello storyboard prima di modificare un’altra scena."));
                 return;
             }
+            if (command.Operation is not ("image" or "video")) return;
+            if (!ReferenceEquals(boardOwner, Conversation) || boardVisit != ConversationRevision) return;
+            var (manualPin, manualDigest) = ChatCharacterReferencePolicy.ChooseEditSource(boardOwner, null, CharacterImageLimit);
+            var manualAdmission = ChatCharacterReferencePolicy.AdmitIdleStoryboardChange(boardOwner, board,
+                manualPin, manualDigest, HistoryStore.ReadStoryRenderResume(boardOwner));
+            if (!ReferenceEquals(boardOwner, Conversation) || boardVisit != ConversationRevision) return;
+            if (manualAdmission != ChatCharacterReferencePolicy.StoryboardChangeAdmission.Allowed)
+            {
+                RecordStoryNotice(manualAdmission switch
+                {
+                    ChatCharacterReferencePolicy.StoryboardChangeAdmission.HasResume => StoryResumePendingNotice(),
+                    ChatCharacterReferencePolicy.StoryboardChangeAdmission.Busy => T(
+                        "Wait for the current storyboard job to finish before generating this scene.",
+                        "Attendi la fine del lavoro sullo storyboard prima di generare questa scena."),
+                    _ => T("The active storyboard changed. No scene was started.",
+                        "Lo storyboard attivo è cambiato. Nessuna scena è stata avviata.")
+                }, error: true, persist: false);
+                return;
+            }
             if (command.Operation == "image")
                 await SendCharacterTurnAsync(ChatCharacterReferencePolicy.Edit, chosen.Still, null, storySceneId: chosen.RevisionId, storyScopeId: board.ScopeId);
             else
