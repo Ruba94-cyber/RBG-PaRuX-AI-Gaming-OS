@@ -126,7 +126,15 @@ internal interface ICandidateLaunchFenceSource
     bool IsLiveExactModel(string modelPath, string expectedSha256);
 }
 
-internal sealed class ProcessCandidateLaunchFenceSource : ICandidateLaunchFenceSource
+/// <summary>One read-only shortlist identifies the incumbent's actual process publication,
+/// not just an interchangeable descriptor. Other consumers retain their own lifecycle rules.</summary>
+internal interface ICandidateShortlistLaunchFenceSource : ICandidateLaunchFenceSource
+{
+    TextLaunchBinding? ReadVerifiedLaunch();
+    Task<CandidateLaunchHost?> CaptureHostForLaunchAsync(TextLaunchBinding expected, CancellationToken cancellationToken);
+}
+
+internal sealed class ProcessCandidateLaunchFenceSource : ICandidateShortlistLaunchFenceSource
 {
     private readonly LocalAiProcessManager _process;
 
@@ -134,15 +142,32 @@ internal sealed class ProcessCandidateLaunchFenceSource : ICandidateLaunchFenceS
 
     public TextLaunchDescriptor? ReadVerifiedFence() => _process.GetVerifiedCurrentTextLaunchDescriptor();
 
+    public TextLaunchBinding? ReadVerifiedLaunch() => _process.GetVerifiedCurrentTextLaunchBinding();
+
     public async Task<CandidateLaunchHost?> CaptureHostAsync(string backend, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        TextLaunchBinding? before = _process.GetVerifiedCurrentTextLaunchBinding();
-        if (before is null || before.Descriptor?.Backend != backend) return null;
-        CandidateLaunchHost? host = await CandidateLaunchHostAttestation.CaptureAsync(backend,
-            before.Identity.ImagePath, cancellationToken).ConfigureAwait(false);
+        TextLaunchBinding? before = ReadVerifiedLaunch();
+        return before is not null && before.Descriptor?.Backend == backend
+            ? await CaptureHostForCurrentBindingAsync(before, backend, cancellationToken).ConfigureAwait(false)
+            : null;
+    }
+
+    public Task<CandidateLaunchHost?> CaptureHostForLaunchAsync(TextLaunchBinding expected, CancellationToken cancellationToken)
+    {
         cancellationToken.ThrowIfCancellationRequested();
-        return host is not null && ReferenceEquals(before, _process.GetVerifiedCurrentTextLaunchBinding()) ? host : null;
+        return expected.Descriptor?.Backend is { } backend && ReferenceEquals(expected, ReadVerifiedLaunch())
+            ? CaptureHostForCurrentBindingAsync(expected, backend, cancellationToken)
+            : Task.FromResult<CandidateLaunchHost?>(null);
+    }
+
+    private async Task<CandidateLaunchHost?> CaptureHostForCurrentBindingAsync(TextLaunchBinding binding, string backend,
+        CancellationToken cancellationToken)
+    {
+        CandidateLaunchHost? host = await CandidateLaunchHostAttestation.CaptureAsync(backend,
+            binding.Identity.ImagePath, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        return host is not null && ReferenceEquals(binding, ReadVerifiedLaunch()) ? host : null;
     }
 
     public bool IsLiveExactModel(string modelPath, string expectedSha256) =>

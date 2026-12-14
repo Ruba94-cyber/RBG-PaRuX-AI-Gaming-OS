@@ -818,6 +818,10 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
     [InlineData("final-profile-changed", "NoWinner", "comparison_scope_changed")]
     [InlineData("final-scope-new-attempt", "NoWinner", "comparison_scope_changed")]
     [InlineData("final-clock-new-attempt", "NoWinner", "comparison_scope_changed")]
+    [InlineData("first-host-launch-replaced", "NoWinner", "comparison_scope_changed")]
+    [InlineData("planning-launch-replaced", "NoWinner", "comparison_scope_changed")]
+    [InlineData("final-host-launch-replaced", "NoWinner", "comparison_scope_changed")]
+    [InlineData("final-scope-launch-replaced", "NoWinner", "comparison_scope_changed")]
     [InlineData("initial-non-utc", "NoWinner", "measurement_time_inconsistent")]
     [InlineData("final-non-utc", "NoWinner", "measurement_time_inconsistent")]
     [InlineData("future-speed", "NoWinner", "measurement_time_inconsistent")]
@@ -904,6 +908,13 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
             fence.OnRead = read => { if (read == 2) ChangeChallengerAdmission("uncensored"); };
         if (scenario == "planning-profile-changed")
             fence.OnPlan = () => _routingRevision += 2;  // Switch profiles and restore: same launch shape, new epoch.
+        if (scenario == "planning-launch-replaced")
+            fence.OnPlan = fence.ReplaceLaunch;
+        if (scenario is "first-host-launch-replaced" or "final-host-launch-replaced")
+            fence.OnHost = read =>
+            {
+                if (read == (scenario == "first-host-launch-replaced" ? 1 : 2)) fence.ReplaceLaunch();
+            };
 
         void ChangeChallengerAdmission(string change)
         {
@@ -978,6 +989,7 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
         bool ScopeStillCurrent()
         {
             if (scenario == "final-scope-new-attempt") RecordNewPerformanceAttempt();
+            if (scenario == "final-scope-launch-replaced") fence.ReplaceLaunch();
             if (scenario == "final-non-utc")
                 _observationClock = DateTime.SpecifyKind(Now, DateTimeKind.Unspecified);
             if (scenario == "final-profile-changed") _routingRevision++;
@@ -2051,7 +2063,7 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
     /// exact ld1 launch, and any planned Candidate launch uses the same descriptor.</summary>
     private FakeLaunchFence Fence() => new(Path.Combine(_models, "active.gguf"));
 
-    internal sealed class FakeLaunchFence : ICandidateLaunchFenceSource
+    internal sealed class FakeLaunchFence : ICandidateShortlistLaunchFenceSource
     {
         private readonly string _activePath;
         internal string? LiveConfiguration = ActualLaunchConfiguration;
@@ -2060,6 +2072,9 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
         internal int Reads;
         internal Action<int>? OnRead;
         internal Action? OnPlan;
+        internal Action<int>? OnHost;
+        private int _hostReads;
+        private TextLaunchBinding? _binding;
 
         internal FakeLaunchFence(string activePath) => _activePath = activePath;
 
@@ -2070,11 +2085,32 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
         public TextLaunchDescriptor? ReadVerifiedFence()
         {
             OnRead?.Invoke(++Reads);
-            return LiveConfiguration is null ? null : Descriptor(LiveConfiguration, _activePath);
+            if (LiveConfiguration is not { } configuration) return null;
+            TextLaunchDescriptor descriptor = Descriptor(configuration, _activePath);
+            if (_binding?.Descriptor?.Fingerprint != descriptor.Fingerprint)
+                _binding = new(new ExpectedPeerIdentity(42, 1, _activePath), descriptor);
+            return descriptor;
         }
 
-        public Task<CandidateLaunchHost?> CaptureHostAsync(string backend, CancellationToken cancellationToken) =>
-            Task.FromResult(Host);
+        public TextLaunchBinding? ReadVerifiedLaunch() => ReadVerifiedFence() is null ? null : _binding;
+
+        // Even a re-published equal peer and exact same descriptor cannot renew the old launch.
+        internal void ReplaceLaunch() => _binding = _binding is { } previous
+            ? new(previous.Identity, previous.Descriptor) : null;
+
+        public Task<CandidateLaunchHost?> CaptureHostAsync(string backend, CancellationToken cancellationToken)
+        {
+            OnHost?.Invoke(++_hostReads);
+            return Task.FromResult(Host);
+        }
+
+        public async Task<CandidateLaunchHost?> CaptureHostForLaunchAsync(TextLaunchBinding expected,
+            CancellationToken cancellationToken)
+        {
+            if (!ReferenceEquals(expected, _binding)) return null;
+            var host = await CaptureHostAsync(expected.Descriptor!.Backend, cancellationToken);
+            return ReferenceEquals(expected, _binding) ? host : null;
+        }
 
         public bool IsLiveExactModel(string modelPath, string expectedSha256) => true;
 

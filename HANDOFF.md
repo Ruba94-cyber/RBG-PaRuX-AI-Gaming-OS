@@ -1,3 +1,8 @@
+## 2026-12-14 - Keep a measured shortlist bound to the exact reference launch
+
+- BIC-16: a verified reference process binding is retained through the two host attestations and final ledger/provenance fence. A replacement with the same descriptor, peer fields, model and workload cannot authorize the pending shortlist. Other candidate operations do not acquire a new authority; NoWinner handling is unchanged.
+- Compiled shortlist against temporary catalog, telemetry ledger and synthetic model bytes: 35 passed versus 31 before the change. Six linked actual process-adapter checks passed through inert ports. Native Windows, real launch, provider, fresh benchmark, network and TestHost remain NOT RUN.
+
 ## 2026-12-14 - Keep retired composer attachments out of the permanent store
 
 - Ordinary Desktop attachment acquisition stages the exact local copy, verifies the expected leaf and length, and promotes without replacement only in the same still-owned composer turn. Late or refused copies never add chips or enter the permanent store. Cleanup is narrow and best effort; the original, adopted files, and unrelated staged paths are not removed.

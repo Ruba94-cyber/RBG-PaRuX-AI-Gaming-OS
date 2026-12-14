@@ -103,9 +103,11 @@ internal sealed partial class CandidateEvidenceService
             // One cohort must use one execution-profile epoch. A profile restored
             // during a later model plan is not evidence that the earlier plan was current.
             long routingRevision = _readRoutingRevision();
-            TextLaunchDescriptor? live = fence.ReadVerifiedFence();
+            if (fence is not ICandidateShortlistLaunchFenceSource exactFence
+                || exactFence.ReadVerifiedLaunch() is not { Descriptor: { } live } launch)
+                return CandidateMeasuredShortlistResult.Refuse("active_reference_unavailable");
             CandidateEvidenceIdentity? incumbent = TryCaptureDecodeReferenceIdentity(live?.ModelPath);
-            if (live is null || incumbent is null || !IsSingleSpeedModelFile(incumbent.ManagedFileName)
+            if (incumbent is null || !IsSingleSpeedModelFile(incumbent.ManagedFileName)
                 || !fence.IsLiveExactModel(live.ModelPath, incumbent.LocalSha256))
                 return CandidateMeasuredShortlistResult.Refuse("active_reference_unavailable");
 
@@ -182,7 +184,9 @@ internal sealed partial class CandidateEvidenceService
                 });
             }
 
-            CandidateLaunchHost? host = await fence.CaptureHostAsync(live.Backend, ct).ConfigureAwait(false);
+            CandidateLaunchHost? host = await exactFence.CaptureHostForLaunchAsync(launch, ct).ConfigureAwait(false);
+            if (host is null && !ReferenceEquals(launch, exactFence.ReadVerifiedLaunch()))
+                return CandidateMeasuredShortlistResult.Refuse("comparison_scope_changed");
             if (!CandidateLaunchScope.Check(qualityScope, performanceScope, live, live.ModelPath, host).Admissible)
                 return CandidateMeasuredShortlistResult.Refuse("comparison_environment_not_exact");
 
@@ -206,15 +210,13 @@ internal sealed partial class CandidateEvidenceService
             }
 
             // Re-attest after hashing all selected files. Do not mix epochs or report the verified subset.
-            CandidateLaunchHost? afterHost = await fence.CaptureHostAsync(live.Backend, ct).ConfigureAwait(false);
+            CandidateLaunchHost? afterHost = await exactFence.CaptureHostForLaunchAsync(launch, ct).ConfigureAwait(false);
             if (host != afterHost || !Monitor.TryEnter(CandidateEvidenceMetadataGate.SyncRoot))
                 return CandidateMeasuredShortlistResult.Refuse("comparison_scope_changed");
             try
             {
                 ct.ThrowIfCancellationRequested();
-                TextLaunchDescriptor? afterLive = fence.ReadVerifiedFence();
-                if (afterLive is null || afterLive.Fingerprint != live.Fingerprint
-                    || !CandidateLaunchScope.SamePath(afterLive.ModelPath, live.ModelPath)
+                if (!ReferenceEquals(launch, exactFence.ReadVerifiedLaunch())
                     || !fence.IsLiveExactModel(live.ModelPath, incumbent.LocalSha256)
                     || identities.Any(identity => !IsManagedFilePathCurrent(identity.ManagedFileName, identity.SizeBytes)
                         || !IsProvenanceSnapshotCurrent(identity) || !HasVerifiedPublisherPin(identity))
@@ -234,7 +236,8 @@ internal sealed partial class CandidateEvidenceService
                 {
                     ct.ThrowIfCancellationRequested();
                     if (CandidateUtilityProofDigest.Ledger(_ledger.Load()) != ledgerDigest
-                        || routingRevision != _readRoutingRevision())
+                        || routingRevision != _readRoutingRevision()
+                        || !ReferenceEquals(launch, exactFence.ReadVerifiedLaunch()))
                         return CandidateMeasuredShortlistResult.Refuse("comparison_scope_changed");
                     DateTimeOffset verified = verifiedUtc;
                     CandidateMeasuredShortlistItem[] ordered = rows.OrderByDescending(row => row.DecodeTokensPerSecond)
