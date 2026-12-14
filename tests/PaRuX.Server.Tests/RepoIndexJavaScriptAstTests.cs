@@ -141,7 +141,9 @@ public sealed class RepoIndexJavaScriptAstTests
             // an exact key. Append these at the physical key token lines.
             ("computed", "method computed", 9),
             ("literal", "method literal", 10),
-            ("literalField", "callable field literalField", 15)
+            ("literalField", "callable field literalField", 15),
+            // Unknown instance keys do not compete with a static declaration.
+            ("Local.restore", "static method Local.restore", 6)
         }, rows);
         Assert.DoesNotContain(rows, row => row.Name is "dynamic" or "dynamicMethod" or "constructor"
             or "hidden" or "hiddenField" or "count" or "callback" or "notAClass" or "Internal"

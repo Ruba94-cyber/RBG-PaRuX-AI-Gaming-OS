@@ -1,3 +1,9 @@
+## 2026-12-14 — Navigate to exact JavaScript static method declarations
+
+- BIC-10: Saved Symbols and exact-file search gain unambiguous class-qualified static declaration names for direct named classes and constant class bindings. Locations use the Acornima key's physical line. Ambiguous static keys and dynamic or indirect owners do not create an alias. Existing bare declarations, IDs, manual relations and budget ordering are retained through a JS-only appending epoch; topology and other languages are unchanged. Real source-linked Acornima, SQLite and Saved Symbols tests passed 34/34 versus 29/34 exact parent with prior AST assertions intact. Independent review approved lexical-only scope. No source was executed. Native WinUI, LSP and the 50,000-file benchmark remain NOT RUN.
+
+- Exact combined managed regression on the shared integration snapshot: 104 passed, 0 failed, 0 skipped across selected idle, JavaScript index and active-plan contracts; no native LSP or source execution.
+
 ## 2026-12-14 — Retire passive media cleanup across the Gaming epoch
 
 - A media timer captures its launch-era Gaming witness and checks it before and after the existing maintenance lease and between cache and assistant cleanup. A cycle that crossed Gaming cannot start a new cleanup phase on a reopened Desktop. A cache operation already acknowledged stays measured only as its own acknowledgement; assistant unload and VRAM are not inferred. No process target, stop policy, fallback, or bound changes; already-started callbacks retain their own fences. Source-linked idle service and coordinator passed 45/45, exact original fixtures 43/43, expanded exact parent 42/45. Independent review approved the scoped checkpoints, not OS-level mutual exclusion. Native Windows, Gaming, process ownership and same-device VRAM remain NOT RUN.

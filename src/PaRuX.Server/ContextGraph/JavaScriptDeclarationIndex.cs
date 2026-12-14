@@ -54,6 +54,8 @@ internal static class JavaScriptDeclarationIndex
         List<(Identifier Binding, ClassExpression Type)>? classBindings = null;
         List<(string Name, string Kind, int Line)>? literalMembers = null;
         List<(Identifier Binding, ObjectExpression Value)>? objectBindings = null;
+        List<(Identifier Binding, ClassBody Body, bool Eligible)>? staticClassOwners = null;
+        bool staticClassOwnersOverflow = false;
         foreach (Statement statement in syntax.Body)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -69,7 +71,11 @@ internal static class JavaScriptDeclarationIndex
                     Add(name, "function");
                     break;
                 case ClassDeclaration type:
-                    if (type.Id is { } className) Add(className, "class");
+                    if (type.Id is { } className)
+                    {
+                        Add(className, "class");
+                        RememberStaticClassOwner(className, type.Body, eligible: true);
+                    }
                     foreach (var member in type.Body.Body)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
@@ -94,7 +100,10 @@ internal static class JavaScriptDeclarationIndex
                         else if ((classBindings?.Count ?? 0) < MaxDeclarations
                             && variable is { Id: Identifier localClass, Init: ClassExpression classExpression }
                             && localClass.Name.Length <= MaxNameCharacters)
+                        {
                             (classBindings ??= []).Add((localClass, classExpression));
+                            RememberStaticClassOwner(localClass, classExpression.Body, variables.Kind == VariableDeclarationKind.Const);
+                        }
                         else if (variables.Kind == VariableDeclarationKind.Const
                             && (objectBindings?.Count ?? 0) < MaxDeclarations
                             && variable is { Id: Identifier localObject, Init: ObjectExpression objectExpression }
@@ -176,8 +185,78 @@ internal static class JavaScriptDeclarationIndex
                 if (rows.Count == MaxDeclarations) break;
                 AppendObjectMethods(binding, value);
             }
+        // Preserve the full older declaration budget, including object aliases.
+        // Names here describe source declarations, not runtime dispatch.
+        if (staticClassOwners is not null && !staticClassOwnersOverflow && rows.Count < MaxDeclarations)
+        {
+            var ownerCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            foreach (var (binding, _, _) in staticClassOwners)
+                ownerCounts[binding.Name] = ownerCounts.GetValueOrDefault(binding.Name) + 1;
+            if (objectBindings is not null)
+                foreach (var (binding, _) in objectBindings)
+                    ownerCounts[binding.Name] = ownerCounts.GetValueOrDefault(binding.Name) + 1;
+
+            foreach (var (binding, body, eligible) in staticClassOwners)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (rows.Count == MaxDeclarations) break;
+                if (eligible && ownerCounts[binding.Name] == 1) AppendStaticClassMethods(binding, body);
+            }
+        }
         cancellationToken.ThrowIfCancellationRequested();
         return rows;
+
+        void RememberStaticClassOwner(Identifier binding, ClassBody body, bool eligible)
+        {
+            if ((staticClassOwners?.Count ?? 0) >= MaxDeclarations)
+            {
+                staticClassOwnersOverflow = true;
+                return;
+            }
+            (staticClassOwners ??= []).Add((binding, body, eligible));
+        }
+
+        void AppendStaticClassMethods(Identifier binding, ClassBody body)
+        {
+            // Another public static declaration can shadow this key. An
+            // unknown computed key or static block prevents precise guidance
+            // for this class, but cannot suppress another exact class.
+            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var duplicates = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (Node member in body.Body)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (member is StaticBlock) return;
+                (Expression? key, bool computed) = member switch
+                {
+                    MethodDefinition { Static: true } method => (method.Key, method.Computed),
+                    PropertyDefinition { Static: true } field => (field.Key, field.Computed),
+                    _ => (null, false)
+                };
+                if (key is null or PrivateIdentifier) continue;
+                if (ReadStaticClassKey(key, computed) is not { } name) return;
+                if (!names.Add(name)) duplicates.Add(name);
+            }
+
+            foreach (Node member in body.Body)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (rows.Count == MaxDeclarations) return;
+                if (member is not MethodDefinition { Static: true, Kind: PropertyKind.Method } method
+                    || ReadStaticClassKey(method.Key, method.Computed) is not { } key || duplicates.Contains(key)
+                    || key is "constructor" or "__proto__" || key.Contains('.') || key != key.Trim()) continue;
+                string qualified = binding.Name + "." + key;
+                if (SavedRepoSymbolSearchPolicy.IsSafeName(key) && SavedRepoSymbolSearchPolicy.IsSafeName(qualified))
+                    AddAt(qualified, "static method", method.Key.Location.Start.Line);
+            }
+        }
+
+        static string? ReadStaticClassKey(Expression key, bool computed) => key switch
+        {
+            Identifier id when !computed => id.Name,
+            StringLiteral { Value: string name } => name,
+            _ => null
+        };
 
         void AppendObjectMethods(Identifier binding, ObjectExpression value)
         {
