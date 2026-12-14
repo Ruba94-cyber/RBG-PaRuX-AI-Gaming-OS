@@ -347,7 +347,8 @@ public sealed partial class DatasetCurationService
         using var reader = new StreamReader(path);
         List<string>? header = null;
         List<string>? record;
-        while ((record = await ReadCsvRecordAsync(reader, ct)) != null)
+        bool strictRecipe = uniqueRecipeColumns is not null;
+        while ((record = await ReadCsvRecordAsync(reader, ct, strictRecipe)) != null)
         {
             if (header == null)
             {
@@ -356,6 +357,8 @@ public sealed partial class DatasetCurationService
                 continue;
             }
             if (record.Count == 1 && record[0].Length == 0) continue; // trailing blank line
+            if (strictRecipe && record.Count > header.Count)
+                throw InvalidRecipeCsv("a record has more columns than the header");
             var row = new Dictionary<string, string?>();
             for (int i = 0; i < header.Count; i++) row[header[i]] = i < record.Count ? record[i] : null;
             rows.Add(row);
@@ -368,13 +371,14 @@ public sealed partial class DatasetCurationService
     /// escaped quotes ("" inside a quoted field), and embedded newlines inside quoted fields.
     /// Not a full spec implementation, but correct for the well-formed CSV files a real dataset
     /// download produces - not a naive Split(',') that would break on the first quoted field.</summary>
-    private static async Task<List<string>?> ReadCsvRecordAsync(StreamReader reader, CancellationToken ct)
+    private static async Task<List<string>?> ReadCsvRecordAsync(StreamReader reader, CancellationToken ct, bool strictRecipe)
     {
         int ci = reader.Read();
         if (ci == -1) return null; // end of stream (CA2024: EndOfStream must not be used in async methods)
         var fields = new List<string>();
         var field = new StringBuilder();
         bool inQuotes = false;
+        bool closedQuotedField = false;
         bool sawAnyChar = false;
         int processedChars = 0;
         do
@@ -387,24 +391,52 @@ public sealed partial class DatasetCurationService
                 if (c == '"')
                 {
                     if (reader.Peek() == '"') { field.Append('"'); reader.Read(); }
-                    else inQuotes = false;
+                    else
+                    {
+                        inQuotes = false;
+                        closedQuotedField = true;
+                    }
                 }
                 else field.Append(c);
             }
-            else if (c == '"') inQuotes = true;
-            else if (c == ',') { fields.Add(field.ToString()); field.Clear(); }
-            else if (c == '\r') { /* wait for \n, or a bare \r as a line end is rare enough to ignore here */ }
-            else if (c == '\n') { fields.Add(field.ToString()); return fields; }
-            else field.Append(c);
+            else
+            {
+                if (strictRecipe && closedQuotedField && c is not (',' or '\r' or '\n'))
+                    throw InvalidRecipeCsv("unexpected text follows the closing quote");
+                if (c == '"')
+                {
+                    if (strictRecipe && field.Length > 0)
+                        throw InvalidRecipeCsv("a quote appears inside an unquoted field");
+                    inQuotes = true;
+                }
+                else if (c == ',')
+                {
+                    fields.Add(field.ToString());
+                    field.Clear();
+                    closedQuotedField = false;
+                }
+                else if (c == '\n' || (strictRecipe && c == '\r'))
+                {
+                    if (c == '\r' && reader.Peek() == '\n') reader.Read();
+                    fields.Add(field.ToString());
+                    return fields;
+                }
+                else if (c != '\r') field.Append(c);
+            }
             // Cooperative async scheduling every 4096 characters rather than once
             // PER CHARACTER. The previous hot loop yielded thousands of times for
             // an ordinary CSV line and caused huge latency on large datasets.
             // Cancellation is still checked on every character above.
             if ((++processedChars & 4095) == 0) await Task.Yield();
         } while ((ci = reader.Read()) != -1);
+        if (strictRecipe && inQuotes)
+            throw InvalidRecipeCsv("a quoted field is not closed");
         if (sawAnyChar) fields.Add(field.ToString());
         return fields.Count > 0 ? fields : null;
     }
+
+    private static InvalidDataException InvalidRecipeCsv(string reason) => new(
+        "Cannot prepare this CSV training recipe: " + reason + ". Correct the CSV and review it again. Nothing was written.");
 
     private static async Task<List<Dictionary<string, string?>>> ReadJsonArrayAsync(
         string path, CancellationToken ct, IReadOnlySet<string>? uniqueRecipeColumns)

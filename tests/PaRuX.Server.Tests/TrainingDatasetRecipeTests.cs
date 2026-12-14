@@ -68,6 +68,85 @@ public sealed class TrainingDatasetRecipeTests : IDisposable
         Assert.Equal(Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(recipe.TrainJsonlPath))).ToLowerInvariant(), recipe.Sha256);
     }
 
+    [Theory]
+    [InlineData("p,r\nLake?,Blue,Gray\n", "more columns than the header")]
+    [InlineData("p,r\nLake?,B\"lu\"e\n", "quote appears inside an unquoted field")]
+    [InlineData("p,r\nLake?,\"Blu\"e\n", "unexpected text follows the closing quote")]
+    [InlineData("p,r\nLake?,\"Blue", "quoted field is not closed")]
+    [InlineData("p,r\nLake?,\"Blue\nForest?,Green", "quoted field is not closed")]
+    public async Task Malformed_csv_cannot_be_reviewed_as_training_examples(string csv, string explanation)
+    {
+        string path = Source("malformed.csv", csv);
+        var exception = await Assert.ThrowsAsync<InvalidDataException>(() => _service.CreateTrainingRecipeAsync(new()
+        {
+            Method = TrainingMethod.Sft, SourcePath = path, PromptColumn = "p", ResponseColumn = "r", PreviewOnly = true
+        }, CancellationToken.None));
+        Assert.Contains(explanation, exception.Message);
+        Assert.DoesNotContain("Lake?", exception.Message);
+        Assert.False(Directory.Exists(Path.Combine(_root, "managed")));
+        Assert.Equal(csv, await File.ReadAllTextAsync(path));
+    }
+
+    [Fact]
+    public async Task Same_prepared_bytes_do_not_authorize_saving_after_an_extra_csv_cell_is_added()
+    {
+        string path = Source("previously-valid.csv", "p,r\nLake?,Blue\n");
+        var request = new TrainingDatasetRecipeRequest
+        {
+            Method = TrainingMethod.Sft, SourcePath = path, PromptColumn = "p", ResponseColumn = "r", PreviewOnly = true
+        };
+        var preview = await _service.CreateTrainingRecipeAsync(request, CancellationToken.None);
+        request.PreviewOnly = false;
+        request.ExpectedPreviewSha256 = preview.PreviewSha256;
+        string changed = "p,r\nLake?,Blue,Ignored\n";
+        await File.WriteAllTextAsync(path, changed);
+
+        var exception = await Assert.ThrowsAsync<InvalidDataException>(() => _service.CreateTrainingRecipeAsync(request, CancellationToken.None));
+        Assert.Contains("more columns than the header", exception.Message);
+        Assert.False(Directory.Exists(Path.Combine(_root, "managed")));
+        Assert.Equal(changed, await File.ReadAllTextAsync(path));
+    }
+
+    [Theory]
+    [InlineData("\r\n")]
+    [InlineData("\n")]
+    [InlineData("\r")]
+    public async Task Valid_csv_record_terminators_preserve_escaped_and_multiline_training_text(string ending)
+    {
+        string path = Source("delimiters.csv", "p,r" + ending
+            + "\"Lake, really?\",\"Blue \"\"water\"\"\r\nStill blue\"" + ending + "Forest?,Green");
+        var request = new TrainingDatasetRecipeRequest
+        {
+            Method = TrainingMethod.Sft, SourcePath = path, PromptColumn = "p", ResponseColumn = "r"
+        };
+        var result = await PreviewAndSaveAsync(request);
+        string[] lines = File.ReadAllLines(result.TrainJsonlPath);
+        Assert.Equal(2, lines.Length);
+        using var first = JsonDocument.Parse(lines[0]);
+        Assert.Equal("Lake, really?", first.RootElement.GetProperty("messages")[0].GetProperty("content").GetString());
+        Assert.Equal("Blue \"water\"\r\nStill blue", first.RootElement.GetProperty("messages")[1].GetProperty("content").GetString());
+    }
+
+    [Fact]
+    public async Task Existing_dataset_inspection_and_allowed_incomplete_recipe_rows_keep_their_behavior()
+    {
+        string surplus = Source("inspection.csv", "p,r\nLake?,Blue,Gray\n");
+        var inspection = await _service.InspectAsync(surplus, CancellationToken.None);
+        Assert.Null(inspection.Error);
+        Assert.Equal(1, inspection.RowCount);
+
+        string rows = string.Join("", Enumerable.Range(1, 20).Select(i => $"Example {i},Answer {i}\n"));
+        string incomplete = Source("short.csv", "p,r\n" + rows + "Missing answer\n");
+        var preview = await _service.CreateTrainingRecipeAsync(new()
+        {
+            Method = TrainingMethod.Sft, SourcePath = incomplete, PromptColumn = "p", ResponseColumn = "r", PreviewOnly = true
+        }, CancellationToken.None);
+        Assert.Equal(21, preview.SourceRows);
+        Assert.Equal(20, preview.WrittenRows);
+        Assert.Equal(1, preview.SkippedRows);
+        Assert.False(Directory.Exists(Path.Combine(_root, "managed")));
+    }
+
     [Fact]
     public async Task Csv_large_quoted_multiline_cells_remain_identical_after_parser_yield_optimization()
     {
