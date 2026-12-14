@@ -79,6 +79,44 @@ public sealed class RawPadEdgeTranslatorTests
     }
 
     [Fact]
+    public void Raw_console_uses_the_same_normalized_sleep_sentinel_as_other_pad_navigation()
+    {
+        const string relative = "src/PaRuX.App/Services/ConsoleRawPadNavigator.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+
+        int poll = view.IndexOf("internal void Poll()", StringComparison.Ordinal);
+        int check = view.IndexOf("if (PadFrameControls.IsAsleepFrame(state))", poll, StringComparison.Ordinal);
+        int map = view.IndexOf("GenericPadMapper.Map(state, _mapping)", poll, StringComparison.Ordinal);
+        Assert.True(poll >= 0 && poll < check && check < map);
+        Assert.Contains("_translator.Reset();", view[check..map]);
+
+        var mapping = new PadMapping { Buttons = new() { [0] = Xbox360Report.A }, LeftXAxis = 0, LeftYAxis = 1 };
+        var translator = new RawPadEdgeTranslator();
+        var neutral = new RawGamepadState(new[] { false }, new[] { 0d, 0d }, -1);
+        var accept = new RawGamepadState(new[] { true }, new[] { 0d, 0d }, -1);
+        var left = new RawGamepadState(new[] { false }, new[] { -.75d, 0d }, -1);
+        var asleep = new RawGamepadState(new[] { false }, new[] { -1d, -1d }, -1);
+        Assert.Empty(Feed(neutral, 1000));
+        Assert.True(Assert.Single(Feed(accept, 1016)).IsAccept);
+        Assert.Equal(ConsoleNavigationAction.Left, Assert.Single(Feed(left, 1032)).Action);
+        Assert.Empty(Feed(asleep, 1048));
+        Assert.Empty(Feed(accept, 1064)); // First awake frame is not a new Accept.
+        Assert.Empty(Feed(neutral, 1080));
+        Assert.True(Assert.Single(Feed(accept, 1096)).IsAccept);
+
+        IReadOnlyList<RawPadNavigationEvent> Feed(RawGamepadState state, long now)
+        {
+            if (!PadFrameControls.IsAsleepFrame(state))
+                return translator.Feed(GenericPadMapper.Map(state, mapping), now, false);
+            translator.Reset();
+            return Array.Empty<RawPadNavigationEvent>();
+        }
+    }
+
+    [Fact]
     public void FirstFrameIsOnlyABaseline()
     {
         var t = new RawPadEdgeTranslator();

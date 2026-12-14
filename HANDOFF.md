@@ -1,3 +1,9 @@
+## 2026-12-14 - Preserve controller navigation after normalized neutral input
+
+- Gaming: the Console uses the same signed WinRT sleep sentinel as other raw navigation. A normal centered button press or negative stick direction no longer resets the translator. Actual sleep still resets it and the first awake held button is not replayed.
+- Exact compiled poll, mapper and translator with inert inputs: 32 passed versus 29 of 32 on the baseline. No physical WinRT, controller, Playnite or Windows was exercised.
+- Separate current-snapshot Linux .NET compile-only at exact `e2b032e` passed with zero errors and 512 warnings. No tests were launched in that command; it does not replace native validation.
+
 ## 2026-12-14 - Bind document vector replacement to one exact embedder
 
 - BIC-08: re-embedding keeps the exact provider, full model identity and index-wide selection generation from inference through batch commit admission. Changing providers or disabling and restoring embedding retires uncommitted work without replacing earlier committed batches or preexisting vectors. Superseded work does not spend automatic recovery attempts.

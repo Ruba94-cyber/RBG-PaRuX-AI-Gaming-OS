@@ -213,9 +213,9 @@ public sealed class ConsoleRawPadNavigator : IDisposable
             return;
         }
 
-        // A Bluetooth pad that is asleep or not ready reports every axis at exactly zero, which a 0..1 axis mapping reads as the stick pushed
-        // fully up-left: ignore such a frame instead of navigating with it (seen with a real 8BitDo SN30 Pro).
-        if (state.HatDirection < 0 && state.Axes.Count > 0 && state.Axes.All(a => a <= 0.001))
+        // WinRT axes are already normalized to -1..1. Discard the shared
+        // raw-zero sleep sentinel, not a centered stick or a negative direction.
+        if (PadFrameControls.IsAsleepFrame(state))
         {
             _translator.Reset();
             return;
