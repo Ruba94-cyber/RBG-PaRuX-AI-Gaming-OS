@@ -23,6 +23,16 @@ function Update-PlayniteTvPlacementDwell {
     $State.windowIdentity = $WindowIdentity
     return ($Seconds - $State.since -ge 3)
 }
+# Hot-plug placement combines a topology read and a later window read. A
+# stalled acquisition cannot count as a fresh sample or bridge prior dwell.
+function Update-PlayniteHotPlugPlacementDwell {
+    param([hashtable]$State, [bool]$Matching, [double]$Started, [double]$Completed, [long]$WindowIdentity)
+
+    $fresh = -not ([double]::IsNaN($Started) -or [double]::IsInfinity($Started)) -and
+        $Started -ge 0 -and $Completed -ge $Started -and $Completed - $Started -le 1
+    return (Update-PlayniteTvPlacementDwell $State ($Matching -and $fresh) $Completed $WindowIdentity)
+}
+
 function New-PlayniteTvStartupObservation {
     @{
         paruxIdentity = $null

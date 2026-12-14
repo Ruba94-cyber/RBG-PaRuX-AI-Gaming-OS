@@ -1,3 +1,8 @@
+## 2026-12-14 - Do not certify late Playnite hot-plug placement
+
+- The passive hot-plug watcher bounds each observation from topology read to window read and bases the dwell on its completion. A sample taking more than one second clears prior dwell; a window observation finishing at or after the configured cutoff cannot pass. No app is launched and no display or foreground state is changed by the observer.
+- Linux: 81/81 passive fixture/source checks and compilation of the native declarations without calling them. The original source and its original suite passed 76/76; the updated source contract rejects that original wiring. Native Windows, real TV, controller and Playnite remain NOT RUN.
+
 ## 2026-12-14 - Preserve prospective Candidate ledger byte-limit loss
 
 - Reserve space inside the bounded ledger for monotonic per-kind loss accounting. If an authorized write cannot retain a new record by size, update only the version and the marker, keep the old observations, and do not report the new record saved. Malformed input and unauthorized replacements are refused. Affected comparisons and saved speed badges no longer certify the incomplete history. The existing count limit still applies. Older builds refuse, not overwrite, this marked schema; this is not recovery of any earlier or external loss and does not change recommendation authority.

@@ -146,7 +146,7 @@ Assert-Result 'HotPlug requires the original PaRuX instance throughout observati
     $source.Contains("Get-ObservedProcessIdentity " + '$currentPaRuX[0]') -and $source.Contains('parux-hotplug-identity-changed')) $true
 Assert-Result 'Window dwell requires the expected companion observation' (
     $source.Contains('($expectsRemoval -and -not $topology.expectedRemovalObserved))') -and
-    $source.Contains('Update-PlayniteTvPlacementDwell $placement $matchesPlacement $elapsed')) $true
+    $source.Contains('Update-PlayniteHotPlugPlacementDwell $placement $matchesPlacement $sampleStarted $sampleCompleted')) $true
 
 $placement = New-PlayniteTvPlacementDwell
 foreach ($seconds in @(1, 2, 3)) {
@@ -185,7 +185,39 @@ Assert-Result 'Startup monitor query and dwell consume the same captured handle'
 Assert-Result 'HotPlug monitor query and dwell consume the same captured handle' (
     $source.Contains('$window = $process.MainWindowHandle') -and
     $source.Contains('::WindowMonitor($window, [uint32]$process.Id)') -and
-    $source.Contains('Update-PlayniteTvPlacementDwell $placement $matchesPlacement $elapsed ($window.ToInt64())')) $true
+    $source.Contains('Update-PlayniteHotPlugPlacementDwell $placement $matchesPlacement $sampleStarted $sampleCompleted ($window.ToInt64())')) $true
+
+# Extract the exact passive loop to enforce observation time wiring without
+# starting the observer or executing Windows APIs.
+$hotPlugLoop = $observerAst.Find({param($node)
+    $node -is [System.Management.Automation.Language.WhileStatementAst] -and
+        $node.Extent.Text.Contains('$placement $matchesPlacement') -and
+        $node.Extent.Text.Contains('WindowMonitor($window, [uint32]$process.Id)')
+}, $true).Extent.Text
+$startMark = $hotPlugLoop.IndexOf('$sampleStarted = $clock.Elapsed.TotalSeconds', [StringComparison]::Ordinal)
+$topologyMark = $hotPlugLoop.IndexOf('$samples = @([ParuxPlayniteTvObservation]::ActiveMonitors())', [StringComparison]::Ordinal)
+$windowMark = $hotPlugLoop.IndexOf('::WindowMonitor($window, [uint32]$process.Id)', [StringComparison]::Ordinal)
+$finishMark = $hotPlugLoop.IndexOf('$sampleCompleted = $clock.Elapsed.TotalSeconds', [StringComparison]::Ordinal)
+$deadlineMark = $hotPlugLoop.IndexOf('if ($sampleCompleted -ge $TimeoutSeconds) { break }', [StringComparison]::Ordinal)
+$decisionMark = $hotPlugLoop.IndexOf('Update-PlayniteHotPlugPlacementDwell', [StringComparison]::Ordinal)
+Assert-Result 'HotPlug bounds the whole topology-to-window acquisition' (
+    0 -le $startMark -and $startMark -lt $topologyMark -and
+    $topologyMark -lt $windowMark -and $windowMark -lt $finishMark) $true
+Assert-Result 'HotPlug refuses an exact or overshot deadline after the native window read' (
+    0 -le $finishMark -and $finishMark -lt $deadlineMark -and $deadlineMark -lt $decisionMark) $true
+
+$placement = New-PlayniteTvPlacementDwell
+foreach ($seconds in @(1, 2, 3)) {
+    $null = Update-PlayniteHotPlugPlacementDwell $placement $true ($seconds - 0.1) $seconds 11L
+}
+Assert-Result 'A delayed acquisition cannot bridge the dwell even if its completion looks timely' (
+    Update-PlayniteHotPlugPlacementDwell $placement $true 2.8 4 11L) $false
+Assert-Result 'Delayed acquisition clears prior dwell' $placement.last $null
+foreach ($seconds in @(5, 6, 7)) {
+    $null = Update-PlayniteHotPlugPlacementDwell $placement $true ($seconds - 0.1) $seconds 11L
+}
+Assert-Result 'A complete fresh interval can still confirm HotPlug placement' (
+    Update-PlayniteHotPlugPlacementDwell $placement $true 7.9 8 11L) $true
 
 function New-SwitchSample {
     @{
