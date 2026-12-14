@@ -49,6 +49,7 @@ internal sealed class GameDownloadsPanel : StackPanel
     private readonly TextBlock _recoveryStatus = new() { TextWrapping = TextWrapping.Wrap };
     private readonly StackPanel _recoveryRows = new() { Spacing = 4 };
     private CancellationTokenSource? _recoveryReview;
+    private bool _portableRetryReviewOpen;
     private bool _busy;
 
     public GameDownloadsPanel()
@@ -222,7 +223,7 @@ internal sealed class GameDownloadsPanel : StackPanel
         {
             // The timer is UI-only, in effect solely while active transfers are
             // visible. Never poll the Core or compete with an active game.
-            if (!_busy && Visibility == Visibility.Visible && !GamingManager.Current.IsActive && !UiPollCadence.IsWindowHidden())
+            if (!_busy && !_portableRetryReviewOpen && Visibility == Visibility.Visible && !GamingManager.Current.IsActive && !UiPollCadence.IsWindowHidden())
                 await RefreshAsync();
         };
         Loaded += async (_, _) =>
@@ -596,46 +597,12 @@ internal sealed class GameDownloadsPanel : StackPanel
                 actions.Children.Add(stage);
             }
         }
-        if (job.State == GameDownloadStates.Completed &&
+        if (job.State == GameDownloadStates.Completed && job.IntegrityChecked &&
             job.PostInstallState is GamePostInstallStates.Failed or GamePostInstallStates.Interrupted or GamePostInstallStates.Busy)
         {
             var retry = new Button { Content = T("Retry verified ZIP installation", "Riprova installazione ZIP verificato") };
             AutomationProperties.SetAutomationId(retry, "GameDownloads_RetryPortable_" + job.Id);
-            retry.Click += async (_, _) =>
-            {
-                if (_busy || Visibility != Visibility.Visible) return;
-                var confirm = new ContentDialog
-                {
-                    XamlRoot = XamlRoot,
-                    Title = T("Retry extracting the verified portable ZIP?", "Riprovare l'estrazione dello ZIP portatile verificato?"),
-                    Content = T(
-                        "PaRuX will check the same independently supplied SHA-256 again, extract the managed ZIP and register the game. It will not run any programs.",
-                        "PaRuX ricontrollerà lo stesso SHA-256 indipendente, estrarrà lo ZIP gestito e registrerà il gioco. Non avvierà alcun programma."),
-                    PrimaryButtonText = T("Retry", "Riprova"),
-                    CloseButtonText = T("Cancel", "Annulla"),
-                    DefaultButton = ContentDialogButton.Close
-                };
-                if (await confirm.ShowAsync() != ContentDialogResult.Primary) return;
-                _busy = true;
-                retry.IsEnabled = false;
-                try
-                {
-                    var result = await GamingOrchestratorClient.Current.RetryPortableInstallAsync(job.Id);
-                    _status.Text = result.Succeeded && result.Value is { } updated
-                        ? updated.PostInstallState == GamePostInstallStates.Installed
-                            ? T("Game added to library, not launched.", "Gioco aggiunto alla libreria, non avviato.")
-                            : T("Portable deployment did not complete; ZIP retained.",
-                                "Installazione portatile non completata; ZIP conservato.")
-                        : T("Retry unavailable. The game may be running or this download belongs to a previous session.",
-                            "Riprova non disponibile: il gioco potrebbe essere avviato o il download appartiene a una sessione precedente.");
-                }
-                catch (Exception)
-                {
-                    _status.Text = T("Could not retry ZIP installation.", "Impossibile riprovare l'installazione ZIP.");
-                }
-                finally { _busy = false; retry.IsEnabled = true; }
-                await RefreshAsync();
-            };
+            retry.Click += async (_, _) => await RetryPortableInstallAsync(job, card, retry);
             actions.Children.Add(retry);
         }
         if (job.State is GameDownloadStates.Queued or GameDownloadStates.Running)
@@ -695,6 +662,102 @@ internal sealed class GameDownloadsPanel : StackPanel
                 await RefreshAsync();
             };
             actions.Children.Add(button);
+        }
+    }
+
+    private async Task RetryPortableInstallAsync(GameDownloadDto job, StackPanel card, Button retry)
+    {
+        if (_busy || _portableRetryReviewOpen || !IsLoaded || !retry.IsLoaded || XamlRoot is not { } root) return;
+        var path = new List<UIElement>();
+        for (DependencyObject? node = retry; node is not null; node = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(node))
+        {
+            if (node is not UIElement element) continue;
+            if (path.Count == 128 || element.Visibility != Visibility.Visible || element is Expander { IsExpanded: false }) return;
+            path.Add(element);
+        }
+        if (!path.Contains(card) || !path.Contains(this)) return;
+
+        bool retired = false;
+        bool OwnsReview() => !retired && IsLoaded && retry.IsLoaded && ReferenceEquals(XamlRoot, root)
+            && ReferenceEquals(retry.XamlRoot, root) && _jobs.Children.Contains(card)
+            && path.All(e => e.Visibility == Visibility.Visible && e is not Expander { IsExpanded: false });
+        if (!OwnsReview()) return;
+        var confirm = new ContentDialog
+        {
+            XamlRoot = root,
+            Title = T("Retry extracting the verified portable ZIP?", "Riprovare l'estrazione dello ZIP portatile verificato?"),
+            Content = T(
+                "PaRuX will check the same independently supplied SHA-256 again, extract the managed ZIP and register the game. It will not run any programs.",
+                "PaRuX ricontrollerà lo stesso SHA-256 indipendente, estrarrà lo ZIP gestito e registrerà il gioco. Non avvierà alcun programma."),
+            PrimaryButtonText = T("Retry", "Riprova"),
+            CloseButtonText = T("Cancel", "Annulla"),
+            DefaultButton = ContentDialogButton.Close
+        };
+
+        bool showing = true;
+        void OnClosed(ContentDialog sender, ContentDialogClosedEventArgs args) => showing = false;
+        void Retire()
+        {
+            if (retired) return;
+            retired = true;
+            if (showing) confirm.Hide();
+        }
+        RoutedEventHandler detached = (_, _) => Retire();
+        var subscriptions = new List<(UIElement Element, DependencyProperty Property, long Token)>();
+        void Observe(UIElement element, DependencyProperty property)
+        {
+            long token = element.RegisterPropertyChangedCallback(property, (_, _) =>
+            {
+                if (element.Visibility != Visibility.Visible || element is Expander { IsExpanded: false }) Retire();
+            });
+            subscriptions.Add((element, property, token));
+        }
+
+        _portableRetryReviewOpen = true;
+        retry.Unloaded += detached;
+        confirm.Closed += OnClosed;
+        try
+        {
+            foreach (UIElement element in path)
+            {
+                Observe(element, VisibilityProperty);
+                if (element is Expander expander) Observe(expander, Expander.IsExpandedProperty);
+            }
+            if (await confirm.ShowAsync() != ContentDialogResult.Primary || !OwnsReview() || _busy) return;
+
+            _busy = true;
+            retry.IsEnabled = false;
+            try
+            {
+                var result = await GamingOrchestratorClient.Current.RetryPortableInstallAsync(job.Id);
+                if (!OwnsReview()) return;
+                _status.Text = result.Succeeded && result.Value is { } updated && updated.Id == job.Id
+                    ? updated.PostInstallState == GamePostInstallStates.Installed
+                        ? T("Game added to library, not launched.", "Gioco aggiunto alla libreria, non avviato.")
+                        : T("Portable deployment did not complete; ZIP retained.",
+                            "Installazione portatile non completata; ZIP conservato.")
+                    : T("Retry not confirmed. Check this download again before retrying.",
+                        "Riprova non confermata. Controlla questo download prima di riprovare.");
+            }
+            catch (Exception)
+            {
+                if (OwnsReview()) _status.Text = T("Could not confirm ZIP installation.", "Impossibile confermare l'installazione ZIP.");
+            }
+            finally
+            {
+                _busy = false;
+                retry.IsEnabled = true;
+            }
+            if (OwnsReview()) await RefreshAsync();
+        }
+        finally
+        {
+            showing = false;
+            _portableRetryReviewOpen = false;
+            retry.Unloaded -= detached;
+            confirm.Closed -= OnClosed;
+            foreach (var (element, property, token) in subscriptions)
+                element.UnregisterPropertyChangedCallback(property, token);
         }
     }
 
