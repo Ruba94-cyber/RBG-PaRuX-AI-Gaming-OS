@@ -206,6 +206,110 @@ public sealed class ManagedModelUpdatePlanTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData("verified")]
+    [InlineData("retained after persistence failure")]
+    [InlineData("digest mismatch")]
+    public async Task Only_verified_staged_bytes_recover_the_revision_without_a_new_transfer(string scenario)
+    {
+        using var fixture = Create();
+        var offer = Offer(fixture.Store, Asset, 'a', Original);
+        string name = ManagedModelUpdateInstallJobService.BuildStagedFileName(
+            Asset.VariantId!, offer.SourceRevision![..16], offer.ExpectedSha256!.ToLowerInvariant());
+        string directory = Path.Combine(_root, "models");
+        Directory.CreateDirectory(directory);
+        string path = Path.Combine(directory, name);
+        bool digestMismatch = scenario == "digest mismatch";
+        byte[] existing = digestMismatch ? Changed : Original;
+        await File.WriteAllBytesAsync(path, existing);
+        string revisionPath = Path.Combine(_root, "revision.json");
+        var revisions = new ManagedModelRevisionStore(revisionPath);
+
+        if (scenario == "retained after persistence failure")
+        {
+            string blocked = revisionPath + ".tmp";
+            Directory.CreateDirectory(blocked);
+            var failed = await Wait(fixture.Jobs, fixture.Jobs.Start(Asset).Id);
+            Assert.Equal("failed", failed.State);
+            Assert.Null(failed.StagedFilePath);
+            Assert.Equal(ManagedAiUpdateState.Failed, fixture.Store.Find(Asset)!.State);
+            Assert.Null(revisions.Find(name, Asset.AssetId));
+            Directory.Delete(blocked);
+        }
+
+        var complete = await Wait(fixture.Jobs, fixture.Jobs.Start(Asset).Id);
+        Assert.Equal(0, fixture.Transport.ModelRequests);
+        if (digestMismatch)
+        {
+            Assert.Equal("failed", complete.State);
+            Assert.Null(complete.StagedFilePath);
+            Assert.Equal(ManagedAiUpdateState.Failed, fixture.Store.Find(Asset)!.State);
+            Assert.Null(revisions.Find(name, Asset.AssetId));
+            Assert.Equal(existing, await File.ReadAllBytesAsync(path));
+            return;
+        }
+
+        Assert.Equal("completed", complete.State);
+        Assert.Equal(path, complete.StagedFilePath);
+        Assert.Equal(ManagedAiUpdateState.Staged, fixture.Store.Find(Asset)!.State);
+        var record = Assert.IsType<ManagedModelRevisionRecord>(revisions.Find(name, Asset.AssetId));
+        Assert.Equal(offer.SourceRevision, record.RepoRevision);
+        Assert.Equal(offer.ExpectedSha256.ToLowerInvariant(), record.LocalSha256);
+        Assert.Equal(record.LocalSha256, record.UpstreamArtifactSha256);
+        Assert.Equal((long)Original.Length, record.SizeBytes);
+        Assert.Equal(File.GetLastWriteTimeUtc(path), record.LastWriteTimeUtc);
+        Assert.Equal(Original, await File.ReadAllBytesAsync(path));
+    }
+
+    [Theory]
+    [InlineData("linked leaf")]
+    [InlineData("dangling leaf")]
+    [InlineData("linked folder")]
+    [InlineData("directory leaf")]
+    public async Task Unavailable_or_indirected_staged_entries_do_not_repair_a_receipt_or_transfer(string scenario)
+    {
+        // Creating symbolic links on Windows can need OS-level developer permissions.
+        if (scenario != "directory leaf" && !OperatingSystem.IsLinux()) return;
+        using var fixture = Create();
+        var offer = Offer(fixture.Store, Asset, 'a', Original);
+        string name = ManagedModelUpdateInstallJobService.BuildStagedFileName(
+            Asset.VariantId!, offer.SourceRevision![..16], offer.ExpectedSha256!.ToLowerInvariant());
+        string models = Path.Combine(_root, "models");
+        string ordinary = Path.Combine(_root, "ordinary");
+        Directory.CreateDirectory(ordinary);
+        string target = Path.Combine(ordinary, name);
+        await File.WriteAllBytesAsync(target, Original);
+
+        string path = Path.Combine(models, name);
+        if (scenario == "linked folder")
+            Directory.CreateSymbolicLink(models, ordinary);
+        else
+        {
+            Directory.CreateDirectory(models);
+            if (scenario == "directory leaf") Directory.CreateDirectory(path);
+            else File.CreateSymbolicLink(path, scenario == "dangling leaf" ? target + ".missing" : target);
+        }
+
+        string revisionPath = Path.Combine(_root, "revision.json");
+        var revisions = new ManagedModelRevisionStore(revisionPath);
+        revisions.Save(new ManagedModelRevisionRecord
+        {
+            FileName = name,
+            RepoId = Asset.AssetId,
+            RepoRevision = new string('b', 40),
+            LocalSha256 = Convert.ToHexString(SHA256.HashData(Changed)),
+            SizeBytes = Changed.Length
+        });
+        byte[] originalReceipt = await File.ReadAllBytesAsync(revisionPath);
+        var result = await Wait(fixture.Jobs, fixture.Jobs.Start(Asset).Id);
+        Assert.Equal(0, fixture.Transport.ModelRequests);
+        Assert.Equal("failed", result.State);
+        Assert.Null(result.StagedFilePath);
+        Assert.Equal(ManagedAiUpdateState.Failed, fixture.Store.Find(Asset)!.State);
+        Assert.Equal(originalReceipt, await File.ReadAllBytesAsync(revisionPath));
+        Assert.Equal(Original, await File.ReadAllBytesAsync(target));
+    }
+
     private Fixture Create(bool blockModel = false)
     {
         Directory.CreateDirectory(_root);

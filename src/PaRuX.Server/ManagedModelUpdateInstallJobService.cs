@@ -239,14 +239,22 @@ public sealed class ManagedModelUpdateInstallJobService : IDisposable
         string destination = Path.Combine(ModelDownloadService.ModelsDirectory, stagedName);
         string partial = destination + "." + entry.Status.Id + ".partial";
 
-        if (File.Exists(destination))
+        if (HasStagedDestination(destination))
         {
+            RequireOrdinaryStagedPath(destination);
             await using FileStream existing = File.OpenRead(destination);
             string existingHash = Convert.ToHexString(await SHA256.HashDataAsync(existing, ct).ConfigureAwait(false)).ToLowerInvariant();
             if (string.Equals(existingHash, expected, StringComparison.Ordinal))
             {
                 ct.ThrowIfCancellationRequested();
-                return admission.Start(() => destination);
+                return admission.Start(() =>
+                {
+                    // A previous attempt may have moved the verified file but failed
+                    // before recording its revision. Reconcile before reporting Staged.
+                    SaveStagedRevision(update, stagedName, expected, existing.Length,
+                        File.GetLastWriteTimeUtc(existing.SafeFileHandle));
+                    return destination;
+                });
             }
             throw new InvalidDataException("A staged model file with the target name already exists but has a different SHA-256.");
         }
@@ -312,6 +320,43 @@ public sealed class ManagedModelUpdateInstallJobService : IDisposable
             throw;
         }
         FileInfo info = new(destination);
+        SaveStagedRevision(update, stagedName, expected, info.Length, info.LastWriteTimeUtc);
+        return destination;
+    }
+
+    // File.Exists hides directories, inaccessible entries and some aliases. Only
+    // an explicitly absent name may enter the existing owner-approved fresh-download path.
+    private static bool HasStagedDestination(string path)
+    {
+        try { _ = File.GetAttributes(path); return true; }
+        catch (FileNotFoundException) { return false; }
+        catch (DirectoryNotFoundException) { return false; }
+    }
+
+    private static void RequireOrdinaryStagedPath(string path)
+    {
+        // Apply only to existing-byte recovery. This is a bounded metadata
+        // observation, not a guarantee against concurrent pathname replacement.
+        string fullPath = Path.GetFullPath(path);
+        if (fullPath.StartsWith(@"\\", StringComparison.Ordinal)
+            || (OperatingSystem.IsWindows() && new DriveInfo(Path.GetPathRoot(fullPath)!).DriveType
+                is DriveType.Network or DriveType.Unknown or DriveType.NoRootDirectory))
+            throw new InvalidDataException("An existing staged model must be on an ordinary local volume.");
+
+        var ancestors = new Stack<string>();
+        for (string? directory = Path.GetDirectoryName(fullPath); directory is not null;
+            directory = Path.GetDirectoryName(directory))
+            ancestors.Push(directory);
+        while (ancestors.TryPop(out string? directory))
+            if (!GuidedMediaCheckpointIdentity.IsOrdinaryLocalDirectory(directory))
+                throw new InvalidDataException("An existing staged model must be in an ordinary local folder.");
+        if (!GuidedMediaCheckpointIdentity.IsOrdinaryLocalFile(fullPath))
+            throw new InvalidDataException("An existing staged model is not an ordinary local file.");
+    }
+
+    private void SaveStagedRevision(ManagedAiUpdateRecord update, string stagedName, string expected,
+        long sizeBytes, DateTime lastWriteTimeUtc)
+    {
         _revisions.Save(new ManagedModelRevisionRecord
         {
             FileName = stagedName,
@@ -319,10 +364,9 @@ public sealed class ManagedModelUpdateInstallJobService : IDisposable
             RepoRevision = update.SourceRevision ?? update.AvailableVersion,
             LocalSha256 = expected,
             UpstreamArtifactSha256 = expected,
-            SizeBytes = info.Length,
-            LastWriteTimeUtc = info.LastWriteTimeUtc
+            SizeBytes = sizeBytes,
+            LastWriteTimeUtc = lastWriteTimeUtc
         });
-        return destination;
     }
 
     internal static string BuildStagedFileName(string originalName, string revisionToken, string sha256)

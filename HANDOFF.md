@@ -1,3 +1,8 @@
+## 2026-12-14 - Reconcile the revision receipt before completing a staged model retry
+
+- The already approved managed update retry recovers a missing revision receipt only from an ordinary local staged file verified against the exact saved SHA-256. It writes that receipt before existing exact update completion. A persistence failure remains retryable; aliased, unavailable or mismatched entries produce no receipt, no successful result and no fallback transfer. Approval and AUTO are unchanged.
+- Compiled actual job, update store and revision logic against temporary files and inert transport: 22 passed versus 17 before the change. Real download, physical Windows file aliases, model activation and TestHost remain NOT RUN. The metadata checks are not an atomic pathname guarantee.
+
 ## 2026-12-14 - Return interrupted runtime install receipts to the waiting view
 
 - The shared runtime install wait returns the exact durable interrupted status and lets the existing view show the outcome. It neither starts another operation nor treats interruption as success; ongoing stages and explicit cancellation remain unchanged.
