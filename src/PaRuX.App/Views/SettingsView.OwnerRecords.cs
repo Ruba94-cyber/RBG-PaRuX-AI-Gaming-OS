@@ -594,13 +594,56 @@ namespace PaRuX.Views
 
         private void ShowAuditRows(IReadOnlyList<AuditEntry> entries, bool checkpointMatched = false)
         {
-            _auditList!.Children.Clear();
-            if (entries.Count == 0) _auditList.Children.Add(Line(T("Nothing recorded yet.", "Ancora nulla registrato."), 0.7));
-            foreach (AuditEntry entry in entries)
-                _auditList.Children.Add(Line(ActivityLogReviewWindow.FormatRecentTimestamp(entry.TimestampUtc, CultureInfo.CurrentCulture, UiText.IsItalian)
-                    + " · " + entry.Action + (string.IsNullOrWhiteSpace(entry.Subject) ? "" : " · " + entry.Subject)
-                    + (RoleAuditReviewText.Format(entry, checkpointMatched, UiText.IsItalian) is { } role
-                        ? " · " + role : string.Empty), 0.9));
+            if (_auditList is not { } host || _auditVisit.Current is not { } visit || !OwnsAuditVisit(visit)) return;
+            host.Children.Clear();
+
+            if (!checkpointMatched || AuditVerifiedRecentFilter.Capture(entries) is not { } projection
+                || projection.Categories.Count < 2)
+            {
+                AddRows(host, entries);
+                return;
+            }
+
+            var filter = new ComboBox
+            {
+                Header = T("Category in recent verified entries", "Categoria nelle voci recenti verificate"),
+                HorizontalAlignment = HorizontalAlignment.Stretch
+            };
+            AutomationProperties.SetAutomationId(filter, "Settings_AuditLog_Recent_Category");
+            filter.Items.Add(T("All categories", "Tutte le categorie"));
+            foreach (AuditHistoryCategory category in projection.Categories)
+                filter.Items.Add(AuditCategoryLabel(category));
+            filter.SelectedIndex = 0;
+            var count = Line(string.Empty, 0.8);
+            AutomationProperties.SetLiveSetting(count, AutomationLiveSetting.Polite);
+            var rows = new StackPanel { Spacing = 6 };
+            host.Children.Add(filter);
+            host.Children.Add(count);
+            host.Children.Add(rows);
+            void ShowSelection()
+            {
+                if (!OwnsAuditVisit(visit) || !ReferenceEquals(_auditList, host) || !host.Children.Contains(filter)
+                    || filter.SelectedIndex < 0 || filter.SelectedIndex > projection.Categories.Count) return;
+                AuditHistoryCategory? selected = filter.SelectedIndex == 0 ? null : projection.Categories[filter.SelectedIndex - 1];
+                var visible = projection.RowsFor(selected);
+                rows.Children.Clear();
+                AddRows(rows, visible);
+                count.Text = T($"Showing {visible.Count} of {projection.Count} recent verified entries.",
+                    $"Mostrate {visible.Count} di {projection.Count} voci recenti verificate.");
+            }
+            filter.SelectionChanged += (_, _) => ShowSelection();
+            ShowSelection();
+
+            void AddRows(StackPanel container, IReadOnlyList<AuditEntry> visible)
+            {
+                if (visible.Count == 0)
+                    container.Children.Add(Line(T("Nothing recorded yet.", "Ancora nulla registrato."), 0.7));
+                foreach (AuditEntry entry in visible)
+                    container.Children.Add(Line(ActivityLogReviewWindow.FormatRecentTimestamp(entry.TimestampUtc, CultureInfo.CurrentCulture, UiText.IsItalian)
+                        + " · " + entry.Action + (string.IsNullOrWhiteSpace(entry.Subject) ? "" : " · " + entry.Subject)
+                        + (RoleAuditReviewText.Format(entry, checkpointMatched, UiText.IsItalian) is { } role
+                            ? " · " + role : string.Empty), 0.9));
+            }
         }
 
         private void AddEarlierAuditControls(StackPanel section)

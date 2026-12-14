@@ -201,6 +201,40 @@ internal sealed class AuditVerifiedCategorySummary
         counts[category] = counts.GetValueOrDefault(category) + 1;
 }
 
+/// <summary>Filters the exact displayed recent window after local checkpoint verification.</summary>
+internal sealed class AuditVerifiedRecentFilter
+{
+    private readonly IReadOnlyList<AuditEntry> _rows;
+    internal int Count => _rows.Count;
+    internal IReadOnlyList<AuditHistoryCategory> Categories { get; }
+
+    private AuditVerifiedRecentFilter(AuditEntry[] rows)
+    {
+        _rows = Array.AsReadOnly(rows);
+        Categories = Array.AsReadOnly(rows.Select(row => AuditHistoryCategoryClassifier.Classify(row.Action))
+            .Distinct().OrderBy(category => category).ToArray());
+    }
+
+    internal static AuditVerifiedRecentFilter? Capture(IReadOnlyList<AuditEntry> entries)
+    {
+        if (entries.Count is 0 or > ActivityLogReviewWindow.Limit) return null;
+        var rows = new AuditEntry[entries.Count];
+        for (int i = 0; i < rows.Length; i++)
+        {
+            if (entries[i] is not { } row) return null;
+            rows[i] = new AuditEntry
+            {
+                Sequence = row.Sequence, TimestampUtc = row.TimestampUtc, Action = row.Action,
+                Subject = row.Subject, Detail = row.Detail
+            };
+        }
+        return new(rows);
+    }
+
+    internal IReadOnlyList<AuditEntry> RowsFor(AuditHistoryCategory? category) => category is { } selected
+        ? _rows.Where(row => AuditHistoryCategoryClassifier.Classify(row.Action) == selected).ToArray() : _rows;
+}
+
 /// <summary>Read-only projection of one already verified redacted page.</summary>
 internal sealed class AuditVerifiedPageFilter
 {

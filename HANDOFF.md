@@ -1,3 +1,8 @@
+## 2026-12-14 - Filter recent Corporate audit entries after checkpoint verification
+
+- Corporate Activity Log offers a local category filter only for the current checkpoint-verified recent window with more than one category. It preserves source order and distinguishes an access request from an actual saved role change. The latest-window filter has no persistence, clipboard action, extra read or impact on earlier pages and checkpoint-wide counts. Unverified recent preview remains unchanged.
+- Linux: 61/61 direct audit projection, recent snapshot, summary and owner-wiring checks. The exact extracted UI method also confirmed local filtering and rejected selection callbacks from a replaced control or retired visit with inert controls. Native WinUI, clipboard and Corporate acceptance remain NOT RUN.
+
 ## 2026-12-14 - Respect interrupted storyboard selections in manual scene generation
 
 - Individual image and clip commands from normal Chat now reuse the board/pin admission fence used by existing storyboard recovery. An exact resumable checkpoint takes precedence; the owner can explicitly Resume or Discard. Active work, changed boards and retired visits do not dispatch. Neither refusal changes the saved checkpoint or history. The ordinary no-checkpoint and post-discard routes keep the exact scene selection.
