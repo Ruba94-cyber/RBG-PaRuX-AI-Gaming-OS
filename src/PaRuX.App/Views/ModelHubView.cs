@@ -3085,36 +3085,95 @@ namespace PaRuX.Views
             {
                 if (shortlistMatchingKeys is not null)
                 {
-                    if (TryGetShortlistInventoryPeer() is not { } reviewedCore) return;
-                    bool ReviewIsCurrent() => IsCurrentComparison() && TryGetShortlistInventoryPeer() == reviewedCore;
-                    DiscoverSpeedTarget[]? chosen = await ChooseShortlistAsync(candidateKey, shortlistMatchingKeys, ReviewIsCurrent);
-                    if (chosen is null) return;
-                    DiscoverMeasuredShortlistScope? scope =
-                        DiscoverMeasuredShortlistScope.Capture(chosen, ReadMeasuredShortlistReceipt, allowWithoutJob: true);
-                    bool SelectionIsCurrent() => ReviewIsCurrent()
-                        && scope?.MatchesCurrent(ReadMeasuredShortlistReceipt) == true;
-                    if (!SelectionIsCurrent())
+                    if (GetPinnedShortlistChallenger(candidateKey) is not { } reviewedFirst) return;
+                    bool OwnsReviewCard() => IsCurrentComparison()
+                        && GetPinnedShortlistChallenger(candidateKey) == reviewedFirst;
+                    void ShowCoreRefreshNeeded()
                     {
-                        if (IsCurrentComparison())
+                        if (OwnsReviewCard())
+                            _candidateMeasuredShortlistMessages[candidateKey] = StartItalian
+                                ? "Aggiorna il Centro modelli prima di riaprire il confronto. Non è stato accettato alcun risultato."
+                                : "Refresh Model Hub before reopening the comparison. No result was accepted.";
+                    }
+                    if (TryGetShortlistInventoryPeer() is not { } reviewedCore)
+                    {
+                        ShowCoreRefreshNeeded();
+                        return;
+                    }
+
+                    bool peerRetired = false;
+                    bool InventoryMatches()
+                    {
+                        if (TryGetShortlistInventoryPeer() == reviewedCore) return !peerRetired;
+                        peerRetired = true;
+                        return false;
+                    }
+                    bool PeerMatchesAfterRead() => InventoryMatches()
+                        && PaRuXServerController.TryReadReviewedCoreIdentity() == reviewedCore;
+                    bool ReviewIsCurrent() => OwnsReviewCard() && InventoryMatches();
+                    try
+                    {
+                        DiscoverSpeedTarget[]? chosen = await ChooseShortlistAsync(candidateKey, shortlistMatchingKeys, ReviewIsCurrent);
+                        if (!OwnsReviewCard()) return;
+                        if (!InventoryMatches())
+                        {
+                            ShowCoreRefreshNeeded();
+                            return;
+                        }
+                        if (chosen is null) return; // Normal picker cancellation.
+                        DiscoverMeasuredShortlistScope? scope =
+                            DiscoverMeasuredShortlistScope.Capture(chosen, ReadMeasuredShortlistReceipt, allowWithoutJob: true);
+                        bool SelectionIsCurrent() => ReviewIsCurrent()
+                            && scope?.MatchesCurrent(ReadMeasuredShortlistReceipt) == true;
+                        void ShowSelectionChanged() =>
                             _candidateMeasuredShortlistMessages[candidateKey] = StartItalian
                                 ? "La selezione è cambiata. Riapri il confronto."
                                 : "The selection changed. Open the comparison again.";
-                        return;
+                        if (!SelectionIsCurrent())
+                        {
+                            if (OwnsReviewCard())
+                            {
+                                if (!InventoryMatches()) ShowCoreRefreshNeeded();
+                                else ShowSelectionChanged();
+                            }
+                            return;
+                        }
+
+                        var requests = chosen.Select(item => new CandidateUtilityComparisonRequest(
+                            item.CandidateKey, item.LocalFile.FileName)
+                        {
+                            ReviewedPublisherSha256 = item.Sha256,
+                            ReviewedPublisherSizeBytes = item.LocalFile.SizeBytes
+                        }).ToArray();
+                        CandidateMeasuredShortlistRead? review = await CandidateUtilityReadFence.ReadAsync(
+                            ct => ModelDownloadClient.Current.ReadMeasuredShortlistAsync(requests, reviewedCore, ct, trendingShortlist),
+                            originalScope, SelectionIsCurrent);
+                        if (!OwnsReviewCard()) return;
+                        if (!PeerMatchesAfterRead() || review?.ReasonCode == "comparison_core_changed")
+                        {
+                            ShowCoreRefreshNeeded();
+                            return;
+                        }
+                        if (!(scope is not null && SelectionIsCurrent()))
+                        {
+                            ShowSelectionChanged();
+                            return;
+                        }
+                        if (review is not null)
+                        {
+                            _candidateMeasuredShortlistScopes[candidateKey] = (scope, reviewedCore);
+                            _candidateMeasuredShortlistMessages[candidateKey] =
+                                ModelDiscoverPolicy.MeasuredShortlistText(review, requests, DateTimeOffset.UtcNow, StartItalian);
+                        }
                     }
-                    var requests = chosen.Select(item => new CandidateUtilityComparisonRequest(
-                        item.CandidateKey, item.LocalFile.FileName)
+                    catch (Exception)
                     {
-                        ReviewedPublisherSha256 = item.Sha256,
-                        ReviewedPublisherSizeBytes = item.LocalFile.SizeBytes
-                    }).ToArray();
-                    CandidateMeasuredShortlistRead? review = await CandidateUtilityReadFence.ReadAsync(
-                        ct => ModelDownloadClient.Current.ReadMeasuredShortlistAsync(requests, reviewedCore, ct, trendingShortlist),
-                        originalScope, SelectionIsCurrent);
-                    if (review is not null && scope is not null && SelectionIsCurrent())
-                    {
-                        _candidateMeasuredShortlistScopes[candidateKey] = (scope, reviewedCore);
-                        _candidateMeasuredShortlistMessages[candidateKey] =
-                            ModelDiscoverPolicy.MeasuredShortlistText(review, requests, DateTimeOffset.UtcNow, StartItalian);
+                        if (!OwnsReviewCard()) return;
+                        if (!PeerMatchesAfterRead()) ShowCoreRefreshNeeded();
+                        else
+                            _candidateMeasuredShortlistMessages[candidateKey] = StartItalian
+                                ? "Confronto non disponibile: la verifica non è disponibile. Nessun modello promosso e l'instradamento non è cambiato."
+                                : "Comparison unavailable: verification is unavailable. No model was promoted and routing did not change.";
                     }
                     return;
                 }
@@ -3223,7 +3282,7 @@ namespace PaRuX.Views
                 if (_candidateUtilityCompareInFlight.TryGetValue(candidateKey, out long currentRequestId)
                     && currentRequestId == requestId)
                     _candidateUtilityCompareInFlight.Remove(candidateKey);
-                if (shortlistVisit is null || _activeTab == ModelHubTab.Text)
+                if (shortlistVisit is null || _measuredShortlistVisit.Owns(shortlistVisit, _activeTab == ModelHubTab.Text))
                 {
                     RenderCandidates();
                     RenderCandidateUtilityPolicyStatus();

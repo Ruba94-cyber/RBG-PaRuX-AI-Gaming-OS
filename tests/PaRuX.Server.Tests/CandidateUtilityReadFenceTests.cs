@@ -105,6 +105,13 @@ public sealed class CandidateUtilityReadFenceTests
         Assert.Contains("_measuredShortlistVisit.Owns(shortlistVisit, _activeTab == ModelHubTab.Text)", view);
         Assert.Contains("originalScope, SelectionIsCurrent", view);
         Assert.Contains("scope is not null && SelectionIsCurrent()", view);
+        int read = view.IndexOf("originalScope, SelectionIsCurrent", StringComparison.Ordinal);
+        int owner = view.IndexOf("if (!OwnsReviewCard()) return;", read, StringComparison.Ordinal);
+        int peer = view.IndexOf("if (!PeerMatchesAfterRead()", owner, StringComparison.Ordinal);
+        int save = view.IndexOf("_candidateMeasuredShortlistScopes[candidateKey]", peer, StringComparison.Ordinal);
+        Assert.True(read >= 0 && read < owner && owner < peer && peer < save);
+        Assert.Contains("PaRuXServerController.TryReadReviewedCoreIdentity() == reviewedCore", view);
+        Assert.Contains("ShowCoreRefreshNeeded();", view[peer..save]);
         Assert.Contains("_candidateMeasuredShortlistMessages[candidateKey] =\n", view.Replace("\r\n", "\n"));
         Assert.Contains("if (ReadCurrentUtilityComparisonMessage(candidate.Key) is { } comparisonMessage)", view);
     }

@@ -1,3 +1,9 @@
+## 2026-12-14 - Keep measured shortlist feedback tied to current reviewed evidence
+
+- BIC-16: a still-current explicit shortlist card asks either for refresh after peer drift or reopening after selected candidates change. It publishes no comparison on that stale evidence, and a retired view does not repaint its replacement. No new runtime, model authority, background selection or promotion.
+- Compiled exact Desktop review branch and real read fence through inert ports: 13 passed versus six before the change, plus one source contract. Native WinUI, live Core/benchmarks, model inference, network and TestHost remain NOT RUN.
+- Separate Linux .NET compile-only at exact `d96f616` succeeded with zero errors and 512 warnings; no test execution or native validation.
+
 ## 2026-12-14 - Distinguish rollback acceptance from an observed configured runtime
 
 - BIC-07: rollback confirmation binds an exact installed backend/tag/toolkit or media variant. A single post-ack inventory read can confirm the configured target, not a running healthy process or causality. Unconfirmed request, acknowledged but unobserved, and secondary refresh errors remain distinct. Existing consent and request policy are unchanged.
