@@ -630,8 +630,7 @@ public sealed class RepoIndexService
         var jsSyntax = !appendDeclarationsOnly && JavaScriptDeclarationIndex.SupportsStaticRelativeImports(extension)
             ? new JavaScriptDeclarationIndex.FileSyntax(extension, lines, ct) : null;
         var declarations = syntax != null ? syntax.Select(x => (x.Name, x.Signature, x.LineNumber)).Distinct().ToList()
-            : pythonSyntax != null ? pythonSyntax.Where(row => row.Kind is "class" or "function" or "async-function")
-                .Select(row => (row.Name, PythonDeclarationSignature(row), row.Line)).Distinct().ToList()
+            : pythonSyntax != null ? ProjectPythonDeclarations(pythonSyntax, lines, maxSymbols, ct)
             : ExtractSymbols(relativePath, lines, ct, jsSyntax);
         if (declarations.Count > maxSymbols) throw new InvalidDataException("Repository staging symbol limit exceeded.");
         foreach ((string name, string signature, int lineNumber) in declarations)
@@ -677,6 +676,77 @@ public sealed class RepoIndexService
         IReadOnlyList<ContextEntityDto> entities = _graph.IsIsolatedRepoStage ? Replace() : Timed("graph-write", Replace);
         ContextEntityDto fileEntity = entities[0];
         return new IndexedFile(relativePath, fullPath, fileEntity.Id);
+    }
+
+    internal static List<(string Name, string Signature, int LineNumber)> ProjectPythonDeclarations(
+        IReadOnlyList<PythonSyntaxProtocol.Declaration> syntax, string[] lines, int maxSymbols, CancellationToken ct)
+    {
+        var declarations = syntax.Where(row => row.Kind is "class" or "function" or "async-function").ToList();
+        var original = declarations.Select(row => (row.Name, PythonDeclarationSignature(row), row.Line)).Distinct().ToList();
+        if (original.Count >= maxSymbols) return original;
+
+        // Saved symbol exact-name matching ignores case. Reject colliding qualified
+        // aliases (including ancestors), while leaving original names untouched.
+        var keys = new Dictionary<string, PythonSyntaxProtocol.Declaration?>(StringComparer.OrdinalIgnoreCase);
+        foreach (var row in declarations)
+        {
+            ct.ThrowIfCancellationRequested();
+            string key = QualifiedName(row);
+            if (!keys.TryAdd(key, row)) keys[key] = null;
+        }
+
+        foreach (var row in declarations)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (original.Count >= maxSymbols) break;
+            if (row.Scope.Length == 0 || row.Kind == "class") continue;
+
+            string key = QualifiedName(row);
+            if (key.Length > 240 || !ReferenceEquals(keys[key], row) || !PhysicalDeclaration(row, lines)) continue;
+
+            bool exactOwners = true;
+            var inner = row;
+            while (inner.Scope.Length != 0)
+            {
+                if (!keys.TryGetValue(inner.Scope, out var owner) || owner is not { Kind: "class" }
+                    || QualifiedName(owner) != inner.Scope || owner.Line >= inner.Line || owner.EndLine < inner.EndLine
+                    || !PhysicalDeclaration(owner, lines))
+                {
+                    exactOwners = false;
+                    break;
+                }
+                inner = owner;
+            }
+
+            if (exactOwners) original.Add((key, PythonDeclarationSignature(row), row.Line));
+        }
+        return original;
+
+        static string QualifiedName(PythonSyntaxProtocol.Declaration row) =>
+            row.Scope.Length == 0 ? row.Name : row.Scope + "." + row.Name;
+    }
+
+    // Only attest a straightforward physical name on the AST's reported line.
+    // Unicode-normalized and continued names keep their original projections.
+    private static bool PhysicalDeclaration(PythonSyntaxProtocol.Declaration row, string[] lines)
+    {
+        if (row.Line <= 0 || row.Line > lines.Length || row.EndLine < row.Line || row.EndLine > lines.Length
+            || row.Name.Length == 0 || !(char.IsAsciiLetter(row.Name[0]) || row.Name[0] == '_')
+            || row.Name.Any(ch => !char.IsAsciiLetterOrDigit(ch) && ch != '_')) return false;
+        ReadOnlySpan<char> line = lines[row.Line - 1].AsSpan().TrimStart(" \t");
+        if (row.Kind == "async-function" && !TakeKeyword(ref line, "async")) return false;
+        if (!TakeKeyword(ref line, row.Kind == "class" ? "class" : "def")) return false;
+        if (!line.StartsWith(row.Name, StringComparison.Ordinal)) return false;
+        line = line[row.Name.Length..].TrimStart(" \t");
+        return !line.IsEmpty && (line[0] is '(' or '[' || (row.Kind == "class" && line[0] == ':'));
+
+        static bool TakeKeyword(ref ReadOnlySpan<char> line, string keyword)
+        {
+            if (!line.StartsWith(keyword, StringComparison.Ordinal) || line.Length == keyword.Length
+                || line[keyword.Length] is not (' ' or '\t')) return false;
+            line = line[keyword.Length..].TrimStart(" \t");
+            return true;
+        }
     }
 
     private static string PythonDeclarationSignature(PythonSyntaxProtocol.Declaration row)
