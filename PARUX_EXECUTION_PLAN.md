@@ -30,6 +30,9 @@ is never DONE. GitHub Actions remains disabled: validation is local (`tools\vali
   admission and exact session ownership. Namespace capabilities defeated a separate permission-denial fixture.
   A rerun needs both verified network isolation and a real denied directory before it starts. The earlier guard
   reported an external telemetry attempt; do not rerun without verified no-egress isolation.
+- **Focused managed regression:** exact `834c899` had 484 passes and five stale external-provider stream fixtures.
+  This source-only correction restores the ordered finish/usage fixture and retains refusal checks for malformed
+  and late output. The matched loopback cohort passes; rerun the official expanded filter before native acceptance.
 
 - **Reference PC:** Windows 11 Home, RTX 5080 16 GB (USB4 eGPU) + Radeon 780M, 26 GB RAM, Stadia pad, Playnite.
   No Hyper-V/Sandbox, no Android phone or emulator attached.

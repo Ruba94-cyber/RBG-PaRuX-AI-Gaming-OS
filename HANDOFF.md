@@ -1,3 +1,8 @@
+## 2026-12-14 - Align external Chat regression fixtures with terminal ordering
+
+- Test only: a valid visible finish precedes usage. Positive fixtures now exercise that order, while malformed, duplicate or late output still preserves wanted text and cannot certify counts. A new negative verifies that even an empty choice after terminal usage invalidates accounting. Production routing and provider behavior are untouched.
+- Official expanded Linux targeted run at `834c899`: 484 passed and five old provider fixtures failed. Recompiled production provider, parser and actual test body over synthetic loopback: 232 passed with the correction; the old fixture set passed 226 of 231 with those same five failures. The full official filter and native provider acceptance remain open for this revision.
+
 ## 2026-12-14 - Do not substitute Chat video start images
 
 - Standard Chat video generation and retry refuse missing, ambiguous or retired explicit attachments. They read one bounded local file, then recheck the same conversation, request and attachment before submission. No sibling image or implicit text-only fallback. Existing character, generated-chain and genuinely text-only routes keep their rules; historical attachments without a digest do not prove unchanged bytes after restart.

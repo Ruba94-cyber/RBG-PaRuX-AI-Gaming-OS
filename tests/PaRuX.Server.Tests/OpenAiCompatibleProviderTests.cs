@@ -541,12 +541,13 @@ public sealed class OpenAiCompatibleProviderTests : IDisposable
         return (Encoding.UTF8.GetString(buffer.ToArray()), result, body, auth);
     }
 
+    private const string FinishFrame = """data: {"choices":[{"index":0,"finish_reason":"stop"}]}""";
     private const string UsageFrame = """data: {"choices":[],"usage":{"prompt_tokens":24,"completion_tokens":3,"total_tokens":27,"provider_debug":"unused"}}""";
 
     [Fact]
     public async Task Provider_usage_is_forwarded_as_numeric_fields_only_before_completion()
     {
-        var run = await RunChat(ctx => Sse(ctx, Chunk("content", "Answer"), UsageFrame, "data: [DONE]"));
+        var run = await RunChat(ctx => Sse(ctx, Chunk("content", "Answer"), FinishFrame, UsageFrame, "data: [DONE]"));
         Assert.True(run.Result.Completed);
         int usage = run.Sse.IndexOf("\"prompt_tokens\":24", StringComparison.Ordinal);
         Assert.True(usage >= 0);
@@ -597,7 +598,7 @@ public sealed class OpenAiCompatibleProviderTests : IDisposable
     [InlineData("""data: {"choices":[],"usage":{"prompt_tokens":24,"completion_tokens":-1,"total_tokens":23}}""")]
     public async Task Malformed_report_is_not_forwarded_and_does_not_spoil_chat(string badUsage)
     {
-        var run = await RunChat(ctx => Sse(ctx, Chunk("content", "Answer"), badUsage, "data: [DONE]"));
+        var run = await RunChat(ctx => Sse(ctx, Chunk("content", "Answer"), FinishFrame, badUsage, "data: [DONE]"));
         Assert.True(run.Result.Completed);
         Assert.Contains("Answer", run.Sse);
         Assert.DoesNotContain("prompt_tokens", run.Sse);
@@ -609,7 +610,7 @@ public sealed class OpenAiCompatibleProviderTests : IDisposable
     public async Task Incomplete_or_ambiguous_usage_never_reaches_the_client(bool completeWithDuplicate)
     {
         var run = await RunChat(ctx => completeWithDuplicate
-            ? Sse(ctx, Chunk("content", "Answer"), UsageFrame, UsageFrame, "data: [DONE]")
+            ? Sse(ctx, Chunk("content", "Answer"), FinishFrame, UsageFrame, UsageFrame, "data: [DONE]")
             : Sse(ctx, Chunk("content", "Answer"), UsageFrame));
         Assert.Equal(completeWithDuplicate, run.Result.Completed);
         Assert.DoesNotContain("prompt_tokens", run.Sse);
@@ -624,10 +625,9 @@ public sealed class OpenAiCompatibleProviderTests : IDisposable
         bool badFrameFirst, bool notAnObject)
     {
         string invalid = notAnObject ? "data: []" : "data: {";
-        var run = await RunChat(ctx => Sse(ctx, Chunk("content", "Answer"),
+        var run = await RunChat(ctx => Sse(ctx, Chunk("content", "Answer"), FinishFrame,
             badFrameFirst ? invalid : UsageFrame,
-            badFrameFirst ? UsageFrame : invalid,
-            """data: {"choices":[{"finish_reason":"stop"}]}""", "data: [DONE]"));
+            badFrameFirst ? UsageFrame : invalid, "data: [DONE]"));
 
         Assert.True(run.Result.Completed);
         Assert.Contains("Answer", run.Sse);
@@ -642,8 +642,7 @@ public sealed class OpenAiCompatibleProviderTests : IDisposable
     {
         string usage = UsageFrame.Replace(
             "\"choices\":[],", "\"model\":" + model + ",\"choices\":[],", StringComparison.Ordinal);
-        var run = await RunChat(ctx => Sse(ctx, Chunk("content", "Answer"), usage,
-            """data: {"choices":[{"finish_reason":"stop"}]}"""));
+        var run = await RunChat(ctx => Sse(ctx, Chunk("content", "Answer"), FinishFrame, usage));
 
         Assert.True(run.Result.Completed);
         Assert.Contains("Answer", run.Sse);
@@ -661,8 +660,8 @@ public sealed class OpenAiCompatibleProviderTests : IDisposable
     {
         const string finish = """data: {"choices":[{"finish_reason":"stop"}]}""";
         var run = await RunChat(ctx => done
-            ? Sse(ctx, Chunk("content", "Answer"), UsageFrame, Chunk(field, "Late"), finish, "data: [DONE]")
-            : Sse(ctx, Chunk("content", "Answer"), UsageFrame, Chunk(field, "Late"), finish));
+            ? Sse(ctx, Chunk("content", "Answer"), finish, UsageFrame, Chunk(field, "Late"), "data: [DONE]")
+            : Sse(ctx, Chunk("content", "Answer"), finish, UsageFrame, Chunk(field, "Late")));
 
         Assert.True(run.Result.Completed);
         Assert.Contains("Answer", run.Sse);
@@ -671,15 +670,27 @@ public sealed class OpenAiCompatibleProviderTests : IDisposable
     }
 
     [Fact]
-    public async Task Empty_deltas_and_metadata_after_usage_do_not_invalidate_counts()
+    public async Task Empty_deltas_before_finish_and_metadata_after_usage_do_not_invalidate_counts()
     {
-        var run = await RunChat(ctx => Sse(ctx, Chunk("content", "Answer"), UsageFrame,
+        var run = await RunChat(ctx => Sse(ctx, Chunk("content", "Answer"),
             Chunk("content", ""), Chunk("reasoning_content", ""),
-            """data: {"choices":[{"delta":{"role":"assistant"},"finish_reason":"stop"}]}"""));
+            """data: {"choices":[{"delta":{"role":"assistant"},"finish_reason":"stop"}]}""",
+            UsageFrame, """data: {"choices":[],"object":"chat.completion.chunk"}"""));
 
         Assert.True(run.Result.Completed);
         Assert.Contains("Answer", run.Sse);
         Assert.Contains("\"prompt_tokens\":24", run.Sse);
+    }
+
+    [Fact]
+    public async Task An_empty_choice_after_terminal_usage_withholds_counts()
+    {
+        var run = await RunChat(ctx => Sse(ctx, Chunk("content", "Answer"), FinishFrame,
+            UsageFrame, Chunk("content", ""), "data: [DONE]"));
+
+        Assert.True(run.Result.Completed);
+        Assert.Contains("Answer", run.Sse);
+        Assert.DoesNotContain("prompt_tokens", run.Sse);
     }
 
     [Fact]
@@ -707,14 +718,14 @@ public sealed class OpenAiCompatibleProviderTests : IDisposable
     }
 
     [Fact]
-    public async Task Non_object_choices_and_deltas_do_not_interrupt_valid_text_or_accounting()
+    public async Task Non_object_choices_and_deltas_do_not_interrupt_valid_text_but_withhold_exact_usage()
     {
         var run = await RunChat(ctx => Sse(ctx, """data: {"choices":[false]}""",
             """data: {"choices":[{"delta":"placeholder"}]}""",
-            Chunk("content", "Answer"), UsageFrame, "data: [DONE]"));
+            Chunk("content", "Answer"), FinishFrame, UsageFrame, "data: [DONE]"));
         Assert.True(run.Result.Completed);
         Assert.Contains("Answer", run.Sse);
-        Assert.Contains("\"prompt_tokens\":24", run.Sse);
+        Assert.DoesNotContain("prompt_tokens", run.Sse);
     }
 
     [Theory]
@@ -724,8 +735,8 @@ public sealed class OpenAiCompatibleProviderTests : IDisposable
     [InlineData("\"stop\"", true)]
     public async Task Clean_eof_needs_a_string_finish_reason_to_report_usage(string reason, bool completed)
     {
-        var run = await RunChat(ctx => Sse(ctx, Chunk("content", "Answer"), UsageFrame,
-            """data: {"choices":[{"finish_reason":""" + reason + "}]}"));
+        var run = await RunChat(ctx => Sse(ctx, Chunk("content", "Answer"),
+            """data: {"choices":[{"finish_reason":""" + reason + "}]}", UsageFrame));
         Assert.Equal(completed, run.Result.Completed);
         Assert.Equal(completed, run.Sse.Contains("prompt_tokens", StringComparison.Ordinal));
     }
