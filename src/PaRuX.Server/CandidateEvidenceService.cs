@@ -1330,11 +1330,28 @@ internal sealed partial class CandidateEvidenceService
         ArgumentNullException.ThrowIfNull(evidence);
         evidence.RecordedUtc = _utcNow();
         CandidateEvidenceStore.Validate(evidence);
-        if (!await IsStillCurrentAsync(evidence.Identity, cancellationToken).ConfigureAwait(false)) return false;
+        using CandidateEvidenceIdentityReadLease? measured = await TryCaptureSnapshotReadLeaseAsync(
+            evidence.Identity.CandidateKey, evidence.Identity.ManagedFileName, cancellationToken).ConfigureAwait(false);
+        if (measured is null || !SameIdentity(evidence.Identity, measured.Identity)) return false;
         cancellationToken.ThrowIfCancellationRequested();
         if (abortBeforeCommit?.Invoke() == true) return false;
-        cancellationToken.ThrowIfCancellationRequested();
-        return _ledger.TryAddQuality(evidence);
+
+        // Follow the performance writer's lock order and keep the checked file
+        // lease until the temporary ledger is accepted for atomic publication.
+        lock (CandidateEvidenceMetadataGate.SyncRoot)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return _ledger.TryAddQuality(evidence, () =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!IsManagedFilePathCurrent(measured.Identity.ManagedFileName, measured.Identity.SizeBytes)
+                    || !IsProvenanceSnapshotCurrent(measured.Identity))
+                    return false;
+                if (abortBeforeCommit?.Invoke() == true) return false;
+                cancellationToken.ThrowIfCancellationRequested();
+                return true;
+            });
+        }
     }
 
     internal async Task<bool> TryCommitPerformanceAsync(CandidatePerformanceEvidence evidence, CancellationToken cancellationToken,
@@ -1436,13 +1453,6 @@ internal sealed partial class CandidateEvidenceService
         {
             return CandidateEligibilityOutcome.Ineligible;
         }
-    }
-
-    private async Task<bool> IsStillCurrentAsync(CandidateEvidenceIdentity identity, CancellationToken cancellationToken)
-    {
-        CandidateEvidenceIdentity? current = await TryCaptureSnapshotAsync(identity.CandidateKey,
-            identity.ManagedFileName, cancellationToken).ConfigureAwait(false);
-        return current is not null && SameIdentity(identity, current);
     }
 
     private async Task<string?> TryHashManagedFileAsync(string fileName, long expectedSize, CancellationToken cancellationToken)

@@ -46,7 +46,7 @@ internal sealed class CandidateEvidenceStore
 
     internal void AddQuality(CandidateQualityEvidence evidence) => TryAddQuality(evidence);
 
-    internal bool TryAddQuality(CandidateQualityEvidence evidence)
+    internal bool TryAddQuality(CandidateQualityEvidence evidence, Func<bool>? publish = null)
     {
         Validate(evidence);
         lock (Gate)
@@ -55,7 +55,7 @@ internal sealed class CandidateEvidenceStore
             ledger.Quality.Insert(0, evidence);
             ledger.Quality = ledger.Quality.OrderByDescending(item => item.RecordedUtc)
                 .Take(MaximumRecordsPerKind).ToList();
-            return ledger.Quality.Any(item => ReferenceEquals(item, evidence)) && SaveCore(ledger);
+            return ledger.Quality.Any(item => ReferenceEquals(item, evidence)) && SaveCore(ledger, publish);
         }
     }
 

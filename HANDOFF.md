@@ -1,3 +1,8 @@
+## 2026-12-14 - Candidate quality evidence is fenced at atomic ledger publication
+
+- The quality writer retains the checked model read lease and rechecks the same model provenance, cancellation and Gaming Mode after preparing the temporary ledger and before replacement. The evidence schema, retention bounds and recommendation authority are unchanged. Recording every late interrupted invocation and renewing a truncated cohort remain open.
+- Linux: the two new contention cases both reproduced publication on the unpatched source and passed with the correction. The actual managed regression with this patch passed 2,336/2,336 across 88 selected compiled classes with zero build errors. The exact already published b1a9f8b check was 2,328/2,328 in 87 selected classes. Native Windows, real inference and the release/coverage gates are NOT RUN by these checks.
+
 ## 2026-12-14 - Directly hidden Word runs stay out of standalone retrieval
 
 - Standalone DOCX/DOCM structured extraction and DOCX classic retrieval omit text with direct hidden-run formatting, while an explicit false or a retired run-property revision does not hide the current text. Both current index formats withhold older projections until a successful rescan. This is the [direct Word run rule](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.vanish?view=openxml-3.0.1), not inherited-style or full native document rendering.
