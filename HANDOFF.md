@@ -1,3 +1,8 @@
+## 2026-12-14 - Bind Android attachment selection to the exact ordinary Chat visit
+
+- The ordinary Chat picker captures one composer/navigation and privacy visit plus its exact current paired client, if present. A stale result is refused before reading its URI and checked again after the read. The pending image cannot be reused by an old Send or media review after navigation, a private visit or a pairing change. Ordinary offline selection, text, voice and transport are unchanged.
+- Actual compiled callback/VM admission projections and Kotlin visit state with inert resolver/pairing ports: 19 passed, including 14 comparable versus four before the change. Changed UI/VM syntax and one linked profile wiring check passed. Native Android URI access, paired device and restart were not exercised.
+
 ## 2026-12-14 - Show private draft checkpoint progress only to the workflow owner
 
 - PRX-AUTO: the exact active or parked owner view identifies a durable non-printable text draft, including a social draft, as saved but not yet available. Pending text is not returned or published. The phone projection, even for an existing share grant, continues to hide this checkpoint. Stop, completed and mismatched runs cannot advertise pending text. No dispatch or authority change.

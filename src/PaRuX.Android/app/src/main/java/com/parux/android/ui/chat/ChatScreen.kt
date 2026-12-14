@@ -90,12 +90,17 @@ fun ChatScreen(viewModel: ChatViewModel) {
     val savedComposer = rememberSaveable { mutableStateOf("") }
     val privateComposer = remember(composerChatId, composerIncognito) { mutableStateOf("") }
     var composerText by (if (composerIncognito) privateComposer else savedComposer)
-    var pendingImage by remember(composerChatId, composerIncognito) { mutableStateOf<PendingImage?>(null) }
-    var attachmentError by remember(composerChatId, composerIncognito) { mutableStateOf<String?>(null) }
-    var attachmentOwner by remember { mutableStateOf<String?>(null) }
+    val attachmentPicker = remember(viewModel) { ChatAttachmentPickerVisit() }
+    DisposableEffect(attachmentPicker) { onDispose(attachmentPicker::retire) }
+    var pendingImage by remember(state.sharedRoutingVisit, state.attachmentComposerVisit, localCore) {
+        mutableStateOf<ScopedPendingChatImage?>(null)
+    }
+    var attachmentError by remember(state.sharedRoutingVisit, state.attachmentComposerVisit, localCore) {
+        mutableStateOf<String?>(null)
+    }
     // A changed chat/privacy mode or paired PC invalidates the media dialog.
     // The ordinary composer remains untouched even if submission is uncertain.
-    var showMediaDialog by remember(state.current.id, state.incognito, localCore) { mutableStateOf(false) }
+    var showMediaDialog by remember(state.current.id, state.incognito, state.attachmentComposerVisit, localCore) { mutableStateOf(false) }
     val context = LocalContext.current
     val listState = rememberLazyListState()
     val visibleReceipt = state.mediaReceipt?.takeIf {
@@ -134,15 +139,14 @@ fun ChatScreen(viewModel: ChatViewModel) {
     }
 
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
-        val owner = attachmentOwner
-        attachmentOwner = null
-        val current = viewModel.state.value
-        if (uri != null && !current.incognito && owner == current.current.id && owner == composerChatId) {
-            val image = uriToPendingImage(context.contentResolver, uri)
+        val result = attachmentPicker.consume(viewModel::ownsAttachmentPickerScope,
+            uri?.let { selected -> { uriToPendingImage(context.contentResolver, selected) } })
+        if (result != null) {
+            val image = result.value
             if (image == null) {
                 attachmentError = context.getString(R.string.chat_attach_failed)
             } else {
-                pendingImage = image
+                pendingImage = ScopedPendingChatImage(image, result.scope)
                 attachmentError = null
             }
         }
@@ -266,7 +270,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
 
             pendingImage?.let { image ->
                 Row(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.chat_attached, image.fileName), style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
+                    Text(stringResource(R.string.chat_attached, image.value.fileName), style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
                     TextButton(onClick = { pendingImage = null }) { Text(stringResource(R.string.common_remove)) }
                 }
             }
@@ -325,15 +329,30 @@ fun ChatScreen(viewModel: ChatViewModel) {
                 voicePhase = state.voicePhase,
                 onVoiceClick = ::toggleVoice,
                 onAttachClick = {
-                    attachmentOwner = composerChatId
-                    imagePicker.launch("image/*")
+                    val scope = viewModel.captureAttachmentPickerScope(attachmentPicker, state, localCore)
+                    if (scope != null && attachmentPicker.start(scope)) {
+                        try {
+                            imagePicker.launch("image/*")
+                        } catch (_: android.content.ActivityNotFoundException) {
+                            attachmentPicker.discard(scope)
+                            if (viewModel.ownsAttachmentPickerScope(scope))
+                                attachmentError = context.getString(R.string.chat_attach_failed)
+                        } catch (_: IllegalStateException) {
+                            attachmentPicker.discard(scope)
+                            if (viewModel.ownsAttachmentPickerScope(scope))
+                                attachmentError = context.getString(R.string.chat_attach_failed)
+                        }
+                    }
                 },
                 onSend = {
                     val toSend = composerText
                     val image = pendingImage
                     val (skillId, stripped) = if (composerIncognito) null to toSend else viewModel.parseSlashCommand(toSend.trimStart())
-                    val accepted = viewModel.sendMessage(if (skillId != null) stripped else toSend, image, skillId,
-                        expectedChatId = composerChatId, expectedIncognito = composerIncognito)
+                    val text = if (skillId != null) stripped else toSend
+                    val accepted = if (image == null)
+                        viewModel.sendMessage(text, oneShotSkillId = skillId,
+                            expectedChatId = composerChatId, expectedIncognito = composerIncognito)
+                    else viewModel.sendPickedAttachmentMessage(text, image, skillId)
                     if (accepted) {
                         composerText = ""
                         pendingImage = null
@@ -348,18 +367,23 @@ fun ChatScreen(viewModel: ChatViewModel) {
     if (showMediaDialog && !state.incognito) {
         val expectedConnection = localCore
         val expectedConversation = state.current.id
+        val openingImage = remember(state.attachmentComposerVisit, expectedConnection) {
+            pendingImage?.takeIf { viewModel.ownsAttachmentPickerScope(it.scope) }
+        }
         CreateJobDialog(
             onDismiss = { if (!state.mediaSubmitting) showMediaDialog = false },
             onCreate = { type, prompt, sourceImage, options ->
-                viewModel.submitMedia(type, prompt, sourceImage, options,
-                    expectedConnection, expectedConversation, onAccepted = { showMediaDialog = false })
+                if (openingImage == null || viewModel.ownsAttachmentPickerScope(openingImage.scope)) {
+                    viewModel.submitMedia(type, prompt, sourceImage, options,
+                        expectedConnection, expectedConversation, onAccepted = { showMediaDialog = false })
+                }
             },
             isSubmitting = state.mediaSubmitting,
             submissionError = state.mediaError,
             connectionKey = expectedConnection,
             loadModels = viewModel::listMediaModels,
             initialPrompt = composerText,
-            initialImageBase64 = pendingImage?.base64Data,
+            initialImageBase64 = openingImage?.value?.base64Data,
             submissionHint = stringResource(R.string.chat_media_separate_job)
         )
     }

@@ -47,6 +47,9 @@ data class ChatUiState(
     val incognito: Boolean = false,
     // Null while private; a new marker on return retires callbacks from the earlier ordinary visit.
     internal val sharedRoutingVisit: Any? = if (incognito) null else Any(),
+    // Ordinary history navigation does not rotate sharedRoutingVisit. The attachment picker
+    // also needs one exact composer visit, independent of title and streamed message updates.
+    internal val attachmentComposerVisit: Any = Any(),
     val isLoadingList: Boolean = false,
     val isMutatingHistory: Boolean = false,
     // Keep a previous confirmed Gaming-on gate until the new Core explicitly reports off.
@@ -155,7 +158,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                     conversationDeviceToken = token
                     historyOpenJob?.cancel()
                     stopGeneration()
-                    _state.value = _state.value.copy(current = UiConversation(), isStreaming = false,
+                    _state.value = _state.value.copy(current = UiConversation(), attachmentComposerVisit = Any(), isStreaming = false,
                         errorMessage = null, conversations = emptyList())
                 }
                 refreshConversationList()
@@ -419,7 +422,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         historyOpenJob?.cancel()
         mediaHistoryJob?.cancel()
         if (_state.value.voiceModeEnabled) stopVoiceMode()
-        _state.value = _state.value.copy(current = UiConversation(),
+        _state.value = _state.value.copy(current = UiConversation(), attachmentComposerVisit = Any(),
             mediaHistoryRetry = null, mediaHistoryRetryPending = false)
     }
 
@@ -431,7 +434,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         mediaHistoryJob?.cancel()
         _state.value = _state.value.copy(incognito = enabled, sharedRoutingVisit = if (enabled) null else Any(),
             modelRoutingClient = null,
-            current = UiConversation(), errorMessage = null,
+            current = UiConversation(), attachmentComposerVisit = Any(), errorMessage = null,
             voiceLastTranscript = null, mediaHistoryRetry = null, mediaHistoryRetryPending = false)
         refreshConversationList()
     }
@@ -554,7 +557,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 if (canApply()) {
                     val opened = parsed.toUi()
                     val priorReceipt = _state.value.mediaReceipt
-                    _state.value = _state.value.copy(current = opened, mediaError = null,
+                    _state.value = _state.value.copy(current = opened, attachmentComposerVisit = Any(), mediaError = null,
                         mediaHistoryRetry = null, mediaHistoryRetryPending = false)
                     restoreMediaHistory(id, client) {
                         val state = _state.value
@@ -697,6 +700,26 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
      * composer must retain the draft if there is no connected Core, Gaming
      * has suspended AI, or another answer is already streaming.
      */
+    internal fun captureAttachmentPickerScope(
+        picker: ChatAttachmentPickerVisit, expectedState: ChatUiState, expectedClient: PaRuXHttpClient.AuthenticatedClient?,
+    ): ChatAttachmentPickerScope? {
+        val state = _state.value
+        val client = container.client.value
+        if (state.attachmentComposerVisit !== expectedState.attachmentComposerVisit ||
+            state.sharedRoutingVisit !== expectedState.sharedRoutingVisit || state.current.id != expectedState.current.id ||
+            client !== expectedClient) return null
+        return ChatAttachmentPickerScope.capture(picker, state, client, client != null && container.ownsCurrentClient(client))
+    }
+
+    internal fun ownsAttachmentPickerScope(scope: ChatAttachmentPickerScope): Boolean {
+        val client = container.client.value
+        return scope.matches(_state.value, client, client != null && container.ownsCurrentClient(client))
+    }
+
+    internal fun sendPickedAttachmentMessage(text: String, image: ScopedPendingChatImage, oneShotSkillId: String?): Boolean =
+        enqueueChatTurn(text, image.value, oneShotSkillId, expectedChatId = null, expectedIncognito = false,
+            pickedAttachment = image.scope)
+
     fun sendMessage(
         text: String,
         image: PendingImage? = null,
@@ -712,9 +735,11 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         expectedChatId: String?,
         expectedIncognito: Boolean?,
         regeneration: ChatRegenerateScope? = null,
+        pickedAttachment: ChatAttachmentPickerScope? = null,
     ): Boolean {
         if (text.isBlank() && image == null) return false
         val admitted = _state.value
+        if (pickedAttachment != null && !ownsAttachmentPickerScope(pickedAttachment)) return false
         if (expectedChatId != null && expectedChatId != admitted.current.id
             || expectedIncognito != null && expectedIncognito != admitted.incognito) return false
         if (admitted.isStreaming || admitted.mediaSubmitting || admitted.isMutatingHistory
@@ -734,10 +759,11 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         chatJob = viewModelScope.launch {
             val current = _state.value
             if (current.current.id != admitted.current.id || current.incognito != admitted.incognito) return@launch
+            if (pickedAttachment != null && !ownsAttachmentPickerScope(pickedAttachment)) return@launch
             if (regeneration != null && regeneration.currentPrompt(current, currentPairedRoutingClient()) == null)
                 return@launch
             runChatTurn(text, image, oneShotSkillId,
-                expectedClient = if (admitted.incognito || regeneration != null) client else null,
+                expectedClient = if (admitted.incognito || regeneration != null || pickedAttachment != null) client else null,
                 regeneration = regeneration)
         }
         return true

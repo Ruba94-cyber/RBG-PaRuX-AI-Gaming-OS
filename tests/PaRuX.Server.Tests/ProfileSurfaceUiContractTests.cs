@@ -190,8 +190,8 @@ public sealed class ProfileSurfaceUiContractTests
         Assert.Contains("refine search", copy, StringComparison.Ordinal);
         Assert.Contains("preference.manualModelFileName.takeIf", screen, StringComparison.Ordinal);
         Assert.Contains("ByteArrayOutputStream()", screen, StringComparison.Ordinal);
-        string draft = MethodSlice(screen, "val accepted = viewModel.sendMessage(", "onStop = viewModel::stopGeneration");
-        Assert.Matches(@"expectedChatId = composerChatId,\s*expectedIncognito = composerIncognito\)\s*if \(accepted\) \{\s*composerText = """"\s*pendingImage = null\s*attachmentError = null\s*\}\s*\},\s*$", draft);
+        string draft = MethodSlice(screen, "val accepted = if (image == null)", "onStop = viewModel::stopGeneration");
+        Assert.Matches(@"expectedChatId = composerChatId,\s*expectedIncognito = composerIncognito\)\s*else viewModel\.sendPickedAttachmentMessage\(text, image, skillId\)\s*if \(accepted\) \{\s*composerText = """"\s*pendingImage = null\s*attachmentError = null\s*\}\s*\},\s*$", draft);
         string send = MethodSlice(model, "fun sendMessage(", "private fun enqueueChatTurn(");
         AssertOrdered(send, "expectedChatId: String? = null", "expectedIncognito: Boolean? = null",
             "): Boolean = enqueueChatTurn(text, image, oneShotSkillId, expectedChatId, expectedIncognito)");
@@ -204,8 +204,13 @@ public sealed class ProfileSurfaceUiContractTests
             "chatJob = viewModelScope.launch",
             "if (current.current.id != admitted.current.id || current.incognito != admitted.incognito) return@launch",
             "runChatTurn(text, image, oneShotSkillId,",
-            "expectedClient = if (admitted.incognito || regeneration != null) client else null,",
+            "expectedClient = if (admitted.incognito || regeneration != null || pickedAttachment != null) client else null,",
             "regeneration = regeneration)", "return true");
+        string picker = MethodSlice(screen, "val imagePicker = rememberLauncherForActivityResult", "val microphonePermission");
+        AssertOrdered(picker, "attachmentPicker.consume(viewModel::ownsAttachmentPickerScope", "uriToPendingImage(",
+            "pendingImage = ScopedPendingChatImage(image, result.scope)");
+        Assert.Contains("if (pickedAttachment != null && !ownsAttachmentPickerScope(pickedAttachment)) return@launch", admit, StringComparison.Ordinal);
+        Assert.Contains("current = opened, attachmentComposerVisit = Any()", model, StringComparison.Ordinal);
 
         string turn = MethodSlice(model, "private suspend fun runChatTurn(", "events.collect { event ->");
         AssertOrdered(turn, "if (expectedClient != null && client !== expectedClient) return null",
