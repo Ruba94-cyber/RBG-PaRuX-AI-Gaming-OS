@@ -13,7 +13,7 @@ public sealed class CandidateTrendingShortlistTests
     {
         Key = Key, RepoId = "fixture/standard-model", Revision = new string('b', 40),
         RepoFilePath = "candidate.gguf", DeclaredSha256 = new string('c', 64), DeclaredSizeBytes = 1024,
-        DeclaredLicense = "MIT", LastSeenUtc = Now, DiscoveryCohorts = ["trending"]
+        DeclaredLicense = "MIT", LastSeenUtc = Now, DiscoveryCohorts = ["trending"], PublicUngatedVerified = true
     };
 
     private static ModelDiscoveryCatalog Catalogue(ModelDiscoveryCandidate row) =>
@@ -30,6 +30,20 @@ public sealed class CandidateTrendingShortlistTests
         Assert.False(witness.SameAs(CandidateTrendingShortlist.Capture(catalog, [Pick], Now)));
         Assert.Null(CandidateTrendingShortlist.Capture(catalog, [Pick with { ManagedFileName = "other.gguf" }], Now));
         Assert.Null(CandidateTrendingShortlist.Capture(catalog, [Pick], Now.AddHours(25)));
+    }
+
+    [Fact]
+    public void Losing_verified_public_access_retires_the_same_publisher_pin()
+    {
+        var row = Row();
+        var catalogue = Catalogue(row);
+        var witness = Assert.IsType<CandidateTrendingShortlist>(
+            CandidateTrendingShortlist.Capture(catalogue, [Pick], Now));
+        // A corrected observation can keep the same timestamp and exact file.
+        // Lost access evidence still retires this public cohort review.
+        row.PublicUngatedVerified = false;
+        Assert.False(witness.SameAs(CandidateTrendingShortlist.Capture(catalogue, [Pick], Now)));
+        Assert.Same(row, Assert.Single(catalogue.Candidates));
     }
 
     [Theory]
@@ -84,6 +98,7 @@ public sealed class CandidateTrendingShortlistTests
     [InlineData("no-trending")]
     [InlineData("unfiltered")]
     [InlineData("unknown-licence")]
+    [InlineData("unverified-access")]
     [InlineData("duplicate")]
     public void Stale_ambiguous_or_nonstandard_rows_never_attest_the_trending_shortlist(string kind)
     {
@@ -96,6 +111,7 @@ public sealed class CandidateTrendingShortlistTests
             case "no-trending": row.DiscoveryCohorts = ["popular"]; break;
             case "unfiltered": row.DeclaredTags = ["abliterated"]; break;
             case "unknown-licence": row.DeclaredLicense = null; break;
+            case "unverified-access": row.PublicUngatedVerified = false; break;
             case "duplicate": catalog.Candidates.Add(Row()); break;
         }
 

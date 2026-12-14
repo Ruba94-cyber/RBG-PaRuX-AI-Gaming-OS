@@ -1,3 +1,8 @@
+## 2026-12-14 - Require public access proof for the Trending comparison
+
+- BIC-16: a public Trending comparison needs positive public/ungated publisher evidence. Losing that evidence retires a reviewed witness even if file, timestamp and pin are unchanged. Browse/history, installed/local comparisons, ranking and AUTO are not changed.
+- Exact compiled witness and real local discovery store fixtures: 26 passed versus 24 of 26 on the exact baseline. No publisher request, transfer, benchmark or Windows run.
+
 ## 2026-12-14 - Stop controller batches when the launcher loses input ownership
 
 - Playnite Console: verify exact launcher timer, WinUI arbitration and Gaming before each raw or XInput edge. Once an earlier edge changes that ownership, remaining edges and subsequent slot polling from the same visit stop. Stable input ordering, routing precedence and launch triggers are unchanged.
