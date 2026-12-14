@@ -103,16 +103,19 @@ namespace PaRuX.Views
                         "La verifica del task non è più valida. Ripeti i test."));
                     return;
                 }
-                IReadOnlyList<string>? changed = await CodingHunkReviewDiffReader
-                    .ChangedPathsAsync(worktree, CancellationToken.None);
+                var changedReview = await CodingHunkReviewDiffReader
+                    .InspectChangedPathsAsync(worktree, CancellationToken.None);
                 if (!IsCurrent()) return;
-                if (changed is null || changed.Count == 0)
+                if (changedReview is null || changedReview.Paths.Count == 0)
                 {
-                    ShowTransientStatus(GameUi.T(
-                        "No bounded tracked changes are available for selective review.",
-                        "Nessuna modifica tracciata disponibile per la revisione selettiva."));
+                    ShowTransientStatus(changedReview is { FullFileOnlyCount: > 0 }
+                        ? GameUi.T("These tracked filenames require full-file review. No file is available for selective review.",
+                            "Questi nomi di file tracciati richiedono la revisione completa. Nessun file è disponibile per la revisione selettiva.")
+                        : GameUi.T("No bounded tracked changes are available for selective review.",
+                            "Nessuna modifica tracciata disponibile per la revisione selettiva."));
                     return;
                 }
+                IReadOnlyList<string> changed = changedReview.Paths;
 
                 if (finding is not null)
                 {
@@ -162,6 +165,14 @@ namespace PaRuX.Views
                                 Text = GameUi.T(
                                     "Only existing tracked UTF-8 files with ordinary Git text hunks are supported. New, deleted, binary or renamed files need whole-file review. Non-ASCII path characters are shown as Unicode escapes.",
                                     "Sono supportati solo file UTF-8 esistenti e tracciati con normali blocchi Git. File nuovi, eliminati, binari o rinominati richiedono la revisione completa. I caratteri non ASCII dei percorsi sono mostrati come escape Unicode."),
+                                TextWrapping = TextWrapping.Wrap
+                            },
+                            new TextBlock
+                            {
+                                Text = GameUi.T(
+                                    $"Some tracked files are not offered here ({changedReview.FullFileOnlyCount}). Use full-file review for names with spaces.",
+                                    $"Alcuni file tracciati non sono disponibili qui ({changedReview.FullFileOnlyCount}). Per i nomi con spazi usa la revisione completa."),
+                                Visibility = changedReview.FullFileOnlyCount > 0 ? Visibility.Visible : Visibility.Collapsed,
                                 TextWrapping = TextWrapping.Wrap
                             },
                             filePicker

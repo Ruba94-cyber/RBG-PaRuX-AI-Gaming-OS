@@ -1,3 +1,8 @@
+## 2026-12-14 - Keep eligible selective changes when another filename contains spaces
+
+- BIC-09: validate the entire tracked manifest, including omitted names and collisions. A narrowly ordinary spaced name is counted as requiring full-file review, rather than blocking independent eligible files. It cannot reach selective Git diff or apply, and complete worktree fingerprint and permissions are unchanged.
+- Actual compiled reader/planner/path checks and inert Git recorder: 35 passed; the exact shared baseline passed 31 of 33. Native Git, WinUI and any real worktree write remain NOT RUN.
+
 ## 2026-12-14 - Preserve a verified Comfy process adopted by explicit Media Start
 
 - BIC-13 resource lifecycle: successful explicit Media Start can adopt the exact unused prewarmed process. Matching identity before and after the owned-listener check retires only that prewarm timer. Failed and ordinary starts do not adopt; later unused prewarms, normal generation-idle release and 4B retirement remain separate.

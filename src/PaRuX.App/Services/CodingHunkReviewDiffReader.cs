@@ -22,23 +22,48 @@ namespace PaRuX.Services
         public const int MaximumFiles = 100;
         private const int MaximumDiffLength = 2_000_000;
 
-        public static IReadOnlyList<string>? ParsePathList(string? nameOnlyZ)
+        internal sealed record ChangedPathReview(IReadOnlyList<string> Paths, int FullFileOnlyCount);
+
+        public static IReadOnlyList<string>? ParsePathList(string? nameOnlyZ) =>
+            InspectPathList(nameOnlyZ)?.Paths;
+
+        internal static ChangedPathReview? InspectPathList(string? nameOnlyZ)
         {
             if (nameOnlyZ is null || nameOnlyZ.Length > 65536)
                 return null;
-            if (nameOnlyZ.Length == 0) return Array.Empty<string>();
+            if (nameOnlyZ.Length == 0) return new(Array.Empty<string>(), 0);
             if (nameOnlyZ[^1] != '\0') return null;
-            // Strip only the required terminator. An empty record is malformed, not
-            // an extra terminator that can be discarded. Distinct Git names that
-            // can name the same Windows file are ambiguous in an editor review.
+            // Validate the entire manifest before offering any subsets. An empty
+            // record or a collision across even omitted rows makes it ambiguous.
             string[] paths = nameOnlyZ[..^1].Split('\0');
-            if (paths.Length > MaximumFiles || paths.Distinct(StringComparer.OrdinalIgnoreCase).Count() != paths.Length
-                || paths.Any(p => !SafePath(p)))
+            if (paths.Length > MaximumFiles || paths.Distinct(StringComparer.OrdinalIgnoreCase).Count() != paths.Length)
                 return null;
-            return paths;
+            var eligible = new List<string>(paths.Length);
+            int fullFileOnly = 0;
+            foreach (string path in paths)
+            {
+                if (SafePath(path)) eligible.Add(path);
+                else if (IsOrdinarySpacedPath(path)) fullFileOnly++;
+                else return null;
+            }
+            return new(eligible.AsReadOnly(), fullFileOnly);
         }
 
+        // Do not admit a spaced name for selective review/apply. Merely recognize
+        // a narrowly bounded ordinary spelling and omit it without hiding other
+        // manifest defects (e.g. leading/trailing whitespace or case collisions).
+        private static bool IsOrdinarySpacedPath(string path) =>
+            path.Contains(' ') && SafePath(path.Replace(' ', '_'))
+            && path.Split('/').All(part => part[0] != ' ' && part[^1] != ' '
+                && part.All(c => char.IsAsciiLetterOrDigit(c) || c is ' ' or '.' or '-' or '_' or '(' or ')' or '[' or ']')
+                && !PaRuX.Contracts.AgentRepositoryAliasValidation.IsWindowsReservedDeviceName(
+                    part.Split('.')[0].TrimEnd(' ')));
+
         public static async Task<IReadOnlyList<string>?> ChangedPathsAsync(
+            string worktree, CancellationToken ct) =>
+            (await InspectChangedPathsAsync(worktree, ct).ConfigureAwait(false))?.Paths;
+
+        internal static async Task<ChangedPathReview?> InspectChangedPathsAsync(
             string worktree, CancellationToken ct)
         {
             if (string.IsNullOrWhiteSpace(worktree) || !Directory.Exists(worktree))
@@ -46,7 +71,7 @@ namespace PaRuX.Services
             (int exit, string listing) = await CodingAgentTools.RunGitReviewDiffAsync(
                 worktree, ct, "--name-only", "-z", "--no-renames", "HEAD", "--")
                 .ConfigureAwait(false);
-            return exit == 0 ? ParsePathList(listing) : null;
+            return exit == 0 ? InspectPathList(listing) : null;
         }
 
         public static async Task<CodingHunkDiffRead> ReadAsync(

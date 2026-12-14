@@ -47,6 +47,35 @@ public sealed class CodingHunkReviewDiffReaderTests
     }
 
     [Fact]
+    public void Ordinary_space_names_need_full_review_but_independent_files_remain_selectable()
+    {
+        const string listing = "src/Parser.cs\0My Project/notes.cs\0docs/review notes.md\0tests/ParserTests.cs\0";
+        Assert.Equal(new[] { "src/Parser.cs", "tests/ParserTests.cs" }, CodingHunkReviewDiffReader.ParsePathList(listing));
+        Assert.Empty(CodingHunkReviewDiffReader.ParsePathList("My Project/notes.cs\0")!);
+        Assert.False(CodingHunkReviewDiffReader.SafePath("My Project/notes.cs"));
+        Assert.Null(CodingHunkReviewDiffReader.ExactFileDiffArguments("My Project/notes.cs"));
+    }
+
+    [Theory]
+    [InlineData("src/leading/ name.cs")]
+    [InlineData("src/trailing.cs ")]
+    [InlineData("src/tab\tpath.cs")]
+    [InlineData("src/non\u00a0breaking.cs")]
+    [InlineData("src/.git/My Project.txt")]
+    [InlineData("src/NUL .txt")]
+    [InlineData("My Project/COM8.txt")]
+    [InlineData("src/file space?.txt")]
+    [InlineData("src/../My Project.txt")]
+    [InlineData("src/normal.cs ")]
+    [InlineData("SRC/NORMAL.CS")]
+    [InlineData("my project/notes.CS")]
+    public void Potentially_invalid_or_ambiguous_names_still_refuse_the_whole_listing(string name)
+    {
+        const string listing = "src/normal.cs\0My Project/notes.cs\0";
+        Assert.Null(CodingHunkReviewDiffReader.ParsePathList(listing + name + "\0"));
+    }
+
+    [Fact]
     public void Literal_scope_does_not_make_an_unsafe_path_reviewable()
     {
         Assert.Null(CodingHunkReviewDiffReader.ExactFileDiffArguments("../[draft].cs"));
