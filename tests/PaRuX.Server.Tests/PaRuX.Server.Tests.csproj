@@ -434,6 +434,7 @@
     <Compile Include="..\..\src\PaRuX.App\Services\MediaModelPickerPresenter.cs" Link="MediaGallery\MediaModelPickerPresenter.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\CloudFallbackMutationQueue.cs" Link="Settings\CloudFallbackMutationQueue.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\MediaGalleryBrowser.cs" Link="MediaGallery\MediaGalleryBrowser.cs" />
+    <Compile Include="..\..\src\PaRuX.App\Services\MediaGalleryActionLayout.cs" Link="MediaGallery\MediaGalleryActionLayout.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\MediaGalleryPreviewPolicy.cs" Link="MediaGallery\MediaGalleryPreviewPolicy.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\MediaGalleryOutputRecovery.cs" Link="MediaGallery\MediaGalleryOutputRecovery.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\MediaGalleryVideoThumbnailPolicy.cs" Link="MediaGallery\MediaGalleryVideoThumbnailPolicy.cs" />

@@ -608,18 +608,10 @@ namespace PaRuX.Views
             }
 
             // Action Buttons
-            var actions = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                Spacing = 8,
-                Margin = new Thickness(0, 6, 0, 0)
-            };
+            var actions = new GalleryActionPanel { Margin = new Thickness(0, 6, 0, 0) };
 
-            var openBtn = new Button
-            {
-                Content = T("Open", "Apri"),
-                IsEnabled = MediaGalleryBrowser.CanOpen(item)
-            };
+            var openBtn = GalleryActionButton(T("Open", "Apri"));
+            openBtn.IsEnabled = MediaGalleryBrowser.CanOpen(item);
             AutomationProperties.SetAutomationId(openBtn, $"MediaGallery_Open_{item.Id}");
             openBtn.Click += (_, _) =>
             {
@@ -640,17 +632,14 @@ namespace PaRuX.Views
             };
             actions.Children.Add(openBtn);
 
-            var detailsBtn = new Button { Content = T("Preview", "Anteprima") };
+            var detailsBtn = GalleryActionButton(T("Preview", "Anteprima"));
             AutomationProperties.SetAutomationId(detailsBtn, $"MediaGallery_ViewDetails_{item.Id}");
             AutomationProperties.SetName(detailsBtn, T("Preview media and show full output details", "Visualizza l'anteprima multimediale e mostra i dettagli completi dell'output"));
             detailsBtn.Click += async (_, _) => await ShowDetailsAsync(item);
             actions.Children.Add(detailsBtn);
 
-            var revealBtn = new Button
-            {
-                Content = T("Reveal in folder", "Mostra nella cartella"),
-                IsEnabled = MediaGalleryBrowser.CanReveal(item)
-            };
+            var revealBtn = GalleryActionButton(T("Reveal in folder", "Mostra nella cartella"));
+            revealBtn.IsEnabled = MediaGalleryBrowser.CanReveal(item);
             AutomationProperties.SetAutomationId(revealBtn, $"MediaGallery_Reveal_{item.Id}");
             revealBtn.Click += (_, _) =>
             {
@@ -671,11 +660,8 @@ namespace PaRuX.Views
             };
             actions.Children.Add(revealBtn);
 
-            var reuseBtn = new Button
-            {
-                Content = T("Reuse as edit source", "Usa come origine per modifica"),
-                IsEnabled = MediaGalleryBrowser.CanReuseAsEditSource(item)
-            };
+            var reuseBtn = GalleryActionButton(T("Reuse as edit source", "Usa come origine per modifica"));
+            reuseBtn.IsEnabled = MediaGalleryBrowser.CanReuseAsEditSource(item);
             AutomationProperties.SetAutomationId(reuseBtn, $"MediaGallery_ReuseEdit_{item.Id}");
             reuseBtn.Click += (_, _) =>
             {
@@ -691,11 +677,8 @@ namespace PaRuX.Views
             };
             actions.Children.Add(reuseBtn);
 
-            var deleteBtn = new Button
-            {
-                Content = T("Delete", "Elimina"),
-                IsEnabled = CanPermanentlyDelete(item)
-            };
+            var deleteBtn = GalleryActionButton(T("Delete", "Elimina"));
+            deleteBtn.IsEnabled = CanPermanentlyDelete(item);
             AutomationProperties.SetAutomationId(deleteBtn, $"MediaGallery_Delete_{item.Id}");
             deleteBtn.Click += async (_, _) => await HandleDeleteWithConfirmationAsync(item);
             actions.Children.Add(deleteBtn);
@@ -706,8 +689,8 @@ namespace PaRuX.Views
             grid.Children.Add(contentPanel);
 
             // Window sizes and DPI scaling vary by PC. At narrow widths, the
-            // thumbnail, metadata and action buttons stack instead of clipping
-            // behind the gallery edge or creating a horizontal scrollbar.
+            // thumbnail and metadata stack. The action panel independently
+            // measures caption widths inside the current content column.
             bool? compactLayout = null;
             grid.SizeChanged += (_, args) =>
             {
@@ -722,15 +705,60 @@ namespace PaRuX.Views
                     ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
                 Grid.SetRow(contentPanel, compact ? 1 : 0);
                 Grid.SetColumn(contentPanel, compact ? 0 : 1);
-                actions.Orientation = compact ? Orientation.Vertical : Orientation.Horizontal;
-                foreach (UIElement child in actions.Children)
-                    if (child is Button button)
-                        button.HorizontalAlignment = compact
-                            ? HorizontalAlignment.Stretch : HorizontalAlignment.Left;
             };
 
             card.Child = grid;
             return card;
+        }
+
+        private static Button GalleryActionButton(string caption)
+        {
+            var button = new Button { Content = new TextBlock { Text = caption, TextWrapping = TextWrapping.Wrap } };
+            AutomationProperties.SetName(button, caption);
+            return button;
+        }
+
+        // Keep the original children and tab order when the media card resizes.
+        private sealed class GalleryActionPanel : Panel
+        {
+            private bool _oneRow;
+
+            protected override Windows.Foundation.Size MeasureOverride(Windows.Foundation.Size availableSize)
+            {
+                Span<double> widths = Children.Count <= 8 ? stackalloc double[Children.Count] : new double[Children.Count];
+                for (int i = 0; i < Children.Count; i++)
+                {
+                    Children[i].Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+                    widths[i] = Children[i].DesiredSize.Width;
+                }
+
+                _oneRow = MediaGalleryActionLayout.FitsSingleRow(availableSize.Width, widths);
+                double width = 0, height = 0;
+                foreach (UIElement child in Children)
+                {
+                    if (!_oneRow)
+                        child.Measure(new Windows.Foundation.Size(availableSize.Width, double.PositiveInfinity));
+                    width = _oneRow ? width + child.DesiredSize.Width : Math.Max(width, child.DesiredSize.Width);
+                    height = _oneRow ? Math.Max(height, child.DesiredSize.Height) : height + child.DesiredSize.Height;
+                }
+                double gaps = Math.Max(0, Children.Count - 1) * MediaGalleryActionLayout.Gap;
+                return new Windows.Foundation.Size(Math.Min(availableSize.Width, width + (_oneRow ? gaps : 0)),
+                    height + (_oneRow ? 0 : gaps));
+            }
+
+            protected override Windows.Foundation.Size ArrangeOverride(Windows.Foundation.Size finalSize)
+            {
+                double offset = 0;
+                foreach (UIElement child in Children)
+                {
+                    double remaining = Math.Max(0, finalSize.Width - (_oneRow ? offset : 0));
+                    double width = _oneRow ? Math.Min(remaining, child.DesiredSize.Width) : remaining;
+                    child.Arrange(new Windows.Foundation.Rect(_oneRow ? offset : 0, _oneRow ? 0 : offset,
+                        width, child.DesiredSize.Height));
+                    offset += (_oneRow ? child.DesiredSize.Width : child.DesiredSize.Height) + MediaGalleryActionLayout.Gap;
+                }
+                return finalSize;
+            }
         }
 
         private async Task ShowDetailsAsync(MediaGalleryItem item)

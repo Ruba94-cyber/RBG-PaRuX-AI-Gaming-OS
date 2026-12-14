@@ -1,3 +1,8 @@
+## 2026-12-14 — Media Gallery action layout
+
+- The Media Gallery measures the existing buttons against their actual content column and stacks them when localized caption widths and spacing do not fit. Captions can wrap and retain accessibility names; button order, handlers, and eligibility stay unchanged.
+- Linux: 8/8 managed layout and source-wiring cases, plus 6/6 extracted Measure/Arrange checks with inert sizes versus 3/6 for the old whole-card threshold. Native WinUI DPI, accessibility text scale, focus and keyboard checks: NOT RUN.
+
 ## 2026-12-14 — Typed review for one comic panel
 
 - Normal Chat accepts “Add comic panel 2 as a storyboard scene” and the equivalent Italian phrasing. The exact current same-chat comic/pin and ordinal open the existing local append review; no model, automatic save, rendering, or fixed Story control is introduced. Title, motion and explicit confirmation remain required; cancel or refusal keeps the composer.
