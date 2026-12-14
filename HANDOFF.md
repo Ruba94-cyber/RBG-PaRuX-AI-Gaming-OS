@@ -1,3 +1,8 @@
+## 2026-12-14 - Keep contextual comic insertion recoverable
+
+- Before saving a contextual insertion, the existing locked checkpoint now requires exactly one predecessor with that message ID. Ambiguous legacy history is refused before persistence; a uniquely bound insertion preserves recoverable previous text. Ordinary natural-language insertions were already covered and remain unchanged.
+- Compiled parser/draft and source contract: 41 passed versus 40 of 41 on the exact source baseline. The production contextual entry point and locked edit body exercised with inert storage ports passed 12 of 12 versus 10 of 12, including duplicate predecessors, ordinary Chat, successful rollback and failed write. WinUI, live persistence and media rendering remain NOT RUN.
+
 ## 2026-12-14 - Validate Ollama top-p before managed dispatch
 
 - BIC-05: managed native Chat and Generate accept finite top-p values in the inclusive 0 to 1 interval. Invalid values return the native 400 without dispatch; explicit valid values and omitted provider defaults are preserved. Other parameters, providers and raw OpenAI routes are unchanged.

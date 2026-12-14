@@ -387,7 +387,8 @@ public sealed partial class ChatSession
                     || !ComicStoryChat.MatchesRequestDraft(parent.ComicStory, restoreCurrent)
                     || !ComicStoryChat.MatchesRequestDraft(
                         ComicPreviousDraft.Resolve(owner, parent, requireUnchangedPinEvent: true), restorePrevious)))
-                || ((moveTo.HasValue || swapWith.HasValue || copyCaptionTo.HasValue || command.RemovePanel || command.AppendPanel || command.RenameTitle || command.EditContinuity
+                || ((moveTo.HasValue || swapWith.HasValue || copyCaptionTo.HasValue || command.RemovePanel || command.AppendPanel
+                    || command.InsertBefore.HasValue || command.RenameTitle || command.EditContinuity
                     || command.ReplaceNarrative || pairedImagePrompt is not null)
                     && owner.Messages.Count(message => message.MessageId == parentId) != 1)
                 || !ReferenceEquals(pin, ChatCharacterReferencePolicy.CurrentComicPin(owner))

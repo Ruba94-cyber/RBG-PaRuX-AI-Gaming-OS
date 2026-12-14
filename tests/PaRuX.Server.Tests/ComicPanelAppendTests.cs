@@ -161,6 +161,23 @@ public sealed class ComicPanelAppendTests
         Assert.NotNull(Draft(11).InsertPanelBefore(1, "Opening", "New image"));
     }
 
+    [Fact]
+    public void Contextual_insert_checkpoint_requires_a_unique_predecessor_before_persisting()
+    {
+        const string relative = "src/PaRuX.App/Services/ChatSession.ComicPanelEdit.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string source = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int method = source.IndexOf("private bool ApplyLiteralComicPanelEdit", StringComparison.Ordinal);
+        int gate = source.IndexOf("lock (_persistGate)", method, StringComparison.Ordinal);
+        int operations = source.IndexOf("|| ((moveTo.HasValue", gate, StringComparison.Ordinal);
+        int constraint = source.IndexOf("&& owner.Messages.Count(message => message.MessageId == parentId) != 1)", operations, StringComparison.Ordinal);
+        int persist = source.IndexOf("HistoryStore.Save(owner, localCheckpoint: true)", constraint, StringComparison.Ordinal);
+        Assert.True(method >= 0 && gate > method && operations > gate && constraint > operations && persist > constraint);
+        Assert.Contains("command.InsertBefore.HasValue", source[operations..constraint]);
+    }
+
     private static ComicStoryDraft Draft(int count) => new("Title", "A paragraph.", "Continuous.",
         Enumerable.Range(1, count).Select(i => new ComicStoryPanel(i, "Caption", "Image " + i)).ToArray());
 }
