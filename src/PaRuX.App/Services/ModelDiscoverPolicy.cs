@@ -632,6 +632,20 @@ public static class ModelDiscoverPolicy
             || response.ReviewCandidateKey != (hasReviewLeader ? rows[0].CandidateKey : null))
             return noWinner + unavailable + noChange;
 
+        CultureInfo rateCulture = italian ? CultureInfo.GetCultureInfo("it-IT") : CultureInfo.InvariantCulture;
+        string CompactRate(double rate) => rate.ToString("0.##", rateCulture);
+        string DisplayRate(CandidateMeasuredShortlistRow row)
+        {
+            double rate = row.DecodeTokensPerSecond;
+            string compact = CompactRate(rate);
+            // Do not make a positive measurement display as zero or make
+            // different verified rates look tied at the compact precision.
+            return compact == "0" || rows.Any(other => other.DecodeTokensPerSecond != rate
+                && CompactRate(other.DecodeTokensPerSecond) == compact)
+                ? rate.ToString("G", rateCulture)
+                : compact;
+        }
+
         string Entry(CandidateMeasuredShortlistRow row)
         {
             string label = row.Reference ? Text("Active model", "Modello attivo")
@@ -645,7 +659,7 @@ public static class ModelDiscoverPolicy
                 "both" => Text(", neither latency margin met", ", nessuno dei due margini di latenza raggiunto"),
                 _ => string.Empty
             };
-            return label + ": " + row.DecodeTokensPerSecond.ToString("0.##", italian ? CultureInfo.GetCultureInfo("it-IT") : CultureInfo.InvariantCulture)
+            return label + ": " + DisplayRate(row)
                 + " tok/s (" + row.MeasuredUtc.ToUniversalTime().ToString("u", CultureInfo.InvariantCulture) + margin + ")";
         }
         return (reviewable ? Text("Eligible for human review only.", "Idoneo solo alla revisione umana.") : noWinner + reason)

@@ -1,3 +1,8 @@
+## 2026-12-14 — Distinct measured shortlist rates
+
+- When the compact label would hide a difference or turn a positive measured rate into zero, the verified Model Hub shortlist shows the exact localized round-trip digits. The already admitted files, evidence, times, ordering, real ties, review outcome and AUTO behavior do not change.
+- Linux: 15/15 focused production presenter and JSON round-trip cases (10/15 on the baseline), including English/Italian near ties and a true NoWinner. Native WinUI and new timed model measurements: NOT RUN.
+
 ## 2026-12-14 — Read-only legacy workflow inspection
 
 - The saved-version inspector can display Core-compatible legacy repeated dependencies. English and Italian views show the original ordinals and effective first-occurrence order separately. Invalid edges still refuse; saved records, run preview, dispatch, restore and compare contracts are unchanged.

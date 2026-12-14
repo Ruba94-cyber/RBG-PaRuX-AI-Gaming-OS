@@ -331,6 +331,43 @@ public sealed class ModelDiscoverPolicyTests
         Assert.DoesNotContain("<unexpected>", unknown);
     }
 
+    [Theory]
+    [InlineData(false, 32.004, 32.003, "32.004", "32.003")]
+    [InlineData(true, 32.004, 32.003, "32,004", "32,003")]
+    [InlineData(false, 0.004, 0.003, "0.004", "0.003")]
+    [InlineData(true, 0.004, 0.003, "0,004", "0,003")]
+    [InlineData(false, 0.004, 0.004, "0.004", "0.004")]
+    public void Shortlist_preserves_positive_distinct_rates_in_the_verified_reply(
+        bool italian, double challengerRate, double incumbentRate, string challengerText, string incumbentText)
+    {
+        string challenger = new('a', 64), incumbent = new('b', 64);
+        var observed = new DateTimeOffset(2026, 12, 8, 12, 0, 0, TimeSpan.Zero);
+        var request = new CandidateUtilityComparisonRequest(challenger, "chosen.gguf")
+        {
+            ReviewedPublisherSha256 = new('1', 64), ReviewedPublisherSizeBytes = 10
+        };
+        bool tie = challengerRate == incumbentRate;
+        var candidate = new CandidateMeasuredShortlistRow(challenger, false, challengerRate, observed.AddMinutes(-3), true)
+        { ReviewedPublisherPin = CandidateUtilityReviewedPublisherPin.FromRequest(request) };
+        var reference = new CandidateMeasuredShortlistRow(incumbent, true, incumbentRate, observed.AddMinutes(-2), false);
+        var reply = new CandidateMeasuredShortlistRead(tie ? "NoWinner" : "ReviewOnly",
+            tie ? "measured_throughput_tied" : "one_meets_policy_for_review", [candidate, reference], observed.AddMinutes(-1),
+            CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadId,
+            CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadVersion, tie ? null : challenger);
+        var json = new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web);
+        var receipt = Assert.IsType<CandidateMeasuredShortlistRead>(System.Text.Json.JsonSerializer.Deserialize<CandidateMeasuredShortlistRead>(
+            System.Text.Json.JsonSerializer.Serialize(reply, json), json));
+
+        string text = ModelDiscoverPolicy.MeasuredShortlistText(receipt, [request], observed, italian);
+        Assert.Contains("chosen.gguf: " + challengerText + " tok/s", text);
+        Assert.Contains((italian ? "Modello attivo" : "Active model") + ": " + incumbentText + " tok/s", text);
+        Assert.Contains(tie ? "The measured speeds are equal."
+            : italian ? "Idoneo solo alla revisione umana." : "Eligible for human review only.", text);
+        Assert.Contains("11:57:00Z", text);
+        Assert.Contains("11:59:00Z", text);
+        Assert.Contains(italian ? "Nessuna attivazione" : "No activation", text);
+    }
+
     [Fact]
     public void Two_challengers_require_the_exact_unique_files_and_a_single_incumbent()
     {
