@@ -1,3 +1,8 @@
+## 2026-12-14 - Match the Corporate wrapper's prerequisite declaration
+
+- A supplied strict Corporate Windows wrapper must name the exact prerequisite inventory leaf emitted by its producer. Missing, malformed or differently named declarations no longer match. The collector reports that inventory contents are not verified; a standalone Corporate summary and independent MSI lanes retain their existing scope.
+- Linux: 55/55 offline collector tests passed. The old collector accepted all seven invalid declaration variants executed against it. Native prerequisite inventory, actual package install, host isolation, signing and release: NOT RUN.
+
 ## 2026-12-14 - Create Video start-image advice matches submission limits
 
 - The preview now runs the same bounded file reader and format/dimension header check as submission. A tiny, oversized or unsupported image cannot present favorable aspect-ratio advice. Selection ownership and submission-time revalidation remain intact. The header check does not decode pixels or validate the final model graph.

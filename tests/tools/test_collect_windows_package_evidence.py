@@ -723,13 +723,38 @@ class WindowsPackageEvidenceTests(unittest.TestCase):
     def wrapper_receipt(self):
         measured = (self.root / "corp.json").read_bytes()
         return dict(schemaVersion=1, scope="strict Windows Corporate synthetic package only",
-                    status="PASS", byteIdentity="PASS", expectedZipSha256=self.corporate["sha256"],
+                    status="PASS", byteIdentity="PASS", prereqFile="prerequisites.json",
+                    expectedZipSha256=self.corporate["sha256"],
                     expectedSourceCommit=COMMIT, failure=None, corporate=dict(
                         runId=self.offline["runId"],
                         summaryFile=f"corporate-lite-measurements-{self.offline['runId']}.json",
                         summarySha256=hashlib.sha256(measured).hexdigest(),
                         stages=self.offline["stages"],
                     ))
+
+    def test_supplied_wrapper_requires_the_exact_prerequisite_inventory_declaration(self):
+        for value in (None, "missing", "PREREQUISITES.JSON", "another.json", "../prerequisites.json",
+                      False, {"file": "prerequisites.json"}):
+            with self.subTest(value=value):
+                receipt = self.wrapper_receipt()
+                if value == "missing":
+                    del receipt["prereqFile"]
+                else:
+                    receipt["prereqFile"] = value
+                self.emit("wrapper.json", receipt)
+                code, report = self.run_collector(wrapper="wrapper.json")
+                self.assertEqual(1, code)
+                self.assertEqual("NOT MATCHED", report["corporateWrapperReceipt"])
+                self.assertEqual("FAIL", report["lanes"]["corporateSyntheticPackage"]["status"])
+                self.assertEqual("PASS", report["lanes"]["msiClean"]["status"])
+                self.assertEqual("PASS", report["lanes"]["msiUpgrade"]["status"])
+
+        self.emit("wrapper.json", self.wrapper_receipt())
+        code, report = self.run_collector(wrapper="wrapper.json")
+        self.assertEqual(0, code)
+        self.assertEqual("MATCHED SUPPLIED RECEIPT", report["corporateWrapperReceipt"])
+        self.assertEqual("NOT VERIFIED", report["outsideScope"]["corporatePrerequisiteInventoryContents"])
+        self.assertFalse((self.root / "prerequisites.json").exists())
 
     def test_corporate_summary_rejects_case_aliases_of_admitted_fields(self):
         for location, alias, value in (
@@ -763,6 +788,7 @@ class WindowsPackageEvidenceTests(unittest.TestCase):
             (None, "Status", "FAIL"),
             (None, "Corporate", {}),
             (None, "ByteIdentity", "FAIL"),
+            (None, "PrereqFile", "prerequisites.json"),
             ("corporate", "SummarySHA256", "0" * 64),
             ("corporate", "Stages", {}),
             ("stages", "Portable_Stage_Unicode", "FAIL"),

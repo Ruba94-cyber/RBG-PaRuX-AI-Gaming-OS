@@ -35,7 +35,8 @@ CORPORATE_STAGES = (
 CORPORATE_SUMMARY_FIELDS = ("schemaVersion", "runId", "scope", "status", "acceptanceFailureCount", "package", "stages")
 CORPORATE_PACKAGE_FIELDS = ("bindingStatus", "exactArtifactVerified", "sha256", "manifestSourceCommit", "memberHashesVerified")
 CORPORATE_WRAPPER_FIELDS = (
-    "schemaVersion", "scope", "status", "byteIdentity", "failure", "expectedZipSha256", "expectedSourceCommit", "corporate",
+    "schemaVersion", "scope", "status", "byteIdentity", "failure", "prereqFile",
+    "expectedZipSha256", "expectedSourceCommit", "corporate",
 )
 CORPORATE_WRAPPER_SUMMARY_FIELDS = ("runId", "summaryFile", "summarySha256", "stages")
 RUN_ID = re.compile(r"([0-9]{8}T[0-9]{6}Z)-([0-9a-f]{32})\Z")
@@ -163,6 +164,7 @@ def corporate_wrapper_matches(wrapper, report, summary_digest, candidate_zip, re
             or type(schema) is not int or schema != 1 or wrapper.get("scope") != CORPORATE_WRAPPER_SCOPE
             or wrapper.get("status") != "PASS" or wrapper.get("byteIdentity") != "PASS"
             or "failure" not in wrapper or wrapper["failure"] is not None
+            or wrapper.get("prereqFile") != "prerequisites.json"
             or wrapper.get("expectedZipSha256") != candidate_zip["sha256"]
             or wrapper.get("expectedSourceCommit") != revision):
         return False
@@ -378,6 +380,7 @@ def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previ
             "reportAuthenticity": "NOT VERIFIED",
             "nativeHostIndependence": "NOT VERIFIED",
             "cleanOfflineCorporateHost": "NOT VERIFIED",
+            "corporatePrerequisiteInventoryContents": "NOT VERIFIED",
             "windowsDevelopmentAndInteractiveSuites": "NOT EVALUATED",
             "physicalGamingAndAndroidAcceptance": "NOT EVALUATED",
             "releaseReadiness": "NOT EVALUATED",

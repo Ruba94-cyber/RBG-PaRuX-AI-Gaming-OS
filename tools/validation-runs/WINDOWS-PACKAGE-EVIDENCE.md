@@ -75,6 +75,9 @@ When collecting a run produced by
 `--corporate-lane-receipt reports/corporate-package-lane.json`. The collector
 then requires the wrapper to identify the same ZIP, source commit, run, stage
 results and SHA-256 of the unmodified summary supplied through `--corporate`.
+It also requires the exact `prerequisites.json` declaration emitted by the
+strict wrapper. This checks the declaration only: the collector does not read
+or verify the inventory contents or attest the machine.
 Copy the summary as bytes instead of reformatting its JSON. A supplied receipt
 that fails verification blocks a pass; omitting the optional flag is recorded
 as `NOT SUPPLIED` and makes no wrapper-consistency claim.
