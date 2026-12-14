@@ -1,3 +1,8 @@
+## 2026-12-14 - Respect replacement consent while a goal workflow is active
+
+- PRX-AUTO: active approved runs recheck the Internet and global Stop epochs at their existing operation and watcher boundaries. If the current epoch was replaced before its old cancellation reaches the run, the next operation is refused. Gaming checkpoint policy, scopes and authority are unchanged. This says nothing about an operation already handed off.
+- Compiled hosted runner and local durable state with recording operations: 67 passed versus 65 of 67 against the exact prior hosted runner; each old failure admitted one otherwise forbidden next read. Native WinUI, live network, Gaming and model acceptance remain NOT RUN.
+
 ## 2026-12-14 - Fence fresh mobile private sends to the current pair
 
 - Fresh Android Incognito requests now use the same reviewed enqueue boundary as Regenerate. Re-pairing or forgetting after the health check and before handoff cannot enqueue the private prompt on the retired client. Normal shared chat and already-enqueued cancellation behavior are unchanged.

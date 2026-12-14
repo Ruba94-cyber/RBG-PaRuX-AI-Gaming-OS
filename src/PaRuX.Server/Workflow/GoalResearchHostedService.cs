@@ -163,25 +163,26 @@ internal sealed class GoalResearchHostedService : BackgroundService
         bool hasCheckpoint = run.RecoveredCollection is not null;
         var suspension = new SuspensionEvidence();
         using var watchDone = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var watch = WatchRunStopAsync(run, cancellation, suspension, watchDone.Token);
-
-        bool VetoPark()
+        bool ConsentEpochRetired()
         {
-            // A captured epoch remains a veto after a quick off/on or Stop/Resume.
-            // A different current token is also a veto before the old epoch's cancellation arrives.
+            // Gate replacement can become visible before its earlier token's
+            // cancellation reaches the linked token (e.g. Internet off/on).
             var current = _capture();
             return gates.Internet.IsCancellationRequested || gates.Stop.IsCancellationRequested
                 || current.Internet.IsCancellationRequested || current.Stop.IsCancellationRequested
-                || current.Internet != gates.Internet || current.Stop != gates.Stop
-                || deadline.IsCancellationRequested || run.MustStop;
+                || current.Internet != gates.Internet || current.Stop != gates.Stop;
         }
+
+        bool VetoPark() => ConsentEpochRetired() || deadline.IsCancellationRequested || run.MustStop;
+        var watch = WatchRunStopAsync(run, cancellation, suspension, ConsentEpochRetired, watchDone.Token);
+
         try
         {
-            CheckAvailable(run, cancellation, suspension);
+            CheckAvailable(run, cancellation, suspension, ConsentEpochRetired);
             var result = run.RecoveredCollection ?? await GoalResearchBatch.RunApprovedAsync(run.Approval,
-                (query, count, token) => { CheckAvailable(run, cancellation, suspension); return _search(query, count, token); },
-                (request, token) => { CheckAvailable(run, cancellation, suspension); return _read(request, token); }, ct).ConfigureAwait(false);
-            CheckAvailable(run, cancellation, suspension);
+                (query, count, token) => { CheckAvailable(run, cancellation, suspension, ConsentEpochRetired); return _search(query, count, token); },
+                (request, token) => { CheckAvailable(run, cancellation, suspension, ConsentEpochRetired); return _read(request, token); }, ct).ConfigureAwait(false);
+            CheckAvailable(run, cancellation, suspension, ConsentEpochRetired);
             if (run.Recipe is not { } recipe)
             {
                 if (!run.TrySaveCollection(result, ct)) WarnState();
@@ -194,7 +195,7 @@ internal sealed class GoalResearchHostedService : BackgroundService
                 return;
             }
             hasCheckpoint = true;
-            CheckAvailable(run, cancellation, suspension);
+            CheckAvailable(run, cancellation, suspension, ConsentEpochRetired);
 
             // Keep the exact claim and the same Stop/Gaming/Internet/host gates
             // while extending the budget for two bounded local steps.
@@ -203,13 +204,13 @@ internal sealed class GoalResearchHostedService : BackgroundService
             GoalResearchDraftResult draft = run.RecoveredDraft is { } recoveredDraft
                 ? new(GoalResearchDraftOutcome.Ready, recoveredDraft)
                 : await _drafts!.RunAsync(recipe, result, draftStarted, ct,
-                    () => CheckAvailable(run, cancellation, suspension), run.RecoveredExtraction,
+                    () => CheckAvailable(run, cancellation, suspension, ConsentEpochRetired), run.RecoveredExtraction,
                     extraction =>
                     {
-                        CheckAvailable(run, cancellation, suspension);
+                        CheckAvailable(run, cancellation, suspension, ConsentEpochRetired);
                         return run.TryStageExtraction(extraction, ct);
                     }).ConfigureAwait(false);
-            CheckAvailable(run, cancellation, suspension);
+            CheckAvailable(run, cancellation, suspension, ConsentEpochRetired);
             bool printing = !recipe.IsSocial && GoalResearchObjects.Wanted(recipe.PrivateGoal);
             if (printing && draft.Draft is { } body)
                 draft = draft with { Draft = body with { PrintableDesignRequested = true } };
@@ -220,22 +221,22 @@ internal sealed class GoalResearchHostedService : BackgroundService
                     WarnState();
                     return;
                 }
-                CheckAvailable(run, cancellation, suspension);
+                CheckAvailable(run, cancellation, suspension, ConsentEpochRetired);
                 // Printable files take minutes each; running out of that time keeps the ideas and the files already made.
                 deadline.CancelAfter(GoalResearchObjects.Budget + TimeSpan.FromMinutes(2));
                 string folder = _schedules.ObjectsDirectory(run.Approval.Revision);
                 var prepared = await GoalResearchObjects.PrepareAsync(printable, folder, _design,
-                    () => CheckAvailable(run, cancellation, suspension), GoalResearchObjects.Budget, ct, run.RecoveredPrintablePairs,
+                    () => CheckAvailable(run, cancellation, suspension, ConsentEpochRetired), GoalResearchObjects.Budget, ct, run.RecoveredPrintablePairs,
                     pair =>
                     {
-                        CheckAvailable(run, cancellation, suspension);
+                        CheckAvailable(run, cancellation, suspension, ConsentEpochRetired);
                         return run.TryStagePrintablePair(pair, ct);
                     }).ConfigureAwait(false);
                 bool attemptedSave = false;
                 GoalResearchDraft? replaced;
                 try
                 {
-                    CheckAvailable(run, cancellation, suspension);
+                    CheckAvailable(run, cancellation, suspension, ConsentEpochRetired);
                     attemptedSave = true;
                     // False is a stale claim; cancellation is checked before the atomic state move.
                     // An uncertain I/O failure during the move is not proof of non-publication.
@@ -262,7 +263,7 @@ internal sealed class GoalResearchHostedService : BackgroundService
                     WarnState();
                     return;
                 }
-                CheckAvailable(run, cancellation, suspension);
+                CheckAvailable(run, cancellation, suspension, ConsentEpochRetired);
             }
             if (!run.TrySaveDraft(result, draft, ct, out _)) WarnState();
         }
@@ -301,13 +302,13 @@ internal sealed class GoalResearchHostedService : BackgroundService
     }
 
     private async Task WatchRunStopAsync(GoalResearchScheduleStore.ClaimedGoalResearchRun run,
-        CancellationTokenSource cancellation, SuspensionEvidence suspension, CancellationToken watchDone)
+        CancellationTokenSource cancellation, SuspensionEvidence suspension, Func<bool> consentEpochRetired, CancellationToken watchDone)
     {
         try
         {
             using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(500));
             while (await timer.WaitForNextTickAsync(watchDone).ConfigureAwait(false))
-                CheckAvailable(run, cancellation, suspension);
+                CheckAvailable(run, cancellation, suspension, consentEpochRetired);
         }
         catch (OperationCanceledException) when (watchDone.IsCancellationRequested || cancellation.IsCancellationRequested) { }
         catch (Exception ex) when (IsStateFailure(ex))
@@ -327,14 +328,14 @@ internal sealed class GoalResearchHostedService : BackgroundService
     }
 
     private void CheckAvailable(GoalResearchScheduleStore.ClaimedGoalResearchRun run, CancellationTokenSource cancellation,
-        SuspensionEvidence suspension)
+        SuspensionEvidence suspension, Func<bool> consentEpochRetired)
     {
         cancellation.Token.ThrowIfCancellationRequested();
         // Do not infer Gaming from generic unavailability or a failed marker read. Only a
         // positively observed marker can park a checkpoint before the runtime token flips.
         bool marker = _gamingMarkerActive();
         if (marker) suspension.ObserveGamingMarker();
-        if (marker || !_available() || run.MustStop) _ = cancellation.CancelAsync();
+        if (marker || !_available() || consentEpochRetired() || run.MustStop) _ = cancellation.CancelAsync();
         cancellation.Token.ThrowIfCancellationRequested();
     }
 

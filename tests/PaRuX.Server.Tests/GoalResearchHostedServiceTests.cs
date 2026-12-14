@@ -42,6 +42,41 @@ public sealed class GoalResearchHostedServiceTests : IDisposable
     private static List<WebSearchResult> Leads() =>
         [new() { Url = "https://other.example.com/outside" }, new() { Url = "https://one.example.com/article" }];
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Replaced_consent_epoch_stops_before_the_next_read_without_waiting_for_old_token_cancellation(bool internet)
+    {
+        string revision = Approve(true);
+        using var oldEpoch = new CancellationTokenSource();
+        using var nextEpoch = new CancellationTokenSource();
+        CancellationToken epoch = oldEpoch.Token;
+        int searches = 0, reads = 0;
+        using var host = new GoalResearchHostedService(Schedules, () => true,
+            () => (default, internet ? epoch : default, internet ? default : epoch),
+            (_, _, _) =>
+            {
+                searches++;
+                // The new generation is visible, but cancellation of the old
+                // source has not yet reached this async operation.
+                epoch = nextEpoch.Token;
+                return Task.FromResult(Leads());
+            },
+            (request, ct) => { reads++; return Page(request, ct); },
+            _clock, TimeSpan.FromSeconds(90), NullLogger<GoalResearchHostedService>.Instance);
+
+        _clock.Now = _clock.Now.AddHours(1);
+        await host.TickAsync(default);
+
+        Assert.False(oldEpoch.IsCancellationRequested);
+        Assert.Equal(1, searches);
+        Assert.Equal(0, reads);
+        var saved = Assert.IsType<GoalResearchScheduleState>(Schedules.Read(revision));
+        Assert.Null(saved.ActiveRun);
+        Assert.Null(saved.LastCollection);
+        Assert.Equal(GoalResearchRunOutcome.Interrupted, saved.LastOutcome);
+    }
+
     [Fact]
     public async Task Tick_uses_only_exact_enabled_scope_and_saves_observed_page_to_its_claim()
     {
