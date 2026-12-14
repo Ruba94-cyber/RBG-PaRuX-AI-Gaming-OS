@@ -1,3 +1,8 @@
+## 2026-12-14 - Mark the current video frame independently of clip bounds
+
+- BIC-13: the existing local video review captures the current playhead in the frame field after exact view/duration checks. It rounds down to milliseconds before EOF, keeps the old marker for invalid positions, and does not change clip bounds, playback, export authority or files.
+- Extracted callback and real timing policy: 12 passed versus six of 12 on the previous behavior, plus 82 timing and source-contract checks. Native WinUI, decoder and real file export remain NOT RUN.
+
 ## 2026-12-14 - Withhold exact counts on unverified external Chat endings
 
 - BIC-11: exact external Chat usage requires a recognized stop or length ending and a canonical assistant role when the provider supplies one. Filtered, interrupted, unknown or ambiguous endings or nonassistant delta roles cannot certify aggregates for the visible reply. Text, reasoning and completion UX are unchanged.

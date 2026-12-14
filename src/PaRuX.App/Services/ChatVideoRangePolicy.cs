@@ -127,6 +127,10 @@ internal static class ChatVideoRangePolicy
     internal static TimeSpan? ResolveFramePreviewPosition(TimeSpan duration, string? mark) =>
         SupportsDuration(duration) && ParseMark(mark) is { } position && position < duration ? position : null;
 
+    internal static string? FrameMarkAtPlayhead(TimeSpan duration, TimeSpan playhead) =>
+        SupportsDuration(duration) && playhead >= TimeSpan.Zero && playhead < duration
+            ? FormatMark(playhead) : null;
+
     private static bool ReviewedTimelineMatches(TimeSpan reviewed, TimeSpan actual) =>
         SupportsDuration(reviewed) && SupportsDuration(actual)
         && Math.Abs((actual - reviewed).Ticks) <= TimeSpan.TicksPerMillisecond * 150;
