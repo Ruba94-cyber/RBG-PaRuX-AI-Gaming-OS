@@ -64,7 +64,7 @@ public sealed partial class MainWindow
         if (root is not null)
         {
             var focused = ConsoleFocusedElement();
-            if (!(IsInside(focused, root) && TryAdjustFocusedSlider(action, focused)))
+            if (!(OwnsInteractiveFocus(focused, root) && TryAdjustFocusedSlider(action, focused)))
                 TryMoveConsoleFocus(direction.Value, root);
         }
         // The launcher owns mapped directions even at the edge or before focus attaches.
@@ -128,7 +128,7 @@ public sealed partial class MainWindow
         var (root, popup) = ConsoleFocusScope();
         if (root is null) return;
         var focused = ConsoleFocusedElement();
-        if (focused is null || !IsInside(focused, root))
+        if (focused is null || !OwnsInteractiveFocus(focused, root))
         {
             if (popup is not null) RescueOverlayFocus(popup);
             return; // Failed recovery is not admission to invoke the old, outside control.

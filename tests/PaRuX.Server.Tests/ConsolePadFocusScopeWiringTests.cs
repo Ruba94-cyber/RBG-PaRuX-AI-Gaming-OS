@@ -11,7 +11,7 @@ public sealed class ConsolePadFocusScopeWiringTests
         Assert.Contains("_consoleRawPad.AcceptRequested += AcceptFocusedConsoleControl;", navigation);
         string accept = navigation[navigation.IndexOf("private void AcceptFocusedConsoleControl()", StringComparison.Ordinal)..];
         int scope = accept.IndexOf("var (root, popup) = ConsoleFocusScope();", StringComparison.Ordinal);
-        int outside = accept.IndexOf("!IsInside(", StringComparison.Ordinal);
+        int outside = accept.IndexOf("!OwnsInteractiveFocus(", StringComparison.Ordinal);
         int recover = accept.IndexOf("if (popup is not null) RescueOverlayFocus(popup);", StringComparison.Ordinal);
         Assert.True(scope >= 0 && outside > scope && recover > outside);
         int stop = accept.IndexOf("return;", recover, StringComparison.Ordinal);
@@ -26,7 +26,7 @@ public sealed class ConsolePadFocusScopeWiringTests
         string navigation = Read("MainWindow.PadNavigation.cs");
         Assert.Contains("_consoleRawPad.ActionRaised += action => { if (PlayniteLauncherOpen) ApplyConsoleAction(action); };", navigation);
         Assert.Contains("if (ApplyConsoleAction(action)) e.Handled = true;", navigation);
-        Assert.Contains("IsInside(focused, root) && TryAdjustFocusedSlider(action, focused)", navigation);
+        Assert.Contains("OwnsInteractiveFocus(focused, root) && TryAdjustFocusedSlider(action, focused)", navigation);
         string overlays = Read("MainWindow.ConsolePad.cs");
         int scope = overlays.IndexOf("private (DependencyObject? Root, Popup? Popup) ConsoleFocusScope()", StringComparison.Ordinal);
         Assert.True(scope >= 0);
@@ -34,7 +34,7 @@ public sealed class ConsolePadFocusScopeWiringTests
         int popup = overlays.IndexOf("var popup = TopInteractivePopup();", scope, StringComparison.Ordinal);
         int handler = overlays.IndexOf("private bool HandleConsoleOverlayAction", scope, StringComparison.Ordinal);
         Assert.True(handler > popup && popup > keyboard && keyboard > scope);
-        int admit = overlays.IndexOf("if (!IsInside(focused, root))", handler, StringComparison.Ordinal);
+        int admit = overlays.IndexOf("if (!OwnsInteractiveFocus(focused, root))", handler, StringComparison.Ordinal);
         int slider = overlays.IndexOf("TryAdjustFocusedSlider(action, focused)", handler, StringComparison.Ordinal);
         Assert.True(admit > handler && slider > admit);
     }
@@ -53,6 +53,23 @@ public sealed class ConsolePadFocusScopeWiringTests
         string overlays = Read("MainWindow.ConsolePad.cs");
         Assert.Contains("FocusManager.GetFocusedElement(root) as UIElement", overlays);
         Assert.Contains("depth < 256 && element is UIElement visual", overlays);
+    }
+
+    [Fact]
+    public void The_current_overlay_must_own_a_visible_enabled_focus_chain_and_the_live_combo_item()
+    {
+        string overlays = Read("MainWindow.ConsolePad.cs");
+        int focus = overlays.IndexOf("private static bool OwnsInteractiveFocus(", StringComparison.Ordinal);
+        int visibility = overlays.IndexOf("visual.Visibility != Visibility.Visible", focus, StringComparison.Ordinal);
+        int disabled = overlays.IndexOf("visual is Control { IsEnabled: false }", focus, StringComparison.Ordinal);
+        int ownership = overlays.IndexOf("ReferenceEquals(visual, container)", focus, StringComparison.Ordinal);
+        Assert.True(focus >= 0 && visibility > focus && disabled > focus && ownership > disabled);
+        Assert.Contains("OwnsInteractiveFocus(first, child) && first.Focus", overlays);
+        int accept = overlays.IndexOf("private bool TryAcceptSpecialConsoleControl", StringComparison.Ordinal);
+        int owner = overlays.IndexOf("owner is not { IsEnabled: true, Visibility: Visibility.Visible, IsDropDownOpen: true }", accept, StringComparison.Ordinal);
+        int index = overlays.IndexOf("if (index < 0) return true;", accept, StringComparison.Ordinal);
+        int select = overlays.IndexOf("owner.SelectedIndex = index;", accept, StringComparison.Ordinal);
+        Assert.True(accept >= 0 && owner > accept && index > owner && select > index);
     }
 
     private static string Read(string name)

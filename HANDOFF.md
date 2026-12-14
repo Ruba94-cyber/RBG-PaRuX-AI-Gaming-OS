@@ -1,3 +1,8 @@
+## 2026-12-14 - Reject retained Console focus on a retired control
+
+- BIC-06 and Console controller navigation: scoped directions, raw accept and popup recovery require a bounded visible and enabled visual ancestry. A retained ComboBox item must have an eligible open owner and valid index. Back cannot refocus an item belonging to a different overlay. Ordinary mouse and keyboard interaction and Playnite launch policy are unchanged.
+- Actual compiled Console focus code and raw accept handler with inert WinUI-shaped ports: 21 passed overall, including 20 comparable versus eight before the change. Native WinUI, FlaUI, DPI and physical controller acceptance were not run.
+
 ## 2026-12-14 - Fence durable model selection publication against cancellation
 
 - BIC-16: keep the original cancellation token through Pending, Active, rollback and withdrawal writes. A cancellation observed before the final file replacement cannot publish a winner or withdraw the previous one. Cleanup or recovery retains its separate token and scope. Cancellation after a completed replacement does not negate its result. No AUTO or authority change.

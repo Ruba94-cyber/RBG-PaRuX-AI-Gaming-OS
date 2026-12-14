@@ -72,7 +72,7 @@ public sealed partial class MainWindow
                 var (root, popup) = ConsoleFocusScope();
                 if (root is null) return true;
                 var focused = ConsoleFocusedElement();
-                if (!IsInside(focused, root))
+                if (!OwnsInteractiveFocus(focused, root))
                 {
                     if (popup is not null) RescueOverlayFocus(popup);
                     else TryMoveConsoleFocus(ToDirection(action), root);
@@ -116,9 +116,8 @@ public sealed partial class MainWindow
             Popup? popup = TopInteractivePopup();
             if (popup?.Child is not DependencyObject child) return;
             if (FindDialog(child) is { } dialog) { dialog.Hide(); return; }
-            if (RootGrid.XamlRoot is not null
-                && FocusManager.GetFocusedElement(RootGrid.XamlRoot) is ComboBoxItem item
-                && ItemsControl.ItemsControlFromItemContainer(item) is ComboBox combo)
+            if (ConsoleFocusedElement() is ComboBoxItem item && OwnsInteractiveFocus(item, child)
+                && ItemsControl.ItemsControlFromItemContainer(item) is ComboBox { IsEnabled: true, Visibility: Visibility.Visible } combo)
             {
                 combo.IsDropDownOpen = false;
                 combo.Focus(FocusState.Programmatic);
@@ -152,12 +151,13 @@ public sealed partial class MainWindow
         return null;
     }
 
-    private static bool IsInside(DependencyObject? element, DependencyObject container)
+    private static bool OwnsInteractiveFocus(DependencyObject? element, DependencyObject container)
     {
-        // FocusManager can return nonvisual elements (e.g. Hyperlink), which do not admit
-        // a VisualTreeHelper walk. Only a bounded, visual ancestry can own the input.
+        // Focus can outlive a hidden page or a disabled control. Only a bounded,
+        // visible, enabled visual path inside the current overlay may own input.
         for (int depth = 0; depth < 256 && element is UIElement visual; depth++)
         {
+            if (visual.Visibility != Visibility.Visible || visual is Control { IsEnabled: false }) return false;
             if (ReferenceEquals(visual, container)) return true;
             element = VisualTreeHelper.GetParent(visual);
         }
@@ -169,11 +169,12 @@ public sealed partial class MainWindow
     private bool RescueOverlayFocus(Popup popup)
     {
         if (RootGrid.XamlRoot is null || popup.Child is not DependencyObject child) return false;
-        if (IsInside(ConsoleFocusedElement(), child)) return false;
+        if (OwnsInteractiveFocus(ConsoleFocusedElement(), child)) return false;
 
         if (FindDialog(child) is { } dialog)
         {
-            Button? Visible(string name) => FindDescendant<Button>(child, name) is { Visibility: Visibility.Visible, IsEnabled: true } b ? b : null;
+            Button? Visible(string name) =>
+                FindDescendant<Button>(child, name) is { } b && OwnsInteractiveFocus(b, child) ? b : null;
             Button? primary = Visible("PrimaryButton"), secondary = Visible("SecondaryButton"), close = Visible("CloseButton");
             ConsoleDialogButton declared = dialog.DefaultButton switch
             {
@@ -191,7 +192,8 @@ public sealed partial class MainWindow
             };
             if (target != null && target.Focus(FocusState.Programmatic)) return true;
         }
-        return FocusManager.FindFirstFocusableElement(child) is Control first && first.Focus(FocusState.Programmatic);
+        return FocusManager.FindFirstFocusableElement(child) is Control first &&
+            OwnsInteractiveFocus(first, child) && first.Focus(FocusState.Programmatic);
     }
 
     // ---- Accept (A) on controls that have no Invoke pattern ------------------------------------------------------------------
@@ -200,8 +202,10 @@ public sealed partial class MainWindow
     {
         if (focused is ComboBoxItem item && ItemsControl.ItemsControlFromItemContainer(item) is ComboBox owner)
         {
+            if (owner is not { IsEnabled: true, Visibility: Visibility.Visible, IsDropDownOpen: true }) return true;
             int index = owner.IndexFromContainer(item);
-            if (index >= 0) owner.SelectedIndex = index;
+            if (index < 0) return true;
+            owner.SelectedIndex = index;
             owner.IsDropDownOpen = false;
             owner.Focus(FocusState.Programmatic);
             return true;
