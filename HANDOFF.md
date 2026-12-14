@@ -1,3 +1,8 @@
+## 2026-12-14 — Durable story reopen in normal Chat
+
+- Reopening the exact closed, same-conversation storyboard checks the whole saved predecessor and commits its lifecycle marker under SQLite's existing guarded-write reservation. A newer reply, attachment, or intervening write leaves the saved story closed; no rendering or new media is requested. An already checkpointed incomplete stream stays local-only.
+- Linux: 14/14 focused cases using actual history storage and SQLite with inert UI/sync ports, including a separate intervening write and existing named scene-edit wiring. Native WinUI, real sync, rendering and media model execution: NOT RUN.
+
 ## 2026-12-14 — Trustworthy model catalogue observation time
 
 - Broad and exact discovery preserve the last valid cache and retry state when an unusable or rolled-back clock cannot attest the same request. Ordinary failure/cooldown, caller cancellation, and the Internet switch retain their established semantics. Model Hub explains the clock refusal; no download, model launch, promotion or AUTO behavior changed.

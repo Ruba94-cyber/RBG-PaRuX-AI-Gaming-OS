@@ -390,7 +390,7 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
         public static bool Save(Conversation conversation) => Save(conversation, localCheckpoint: false);
 
         public static bool Save(Conversation conversation, bool localCheckpoint) =>
-            SaveCore(conversation, localCheckpoint, checkpoint: null, reviewed: null);
+            SaveCore(conversation, localCheckpoint, checkpoint: null, matchesCheckpoint: null);
 
         internal sealed record NamedStoryboardRowIdentity(string DocumentSha256, string Title, string CreatedUtc, string UpdatedUtc);
         internal sealed record NamedStoryboardCheckpoint(Conversation Conversation, NamedStoryboardRowIdentity Identity);
@@ -405,15 +405,18 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
         // Don't replace a newer ordinary turn, attachment or metadata already present
         // before capture. Only exact, trailing, unsaved text-only StorySummary notices may
         // be extra in the active view. All persisted messages/branches/metadata still match.
-        internal static bool MatchesNamedStoryboardEditableHistory(Conversation owner, NamedStoryboardCheckpoint checkpoint)
+        internal static bool MatchesNamedStoryboardEditableHistory(Conversation owner, NamedStoryboardCheckpoint checkpoint) =>
+            MatchesStoryboardEditableHistory(owner, checkpoint.Conversation);
+
+        private static bool MatchesStoryboardEditableHistory(Conversation owner, Conversation saved, int stagedSuffix = 0)
         {
-            Conversation saved = checkpoint.Conversation;
+            int prefixCount = (owner.Messages?.Count ?? 0) - stagedSuffix;
             if (owner.IsIncognito || saved.IsIncognito || owner.Id != saved.Id
-                || owner.Messages is null || saved.Messages is null || owner.Messages.Count < saved.Messages.Count)
+                || owner.Messages is null || saved.Messages is null || prefixCount < saved.Messages.Count)
                 return false;
             try
             {
-                foreach (ChatMessage tail in owner.Messages.Skip(saved.Messages.Count))
+                foreach (ChatMessage tail in owner.Messages.Skip(saved.Messages.Count).Take(prefixCount - saved.Messages.Count))
                 {
                     if (tail is null || tail.LocalComputerUseReceipt is not null || tail.VerifiedSelection is not null
                         || tail.Content is not { Length: > 0 and <= 12_000 }) return false;
@@ -455,10 +458,25 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
         }
 
         internal static bool SaveNamedStoryboardSceneEdit(Conversation conversation, ChatCharacterReferencePolicy.Storyboard reviewed,
-            NamedStoryboardCheckpoint checkpoint) => SaveCore(conversation, localCheckpoint: true, checkpoint, reviewed);
+            NamedStoryboardCheckpoint checkpoint) => SaveCore(conversation, localCheckpoint: true, checkpoint, (candidate, durable) =>
+                ChatCharacterReferencePolicy.MatchesNamedSceneEditPredecessor(candidate, durable, reviewed));
+
+        // Reopen appends only its exact lifecycle marker and success notice to the reviewed predecessor.
+        internal static bool SaveStoryboardReopen(Conversation conversation, bool localCheckpoint,
+            NamedStoryboardCheckpoint checkpoint, ChatCharacterReferencePolicy.ClosedStoryboard closed, string markerId) =>
+            SaveCore(conversation, localCheckpoint, checkpoint, (candidate, durable) =>
+                ChatCharacterReferencePolicy.PrepareStoryboardReopen(durable) == closed
+                && MatchesStoryboardEditableHistory(candidate, durable, stagedSuffix: 2)
+                && candidate.Messages.Count >= 2
+                && candidate.Messages[^2] is { } marker && marker.MessageId == markerId
+                && marker.CharacterReferenceAction == ChatCharacterReferencePolicy.StoryReopen
+                && marker.CharacterStoryLifecycleParentId == closed.CloseId
+                && candidate.Messages[^1].CharacterReferenceAction == ChatCharacterReferencePolicy.StorySummary
+                && ChatCharacterReferencePolicy.ReadStoryboard(candidate) is { } reopened
+                && reopened.ScopeId == closed.ScopeId && reopened.ReopenedById == markerId);
 
         private static bool SaveCore(Conversation conversation, bool localCheckpoint, NamedStoryboardCheckpoint? checkpoint,
-            ChatCharacterReferencePolicy.Storyboard? reviewed)
+            Func<Conversation, Conversation, bool>? matchesCheckpoint)
         {
             System.Threading.Interlocked.Increment(ref _writeVersion);
             if (conversation == null || conversation.IsIncognito) return false;
@@ -479,8 +497,8 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
                 {
                     using (SqliteConnection connection = Open())
                     {
-                        // Only the named edit adds a write reservation, so its
-                        // saved predecessor cannot be replaced between comparison and save.
+                        // Reviewed storyboard writes reserve the row before matching the captured predecessor.
+                        // A newer write cannot replace it between verification and commit.
                         using SqliteTransaction? guardedWrite = checkpoint is null ? null : connection.BeginTransaction(deferred: false);
                         Conversation? previous;
                         if (checkpoint is null)
@@ -488,8 +506,8 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
                         else
                         {
                             NamedStoryboardCheckpoint? durable = ReadNamedStoryboardCheckpoint(connection, candidate.Id, guardedWrite);
-                            if (durable is null || durable.Identity != checkpoint.Identity || reviewed is null
-                                || !ChatCharacterReferencePolicy.MatchesNamedSceneEditPredecessor(candidate, durable.Conversation, reviewed))
+                            if (durable is null || durable.Identity != checkpoint.Identity || matchesCheckpoint is null
+                                || !matchesCheckpoint(candidate, durable.Conversation))
                                 return false;
                             previous = durable.Conversation;
                         }

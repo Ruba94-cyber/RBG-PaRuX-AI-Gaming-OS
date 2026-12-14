@@ -775,28 +775,7 @@ namespace PaRuX.Services
 
             if (command.Operation == "reopen")
             {
-                Conversation owner = Conversation;
-                if (IsBusy || _characterIntake || ChatCharacterReferencePolicy.HasActiveStoryJobs(owner)) return;
-                var closed = ChatCharacterReferencePolicy.PrepareStoryboardReopen(owner);
-                if (!ReferenceEquals(owner, Conversation) || IsBusy || _characterIntake) return;
-                if (closed is null)
-                {
-                    RecordStoryNotice(T("There is no closed storyboard to reopen for the current character in this chat.",
-                        "Non c’è uno storyboard chiuso da riaprire per il personaggio corrente in questa chat."), error: true);
-                    return;
-                }
-                ChatMessage reopenedBy = AddCharacterMessage("user", ChatCharacterReferencePolicy.StoryReopen, "reopen",
-                    digest: closed.PinDigest, storyScopeId: closed.ScopeId, storyLifecycleParentId: closed.CloseId);
-                if (!ReferenceEquals(owner, Conversation)) return;
-                var reopened = ChatCharacterReferencePolicy.ReadStoryboard(owner);
-                if (reopened is null || reopened.ScopeId != closed.ScopeId || reopened.ReopenedById != reopenedBy.MessageId)
-                {
-                    RecordStoryNotice(T("The storyboard could not be reopened safely.",
-                        "Non è stato possibile riaprire lo storyboard in sicurezza."), error: true);
-                    return;
-                }
-                RecordStoryNotice(T("Storyboard reopened. Its scenes and existing media were kept. Nothing was generated.",
-                    "Storyboard riaperto. Le scene e i media esistenti sono rimasti invariati. Non è stato generato nulla."));
+                CommitStoryboardReopen(Conversation, ConversationRevision);
                 return;
             }
 

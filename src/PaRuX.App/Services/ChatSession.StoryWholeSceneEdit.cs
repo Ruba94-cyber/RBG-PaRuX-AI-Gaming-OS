@@ -31,6 +31,88 @@ public sealed partial class ChatSession
         catch (Exception) { } // An observer cannot undo the local checkpoint.
     }
 
+    private void CommitStoryboardReopen(Conversation owner, long revision)
+    {
+        string ownerId = owner.Id;
+        ChatMessage? marker = null;
+        ChatMessage notice;
+        bool notifySharedSave = false;
+        bool Current() => ReferenceEquals(owner, Conversation) && revision == ConversationRevision
+            && owner.Id == ownerId && !owner.IsIncognito && !GamingManager.Current.IsActive && !IsBusy && !_characterIntake
+            && !HasActiveStoryJobs(owner);
+        ChatMessage Notice(string content, bool error) => new()
+        {
+            Role = "assistant", Content = content, IsError = error, CharacterReferenceAction = StorySummary,
+            CharacterReferenceOwnerId = ownerId
+        };
+
+        lock (_persistGate)
+        {
+            if (!Current()) return;
+            var closed = PrepareStoryboardReopen(owner);
+            if (closed is null)
+                notice = Notice(T("There is no closed storyboard to reopen for the current character in this chat.",
+                    "Non c’è uno storyboard chiuso da riaprire per il personaggio corrente in questa chat."), true);
+            else
+            {
+                ChatMessage? pin = CurrentComicPin(owner);
+                var checkpoint = HistoryStore.CaptureNamedStoryboardCheckpoint(ownerId);
+                var saved = checkpoint?.Conversation;
+                if (!Current()) return;
+                if (pin is null || !ReferenceEquals(CurrentComicPin(owner), pin) || PrepareStoryboardReopen(owner) != closed
+                    || checkpoint is null || !HistoryStore.MatchesNamedStoryboardEditableHistory(owner, checkpoint)
+                    || saved is null || saved.IsIncognito || saved.Id != ownerId || PrepareStoryboardReopen(saved) != closed
+                    || CurrentComicPin(saved) is not { } savedPin || pin.MessageId != savedPin.MessageId
+                    || pin.CharacterReferenceIndex != savedPin.CharacterReferenceIndex)
+                    notice = Notice(T("The closed storyboard does not match this chat’s saved history. Nothing was changed.",
+                        "Lo storyboard chiuso non coincide con la cronologia salvata di questa chat. Nessuna modifica effettuata."), true);
+                else
+                {
+                    marker = new ChatMessage
+                    {
+                        Role = "user", Content = "reopen", MessageId = Guid.NewGuid().ToString("N"),
+                        CharacterReferenceAction = StoryReopen, CharacterReferenceOwnerId = ownerId,
+                        CharacterReferenceDigest = closed.PinDigest, CharacterStoryScopeId = closed.ScopeId,
+                        CharacterStoryLifecycleParentId = closed.CloseId
+                    };
+                    notice = Notice(T("Storyboard reopened. Its scenes and existing media were kept. Nothing was generated.",
+                        "Storyboard riaperto. Le scene e i media esistenti sono rimasti invariati. Non è stato generato nulla."), false);
+                    owner.Messages.Add(marker);
+                    owner.Messages.Add(notice);
+                    bool committed = false;
+                    try
+                    {
+                        if (Current() && ReferenceEquals(CurrentComicPin(owner), pin)
+                            && ReadStoryboard(owner) is { } reopened && reopened.ScopeId == closed.ScopeId
+                            && reopened.ReopenedById == marker.MessageId)
+                        {
+                            bool localCheckpoint = owner.Messages.Any(message => message.IsStreaming && message.TextGenerationId != null);
+                            committed = HistoryStore.SaveStoryboardReopen(owner, localCheckpoint, checkpoint, closed, marker.MessageId!);
+                            notifySharedSave = committed && !localCheckpoint;
+                        }
+                    }
+                    finally
+                    {
+                        if (!committed)
+                        {
+                            owner.Messages.Remove(notice);
+                            owner.Messages.Remove(marker);
+                            marker = null;
+                        }
+                    }
+                    if (!committed)
+                        notice = Notice(T("The storyboard could not be reopened in saved history. Nothing was changed.",
+                            "Impossibile riaprire lo storyboard nella cronologia salvata. Nessuna modifica effettuata."), true);
+                }
+            }
+            if (marker is null) owner.Messages.Add(notice);
+        }
+        if (!Current()) return;
+        if (marker is not null) PublishWholeSceneEditRow(new(owner, ownerId, revision, marker, null));
+        PublishWholeSceneEditRow(new(owner, ownerId, revision, notice, marker));
+        if (notifySharedSave && Current()) ConversationPersisted?.Invoke();
+    }
+
     private void CommitStoryboardSceneDuplicate(Conversation owner, long revision, Storyboard board, int number, int before)
     {
         ChatMessage? copy = null;
