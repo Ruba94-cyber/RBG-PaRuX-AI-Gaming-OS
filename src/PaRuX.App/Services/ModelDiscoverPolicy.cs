@@ -561,6 +561,9 @@ public static class ModelDiscoverPolicy
                     " Scegli un modello della corsia Standard con una licenza che non richiede una revisione separata."),
             "installed_candidate_unavailable" or "publisher_pin_unavailable" or "comparison_identity_changed" =>
                 Text(" The installed model could not be verified.", " Non è stato possibile verificare il modello installato."),
+            "comparison_ledger_retention_limit" => Text(
+                " The local measurement history is at its retention limit, so earlier attempts cannot be ruled out. Repeating the same evaluation will not make this comparison complete.",
+                " La cronologia locale delle misure ha raggiunto il limite di conservazione e non è possibile escludere prove precedenti. Ripetere la stessa valutazione non rende completo questo confronto."),
             "measurement_time_inconsistent" => Text(" Measurement times are inconsistent with the local clock.", " Gli orari delle misurazioni non sono coerenti con l’orologio del PC."),
             "candidate_and_reference_are_not_distinct" =>
                 Text(" Choose a different model file. Two names for the same model cannot be compared.",

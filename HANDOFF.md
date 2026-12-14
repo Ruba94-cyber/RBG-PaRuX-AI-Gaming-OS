@@ -1,3 +1,8 @@
+## 2026-12-14 - Bounded evidence is not a fresh model comparison
+
+- The measured shortlist explains a full quality or performance ledger as NoWinner instead of asking the owner to repeat evaluations that cannot restore the accounting. A quality or performance sample excluded by retention no longer reports a durable commit; no existing rows are rewritten for that excluded sample. Standard admission, authority and published winners are unchanged. A new, fully accountable measurement campaign is still open.
+- Linux: 93/93 ledger and mapped shortlist cases, versus 89/93 on the prior implementation. Exact public source 7dc09158847613ca584fe99e9d018cf96b278e3c separately compiled with 0 errors and 508 warnings; 1,960/1,960 tests passed across 73 selected compiled classes. Not a full suite or coverage measurement. Live model inference, Windows hardware, ranking and UI acceptance: NOT RUN.
+
 ## 2026-12-14 - Passive Playnite controller switch and return trial
 
 - The Windows validation observer can now measure one reviewed Playnite Desktop-to-Fullscreen switch on the chosen connected TV and the original PaRuX foreground return after Fullscreen exits. Its two operator-driven phases require stable process/window identity and uninterrupted dwell. It does not launch, configure, inject input, move a window, or collect identifying details in the receipt.

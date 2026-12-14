@@ -919,6 +919,8 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
     [InlineData("initial-non-utc", "NoWinner", "measurement_time_inconsistent")]
     [InlineData("final-non-utc", "NoWinner", "measurement_time_inconsistent")]
     [InlineData("future-speed", "NoWinner", "measurement_time_inconsistent")]
+    [InlineData("quality-retention-limit", "NoWinner", "comparison_ledger_retention_limit")]
+    [InlineData("performance-retention-limit", "NoWinner", "comparison_ledger_retention_limit")]
     [InlineData("clock-reversed", "NoWinner", "measurement_time_inconsistent")]
     [InlineData("uncensored", "NoWinner", "shortlist_requires_standard_candidate")]
     [InlineData("custom-licence", "NoWinner", "shortlist_requires_standard_candidate")]
@@ -991,6 +993,31 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
             sample.Environment = performance;
             sample.RecordedUtc = Now.AddSeconds(scenario == "future-speed" && identity == challenger ? 1 : -1);
             _store.AddPerformance(sample);
+        }
+
+        if (scenario is "quality-retention-limit" or "performance-retention-limit")
+        {
+            CandidateEvidenceLedger ledger = _store.Load();
+            int initial = scenario == "quality-retention-limit" ? ledger.Quality.Count : ledger.Performance.Count;
+            for (int n = initial; n < CandidateEvidenceStore.MaximumRecordsPerKind; n++)
+            {
+                if (scenario == "quality-retention-limit")
+                {
+                    CandidateQualityEvidence extra = GeneralChatQuality(challenger);
+                    extra.Environment = quality;
+                    extra.RecordedUtc = Now.AddSeconds(-n - 100);
+                    ledger.Quality.Add(extra);
+                }
+                else
+                {
+                    CandidatePerformanceEvidence extra = PerformanceWithDecode(challenger, 105);
+                    extra.Environment = performance;
+                    extra.RecordedUtc = Now.AddSeconds(-n - 100);
+                    ledger.Performance.Add(extra);
+                }
+            }
+            File.WriteAllText(Path.Combine(_state, CandidateEvidenceStore.FileName),
+                JsonSerializer.Serialize(ledger, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
         }
 
         var fence = new FakeLaunchFence(Path.Combine(_models, incumbent.ManagedFileName))
@@ -1143,6 +1170,16 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
             Assert.Equal(scenario == "missing-row" ? second!.CandidateKey :
                 affected is "challenger" or "both" ? challenger.CandidateKey : null,
                 result.EvidenceRecoveryChallengerKey);
+            if (scenario is "quality-retention-limit" or "performance-retention-limit")
+            {
+                var wire = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+                var desktop = JsonSerializer.Deserialize<PaRuX.Services.CandidateMeasuredShortlistRead>(JsonSerializer.Serialize(result, wire), wire)!;
+                string english = PaRuX.Services.ModelDiscoverPolicy.MeasuredShortlistText(desktop, selection, Now, italian: false);
+                string italian = PaRuX.Services.ModelDiscoverPolicy.MeasuredShortlistText(desktop, selection, Now, italian: true);
+                Assert.Contains("retention limit", english);
+                Assert.Contains("limite di conservazione", italian);
+                Assert.DoesNotContain("tok/s", english);
+            }
             if (affected is not null)
             {
                 var wire = new JsonSerializerOptions(JsonSerializerDefaults.Web);

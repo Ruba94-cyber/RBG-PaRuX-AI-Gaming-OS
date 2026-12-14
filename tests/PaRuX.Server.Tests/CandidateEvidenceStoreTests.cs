@@ -56,6 +56,60 @@ public sealed class CandidateEvidenceStoreTests : IDisposable
         Assert.DoesNotContain(ledger.Quality, item => item.RecordedUtc == start);
     }
 
+    [Theory]
+    [InlineData(true, false, -1, false)]
+    [InlineData(true, false, 0, true)]
+    [InlineData(true, false, 1, true)]
+    [InlineData(true, true, -1, true)]
+    [InlineData(false, false, -1, false)]
+    [InlineData(false, false, 0, true)]
+    [InlineData(false, false, 1, true)]
+    [InlineData(false, true, -1, true)]
+    public void A_run_is_saved_only_when_that_exact_record_survives_retention(bool qualityRun, bool belowCap, int offset, bool expected)
+    {
+        DateTime start = new(2026, 9, 24, 12, 0, 0, DateTimeKind.Utc);
+        int count = CandidateEvidenceStore.MaximumRecordsPerKind - (belowCap ? 1 : 0);
+        CandidateEvidenceIdentity identity = Identity();
+        var previous = new CandidateEvidenceLedger();
+        for (int index = 0; index < count; index++)
+        {
+            if (qualityRun)
+            {
+                CandidateQualityEvidence quality = CandidateEvidenceServiceTests.Quality(identity);
+                quality.RecordedUtc = start.AddSeconds(index);
+                previous.Quality.Add(quality);
+            }
+            else
+            {
+                CandidatePerformanceEvidence performance = CandidateEvidenceServiceTests.Performance(identity);
+                performance.RecordedUtc = start.AddSeconds(index);
+                previous.Performance.Add(performance);
+            }
+        }
+        Directory.CreateDirectory(_directory);
+        File.WriteAllText(PathToLedger, JsonSerializer.Serialize(previous, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+        byte[] before = File.ReadAllBytes(PathToLedger);
+        DateTime submittedUtc = start.AddMilliseconds(offset * 500);
+        if (qualityRun)
+        {
+            CandidateQualityEvidence submittedQuality = CandidateEvidenceServiceTests.Quality(identity);
+            submittedQuality.RecordedUtc = submittedUtc;
+            Assert.Equal(expected, Store.TryAddQuality(submittedQuality));
+            Assert.Equal(expected, Store.Load().Quality.Any(item => item.InvocationId == submittedQuality.InvocationId));
+        }
+        else
+        {
+            CandidatePerformanceEvidence submittedPerformance = CandidateEvidenceServiceTests.Performance(Identity());
+            submittedPerformance.RecordedUtc = submittedUtc;
+            submittedPerformance.Identity.LocalSha256 = new string('b', 64);
+            int callbacks = 0;
+            Assert.Equal(expected, Store.TryAddPerformance(submittedPerformance, () => { callbacks++; return true; }));
+            Assert.Equal(expected ? 1 : 0, callbacks);
+            Assert.Equal(expected, Store.Load().Performance.Any(item => item.Identity.LocalSha256 == submittedPerformance.Identity.LocalSha256));
+        }
+        if (!expected) Assert.Equal(before, File.ReadAllBytes(PathToLedger));
+    }
+
     [Fact]
     public void DuplicateOrMissingCasesAndUnknownMetricFingerprintAreRejected()
     {

@@ -1334,8 +1334,7 @@ internal sealed partial class CandidateEvidenceService
         cancellationToken.ThrowIfCancellationRequested();
         if (abortBeforeCommit?.Invoke() == true) return false;
         cancellationToken.ThrowIfCancellationRequested();
-        _ledger.AddQuality(evidence);
-        return true;
+        return _ledger.TryAddQuality(evidence);
     }
 
     internal async Task<bool> TryCommitPerformanceAsync(CandidatePerformanceEvidence evidence, CancellationToken cancellationToken,

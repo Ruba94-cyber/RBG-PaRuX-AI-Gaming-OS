@@ -44,7 +44,9 @@ internal sealed class CandidateEvidenceStore
         lock (Gate) return LoadCore();
     }
 
-    internal void AddQuality(CandidateQualityEvidence evidence)
+    internal void AddQuality(CandidateQualityEvidence evidence) => TryAddQuality(evidence);
+
+    internal bool TryAddQuality(CandidateQualityEvidence evidence)
     {
         Validate(evidence);
         lock (Gate)
@@ -53,7 +55,7 @@ internal sealed class CandidateEvidenceStore
             ledger.Quality.Insert(0, evidence);
             ledger.Quality = ledger.Quality.OrderByDescending(item => item.RecordedUtc)
                 .Take(MaximumRecordsPerKind).ToList();
-            SaveCore(ledger);
+            return ledger.Quality.Any(item => ReferenceEquals(item, evidence)) && SaveCore(ledger);
         }
     }
 
@@ -68,7 +70,9 @@ internal sealed class CandidateEvidenceStore
             ledger.Performance.Insert(0, evidence);
             ledger.Performance = ledger.Performance.OrderByDescending(item => item.RecordedUtc)
                 .Take(MaximumRecordsPerKind).ToList();
-            return SaveCore(ledger, publish);
+            // A rolled-back clock can place this exact run below the retained prefix.
+            // Never publish it, invoke its commit callback, or rewrite the ledger as if saved.
+            return ledger.Performance.Any(item => ReferenceEquals(item, evidence)) && SaveCore(ledger, publish);
         }
     }
 
