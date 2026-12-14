@@ -381,6 +381,130 @@ public sealed class AuditLogServiceTests : IDisposable
         Assert.Equal(rows, File.ReadAllBytes(FilePath));
     }
 
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(4)]
+    public void Bom_marked_audit_text_refuses_malformed_bytes_instead_of_substituting_a_valid_audit_character(int choice)
+    {
+        var (encoding, malformed) = LegacyAuditEncoding(choice);
+        var log = new AuditLogService(FilePath);
+        log.Append("review", "fixture", "detail-\uFFFD-end");
+        string json = File.ReadAllText(FilePath).Replace("\\uFFFD", "\uFFFD", StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("detail-\uFFFD-end", json);
+        File.WriteAllText(FilePath, json, encoding);
+        var healthy = log.ReviewRecent(1);
+        Assert.True(healthy.Verification.Checkpointed);
+        Assert.Equal("detail-\uFFFD-end", Assert.Single(healthy.Recent).Detail);
+
+        byte[] valid = File.ReadAllBytes(FilePath);
+        byte[] literalReplacement = encoding.GetBytes("\uFFFD");
+        int offset = valid.AsSpan().IndexOf(literalReplacement);
+        Assert.True(offset >= encoding.GetPreamble().Length);
+        byte[] damaged = [.. valid[..offset], .. malformed, .. valid[(offset + literalReplacement.Length)..]];
+        File.WriteAllBytes(FilePath, damaged);
+        string headPath = FilePath + ".head";
+        byte[] checkpoint = File.ReadAllBytes(headPath);
+
+        var rejected = log.ReviewRecent(1);
+        Assert.False(rejected.Verification.Intact);
+        Assert.False(rejected.Verification.Checkpointed);
+        Assert.Empty(rejected.Recent);
+        Assert.Throws<System.Text.DecoderFallbackException>(() => log.Append("review", "next"));
+        Assert.Equal(damaged, File.ReadAllBytes(FilePath));
+        Assert.Equal(checkpoint, File.ReadAllBytes(headPath));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(4)]
+    public void Bounded_checkpoint_decoder_accepts_a_literal_replacement_character_but_not_malformed_bom_text(int choice)
+    {
+        var (encoding, malformed) = LegacyAuditEncoding(choice);
+        using var exact = new FragmentedCheckpointStream([..encoding.GetPreamble(), ..encoding.GetBytes("\uFFFD")]);
+        Assert.Equal("\uFFFD", AuditLogService.ReadBoundedCheckpointText(exact));
+
+        using var damaged = new FragmentedCheckpointStream([..encoding.GetPreamble(), ..malformed]);
+        Assert.Throws<System.Text.DecoderFallbackException>(() => AuditLogService.ReadBoundedCheckpointText(damaged));
+    }
+
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(0, true)]
+    [InlineData(1, false)]
+    [InlineData(1, true)]
+    [InlineData(2, false)]
+    [InlineData(2, true)]
+    [InlineData(3, false)]
+    [InlineData(3, true)]
+    [InlineData(4, false)]
+    [InlineData(4, true)]
+    [InlineData(5, false)]
+    [InlineData(5, true)]
+    public void Append_keeps_verified_legacy_encoding_and_the_exact_terminator_boundary(int choice, bool terminated)
+    {
+        System.Text.Encoding encoding = choice == 5 ? new System.Text.UTF8Encoding(false)
+            : LegacyAuditEncoding(choice).Encoding;
+        var log = new AuditLogService(FilePath);
+        log.Append("review", "fixture", "prior");
+        string json = File.ReadAllText(FilePath).TrimEnd('\n');
+        string initial = json + (terminated ? "\n" : "");
+        File.WriteAllText(FilePath, initial, encoding);
+        byte[] original = File.ReadAllBytes(FilePath);
+        Assert.True(log.ReviewRecent(1).Verification.Checkpointed);
+
+        log.Append("review", "fixture", "continued");
+        byte[] contents = File.ReadAllBytes(FilePath);
+        Assert.Equal(original, contents[..original.Length]);
+        string decoded = encoding.GetString(contents.AsSpan(encoding.GetPreamble().Length));
+        var lines = decoded.Split('\n');
+        Assert.Equal(3, lines.Length);
+        Assert.Equal(json, lines[0]);
+        Assert.StartsWith("{", lines[1]);
+        Assert.Equal("", lines[2]);
+
+        var result = log.ReviewRecent(2);
+        Assert.True(result.Verification.Checkpointed);
+        Assert.Equal(new[] { "continued", "prior" }, result.Recent.Select(x => x.Detail));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(4)]
+    public void A_bom_only_log_appends_the_first_row_without_a_second_bom_or_blank_line(int choice)
+    {
+        var (encoding, _) = LegacyAuditEncoding(choice);
+        Directory.CreateDirectory(_dir);
+        File.WriteAllBytes(FilePath, encoding.GetPreamble());
+        var log = new AuditLogService(FilePath);
+        log.Append("review", "fixture");
+
+        byte[] contents = File.ReadAllBytes(FilePath);
+        Assert.StartsWith("{", encoding.GetString(contents.AsSpan(encoding.GetPreamble().Length)));
+        var snapshot = log.ReviewRecent(1);
+        Assert.True(snapshot.Verification.Checkpointed);
+        Assert.Single(snapshot.Recent);
+    }
+
+    private static (System.Text.Encoding Encoding, byte[] Malformed) LegacyAuditEncoding(int choice) => choice switch
+    {
+        0 => (new System.Text.UTF8Encoding(true), [0xFF]),
+        1 => (new System.Text.UnicodeEncoding(false, true), [0x00, 0xD8]),
+        2 => (new System.Text.UnicodeEncoding(true, true), [0xD8, 0x00]),
+        3 => (new System.Text.UTF32Encoding(false, true), [0x00, 0xD8, 0x00, 0x00]),
+        4 => (new System.Text.UTF32Encoding(true, true), [0x00, 0x00, 0xD8, 0x00]),
+        _ => throw new ArgumentOutOfRangeException(nameof(choice))
+    };
+
     private sealed class FragmentedCheckpointStream(byte[] bytes) : MemoryStream(bytes)
     {
         public int BytesRead { get; private set; }

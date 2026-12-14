@@ -1,3 +1,8 @@
+## 2026-12-14 - Keep Corporate audit decoding strict and legacy writes consistent
+
+- Corporate audit log and checkpoint readers decode recognized byte-order marks strictly instead of replacing malformed input. Appending to a valid legacy log keeps its original encoding and exact line boundary; new logs are still BOM-less UTF-8. Malformed evidence is not rewritten and the existing authority and audit hash format are unchanged.
+- Compiled the actual audit service and used temporary logs/checkpoints: 59 passed versus 36 before the change. Native Windows ACLs, real operator data, network and TestHost remain NOT RUN.
+
 ## 2026-12-14 - Bind interrupted video recovery to one saved clip
 
 - Video restart recovery only adopts the saved clip uniquely identified by coherent prompt and client receipts. Scoped reattach rechecks the same clip and provider reply before collecting or timing out, and uses only its unambiguous client or exact saved prompt. Ordinary image recovery and whole-job explicit cancellation keep their scope.

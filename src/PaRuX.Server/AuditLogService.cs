@@ -18,6 +18,16 @@ public sealed class AuditLogService
         ["sequence", "timestampUtc", "action", "subject", "detail", "previousHash", "hash"];
     private static readonly string[] HeadFields = ["sequence", "hash"];
     private static readonly UTF8Encoding Utf8 = new(false, true);
+    // Check UTF-32 before UTF-16: the little-endian BOMs share two bytes.
+    // Use strict encodings without a preamble after explicitly consuming one.
+    private static readonly (byte[] Preamble, Encoding Encoding)[] AuditEncodings =
+    [
+        ([0xFF, 0xFE, 0x00, 0x00], new UTF32Encoding(false, false, true)),
+        ([0x00, 0x00, 0xFE, 0xFF], new UTF32Encoding(true, false, true)),
+        ([0xFF, 0xFE], new UnicodeEncoding(false, false, true)),
+        ([0xFE, 0xFF], new UnicodeEncoding(true, false, true)),
+        ([0xEF, 0xBB, 0xBF], Utf8)
+    ];
     private static readonly object Gate = new();
     private static long _observedWriteFailures;
     private static string DefaultPath => Path.Combine(ServerState.StateDirectory, "audit-log.jsonl");
@@ -59,7 +69,7 @@ public sealed class AuditLogService
                 PreviousHash = last?.Hash ?? string.Empty,
             };
             entry.Hash = ComputeHash(entry); // legacy wire hash remains compatible
-            byte[] data = Utf8.GetBytes(JsonSerializer.Serialize(entry, Json) + "\n");
+            string row = JsonSerializer.Serialize(entry, Json) + "\n";
             Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
             if (!ExistsSafe(_path))
             {
@@ -69,17 +79,27 @@ public sealed class AuditLogService
                 throw new IOException("Could not protect audit log.");
             using (var stream = new FileStream(_path, FileMode.Open, FileAccess.ReadWrite, FileShare.Read, 4096, FileOptions.WriteThrough))
             {
-                // Older logs may have a valid final JSON object without a line terminator.
+                // Use the format observed on this exact write handle. New logs
+                // still use BOM-less UTF-8 and existing BOMs are not emitted again.
+                Encoding encoding = ReadAuditEncoding(stream, out int preambleLength);
+                byte[] data = encoding.GetBytes(row);
+                byte[] newline = encoding.GetBytes("\n");
+                long length = stream.Length;
                 bool separator = false;
-                if (stream.Length > 0)
+                if (length > preambleLength)
                 {
-                    stream.Seek(-1, SeekOrigin.End);
-                    separator = stream.ReadByte() != '\n';
+                    // Older logs may have a final JSON object without an encoded LF.
+                    if (length - preambleLength < newline.Length)
+                        throw new InvalidDataException("Invalid audit log encoding.");
+                    Span<byte> suffix = stackalloc byte[newline.Length];
+                    stream.Seek(-newline.Length, SeekOrigin.End);
+                    stream.ReadExactly(suffix);
+                    separator = !suffix.SequenceEqual(newline);
                 }
-                if (stream.Length + data.Length + (separator ? 1 : 0) > MaximumLogBytes)
+                if (length > MaximumLogBytes - data.Length - (separator ? newline.Length : 0))
                     throw new IOException("Audit log reached its size limit; archive it through IT before continuing.");
                 stream.Seek(0, SeekOrigin.End);
-                if (separator) stream.WriteByte((byte)'\n');
+                if (separator) stream.Write(newline);
                 stream.Write(data);
                 stream.Flush(flushToDisk: true);
             }
@@ -125,9 +145,27 @@ public sealed class AuditLogService
         byte[] bytes = new byte[maxBytes + 1];
         int length = stream.ReadAtLeast(bytes, bytes.Length, false);
         if (length > maxBytes) throw new InvalidDataException("Invalid audit checkpoint.");
-        using var input = new MemoryStream(bytes, 0, length, writable: false);
-        using var reader = new StreamReader(input, Utf8, detectEncodingFromByteOrderMarks: true);
-        return reader.ReadToEnd();
+        Encoding encoding = DetectAuditEncoding(bytes.AsSpan(0, length), out int preambleLength);
+        return encoding.GetString(bytes.AsSpan(preambleLength, length - preambleLength));
+    }
+
+    private static Encoding ReadAuditEncoding(Stream stream, out int preambleLength)
+    {
+        Span<byte> prefix = stackalloc byte[4];
+        int read = stream.ReadAtLeast(prefix, prefix.Length, false);
+        return DetectAuditEncoding(prefix[..read], out preambleLength);
+    }
+
+    private static Encoding DetectAuditEncoding(ReadOnlySpan<byte> prefix, out int preambleLength)
+    {
+        foreach (var (preamble, encoding) in AuditEncodings)
+        {
+            if (!prefix.StartsWith(preamble)) continue;
+            preambleLength = preamble.Length;
+            return encoding;
+        }
+        preambleLength = 0;
+        return Utf8;
     }
 
     private void WriteHead(Head head)
@@ -406,7 +444,13 @@ public sealed class AuditLogService
     {
         if (!ExistsSafe(_path)) yield break;
         if (new FileInfo(_path).Length > MaximumLogBytes) throw new IOException("Audit log exceeds the supported size.");
-        using var reader = new StreamReader(_path, Utf8);
+        using var stream = new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.Read,
+            bufferSize: 4096, FileOptions.SequentialScan);
+        Encoding encoding = ReadAuditEncoding(stream, out int preambleLength);
+        stream.Position = preambleLength;
+        // StreamReader's built-in BOM switching uses its own encoding instances,
+        // which may substitute malformed bytes rather than report them.
+        using var reader = new StreamReader(stream, encoding, detectEncodingFromByteOrderMarks: false);
         foreach (string? line in ReadBoundedAuditLines(reader))
             yield return line is null ? null : ReadEntry(line);
     }
