@@ -22,7 +22,7 @@ public sealed class SpeechPcmWavStreamWriterTests
             long reportedBytes = 0;
 
             SpeechPcmWavStreamResult result = await SpeechPcmWavStreamWriter.WriteAsync(
-                Frames(Start(), Audio(pcmA, 2), Audio(pcmB, 2), Done(0.5)),
+                Frames(Start(), Audio(pcmA, 2), Audio(pcmB, 2), Done(4d / 24_000, 4)),
                 path,
                 CancellationToken.None,
                 new InlineProgress<long>(value => reportedBytes = value));
@@ -44,9 +44,47 @@ public sealed class SpeechPcmWavStreamWriterTests
             Assert.Equal(allPcm.Length, reportedBytes);
             Assert.Equal(allPcm.Length, result.DataBytes);
             Assert.Equal(allPcm.Length + 44L, result.FileBytes);
-            Assert.Equal(0.5, result.DurationSeconds);
+            Assert.Equal(4d / 24_000, result.DurationSeconds);
         }
         finally { DeleteTempDirectory(directory); }
+    }
+
+    [Theory]
+    [InlineData(0, 0)]
+    [InlineData(4, 0)]
+    [InlineData(0, 0.00017)]
+    [InlineData(4, 0.00017)]
+    public async Task Legacy_or_rounded_summary_reports_duration_from_saved_samples(int totalSamples, double duration)
+    {
+        using var root = new OwnedFixture();
+        byte[] pcm = [1, 0, 2, 0, 3, 0, 4, 0];
+        var result = await SpeechPcmWavStreamWriter.WriteAsync(
+            Frames(Start(), Audio(pcm, 4), Done(duration, totalSamples)), root.Pathname, default);
+
+        Assert.Equal(4d / 24_000, result.DurationSeconds);
+        byte[] wav = await File.ReadAllBytesAsync(root.Pathname);
+        Assert.Equal(pcm, wav.AsSpan(44).ToArray());
+        Assert.Equal(new[] { root.Pathname }, Directory.GetFiles(root.DirectoryName));
+    }
+
+    [Theory]
+    [InlineData(3, 0)]
+    [InlineData(5, 0)]
+    [InlineData(-1, 0)]
+    [InlineData(4, 0.5)]
+    [InlineData(0, 5d / 24_000)]
+    [InlineData(0, -0.5)]
+    public async Task Contradictory_terminal_summary_leaves_no_artifact_or_staging(
+        int totalSamples, double duration)
+    {
+        using var root = new OwnedFixture();
+        bool reachedPublication = false;
+        Exception? error = await Record.ExceptionAsync(() => SpeechPcmWavStreamWriter.WriteAsync(
+            Frames(Start(), Audio([1, 0, 2, 0, 3, 0, 4, 0], 4), Done(duration, totalSamples)),
+            root.Pathname, default, ensureCapacity: _ => reachedPublication = true));
+        Assert.Empty(Directory.GetFiles(root.DirectoryName));
+        Assert.False(reachedPublication);
+        Assert.IsType<InvalidDataException>(error);
     }
 
     [Fact]
@@ -217,11 +255,12 @@ public sealed class SpeechPcmWavStreamWriterTests
         Samples = samples
     };
 
-    private static SpeechStreamFrame Done(double duration) => new()
+    private static SpeechStreamFrame Done(double duration, int samples = 0) => new()
     {
         Type = "done",
         RequestId = "test",
         Sequence = 2,
+        Samples = samples,
         DurationSeconds = duration
     };
 

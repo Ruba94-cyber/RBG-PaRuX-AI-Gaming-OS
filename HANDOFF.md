@@ -1,3 +1,8 @@
+## 2026-12-14 - Verify streamed speech duration against written samples
+
+- BIC-13: the completed WAV reports the actual mono PCM duration. Positive terminal evidence must agree with the admitted bytes (half-sample duration tolerance); missing and zero legacy fields remain supported. An inconsistent stream cannot publish a file or leave staging behind.
+- Exact compiled writer and contracts over temporary WAV files: 19 passed versus 12 of 19 on the baseline. Preserved audio bytes, quota gate and cleanup were observed; no Kokoro model, real speech synthesis or native Windows run.
+
 ## 2026-12-14 - Test explicit discovery rejection for duplicate access metadata
 
 - BIC-16 test-only correction: duplicate private, gated or disabled metadata already rejected the explicit details feed before any file could be admitted. The test now requires the existing invalid_feed refusal; missing or nonboolean single declarations still test the independent unproven path.

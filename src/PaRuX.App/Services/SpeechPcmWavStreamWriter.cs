@@ -106,9 +106,14 @@ internal static class SpeechPcmWavStreamWriter
                         if (!double.IsFinite(frame.DurationSeconds) || frame.DurationSeconds < 0)
                             throw new InvalidDataException("Speech stream reported an invalid duration.");
 
-                        durationSeconds = frame.DurationSeconds > 0
-                            ? frame.DurationSeconds
-                            : dataBytes / (double)(sampleRate * channels * (BitsPerSample / 8));
+                        long samples = dataBytes / sizeof(short);
+                        durationSeconds = samples / (double)sampleRate; // The admitted format is mono.
+                        // A zero summary field is supported by older producers. A supplied
+                        // count must agree, and duration may differ only by sub-sample rounding.
+                        if (frame.Samples < 0 || (frame.Samples != 0 && frame.Samples != samples)
+                            || (frame.DurationSeconds > 0
+                                && Math.Abs(frame.DurationSeconds - durationSeconds) > 0.5 / sampleRate))
+                            throw new InvalidDataException("Speech stream completion does not match the written PCM samples.");
                         sawDone = true;
                         break;
                     }
