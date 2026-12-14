@@ -1,3 +1,8 @@
+## 2026-12-14 - Report document opening separately from citation positioning
+
+- BIC-08: Excel and PowerPoint distinguish a read-only open from a failed jump to a citation. In that case the result gives the exact location to find without starting a second copy. PDF reports a viewer launch request rather than claiming navigation was acknowledged. Existing fallback and Corporate policy are unchanged.
+- Exact compiled opening planner and opener logic with inert execution ports: 14 passed, with four of seven comparable baseline cases passing before. No Office, COM, process execution, viewer or native Windows run.
+
 ## 2026-12-14 - Save a storyboard removal before reporting success
 
 - BIC-13: ordinary numbered scene removal verifies the current saved board and exact undo receipt before committing. Failed writes roll back staged removal and success; sibling scenes and media remain unchanged. Successful removal preserves same-chat restore on reopen and the ordinary shared-history eligibility without deleting files.

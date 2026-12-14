@@ -21,30 +21,25 @@ namespace PaRuX.Services
             if (!File.Exists(path)) return "The file is no longer there: " + Path.GetFileName(path);
             OpenPlan plan = DocumentOpenPlanner.Plan(path, page, sheet, cellRange, slide, heading, FindExecutable,
                 ComClassRegistered("Excel.Application"), ComClassRegistered("PowerPoint.Application"));
-            try
+            return await DocumentOpenPlanner.OpenPlannedAsync(plan, DocumentOpenPlanner.Describe(page, sheet, cellRange, slide, heading),
+                RunPositionedAsync, () => Process.Start(new ProcessStartInfo(path) { UseShellExecute = true }))
+                .ConfigureAwait(false);
+        }
+
+        private static async Task<int> RunPositionedAsync(OpenPlan plan)
+        {
+            switch (plan.Strategy)
             {
-                switch (plan.Strategy)
-                {
-                    case OpenStrategy.ExcelCom: await RunScriptAsync(DocumentOpenPlanner.ExcelScript, plan.Arguments).ConfigureAwait(false); break;
-                    case OpenStrategy.PowerPointCom: await RunScriptAsync(DocumentOpenPlanner.PowerPointScript, plan.Arguments).ConfigureAwait(false); break;
-                    case OpenStrategy.Shell: Process.Start(new ProcessStartInfo(path) { UseShellExecute = true }); break;
-                    default:
-                        var psi = new ProcessStartInfo(plan.Executable!) { UseShellExecute = false };
-                        foreach (string a in plan.Arguments) psi.ArgumentList.Add(a);
-                        Process.Start(psi);
-                        break;
-                }
-                return plan.Message;
+                case OpenStrategy.ExcelCom:
+                    return await RunScriptAsync(DocumentOpenPlanner.ExcelScript, plan.Arguments).ConfigureAwait(false);
+                case OpenStrategy.PowerPointCom:
+                    return await RunScriptAsync(DocumentOpenPlanner.PowerPointScript, plan.Arguments).ConfigureAwait(false);
+                default:
+                    var psi = new ProcessStartInfo(plan.Executable!) { UseShellExecute = false };
+                    foreach (string a in plan.Arguments) psi.ArgumentList.Add(a);
+                    Process.Start(psi);
+                    return 0; // Launch request only; these viewers do not provide a navigation receipt.
             }
-            catch (Exception ex) when (plan.Strategy != OpenStrategy.Shell)
-            {
-                // The positioned mechanism failed: fall back to the plain open and say so.
-                try { Process.Start(new ProcessStartInfo(path) { UseShellExecute = true }); }
-                catch (Exception inner) { return "Could not open the file: " + inner.Message; }
-                return "Opened the file; jumping to the position did not work (" + ex.GetType().Name + "). Look for: "
-                    + DocumentOpenPlanner.Describe(page, sheet, cellRange, slide, heading) + ".";
-            }
-            catch (Exception ex) { return "Could not open the file: " + ex.Message; }
         }
 
         internal static CorporateDocumentHandoff.Review? ReviewCorporateOriginal(string path) =>
@@ -74,7 +69,7 @@ namespace PaRuX.Services
             }
         }
 
-        private static async Task RunScriptAsync(string script, System.Collections.Generic.IReadOnlyList<string> args)
+        private static async Task<int> RunScriptAsync(string script, System.Collections.Generic.IReadOnlyList<string> args)
         {
             string dir = Path.Combine(Path.GetTempPath(), "parux-open");
             Directory.CreateDirectory(dir);
@@ -86,7 +81,7 @@ namespace PaRuX.Services
             foreach (string a in args) psi.ArgumentList.Add(a);
             using Process p = Process.Start(psi) ?? throw new InvalidOperationException("PowerShell did not start.");
             await p.WaitForExitAsync().ConfigureAwait(false);
-            if (p.ExitCode != 0) throw new InvalidOperationException("The Office automation script failed.");
+            return p.ExitCode;
         }
 
         private static bool ComClassRegistered(string progId)

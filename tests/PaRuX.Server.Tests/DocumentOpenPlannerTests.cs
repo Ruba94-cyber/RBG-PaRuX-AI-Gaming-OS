@@ -16,6 +16,7 @@ public sealed class DocumentOpenPlannerTests
         Assert.Equal(OpenStrategy.PdfAcrobat, plan.Strategy);
         Assert.True(plan.Positioned);
         Assert.Equal(new[] { "/A", "page=4", Pdf }, plan.Arguments);
+        Assert.Equal("Asked Acrobat to open at page 4.", plan.Message);
     }
 
     [Fact]
@@ -26,6 +27,7 @@ public sealed class DocumentOpenPlannerTests
         Assert.Equal(OpenStrategy.PdfEdge, edge.Strategy);
         Assert.EndsWith("manual.pdf#page=7", edge.Arguments[0]);
         Assert.StartsWith("file:///", edge.Arguments[0]);
+        Assert.Equal("Asked Microsoft Edge to open at page 7.", edge.Message);
     }
 
     [Fact]
@@ -75,5 +77,9 @@ public sealed class DocumentOpenPlannerTests
         Assert.Contains("Open($Path,0,$true)", DocumentOpenPlanner.ExcelScript);   // read-only
         Assert.Contains("param($Path,$Slide)", DocumentOpenPlanner.PowerPointScript);
         Assert.Contains("Open($Path,-1,0,-1)", DocumentOpenPlanner.PowerPointScript);   // read-only
+        Assert.Contains("Open($Path,0,$true)\nif($null -eq $wb){throw", DocumentOpenPlanner.ExcelScript);
+        Assert.Contains("Open($Path,-1,0,-1)\nif($null -eq $pres){throw", DocumentOpenPlanner.PowerPointScript);
+        Assert.EndsWith("catch { exit 10 }\nexit 0\n", DocumentOpenPlanner.ExcelScript);
+        Assert.EndsWith("catch { exit 10 }\nexit 0\n", DocumentOpenPlanner.PowerPointScript);
     }
 }
