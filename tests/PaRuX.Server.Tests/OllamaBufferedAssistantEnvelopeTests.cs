@@ -11,6 +11,18 @@ public sealed class OllamaBufferedAssistantEnvelopeTests
         .GetMethod("FrameFromOpenAi", BindingFlags.NonPublic | BindingFlags.Static)!;
 
     [Theory]
+    [InlineData(false, """{"Error":{"message":"private backend detail"},"choices":[{"message":{"content":"unverified"}}]}""")]
+    [InlineData(true, """{"error":null,"ERROR":true,"choices":[{"message":{"content":"unverified"}}]}""")]
+    [InlineData(false, """{"choices":[{"message":{"content":"unverified"}}],"Choices":[]}""")]
+    [InlineData(true, """{"\u0043hoices":[],"choices":[{"message":{"content":"unverified"}}]}""")]
+    public void The_buffered_reply_cannot_ignore_an_alias_for_a_protocol_envelope_field(bool generate, string body)
+    {
+        TargetInvocationException wrapped = Assert.Throws<TargetInvocationException>(() => Render(body, generate));
+        var error = Assert.IsType<OllamaCompatibilityEndpoints.OllamaCompatibilityException>(wrapped.InnerException);
+        Assert.Equal("local model returned an ambiguous OpenAI response field", error.Message);
+    }
+
+    [Theory]
     [InlineData("""{"error":{"message":"private backend detail"},"choices":[{"message":{"content":"stale"}}]}""", false)]
     [InlineData("""{"error":false,"choices":[{"message":{"content":"stale"}}]}""", true)]
     [InlineData("""{"error":null,"error":null,"choices":[{"message":{"content":"stale"}}]}""", false)]

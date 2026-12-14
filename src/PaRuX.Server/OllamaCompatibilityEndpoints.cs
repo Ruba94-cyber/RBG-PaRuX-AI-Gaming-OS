@@ -1103,11 +1103,11 @@ public static class OllamaCompatibilityEndpoints
     {
         using JsonDocument document = ParseBufferedReply(openAiBody);
         JsonElement root = document.RootElement;
-        JsonElement error = ReadResponseProperty(root, "error");
+        JsonElement error = ReadResponseProperty(root, "error", canonicalOnly: true);
         if (error.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null))
             throw new OllamaCompatibilityException("local model returned an error instead of a buffered completion");
 
-        JsonElement choices = ReadResponseProperty(root, "choices");
+        JsonElement choices = ReadResponseProperty(root, "choices", canonicalOnly: true);
         if (choices.ValueKind != JsonValueKind.Array || choices.GetArrayLength() == 0
             || choices[0].ValueKind != JsonValueKind.Object)
             throw new OllamaCompatibilityException("local model returned an unexpected OpenAI response shape");
@@ -1263,13 +1263,27 @@ public static class OllamaCompatibilityEndpoints
         catch (JsonException) { throw new OllamaCompatibilityException("local model returned unparseable OpenAI response JSON"); }
     }
 
-    private static JsonElement ReadResponseProperty(JsonElement obj, string name)
+    private static JsonElement ReadResponseProperty(JsonElement obj, string name, bool canonicalOnly = false)
     {
         JsonElement result = default;
         if (obj.ValueKind != JsonValueKind.Object) return result;
         foreach (JsonProperty property in obj.EnumerateObject())
         {
-            if (!property.NameEquals(name)) continue;
+            if (!property.NameEquals(name))
+            {
+                if (canonicalOnly)
+                {
+                    string decodedName;
+                    try { decodedName = property.Name; }
+                    catch (InvalidOperationException)
+                    {
+                        throw new OllamaCompatibilityException("local model returned an unreadable OpenAI response field");
+                    }
+                    if (string.Equals(decodedName, name, StringComparison.OrdinalIgnoreCase))
+                        throw new OllamaCompatibilityException("local model returned an ambiguous OpenAI response field");
+                }
+                continue;
+            }
             if (result.ValueKind != JsonValueKind.Undefined)
                 throw new OllamaCompatibilityException("local model returned an ambiguous OpenAI response field");
             result = property.Value;

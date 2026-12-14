@@ -1,3 +1,8 @@
+## 2026-12-14 - Reject ambiguous provider envelopes in native Ollama routing
+
+- BIC-05: native buffered and streamed Chat/Generate responses no longer overlook noncanonical root error or choices aliases. An ambiguous response cannot emit a native success termination, while canonical null errors, unrelated nested extensions, normal text, tool and usage translation remain unchanged. No change to the raw OpenAI proxy.
+- Actual linked translators and extracted native buffer/SSE methods with local memory-only inputs: 203 passed versus 194 before the change. No SDK, real model or provider, network, TestHost or Windows was exercised.
+
 ## 2026-12-14 - Confirm the exact discovered checkpoint in Create guided setup
 
 - BIC-13: Create uses explicit bilingual confirmation for an exact publisher checkpoint, including revision, file, size, license and hash. An observed offer/step change, lost view, cancellation or Gaming retires unsubmitted approval. An equivalent refresh retains it. Local verification, explicit setup cancellation and independent Core plan admission remain unchanged.

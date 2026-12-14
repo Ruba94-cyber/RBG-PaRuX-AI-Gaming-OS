@@ -333,9 +333,12 @@ internal sealed class OllamaStreamTranslator : Stream
             // assistant's text. The usage reader below marks the whole completion
             // conflicted; opted-in logprob parsing still rejects all duplicates.
             EnsureUniqueStructure(root, allowAmbiguousReason: false, allowAmbiguousUsage: !includeLogprobs);
-            if (root.TryGetProperty("error", out JsonElement error) && error.ValueKind != JsonValueKind.Null)
+            // Match the native buffered boundary: a differently cased alias
+            // cannot hide a provider error or a second choice envelope.
+            JsonElement error = ReadCanonicalProperty(root, "error");
+            if (error.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null))
                 throw new IOException(ProviderStreamError);
-            root.TryGetProperty("choices", out JsonElement choices);
+            JsonElement choices = ReadCanonicalProperty(root, "choices");
             OllamaReportedTokenUsage usage = OllamaReportedTokenUsage.HasAmbiguousChoice(choices)
                 ? OllamaReportedTokenUsage.Conflicting : OllamaReportedTokenUsage.Read(root);
 
@@ -353,13 +356,13 @@ internal sealed class OllamaStreamTranslator : Stream
                 (doneReason, doneReasonInvalid) = ReadFinishReason(choice);
                 if (IsExplicitFailureReason(doneReason)) throw new IOException(ProviderStreamError);
 
-                JsonElement delta = ReadCanonicalDeltaProperty(choice, "delta");
+                JsonElement delta = ReadCanonicalProperty(choice, "delta");
                 if (delta.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null or JsonValueKind.Object))
                     throw new IOException(ProviderStreamError);
                 if (delta.ValueKind == JsonValueKind.Object)
                 {
-                    JsonElement role = ReadCanonicalDeltaProperty(delta, "role");
-                    JsonElement contentElement = ReadCanonicalDeltaProperty(delta, "content");
+                    JsonElement role = ReadCanonicalProperty(delta, "role");
+                    JsonElement contentElement = ReadCanonicalProperty(delta, "content");
                     // Native Chat always labels forwarded text as assistant output. Do not
                     // relabel another role, or accept a damaged content field as an empty reply.
                     if (role.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null or JsonValueKind.String)
@@ -394,7 +397,7 @@ internal sealed class OllamaStreamTranslator : Stream
         catch (InvalidOperationException) { throw new IOException(ProviderStreamError); }
     }
 
-    private static JsonElement ReadCanonicalDeltaProperty(JsonElement obj, string canonical)
+    private static JsonElement ReadCanonicalProperty(JsonElement obj, string canonical)
     {
         JsonElement result = default;
         foreach (JsonProperty property in obj.EnumerateObject())
