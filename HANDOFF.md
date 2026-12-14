@@ -1,3 +1,8 @@
+## 2026-12-14 - Locate nested C# local declarations in Saved Symbols
+
+- BIC-10: append physical declaration lines for uniquely scoped nested local functions. Ambiguous owners, duplicate ancestors, anonymous scopes and bounded scan overflow cannot invent a location. Existing displayed declarations and user links stay stable.
+- Actual Roslyn projection: eight passed versus four of eight. Real temporary SQLite fixture: two passed versus one of two. Separate genuine process-to-process v24→v25 migration on unchanged sources added the exact nested location, preserved file/method/local IDs and a manual edge, and left the next synchronization idle. No native LSP, WinUI, Windows or 50k workload.
+
 ## 2026-12-14 - Confirm storyboard renames only after a saved checkpoint
 
 - BIC-13: a title-only edit reuses the owner/visit-bound scene checkpoint and exact projection. Failed persistence rolls back the edit and success row; revision, photos, narration and other scenes remain unchanged. The ordinary successful rename retains its existing shared-history eligibility; incomplete text and whole-scene edits stay local.

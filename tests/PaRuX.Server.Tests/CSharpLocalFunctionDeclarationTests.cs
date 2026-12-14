@@ -31,12 +31,14 @@ public sealed class CSharpLocalFunctionDeclarationTests
         ];
         var rows = CSharpDeclarationIndex.TryRead(source)!;
         Assert.Equal(new[] { "Outer", "Worker", "Read", "Expression", "Demo.Tools.Outer.Worker.Read.event",
-            "Demo.Tools.Outer.Worker.Read.Other", "namespace Demo.Tools" }, rows.Select(row => row.Name));
+            "Demo.Tools.Outer.Worker.Read.Other", "namespace Demo.Tools", "Demo.Tools.Outer.Worker.Read.event.Nested" },
+            rows.Select(row => row.Name));
         Assert.Equal(6, rows[4].LineNumber);
         Assert.Equal(11, rows[5].LineNumber);
         Assert.Equal("Demo.Tools.Outer.Worker.Read.@event", rows[4].Signature);
-        Assert.DoesNotContain(rows.Skip(4).Take(2), row => row.Signature.Contains("Body")
-            || row.Signature.Contains("Marker") || row.Name.Contains("Nested") || row.Name.Contains("LambdaLocal"));
+        Assert.Equal(("Demo.Tools.Outer.Worker.Read.event.Nested", "Demo.Tools.Outer.Worker.Read.@event.Nested", 7), rows[^1]);
+        Assert.DoesNotContain(rows.Skip(4), row => row.Signature.Contains("Body")
+            || row.Signature.Contains("Marker") || row.Name.Contains("LambdaLocal"));
     }
 
     [Fact]
@@ -73,8 +75,10 @@ public sealed class CSharpLocalFunctionDeclarationTests
         Assert.Throws<OperationCanceledException>(() => CSharpDeclarationIndex.TryRead(source, new(canceled: true)));
     }
 
-    [Fact]
-    public void Existing_index_updates_unchanged_source_and_preserves_owned_links()
+    [Theory]
+    [InlineData(false, 5)]
+    [InlineData(true, 24)]
+    public void Existing_index_updates_unchanged_source_and_preserves_owned_links(bool nested, int previousEpoch)
     {
         var temp = Directory.CreateTempSubdirectory("parux-csharp-local-");
         try
@@ -82,8 +86,16 @@ public sealed class CSharpLocalFunctionDeclarationTests
             string root = temp.CreateSubdirectory(".parux-agents").CreateSubdirectory("repo").FullName;
             Assert.False(AgentWorktreeGitTrust.IsTrustedGitWorkingDirectory(root, out _));
             const string file = "Fixture.cs";
-            const string local = "Worker.Read.Translate";
-            File.WriteAllText(Path.Combine(root, file), """
+            string local = nested ? "Worker.Read.Translate.Normalize" : "Worker.Read.Translate";
+            File.WriteAllText(Path.Combine(root, file), nested ? """
+                class Worker {
+                    void Read() {
+                        void Translate() {
+                            void Normalize() {}
+                        }
+                    }
+                }
+                """ : """
                 class Worker {
                     void Read() {
                         void Translate() {}
@@ -109,7 +121,8 @@ public sealed class CSharpLocalFunctionDeclarationTests
                 { DataSource = Path.Combine(state, "semantic-index-v2.db"), Pooling = false }.ToString());
             connection.Open();
             using var command = connection.CreateCommand();
-            command.CommandText = "UPDATE semantic_csharp_projection SET epoch=5 WHERE alias='repo'";
+            command.CommandText = "UPDATE semantic_csharp_projection SET epoch=$epoch WHERE alias='repo'";
+            command.Parameters.AddWithValue("$epoch", previousEpoch);
             Assert.Equal(1, command.ExecuteNonQuery());
 
             var projected = new List<string>();
@@ -121,9 +134,10 @@ public sealed class CSharpLocalFunctionDeclarationTests
             Assert.Equal(existingFile.Id, Assert.Single(graph.ListEntities("file"), row => row.Name == file).Id);
             Assert.Equal(existingMethod.Id, Assert.Single(graph.ListEntities("symbol"), row => row.Name == "Read").Id);
             Assert.Contains(graph.GetNeighborhood(user.Id)!.OutgoingRelations, relation => relation.Id == link.Id);
-            var search = index.Search(new SemanticIndexSearchRequest { Query = "translate", Aliases = new() { "repo" } });
+            var search = index.Search(new SemanticIndexSearchRequest
+                { Query = nested ? "normalize" : "translate", Aliases = new() { "repo" } });
             Assert.Contains(local, Assert.Single(search.RelevantSymbols));
-            Assert.Equal(new SemanticIndexSymbolLocation(0, "repo", file, 3), Assert.Single(search.SymbolLocations));
+            Assert.Equal(new SemanticIndexSymbolLocation(0, "repo", file, nested ? 4 : 3), Assert.Single(search.SymbolLocations));
             projected.Clear();
             index.Sync(request);
             Assert.Empty(projected);

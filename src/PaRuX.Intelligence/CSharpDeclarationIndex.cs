@@ -35,6 +35,7 @@ public static class CSharpDeclarationIndex
         List<ConversionOperatorDeclarationSyntax>? conversions = null;
         List<(SyntaxToken Record, SyntaxToken Parameter)>? recordParameters = null;
         List<MethodDeclarationSyntax>? localFunctionOwners = null;
+        List<(MethodDeclarationSyntax Method, BlockSyntax Body, string Name, string Label)>? nestedLocalRoots = null;
         List<DestructorDeclarationSyntax>? finalizers = null;
         List<BaseNamespaceDeclarationSyntax>? namespaces = null;
         List<UsingDirectiveSyntax>? usingAliases = null;
@@ -176,7 +177,7 @@ public static class CSharpDeclarationIndex
                 { Parent: TypeDeclarationSyntax, ExplicitInterfaceSpecifier: null, TypeParameterList: not null } genericMethod)
                 (genericMethods ??= new()).Add(genericMethod);
 
-            if (declaration is MethodDeclarationSyntax { Body: not null, Parent: TypeDeclarationSyntax } owner)
+            if (declaration is MethodDeclarationSyntax { Parent: TypeDeclarationSyntax } owner)
                 (localFunctionOwners ??= new()).Add(owner);
 
             (SyntaxToken identifier, int end) = declaration switch
@@ -300,16 +301,17 @@ public static class CSharpDeclarationIndex
             // Collect the complete bounded candidate set before emission. Otherwise
             // an overload or a disjoint block encountered after the cap could make
             // an already emitted display identity ambiguous.
-            var locations = new List<(SyntaxToken Identifier, string Name, string Label)>();
+            var locations = new List<(MethodDeclarationSyntax Method, LocalFunctionStatementSyntax Local, string Name, string Label)>();
             var counts = new Dictionary<string, int>(StringComparer.Ordinal);
             bool overflow = false;
             foreach (MethodDeclarationSyntax method in localFunctionOwners)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                if (method.Body is not { } body) continue;
                 string? prefix = DeclaredOwnerPrefix(method, useTokenText: false);
                 string? labelPrefix = DeclaredOwnerPrefix(method, useTokenText: true);
                 if (prefix is null || labelPrefix is null) continue;
-                foreach (SyntaxNode node in method.Body!.DescendantNodes(
+                foreach (SyntaxNode node in body.DescendantNodes(
                     descendIntoChildren: child => child is not (AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax)))
                 {
                     cancellationToken.ThrowIfCancellationRequested();
@@ -317,19 +319,22 @@ public static class CSharpDeclarationIndex
                     if (locations.Count == MaxDeclarations) { overflow = true; break; }
                     string name = prefix + "." + local.Identifier.ValueText;
                     string label = labelPrefix + "." + local.Identifier.Text;
-                    locations.Add((local.Identifier, name, label));
+                    locations.Add((method, local, name, label));
                     counts[name] = counts.GetValueOrDefault(name) + 1;
                 }
                 if (overflow) break;
             }
             if (!overflow)
             {
-                foreach (var (identifier, name, label) in locations)
+                foreach (var (method, local, name, label) in locations)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     if (result.Count == MaxDeclarations) break;
-                    if (counts[name] == 1 && name.Length <= MaxSignatureCharacters && label.Length <= MaxSignatureCharacters)
-                        Add(identifier, label, name);
+                    if (counts[name] != 1 || name.Length > MaxSignatureCharacters || label.Length > MaxSignatureCharacters)
+                        continue;
+                    Add(local.Identifier, label, name);
+                    if (local.Body is { } nested && method.ExplicitInterfaceSpecifier is null)
+                        (nestedLocalRoots ??= new()).Add((method, nested, name, label));
                 }
             }
         }
@@ -578,8 +583,84 @@ public static class CSharpDeclarationIndex
             AddSharedNamespaceTypeLocations(namespaceTypes);
         if (result.Count < MaxDeclarations && constructors is not null)
             AddQualifiedConstructors(constructors);
+        if (result.Count < MaxDeclarations && localFunctionOwners is not null && nestedLocalRoots is not null)
+            AddNestedLocalLocations(localFunctionOwners, nestedLocalRoots);
         cancellationToken.ThrowIfCancellationRequested();
         return result;
+
+        void AddNestedLocalLocations(List<MethodDeclarationSyntax> methods,
+            List<(MethodDeclarationSyntax Method, BlockSyntax Body, string Name, string Label)> roots)
+        {
+            const int maximumLocalDepth = 4;
+            const int maximumNameLength = 256; // The saved symbol browse contract's name bound.
+            var ownerCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (MethodDeclarationSyntax method in methods)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (DeclaredOwnerPrefix(method, useTokenText: false) is not { } owner) continue;
+                // Even a bodyless/explicit declaration can make this short owner spelling ambiguous.
+                ownerCounts[owner] = ownerCounts.GetValueOrDefault(owner) + 1;
+            }
+
+            var locations = new List<(SyntaxToken Token, string Name, string Label, int Depth)>();
+            var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+            int candidateCount = 0;
+            bool overflow = false;
+            foreach (var (method, body, name, label) in roots)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                // Reuse the older scan's unique outer-local rows, so methods
+                // without local functions need no additional body traversal.
+                if (DeclaredOwnerPrefix(method, useTokenText: false) is not { } owner || ownerCounts[owner] != 1)
+                    continue;
+                Collect(body, name, label, 2);
+                if (overflow) return;
+            }
+
+            // Append only: earlier declarations retain their positions, and an ambiguous
+            // lexical parent cannot resolve a child merely because only one child has that name.
+            foreach (var (identifier, name, label, depth) in locations)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (result.Count == MaxDeclarations) break;
+                bool unique = true;
+                string ancestor = name;
+                for (int level = depth; level > 1; level--)
+                {
+                    if (counts[ancestor] != 1) { unique = false; break; }
+                    ancestor = ancestor[..ancestor.LastIndexOf('.')];
+                }
+                if (unique) Add(identifier, label, name);
+            }
+
+            void Collect(BlockSyntax body, string owner, string? displayOwner, int depth)
+            {
+                foreach (SyntaxNode node in body.DescendantNodes(
+                    descendIntoChildren: child => child is not (AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax)))
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (node is not LocalFunctionStatementSyntax { Identifier.IsMissing: false } local) continue;
+                    if (local.Identifier.ValueText.Length >= maximumNameLength - owner.Length) continue;
+                    if (candidateCount++ == MaxDeclarations)
+                    {
+                        // Refuse the new lane rather than treating a truncated scan as unique.
+                        overflow = true;
+                        return;
+                    }
+                    string name = owner + "." + local.Identifier.ValueText;
+                    counts[name] = counts.GetValueOrDefault(name) + 1;
+                    string? label = displayOwner is not null
+                        && local.Identifier.Span.Length < MaxSignatureCharacters - displayOwner.Length
+                        ? displayOwner + "." + local.Identifier.Text : null;
+                    if (label is not null && counts[name] == 1) locations.Add((local.Identifier, name, label, depth));
+                    if (depth < maximumLocalDepth && local.Body is { } nested)
+                    {
+                        Collect(nested, name, label, depth + 1);
+                        if (overflow) return;
+                    }
+                }
+            }
+        }
 
         void AddQualifiedConstructors(List<(TypeDeclarationSyntax Owner, SyntaxToken Identifier, int Arity)> declarations)
         {
