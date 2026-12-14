@@ -1,3 +1,9 @@
+## 2026-12-14 — Keep a same-chat storyboard when its active reference is selected again
+
+- The existing numbered-reference command treats an eligible selection of the current slot as a no-file, no-new-pin, no-immediate-save acknowledgement. Active and reopenable closed storyboards and pending resume keep their originating pin; a true alternate that would retire them is refused before reading its bytes. The ordinary pre-story alternate still checks the exact current saved reference context and follows its existing read-time digest and paired save route. This is not at-commit file custody or a change to the prior ineligible metadata refusal. Actual selected dispatcher with inert persistence passed 14/14 versus 6/14 exact parent; existing production digest fixture passed 5/5. Independent review approved the narrow scope. Native story rendering, WinUI and live storage/sync remain NOT RUN.
+
+- Exact combined managed regression on the admitted source snapshot: 416 passed, 0 failed, 0 skipped after repairing two unrelated existing embedding test invocations. No real history/sync or renderer.
+
 ## 2026-12-14 — Restore real invalid-request checks for the embedding handlers
 
 - BIC-05 test only. The existing reflection used two arguments despite both existing handlers already accepting an optional CancellationToken on the exact official baseline. The first combined run exposed two TargetParameterCountException failures (414 passed, 2 failed). The production handler signatures and failing tests were byte-unchanged in both functional candidates. These two tests now call the real typed handlers and verify 400 plus the precise missing/empty-input error. They require rejection before service use; no skips, replacements, or production/dispatch changes. Independent review approved the baseline harness repair.

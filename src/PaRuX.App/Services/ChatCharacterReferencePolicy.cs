@@ -2366,7 +2366,8 @@ internal static class ChatCharacterReferencePolicy
         LastPin(chat) is { } pin && HasValidReferenceSet(pin) ? pin : null;
 
     internal static bool MaySwitchReferenceSet(Conversation chat, ChatMessage marker) =>
-        ReferenceEquals(CurrentReferenceSet(chat), marker) && ReadStoryboard(chat) is null;
+        !chat.IsIncognito && ReferenceEquals(CurrentReferenceSet(chat), marker)
+        && ReadStoryboardHistory(chat) is (null, null) && !HasActiveStoryJobs(chat);
 
     internal static (ChatAttachment? Image, string? Digest, int Index) SelectStoredReference(
         ChatMessage marker, string command, long limit)

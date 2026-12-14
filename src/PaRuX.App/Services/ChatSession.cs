@@ -2165,16 +2165,40 @@ namespace PaRuX.Services
                 return;
             }
 
+            long revision = ConversationRevision;
+            string ownerId = owner.Id;
+            if (owner.IsIncognito || !ReferenceEquals(owner, Conversation) || IsBusy || GamingManager.Current.IsActive) return;
             ChatMessage? marker = ChatCharacterReferencePolicy.CurrentReferenceSet(owner);
-            if (input is { Count: > 0 } || marker is null || !ChatCharacterReferencePolicy.MaySwitchReferenceSet(owner, marker))
+            if (input is { Count: > 0 } || marker is null)
             {
                 RecordCharacterNotice(T("Choose a saved reference without attachments and before starting a storyboard.",
                     "Scegli un riferimento già salvato, senza allegati e prima di avviare uno storyboard."), error: true);
                 return;
             }
             var (source, expectedDigest, index) = ChatCharacterReferencePolicy.SelectStoredReference(marker, prompt, CharacterImageLimit);
+            if (source is not null && index == marker.CharacterReferenceIndex)
+            {
+                // Appending an equivalent pin event would sever the previous
+                // storyboard's reopening history even though nothing changed.
+                ReportUnchanged(T($"Reference {index} is already active. The image file was not checked.",
+                    $"Il riferimento {index} è già attivo. Il file immagine non è stato controllato."), false,
+                    () => marker.CharacterReferenceIndex == index
+                        && string.Equals(marker.CharacterReferenceDigest, expectedDigest, StringComparison.OrdinalIgnoreCase));
+                return;
+            }
+            if (!ChatCharacterReferencePolicy.MaySwitchReferenceSet(owner, marker))
+            {
+                ReportUnchanged(T("This storyboard keeps its character reference, even while closed. Use another chat to start with a different reference.",
+                    "Questo storyboard conserva il proprio riferimento, anche quando è chiuso. Usa un’altra chat per iniziare con un riferimento diverso."), true,
+                    () => !ChatCharacterReferencePolicy.MaySwitchReferenceSet(owner, marker));
+                return;
+            }
+
+            // Preserve the existing ordinary alternate-selection path. It
+            // checks the saved digest at read time, not a held file lease.
             string? actualDigest = source is null ? null : await CaptureCharacterImageAsync(source);
-            if (!ReferenceEquals(owner, Conversation) || IsBusy || !ChatCharacterReferencePolicy.MaySwitchReferenceSet(owner, marker)) return;
+            if (!ReferenceEquals(owner, Conversation) || revision != ConversationRevision || owner.Id != ownerId
+                || IsBusy || GamingManager.Current.IsActive || !ChatCharacterReferencePolicy.MaySwitchReferenceSet(owner, marker)) return;
             if (actualDigest is null || !string.Equals(actualDigest, expectedDigest, StringComparison.OrdinalIgnoreCase))
             {
                 RecordCharacterNotice(T("That reference number is invalid, or the saved local image is missing or changed. Nothing was switched.",
@@ -2182,6 +2206,26 @@ namespace PaRuX.Services
                 return;
             }
             RecordCharacterReferenceSet(marker.Attachments, marker.CharacterReferenceDigests!, index);
+
+            void ReportUnchanged(string text, bool error, Func<bool> stillApplies)
+            {
+                var message = new ChatMessage
+                {
+                    Role = "assistant", Content = text, IsError = error,
+                    CharacterReferenceAction = ChatCharacterReferencePolicy.Notice, CharacterReferenceOwnerId = ownerId
+                };
+                lock (_persistGate)
+                {
+                    if (!ReferenceEquals(owner, Conversation) || revision != ConversationRevision || owner.Id != ownerId
+                        || owner.IsIncognito || IsBusy || GamingManager.Current.IsActive
+                        || !ReferenceEquals(ChatCharacterReferencePolicy.CurrentReferenceSet(owner), marker)
+                        || !stillApplies())
+                        return;
+                    owner.Messages.Add(message);
+                }
+                // A local reply only: do not persist a fresh pin or sync for a refusal/no-op.
+                PublishWholeSceneEditRow(new(owner, ownerId, revision, message, null));
+            }
         }
 
         private void ReviewCharacterReferences(bool incompatibleInput)
