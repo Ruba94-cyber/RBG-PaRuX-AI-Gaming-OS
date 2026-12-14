@@ -62,6 +62,45 @@ internal sealed class ModelDiscoveryService
         return true;
     }
 
+    /// <summary>A reviewed catalog row is historical selection, not current
+    /// publisher authority for a new file transfer. This does not update the catalog.</summary>
+    internal async Task VerifyCurrentDownloadPinAsync(ModelDiscoveryCandidate reviewed,
+        CancellationToken ct, CancellationToken internetEpoch)
+    {
+        const string failure = "The publisher no longer confirms this exact Candidate. Refresh and review it again. Nothing was downloaded.";
+        bool Online() => !internetEpoch.IsCancellationRequested && !ModelNetworkPolicy.IsOffline()
+            && _isGamingActive?.Invoke() != true;
+        ct.ThrowIfCancellationRequested();
+        if (!Online() || !ModelDiscoveryIdentity.IsSafeRepoId(reviewed.RepoId)
+            || _provider is not IExplicitModelDiscoveryProvider exact)
+            throw new InvalidDataException(failure);
+
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct, internetEpoch);
+        budget.CancelAfter(TimeSpan.FromSeconds(15));
+        try
+        {
+            var rows = await exact.DiscoverExplicitAsync([reviewed.RepoId], budget.Token).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            budget.Token.ThrowIfCancellationRequested();
+            var matches = rows.Where(row => string.Equals(row.RepoFilePath, reviewed.RepoFilePath,
+                StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+            if (!Online() || matches is not [var current] || !current.PublicUngatedVerified
+                || current.Provider != reviewed.Provider || current.ProviderAdapterVersion != reviewed.ProviderAdapterVersion
+                || current.Key != reviewed.Key || current.RepoId != reviewed.RepoId
+                || current.Revision != reviewed.Revision || current.RepoFilePath != reviewed.RepoFilePath
+                || current.PinnedUrl != reviewed.PinnedUrl || current.DeclaredSizeBytes != reviewed.DeclaredSizeBytes
+                || current.DeclaredSha256 != reviewed.DeclaredSha256 || current.DeclaredLicense != reviewed.DeclaredLicense
+                || ModelLaneClassifier.Assign(current.RepoId, current.RepoFilePath, current.DeclaredTags).Lane
+                    != ModelLaneClassifier.Assign(reviewed.RepoId, reviewed.RepoFilePath, reviewed.DeclaredTags).Lane)
+                throw new InvalidDataException(failure);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested && ex is
+            (OperationCanceledException or ModelDiscoveryFetchException or HttpRequestException))
+        {
+            throw new InvalidDataException(failure, ex);
+        }
+    }
+
     private async Task<ModelDiscoveryRefreshResult> RefreshCoreAsync(
         IReadOnlyList<string>? explicitRepositoryIds, CancellationToken cancellationToken,
         CancellationToken internetSwitchOffToken)

@@ -1483,11 +1483,19 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         catch (Exception ex) when (ex is not OutOfMemoryException) { System.Diagnostics.Trace.TraceWarning("Media tuning hand-off failed: " + ex.Message); }
     }
 
+    internal Task<ModelDownloadStatus> CreateDiscoveredCandidateDownloadAsync(
+        ModelDiscoveryCandidate candidate, ModelDownloadLicenseEvidence licenseEvidence, DateTime metadataObservedUtc,
+        ModelDiscoveryService discovery, CancellationToken internetEpoch, CancellationToken ct) =>
+        CreateCandidateDownloadAsync(candidate, licenseEvidence, metadataObservedUtc, ct,
+            token => discovery.VerifyCurrentDownloadPinAsync(candidate, token, internetEpoch), internetEpoch);
+
     internal async Task<ModelDownloadStatus> CreateCandidateDownloadAsync(
         ModelDiscoveryCandidate candidate,
         ModelDownloadLicenseEvidence? licenseEvidence,
         DateTime metadataObservedUtc,
-        CancellationToken ct)
+        CancellationToken ct,
+        Func<CancellationToken, Task>? verifyNewDiscoveredTransfer = null,
+        CancellationToken discoveryInternetEpoch = default)
     {
         if (candidate is null || candidate.Disposition != "active"
             || metadataObservedUtc.Kind != DateTimeKind.Utc)
@@ -1564,12 +1572,33 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
                 _candidateDownloadJobs[key] = verified.Id;
                 return verified;
             }
-            ModelDownloadStatus started = await CreateDownloadCoreAsync(request, ct,
-                triggerCompletionHandler: false,
-                candidateKey: key,
-                exactSizeBytes: publisherSize,
-                requireAuthoritativeSize: true,
-                createOnlyPublication: true);
+            // The Official single-file route verifies its own publisher receipt.
+            // A discovery request verifies only here, after exact reuse and
+            // occupied-path handling, and before any fresh transfer is queued.
+            ModelDownloadStatus started;
+            if (verifyNewDiscoveredTransfer is null)
+                started = await BeginNewTransferAsync(ct, null).ConfigureAwait(false);
+            else
+            {
+                try
+                {
+                    await verifyNewDiscoveredTransfer(ct).ConfigureAwait(false);
+                    // Only admission owns this linked token. A transfer already
+                    // admitted to the job table retains its independent lifecycle.
+                    using var admission = CancellationTokenSource.CreateLinkedTokenSource(ct, discoveryInternetEpoch);
+                    started = await BeginNewTransferAsync(admission.Token, discoveryInternetEpoch).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested || discoveryInternetEpoch.IsCancellationRequested)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    throw new InvalidDataException("Internet permission changed before the download was admitted. Try again when online.");
+                }
+            }
+
+            Task<ModelDownloadStatus> BeginNewTransferAsync(CancellationToken token, CancellationToken? discoveryEpoch) =>
+                CreateDownloadCoreAsync(request, token, triggerCompletionHandler: false,
+                    candidateKey: key, exactSizeBytes: publisherSize, requireAuthoritativeSize: true,
+                    createOnlyPublication: true, discoveredCandidateAdmissionEpoch: discoveryEpoch);
             _candidateDownloadJobs[key] = started.Id;
             return started;
         }
@@ -1590,8 +1619,10 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         bool deferGuidedMediaPlacement = false,
         bool createOnlyPublication = false,
         bool plannedHeadPreflight = false, Func<bool>? pairedPermit = null, Func<bool>? pairedContinue = null,
-        CancellationToken pairedNetworkCancellation = default)
+        CancellationToken pairedNetworkCancellation = default,
+        CancellationToken? discoveredCandidateAdmissionEpoch = null)
     {
+        discoveredCandidateAdmissionEpoch?.ThrowIfCancellationRequested();
         ArgumentNullException.ThrowIfNull(request);
         CheckPairedPermit(pairedPermit);
         if (CorporateMode.IsActive && (!CorporateMode.ModelDownloadsAllowed
@@ -1633,7 +1664,9 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
             using var head = new HttpRequestMessage(HttpMethod.Head, request.DownloadUrl);
             AttachHubAuthorization(head, hubToken);
             CheckPairedPermit(pairedPermit);
+            discoveredCandidateAdmissionEpoch?.ThrowIfCancellationRequested();
             using HttpResponseMessage headResponse = await _metadataProbe.SendAsync(head, ct);
+            discoveredCandidateAdmissionEpoch?.ThrowIfCancellationRequested();
             if (requireAuthoritativeSize && (int)headResponse.StatusCode >= 400)
                 throw new InvalidOperationException(headResponse.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden
                     ? "Token required or licence not accepted: this Candidate repository is gated or private. Add a Hugging Face access token in Model Hub settings and accept the licence on huggingface.co."
@@ -1658,7 +1691,9 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
                     using var followHead = new HttpRequestMessage(HttpMethod.Head, location);
                     AttachHubAuthorization(followHead, hubToken);
                     CheckPairedPermit(pairedPermit);
+                    discoveredCandidateAdmissionEpoch?.ThrowIfCancellationRequested();
                     using HttpResponseMessage followed = await _metadataProbe.SendAsync(followHead, ct);
+                    discoveredCandidateAdmissionEpoch?.ThrowIfCancellationRequested();
                     if (requireAuthoritativeSize && !followed.IsSuccessStatusCode)
                         throw new InvalidOperationException("The repository did not return metadata for the pinned Candidate file.");
                     if (candidateKey is not null || createOnlyPublication) ValidatePublisherHeadPin(followed, exactSizeBytes!.Value, requiredSha256!);
@@ -1671,7 +1706,7 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
                 }
             }
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested || discoveredCandidateAdmissionEpoch?.IsCancellationRequested == true) { throw; }
         catch (InvalidDataException) when (candidateKey is not null || createOnlyPublication) { throw; }
         catch (Exception) when (!requireAuthoritativeSize) { }
         catch (Exception exception) when (requireAuthoritativeSize && exception is not InvalidOperationException)
@@ -1747,6 +1782,7 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         };
         ct.ThrowIfCancellationRequested();
         CheckPairedPermit(pairedPermit);
+        discoveredCandidateAdmissionEpoch?.ThrowIfCancellationRequested();
         _jobs[status.Id] = entry;
         if (candidateKey != null) _candidateDownloadJobs[candidateKey] = status.Id;
         _ = Task.Run(() => DispatchDownloadAsync(entry, request));

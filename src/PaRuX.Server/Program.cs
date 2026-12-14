@@ -3469,7 +3469,7 @@ app.MapPost("/api/v1/models/discovery/{key}/notice/handled", async (
 
 app.MapPost("/api/v1/models/discovery/{key}/downloads", async (
     string key, StartCandidateDownloadRequest request, ModelDiscoveryService discovery,
-    ModelDownloadService models, LocalRuntimeService runtime, HttpContext context, CancellationToken ct) =>
+    ModelDownloadService models, LocalRuntimeService runtime, InternetSettingsService internet, HttpContext context, CancellationToken ct) =>
 {
     if (runtime.GamingMode)
         return Results.Conflict(new { error = "AI paused by Gaming — Return to AI." });
@@ -3497,8 +3497,8 @@ app.MapPost("/api/v1/models/discovery/{key}/downloads", async (
 
     try
     {
-        return Results.Ok(await models.CreateCandidateDownloadAsync(
-            candidate, request.LicenseEvidence, metadataObservedUtc, ct));
+        return Results.Ok(await models.CreateDiscoveredCandidateDownloadAsync(
+            candidate, request.LicenseEvidence, metadataObservedUtc, discovery, internet.SwitchOffToken, ct));
     }
     catch (InvalidDataException exception)
     {

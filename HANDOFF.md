@@ -1,3 +1,8 @@
+## 2026-12-14 - Revalidate discovered Candidate pins before a new transfer
+
+- BIC-16: a saved row records history, not present publisher authority. An owner-authorized new transfer verifies exact file, revision, URL, accessibility, size, SHA-256, license and lane before file probing. Providers without exact revalidation cannot start a new discovered transfer. The captured Internet switch epoch fences initial and redirected HEAD through final job admission; existing matching transfers, local verified reuse, catalog history and the separate Official-file route are unchanged.
+- Exact compiled discovery/download services and Official sibling against recording HTTP and an isolated data root: 16 passed versus seven of 16 with the prior download body. Stale or changed metadata never reaches file HEAD; cancellation during either HEAD registers no job or GET. No real publisher request, transfer, Windows, model run or AUTO enablement.
+
 ## 2026-12-14 - Verify streamed speech duration against written samples
 
 - BIC-13: the completed WAV reports the actual mono PCM duration. Positive terminal evidence must agree with the admitted bytes (half-sample duration tolerance); missing and zero legacy fields remain supported. An inconsistent stream cannot publish a file or leave staging behind.

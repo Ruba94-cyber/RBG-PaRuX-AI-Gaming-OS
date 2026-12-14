@@ -347,6 +347,214 @@ public sealed class ModelDownloadServiceTests : IDisposable
     }
 
     [Theory]
+    [InlineData("new-revision")]
+    [InlineData("alias")]
+    [InlineData("gated")]
+    [InlineData("changed-hash")]
+    [InlineData("unavailable")]
+    public async Task Discovery_download_refuses_stale_review_before_probe_or_transfer(string fault)
+    {
+        using var online = ModelNetworkPolicy.OverrideForTests(false);
+        var directory = Directory.CreateTempSubdirectory("parux-candidate-fresh-");
+        try
+        {
+            DateTime observed = DateTime.UtcNow.AddMinutes(-10);
+            string file = NewTrackedFileName();
+            var reviewed = CandidateFor(file, observed, new byte[4096]);
+            var store = new ModelDiscoveryCatalogStore(directory.FullName);
+            store.Save(new ModelDiscoveryCatalog { LastSuccessUtc = observed, Candidates = [reviewed] });
+            int publisherReads = 0, transferRequests = 0;
+            var publisher = new FakeHandler { OnSend = (request, _) =>
+            {
+                publisherReads++;
+                Assert.Equal(HttpMethod.Get, request.Method);
+                Assert.Equal("https://huggingface.co/api/models/" + reviewed.RepoId + "?blobs=true",
+                    request.RequestUri!.AbsoluteUri);
+                string sha = fault == "new-revision" ? new string('b', 40) : reviewed.Revision;
+                string hash = fault == "changed-hash" ? new string('c', 64) : reviewed.DeclaredSha256!;
+                string alias = fault == "alias" ? ",\"OID\":\"" + new string('d', 64) + "\"" : "";
+                string gated = fault == "gated" ? "true" : "false";
+                return Task.FromResult(new HttpResponseMessage(fault == "unavailable" ? HttpStatusCode.NotFound : HttpStatusCode.OK)
+                {
+                    RequestMessage = request,
+                    Content = new StringContent($$$"""
+                        {"id":"{{{reviewed.RepoId}}}","sha":"{{{sha}}}","private":false,"gated":{{{gated}}},
+                        "cardData":{"license":"MIT"},"siblings":[{"rfilename":"{{{reviewed.RepoFilePath}}}","size":4096,
+                        "lfs":{"sha256":"{{{hash}}}","size":4096{{{alias}}}}}]}
+                        """)
+                });
+            }};
+            var transfer = new FakeHandler { OnSend = (_, _) =>
+            {
+                transferRequests++;
+                throw new InvalidOperationException("No file request is allowed before publisher revalidation.");
+            }};
+            using var publisherHttp = new HttpClient(publisher);
+            using var transferHttp = new HttpClient(transfer);
+            var discovery = new ModelDiscoveryService(new HuggingFaceModelDiscoveryProvider(publisherHttp), store);
+            var downloads = new ModelDownloadService(transferHttp, transferHttp);
+            await Assert.ThrowsAsync<InvalidDataException>(() => downloads.CreateDiscoveredCandidateDownloadAsync(
+                reviewed, LicenseEvidenceFor(reviewed, observed), observed, discovery, default, default));
+
+            Assert.Equal(1, publisherReads);
+            Assert.Equal(0, transferRequests);
+            Assert.DoesNotContain(downloads.List(), job => job.FileName == file);
+            Assert.Equal(observed, discovery.GetCatalog().LastSuccessUtc);
+            Assert.Equal(reviewed.DeclaredSha256, Assert.Single(discovery.GetCatalog().Candidates).DeclaredSha256);
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [Fact]
+    public async Task Discovery_download_attests_a_fresh_start_but_does_not_reopen_the_active_transfer()
+    {
+        using var online = ModelNetworkPolicy.OverrideForTests(false);
+        var directory = Directory.CreateTempSubdirectory("parux-candidate-reuse-");
+        try
+        {
+            DateTime observed = DateTime.UtcNow.AddMinutes(-10);
+            string file = NewTrackedFileName();
+            byte[] content = new byte[4096];
+            var reviewed = CandidateFor(file, observed, content);
+            var store = new ModelDiscoveryCatalogStore(directory.FullName);
+            store.Save(new ModelDiscoveryCatalog { LastSuccessUtc = observed, Candidates = [reviewed] });
+            int publisherReads = 0, heads = 0, transfers = 0;
+            var publisher = new FakeHandler { OnSend = (request, _) =>
+            {
+                Assert.Equal(1, ++publisherReads);
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    RequestMessage = request,
+                    Content = new StringContent($$$"""
+                        {"id":"{{{reviewed.RepoId}}}","sha":"{{{reviewed.Revision}}}","private":false,"gated":false,
+                        "cardData":{"license":"MIT"},"siblings":[{"rfilename":"{{{reviewed.RepoFilePath}}}","size":4096,
+                        "lfs":{"sha256":"{{{reviewed.DeclaredSha256}}}","size":4096}}]}
+                        """)
+                });
+            }};
+            var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var transfer = new FakeHandler { OnSend = async (request, ct) =>
+            {
+                if (request.Method == HttpMethod.Head)
+                {
+                    Assert.Equal(1, Volatile.Read(ref publisherReads));
+                    heads++;
+                    var head = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([]) };
+                    head.Content.Headers.ContentLength = content.Length;
+                    return head;
+                }
+                transfers++;
+                entered.TrySetResult();
+                await release.Task.WaitAsync(ct);
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(content) };
+            }};
+            using var publisherHttp = new HttpClient(publisher);
+            using var transferHttp = new HttpClient(transfer);
+            var discovery = new ModelDiscoveryService(new HuggingFaceModelDiscoveryProvider(publisherHttp), store);
+            var downloads = new ModelDownloadService(transferHttp, transferHttp);
+            var license = LicenseEvidenceFor(reviewed, observed);
+            var first = await downloads.CreateDiscoveredCandidateDownloadAsync(
+                reviewed, license, observed, discovery, default, default);
+            try
+            {
+                await entered.Task.WaitAsync(TestTimeouts.JobCompletion);
+                using var retired = new CancellationTokenSource();
+                retired.Cancel(); // Newly retired online admission must not re-open the active job.
+                var reused = await downloads.CreateDiscoveredCandidateDownloadAsync(
+                    reviewed, license, observed, discovery, retired.Token, default);
+                Assert.Equal(first.Id, reused.Id);
+                Assert.Equal(1, publisherReads);
+                Assert.Equal(1, heads);
+                Assert.Equal(1, transfers);
+            }
+            finally { release.TrySetResult(); }
+            Assert.Equal("completed", (await WaitForTerminalAsync(downloads, first.Id, TestTimeouts.JobCompletion)).Status);
+            Assert.Equal(observed, discovery.GetCatalog().LastSuccessUtc);
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [Theory]
+    [InlineData("first-head")]
+    [InlineData("redirect-head")]
+    [InlineData("caller")]
+    public async Task Discovery_download_never_queues_after_admission_is_retired_during_head(string retirement)
+    {
+        using var online = ModelNetworkPolicy.OverrideForTests(false);
+        var directory = Directory.CreateTempSubdirectory("parux-candidate-admission-");
+        try
+        {
+            DateTime observed = DateTime.UtcNow.AddMinutes(-10);
+            string file = NewTrackedFileName();
+            var reviewed = CandidateFor(file, observed, new byte[4096]);
+            var store = new ModelDiscoveryCatalogStore(directory.FullName);
+            store.Save(new ModelDiscoveryCatalog { LastSuccessUtc = observed, Candidates = [reviewed] });
+            int publisherReads = 0, heads = 0, gets = 0;
+            using var internet = new CancellationTokenSource();
+            using var caller = new CancellationTokenSource();
+            var publisher = new FakeHandler { OnSend = (request, _) =>
+            {
+                publisherReads++;
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    RequestMessage = request,
+                    Content = new StringContent($$$"""
+                        {"id":"{{{reviewed.RepoId}}}","sha":"{{{reviewed.Revision}}}","private":false,"gated":false,
+                        "cardData":{"license":"MIT"},"siblings":[{"rfilename":"{{{reviewed.RepoFilePath}}}","size":4096,
+                        "lfs":{"sha256":"{{{reviewed.DeclaredSha256}}}","size":4096}}]}
+                        """)
+                });
+            }};
+            var transfer = new FakeHandler { OnSend = (request, token) =>
+            {
+                if (request.Method != HttpMethod.Head)
+                {
+                    Interlocked.Increment(ref gets);
+                    throw new InvalidOperationException("No GET is allowed after the epoch retires.");
+                }
+                heads++;
+                var head = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([]) };
+                head.Content.Headers.ContentLength = 4096;
+                if (heads == 1 && retirement != "caller")
+                {
+                    head.StatusCode = HttpStatusCode.Found;
+                    head.Headers.Location = new Uri("https://huggingface.co/fixture/confirmed-file");
+                }
+                if (retirement == "first-head" || retirement == "redirect-head" && heads == 2)
+                    internet.Cancel();
+                else if (retirement == "caller")
+                    caller.Cancel();
+                // An implementation must not rely on the handler honoring cancellation.
+                return Task.FromResult(head);
+            }};
+            using var publisherHttp = new HttpClient(publisher);
+            using var transferHttp = new HttpClient(transfer);
+            var discovery = new ModelDiscoveryService(new HuggingFaceModelDiscoveryProvider(publisherHttp), store);
+            var downloads = new ModelDownloadService(transferHttp, transferHttp);
+            Task<ModelDownloadStatus> start = downloads.CreateDiscoveredCandidateDownloadAsync(
+                reviewed, LicenseEvidenceFor(reviewed, observed), observed, discovery, internet.Token, caller.Token);
+            if (retirement == "caller")
+            {
+                var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => start);
+                Assert.Equal(caller.Token, error.CancellationToken);
+            }
+            else
+            {
+                var error = await Assert.ThrowsAsync<InvalidDataException>(() => start);
+                Assert.Equal("Internet permission changed before the download was admitted. Try again when online.", error.Message);
+            }
+
+            Assert.Equal(1, publisherReads);
+            Assert.Equal(retirement == "redirect-head" ? 2 : 1, heads);
+            Assert.Equal(0, Volatile.Read(ref gets));
+            Assert.DoesNotContain(downloads.List(), job => job.FileName == file);
+            Assert.Equal(observed, discovery.GetCatalog().LastSuccessUtc);
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [Theory]
     [InlineData("missing-hash")]
     [InlineData("missing-size")]
     [InlineData("head-hash")]
