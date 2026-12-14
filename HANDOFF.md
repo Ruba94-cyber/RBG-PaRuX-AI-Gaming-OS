@@ -1,3 +1,8 @@
+## 2026-12-14 - Read each RAG evaluation corpus from a single SQLite snapshot
+
+- BIC-08: count and bounded ordered rows now share a deferred SQLite snapshot. It remains consistent while another writer commits; a later observation can see the new data. Equal chunk positions use the exact chunk ID as a final tie-break. Disabled and withheld material remain excluded.
+- Actual compiled corpus projection with temporary SQLite WAL and a separate writer: four passed versus zero of four before the change. Inserts, deletes and content replacement do not change the accepted snapshot. No live provider, TestHost, native Windows or full evaluation campaign was exercised.
+
 ## 2026-12-14 - Isolate KV calibration to the exact winning configuration
 
 - BIC-04: evaluate the full-precision and quantized KV candidates copied from the exact selected topology and serving concurrency. An unrelated or earlier failure no longer overrides a successful equivalent full-precision measurement. A GPU memory estimate remains separate from a failed launch. Mixed K/V results are assessed at the stricter quality floor.
