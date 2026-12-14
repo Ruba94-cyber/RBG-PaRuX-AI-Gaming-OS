@@ -1,3 +1,8 @@
+## 2026-12-14 - Pick an STL hole center from the keyboard
+
+- The existing receipt-bound Chat top-view picker exposes a contextual crosshair. Arrow keys move it, and Enter or Space select the same projected center as the pointer. Neither input directly edits the file; the existing separate revision review still decides whether to request the edit.
+- Compiled geometry, ruler and wiring checks: 31 passed versus 30 of 31 on the exact source baseline. Eight projected-selection checks with the exact handler and inert UI ports passed, and the changed WinUI source has no syntax diagnostics. Native WinUI keyboard handling, real mesh edit, slicer and printing remain NOT RUN.
+
 ## 2026-12-14 - Restart the media idle clock after image Engine Race
 
 - An existing owner-only image race now counts as media activity. It invalidates an earlier idle timer and waits the full interval after releasing its lease. It cannot certify a single-image VRAM acceptance cycle. The route and permission, process ownership and Gaming fences are unchanged.

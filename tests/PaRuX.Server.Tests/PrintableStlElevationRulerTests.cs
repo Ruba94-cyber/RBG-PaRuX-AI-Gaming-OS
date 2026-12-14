@@ -347,6 +347,32 @@ public sealed class PrintableStlElevationRulerTests
         Assert.Contains("if (!scope.IsCurrent() || ruler.IsChecked == true) return;", view);
     }
 
+    [Fact]
+    public void Focused_hole_cursor_and_pointer_place_the_same_projected_center_before_review()
+    {
+        const string relative = "src/PaRuX.App/Views/ChatView.PrintableViewport.cs";
+        DirectoryInfo? directory = new(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, relative)))
+            directory = directory.Parent;
+        Assert.NotNull(directory);
+        string view = File.ReadAllText(Path.Combine(directory.FullName, relative));
+        Assert.Contains("Chat_Printable_HoleCursor", view);
+        Assert.Contains("!closed && scope.IsCurrent() && canEdit && pick.IsChecked == true && IsTopView() &&", view);
+        Assert.Contains("ruler.IsChecked != true && move.IsChecked != true;", view);
+        Assert.Contains("if (!e.KeyStatus.WasKeyDown) PlaceHoleCenter(holeCursor.X, holeCursor.Y);", view);
+        Assert.Contains("holeCursorButton.Click += (_, _) => PlaceHoleCenter(holeCursor.X, holeCursor.Y);", view);
+        Assert.Contains("PlaceHoleCenter(point.X, point.Y);", view);
+        int start = view.IndexOf("void PlaceHoleCenter", StringComparison.Ordinal);
+        int end = view.IndexOf("void RotationChanged", start, StringComparison.Ordinal);
+        Assert.True(start >= 0 && end > start);
+        string selection = view[start..end];
+        Assert.Contains("if (!CanPickHoleCenter()) return;", selection);
+        Assert.Contains("picked = scene.PickTop", selection);
+        Assert.Contains("dialog.IsPrimaryButtonEnabled = picked.HasValue;", selection);
+        Assert.DoesNotContain("ShowPrintableRevisionAsync", selection);
+        Assert.Contains("if (!canEdit || !IsTopView() || pick.IsChecked != true) return;", view);
+    }
+
     [Theory]
     [InlineData(0.65f)]
     [InlineData(2.5f)]

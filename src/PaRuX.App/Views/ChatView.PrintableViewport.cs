@@ -84,6 +84,15 @@ public sealed partial class ChatView
             IsEnabled = canEdit, Visibility = canEdit ? Visibility.Visible : Visibility.Collapsed
         };
         AutomationProperties.SetAutomationId(pick, "Chat_Printable_PickHole");
+        var holeCursorButton = new Button
+        {
+            Content = T("Place hole center", "Posiziona centro del foro"),
+            Visibility = Visibility.Collapsed
+        };
+        AutomationProperties.SetAutomationId(holeCursorButton, "Chat_Printable_HoleCursor");
+        AutomationProperties.SetHelpText(holeCursorButton, T(
+            "Use the arrow keys to move the crosshair, then Enter or Space to select the projected center. This does not drill a hole.",
+            "Sposta il mirino con le frecce e premi Invio o Spazio per selezionare il centro proiettato. Il foro non viene ancora creato."));
         var ruler = new Microsoft.UI.Xaml.Controls.Primitives.ToggleButton
         {
             Content = T("Measure projected distance", "Misura distanza proiettata")
@@ -132,6 +141,7 @@ public sealed partial class ChatView
         content.Children.Add(viewport);
         content.Children.Add(toolbar);
         content.Children.Add(pick);
+        content.Children.Add(holeCursorButton);
         content.Children.Add(selection);
         content.Children.Add(ruler);
         content.Children.Add(rulerCursorButton);
@@ -219,6 +229,8 @@ public sealed partial class ChatView
         bool pending = false;
         uint? pointerId = null;
         Vector2? picked = null;
+        Vector2 holeCursor = new(width / 2f, height / 2f);
+        bool showHoleCursor = false;
         PrintableStlViewport.TopRuler rulerSelection = default;
         Vector2 rulerCursor = new(width / 2f, height / 2f);
         bool showRulerCursor = false;
@@ -247,15 +259,46 @@ public sealed partial class ChatView
             SetView(0, 0, resetFraming: false);
             dialog.IsPrimaryButtonEnabled = false;
             selection.Visibility = Visibility.Visible;
-            selection.Text = T("Click inside the model in top view.", "Tocca il modello nella vista dall’alto.");
+            holeCursor = PrintableStlViewport.MoveRulerCursor(width, height,
+                scene.ProjectTop(width, height, (float)zoom.Value, default, pan), default);
+            holeCursorButton.Visibility = Visibility.Visible;
+            holeCursorButton.IsEnabled = true;
+            selection.Text = T("Pick a projected center in top view.", "Scegli un centro proiettato nella vista dall’alto.");
         };
         pick.Unchecked += (_, _) =>
         {
             picked = null;
+            showHoleCursor = false;
+            holeCursorButton.Visibility = Visibility.Collapsed;
             dialog.IsPrimaryButtonEnabled = canEdit;
             selection.Visibility = Visibility.Collapsed;
             Invalidate();
         };
+        holeCursorButton.GotFocus += (_, _) =>
+        {
+            showHoleCursor = true;
+            Invalidate();
+        };
+        holeCursorButton.LostFocus += (_, _) =>
+        {
+            showHoleCursor = false;
+            Invalidate();
+        };
+        holeCursorButton.PreviewKeyDown += (_, e) =>
+        {
+            if (!CanPickHoleCenter()) return;
+            if (e.Key == Windows.System.VirtualKey.Enter)
+            {
+                if (!e.KeyStatus.WasKeyDown) PlaceHoleCenter(holeCursor.X, holeCursor.Y);
+                e.Handled = true;
+                return;
+            }
+            if (!LocalMeshPanKeys.TryDelta(e.Key, out Vector2 delta)) return;
+            holeCursor = PrintableStlViewport.MoveRulerCursor(width, height, holeCursor, delta / 4);
+            Invalidate();
+            e.Handled = true;
+        };
+        holeCursorButton.Click += (_, _) => PlaceHoleCenter(holeCursor.X, holeCursor.Y);
         ruler.Checked += (_, _) =>
         {
             pick.IsChecked = false;
@@ -336,6 +379,7 @@ public sealed partial class ChatView
         };
         move.Checked += (_, _) =>
         {
+            holeCursorButton.IsEnabled = false;
             rulerCursorButton.IsEnabled = false;
             undoRulerPoint.IsEnabled = false;
             flipRulerView.IsEnabled = false;
@@ -346,6 +390,7 @@ public sealed partial class ChatView
         };
         move.Unchecked += (_, _) =>
         {
+            holeCursorButton.IsEnabled = pick.IsChecked == true;
             rulerCursorButton.IsEnabled = ruler.IsChecked == true;
             if (pick.IsChecked == true)
                 selection.Text = picked is { } position
@@ -369,15 +414,10 @@ public sealed partial class ChatView
                 e.Handled = true;
                 return;
             }
-            if (move.IsChecked != true && pick.IsChecked == true && IsTopView())
+            if (CanPickHoleCenter())
             {
                 var point = e.GetCurrentPoint(image).Position;
-                picked = scene.PickTop(width, height, (float)zoom.Value, point.X, point.Y, pan);
-                dialog.IsPrimaryButtonEnabled = canEdit && picked.HasValue;
-                selection.Text = picked is { } position
-                    ? FormattableString.Invariant($"X={position.X:0.#} · Y={position.Y:0.#} mm")
-                    : T("Pick a position inside the model bounds.", "Scegli un punto dentro i limiti del modello.");
-                Invalidate();
+                PlaceHoleCenter(point.X, point.Y);
                 e.Handled = true;
                 return;
             }
@@ -457,6 +497,17 @@ public sealed partial class ChatView
                 Vector2 pixel = scene.ProjectTop(width, height, (float)zoom.Value, position, pan);
                 int x = (int)MathF.Round(pixel.X), y = (int)MathF.Round(pixel.Y);
                 for (int d = -6; d <= 6; d++) { Mark(x + d, y); Mark(x, y + d); }
+            }
+            if (showHoleCursor && CanPickHoleCenter())
+            {
+                int x = (int)holeCursor.X, y = (int)holeCursor.Y;
+                for (int d = 3; d <= 9; d++)
+                {
+                    Mark(x + d, y, cursor: true);
+                    Mark(x - d, y, cursor: true);
+                    Mark(x, y + d, cursor: true);
+                    Mark(x, y - d, cursor: true);
+                }
             }
             if (ruler.IsChecked == true && CanMeasureProjection())
             {
@@ -543,6 +594,21 @@ public sealed partial class ChatView
             if ((uint)x >= width || (uint)y >= height) return;
             int i = (y * width + x) * 4;
             frame[i] = cursor ? (byte)255 : (byte)45; frame[i + 1] = cursor ? (byte)230 : (byte)140; frame[i + 2] = 255;
+        }
+
+        bool CanPickHoleCenter() =>
+            !closed && scope.IsCurrent() && canEdit && pick.IsChecked == true && IsTopView() &&
+            ruler.IsChecked != true && move.IsChecked != true;
+
+        void PlaceHoleCenter(double pixelX, double pixelY)
+        {
+            if (!CanPickHoleCenter()) return;
+            picked = scene.PickTop(width, height, (float)zoom.Value, pixelX, pixelY, pan);
+            dialog.IsPrimaryButtonEnabled = picked.HasValue;
+            selection.Text = picked is { } position
+                ? FormattableString.Invariant($"X={position.X:0.#} · Y={position.Y:0.#} mm")
+                : T("Pick a position inside the model bounds.", "Scegli un punto dentro i limiti del modello.");
+            Invalidate();
         }
 
         void RotationChanged()
