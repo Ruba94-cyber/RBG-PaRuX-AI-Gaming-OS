@@ -1,3 +1,8 @@
+## 2026-12-14 - Keep local source previews tied to the visible reviewed row
+
+- Local Sources Settings preview starts and displays only for its exact rendered scan and selection while the button remains in the visible Settings view. A new scan retires the old row, and a duplicate pending click does not start a second read. Finishing a retired request does not modify a visual control. Core route, provider access, configuration and already-presented dialogs are unchanged.
+- Seven actual revision and application source checks passed. The extracted differential admits the current preview, rejects stale dispatch and display, and observes two reads versus three on the parent. Native WinUI, real sources, accounts and provider network remain NOT RUN.
+
 ## 2026-12-14 - Reconcile the revision receipt before completing a staged model retry
 
 - The already approved managed update retry recovers a missing revision receipt only from an ordinary local staged file verified against the exact saved SHA-256. It writes that receipt before existing exact update completion. A persistence failure remains retryable; aliased, unavailable or mismatched entries produce no receipt, no successful result and no fallback transfer. Approval and AUTO are unchanged.

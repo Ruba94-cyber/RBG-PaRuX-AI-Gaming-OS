@@ -56,7 +56,12 @@ public sealed class LocalSourceSettingsContractTests
         string source = File.ReadAllText(View("SettingsView.DesktopIntegrations.cs"));
         Assert.Contains("LocalSourceViewRevision.Refresh refresh = _localSourceView.BeginRefresh();", source);
         Assert.Contains("if (!IsCurrent()) return;\n                RenderDesktopIntegrations(statuses, refresh);", source);
-        Assert.Contains("if (_localSourceView.BeginPreview() is not long selection) return;", source);
+        Assert.Contains("PreviewDesktopIntegrationAsync(id, status.DisplayName, rendered, preview)", source);
+        Assert.Contains("_localSourceView.CanPreview(rendered) && IsLocalSourcePreviewVisible(origin)", source);
+        Assert.Contains("if (!origin.IsEnabled || !IsCurrent() || !_localSourcePreviewsInFlight.Add(origin)) return;", source);
+        Assert.Contains("finally { _localSourcePreviewsInFlight.Remove(origin); }", source);
+        Assert.DoesNotContain("origin.IsEnabled =", source);
+        Assert.Contains("if (IsCurrent()) await dialog.ShowAsync();", source);
         Assert.Contains("if (!IsCurrent()) return; // the response belongs to a prior local selection", source);
         foreach (string mutation in new[] { "ConnectAsync(id, path", "RemoveReviewedSelectionAsync(" })
         {
@@ -115,22 +120,48 @@ public sealed class LocalSourceSettingsContractTests
     public async Task Preview_from_before_mutation_stays_invalid_after_mutation_finishes()
     {
         var revisions = new LocalSourceViewRevision();
-        long first = Assert.IsType<long>(revisions.BeginPreview());
+        var first = revisions.BeginRefresh();
+        Assert.True(revisions.CanPreview(first));
         var delayed = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         async Task<string?> PreviewAsync()
         {
             string item = await delayed.Task;
-            return revisions.IsCurrentSelection(first) ? item : null;
+            return revisions.CanPreview(first) ? item : null;
         }
         Task<string?> previous = PreviewAsync();
         revisions.BeginMutation();
-        Assert.False(revisions.IsCurrentSelection(first));
-        Assert.Null(revisions.BeginPreview());
+        Assert.False(revisions.CanPreview(first));
+        Assert.False(revisions.CanPreview(revisions.BeginRefresh()));
         revisions.ObserveMutationResult();
         revisions.EndMutation();
-        Assert.True(revisions.IsCurrentSelection(Assert.IsType<long>(revisions.BeginPreview())));
+        Assert.True(revisions.CanPreview(revisions.BeginRefresh()));
         delayed.SetResult("synthetic previous item");
         Assert.Null(await previous);
+    }
+
+    [Fact]
+    public async Task A_new_scan_retires_the_reviewed_row_before_it_can_start_or_publish_preview()
+    {
+        var revisions = new LocalSourceViewRevision();
+        var rendered = revisions.BeginRefresh();
+        var response = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        int reads = 0;
+        async Task<string?> PreviewAsync(LocalSourceViewRevision.Refresh row, Task<string> items)
+        {
+            if (!revisions.CanPreview(row)) return null;
+            reads++;
+            string result = await items;
+            return revisions.CanPreview(row) ? result : null;
+        }
+
+        Task<string?> pending = PreviewAsync(rendered, response.Task);
+        var replacement = revisions.BeginRefresh();
+        Assert.Null(await PreviewAsync(rendered, Task.FromResult("replacement source")));
+        Assert.Equal(1, reads);
+        response.SetResult("retired preview");
+        Assert.Null(await pending);
+        Assert.Equal("replacement source", await PreviewAsync(replacement, Task.FromResult("replacement source")));
+        Assert.Equal(2, reads);
     }
 
     private static string View(string file)

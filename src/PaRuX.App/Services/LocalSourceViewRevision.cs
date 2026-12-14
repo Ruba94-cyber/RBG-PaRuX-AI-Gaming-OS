@@ -15,11 +15,8 @@ internal sealed class LocalSourceViewRevision
         refresh.Scan == Interlocked.Read(ref _scan) && IsCurrentSelection(refresh.Selection);
     internal bool IsCurrentSelection(long selection) => selection == Interlocked.Read(ref _selection);
 
-    internal long? BeginPreview()
-    {
-        long selection = Interlocked.Read(ref _selection);
-        return Volatile.Read(ref _pendingMutations) != 0 ? null : selection;
-    }
+    internal bool CanPreview(Refresh rendered) =>
+        Volatile.Read(ref _pendingMutations) == 0 && IsCurrent(rendered);
 
     internal long BeginMutation()
     {

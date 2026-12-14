@@ -24,6 +24,7 @@ namespace PaRuX.Views
     public sealed partial class SettingsView
     {
         private readonly LocalSourceViewRevision _localSourceView = new();
+        private readonly HashSet<Button> _localSourcePreviewsInFlight = new();
 
         private async Task RefreshDesktopIntegrationsAsync(LocalSourceRemovalReceipt? removal = null)
         {
@@ -171,7 +172,7 @@ namespace PaRuX.Views
                 if (!status.ReadsPaused)
                 {
                     var preview = new Button { Content = T("Show me what it reads", "Mostrami cosa legge") };
-                    preview.Click += async (_, _) => await PreviewDesktopIntegrationAsync(id, status.DisplayName);
+                    preview.Click += async (_, _) => await PreviewDesktopIntegrationAsync(id, status.DisplayName, rendered, preview);
                     buttons.Children.Add(preview);
                 }
 
@@ -355,10 +356,11 @@ namespace PaRuX.Views
         /// Shows the first items PaRuX would actually read. This is the difference between trusting
         /// a claim and checking it, and it is cheap: the same read the model would do, capped.
         /// </summary>
-        private async Task PreviewDesktopIntegrationAsync(string id, string displayName)
+        private async Task PreviewDesktopIntegrationAsync(
+            string id, string displayName, LocalSourceViewRevision.Refresh rendered, Button origin)
         {
-            if (_localSourceView.BeginPreview() is not long selection) return;
-            bool IsCurrent() => _localSourceView.IsCurrentSelection(selection);
+            bool IsCurrent() => _localSourceView.CanPreview(rendered) && IsLocalSourcePreviewVisible(origin);
+            if (!origin.IsEnabled || !IsCurrent() || !_localSourcePreviewsInFlight.Add(origin)) return;
             try
             {
                 List<DesktopIntegrationItem> items =
@@ -411,7 +413,7 @@ namespace PaRuX.Views
                     CloseButtonText = T("Close", "Chiudi"),
                     Content = new ScrollViewer { Content = body, MaxHeight = 460 }
                 };
-                await dialog.ShowAsync();
+                if (IsCurrent()) await dialog.ShowAsync();
             }
             catch (Exception)
             {
@@ -419,6 +421,21 @@ namespace PaRuX.Views
                 ShowLocalSourceFailure("Could not preview the local source. Check whether the file or folder is available and readable.",
                     "Impossibile mostrare l’anteprima della fonte locale. Verifica che il file o la cartella siano disponibili e leggibili.");
             }
+            finally { _localSourcePreviewsInFlight.Remove(origin); }
+        }
+
+        private bool IsLocalSourcePreviewVisible(Button origin)
+        {
+            if (!origin.IsLoaded || origin.XamlRoot is null || origin.XamlRoot != XamlRoot) return false;
+            // Settings categories are hidden by collapsing an ancestor, not
+            // necessarily unloading the clicked button.
+            for (DependencyObject? parent = origin; parent != null;
+                parent = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(parent))
+            {
+                if (parent is UIElement { Visibility: not Visibility.Visible }) return false;
+                if (ReferenceEquals(parent, this)) return true;
+            }
+            return false;
         }
 
         // User-facing explanations are fixed per operation. Core/client and
