@@ -48,11 +48,23 @@ public sealed class GoalResearchDraftRoutePresenterTests
     [InlineData("C:\\private\\model.gguf")]
     [InlineData("private/model.gguf")]
     [InlineData("model\u202Espoof")]
-    [InlineData("model\u2028spoof")]
+    [InlineData("model\u2028spoof.gguf")]
+    [InlineData("not-a-local-checkpoint")]
+    [InlineData(".gguf")]
+    [InlineData("Local.safetensors")]
     public void Unavailable_or_unsafe_model_reveals_no_route_or_model_value(string? model)
     {
         var route = new GoalResearchStageRouteView("reasoning", "standard", "text-cuda");
         Assert.Equal("Saved model not verified.", Present(model, route, fallback: true));
+    }
+
+    [Fact]
+    public void Malformed_utf16_cannot_display_a_different_model_identity()
+    {
+        var route = new GoalResearchStageRouteView("reasoning", "standard", "text-cuda");
+        Assert.Equal("Saved model not verified.", Present("Local\uD800.gguf", route, fallback: true));
+        Assert.Equal("Saved model not verified.", Present("Local\uDC00.gguf", route, fallback: true));
+        Assert.Contains("Local🚀.GGUF · reasoning → standard", Present("Local🚀.GGUF", route, fallback: true));
     }
 
     [Fact]

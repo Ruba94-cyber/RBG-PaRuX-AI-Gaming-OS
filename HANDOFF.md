@@ -1,3 +1,8 @@
+## 2026-12-14 - Exact saved workflow model display
+
+- Saved PRX-AUTO stage summaries in Windows show a selected model only for an exact, well-formed GGUF basename. Empty stems, unsupported extensions, malformed UTF-16 and unsafe or visually invisible separators cannot be represented as verified routing. Valid supplementary characters, existing role resolution and fallback decisions are preserved.
+- Linux: 18/18 focused checks using the actual presenter and its owner-view bindings versus 14/18 on the baseline. Native WinUI, restart recovery and live model execution: NOT RUN.
+
 ## 2026-12-14 — Local connector preview selection revision
 
 - The Windows Settings preview now sends the exact displayed local selection revision. The desktop-owner read-only route checks it under the existing selection lock before reading and returns a matching receipt; the client does not fall back to the unversioned read if the selection changed or Core is older. Existing readers, account authorization, and v1 behavior for existing clients are unchanged.

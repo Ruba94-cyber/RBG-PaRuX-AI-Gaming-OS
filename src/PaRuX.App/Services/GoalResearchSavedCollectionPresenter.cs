@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Text;
 using PaRuX.Contracts;
 
 namespace PaRuX.Services;
@@ -315,14 +316,21 @@ internal static class GoalResearchSavedCollectionPresenter
         bool usedStandardFallback, bool italian)
     {
         string Text(string en, string it) => italian ? it : en;
-        if (modelName is not { Length: > 0 and <= 255 } || modelName != modelName.Trim()
-            || modelName[^1] == '.')
+        if (modelName is not { Length: >= 6 and <= 255 } || modelName != modelName.Trim()
+            || !modelName.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase))
             return Text("Saved model not verified.", "Modello salvato non verificato.");
-        foreach (char character in modelName)
-            if (character is '/' or '\\' or ':' || char.IsControl(character)
-                || char.GetUnicodeCategory(character) is UnicodeCategory.Format or UnicodeCategory.LineSeparator
+        ReadOnlySpan<char> remaining = modelName;
+        while (!remaining.IsEmpty)
+        {
+            // A replacement rune would present a different saved identity.
+            // Admit real supplementary characters, but never convert malformed UTF-16.
+            if (Rune.DecodeFromUtf16(remaining, out Rune character, out int width) != System.Buffers.OperationStatus.Done
+                || character.Value is '/' or '\\' or ':' || Rune.IsControl(character)
+                || Rune.GetUnicodeCategory(character) is UnicodeCategory.Format or UnicodeCategory.LineSeparator
                     or UnicodeCategory.ParagraphSeparator)
                 return Text("Saved model not verified.", "Modello salvato non verificato.");
+            remaining = remaining[width..];
+        }
 
         string expected = stage switch
         {
