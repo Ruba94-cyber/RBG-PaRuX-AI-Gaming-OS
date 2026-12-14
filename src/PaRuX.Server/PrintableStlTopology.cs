@@ -26,6 +26,46 @@ internal static class PrintableStlTopology
         IReadOnlyList<(int A, int B, int C)> triangles, CancellationToken ct, out int? shellCount) =>
         ValidateCore(vertices, triangles, Vector3.Zero, ct, 1, true, out shellCount);
 
+    private readonly record struct ExactPlane(BigInteger A, BigInteger B, BigInteger C, BigInteger D)
+    {
+        internal bool HasNormal => !A.IsZero || !B.IsZero || !C.IsZero;
+
+        internal static ExactPlane Through(Vector3 a, Vector3 b, Vector3 c)
+        {
+            var (ax, ay, az) = Exact(a);
+            var (bx, by, bz) = Exact(b);
+            var (cx, cy, cz) = Exact(c);
+            bx -= ax; by -= ay; bz -= az;
+            cx -= ax; cy -= ay; cz -= az;
+            BigInteger x = by * cz - bz * cy;
+            BigInteger y = bz * cx - bx * cz;
+            BigInteger z = bx * cy - by * cx;
+            return new(x, y, z, x * ax + y * ay + z * az);
+        }
+
+        internal bool Contains(Vector3 point)
+        {
+            var (x, y, z) = Exact(point);
+            return A * x + B * y + C * z == D;
+        }
+
+        private static (BigInteger X, BigInteger Y, BigInteger Z) Exact(Vector3 p) =>
+            (Units(p.X), Units(p.Y), Units(p.Z));
+
+        // Every finite binary32 coordinate is an exact integer multiple of
+        // 2^-149. Integer predicates distinguish a genuine tiny thickness
+        // from plane-rounding error without a millimetre tolerance.
+        private static BigInteger Units(float value)
+        {
+            int bits = BitConverter.SingleToInt32Bits(value);
+            int exponent = (bits >> 23) & 0xFF;
+            int fraction = bits & 0x7FFFFF;
+            if (exponent != 0) fraction |= 0x800000;
+            BigInteger significand = bits < 0 ? -fraction : fraction;
+            return exponent == 0 ? significand : significand << (exponent - 1);
+        }
+    }
+
     private static string? ValidateCore(IReadOnlyList<Vector3> vertices,
         IReadOnlyList<(int A, int B, int C)> triangles, Vector3 shift, CancellationToken ct,
         float heightScale, bool countShells, out int? shellCount)
@@ -147,30 +187,37 @@ internal static class PrintableStlTopology
                 Join(k, k + 1);
                 Join(k, k + 2);
             }
-            // A topologically closed shell can still be a folded, axis-flat
-            // sheet. Check each shell separately so a real nearby solid cannot
-            // mask one with no extent on X, Y, or Z.
-            var extents = new Dictionary<int, (Vector3 First, int Axes)>();
+            // Closed incidence and axis bounds can still describe a folded
+            // planar sheet tilted across all three axes. For each distinct
+            // shell, choose the plane of a face and require one exact vertex
+            // off that plane before reporting a closed surface shell.
+            var planes = new Dictionary<int, ExactPlane?>();
+            for (int i = 0; i < triangles.Count; i++)
+            {
+                if ((i & 1023) == 0) ct.ThrowIfCancellationRequested();
+                int root = Root(i * 3);
+                if (planes.ContainsKey(root)) continue;
+                var (a, b, c) = triangles[i];
+                var plane = ExactPlane.Through(
+                    OutputPoint(vertices[a], shift, heightScale),
+                    OutputPoint(vertices[b], shift, heightScale),
+                    OutputPoint(vertices[c], shift, heightScale));
+                if (!plane.HasNormal) return "a closed surface shell has a collinear face";
+                planes.Add(root, plane);
+            }
+            int pendingPlanes = planes.Count;
             int visited = 0;
             foreach (var (point, id) in coordinates)
             {
                 if ((visited++ & 1023) == 0) ct.ThrowIfCancellationRequested();
                 int root = Root(fan[id]);
-                if (!extents.TryGetValue(root, out var extent))
-                    extents.Add(root, (point, 0));
-                else if (extent.Axes != 7)
-                {
-                    int axes = extent.Axes | (point.X == extent.First.X ? 0 : 1)
-                        | (point.Y == extent.First.Y ? 0 : 2) | (point.Z == extent.First.Z ? 0 : 4);
-                    if (axes != extent.Axes) extents[root] = (extent.First, axes);
-                }
+                if (planes[root] is not { } plane || plane.Contains(point)) continue;
+                planes[root] = null;
+                if (--pendingPlanes == 0) break;
             }
-            foreach (var extent in extents.Values)
-            {
-                ct.ThrowIfCancellationRequested();
-                if (extent.Axes != 7) return "a closed surface shell has no extent on one or more axes";
-            }
-            shellCount = extents.Count;
+            ct.ThrowIfCancellationRequested();
+            if (pendingPlanes != 0) return "a closed surface shell is entirely coplanar";
+            shellCount = planes.Count;
         }
         ct.ThrowIfCancellationRequested();
         return null;

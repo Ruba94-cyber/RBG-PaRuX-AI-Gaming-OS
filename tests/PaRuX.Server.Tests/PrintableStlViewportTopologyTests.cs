@@ -103,6 +103,78 @@ public sealed class PrintableStlViewportTopologyTests
         Assert.Null(shells);
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void Oblique_flat_closed_shell_does_not_pass_alone_or_beside_a_solid(bool addSolid, bool solidFirst)
+    {
+        static Vector3 Lift(float x, float y) => new(x + 11, y - 6, x + 2 * y + 9);
+        Vector3[][] sheet = FoldedShell(Lift(0, 0), Lift(1, 0), Lift(1, 1), Lift(0, 1));
+        Vector3[][] solid = Tetrahedron(1);
+        byte[] bytes = Binary(!addSolid ? sheet : solidFirst ? solid.Concat(sheet) : sheet.Concat(solid));
+        string digest = Digest(bytes);
+        Assert.Equal(PrintableTopologyObservation.Issue,
+            PrintableStlViewport.ObserveTopology(bytes, digest, digest, out int? shells));
+        Assert.Null(shells);
+        Assert.Equal(digest, Digest(bytes));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(-1)]
+    public void Exact_tilted_plane_distinguishes_zero_from_even_one_binary32_subnormal(int direction)
+    {
+        // The first face is on x+y+z=2. In double, even summing x+y+z
+        // loses the tiny nonzero Z of the fourth vertex, though the STL
+        // stores it exactly and the four faces have nonzero area.
+        byte[] bytes = Binary(FoldedShell(new(1, 1, 0), new(0, 1, 1), new(1, 0, 1),
+            new(1.5f, 0.5f, direction * float.Epsilon)));
+        string digest = Digest(bytes);
+        Assert.Equal(direction == 0 ? PrintableTopologyObservation.Issue : PrintableTopologyObservation.Closed,
+            PrintableStlViewport.ObserveTopology(bytes, digest, digest, out int? shells));
+        Assert.Equal(direction == 0 ? (int?)null : 1, shells);
+        Assert.Equal(digest, Digest(bytes));
+    }
+
+    [Theory]
+    [InlineData(5f)]
+    [InlineData(7.25f)]
+    public void Holder_base_with_a_five_mm_polygonal_bore_is_one_closed_shell(float height)
+    {
+        const int segments = 16;
+        // A neutral annular holder base: 16 facets around a nominal 5 mm
+        // through bore. The top and bottom bridge the inner and outer walls.
+        var faces = new List<Vector3[]>();
+        for (int i = 0; i < segments; i++)
+        {
+            int next = (i + 1) % segments;
+            Vector3 ob = Vertex(i, 6, 0), nb = Vertex(next, 6, 0);
+            Vector3 ot = Vertex(i, 6, height), nt = Vertex(next, 6, height);
+            Vector3 ib = Vertex(i, 2.5f, 0), jb = Vertex(next, 2.5f, 0);
+            Vector3 it = Vertex(i, 2.5f, height), jt = Vertex(next, 2.5f, height);
+            faces.AddRange([[ob, nb, nt], [ob, nt, ot], [ib, it, jt], [ib, jt, jb],
+                [ot, nt, jt], [ot, jt, it], [ob, jb, nb], [ob, ib, jb]]);
+        }
+
+        byte[] bytes = Binary(faces);
+        string digest = Digest(bytes);
+        Assert.Equal(PrintableTopologyObservation.Closed,
+            PrintableStlViewport.ObserveTopology(bytes, digest, digest, out int? shells));
+        Assert.Equal(1, shells);
+        Assert.Equal(digest, Digest(bytes));
+
+        static Vector3 Vertex(int i, float radius, float z)
+        {
+            double angle = 2 * Math.PI * i / segments;
+            return new((float)(radius * Math.Cos(angle)), (float)(radius * Math.Sin(angle)), z);
+        }
+    }
+
+    private static Vector3[][] FoldedShell(Vector3 a, Vector3 b, Vector3 c, Vector3 d) =>
+        [[a, c, b], [a, b, d], [a, d, c], [b, c, d]];
+
     [Fact]
     public void Closed_shell_count_is_not_reported_on_refused_or_open_surface()
     {
