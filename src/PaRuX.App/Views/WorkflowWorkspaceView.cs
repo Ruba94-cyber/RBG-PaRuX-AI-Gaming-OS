@@ -679,6 +679,7 @@ namespace PaRuX.Views
                     }
 
                     bool stopAttempted = GoalResearchSavedCollectionPresenter.RetainStopEvidence(false, revision, runId, overview);
+                    bool endedObserved = GoalResearchSavedCollectionPresenter.RetainEndedEvidence(false, revision, runId, overview);
                     Button? stopControl = null;
                     var checkRun = new Button
                     {
@@ -707,9 +708,11 @@ namespace PaRuX.Views
                         }
                         if (!OwnsReview()) return;
                         stopAttempted = GoalResearchSavedCollectionPresenter.RetainStopEvidence(stopAttempted, revision, runId, latest);
+                        endedObserved = GoalResearchSavedCollectionPresenter.RetainEndedEvidence(endedObserved, revision, runId, latest);
                         var exactResult = GoalResearchSavedCollectionPresenter.PresentExactRunResult(approval, runId, exactDetails, italian);
                         ShowObservation(GoalResearchSavedCollectionPresenter.PresentRunObservation(
-                            revision, runId, latest, italian, afterStop: stopAttempted, exactResultShown: exactResult is not null));
+                            revision, runId, latest, italian, afterStop: stopAttempted, exactResultShown: exactResult is not null,
+                            previouslyEnded: endedObserved));
                         if (exactResult is { } result)
                         {
                             resultPanel.Children.Clear();
@@ -728,7 +731,7 @@ namespace PaRuX.Views
                         checkRun.IsEnabled = true;
                         if (stopControl != null)
                             stopControl.IsEnabled = !stopAttempted
-                                && GoalResearchSavedCollectionPresenter.MayRequestStop(revision, runId, latest);
+                                && GoalResearchSavedCollectionPresenter.MayRequestStop(revision, runId, latest, previouslyEnded: endedObserved);
                     };
                     panel.Children.Insert(4, runObservation);
                     panel.Children.Insert(5, checkRun);
@@ -738,13 +741,13 @@ namespace PaRuX.Views
                     else
                     {
                         var stop = new Button { Content = T("Stop current research", "Ferma la ricerca in corso"),
-                            IsEnabled = GoalResearchSavedCollectionPresenter.MayRequestStop(revision, runId, overview) };
+                            IsEnabled = GoalResearchSavedCollectionPresenter.MayRequestStop(revision, runId, overview, previouslyEnded: endedObserved) };
                         stopControl = stop;
                         AutomationProperties.SetAutomationId(stop, "Workflows_ResearchSchedules_Stop");
                         panel.Children.Insert(4, stop);
                         stop.Click += async (_, _) =>
                         {
-                            if (!OwnsReview() || !stop.IsEnabled || !checkRun.IsEnabled || stopAttempted) return;
+                            if (!OwnsReview() || !stop.IsEnabled || !checkRun.IsEnabled || stopAttempted || endedObserved) return;
                             stopAttempted = true;
                             stop.IsEnabled = false;
                             checkRun.IsEnabled = false;

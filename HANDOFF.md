@@ -1,3 +1,8 @@
+## 2026-12-14 - Keep Stop disabled after a verified workflow run ends
+
+- The Windows workflow review remembers terminal evidence only for the exact reviewed run and dialog. An older active or Stop-pending result, or an unavailable status, cannot reactivate Stop or present old active progress as current. This keeps only a boolean; unconfirmed results still clear and no endpoint or workflow authority changes.
+- Linux: 41/41 directly compiled presenter and UI source-contract cases. An additional exact extracted UI poll implementation passed 10/10 with inert controls versus 8/10 on the parent. Native WinUI, a live scheduled workflow and game interruption remain NOT RUN.
+
 ## 2026-12-14 - Measure centered STL clearance along either horizontal axis
 
 - Normal Chat's local STL preview measures one unambiguous interior gap along either X or Y, across the midpoint of the other axis at the entered height above the actual base. Changing the height or axis retires the displayed measurement. The original verified single-shell mesh is never rewritten or reopened by the probe. This is not a continuous clearance, fit, or printability claim.

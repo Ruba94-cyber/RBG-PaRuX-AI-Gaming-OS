@@ -36,8 +36,14 @@ internal static class GoalResearchSavedCollectionPresenter
         GoalResearchScheduleOverview? observed) =>
         previouslyObservedOrAttempted || ObserveRun(revision, runId, observed) == RunObservation.StopPending;
 
-    internal static bool MayRequestStop(string revision, Guid runId, GoalResearchScheduleOverview? observed) =>
-        ObserveRun(revision, runId, observed) is RunObservation.Active or RunObservation.Parked or RunObservation.ParkedWhilePaused;
+    internal static bool RetainEndedEvidence(bool previouslyEnded, string revision, Guid runId,
+        GoalResearchScheduleOverview? observed) =>
+        previouslyEnded || ObserveRun(revision, runId, observed) == RunObservation.Ended;
+
+    internal static bool MayRequestStop(string revision, Guid runId, GoalResearchScheduleOverview? observed,
+        bool previouslyEnded = false) =>
+        !previouslyEnded && ObserveRun(revision, runId, observed) is
+            RunObservation.Active or RunObservation.Parked or RunObservation.ParkedWhilePaused;
 
     internal static string PresentParkedSchedule(GoalResearchScheduleOverview overview, bool italian)
     {
@@ -56,10 +62,14 @@ internal static class GoalResearchSavedCollectionPresenter
         PresentRunObservation(revision, runId, observed, italian, afterStop: true);
 
     internal static string PresentRunObservation(string revision, Guid runId, GoalResearchScheduleOverview? observed,
-        bool italian, bool afterStop = false, bool exactResultShown = false)
+        bool italian, bool afterStop = false, bool exactResultShown = false, bool previouslyEnded = false)
     {
         string Text(string en, string it) => italian ? it : en;
         var state = ObserveRun(revision, runId, observed);
+        // Preserve only the last verified terminal state, not the result or a claim that Stop caused it.
+        if (previouslyEnded && state != RunObservation.Ended)
+            return Text("This run was previously confirmed to have ended. The latest status could not be confirmed.",
+                "Era già stato confermato che questa esecuzione era terminata. Non è stato possibile confermare lo stato più recente.");
         string label = state switch
         {
             RunObservation.StopPending => Text("Stop is pending for this run.", "Lo stop di questa esecuzione è in attesa."),

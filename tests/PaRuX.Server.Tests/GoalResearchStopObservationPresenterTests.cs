@@ -51,6 +51,39 @@ public sealed class GoalResearchStopObservationPresenterTests
             Revision, Run, Read(false, settled: Run), false, afterStop: retained));
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void Exact_ended_observation_disallows_stop_after_a_stale_or_unavailable_poll(bool italian, bool afterStop)
+    {
+        var ended = Read(false, settled: Run);
+        var active = Read(true, active: Run) with { LastCompletedCheckpoint = GoalResearchCheckpointNames.SourcesSaved };
+        Assert.False(GoalResearchSavedCollectionPresenter.RetainEndedEvidence(false, Revision, Run, ended with { StateUnavailable = true }));
+        Assert.False(GoalResearchSavedCollectionPresenter.RetainEndedEvidence(false, Revision, Run, Read(false, settled: OtherRun)));
+        Assert.False(GoalResearchSavedCollectionPresenter.RetainEndedEvidence(false, Revision, Run, Read(false, settled: Run, revision: "other")));
+        Assert.False(GoalResearchSavedCollectionPresenter.RetainEndedEvidence(false, Revision, Run, active));
+        Assert.True(GoalResearchSavedCollectionPresenter.MayRequestStop(Revision, Run, active));
+
+        bool retained = GoalResearchSavedCollectionPresenter.RetainEndedEvidence(false, Revision, Run, ended);
+        Assert.True(retained);
+        foreach (var reply in new[] { null, active, active with { StopRequested = true }, ended with { StateUnavailable = true } })
+        {
+            retained = GoalResearchSavedCollectionPresenter.RetainEndedEvidence(retained, Revision, Run, reply);
+            Assert.True(retained);
+            Assert.False(GoalResearchSavedCollectionPresenter.MayRequestStop(Revision, Run, reply, previouslyEnded: retained));
+            Assert.Equal(italian
+                    ? "Era già stato confermato che questa esecuzione era terminata. Non è stato possibile confermare lo stato più recente."
+                    : "This run was previously confirmed to have ended. The latest status could not be confirmed.",
+                GoalResearchSavedCollectionPresenter.PresentRunObservation(Revision, Run, reply, italian,
+                    afterStop: afterStop, previouslyEnded: retained));
+        }
+        Assert.Equal(GoalResearchSavedCollectionPresenter.PresentRunObservation(Revision, Run, ended, italian, afterStop),
+            GoalResearchSavedCollectionPresenter.PresentRunObservation(Revision, Run, ended, italian, afterStop,
+                previouslyEnded: retained));
+    }
+
     [Fact]
     public void Exact_matching_terminal_observation_does_not_infer_causation()
     {
@@ -381,6 +414,12 @@ public sealed class GoalResearchStopObservationPresenterTests
         Assert.Contains("revision, runId, latest, italian, afterStop: stopAttempted", check);
         Assert.Contains("if (!OwnsReview()) return;", check);
         Assert.Contains("stopControl.IsEnabled = !stopAttempted", check);
+        int retainEnd = check.IndexOf("RetainEndedEvidence(endedObserved, revision, runId, latest)", StringComparison.Ordinal);
+        int updateLabel = check.IndexOf("previouslyEnded: endedObserved", StringComparison.Ordinal);
+        Assert.True(retainEnd >= 0 && updateLabel > retainEnd);
+        Assert.Contains("MayRequestStop(revision, runId, latest, previouslyEnded: endedObserved)", check);
+        Assert.Contains("stopAttempted || endedObserved) return;", view[end..]);
+
         Assert.DoesNotContain("Visibility = overview.StopRequested", view[..begin]);
         int method = view.IndexOf("private async Task ManageGoalSchedulesAsync()", StringComparison.Ordinal);
         int retire = view.IndexOf("void RetireReview()", method, StringComparison.Ordinal);
