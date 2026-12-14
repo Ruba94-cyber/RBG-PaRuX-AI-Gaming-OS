@@ -1,3 +1,8 @@
+## 2026-12-14 — Competitive ties and mandatory gate
+
+- A win now needs a strict improvement on at least one of the three existing matched gate metrics and no regression on the others. All-three equality with valid evidence is a conclusive tie; separately counted inconclusive cells never become measured losses. A tie, a conclusive non-win, or an inconclusive mandatory cell still prevents the runtime gate from passing.
+- Linux: 93/93 offline PowerShell AST, synthetic cell, JSON and final gate tests versus 87/93 on the baseline. No live benchmark or claim of superiority was made.
+
 ## 2026-12-14 — Dashed STL ruler guide in normal Chat
 
 - The STL orthographic ruler now connects the reviewed pair with a dashed projected-distance guide. The guide clips to the viewport before rasterizing and remains visible when both selected points are outside the frame but the segment crosses it. It changes neither mesh bytes nor the projected measurement.

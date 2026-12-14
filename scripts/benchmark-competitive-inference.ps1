@@ -771,10 +771,14 @@ foreach($context in $ContextTargets){
         $p=$stats['PaRuX'];$x=$stats['Competitor']
         $paired = Test-PairedCellEvidence $samples['PaRuX'] $samples['Competitor'] $RunsPerCell $c $PaRuXModel $CompetitorModel
         $inconclusive = -not $paired
-        $win=$paired -and
+        $tie = $paired -and $p.p50DecodeTps -eq $x.p50DecodeTps -and
+            $p.p50TtftMs -eq $x.p50TtftMs -and $p.meanAggregateTps -eq $x.meanAggregateTps
+        $win = $paired -and
             $p.p50DecodeTps -ge $x.p50DecodeTps -and $p.p50TtftMs -le $x.p50TtftMs -and
-            $p.meanAggregateTps -ge $x.meanAggregateTps
-        $cells.Add([pscustomobject]@{contextTargetTokens=$context;concurrency=$c;parux=$p;competitor=$x;paRuXWin=$win;inconclusive=$inconclusive})
+            $p.meanAggregateTps -ge $x.meanAggregateTps -and
+            ($p.p50DecodeTps -gt $x.p50DecodeTps -or $p.p50TtftMs -lt $x.p50TtftMs -or
+                $p.meanAggregateTps -gt $x.meanAggregateTps)
+        $cells.Add([pscustomobject]@{contextTargetTokens=$context;concurrency=$c;parux=$p;competitor=$x;paRuXWin=$win;tied=$tie;inconclusive=$inconclusive})
     }
 }
 
@@ -785,21 +789,22 @@ $rawCsv=Join-Path $OutputDirectory "competitive-inference-requests-$rawStamp.csv
 $all|Export-Csv $rawCsv -NoTypeInformation -Encoding UTF8
 Write-Host "Per-request evidence: $rawCsv"
 
-$losses=@($cells|Where-Object{-not $_.paRuXWin})
+$losses=@($cells|Where-Object{-not $_.inconclusive -and -not $_.paRuXWin -and -not $_.tied})
+$ties=@($cells|Where-Object{$_.tied})
 $inconclusive=@($cells|Where-Object{$_.inconclusive})
 $summary=[pscustomobject]@{
-    schemaVersion=6; benchmark='external-openai-compatible-same-hardware-v6';
+    schemaVersion=7; benchmark='external-openai-compatible-same-hardware-v7';
     startedUtc=$started.ToString('o');completedUtc=[DateTime]::UtcNow.ToString('o');
     fairness=[pscustomobject]@{
         samePromptBytes=$true;sequentialStacks=$true;manualGpuResidencyHandoff=$PauseBetweenStacks;
         contextTargets=$ContextTargets;concurrency=$Concurrency;maxOutputTokens=$MaxOutputTokens;
         runsPerCell=$RunsPerCell;warmupRuns=$WarmupRuns;
         paRuXAuthHeader=$PaRuXAuthHeader;competitorAuthHeader=$CompetitorAuthHeader;
-        note='Before publication verify same physical GPU/driver and equivalent model weights/quantization/quality. Effective prompt tok/s is client-observed exact prompt usage divided by visible TTFT, not a server-kernel-only timing. Empty output, missing usage, hidden reasoning and finish_reason=length are inconclusive. A win requires every scheduled slot on both stacks, the exact requested API model ID reported in evidence from its response, matching prompted and completed token counts from one exact standard-dispatched usage object on or after a standard stop, and positive finite latency and throughput evidence. Legacy regex rows diagnose the transport only and never award a win. Decode is a client-side proxy using reported completion tokens and a strictly positive first-to-last visible frame interval, not server kernel or per-token timing. An EOF or usage trailer is not a visible frame.'
+        note='Before publication verify same physical GPU/driver and equivalent model weights/quantization/quality. Effective prompt tok/s is client-observed exact prompt usage divided by visible TTFT, not a server-kernel-only timing. Empty output, missing usage, hidden reasoning and finish_reason=length are inconclusive. A win requires every scheduled slot on both stacks, the exact requested API model ID reported in evidence from its response, matching prompted and completed token counts from one exact standard-dispatched usage object on or after a standard stop, and positive finite latency and throughput evidence. Legacy regex rows diagnose the transport only and never award a win. Decode is a client-side proxy using reported completion tokens and a strictly positive first-to-last visible frame interval, not server kernel or per-token timing. An EOF or usage trailer is not a visible frame. A win must be at least as good on all three reported gate metrics and strictly better on at least one. Ties require full comparable evidence and equality on all three; ties, measured losses and inconclusive cells all block the mandatory gate.'
     };
     mandatoryCells=$cells.Count;paRuXWins=@($cells|Where-Object{$_.paRuXWin}).Count;paRuXLosses=$losses.Count;
-    inconclusiveCells=$inconclusive.Count;
-    bestInClassRuntimeGatePassed=($cells.Count -gt 0 -and $losses.Count -eq 0 -and $inconclusive.Count -eq 0);
+    tiedCells=$ties.Count;inconclusiveCells=$inconclusive.Count;
+    bestInClassRuntimeGatePassed=($cells.Count -gt 0 -and $losses.Count -eq 0 -and $ties.Count -eq 0 -and $inconclusive.Count -eq 0);
     caveat='Runtime speed alone never proves overall product best-in-class; agent task completion and quality gates are independent mandatory gates.';
     cells=$cells.ToArray()
 }
@@ -810,8 +815,10 @@ $csv=Join-Path $OutputDirectory "competitive-inference-requests-$stamp.csv"
 $summary|ConvertTo-Json -Depth 16|Set-Content $json -Encoding UTF8
 $all|Export-Csv $csv -NoTypeInformation -Encoding UTF8
 Write-Host ''
-Write-Host ("PaRuX won {0}/{1} mandatory runtime cells; {2} cell(s) inconclusive." -f $summary.paRuXWins,$summary.mandatoryCells,$summary.inconclusiveCells)
+Write-Host ("PaRuX won {0}/{1} mandatory runtime cells; {2} measured loss(es), {3} tied, {4} inconclusive." -f $summary.paRuXWins,$summary.mandatoryCells,$summary.paRuXLosses,$summary.tiedCells,$summary.inconclusiveCells)
 Write-Host "JSON: $json"
 Write-Host "CSV : $csv"
-if($losses.Count -gt 0){Write-Warning("PaRuX did not win {0} mandatory cell(s). Do not claim runtime best-in-class from this run." -f $losses.Count)}
+if($summary.paRuXLosses -gt 0){Write-Warning("PaRuX lost {0} conclusive mandatory cell(s). Do not claim runtime best-in-class from this run." -f $summary.paRuXLosses)}
+if($summary.tiedCells -gt 0){Write-Warning("{0} mandatory cell(s) tied. The runtime gate requires a win in every cell." -f $summary.tiedCells)}
+if($summary.inconclusiveCells -gt 0){Write-Warning("{0} mandatory cell(s) lack comparable evidence. The runtime gate did not pass." -f $summary.inconclusiveCells)}
 if($FailIfPaRuXLosesMandatoryCell -and -not $summary.bestInClassRuntimeGatePassed){throw 'Competitive runtime gate failed or was inconclusive: PaRuX did not beat the competitor with valid evidence in every mandatory context/concurrency cell.'}

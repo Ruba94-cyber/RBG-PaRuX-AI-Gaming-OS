@@ -175,12 +175,14 @@ function Cohort([int]$runs = 2, [int]$parallel = 2) {
 }
 
 $failed = $clockFailures; $passed = $clockChecks
-function Check($case, $all, $wantWin, $wantInconclusive, $RunsPerCell = 2, $parallel = 2) {
+function Check($case, $all, $wantWin, $wantInconclusive, $RunsPerCell = 2, $parallel = 2, $wantTie = $false) {
     $ContextTargets = @(8192); $Concurrency = @($parallel)
     $PaRuXModel = 'parux-fixture'; $CompetitorModel = 'competitor-fixture'
     try {
         $summary = @(& $build)
-        if ($summary.Count -ne 1 -or $summary[0].paRuXWin -ne $wantWin -or $summary[0].inconclusive -ne $wantInconclusive) {
+        $actualTie = $summary.Count -eq 1 -and $null -ne $summary[0].PSObject.Properties['tied'] -and $summary[0].tied
+        if ($summary.Count -ne 1 -or $summary[0].paRuXWin -ne $wantWin -or
+            $summary[0].inconclusive -ne $wantInconclusive -or $actualTie -ne $wantTie) {
             throw "Unexpected summary: $($summary | ConvertTo-Json -Compress -Depth 4)"
         }
         Write-Host "PASS $case"
@@ -191,6 +193,26 @@ function Check($case, $all, $wantWin, $wantInconclusive, $RunsPerCell = 2, $para
         $script:failed++
     }
 }
+
+function Equal-MetricCohort {
+    $rows = @(Cohort)
+    for ($i = 0; $i -lt 4; $i++) {
+        foreach ($key in @('winnerTtftMs','lastVisibleMs','endToEndMs','winnerDecodeTps','winnerBatchMs','winnerBatchTps')) {
+            $rows[$i].$key = $rows[$i + 4].$key
+        }
+    }
+    return $rows
+}
+$rows = @(Equal-MetricCohort)
+Check 'full metric equality is a conclusive tie, not a win' $rows $false $false -wantTie $true
+$rows = @(Equal-MetricCohort)
+foreach ($row in $rows[0..3]) { $row.winnerTtftMs -= 0.25; $row.lastVisibleMs -= 0.25 }
+Check 'a strict TTFT gain with the two other metrics equal is a win' $rows $true $false
+foreach ($row in $rows[0..3]) { $row.winnerBatchMs *= 2; $row.winnerBatchTps /= 2 }
+Check 'a strict TTFT gain cannot compensate for a batch throughput regression' $rows $false $false
+$rows = @(Equal-MetricCohort)
+$rows[0].responseModelEvidence = 'missing'
+Check 'identical numeric values without full model evidence are inconclusive, not tied' $rows $false $true
 
 Check 'complete matched evidence; PaRuX dominates' @(Cohort) $true $false
 $rows = @(Cohort); [Array]::Reverse($rows)
@@ -310,6 +332,63 @@ if ($null -ne (Get-ObservedVisibleDecodeTps 10.0 10.0 900.0 3)) {
     throw 'One visible timestamp and much later EOF must not synthesize a decode rate.'
 }
 $passed += 3
+
+# Evaluate the actual report accounting and final gate without running the
+# benchmark entrypoint, writing outputs or issuing any requests.
+$reportStart = $text.IndexOf('$losses=@(', [StringComparison]::Ordinal)
+$reportEnd = $text.IndexOf('$stamp=Get-Date', $reportStart, [StringComparison]::Ordinal)
+if ($reportStart -lt 0 -or $reportEnd -le $reportStart) { throw 'Report accounting block not found.' }
+$reportBuilder = [scriptblock]::Create($text.Substring($reportStart, $reportEnd - $reportStart) + [Environment]::NewLine + '$summary')
+$gateStart = $text.IndexOf('if($FailIfPaRuXLosesMandatoryCell -and', [StringComparison]::Ordinal)
+if ($gateStart -lt 0) { throw 'Mandatory runtime gate not found.' }
+$checkRuntimeGate = [scriptblock]::Create($text.Substring($gateStart))
+
+function Check-Report($case, [object[]]$observedCells, [int]$wins, [int]$losses, [int]$unknown, [bool]$gate, [int]$ties = 0) {
+    try {
+        $cells = [System.Collections.Generic.List[object]]::new()
+        foreach ($cell in $observedCells) { $cells.Add($cell) }
+        $started = [DateTime]::UtcNow
+        $PauseBetweenStacks = $false; $ContextTargets = @(8192); $Concurrency = @(1)
+        $MaxOutputTokens = 128; $RunsPerCell = 2; $WarmupRuns = 0
+        $PaRuXAuthHeader = 'fixture'; $CompetitorAuthHeader = 'fixture'
+        $summary = & $reportBuilder
+        $wire = $summary | ConvertTo-Json -Depth 8 | ConvertFrom-Json
+        $actualTies = if ($null -ne $wire.PSObject.Properties['tiedCells']) { $wire.tiedCells } else { 0 }
+        if ($wire.mandatoryCells -ne $observedCells.Count -or $wire.paRuXWins -ne $wins -or
+            $wire.paRuXLosses -ne $losses -or $actualTies -ne $ties -or $wire.inconclusiveCells -ne $unknown -or
+            $wire.bestInClassRuntimeGatePassed -ne $gate -or
+            $wire.mandatoryCells -ne ($wire.paRuXWins + $wire.paRuXLosses + $actualTies + $wire.inconclusiveCells)) {
+            throw "Unexpected accounting: $($wire.paRuXWins) wins, $($wire.paRuXLosses) losses, $actualTies tied, $($wire.inconclusiveCells) inconclusive, gate=$($wire.bestInClassRuntimeGatePassed)"
+        }
+        $FailIfPaRuXLosesMandatoryCell = $true
+        $threw = $false
+        try { & $checkRuntimeGate }
+        catch {
+            if (-not $_.Exception.Message.StartsWith('Competitive runtime gate failed or was inconclusive')) { throw }
+            $threw = $true
+        }
+        if ($threw -eq $gate) { throw "Mandatory runtime gate throw=$threw, expected pass=$gate." }
+        Write-Host "PASS $case"
+        $script:passed++
+    }
+    catch {
+        Write-Host "FAIL ${case}: $_"
+        $script:failed++
+    }
+}
+
+$won = [pscustomobject]@{paRuXWin=$true; tied=$false; inconclusive=$false}
+$lost = [pscustomobject]@{paRuXWin=$false; tied=$false; inconclusive=$false}
+$tied = [pscustomobject]@{paRuXWin=$false; tied=$true; inconclusive=$false}
+$unknown = [pscustomobject]@{paRuXWin=$false; tied=$false; inconclusive=$true}
+Check-Report 'mixed report separates wins losses ties and inconclusive' @($won,$lost,$tied,$unknown) 1 1 1 $false -ties 1
+Check-Report 'tie-only report has no measured loss but fails mandatory gate' @($tied) 0 0 0 $false -ties 1
+Check-Report 'one win cannot compensate for a tied cell' @($won,$tied) 1 0 0 $false -ties 1
+Check-Report 'inconclusive-only report has no measured loss but fails mandatory gate' @($unknown) 0 0 1 $false
+Check-Report 'one win cannot compensate for an inconclusive cell' @($won,$unknown) 1 0 1 $false
+Check-Report 'complete conclusive loss data stays a loss' @($lost) 0 1 0 $false
+Check-Report 'all conclusive wins pass the mandatory gate' @($won,$won) 2 0 0 $true
+Check-Report 'an empty matrix is never proof' @() 0 0 0 $false
 
 Write-Host "$passed/$($passed + $failed)"
 if ($failed) { exit 1 }
