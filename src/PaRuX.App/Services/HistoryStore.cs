@@ -475,6 +475,19 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
                 && ChatCharacterReferencePolicy.ReadStoryboard(candidate) is { } reopened
                 && reopened.ScopeId == closed.ScopeId && reopened.ReopenedById == markerId);
 
+        internal static bool SaveComicStoryboardAppend(Conversation conversation, NamedStoryboardCheckpoint checkpoint,
+            ChatCharacterReferencePolicy.Storyboard reviewed, ComicStoryboardBridge.AppendReview append, string sceneId) =>
+            SaveCore(conversation, localCheckpoint: true, checkpoint, (candidate, durable) =>
+                MatchesStoryboardEditableHistory(candidate, durable, stagedSuffix: 2)
+                && ComicStoryboardBridge.MatchesBoard(reviewed, ChatCharacterReferencePolicy.ReadStoryboard(durable))
+                && candidate.Messages is { Count: >= 2 } messages
+                && messages[^2] is { } marker && marker.MessageId == sceneId && marker.Content == append.Fields
+                && marker.CharacterReferenceAction == ChatCharacterReferencePolicy.StoryScene
+                && marker.CharacterStoryScopeId == reviewed.ScopeId
+                && messages[^1].CharacterReferenceAction == ChatCharacterReferencePolicy.StorySummary
+                && ComicStoryboardBridge.MatchesBoard(ComicStoryboardBridge.ExpectedAfterAppend(reviewed, append, sceneId),
+                    ChatCharacterReferencePolicy.ReadStoryboard(candidate)));
+
         private static bool SaveCore(Conversation conversation, bool localCheckpoint, NamedStoryboardCheckpoint? checkpoint,
             Func<Conversation, Conversation, bool>? matchesCheckpoint)
         {

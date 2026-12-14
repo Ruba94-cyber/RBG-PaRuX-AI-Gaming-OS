@@ -1,3 +1,8 @@
+## 2026-12-14 — Add a comic panel as a new scene in normal Chat
+
+- The existing contextual comic-to-storyboard dialog now offers Add scene, including the first scene of a saved empty same-character storyboard. The exact selected description is reviewed alongside a title and motion prompt; missing, malformed or changed input refuses. A guarded history commit appends the new scene without replacing previous scenes, attaching media, or rendering. The general Chat layout is unchanged.
+- Linux: 26/26 focused policy, exact session and real SQLite cases with inert UI ports, including durable refusal and stale inputs. Native WinUI, image/video rendering, model continuity and the held comic renderer remain NOT RUN.
+
 ## 2026-12-14 — Shared memory in older Core GPU diagnostics
 
 - Desktop Diagnostics now classifies profile-less GPU inventory using the same topology rule as Core. An 8 GiB firmware reservation on an integrated Radeon 780M is shown only as shared memory and does not outrank a discrete AMD/Intel pool. The raw DXGI inventory remains intact and no live usage or backend capability is inferred.

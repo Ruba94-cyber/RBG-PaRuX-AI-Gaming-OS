@@ -12,6 +12,21 @@ internal static class ComicStoryboardBridge
 {
     internal sealed record Review(int PanelNumber, int SceneNumber, ComicStoryPanel Panel, Scene Scene, string BoardTitle);
 
+    internal sealed record AppendReview(ComicStoryPanel Panel, string BoardTitle, string Title, string Motion, string Fields, int Position);
+
+    internal static AppendReview? SelectAppend(ComicStoryDraft draft, Storyboard board, int panelNumber, string? title, string? motion)
+    {
+        if (draft.Panels is not { } panels || panelNumber < 1 || panelNumber > panels.Length
+            || board.Scenes.Count >= MaximumScenes || panels[panelNumber - 1] is not { } panel || panel.Number != panelNumber
+            || title is null || motion is null
+            || !ComicStoryDraft.ValidLine(panel.ImagePrompt, ComicStoryDraft.PanelFieldLimit(ComicPanelField.ImagePrompt))
+            || ExactStoryboardSceneFields("pending", title, panel.ImagePrompt, motion) is not { } fields) return null;
+        return new(panel, board.Title, title, motion, fields, board.Scenes.Count + 1);
+    }
+
+    internal static Storyboard ExpectedAfterAppend(Storyboard original, AppendReview review, string id) =>
+        original with { Scenes = original.Scenes.Append(new Scene(id, id, review.Title, review.Panel.ImagePrompt, review.Motion)).ToArray() };
+
     internal static Review? Select(ComicStoryDraft draft, Storyboard board, int panelNumber, int sceneNumber)
     {
         if (draft.Panels is not { } panels || panelNumber < 1 || panelNumber > panels.Length

@@ -2520,6 +2520,17 @@ internal static class ChatCharacterReferencePolicy
             throw new StoryClipCheckException("changed", receipt.Order);
     }
 
+    internal static string? ExactStoryboardSceneFields(string id, string? title, string? still, string? motion)
+    {
+        if (title is not { Length: > 0 and <= 96 } || still is not { Length: > 0 and <= 1000 }
+            || motion is not { Length: > 0 and <= 1000 }
+            || title.IndexOfAny(['\u2028', '\u2029']) >= 0 || still.IndexOfAny(['\u2028', '\u2029']) >= 0
+            || motion.IndexOfAny(['\u2028', '\u2029']) >= 0) return null;
+        string fields = string.Join('|', title, still, motion);
+        return ParseScene(id, fields) is { } scene && scene.Title == title && scene.Still == still && scene.Motion == motion
+            ? fields : null;
+    }
+
     private static Scene? ParseScene(string id, string text)
     {
         if (text.Length > MaximumSceneTextLength) return null;

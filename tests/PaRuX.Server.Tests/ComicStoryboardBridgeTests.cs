@@ -101,6 +101,80 @@ public sealed class ComicStoryboardBridgeTests
         Assert.DoesNotContain("RenderAsync(", service, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(2)]
+    public void Exact_reviewed_panel_can_add_one_new_scene_to_an_empty_or_existing_same_board(int previousCount)
+    {
+        Scene[] existing = Enumerable.Range(0, previousCount).Select(_ => new Scene(Id(), Id(), "Earlier", "Night", "Hold")
+            { StillLineage = Id() }).ToArray();
+        var board = new Storyboard("Lighthouse", Id(), existing);
+        var draft = new ComicStoryDraft("Lighthouse", "A beacon shines.", "Brass lantern.",
+            [new(1, "Somewhere else", "A beach"), new(2, "Look up", "The amber light through rain")]);
+        var review = Assert.IsType<ComicStoryboardBridge.AppendReview>(
+            ComicStoryboardBridge.SelectAppend(draft, board, 2, "The beacon", "Pan left"));
+        Assert.Equal(previousCount + 1, review.Position);
+        Assert.Equal("The beacon|The amber light through rain|Pan left", review.Fields);
+        string id = Id();
+        var appended = ComicStoryboardBridge.ExpectedAfterAppend(board, review, id);
+        Assert.Equal(board.ScopeId, appended.ScopeId);
+        Assert.Equal(existing, appended.Scenes.Take(previousCount));
+        Assert.Equal(new Scene(id, id, "The beacon", "The amber light through rain", "Pan left"), appended.Scenes[^1]);
+        Assert.Equal(previousCount, board.Scenes.Count);
+    }
+
+    [Theory]
+    [InlineData("A lantern | Extra", "Beacon", "Hold")]
+    [InlineData("A lantern", " Beacon", "Hold")]
+    [InlineData("A lantern", "Beacon", "")]
+    [InlineData("A lantern", "Beacon", "Pan\u2028left")]
+    public void Append_refuses_unrepresentable_or_incomplete_fields_without_rewriting_them(string still, string title, string motion)
+    {
+        var board = new Storyboard("Lighthouse", Id(), []);
+        Assert.Null(ComicStoryboardBridge.SelectAppend(Draft(still), board, 1, title, motion));
+    }
+
+    [Fact]
+    public void A_malformed_saved_panel_or_missing_scene_input_never_creates_a_review()
+    {
+        var board = new Storyboard("Lighthouse", Id(), []);
+        Assert.Null(ComicStoryboardBridge.SelectAppend(Draft(null!), board, 1, "Beacon", "Pan"));
+        Assert.Null(ComicStoryboardBridge.SelectAppend(Draft("Malformed " + (char)0xD800), board, 1, "Beacon", "Pan"));
+        Assert.Null(ComicStoryboardBridge.SelectAppend(Draft("A lantern"), board, 1, null, "Pan"));
+        Assert.Null(ComicStoryboardBridge.SelectAppend(Draft("A lantern"), board, 1, "Beacon", null));
+        Assert.Null(ExactStoryboardSceneFields("pending", null, "A lantern", "Pan"));
+        Assert.Null(ExactStoryboardSceneFields("pending", "Beacon", null, "Pan"));
+        Assert.Null(ExactStoryboardSceneFields("pending", "Beacon", "A lantern", null));
+    }
+
+    [Fact]
+    public void Append_requires_an_exact_panel_and_a_free_storyboard_slot()
+    {
+        var full = new Storyboard("Lighthouse", Id(), Enumerable.Range(0, MaximumScenes)
+            .Select(_ => new Scene(Id(), Id(), "Earlier", "Night", "Hold")).ToArray());
+        Assert.Null(ComicStoryboardBridge.SelectAppend(Draft("Lantern"), full, 1, "Beacon", "Pan"));
+        Assert.Null(ComicStoryboardBridge.SelectAppend(Draft("Lantern"), full with { Scenes = [] }, 2, "Beacon", "Pan"));
+    }
+
+    [Fact]
+    public void New_scene_uses_contextual_confirmation_and_the_same_history_reservation_as_reopen()
+    {
+        string view = Read("Views", "ChatView.ComicStoryboardBridge.cs");
+        string service = Read("Services", "ChatSession.ComicStoryboardBridge.cs");
+        string history = Read("Services", "HistoryStore.cs");
+        string messages = Read("Views", "ChatView.xaml.cs");
+        Assert.Contains("Use a panel description in the storyboard", messages);
+        Assert.Contains("Title = T(\"Use a comic description in your storyboard", view);
+        Assert.Contains("if (appendIndex == 0) scene.SelectedIndex = 0;", view);
+        Assert.DoesNotContain("ReadStoryboard(owner) is not { Scenes.Count:", service);
+        Assert.Contains("ReferenceEquals(appendShown, appendConfirmed)", view);
+        Assert.Contains("session.SaveComicStoryboardAppend(selection, appendConfirmed, OwnsReview)", view);
+        Assert.Contains("CharacterReferenceAction = StoryScene", service);
+        Assert.Contains("HistoryStore.SaveComicStoryboardAppend(owner, checkpoint", service);
+        Assert.Contains("MatchesStoryboardEditableHistory(candidate, durable, stagedSuffix: 2)", history);
+        Assert.DoesNotContain("RenderAsync(", service);
+    }
+
     private static string Id() => Guid.NewGuid().ToString("N");
     private static ComicStoryDraft Draft(string prompt) => new("Lighthouse", "A beacon shines.", "Brass lantern.", [new(1, "Caption", prompt)]);
     private static string Read(string dir, string file)

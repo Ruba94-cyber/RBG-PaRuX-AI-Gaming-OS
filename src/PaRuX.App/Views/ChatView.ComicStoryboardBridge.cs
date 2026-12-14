@@ -21,8 +21,8 @@ public sealed partial class ChatView
         if (XamlRoot is not { } root || !IsLoaded || !OwnsComposerVisit(owner, visit)
             || session.PrepareComicStoryboardCopy(message) is not { } selection)
         {
-            ShowTransientStatus(T("Open a current comic and a storyboard with a scene on the same pinned character. Finish or discard any pending render review first.",
-                "Apri un fumetto corrente e uno storyboard con una scena sullo stesso personaggio fissato. Prima completa o scarta eventuali rendering in sospeso."));
+            ShowTransientStatus(T("Open a current comic and a storyboard on the same pinned character. Finish or discard any pending render review first.",
+                "Apri un fumetto corrente e uno storyboard sullo stesso personaggio fissato. Prima completa o scarta eventuali rendering in sospeso."));
             return;
         }
 
@@ -31,6 +31,17 @@ public sealed partial class ChatView
         foreach (var item in selection.Draft.Panels) panel.Items.Add(T("Panel ", "Vignetta ") + item.Number);
         for (int i = 0; i < selection.Board.Scenes.Count; i++)
             scene.Items.Add((i + 1) + ". " + selection.Board.Scenes[i].Title);
+        int appendIndex = selection.Board.Scenes.Count;
+        if (appendIndex < ChatCharacterReferencePolicy.MaximumScenes)
+            scene.Items.Add(T("Add a new scene at the end", "Aggiungi una scena in coda"));
+        var title = new TextBox { Header = T("New scene title", "Titolo della nuova scena"), MaxLength = 96, Visibility = Visibility.Collapsed };
+        var motion = new TextBox
+        {
+            Header = T("New scene motion prompt", "Descrizione del movimento della nuova scena"),
+            MaxLength = 1000, TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed
+        };
+        AutomationProperties.SetAutomationId(title, "Chat_ComicStoryboard_NewTitle");
+        AutomationProperties.SetAutomationId(motion, "Chat_ComicStoryboard_NewMotion");
         AutomationProperties.SetAutomationId(panel, "Chat_ComicStoryboard_Panel");
         AutomationProperties.SetAutomationId(scene, "Chat_ComicStoryboard_Scene");
         var preview = new TextBlock { TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = false };
@@ -40,14 +51,14 @@ public sealed partial class ChatView
         {
             XamlRoot = root,
             Title = T("Use a comic description in your storyboard", "Usa la descrizione di una vignetta nello storyboard"),
-            PrimaryButtonText = T("Replace scene still prompt", "Sostituisci la descrizione della scena"),
+            PrimaryButtonText = T("Use selected description", "Usa la descrizione selezionata"),
             CloseButtonText = T("Cancel", "Annulla"),
             DefaultButton = ContentDialogButton.Close,
             IsPrimaryButtonEnabled = false,
             Content = new StackPanel
             {
                 Spacing = 8,
-                Children = { panel, scene, new ScrollViewer { MaxHeight = 340, Content = preview } }
+                Children = { panel, scene, title, motion, new ScrollViewer { MaxHeight = 260, Content = preview } }
             }
         };
         AutomationProperties.SetAutomationId(dialog, "Chat_ComicStoryboard_Dialog");
@@ -67,27 +78,48 @@ public sealed partial class ChatView
         void RetireOnGaming(object? sender, EventArgs args) { if (gaming.IsActive) Retire(); }
 
         ComicStoryboardBridge.Review? shown = null, confirmed = null;
+        ComicStoryboardBridge.AppendReview? appendShown = null, appendConfirmed = null;
         void Refresh()
         {
-            shown = OwnsReview() ? ComicStoryboardBridge.Select(selection.Draft, selection.Board,
+            bool append = scene.SelectedIndex == appendIndex;
+            title.Visibility = motion.Visibility = append ? Visibility.Visible : Visibility.Collapsed;
+            dialog.PrimaryButtonText = append ? T("Add scene", "Aggiungi scena")
+                : scene.SelectedIndex >= 0 ? T("Replace scene still prompt", "Sostituisci la descrizione della scena")
+                : T("Use selected description", "Usa la descrizione selezionata");
+            shown = !append && OwnsReview() ? ComicStoryboardBridge.Select(selection.Draft, selection.Board,
                 panel.SelectedIndex + 1, scene.SelectedIndex + 1) : null;
-            preview.Text = shown is { } reviewed
-                ? T("Storyboard: ", "Storyboard: ") + reviewed.BoardTitle + "\n\n"
-                    + T("Current still prompt", "Descrizione attuale") + "\n" + reviewed.Scene.Still + "\n\n"
-                    + T("Comic description to use", "Descrizione della vignetta da usare") + "\n" + reviewed.Panel.ImagePrompt + "\n\n"
-                    + T("This edit does not replace the previous scene’s files. The new scene revision needs its own media. Nothing is rendered.",
-                        "Questa modifica non sostituisce i file della scena precedente. La nuova revisione della scena richiede i propri media. Non viene eseguito alcun rendering.")
-                : T("Choose one panel and one scene. Identical descriptions or descriptions that do not fit a storyboard prompt cannot be copied.",
-                    "Scegli una vignetta e una scena. Le descrizioni identiche o non compatibili con un prompt dello storyboard non possono essere copiate.");
-            dialog.IsPrimaryButtonEnabled = shown is not null;
+            appendShown = append && OwnsReview() ? ComicStoryboardBridge.SelectAppend(selection.Draft, selection.Board,
+                panel.SelectedIndex + 1, title.Text, motion.Text) : null;
+            preview.Text = appendShown is { } newScene
+                ? T("Storyboard: ", "Storyboard: ") + newScene.BoardTitle + "\n\n"
+                    + T($"New scene {newScene.Position}: ", $"Nuova scena {newScene.Position}: ") + newScene.Title + "\n\n"
+                    + T("Exact comic image description", "Descrizione esatta della vignetta") + "\n" + newScene.Panel.ImagePrompt + "\n\n"
+                    + T("Motion prompt", "Descrizione del movimento") + "\n" + newScene.Motion + "\n\n"
+                    + T("Adds text only. Existing scenes and their files are unchanged. Nothing is rendered.",
+                        "Aggiunge solo il testo. Le scene esistenti e i loro file non cambiano. Non viene eseguito alcun rendering.")
+                : shown is { } reviewed
+                    ? T("Storyboard: ", "Storyboard: ") + reviewed.BoardTitle + "\n\n"
+                        + T("Current still prompt", "Descrizione attuale") + "\n" + reviewed.Scene.Still + "\n\n"
+                        + T("Comic description to use", "Descrizione della vignetta da usare") + "\n" + reviewed.Panel.ImagePrompt + "\n\n"
+                        + T("This edit does not replace the previous scene’s files. The new scene revision needs its own media. Nothing is rendered.",
+                            "Questa modifica non sostituisce i file della scena precedente. La nuova revisione della scena richiede i propri media. Non viene eseguito alcun rendering.")
+                    : append ? T("Choose a comic panel and enter a single-line title and motion description. Fields must fit without changes.",
+                        "Scegli una vignetta e inserisci un titolo e una descrizione del movimento su una sola riga. I campi devono poter essere usati senza modifiche.")
+                        : T("Choose one panel and one scene. Identical descriptions or descriptions that do not fit a storyboard prompt cannot be copied.",
+                            "Scegli una vignetta e una scena. Le descrizioni identiche o non compatibili con un prompt dello storyboard non possono essere copiate.");
+            dialog.IsPrimaryButtonEnabled = shown is not null || appendShown is not null;
         }
         panel.SelectionChanged += (_, _) => Refresh();
         scene.SelectionChanged += (_, _) => Refresh();
+        title.TextChanged += (_, _) => Refresh();
+        motion.TextChanged += (_, _) => Refresh();
         dialog.PrimaryButtonClick += (_, args) =>
         {
             confirmed = OwnsReview() ? shown : null;
-            if (confirmed is null) args.Cancel = true;
+            appendConfirmed = OwnsReview() ? appendShown : null;
+            if (confirmed is null && appendConfirmed is null) args.Cancel = true;
         };
+        if (appendIndex == 0) scene.SelectedIndex = 0;
         Refresh();
         session.ConversationChanged += Retire;
         Unloaded += RetireOnUnload;
@@ -96,8 +128,16 @@ public sealed partial class ChatView
         {
             if (!OwnsReview()) return;
             ContentDialogResult result = await dialog.ShowAsync();
-            if (result != ContentDialogResult.Primary || !OwnsReview() || confirmed is null || !ReferenceEquals(shown, confirmed)) return;
-            if (!session.SaveComicStoryboardCopy(selection, confirmed, OwnsReview) && OwnsReview())
+            if (result != ContentDialogResult.Primary || !OwnsReview()) return;
+            bool saved;
+            if (appendConfirmed is not null && ReferenceEquals(appendShown, appendConfirmed))
+                saved = session.SaveComicStoryboardAppend(selection, appendConfirmed, OwnsReview);
+            else
+            {
+                if (confirmed is null || !ReferenceEquals(shown, confirmed)) return;
+                saved = session.SaveComicStoryboardCopy(selection, confirmed, OwnsReview);
+            }
+            if (!saved && OwnsReview())
                 ShowTransientStatus(T("The comic, pinned reference or storyboard changed, or the draft could not be saved. No prompt was changed.",
                     "Il fumetto, il riferimento fissato o lo storyboard è cambiato, oppure non è stato possibile salvare la bozza. Nessuna descrizione è stata modificata."));
         }
