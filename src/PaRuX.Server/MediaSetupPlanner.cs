@@ -25,6 +25,7 @@ internal sealed record MediaSetupFacts(
 {
     internal string? CompanionInventoryStamp { get; init; }
     internal string? CompanionCheckpointName { get; init; }
+    internal string? SupportedCompanionCheckpointFamily { get; init; }
     internal string? CompanionBlockReason { get; init; }
 
     internal static bool MatchesCheckpoint(string? observed, string? expected) =>
@@ -358,7 +359,8 @@ internal static class MediaSetupPlanner
         // hardware budget; merely installing an opt-in model is not readiness.
         MediaEvaluatedVariant? installed = selection.Ranked.Where(v =>
             v.Variant.Lane == "standard" && v.AutomaticCandidate && v.Installed && v.Eligible
-            && !MediaCheckpointResolution.IsGguf(v.Variant.FileName))
+            && !MediaCheckpointResolution.IsGguf(v.Variant.FileName)
+            && (!requireCurrentDiscovery || !v.Variant.IsDiscovered || IsReviewedLocalDiscovery(v, facts)))
             .OrderByDescending(v => MediaSetupFacts.MatchesCheckpoint(facts.CompanionCheckpointName, v.Variant.FileName))
             .FirstOrDefault();
         if (installed is not null)
@@ -394,6 +396,10 @@ internal static class MediaSetupPlanner
                 : !allowDiscovered || batchObservedUtc is null
                     ? "No current discovery can be used. Refresh the catalogue when Internet access is permitted, or review models manually in Model Hub."
                     : "No file in the current discovery meets the Standard setup checks for this PC. Review the catalogue in Model Hub.";
+            if (requireCurrentDiscovery && selection.Ranked.Any(v => v.Installed
+                && v.Variant.IsDiscovered && v.Variant.Lane == "standard"))
+                reason = "An installed discovery checkpoint could not be verified for Simple setup. "
+                    + "Review its active family, publisher license, and estimated fit in Model Hub. " + reason;
             return new(checkpointId, title, MediaSetupStepState.Blocked, 0, reason);
         }
 
@@ -405,6 +411,13 @@ internal static class MediaSetupPlanner
             chosen.Title + ": " + pick.Fit.Reason, chosen.FileName, chosen.Repository, download,
             chosen.Revision, chosen.License, chosen.Sha256, chosen.IsDiscovered, pick.Family.Id, pick.Family.RegistryFamily);
     }
+
+    private static bool IsReviewedLocalDiscovery(MediaEvaluatedVariant value, MediaSetupFacts facts) =>
+        // A basename in inventory is not evidence that the actual active
+        // checkpoint can use the discovered offer's supported graph.
+        IsGuidedDiscoveryOffer(value)
+        && string.Equals(facts.CompanionCheckpointName, value.Variant.FileName, StringComparison.Ordinal)
+        && string.Equals(facts.SupportedCompanionCheckpointFamily, value.Family.RegistryFamily, StringComparison.Ordinal);
 
     private static bool IsGuidedDiscoveryOffer(MediaEvaluatedVariant value)
     {

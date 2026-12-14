@@ -134,6 +134,7 @@ public sealed class MediaSetupService
         long? missingCompanions = null;
         string? companionInventoryStamp = null;
         string? companionCheckpoint = null;
+        string? supportedCompanionCheckpointFamily = null;
         string? companionBlockReason = null;
         if (comfy && checkpoints.Count > 0)
         {
@@ -141,6 +142,7 @@ public sealed class MediaSetupService
             {
                 MediaCompanionPlan plan = MediaCompanionPlanReader.Build(type);
                 companionCheckpoint = plan.MainFileName;
+                supportedCompanionCheckpointFamily = plan.Support == "supported" ? plan.FamilyId : null;
                 missingCompanions = MediaSetupFacts.CompanionBytes(plan);
                 companionBlockReason = plan.Missing
                     .FirstOrDefault(item => item.State == MediaCompanionResolver.AmbiguousLocalMatch)?.Why;
@@ -152,6 +154,7 @@ public sealed class MediaSetupService
         {
             CompanionInventoryStamp = companionInventoryStamp,
             CompanionCheckpointName = companionCheckpoint,
+            SupportedCompanionCheckpointFamily = supportedCompanionCheckpointFamily,
             CompanionBlockReason = companionBlockReason
         };
     }

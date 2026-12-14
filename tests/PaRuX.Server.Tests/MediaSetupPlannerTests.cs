@@ -112,6 +112,37 @@ public sealed class MediaSetupPlannerTests
     }
 
     [Theory]
+    [InlineData("z-image", "current-image.safetensors", "Apache-2.0", 3, 16, true, true)]
+    [InlineData(null, "current-image.safetensors", "Apache-2.0", 3, 16, true, false)]
+    [InlineData("qwen-image", "current-image.safetensors", "Apache-2.0", 3, 16, true, false)]
+    [InlineData("z-image", "CURRENT-IMAGE.safetensors", "Apache-2.0", 3, 16, true, false)]
+    [InlineData("z-image", "current-image.safetensors", "other (not reviewed)", 3, 16, true, false)]
+    [InlineData("z-image", "current-image.safetensors", "Apache-2.0", 3, 16, false, false)]
+    [InlineData("z-image", "current-image.safetensors", "Apache-2.0", 8, 4, true, false)]
+    [InlineData("z-image", "current-image.safetensors", "Apache-2.0", 3, 0, true, false)]
+    public void Discovery_first_reuses_only_an_admitted_local_checkpoint_even_without_a_current_feed(string? family,
+        string activeName, string license, int sizeGib, int vramGib, bool pinned, bool ready)
+    {
+        const string file = "current-image.safetensors";
+        var catalogue = DiscoveredCatalogue(pinned ? new string('a', 64) : null, license: license, size: sizeGib * Gib);
+        var facts = Facts(true, true, file) with
+        {
+            CompanionCheckpointName = activeName, SupportedCompanionCheckpointFamily = family,
+            CompanionInventoryStamp = "fixture-inventory",
+        };
+        MediaHardware hw = vramGib == 0 ? new MediaHardware(null, 64 * Gib) : Hw(vramGib, 64);
+        var plan = MediaSetupPlanner.Plan(catalogue, hw, facts, NoSpeed, requireCurrentDiscovery: true);
+        MediaSetupStep step = Assert.Single(plan.Steps, item => item.Id == "image-checkpoint");
+        Assert.Equal(ready, plan.Ready);
+        Assert.Equal(ready ? MediaSetupStepState.Done : MediaSetupStepState.Blocked, step.State);
+        Assert.Equal(ready ? file : null, step.FileName);
+        Assert.Equal(ready ? "fixture-inventory" : null, plan.CompanionInventoryStamp);
+        if (!ready) Assert.Contains("could not be verified for Simple setup", step.Detail);
+        Assert.Null(step.DownloadUrl);
+        Assert.Null(MediaSetupPlanner.CheckpointOfferToken(plan, "image"));
+    }
+
+    [Theory]
     [InlineData("image")]
     [InlineData("edit")]
     [InlineData("video")]

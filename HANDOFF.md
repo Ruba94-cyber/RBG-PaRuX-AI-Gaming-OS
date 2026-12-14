@@ -1,3 +1,8 @@
+## 2026-12-14 - Verify installed discovery checkpoints before Simple reuse
+
+- BIC-13 media setup: discovery-first planning requires the active exact basename and supported registry family plus the existing guided publisher pin, license and fit checks before reusing a discovered installed checkpoint. A same-name foreign family, unreviewed license or unknown fit is not readiness. Valid local reuse stays offline; curated and manual/legacy flows are unchanged.
+- Exact compiled planner and production catalogue fixtures: 53 passed versus 46 of 53. Exact extracted status plumbing: three passed versus two of three. No actual publisher, download, local digest recheck, runtime rendering or Windows was exercised.
+
 ## 2026-12-14 - Keep eligible selective changes when another filename contains spaces
 
 - BIC-09: validate the entire tracked manifest, including omitted names and collisions. A narrowly ordinary spaced name is counted as requiring full-file review, rather than blocking independent eligible files. It cannot reach selective Git diff or apply, and complete worktree fingerprint and permissions are unchanged.
