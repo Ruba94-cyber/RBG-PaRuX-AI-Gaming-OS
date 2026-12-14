@@ -537,8 +537,8 @@ namespace PaRuX.Views
                     deadline.Token.ThrowIfCancellationRequested();
                 }
                 if (!IsCurrentVisit()) return;
-                if (!string.Equals(revision, details.Overview.Approval.Revision, StringComparison.Ordinal))
-                    throw new InvalidOperationException(T("PaRuX returned a different schedule.", "PaRuX ha restituito una pianificazione diversa."));
+                if (!GoalResearchSavedCollectionPresenter.MatchesAvailableRevision(revision, details.Overview))
+                    throw new InvalidOperationException(T("The reviewed schedule state could not be confirmed.", "Impossibile confermare lo stato della pianificazione selezionata."));
                 var overview = details.Overview;
                 var approval = overview.Approval;
                 var panel = new StackPanel { Spacing = 8 };
@@ -807,7 +807,7 @@ namespace PaRuX.Views
                 var saved = await WorkflowClient.Current.SetGoalResearchScheduleAsync(revision,
                     new SetGoalResearchScheduleRequest(enable, ConfirmEnable: enable), changeDeadline.Token);
                 if (!IsCurrentVisit()) return;
-                if (!string.Equals(revision, saved.Overview.Approval.Revision, StringComparison.Ordinal) || saved.Overview.Enabled != enable)
+                if (!GoalResearchSavedCollectionPresenter.MatchesAvailableRevision(revision, saved.Overview) || saved.Overview.Enabled != enable)
                     throw new InvalidOperationException(T("The saved state could not be confirmed.", "Impossibile confermare lo stato salvato."));
                 _status.Text = ScheduleState(saved.Overview);
             }
@@ -1161,8 +1161,7 @@ namespace PaRuX.Views
                 return T("Schedule state unavailable; reopen this list to retry.", "Stato della pianificazione non disponibile; riapri l’elenco per riprovare.");
             if (overview.StopRequested) return T("Stop requested", "Arresto richiesto");
             string state = overview.WaitingToResume
-                ? (overview.Enabled ? T("Waiting for the PC to resume", "In attesa che il PC possa riprendere")
-                    : T("Schedule paused", "Pianificazione in pausa"))
+                ? GoalResearchSavedCollectionPresenter.PresentParkedSchedule(overview, PaRuX.Services.UiText.IsItalian)
                 : overview.Enabled
                     ? (overview.Running ? T("Enabled, work in progress", "Attiva, elaborazione in corso") : T("Schedule enabled", "Pianificazione attiva"))
                     : (overview.Running ? T("Future runs paused, work still in progress", "In pausa per il futuro, elaborazione in corso") : T("Schedule paused or not enabled", "Pianificazione in pausa o non attiva"));

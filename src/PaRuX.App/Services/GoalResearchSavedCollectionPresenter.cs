@@ -10,22 +10,40 @@ internal static class GoalResearchSavedCollectionPresenter
 {
     internal readonly record struct Lines(string Heading, string? SavedTime);
 
-    private enum RunObservation { Unknown, Active, Parked, StopPending, Ended }
+    private enum RunObservation { Unknown, Active, Parked, ParkedWhilePaused, StopPending, Ended }
+
+    internal static bool MatchesAvailableRevision(string revision, GoalResearchScheduleOverview? observed) =>
+        !string.IsNullOrEmpty(revision) && observed is { StateUnavailable: false, Approval: { } approval }
+        && string.Equals(approval.Revision, revision, StringComparison.Ordinal);
 
     private static RunObservation ObserveRun(string revision, Guid runId, GoalResearchScheduleOverview? observed)
     {
-        if (string.IsNullOrEmpty(revision) || runId == Guid.Empty || observed is null
-            || observed.Approval?.Revision != revision) return RunObservation.Unknown;
+        if (runId == Guid.Empty || observed is null || !MatchesAvailableRevision(revision, observed))
+            return RunObservation.Unknown;
         if (observed.Running && observed.ActiveRunId == runId && observed.LastSettledRunId != runId)
             return observed.StopRequested ? RunObservation.StopPending
-                : observed.WaitingToResume ? RunObservation.Parked : RunObservation.Active;
+                : !observed.WaitingToResume ? RunObservation.Active
+                : observed.Enabled ? RunObservation.Parked : RunObservation.ParkedWhilePaused;
         return !observed.Running && !observed.WaitingToResume && !observed.StopRequested
             && observed.ActiveRunId is null && observed.LastSettledRunId == runId
             ? RunObservation.Ended : RunObservation.Unknown;
     }
 
     internal static bool MayRequestStop(string revision, Guid runId, GoalResearchScheduleOverview? observed) =>
-        ObserveRun(revision, runId, observed) is RunObservation.Active or RunObservation.Parked;
+        ObserveRun(revision, runId, observed) is RunObservation.Active or RunObservation.Parked or RunObservation.ParkedWhilePaused;
+
+    internal static string PresentParkedSchedule(GoalResearchScheduleOverview overview, bool italian)
+    {
+        string Text(string en, string it) => italian ? it : en;
+        return ObserveRun(overview.Approval?.Revision ?? string.Empty, overview.ActiveRunId ?? Guid.Empty, overview) switch
+        {
+            RunObservation.Parked => Text("Waiting for the PC to resume", "In attesa che il PC possa riprendere"),
+            RunObservation.ParkedWhilePaused => Text("Schedule paused; enable it before this run can resume",
+                "Pianificazione in pausa; riattivala perché questa esecuzione possa riprendere"),
+            RunObservation.StopPending => Text("Stop requested", "Arresto richiesto"),
+            _ => Text("Run status unavailable", "Stato dell’esecuzione non disponibile")
+        };
+    }
 
     internal static string PresentStopObservation(string revision, Guid runId, GoalResearchScheduleOverview? observed, bool italian) =>
         PresentRunObservation(revision, runId, observed, italian, afterStop: true);
@@ -41,6 +59,11 @@ internal static class GoalResearchSavedCollectionPresenter
             RunObservation.Parked => afterStop
                 ? Text("This run is waiting to resume; Stop is not confirmed.", "Questa esecuzione è in attesa di riprendere; stop non confermato.")
                 : Text("This run is waiting to resume.", "Questa esecuzione è in attesa di riprendere."),
+            RunObservation.ParkedWhilePaused => afterStop
+                ? Text("This run is waiting while the schedule is paused. Stop is not confirmed.",
+                    "Questa esecuzione è in attesa perché la pianificazione è in pausa. Stop non confermato.")
+                : Text("This run is waiting while the schedule is paused. Enable the schedule before it can resume.",
+                    "Questa esecuzione è in attesa perché la pianificazione è in pausa. Riattiva la pianificazione perché possa riprendere."),
             RunObservation.Active => afterStop
                 ? Text("This run is still active; Stop is not confirmed.", "Questa esecuzione è ancora attiva; stop non confermato.")
                 : Text("This run is active.", "Questa esecuzione è attiva."),
@@ -55,7 +78,7 @@ internal static class GoalResearchSavedCollectionPresenter
             _ => Text("The outcome of this exact run could not be confirmed.",
                 "Non è stato possibile confermare l’esito di questa esecuzione.")
         };
-        if (afterStop || state is not (RunObservation.Active or RunObservation.Parked)) return label;
+        if (afterStop || state is not (RunObservation.Active or RunObservation.Parked or RunObservation.ParkedWhilePaused)) return label;
         string? checkpoint = observed?.LastCompletedCheckpoint switch
         {
             GoalResearchCheckpointNames.SourcesSaved => Text("Sources saved for this run.", "Fonti salvate per questa esecuzione."),

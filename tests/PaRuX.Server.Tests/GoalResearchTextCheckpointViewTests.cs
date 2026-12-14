@@ -67,6 +67,8 @@ public sealed class GoalResearchTextCheckpointViewTests
             string italian = GoalResearchSavedCollectionPresenter.PresentRunObservation(revision, runId, owner.Overview, true);
             Assert.Contains("Draft text saved for this run; the result is not yet available.", english);
             Assert.Contains("Testo della bozza salvato per questa esecuzione; il risultato non è ancora disponibile.", italian);
+            Assert.Contains("Enable the schedule before it can resume.", english);
+            Assert.Contains("Riattiva la pianificazione", italian);
             Assert.DoesNotContain(privateGoal, english);
 
             var shared = GoalResearchScheduleView.ReadForPhone(approvals, reopened, revision, phone, false)!;
@@ -90,6 +92,10 @@ public sealed class GoalResearchTextCheckpointViewTests
             else
             {
                 reopened.SetEnabled(revision, true);
+                var enabledParked = GoalResearchScheduleView.Read(approvals, reopened, revision)!.Overview;
+                Assert.Equal(runId, enabledParked.ActiveRunId);
+                Assert.Contains("This run is waiting to resume.", GoalResearchSavedCollectionPresenter.PresentRunObservation(
+                    revision, runId, enabledParked, false));
                 using var resumed = reopened.TryClaim(revision, allowLocalDraft: true)!;
                 Assert.Equal(runId, resumed.Claim.RunId);
                 Assert.Equal(draft.Ideas[0].Idea, resumed.RecoveredDraft!.Ideas[0].Idea);

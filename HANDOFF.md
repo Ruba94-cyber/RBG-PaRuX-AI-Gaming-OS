@@ -1,3 +1,8 @@
+## 2026-12-14 — Readback of parked and paused workflow runs
+
+- The Desktop workflow review distinguishes an enabled parked run waiting for the PC from a paused schedule that needs owner re-enablement. It preserves accurate checkpoint and pending Stop labels. Unreadable state cannot certify exact run results, controls, or a confirmed schedule change. Dispatch and participant permissions did not change.
+- Linux: 91/91 focused presenter/source, persisted schedule and synthetic checkpoint cases (84/88 baseline, four differences). Native WinUI, live Gaming pause/resume, actual workflow execution and paired-phone acceptance: NOT RUN.
+
 ## 2026-12-14 — Exact lifetime for Media Hub status reads
 
 - Media status polling owns a cancellable read for the current loaded Model Hub visit. Tab or workspace retirement detaches it before cancellation, so old successes or failures cannot repaint cards or delay a new visit. Reviewed setup and cancel requests, plus other-tab polling, are unchanged.

@@ -52,6 +52,62 @@ public sealed class GoalResearchStopObservationPresenterTests
             Read(false, settled: Guid.Empty), false));
     }
 
+    [Fact]
+    public void A_parked_run_on_a_paused_schedule_names_the_missing_enable_step_without_changing_Stop()
+    {
+        var paused = Read(true, active: Run, parked: true) with
+        {
+            Enabled = false, LastCompletedCheckpoint = GoalResearchCheckpointNames.SourcesSaved
+        };
+        string review = GoalResearchSavedCollectionPresenter.PresentRunObservation(Revision, Run, paused, false);
+        Assert.Contains("Enable the schedule before it can resume.", review);
+        Assert.Contains("Sources saved for this run.", review);
+        Assert.Contains("Riattiva la pianificazione", GoalResearchSavedCollectionPresenter.PresentRunObservation(Revision, Run, paused, true));
+        Assert.Contains("enable it before this run can resume", GoalResearchSavedCollectionPresenter.PresentParkedSchedule(paused, false));
+        Assert.Contains("riattivala", GoalResearchSavedCollectionPresenter.PresentParkedSchedule(paused, true));
+        Assert.True(GoalResearchSavedCollectionPresenter.MayRequestStop(Revision, Run, paused));
+        Assert.Equal("This run is waiting while the schedule is paused. Stop is not confirmed.", Present(paused));
+        Assert.Equal("Stop is pending for this run.", Present(paused with { StopRequested = true }));
+        Assert.False(GoalResearchSavedCollectionPresenter.MayRequestStop(Revision, Run, paused with { StopRequested = true }));
+        Assert.Equal("Waiting for the PC to resume", GoalResearchSavedCollectionPresenter.PresentParkedSchedule(paused with { Enabled = true }, false));
+    }
+
+    [Fact]
+    public void Unavailable_state_has_no_exact_run_or_result_even_when_fields_look_coherent()
+    {
+        var active = Read(true, active: Run, parked: true) with
+        {
+            StateUnavailable = true, LastCompletedCheckpoint = GoalResearchCheckpointNames.EvidenceSelected
+        };
+        Assert.False(GoalResearchSavedCollectionPresenter.MatchesAvailableRevision(Revision, active));
+        Assert.False(GoalResearchSavedCollectionPresenter.MayRequestStop(Revision, Run, active));
+        Assert.Equal(Unknown, Present(active));
+        Assert.Equal(Unknown, GoalResearchSavedCollectionPresenter.PresentRunObservation(Revision, Run, active, false));
+        Assert.Equal("Run status unavailable", GoalResearchSavedCollectionPresenter.PresentParkedSchedule(active, false));
+
+        var freshlySettled = SavedResult();
+        Assert.Null(GoalResearchSavedCollectionPresenter.PresentExactRunResult(ReviewedApproval, Run,
+            freshlySettled with { Overview = freshlySettled.Overview with { StateUnavailable = true } }, false));
+        Assert.True(GoalResearchSavedCollectionPresenter.MatchesAvailableRevision(Revision, freshlySettled.Overview));
+        Assert.False(GoalResearchSavedCollectionPresenter.MatchesAvailableRevision("different revision", freshlySettled.Overview));
+    }
+
+    [Fact]
+    public void Desktop_rechecks_availability_before_review_and_after_schedule_change()
+    {
+        const string relative = "src/PaRuX.App/Views/WorkflowWorkspaceView.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int detailCheck = view.IndexOf("MatchesAvailableRevision(revision, details.Overview)", StringComparison.Ordinal);
+        int controls = view.IndexOf("Title = T(\"Review recurring research", StringComparison.Ordinal);
+        int mutation = view.IndexOf("SetGoalResearchScheduleAsync(revision,", controls, StringComparison.Ordinal);
+        int confirmation = view.IndexOf("MatchesAvailableRevision(revision, saved.Overview)", mutation, StringComparison.Ordinal);
+        Assert.True(detailCheck >= 0 && controls > detailCheck && mutation > controls && confirmation > mutation);
+        Assert.Contains("PresentParkedSchedule(overview,", view);
+    }
+
     private static GoalResearchScopeApproval ReviewedApproval =>
         new(Revision, new("fixture", new[] { "approved.example" }, 1), 60, default);
 
