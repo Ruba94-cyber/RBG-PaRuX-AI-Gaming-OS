@@ -100,7 +100,8 @@ public sealed partial class KnowledgeJobService : IDisposable
         // The person's search-method choice can switch the embedder off without uninstalling it.
         Embedders = embedderCatalog ?? new KnowledgeEmbedderCatalog(embedder == null ? Array.Empty<IRetrievalEmbeddingProvider>() : new[] { embedder });
         // Off only when every workspace is keyword-only; the embedder choice is resolved on each call.
-        Embedder = Embedders.IsEmpty ? null : new SwitchableEmbedder(() => Embedders.Resolve(_settings.Get().EmbedderId)!, () => !_settings.Get().EmbeddingNeeded());
+        Embedder = Embedders.IsEmpty ? null : new SwitchableEmbedder(() => Embedders.Resolve(_settings.Get().EmbedderId)!,
+            () => !_settings.Get().EmbeddingNeeded(), () => _settings.EmbeddingSelectionStamp);
         Reranker = reranker;
         Index = index ?? CreateIndex(PaRuXDataRoot.Combine("knowledge", "knowledge.db"), Embedder, BuildOptions(), reranker);
         if (embeddings != null)
@@ -439,11 +440,11 @@ public sealed partial class KnowledgeJobService : IDisposable
                         cts.Token, missingOnly: automatic, stopAfterEmptyBatches: automatic ? 2 : 0,
                         beforeBatch, MayContinueBatch).ConfigureAwait(false);
                     string state = r.Cancelled ? "cancelled" : r.RecoveredFromCorruption ? "recovered"
-                        : gamingDeferred ? "deferred" : r.Remaining > 0 ? "partial" : "done";
+                        : gamingDeferred ? "deferred" : r.ProviderChanged ? "superseded" : r.Remaining > 0 ? "partial" : "done";
                     Publish(new KnowledgeReembedStatus(state, r.Processed, r.Updated, r.Failed, r.Processed, r.Remaining,
                         state == "deferred" ? "gaming_active" : null, r.RecoveredFromCorruption, DateTime.UtcNow, automatic));
                     if (automatic) OnAutoRecoveryFinished(r, deferred || gamingDeferred, cts.IsCancellationRequested);
-                    else if (!gamingDeferred) OnManualReembedFinished(r);
+                    else if (!gamingDeferred && !r.ProviderChanged) OnManualReembedFinished(r);
                 }
                 catch (Exception ex)
                 {

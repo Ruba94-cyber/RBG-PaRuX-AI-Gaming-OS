@@ -84,13 +84,27 @@ COALESCE(SUM(embedding IS NULL),0) FROM kn_chunks WHERE " + EmbeddablePassage + 
         CancellationToken ct, bool missingOnly, int stopAfterEmptyBatches, Func<CancellationToken, Task<bool>>? beforeBatch,
         Func<bool>? mayContinueBatch = null)
     {
-        if (_embedder is not { IsAvailable: true } embedder) throw new InvalidOperationException("No search model is available to re-embed with.");
+        var switchable = _embedder as SwitchableEmbedder;
+        object? selection = switchable?.SelectionStamp;
+        IRetrievalEmbeddingProvider? embedder = switchable is not null ? switchable.AvailablePinnedProvider()
+            : _embedder is { IsAvailable: true } available ? available : null;
+        if (embedder is null) throw new InvalidOperationException("No search model is available to re-embed with.");
+        var identity = embedder.Identity;
+        string key = identity.StableKey;
+        int dims = identity.Dimensions;
         int processed = 0, updated = 0, failed = 0, total = 0;
+        bool providerChanged = false;
+        bool ProviderStillCurrent()
+        {
+            if (embedder.Identity == identity && (switchable is null
+                || (ReferenceEquals(switchable.SelectionStamp, selection) && switchable.IsSelectedProvider(embedder)
+                    && ReferenceEquals(switchable.SelectionStamp, selection)))) return true;
+            providerChanged = true;
+            return false;
+        }
         try
         {
             EnsureSchema();
-            string key = embedder.Identity.StableKey;
-            int dims = embedder.Identity.Dimensions;
             total = Math.Min(maxChunks, CountTargets(key, missingOnly));
             progress?.Report(new KnowledgeReembedProgress("running", 0, 0, 0, total));
             long last = 0;
@@ -101,6 +115,7 @@ COALESCE(SUM(embedding IS NULL),0) FROM kn_chunks WHERE " + EmbeddablePassage + 
                 ct.ThrowIfCancellationRequested();
                 if (beforeBatch != null && !await beforeBatch(ct).ConfigureAwait(false)) break;
                 ct.ThrowIfCancellationRequested();
+                if (!ProviderStillCurrent()) break;
                 var batch = new List<(long id, string text)>();
                 lock (_gate)
                 {
@@ -113,7 +128,7 @@ COALESCE(SUM(embedding IS NULL),0) FROM kn_chunks WHERE " + EmbeddablePassage + 
                     using SqliteDataReader r = cmd.ExecuteReader();
                     while (r.Read()) batch.Add((r.GetInt64(0), r.GetString(1)));
                 }
-                if (batch.Count == 0 || mayContinueBatch?.Invoke() == false) break;
+                if (batch.Count == 0 || mayContinueBatch?.Invoke() == false || !ProviderStillCurrent()) break;
                 ct.ThrowIfCancellationRequested();
                 last = batch[^1].id;
 
@@ -121,7 +136,7 @@ COALESCE(SUM(embedding IS NULL),0) FROM kn_chunks WHERE " + EmbeddablePassage + 
                 try { vectors = embedder.TryEmbedBatch(batch.Select(b => b.text).ToList()); }
                 catch (Exception) { vectors = new float[]?[batch.Count]; }
                 ct.ThrowIfCancellationRequested();
-                if (mayContinueBatch?.Invoke() == false) break;
+                if (mayContinueBatch?.Invoke() == false || !ProviderStillCurrent()) break;
                 if (vectors.Count != batch.Count) vectors = new float[]?[batch.Count];
 
                 int batchUpdated = 0, batchFailed = 0;
@@ -144,7 +159,7 @@ COALESCE(SUM(embedding IS NULL),0) FROM kn_chunks WHERE " + EmbeddablePassage + 
                     }
                     // Disposing the uncommitted transaction rolls back the entire in-flight batch.
                     ct.ThrowIfCancellationRequested();
-                    if (mayContinueBatch?.Invoke() == false) break;
+                    if (mayContinueBatch?.Invoke() == false || !ProviderStillCurrent()) break;
                     ct.ThrowIfCancellationRequested();
                     tx.Commit();
                 }
@@ -161,12 +176,14 @@ COALESCE(SUM(embedding IS NULL),0) FROM kn_chunks WHERE " + EmbeddablePassage + 
             ct.ThrowIfCancellationRequested();
             int remaining = CountTargets(key, missingOnly);
             ct.ThrowIfCancellationRequested();
-            return new KnowledgeReembedResult(processed, updated, failed, remaining, false, processed >= maxChunks && remaining > 0, false);
+            _ = ProviderStillCurrent();
+            return new KnowledgeReembedResult(processed, updated, failed, remaining, false,
+                !providerChanged && processed >= maxChunks && remaining > 0, false) { ProviderChanged = providerChanged };
         }
         catch (OperationCanceledException)
         {
             int remaining = 0;
-            try { remaining = CountTargets(embedder.Identity.StableKey, missingOnly); } catch (Exception) { }
+            try { remaining = CountTargets(key, missingOnly); } catch (Exception) { }
             return new KnowledgeReembedResult(processed, updated, failed, remaining, true, false, false);
         }
         catch (SqliteException ex) when (IsCorrupt(ex))

@@ -457,6 +457,8 @@ namespace PaRuX.Views
                     "running" => KT("Re-embedding: ", "Rigenerazione: ") + plan.ReembedProcessed + "/" + plan.ReembedTotal,
                     "deferred" when !plan.ReembedAutomatic => PaRuX.Contracts.KnowledgeRetrievalText.ManualReembedGamingDeferred(italian),
                     "cancelled" => KT("Re-embed stopped. Nothing was lost; run it again to finish.", "Rigenerazione interrotta. Nulla è andato perso; riavviala per completare."),
+                    "superseded" => KT("The search model selection changed. Committed work was kept; the previous selection is no longer used for this run.",
+                        "La selezione del modello di ricerca è cambiata. Le modifiche salvate restano; questa esecuzione non usa più la selezione precedente."),
                     "partial" => KT("Re-embed reached its limit; ", "La rigenerazione ha raggiunto il limite; ") + plan.ReembedRemaining + KT(" passages remain.", " passaggi rimasti."),
                     "recovered" => KT("The index file was damaged and was moved aside (not deleted). Re-index your folders.", "Il file dell’indice era danneggiato ed è stato spostato (non eliminato). Reindicizza le cartelle."),
                     "failed" => KT("Re-embed failed.", "Rigenerazione non riuscita."),

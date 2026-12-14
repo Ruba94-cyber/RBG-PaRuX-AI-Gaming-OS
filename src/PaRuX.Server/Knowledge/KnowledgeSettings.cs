@@ -49,6 +49,11 @@ public sealed class KnowledgeSettingsStore
     private readonly string _path;
     private readonly object _gate = new();
     private KnowledgeSettings? _cache;
+    private object _embeddingSelectionStamp = new();
+
+    // Index-wide model choice/eligibility, not a settings-file version.
+    // Re-selecting the old model does not revive work from an earlier choice.
+    internal object EmbeddingSelectionStamp { get { lock (_gate) return _embeddingSelectionStamp; } }
 
     public KnowledgeSettingsStore(string? path = null) => _path = path ?? PaRuXDataRoot.Combine("knowledge", "settings.json");
 
@@ -78,11 +83,16 @@ public sealed class KnowledgeSettingsStore
     {
         lock (_gate)
         {
+            KnowledgeSettings previous = _cache ?? Get();
+            KnowledgeSettings saved = Clone(settings);
             Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
             string tmp = _path + ".tmp";
-            File.WriteAllText(tmp, JsonSerializer.Serialize(settings, Json));
+            File.WriteAllText(tmp, JsonSerializer.Serialize(saved, Json));
             File.Move(tmp, _path, true);
-            _cache = Clone(settings);
+            if (previous.EmbeddingNeeded() != saved.EmbeddingNeeded()
+                || !string.Equals(previous.EmbedderId, saved.EmbedderId, StringComparison.OrdinalIgnoreCase))
+                _embeddingSelectionStamp = new object();
+            _cache = saved;
         }
     }
 

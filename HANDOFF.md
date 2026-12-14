@@ -1,3 +1,8 @@
+## 2026-12-14 - Bind document vector replacement to one exact embedder
+
+- BIC-08: re-embedding keeps the exact provider, full model identity and index-wide selection generation from inference through batch commit admission. Changing providers or disabling and restoring embedding retires uncommitted work without replacing earlier committed batches or preexisting vectors. Superseded work does not spend automatic recovery attempts.
+- Actual re-embed logic, temporary settings and real SQLite: seven passed versus one of seven on the prior logic, including same-dimension model swaps, change-and-return and rollback before commit. No ONNX, real documents, network or native Windows were exercised.
+
 ## 2026-12-14 - Show the entire image in the Android Gallery viewer
 
 - Android Gallery: opening an image fits its whole frame instead of reusing the tile crop. The existing authenticated image can be zoomed up to four times, panned within bounds and reset to Fit without changing the source or request. Tiles, videos, Save and Share permissions are unchanged.

@@ -185,6 +185,7 @@ public sealed partial class KnowledgeJobService
                 else SetRecovery("waiting", r.Remaining, "superseded");
                 return;
             }
+            if (r.ProviderChanged) { SetRecovery("waiting", r.Remaining, "superseded"); return; }
             if (deferred) { SetRecovery("deferred", r.Remaining, _lastDeferral); return; }   // not a model failure: no attempt spent
             if (r.Remaining == 0)
             {

@@ -20,16 +20,27 @@ public sealed class SwitchableEmbedder : IRetrievalEmbeddingProvider
 {
     private readonly Func<IRetrievalEmbeddingProvider> _resolve;
     private readonly Func<bool> _keywordOnly;
+    private readonly Func<object>? _selectionStamp;
 
     public SwitchableEmbedder(IRetrievalEmbeddingProvider inner, Func<bool> keywordOnly)
         : this(inner == null ? throw new ArgumentNullException(nameof(inner)) : () => inner, keywordOnly) { }
 
     /// <summary>The inner embedder is resolved on every call, so the person's embedder choice takes effect without a restart.</summary>
     public SwitchableEmbedder(Func<IRetrievalEmbeddingProvider> resolve, Func<bool> keywordOnly)
+        : this(resolve, keywordOnly, null) { }
+
+    internal SwitchableEmbedder(Func<IRetrievalEmbeddingProvider> resolve, Func<bool> keywordOnly,
+        Func<object>? selectionStamp)
     {
         _resolve = resolve ?? throw new ArgumentNullException(nameof(resolve));
         _keywordOnly = keywordOnly ?? throw new ArgumentNullException(nameof(keywordOnly));
+        _selectionStamp = selectionStamp;
     }
+
+    internal object? SelectionStamp => _selectionStamp?.Invoke();
+
+    internal bool IsSelectedProvider(IRetrievalEmbeddingProvider provider) =>
+        !_keywordOnly() && ReferenceEquals(_resolve(), provider);
 
     public IRetrievalEmbeddingProvider Inner => _resolve();
 

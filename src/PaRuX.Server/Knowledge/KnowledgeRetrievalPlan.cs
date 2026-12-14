@@ -58,7 +58,10 @@ public sealed record KnowledgeEmbeddingState(
 
 public sealed record KnowledgeReembedProgress(string State, int Processed, int Updated, int Failed, int Total);
 
-public sealed record KnowledgeReembedResult(int Processed, int Updated, int Failed, int Remaining, bool Cancelled, bool HitLimit, bool RecoveredFromCorruption);
+public sealed record KnowledgeReembedResult(int Processed, int Updated, int Failed, int Remaining, bool Cancelled, bool HitLimit, bool RecoveredFromCorruption)
+{
+    internal bool ProviderChanged { get; init; }
+}
 
 /// <summary>What a search will use for a workspace after honest fallbacks.</summary>
 public sealed record KnowledgeEffectiveSearch(KnowledgeSearchMode Mode, string EffectiveMode, string RequestedMode, string? DegradedReason);
