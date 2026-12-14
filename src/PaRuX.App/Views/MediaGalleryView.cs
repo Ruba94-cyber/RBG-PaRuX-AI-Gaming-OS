@@ -735,6 +735,18 @@ namespace PaRuX.Views
 
         private async Task ShowDetailsAsync(MediaGalleryItem item)
         {
+            // Cached Projects can collapse without unloading this gallery child.
+            const int maximumPreviewAncestors = 64;
+            var ancestry = new List<DependencyObject>();
+            var originRoot = XamlRoot;
+            if (originRoot == null || !IsLoaded) return;
+            for (DependencyObject? node = this; node != null; node = VisualTreeHelper.GetParent(node))
+            {
+                if (ancestry.Count == maximumPreviewAncestors
+                    || node is UIElement { Visibility: not Visibility.Visible }) return;
+                ancestry.Add(node);
+            }
+
             // The heavy preview is created only for a deliberate user action.
             // Check the local file on demand; do not restart an incomplete job.
             var details = new StackPanel { Spacing = 8 };
@@ -760,23 +772,84 @@ namespace PaRuX.Views
                 : "Recheck the local file without starting a generation");
             details.Children.Add(recheck);
 
+            Image? previewImage = null;
+            ExceptionRoutedEventHandler? imageFailed = null;
             MediaPlayerElement? previewPlayer = null;
+            Windows.Media.Playback.MediaPlayer? videoPlayer = null;
+            Windows.Foundation.TypedEventHandler<Windows.Media.Playback.MediaPlayer,
+                Windows.Media.Playback.MediaPlayerFailedEventArgs>? videoFailed = null;
+            bool closed = false;
+            ContentDialog? dialog = null;
+
+            bool OwnsPreviewVisit()
+            {
+                if (closed || !IsLoaded || !ReferenceEquals(XamlRoot, originRoot)) return false;
+                DependencyObject? node = this;
+                foreach (DependencyObject expected in ancestry)
+                {
+                    if (!ReferenceEquals(node, expected)
+                        || expected is UIElement { Visibility: not Visibility.Visible }) return false;
+                    node = VisualTreeHelper.GetParent(expected);
+                }
+                return node == null;
+            }
+
+            void ReleaseImagePreview()
+            {
+                Image? previous = previewImage;
+                previewImage = null;
+                if (previous == null) return;
+                if (imageFailed != null) previous.ImageFailed -= imageFailed;
+                imageFailed = null;
+                try { previous.Source = null; }
+                catch (Exception ex) { Log.Write("Media Gallery image preview release: " + ex.GetType().Name); }
+            }
             void ReleaseVideoPreview()
             {
-                if (previewPlayer == null) return;
-                try { previewPlayer.MediaPlayer?.Pause(); }
-                catch (Exception ex) { Log.Write("Media Gallery preview pause: " + ex.GetType().Name); }
-                try { previewPlayer.Source = null; }
-                catch (Exception ex) { Log.Write("Media Gallery preview release: " + ex.GetType().Name); }
+                var previous = Interlocked.Exchange(ref videoPlayer, null);
+                MediaPlayerElement? element = previewPlayer;
                 previewPlayer = null;
-                if (GamingManager.Current.IsActive || LocalAiController.Current.IsGameActive())
-                    previewStatus.Text = italian
-                        ? "Gaming attivo: anteprima video sospesa per lasciare libera la GPU."
-                        : "Gaming is active: video preview stopped to leave the GPU free.";
+                if (previous == null) return;
+                if (videoFailed != null) previous.MediaFailed -= videoFailed;
+                videoFailed = null;
+                try { previous.Pause(); }
+                catch (Exception ex) { Log.Write("Media Gallery preview pause: " + ex.GetType().Name); }
+                try { previous.Source = null; }
+                catch (Exception ex) { Log.Write("Media Gallery preview release: " + ex.GetType().Name); }
+                try { if (element != null) element.Source = null; }
+                catch (Exception ex) { Log.Write("Media Gallery preview detach: " + ex.GetType().Name); }
+                try { previous.Dispose(); }
+                catch (Exception ex) { Log.Write("Media Gallery preview dispose: " + ex.GetType().Name); }
+            }
+
+            void RetirePreview()
+            {
+                if (closed) return;
+                closed = true;
+                ReleaseImagePreview();
+                ReleaseVideoPreview();
+                previewHost.Children.Clear();
+                previewStatus.Text = string.Empty;
+                if (dialog == null) return;
+                try { dialog.Content = null; }
+                catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
+                try { dialog.Hide(); }
+                catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
+            }
+
+            void StopVideoForGaming()
+            {
+                ReleaseVideoPreview();
+                previewHost.Children.Clear();
+                previewStatus.Text = italian
+                    ? "Gaming attivo: anteprima video sospesa. Ricontrolla il file dopo aver chiuso il gioco."
+                    : "Gaming stopped video preview. Recheck the file after closing the game.";
             }
 
             void RenderPreview()
             {
+                if (!OwnsPreviewVisit()) { RetirePreview(); return; }
+                ReleaseImagePreview();
                 ReleaseVideoPreview();
                 previewHost.Children.Clear();
                 MediaGalleryOutputState state = MediaGalleryOutputRecovery.Inspect(item);
@@ -808,10 +881,6 @@ namespace PaRuX.Views
                     {
                         var imagePreview = new Image
                         {
-                            Source = new BitmapImage(new Uri(item.FilePath))
-                            {
-                                DecodePixelWidth = MediaGalleryPreviewPolicy.PreviewDecodeWidth
-                            },
                             Stretch = Stretch.Uniform,
                             MaxHeight = 320,
                             MaxWidth = 600,
@@ -819,20 +888,43 @@ namespace PaRuX.Views
                         };
                         AutomationProperties.SetAutomationId(imagePreview, "MediaGallery_DetailImagePreview");
                         AutomationProperties.SetName(imagePreview, T("Local image preview: ", "Anteprima immagine locale: ") + item.Title);
-                        imagePreview.ImageFailed += (_, _) =>
+                        previewImage = imagePreview;
+                        imageFailed = (_, _) =>
                         {
-                            imagePreview.Source = null;
+                            if (!OwnsPreviewVisit()) { RetirePreview(); return; }
+                            if (!ReferenceEquals(previewImage, imagePreview)) return;
+                            ReleaseImagePreview();
+                            previewHost.Children.Clear();
                             previewStatus.Text = italian
                                 ? "L'immagine non è decodificabile. Il file non verrà modificato."
                                 : "The image could not be decoded. The original file will not be modified.";
                         };
+                        imagePreview.ImageFailed += imageFailed;
                         previewHost.Children.Add(imagePreview);
+                        var bitmap = new BitmapImage
+                        {
+                            DecodePixelWidth = MediaGalleryPreviewPolicy.PreviewDecodeWidth
+                        };
+                        imagePreview.Source = bitmap;
+                        bitmap.UriSource = new Uri(item.FilePath);
                     }
                     else
                     {
+                        var player = new Windows.Media.Playback.MediaPlayer { AutoPlay = false };
+                        Volatile.Write(ref videoPlayer, player);
+                        videoFailed = (_, _) => DispatcherQueue.TryEnqueue(() =>
+                        {
+                            if (!OwnsPreviewVisit()) { RetirePreview(); return; }
+                            if (!ReferenceEquals(videoPlayer, player)) return;
+                            ReleaseVideoPreview();
+                            previewHost.Children.Clear();
+                            previewStatus.Text = italian
+                                ? "Il video non è decodificabile in locale. Restano accessibili metadati e percorso."
+                                : "This video could not be decoded locally. Metadata and file location are still available.";
+                        });
+                        player.MediaFailed += videoFailed;
                         previewPlayer = new MediaPlayerElement
                         {
-                            Source = Windows.Media.Core.MediaSource.CreateFromUri(new Uri(item.FilePath)),
                             AreTransportControlsEnabled = true,
                             AutoPlay = false,
                             MaxWidth = 520,
@@ -841,12 +933,20 @@ namespace PaRuX.Views
                         };
                         AutomationProperties.SetAutomationId(previewPlayer, "MediaGallery_DetailVideoPreview");
                         AutomationProperties.SetName(previewPlayer, T("Local video preview: ", "Anteprima video locale: ") + item.Title);
+                        previewPlayer.SetMediaPlayer(player);
                         previewHost.Children.Add(previewPlayer);
+                        if (GamingManager.Current.IsActive || LocalAiController.Current.IsGameActive())
+                        {
+                            StopVideoForGaming();
+                            return;
+                        }
+                        player.Source = Windows.Media.Core.MediaSource.CreateFromUri(new Uri(item.FilePath));
                     }
                 }
                 catch (Exception ex)
                 {
                     Log.Write("Media Gallery preview unavailable: " + ex.GetType().Name);
+                    ReleaseImagePreview();
                     ReleaseVideoPreview();
                     previewHost.Children.Clear();
                     previewStatus.Text = italian
@@ -856,7 +956,6 @@ namespace PaRuX.Views
             }
 
             recheck.Click += (_, _) => RenderPreview();
-            RenderPreview();
 
             // Full metadata remains inspectable while preview is missing,
             // generating, empty, interrupted or has an unsupported codec.
@@ -878,13 +977,13 @@ namespace PaRuX.Views
             AutomationProperties.SetAutomationId(path, $"MediaGallery_Path_{item.Id}");
             details.Children.Add(path);
 
-            var dialog = new ContentDialog
+            dialog = new ContentDialog
             {
                 Title = string.IsNullOrWhiteSpace(item.Title) ? T("Media details", "Dettagli multimediali") : item.Title,
                 Content = new ScrollViewer { Content = details, MaxHeight = 420 },
                 CloseButtonText = italian ? "Chiudi" : "Close",
                 DefaultButton = ContentDialogButton.Close,
-                XamlRoot = XamlRoot
+                XamlRoot = originRoot
             };
 
             // Gaming can begin in another workspace while the modal is open.
@@ -892,14 +991,53 @@ namespace PaRuX.Views
             EventHandler onGamingChange = (_, _) =>
             {
                 if (!GamingManager.Current.IsActive && !LocalAiController.Current.IsGameActive()) return;
-                DispatcherQueue.TryEnqueue(ReleaseVideoPreview);
+                var player = Volatile.Read(ref videoPlayer);
+                if (player == null) return;
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (!OwnsPreviewVisit()) { RetirePreview(); return; }
+                    if (!ReferenceEquals(videoPlayer, player)) return;
+                    StopVideoForGaming();
+                });
             };
+            var visibilityWatches = new List<(UIElement Element, long Token)>();
+            var unloadWatches = new List<FrameworkElement>();
+            void OnOriginUnloaded(object sender, RoutedEventArgs args) => RetirePreview();
             GamingManager.Current.StateChanged += onGamingChange;
-            try { await dialog.ShowAsync(); }
+            try
+            {
+                foreach (DependencyObject ancestor in ancestry)
+                {
+                    if (ancestor is UIElement element)
+                    {
+                        long token = element.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (sender, _) =>
+                        {
+                            if (sender is UIElement { Visibility: not Visibility.Visible }) RetirePreview();
+                        });
+                        visibilityWatches.Add((element, token));
+                    }
+                    if (ancestor is FrameworkElement framework)
+                    {
+                        framework.Unloaded += OnOriginUnloaded;
+                        unloadWatches.Add(framework);
+                    }
+                }
+                if (!OwnsPreviewVisit()) { RetirePreview(); return; }
+                RenderPreview();
+                if (OwnsPreviewVisit()) await dialog.ShowAsync();
+            }
             finally
             {
+                // A normal close needs the same resource cleanup, but does not hide again.
+                closed = true;
                 GamingManager.Current.StateChanged -= onGamingChange;
+                foreach (var (element, token) in visibilityWatches)
+                    element.UnregisterPropertyChangedCallback(UIElement.VisibilityProperty, token);
+                foreach (FrameworkElement framework in unloadWatches)
+                    framework.Unloaded -= OnOriginUnloaded;
+                ReleaseImagePreview();
                 ReleaseVideoPreview();
+                previewHost.Children.Clear();
             }
         }
 
