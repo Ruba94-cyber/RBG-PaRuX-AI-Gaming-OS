@@ -4,7 +4,12 @@ namespace PaRuX.Server;
 
 /// <summary>Current host/runtime attestation for one text backend, in evidence-identity form.</summary>
 internal sealed record CandidateLaunchHost(string Backend, string HardwareFingerprint, string RuntimeFingerprint,
-    string BinaryFingerprint);
+    string BinaryFingerprint)
+{
+    // A boot-scoped observation for one review, never a proof/ledger field.
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal string? AdapterObservation { get; init; }
+}
 
 internal static class CandidateLaunchHostAttestation
 {
@@ -15,7 +20,7 @@ internal static class CandidateLaunchHostAttestation
     /// Hashes runtime files (cached by file identity), never model files; not for the request hot path.
     /// </summary>
     internal static Task<CandidateLaunchHost?> CaptureAsync(string backend, string expectedExecutable,
-        CancellationToken cancellationToken, GpuInventoryStatus? initialInventory = null)
+        CancellationToken cancellationToken, GpuInventoryStatus? initialInventory = null, bool shortlistContinuity = false)
     {
         var inventory = new GpuInventoryService();
         return CaptureForSelectionAsync(backend, expectedExecutable,
@@ -29,7 +34,10 @@ internal static class CandidateLaunchHostAttestation
             {
                 GpuInventoryStatus status = initialInventory ?? inventory.GetStatus();
                 initialInventory = null;
-                return EvaluationHardwareFingerprint.Build(status, HostEvaluationFacts.Current(), backend);
+                HostEvaluationFacts facts = HostEvaluationFacts.Current();
+                return shortlistContinuity
+                    ? EvaluationHardwareFingerprint.BuildForShortlist(status, facts, backend, requireDxgi: OperatingSystem.IsWindows())
+                    : EvaluationHardwareFingerprint.Build(status, facts, backend);
             },
             RuntimeDependencyFingerprint.ComputeWithExecutableAsync, cancellationToken);
     }
@@ -55,12 +63,13 @@ internal static class CandidateLaunchHostAttestation
             // digest must not certify dependencies observed across that change.
             EvaluationHardwareAttestation afterHardware = readHardware();
             cancellationToken.ThrowIfCancellationRequested();
-            if (!afterHardware.Complete || afterHardware.Fingerprint != hardware.Fingerprint) return null;
+            if (!afterHardware.Complete || afterHardware.Fingerprint != hardware.Fingerprint
+                || afterHardware.AdapterObservation != hardware.AdapterObservation) return null;
             RuntimeSelection? end = Observe(backend, readSelectedDirectory());
             if (end is null || !CandidateLaunchScope.SamePath(start.Executable, end.Executable)
                 || start.BuildTag != end.BuildTag) return null;
             return new CandidateLaunchHost(backend, hardware.Fingerprint, backend + ":" + start.BuildTag,
-                dependencies);
+                dependencies) { AdapterObservation = hardware.AdapterObservation };
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
             or ArgumentException or NotSupportedException)
@@ -157,15 +166,15 @@ internal sealed class ProcessCandidateLaunchFenceSource : ICandidateShortlistLau
     {
         cancellationToken.ThrowIfCancellationRequested();
         return expected.Descriptor?.Backend is { } backend && ReferenceEquals(expected, ReadVerifiedLaunch())
-            ? CaptureHostForCurrentBindingAsync(expected, backend, cancellationToken)
+            ? CaptureHostForCurrentBindingAsync(expected, backend, cancellationToken, shortlistContinuity: true)
             : Task.FromResult<CandidateLaunchHost?>(null);
     }
 
     private async Task<CandidateLaunchHost?> CaptureHostForCurrentBindingAsync(TextLaunchBinding binding, string backend,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, bool shortlistContinuity = false)
     {
         CandidateLaunchHost? host = await CandidateLaunchHostAttestation.CaptureAsync(backend,
-            binding.Identity.ImagePath, cancellationToken).ConfigureAwait(false);
+            binding.Identity.ImagePath, cancellationToken, shortlistContinuity: shortlistContinuity).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         return host is not null && ReferenceEquals(binding, ReadVerifiedLaunch()) ? host : null;
     }

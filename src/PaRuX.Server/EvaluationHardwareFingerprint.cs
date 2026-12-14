@@ -73,7 +73,11 @@ internal sealed record HostEvaluationFacts(string? CpuIdentifier, int LogicalPro
 /// false the fingerprint must not be used as evidence identity: the missing attestation is named
 /// explicitly rather than silently hashed as an empty string.</summary>
 internal sealed record EvaluationHardwareAttestation(
-    string Fingerprint, bool Complete, IReadOnlyList<string> Unavailable);
+    string Fingerprint, bool Complete, IReadOnlyList<string> Unavailable)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal string? AdapterObservation { get; init; }
+}
 
 /// <summary>
 /// Versioned (v2) evaluation hardware fingerprint. The "hw2-sha256:" prefix is the version; any
@@ -98,6 +102,32 @@ internal static class EvaluationHardwareFingerprint
 
     internal static bool IsLegacyVersion(string? fingerprint) =>
         fingerprint is { Length: > 0 } && fingerprint.StartsWith(LegacyPrefix, StringComparison.Ordinal);
+
+    /// <summary>Point-in-time observation for an explicit shortlist, separate from persisted hw2.
+    /// Positively observed adapter instances must agree throughout one review. Order uses the
+    /// eligible DXGI observations, not the list's transport order or an unrelated CUDA iGPU.</summary>
+    internal static EvaluationHardwareAttestation BuildForShortlist(
+        GpuInventoryStatus? inventory, HostEvaluationFacts facts, string backend, bool requireDxgi)
+    {
+        EvaluationHardwareAttestation durable = Build(inventory, facts, backend);
+        if (!durable.Complete) return durable;
+        if (inventory?.Source != "dxgi")
+            return requireDxgi ? WithoutObservation(durable) : durable;
+        bool cudaScope = string.Equals(backend, "text-cuda", StringComparison.OrdinalIgnoreCase);
+        GpuAdapterStatus[] adapters = inventory.Adapters
+            .Where(item => !item.IsSoftware && (!cudaScope || item.VendorId == NvidiaVendorId))
+            .OrderBy(item => item.Index).ToArray();
+        if (adapters.Length == 0 || adapters.Any(item => item.DxgiLuid is null or 0 || item.Index < 0)
+            || adapters.DistinctBy(item => item.DxgiLuid).Count() != adapters.Length
+            || adapters.DistinctBy(item => item.Index).Count() != adapters.Length)
+            return WithoutObservation(durable);
+        string scope = string.Join(",", adapters.Select(item => string.Create(CultureInfo.InvariantCulture,
+            $"{item.DxgiLuid!.Value:x16}:{item.VendorId:x4}:{item.DeviceId:x4}")));
+        return durable with { AdapterObservation = scope };
+
+        static EvaluationHardwareAttestation WithoutObservation(EvaluationHardwareAttestation evidence) =>
+            evidence with { Complete = false, Unavailable = ["gpu-adapter-observation"] };
+    }
 
     internal static EvaluationHardwareAttestation Build(GpuInventoryStatus? inventory, HostEvaluationFacts facts,
         string? backend = null)

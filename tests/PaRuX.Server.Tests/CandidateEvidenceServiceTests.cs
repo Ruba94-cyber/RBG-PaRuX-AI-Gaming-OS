@@ -913,6 +913,8 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
     [InlineData("first-host-launch-replaced", "NoWinner", "comparison_scope_changed")]
     [InlineData("planning-launch-replaced", "NoWinner", "comparison_scope_changed")]
     [InlineData("final-host-launch-replaced", "NoWinner", "comparison_scope_changed")]
+    [InlineData("final-adapter-replaced", "NoWinner", "comparison_scope_changed")]
+    [InlineData("stable-adapter", "ReviewOnly", "one_meets_policy_for_review")]
     [InlineData("final-scope-launch-replaced", "NoWinner", "comparison_scope_changed")]
     [InlineData("initial-non-utc", "NoWinner", "measurement_time_inconsistent")]
     [InlineData("final-non-utc", "NoWinner", "measurement_time_inconsistent")]
@@ -996,6 +998,15 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
             Host = new("text-cuda", scenario == "mixed-host" ? "other-gpu" : quality.HardwareFingerprint,
                 quality.RuntimeFingerprint, quality.BinaryFingerprint)
         };
+        if (scenario is "final-adapter-replaced" or "stable-adapter")
+        {
+            fence.Host = fence.Host! with { AdapterObservation = "observed-adapter-1" };
+            if (scenario == "final-adapter-replaced")
+                fence.OnHost = read =>
+                {
+                    if (read == 2) fence.Host = fence.Host! with { AdapterObservation = "observed-adapter-2" };
+                };
+        }
         if (scenario == "changed-lane")
             fence.OnRead = read => { if (read == 2) ChangeChallengerAdmission("uncensored"); };
         if (scenario == "planning-profile-changed")
@@ -1093,7 +1104,7 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
             selection, fence, CancellationToken.None, ScopeStillCurrent, trending);
         Assert.Equal(disposition, result.Disposition);
         Assert.Equal(reason, result.ReasonCode);
-        if (scenario is "winner" or "tie" or "complete-cohort" or "trending-match" or "latency-miss")
+        if (scenario is "winner" or "tie" or "complete-cohort" or "trending-match" or "latency-miss" or "stable-adapter")
         {
             Assert.Equal(identities.Count, result.Items.Count);
             Assert.Equal(new DateTimeOffset(Now), result.VerifiedUtc);

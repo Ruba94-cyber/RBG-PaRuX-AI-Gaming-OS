@@ -1,3 +1,8 @@
+## 2026-12-14 - Keep owner shortlist comparisons on the same observed Windows GPU
+
+- The explicit Windows shortlist checks that eligible DXGI adapter instances remain the same through existing host/runtime observations and before and after exact comparison. It refuses missing, duplicate or replaced evidence; CUDA ignores unrelated non-NVIDIA adapters. The observation is not persisted or returned, and AUTO, durable evidence and fallback outside the Windows continuity gate are unchanged.
+- Compiled actual host attestation and shortlist decision against synthetic adapter and launch inputs: 61 passed versus 53 before the change. Native GPU replacement, timings, model inference, Windows and TestHost remain NOT RUN.
+
 ## 2026-12-14 - Keep Playnite return from taking focus over a newly active game
 
 - A queued return after owned Playnite closes rechecks the Core game marker as well as the Desktop Gaming projection before bringing PaRuX forward. This prevents a fresh game signaled by Core from losing focus while the Desktop projection catches up. TV startup, watcher ownership and normal idle return are unchanged.
