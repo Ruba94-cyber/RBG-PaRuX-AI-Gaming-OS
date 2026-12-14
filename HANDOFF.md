@@ -1,3 +1,8 @@
+## 2026-12-14 - Scope Android history operations to the active ordinary visit
+
+- Android history Open, Rename, Delete and list refresh retain the exact ordinary visit and paired credential. After a private-mode round trip, a stale callback cannot start a queued mutation or apply a returned result to the replacement visit. Already dispatched changes are not treated as undone.
+- Extracted production ViewModel methods, Kotlin routing scope and real mutex with an inert paired API: 20 passed versus 13 of 20 on the baseline, plus the source contract. No Android emulator, native Compose/Retrofit, physical pairing, restart or network was exercised.
+
 ## 2026-12-14 - Validate and redact the read-only raw controller inventory
 
 - Controller acceptance tool only: bound and validate native list and metadata lengths before reading; unstable devices leave an incomplete result while healthy siblings remain. The report retains model VID/PID and usage without an interface path or native exception text.

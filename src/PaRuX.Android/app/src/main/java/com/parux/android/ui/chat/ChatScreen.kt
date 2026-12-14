@@ -83,7 +83,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
     val regenerateVisit = remember(viewModel) { ChatRegenerateVisit() }
     DisposableEffect(regenerateVisit) { onDispose(regenerateVisit::retire) }
     val currentCoreStatus = localCore != null && state.coreStatusClient?.get() === localCore
-    var showHistory by remember(localCore, state.incognito) { mutableStateOf(false) }
+    var showHistory by remember(localCore, state.sharedRoutingVisit) { mutableStateOf(false) }
     // A private draft is kept in memory only, separately from saved composer state.
     val composerChatId = state.current.id
     val composerIncognito = state.incognito
@@ -358,9 +358,11 @@ fun ChatScreen(viewModel: ChatViewModel) {
         )
     }
 
-    if (showHistory && !state.incognito) {
-        HistorySheet(state.conversations, { showHistory = false }, viewModel::deleteConversation, viewModel::renameConversation) { id ->
-            viewModel.openConversation(id)
+    if (showHistory && sharedRoutingScope != null) {
+        HistorySheet(state.conversations, { showHistory = false },
+            { id -> viewModel.deleteConversation(id, sharedRoutingScope) },
+            { id, title -> viewModel.renameConversation(id, title, sharedRoutingScope) }) { id ->
+            viewModel.openConversation(id, sharedRoutingScope)
             showHistory = false
         }
     }

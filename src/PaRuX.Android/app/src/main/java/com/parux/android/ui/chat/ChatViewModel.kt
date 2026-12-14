@@ -274,23 +274,25 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun refreshConversationList() {
-        val client = container.client.value
+        val client = currentPairedRoutingClient()
+        val visit = currentSharedRoutingVisit()
         historyListJob?.cancel()
-        if (client == null || _state.value.incognito) {
+        if (client == null || visit == null) {
             _state.value = _state.value.copy(conversations = emptyList(), isLoadingList = false)
             return
         }
+        val scope = ChatSharedRoutingScope(client, visit)
         _state.value = _state.value.copy(isLoadingList = true)
         historyListJob = viewModelScope.launch {
             try {
-                val conversations = client.api.listConversations()
-                if (container.client.value === client && !_state.value.incognito) {
+                val conversations = scope.onCurrentRoute { it.api.listConversations() } ?: return@launch
+                if (scope.isCurrent() && currentCoroutineContext().isActive) {
                     _state.value = _state.value.copy(conversations = conversations, isLoadingList = false)
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (container.client.value === client && !_state.value.incognito) {
+                if (scope.isCurrent() && currentCoroutineContext().isActive) {
                     _state.value = _state.value.copy(isLoadingList = false, errorMessage = friendlyError(e))
                 }
             }
@@ -428,11 +430,13 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     /** Renames a saved conversation on the PC after any preceding turn write. */
-    fun renameConversation(id: String, newTitle: String) {
-        val client = container.client.value ?: return
+    internal fun renameConversation(id: String, newTitle: String,
+        scope: ChatSharedRoutingScope<PaRuXHttpClient.AuthenticatedClient>) {
+        val client = currentPairedRoutingClient() ?: return
+        if (!scope.isCurrent()) return
         val title = newTitle.trim().take(120)
         if (title.isEmpty() || !beginHistoryMutation()) return
-        fun canApply() = container.client.value === client && !_state.value.incognito
+        fun canApply() = scope.isCurrent()
         viewModelScope.launch {
             try {
                 historyPersistence.afterPendingWrites {
@@ -442,6 +446,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                     val json = PaRuXHttpClient.json
                     val doc = json.decodeFromString(com.parux.android.core.network.ConversationDoc.serializer(), stored.documentJson)
                     val renamed = json.encodeToString(com.parux.android.core.network.ConversationDoc.serializer(), doc.copy(title = title))
+                    if (!canApply() || _state.value.isStreaming) return@afterPendingWrites
                     client.api.saveConversation(id, ConversationUpsertRequest(title, stored.createdUtc, stored.updatedUtc, renamed))
                     if (canApply()) {
                         val state = _state.value
@@ -459,10 +464,11 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
-    fun deleteConversation(id: String) {
-        val client = container.client.value ?: return
+    internal fun deleteConversation(id: String, scope: ChatSharedRoutingScope<PaRuXHttpClient.AuthenticatedClient>) {
+        val client = currentPairedRoutingClient() ?: return
+        if (!scope.isCurrent()) return
         if (!beginHistoryMutation()) return
-        fun canApply() = container.client.value === client && !_state.value.incognito
+        fun canApply() = scope.isCurrent()
         viewModelScope.launch {
             try {
                 historyPersistence.afterPendingWrites {
@@ -521,14 +527,15 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         return match.id to if (end < text.length) text.substring(end).trimStart() else ""
     }
 
-    fun openConversation(id: String) {
+    internal fun openConversation(id: String, scope: ChatSharedRoutingScope<PaRuXHttpClient.AuthenticatedClient>) {
+        if (!scope.isCurrent()) return
         if (_state.value.mediaSubmitting || _state.value.isStreaming || _state.value.incognito) return
-        val client = container.client.value ?: return
+        val client = currentPairedRoutingClient() ?: return
         if (_state.value.voiceModeEnabled) stopVoiceMode()
         historyOpenJob?.cancel()
         mediaHistoryJob?.cancel()
         val previous = _state.value.current
-        fun canApply() = container.client.value === client && !_state.value.incognito &&
+        fun canApply() = scope.isCurrent() &&
             !_state.value.isStreaming && _state.value.current === previous
         historyOpenJob = viewModelScope.launch {
             try {
@@ -543,7 +550,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                     _state.value = _state.value.copy(current = opened, mediaError = null)
                     restoreMediaHistory(id, client) {
                         val state = _state.value
-                        container.client.value === client && !state.incognito && state.current === opened &&
+                        scope.isCurrent() && state.current === opened &&
                             !state.mediaSubmitting && state.mediaReceipt === priorReceipt
                     }
                 }
