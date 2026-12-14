@@ -18,8 +18,14 @@ namespace PaRuX.Views
         private readonly StackPanel _resultActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Visibility = Visibility.Collapsed };
         private readonly MediaPlayerElement _resultAudio = new MediaPlayerElement
         {
-            AreTransportControlsEnabled = true, Height = 110, HorizontalAlignment = HorizontalAlignment.Stretch, MaxWidth = 720, Visibility = Visibility.Collapsed
+            AreTransportControlsEnabled = true, AutoPlay = false, Height = 110, HorizontalAlignment = HorizontalAlignment.Stretch, MaxWidth = 720, Visibility = Visibility.Collapsed
         };
+        private readonly Button _resultAudioPreviewButton = new Button
+        {
+            Content = T("Preview audio", "Anteprima audio"), Visibility = Visibility.Collapsed
+        };
+        private long _resultAudioVisit;
+        private Windows.Media.Core.MediaSource? _ownedResultAudioSource;
         private readonly MediaPlayerElement _resultVideo = new MediaPlayerElement
         {
             AreTransportControlsEnabled = true,
@@ -76,6 +82,10 @@ namespace PaRuX.Views
             AutomationProperties.SetAutomationId(_resultAudio, "Create_Result_Audio");
             AutomationProperties.SetName(_resultAudio, T("Generated audio player", "Lettore audio del risultato generato"));
             panel.Children.Add(_resultAudio);
+            AutomationProperties.SetAutomationId(_resultAudioPreviewButton, "Create_Result_PreviewAudio_Button");
+            AutomationProperties.SetName(_resultAudioPreviewButton, T("Preview generated audio locally", "Ascolta l’anteprima locale dell’audio generato"));
+            _resultAudioPreviewButton.Click += (_, _) => OpenInlineAudioPreview();
+            panel.Children.Add(_resultAudioPreviewButton);
             AutomationProperties.SetAutomationId(_resultVideo, "Create_Result_VideoPreview");
             AutomationProperties.SetName(_resultVideo, T("Generated local video preview", "Anteprima locale del video generato"));
             panel.Children.Add(_resultVideo);
@@ -157,19 +167,13 @@ namespace PaRuX.Views
 
         private void ShowResult(string path)
         {
+            ReleaseInlineAudioPreview();
             ReleaseInlineVideoPreview();
             _resultPath = path;
             _resultActions.Visibility = Visibility.Visible;
             _resultVideoPreviewButton.Visibility = IsVideoFile(path)
                 ? Visibility.Visible : Visibility.Collapsed;
-            bool audio = IsAudioFile(path) && File.Exists(path);
-            _resultAudio.Visibility = audio ? Visibility.Visible : Visibility.Collapsed;
-            if (audio)
-            {
-                try { _resultAudio.Source = Windows.Media.Core.MediaSource.CreateFromUri(new Uri(path)); }
-                catch (Exception ex) when (ex is UriFormatException or IOException) { _resultAudio.Visibility = Visibility.Collapsed; }
-            }
-            else _resultAudio.Source = null;
+            _resultAudioPreviewButton.Visibility = IsAudioFile(path) ? Visibility.Visible : Visibility.Collapsed;
             foreach (Button b in _imageOnlyResultButtons) b.Visibility = IsImageFile(path) ? Visibility.Visible : Visibility.Collapsed;
             _useResultAsVideoStart.Visibility = VideoStartImageUpload.IsSupportedGeneratedFileName(path)
                 ? Visibility.Visible : Visibility.Collapsed;
@@ -192,6 +196,98 @@ namespace PaRuX.Views
                 _resultImage.Visibility = Visibility.Collapsed;
                 _status.Text = T("Generated image preview is unavailable; the original output was not changed.", "L'anteprima dell'immagine generata non è disponibile; l'output originale non è stato modificato.");
             }
+        }
+
+        private void OpenInlineAudioPreview()
+        {
+            if (!_createLoaded || Visibility != Visibility.Visible || _resultAudioPreviewButton.Visibility != Visibility.Visible
+                || GamingManager.Current.IsActive || LocalAiController.Current.IsGameActive()
+                || _resultPath is not { } path || !IsAudioFile(path)) return;
+            ReleaseInlineAudioPreview();
+            long visit = _resultAudioVisit;
+            bool IsCurrent() => visit == _resultAudioVisit && _createLoaded && Visibility == Visibility.Visible
+                && _resultAudioPreviewButton.Visibility == Visibility.Visible
+                && !GamingManager.Current.IsActive && !LocalAiController.Current.IsGameActive()
+                && string.Equals(path, _resultPath, StringComparison.Ordinal);
+
+            if (!IsCurrent()) return;
+            Windows.Media.Core.MediaSource? attemptedSource = null;
+            try
+            {
+                if (!TryAdmitLocalAudioResult(path, out Uri? uri))
+                {
+                    if (IsCurrent())
+                        _status.Text = T("This audio output is missing, empty or not a supported local file.",
+                            "Questo audio manca, è vuoto o non è un file locale supportato.");
+                    return;
+                }
+                if (!IsCurrent()) return;
+                var source = Windows.Media.Core.MediaSource.CreateFromUri(uri!);
+                if (!IsCurrent()) { source.Dispose(); return; }
+                attemptedSource = _ownedResultAudioSource = source;
+                _resultAudio.Source = source;
+                if (!IsCurrent()) { RetireAttempt(); return; }
+                _resultAudio.Visibility = Visibility.Visible;
+                if (!IsCurrent()) { RetireAttempt(); return; }
+                _status.Text = T("Local audio preview is ready. Press Play to listen; the original output is unchanged.",
+                    "L’anteprima audio locale è pronta. Premi Riproduci per ascoltarla; il file originale non cambia.");
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or FormatException
+                or InvalidOperationException or NotSupportedException or System.Runtime.InteropServices.COMException)
+            {
+                if (IsCurrent())
+                    _status.Text = T("The generated audio could not be opened for preview.", "Impossibile aprire l’anteprima dell’audio generato.");
+                RetireAttempt();
+            }
+
+            void RetireAttempt()
+            {
+                if (attemptedSource is not null && ReferenceEquals(attemptedSource, _ownedResultAudioSource))
+                    ReleaseInlineAudioPreview();
+            }
+        }
+
+        private static bool TryAdmitLocalAudioResult(string path, out Uri? uri)
+        {
+            uri = null;
+            if (!Path.IsPathFullyQualified(path) || !IsAudioFile(path) || !Uri.TryCreate(path, UriKind.Absolute, out var fileUri)
+                || !fileUri.IsFile || fileUri.IsUnc)
+                return false;
+            string full = Path.GetFullPath(path);
+            string? drive = Path.GetPathRoot(full);
+            if (drive is not { Length: 3 } || !char.IsAsciiLetter(drive[0]) || drive[1] != ':' || drive[2] != '\\'
+                || new DriveInfo(drive).DriveType is not (DriveType.Fixed or DriveType.Removable or DriveType.Ram))
+                return false;
+            // Check ancestors before child paths and reject metadata requiring hydration.
+            // These are preflight observations, not a held file lease.
+            string? parent = Path.GetDirectoryName(full);
+            if (parent is null || CorporatePackagePathObservation.InspectDirectoryChain(parent) != DirectoryObservation.Ordinary)
+                return false;
+            if ((File.GetAttributes(full) & (FileAttributes.Directory | CorporatePackagePathObservation.UnavailableLocalPath)) != 0
+                || new FileInfo(full).Length <= 0)
+                return false;
+            uri = new Uri(full);
+            return true;
+        }
+
+        private void ReleaseInlineAudioPreview()
+        {
+            long retiringVisit = ++_resultAudioVisit;
+            var source = _ownedResultAudioSource;
+            _ownedResultAudioSource = null;
+            try { _resultAudio.MediaPlayer?.Pause(); }
+            catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
+            { Log.Write("Create audio pause: " + ex.GetType().Name); }
+            if (_resultAudioVisit == retiringVisit)
+            {
+                try { _resultAudio.Source = null; }
+                catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
+                { Log.Write("Create audio release: " + ex.GetType().Name); }
+            }
+            try { source?.Dispose(); }
+            catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
+            { Log.Write("Create audio dispose: " + ex.GetType().Name); }
+            if (_resultAudioVisit == retiringVisit) _resultAudio.Visibility = Visibility.Collapsed;
         }
 
         private void OpenInlineVideoPreview()
@@ -254,7 +350,11 @@ namespace PaRuX.Views
         {
             if (!GamingManager.Current.IsActive && !LocalAiController.Current.IsGameActive())
                 return;
+            bool hadAudio = _resultAudio.Visibility == Visibility.Visible;
+            ReleaseInlineAudioPreview();
             ReleaseInlineVideoPreview();
+            if (hadAudio)
+                _status.Text = T("Gaming started: the audio preview was stopped.", "Gaming avviato: l’anteprima audio è stata fermata.");
             if (_resultPath != null && IsVideoFile(_resultPath))
                 _status.Text = T("Gaming started: the video preview was stopped to leave the GPU free.", "Gaming avviato: l'anteprima del video è stata fermata per lasciare libera la GPU.");
         }

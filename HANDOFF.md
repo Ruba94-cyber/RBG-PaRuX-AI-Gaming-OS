@@ -1,3 +1,8 @@
+## 2026-12-14 - Open inline Create audio preview only on explicit request
+
+- BIC-13: generated audio no longer attaches a player source automatically. Explicit preview first observes a materialized ordinary local path and exact current result. Leaving Create, result replacement or Gaming retires only that owned audio source. Opening the file or folder remains separate and unchecked streams are not activated.
+- Actual extracted lifecycle and audio handlers with inert ports: 15 passed versus one of 15, plus 16 exact metadata/admission checks and one wiring check. No real file, WinUI decoder/playback or network was exercised.
+
 ## 2026-12-14 - Bind Console return policy to the accepted Playnite handoff
 
 - Gaming: Core reports whether an accepted existing Playnite process belongs to PaRuX. Console uses that exact dispatch evidence for its return watcher. An external process or a legacy reply with unknown ownership can be observed for cleanup, never to force PaRuX into the foreground. New admitted launches retain their existing policy.

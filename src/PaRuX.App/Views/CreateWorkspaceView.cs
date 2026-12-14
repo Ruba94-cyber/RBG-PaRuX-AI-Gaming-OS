@@ -125,6 +125,7 @@ namespace PaRuX.Views
                 ++_videoInputVisit;
                 ObserveModelInventory();
                 GamingManager.Current.StateChanged -= OnCreateGamingStateChanged;
+                ReleaseInlineAudioPreview();
                 ReleaseInlineVideoPreview();
                 _operations.CancelActive();
                 foreach (MediaSetupCard card in _setupCards) card.StopPolling();
@@ -149,6 +150,7 @@ namespace PaRuX.Views
             {
                 ++_videoStartPickerRequest;
                 ++_videoInputVisit;
+                ReleaseInlineAudioPreview();
             }
             ObserveModelInventory();
         }
