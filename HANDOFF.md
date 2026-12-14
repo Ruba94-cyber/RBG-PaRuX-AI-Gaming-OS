@@ -1,3 +1,8 @@
+## 2026-12-14 - Confirm storyboard restore only after saving the exact undo event
+
+- The existing normal Chat restore command uses the scoped checkpoint already used for removal. It binds the exact pending undo and scene revision and restores that scene at its original position without changing prior media or narration. A same-layout replacement undo is not equivalent. SQLite refusal rolls back the staged event and success row, leaving the original undo retryable.
+- Actual compiled routing/checkpoint and production HistoryStore with temporary SQLite and inert sync: 10 restore cases passed versus three before the change, plus nine removal cases and 334 linked parser/policy/wiring checks. Native WinUI, media rendering and live sync were not exercised.
+
 ## 2026-12-14 - Limit Playnite hot-plug evidence to one live observation window
 
 - The selected-TV hot-plug gate now shares the existing eight-second watcher budget and timestamps its pending evidence on a monotonic clock. Expired or regressed observations cannot confirm an appearance or pair old absences. A successful intermediate read does not renew the original appearance; observed stable identities and ordinary event coalescing are retained.

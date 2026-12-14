@@ -818,8 +818,14 @@ namespace PaRuX.Services
                 return;
             }
 
+            if (board is not null && command.Operation == "restore")
+            {
+                CommitStoryboardSceneRestore(boardOwner, boardVisit, board);
+                return;
+            }
+
             // These existing storyboard mutations also respect the saved-render admission.
-            if (board is not null && command.Operation is ("new" or "scene" or "restore" or "move" or "image" or "video"))
+            if (board is not null && command.Operation is ("new" or "scene" or "move" or "image" or "video"))
             {
                 var (pin, digest) = ChatCharacterReferencePolicy.ChooseEditSource(Conversation, null, CharacterImageLimit);
                 var admission = ChatCharacterReferencePolicy.AdmitIdleStoryboardChange(Conversation, board, pin, digest,
@@ -1247,34 +1253,6 @@ namespace PaRuX.Services
                         "Scena riportata nella posizione precedente. I suoi media non cambiano.")
                     : T("Both scenes returned to their previous positions. Their media is unchanged.",
                         "Entrambe le scene tornano alle posizioni precedenti. I loro media non cambiano."));
-                return;
-            }
-            if (command.Operation == "restore")
-            {
-                if (ChatCharacterReferencePolicy.HasActiveStoryJobs(Conversation))
-                {
-                    RecordStoryNotice(T("Wait for the current storyboard job to finish before restoring a scene.",
-                        "Attendi la fine del lavoro sullo storyboard prima di ripristinare una scena."), error: true);
-                    return;
-                }
-                if (board.UndoRemoval is not { } entry || !Guid.TryParseExact(board.ScopeId, "N", out _))
-                {
-                    RecordStoryNotice(T("There is no scene removal to undo on this storyboard.",
-                        "Non c’è una rimozione da annullare in questo storyboard."), error: true);
-                    return;
-                }
-                AddCharacterMessage("user", ChatCharacterReferencePolicy.StoryRestore,
-                    T("Restore the last removed storyboard scene", "Ripristina l’ultima scena rimossa dallo storyboard"),
-                    storySceneId: entry.Scene.Id, storyScopeId: board.ScopeId, storyRemovalId: entry.RemovalId);
-                var restored = ChatCharacterReferencePolicy.ReadStoryboard(Conversation);
-                if (restored == null || restored.ScopeId != board.ScopeId || restored.Scenes.Count != board.Scenes.Count + 1
-                    || restored.Scenes[entry.Index] != entry.Scene)
-                {
-                    RecordStoryNotice(T("The scene could not be restored safely.", "Non è stato possibile ripristinare la scena in sicurezza."), error: true);
-                    return;
-                }
-                RecordStoryNotice(T("Scene restored to its original position. Its previous media is unchanged.",
-                    "Scena ripristinata nella posizione originale. I suoi media non sono cambiati."));
                 return;
             }
             if (command.Operation is "edit-still" or "edit-motion" or "motion-copy" or "still-copy")
