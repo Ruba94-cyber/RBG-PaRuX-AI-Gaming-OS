@@ -15,25 +15,37 @@ namespace PaRuX.Services;
 /// <summary>One native geometry-only control for local GLB inspection in Chat and Settings.</summary>
 internal static class LocalGlbPreviewPanel
 {
+    internal readonly record struct Camera(double Yaw, double Pitch, double Zoom, int Direction, Vector2 Pan)
+    {
+        internal static Camera Default => new(35, 55, 1, 0, default);
+    }
+
+    internal sealed record PreviewControl(StackPanel Panel, Func<Camera> ReadCamera, Action<Camera> ApplyCamera);
+
     internal static StackPanel Create(PrintableStlViewport scene, Func<string, string, string> translate,
-        string automationPrefix, PrintableStlViewport? comparisonOriginal = null)
+        string automationPrefix) => CreateInteractive(scene, translate, automationPrefix).Panel;
+
+    internal static PreviewControl CreateInteractive(PrintableStlViewport scene, Func<string, string, string> translate,
+        string automationPrefix, PrintableStlViewport? comparisonOriginal = null, Camera? initialCamera = null)
     {
         const int width = 420, height = 288;
+        Camera start = initialCamera ?? Camera.Default;
         var bitmap = new WriteableBitmap(width, height);
         var frame = new byte[width * height * 4];
         var image = new Image { Width = width, Height = height, Source = bitmap, Stretch = Stretch.Fill };
         AutomationProperties.SetAutomationId(image, automationPrefix + "_Viewport");
         AutomationProperties.SetName(image, translate("Interactive GLB wireframe", "Anteprima GLB interattiva a reticolo"));
         var viewport = new Viewbox { MaxWidth = width, MaxHeight = height, Stretch = Stretch.Uniform, Child = image };
-        var yaw = Control("_Rotation", "Rotation", "Rotazione", -180, 180, 35, 1);
-        var pitch = Control("_Tilt", "Tilt", "Inclinazione", -89, 89, 55, 1);
-        var zoom = Control("_Zoom", "Zoom", "Zoom", 0.65, 2.5, 1, 0.05);
+        var yaw = Control("_Rotation", "Rotation", "Rotazione", -180, 180, start.Yaw, 1);
+        var pitch = Control("_Tilt", "Tilt", "Inclinazione", -89, 89, start.Pitch, 1);
+        var zoom = Control("_Zoom", "Zoom", "Zoom", 0.65, 2.5, start.Zoom, 0.05);
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         var view = new ComboBox { Header = translate("View direction", "Direzione di vista") };
         foreach (string label in new[] { translate("Free orbit", "Orbita libera"), translate("Top view", "Vista dall’alto"),
             translate("Front view", "Vista frontale"), translate("Side view", "Vista laterale") })
             view.Items.Add(label);
-        view.SelectedIndex = 0;
+        view.SelectedIndex = start.Direction;
+        yaw.IsEnabled = pitch.IsEnabled = start.Direction == 0;
         AutomationProperties.SetAutomationId(view, automationPrefix + "_ViewDirection");
         AutomationProperties.SetHelpText(view, translate(
             "Top looks down the GLB Y axis, front faces the X/Y plane, and side faces the Z/Y plane. Choose Free orbit to rotate by dragging.",
@@ -48,6 +60,11 @@ internal static class LocalGlbPreviewPanel
         result.Children.Add(viewport);
         result.Children.Add(buttons);
         result.Children.Add(view);
+        bool pending = false, applyingCamera = false;
+        uint? pointer = null;
+        Point previous = default;
+        Vector2 pan = start.Pan;
+        bool movingPointer = false;
         bool showOriginal = false;
         bool keepModelPositions = false;
         if (comparisonOriginal != null)
@@ -85,11 +102,6 @@ internal static class LocalGlbPreviewPanel
                     : string.Empty),
             TextWrapping = TextWrapping.Wrap
         });
-        bool pending = false;
-        uint? pointer = null;
-        Point previous = default;
-        Vector2 pan = default;
-        bool movingPointer = false;
         yaw.ValueChanged += (_, _) => Invalidate();
         pitch.ValueChanged += (_, _) => Invalidate();
         zoom.ValueChanged += (_, _) => Invalidate();
@@ -101,7 +113,7 @@ internal static class LocalGlbPreviewPanel
             yaw.IsEnabled = pitch.IsEnabled = view.SelectedIndex == 0;
             Invalidate();
         };
-        reset.Click += (_, _) => { view.SelectedIndex = 0; yaw.Value = 35; pitch.Value = 55; zoom.Value = 1; pan = default; Invalidate(); };
+        reset.Click += (_, _) => ApplyCamera(Camera.Default);
         move.PreviewKeyDown += (_, e) =>
         {
             if (move.IsChecked != true || !LocalMeshPanKeys.TryDelta(e.Key, out Vector2 delta)) return;
@@ -146,7 +158,27 @@ internal static class LocalGlbPreviewPanel
             e.Handled = true;
         };
         Draw();
-        return result;
+        return new(result, () => new(yaw.Value, pitch.Value, zoom.Value, view.SelectedIndex, pan), ApplyCamera);
+
+        void ApplyCamera(Camera camera)
+        {
+            uint? oldPointer = pointer;
+            pointer = null;
+            if (oldPointer.HasValue) image.ReleasePointerCaptures();
+            applyingCamera = true;
+            try
+            {
+                view.SelectedIndex = camera.Direction;
+                yaw.Value = camera.Yaw;
+                pitch.Value = camera.Pitch;
+                zoom.Value = camera.Zoom;
+                pan = camera.Pan;
+            }
+            finally { applyingCamera = false; }
+            // The original panel may still be detached while its camera is
+            // restored. Render immediately instead of dropping that draw.
+            Draw();
+        }
 
         Slider Control(string id, string en, string it, double min, double max, double value, double step)
         {
@@ -164,7 +196,7 @@ internal static class LocalGlbPreviewPanel
 
         void Invalidate()
         {
-            if (pending) return;
+            if (pending || applyingCamera) return;
             pending = result.DispatcherQueue.TryEnqueue(() => { pending = false; if (result.IsLoaded) Draw(); });
         }
 

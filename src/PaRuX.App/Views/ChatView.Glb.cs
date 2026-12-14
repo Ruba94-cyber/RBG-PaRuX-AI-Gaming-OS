@@ -110,7 +110,9 @@ public sealed partial class ChatView
         if (!StillHere()) return;
 
         var viewportHolder = new StackPanel();
-        var originalPanel = LocalGlbPreviewPanel.Create(original, T, "Chat_GLB_Local");
+        var originalPreview = LocalGlbPreviewPanel.CreateInteractive(original, T, "Chat_GLB_Local");
+        var originalPanel = originalPreview.Panel;
+        var activePreview = originalPreview;
         viewportHolder.Children.Add(originalPanel);
         var content = new StackPanel { Spacing = 8 };
         content.Children.Add(viewportHolder);
@@ -305,8 +307,13 @@ public sealed partial class ChatView
                         Invalidate();
                         return;
                     }
+                    // Use the view the user has now, even if they moved it
+                    // while the independent model transform was being checked.
+                    var nextPreview = LocalGlbPreviewPanel.CreateInteractive(scene, T, "Chat_GLB_Local",
+                        comparisonOriginal: original, initialCamera: activePreview.ReadCamera());
                     viewportHolder.Children.Clear();
-                    viewportHolder.Children.Add(LocalGlbPreviewPanel.Create(scene, T, "Chat_GLB_Local", comparisonOriginal: original));
+                    viewportHolder.Children.Add(nextPreview.Panel);
+                    activePreview = nextPreview;
                     revised = newBytes;
                     matchesReview = InputsStillMatch;
                     dialog.IsPrimaryButtonEnabled = true;
@@ -508,8 +515,10 @@ public sealed partial class ChatView
                 reviewVersion++;
                 if (revised != null)
                 {
+                    originalPreview.ApplyCamera(activePreview.ReadCamera());
                     viewportHolder.Children.Clear();
                     viewportHolder.Children.Add(originalPanel);
+                    activePreview = originalPreview;
                 }
                 revised = null;
                 matchesReview = null;

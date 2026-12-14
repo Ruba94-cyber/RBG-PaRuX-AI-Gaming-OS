@@ -1,3 +1,8 @@
+## 2026-12-14 - Preserve the GLB camera while reviewing model edits
+
+- A reviewed GLB transform now retains the active view direction, orbit, zoom and pan across preview replacement. Invalidating the review restores the original using the latest camera, but still clears the old save approval. Reset View remains independent of model settings and does not alter bytes. Callback captures are initialized before registration.
+- Compiled actual panel and dialog control bodies linked to the viewport renderer and synthetic GLB data with inert UI ports: 62 passed. The raw earlier panel failed definite assignment in the same harness; after moving only those local declarations for a behavioral comparison, 57 of 62 passed. Native window, pointer, WinUI and TestHost remain NOT RUN.
+
 ## 2026-12-14 - Reject Corporate wrapper claims for unrepresentable JSON metadata
 
 - The offline collector no longer credits a purported Corporate wrapper receipt when the exact summary contains an empty JSON property name or ASCII case-conflicting sibling fields that the producer reader refuses. This does not change the separately evaluated bare historical receipt, independent MSI lanes, or supported additive metadata.

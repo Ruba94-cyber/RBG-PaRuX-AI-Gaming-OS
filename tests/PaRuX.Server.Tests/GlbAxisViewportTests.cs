@@ -79,7 +79,13 @@ public sealed class GlbAxisViewportTests
         Assert.Contains("scene.RenderAxisInto(direction", view);
         Assert.Contains("comparisonOriginal.RenderComparisonInto(scene, frame, width, height, cameraYaw, cameraPitch, cameraZoom, pan, keepModelPositions, axis)", view);
         Assert.Contains("scene.RenderComparisonInto(comparisonOriginal, frame, width, height, cameraYaw, cameraPitch, cameraZoom, pan, keepModelPositions, axis)", view);
-        Assert.Contains("view.SelectedIndex = 0; yaw.Value = 35; pitch.Value = 55;", view);
+        Assert.Contains("reset.Click += (_, _) => ApplyCamera(Camera.Default);", view);
+        Assert.Contains("static Camera Default => new(35, 55, 1, 0, default);", view);
+        Assert.Contains("view.SelectedIndex = camera.Direction;", view);
+        Assert.Contains("yaw.Value = camera.Yaw;", view);
+        Assert.Contains("pitch.Value = camera.Pitch;", view);
+        Assert.Contains("zoom.Value = camera.Zoom;", view);
+        Assert.Contains("pan = camera.Pan;", view);
         Assert.DoesNotContain("File.Write", view);
     }
 
