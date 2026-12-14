@@ -106,8 +106,14 @@ public sealed class MediaExecutionCoordinator
 
     private void RaiseMediaLeaseChanged(string owner, bool acquired, long transition)
     {
-        try { MediaLeaseChanged?.Invoke(owner, acquired, transition); }
-        catch (Exception) { /* an observer must never break GPU arbitration */ }
+        if (MediaLeaseChanged is not { } observers) return;
+        // A failed observation cannot suppress the same transition for the
+        // independent idle-release and generation-activity observers.
+        foreach (var observe in Delegate.EnumerateInvocationList(observers))
+        {
+            try { observe(owner, acquired, transition); }
+            catch (Exception) { /* an observer must never break GPU arbitration */ }
+        }
     }
 
     public async ValueTask<Lease> AcquireAsync(string owner, CancellationToken cancellationToken)

@@ -140,6 +140,45 @@ public sealed class MediaIdleReleaseServiceTests
         await rig.Service.WhenIdleForTests();
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Faulty_observer_cannot_suppress_an_idle_transition_or_later_observers(bool throwOnAcquire)
+    {
+        var rig = new Rig { AssistantResult = true };
+        var transitions = new List<(string Owner, bool Acquired, long Sequence)>();
+        rig.Coordinator.MediaLeaseChanged -= rig.Service.OnLeaseChanged;
+        rig.Coordinator.MediaLeaseChanged += (_, acquired, _) =>
+        {
+            if (acquired == throwOnAcquire) throw new InvalidOperationException("Failed observation.");
+        };
+        rig.Coordinator.MediaLeaseChanged += rig.Service.OnLeaseChanged;
+        rig.Coordinator.MediaLeaseChanged += (owner, acquired, sequence) => transitions.Add((owner, acquired, sequence));
+
+        using var lease = await rig.Coordinator.AcquireAsync("media:image", CancellationToken.None);
+        var busy = rig.Service.Snapshot();
+        lease.Dispose();
+        try
+        {
+            Assert.Equal("busy", busy.State);
+            Assert.Equal("armed", rig.Service.Snapshot().State);
+            Assert.Collection(transitions,
+                start => Assert.Equal(("media:image", true, busy.Cycle!.Value), start),
+                end => Assert.Equal(("media:image", false, busy.Cycle!.Value + 1), end));
+            (await rig.WaitForDelayAsync(0)).SetResult();
+            await rig.Service.WhenIdleForTests();
+            var released = rig.Service.Snapshot();
+            Assert.Equal("released", released.State);
+            Assert.Equal(busy.Cycle, released.Cycle);
+            Assert.True(released.ImageCycle);
+        }
+        finally
+        {
+            rig.Service.CancelPending();
+            await rig.Service.WhenIdleForTests();
+        }
+    }
+
     [Fact]
     public async Task Exact_image_evidence_flows_to_the_terminal_receipt()
     {

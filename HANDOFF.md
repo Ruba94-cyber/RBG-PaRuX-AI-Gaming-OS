@@ -1,3 +1,8 @@
+## 2026-12-14 - Isolate media lease observers from one another
+
+- Deliver the same ordered media lease notification to every observer even when one observer fails. A rejected acquire or release notification in a predecessor cannot leave the idle tracker blind to the image cycle or suppress a later activity observer. GPU lease acquisition, queue priority, and eviction admission are unchanged.
+- Linux: 67/67 exact source-linked coordinator and idle cleanup cases versus 65/67 on the parent. The two added regressions exercise faults on acquisition and release with inert cleanup ports. Native Windows, real assistant/ComfyUI processes and GPU memory recovery remain NOT RUN.
+
 ## 2026-12-14 - Do not certify late Playnite hot-plug placement
 
 - The passive hot-plug watcher bounds each observation from topology read to window read and bases the dwell on its completion. A sample taking more than one second clears prior dwell; a window observation finishing at or after the configured cutoff cannot pass. No app is launched and no display or foreground state is changed by the observer.
