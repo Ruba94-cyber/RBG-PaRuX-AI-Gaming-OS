@@ -7,9 +7,12 @@ import android.content.Context
 import android.os.Build
 import android.provider.MediaStore
 import android.widget.Toast
+import androidx.compose.foundation.gestures.rememberTransformableState
+import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -28,19 +31,26 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.FileProvider
@@ -158,24 +168,90 @@ private fun MediaTile(job: MediaJobStatus, transport: OwnedMediaTransport, onCli
 }
 
 @Composable
-private fun AuthenticatedAsyncImage(url: String, okHttp: okhttp3.OkHttpClient) {
+private fun AuthenticatedAsyncImage(
+    url: String,
+    okHttp: okhttp3.OkHttpClient,
+    contentScale: ContentScale = ContentScale.Crop,
+    modifier: Modifier = Modifier,
+    onImageSize: (Size) -> Unit = {},
+    description: String? = null,
+) {
     val context = LocalContext.current
     val imageLoader = remember(okHttp) {
         coil.ImageLoader.Builder(context)
             .okHttpClient { okHttp }
             .build()
     }
-    AsyncImage(
-        model = ImageRequest.Builder(context).data(url).crossfade(true)
+    val request = remember(context, url) {
+        ImageRequest.Builder(context).data(url).crossfade(true)
             // A new pairing can reuse the same URL; never use a prior owner's cache entry.
             .diskCachePolicy(CachePolicy.DISABLED)
             .memoryCachePolicy(CachePolicy.DISABLED)
-            .build(),
+            .build()
+    }
+    AsyncImage(
+        model = request,
         imageLoader = imageLoader,
-        contentDescription = null,
-        contentScale = ContentScale.Crop,
-        modifier = Modifier.fillMaxSize()
+        contentDescription = description,
+        contentScale = contentScale,
+        onSuccess = { onImageSize(it.painter.intrinsicSize) },
+        modifier = modifier.fillMaxSize()
     )
+}
+
+@Composable
+private fun GalleryImageReview(url: String, transport: OwnedMediaTransport) {
+    var pose by remember { mutableStateOf(GalleryImageViewport()) }
+    var viewport by remember { mutableStateOf(IntSize.Zero) }
+    var imageSize by remember { mutableStateOf(Size.Zero) }
+    fun adjust(zoom: Float, x: Float = 0f, y: Float = 0f) {
+        if (!transport.stillCurrent()) return
+        pose = pose.transform(viewport.width, viewport.height, imageSize.width, imageSize.height, zoom, x, y)
+    }
+    val ready = imageSize.width > 0f && imageSize.height > 0f &&
+        imageSize.width.isFinite() && imageSize.height.isFinite()
+    val gestures = rememberTransformableState { zoom, pan, _ -> adjust(zoom, pan.x, pan.y) }
+
+    Column(Modifier.fillMaxSize()) {
+        Box(
+            Modifier.fillMaxSize().weight(1f).clipToBounds()
+                .onSizeChanged {
+                    if (viewport != it) {
+                        viewport = it
+                        pose = GalleryImageViewport()
+                    }
+                }
+                .transformable(gestures, enabled = ready)
+        ) {
+            AuthenticatedAsyncImage(
+                url, transport.http, ContentScale.Fit,
+                modifier = Modifier.graphicsLayer {
+                    scaleX = pose.scale
+                    scaleY = pose.scale
+                    translationX = pose.x
+                    translationY = pose.y
+                },
+                onImageSize = {
+                    if (transport.stillCurrent() && imageSize != it) {
+                        imageSize = it
+                        pose = GalleryImageViewport()
+                    }
+                },
+                description = stringResource(R.string.media_selected_image)
+            )
+        }
+        if (ready) {
+            Row(Modifier.align(Alignment.CenterHorizontally)) {
+                TextButton(onClick = { adjust(2f) }, enabled = pose.scale < 4f) {
+                    Text(stringResource(R.string.media_zoom_image))
+                }
+                TextButton(
+                    onClick = { if (transport.stillCurrent()) pose = GalleryImageViewport() },
+                    enabled = pose.scale > 1f
+                ) { Text(stringResource(R.string.media_fit_image)) }
+            }
+        }
+    }
 }
 
 @Composable
@@ -186,29 +262,39 @@ private fun MediaViewerDialog(job: MediaJobStatus, transport: OwnedMediaTranspor
     val scope = rememberCoroutineScope()
 
     androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
-        Box(Modifier.fillMaxSize()) {
-            val format = GalleryMediaFormat.fromType(job.asset?.mediaType)
-            val message = job.availability().message ?: R.string.media_preview_unsupported.takeIf { format == null }
-            when {
-                message != null -> Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                    Text(stringResource(message))
+        val format = GalleryMediaFormat.fromType(job.asset?.mediaType)
+        val message = job.availability().message ?: R.string.media_preview_unsupported.takeIf { format == null }
+        val save: (() -> Unit)? = if (message == null) ({ scope.launch { saveToGallery(context, job, transport) }; Unit }) else null
+        val share: (() -> Unit)? = if (message == null) ({ scope.launch { shareMedia(context, job, transport) }; Unit }) else null
+        if (message == null && format?.isVideo == false) {
+            Column(Modifier.fillMaxSize()) {
+                Row(Modifier.align(Alignment.End).padding(8.dp)) { MediaViewerActions(onDismiss, save, share) }
+                Box(Modifier.weight(1f).fillMaxSize()) {
+                    key(transport, job.id, format.mime) { GalleryImageReview(mediaUrl, transport) }
                 }
-                format?.isVideo == true -> VideoPlayer(url = mediaUrl, mediaType = format.mime, okHttp = okHttp)
-                else -> AuthenticatedAsyncImage(url = mediaUrl, okHttp = okHttp)
             }
-
-            Column(Modifier.align(Alignment.TopEnd).padding(8.dp)) {
-                IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, contentDescription = stringResource(R.string.common_close)) }
-                if (message == null) {
-                    IconButton(onClick = { scope.launch { saveToGallery(context, job, transport) } }) {
-                        Icon(Icons.Default.Download, contentDescription = stringResource(R.string.common_save))
+        } else {
+            Box(Modifier.fillMaxSize()) {
+                if (message != null)
+                    Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                        Text(stringResource(message))
                     }
-                    IconButton(onClick = { scope.launch { shareMedia(context, job, transport) } }) {
-                        Icon(Icons.Default.Share, contentDescription = stringResource(R.string.common_share))
-                    }
-                }
+                else if (format?.isVideo == true)
+                    VideoPlayer(url = mediaUrl, mediaType = format.mime, okHttp = okHttp)
+                Column(Modifier.align(Alignment.TopEnd).padding(8.dp)) { MediaViewerActions(onDismiss, save, share) }
             }
         }
+    }
+}
+
+@Composable
+private fun MediaViewerActions(onDismiss: () -> Unit, save: (() -> Unit)?, share: (() -> Unit)?) {
+    IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, contentDescription = stringResource(R.string.common_close)) }
+    if (save != null) {
+        IconButton(onClick = save) { Icon(Icons.Default.Download, contentDescription = stringResource(R.string.common_save)) }
+    }
+    if (share != null) {
+        IconButton(onClick = share) { Icon(Icons.Default.Share, contentDescription = stringResource(R.string.common_share)) }
     }
 }
 

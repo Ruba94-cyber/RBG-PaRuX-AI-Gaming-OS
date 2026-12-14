@@ -1,3 +1,8 @@
+## 2026-12-14 - Show the entire image in the Android Gallery viewer
+
+- Android Gallery: opening an image fits its whole frame instead of reusing the tile crop. The existing authenticated image can be zoomed up to four times, panned within bounds and reset to Fit without changing the source or request. Tiles, videos, Save and Share permissions are unchanged.
+- Nine Kotlin viewport/format tests and nine local UI wiring checks passed; the exact baseline passed four of nine comparable wiring checks. The extracted Compose view compiled with inert media and transport ports. No physical phone, actual image request, video or network process.
+
 ## 2026-12-14 - Exclude deferred cloud assets from Corporate offline readiness
 
 - Corporate readiness: the shared package metadata gate now treats recall-on-open and recall-on-data-access as unavailable even without an Offline flag. CPU selection, starter model and retrieval checks cannot treat deferred assets as ready; independent local lanes remain unaffected. The Corporate picker keeps its existing equivalent gate.
