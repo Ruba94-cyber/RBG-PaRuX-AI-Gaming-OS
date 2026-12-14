@@ -85,19 +85,42 @@ internal sealed class CandidateEvidenceStore
                 || new FileInfo(_path).Length > MaximumDocumentBytes)
                 throw new InvalidDataException("The Candidate evidence ledger is unsafe or oversized.");
             string json = File.ReadAllText(_path);
-            using JsonDocument document = JsonDocument.Parse(json);
+            using JsonDocument document = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = JsonOptions.MaxDepth });
             if (document.RootElement.ValueKind != JsonValueKind.Object
                 || !document.RootElement.TryGetProperty("schemaVersion", out _)
                 || !document.RootElement.TryGetProperty("quality", out _)
                 || !document.RootElement.TryGetProperty("performance", out _))
                 throw new InvalidDataException("The Candidate evidence ledger lacks required fields.");
-            CandidateEvidenceLedger? ledger = JsonSerializer.Deserialize<CandidateEvidenceLedger>(json, JsonOptions);
+            RejectAmbiguousProperties(document.RootElement);
+            CandidateEvidenceLedger? ledger = document.RootElement.Deserialize<CandidateEvidenceLedger>(JsonOptions);
             Validate(ledger);
             return ledger!;
         }
         catch (Exception ex) when (ex is JsonException or NotSupportedException)
         {
             throw new InvalidDataException("The Candidate evidence ledger is malformed.", ex);
+        }
+    }
+
+    private static void RejectAmbiguousProperties(JsonElement element)
+    {
+        if (element.ValueKind == JsonValueKind.Object)
+        {
+            // The ledger historically reads property names case-insensitively.
+            // A second spelling must not override earlier evidence or disappear
+            // when the next writer serializes the ledger.
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (JsonProperty property in element.EnumerateObject())
+            {
+                if (!seen.Add(property.Name))
+                    throw new InvalidDataException("The Candidate evidence ledger contains ambiguous properties.");
+                RejectAmbiguousProperties(property.Value);
+            }
+        }
+        else if (element.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement child in element.EnumerateArray())
+                RejectAmbiguousProperties(child);
         }
     }
 

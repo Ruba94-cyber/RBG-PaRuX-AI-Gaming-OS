@@ -39,6 +39,69 @@ public sealed class CandidateEvidenceStoreTests : IDisposable
         Assert.Equal(json, File.ReadAllText(PathToLedger));
     }
 
+    [Theory]
+    [InlineData(true, "schemaVersion", "2")]
+    [InlineData(true, "SCHEMAVERSION", "2")]
+    [InlineData(true, "QUALITY", "null")]
+    [InlineData(false, "completed", "false")]
+    [InlineData(false, "COMPLETED", "false")]
+    public void Ambiguous_ledger_fields_are_never_read_or_rewritten(bool root, string alias, string value)
+    {
+        CandidateQualityEvidence stored = CandidateEvidenceServiceTests.Quality(Identity());
+        const string canonical = "\"completed\":true";
+        string json = JsonSerializer.Serialize(new CandidateEvidenceLedger { Quality = [stored] },
+            new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        string input = root
+            ? json.Insert(1, JsonSerializer.Serialize(alias) + ":" + value + ",")
+            : json.Replace(canonical, JsonSerializer.Serialize(alias) + ":" + value + "," + canonical,
+                StringComparison.Ordinal);
+        Assert.NotEqual(json, input);
+        Directory.CreateDirectory(_directory);
+        File.WriteAllText(PathToLedger, input);
+        byte[] before = File.ReadAllBytes(PathToLedger);
+
+        Assert.Throws<InvalidDataException>(() => Store.Load());
+        Assert.Throws<InvalidDataException>(() => Store.AddQuality(CandidateEvidenceServiceTests.Quality(Identity())));
+        Assert.Throws<InvalidDataException>(() => Store.TryAddPerformance(CandidateEvidenceServiceTests.Performance(Identity()),
+            () => throw new InvalidOperationException("The writer must not prepare a replacement.")));
+        Assert.Equal(before, File.ReadAllBytes(PathToLedger));
+    }
+
+    [Theory]
+    [InlineData("quality")]
+    [InlineData("Quality")]
+    public void A_second_quality_collection_cannot_erase_a_valid_cancelled_attempt(string alias)
+    {
+        CandidateQualityEvidence cancelled = CandidateEvidenceServiceTests.Quality(Identity());
+        cancelled.Completed = false;
+        cancelled.Cancelled = true;
+        cancelled.ExecutionStatus = "Cancelled";
+        Store.AddQuality(cancelled);
+        Assert.True(Assert.Single(Store.Load().Quality).Cancelled);
+
+        string json = File.ReadAllText(PathToLedger);
+        string replacement = JsonSerializer.Serialize(new[] { CandidateEvidenceServiceTests.Quality(Identity()) },
+            new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        string input = json.Insert(json.LastIndexOf('}'), "," + JsonSerializer.Serialize(alias) + ":" + replacement);
+        File.WriteAllText(PathToLedger, input);
+        Assert.Throws<InvalidDataException>(() => Store.Load());
+        Assert.Equal(input, File.ReadAllText(PathToLedger));
+    }
+
+    [Fact]
+    public void A_unique_legacy_nested_property_spelling_remains_readable()
+    {
+        CandidateQualityEvidence stored = CandidateEvidenceServiceTests.Quality(Identity());
+        string json = JsonSerializer.Serialize(new CandidateEvidenceLedger { Quality = [stored] },
+            new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        string input = json.Replace("\"completed\":true", "\"Completed\":true", StringComparison.Ordinal);
+        Assert.NotEqual(json, input);
+        Directory.CreateDirectory(_directory);
+        File.WriteAllText(PathToLedger, input);
+
+        Assert.True(Assert.Single(Store.Load().Quality).Completed);
+    }
+
     [Fact]
     public void RetentionKeepsNewestBoundedEvidenceAcrossRestart()
     {

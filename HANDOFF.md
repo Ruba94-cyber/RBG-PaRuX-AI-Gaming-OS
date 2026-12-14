@@ -1,3 +1,8 @@
+## 2026-12-14 - Reject ambiguous Candidate evidence ledger properties
+
+- Refuse a local Candidate evidence ledger with duplicate or case-equivalent keys in any object before interpreting or rewriting it. A second collection cannot shadow earlier attempts. A unique legacy nested spelling remains readable, and refused reads and writes leave original bytes untouched. Retention and recommendation authority are unchanged.
+- Linux: 62/62 exact source-linked store tests using real files versus 55/62 on the previous reader. Independent source review found no blocking issues. Native Windows and real model runs remain NOT RUN.
+
 ## 2026-12-14 - Preserve late performance stops without certifying speed
 
 - Make one bounded attempt to retain already sampled performance observations as Cancelled when a positive write is interrupted by Gaming Mode or cancellation. The exact model is still checked and there is no second benchmark or positive speed record. No new history, authority, or recovery claim for a truncated ledger.
