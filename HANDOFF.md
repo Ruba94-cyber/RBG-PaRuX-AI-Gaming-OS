@@ -1,3 +1,8 @@
+## 2026-12-14 - Index exact C Sharp constructor-local symbols incrementally
+
+- BIC-10: the syntax-only C# projection adds exact ordinary constructor-local functions at their physical identifier locations. Unique owners/arity are required, and ambiguous or nested callable scopes are not guessed. Epoch 27 appends the new declaration projection without replacing existing symbol IDs or owner links.
+- Compiled Roslyn and temporary production SQLite: 13 passed versus ten before the change. A separate epoch 26-to-27 reopen repaired unchanged input with the owner link retained and a subsequent no-op sync. No code execution, native LSP, WinUI, TestHost, network or 50,000-file benchmark.
+
 ## 2026-12-14 - Retire protected comic payloads inside the dormant archive
 
 - The dormant archive can atomically tombstone one exact acknowledged deleted chat and clear its ciphertext. Bounded seven-day expiry retains occupied attempt identities and a durable nondecreasing clock so rollback cannot re-admit expired bytes. Missing stores are not created; the bounded tombstone set seals instead of evicting deletion proof. No physical erasure is claimed. Normal deletion/restore coordination across stores, non-dormant adoption and renderer remain held.

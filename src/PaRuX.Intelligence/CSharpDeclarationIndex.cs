@@ -593,8 +593,72 @@ public static class CSharpDeclarationIndex
             AddNestedLocalLocations(localFunctionOwners, nestedLocalRoots);
         if (result.Count < MaxDeclarations && ordinaryIndexers is not null)
             AddQualifiedIndexers(ordinaryIndexers);
+        if (result.Count < MaxDeclarations && constructors is not null)
+            AddConstructorLocalLocations(constructors);
         cancellationToken.ThrowIfCancellationRequested();
         return result;
+
+        void AddConstructorLocalLocations(List<(TypeDeclarationSyntax Owner, SyntaxToken Identifier, int Arity)> declarations)
+        {
+            const string prefix = "constructor local ";
+            const int maximumNameLength = 256;
+            var constructorCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+            var bodies = new List<(BlockSyntax Body, string Name, string Label)>();
+            if (primaryConstructors is not null)
+                foreach (var (owner, arity) in primaryConstructors)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (!CountConstructor(owner, arity, out _, out _)) return;
+                }
+            foreach (var (owner, identifier, arity) in declarations)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!CountConstructor(owner, arity, out string name, out string label)) return;
+                if (identifier.Parent is ConstructorDeclarationSyntax { Body: { } body })
+                    bodies.Add((body, name, label));
+            }
+
+            var locations = new List<(SyntaxToken Identifier, string Name, string Label)>();
+            var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+            int candidates = 0;
+            foreach (var (body, name, label) in bodies)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                // A local cannot resolve an ambiguous constructor, even if an
+                // overload's body does not declare a function with that name.
+                if (constructorCounts[name] != 1) continue;
+                foreach (SyntaxNode node in body.DescendantNodes(
+                    descendIntoChildren: child => child is not (AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax)))
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (node is not LocalFunctionStatementSyntax { Identifier.IsMissing: false } local) continue;
+                    if (++candidates > MaxDeclarations) return; // truncated evidence cannot establish uniqueness
+                    string candidate = prefix + name + "." + local.Identifier.ValueText;
+                    if (candidate.Length > maximumNameLength) continue;
+                    counts[candidate] = counts.GetValueOrDefault(candidate) + 1;
+                    string display = prefix + label + "." + local.Identifier.Text;
+                    if (display.Length <= MaxSignatureCharacters) locations.Add((local.Identifier, candidate, display));
+                }
+            }
+
+            foreach (var (identifier, name, label) in locations)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (result.Count == MaxDeclarations) break;
+                if (counts[name] == 1) Add(identifier, label, name);
+            }
+
+            bool CountConstructor(TypeDeclarationSyntax owner, int arity, out string name, out string label)
+            {
+                name = label = string.Empty;
+                if (!TryReadPrimaryOwner(owner, MaxSignatureCharacters, out var type)) return false;
+                string suffix = "/" + arity.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                name = type.Name + suffix;
+                label = type.Label + suffix;
+                constructorCounts[name] = constructorCounts.GetValueOrDefault(name) + 1;
+                return true;
+            }
+        }
 
         void AddQualifiedIndexers(List<(TypeDeclarationSyntax Owner, SyntaxToken Keyword, int Arity)> declarations)
         {
