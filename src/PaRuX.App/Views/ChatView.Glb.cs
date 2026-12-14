@@ -180,6 +180,14 @@ public sealed partial class ChatView
                 IsEnabled = false
             };
             AutomationProperties.SetAutomationId(keepGroundXZ, "Chat_GLB_KeepGroundXZ");
+            var centerXZ = new CheckBox
+            {
+                Content = T("Center X and Z without grounding", "Centra X e Z senza appoggiare a terra")
+            };
+            AutomationProperties.SetAutomationId(centerXZ, "Chat_GLB_CenterXZ");
+            AutomationProperties.SetHelpText(centerXZ, T(
+                "After scale and rotation, center X and Z while keeping Y, then apply any explicit offset. Cannot be combined with grounding or the bounds-center pivot.",
+                "Dopo scala e rotazione, centra X e Z mantenendo Y, poi applica l’eventuale spostamento. Non combinabile con l’appoggio a terra o con il perno al centro dell’ingombro."));
             var displacement = new StackPanel { Spacing = 4 };
             displacement.Children.Add(new TextBlock
             {
@@ -200,7 +208,7 @@ public sealed partial class ChatView
             content.Children.Add(halfTurnX); content.Children.Add(roll);
             content.Children.Add(targetMode); content.Children.Add(targetMm); content.Children.Add(separateAxes);
             content.Children.Add(scale); content.Children.Add(axes);
-            content.Children.Add(boundsPivot); content.Children.Add(ground); content.Children.Add(keepGroundXZ); content.Children.Add(displacement); content.Children.Add(review);
+            content.Children.Add(boundsPivot); content.Children.Add(ground); content.Children.Add(keepGroundXZ); content.Children.Add(centerXZ); content.Children.Add(displacement); content.Children.Add(review);
             foreach (TextBox axis in new[] { xOffset, yOffset, zOffset })
                 axis.TextChanged += (_, _) => Invalidate();
             targetMode.Checked += (_, _) => ScaleModeChanged();
@@ -223,6 +231,8 @@ public sealed partial class ChatView
             ground.Unchecked += (_, _) => GroundModeChanged();
             keepGroundXZ.Checked += (_, _) => Invalidate();
             keepGroundXZ.Unchecked += (_, _) => Invalidate();
+            centerXZ.Checked += (_, _) => Invalidate();
+            centerXZ.Unchecked += (_, _) => Invalidate();
             boundsPivot.Checked += (_, _) => PivotModeChanged();
             boundsPivot.Unchecked += (_, _) => PivotModeChanged();
             scale.ValueChanged += (_, _) =>
@@ -238,13 +248,14 @@ public sealed partial class ChatView
                 bool groundRequested = ground.IsChecked == true;
                 bool keepXZRequested = KeepGroundXZ();
                 bool useBoundsPivot = UsesBoundsPivot();
+                bool centerXZRequested = CentersXZ();
                 if (!TryOffset(out LocalGlbOffset offset) || !TryTarget(out LocalGlbTargetSize? target) || !HasChanges()) return;
                 long requestedReview = reviewVersion;
                 bool InputsStillMatch() =>
                     reviewVersion == requestedReview && TryTarget(out LocalGlbTargetSize? currentTarget) && currentTarget == target
                     && !((int)yaw.Value != y || (int)pitch.Value != p || (int)roll.Value != r
                         || ReadScale() != percent || (ground.IsChecked == true) != groundRequested
-                        || KeepGroundXZ() != keepXZRequested || UsesBoundsPivot() != useBoundsPivot
+                        || KeepGroundXZ() != keepXZRequested || UsesBoundsPivot() != useBoundsPivot || CentersXZ() != centerXZRequested
                         || !TryOffset(out LocalGlbOffset currentOffset) || currentOffset != offset);
                 busy = true;
                 review.IsEnabled = false;
@@ -259,7 +270,7 @@ public sealed partial class ChatView
                     {
                         byte[] result = LocalGlbOrientation.TransformCopy(source, y, p, percent, r, editToken, groundRequested,
                             offset, out LocalGlbPlacement bounds, keepGroundXZ: keepXZRequested, useBoundsPivot: useBoundsPivot,
-                            targetSize: target);
+                            targetSize: target, centerXZ: centerXZRequested);
                         editToken.ThrowIfCancellationRequested();
                         return (result, LocalGlbPreview.Read(result), bounds);
                     }, editToken);
@@ -282,6 +293,9 @@ public sealed partial class ChatView
                     if (target is { } reviewedTarget)
                         status.Text += T($"Longest dimension verified within 0.25 mm of {reviewedTarget.Millimetres} mm.",
                             $"Dimensione maggiore verificata entro 0,25 mm da {reviewedTarget.Millimetres} mm.") + "\n";
+                    if (centerXZRequested)
+                        status.Text += T("X/Z centering verified before offsets. Centering did not move Y.",
+                            "Centratura X/Z verificata prima degli spostamenti. La centratura non ha modificato Y.") + "\n";
                     status.Text += T("Model coordinates (X, Y, Z in metres), original → copy:",
                             "Coordinate del modello (X, Y, Z in metri), originale → copia:")
                         + "\n" + T("Minimum: ", "Minimo: ") + Coordinates(placement.BeforeMin) + " → " + Coordinates(placement.AfterMin)
@@ -363,9 +377,12 @@ public sealed partial class ChatView
 
             bool KeepGroundXZ() => ground.IsChecked == true && keepGroundXZ.IsChecked == true;
             bool UsesBoundsPivot() => ground.IsChecked != true && boundsPivot.IsChecked == true;
+            bool CanCenterXZ() => ground.IsChecked != true && !UsesBoundsPivot();
+            bool CentersXZ() => CanCenterXZ() && centerXZ.IsChecked == true;
 
             void PivotModeChanged()
             {
+                centerXZ.IsEnabled = !busy && CanCenterXZ();
                 scale.Header = ScaleLabel((int)scale.Value);
                 Invalidate();
             }
@@ -381,6 +398,7 @@ public sealed partial class ChatView
             {
                 keepGroundXZ.IsEnabled = enabled && ground.IsChecked == true;
                 boundsPivot.IsEnabled = enabled && ground.IsChecked != true;
+                centerXZ.IsEnabled = enabled && CanCenterXZ();
                 yaw.IsEnabled = pitch.IsEnabled = roll.IsEnabled = halfTurnX.IsEnabled = scale.IsEnabled = ground.IsEnabled =
                     separateAxes.IsEnabled = xScale.IsEnabled = yScale.IsEnabled = zScale.IsEnabled =
                     targetMode.IsEnabled = targetMm.IsEnabled = xOffset.IsEnabled = yOffset.IsEnabled = zOffset.IsEnabled = enabled;
@@ -388,7 +406,7 @@ public sealed partial class ChatView
 
             bool HasChanges() => TryOffset(out LocalGlbOffset offset) && TryTarget(out LocalGlbTargetSize? target)
                 && (target.HasValue || (int)yaw.Value != 0 || (int)pitch.Value != 0 || (int)roll.Value != 0
-                    || !ReadScale().IsIdentity || ground.IsChecked == true || !offset.IsIdentity);
+                    || !ReadScale().IsIdentity || ground.IsChecked == true || CentersXZ() || !offset.IsIdentity);
             void Invalidate()
             {
                 reviewVersion++;

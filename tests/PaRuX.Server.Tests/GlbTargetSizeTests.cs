@@ -51,6 +51,107 @@ public sealed class GlbTargetSizeTests
     }
 
     [Theory]
+    [InlineData(false, 0, 100, 100, 100)]
+    [InlineData(true, 90, 150, 100, 50)]
+    public void Lateral_centering_keeps_vertical_bounds_after_rotation_and_before_explicit_displacement(
+        bool unusedVertex, int roll, int x, int y, int z)
+    {
+        byte[] source = CableLabelBlank(unusedVertex), snapshot = source.ToArray();
+        var scale = new LocalGlbScalePercent(x, y, z);
+        var original = LocalGlbPreview.ReadMesh(source);
+        var q = Quaternion.CreateFromYawPitchRoll(0, 0, roll * (MathF.PI / 180));
+        var rotated = original.TriangleIndices.Select(index => Vector3.Transform(
+            original.Positions[index] * scale.Factors, q)).ToArray();
+        byte[] copy = LocalGlbOrientation.TransformCopy(source, 0, 0, scale, roll, default, false,
+            new LocalGlbOffset(11, -7, 9), out LocalGlbPlacement placement, centerXZ: true);
+        var reviewed = LocalGlbPreview.ReadMesh(copy);
+
+        AssertClose(11, ((double)placement.AfterMin.X + placement.AfterMax.X) * 500);
+        AssertClose(9, ((double)placement.AfterMin.Z + placement.AfterMax.Z) * 500);
+        AssertClose(rotated.Min(v => v.Y) * 1000 - 7, placement.AfterMin.Y * 1000);
+        AssertClose(rotated.Max(v => v.Y) * 1000 - 7, placement.AfterMax.Y * 1000);
+        AssertClose((rotated.Max(v => v.X) - rotated.Min(v => v.X)) * 1000,
+            (placement.AfterMax.X - placement.AfterMin.X) * 1000);
+        AssertClose((rotated.Max(v => v.Z) - rotated.Min(v => v.Z)) * 1000,
+            (placement.AfterMax.Z - placement.AfterMin.Z) * 1000);
+        Assert.Equal(original.TriangleIndices, reviewed.TriangleIndices);
+        Assert.Equal(Binary(source), Binary(copy));
+        Assert.Equal(snapshot, source);
+    }
+
+    [Fact]
+    public void Center_only_keeps_a_nonzero_y_and_grounding_still_has_its_previous_meaning()
+    {
+        byte[] source = CableLabelBlank(false);
+        var scale = LocalGlbScalePercent.Uniform(100);
+        byte[] copy = LocalGlbOrientation.TransformCopy(source, 0, 0, scale, 0, default, false,
+            default, out var centered, centerXZ: true);
+        AssertClose(0, ((double)centered.AfterMin.X + centered.AfterMax.X) * 500);
+        AssertClose(0, ((double)centered.AfterMin.Z + centered.AfterMax.Z) * 500);
+        AssertClose(-30, centered.AfterMin.Y * 1000);
+        AssertClose(-10, centered.AfterMax.Y * 1000);
+        Assert.Throws<InvalidDataException>(() => LocalGlbOrientation.TransformCopy(copy, 0, 0, scale, 0,
+            default, false, default, out _, centerXZ: true));
+
+        LocalGlbOrientation.TransformCopy(source, 0, 0, scale, 0, default, true,
+            default, out var grounded);
+        AssertClose(0, grounded.AfterMin.Y * 1000);
+        AssertClose(0, ((double)grounded.AfterMin.X + grounded.AfterMax.X) * 500);
+        AssertClose(0, ((double)grounded.AfterMin.Z + grounded.AfterMax.Z) * 500);
+        LocalGlbOrientation.TransformCopy(source, 0, 0, scale, 0, default, true,
+            default, out var groundOnly, keepGroundXZ: true);
+        AssertClose(0, groundOnly.AfterMin.Y * 1000);
+        AssertClose(100, groundOnly.AfterMin.X * 1000);
+        AssertClose(200, groundOnly.AfterMin.Z * 1000);
+    }
+
+    [Fact]
+    public void Centering_does_not_override_a_conflicting_ground_or_pivot_and_observes_cancellation()
+    {
+        byte[] source = CableLabelBlank(false), snapshot = source.ToArray();
+        var scale = LocalGlbScalePercent.Uniform(100);
+        Assert.Throws<InvalidDataException>(() => LocalGlbOrientation.TransformCopy(source, 0, 0, scale, 0,
+            default, true, default, out _, centerXZ: true));
+        Assert.Throws<InvalidDataException>(() => LocalGlbOrientation.TransformCopy(source, 0, 0, scale, 0,
+            default, false, default, out _, useBoundsPivot: true, centerXZ: true));
+        Assert.ThrowsAny<OperationCanceledException>(() => LocalGlbOrientation.TransformCopy(source, 0, 0, scale, 0,
+            new CancellationToken(canceled: true), false, default, out _, centerXZ: true));
+        Assert.Equal(snapshot, source);
+    }
+
+    [Fact]
+    public void Lateral_centering_keeps_exact_proportional_size_review()
+    {
+        byte[] source = CableLabelBlank(true);
+        LocalGlbOrientation.TransformCopy(source, 0, 0, LocalGlbScalePercent.Uniform(100), 0, default, false,
+            default, out var centered, targetSize: new(57), centerXZ: true);
+        AssertClose(57, (centered.AfterMax.X - centered.AfterMin.X) * 1000);
+        AssertClose(0, ((double)centered.AfterMin.X + centered.AfterMax.X) * 500);
+        AssertClose(0, ((double)centered.AfterMin.Z + centered.AfterMax.Z) * 500);
+        AssertClose(-42.75, centered.AfterMin.Y * 1000);
+    }
+
+    [Fact]
+    public void Lateral_center_choice_retires_any_prepared_preview_before_using_the_same_explicit_copy_flow()
+    {
+        const string relative = "src/PaRuX.App/Views/ChatView.Glb.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root!.FullName, relative));
+        Assert.Contains("Chat_GLB_CenterXZ", view);
+        Assert.Contains("centerXZ.Checked += (_, _) => Invalidate();", view);
+        Assert.Contains("centerXZ.Unchecked += (_, _) => Invalidate();", view);
+        Assert.Contains("ground.IsChecked != true && !UsesBoundsPivot()", view);
+        Assert.Contains("bool centerXZRequested = CentersXZ();", view);
+        Assert.Contains("CentersXZ() != centerXZRequested", view);
+        Assert.Contains("targetSize: target, centerXZ: centerXZRequested", view);
+        Assert.Contains("if (!InputsStillMatch())", view);
+        Assert.Contains("!session.CanSaveGlbCopy(owner) || matchesReview?.Invoke() != true", view);
+        Assert.Contains("SaveTransformedGlbCopyAsync(owner, reviewed, ReviewStillOwned, ct)", view);
+    }
+
+    [Theory]
     [InlineData(30, 0, 0, 1f)]
     [InlineData(-30, 37, 46, 1.15f)]
     public void Placement_comparison_preserves_translation_at_one_shared_scale(
