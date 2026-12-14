@@ -256,38 +256,48 @@ internal static class WorkflowStepEditor
     private static bool ValidRunDependencies(List<int>? dependencies, int stepIndex) =>
         dependencies is { Count: <= MaximumSteps } && dependencies.All(index => index >= 0 && index < stepIndex);
 
-    // Copy template fields only. An independent draft cannot inherit lineage,
-    // a task ID or an execution receipt from the original saved version.
-    internal static bool CanRestorePreviousSteps(IReadOnlyList<WorkflowDto> snapshot, WorkflowDto head, WorkflowDto source)
+    // A restoration only seeds an editable draft whose parent stays the current head.
+    // Use exact snapshot objects and verify every edge from that head; do not guess
+    // across a missing version, another family, or a branched snapshot.
+    internal static IReadOnlySet<WorkflowDto> RestorablePreviousVersions(IReadOnlyList<WorkflowDto> snapshot,
+        WorkflowDto head)
     {
-        if (!Guid.TryParseExact(head.Id, "N", out var headId) || headId == Guid.Empty
-            || !Guid.TryParseExact(source.Id, "N", out var sourceId) || sourceId == Guid.Empty || sourceId == headId
-            || source.VersionNumber is < 1 or int.MaxValue || head.VersionNumber == int.MaxValue
-            || head.VersionNumber != source.VersionNumber + 1
-            || !string.Equals(head.PreviousVersionId, source.Id, StringComparison.Ordinal)
-            || source.Steps is not { } steps || !HasBoundedSavedSteps(steps))
-            return false;
+        var restorable = new HashSet<WorkflowDto>(ReferenceEqualityComparer.Instance);
+        if (!ValidIdentity(head) || head.VersionNumber is <= 1 or int.MaxValue) return restorable;
 
-        bool exactHead = false, exactSource = false;
+        var rows = new Dictionary<string, WorkflowDto?>(StringComparer.OrdinalIgnoreCase);
+        var successors = new Dictionary<string, WorkflowDto?>(StringComparer.OrdinalIgnoreCase);
         foreach (WorkflowDto? row in snapshot)
         {
-            if (row is null || string.Equals(row.PreviousVersionId, head.Id, StringComparison.OrdinalIgnoreCase)) return false;
-            if (string.Equals(row.PreviousVersionId, source.Id, StringComparison.OrdinalIgnoreCase)
-                && !ReferenceEquals(row, head)) return false;
-            if (string.Equals(row.Id, head.Id, StringComparison.OrdinalIgnoreCase))
-            {
-                if (exactHead || !ReferenceEquals(row, head)) return false;
-                exactHead = true;
-            }
-            if (string.Equals(row.Id, source.Id, StringComparison.OrdinalIgnoreCase))
-            {
-                if (exactSource || !ReferenceEquals(row, source)) return false;
-                exactSource = true;
-            }
+            if (row?.Id is null) return restorable;
+            if (!rows.TryAdd(row.Id, row)) rows[row.Id] = null;
+            if (row.PreviousVersionId is { Length: > 0 } parent && !successors.TryAdd(parent, row))
+                successors[parent] = null;
         }
-        return exactHead && exactSource;
+        if (!rows.TryGetValue(head.Id, out var recordedHead) || !ReferenceEquals(recordedHead, head)
+            || successors.ContainsKey(head.Id))
+            return restorable;
+
+        var child = head;
+        while (child.VersionNumber > 1 && child.PreviousVersionId is { Length: 32 } parentId
+            && rows.TryGetValue(parentId, out var predecessor) && predecessor is not null
+            && string.Equals(predecessor.Id, parentId, StringComparison.Ordinal)
+            && ValidIdentity(predecessor) && predecessor.VersionNumber == child.VersionNumber - 1
+            && successors.TryGetValue(predecessor.Id, out var onlyChild) && ReferenceEquals(onlyChild, child))
+        {
+            if (predecessor.Steps is { } steps && HasBoundedSavedSteps(steps)) restorable.Add(predecessor);
+            child = predecessor;
+        }
+        return restorable;
+
+        static bool ValidIdentity(WorkflowDto row) => Guid.TryParseExact(row.Id, "N", out var id) && id != Guid.Empty;
     }
 
+    internal static bool CanRestorePreviousSteps(IReadOnlyList<WorkflowDto> snapshot, WorkflowDto head, WorkflowDto source) =>
+        RestorablePreviousVersions(snapshot, head).Contains(source);
+
+    // Copy template fields only. An independent draft cannot inherit lineage,
+    // a task ID or an execution receipt from the original saved version.
     internal static List<WorkflowStepTemplate>? CopySavedStepsAsNewDraft(WorkflowDto source) =>
         Guid.TryParseExact(source.Id, "N", out var id) && id != Guid.Empty
         && source.VersionNumber > 0 && source.Steps is { } steps && HasBoundedSavedSteps(steps)

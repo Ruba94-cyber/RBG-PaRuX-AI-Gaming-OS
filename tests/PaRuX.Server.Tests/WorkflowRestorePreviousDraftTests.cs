@@ -72,12 +72,75 @@ public sealed class WorkflowRestorePreviousDraftTests
     }
 
     [Fact]
-    public void The_store_preserves_both_old_versions_and_refuses_a_second_save_from_the_same_head()
+    public void Earlier_saved_ancestors_are_independent_restoration_drafts()
+    {
+        var older = Draft(1);
+        var middle = Draft(2, older.Id);
+        var head = Draft(3, middle.Id);
+        var other = Draft(1);
+        WorkflowDto[] snapshot = [head, other, older, middle];
+
+        Assert.True(WorkflowStepEditor.CanRestorePreviousSteps(snapshot, head, older));
+        Assert.True(WorkflowStepEditor.CanRestorePreviousSteps(snapshot, head, middle));
+        Assert.False(WorkflowStepEditor.CanRestorePreviousSteps(snapshot, head, other));
+        Assert.False(WorkflowStepEditor.CanRestorePreviousSteps(snapshot, head, head));
+        var draft = WorkflowStepEditor.Copy(older.Steps);
+        draft[^1].DependsOnStepIndexes.Reverse();
+        Assert.Equal(new[] { 1, 0 }, older.Steps[^1].DependsOnStepIndexes);
+        Assert.Equal("Find sources 3", head.Steps[0].Goal);
+    }
+
+    [Theory]
+    [InlineData("missing-intermediate")]
+    [InlineData("duplicate-intermediate")]
+    [InlineData("fork-before-intermediate")]
+    [InlineData("fork-after-intermediate")]
+    [InlineData("intermediate-gap")]
+    [InlineData("source-replaced")]
+    [InlineData("alien-lineage")]
+    public void A_remote_ancestor_is_unavailable_when_the_exact_chain_cannot_be_proven(string issue)
+    {
+        var older = Draft(1);
+        var middle = Draft(2, older.Id);
+        var head = Draft(3, middle.Id);
+        List<WorkflowDto> snapshot = [head, middle, older];
+        switch (issue)
+        {
+            case "missing-intermediate": snapshot.Remove(middle); break;
+            case "duplicate-intermediate": snapshot.Add(middle); break;
+            case "fork-before-intermediate": snapshot.Add(Draft(2, older.Id)); break;
+            case "fork-after-intermediate": snapshot.Add(Draft(3, middle.Id.ToUpperInvariant())); break;
+            case "intermediate-gap": middle.VersionNumber = 1; break;
+            case "source-replaced":
+                snapshot.Remove(older);
+                var replacement = Draft(1);
+                replacement.Id = older.Id;
+                snapshot.Add(replacement);
+                break;
+            case "alien-lineage": middle.PreviousVersionId = Guid.NewGuid().ToString("N"); break;
+        }
+        Assert.False(WorkflowStepEditor.CanRestorePreviousSteps(snapshot, head, older));
+        // A missing edge below the exact direct predecessor does not invent a
+        // more distant ancestor or block a verified restoration up to that edge.
+        if (issue == "alien-lineage")
+            Assert.True(WorkflowStepEditor.CanRestorePreviousSteps(snapshot, head, middle));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void The_store_preserves_all_old_versions_and_refuses_a_second_save_from_the_same_head(bool distant)
     {
         using var root = new Scratch();
         var store = new PaRuX.Server.Workflow.WorkflowStore(root.Directory.FullName);
         var source = store.Create(Request(Draft(1), null));
-        var head = store.Create(Request(Draft(2), source.Id));
+        var middle = store.Create(Request(Draft(2), source.Id));
+        var head = distant ? store.Create(Request(Draft(3), middle.Id)) : middle;
+        // Use the exact selections from one snapshot, as the history view does.
+        var snapshot = store.List();
+        source = Assert.Single(snapshot, version => version.Id == source.Id);
+        head = Assert.Single(snapshot, version => version.Id == head.Id);
+        Assert.True(WorkflowStepEditor.CanRestorePreviousSteps(snapshot, head, source));
         var restore = new CreateWorkflowRequest
         {
             Name = head.Name, Description = head.Description, PreviousVersionId = head.Id,
@@ -87,10 +150,11 @@ public sealed class WorkflowRestorePreviousDraftTests
         Assert.True(WorkflowStepEditor.ConfirmsSavedVersion(restore, head, version));
         Assert.Throws<InvalidDataException>(() => store.Create(restore));
         Assert.Equal("Find sources 1", store.Get(source.Id)!.Steps[0].Goal);
-        Assert.Equal("Find sources 2", store.Get(head.Id)!.Steps[0].Goal);
+        Assert.Equal("Find sources 2", store.Get(middle.Id)!.Steps[0].Goal);
+        Assert.Equal("Find sources " + (distant ? 3 : 2), store.Get(head.Id)!.Steps[0].Goal);
         Assert.Equal("Find sources 1", store.Get(version.Id)!.Steps[0].Goal);
         Assert.Equal(head.Name, version.Name);
-        Assert.Equal(3, store.List().Count);
+        Assert.Equal(distant ? 4 : 3, store.List().Count);
 
         static CreateWorkflowRequest Request(WorkflowDto version, string? previousVersion) => new()
         {
@@ -122,6 +186,9 @@ public sealed class WorkflowRestorePreviousDraftTests
         string view = File.ReadAllText(Path.Combine(root.FullName, relative));
         Assert.Contains("CreateOrReviseAsync(head, restoreStepsFrom: workflow)", view);
         Assert.Contains("ReferenceEquals(XamlRoot, editorRoot)", view);
+        Assert.Contains("IsLoaded && Visibility == Visibility.Visible && ReferenceEquals(XamlRoot, editorRoot)", view);
+        Assert.Contains("WorkflowStepEditor.RestorablePreviousVersions(_snapshot, latest)", view);
+        Assert.Contains("restorable?.Contains(version) == true", view);
         Assert.Contains("WorkflowStepEditor.Copy(restoreStepsFrom.Steps)", view);
         int check = view.IndexOf("if (!RestoreIsCurrent())", StringComparison.Ordinal);
         int dispatch = view.IndexOf("WorkflowClient.Current.CreateAsync(request", check, StringComparison.Ordinal);

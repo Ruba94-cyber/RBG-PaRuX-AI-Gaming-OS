@@ -1,3 +1,9 @@
+## 2026-12-14 - Restore workflow steps from an exact saved ancestor
+
+- Workflow history can seed a steps-only draft from an exact older saved version linked by a contiguous unbranched path to the current head. The draft keeps the current name and description. Inconsistent lineage or a retired editor prevents restoration; explicit save creates a revision and does not run or publish a workflow.
+- Compiled actual restore logic, version history wiring and temporary SQLite persistence: 60 passed versus 57 before the change. Native WinUI, live Core, scheduled runs, external actions and TestHost remain NOT RUN.
+- A separate Linux .NET compile of exact `63448d6` completed with zero errors and 508 warnings. A direct sequential runner passed 890 compiled cases across 29 selected suites with zero failures or skips. That run did not use VSTest/TestHost, real providers, native Windows, or physical devices.
+
 ## 2026-12-14 - Preserve the GLB camera while reviewing model edits
 
 - A reviewed GLB transform now retains the active view direction, orbit, zoom and pan across preview replacement. Invalidating the review restores the original using the latest camera, but still clears the old save approval. Reset View remains independent of model settings and does not alter bytes. Callback captures are initialized before registration.

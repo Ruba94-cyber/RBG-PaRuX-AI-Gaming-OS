@@ -1264,11 +1264,13 @@ namespace PaRuX.Views
             AutomationProperties.SetAutomationId(history, "Workflows_VersionHistory_Expander");
             var versions = new StackPanel { Spacing = 7, Margin = new Thickness(4, 8, 0, 0) };
             var lineageById = lineage.ToDictionary(v => v.Id, StringComparer.Ordinal);
+            IReadOnlySet<WorkflowDto>? restorable = lineage.Count > 1
+                ? WorkflowStepEditor.RestorablePreviousVersions(_snapshot, latest) : null;
             foreach (WorkflowDto version in lineage.OrderByDescending(v => v.VersionNumber))
             {
                 WorkflowDto? previous = version.PreviousVersionId is { } parent
                     && lineageById.TryGetValue(parent, out var predecessor) ? predecessor : null;
-                versions.Children.Add(BuildVersionRow(version, previous, latest));
+                versions.Children.Add(BuildVersionRow(version, previous, latest, restorable?.Contains(version) == true));
             }
             history.Content = versions;
             body.Children.Add(history);
@@ -1328,7 +1330,7 @@ namespace PaRuX.Views
             }
         }
 
-        private UIElement BuildVersionRow(WorkflowDto workflow, WorkflowDto? previous, WorkflowDto head)
+        private UIElement BuildVersionRow(WorkflowDto workflow, WorkflowDto? previous, WorkflowDto head, bool canRestore)
         {
             bool current = ReferenceEquals(workflow, head);
             var text = new StackPanel { Spacing = 2 };
@@ -1452,7 +1454,7 @@ namespace PaRuX.Views
                 actions.Children.Add(compare);
             }
             actions.Children.Add(copy);
-            if (!current && WorkflowStepEditor.CanRestorePreviousSteps(_snapshot, head, workflow))
+            if (!current && canRestore)
             {
                 var restore = VersionActionButton(T("Restore steps as a draft…", "Ripristina passaggi in una bozza…"));
                 AutomationProperties.SetAutomationId(restore, "Workflows_RestorePreviousSteps_Button");
@@ -1690,7 +1692,7 @@ namespace PaRuX.Views
         {
             XamlRoot? editorRoot = XamlRoot;
             bool RestoreIsCurrent() => restoreStepsFrom is null || (previous is not null && editorRoot is not null
-                && IsLoaded && ReferenceEquals(XamlRoot, editorRoot)
+                && IsLoaded && Visibility == Visibility.Visible && ReferenceEquals(XamlRoot, editorRoot)
                 && WorkflowStepEditor.CanRestorePreviousSteps(_snapshot, previous, restoreStepsFrom));
             if (restoreStepsFrom is not null && (copyFrom is not null || imported is not null || !RestoreIsCurrent()))
                 return;
