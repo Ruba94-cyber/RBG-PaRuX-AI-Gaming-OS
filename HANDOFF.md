@@ -1,3 +1,8 @@
+## 2026-12-14 - Validate resident Diffusers worker protocol before using evidence
+
+- BIC-13: exact resident-worker READY and DONE events reject missing or ambiguous identity and telemetry, contradictory errors and inconsistent memory. Explicit zero is preserved; DONE is checked before artifact intake. This does not independently prove installed snapshot bytes.
+- Compiled resident session and coordinator with inert runtime/artifact ports and synthetic events: 37 passed versus 15 before the change. Production process, GPU, actual media, Gaming and Windows remain NOT RUN; no TestHost or benchmark.
+
 ## 2026-12-14 - Edit an exact named storyboard scene from normal Chat
 
 - An explicit English/Italian quoted-title request edits exactly one saved scene from normal Chat, using the existing literal three fields. An ambiguous title, stale active document or intervening SQLite revision refuses instead of guessing or overwriting ordinary messages. The named-only compare-and-write does not alter ordinary write or sync behavior. Text changes keep old files; title-only changes keep existing media links.

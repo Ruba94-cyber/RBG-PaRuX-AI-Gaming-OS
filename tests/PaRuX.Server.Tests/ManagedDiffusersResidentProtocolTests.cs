@@ -1,3 +1,4 @@
+using System.Text.Json;
 using PaRuX.Server;
 using Xunit;
 
@@ -137,6 +138,98 @@ public sealed class ManagedDiffusersResidentProtocolTests
         await exact.DisposeAsync();
         Assert.Null(coordinator.Snapshot().ActiveOwner);
     }
+
+    [Theory]
+    [InlineData(true, 0, 0, 0)]
+    [InlineData(false, 0, 0, 0)]
+    [InlineData(true, 27, 540, 700)]
+    [InlineData(false, 63, 8589934592L, 9663676416L)]
+    public void Exact_worker_telemetry_preserves_explicit_zeros_and_long_values(
+        bool ready, long time, long allocated, long reserved)
+    {
+        string fields = $"\"{TimeKey(ready)}\":{time},\"{AllocatedKey(ready)}\":{allocated},\"{ReservedKey(ready)}\":{reserved}";
+        using var document = MakeEvent(ready, fields + ""","worker_note":{"ReservedBytes":false}""");
+        var result = ReadWorkerEvent(ready, document.RootElement);
+        Assert.Equal(time, result.Milliseconds);
+        Assert.Equal(allocated, result.AllocatedBytes);
+        Assert.Equal(reserved, result.ReservedBytes);
+    }
+
+    [Theory]
+    [InlineData(true, "missing")]
+    [InlineData(false, "missing")]
+    [InlineData(true, "negative")]
+    [InlineData(false, "negative")]
+    [InlineData(true, "quoted")]
+    [InlineData(false, "quoted")]
+    [InlineData(true, "fraction")]
+    [InlineData(false, "fraction")]
+    [InlineData(true, "overflow")]
+    [InlineData(false, "overflow")]
+    [InlineData(true, "duplicate")]
+    [InlineData(false, "duplicate")]
+    [InlineData(true, "alias")]
+    [InlineData(false, "alias")]
+    [InlineData(true, "incoherent")]
+    [InlineData(false, "incoherent")]
+    [InlineData(true, "error")]
+    [InlineData(false, "error")]
+    public void Missing_or_ambiguous_worker_numbers_do_not_certify_an_event(bool ready, string defect)
+    {
+        string clock = TimeKey(ready);
+        string time = defect switch
+        {
+            "missing" => "",
+            "negative" => $"\"{clock}\":-1,",
+            "quoted" => $"\"{clock}\":\"1\",",
+            "fraction" => $"\"{clock}\":1.0,",
+            "overflow" => $"\"{clock}\":9223372036854775808,",
+            "duplicate" => $"\"{clock}\":0,\"{clock}\":1,",
+            "alias" => $"\"{clock}\":0,\"{clock.ToUpperInvariant()}\":0,",
+            _ => $"\"{clock}\":1,"
+        };
+        string fields = time + $"\"{AllocatedKey(ready)}\":87,\"{ReservedKey(ready)}\":" +
+            (defect == "incoherent" ? "86" : "90");
+        if (defect == "error") fields += ",\"error\":\"not actually done\"";
+        using var document = MakeEvent(ready, fields);
+        Assert.Throws<InvalidDataException>(() => ReadWorkerEvent(ready, document.RootElement));
+    }
+
+    [Theory]
+    [InlineData(true, """{"type":"ready","Type":"ready","modelRevision":"fixture","loadMilliseconds":0,"allocatedBytes":0,"reservedBytes":0}""")]
+    [InlineData(true, """{"type":"ready","modelRevision":"other","loadMilliseconds":0,"allocatedBytes":0,"reservedBytes":0}""")]
+    [InlineData(false, """{"type":"done","id":"other","generationMilliseconds":0,"peakAllocatedBytes":0,"peakReservedBytes":0}""")]
+    [InlineData(false, """{"type":"done","id":"reviewed","id":"reviewed","generationMilliseconds":0,"peakAllocatedBytes":0,"peakReservedBytes":0}""")]
+    [InlineData(false, """{"id":"reviewed","type":1,"generationMilliseconds":0,"peakAllocatedBytes":0,"peakReservedBytes":0}""")]
+    [InlineData(true, """[]""")]
+    public void Wrong_or_ambiguous_event_identity_is_never_certified(bool ready, string body)
+    {
+        using var document = JsonDocument.Parse(body.Replace("\"fixture\"", JsonSerializer.Serialize(ManagedDiffusersImageEngine.ModelRevision), StringComparison.Ordinal));
+        Assert.Throws<InvalidDataException>(() => ReadWorkerEvent(ready, document.RootElement));
+    }
+
+    [Fact]
+    public void Exact_worker_error_remains_an_ordinary_generation_failure()
+    {
+        using var document = JsonDocument.Parse("""{"id":"reviewed","type":"error","error":"renderer stopped"}""");
+        var exception = Assert.Throws<InvalidOperationException>(() => ReadWorkerEvent(false, document.RootElement));
+        Assert.Equal("Resident Diffusers generation failed: renderer stopped", exception.Message);
+    }
+
+    private static ManagedDiffusersResidentSession.WorkerTelemetry ReadWorkerEvent(bool ready, JsonElement root) =>
+        ready ? ManagedDiffusersResidentSession.ReadReadyEvent(root) : ManagedDiffusersResidentSession.ReadRenderEvent(root, "reviewed");
+
+    private static JsonDocument MakeEvent(bool ready, string fields)
+    {
+        string prefix = ready
+            ? "{\"type\":\"ready\",\"modelRevision\":" + JsonSerializer.Serialize(ManagedDiffusersImageEngine.ModelRevision)
+            : "{\"type\":\"done\",\"id\":\"reviewed\"";
+        return JsonDocument.Parse(prefix + "," + fields + "}");
+    }
+
+    private static string TimeKey(bool ready) => ready ? "loadMilliseconds" : "generationMilliseconds";
+    private static string AllocatedKey(bool ready) => ready ? "allocatedBytes" : "peakAllocatedBytes";
+    private static string ReservedKey(bool ready) => ready ? "reservedBytes" : "peakReservedBytes";
 
     private sealed class UncooperativeWriter : StringWriter
     {

@@ -134,22 +134,7 @@ public sealed class ManagedDiffusersResidentSession : IAsyncDisposable
 
                 string line = await ReadEventAsync(_stdout, linked.Token).ConfigureAwait(false);
                 using JsonDocument document = JsonDocument.Parse(line);
-                JsonElement root = document.RootElement;
-                string eventId = root.TryGetProperty("id", out JsonElement idElement)
-                    ? idElement.GetString() ?? string.Empty : string.Empty;
-                if (!string.Equals(eventId, requestId, StringComparison.Ordinal))
-                    throw new InvalidDataException("Resident Diffusers worker returned an event for the wrong request id.");
-
-                string type = root.TryGetProperty("type", out JsonElement typeElement)
-                    ? typeElement.GetString() ?? string.Empty : string.Empty;
-                if (string.Equals(type, "error", StringComparison.Ordinal))
-                {
-                    string error = root.TryGetProperty("error", out JsonElement errorElement)
-                        ? errorElement.GetString() ?? string.Empty : string.Empty;
-                    throw new InvalidOperationException("Resident Diffusers generation failed: " + Trim(error, 1200));
-                }
-                if (!string.Equals(type, "done", StringComparison.Ordinal))
-                    throw new InvalidDataException("Resident Diffusers worker returned unsupported event type '" + type + "'.");
+                WorkerTelemetry measurement = ReadRenderEvent(document.RootElement, requestId);
 
                 byte[] bytes = await ManagedDiffusersImageArtifact.ReadBoundedAsync(outputPath, maxArtifactBytes, linked.Token)
                     .ConfigureAwait(false);
@@ -167,9 +152,9 @@ public sealed class ManagedDiffusersResidentSession : IAsyncDisposable
                 linked.Token.ThrowIfCancellationRequested();
                 return new ResidentRenderResult(
                     asset,
-                    GetInt64(root, "generationMilliseconds"),
-                    GetInt64(root, "peakAllocatedBytes"),
-                    GetInt64(root, "peakReservedBytes"));
+                    measurement.Milliseconds,
+                    measurement.AllocatedBytes,
+                    measurement.ReservedBytes);
             }
             catch (OperationCanceledException)
             {
@@ -243,18 +228,10 @@ public sealed class ManagedDiffusersResidentSession : IAsyncDisposable
         {
             string line = await ReadEventAsync(_stdout, readyCts.Token).ConfigureAwait(false);
             using JsonDocument document = JsonDocument.Parse(line);
-            JsonElement root = document.RootElement;
-            string type = root.TryGetProperty("type", out JsonElement typeElement)
-                ? typeElement.GetString() ?? string.Empty : string.Empty;
-            if (!string.Equals(type, "ready", StringComparison.Ordinal))
-                throw new InvalidDataException("Resident Diffusers worker did not emit a ready event.");
-            string revision = root.TryGetProperty("modelRevision", out JsonElement revisionElement)
-                ? revisionElement.GetString() ?? string.Empty : string.Empty;
-            if (!string.Equals(revision, ManagedDiffusersImageEngine.ModelRevision, StringComparison.Ordinal))
-                throw new InvalidDataException("Resident Diffusers worker model revision does not match the pinned engine revision.");
-            LoadMilliseconds = GetInt64(root, "loadMilliseconds");
-            LoadAllocatedBytes = GetInt64(root, "allocatedBytes");
-            LoadReservedBytes = GetInt64(root, "reservedBytes");
+            WorkerTelemetry measurement = ReadReadyEvent(document.RootElement);
+            LoadMilliseconds = measurement.Milliseconds;
+            LoadAllocatedBytes = measurement.AllocatedBytes;
+            LoadReservedBytes = measurement.ReservedBytes;
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && !_runtime.GamingMode)
         {
@@ -446,8 +423,77 @@ public sealed class ManagedDiffusersResidentSession : IAsyncDisposable
         if (_disposed) throw new ObjectDisposedException(nameof(ManagedDiffusersResidentSession));
     }
 
-    private static long GetInt64(JsonElement root, string name) =>
-        root.TryGetProperty(name, out JsonElement element) && element.TryGetInt64(out long value) ? value : 0;
+    internal readonly record struct WorkerTelemetry(long Milliseconds, long AllocatedBytes, long ReservedBytes);
+
+    internal static WorkerTelemetry ReadReadyEvent(JsonElement root)
+    {
+        if (ReadWorkerString(root, "type") != "ready")
+            throw new InvalidDataException("Resident Diffusers worker did not emit a ready event.");
+        if (ReadWorkerString(root, "modelRevision") != ManagedDiffusersImageEngine.ModelRevision)
+            throw new InvalidDataException("Resident Diffusers worker model revision does not match the pinned engine revision.");
+        return ReadWorkerTelemetry(root, "loadMilliseconds", "allocatedBytes", "reservedBytes");
+    }
+
+    internal static WorkerTelemetry ReadRenderEvent(JsonElement root, string requestId)
+    {
+        if (ReadWorkerString(root, "id") != requestId)
+            throw new InvalidDataException("Resident Diffusers worker returned an event for the wrong request id.");
+        string? type = ReadWorkerString(root, "type");
+        if (type == "error")
+            throw new InvalidOperationException("Resident Diffusers generation failed: " + Trim(ReadWorkerString(root, "error"), 1200));
+        if (type != "done")
+            throw new InvalidDataException("Resident Diffusers worker returned an unsupported event type.");
+        return ReadWorkerTelemetry(root, "generationMilliseconds", "peakAllocatedBytes", "peakReservedBytes");
+    }
+
+    private static WorkerTelemetry ReadWorkerTelemetry(JsonElement root, string time, string allocated, string reserved)
+    {
+        if (ReadWorkerProperty(root, "error").ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null))
+            throw InvalidWorkerEvidence();
+
+        long milliseconds = ReadNonnegativeWorkerInteger(root, time);
+        long allocatedBytes = ReadNonnegativeWorkerInteger(root, allocated);
+        long reservedBytes = ReadNonnegativeWorkerInteger(root, reserved);
+        if (reservedBytes < allocatedBytes) throw InvalidWorkerEvidence();
+        return new(milliseconds, allocatedBytes, reservedBytes);
+    }
+
+    private static long ReadNonnegativeWorkerInteger(JsonElement root, string name)
+    {
+        JsonElement element = ReadWorkerProperty(root, name);
+        if (element.ValueKind != JsonValueKind.Number || !element.TryGetInt64(out long value) || value < 0)
+            throw InvalidWorkerEvidence();
+        return value;
+    }
+
+    private static string? ReadWorkerString(JsonElement root, string name)
+    {
+        JsonElement element = ReadWorkerProperty(root, name);
+        if (element.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null) return null;
+        if (element.ValueKind != JsonValueKind.String) throw InvalidWorkerEvidence();
+        try { return element.GetString(); }
+        catch (InvalidOperationException) { throw InvalidWorkerEvidence(); }
+    }
+
+    private static JsonElement ReadWorkerProperty(JsonElement root, string canonical)
+    {
+        if (root.ValueKind != JsonValueKind.Object) throw InvalidWorkerEvidence();
+        JsonElement result = default;
+        foreach (JsonProperty property in root.EnumerateObject())
+        {
+            string name;
+            try { name = property.Name; }
+            catch (InvalidOperationException) { throw InvalidWorkerEvidence(); }
+            if (!string.Equals(name, canonical, StringComparison.OrdinalIgnoreCase)) continue;
+            if (name != canonical || result.ValueKind != JsonValueKind.Undefined)
+                throw InvalidWorkerEvidence();
+            result = property.Value;
+        }
+        return result;
+    }
+
+    private static InvalidDataException InvalidWorkerEvidence() =>
+        new("Resident Diffusers worker returned missing, malformed or ambiguous protocol evidence.");
 
     private static string Trim(string? value, int max)
     {
