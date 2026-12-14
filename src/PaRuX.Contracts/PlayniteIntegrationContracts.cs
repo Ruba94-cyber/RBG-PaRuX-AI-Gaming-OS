@@ -232,6 +232,8 @@ public sealed class PlayniteLaunchResultDto
     public string Outcome { get; set; } = "refused";
     public string? Mode { get; set; }
     public string? Message { get; set; }
+    /// <summary>For accepted already-running replies, whether Core owns that process. Null means unreported.</summary>
+    public bool? ExistingProcessOwnedByPaRuX { get; set; }
     /// <summary>Only for a confirmed different mode started after closing the owned source.</summary>
     public PlayniteSwitchReturnAnchor? SwitchReturnAnchor { get; set; }
 }

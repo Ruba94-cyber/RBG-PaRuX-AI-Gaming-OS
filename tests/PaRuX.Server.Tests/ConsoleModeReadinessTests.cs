@@ -13,6 +13,20 @@ public sealed class ConsoleModeReadinessTests
         Version = "10.0"
     };
 
+    [Theory]
+    [InlineData(true, "started", PlayniteModes.Console, null, true)]
+    [InlineData(true, "already-running", PlayniteModes.Console, true, true)]
+    [InlineData(true, "already-running", PlayniteModes.Console, false, false)]
+    [InlineData(true, "already-running", PlayniteModes.Console, null, false)]
+    [InlineData(true, "already-running", PlayniteModes.Desktop, true, false)]
+    [InlineData(false, "already-running", PlayniteModes.Console, true, false)]
+    public void Console_return_ownership_requires_the_accepted_dispatch_result(
+        bool ok, string outcome, string mode, bool? existingOwned, bool expected) =>
+        Assert.Equal(expected, ConsoleModeReadiness.IsOwnedConsoleHandoff(new PlayniteLaunchResultDto
+        {
+            Ok = ok, Outcome = outcome, Mode = mode, ExistingProcessOwnedByPaRuX = existingOwned
+        }));
+
     [Fact]
     public void Settings_console_test_is_bound_to_its_card_and_reports_only_classified_fullscreen()
     {

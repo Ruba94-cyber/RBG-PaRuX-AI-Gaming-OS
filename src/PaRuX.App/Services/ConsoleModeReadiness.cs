@@ -70,6 +70,11 @@ namespace PaRuX.Services
         public static bool AcceptedConsoleHandoff(PlayniteLaunchResultDto? launch) =>
             launch is { Ok: true, Mode: PlayniteModes.Console, Outcome: "started" or "already-running" };
 
+        /// <summary>A preflight observation cannot prove ownership of the process that Core accepted at dispatch.</summary>
+        public static bool IsOwnedConsoleHandoff(PlayniteLaunchResultDto? launch) =>
+            AcceptedConsoleHandoff(launch) &&
+            (launch!.Outcome == "started" || launch.ExistingProcessOwnedByPaRuX == true);
+
         /// <summary>
         /// A Desktop fallback is a real Playnite launch, but it must NOT be treated as
         /// Fullscreen success or followed by a second native Console presenter.

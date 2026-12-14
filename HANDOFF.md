@@ -1,3 +1,8 @@
+## 2026-12-14 - Bind Console return policy to the accepted Playnite handoff
+
+- Gaming: Core reports whether an accepted existing Playnite process belongs to PaRuX. Console uses that exact dispatch evidence for its return watcher. An external process or a legacy reply with unknown ownership can be observed for cleanup, never to force PaRuX into the foreground. New admitted launches retain their existing policy.
+- Exact compiled Core launcher, response contract and extracted Desktop handoff with inert hosts: 29 passed overall, including 23 comparable cases versus 17 on the baseline. No real process, Playnite, controller, TV or Windows was exercised.
+
 ## 2026-12-14 - Preserve controller navigation after normalized neutral input
 
 - Gaming: the Console uses the same signed WinRT sleep sentinel as other raw navigation. A normal centered button press or negative stick direction no longer resets the translator. Actual sleep still resets it and the first awake held button is not replayed.

@@ -143,15 +143,16 @@ public sealed partial class MainWindow
             ConsoleSupportAppLifecycle.Session? support = _consoleSupportApps.TryBegin(
                 CanStartConsoleSupportAppsAsync, () => StartConsoleSupportAppsAsync(supportSession),
                 () => StopConsoleSupportAppsAsync(supportSession));
-            bool watchExternalClose = result.Value!.Outcome != "started" && !status.Session.PaRuXLaunchedPlaynite;
+            bool watchExternalClose = !ConsoleModeReadiness.IsOwnedConsoleHandoff(result.Value);
             // An existing user-owned Fullscreen cannot increment our owned-close counter. Observe
             // its exit for cleanup, never to steal focus. Console owns a dedicated watch even if
-            // the generic return watch is already running.
+            // the generic return watch is already running. An accepted already-running
+            // reply is enough to observe presence, even if the earlier snapshot missed it.
             BeginPlayniteReturnWatchCore(status.Session.PaRuXLaunchedClosedCounter, forceReturn: false,
                 watchExternalClose: watchExternalClose,
-                externalInitiallyRunning: status.Session.PlayniteRunning || status.Component.Running,
+                externalInitiallyRunning: watchExternalClose,
                 consoleHandoffWatcher: true, support: support,
-                mayReleaseOnOwnedDesktop: explicitRequest && result.Value.Outcome == "started");
+                mayReleaseOnOwnedDesktop: explicitRequest && result.Value!.Outcome == "started");
             return ConsolePlayniteStartResult.Fullscreen;
         }
         catch (Exception ex)

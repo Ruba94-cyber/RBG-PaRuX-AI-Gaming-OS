@@ -436,6 +436,7 @@ public sealed class PlayniteLauncherTests
         var r = l.Launch(c, new PlayniteSettingsDto(), PlayniteModes.Desktop, null);
         Assert.True(r.Ok);
         Assert.Equal("already-running", r.Outcome);
+        Assert.False(r.ExistingProcessOwnedByPaRuX);
         Assert.Empty(h.Starts);
         Assert.Equal(new[] { 321 }, h.Focused);
     }
@@ -451,6 +452,7 @@ public sealed class PlayniteLauncherTests
 
         Assert.True(again.Ok);
         Assert.Equal("already-running", again.Outcome);
+        Assert.True(again.ExistingProcessOwnedByPaRuX);
         Assert.Equal(PlayniteModes.Console, again.Mode);
         Assert.Single(h.Starts);
         Assert.Equal(new[] { h.Last!.Id }, h.Focused);
@@ -467,6 +469,7 @@ public sealed class PlayniteLauncherTests
 
         Assert.False(result.Ok);
         Assert.Equal("already-running", result.Outcome);
+        Assert.Null(result.ExistingProcessOwnedByPaRuX);
         Assert.Equal(PlayniteModes.Desktop, result.Mode);
         Assert.Single(h.Starts);
         Assert.Equal(0, h.Last!.CloseCalls);

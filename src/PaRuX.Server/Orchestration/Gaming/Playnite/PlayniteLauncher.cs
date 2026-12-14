@@ -183,6 +183,7 @@ internal sealed class PlayniteLauncher
                     Ok = sameMode,
                     Outcome = "already-running",
                     Mode = _ownedMode,
+                    ExistingProcessOwnedByPaRuX = sameMode ? true : null,
                     Message = sameMode
                         ? (focused ? "Playnite is already running; it was brought to the front."
                                    : "Playnite is already running; Windows kept the focus elsewhere.")
@@ -203,6 +204,7 @@ internal sealed class PlayniteLauncher
                     Ok = sameMode,
                     Outcome = "already-running",
                     Mode = sameMode ? mode : (mode == PlayniteModes.Console ? PlayniteModes.Desktop : PlayniteModes.Console),
+                    ExistingProcessOwnedByPaRuX = sameMode ? false : null,
                     Message = sameMode
                         ? (focused ? "Playnite is already running; it was brought to the front." : "Playnite is already running; Windows kept the focus elsewhere.")
                         : "Playnite is already running in the other mode. Use Switch mode (works when PaRuX started it) or close it first."
