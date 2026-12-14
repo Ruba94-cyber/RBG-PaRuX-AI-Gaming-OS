@@ -120,13 +120,24 @@ namespace PaRuX.Services
                 SeedFindingsFromText(taskId, workspaceRoot, repairContext);
             }
             var files = new Dictionary<string, string?>(StringComparer.Ordinal);
+            var unavailable = new HashSet<string>(StringComparer.Ordinal);
             foreach (string rel in state.Ledger.Findings.Select(f => f.File).Distinct(StringComparer.Ordinal))
             {
                 string full = Path.GetFullPath(Path.Combine(state.Root, rel));
-                try { files[rel] = File.Exists(full) ? File.ReadAllText(full) : null; }
-                catch (IOException) { files[rel] = null; }
+                // File.Exists may return false for an inaccessible file. Let the
+                // read distinguish verified absence from a transient failure.
+                try { files[rel] = File.ReadAllText(full); }
+                catch (IOException ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+                {
+                    // An unavailable workspace is different from a removed file
+                    // inside an otherwise available workspace.
+                    if (Directory.Exists(state.Root)) files[rel] = null;
+                    else unavailable.Add(rel);
+                }
+                catch (IOException) { unavailable.Add(rel); }
+                catch (UnauthorizedAccessException) { unavailable.Add(rel); }
             }
-            IReadOnlyList<CodingFindingReconciliation> result = state.Ledger.Reconcile(files, _clock.GetUtcNow());
+            IReadOnlyList<CodingFindingReconciliation> result = state.Ledger.Reconcile(files, _clock.GetUtcNow(), unavailable);
             Persist(taskId, state);
             if (_sink != null && state.Ledger.Findings.Count > 0)
                 await _sink.PutSectionAsync(taskId, "findings", ToDtos(state.Ledger), ct).ConfigureAwait(false);

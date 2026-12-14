@@ -11,7 +11,7 @@ namespace PaRuX.Services
     /// <summary>Per-finding state. Maps to the VS Code extension states: open=open, fixed=resolved, rejected=dismissed.</summary>
     public enum CodingFindingState { Open, Accepted, Rejected, Fixed }
 
-    public enum CodingFindingAnchorOutcome { Kept, Relocated, RelocatedFuzzy, FixedOrOutdated, AlreadyFixed }
+    public enum CodingFindingAnchorOutcome { Kept, Relocated, RelocatedFuzzy, FixedOrOutdated, AlreadyFixed, FileUnavailable }
 
     public sealed class CodingFindingAuditEntry
     {
@@ -87,7 +87,11 @@ namespace PaRuX.Services
 
         /// <param name="currentFiles">repo-relative path -> current text; a missing key or null means the file is gone.</param>
         public IReadOnlyList<CodingFindingReconciliation> Reconcile(
-            IReadOnlyDictionary<string, string?> currentFiles, DateTimeOffset nowUtc)
+            IReadOnlyDictionary<string, string?> currentFiles, DateTimeOffset nowUtc) =>
+            Reconcile(currentFiles, nowUtc, null);
+
+        internal IReadOnlyList<CodingFindingReconciliation> Reconcile(
+            IReadOnlyDictionary<string, string?> currentFiles, DateTimeOffset nowUtc, IReadOnlySet<string>? unavailableFiles)
         {
             var results = new List<CodingFindingReconciliation>();
             foreach (CodingReviewFinding f in Findings)
@@ -95,6 +99,13 @@ namespace PaRuX.Services
                 if (f.State == CodingFindingState.Fixed)
                 {
                     results.Add(new(f.Id, CodingFindingAnchorOutcome.AlreadyFixed, f.StartLine, f.EndLine));
+                    continue;
+                }
+                if (unavailableFiles?.Contains(f.File) == true)
+                {
+                    // A failed observation is not evidence that the finding's file
+                    // or anchor disappeared. Preserve the complete durable anchor.
+                    results.Add(Result(f, CodingFindingAnchorOutcome.FileUnavailable));
                     continue;
                 }
                 currentFiles.TryGetValue(f.File, out string? text);

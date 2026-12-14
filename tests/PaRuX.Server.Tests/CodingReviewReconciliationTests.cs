@@ -115,6 +115,63 @@ public sealed class CodingReviewReconciliationTests : IDisposable
     }
 
     [Fact]
+    public async Task Tracker_preserves_a_locked_finding_then_reanchors_after_releasing_the_file()
+    {
+        string workspace = Path.Combine(_root, "work");
+        string source = Path.Combine(workspace, "src", "A.cs");
+        Directory.CreateDirectory(Path.GetDirectoryName(source)!);
+        File.WriteAllText(source, Original);
+        var tracker = new CodingTaskChangeTracker(Path.Combine(_root, "ledger"), null);
+        var ledger = tracker.LedgerFor("fixture", workspace);
+        var finding = ledger.Add("src/A.cs", 6, 6, "high", "Check", Original, T0);
+        Assert.True(ledger.SetState(finding.Id, CodingFindingState.Accepted, T0));
+        string reviewed = ledger.ToJson();
+
+        using (File.Open(source, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            Assert.ThrowsAny<IOException>(() => File.ReadAllText(source));
+            var outcome = Assert.Single(await tracker.ReconcileAndPublishAsync("fixture", workspace, null, default));
+            Assert.Equal(CodingFindingAnchorOutcome.FileUnavailable, outcome.Outcome);
+            Assert.Equal(reviewed, ledger.ToJson());
+        }
+
+        File.WriteAllText(source, "// moved\n" + Original);
+        Assert.Equal(CodingFindingAnchorOutcome.Relocated,
+            Assert.Single(await tracker.ReconcileAndPublishAsync("fixture", workspace, null, default)).Outcome);
+        Assert.Equal(7, finding.StartLine);
+        Assert.Equal(CodingFindingState.Accepted, finding.State);
+
+        File.Delete(source);
+        Assert.Equal(CodingFindingAnchorOutcome.FixedOrOutdated,
+            Assert.Single(await tracker.ReconcileAndPublishAsync("fixture", workspace, null, default)).Outcome);
+        Assert.Equal(CodingFindingState.Fixed, finding.State);
+    }
+
+    [Fact]
+    public async Task An_unavailable_workspace_is_not_evidence_that_its_findings_disappeared()
+    {
+        string workspace = Path.Combine(_root, "work");
+        string source = Path.Combine(workspace, "src", "A.cs");
+        Directory.CreateDirectory(Path.GetDirectoryName(source)!);
+        File.WriteAllText(source, Original);
+        var tracker = new CodingTaskChangeTracker(Path.Combine(_root, "ledger"), null);
+        var ledger = tracker.LedgerFor("fixture", workspace);
+        var finding = ledger.Add("src/A.cs", 6, 6, "high", "Check", Original, T0);
+        string reviewed = ledger.ToJson();
+
+        string held = Path.Combine(_root, "held-work");
+        Directory.Move(workspace, held);
+        var unavailable = Assert.Single(await tracker.ReconcileAndPublishAsync("fixture", workspace, null, default));
+        Assert.Equal(CodingFindingAnchorOutcome.FileUnavailable, unavailable.Outcome);
+        Assert.Equal(reviewed, ledger.ToJson());
+
+        Directory.Move(held, workspace);
+        Assert.Equal(CodingFindingAnchorOutcome.Kept,
+            Assert.Single(await tracker.ReconcileAndPublishAsync("fixture", workspace, null, default)).Outcome);
+        Assert.Equal(CodingFindingState.Open, finding.State);
+    }
+
+    [Fact]
     public void Add_is_idempotent_and_rejects_out_of_range()
     {
         var (ledger, f) = Seed();

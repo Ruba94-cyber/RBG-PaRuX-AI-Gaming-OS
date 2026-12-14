@@ -1,3 +1,8 @@
+## 2026-12-14 - Keep coding findings when the workspace cannot be observed
+
+- Review no longer turns a sharing/access error or unavailable workspace into a fixed finding. The prior state, anchor and audit trail stay intact until a future read can re-anchor that finding. Deletion inside an available workspace still reconciles normally. No Git, workspace write, authorization or undo paths changed.
+- Linux: 10/10 exact tracker and ledger tests with real temporary file locks, file relocation, missing workspace and deletion, versus 8/10 on the previous code. The separate managed build of exact public 48dee4985be311ef7abf5d681dcbe2ca7ec739ea completed with 0 errors and 508 warnings; 2,301/2,301 tests passed across 85 selected compiled classes, including actual fake-HTTP model download resume and managed video start-image checks. Neither is native WinUI, real coding-agent verification, a full suite, or current branch-coverage evidence.
+
 ## 2026-12-14 - DirectML comparison default uses independent dedicated memory
 
 - For an explicitly requested DirectML engine race without a pin, the default selector now uses the shared GPU topology rule. An AMD or Intel shared-memory-primary reservation cannot outrank a real dedicated pool. An ambiguous PCI identity or no eligible dedicated pool still requires an explicit pin; explicit selection, AUTO and the native worker handshake are unchanged.
