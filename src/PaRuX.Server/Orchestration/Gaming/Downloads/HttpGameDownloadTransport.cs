@@ -133,17 +133,34 @@ internal sealed class HttpGameDownloadTransport : IGameDownloadTransport
             GameDownloadManager.CleanPartial(e);
             throw new GameDownloadException("The server supplied an unexpected or misaligned partial response.");
         }
-        if (!resumed && existing > 0)
+        bool replacing = !resumed && existing > 0;
+        if (replacing)
         {
             if (directResume)
                 throw new GameDownloadPausedException("The server returned a full response instead of the saved range. The partial was kept.");
-            GameDownloadManager.CleanPartial(e); // server ignored the range or the representation changed
+            ThrowIfInterrupted(context.GamingActive, ct);
+            GameDownloadManager.EnsureSafeDownloadPaths(e);
+            // Retire old recovery evidence. Best-effort cleanup would allow a
+            // later retry to reuse old bytes or an unproved replacement prefix.
+            if (!GameDownloadManager.ResumeIdentityMatches(e))
+                throw new GameDownloadException("The saved partial's source changed. The download did not restart.");
+            try
+            {
+                File.Delete(e.PartPath);
+                File.Delete(e.PartPath + ".validator");
+                File.Delete(GameDownloadManager.ResumeIdentityPath(e));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                throw new GameDownloadException("The old partial or its recovery evidence could not be retired. The download did not restart.");
+            }
             existing = 0;
         }
         if (!resumed)
         {
             ForgetOwnedPrefix(e);
-            ResumeValidator.Write(e.PartPath, response.Headers.ETag);
+            if (!replacing)
+                ResumeValidator.Write(e.PartPath, response.Headers.ETag);
         }
 
         long? total = resumed
@@ -162,7 +179,11 @@ internal sealed class HttpGameDownloadTransport : IGameDownloadTransport
         // work, but cannot be promoted to the stricter manual retry lane.
         await using var target = proof is not null
             ? new FileStream(e.PartPath, FileMode.Open, FileAccess.ReadWrite, FileShare.Read, 1 << 16, useAsync: true)
-            : new FileStream(e.PartPath, resumed ? FileMode.Append : FileMode.Create, FileAccess.Write, FileShare.Read, 1 << 16, useAsync: true);
+            : replacing
+                ? OpenReplacement(e.PartPath)
+                : new FileStream(e.PartPath, resumed ? FileMode.Append : FileMode.Create, FileAccess.Write, FileShare.Read, 1 << 16, useAsync: true);
+        if (replacing)
+            SaveReplacementRecovery(e, response.Headers.ETag, redirected);
         if (proof is not null)
         {
             bool verified = await VerifyPrefixAsync(target, proof, context.GamingActive, ct).ConfigureAwait(false);
@@ -204,6 +225,30 @@ internal sealed class HttpGameDownloadTransport : IGameDownloadTransport
             throw !redirected && written < total ? new TransientFailure()
                 : new HttpRequestException("The received file did not match its expected length.");
         return directResume && proof is not null ? Convert.ToHexStringLower(proof.Digest()) : null;
+    }
+
+    private static void SaveReplacementRecovery(GameDownloadJob job, EntityTagHeaderValue? tag, bool redirected)
+    {
+        ResumeValidator.Write(job.PartPath, tag);
+        // Keep full replacement transfers usable, but do not admit their prefix
+        // to any Range retry unless this response's new strong tag was saved.
+        if (redirected || tag is not { IsWeak: false } || !tag.Equals(ResumeValidator.Read(job.PartPath)))
+            return;
+        try { GameDownloadManager.WriteResumeIdentity(job); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        { /* Optional recovery evidence must not block a full response. */ }
+    }
+
+    private static FileStream OpenReplacement(string path)
+    {
+        try
+        {
+            return new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read, 1 << 16, useAsync: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw new GameDownloadException("The replacement partial could not be created. The download did not restart.");
+        }
     }
 
     private static async Task<bool> VerifyPrefixAsync(FileStream target, OwnedPrefix proof, Func<bool> gamingActive, CancellationToken ct)

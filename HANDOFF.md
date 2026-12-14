@@ -1,3 +1,8 @@
+## 2026-12-14 - Resume only a verified HTTP replacement prefix
+
+- An ordinary full replacement retires the old partial and validator before creating its own file. A new exact strong validator must be saved and read back before its interrupted bytes may be resumed by Range. Without this proof, a complete response can still finish, but an interrupted one restarts from zero. Explicit held resumes still refuse HTTP 200 or 416 without restarting; no claim of OS-atomic path protection.
+- Compiled download manager and HTTP transport, recording responses and real staging/publication files: 36 passed versus 31 of 36 on the exact source baseline. No real external download, Windows file-lock confirmation, torrent, installation or game execution was performed.
+
 ## 2026-12-14 - Respect replacement consent while a goal workflow is active
 
 - PRX-AUTO: active approved runs recheck the Internet and global Stop epochs at their existing operation and watcher boundaries. If the current epoch was replaced before its old cancellation reaches the run, the next operation is refused. Gaming checkpoint policy, scopes and authority are unchanged. This says nothing about an operation already handed off.
