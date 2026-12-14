@@ -1,3 +1,8 @@
+## 2026-12-14 - Verify the current decoder before playing a selected range
+
+- BIC-13: the bounded video preview checks the exact active seekable decoder and marks before seek and again before Play. A late decoder failure retires only bounded playback, keeps the selected marks and gives local status. Ordinary seek capability and export policy are separate.
+- Exact compiled event and policy with inert playback ports: 18 passed versus four of 18 on the baseline, plus 159 linked source and policy tests. No native decoder, WinUI, media input, export or disk write was exercised.
+
 ## 2026-12-14 - Use the canonical runtime root for bundled baseline bootstrap
 
 - BIC-07: bundled runtime bootstrap resolves its destination through the same canonical root as Core. An extracted Portable or Corporate package cannot use a duplicated resolver to stage into its inherited host location. Existing installed configuration and manifest verification remain in effect.

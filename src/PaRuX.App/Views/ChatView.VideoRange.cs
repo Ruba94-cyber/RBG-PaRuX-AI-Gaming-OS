@@ -572,11 +572,36 @@ public sealed partial class ChatView
             };
             play.Click += (_, _) =>
             {
-                if (release || GamingManager.Current.IsActive || !StillInChat()) return;
-                if (ReadRange() is not { } range) return;
-                playing = range;
-                player.PlaybackSession.Position = range.Start;
-                player.Play();
+                if (!play.IsEnabled || !CanSeekReviewedTimeline() || ReadRange() is not { } range) return;
+                bool boundedPlaybackMayBeActive = playing.HasValue;
+                try
+                {
+                    player.PlaybackSession.Position = range.Start;
+                    // A seek can retire the reviewed timeline before Play.
+                    if (!CanSeekReviewedTimeline() || ReadRange() != range)
+                    {
+                        RetireBoundedPlayback();
+                        return;
+                    }
+                    playing = range;
+                    boundedPlaybackMayBeActive = true;
+                    player.Play();
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
+                {
+                    RetireBoundedPlayback();
+                    if (!closed && !release && StillInChat() && !GamingManager.Current.IsActive)
+                        status.Text = T("The video could not play the selected range. Your marks were kept.",
+                            "Impossibile riprodurre l’intervallo selezionato. I marcatori sono rimasti invariati.");
+                }
+
+                void RetireBoundedPlayback()
+                {
+                    playing = null;
+                    if (!boundedPlaybackMayBeActive || closed || release) return;
+                    try { player.Pause(); }
+                    catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
+                }
             };
             player.MediaOpened += (_, _) => DispatcherQueue.TryEnqueue(() =>
             {
@@ -692,10 +717,29 @@ public sealed partial class ChatView
             ChatVideoRange? ReadRange() =>
                 ChatVideoRangePolicy.ResolveEdits(duration, startField.Text, endField.Text);
 
+            bool OwnsSeekControls() => !closed && !release && !GamingManager.Current.IsActive && StillInChat();
+
+            bool CanSeekDecoder(bool requireReviewedDuration)
+            {
+                if (!OwnsSeekControls()) return false;
+                try
+                {
+                    var playback = player.PlaybackSession;
+                    return playback.CanSeek && (!requireReviewedDuration
+                        || (ChatVideoRangePolicy.SupportsDuration(duration) && playback.NaturalDuration == duration));
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
+                {
+                    return false;
+                }
+            }
+
+            bool CanSeekReviewedTimeline() => CanSeekDecoder(requireReviewedDuration: true);
+
             void RefreshSeekButtons()
             {
-                bool canSeek = !closed && !release && !GamingManager.Current.IsActive && StillInChat()
-                    && player.PlaybackSession.CanSeek;
+                bool canSeek = CanSeekDecoder(requireReviewedDuration: false);
+                play.IsEnabled = CanSeekReviewedTimeline() && ReadRange().HasValue;
                 seekStart.IsEnabled = canSeek && ChatVideoRangePolicy.ResolvePreviewPosition(duration, startField.Text).HasValue;
                 seekEnd.IsEnabled = canSeek && ChatVideoRangePolicy.ResolvePreviewPosition(duration, endField.Text).HasValue;
                 seekMiddle.IsEnabled = canSeek && ChatVideoRangePolicy.ResolveSelectionMidpoint(duration, ReadRange()).HasValue;
@@ -738,7 +782,7 @@ public sealed partial class ChatView
                     player.Pause();
                 }
                 ChatVideoRange? selected = ReadRange();
-                play.IsEnabled = moveSelection.IsEnabled = moveSelectionEnd.IsEnabled = selected.HasValue;
+                moveSelection.IsEnabled = moveSelectionEnd.IsEnabled = selected.HasValue;
                 dialog.IsPrimaryButtonEnabled = canExportSource && selected is { } range && ChatVideoRangePolicy.CanExport(range)
                     && CanSaveCopy();
                 removeAudio.IsEnabled = dialog.IsPrimaryButtonEnabled;
