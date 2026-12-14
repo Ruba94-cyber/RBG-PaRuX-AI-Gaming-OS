@@ -129,18 +129,31 @@ def validate_corporate(report, candidate_zip, revision, cutoff):
     return lane("FAIL" if problems else "PASS", problems, time_evidence)
 
 
-def corporate_wrapper_summary_depth_supported(report):
-    """Match the producer's depth bound on the parsed exact summary snapshot."""
+def corporate_wrapper_summary_problem(report):
+    """Check the exact snapshot against known producer object and depth constraints."""
     pending = [(report, 1)]
     while pending:
         value, level = pending.pop()
         if level > CORPORATE_WRAPPER_MAX_SUMMARY_LEVELS:
-            return False
+            return "Corporate summary exceeds the wrapper's JSON depth bound"
         if isinstance(value, dict):
-            pending.extend((child, level + 1) for child in value.values())
+            # ConvertFrom-Json produces a PSCustomObject, even for additive
+            # metadata. It rejects empty names and case-only sibling keys.
+            # Enforce the observed ASCII rule without approximating .NET
+            # Unicode comparisons with Python's broader case folding.
+            ascii_seen = set()
+            for name, child in value.items():
+                if not name:
+                    return "Corporate summary contains an empty JSON property name"
+                if name.isascii():
+                    folded = name.lower()
+                    if folded in ascii_seen:
+                        return "Corporate summary contains case-conflicting JSON properties"
+                    ascii_seen.add(folded)
+                pending.append((child, level + 1))
         elif isinstance(value, list):
             pending.extend((child, level + 1) for child in value)
-    return True
+    return None
 
 
 def corporate_wrapper_matches(wrapper, report, summary_digest, candidate_zip, revision):
@@ -244,9 +257,9 @@ def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previ
             if size > CORPORATE_WRAPPER_MAX_SUMMARY_BYTES:
                 return lane("FAIL", ["Corporate summary exceeds the wrapper's 64 KiB input bound"],
                             result["timestampEvidence"])
-            if not corporate_wrapper_summary_depth_supported(report):
-                return lane("FAIL", ["Corporate summary exceeds the wrapper's JSON depth bound"],
-                            result["timestampEvidence"])
+            summary_problem = corporate_wrapper_summary_problem(report)
+            if summary_problem is not None:
+                return lane("FAIL", [summary_problem], result["timestampEvidence"])
             if not corporate_wrapper_matches(wrapper, report, digest, corporate_zip, revision):
                 return lane("FAIL", ["Corporate wrapper does not match the candidate and exact summary"],
                             result["timestampEvidence"])

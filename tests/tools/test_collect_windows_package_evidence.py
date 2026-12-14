@@ -400,6 +400,39 @@ class WindowsPackageEvidenceTests(unittest.TestCase):
         self.assertEqual("PASS", bare["lanes"]["corporateSyntheticPackage"]["status"])
         self.assertEqual("NOT SUPPLIED", bare["corporateWrapperReceipt"])
 
+    def test_wrapper_cannot_match_summary_with_unrepresentable_metadata_properties(self):
+        cases = (
+            ({"InternalLabel": 1, "internallabel": 2}, "case-conflicting"),
+            ({"meta": {"Label": 1, "label": 2}}, "case-conflicting"),
+            ({"meta": [{"Label": 1, "label": 2}]}, "case-conflicting"),
+            ({"meta": {"": "ignored detail"}}, "empty JSON"),
+        )
+        for metadata, reason in cases:
+            with self.subTest(metadata=metadata):
+                self.emit("corp.json", self.offline | metadata)
+                self.emit("wrapper.json", self.wrapper_receipt())
+                _, report = self.run_collector(wrapper="wrapper.json")
+                self.assertEqual("NOT MATCHED", report["corporateWrapperReceipt"])
+                self.assertIsNone(report["corporateWrapperSha256"])
+                lane = report["lanes"]["corporateSyntheticPackage"]
+                self.assertEqual("FAIL", lane["status"])
+                self.assertIn(reason, lane["reasons"][0])
+                self.assertNotIn("InternalLabel", json.dumps(report))
+                self.assertEqual("PASS", report["lanes"]["msiClean"]["status"])
+                self.assertEqual("PASS", report["lanes"]["msiUpgrade"]["status"])
+
+                _, bare = self.run_collector()
+                self.assertEqual("NOT SUPPLIED", bare["corporateWrapperReceipt"])
+                self.assertEqual("PASS", bare["lanes"]["corporateSyntheticPackage"]["status"])
+
+    def test_wrapper_allows_independent_metadata_properties_in_separate_objects(self):
+        self.emit("corp.json", self.offline | {"meta": [{"Label": 1}, {"label": 2, "é": "ok"}]})
+        self.emit("wrapper.json", self.wrapper_receipt())
+        code, report = self.run_collector(wrapper="wrapper.json")
+        self.assertEqual(0, code)
+        self.assertEqual("MATCHED SUPPLIED RECEIPT", report["corporateWrapperReceipt"])
+        self.assertEqual("PASS", report["lanes"]["corporateSyntheticPackage"]["status"])
+
     def test_overdeep_summary_keeps_the_supplied_incompatible_wrapper_alias_visible(self):
         nested = "leaf"
         for _ in range(31):
@@ -735,6 +768,19 @@ class WindowsPackageEvidenceTests(unittest.TestCase):
             "future": extension,
             "Future": None,
             "package": self.offline["package"] | {"extension": extension, "Status": "diagnostic"},
+            "stages": self.offline["stages"] | {"Future_Stage": "NOT RUN"},
+        })
+        code, bare = self.run_collector()
+        self.assertEqual(0, code)
+        self.assertEqual("PASS", bare["lanes"]["corporateSyntheticPackage"]["status"])
+        self.assertEqual("NOT SUPPLIED", bare["corporateWrapperReceipt"])
+
+        # Additive fields still have no release-gate meaning when the
+        # supplied summary is representable by the wrapper's own reader.
+        metadata = {"Status": "FAIL", "Package": {"MemberHashesVerified": False}}
+        self.emit("corp.json", self.offline | {
+            "future": metadata,
+            "package": self.offline["package"] | {"extension": metadata, "Status": "diagnostic"},
             "stages": self.offline["stages"] | {"Future_Stage": "NOT RUN"},
         })
         wrapper = self.wrapper_receipt() | {"Future": extension, "future": 0}

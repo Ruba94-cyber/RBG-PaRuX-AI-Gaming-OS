@@ -1,3 +1,8 @@
+## 2026-12-14 - Reject Corporate wrapper claims for unrepresentable JSON metadata
+
+- The offline collector no longer credits a purported Corporate wrapper receipt when the exact summary contains an empty JSON property name or ASCII case-conflicting sibling fields that the producer reader refuses. This does not change the separately evaluated bare historical receipt, independent MSI lanes, or supported additive metadata.
+- Exercised the actual extracted PowerShell summary reader with a valid control and four rejected shapes, plus the 52-test offline collector suite. The prior collector credited four false PASS subcases. Native wrapper execution, installer, signing and Windows acceptance remain NOT RUN.
+
 ## 2026-12-14 - Navigate to local functions in ordinary C# indexer accessors
 
 - Saved Symbols now locates direct local functions in ordinary C# indexer get/set scopes by exact owner, arity and physical token line. It does not guess same-arity overloads, duplicated locals, explicit indexers or nested scopes. Unchanged C# source is reprojected without replacing earlier IDs or manual edges, and a subsequent sync is a no-op.
