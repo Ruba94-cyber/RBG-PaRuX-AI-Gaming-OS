@@ -354,7 +354,7 @@ public sealed partial class ChatView
             }
             if (choice == ContentDialogResult.Secondary)
             {
-                await EditChatImageRegionAsync(owner, source, selectedPath, original, width, height, area, oval.IsChecked == true, reviewedLasso);
+                await EditChatImageRegionAsync(scope, owner, source, selectedPath, original, width, height, area, oval.IsChecked == true, reviewedLasso);
                 return;
             }
             if (choice != ContentDialogResult.Primary || oval.IsChecked == true || lasso.IsChecked == true) return;

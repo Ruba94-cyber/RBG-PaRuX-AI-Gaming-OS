@@ -23,7 +23,7 @@ public sealed class ChatImageCropOrientationContractTests
         string decode = source[sourceDecode..decodedBytes];
         Assert.Contains("ExifOrientationMode.RespectExifOrientation", decode);
         Assert.DoesNotContain("ExifOrientationMode.IgnoreExifOrientation", decode);
-        Assert.Contains("EditChatImageRegionAsync(owner, source, selectedPath, original, width, height, area", source);
+        Assert.Contains("EditChatImageRegionAsync(scope, owner, source, selectedPath, original, width, height, area", source);
         Assert.Contains("ChatImageCropGeometry.CopyBgra(original, width, height, area)", source);
     }
     [Fact]
@@ -46,5 +46,25 @@ public sealed class ChatImageCropOrientationContractTests
         Assert.Contains("requireGamingIdle: true, ct: ct", source[save..]);
         Assert.DoesNotContain("usedTrimPreset", source);
         Assert.DoesNotContain("dialog.ShowAsync()", source);
+    }
+    [Fact]
+    public void Inpaint_carries_the_exact_crop_review_to_dispatch_and_save()
+    {
+        const string relativePath = "src/PaRuX.App/Views/ChatView.ImageRegion.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName, relativePath)))
+            root = root.Parent;
+        Assert.NotNull(root);
+        string source = File.ReadAllText(Path.Combine(root.FullName, relativePath));
+
+        Assert.Contains("EditChatImageRegionAsync(ImageTransformScope scope,", source);
+        Assert.Contains("await scope.ShowAsync(prompt)", source);
+        Assert.Contains("CreateLinkedTokenSource(scope.Token)", source);
+        Assert.Contains("await scope.ShowAsync(progress)", source);
+        Assert.Contains("verifyBeforeCreate: RequireCurrentRegion", source);
+        Assert.Contains("if (!scope.IsCurrent()) throw new OperationCanceledException(cts.Token);", source);
+        Assert.Contains("await scope.ShowAsync(approve)", source);
+        Assert.Contains("ct: cts.Token) && Eligible()", source);
+        Assert.DoesNotContain("Eligible() => XamlRoot != null", source);
     }
 }

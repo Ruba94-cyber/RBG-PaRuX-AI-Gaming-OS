@@ -1,3 +1,8 @@
+## 2026-12-14 - Keep local image-region edits on the reviewed chat
+
+- The existing crop-to-inpaint operation now carries the same reviewed scope through the instruction, preparation, Core create guard and final copy. A retired chat, source or Gaming interval cannot create a stale job or publish a late result. Already handed-off work is not claimed to be unsent; original exterior pixels and source remain unchanged.
+- Compiled crop, pixel and scope checks: 21 passed versus 19 of 21. Exact production region method and existing scope with inert UI/transport and actual pixel composition: eight passed versus three of eight on the baseline. WinUI, WIC, live Core and inpaint inference remain NOT RUN.
+
 ## 2026-12-14 - Reject inconsistent signed GUI receipt counters
 
 - UAI-07: the shared signer and verifier refuse distinct target counts greater than the recorded passing assertions, ordinary receipts with distinct GUI target counts, and a ready GUI receipt with no confirmed window. These checks match the existing Core and Settings evidence gates. They change no action permission, key handling or trust source.

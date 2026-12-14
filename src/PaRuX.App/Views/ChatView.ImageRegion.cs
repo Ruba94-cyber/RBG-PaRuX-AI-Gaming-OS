@@ -18,12 +18,12 @@ namespace PaRuX.Views;
 
 public sealed partial class ChatView
 {
-    private async Task EditChatImageRegionAsync(Conversation owner, ChatAttachment source, string sourcePath,
-        byte[] original, int width, int height, ChatImageCropBounds area, bool oval, IReadOnlyList<ChatImageLassoPoint>? lasso = null)
+    private async Task EditChatImageRegionAsync(ImageTransformScope scope, Conversation owner,
+        ChatAttachment source, string sourcePath, byte[] original, int width, int height,
+        ChatImageCropBounds area, bool oval, IReadOnlyList<ChatImageLassoPoint>? lasso = null)
     {
         ChatSession session = ChatSession.Current;
-        bool Eligible() => XamlRoot != null && !GamingManager.Current.IsActive && session.CanEditChatMedia(owner, source, sourcePath);
-        if (!Eligible() || !ChatImageRegionPixels.Supports(width, height, area)) return;
+        if (XamlRoot is not { } root || !scope.IsCurrent() || !ChatImageRegionPixels.Supports(width, height, area)) return;
 
         var instruction = new TextBox
         {
@@ -33,30 +33,32 @@ public sealed partial class ChatView
         AutomationProperties.SetAutomationId(instruction, "Chat_ImageRegion_Instruction");
         var prompt = new ContentDialog
         {
-            XamlRoot = XamlRoot, Title = T("Edit only the selected area", "Modifica solo l’area selezionata"),
+            XamlRoot = root, Title = T("Edit only the selected area", "Modifica solo l’area selezionata"),
             Content = instruction, PrimaryButtonText = T("Generate locally", "Genera in locale"),
             CloseButtonText = T("Cancel", "Annulla"), IsPrimaryButtonEnabled = false,
             DefaultButton = ContentDialogButton.Close
         };
         instruction.TextChanged += (_, _) => prompt.IsPrimaryButtonEnabled = !string.IsNullOrWhiteSpace(instruction.Text);
-        if (await prompt.ShowAsync() != ContentDialogResult.Primary || !Eligible() || string.IsNullOrWhiteSpace(instruction.Text)) return;
+        if (await scope.ShowAsync(prompt) != ContentDialogResult.Primary || !scope.IsCurrent()
+            || string.IsNullOrWhiteSpace(instruction.Text)) return;
 
-        using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(8));
-        EventHandler stop = (_, _) =>
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(scope.Token);
+        cts.CancelAfter(TimeSpan.FromMinutes(8));
+        bool Eligible() => !cts.IsCancellationRequested && scope.IsCurrent();
+        void RequireCurrentRegion()
         {
-            if (GamingManager.Current.IsActive)
-                try { cts.Cancel(); } catch (ObjectDisposedException) { }
-        };
+            cts.Token.ThrowIfCancellationRequested();
+            if (!scope.IsCurrent()) throw new OperationCanceledException(cts.Token);
+        }
         var status = new TextBlock { Text = T("Preparing the local image and mask…", "Preparazione locale di immagine e maschera…"),
             TextWrapping = TextWrapping.Wrap };
         var progress = new ContentDialog
         {
-            XamlRoot = XamlRoot, Title = T("Local image edit", "Modifica locale immagine"), Content = status,
+            XamlRoot = root, Title = T("Local image edit", "Modifica locale immagine"), Content = status,
             CloseButtonText = T("Cancel", "Annulla"), DefaultButton = ContentDialogButton.Close
         };
         bool finishing = false;
         progress.Closing += (_, _) => { if (!finishing) cts.Cancel(); };
-        GamingManager.Current.StateChanged += stop;
         Task<ContentDialogResult>? panel = null;
         byte[]? png = null;
         try
@@ -91,7 +93,7 @@ public sealed partial class ChatView
 
             var report = new Progress<MediaJobStatus>(update =>
             {
-                if (!finishing)
+                if (!finishing && Eligible())
                     status.Text = T("Local generation: ", "Generazione locale: ") + Math.Clamp(update.ProgressPercent, 0, 100) + "%";
             });
             MediaAsset result = await MediaJobClient.Current.RunAsync(new MediaJobRequest
@@ -102,7 +104,7 @@ public sealed partial class ChatView
                 MaskGrowPixels = 0,
                 SourceImageBase64 = Convert.ToBase64String(image),
                 MaskImageBase64 = Convert.ToBase64String(mask)
-            }, report, cts.Token);
+            }, report, cts.Token, onJobCreated: null, verifyBeforeCreate: RequireCurrentRegion);
             cts.Token.ThrowIfCancellationRequested();
             if (!Eligible() || string.IsNullOrEmpty(result.Base64Data) || result.Base64Data.Length > 32 * 1024 * 1024)
                 throw new InvalidDataException("The local job returned no bounded inline image.");
@@ -121,20 +123,21 @@ public sealed partial class ChatView
         }
         catch (OperationCanceledException)
         {
-            ShowTransientStatus(T("Image edit cancelled. The original is unchanged.",
-                "Modifica annullata. L’originale non cambia."));
+            if (scope.IsCurrent())
+                ShowTransientStatus(T("Image edit cancelled. The original is unchanged.",
+                    "Modifica annullata. L’originale non cambia."));
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
             or ArgumentException or InvalidOperationException or FormatException or LocalAiException
             or MediaDependencyJobException or System.Net.Http.HttpRequestException or System.Runtime.InteropServices.COMException)
         {
             Log.Write("Local image region edit failed: " + ex.GetType().Name);
-            ShowTransientStatus(T("Local edit unavailable. Check the inpaint model in Create. No copy was added to Chat.",
-                "Modifica locale non disponibile. Controlla il modello in Crea. Nessuna copia è stata aggiunta alla chat."));
+            if (scope.IsCurrent())
+                ShowTransientStatus(T("Local edit unavailable. Check the inpaint model in Create. No copy was added to Chat.",
+                    "Modifica locale non disponibile. Controlla il modello in Crea. Nessuna copia è stata aggiunta alla chat."));
         }
         finally
         {
-            GamingManager.Current.StateChanged -= stop;
             finishing = true;
             if (panel != null && !panel.IsCompleted)
                 try { progress.Hide(); await panel; }
@@ -148,16 +151,17 @@ public sealed partial class ChatView
         if (!Eligible()) return;
         var approve = new ContentDialog
         {
-            XamlRoot = XamlRoot, Title = T("Review the edited copy", "Controlla la copia modificata"),
+            XamlRoot = root, Title = T("Review the edited copy", "Controlla la copia modificata"),
             Content = new Image { Source = bitmap, MaxWidth = 430, MaxHeight = 350, Stretch = Stretch.Uniform },
             PrimaryButtonText = T("Save copy", "Salva copia"), CloseButtonText = T("Cancel", "Annulla"),
             DefaultButton = ContentDialogButton.Close
         };
-        if (await approve.ShowAsync() == ContentDialogResult.Primary && Eligible())
-            if (!await session.SaveImageCropAsync(owner, source, sourcePath, png, area, regionEdit: true))
+        if (await scope.ShowAsync(approve) == ContentDialogResult.Primary && Eligible())
+            if (!await session.SaveImageCropAsync(owner, source, sourcePath, png, area, regionEdit: true,
+                ct: cts.Token) && Eligible())
                 ShowTransientStatus(T("The edited copy was not added to this chat.", "La copia modificata non è stata aggiunta alla chat."));
 
-        async Task<ContentDialogResult> ShowProgressAsync() => await progress.ShowAsync();
+        async Task<ContentDialogResult> ShowProgressAsync() => await scope.ShowAsync(progress);
     }
 
     private static async Task<byte[]> EncodePreviewPngAsync(byte[] pixels, int width, int height)
