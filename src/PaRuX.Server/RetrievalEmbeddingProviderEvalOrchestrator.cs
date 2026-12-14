@@ -16,8 +16,8 @@ public sealed class RetrievalEmbeddingProviderEvalOrchestrator
     private const int MaximumQueryCharacters = 8_192;
     private const long MiB = 1024L * 1024L;
 
-    private sealed record EmbeddedChunk(string ChunkId, string DocumentId, float[] Vector);
-    private sealed record ProviderEvaluation(RetrievalEvalMetrics Metrics, IReadOnlyList<EmbeddedChunk> Vectors);
+    internal sealed record EmbeddedChunk(string ChunkId, string DocumentId, float[] Vector);
+    internal sealed record ProviderEvaluation(RetrievalEvalMetrics Metrics, IReadOnlyList<EmbeddedChunk> Vectors);
 
     private readonly RagStore _rag;
     private readonly LegacyMiniLmEmbeddingProvider _baseline;
@@ -81,6 +81,7 @@ public sealed class RetrievalEmbeddingProviderEvalOrchestrator
             cases,
             topK,
             estimatedResidentBytes: 128L * MiB,
+            requireCompleteCorpus: true,
             cancellationToken).ConfigureAwait(false);
 
         string sha = await RetrievalProviderPromotionStore.ComputeSha256Async(
@@ -118,6 +119,7 @@ public sealed class RetrievalEmbeddingProviderEvalOrchestrator
             cases,
             topK,
             estimatedResidentBytes: EstimateResidentBytes(model.SizeBytes),
+            requireCompleteCorpus: false, // Keep partial candidate diagnostics; readiness still blocks promotion.
             cancellationToken).ConfigureAwait(false);
 
         cancellationToken.ThrowIfCancellationRequested();
@@ -188,7 +190,7 @@ public sealed class RetrievalEmbeddingProviderEvalOrchestrator
         };
     }
 
-    private async Task<ProviderEvaluation> EvaluateProviderAsync(
+    internal static async Task<ProviderEvaluation> EvaluateProviderAsync(
         string profileId,
         RetrievalEmbeddingIdentity identity,
         Func<IReadOnlyList<string>, CancellationToken, Task<IReadOnlyList<float[]?>>> embedDocuments,
@@ -196,10 +198,14 @@ public sealed class RetrievalEmbeddingProviderEvalOrchestrator
         IReadOnlyList<RetrievalEvalCase> cases,
         int topK,
         long estimatedResidentBytes,
+        bool requireCompleteCorpus,
         CancellationToken cancellationToken)
     {
         List<EmbeddedChunk> vectors = await EmbedCorpusAsync(
             identity, embedDocuments, corpus.Chunks, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (requireCompleteCorpus && vectors.Count != corpus.Chunks.Count)
+            throw new InvalidOperationException("The embedding baseline could not embed every chunk of the evaluation corpus.");
         if (vectors.Count < 16)
             throw new InvalidOperationException("The embedding provider returned too few valid corpus vectors for evaluation.");
 
@@ -211,10 +217,13 @@ public sealed class RetrievalEmbeddingProviderEvalOrchestrator
             {
                 string prepared = RetrievalEmbeddingQueryFormatter.PrepareQuery(identity, query);
                 IReadOnlyList<float[]?> queryBatch = await embedDocuments(new[] { prepared }, ct).ConfigureAwait(false);
+                ct.ThrowIfCancellationRequested();
                 float[]? queryVector = queryBatch.Count == 1
                     ? ValidateVector(queryBatch[0], identity.Dimensions)
                     : null;
-                if (queryVector == null) return Array.Empty<string>();
+                // A failed inference is not a measured zero-recall retrieval.
+                if (queryVector == null)
+                    throw new InvalidOperationException("The embedding provider did not return a valid vector for a labeled query.");
                 return RankDocumentsExact(vectors, queryVector, requestedTopK);
             },
             topK,

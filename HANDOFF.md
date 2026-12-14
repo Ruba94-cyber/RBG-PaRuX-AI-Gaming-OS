@@ -1,3 +1,8 @@
+## 2026-12-14 - Compare RAG embedding providers only on valid measured queries
+
+- BIC-08: a partial reference corpus cannot create a benchmark against the challenger. Both comparison lanes require one valid vector for each labeled query; a failed inference is not zero recall. Partial challenger diagnostics remain available without promotion authority.
+- Actual compiled evaluator and exact orchestration tests with inert providers: 18 passed, including eight comparable cases versus five before the change. The three prior failures incorrectly admitted an incomplete reference or invalid query evidence. No live model, provider, TestHost or native Windows was exercised.
+
 ## 2026-12-14 - Bind Android attachment selection to the exact ordinary Chat visit
 
 - The ordinary Chat picker captures one composer/navigation and privacy visit plus its exact current paired client, if present. A stale result is refused before reading its URI and checked again after the read. The pending image cannot be reused by an old Send or media review after navigation, a private visit or a pairing change. Ordinary offline selection, text, voice and transport are unchanged.
