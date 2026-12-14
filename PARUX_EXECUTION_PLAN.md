@@ -23,9 +23,13 @@ is never DONE. GitHub Actions remains disabled: validation is local (`tools\vali
   the rerun after the SQLite staging contract correction passes without removing tests. The native
   contained archive launcher remains the largest uncovered block (146). Neither Linux run
   replaces Windows tests or release coverage.
-- **Current managed coverage attempt:** the validation guard interrupted the broad run on a reported
-  external telemetry attempt. No valid replacement coverage or broad-regression verdict was generated.
-  Do not repeat that validation without a verified no-egress environment; targeted managed evidence remains separate.
+- **Current managed coverage attempt (not a gate):** exact `11062e3` ran the six-pattern critical selection
+  in a verified loopback-only Linux namespace: 3,384 passed, 2 failed and 29 skipped (NOT RUN). Coverlet
+  reported 4,473 / 5,211 branches (85.83%); the failed run does not replace the valid diagnostic above.
+  One assertion still expected an obsolete Playnite support-session signature; its replacement now checks
+  admission and exact session ownership. Namespace capabilities defeated a separate permission-denial fixture.
+  A rerun needs both verified network isolation and a real denied directory before it starts. The earlier guard
+  reported an external telemetry attempt; do not rerun without verified no-egress isolation.
 
 - **Reference PC:** Windows 11 Home, RTX 5080 16 GB (USB4 eGPU) + Radeon 780M, 26 GB RAM, Stadia pad, Playnite.
   No Hyper-V/Sandbox, no Android phone or emulator attached.

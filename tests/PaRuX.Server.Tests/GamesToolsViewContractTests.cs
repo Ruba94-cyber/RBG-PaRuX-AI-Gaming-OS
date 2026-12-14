@@ -167,9 +167,18 @@ public sealed class GamesToolsViewContractTests
         int handoff = start.IndexOf("internal async Task<ConsolePlayniteStartResult> TryStartPlayniteConsoleAsync", StringComparison.Ordinal);
         Assert.True(handoff > 0);
         string body = start[handoff..start.IndexOf("internal void MinimizeForPlayniteConsole()", handoff, StringComparison.Ordinal)];
-        foreach (string hook in new[] { "PlayniteModes.Console", "ApplyConsolePowerProfileAsync()", "ApplyConsoleGameBarBlockAsync()",
-            "CanStartConsoleSupportAppsAsync, StartConsoleSupportAppsAsync, StopConsoleSupportAppsAsync", "consoleHandoffWatcher: true, support: support" })
+        foreach (string hook in new[] { "PlayniteModes.Console", "ApplyConsolePowerProfileAsync()", "ApplyConsoleGameBarBlockAsync()" })
             Assert.Contains(hook, body, StringComparison.Ordinal);
+
+        // Allocate one fresh identity after Fullscreen admission and hand that exact
+        // session to both lifecycle callbacks and the Console-owned return watcher.
+        int fullscreen = body.IndexOf("if (outcome != ConsolePlayniteStartResult.Fullscreen)", StringComparison.Ordinal);
+        int session = body.IndexOf("Guid supportSession = Guid.NewGuid();", StringComparison.Ordinal);
+        int begin = body.IndexOf("support = _consoleSupportApps.TryBegin(", StringComparison.Ordinal);
+        int watcher = body.IndexOf("BeginPlayniteReturnWatchCore(", StringComparison.Ordinal);
+        Assert.True(fullscreen >= 0 && session > fullscreen && begin > session && watcher > begin);
+        Assert.Matches(@"TryBegin\(\s*CanStartConsoleSupportAppsAsync,\s*\(\) => StartConsoleSupportAppsAsync\(supportSession\),\s*\(\) => StopConsoleSupportAppsAsync\(supportSession\)\);", body[begin..watcher]);
+        Assert.Contains("consoleHandoffWatcher: true, support: support", body[watcher..], StringComparison.Ordinal);
         // The Console-owned watcher restores power and Game Bar and awaits the support
         // session's ordered cleanup (only dispatched starts require a matching stop).
         Assert.Contains("RestoreConsolePowerProfileAsync();", start, StringComparison.Ordinal);

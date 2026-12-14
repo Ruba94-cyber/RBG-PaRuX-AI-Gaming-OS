@@ -1,3 +1,8 @@
+## 2026-12-14 - Verify the current Playnite support-session contract
+
+- Test only: Fullscreen must precede allocation of one support-session identity. The real admission gate, same-session start and stop, and return watcher ownership are all required; power and Game Bar hooks still checked. Exact source passed the stronger contract and all four deliberate regressions were detected. No native Playnite or production behavior changed.
+- Broader Linux diagnostic at `11062e3`: 3,384 passed, two failed, 29 skipped (NOT RUN), 4,473 of 5,211 branches. It does not replace the last valid run. The two failures were this stale contract and a Unix permission fixture that entered a capability-bearing user namespace. Restored test and Core DLLs and the original PDB matched; native validation remains NOT RUN.
+
 ## 2026-12-14 - Reset pending edits in a Chat image copy
 
 - The existing contextual image-copy editor restores the original preview in one action, including rotation, both mirrors, grayscale and brightness. It refreshes once and does not encode, save or publish; the identity preview cannot be saved as a new copy. The prior source contract now also tracks the already-present accepted brightness through verification.
