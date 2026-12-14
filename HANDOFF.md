@@ -1,3 +1,8 @@
+## 2026-12-14 - Ground visible GLB geometry together with exact proportional sizing
+
+- Normal Chat GLB editing can apply exact longest dimension and ground placement in one reviewed copy. It computes the floor and lateral alignment from indexed surface geometry, not unused accessor points. The resulting bytes are parsed again to check floor, offsets, centering or preserved X/Z, each extent and any exact target. Original bytes, geometry topology, and conflicting independent-axis or pivot refusals are preserved.
+- Actual compiled converter, orientation, viewport and contract tests with synthetic benign GLB bytes: 79 passed versus 72 on the exact baseline. No actual output file, native WinUI renderer, slicer, printing, network or TestHost was exercised.
+
 ## 2026-12-14 - Require assistant text for a Candidate benchmark measurement
 
 - BIC-16: a benchmark requesting one assistant text answer no longer accepts explicit foreign/malformed roles or produced tool, function, audio or refusal output in the measured completion. Legacy omitted role and supported native reasoning remain compatible. The change affects newly observed samples, not stored evidence or AUTO authority.

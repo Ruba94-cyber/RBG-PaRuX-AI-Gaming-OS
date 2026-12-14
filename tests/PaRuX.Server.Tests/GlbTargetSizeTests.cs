@@ -241,11 +241,79 @@ public sealed class GlbTargetSizeTests
     }
 
     [Fact]
-    public void Exact_size_cannot_be_combined_with_independent_percentages_or_ground()
+    public void Exact_size_still_refuses_independent_percentages_or_a_conflicting_ground_pivot()
     {
         byte[] source = CableLabelBlank(false);
         Assert.Throws<InvalidDataException>(() => Transform(source, new(57), out _, percent: new(110, 120, 130)));
-        Assert.Throws<InvalidDataException>(() => Transform(source, new(57), out _, ground: true));
+        Assert.Throws<InvalidDataException>(() => Transform(source, new(57), out _, ground: true, useBoundsPivot: true));
+    }
+
+    [Theory]
+    [InlineData(false, 0)]
+    [InlineData(true, 0)]
+    [InlineData(false, 90)]
+    [InlineData(true, 90)]
+    public void Ground_placement_is_independent_of_unused_points_outside_the_visible_mesh(bool keepXZ, int roll)
+    {
+        byte[] source = CableLabelBlank(true), snapshot = source.ToArray();
+        byte[] ordinary = CableLabelBlank(false);
+        var offset = new LocalGlbOffset(3, 5, -2);
+        byte[] grounded = LocalGlbOrientation.TransformCopy(source, 0, 0, LocalGlbScalePercent.Uniform(100), roll,
+            default, true, offset, out var actual, keepGroundXZ: keepXZ);
+        LocalGlbOrientation.TransformCopy(ordinary, 0, 0, LocalGlbScalePercent.Uniform(100), roll,
+            default, true, offset, out var withoutOutlier, keepGroundXZ: keepXZ);
+        Assert.Equal(withoutOutlier, actual);
+        AssertClose(5, actual.AfterMin.Y * 1000);
+        if (!keepXZ)
+        {
+            AssertClose(3, ((double)actual.AfterMin.X + actual.AfterMax.X) * 500);
+            AssertClose(-2, ((double)actual.AfterMin.Z + actual.AfterMax.Z) * 500);
+        }
+        Assert.Equal(Binary(source), Binary(grounded));
+        Assert.Equal(snapshot, source);
+    }
+
+    [Theory]
+    [InlineData(false, 0)]
+    [InlineData(true, 90)]
+    public void One_exact_size_and_ground_copy_verifies_both_on_the_reopened_visible_surface(bool keepXZ, int roll)
+    {
+        byte[] source = CableLabelBlank(true), snapshot = source.ToArray();
+        var offset = new LocalGlbOffset(3, -5, 6);
+        byte[] revised = LocalGlbOrientation.TransformCopy(source, 0, 0, LocalGlbScalePercent.Uniform(100), roll,
+            default, true, offset, out LocalGlbPlacement placement, keepGroundXZ: keepXZ, targetSize: new(57));
+        var displayed = LocalGlbPreview.ModelBoundsMetres(LocalGlbPreview.Read(revised)) * 1000;
+        AssertClose(57, Math.Max(displayed.X, Math.Max(displayed.Y, displayed.Z)));
+        AssertClose(-5, placement.AfterMin.Y * 1000);
+        if (keepXZ)
+        {
+            Transform(source, new(57), out var ungrounded, roll, offset: offset);
+            AssertClose(ungrounded.AfterMin.X * 1000, placement.AfterMin.X * 1000);
+            AssertClose(ungrounded.AfterMax.Z * 1000, placement.AfterMax.Z * 1000);
+        }
+        else
+        {
+            AssertClose(3, ((double)placement.AfterMin.X + placement.AfterMax.X) * 500);
+            AssertClose(6, ((double)placement.AfterMin.Z + placement.AfterMax.Z) * 500);
+        }
+        Assert.Equal(Binary(source), Binary(revised));
+        Assert.Equal(snapshot, source);
+    }
+
+    [Fact]
+    public void Target_and_ground_controls_feed_one_review_without_enabling_separate_axes()
+    {
+        const string relative = "src/PaRuX.App/Views/ChatView.Glb.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        string gate = view.Split("bool TryTarget(out LocalGlbTargetSize? target)", StringSplitOptions.None)[1]
+            .Split("LocalGlbScalePercent ReadScale()", StringSplitOptions.None)[0];
+        Assert.Contains("if (separateAxes.IsChecked == true", gate);
+        Assert.DoesNotContain("ground.IsChecked", gate);
+        Assert.Contains("r, editToken, groundRequested,", view);
+        Assert.Contains("targetSize: target, centerXZ: centerXZRequested", view);
     }
 
     [Fact]

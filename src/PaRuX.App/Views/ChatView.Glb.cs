@@ -153,8 +153,8 @@ public sealed partial class ChatView
             };
             AutomationProperties.SetAutomationId(targetMm, "Chat_GLB_TargetSize_Millimetres");
             AutomationProperties.SetHelpText(targetMm, T(
-                "Enter a whole number from 1 to 1000000. Proportional resize is limited to 25%–400% and cannot be combined with separate axes or ground placement.",
-                "Inserisci un numero intero da 1 a 1000000. La scala proporzionale è limitata al 25%–400% e non si può combinare con assi separati o appoggio a terra."));
+                "Enter a whole number from 1 to 1000000. Proportional resize is limited to 25%–400% and cannot be combined with separate axes. Ground placement can be applied after resizing.",
+                "Inserisci un numero intero da 1 a 1000000. La scala proporzionale è limitata al 25%–400% e non si può combinare con assi separati. Puoi appoggiare il modello a terra dopo il ridimensionamento."));
             var separateAxes = new CheckBox { Content = T("Scale X, Y and Z separately before rotation",
                 "Ridimensiona X, Y e Z separatamente prima della rotazione") };
             AutomationProperties.SetAutomationId(separateAxes, "Chat_GLB_IndependentScale");
@@ -300,6 +300,9 @@ public sealed partial class ChatView
                     if (target is { } reviewedTarget)
                         status.Text += T($"Longest dimension verified within 0.25 mm of {reviewedTarget.Millimetres} mm.",
                             $"Dimensione maggiore verificata entro 0,25 mm da {reviewedTarget.Millimetres} mm.") + "\n";
+                    if (groundRequested)
+                        status.Text += T("Ground placement was verified on the visible geometry before the requested offsets.",
+                            "L’appoggio a terra è stato verificato sulla geometria visibile prima degli spostamenti richiesti.") + "\n";
                     if (centerXZRequested)
                         status.Text += T("X/Z centering verified before offsets. Centering did not move Y.",
                             "Centratura X/Z verificata prima degli spostamenti. La centratura non ha modificato Y.") + "\n";
@@ -356,7 +359,7 @@ public sealed partial class ChatView
             {
                 target = null;
                 if (targetMode.IsChecked != true) return true;
-                if (separateAxes.IsChecked == true || ground.IsChecked == true
+                if (separateAxes.IsChecked == true
                     || !LocalGlbTargetSize.TryParse(targetMm.Text, out LocalGlbTargetSize parsed))
                     return false;
                 target = parsed;

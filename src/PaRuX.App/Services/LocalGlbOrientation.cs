@@ -132,7 +132,7 @@ internal static class LocalGlbOrientation
             || rollDegrees is < -MaximumAngleDegrees or > MaximumAngleDegrees
             || pitchDegrees is < -MaximumAngleDegrees or > MaximumAngleDegrees || !scalePercent.IsSupported || !offset.IsSupported
             || (!groundModel && keepGroundXZ) || (groundModel && useBoundsPivot) || (centerXZ && (groundModel || useBoundsPivot))
-            || (targetSize is { } target && (!target.IsSupported || !scalePercent.IsIdentity || groundModel))
+            || (targetSize is { } target && (!target.IsSupported || !scalePercent.IsIdentity))
             || (targetSize is null && yawDegrees == 0 && pitchDegrees == 0 && rollDegrees == 0
                 && scalePercent.IsIdentity && !groundModel && !centerXZ && offset.IsIdentity))
             throw Invalid();
@@ -168,13 +168,14 @@ internal static class LocalGlbOrientation
                 throw Invalid();
             scale = new Vector3((float)multiplier);
         }
-        Vector3 grounding = groundModel
-            ? GroundingTranslation(original.Positions, rotation, scale, keepGroundXZ, cancellationToken)
-            : Vector3.Zero;
-        var lateralBounds = centerXZ ? IndexedBounds(original, cancellationToken, rotation, scale) : default;
-        Vector3 lateralMidpoint = centerXZ ? Midpoint(lateralBounds.Min, lateralBounds.Max) : Vector3.Zero;
-        Vector3 placementShift = centerXZ ? new Vector3(-lateralMidpoint.X, 0, -lateralMidpoint.Z) : grounding;
-        var indexedBefore = useBoundsPivot || targetSize.HasValue || centerXZ
+        // A visible GLB surface is defined by the active triangle indices, not every
+        // accessor slot. An unused point below it must not raise the entire model.
+        var placementBounds = groundModel || centerXZ
+            ? IndexedBounds(original, cancellationToken, rotation, scale) : default;
+        Vector3 placementMidpoint = (groundModel && !keepGroundXZ) || centerXZ
+            ? Midpoint(placementBounds.Min, placementBounds.Max) : Vector3.Zero;
+        Vector3 placementShift = new(-placementMidpoint.X, groundModel ? -placementBounds.Min.Y : 0, -placementMidpoint.Z);
+        var indexedBefore = useBoundsPivot || targetSize.HasValue || centerXZ || groundModel
             ? IndexedBounds(original, cancellationToken) : default;
         Vector3 pivot = useBoundsPivot ? Midpoint(indexedBefore.Min, indexedBefore.Max) : Vector3.Zero;
         // A parent similarity/affine transform still rotates/scales about the
@@ -254,20 +255,32 @@ internal static class LocalGlbOrientation
             afterMin = Vector3.Min(afterMin, to); afterMax = Vector3.Max(afterMax, to);
         }
         cancellationToken.ThrowIfCancellationRequested();
-        if (!changed || (keepGroundXZ && Math.Abs((double)afterMin.Y - offset.Y / 1000d) > 0.00025d))
-            throw Invalid();
-        if (useBoundsPivot || targetSize.HasValue || centerXZ)
+        if (!changed) throw Invalid();
+        if (useBoundsPivot || targetSize.HasValue || centerXZ || groundModel)
         {
             (beforeMin, beforeMax) = indexedBefore;
             (afterMin, afterMax) = IndexedBounds(revised, cancellationToken);
         }
+        if (groundModel &&
+            (!WithinPlacementTolerance(afterMin.Y, offset.Y / 1000d)
+            || (keepGroundXZ
+                ? !WithinPlacementTolerance(afterMin.X, (double)placementBounds.Min.X + offset.X / 1000d)
+                    || !WithinPlacementTolerance(afterMax.X, (double)placementBounds.Max.X + offset.X / 1000d)
+                    || !WithinPlacementTolerance(afterMin.Z, (double)placementBounds.Min.Z + offset.Z / 1000d)
+                    || !WithinPlacementTolerance(afterMax.Z, (double)placementBounds.Max.Z + offset.Z / 1000d)
+                : !WithinPlacementTolerance(((double)afterMin.X + afterMax.X) / 2, offset.X / 1000d)
+                    || !WithinPlacementTolerance(((double)afterMin.Z + afterMax.Z) / 2, offset.Z / 1000d))
+            || !WithinPlacementTolerance((double)afterMax.X - afterMin.X, (double)placementBounds.Max.X - placementBounds.Min.X)
+            || !WithinPlacementTolerance((double)afterMax.Y - afterMin.Y, (double)placementBounds.Max.Y - placementBounds.Min.Y)
+            || !WithinPlacementTolerance((double)afterMax.Z - afterMin.Z, (double)placementBounds.Max.Z - placementBounds.Min.Z)))
+            throw Invalid();
         if (centerXZ &&
             (!WithinPlacementTolerance(((double)afterMin.X + afterMax.X) / 2, offset.X / 1000d)
             || !WithinPlacementTolerance(((double)afterMin.Z + afterMax.Z) / 2, offset.Z / 1000d)
-            || !WithinPlacementTolerance(afterMin.Y, (double)lateralBounds.Min.Y + offset.Y / 1000d)
-            || !WithinPlacementTolerance(afterMax.Y, (double)lateralBounds.Max.Y + offset.Y / 1000d)
-            || !WithinPlacementTolerance((double)afterMax.X - afterMin.X, (double)lateralBounds.Max.X - lateralBounds.Min.X)
-            || !WithinPlacementTolerance((double)afterMax.Z - afterMin.Z, (double)lateralBounds.Max.Z - lateralBounds.Min.Z)))
+            || !WithinPlacementTolerance(afterMin.Y, (double)placementBounds.Min.Y + offset.Y / 1000d)
+            || !WithinPlacementTolerance(afterMax.Y, (double)placementBounds.Max.Y + offset.Y / 1000d)
+            || !WithinPlacementTolerance((double)afterMax.X - afterMin.X, (double)placementBounds.Max.X - placementBounds.Min.X)
+            || !WithinPlacementTolerance((double)afterMax.Z - afterMin.Z, (double)placementBounds.Max.Z - placementBounds.Min.Z)))
             throw Invalid();
         if (targetSize is { } verified)
         {
@@ -329,26 +342,6 @@ internal static class LocalGlbOrientation
 
     private static bool SameLateralAxis(float expected, float actual) =>
         Math.Abs((double)actual - expected) <= Math.Max(0.000001d, Math.Abs((double)expected) * 0.000002d);
-
-    private static Vector3 GroundingTranslation(Vector3[] positions, Quaternion rotation, Vector3 scale,
-        bool keepGroundXZ, CancellationToken ct)
-    {
-        var minimum = new Vector3(float.MaxValue);
-        var maximum = new Vector3(float.MinValue);
-        for (int i = 0; i < positions.Length; i++)
-        {
-            if ((i & 4095) == 0) ct.ThrowIfCancellationRequested();
-            Vector3 transformed = Vector3.Transform(positions[i] * scale, rotation);
-            if (!Finite(transformed)) throw Invalid();
-            minimum = Vector3.Min(minimum, transformed);
-            maximum = Vector3.Max(maximum, transformed);
-        }
-        // glTF uses +Y-up and metres. Fit the actual rotated/scaled
-        // geometry to the plane without reshaping the source mesh.
-        if (keepGroundXZ) return new(0, -minimum.Y, 0);
-        return new(-(float)(((double)minimum.X + maximum.X) / 2), -minimum.Y,
-            -(float)(((double)minimum.Z + maximum.Z) / 2));
-    }
 
     private static bool Finite(Vector3 v) =>
         float.IsFinite(v.X) && float.IsFinite(v.Y) && float.IsFinite(v.Z);
