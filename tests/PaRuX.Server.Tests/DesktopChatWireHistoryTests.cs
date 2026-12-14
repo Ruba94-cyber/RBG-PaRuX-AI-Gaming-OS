@@ -81,12 +81,40 @@ public sealed class DesktopChatWireHistoryTests
     {
         string view = ReadSource("Views", "ChatView.xaml.cs");
         int begin = view.IndexOf("private void OnConversationChanged()", StringComparison.Ordinal);
-        Assert.True(begin >= 0);
-        int observed = view.IndexOf("ObserveComposerVisit(ChatSession.Current.Conversation)", begin, StringComparison.Ordinal);
-        int queued = view.IndexOf("_dispatcher.TryEnqueue", begin, StringComparison.Ordinal);
-        Assert.True(observed > begin && queued > observed);
-        Assert.Contains("if (!ReferenceEquals(_boundAttachmentVisit, visit))", view);
-        Assert.Contains("if (!OwnsComposerVisit(owner, _boundAttachmentVisit)) return;", view);
+        int end = view.IndexOf("private void OnMessageAdded(", begin, StringComparison.Ordinal);
+        Assert.True(begin >= 0 && end > begin);
+        string rebind = view[begin..end];
+        InOrder(rebind, "ObserveComposerVisit(ChatSession.Current.Conversation)", "_dispatcher.TryEnqueue",
+            "!ReferenceEquals(visit, Volatile.Read(ref _observedAttachmentVisit))",
+            "|| !ReferenceEquals(visit.Owner, current)) return;",
+            "bool changedVisit = !ReferenceEquals(_boundAttachmentVisit, visit);",
+            "if (changedVisit)", "_pendingAttachments.Clear();", "_audioDurations.Clear();",
+            "RefreshAttachmentPanel();", "}", "_composerOwner = current;", "_boundAttachmentVisit = visit;",
+            "if (_boundedChatRenderingInitialized)",
+            "RebuildMessagesWindowed(resetBudget: true, preserveViewport: false, owner: current)");
+        Assert.Equal(1, rebind.Split("_pendingAttachments.Clear();", StringSplitOptions.None).Length - 1);
+
+        string renderWindow = ReadSource("Views", "ChatView.RenderWindow.cs");
+        Assert.Contains("ChatSession.Current.ConversationChanged += OnConversationChanged;", view);
+        Assert.Contains("InitializeBoundedChatRendering();", view);
+        Assert.DoesNotContain("ConversationChanged -= OnConversationChanged", renderWindow);
+
+        int owns = view.IndexOf("private bool OwnsComposerVisit(", StringComparison.Ordinal);
+        int attach = view.IndexOf("private bool CanAttachToComposer(", owns, StringComparison.Ordinal);
+        Assert.True(owns >= 0 && attach > owns);
+        InOrder(view[owns..attach], "ReferenceEquals(visit.Owner, owner)",
+            "ReferenceEquals(_boundAttachmentVisit, visit)",
+            "ReferenceEquals(Volatile.Read(ref _observedAttachmentVisit), visit)",
+            "ReferenceEquals(ChatSession.Current.Conversation, owner)");
+
+        int send = view.IndexOf("private void Send()", StringComparison.Ordinal);
+        int sendEnd = view.IndexOf("private async Task ChooseStoryRuntimeAsync(", send, StringComparison.Ordinal);
+        Assert.True(send >= 0 && sendEnd > send);
+        InOrder(view[send..sendEnd], "Conversation owner = ChatSession.Current.Conversation;",
+            "if (!ReferenceEquals(_composerOwner, owner)) return;",
+            "if (!OwnsComposerVisit(owner, _boundAttachmentVisit)) return;",
+            "var attachments = new List<ChatAttachment>(_pendingAttachments);",
+            "_pendingAttachments.Clear();", "ChatSession.Current.SendAsync(");
         Assert.Contains("!owner.IsIncognito && OwnsComposerVisit(owner, visit)", view);
         int audio = view.IndexOf("private async void AttachAudio_Click", StringComparison.Ordinal);
         Assert.True(audio >= 0);
@@ -99,6 +127,17 @@ public sealed class DesktopChatWireHistoryTests
         Assert.Contains("AttachStorageItemsAsync(owner, visit, await e.DataView.GetStorageItemsAsync())", drop);
         Assert.Contains("AttachStorageItemsAsync(owner, visit, await view.GetStorageItemsAsync())", drop);
         Assert.Contains("if (!OwnsComposerVisit(owner, visit)) return;", drop);
+    }
+
+    private static void InOrder(string source, params string[] pieces)
+    {
+        int position = 0;
+        foreach (string piece in pieces)
+        {
+            int found = source.IndexOf(piece, position, StringComparison.Ordinal);
+            Assert.True(found >= 0, $"Expected after offset {position}: {piece}");
+            position = found + piece.Length;
+        }
     }
 
     private static string ReadSource(string folder, string name)

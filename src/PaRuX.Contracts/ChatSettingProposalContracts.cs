@@ -27,7 +27,7 @@ public static class ChatSettingsAllowList
         new Definition("interface", new[] { "simple", "advanced" }, "Simple or Advanced interface", true),
         new Definition("textProfile", new[] { "standard", "uncensored" }, "Default chat model profile", true),
         new Definition("webSearch", new[] { "on", "off" }, "Web search (Internet access for search)", true),
-        new Definition("voiceAutoSend", new[] { "on", "off" }, "Send voice messages automatically after transcription", false)
+        new Definition("voiceAutoSend", new[] { "on", "off" }, "Send plain dictation automatically after transcription", false)
     };
 
     /// <summary>Validates one proposal. Unknown keys and values are refused with an explanation the model can relay.</summary>

@@ -13,11 +13,8 @@ namespace PaRuX.Views
         private bool _boundedChatRenderingInitialized;
 
         /// <summary>
-        /// Replaces only the three lifecycle handlers that can materialize message rows. Everything
-        /// else in ChatView keeps the existing implementation. This is called from the top of
-        /// ChatView.OnLoaded (see ChatView.xaml.cs), so the very first Loaded firing still runs the
-        /// original unbounded OnLoaded/RebuildMessages once, but every subsequent MessageAdded and
-        /// ConversationChanged goes through the windowed handlers.
+        /// Bounds message materialization while retaining the shared conversation-change
+        /// handler that retires the old composer and binds the new visible visit.
         /// </summary>
         private void InitializeBoundedChatRendering()
         {
@@ -26,9 +23,6 @@ namespace PaRuX.Views
 
             Loaded -= OnLoaded;
             Loaded += OnLoadedWindowed;
-
-            ChatSession.Current.ConversationChanged -= OnConversationChanged;
-            ChatSession.Current.ConversationChanged += OnConversationChangedWindowed;
 
             ChatSession.Current.MessageAdded -= OnMessageAdded;
             ChatSession.Current.MessageAdded += OnMessageAddedWindowed;
@@ -42,39 +36,29 @@ namespace PaRuX.Views
             _ = LoadSkillsAsync();
         }
 
-        private void OnConversationChangedWindowed()
-        {
-            _dispatcher.TryEnqueue(() => RebuildMessagesWindowed(resetBudget: true, preserveViewport: false));
-            _dispatcher.TryEnqueue(() => { _ = RefreshHeaderAsync(); });
-        }
+        private void OnMessageAddedWindowed(ChatMessage message) =>
+            _dispatcher.TryEnqueue(() => PaintMessageAddedWindowed(message));
 
-        private void OnMessageAddedWindowed(ChatMessage message)
+        private void PaintMessageAddedWindowed(ChatMessage message, Conversation? owner = null)
         {
-            _dispatcher.TryEnqueue(() =>
+            // A rebuild can have materialized the exact row already.
+            if (_contentPanels.ContainsKey(message)) return;
+            EmptyState.Visibility = Visibility.Collapsed;
+
+            if (ChatRenderWindowPolicy.NeedsLiveCompaction(
+                    _contentPanels.Count + 1,
+                    _renderedMessageBudget))
             {
-                // Regenerate can queue ConversationChanged and MessageAdded back-to-back. If the
-                // windowed rebuild already materialized this exact message instance, do not add a
-                // duplicate row.
-                if (_contentPanels.ContainsKey(message)) return;
-                EmptyState.Visibility = Visibility.Collapsed;
+                // Compact only the current visual visit, never a later queued chat.
+                RebuildMessagesWindowed(resetBudget: false, preserveViewport: false, owner: owner);
+                return;
+            }
 
-                if (ChatRenderWindowPolicy.NeedsLiveCompaction(
-                        _contentPanels.Count + 1,
-                        _renderedMessageBudget))
-                {
-                    // The complete conversation remains in ChatSession/Core. Only drop old XAML
-                    // rows after a small slack window so a long active session stays bounded without
-                    // rebuilding on every turn.
-                    RebuildMessagesWindowed(resetBudget: false, preserveViewport: false);
-                    return;
-                }
-
-                AppendMessageElement(message, true);
-                ScrollToBottom(true);
-            });
+            AppendMessageElement(message, true);
+            ScrollToBottom(true);
         }
 
-        private void RebuildMessagesWindowed(bool resetBudget, bool preserveViewport)
+        private void RebuildMessagesWindowed(bool resetBudget, bool preserveViewport, Conversation? owner = null)
         {
             double oldScrollableHeight = 0;
             double oldOffset = 0;
@@ -101,7 +85,7 @@ namespace PaRuX.Views
             _editingMessages.Clear();
             lock (_dirtyGate) _dirty.Clear();
 
-            List<ChatMessage> messages = ChatSession.Current.Conversation.Messages;
+            List<ChatMessage> messages = (owner ?? ChatSession.Current.Conversation).Messages;
             _renderedMessageBudget = resetBudget
                 ? ChatRenderWindowPolicy.InitialBudget(messages.Count)
                 : ChatRenderWindowPolicy.ClampBudget(messages.Count, _renderedMessageBudget);

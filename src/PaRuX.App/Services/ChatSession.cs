@@ -22,14 +22,24 @@ namespace PaRuX.Services
         private readonly object _persistGate = new object();
 
         private Conversation _conversation = new Conversation();
+        private long _conversationRevision;
+        internal long ConversationRevision => Interlocked.Read(ref _conversationRevision);
+
         public Conversation Conversation
         {
             get => _conversation;
             private set
             {
-                ChatDocumentScopeState.BindConversation(value.Id);
-                if (!ReferenceEquals(_conversation, value)) _comicDiscussion = null;
-                _conversation = value;
+                lock (_persistGate)
+                {
+                    ChatDocumentScopeState.BindConversation(value.Id);
+                    if (!ReferenceEquals(_conversation, value))
+                    {
+                        _comicDiscussion = null;
+                        _conversation = value;
+                        Interlocked.Increment(ref _conversationRevision);
+                    }
+                }
             }
         }
 
@@ -2882,8 +2892,19 @@ namespace PaRuX.Services
         }
 
         private async Task RunTurnAsync(RouteKind route, string? oneShotSkillId, RouteRequest? forcedModelRoute,
-            CancellationToken storyCancellation = default, ChatCharacterReferencePolicy.PinnedImageEditInput? pinnedImageEdit = null)
+            CancellationToken storyCancellation = default, ChatCharacterReferencePolicy.PinnedImageEditInput? pinnedImageEdit = null,
+            Conversation? dictationOwner = null, ChatMessage? dictatedRequest = null,
+            string? dictationOwnerId = null, long dictationRevision = 0, string? dictatedText = null)
         {
+            bool OwnsDictationTurn() => dictationOwner is null || (!storyCancellation.IsCancellationRequested
+                && ReferenceEquals(dictationOwner, Conversation) && dictationOwner.Id == dictationOwnerId
+                && ConversationRevision == dictationRevision
+                && !dictationOwner.IsIncognito && !GamingManager.Current.IsActive
+                && ReferenceEquals(dictationOwner.Messages.LastOrDefault(message => message.Role == "user"), dictatedRequest)
+                && string.Equals(dictatedRequest?.Content, dictatedText, StringComparison.Ordinal));
+            bool DictationStillOwned() => OwnsDictationTurn() && (dictationOwner is null
+                || ReferenceEquals(dictationOwner.Messages.LastOrDefault(), dictatedRequest));
+            if (!DictationStillOwned()) return;
             storyCancellation.ThrowIfCancellationRequested();
             if (Conversation.IsIncognito && route is not (RouteKind.ChatFast or RouteKind.ChatNormal or RouteKind.DeepReasoning))
             {
@@ -2892,6 +2913,7 @@ namespace PaRuX.Services
             }
             if (GamingManager.Current.IsActive)
             {
+                if (dictationOwner is not null) return;
                 var blocked = new ChatMessage
                 {
                     Role = "assistant",
@@ -2946,7 +2968,7 @@ namespace PaRuX.Services
                 return;
             }
 
-            Conversation turnConversation = Conversation;
+            Conversation turnConversation = dictationOwner ?? Conversation;
             var reply = new ChatMessage { Role = "assistant", Content = string.Empty, IsStreaming = true };
             ChatMessage? turnUser = turnConversation.Messages.LastOrDefault(m => m.Role == "user");
             if (route == RouteKind.ImageEdit
@@ -2969,15 +2991,27 @@ namespace PaRuX.Services
                 reply.CharacterStoryLifecycleParentId = turnUser?.CharacterStoryLifecycleParentId;
                 reply.MediaJobKind = "video";
             }
-            Conversation.Messages.Add(reply);
+            DictationRow? dictationReply = dictationOwner is null ? null
+                : new(dictationOwner, dictationOwnerId!, dictationRevision, dictatedRequest!, reply);
+            if (dictationReply is null)
+                Conversation.Messages.Add(reply);
+            else if (!TryAppendDictationReply(dictationReply, DictationStillOwned))
+                return;
             bool pinsImageEdit = pinnedImageEdit is not null || ChatCharacterReferencePolicy.HasPinnedImageEditBinding(turnConversation, reply);
             if (pinsImageEdit) ConversationBranching.EnsureMessageId(reply);
             var imageEditSnapshot = pinsImageEdit ? ChatCharacterReferencePolicy.CapturePinnedImageEdit(turnConversation, reply, CharacterImageLimit) : null;
             bool pinsVideo = ChatCharacterReferencePolicy.HasPinnedVideoBinding(turnConversation, reply);
             if (pinsVideo) ConversationBranching.EnsureMessageId(reply);
             var pinnedSnapshot = pinsVideo ? ChatCharacterReferencePolicy.CapturePinnedVideo(turnConversation, reply, CharacterImageLimit) : null;
-            Action<ChatMessage>? addedReply = MessageAdded;
-            if (addedReply != null) addedReply(reply);
+            if (dictationReply is not null)
+                PublishDictationRow(dictationReply);
+            else
+                MessageAdded?.Invoke(reply);
+            if (!OwnsDictationTurn())
+            {
+                reply.IsStreaming = false;
+                return;
+            }
 
             var cts = storyCancellation.CanBeCanceled
                 ? CancellationTokenSource.CreateLinkedTokenSource(storyCancellation) : new CancellationTokenSource();
@@ -3013,6 +3047,11 @@ namespace PaRuX.Services
                     RaiseState();
                 });
 
+                if (dictationOwner is not null)
+                {
+                    cts.Token.ThrowIfCancellationRequested();
+                    if (!OwnsDictationTurn()) throw new OperationCanceledException(cts.Token);
+                }
                 RequireCurrentPinnedVideo();
                 if (pinsImageEdit)
                 {
@@ -3418,7 +3457,8 @@ namespace PaRuX.Services
                     try
                     {
                     cts.Token.ThrowIfCancellationRequested();
-                    if (!ReferenceEquals(turnConversation, Conversation)) throw new OperationCanceledException();
+                    if (!ReferenceEquals(turnConversation, Conversation) || !OwnsDictationTurn())
+                        throw new OperationCanceledException();
                     await ChatClient.Current.StreamAsync(
                         history,
                         RouterService.SystemPrompt(route, incognito: incognito) ?? string.Empty,

@@ -69,6 +69,16 @@ namespace PaRuX.Services
             }
         }
 
+        internal void ClearDraftIfMatches(string conversationId, string reviewedText)
+        {
+            string key = ResolveKey(conversationId);
+            lock (_lock)
+            {
+                if (_drafts.TryGetValue(key, out string? current) && string.Equals(current, reviewedText, StringComparison.Ordinal))
+                    _drafts.Remove(key);
+            }
+        }
+
         public void ClearAll()
         {
             lock (_lock)

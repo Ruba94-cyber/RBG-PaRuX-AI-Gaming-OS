@@ -246,6 +246,7 @@ namespace PaRuX.Shell
             // to live in this constructor too.
 
             ChatSession.Current.MessageAdded += OnMessageAdded;
+            ChatSession.Current.DictationRowAdded += _ => OnConversationChanged();
             ChatSession.Current.MessageUpdated += OnMessageUpdated;
             ChatSession.Current.StateChanged += OnSessionStateChanged;
             ChatSession.Current.ConversationChanged += OnConversationChanged;

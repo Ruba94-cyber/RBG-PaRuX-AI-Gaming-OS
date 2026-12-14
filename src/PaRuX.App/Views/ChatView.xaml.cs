@@ -158,6 +158,7 @@ namespace PaRuX.Views
 
             ChatSession.Current.ConversationChanged += OnConversationChanged;
             ChatSession.Current.MessageAdded += OnMessageAdded;
+            ChatSession.Current.DictationRowAdded += OnDictationRowAdded;
             ChatSession.Current.MessageUpdated += OnMessageUpdated;
             ChatSession.Current.StateChanged += OnSessionStateChanged;
 
@@ -455,9 +456,13 @@ namespace PaRuX.Views
             }
         }
 
+        private long _dictationVisualRevision;
+
         private void OnConversationChanged()
         {
+            Interlocked.Increment(ref _dictationVisualRevision);
             ComposerAttachmentVisit visit = ObserveComposerVisit(ChatSession.Current.Conversation);
+            RetireDictationForHistoryChange();
             // Revoke the request immediately, including when a chat changes on
             // another thread. Only that retired attempt may own the queued UI stop.
             RetireReadAloudForUi(Volatile.Read(ref _readAloudAttempt));
@@ -472,7 +477,8 @@ namespace PaRuX.Views
                 ToolTipService.SetToolTip(
                     ModelSelector,
                     T("AUTO chooses by task intelligence; Manual locks the exact model until you change it", "AUTO sceglie in base all'intelligenza richiesta dall'attività; Manuale blocca il modello esatto finché non lo cambi"));
-                if (!ReferenceEquals(_boundAttachmentVisit, visit))
+                bool changedVisit = !ReferenceEquals(_boundAttachmentVisit, visit);
+                if (changedVisit)
                 {
                     _pendingAttachments.Clear();
                     _audioDurations.Clear();
@@ -482,42 +488,65 @@ namespace PaRuX.Views
                     && (_composerOwner?.IsIncognito == true || current.IsIncognito))
                 {
                     _voiceConversation?.Stop();
-                    CancelVoiceRecording();
                 }
                 _composerOwner = current;
                 _boundAttachmentVisit = visit;
                 string? currentId = current.Id;
                 RefreshDocumentScopeForConversation(currentId);
                 string draft = current.IsIncognito ? string.Empty : ChatDraftCoordinator.Current.GetDraft(currentId);
-                if (InputBox != null && InputBox.Text != draft)
+                if (changedVisit && InputBox != null && InputBox.Text != draft)
                 {
                     InputBox.Text = draft;
                     InputBox.SelectionStart = draft.Length;
                 }
-                RebuildMessages();
-                _ = RefreshWorkbookEditAsync();
-                ChatSession.Current.ReconcileMediaJobs();
+                if (_boundedChatRenderingInitialized)
+                    RebuildMessagesWindowed(resetBudget: true, preserveViewport: false, owner: current);
+                else
+                    RebuildMessages();
+                if (!_boundedChatRenderingInitialized)
+                {
+                    _ = RefreshWorkbookEditAsync();
+                    ChatSession.Current.ReconcileMediaJobs();
+                }
             });
             _dispatcher.TryEnqueue(() => { _ = RefreshHeaderAsync(); });
         }
 
-        private void OnMessageAdded(ChatMessage message)
+        private void OnMessageAdded(ChatMessage message) =>
+            _dispatcher.TryEnqueue(() => PaintMessageAdded(message));
+
+        private void OnDictationRowAdded(ChatSession.DictationRow row)
         {
+            var session = ChatSession.Current;
+            long visualRevision = Interlocked.Read(ref _dictationVisualRevision);
+            ComposerAttachmentVisit? visit = Volatile.Read(ref _observedAttachmentVisit);
+            if (visit is null || !ReferenceEquals(visit.Owner, row.Owner) || !session.OwnsDictationRow(row)) return;
             _dispatcher.TryEnqueue(() =>
             {
-                // Regenerate raises ConversationChanged and immediately adds its replacement.
-                // If the queued rebuild already observed that replacement, appending it again
-                // creates a second orphaned thinking row. Keep one visual per message instance.
-                StopStaleStoryNarration();
-                if (_contentPanels.ContainsKey(message)) return;
-                EmptyState.Visibility = Visibility.Collapsed;
-                AppendMessageElement(message, true);
-                // Literal comic edits can append without entering the busy/inference
-                // lifecycle that ordinarily refreshes the answering-model footer.
-                if (message.Role == "assistant" && ChatCharacterReferencePolicy.IsComicTurn(message))
-                    RefreshSimpleModeAnsweringModel();
-                ScrollToBottom(true);
+                bool OwnsPaint() => IsLoaded && visualRevision == Interlocked.Read(ref _dictationVisualRevision)
+                    && OwnsComposerVisit(row.Owner, visit) && session.OwnsDictationRow(row);
+                if (!OwnsPaint()) return;
+                if (_boundedChatRenderingInitialized)
+                    PaintMessageAddedWindowed(row.Message, row.Owner);
+                else
+                    PaintMessageAdded(row.Message, OwnsPaint);
             });
+        }
+
+        private void PaintMessageAdded(ChatMessage message, Func<bool>? ownsPaint = null)
+        {
+            // Regenerate raises ConversationChanged and immediately adds its replacement.
+            // If the queued rebuild already observed that replacement, appending it again
+            // creates a second orphaned thinking row. Keep one visual per message instance.
+            StopStaleStoryNarration();
+            if (ownsPaint?.Invoke() == false || _contentPanels.ContainsKey(message)) return;
+            EmptyState.Visibility = Visibility.Collapsed;
+            AppendMessageElement(message, true);
+            // Literal comic edits can append without entering the busy/inference
+            // lifecycle that ordinarily refreshes the answering-model footer.
+            if (message.Role == "assistant" && ChatCharacterReferencePolicy.IsComicTurn(message))
+                RefreshSimpleModeAnsweringModel();
+            ScrollToBottom(true);
         }
 
         private void OnMessageUpdated(ChatMessage message)
@@ -2706,6 +2735,65 @@ namespace PaRuX.Views
         private MicrophoneRecorder? _recorder;
         private DispatcherQueueTimer? _voiceTimer;
         private bool _voiceStarting;
+        private DictationAttempt? _dictationAttempt;
+        private long _dictationSequence;
+
+        private sealed class DictationAttempt(Conversation owner, long ownerRevision, ComposerAttachmentVisit visit, XamlRoot root, long sequence) : IDisposable
+        {
+            private readonly CancellationTokenSource _stop = new();
+            internal Conversation Owner { get; } = owner;
+            internal string OwnerId { get; } = owner.Id;
+            internal long OwnerRevision { get; } = ownerRevision;
+            internal ComposerAttachmentVisit Visit { get; } = visit;
+            internal XamlRoot Root { get; } = root;
+            internal long Sequence { get; } = sequence;
+            internal CancellationToken Token => _stop.Token;
+            private int _retired;
+            internal bool Retired => Volatile.Read(ref _retired) != 0;
+
+            internal void Retire()
+            {
+                if (Interlocked.Exchange(ref _retired, 1) != 0) return;
+                try { _stop.Cancel(); }
+                catch (ObjectDisposedException) { }
+                catch (AggregateException) { }
+            }
+
+            public void Dispose() => _stop.Dispose();
+        }
+
+        private bool IsSameDictationView(DictationAttempt attempt) => Volatile.Read(ref _dictationSequence) == attempt.Sequence
+            && !attempt.Owner.IsIncognito && attempt.Owner.Id == attempt.OwnerId
+            && ChatSession.Current.ConversationRevision == attempt.OwnerRevision
+            && IsLoaded && Visibility == Visibility.Visible
+            && ReferenceEquals(XamlRoot, attempt.Root) && OwnsComposerVisit(attempt.Owner, attempt.Visit)
+            && !GamingManager.Current.IsActive;
+
+        private bool OwnsDictation(DictationAttempt attempt) => !attempt.Retired
+            && ReferenceEquals(Volatile.Read(ref _dictationAttempt), attempt) && IsSameDictationView(attempt);
+
+        private void ReportDictation(DictationAttempt attempt, string text, bool persistent = false)
+        {
+            bool Current() => !attempt.Retired && IsSameDictationView(attempt);
+            if (persistent) ShowPersistentVoiceStatus(text, Current);
+            else ShowTransientStatus(text, Current);
+        }
+
+        private void RetireDictationForHistoryChange()
+        {
+            if (Volatile.Read(ref _dictationAttempt) is not { } attempt) return;
+            attempt.Retire(); // Runs before queued UI refresh; an A → B → A round trip cannot revive it.
+            _dispatcher.TryEnqueue(() =>
+            {
+                if (Volatile.Read(ref _dictationSequence) == attempt.Sequence)
+                {
+                    _pttKeyDown = false;
+                    _pttStopWhenStarted = false;
+                    _ptt.OnStartFailed();
+                }
+                _ = CancelDictationAttemptAsync(attempt, showNotice: false);
+            });
+        }
 
         private readonly WavPlayer _wavPlayer = new WavPlayer();
         // Keep the exact attempt as the completion identity even after intake disposes its token source.
@@ -2740,12 +2828,18 @@ namespace PaRuX.Views
 
         private async Task BeginPushToTalkAsync(bool fromClickableControl, Action? capture)
         {
-            bool idle = _voice.Phase == VoiceRecordingPhase.Idle && !_voiceStarting && _voiceConversation == null;
+            bool idle = _voice.Phase == VoiceRecordingPhase.Idle && !_voiceStarting
+                && _dictationAttempt is null && _voiceConversation == null;
             if (!_ptt.OnPress(idle, DateTime.UtcNow, fromClickableControl)) return;
             _pttStopWhenStarted = false;
             try { capture?.Invoke(); } catch (Exception) { }
-            await ToggleVoiceAsync();
-            if (_voice.Phase != VoiceRecordingPhase.Recording) { _ptt.OnStartFailed(); _pttStopWhenStarted = false; return; }
+            Task opening = ToggleVoiceAsync();
+            DictationAttempt? attempt = _dictationAttempt;
+            await opening;
+            if (attempt is null) { _ptt.OnStartFailed(); _pttStopWhenStarted = false; return; }
+            if (Volatile.Read(ref _dictationSequence) != attempt.Sequence) return;
+            if (!OwnsDictation(attempt) || _voice.Phase != VoiceRecordingPhase.Recording)
+            { _ptt.OnStartFailed(); _pttStopWhenStarted = false; return; }
             // Released while the microphone was still opening: finish the gesture now.
             if (_pttStopWhenStarted) { _pttStopWhenStarted = false; await StopVoiceAndTranscribeAsync(limitReached: false); }
         }
@@ -2759,7 +2853,7 @@ namespace PaRuX.Views
             bool held = _ptt.IsHeld;
             _ptt.Abort();
             // A hold that was cut short is cancelled (no half-sentence is transcribed); a toggle-mode recording is left to the owner.
-            if (held && _voice.Phase == VoiceRecordingPhase.Recording) CancelVoiceRecording();
+            if (held) CancelVoiceRecording();
         }
 
         private void EndPushToTalk()
@@ -2807,7 +2901,8 @@ namespace PaRuX.Views
         private async Task ToggleVoiceAsync()
         {
             Conversation owner = ChatSession.Current.Conversation;
-            if (owner.IsIncognito || !ReferenceEquals(_composerOwner, owner)) return;
+            if (owner.IsIncognito || _boundAttachmentVisit is not { } visit || !OwnsComposerVisit(owner, visit)
+                || !IsLoaded || Visibility != Visibility.Visible || XamlRoot is not { } root) return;
             if (_voiceStarting) return;
             if (_voiceConversation != null) { ShowTransientStatus(T("Voice mode is on. Turn it off (Esc) to dictate a single message.", "La modalità vocale è attiva. Disattivala (Esc) per dettare un singolo messaggio.")); return; }
             switch (_voice.Phase)
@@ -2816,55 +2911,62 @@ namespace PaRuX.Views
                     await StopVoiceAndTranscribeAsync(limitReached: false);
                     return;
                 case VoiceRecordingPhase.Transcribing:
-                    ShowTransientStatus(T("Still transcribing the previous recording.", "Sto ancora trascrivendo la registrazione precedente."));
+                    if (_dictationAttempt is { } transcribing && OwnsDictation(transcribing))
+                        ReportDictation(transcribing, T("Still transcribing the previous recording.", "Sto ancora trascrivendo la registrazione precedente."));
                     return;
             }
 
+            if (_dictationAttempt is not null) return;
             if (GamingManager.Current.IsActive) { ShowTransientStatus(VoiceMessages.GamingMode(T("voice input", "input vocale"))); return; }
 
+            var attempt = new DictationAttempt(owner, ChatSession.Current.ConversationRevision,
+                visit, root, Interlocked.Increment(ref _dictationSequence));
+            Volatile.Write(ref _dictationAttempt, attempt);
             _voiceStarting = true;
+            bool adopted = false;
+            MicrophoneRecorder? pendingRecorder = null;
             try
             {
-                try
-                {
-                    SpeechEngineStatus engine = await SpeechClient.Current.GetStatusAsync(CancellationToken.None);
-                    if (!engine.SttInstalled) { ShowTransientStatus(VoiceMessages.SttNotInstalled()); return; }
-                }
-                catch (Exception ex)
-                {
-                    Log.Write("Voice input engine check failed: " + ex.Message);
-                    ShowTransientStatus(T("Couldn't check the local speech engine: ", "Impossibile controllare il motore vocale locale: ") + ex.Message);
-                    return;
-                }
+                if (!OwnsDictation(attempt)) return;
+                SpeechEngineStatus engine = await SpeechClient.Current.GetStatusAsync(attempt.Token).WaitAsync(attempt.Token);
+                if (!OwnsDictation(attempt)) return;
+                if (!engine.SttInstalled) { ReportDictation(attempt, VoiceMessages.SttNotInstalled()); return; }
 
-                // Avoid even opening the microphone when Gaming became active
-                // during the speech engine status request.
-                if (GamingManager.Current.IsActive)
-                {
-                    ShowTransientStatus(VoiceMessages.GamingMode(T("voice input", "input vocale")));
-                    return;
-                }
-
-                var recorder = new MicrophoneRecorder();
-                try { await recorder.StartAsync(); }
-                catch (VoiceCaptureException ex) { ShowTransientStatus(ex.Message); return; }
-
-                // The marker may have changed while status/start awaited. Never warm
-                // speech or publish a microphone session after Gaming has begun.
-                if (GamingManager.Current.IsActive)
-                {
-                    await recorder.CancelAsync();
-                    ShowTransientStatus(VoiceMessages.GamingMode(T("voice input", "input vocale")));
-                    return;
-                }
-                _recorder = recorder;
-                WarmSpeechEngineOnce();
-                _voice.TryStart(DateTime.UtcNow);
+                pendingRecorder = new MicrophoneRecorder();
+                await pendingRecorder.StartAsync();
+                // Native startup is not cancellable. Never adopt a recorder that
+                // finished opening for a retired visit, and always release it.
+                if (!OwnsDictation(attempt) || !_voice.TryStart(DateTime.UtcNow)) return;
+                _recorder = pendingRecorder;
+                pendingRecorder = null;
+                if (!OwnsDictation(attempt)) return;
                 SetVoiceUi(recording: true);
                 _voiceTimer ??= CreateVoiceTimer();
                 _voiceTimer.Start();
+                adopted = true;
+                if (OwnsDictation(attempt)) WarmSpeechEngineOnce();
             }
-            finally { _voiceStarting = false; }
+            catch (OperationCanceledException) when (attempt.Retired) { }
+            catch (VoiceCaptureException ex) { ReportDictation(attempt, ex.Message); }
+            catch (Exception ex)
+            {
+                Log.Write("Voice input startup failed: " + ex.GetType().Name);
+                ReportDictation(attempt, T("Couldn't start local dictation.", "Impossibile avviare la dettatura locale."));
+            }
+            finally
+            {
+                try
+                {
+                    if (pendingRecorder != null) await pendingRecorder.CancelAsync();
+                    if (!adopted && _recorder is not null)
+                        await CancelDictationAttemptAsync(attempt, showNotice: false);
+                }
+                finally
+                {
+                    _voiceStarting = false;
+                    if (!adopted) FinishDictationAttempt(attempt);
+                }
+            }
         }
 
         private static readonly SpeechWarmupCoordinator _speechWarmup = new();
@@ -2923,99 +3025,110 @@ namespace PaRuX.Views
 
         private async Task StopVoiceAndTranscribeAsync(bool limitReached)
         {
+            if (_dictationAttempt is not { } attempt || _voice.Phase != VoiceRecordingPhase.Recording) return;
+            if (!OwnsDictation(attempt))
+            {
+                await CancelDictationAttemptAsync(attempt, showNotice: false);
+                return;
+            }
             VoiceStopOutcome outcome = _voice.Stop(DateTime.UtcNow);
             _voiceTimer?.Stop();
             MicrophoneRecorder? recorder = _recorder;
             _recorder = null;
             SetVoiceUi(recording: false);
-            if (recorder == null) { _voice.Finish(); return; }
-
-            if (outcome != VoiceStopOutcome.Accepted)
-            {
-                await recorder.CancelAsync();
-                if (outcome == VoiceStopOutcome.TooShort) ShowTransientStatus(VoiceMessages.TooShort());
-                return;
-            }
-
             try
             {
-                if (limitReached) ShowTransientStatus(VoiceMessages.LimitReached());
-                byte[] wav = await recorder.StopAsync();
-                if (GamingManager.Current.IsActive)
+                if (recorder == null) return;
+                if (outcome != VoiceStopOutcome.Accepted)
                 {
-                    ShowTransientStatus(VoiceMessages.GamingMode(T("voice input", "input vocale")));
+                    await recorder.CancelAsync();
+                    if (outcome == VoiceStopOutcome.TooShort) ReportDictation(attempt, VoiceMessages.TooShort());
                     return;
                 }
+                if (limitReached) ReportDictation(attempt, VoiceMessages.LimitReached());
+                byte[] wav = await recorder.StopAsync();
+                if (!OwnsDictation(attempt)) return;
                 WavAnalysis analysis = WavSilenceDetector.Analyze(wav);
-                if (!analysis.Valid) { ShowTransientStatus(VoiceMessages.InvalidAudio(analysis.Problem)); return; }
-                if (analysis.IsSilent) { ShowTransientStatus(VoiceMessages.Silent()); return; }
+                if (!analysis.Valid) { ReportDictation(attempt, VoiceMessages.InvalidAudio(analysis.Problem)); return; }
+                if (analysis.IsSilent) { ReportDictation(attempt, VoiceMessages.Silent()); return; }
 
-                ShowPersistentVoiceStatus(T("Transcribing locally… (the first use loads the speech model and can take about a minute)", "Trascrizione in locale… (il primo uso carica il modello vocale e può richiedere circa un minuto)"));
-                string header = BitConverter.ToString(wav, 0, Math.Min(48, wav.Length));
-                Log.Write("Voice: " + wav.Length + " bytes, " + analysis.DurationSeconds.ToString("0.00")
-                    + " s, peak " + analysis.Peak.ToString("0.0000") + ", rms " + analysis.Rms.ToString("0.0000")
-                    + ", variation " + analysis.Variation.ToString("0.0") + ", steadyNoise " + analysis.LooksLikeSteadyNoise + ", header " + header);
-                // Cold start: the model load (about 100 s while the LLM also loads) is a separate, bounded phase,
-                // so the transcription itself keeps its own 75 s limit.
+                ReportDictation(attempt, T("Transcribing locally… (the first use loads the speech model and can take about a minute)", "Trascrizione in locale… (il primo uso carica il modello vocale e può richiedere circa un minuto)"), persistent: true);
                 Task? warming = _speechWarmup.CurrentTask;
                 if (warming != null && !warming.IsCompleted)
                 {
-                    ShowPersistentVoiceStatus("Loading the local speech model (first use only, up to two minutes)…");
-                    await Task.WhenAny(warming, Task.Delay(VoiceMessages.ModelLoadWait));
-                    ShowPersistentVoiceStatus(T("Transcribing locally…", "Trascrizione in locale…"));
+                    ReportDictation(attempt, T("Loading the local speech model…", "Caricamento del modello vocale locale…"), persistent: true);
+                    await Task.WhenAny(warming, Task.Delay(VoiceMessages.ModelLoadWait, attempt.Token));
+                    if (!OwnsDictation(attempt)) return;
+                    ReportDictation(attempt, T("Transcribing locally…", "Trascrizione in locale…"), persistent: true);
                 }
-                var sw = System.Diagnostics.Stopwatch.StartNew();
-                string text;
-                try
-                {
-                    using var timeout = new CancellationTokenSource(VoiceMessages.TranscribeTimeout);
-                    TranscribeResponse result = await SpeechClient.Current.TranscribeAsync(
-                        Convert.ToBase64String(wav), "voice-message.wav", timeout.Token);
-                    text = DictationText.Prepare(result.Text, SettingsStore.Current.Data.DictationRemoveFillers);
-                    Log.Write("Voice transcription ok in " + sw.ElapsedMilliseconds + " ms: " + text.Length + " chars");
-                }
-                catch (OperationCanceledException)
-                {
-                    Log.Write("Voice transcription timed out after " + sw.ElapsedMilliseconds + " ms");
-                    ShowPersistentVoiceStatus(VoiceMessages.TranscribeTimedOut());
-                    return;
-                }
-                if (GamingManager.Current.IsActive)
-                {
-                    ShowPersistentVoiceStatus(VoiceMessages.GamingMode("voice input"));
-                    return; // A late transcription must not populate or auto-send the composer during Gaming.
-                }
-                if (text.Length == 0) { ShowPersistentVoiceStatus(VoiceMessages.NoSpeechRecognized(analysis.LooksLikeSteadyNoise)); return; }
+
+                if (!OwnsDictation(attempt)) return;
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(attempt.Token);
+                timeout.CancelAfter(VoiceMessages.TranscribeTimeout);
+                TranscribeResponse result = await SpeechClient.Current.TranscribeAsync(
+                    Convert.ToBase64String(wav), "voice-message.wav", timeout.Token).WaitAsync(timeout.Token);
+                timeout.Token.ThrowIfCancellationRequested();
+                if (!OwnsDictation(attempt)) return;
+                string text = DictationText.Prepare(result.Text, SettingsStore.Current.Data.DictationRemoveFillers);
+                bool autoSend = SettingsStore.Current.Data.SendVoiceMessagesAutomatically;
+                if (!OwnsDictation(attempt)) return;
+                if (text.Length == 0) { ReportDictation(attempt, VoiceMessages.NoSpeechRecognized(analysis.LooksLikeSteadyNoise), persistent: true); return; }
 
                 string existing = InputBox.Text ?? string.Empty;
-                InputBox.Text = existing.Length == 0 || char.IsWhiteSpace(existing[existing.Length - 1])
+                string composed = existing.Length == 0 || char.IsWhiteSpace(existing[existing.Length - 1])
                     ? existing + text
                     : existing + " " + text;
+                if (!OwnsDictation(attempt)) return;
+                InputBox.Text = composed;
+                if (!OwnsDictation(attempt)) return;
                 InputBox.SelectionStart = InputBox.Text.Length;
                 InputBox.Focus(FocusState.Programmatic);
 
-                if (SettingsStore.Current.Data.SendVoiceMessagesAutomatically)
-                    Send();
-                else
-                    ShowTransientStatus(T("Voice transcribed. Review the text and press Enter to send.", "Voce trascritta. Controlla il testo e premi Invio per inviare."));
+                if (!autoSend || !TryAutoSendDictation(attempt, composed))
+                    ReportDictation(attempt, T("Voice transcribed. Review the text and press Enter to send.", "Voce trascritta. Controlla il testo e premi Invio per inviare."));
+            }
+            catch (OperationCanceledException)
+            {
+                if (OwnsDictation(attempt)) ReportDictation(attempt, VoiceMessages.TranscribeTimedOut(), persistent: true);
             }
             catch (Exception ex)
             {
-                Log.Write("Voice transcription failed: " + ex.GetType().Name + ": " + ex.Message);
-                if (GamingManager.Current.IsActive) ShowTransientStatus(VoiceMessages.GamingMode(T("voice input", "input vocale")));
-                else if (ex.Message.IndexOf("not installed", StringComparison.OrdinalIgnoreCase) >= 0)
-                    ShowPersistentVoiceStatus(VoiceMessages.SttNotInstalled());
-                else ShowPersistentVoiceStatus("Transcription failed: " + ex.Message);
+                Log.Write("Voice transcription failed: " + ex.GetType().Name);
+                if (ex is LocalSttFilesUnavailableException || ex.Message.IndexOf("not installed", StringComparison.OrdinalIgnoreCase) >= 0)
+                    ReportDictation(attempt, VoiceMessages.SttNotInstalled(), persistent: true);
+                else
+                    ReportDictation(attempt, T("Local transcription failed. Nothing was added.", "Trascrizione locale non riuscita. Non è stato aggiunto nulla."), persistent: true);
             }
-            finally { _voice.Finish(); }
+            finally { FinishDictationAttempt(attempt); }
+        }
+
+        private bool TryAutoSendDictation(DictationAttempt attempt, string composed)
+        {
+            bool OwnsExactDraft() => OwnsDictation(attempt) && !_isSwitchingProfile && _pendingAttachments.Count == 0
+                && string.Equals(InputBox.Text, composed, StringComparison.Ordinal);
+            if (!OwnsExactDraft() || !ChatSession.Current.TryAdmitDictation(attempt.Owner, attempt.OwnerId, attempt.OwnerRevision,
+                    composed, OwnsExactDraft, attempt.Token))
+                return false;
+
+            // Nothing is removed on refusal. A reentrant view change or a new
+            // draft after admission must not be interpreted as the sent draft.
+            if (OwnsExactDraft())
+            {
+                ChatDraftCoordinator.Current.ClearDraftIfMatches(attempt.OwnerId, composed);
+                if (!OwnsExactDraft()) return true;
+                InputBox.Text = string.Empty;
+                if (OwnsDictation(attempt)) SetRoutePreview(null);
+            }
+            return true;
         }
 
         /// <summary>Voice outcomes stay visible longer than the usual transient status so a failure is never missed.</summary>
-        private void ShowPersistentVoiceStatus(string text)
+        private void ShowPersistentVoiceStatus(string text, Func<bool>? stillCurrent = null)
         {
-            ShowTransientStatus(text);
+            ShowTransientStatus(text, stillCurrent);
             _dispatcher.TryEnqueue(() =>
             {
+                if (stillCurrent?.Invoke() == false) return;
                 _statusTimer.Stop();
                 _statusTimer.Interval = TimeSpan.FromSeconds(20);
                 _statusTimer.Start();
@@ -3024,13 +3137,34 @@ namespace PaRuX.Views
 
         private async void CancelVoiceRecording()
         {
-            if (!_voice.Cancel()) return;
-            _voiceTimer?.Stop();
-            MicrophoneRecorder? recorder = _recorder;
+            if (_dictationAttempt is { } attempt)
+                await CancelDictationAttemptAsync(attempt, showNotice: true);
+        }
+
+        private async Task CancelDictationAttemptAsync(DictationAttempt attempt, bool showNotice)
+        {
+            if (!ReferenceEquals(_dictationAttempt, attempt)) return;
+            bool notify = showNotice && OwnsDictation(attempt);
+            attempt.Retire();
+            if (notify)
+                ShowTransientStatus(T("Dictation cancelled.", "Dettatura annullata."), () => IsSameDictationView(attempt));
+            // Startup and transcription own their in-flight work and finalizers.
+            // Only a published recording can be cancelled and disposed here.
+            if (_voice.Phase != VoiceRecordingPhase.Recording || _recorder is not { } recorder) return;
             _recorder = null;
+            _voiceTimer?.Stop();
             SetVoiceUi(recording: false);
-            if (recorder != null) await recorder.CancelAsync();
-            ShowTransientStatus(T("Recording cancelled.", "Registrazione annullata."));
+            try { await recorder.CancelAsync(); }
+            finally { FinishDictationAttempt(attempt); }
+        }
+
+        private void FinishDictationAttempt(DictationAttempt attempt)
+        {
+            if (!ReferenceEquals(_dictationAttempt, attempt)) return;
+            _voice.Cancel();
+            _voice.Finish();
+            Volatile.Write(ref _dictationAttempt, null);
+            attempt.Dispose();
         }
 
         private void OnChatPreviewKeyDownVoice(object sender, KeyRoutedEventArgs e)
@@ -3041,7 +3175,7 @@ namespace PaRuX.Views
                 _voiceConversation.Stop();
                 return;
             }
-            if (e.Key == VirtualKey.Escape && _voice.Phase == VoiceRecordingPhase.Recording)
+            if (e.Key == VirtualKey.Escape && _dictationAttempt is not null)
             {
                 e.Handled = true;
                 _ptt.OnStartFailed();
@@ -3062,6 +3196,7 @@ namespace PaRuX.Views
         {
             GamingManager.Current.StateChanged -= OnVoiceGamingStateChanged;
             if (App.MainWin is { } mw) mw.Activated -= OnWindowActivatedPushToTalk;
+            Volatile.Read(ref _dictationAttempt)?.Retire();
             AbortPushToTalk();
             _voiceGamingTransitionInstance = null;
             StopVoiceUiResources();
@@ -3080,13 +3215,15 @@ namespace PaRuX.Views
             _pttKeyDown = false;
             _pttStopWhenStarted = false;
             _ptt.OnStartFailed();
+            DictationAttempt? attempt = Volatile.Read(ref _dictationAttempt);
+            attempt?.Retire();
             // Cancel client-side warmup admission as well as the visible UI.
             // Server-side owned process teardown is tracked separately.
             _speechWarmup.Cancel();
             try
             {
                 _voiceConversation?.Stop();
-                if (_voice.Phase == VoiceRecordingPhase.Recording) CancelVoiceRecording();
+                if (attempt is not null) _ = CancelDictationAttemptAsync(attempt, showNotice: false);
                 StopReadAloud();
             }
             catch (Exception ex) { Log.Write("Voice UI cleanup failed: " + ex.Message); }
@@ -3107,8 +3244,17 @@ namespace PaRuX.Views
             AutomationProperties.SetHelpText(VoiceModeButton, gaming ? notice : string.Empty);
         }
 
-        private void OnVoiceGamingStateChanged(object? sender, EventArgs e) =>
-            ObserveVoiceGaming(LocalAiController.Current.IsGameActive());
+        private void OnVoiceGamingStateChanged(object? sender, EventArgs e)
+        {
+            bool IsGaming() => GamingManager.Current.IsActive || LocalAiController.Current.IsGameActive();
+            DictationAttempt? attempt = IsGaming() ? Volatile.Read(ref _dictationAttempt) : null;
+            attempt?.Retire();
+            _dispatcher.TryEnqueue(() =>
+            {
+                if (attempt is not null) _ = CancelDictationAttemptAsync(attempt, showNotice: false);
+                ObserveVoiceGaming(IsGaming());
+            });
+        }
 
         private async void VoiceMode_Click(object sender, RoutedEventArgs e)
         {
@@ -3120,7 +3266,7 @@ namespace PaRuX.Views
                 if (!active.BargeIn()) active.Stop();
                 return;
             }
-            if (_voiceStarting || _voice.Phase != VoiceRecordingPhase.Idle) { ShowTransientStatus(T("Finish the current voice recording first.", "Termina prima la registrazione vocale in corso.")); return; }
+            if (_voiceStarting || _dictationAttempt is not null || _voice.Phase != VoiceRecordingPhase.Idle) { ShowTransientStatus(T("Finish the current voice recording first.", "Termina prima la registrazione vocale in corso.")); return; }
             if (GamingManager.Current.IsActive) { ShowTransientStatus(VoiceMessages.GamingMode(T("voice conversation", "conversazione vocale"))); return; }
             if (ChatSession.Current.IsBusy) { ShowTransientStatus(T("Wait for the current reply to finish, then turn Voice mode on.", "Attendi la fine della risposta in corso, poi attiva la modalità vocale.")); return; }
 

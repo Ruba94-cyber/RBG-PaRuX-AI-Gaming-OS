@@ -243,12 +243,12 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2">
-                                <TextBlock Text="Send voice messages automatically" loc:Loc.ItText="Invia automaticamente i messaggi vocali" Style="{StaticResource PaRuXBodyStrongTextStyle}" />
-                                <TextBlock Text="Off by default. When on, the Chat microphone sends the transcribed text right away instead of placing it in the prompt box for you to review." loc:Loc.ItText="Disattivato di default. Se attivo, il microfono della Chat invia subito il testo trascritto invece di inserirlo nella casella del prompt per la tua revisione." Style="{StaticResource PaRuXCaptionTextStyle}" TextWrapping="Wrap" />
+                                <TextBlock Text="Send plain dictation automatically" loc:Loc.ItText="Invia automaticamente la dettatura di testo" Style="{StaticResource PaRuXBodyStrongTextStyle}" />
+                                <TextBlock Text="Off by default. Only plain text in the same chat is sent automatically. Commands and drafts with attachments stay in the composer for review." loc:Loc.ItText="Disattivato di default. Viene inviato automaticamente solo il testo semplice nella stessa chat. I comandi e le bozze con allegati restano da controllare nel campo di scrittura." Style="{StaticResource PaRuXCaptionTextStyle}" TextWrapping="Wrap" />
                             </StackPanel>
                             <ToggleSwitch x:Name="VoiceAutoSendSwitch"
                                           AutomationProperties.AutomationId="Settings_VoiceAutoSend_Toggle"
-                                          AutomationProperties.Name="Send voice messages automatically" loc:Loc.ItName="Invia automaticamente i messaggi vocali"
+                                          AutomationProperties.Name="Send plain dictation automatically" loc:Loc.ItName="Invia automaticamente la dettatura di testo"
                                           AutomationProperties.AccessibilityView="Control"
                                           Grid.Column="1" VerticalAlignment="Center" MinWidth="0" OnContent="" OffContent=""
                                           Toggled="VoiceAutoSendSwitch_Toggled" />

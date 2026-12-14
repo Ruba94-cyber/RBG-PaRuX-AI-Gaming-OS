@@ -83,8 +83,8 @@ namespace PaRuX.Views
                     + T(" chat model profile (this can reload the model)", " per la chat (può ricaricare il modello)"),
                 "webSearch" => value == "on" ? T("Turn web search on", "Attiva la ricerca sul web") : T("Turn web search off", "Disattiva la ricerca sul web"),
                 "voiceAutoSend" => value == "on"
-                    ? T("Send voice messages automatically after transcription", "Invia automaticamente i messaggi vocali dopo la trascrizione")
-                    : T("Stop sending voice messages automatically", "Non inviare più automaticamente i messaggi vocali"),
+                    ? T("Send plain dictation automatically after transcription", "Invia automaticamente la dettatura di testo dopo la trascrizione")
+                    : T("Stop sending plain dictation automatically", "Non inviare più automaticamente la dettatura di testo"),
                 _ => p.Description + ": " + value
             };
             return text;
