@@ -1,3 +1,8 @@
+## 2026-12-14 — Exact deduplication of research passages
+
+- Goal-driven draft preparation now uses the same comparison-only canonical Unicode normalization for recent and historic duplicate passages. It retains the first exact cited text and source position, including digits and signs that distinguish separate claims. Recency checks, source scope and permissions are unchanged.
+- Linux: 52/52 linked draft pipeline and publication-metadata tests with inert stages versus 50/52 on the baseline. No real publisher, external fetch, inference, Windows, or phone acceptance was used.
+
 ## 2026-12-14 — Complete receipt evidence for the strict FPS procedure
 
 - `--physical-acceptance` now requires v3 receipts and the complete attempt ledger, with both independently reviewed candidate identifiers supplied separately. An incomplete comparison or uncaptured attempt cannot pass, and the existing measured 30-second floor and strict less-than-2-percent arithmetic remain in place. Historical diagnostic results are unchanged.

@@ -214,7 +214,7 @@ internal sealed class GoalResearchDraftPipeline
             if (page.RetrievedUtc > started || GoalResearchPublicationMetadata.LowerBoundUtc(page) is not { } known
                 || known >= earliest || (page.DeclaredPublication!.Precision == "date" && earliest - known < TimeSpan.FromDays(1)))
                 continue; // An imprecise day must be fully outside the existing publication window.
-            foreach (var quote in WholeSentences(page.Excerpt)) previouslyObserved.Add(OlderCopyIdentity(quote));
+            foreach (var quote in WholeSentences(page.Excerpt)) previouslyObserved.Add(PassageIdentity(quote));
         }
         return previouslyObserved;
     }
@@ -222,13 +222,6 @@ internal sealed class GoalResearchDraftPipeline
     private static IEnumerable<string> WholeSentences(string excerpt) =>
         SentenceEnd.Split(excerpt).Select(part => part.Trim())
             .Where(part => Text(part, 20, GoalResearchPageTransport.MaximumExcerptCharacters) && part[^1] is '.' or '!' or '?');
-
-    private static string OlderCopyIdentity(string quote)
-    {
-        string comparison = PassageIdentity(quote);
-        try { return comparison.Normalize(NormalizationForm.FormC); }
-        catch (ArgumentException) { return comparison; }
-    }
 
     internal static bool MatchesExtraction(GoalResearchDraft draft, GoalResearchDraftExtraction extraction) =>
         draft.ExtractionModel == extraction.ModelFile && draft.ExtractionUsedFallback == extraction.UsedStandardFallback
@@ -335,9 +328,9 @@ internal sealed class GoalResearchDraftPipeline
 
     private static bool IsRepeatedSentence(string sentence, HashSet<string>? knownOlderCopies) =>
         knownOlderCopies is { Count: > 0 } && sentence.Length >= 20
-        && (sentence[^1] is '.' or '!' or '?') && knownOlderCopies.Contains(OlderCopyIdentity(sentence));
+        && (sentence[^1] is '.' or '!' or '?') && knownOlderCopies.Contains(PassageIdentity(sentence));
 
-    // De-duplicate typographic copies across sources without changing the exact quote we cite.
+    // De-duplicate canonically equivalent and typographic copies across sources without changing the exact quote we cite.
     // Keep digits, signs and sentence punctuation: those can change the underlying claim.
     private static string PassageIdentity(string quote)
     {
@@ -362,7 +355,9 @@ internal sealed class GoalResearchDraftPipeline
                 _ => character
             });
         }
-        return key.ToString();
+        string comparison = key.ToString();
+        try { return comparison.Normalize(NormalizationForm.FormC); }
+        catch (ArgumentException) { return comparison; }
     }
 
     private static IEnumerable<string> SplitSentence(string part)

@@ -634,12 +634,16 @@ public sealed class GoalResearchDraftPipelineTests
         Assert.Equal(GoalResearchDraftOutcome.ModelUnavailable, (await unavailable.RunAsync(Recipe, Collection, Retrieval, default)).Outcome);
     }
 
-    [Fact]
-    public async Task Typographic_reposts_are_not_presented_as_distinct_evidence_but_exact_source_words_remain()
+    [Theory]
+    [InlineData("café", "café")]
+    [InlineData("café", "cafe\u0301")]
+    [InlineData("cafe\u0301", "café")]
+    public async Task Typographic_reposts_are_not_presented_as_distinct_evidence_but_exact_source_words_remain(
+        string firstSpelling, string secondSpelling)
     {
-        const string original = "The museum's fixture carried -5 degrees of tilt.";
-        const string repeated = "The museum’s fixture  carried -5 degrees of tilt.";
-        const string different = "The museum’s fixture carried 5 degrees of tilt.";
+        string original = $"The {firstSpelling}'s fixture carried -5 degrees of tilt.";
+        string repeated = $"The {secondSpelling}’s fixture  carried -5 degrees of tilt.";
+        string different = $"The {secondSpelling}’s fixture carried 5 degrees of tilt.";
         var collection = new GoalResearchBatchResult(
             [new("https://one.example.com/a", "A", original, false, Retrieval, Recent),
              new("https://two.example.com/b", "B", repeated + " " + different, false, Retrieval, Recent)],
