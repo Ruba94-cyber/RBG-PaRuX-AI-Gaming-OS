@@ -23,11 +23,31 @@ public sealed class ChatVideoPlayRangeWiringTests
         Assert.Contains("if (!boundedPlaybackMayBeActive || closed || release) return;", click);
         Assert.DoesNotContain("SetRangeMarks", click);
         Assert.DoesNotContain("IsPrimaryButtonEnabled", click);
-        string getter = view.Split("bool CanSeekDecoder(bool requireReviewedDuration)", StringSplitOptions.None)[1]
-            .Split("bool CanSeekReviewedTimeline()", StringSplitOptions.None)[0];
+        string getter = view.Split("bool CanSeekReviewedTimeline()", StringSplitOptions.None)[1]
+            .Split("void RefreshSeekButtons()", StringSplitOptions.None)[0];
         Assert.Contains("playback.NaturalDuration == duration", getter);
         Assert.Contains("catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)", getter);
-        Assert.Contains("bool canSeek = CanSeekDecoder(requireReviewedDuration: false);", view);
+        Assert.Contains("bool canSeek = CanSeekReviewedTimeline();", view);
         Assert.Contains("play.IsEnabled = CanSeekReviewedTimeline() && ReadRange().HasValue;", view);
     }
+    [Fact]
+    public void Mark_navigation_rechecks_decoder_and_visit_after_pause_without_touching_marks_or_exports()
+    {
+        const string relative = "src/PaRuX.App/Views/ChatView.VideoRange.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        string seek = view.Split("void SeekToPosition(", StringSplitOptions.None)[1]
+            .Split("void ReviewMarks()", StringSplitOptions.None)[0];
+        int pause = seek.IndexOf("player.Pause();", StringComparison.Ordinal);
+        int check = seek.LastIndexOf("!CanSeekReviewedTimeline()", StringComparison.Ordinal);
+        int write = seek.IndexOf("Position = position;", StringComparison.Ordinal);
+        Assert.True(pause >= 0 && check > pause && write > check);
+        Assert.DoesNotContain("PlaybackSession.CanSeek", seek);
+        Assert.DoesNotContain("SetRangeMarks", seek);
+        Assert.DoesNotContain("IsPrimaryButtonEnabled", seek);
+        Assert.DoesNotContain("IsSecondaryButtonEnabled", seek);
+    }
+
 }

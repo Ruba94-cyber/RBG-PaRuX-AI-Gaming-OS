@@ -1,3 +1,8 @@
+## 2026-12-14 - Fence MP4 mark navigation to the reviewed decoder timeline
+
+- Ordinary Chat MP4 mark navigation reads seek properties within the safe decoder fence, requires the reviewed duration, and rechecks the exact chat visit and timeline after Pause. No mark, export setting or media file is changed; valid preview-only navigation remains available.
+- Compiled exact preview callbacks and linked range policy using inert playback ports: 179 passed versus 169 before the change. Native WinUI/MediaPlayer, decoder frames, actual media/export, network and TestHost remain NOT RUN.
+
 ## 2026-12-14 - Keep incomplete model-card discovery distinct from a missing README
 
 - An unreadable exact publisher card is incomplete evidence, not proof of absent declarations. Independent verified offers stay current and dated history remains visible; the exact published partial timestamp survives reload without promoting stale rows. Old same-revision inspection proofs cannot re-attest under the new access proof. Confirmed absence, offline cache and cooldown retain their existing policy.

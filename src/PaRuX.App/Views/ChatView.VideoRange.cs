@@ -721,14 +721,14 @@ public sealed partial class ChatView
 
             bool OwnsSeekControls() => !closed && !release && !GamingManager.Current.IsActive && StillInChat();
 
-            bool CanSeekDecoder(bool requireReviewedDuration)
+            bool CanSeekReviewedTimeline()
             {
                 if (!OwnsSeekControls()) return false;
                 try
                 {
                     var playback = player.PlaybackSession;
-                    return playback.CanSeek && (!requireReviewedDuration
-                        || (ChatVideoRangePolicy.SupportsDuration(duration) && playback.NaturalDuration == duration));
+                    return playback.CanSeek && ChatVideoRangePolicy.SupportsDuration(duration)
+                        && playback.NaturalDuration == duration && OwnsSeekControls();
                 }
                 catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
                 {
@@ -736,11 +736,9 @@ public sealed partial class ChatView
                 }
             }
 
-            bool CanSeekReviewedTimeline() => CanSeekDecoder(requireReviewedDuration: true);
-
             void RefreshSeekButtons()
             {
-                bool canSeek = CanSeekDecoder(requireReviewedDuration: false);
+                bool canSeek = CanSeekReviewedTimeline();
                 play.IsEnabled = CanSeekReviewedTimeline() && ReadRange().HasValue;
                 seekStart.IsEnabled = canSeek && ChatVideoRangePolicy.ResolvePreviewPosition(duration, startField.Text).HasValue;
                 seekEnd.IsEnabled = canSeek && ChatVideoRangePolicy.ResolvePreviewPosition(duration, endField.Text).HasValue;
@@ -754,19 +752,20 @@ public sealed partial class ChatView
 
             void SeekToPosition(TimeSpan? target)
             {
-                if (closed || release || !StillInChat() || GamingManager.Current.IsActive
-                    || !player.PlaybackSession.CanSeek
-                    || !ChatVideoRangePolicy.SupportsDuration(duration) || target is not { } position
-                    || position < TimeSpan.Zero || position >= duration)
+                TimeSpan reviewedDuration = duration;
+                if (target is not { } position || position < TimeSpan.Zero || position >= reviewedDuration
+                    || !CanSeekReviewedTimeline() || duration != reviewedDuration)
                     return;
                 try
                 {
                     playing = null;
                     player.Pause();
+                    if (!CanSeekReviewedTimeline() || duration != reviewedDuration) return;
                     player.PlaybackSession.Position = position;
                 }
                 catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
                 {
+                    if (!OwnsSeekControls()) return;
                     status.Text = T("The video could not move to that mark.", "Non è stato possibile raggiungere quel punto del video.");
                 }
             }
