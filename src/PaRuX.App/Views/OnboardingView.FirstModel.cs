@@ -465,8 +465,9 @@ namespace PaRuX.Views
         /// </summary>
         private async void FirstModelOther_Click(object sender, RoutedEventArgs e)
         {
-            if (_modelAdvice == null) return;
-            FirstModelAdvice advice = _modelAdvice;
+            if (_modelAdvice is not { } advice || !IsLoaded || XamlRoot is not { } adviceRoot) return;
+            int adviceEpoch = _firstModelAdviceEpoch;
+            bool retired = false;
 
             var body = new StackPanel { Spacing = 14 };
             body.Children.Add(new TextBlock
@@ -478,10 +479,11 @@ namespace PaRuX.Views
 
             var dialog = new ContentDialog
             {
-                XamlRoot = XamlRoot,
+                XamlRoot = adviceRoot,
                 Title = T("Model candidates by task", "Modelli candidati per attività"),
                 CloseButtonText = T("Close", "Chiudi")
             };
+            dialog.Closing += (_, e) => { if (!e.Cancel) retired = true; };
 
             foreach (FirstModelCapabilityGroup group in advice.CapabilityGroups)
             {
@@ -574,6 +576,12 @@ namespace PaRuX.Views
                         + candidate.Model.Id);
                     choose.Click += (_, _) =>
                     {
+                        // This callback can arrive from a replaced advice panel,
+                        // even when a new candidate reuses the same model ID.
+                        if (retired || !IsLoaded || !ReferenceEquals(XamlRoot, adviceRoot)
+                            || adviceEpoch != _firstModelAdviceEpoch || !ReferenceEquals(_modelAdvice, advice))
+                            return;
+                        retired = true;
                         if (!isStandardGeneralChat)
                         {
                             if (FirstModelStatusText != null)
@@ -590,13 +598,10 @@ namespace PaRuX.Views
                             return;
                         }
 
-                        // This dialog can outlive a refresh. Never select from or rerender
-                        // its old snapshot when the candidate is no longer in current advice.
-                        if (_modelAdvice is { } currentAdvice &&
-                            FirstModelRecommendationPresenter.ResolveSelection(currentAdvice, candidate.Model.Id).IsExplicit)
+                        if (FirstModelRecommendationPresenter.ResolveSelection(advice, candidate.Model.Id).IsExplicit)
                         {
                             _explicitlySelectedFirstModelId = candidate.Model.Id;
-                            ApplyFirstModelAdvice(currentAdvice);
+                            ApplyFirstModelAdvice(advice);
                         }
                         dialog.Hide();
                     };
@@ -632,7 +637,8 @@ namespace PaRuX.Views
             }
 
             dialog.Content = new ScrollViewer { Content = body, MaxHeight = 520 };
-            await dialog.ShowAsync();
+            try { await dialog.ShowAsync(); }
+            finally { retired = true; }
         }
 
         private static List<FirstModelCapabilityGroup> CreateFirstModelCapabilityFixture(

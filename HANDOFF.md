@@ -1,3 +1,8 @@
+## 2026-12-14 - Bind onboarding model choices to the exact reviewed advice
+
+- BIC-16: a first-model choice must belong to the same advice object, refresh epoch, loaded Setup visit and open dialog. Closed or replayed choices cannot change selection or populate Model Hub. The active General Chat choice and specialist browse-only handoff remain separate.
+- Exact compiled dialog handlers with recording UI ports and source contract: 15 passed versus two of 15 on the exact callback baseline. No model selection authority, download, account, AUTO setting, real model or native WinUI run.
+
 ## 2026-12-14 - Explain verified Corporate HTTP request outcomes
 
 - Corporate audit: only checkpoint-verified recent rows expose localized fixed request outcomes. HTTP 202 is accepted, not completed; unknown actions, contradictory status, raw text and unverified or redacted records gain no new details. No access, storage or export policy changes.

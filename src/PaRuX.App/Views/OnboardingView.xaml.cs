@@ -75,6 +75,8 @@ namespace PaRuX.Views
             Unloaded += (s, e) =>
             {
                 _modelDownloadViewLoaded = false;
+                // A delayed candidate choice or refresh belongs to the old Setup visit.
+                _firstModelAdviceEpoch++;
                 _modelDownloadPoll?.Stop();
                 _operationCts?.Cancel();
                 _verifyLocalChatCts?.Cancel();
