@@ -1,3 +1,8 @@
+## 2026-12-14 - Require explicit trigger calibration in controller regressions
+
+- Controller regressions now require the wizard to store an explicit per-trigger value. The legacy fallback cannot accidentally satisfy that check. Three xUnit analyzer findings in the same suite are addressed by using the expected-argument order and dedicated boolean assertions. No controller runtime behavior changed.
+- Compiled actual mapper, wizard and temporary profile persistence: 55 passed. No native controller, virtual pad, game, WinUI or TestHost execution.
+
 ## 2026-12-14 - Match the Corporate package wrapper depth during verification
 
 - The offline package collector cannot credit an exact Corporate summary claiming a wrapper receipt if the producer's JSON reader would reject its nesting depth. The bound includes the document root and scalar values. Bare historical evidence, independent installer lanes, and incompatible artifact alias handling are unchanged.

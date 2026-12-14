@@ -180,7 +180,7 @@ public sealed class RawPadLayoutMappingTests
         PadMappingPreset preset = PadMappingPresets.Find((ushort)vid, (ushort)pid)!;
         Assert.NotNull(preset);
         Assert.Null(preset.Mapping.Validate());
-        Assert.Equal(PadMappingPresets.Classify((ushort)vid, (ushort)pid), RawPadRoute.NeedsForwarding);
+        Assert.Equal(RawPadRoute.NeedsForwarding, PadMappingPresets.Classify((ushort)vid, (ushort)pid));
 
         // Rest: signed triggers rest at -1, sticks at 0; nothing may leak.
         var rest = State(buttons, axes, axisRest: 0, moved: Rests(preset.Mapping));
@@ -299,13 +299,13 @@ public sealed class RawPadLayoutMappingTests
         var map = new PadMapping();
         RawMappingWizardModel.ApplyTrigger(map, left: true, axis);
         Assert.Equal(5, map.LeftTriggerAxis);
-        Assert.Equal(true, map.LeftTriggerAxisIsSigned ?? map.TriggerAxisIsSigned);
+        Assert.True(map.LeftTriggerAxisIsSigned);
 
         // Unsigned (rest 0..1) trigger.
         var unsignedNow = State(12, 6, moved: new[] { (5, 1.0) });
         DetectedControl u = RawMappingWizardModel.Detect(WizardControl.Trigger, State(12, 6), unsignedNow);
         RawMappingWizardModel.ApplyTrigger(map, left: false, u);
-        Assert.Equal(false, map.RightTriggerAxisIsSigned ?? map.TriggerAxisIsSigned);
+        Assert.False(map.RightTriggerAxisIsSigned);
         Assert.Equal((byte)255, GenericPadMapper.Map(unsignedNow, map).RightTrigger);
 
         // Digital trigger: only a button changes.
