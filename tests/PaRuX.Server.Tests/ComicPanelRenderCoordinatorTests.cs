@@ -138,6 +138,33 @@ public sealed class ComicPanelRenderCoordinatorTests
         Assert.DoesNotContain($"{target + 1}:Completed", port.Events);
     }
 
+    [Theory]
+    [InlineData(true, false, false)]
+    [InlineData(false, false, false)]
+    [InlineData(false, false, true)]
+    [InlineData(false, true, false)]
+    [InlineData(false, true, true)]
+    public async Task Scope_loss_cleans_only_a_live_attempt_owned_by_this_run(bool onAcceptance, bool review, bool terminal)
+    {
+        var port = new FakePort { LoseScopeOnAcceptance = onAcceptance, LoseScopeOnObservation = !onAcceptance,
+            UnconfirmedObservation = !terminal };
+        if (review)
+        {
+            var panel = port.Items[0].Panel;
+            port.Items[0] = new(panel, new(ComicPanelPhase.Accepted,
+                Guid.NewGuid().ToString("N"), panel.PanelId));
+        }
+        Assert.Equal(ComicPanelRunResult.ScopeChanged, await Run(port, review: review));
+        string[] expected = review ? ["1:GET"] :
+            onAcceptance ? ["1:Submitting", "1:POST", "1:Accepted", "1:STOP"] :
+            terminal ? ["1:Submitting", "1:POST", "1:Accepted", "1:GET"] :
+            ["1:Submitting", "1:POST", "1:Accepted", "1:GET", "1:STOP"];
+        Assert.Equal(expected, port.Events);
+        Assert.Equal(ComicPanelPhase.Accepted, port.Items[0].State.Phase);
+        Assert.Null(port.Items[0].State.Asset);
+        Assert.Equal(ComicPanelPhase.NotStarted, port.Items[1].State.Phase);
+    }
+
     private static Task<ComicPanelRunResult> Run(FakePort port, bool review = false, CancellationToken ct = default,
         ComicPanelReference? reference = null) =>
         new ComicPanelRenderCoordinator().RunAsync(Scope, port.Items.ToArray(), reference, port, review, ct);
@@ -153,7 +180,11 @@ public sealed class ComicPanelRenderCoordinatorTests
         internal bool AllowCommit = true;
         internal ComicPanelRequest? LastRequest;
         internal string? OverrideSecondAttachment;
-        public bool IsCurrent(ComicPanelScope scope) => scope == Scope;
+        internal bool LoseScopeOnAcceptance;
+        internal bool LoseScopeOnObservation;
+        internal bool UnconfirmedObservation;
+        private bool _current = true;
+        public bool IsCurrent(ComicPanelScope scope) => _current && scope == Scope;
         public Task<bool> CommitAsync(ComicPanelScope scope, ComicPanelPlan panel, ComicPanelState expected,
             ComicPanelState replacement, CancellationToken ct)
         {
@@ -161,6 +192,7 @@ public sealed class ComicPanelRenderCoordinatorTests
                 return Task.FromResult(false);
             Events.Add($"{panel.Number}:{replacement.Phase}");
             Items[panel.Number - 1] = new(panel, replacement);
+            if (LoseScopeOnAcceptance && replacement.Phase == ComicPanelPhase.Accepted) _current = false;
             return Task.FromResult(true);
         }
         public Task<ComicPanelJob?> CreateAsync(ComicPanelRequest request, CancellationToken ct)
@@ -173,6 +205,9 @@ public sealed class ComicPanelRenderCoordinatorTests
         public Task<ComicPanelObservation?> ObserveAsync(ComicPanelRequest request, ComicPanelJob job, CancellationToken ct)
         {
             Events.Add($"{request.Panel.Number}:GET");
+            if (LoseScopeOnObservation) _current = false;
+            if (UnconfirmedObservation)
+                return Task.FromResult<ComicPanelObservation?>(new(job, ComicPanelRemotePhase.Unconfirmed));
             if (request.Panel.Number == 2 && CancelDuringSecond is { } stop)
             {
                 CancelDuringSecond = null;

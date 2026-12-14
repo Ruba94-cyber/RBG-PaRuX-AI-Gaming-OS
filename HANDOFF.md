@@ -1,3 +1,8 @@
+## 2026-12-14 - Fence inactive comic panel render cleanup to this run
+
+- Retiring the exact story scope prevents pending observation and limits best-effort cleanup to a canonical create receipt admitted in this run. Retained review jobs are not cancelled, and a matching terminal result is not targeted. No production transport, new dispatch or media persistence was enabled.
+- Compiled coordinator with bounded recording ports: 16 passed, zero failed, versus 14 of 16 on the exact parent. Native rendering, WinUI and Windows transport isolation remain NOT RUN. Private completed-result adoption still needs a transactional output boundary with explicit deletion, aggregate retention and backup treatment before live wiring.
+
 ## 2026-12-14 - Preserve explicit Ollama min-p sampling
 
 - BIC-05: Chat and Generate advertise and forward explicit finite min-p in the inclusive 0 to 1 interval. Invalid values return 400 before dispatch; null and omission retain the managed runtime default. Top-p stays independent, and unsupported options and ownership are unchanged.

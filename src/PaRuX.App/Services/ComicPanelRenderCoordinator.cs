@@ -37,6 +37,8 @@ internal interface IComicPanelRenderPort
         ComicPanelState replacement, CancellationToken ct);
     Task<ComicPanelJob?> CreateAsync(ComicPanelRequest request, CancellationToken ct);
     Task<ComicPanelObservation?> ObserveAsync(ComicPanelRequest request, ComicPanelJob job, CancellationToken ct);
+    // Cleanup must use the still-valid transport that admitted this exact attempt.
+    // If that transport or its ownership is gone, do not reconnect, retry, or use another runtime.
     Task CancelOwnedAsync(ComicPanelRequest request, ComicPanelJob job, CancellationToken ct);
 }
 
@@ -129,12 +131,25 @@ internal sealed class ComicPanelRenderCoordinator
                     }
 
                     if (job is null) return ComicPanelRunResult.NeedsReview;
+                    ct.ThrowIfCancellationRequested();
+                    if (!port.IsCurrent(scope))
+                    {
+                        if (createdByRun) await CancelKnownAsync(port, request, job).ConfigureAwait(false);
+                        return ComicPanelRunResult.ScopeChanged;
+                    }
                     ComicPanelObservation? observation;
                     try { observation = await port.ObserveAsync(request, job, ct).ConfigureAwait(false); }
                     catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
                     catch (Exception) { observation = null; }
                     ct.ThrowIfCancellationRequested();
-                    if (!port.IsCurrent(scope)) return ComicPanelRunResult.ScopeChanged;
+                    if (!port.IsCurrent(scope))
+                    {
+                        bool terminal = observation?.Job == job && observation.Phase is
+                            ComicPanelRemotePhase.Completed or ComicPanelRemotePhase.Failed or ComicPanelRemotePhase.Cancelled;
+                        if (createdByRun && !terminal)
+                            await CancelKnownAsync(port, request, job).ConfigureAwait(false);
+                        return ComicPanelRunResult.ScopeChanged;
+                    }
                     if (observation?.Job != job)
                         return await MarkUnconfirmed(scope, item.Panel, state, port, ct).ConfigureAwait(false);
                     ComicPanelState? next = observation.Phase switch
