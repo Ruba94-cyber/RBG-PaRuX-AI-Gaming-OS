@@ -1,3 +1,8 @@
+## 2026-12-14 - Exact total and byte-tail integrity for model downloads
+
+- A full model GET accepts a whole-file response only; an unsolicited 206, contradictory Content-Range, or empty model cannot be published. A resumed 206 must describe the exact byte tail through a concrete total and cannot contradict the saved strong validator. Invalid range attempts restart from byte zero; valid ones verify the total even without Content-Length. Existing digest checks and independent source-identity rules remain in place.
+- Linux: 19/19 actual ModelDownloadService resume and publication scenarios with in-memory HTTP and synthetic files versus 9/19 against the prior implementation. Native process/file locks, real Hub traffic, model installation and inference: NOT RUN.
+
 ## 2026-12-14 - 83-class managed regression checkpoint
 
 - Exact public 4b19561796cdfecb907e6f53d9c4c4edbdb3ea7e compiled on Linux in one capped managed build with 0 errors and 508 warnings. The direct runner passed 2,257 of 2,257 selected cases across 83 compiled classes, without skipped cases in that selected set. These included 65 protected comic archive, journal and coordinator cases, 42 private queue/planner cases, and 95 native Ollama usage cases.

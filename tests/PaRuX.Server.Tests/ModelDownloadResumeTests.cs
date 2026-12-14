@@ -396,6 +396,127 @@ public sealed class ModelDownloadResumeTests : IDisposable
         await WaitForStatusAsync(service, active.Id, "cancelled", TestTimeouts.JobCompletion);
     }
 
+    [Theory]
+    [InlineData("unrequested-206-at-zero")]
+    [InlineData("unrequested-206-tail")]
+    [InlineData("full-status-with-range")]
+    [InlineData("empty")]
+    [InlineData("whole-file")]
+    public async Task A_full_model_request_cannot_publish_spontaneous_partial_or_empty_bytes(string scenario)
+    {
+        using IDisposable modelsScope = ModelDownloadService.UseModelsDirectoryForTests(ModelsDir);
+        Directory.CreateDirectory(ModelsDir);
+        byte[] whole = Enumerable.Range(0, 16).Select(n => (byte)n).ToArray();
+        var handler = new FakeHandler
+        {
+            OnSend = (request, _) =>
+            {
+                if (request.Method == HttpMethod.Head)
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([]) });
+
+                Assert.Null(request.Headers.Range);
+                bool partial = scenario.StartsWith("unrequested", StringComparison.Ordinal);
+                byte[] bytes = scenario is "whole-file" ? whole : scenario == "empty" ? [] : whole[..8];
+                var response = new HttpResponseMessage(partial ? HttpStatusCode.PartialContent : HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent(bytes)
+                };
+                if (partial || scenario == "full-status-with-range")
+                {
+                    int first = scenario == "unrequested-206-tail" ? 8 : 0;
+                    response.Content.Headers.ContentRange = new ContentRangeHeaderValue(first, first + 7, 16);
+                }
+                return Task.FromResult(response);
+            }
+        };
+        var service = CreateService(handler);
+        var job = await service.CreateDownloadAsync(Request(), CancellationToken.None);
+        bool complete = scenario == "whole-file";
+        var result = await WaitForStatusAsync(service, job.Id, complete ? "completed" : "failed", TestTimeouts.JobCompletion);
+        Assert.Equal(complete, File.Exists(FinalPath));
+        if (complete) Assert.Equal(whole, await File.ReadAllBytesAsync(FinalPath));
+        else
+        {
+            Assert.Null(result.LocalPath);
+            Assert.Empty(service.ListManagedModels());
+        }
+    }
+
+    [Theory]
+    [InlineData("short-range")]
+    [InlineData("unknown-total")]
+    [InlineData("unexpected-unit")]
+    [InlineData("mismatched-length")]
+    [InlineData("changed-validator")]
+    [InlineData("exact-unknown-length")]
+    [InlineData("truncated-unknown-length")]
+    [InlineData("exact-tail")]
+    public async Task A_model_retry_accepts_only_the_complete_byte_tail_or_restarts_from_zero(string scenario)
+    {
+        using IDisposable modelsScope = ModelDownloadService.UseModelsDirectoryForTests(ModelsDir);
+        Directory.CreateDirectory(ModelsDir);
+        byte[] whole = Enumerable.Range(0, 16).Select(n => (byte)n).ToArray();
+        await File.WriteAllBytesAsync(PartialPath, whole[..4]);
+        if (scenario == "changed-validator") ResumeValidator.Write(PartialPath, new EntityTagHeaderValue(System.Text.Json.JsonSerializer.Serialize("reviewed")));
+        int resumedCalls = 0, fullCalls = 0;
+        var handler = new FakeHandler
+        {
+            OnSend = (request, _) =>
+            {
+                if (request.Method == HttpMethod.Head)
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([]) });
+
+                if (request.Headers.Range?.Ranges.Single().From is not long offset)
+                {
+                    fullCalls++;
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(whole) });
+                }
+                Assert.Equal(4, offset);
+                resumedCalls++;
+                var range = scenario switch
+                {
+                    "short-range" => new ContentRangeHeaderValue(4, 7, 16),
+                    "unknown-total" => new ContentRangeHeaderValue(4, 15),
+                    "unexpected-unit" => new ContentRangeHeaderValue(4, 15, 16) { Unit = "records" },
+                    _ => new ContentRangeHeaderValue(4, 15, 16)
+                };
+                byte[] bytes = scenario is "short-range" or "mismatched-length" or "truncated-unknown-length" ? whole[4..8] : whole[4..];
+                var response = new HttpResponseMessage(HttpStatusCode.PartialContent)
+                {
+                    Content = scenario.EndsWith("unknown-length", StringComparison.Ordinal)
+                        ? new StreamContent(new SlowStream(bytes, 1024, TimeSpan.Zero))
+                        : new ByteArrayContent(bytes)
+                };
+                response.Content.Headers.ContentRange = range;
+                if (scenario == "changed-validator")
+                {
+                    Assert.Equal(System.Text.Json.JsonSerializer.Serialize("reviewed"), request.Headers.IfRange?.EntityTag?.Tag);
+                    response.Headers.ETag = new EntityTagHeaderValue(System.Text.Json.JsonSerializer.Serialize("different"));
+                }
+                return Task.FromResult(response);
+            }
+        };
+        var service = CreateService(handler);
+        var job = await service.CreateDownloadAsync(new ModelDownloadRequest
+        {
+            RepoId = "test/resume",
+            FileName = _fileName,
+            DownloadUrl = "https://huggingface.co/test/resume/resolve/main/" + _fileName
+        }, CancellationToken.None);
+        bool truncated = scenario == "truncated-unknown-length";
+        var result = await WaitForStatusAsync(service, job.Id, truncated ? "failed" : "completed", TestTimeouts.JobCompletion);
+        Assert.Equal(1, resumedCalls);
+        Assert.Equal(scenario == "exact-tail" || scenario.EndsWith("unknown-length", StringComparison.Ordinal) ? 0 : 1, fullCalls);
+        if (truncated)
+        {
+            Assert.False(File.Exists(FinalPath));
+            Assert.Null(result.LocalPath);
+            return;
+        }
+        Assert.Equal(whole, await File.ReadAllBytesAsync(result.LocalPath!));
+        Assert.False(File.Exists(PartialPath));
+    }
+
     private ModelDownloadRequest Request() => new()
     {
         RepoId = "test/resume",
@@ -407,7 +528,8 @@ public sealed class ModelDownloadResumeTests : IDisposable
 
     private static ModelDownloadService CreateService(FakeHandler handler)
     {
-        var service = new ModelDownloadService(new HttpClient(handler), new HttpClient(handler));
+        var service = new ModelDownloadService(new HttpClient(handler), new HttpClient(handler),
+            destinationSpaceProvider: new FixtureSpaceProvider(), hubTokenProvider: () => null);
         service.BudgetProbe = _ => Task.FromResult(new AiStorageBudgetStatus
         {
             WithinBudget = true,
@@ -442,6 +564,11 @@ public sealed class ModelDownloadResumeTests : IDisposable
             await Task.Delay(20);
         }
         throw new TimeoutException("Condition was not reached in time.");
+    }
+
+    private sealed class FixtureSpaceProvider : IModelDestinationSpaceProvider
+    {
+        public long? GetAvailableBytes(string destinationDirectory) => 100L << 30;
     }
 
     private sealed class FakeHandler : HttpMessageHandler

@@ -2818,22 +2818,26 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
                     : "Free space on the model drive, then press Retry. The partial file is kept.");
 
         HttpResponseMessage? response = null;
+        long? resumedTotal = null;
         try
         {
             if (alreadyDownloaded > 0)
             {
                 // If the source file changed since the first attempt, If-Range makes it answer 200 with the
                 // whole new file instead of a tail that would be appended to a stale prefix.
+                EntityTagHeaderValue? savedValidator = ResumeValidator.Read(partialPath);
                 HttpResponseMessage rangeResponse = await SendTransferRequestAsync(request.DownloadUrl, alreadyDownloaded, hubToken, ct, entry.LoraLane,
-                    ResumeValidator.Read(partialPath), entry.PairedPermit);
+                    savedValidator, entry.PairedPermit);
                 if (rangeResponse.StatusCode == HttpStatusCode.PartialContent &&
-                    ResumeValidator.ContentRangeMatches(rangeResponse.Content.Headers.ContentRange, alreadyDownloaded))
+                    (savedValidator is null || rangeResponse.Headers.ETag is not { } reportedTag || savedValidator.Equals(reportedTag)) &&
+                    TryReadCompleteModelTail(rangeResponse.Content.Headers, alreadyDownloaded, out long completeRangeTotal))
                 {
                     response = rangeResponse;
+                    resumedTotal = completeRangeTotal;
                 }
                 else if (rangeResponse.StatusCode == HttpStatusCode.PartialContent)
                 {
-                    // A 206 that does not start where our bytes end can never be appended safely.
+                    // A 206 must prove the complete exact byte tail, not an arbitrary slice.
                     rangeResponse.Dispose();
                     try { File.Delete(partialPath); } catch { }
                     ResumeValidator.Delete(partialPath);
@@ -2859,20 +2863,17 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
             if (!response.IsSuccessStatusCode)
                 throw StatusFailure(response, entry.LoraLane ? ResolveLoraToken() is not null : hubToken is not null, entry.LoraLane);
 
-            bool resumed = alreadyDownloaded > 0 && response.StatusCode == HttpStatusCode.PartialContent;
+            bool resumed = resumedTotal is not null;
+            if (!resumed && (response.StatusCode != HttpStatusCode.OK || response.Content.Headers.Contains("Content-Range")))
+                throw new ModelDownloadFailure(ModelDownloadFailureClass.Permanent,
+                    "The repository did not return a complete model response.",
+                    "Retry with a source that serves the entire file. No incomplete model was published.");
+
             // Remember the validator of a fresh transfer so a later resume can prove the file is unchanged.
             if (!resumed) ResumeValidator.Write(partialPath, response.Headers.ETag);
-            long total;
-            if (resumed)
-            {
-                long? remaining = response.Content.Headers.ContentLength;
-                total = remaining.HasValue ? alreadyDownloaded + remaining.Value : Math.Max(entry.Status.TotalBytes, alreadyDownloaded);
-            }
-            else
-            {
-                total = response.Content.Headers.ContentLength ?? entry.Status.TotalBytes;
-            }
-            if (response.Content.Headers.ContentLength is long responseLength)
+            long? responseTotal = resumedTotal ?? response.Content.Headers.ContentLength;
+            long total = responseTotal ?? entry.Status.TotalBytes;
+            if (responseTotal is not null)
             {
                 if (entry.DeclaredSizeBytes is long declaredSize && total != declaredSize)
                     throw new ModelDownloadFailure(ModelDownloadFailureClass.Permanent,
@@ -2951,6 +2952,9 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
                     }
                 }
             }
+            if (downloaded == 0)
+                throw new ModelDownloadFailure(ModelDownloadFailureClass.Permanent, "The repository returned an empty model file.",
+                    "Retry with a source that serves the entire file. No empty model was published.");
             if (entry.DeclaredSizeBytes is long declaredTotal && downloaded != declaredTotal)
                 throw new ModelDownloadFailure(ModelDownloadFailureClass.Permanent,
                     "The transfer ended before its declared size was received.",
@@ -2980,6 +2984,18 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         {
             response?.Dispose();
         }
+    }
+
+    private static bool TryReadCompleteModelTail(HttpContentHeaders headers, long alreadyDownloaded, out long total)
+    {
+        total = 0;
+        if (alreadyDownloaded <= 0 || headers.ContentRange is not { From: long first, To: long last, Length: long length } range
+            || !string.Equals(range.Unit, "bytes", StringComparison.OrdinalIgnoreCase)
+            || first != alreadyDownloaded || length <= first || last != length - 1
+            || (headers.ContentLength is long offered && offered != length - first))
+            return false;
+        total = length;
+        return true;
     }
 
     /// <summary>Opens the transfer response. Only the connect phase is bounded: the timer covers response
