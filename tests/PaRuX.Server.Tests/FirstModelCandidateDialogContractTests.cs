@@ -15,7 +15,7 @@ public sealed class FirstModelCandidateDialogContractTests
         int click = view.IndexOf("choose.Click +=", StringComparison.Ordinal);
         int guard = view.IndexOf("if (retired || !IsLoaded", click, StringComparison.Ordinal);
         int handoff = view.IndexOf("FindModelRequested?.Invoke", click, StringComparison.Ordinal);
-        int selection = view.IndexOf("_explicitlySelectedFirstModelId = candidate.Model.Id", click, StringComparison.Ordinal);
+        int selection = view.IndexOf("_explicitlySelectedFirstModel = reviewed", click, StringComparison.Ordinal);
         Assert.True(click >= 0 && guard > click && handoff > guard && selection > guard);
         Assert.Contains("int adviceEpoch = _firstModelAdviceEpoch;", view[..click], StringComparison.Ordinal);
         Assert.Contains("if (!e.Cancel) retired = true;", view[..click], StringComparison.Ordinal);
@@ -25,6 +25,7 @@ public sealed class FirstModelCandidateDialogContractTests
         Assert.Contains("!ReferenceEquals(_modelAdvice, advice)", fence, StringComparison.Ordinal);
         Assert.Contains("return;", fence, StringComparison.Ordinal);
         Assert.Contains("retired = true;", fence, StringComparison.Ordinal);
+        Assert.Contains("ResolveReviewedSelection(advice, reviewed).IsExplicit", view[guard..selection], StringComparison.Ordinal);
         Assert.Contains("finally { retired = true; }", view[selection..], StringComparison.Ordinal);
 
         string lifetime = Read("OnboardingView.xaml.cs");

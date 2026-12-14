@@ -15,8 +15,8 @@ namespace PaRuX.Services
         public static FirstModelCandidate? PickRecommended(FirstModelAdvice? advice)
         {
             if (advice == null || string.IsNullOrWhiteSpace(advice.RecommendedId)) return null;
-            FirstModelCandidate? candidate = advice.Candidates.FirstOrDefault(x => x?.Model?.Id == advice.RecommendedId);
-            return FirstModelStarterEligibility.CanRecommend(candidate) ? candidate : null;
+            var rows = advice.Candidates.Where(item => item?.Model?.Id == advice.RecommendedId).Take(2).ToArray();
+            return rows.Length == 1 && FirstModelStarterEligibility.CanRecommend(rows[0]) ? rows[0] : null;
         }
 
         /// <summary>Keep a manual choice if it is still listed, with current evidence. Otherwise
@@ -28,6 +28,64 @@ namespace PaRuX.Services
             if (!string.IsNullOrWhiteSpace(explicitlySelectedId) &&
                 advice.Candidates.FirstOrDefault(x => x?.Model?.Id == explicitlySelectedId) is { } explicitChoice)
                 return (explicitChoice, true);
+            return (PickRecommended(advice), false);
+        }
+
+        /// <summary>Snapshot of the manual choice, not a byte verification or download grant.</summary>
+        internal sealed class ReviewedSelection
+        {
+            private readonly FirstModelCandidate _from;
+            private readonly ModelChoice _choice;
+            private readonly Part?[] _files;
+
+            internal ReviewedSelection(FirstModelCandidate candidate)
+            {
+                _from = candidate;
+                _choice = Describe(candidate);
+                _files = candidate.Model.ProviderFiles?.Select(DescribePart).ToArray() ?? [];
+            }
+
+            internal string Id => _choice.Id;
+
+            internal bool Matches(FirstModelCandidate candidate)
+            {
+                if (_choice != Describe(candidate) || !_files.SequenceEqual(
+                        candidate.Model.ProviderFiles?.Select(DescribePart) ?? Enumerable.Empty<Part?>()))
+                    return false;
+                // Discovery without an exact publisher artifact and installed
+                // rows without a local observation may still be browsed on the
+                // current panel. Neither can prove a match after refresh.
+                bool snapshotOnly = _choice.SourceKind == "discovered"
+                        && (string.IsNullOrEmpty(_choice.Revision) || _files.Length == 0 || _files.Any(part => part is null))
+                    || _choice.Installed && _choice.InstalledWriteUtc is null;
+                return !snapshotOnly || ReferenceEquals(_from, candidate);
+            }
+
+            private static ModelChoice Describe(FirstModelCandidate candidate)
+            {
+                var model = candidate.Model;
+                return new(model.Id, model.SourceKind, candidate.IsInstalled, model.HuggingFaceRepoId,
+                    model.ContentProfileId, model.RequiredBackend, model.ChosenQuant ?? model.QuantHint, model.EstimatedSizeBytes,
+                    model.ProviderRevision, model.InstalledObservationWriteUtc);
+            }
+
+            private static Part? DescribePart(RecommendedModelPublisherFile? file) =>
+                file is null ? null : new(file.Path, file.SizeBytes, file.Sha256);
+
+            private sealed record ModelChoice(string Id, string SourceKind, bool Installed, string RepoId,
+                string Lane, string? Backend, string Quantization, long Bytes, string? Revision, DateTime? InstalledWriteUtc);
+            private sealed record Part(string Path, long Bytes, string Sha256);
+        }
+
+        internal static (FirstModelCandidate? Candidate, bool IsExplicit) ResolveReviewedSelection(
+            FirstModelAdvice? advice, ReviewedSelection? reviewed)
+        {
+            if (advice is not null && reviewed is not null)
+            {
+                var rows = advice.Candidates.Where(item => item?.Model?.Id == reviewed.Id).Take(2).ToArray();
+                if (rows.Length == 1 && reviewed.Matches(rows[0]))
+                    return (rows[0], true);
+            }
             return (PickRecommended(advice), false);
         }
 

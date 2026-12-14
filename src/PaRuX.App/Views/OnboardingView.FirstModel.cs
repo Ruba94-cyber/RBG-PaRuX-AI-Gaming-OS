@@ -19,7 +19,7 @@ namespace PaRuX.Views
     {
         private FirstModelAdvice? _modelAdvice;
         private AiStorageBudgetStatus? _modelBudget;
-        private string? _explicitlySelectedFirstModelId;
+        private FirstModelRecommendationPresenter.ReviewedSelection? _explicitlySelectedFirstModel;
         private int _firstModelAdviceEpoch;
         private bool _localChatAssignmentOpen;
         private CancellationTokenSource? _firstModelDiscoveryCts;
@@ -227,8 +227,8 @@ namespace PaRuX.Views
 
             // Keep a still-listed manual choice. An automatic starter always comes from
             // this advice snapshot; if no model qualifies, leave the choice empty.
-            var (selected, isExplicit) = FirstModelRecommendationPresenter.ResolveSelection(advice, _explicitlySelectedFirstModelId);
-            if (!isExplicit) _explicitlySelectedFirstModelId = null;
+            var (selected, isExplicit) = FirstModelRecommendationPresenter.ResolveReviewedSelection(advice, _explicitlySelectedFirstModel);
+            if (!isExplicit) _explicitlySelectedFirstModel = null;
             bool selectedIsRecommended = selected != null && !isExplicit;
             FirstModelHeadlineText.Text = selected == null
                 ? T("Choose a compatible chat model in Model Hub.", "Scegli un modello di chat compatibile nel Model Hub.")
@@ -281,7 +281,7 @@ namespace PaRuX.Views
         {
             if (FirstModelStorageText == null) return;
             FirstModelCandidate? selected =
-                FirstModelRecommendationPresenter.ResolveSelection(_modelAdvice, _explicitlySelectedFirstModelId).Candidate;
+                FirstModelRecommendationPresenter.ResolveReviewedSelection(_modelAdvice, _explicitlySelectedFirstModel).Candidate;
             if (selected?.IsInstalled == true && !HasBundledStandardPortableStarter(_modelAdvice))
             {
                 FirstModelStorageText.Visibility = Visibility.Collapsed;
@@ -334,7 +334,7 @@ namespace PaRuX.Views
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
                 var inventory = await ModelDownloadClient.Current.ListManagedModelsAsync(timeout.Token);
                 if (!IsLoaded || XamlRoot is null || epoch != _firstModelAdviceEpoch ||
-                    FirstModelRecommendationPresenter.ResolveSelection(_modelAdvice, _explicitlySelectedFirstModelId).Candidate?.IsInstalled != true)
+                    FirstModelRecommendationPresenter.ResolveReviewedSelection(_modelAdvice, _explicitlySelectedFirstModel).Candidate?.IsInstalled != true)
                     return;
                 var dialog = new ContentDialog
                 {
@@ -410,7 +410,7 @@ namespace PaRuX.Views
         private async void FirstModelInstall_Click(object sender, RoutedEventArgs e)
         {
             FirstModelCandidate? best =
-                FirstModelRecommendationPresenter.ResolveSelection(_modelAdvice, _explicitlySelectedFirstModelId).Candidate;
+                FirstModelRecommendationPresenter.ResolveReviewedSelection(_modelAdvice, _explicitlySelectedFirstModel).Candidate;
             if (best == null)
             {
                 SuggestedQuantHintForHandoff = null;
@@ -598,9 +598,10 @@ namespace PaRuX.Views
                             return;
                         }
 
-                        if (FirstModelRecommendationPresenter.ResolveSelection(advice, candidate.Model.Id).IsExplicit)
+                        var reviewed = new FirstModelRecommendationPresenter.ReviewedSelection(candidate);
+                        if (FirstModelRecommendationPresenter.ResolveReviewedSelection(advice, reviewed).IsExplicit)
                         {
-                            _explicitlySelectedFirstModelId = candidate.Model.Id;
+                            _explicitlySelectedFirstModel = reviewed;
                             ApplyFirstModelAdvice(advice);
                         }
                         dialog.Hide();

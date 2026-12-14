@@ -1,3 +1,8 @@
+## 2026-12-14 - Preserve only the exact reviewed onboarding model selection
+
+- BIC-16: a manual first-model choice records its repository, backend/lane, quant, size, ordered publisher revision/files/digests or installed inventory observation. A matching refresh can show improved fit information, but a recycled or ambiguous ID does not inherit manual intent. A current distinct recommendation remains labeled automatic. No download or AUTO authority change.
+- Actual compiled presenter and exact extracted onboarding callbacks through inert controls: 79 passed, including 65 comparable versus 58 before the change. No native WinUI, downloads, runtime, network or TestHost.
+
 ## 2026-12-14 - Do not assign free VRAM to ambiguous same-name NVIDIA adapters
 
 - BIC-04: an explicit collision in observed NVIDIA adapter names refuses free and used attribution even when one matching CLI row is present. The selection does not borrow another adapter's capacity; unique adapters and legacy unavailable evidence retain existing behavior. Unknown measurements still do not imply measured exhaustion.
