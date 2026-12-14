@@ -1,3 +1,8 @@
+## 2026-12-14 - Refuse deferred or remote sources during Corporate model import
+
+- Corporate offline import: picker and Core check a positively local volume, directory ancestry and materialized leaf before accessing GGUF content; Core rechecks before header and copy. Remote, unknown, redirected or recall-on-access sources cannot proceed. Local fixed and removable volumes remain eligible; ordinary import is unchanged. The observations are not source leases or OS egress isolation.
+- Exact compiled import and picker policy: 45 focused checks passed; the five comparable boundary cases passed versus three on the baseline, with real temporary local files/link fixtures. No remote share, cloud, native Windows or real user file was accessed.
+
 ## 2026-12-14 - Do not mistake a tunnel configuration read for recovery
 
 - Android companion: a reachable Core can return its tunnel address over LAN. An unchanged or malformed configured address does not prove that the tunnel is reachable or clear its stale badge. A valid replacement retains the paired token and existing transport verification.

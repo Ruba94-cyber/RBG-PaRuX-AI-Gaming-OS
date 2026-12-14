@@ -15,13 +15,14 @@ internal static class CorporateLocalImportEvidence
 
     internal static SourceObservation? ObserveSource(string? path)
     {
-        if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path)) return null;
+        if (string.IsNullOrWhiteSpace(path) || !CorporateModelImportPolicy.IsMaterializedLocalSource(path)) return null;
         try
         {
             var file = new FileInfo(path);
             if (!file.Exists || !CorporateModelImportPolicy.IsAcceptableModel(file.Name, file.Length)) return null;
             var observed = new SourceObservation(file.FullName, file.Name, file.Length, file.LastWriteTimeUtc);
-            if (!CorporateModelImportPolicy.HasGgufHeader(observed.FullPath)) return null;
+            if (!CorporateModelImportPolicy.IsMaterializedLocalSource(observed.FullPath)
+                || !CorporateModelImportPolicy.HasGgufHeader(observed.FullPath)) return null;
             file.Refresh();
             return file.Exists && file.Length == observed.SizeBytes && file.LastWriteTimeUtc == observed.WriteUtc ? observed : null;
         }

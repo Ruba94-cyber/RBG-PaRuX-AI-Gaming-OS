@@ -173,6 +173,79 @@ public sealed class CorporateLocalImportEvidenceTests
         Assert.Contains("if (!IsCurrent()) return;", actions[import..assignment]);
     }
 
+    [Theory]
+    [InlineData(DriveType.Fixed, true)]
+    [InlineData(DriveType.Removable, true)]
+    [InlineData(DriveType.Ram, true)]
+    [InlineData(DriveType.Network, false)]
+    [InlineData(DriveType.NoRootDirectory, false)]
+    [InlineData(DriveType.Unknown, false)]
+    public void The_offline_source_gate_does_not_inspect_paths_on_unconfirmed_or_network_volumes(DriveType type, bool allowed)
+    {
+        int inspections = 0;
+        Assert.Equal(allowed, CorporateModelImportPolicy.IsMaterializedLocalSource(ExactPath, path =>
+        {
+            inspections++;
+            return path == ExactPath ? FileAttributes.Normal : FileAttributes.Directory;
+        }, _ => type));
+        Assert.Equal(allowed, inspections > 0);
+    }
+
+    [Theory]
+    [InlineData(FileAttributes.Offline)]
+    [InlineData(FileAttributes.Device)]
+    [InlineData(FileAttributes.ReparsePoint)]
+    [InlineData((FileAttributes)0x00040000)]
+    [InlineData((FileAttributes)0x00400000)]
+    public void The_offline_source_gate_refuses_a_deferred_or_redirected_leaf_or_ancestor(FileAttributes unsuitable)
+    {
+        Assert.False(CorporateModelImportPolicy.IsMaterializedLocalSource(ExactPath,
+            path => path == ExactPath ? unsuitable : FileAttributes.Directory, _ => DriveType.Fixed));
+        Assert.False(CorporateModelImportPolicy.IsMaterializedLocalSource(ExactPath, path =>
+            path == ExactPath ? throw new InvalidOperationException("The refused ancestor must not be traversed.")
+                : path == Root ? unsuitable | FileAttributes.Directory : FileAttributes.Directory, _ => DriveType.Fixed));
+    }
+
+    [Theory]
+    [InlineData(@"\\server\share\fixture.gguf")]
+    [InlineData("//server/share/fixture.gguf")]
+    [InlineData(@"\\?\UNC\server\share\fixture.gguf")]
+    [InlineData("relative.gguf")]
+    public void The_offline_source_gate_refuses_ambiguous_path_syntax_before_querying_the_volume(string path) =>
+        Assert.False(CorporateModelImportPolicy.IsMaterializedLocalSource(path,
+            _ => throw new InvalidOperationException("Do not inspect path."),
+            _ => throw new InvalidOperationException("Do not inspect volume.")));
+
+    [Fact]
+    public void The_picker_and_core_gate_local_sources_before_content_reads()
+    {
+        static string Read(string path)
+        {
+            DirectoryInfo? root = new(AppContext.BaseDirectory);
+            while (root != null && !File.Exists(Path.Combine(root.FullName, path))) root = root.Parent;
+            Assert.NotNull(root);
+            return File.ReadAllText(Path.Combine(root.FullName, path));
+        }
+
+        string picker = Read("src/PaRuX.App/Services/CorporateLocalImportEvidence.cs");
+        int header = picker.IndexOf("CorporateModelImportPolicy.HasGgufHeader", StringComparison.Ordinal);
+        Assert.True(header > 0);
+        Assert.Contains("IsMaterializedLocalSource(observed.FullPath)", picker[..header]);
+
+        string source = Read("src/PaRuX.Server/ModelDownloadService.cs");
+        int begin = source.IndexOf("public ManagedModelInfo ImportManagedModel", StringComparison.Ordinal);
+        int end = source.IndexOf("public async Task<ModelRepoDetails>", begin, StringComparison.Ordinal);
+        string importer = source[begin..end];
+        int firstGate = importer.IndexOf("corporate && !CorporateModelImportPolicy.IsMaterializedLocalSource", StringComparison.Ordinal);
+        int metadata = importer.IndexOf("File.Exists(sourcePath)", StringComparison.Ordinal);
+        int beforeHeader = importer.IndexOf("IsMaterializedLocalSource", metadata, StringComparison.Ordinal);
+        int coreHeader = importer.IndexOf("HasGgufHeader", StringComparison.Ordinal);
+        int beforeCopy = importer.IndexOf("corporate && !CorporateModelImportPolicy.IsMaterializedLocalSource", coreHeader, StringComparison.Ordinal);
+        int copy = importer.IndexOf("new FileStream(sourcePath", StringComparison.Ordinal);
+        Assert.True(firstGate >= 0 && firstGate < metadata && metadata < beforeHeader &&
+            beforeHeader < coreHeader && coreHeader < beforeCopy && beforeCopy < copy);
+    }
+
     private static ManagedModelInfo Import() => new() { FileName = Name, SizeBytes = Bytes, FilePath = ExactPath };
     private static CorporateLocalImportEvidence.ImportedFile Accepted() => new(Name, ExactPath);
     private static ModelRoleStatus Role() => new()

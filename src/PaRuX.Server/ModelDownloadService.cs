@@ -821,6 +821,9 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
 
     public ManagedModelInfo ImportManagedModel(string sourcePath, string? fileName = null)
     {
+        bool corporate = CorporateMode.IsActive;
+        if (corporate && !CorporateModelImportPolicy.IsMaterializedLocalSource(sourcePath))
+            throw new InvalidDataException("Choose a GGUF already available on a local drive.");
         if (string.IsNullOrWhiteSpace(sourcePath) || !File.Exists(sourcePath))
             throw new FileNotFoundException("The selected model file was not found.", sourcePath);
         if (!sourcePath.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase))
@@ -832,10 +835,11 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         if (!PaRuXPathSafety.IsSimpleFileName(safeName)
             || !safeName.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("The destination must be a simple .gguf file name.");
-        if (CorporateMode.IsActive)
+        if (corporate)
         {
             long bytes = new FileInfo(sourcePath).Length;
             if (!CorporateModelImportPolicy.IsAcceptableModel(safeName, bytes)
+                || !CorporateModelImportPolicy.IsMaterializedLocalSource(sourcePath)
                 || !CorporateModelImportPolicy.HasGgufHeader(sourcePath))
                 throw new InvalidDataException(
                     "This file is not a valid text GGUF candidate (name, size or GGUF signature). Choose a different model.");
@@ -853,6 +857,9 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
         string staging = Path.Combine(ModelsDirectory, ".model-import-" + Guid.NewGuid().ToString("N") + ".partial");
         try
         {
+            // The picker and header check are not source leases. Recheck before copying.
+            if (corporate && !CorporateModelImportPolicy.IsMaterializedLocalSource(sourcePath))
+                throw new InvalidDataException("The selected local model could not be verified before copying.");
             using (var input = new FileStream(sourcePath, FileMode.Open, FileAccess.Read, FileShare.Read,
                 bufferSize: 1024 * 1024, options: FileOptions.SequentialScan))
             using (var output = new FileStream(staging, FileMode.CreateNew, FileAccess.Write, FileShare.None,

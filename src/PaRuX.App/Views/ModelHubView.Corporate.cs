@@ -148,7 +148,9 @@ namespace PaRuX.Views
                 if (chosen == null || !IsCurrent()) return;
 
                 if (CorporateLocalImportEvidence.ObserveSource(chosen.Path) is not { } reviewed)
-                    throw new InvalidDataException("Choose a genuine text GGUF model, not a projector, empty file or renamed file.");
+                    throw new InvalidDataException(it
+                        ? "Scegli un modello GGUF di testo completo, già disponibile su un disco locale."
+                        : "Choose a complete text GGUF already available on a local drive.");
                 string selectedName = reviewed.FileName;
                 long selectedBytes = reviewed.SizeBytes;
                 string managedDirectory = Path.Combine(PaRuXDataRoot.Path, "models");

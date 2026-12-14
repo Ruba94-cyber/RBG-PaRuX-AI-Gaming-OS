@@ -6,6 +6,44 @@ namespace PaRuX.Contracts;
 /// a valid or hardware-compatible model.</summary>
 public static class CorporateModelImportPolicy
 {
+    // Windows RecallOnOpen and RecallOnDataAccess can require content from a remote provider.
+    private const FileAttributes RecallAttributes = (FileAttributes)0x00440000;
+
+    internal static bool IsMaterializedLocalSource(string? path,
+        Func<string, FileAttributes>? readAttributes = null,
+        Func<string, DriveType>? readDriveType = null)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path)
+            || path.StartsWith(@"\\", StringComparison.Ordinal) || path.StartsWith("//", StringComparison.Ordinal))
+            return false;
+        try
+        {
+            string fullPath = Path.GetFullPath(path);
+            if (fullPath.StartsWith(@"\\", StringComparison.Ordinal) || fullPath.StartsWith("//", StringComparison.Ordinal))
+                return false;
+            string? parent = Path.GetDirectoryName(fullPath);
+            string? root = Path.GetPathRoot(fullPath);
+            if (parent == null || root == null) return false;
+            readDriveType ??= drive => new DriveInfo(drive).DriveType;
+            if (readDriveType(root) is not (DriveType.Fixed or DriveType.Removable or DriveType.CDRom or DriveType.Ram))
+                return false;
+
+            readAttributes ??= File.GetAttributes;
+            const FileAttributes unavailable = CorporatePackagePathObservation.UnavailableLocalPath | RecallAttributes;
+            if (CorporatePackagePathObservation.InspectDirectoryChain(parent, directory =>
+                {
+                    FileAttributes observed = readAttributes(directory);
+                    return (observed & RecallAttributes) != 0 ? FileAttributes.Offline : observed;
+                }) != DirectoryObservation.Ordinary)
+                return false;
+            return (readAttributes(fullPath) & (unavailable | FileAttributes.Directory)) == 0;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return false;
+        }
+    }
+
     /// <summary>Checks only the four-byte GGUF signature without reading a
     /// potentially multi-GB model into memory. This is a cheap preflight, not a
     /// full model validation; llama.cpp still verifies its contents at load.</summary>
