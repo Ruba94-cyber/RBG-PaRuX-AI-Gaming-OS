@@ -48,17 +48,7 @@ WHERE s.enabled = 1 AND {ReadableDocumentSql};";
             }
 
             afterCountForTests?.Invoke();
-            using Microsoft.Data.Sqlite.SqliteCommand command = connection.CreateCommand();
-            command.Transaction = snapshot;
-            command.CommandText = $@"
-SELECT c.id, c.document_id, d.file_path, c.content
-FROM rag_chunks c
-JOIN rag_documents d ON d.id = c.document_id
-JOIN rag_sources s ON s.id = d.source_id
-WHERE s.enabled = 1 AND {ReadableDocumentSql}
-ORDER BY d.id, c.chunk_index, c.id
-LIMIT $limit;";
-            command.Parameters.AddWithValue("$limit", maximumChunks);
+            using var command = CreateEvaluationRowsCommand(connection, snapshot, maximumChunks);
             using Microsoft.Data.Sqlite.SqliteDataReader reader = command.ExecuteReader();
             while (reader.Read())
             {
@@ -70,6 +60,60 @@ LIMIT $limit;";
             }
         }
         return new RagEvaluationCorpus(result, total, total > result.Count);
+    }
+
+    private static Microsoft.Data.Sqlite.SqliteCommand CreateEvaluationRowsCommand(
+        Microsoft.Data.Sqlite.SqliteConnection connection, Microsoft.Data.Sqlite.SqliteTransaction? transaction,
+        int maximumRows)
+    {
+        var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = $@"
+SELECT c.id, c.document_id, d.file_path, c.content
+FROM rag_chunks c
+JOIN rag_documents d ON d.id = c.document_id
+JOIN rag_sources s ON s.id = d.source_id
+WHERE s.enabled = 1 AND {ReadableDocumentSql}
+ORDER BY d.id, c.chunk_index, c.id
+LIMIT $limit;";
+        command.Parameters.AddWithValue("$limit", maximumRows);
+        return command;
+    }
+
+    /// <summary>A bounded, point-in-time comparison; it never promises the
+    /// corpus will stay unchanged after this read completes.</summary>
+    internal bool IsEvaluationCorpusCurrent(RagEvaluationCorpus measured, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        lock (Gate)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            using var connection = Open();
+            return MatchesEvaluationCorpus(connection, null, measured, cancellationToken);
+        }
+    }
+
+    private static bool MatchesEvaluationCorpus(Microsoft.Data.Sqlite.SqliteConnection connection,
+        Microsoft.Data.Sqlite.SqliteTransaction? transaction, RagEvaluationCorpus measured, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (measured.Truncated || measured.Chunks.Count != measured.TotalEnabledChunks
+            || measured.Chunks.Count is < 1 or > 50_000)
+            return false;
+
+        using var command = CreateEvaluationRowsCommand(connection, transaction, measured.Chunks.Count + 1);
+        using var reader = command.ExecuteReader(); // One SQLite view, including concurrent WAL readers.
+        foreach (RagEvaluationChunk expected in measured.Chunks)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!reader.Read() || expected.ChunkId != reader.GetString(0)
+                || expected.DocumentId != reader.GetString(1) || expected.FilePath != reader.GetString(2)
+                || expected.Content != reader.GetString(3))
+                return false;
+        }
+        bool unchanged = !reader.Read(); // Equal prefix alone does not prove complete coverage.
+        cancellationToken.ThrowIfCancellationRequested();
+        return unchanged;
     }
 
     internal IReadOnlyList<RagEvaluationDocument> GetEvaluationDocuments()

@@ -1,3 +1,9 @@
+## 2026-12-14 - Bind retrieval promotion to the exact measured corpus
+
+- BIC-08: candidate staging and promotion now compare bounded ordered passage IDs, document identity, path and text from the same eligible-source definition. Embeddings validate within the existing staging writer transaction and recheck after coverage; reranking checks before promotion. Equal counts cannot approve a different corpus. Final observation remains point-in-time, not atomic against later edits.
+- Actual temporary SQLite/WAL and exact extracted promotion branches with inert evidence and recorder: 16 passed, including nine comparable versus six on the previous behavior. No user content, provider, TestHost, network or native Windows run.
+- Separate current Linux .NET compile-only at exact `1a732e2` succeeded with zero errors and 512 warnings; no test execution or native validation.
+
 ## 2026-12-14 - Hold affected game-save histories when an immutable backup ID disagrees
 
 - A shared ID with different validated archive facts, timestamp, item list or game binding is not a trusted common ancestor. The mirror holds both observed game histories and describes the ambiguity separately; a saved ordinary fork choice cannot release it. Unrelated backups may still sync. Transfers recheck the full admitted manifest, and captures and existing files remain untouched.

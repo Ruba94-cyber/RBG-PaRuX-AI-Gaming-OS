@@ -52,12 +52,31 @@ WHERE embedding IS NOT NULL
     internal void StageProviderEmbeddings(
         RetrievalEmbeddingIdentity identity,
         IReadOnlyList<(string ChunkId, float[] Vector)> vectors,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        _ = StageProviderEmbeddingsCore(identity, vectors, null, cancellationToken);
+
+    internal bool TryStageEvaluationProviderEmbeddings(RetrievalEmbeddingIdentity identity,
+        IReadOnlyList<(string ChunkId, float[] Vector)> vectors, RagEvaluationCorpus measured,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(measured);
+        ArgumentNullException.ThrowIfNull(vectors);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (vectors.Count != measured.Chunks.Count
+            || !vectors.Select(item => item.ChunkId).SequenceEqual(
+                measured.Chunks.Select(chunk => chunk.ChunkId), StringComparer.Ordinal))
+            return false;
+        return StageProviderEmbeddingsCore(identity, vectors, measured, cancellationToken);
+    }
+
+    private bool StageProviderEmbeddingsCore(RetrievalEmbeddingIdentity identity,
+        IReadOnlyList<(string ChunkId, float[] Vector)> vectors, RagEvaluationCorpus? measured,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(identity);
         if (vectors == null) throw new ArgumentNullException(nameof(vectors));
         cancellationToken.ThrowIfCancellationRequested();
-        if (vectors.Count == 0) return;
+        if (vectors.Count == 0) return measured is null;
 
         lock (Gate)
         {
@@ -65,6 +84,11 @@ WHERE embedding IS NOT NULL
             using SqliteConnection connection = Open();
             EnsureEmbeddingSideTableSchema(connection);
             using SqliteTransaction tx = connection.BeginTransaction();
+            // The same SQLite writer transaction checks the measured rows and
+            // stages their vectors, so a concurrent edit cannot change the
+            // meaning of those vectors between check and commit.
+            if (measured is not null && !MatchesEvaluationCorpus(connection, tx, measured, cancellationToken))
+                return false;
             using SqliteCommand command = connection.CreateCommand();
             command.Transaction = tx;
             command.CommandText = @"
@@ -104,6 +128,7 @@ ON CONFLICT(chunk_id, provider_key) DO UPDATE SET
             tx.Commit();
         }
         InvalidateVectorAcceleration();
+        return true;
     }
 
     internal void RemoveStagedProviderEmbeddings(string providerKey)

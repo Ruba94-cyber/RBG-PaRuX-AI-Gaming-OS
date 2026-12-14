@@ -114,6 +114,10 @@ public sealed class RetrievalEvaluationService
         return metrics;
     }
 
+    internal static RetrievalPromotionDecision RejectChangedCorpus(RetrievalPromotionDecision measured) =>
+        new(false, measured.ImprovementPercent,
+            "The enabled RAG corpus changed during evaluation. Evaluate the current corpus before promoting.");
+
     public RetrievalPromotionDecision Compare(
         RetrievalEvalMetrics baseline,
         RetrievalEvalMetrics candidate,

@@ -67,6 +67,84 @@ public sealed class RagEvaluationCorpusSnapshotTests : IDisposable
         Assert.False(evidence.Truncated);
     }
 
+    [Theory]
+    [InlineData("swap-enabled")]
+    [InlineData("content")]
+    [InlineData("path")]
+    [InlineData("chunk-id")]
+    [InlineData("extra-row")]
+    [InlineData("disabled-row")]
+    public void Full_race_recheck_uses_the_measured_passages_not_just_enabled_or_covered_counts(string change)
+    {
+        var rag = NewStore();
+        SeedDocument("doc1", "same-length-a.txt", "enabled", "fixture-sha");
+        SeedDocument("doc2", "same-length-b.txt", "disabled", "fixture-sha");
+        SeedChunk("doc1", "a", 0, "Original synthetic passage");
+        SeedChunk("doc2", "b", 0, "Another synthetic passage");
+        var identity = new RetrievalEmbeddingIdentity("fixture", "candidate", "v1", 2);
+        // Existing vectors in both source folders make aggregate live coverage
+        // insufficient to tell which folder was actually scored.
+        rag.StageProviderEmbeddings(identity, [("a", [1f, 0f]), ("b", [1f, 0f])]);
+        var measured = rag.GetEvaluationCorpus(16);
+        Assert.True(rag.IsEvaluationCorpusCurrent(measured, default));
+        Assert.Equal((1, 1), rag.GetProviderEmbeddingCoverage(identity));
+
+        switch (change)
+        {
+            case "swap-enabled": Execute("UPDATE rag_sources SET enabled=1-enabled;"); break;
+            case "content": Execute("UPDATE rag_chunks SET content='Replaced passage' WHERE id='a';"); break;
+            case "path": Execute("UPDATE rag_documents SET file_path='same-length-c.txt' WHERE id='doc1';"); break;
+            case "chunk-id":
+                Execute("DELETE FROM rag_chunks WHERE id='a';");
+                SeedChunk("doc1", "c", 0, "Original synthetic passage");
+                rag.StageProviderEmbeddings(identity, [("c", [1f, 0f])]);
+                break;
+            case "extra-row": SeedChunk("doc1", "later", 1, "Extra enabled passage"); break;
+            case "disabled-row": Execute("UPDATE rag_chunks SET content='Unrelated disabled passage' WHERE id='b';"); break;
+        }
+
+        bool exact = change == "disabled-row";
+        Assert.Equal(exact, rag.IsEvaluationCorpusCurrent(measured, default));
+        if (change != "extra-row") Assert.Equal((1, 1), rag.GetProviderEmbeddingCoverage(identity));
+        if (change == "extra-row") Assert.Equal((2, 1), rag.GetProviderEmbeddingCoverage(identity));
+        Assert.Equal(exact, rag.TryStageEvaluationProviderEmbeddings(identity, [("a", [0f, 1f])], measured, default));
+        if (change != "chunk-id")
+        {
+            using var db = new SqliteConnection(new SqliteConnectionStringBuilder
+                { DataSource = Database, Pooling = false }.ToString());
+            db.Open();
+            using var query = db.CreateCommand();
+            query.CommandText = "SELECT embedding FROM rag_chunk_embeddings WHERE chunk_id='a';";
+            Assert.Equal(exact ? new[] { 0f, 1f } : new[] { 1f, 0f },
+                EmbeddingService.FromBytes(Assert.IsType<byte[]>(query.ExecuteScalar())));
+        }
+    }
+
+    [Fact]
+    public void Truncated_cancelled_or_different_vector_cohorts_cannot_change_existing_vectors()
+    {
+        var rag = NewStore();
+        SeedDocument("doc", "notes.txt", "enabled", "fixture-sha");
+        for (int i = 1; i <= 17; i++)
+            SeedChunk("doc", $"chunk-{i:D2}", i, $"Synthetic passage {i}");
+
+        var identity = new RetrievalEmbeddingIdentity("fixture", "candidate", "v1", 2);
+        var truncated = rag.GetEvaluationCorpus(16);
+        Assert.True(truncated.Truncated);
+        Assert.False(rag.IsEvaluationCorpusCurrent(truncated, default));
+        Assert.False(rag.TryStageEvaluationProviderEmbeddings(identity, truncated.Chunks
+            .Select(chunk => (chunk.ChunkId, new[] { 0f, 1f })).ToArray(), truncated, default));
+        var all = rag.GetEvaluationCorpus(17);
+        Assert.False(rag.TryStageEvaluationProviderEmbeddings(identity, all.Chunks.Reverse()
+            .Select(chunk => (chunk.ChunkId, new[] { 0f, 1f })).ToArray(), all, default));
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        Assert.ThrowsAny<OperationCanceledException>(() => rag.IsEvaluationCorpusCurrent(all, cts.Token));
+        Assert.ThrowsAny<OperationCanceledException>(() => rag.TryStageEvaluationProviderEmbeddings(
+            identity, all.Chunks.Select(chunk => (chunk.ChunkId, new[] { 0f, 1f })).ToArray(), all, cts.Token));
+        Assert.Equal((17, 0), rag.GetProviderEmbeddingCoverage(identity));
+    }
+
     private RagStore NewStore()
     {
         var rag = new RagStore(new NoInferenceProvider(), null, _root.FullName);

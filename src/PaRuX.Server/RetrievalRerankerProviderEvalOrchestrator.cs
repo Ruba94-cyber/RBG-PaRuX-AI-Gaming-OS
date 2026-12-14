@@ -140,6 +140,8 @@ public sealed class RetrievalRerankerProviderEvalOrchestrator
         RetrievalPromotionDecision decision = new RetrievalEvaluationService().Compare(
             baseline.Metrics, candidateEvaluation.Metrics, options);
         decision = EnforceReadiness(decision, corpus, catalogCandidate, candidateEvaluation);
+        if (decision.Promote && !_rag.IsEvaluationCorpusCurrent(corpus, cancellationToken))
+            decision = RetrievalEvaluationService.RejectChangedCorpus(decision);
         bool promoted = false;
         if (decision.Promote)
         {

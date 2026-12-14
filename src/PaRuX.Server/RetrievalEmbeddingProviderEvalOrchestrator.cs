@@ -138,19 +138,19 @@ public sealed class RetrievalEmbeddingProviderEvalOrchestrator
 
         if (decision.Promote)
         {
-            _rag.StageProviderEmbeddings(
+            bool staged = _rag.TryStageEvaluationProviderEmbeddings(
                 identity,
                 candidateEvaluation.Vectors
                     .Select(vector => (vector.ChunkId, vector.Vector))
-                    .ToList(), cancellationToken);
+                    .ToList(), corpus, cancellationToken);
 
             cancellationToken.ThrowIfCancellationRequested();
             (enabledChunks, coveredChunks) = _rag.GetProviderEmbeddingCoverage(identity);
-            decision = EnforcePostStageCoverage(
-                decision,
-                corpus,
-                enabledChunks,
-                coveredChunks);
+            decision = staged
+                ? EnforcePostStageCoverage(decision, corpus, enabledChunks, coveredChunks)
+                : RetrievalEvaluationService.RejectChangedCorpus(decision);
+            if (decision.Promote && !_rag.IsEvaluationCorpusCurrent(corpus, cancellationToken))
+                decision = RetrievalEvaluationService.RejectChangedCorpus(decision);
 
             if (decision.Promote)
             {
