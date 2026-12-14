@@ -1,3 +1,8 @@
+## 2026-12-14 - Stage exact comic panel bytes in a dormant private archive
+
+- A dormant device-local storage prerequisite atomically stages one exact accepted panel identity and bounded structurally verified PNG in a separate private SQLite archive. The Windows factory is bound to the current user using DPAPI. Ordinary history, sync and backups never receive this asset as an attachment, and the journal still refuses Completed. No route or renderer activates this seam.
+- 20 compiled checks with a real temporary archive and inert protection passed, including 15 new paths and five existing journal checks. The production DPAPI binding compiled in the isolated harness; native encryption, decoder/rendering, backup/restore, private deletion, cross-store publication, egress and TestHost remain NOT RUN or not implemented as applicable.
+
 ## 2026-12-14 - Keep removed Word revisions out of standalone document retrieval
 
 - BIC-08: both standalone Word extractors prune exact deleted or moved-away revision subtrees, preserving current/inserted/moved-to text and headings/cells. Both stores withhold old standalone Word projections until an explicit successful rescan. Older physical rows remain, and the owner sees source-scoped rescan guidance. Provider cache identity includes the new Word projection stamp.

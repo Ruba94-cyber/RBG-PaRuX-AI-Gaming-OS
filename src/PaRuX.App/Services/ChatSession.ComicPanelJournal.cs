@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Threading;
 using Microsoft.Data.Sqlite;
 using PaRuX.Contracts;
 using PaRuX.Models;
@@ -30,6 +31,56 @@ public sealed partial class ChatSession
             return TryBindLiveComicPanelJournal(owner, marker, draft, reference, out var scope) &&
                 ComicPanelJournal.Commit(connection, scope, draft, reference, panel, previous, replacement);
         }
+    }
+
+    // Dormant prerequisites only: the coordinator's existing HistoryStore journal must
+    // continue refusing Completed. These methods neither expose a route nor adopt stored
+    // bytes into the transcript, and make no atomicity claim across the two databases.
+    private bool TryStageProtectedComicPanel(SqliteConnection history, Conversation owner, ChatMessage marker,
+        ComicStoryDraft draft, ComicPanelReference? reference, ComicPanelPlan panel, ComicPanelState accepted,
+        ComicPanelAsset asset, ReadOnlySpan<byte> bytes, long visit, CancellationToken ct)
+    {
+        lock (_persistGate)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!TryBuildProtectedComicPanelKey(history, owner, marker, draft, reference, panel, accepted, asset, visit, out var key))
+                return false;
+            return ProtectedComicPanelArchive.ForCurrentDevice().TryStage(key, bytes,
+                () => TryBuildProtectedComicPanelKey(history, owner, marker, draft, reference, panel, accepted, asset, visit, out var current)
+                    && current == key, ct);
+        }
+    }
+
+    private byte[]? ReadProtectedComicPanel(SqliteConnection history, Conversation owner, ChatMessage marker,
+        ComicStoryDraft draft, ComicPanelReference? reference, ComicPanelPlan panel, ComicPanelState accepted,
+        ComicPanelAsset asset, long visit, CancellationToken ct)
+    {
+        lock (_persistGate)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!TryBuildProtectedComicPanelKey(history, owner, marker, draft, reference, panel, accepted, asset, visit, out var key))
+                return null;
+            return ProtectedComicPanelArchive.ForCurrentDevice().Read(key,
+                () => TryBuildProtectedComicPanelKey(history, owner, marker, draft, reference, panel, accepted, asset, visit, out var current)
+                    && current == key, ct);
+        }
+    }
+
+    private bool TryBuildProtectedComicPanelKey(SqliteConnection history, Conversation owner, ChatMessage marker,
+        ComicStoryDraft draft, ComicPanelReference? reference, ComicPanelPlan panel, ComicPanelState accepted,
+        ComicPanelAsset asset, long visit, out ProtectedComicPanelKey key)
+    {
+        key = null!;
+        if (ConversationRevision != visit || GamingManager.Current.IsActive
+            || accepted is not { Phase: ComicPanelPhase.Accepted, AttemptId: { } attempt, JobId: { } job, Asset: null }
+            || !TryBindLiveComicPanelJournal(owner, marker, draft, reference, out var scope)
+            || ComicPanelJournal.Open(history, scope, draft, reference, initialize: false) is not { } journal
+            || !journal.Items.Any(item => item.Panel == panel && item.State == accepted)
+            || ConversationRevision != visit || GamingManager.Current.IsActive
+            || !TryBindLiveComicPanelJournal(owner, marker, draft, reference, out var after) || after != scope)
+            return false;
+        key = new(scope, journal.DraftSha256, panel.PanelId, attempt, job, reference, asset);
+        return true;
     }
 
     private bool TryBindLiveComicPanelJournal(Conversation owner, ChatMessage marker,

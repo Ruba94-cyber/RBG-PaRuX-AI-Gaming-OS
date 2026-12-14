@@ -1,0 +1,257 @@
+using System.Buffers.Binary;
+using System.Security.Cryptography;
+using System.Text.Json;
+using Microsoft.Data.Sqlite;
+using PaRuX.Contracts;
+using PaRuX.Services;
+using Xunit;
+
+namespace PaRuX.Server.Tests;
+
+public sealed class ProtectedComicPanelArchiveTests : IDisposable
+{
+    private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("comic-private-test-");
+    private readonly ComicPanelScope _scope = new(Id(), Id(), Id());
+    private string ArchivePath => Path.Combine(_root.FullName, "protected-fixture.sqlite");
+    private string JournalPath => Path.Combine(_root.FullName, "history-fixture.sqlite");
+    private static byte[] Png() => Convert.FromBase64String(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGOo/w8AAgABf//RyUkAAAAASUVORK5CYII=");
+    private static string Id() => Guid.NewGuid().ToString("N");
+    private static string Hash(byte[] value) => Convert.ToHexString(SHA256.HashData(value)).ToLowerInvariant();
+
+    private SqliteConnection Open(string path, bool write = true)
+    {
+        var c = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = path, Pooling = false, Mode = write ? SqliteOpenMode.ReadWriteCreate : SqliteOpenMode.ReadOnly,
+        }.ToString());
+        c.Open();
+        return c;
+    }
+
+    private ProtectedComicPanelArchive Archive(Func<byte[], byte[], byte[]>? unprotect = null) =>
+        new(write => write || File.Exists(ArchivePath) ? Open(ArchivePath, write) : null,
+            FixtureTransform, unprotect ?? FixtureTransform);
+
+    // Reversible inert test transform (not encryption). Windows DPAPI remains untested here.
+    private static byte[] FixtureTransform(byte[] data, byte[] identity) =>
+        data.Select((value, i) => (byte)(value ^ identity[i % identity.Length] ^ 0x5a)).ToArray();
+
+    private ProtectedComicPanelKey Key(byte[] png) =>
+        new(_scope, Hash([5]), Id(), Id(), Id(), null, new(Id(), Hash(png), png.Length, "image/png"));
+
+    [Fact]
+    public void Separate_reopened_archive_returns_only_exact_verified_png_and_never_plaintext_storage()
+    {
+        byte[] png = Png();
+        var key = Key(png);
+        Assert.True(Archive().TryStage(key, png, () => true, default));
+        Assert.Equal(png, Archive().Read(key, () => true, default));
+        Assert.Null(Archive().Read(key with { DraftSha256 = Hash([6]) }, () => true, default));
+        Assert.Null(Archive().Read(key with { Scope = key.Scope with { ChatId = Id() } }, () => true, default));
+        Assert.Null(Archive().Read(key with { Asset = key.Asset with { Sha256 = Hash([8]) } }, () => true, default));
+        Assert.Null(Archive().Read(key with { JobId = Id() }, () => true, default));
+        Assert.Null(Archive().Read(key, () => false, default));
+        using var c = Open(ArchivePath, false);
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "SELECT payload FROM private_comic_panel_pixels;";
+        Assert.False(png.AsSpan().SequenceEqual((byte[])cmd.ExecuteScalar()!));
+        Assert.False(File.Exists(JournalPath));
+    }
+
+    [Fact]
+    public void Duplicate_receipt_dimensions_and_binding_cannot_replace_or_reuse_an_exact_panel()
+    {
+        byte[] png = Png();
+        var key = Key(png);
+        Assert.True(Archive().TryStage(key, png, () => true, default));
+        var unrelated = Key(png);
+        Assert.False(Archive().TryStage(key, png, () => true, default));
+        Assert.False(Archive().TryStage(key with { JobId = unrelated.JobId, AttemptId = unrelated.AttemptId }, png, () => true, default));
+        Assert.False(Archive().TryStage(unrelated with { AttemptId = key.AttemptId }, png, () => true, default));
+        Assert.False(Archive().TryStage(unrelated with { JobId = key.JobId }, png, () => true, default));
+        Assert.False(Archive().TryStage(unrelated with { Asset = key.Asset }, png, () => true, default));
+        Assert.False(Archive().TryStage(unrelated with
+            { Reference = new(_scope.ChatId, unrelated.Asset.AttachmentId, unrelated.Asset.Sha256) }, png, () => true, default));
+        Assert.Equal(png, Archive().Read(key, () => true, default));
+        Assert.Equal(1, Count());
+    }
+
+    [Theory]
+    [InlineData("bad-digest")]
+    [InlineData("wrong-type")]
+    [InlineData("bad-key")]
+    [InlineData("non-png")]
+    [InlineData("large-dimensions")]
+    [InlineData("too-many-pixels")]
+    [InlineData("missing-trailer")]
+    [InlineData("wrong-length")]
+    public void Malformed_or_unbounded_payload_never_creates_archive(string condition)
+    {
+        byte[] png = Png();
+        if (condition == "non-png") png = [0xff, 0xd8, 0xff, 0xd9];
+        if (condition == "missing-trailer") png = png[..^12];
+        if (condition == "large-dimensions") BinaryPrimitives.WriteUInt32BigEndian(png.AsSpan(16), 8193);
+        if (condition == "too-many-pixels")
+        {
+            BinaryPrimitives.WriteUInt32BigEndian(png.AsSpan(16), 8192);
+            BinaryPrimitives.WriteUInt32BigEndian(png.AsSpan(20), 8192);
+        }
+        var k = Key(png);
+        k = condition switch
+        {
+            "bad-digest" => k with { Asset = k.Asset with { Sha256 = Hash([1]) } },
+            "wrong-length" => k with { Asset = k.Asset with { Length = png.Length + 1 } },
+            "wrong-type" => k with { Asset = k.Asset with { MediaType = "image/jpeg" } },
+            "bad-key" => k with { PanelId = "not-a-canonical-key" },
+            _ => k
+        };
+        Assert.False(Archive().TryStage(k, png, () => true, default));
+        Assert.False(File.Exists(ArchivePath));
+    }
+
+    [Fact]
+    public void Final_ownership_failure_and_SQLite_abort_leave_no_partially_saved_receipt_or_bytes()
+    {
+        byte[] png = Png();
+        var key = Key(png);
+        int checks = 0;
+        Assert.False(Archive().TryStage(key, png, () => ++checks < 5, default));
+        Assert.Equal(5, checks);
+        Assert.Null(Archive().Read(key, () => true, default));
+        Assert.True(Archive().TryStage(key, png, () => true, default));
+        using (var c = Open(ArchivePath))
+            Execute(c, "CREATE TRIGGER refused BEFORE INSERT ON private_comic_panel_pixels BEGIN SELECT RAISE(ABORT,'fixture'); END;");
+        var other = Key(png);
+        Assert.False(Archive().TryStage(other, png, () => true, default));
+        Assert.Null(Archive().Read(other, () => true, default));
+        Assert.Equal(1, Count());
+    }
+
+    [Fact]
+    public void Changed_or_lost_ownership_and_cancellation_during_read_never_yield_unprotected_bytes()
+    {
+        byte[] png = Png();
+        var key = Key(png);
+        Assert.True(Archive().TryStage(key, png, () => true, default));
+        bool current = true;
+        Assert.Null(Archive((data, binding) =>
+        {
+            current = false;
+            return FixtureTransform(data, binding);
+        }).Read(key, () => current, default));
+        using var stop = new CancellationTokenSource();
+        Assert.Throws<OperationCanceledException>(() => Archive((data, binding) =>
+        {
+            stop.Cancel();
+            return FixtureTransform(data, binding);
+        }).Read(key, () => true, stop.Token));
+        using (var c = Open(ArchivePath)) Execute(c, "UPDATE private_comic_panel_pixels SET payload=zeroblob(length(payload));");
+        Assert.Null(Archive().Read(key, () => true, default));
+    }
+
+    [Fact]
+    public void The_exact_saved_accepted_journal_can_stage_a_panel_but_cannot_complete_or_disclose_it_after_replacement()
+    {
+        byte[] png = Png();
+        string revision = Id();
+        var scope = new ComicPanelScope(Id(), revision, revision);
+        var draft = new ComicStoryDraft("Railway", "The light returns.", "The same lighthouse.",
+            [new ComicStoryPanel(1, "The light returns.", "Lighthouse on the coast.")]);
+        using var history = Open(JournalPath);
+        Execute(history, "CREATE TABLE conversations(id TEXT PRIMARY KEY,document_json TEXT NOT NULL);");
+        ComicPanelJournal.EnsureSchema(history);
+        void Persist(string id, bool incognito = false)
+        {
+            using var write = history.CreateCommand();
+            write.CommandText = "INSERT OR REPLACE INTO conversations(id,document_json) VALUES($id,$doc);";
+            write.Parameters.AddWithValue("$id", scope.ChatId);
+            write.Parameters.AddWithValue("$doc", JsonSerializer.Serialize(new
+            {
+                Id = scope.ChatId, IsIncognito = incognito,
+                Messages = new[]{new { Role = "assistant", MessageId = id,
+                    CharacterReferenceAction = "story-comic-draft", CharacterReferenceOwnerId = scope.ChatId, ComicStory = draft }}
+            }));
+            write.ExecuteNonQuery();
+        }
+        Persist(revision);
+        var snapshot = ComicPanelJournal.Open(history, scope, draft, null, true)!;
+        var panel = snapshot.Items[0];
+        var submit = new ComicPanelState(ComicPanelPhase.Submitting, Id());
+        var accepted = submit with { Phase = ComicPanelPhase.Accepted, JobId = Id() };
+        Assert.True(ComicPanelJournal.Commit(history, scope, draft, null, panel.Panel, panel.State, submit));
+        Assert.True(ComicPanelJournal.Commit(history, scope, draft, null, panel.Panel, submit, accepted));
+        var key = new ProtectedComicPanelKey(scope, snapshot.DraftSha256, panel.Panel.PanelId,
+            accepted.AttemptId!, accepted.JobId!, null, new(Id(), Hash(png), png.Length, "image/png"));
+        bool Owns() => ComicPanelJournal.Open(history, scope, draft, null, false) is { } current
+            && current.DraftSha256 == key.DraftSha256 && current.Items.Single() == new ComicPanelItem(panel.Panel, accepted);
+        Assert.True(Archive().TryStage(key, png, Owns, default));
+        Assert.Equal(accepted, ComicPanelJournal.Open(history, scope, draft, null, false)!.Items.Single().State);
+        Assert.False(ComicPanelJournal.Commit(history, scope, draft, null, panel.Panel, accepted,
+            accepted with { Asset = key.Asset, Phase = ComicPanelPhase.Completed }));
+        Assert.Equal(png, Archive().Read(key, Owns, default));
+        Persist(Id());
+        Assert.Null(Archive().Read(key, Owns, default));
+        Persist(revision, incognito: true);
+        Assert.Null(Archive().Read(key, Owns, default));
+        Persist(revision);
+        Execute(history, """UPDATE conversations SET document_json=json_set(document_json,'$.isIncognito',json('true'));""");
+        Assert.Null(Archive().Read(key, Owns, default));
+        Assert.Equal(1, Count()); // Retention and old-database restore remain unimplemented; no destructive guess.
+    }
+
+    [Fact]
+    public void The_archive_refuses_capacity_without_evicting_recoverable_receipts()
+    {
+        byte[] png = Png();
+        var archive = Archive();
+        var first = Key(png);
+        Assert.True(archive.TryStage(first, png, () => true, default));
+        for (int i = 1; i < 256; i++)
+            Assert.True(archive.TryStage(Key(png), png, () => true, default));
+        var overflow = Key(png);
+        Assert.False(archive.TryStage(overflow, png, () => true, default));
+        Assert.Null(archive.Read(overflow, () => true, default));
+        Assert.Equal(256, Count());
+        Assert.Equal(png, archive.Read(first, () => true, default));
+    }
+
+    [Fact]
+    public void Production_archive_path_and_owner_gate_remain_separate_from_backup_and_activation()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string directory = Path.Combine(root.FullName, "src", "PaRuX.App", "Services");
+        string device = File.ReadAllText(Path.Combine(directory, "ProtectedComicPanelArchive.Device.cs"));
+        string seam = File.ReadAllText(Path.Combine(directory, "ChatSession.ComicPanelJournal.cs"));
+        string backup = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.Server", "BackupService.cs"));
+        Assert.Contains("Path.Combine(local, \"PaRuX.Private\", \"comic-panels-v1\"", device);
+        Assert.Contains("DataProtectionScope.CurrentUser", device);
+        Assert.Contains("Under(archive, desktop)", device);
+        Assert.DoesNotContain("comic-panels-v1", backup);
+        Assert.DoesNotContain("ProtectedComicPanelArchive", backup);
+        Assert.Contains("ConversationRevision != visit", seam);
+        Assert.Contains("ComicPanelJournal.Open(history, scope, draft, reference, initialize: false)", seam);
+        Assert.Contains("item.Panel == panel && item.State == accepted", seam);
+        Assert.DoesNotContain("CreateAsync(", seam);
+        Assert.DoesNotContain("RunAsync(", seam);
+    }
+
+    private int Count()
+    {
+        using var c = Open(ArchivePath);
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "SELECT COUNT(*) FROM private_comic_panel_pixels;";
+        return Convert.ToInt32(cmd.ExecuteScalar());
+    }
+
+    private static void Execute(SqliteConnection c, string sql)
+    {
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = sql;
+        cmd.ExecuteNonQuery();
+    }
+
+    public void Dispose() => _root.Delete(recursive: true);
+}

@@ -115,13 +115,14 @@ internal static class ComicPanelJournal
         if (command.ExecuteScalar() is not string json) return false;
         using var doc = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 64, AllowDuplicateProperties = false });
         var root = doc.RootElement;
-        if (Text(root, "Id") != scope.ChatId || !root.TryGetProperty("IsIncognito", out var incognito) ||
+        if (!CanonicalFields(root, RootFields) || Text(root, "Id") != scope.ChatId || !root.TryGetProperty("IsIncognito", out var incognito) ||
             incognito.ValueKind != JsonValueKind.False || !root.TryGetProperty("Messages", out var messages) ||
             messages.ValueKind != JsonValueKind.Array) return false;
         JsonElement active = default;
         int matches = 0;
         foreach (var message in messages.EnumerateArray())
         {
+            if (!CanonicalFields(message, MarkerFields)) return false;
             if (Text(message, "MessageId") == scope.RevisionId) matches++;
             if (Text(message, "CharacterReferenceAction") == DraftAction) active = message;
         }
@@ -208,6 +209,20 @@ internal static class ComicPanelJournal
         command.Parameters.AddWithValue("$chat", scope.ChatId);
         command.Parameters.AddWithValue("$revision", scope.RevisionId);
         return command;
+    }
+
+    private static readonly string[] RootFields = ["Id", "IsIncognito", "Messages"];
+    private static readonly string[] MarkerFields = ["Role", "MessageId", "CharacterReferenceAction", "CharacterReferenceOwnerId",
+        "CharacterStoryLifecycleParentId", "CharacterReferenceDigest", "ComicStory"];
+
+    private static bool CanonicalFields(JsonElement element, string[] fields)
+    {
+        if (element.ValueKind != JsonValueKind.Object) return false;
+        foreach (JsonProperty property in element.EnumerateObject())
+            foreach (string field in fields)
+                if (!property.NameEquals(field) && string.Equals(property.Name, field, StringComparison.OrdinalIgnoreCase))
+                    return false;
+        return true;
     }
 
     private static bool NullOrText(JsonElement obj, string name) =>
