@@ -12,6 +12,18 @@ namespace PaRuX.Services;
 internal sealed record ProtectedComicPanelKey(ComicPanelScope Scope, string DraftSha256, string PanelId,
     string AttemptId, string JobId, ComicPanelReference? Reference, ComicPanelAsset Asset);
 
+internal sealed record ProtectedComicPanelAttempt(ComicPanelScope Scope, string DraftSha256, string PanelId,
+    string AttemptId, string JobId, ComicPanelReference? Reference)
+{
+    internal static ProtectedComicPanelAttempt From(ProtectedComicPanelKey key) =>
+        new(key.Scope, key.DraftSha256, key.PanelId, key.AttemptId, key.JobId, key.Reference);
+}
+
+internal sealed record ProtectedComicPanelRecovery(ComicPanelAsset Asset, byte[] Payload) : IDisposable
+{
+    public void Dispose() => CryptographicOperations.ZeroMemory(Payload);
+}
+
 /// <summary>Device-private staging for an already accepted exact panel. This store does not
 /// complete the transcript journal, own a renderer, or make private assets addressable.</summary>
 internal enum ProtectedComicPanelOpenMode { Existing, CreateForAcceptedPanel }
@@ -23,6 +35,7 @@ internal sealed partial class ProtectedComicPanelArchive(
 {
     internal const int MaximumPanelBytes = 25 * 1024 * 1024;
     private const int MaximumCiphertextBytes = MaximumPanelBytes + 64 * 1024;
+    private const int MaximumDescriptorBytes = 4096;
     private const long MaximumArchiveBytes = 128L * 1024 * 1024;
     private const int MaximumRows = 256;
     private const int MaximumTombstones = 1_024;
@@ -42,6 +55,10 @@ internal sealed partial class ProtectedComicPanelArchive(
         CREATE TABLE IF NOT EXISTS private_comic_panel_retention(
           binding BLOB PRIMARY KEY CHECK(length(binding)=32),
           expires_ticks INTEGER NOT NULL
+        ) STRICT;
+        CREATE TABLE IF NOT EXISTS private_comic_panel_recovery(
+          binding BLOB PRIMARY KEY CHECK(length(binding)=32),
+          descriptor BLOB NOT NULL CHECK(length(descriptor) BETWEEN 1 AND 4096)
         ) STRICT;
         CREATE TABLE IF NOT EXISTS private_comic_deleted_chats(chat TEXT PRIMARY KEY) STRICT;
         CREATE TABLE IF NOT EXISTS private_comic_archive_gate(
@@ -71,16 +88,30 @@ internal sealed partial class ProtectedComicPanelArchive(
             byte[] ciphertext = protect(copy, ProtectionEntropy(binding, expiresTicks));
             if (ReferenceEquals(ciphertext, copy) || ciphertext.Length is <= 0 or > MaximumCiphertextBytes
                 || !Current(ownsSavedAttempt, ct)) return false;
+            // The descriptor is protected separately; its entropy identifies only this exact
+            // accepted attempt and retention epoch so it can be reopened without a caller asset ID.
+            byte[] descriptor = JsonSerializer.SerializeToUtf8Bytes(key.Asset);
+            byte[] protectedDescriptor;
+            try
+            {
+                protectedDescriptor = protect(descriptor,
+                    RecoveryEntropy(ProtectedComicPanelAttempt.From(key), expiresTicks));
+                if (ReferenceEquals(protectedDescriptor, descriptor)
+                    || protectedDescriptor.Length is <= 0 or > MaximumDescriptorBytes) return false;
+            }
+            finally { CryptographicOperations.ZeroMemory(descriptor); }
+            if (!Current(ownsSavedAttempt, ct)) return false;
             using var command = Command(connection, tx, """
                 INSERT INTO private_comic_panel_pixels(chat,story,revision,panel,attempt,job,attachment,binding,payload)
                 SELECT $chat,$story,$revision,$panel,$attempt,$job,$attachment,$binding,$payload
                 WHERE (SELECT COUNT(*) FROM private_comic_panel_pixels) < $rows
-                  AND (SELECT COALESCE(SUM(length(payload)),0) FROM private_comic_panel_pixels) <= $remaining
+                  AND ((SELECT COALESCE(SUM(length(payload)),0) FROM private_comic_panel_pixels)
+                    + (SELECT COALESCE(SUM(length(descriptor)),0) FROM private_comic_panel_recovery)) <= $remaining
                 ON CONFLICT DO NOTHING;
                 """);
             AddKey(command, key, binding);
             command.Parameters.AddWithValue("$payload", ciphertext);
-            command.Parameters.AddWithValue("$remaining", MaximumArchiveBytes - ciphertext.Length);
+            command.Parameters.AddWithValue("$remaining", MaximumArchiveBytes - ciphertext.Length - protectedDescriptor.Length);
             command.Parameters.AddWithValue("$rows", MaximumRows);
             if (command.ExecuteNonQuery() != 1) return false;
             using var retention = Command(connection, tx, """
@@ -88,7 +119,13 @@ internal sealed partial class ProtectedComicPanelArchive(
                 """);
             retention.Parameters.AddWithValue("$binding", binding);
             retention.Parameters.AddWithValue("$expires", expiresTicks);
-            if (retention.ExecuteNonQuery() != 1 || !Current(ownsSavedAttempt, ct)) return false;
+            if (retention.ExecuteNonQuery() != 1) return false;
+            using var locator = Command(connection, tx, """
+                INSERT INTO private_comic_panel_recovery(binding,descriptor) VALUES($binding,$descriptor);
+                """);
+            locator.Parameters.AddWithValue("$binding", binding);
+            locator.Parameters.AddWithValue("$descriptor", protectedDescriptor);
+            if (locator.ExecuteNonQuery() != 1 || !Current(ownsSavedAttempt, ct)) return false;
             tx.Commit();
             return true;
         }
@@ -98,7 +135,11 @@ internal sealed partial class ProtectedComicPanelArchive(
 
     /// <summary>Returns verified bytes only to an exact current saved owner. This is not a permanent
     /// access grant: consumers must retain their own live visit fence through display/use.</summary>
-    internal byte[]? Read(ProtectedComicPanelKey key, Func<bool> ownsSavedAttempt, CancellationToken ct)
+    internal byte[]? Read(ProtectedComicPanelKey key, Func<bool> ownsSavedAttempt, CancellationToken ct) =>
+        ReadCore(key, ownsSavedAttempt, ct, recovery: null);
+
+    private byte[]? ReadCore(ProtectedComicPanelKey key, Func<bool> ownsSavedAttempt, CancellationToken ct,
+        (byte[] Descriptor, long Expiry)? recovery)
     {
         if (!Valid(key) || !Current(ownsSavedAttempt, ct)) return null;
         byte[]? plaintext = null;
@@ -149,7 +190,9 @@ internal sealed partial class ProtectedComicPanelArchive(
             {
                 long observed = ObserveClock(connection, verify);
                 bool present = Current(ownsSavedAttempt, ct) && AllowsChat(connection, verify, key.Scope.ChatId)
-                    && MatchesRetainedPayload(connection, verify, key, binding, ciphertext, expiresTicks, observed);
+                    && MatchesRetainedPayload(connection, verify, key, binding, ciphertext, expiresTicks, observed)
+                    && (recovery is not { } locator || (expiresTicks == locator.Expiry
+                        && MatchesRecoveryDescriptor(connection, verify, binding, locator.Descriptor)));
                 verify.Commit();
                 if (!present) return null;
             }
@@ -158,6 +201,74 @@ internal sealed partial class ProtectedComicPanelArchive(
             byte[] verified = plaintext;
             plaintext = null;
             return verified;
+        }
+        catch (Exception ex) when (StorageFailure(ex)) { return null; }
+        finally { if (plaintext is not null) CryptographicOperations.ZeroMemory(plaintext); }
+    }
+
+    /// <summary>Reopens staged bytes using a verified saved Accepted attempt, never a caller-supplied
+    /// asset ID. A successful read is point-in-time evidence only; it does not complete the journal.</summary>
+    internal ProtectedComicPanelRecovery? Recover(ProtectedComicPanelAttempt attempt, Func<bool> ownsSavedAttempt,
+        CancellationToken ct)
+    {
+        if (!ValidAttempt(attempt) || !Current(ownsSavedAttempt, ct)) return null;
+        byte[]? plaintext = null;
+        try
+        {
+            byte[] descriptor;
+            long expiry;
+            using (var connection = open(ProtectedComicPanelOpenMode.Existing))
+            {
+                if (connection is null || !Current(ownsSavedAttempt, ct)) return null;
+                using var tx = connection.BeginTransaction(deferred: false);
+                long observed = ObserveClock(connection, tx);
+                if (!AllowsChat(connection, tx, attempt.Scope.ChatId) || !Current(ownsSavedAttempt, ct)) return null;
+                using var command = Command(connection, tx, """
+                    SELECT d.descriptor,r.expires_ticks
+                    FROM private_comic_panel_pixels p
+                    JOIN private_comic_panel_retention r ON r.binding=p.binding
+                    JOIN private_comic_panel_recovery d ON d.binding=p.binding
+                    WHERE p.chat=$chat AND p.story=$story AND p.revision=$revision AND p.panel=$panel
+                      AND p.attempt=$attempt AND p.job=$job AND length(p.payload) BETWEEN 1 AND $payloadmax
+                      AND length(d.descriptor) BETWEEN 1 AND $descriptormax AND r.expires_ticks>$observed;
+                    """);
+                AddAttempt(command, attempt);
+                command.Parameters.AddWithValue("$observed", observed);
+                command.Parameters.AddWithValue("$payloadmax", MaximumCiphertextBytes);
+                command.Parameters.AddWithValue("$descriptormax", MaximumDescriptorBytes);
+                byte[]? located = null;
+                expiry = 0;
+                using (var read = command.ExecuteReader())
+                {
+                    if (read.Read() && read.GetValue(0) is byte[] encoded)
+                    {
+                        located = encoded;
+                        expiry = read.GetInt64(1);
+                        if (read.Read()) return null;
+                    }
+                }
+                // Observe expiry even when no matching descriptor is visible.
+                tx.Commit();
+                if (located is null || !Current(ownsSavedAttempt, ct)) return null;
+                descriptor = located;
+            }
+            // Keep the retained descriptor witness immutable through provider calls.
+            byte[] decryptInput = descriptor.ToArray();
+            try
+            {
+                plaintext = unprotect(decryptInput, RecoveryEntropy(attempt, expiry));
+                if (ReferenceEquals(plaintext, decryptInput)) return null;
+            }
+            finally { CryptographicOperations.ZeroMemory(decryptInput); }
+            if (plaintext is not { Length: > 0 and <= MaximumDescriptorBytes }
+                || JsonSerializer.Deserialize<ComicPanelAsset>(plaintext) is not { } asset) return null;
+            byte[] canonical = JsonSerializer.SerializeToUtf8Bytes(asset);
+            try { if (!plaintext.AsSpan().SequenceEqual(canonical)) return null; }
+            finally { CryptographicOperations.ZeroMemory(canonical); }
+            var key = new ProtectedComicPanelKey(attempt.Scope, attempt.DraftSha256, attempt.PanelId,
+                attempt.AttemptId, attempt.JobId, attempt.Reference, asset);
+            byte[]? payload = ReadCore(key, ownsSavedAttempt, ct, (descriptor, expiry));
+            return payload is not null ? new ProtectedComicPanelRecovery(asset, payload) : null;
         }
         catch (Exception ex) when (StorageFailure(ex)) { return null; }
         finally { if (plaintext is not null) CryptographicOperations.ZeroMemory(plaintext); }
@@ -193,6 +304,14 @@ internal sealed partial class ProtectedComicPanelArchive(
             {
                 seal.Parameters.AddWithValue("$chat", chatId);
                 seal.ExecuteNonQuery();
+            }
+            using (var clearRecovery = Command(connection, tx, """
+                DELETE FROM private_comic_panel_recovery
+                WHERE binding IN (SELECT binding FROM private_comic_panel_pixels WHERE chat=$chat);
+                """))
+            {
+                clearRecovery.Parameters.AddWithValue("$chat", chatId);
+                clearRecovery.ExecuteNonQuery();
             }
             using (var clearRetention = Command(connection, tx, """
                 DELETE FROM private_comic_panel_retention WHERE binding IN
@@ -237,6 +356,12 @@ internal sealed partial class ProtectedComicPanelArchive(
             clear.Parameters.AddWithValue("$observed", observed);
             clear.Parameters.AddWithValue("$limit", MaximumExpireBatch);
             int expired = clear.ExecuteNonQuery();
+            using var descriptors = Command(connection, tx, """
+                DELETE FROM private_comic_panel_recovery
+                WHERE binding IN (SELECT binding FROM private_comic_panel_pixels WHERE chat=$chat AND length(payload)=0);
+                """);
+            descriptors.Parameters.AddWithValue("$chat", chatId);
+            descriptors.ExecuteNonQuery();
             ct.ThrowIfCancellationRequested();
             tx.Commit();
             return expired;
@@ -287,19 +412,33 @@ internal sealed partial class ProtectedComicPanelArchive(
         return command.ExecuteScalar() is long;
     }
 
+    private static bool MatchesRecoveryDescriptor(SqliteConnection connection, SqliteTransaction tx,
+        byte[] binding, byte[] descriptor)
+    {
+        using var command = Command(connection, tx,
+            "SELECT 1 FROM private_comic_panel_recovery WHERE binding=$binding AND descriptor=$descriptor;");
+        command.Parameters.AddWithValue("$binding", binding);
+        command.Parameters.AddWithValue("$descriptor", descriptor);
+        return command.ExecuteScalar() is long;
+    }
+
     private static bool Current(Func<bool> ownsSavedAttempt, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         return ownsSavedAttempt() && !ct.IsCancellationRequested;
     }
 
+    private static bool ValidAttempt(ProtectedComicPanelAttempt attempt) =>
+        Id(attempt.Scope.ChatId) && Id(attempt.Scope.StoryId) && Id(attempt.Scope.RevisionId) && Hash(attempt.DraftSha256)
+        && Id(attempt.PanelId) && Id(attempt.AttemptId) && Id(attempt.JobId)
+        && (attempt.Reference is null || (attempt.Reference.ChatId == attempt.Scope.ChatId
+            && Id(attempt.Reference.AttachmentId) && Hash(attempt.Reference.Sha256)));
+
     private static bool Valid(ProtectedComicPanelKey key) =>
-        Id(key.Scope.ChatId) && Id(key.Scope.StoryId) && Id(key.Scope.RevisionId) && Hash(key.DraftSha256)
-        && Id(key.PanelId) && Id(key.AttemptId) && Id(key.JobId)
+        ValidAttempt(ProtectedComicPanelAttempt.From(key))
         && key.Asset is { MediaType: "image/png", Length: > 0 and <= MaximumPanelBytes }
         && Id(key.Asset.AttachmentId) && Hash(key.Asset.Sha256)
-        && (key.Reference is null || (key.Reference.ChatId == key.Scope.ChatId && Id(key.Reference.AttachmentId)
-            && key.Reference.AttachmentId != key.Asset.AttachmentId && Hash(key.Reference.Sha256)));
+        && (key.Reference is null || key.Reference.AttachmentId != key.Asset.AttachmentId);
 
     private static bool ValidPayload(ProtectedComicPanelKey key, ReadOnlySpan<byte> bytes)
     {
@@ -312,6 +451,10 @@ internal sealed partial class ProtectedComicPanelArchive(
 
     private static byte[] Binding(ProtectedComicPanelKey key) =>
         SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new object[] { "PaRuX private comic artifact v1", key }));
+
+    private static byte[] RecoveryEntropy(ProtectedComicPanelAttempt attempt, long expiresTicks) =>
+        ProtectionEntropy(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
+            new object[] { "PaRuX private comic recovery v1", attempt })), expiresTicks);
 
     private static byte[] ProtectionEntropy(ReadOnlySpan<byte> binding, long expiresTicks)
     {
@@ -331,14 +474,19 @@ internal sealed partial class ProtectedComicPanelArchive(
 
     private static void AddKey(SqliteCommand command, ProtectedComicPanelKey key, byte[] binding)
     {
-        command.Parameters.AddWithValue("$chat", key.Scope.ChatId);
-        command.Parameters.AddWithValue("$story", key.Scope.StoryId);
-        command.Parameters.AddWithValue("$revision", key.Scope.RevisionId);
-        command.Parameters.AddWithValue("$panel", key.PanelId);
-        command.Parameters.AddWithValue("$attempt", key.AttemptId);
-        command.Parameters.AddWithValue("$job", key.JobId);
+        AddAttempt(command, ProtectedComicPanelAttempt.From(key));
         command.Parameters.AddWithValue("$attachment", key.Asset.AttachmentId);
         command.Parameters.AddWithValue("$binding", binding);
+    }
+
+    private static void AddAttempt(SqliteCommand command, ProtectedComicPanelAttempt attempt)
+    {
+        command.Parameters.AddWithValue("$chat", attempt.Scope.ChatId);
+        command.Parameters.AddWithValue("$story", attempt.Scope.StoryId);
+        command.Parameters.AddWithValue("$revision", attempt.Scope.RevisionId);
+        command.Parameters.AddWithValue("$panel", attempt.PanelId);
+        command.Parameters.AddWithValue("$attempt", attempt.AttemptId);
+        command.Parameters.AddWithValue("$job", attempt.JobId);
     }
 
     private static bool Id(string? id) => Guid.TryParseExact(id, "N", out var value) && value != Guid.Empty && id == value.ToString("N");

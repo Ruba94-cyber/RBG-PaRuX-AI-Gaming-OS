@@ -66,6 +66,23 @@ public sealed partial class ChatSession
         }
     }
 
+    // Restarts can recover a staged panel through its saved attempt, not a leaked attachment ID.
+    // The result is still private and the history journal remains Accepted.
+    private ProtectedComicPanelRecovery? RecoverProtectedComicPanel(SqliteConnection history, Conversation owner,
+        ChatMessage marker, ComicStoryDraft draft, ComicPanelReference? reference, ComicPanelPlan panel,
+        ComicPanelState accepted, long visit, CancellationToken ct)
+    {
+        lock (_persistGate)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!TryBuildProtectedComicPanelAttempt(history, owner, marker, draft, reference, panel, accepted, visit, out var attempt))
+                return null;
+            return ProtectedComicPanelArchive.ForCurrentDevice().Recover(attempt,
+                () => TryBuildProtectedComicPanelAttempt(history, owner, marker, draft, reference, panel, accepted, visit, out var current)
+                    && current == attempt, ct);
+        }
+    }
+
     // Dormant deletion prerequisite. A future delete coordinator must supply
     // acknowledgement of the exact user-requested deletion; absence alone is not consent.
     // This does not retry, alter or coordinate the normal history/sync operation.
@@ -91,6 +108,17 @@ public sealed partial class ChatSession
         ComicPanelAsset asset, long visit, out ProtectedComicPanelKey key)
     {
         key = null!;
+        if (!TryBuildProtectedComicPanelAttempt(history, owner, marker, draft, reference, panel, accepted, visit, out var current))
+            return false;
+        key = new(current.Scope, current.DraftSha256, current.PanelId, current.AttemptId, current.JobId, current.Reference, asset);
+        return true;
+    }
+
+    private bool TryBuildProtectedComicPanelAttempt(SqliteConnection history, Conversation owner, ChatMessage marker,
+        ComicStoryDraft draft, ComicPanelReference? reference, ComicPanelPlan panel, ComicPanelState accepted,
+        long visit, out ProtectedComicPanelAttempt current)
+    {
+        current = null!;
         if (ConversationRevision != visit || GamingManager.Current.IsActive
             || accepted is not { Phase: ComicPanelPhase.Accepted, AttemptId: { } attempt, JobId: { } job, Asset: null }
             || !TryBindLiveComicPanelJournal(owner, marker, draft, reference, out var scope)
@@ -99,7 +127,7 @@ public sealed partial class ChatSession
             || ConversationRevision != visit || GamingManager.Current.IsActive
             || !TryBindLiveComicPanelJournal(owner, marker, draft, reference, out var after) || after != scope)
             return false;
-        key = new(scope, journal.DraftSha256, panel.PanelId, attempt, job, reference, asset);
+        current = new(scope, journal.DraftSha256, panel.PanelId, attempt, job, reference);
         return true;
     }
 

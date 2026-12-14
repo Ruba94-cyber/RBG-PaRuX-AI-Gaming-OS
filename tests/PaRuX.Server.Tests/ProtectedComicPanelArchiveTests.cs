@@ -61,6 +61,112 @@ public sealed class ProtectedComicPanelArchiveTests : IDisposable
         Assert.False(File.Exists(JournalPath));
     }
 
+    [Theory]
+    [InlineData("exact")]
+    [InlineData("wrong-job")]
+    [InlineData("wrong-attempt")]
+    [InlineData("wrong-panel")]
+    [InlineData("wrong-draft")]
+    [InlineData("wrong-scope")]
+    [InlineData("wrong-reference")]
+    [InlineData("owner-retired")]
+    [InlineData("old-without-descriptor")]
+    [InlineData("corrupt-descriptor")]
+    [InlineData("corrupt-payload")]
+    [InlineData("expired")]
+    [InlineData("deleted")]
+    public void Recovery_needs_exact_accepted_identity_and_both_live_protected_parts(string condition)
+    {
+        byte[] png = Png();
+        var key = Key(png) with { Reference = new(_scope.ChatId, Id(), Hash([90])) };
+        Assert.True(Archive().TryStage(key, png, () => true, default));
+        ProtectedComicPanelAttempt attempt = ProtectedComicPanelAttempt.From(key);
+        if (condition == "wrong-job") attempt = attempt with { JobId = Id() };
+        if (condition == "wrong-attempt") attempt = attempt with { AttemptId = Id() };
+        if (condition == "wrong-panel") attempt = attempt with { PanelId = Id() };
+        if (condition == "wrong-draft") attempt = attempt with { DraftSha256 = Hash([91]) };
+        if (condition == "wrong-scope") attempt = attempt with { Scope = attempt.Scope with { RevisionId = Id() } };
+        if (condition == "wrong-reference") attempt = attempt with { Reference = key.Reference! with { Sha256 = Hash([92]) } };
+        if (condition == "old-without-descriptor")
+        {
+            using var connection = Open(ArchivePath);
+            Execute(connection, "DROP TABLE private_comic_panel_recovery;");
+            Assert.Equal(png, Archive().Read(key, () => true, default)); // old explicit reads remain compatible
+        }
+        if (condition == "corrupt-descriptor")
+        {
+            using var connection = Open(ArchivePath);
+            Execute(connection, "UPDATE private_comic_panel_recovery SET descriptor=zeroblob(length(descriptor));");
+        }
+        if (condition == "corrupt-payload")
+        {
+            using var connection = Open(ArchivePath);
+            Execute(connection, "UPDATE private_comic_panel_pixels SET payload=zeroblob(length(payload));");
+        }
+        if (condition == "expired") _clock += ProtectedComicPanelArchive.Retention;
+        if (condition == "deleted")
+            Assert.Equal(ProtectedComicPanelDeletion.Invalidated, Archive().InvalidateDeletedChat(key.Scope.ChatId, default));
+
+        using var recovered = Archive().Recover(attempt, () => condition != "owner-retired", default);
+        if (condition != "exact")
+        {
+            Assert.Null(recovered);
+            return;
+        }
+
+        Assert.NotNull(recovered);
+        Assert.Equal(key.Asset, recovered.Asset);
+        Assert.Equal(png, recovered.Payload);
+        using var read = Open(ArchivePath, false);
+        using var query = read.CreateCommand();
+        query.CommandText = "SELECT descriptor FROM private_comic_panel_recovery;";
+        Assert.False(JsonSerializer.SerializeToUtf8Bytes(key.Asset).AsSpan().SequenceEqual((byte[])query.ExecuteScalar()!));
+        recovered.Dispose();
+        Assert.All(recovered.Payload, value => Assert.Equal(0, value));
+    }
+
+    [Fact]
+    public void Failed_descriptor_insert_rolls_back_pixels_and_retention_without_evicting_an_existing_panel()
+    {
+        byte[] png = Png();
+        var first = Key(png);
+        Assert.True(Archive().TryStage(first, png, () => true, default));
+        using (var c = Open(ArchivePath))
+            Execute(c, "CREATE TRIGGER refuse_descriptor BEFORE INSERT ON private_comic_panel_recovery BEGIN SELECT RAISE(ABORT,'fixture'); END;");
+        var second = Key(png);
+        Assert.False(Archive().TryStage(second, png, () => true, default));
+        Assert.Equal(1, Count());
+        using var read = Open(ArchivePath, false);
+        using var cmd = read.CreateCommand();
+        cmd.CommandText = "SELECT COUNT(*) FROM private_comic_panel_retention;";
+        Assert.Equal(1L, cmd.ExecuteScalar());
+        Assert.Null(Archive().Recover(ProtectedComicPanelAttempt.From(second), () => true, default));
+        using var firstResult = Archive().Recover(ProtectedComicPanelAttempt.From(first), () => true, default);
+        Assert.Equal(png, firstResult?.Payload);
+    }
+
+    [Fact]
+    public void Recovery_checks_the_same_descriptor_after_unprotecting_the_image()
+    {
+        byte[] png = Png();
+        var key = Key(png);
+        Assert.True(Archive().TryStage(key, png, () => true, default));
+        int attempts = 0;
+        var changed = Archive((bytes, entropy) =>
+        {
+            if (++attempts == 2)
+            {
+                using var c = Open(ArchivePath);
+                Execute(c, "DELETE FROM private_comic_panel_recovery;");
+            }
+            return FixtureTransform(bytes, entropy);
+        });
+        Assert.Null(changed.Recover(ProtectedComicPanelAttempt.From(key), () => true, default));
+        Assert.Equal(2, attempts);
+        // The original bytes can still satisfy a legacy caller who already has the exact asset.
+        Assert.Equal(png, Archive().Read(key, () => true, default));
+    }
+
     [Fact]
     public void Duplicate_receipt_dimensions_and_binding_cannot_replace_or_reuse_an_exact_panel()
     {
@@ -241,8 +347,22 @@ public sealed class ProtectedComicPanelArchiveTests : IDisposable
         Assert.False(ComicPanelJournal.Commit(history, scope, draft, null, panel.Panel, accepted,
             accepted with { Asset = key.Asset, Phase = ComicPanelPhase.Completed }));
         Assert.Equal(png, Archive().Read(key, Owns, default));
+        bool OwnsReopenedAttempt()
+        {
+            using var reopened = Open(JournalPath);
+            return ComicPanelJournal.Open(reopened, scope, draft, null, false) is { } current
+                && current.DraftSha256 == key.DraftSha256
+                && current.Items.Single() == new ComicPanelItem(panel.Panel, accepted);
+        }
+        using (var recovered = Archive().Recover(ProtectedComicPanelAttempt.From(key), OwnsReopenedAttempt, default))
+        {
+            Assert.NotNull(recovered);
+            Assert.Equal(key.Asset, recovered.Asset);
+            Assert.Equal(png, recovered.Payload);
+        }
         Persist(Id());
         Assert.Null(Archive().Read(key, Owns, default));
+        Assert.Null(Archive().Recover(ProtectedComicPanelAttempt.From(key), OwnsReopenedAttempt, default));
         Persist(revision, incognito: true);
         Assert.Null(Archive().Read(key, Owns, default));
         Persist(revision);
@@ -411,6 +531,8 @@ public sealed class ProtectedComicPanelArchiveTests : IDisposable
         Assert.Contains("ConversationRevision != visit", seam);
         Assert.Contains("ComicPanelJournal.Open(history, scope, draft, reference, initialize: false)", seam);
         Assert.Contains("item.Panel == panel && item.State == accepted", seam);
+        Assert.Contains("ForCurrentDevice().Recover(attempt", seam);
+        Assert.Contains("current == attempt, ct", seam);
         Assert.DoesNotContain("CreateAsync(", seam);
         Assert.DoesNotContain("RunAsync(", seam);
     }

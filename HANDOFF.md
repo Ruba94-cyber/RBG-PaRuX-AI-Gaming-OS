@@ -1,3 +1,8 @@
+## 2026-12-14 - Exact restart recovery for protected comic staging
+
+- A staged panel stores its protected descriptor, protected PNG, and retention record in one device-archive transaction. Recovery starts from the exact saved Accepted attempt, without a transcript asset ID. It validates retained bytes, ownership and descriptor identity again; expiry, deletion, and corrupt or legacy missing descriptors cannot report recovered art. The ordinary history journal stays Accepted and exports no new panel receipt. Renderer dispatch and a private Core transport are not enabled.
+- Linux: 65/65 archive, journal and coordinator checks, containing 15 new recovery cases and the 50 prior checks. Real temporary SQLite and an inert protection transform were used; native DPAPI, WinUI display and actual media generation: NOT RUN.
+
 ## 2026-12-14 - Pinned character video retries preserve requested settings
 
 - The first pinned-reference video saves an exact request checkpoint before submission. A retry after reopening uses those dimensions, duration, FPS and steps, not the current Settings. The checkpoint binds the same chat, pin, source, request and reply; changing any of them or lacking a valid checkpoint requires a new request. Ordinary video and storyboard retries are unchanged. This records requested scalars, not a resolved graph, served model, random seed, or output-equivalence guarantee.
