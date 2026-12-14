@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 using PaRuX.Contracts;
 
@@ -15,7 +16,7 @@ namespace PaRuX.Services
     /// Writes and removes the optional Console Mode shortcuts that the owner confirmed. The plan comes from
     /// <see cref="PlayniteLauncherShortcuts"/> (pure, tested); this class only performs it. It never overwrites an existing file, never
     /// writes outside the desktop folder the caller names, and removal only deletes files that
-    /// <see cref="PlayniteLauncherShortcuts.PlanRemove"/> proved to be PaRuX's own launcher shortcuts.
+    /// <see cref="PlayniteLauncherShortcuts.ReviewRemoval"/> proved to be PaRuX's own launcher shortcuts.
     /// </summary>
     public static class PlayniteLauncherShortcutService
     {
@@ -32,8 +33,32 @@ namespace PaRuX.Services
         public static IReadOnlyList<PlannedShortcut> Plan(string folder, string exe, IEnumerable<PlayniteLauncherAction> wanted) =>
             PlayniteLauncherShortcuts.PlanCreate(folder, exe, wanted, p => File.Exists(p) || Directory.Exists(p), p => WindowsShortcutFile.TryRead(p));
 
-        public static IReadOnlyList<string> PlanRemoval(string folder, string exe) =>
-            PlayniteLauncherShortcuts.PlanRemove(folder, exe, EnumerateShortcuts, p => WindowsShortcutFile.TryRead(p));
+        public static PlayniteShortcutRemovalPlan? PlanRemoval(string folder, string exe) =>
+            PlayniteLauncherShortcuts.ReviewRemoval(folder, exe, EnumerateShortcuts, ObserveRemoval);
+
+        private static PlayniteShortcutObservation? ObserveRemoval(string path)
+        {
+            try
+            {
+                const int maximumBytes = 1024 * 1024;
+                const FileAttributes blocked = FileAttributes.Directory | FileAttributes.ReparsePoint | FileAttributes.Offline;
+                if ((File.GetAttributes(path) & blocked) != 0) return null;
+                // Keep the read handle open while decoding the shell link. On Windows,
+                // customary writers and rename/delete cannot acquire conflicting sharing.
+                using FileStream stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+                if (stream.Length is <= 0 or > maximumBytes) return null;
+                var bytes = new byte[checked((int)stream.Length)];
+                stream.ReadExactly(bytes);
+                if (stream.ReadByte() != -1) return null;
+                var target = WindowsShortcutFile.TryRead(path);
+                if (target is null || (File.GetAttributes(path) & blocked) != 0) return null;
+                return new(target, Convert.ToHexString(SHA256.HashData(bytes)));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or COMException)
+            {
+                return null;
+            }
+        }
 
         private static IEnumerable<string> EnumerateShortcuts(string folder)
         {
@@ -61,13 +86,27 @@ namespace PaRuX.Services
             return results;
         }
 
-        public static IReadOnlyList<PlayniteShortcutOutcome> Remove(IEnumerable<string> proven)
+        public static IReadOnlyList<PlayniteShortcutOutcome> Remove(PlayniteShortcutRemovalPlan plan,
+            string folder, string exe)
         {
             var results = new List<PlayniteShortcutOutcome>();
-            foreach (string path in proven)
+            foreach (ReviewedPlayniteShortcut entry in plan.Entries)
             {
-                try { File.Delete(path); results.Add(new(path, "removed", true)); }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { results.Add(new(path, "not removed: " + ex.Message, false)); }
+                string path = entry.Path;
+                try
+                {
+                    if (!PlayniteLauncherShortcuts.MatchesReviewedRemoval(plan, entry, folder, exe, ObserveRemoval))
+                    {
+                        results.Add(new(path, "not removed: the reviewed shortcut changed or is unavailable", false));
+                        continue;
+                    }
+                    File.Delete(path);
+                    results.Add(new(path, "removed", true));
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    results.Add(new(path, "not removed: " + ex.Message, false));
+                }
             }
             return results;
         }

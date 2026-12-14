@@ -52,7 +52,7 @@ namespace PaRuX.Views
         private CheckBox _desktopBox = null!, _jumpBox = null!;
         private Button _shortcutsApply = null!, _shortcutsRemove = null!;
         private IReadOnlyList<PlannedShortcut> _plannedShortcuts = Array.Empty<PlannedShortcut>();
-        private IReadOnlyList<string> _plannedRemovals = Array.Empty<string>();
+        private PlayniteShortcutRemovalPlan? _plannedRemovals;
 
         private PlayniteStatusDto? _status;
         private PlayniteInstallPlanDto? _plan;
@@ -827,6 +827,7 @@ namespace PaRuX.Views
 
         private Task PreviewShortcutsAsync()
         {
+            _plannedRemovals = null;
             string? exe = PlayniteLauncherShortcutService.ExecutableOrReason(out string? reason);
             if (exe is null)
             {
@@ -844,8 +845,8 @@ namespace PaRuX.Views
             }
             if (_jumpBox.IsChecked == true) lines.Add(T("Will add to the taskbar menu: ", "Verrà aggiunto al menu della barra: ") + string.Join(", ", TickedActions().Select(NameOf)));
             _plannedRemovals = PlayniteLauncherShortcutService.PlanRemoval(PlayniteLauncherShortcutService.DesktopFolder, exe);
-            lines.Add(_plannedRemovals.Count == 0 ? T("PaRuX found no launcher shortcuts of its own on your desktop.", "PaRuX non ha trovato suoi collegamenti del launcher sul desktop.")
-                : T("PaRuX launcher shortcuts found on the desktop (removal touches only these): ", "Collegamenti del launcher di PaRuX sul desktop (la rimozione tocca solo questi): ") + string.Join(", ", _plannedRemovals.Select(System.IO.Path.GetFileName)));
+            lines.Add(_plannedRemovals is not { Entries.Count: > 0 } removals ? T("PaRuX found no launcher shortcuts of its own on your desktop.", "PaRuX non ha trovato suoi collegamenti del launcher sul desktop.")
+                : T("PaRuX launcher shortcuts found on the desktop (removal touches only these): ", "Collegamenti del launcher di PaRuX sul desktop (la rimozione tocca solo questi): ") + string.Join(", ", removals.Entries.Select(e => System.IO.Path.GetFileName(e.Path))));
             _shortcutPreview.Text = string.Join(Environment.NewLine, lines);
             _shortcutsApply.IsEnabled = _plannedShortcuts.Any(p => p.State == PlannedShortcutState.Create) || (_jumpBox.IsChecked == true && TickedActions().Any());
             _shortcutsRemove.IsEnabled = true;
@@ -877,10 +878,14 @@ namespace PaRuX.Views
         {
             string? exe = PlayniteLauncherShortcutService.ExecutableOrReason(out _);
             var done = new List<string>();
-            if (exe is not null && _plannedRemovals.Count > 0)
+            if (exe is not null && _plannedRemovals is { Entries.Count: > 0 } plan)
             {
-                var results = PlayniteLauncherShortcutService.Remove(_plannedRemovals);
+                _plannedRemovals = null;
+                var results = PlayniteLauncherShortcutService.Remove(plan, PlayniteLauncherShortcutService.DesktopFolder, exe);
                 done.Add(T("Removed ", "Rimossi ") + results.Count(r => r.Ok) + T(" shortcut(s).", " collegamento/i."));
+                int skipped = results.Count(r => !r.Ok);
+                if (skipped > 0)
+                    done.Add(skipped + T(" shortcut(s) could not be removed from this review.", " collegamento/i non rimossi con questa verifica."));
             }
             string? jump = PlayniteJumpList.TryRemove();
             done.Add(jump ?? T("Taskbar menu cleared.", "Menu della barra svuotato."));

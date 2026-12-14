@@ -301,4 +301,53 @@ public sealed class PlayniteLauncherSurfaceTests
         Assert.Equal(new[] { Path.Combine(Folder, "a.lnk"), Path.Combine(Folder, "f.lnk") }, toRemove);
         Assert.Empty(PlayniteLauncherShortcuts.PlanRemove("", Exe, _ => files.Keys, p => files[p]));
     }
+    [Theory]
+    [InlineData("unchanged", true, 1)]
+    [InlineData("changed-target", false, 1)]
+    [InlineData("changed-hash", false, 1)]
+    [InlineData("changed-details", false, 1)]
+    [InlineData("deleted", false, 1)]
+    [InlineData("desktop-moved", false, 0)]
+    [InlineData("different-installation", false, 0)]
+    public void Removal_reobserves_only_the_same_reviewed_desktop_shortcut(
+        string scenario, bool allowed, int reads)
+    {
+        string folder = Path.Combine(Path.GetTempPath(), "fixture-desktop");
+        string exe = Path.Combine(Path.GetTempPath(), "fixture-app", "PaRuX.exe");
+        string path = Path.Combine(folder, "launcher.lnk");
+        var observed = new PlayniteShortcutObservation(Target(exe, "--streaming"), new string('A', 64));
+        var plan = PlayniteLauncherShortcuts.ReviewRemoval(folder, exe, _ => [path], _ => observed)!;
+        var entry = Assert.Single(plan.Entries);
+        int actualReads = 0;
+        var now = scenario switch
+        {
+            "changed-target" => observed with { Target = observed.Target with { TargetPath = exe + ".other" } },
+            "changed-details" => observed with { Target = observed.Target with { Description = "new description" } },
+            "changed-hash" => observed with { Sha256 = new string('B', 64) },
+            "deleted" => null,
+            _ => observed
+        };
+        bool matches = PlayniteLauncherShortcuts.MatchesReviewedRemoval(plan, entry,
+            scenario == "desktop-moved" ? folder + "-other" : folder,
+            scenario == "different-installation" ? exe + ".other" : exe,
+            current => { Assert.Equal(path, current); actualReads++; return now; });
+        Assert.Equal(allowed, matches);
+        Assert.Equal(reads, actualReads);
+    }
+
+    [Fact]
+    public void Removal_review_never_observes_an_unrelated_path_or_resurrects_duplicate_aliases()
+    {
+        string folder = Path.Combine(Path.GetTempPath(), "fixture-desktop");
+        string exe = Path.Combine(Path.GetTempPath(), "fixture-app", "PaRuX.exe");
+        string child = Path.Combine(folder, "launcher.lnk");
+        int reads = 0;
+        var plan = PlayniteLauncherShortcuts.ReviewRemoval(folder, exe,
+            _ => [Path.Combine(folder + "-other", "launcher.lnk"), Path.Combine(folder, "nested", "launcher.lnk"),
+                Path.Combine(folder, "launcher.txt"), "relative.lnk", child, child.ToUpperInvariant(), child],
+            path => { Assert.Equal(child, path); reads++; return new(Target(exe, "--streaming"), new string('A', 64)); });
+        Assert.NotNull(plan);
+        Assert.Equal(child, Assert.Single(plan.Entries).Path);
+        Assert.Equal(1, reads);
+    }
 }

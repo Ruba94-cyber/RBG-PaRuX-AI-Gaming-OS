@@ -269,6 +269,11 @@ public enum PlannedShortcutState
 /// <summary>One shortcut that PaRuX proposes. Nothing is written until the owner confirms the list.</summary>
 public sealed record PlannedShortcut(PlayniteLauncherAction Action, string Path, string Arguments, string Description, PlannedShortcutState State);
 
+public sealed record PlayniteShortcutObservation(ShortcutTarget Target, string Sha256);
+public sealed record ReviewedPlayniteShortcut(string Path, PlayniteShortcutObservation Observation);
+public sealed record PlayniteShortcutRemovalPlan(string DesktopFolder, string Executable,
+    IReadOnlyList<ReviewedPlayniteShortcut> Entries);
+
 /// <summary>
 /// Plans the optional desktop shortcuts (and Jump List tasks) for the launcher actions. The plan only reads: the file-system and
 /// shortcut access are injected, so tests never touch the real desktop. A file that exists and is not the identical PaRuX shortcut is
@@ -339,6 +344,58 @@ public static class PlayniteLauncherShortcuts
             if (AllActions.Any(a => IsOurs(target, executablePath, PlayniteLauncherArguments.ArgumentsFor(a)))) result.Add(path);
         }
         return result;
+    }
+
+    public static PlayniteShortcutRemovalPlan? ReviewRemoval(string folder, string executable,
+        Func<string, IEnumerable<string>> list, Func<string, PlayniteShortcutObservation?> observe)
+    {
+        if (FullPath(folder) is not { } desktop || FullPath(executable) is not { } exe) return null;
+        var entries = new List<ReviewedPlayniteShortcut>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string candidate in list(desktop))
+        {
+            if (DirectShortcut(desktop, candidate) is not { } path || !seen.Add(path)) continue;
+            if (observe(path) is { } observation && IsLauncherShortcut(observation, exe))
+                entries.Add(new(path, observation));
+        }
+        return new(desktop, exe, entries.AsReadOnly());
+    }
+
+    /// <summary>Revalidates one reviewed path and its ordinary shell-link observation before deletion.
+    /// This point-in-time comparison is not an atomic filesystem delete by identity.</summary>
+    public static bool MatchesReviewedRemoval(PlayniteShortcutRemovalPlan plan, ReviewedPlayniteShortcut entry,
+        string currentFolder, string currentExecutable, Func<string, PlayniteShortcutObservation?> observe)
+    {
+        var comparer = StringComparer.OrdinalIgnoreCase;
+        return comparer.Equals(plan.DesktopFolder, FullPath(currentFolder))
+            && comparer.Equals(plan.Executable, FullPath(currentExecutable))
+            && comparer.Equals(entry.Path, DirectShortcut(plan.DesktopFolder, entry.Path))
+            && IsLauncherShortcut(entry.Observation, plan.Executable)
+            && observe(entry.Path) == entry.Observation;
+    }
+
+    private static bool IsLauncherShortcut(PlayniteShortcutObservation observation, string executable) =>
+        observation.Sha256 is { Length: 64 } digest && digest.All(Uri.IsHexDigit)
+        && AllActions.Any(a => IsOurs(observation.Target, executable, PlayniteLauncherArguments.ArgumentsFor(a)));
+
+    private static string? DirectShortcut(string folder, string candidate)
+    {
+        if (FullPath(candidate) is not { } fullPath
+            || !string.Equals(Path.GetExtension(fullPath), ".lnk", StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(Path.GetDirectoryName(fullPath), folder, StringComparison.OrdinalIgnoreCase)) return null;
+        return fullPath;
+    }
+
+    private static string? FullPath(string candidate)
+    {
+        try
+        {
+            return Path.IsPathFullyQualified(candidate) ? Path.TrimEndingDirectorySeparator(Path.GetFullPath(candidate)) : null;
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException or NotSupportedException)
+        {
+            return null;
+        }
     }
 
     private static bool IsOurs(ShortcutTarget target, string executablePath, string arguments) =>

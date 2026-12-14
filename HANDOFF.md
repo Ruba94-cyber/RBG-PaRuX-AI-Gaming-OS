@@ -1,3 +1,8 @@
+## 2026-12-14 - Recheck the reviewed Playnite shortcut before removal
+
+- Optional Console shortcut removal now uses the exact desktop, executable, direct ordinary shell-link path, decoded target and bounded byte digest reviewed in Preview. It skips changed, missing and unsupported rows and reports skips separately. The explicit action and taskbar policy are unchanged. The final path delete is not atomic by file identity.
+- Actual service and extracted view with inert shell, desktop and delete ports plus temporary file bytes: 10 passed versus two of 10 before the change, plus eight linked contract checks. Native Windows shell links and real deletion were not exercised.
+
 ## 2026-12-14 - Protect unsaved text across the existing comic editor fields
 
 - BIC-13: the normal Chat story editor explicitly saves one field. It names unsaved scratch text in another field and will not close on a single-field save that would otherwise discard that text silently. Switching fields preserves scratch; Reset applies only to the selected field. The exact reviewed input is rechecked at the existing checkpoint. No changes to the story layout, panels, images or reference are made.
