@@ -363,18 +363,39 @@ public static class DocumentChatPlanner
                 selected.Add(candidate);
         }
 
+        // Citation text is not a file identity: two indexed files can share a filename and position.
+        // Assign local labels only for the excerpts actually shown; never disclose the storage identity.
+        var shown = selected.Select(row => row.Hit).Distinct().ToList();
+        var labels = new Dictionary<KnowledgeHit, string>();
+        var reserved = shown.Select(EvidenceCitation).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var group in shown.GroupBy(EvidenceCitation, StringComparer.OrdinalIgnoreCase))
+        {
+            var copies = group.GroupBy(hit => (hit.IndexedFileId, hit.IndexedFileHash, hit.FilePath, hit.IsPreviousIndexedVersion)).ToList();
+            int number = 0;
+            foreach (var copy in copies)
+            {
+                string label = group.Key;
+                if (copies.Count > 1)
+                {
+                    // A literal position/heading can already end in this suffix.
+                    do label = $"{group.Key} (indexed copy {++number})";
+                    while (!reserved.Add(label));
+                }
+                foreach (KnowledgeHit hit in copy)
+                    labels.Add(hit, label);
+            }
+        }
         var sb = new StringBuilder("Found in the selected indexed excerpts (no language model or live file check was used):\n");
         foreach (var row in selected)
         {
             string snippet = row.Hit.Text[row.Start..row.End].Trim().Replace('\r', ' ').Replace('\n', ' ');
-            sb.Append("\n- [").Append(EvidenceCitation(row.Hit)).Append("] ");
+            sb.Append("\n- [").Append(labels[row.Hit]).Append("] ");
             if (row.PrefixClipped) sb.Append('…');
             sb.Append(snippet);
             if (row.SuffixClipped) sb.Append('…');
         }
-        var shown = selected.Select(row => row.Hit).Distinct().ToList();
         return new(DocumentChatKind.Deterministic, sb.ToString(),
-            shown.Select(EvidenceCitation).Distinct(StringComparer.OrdinalIgnoreCase).ToList(), shown);
+            shown.Select(hit => labels[hit]).Distinct(StringComparer.OrdinalIgnoreCase).ToList(), shown);
     }
 
     /// <summary>Searches the chosen sources (all enabled sources when none are chosen) and plans the answer.</summary>
