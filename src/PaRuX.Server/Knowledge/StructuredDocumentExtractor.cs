@@ -374,7 +374,9 @@ internal sealed class PresentationExtractor : IDocumentExtractor
 internal sealed class OpenXmlSpreadsheetExtractor : IDocumentExtractor
 {
     internal const string PriorName = "xlsx";
-    internal const string CurrentName = "xlsx-visible-sheets-v1";
+    internal const string SheetVisibilityOnlyName = "xlsx-visible-sheets-v1";
+    internal const string CurrentName = "xlsx-anchored-cells-v2";
+    private const int MaxWorksheetColumn = 16_384, MaxWorksheetRow = 1_048_576;
     public string Name => CurrentName;
     public bool CanHandle(string path) => Path.GetExtension(path).ToLowerInvariant() is ".xlsx" or ".xlsm";
 
@@ -383,7 +385,7 @@ internal sealed class OpenXmlSpreadsheetExtractor : IDocumentExtractor
         var segments = new List<DocumentSegment>();
         long total = 0, offset = 0;
         int rowsSeen = 0;
-        bool truncated = false;
+        bool truncated = false, omittedCoordinates = false;
         using SpreadsheetDocument document = SpreadsheetDocument.Open(path, false);
         WorkbookPart workbook = document.WorkbookPart ?? throw new InvalidDataException("No workbook part.");
         Workbook workbookRoot = workbook.Workbook ?? throw new InvalidDataException("No workbook root.");
@@ -400,7 +402,10 @@ internal sealed class OpenXmlSpreadsheetExtractor : IDocumentExtractor
             if (workbook.GetPartById(sheet.Id!) is not WorksheetPart part) continue;
             string sheetName = sheet.Name?.Value ?? "Sheet";
             var block = new List<string>();
-            int firstRow = 0, lastRow = 0, maxCol = 1;
+            int firstSegment = segments.Count, observedRow = 0;
+            long sheetStart = total, sheetOffset = offset;
+            bool conflictingRows = false;
+            int firstRow = 0, lastRow = 0, minCol = MaxWorksheetColumn, maxCol = 1;
             Dictionary<int, string>? header = null;
             bool headerChecked = false;
 
@@ -409,9 +414,10 @@ internal sealed class OpenXmlSpreadsheetExtractor : IDocumentExtractor
                 if (block.Count == 0) return;
                 string text = string.Join("\n", block);
                 segments.Add(new DocumentSegment(text, new DocumentPosition(Sheet: sheetName,
-                    CellRange: "A" + firstRow + ":" + StructuredDocumentExtractor.ColumnName(maxCol) + lastRow, CharOffset: offset)));
+                    CellRange: StructuredDocumentExtractor.ColumnName(minCol) + firstRow + ":"
+                        + StructuredDocumentExtractor.ColumnName(maxCol) + lastRow, CharOffset: offset)));
                 offset += text.Length + 1;
-                block.Clear(); maxCol = 1;
+                block.Clear(); minCol = MaxWorksheetColumn; maxCol = 1;
             }
 
             using OpenXmlReader reader = OpenXmlReader.Create(part);
@@ -425,16 +431,26 @@ internal sealed class OpenXmlSpreadsheetExtractor : IDocumentExtractor
                 if (rowsSeen >= limits.MaxSpreadsheetRows || remaining <= 0) { truncated = true; break; }
                 rowsSeen++;
                 var row = (Row)reader.LoadCurrentElement()!;
+                var located = LocateCells(row, ct, out int rowNumber, ref omittedCoordinates);
+                if (rowNumber > 0)
+                {
+                    if (rowNumber <= observedRow)
+                    {
+                        omittedCoordinates = conflictingRows = true;
+                        break;
+                    }
+                    observedRow = rowNumber;
+                }
                 var cells = new List<(int Col, string Value)>();
                 long literalCharacters = 0;
-                foreach (Cell cell in row.Elements<Cell>())
+                foreach (var (cell, column, _) in located)
                 {
                     ct.ThrowIfCancellationRequested();
                     string value = CellText(cell, shared);
                     if (value.Length == 0) continue;
                     literalCharacters += value.Length;
                     if (literalCharacters > remaining) { truncated = true; break; }
-                    cells.Add((ColumnIndex(cell.CellReference?.Value), value));
+                    cells.Add((column, value));
                 }
                 if (truncated) break;
                 if (cells.Count == 0) continue;
@@ -453,19 +469,31 @@ internal sealed class OpenXmlSpreadsheetExtractor : IDocumentExtractor
                     foreach (var cell in cells) header[cell.Col] = cell.Value;
                 }
                 headerChecked = true;
-                int rowNumber = (int)(row.RowIndex?.Value ?? (uint)(lastRow + 1));
-                if (block.Count == 0) firstRow = rowNumber;
-                lastRow = rowNumber;
+                if (block.Count == 0) firstRow = lastRow = rowNumber;
+                firstRow = Math.Min(firstRow, rowNumber);
+                lastRow = Math.Max(lastRow, rowNumber);
+                minCol = Math.Min(minCol, cells.Min(c => c.Col));
                 maxCol = Math.Max(maxCol, cells.Max(c => c.Col));
                 block.Add(line);
                 total += line.Length + (total == 0 ? 0 : 1);
                 if (block.Count >= limits.SpreadsheetRowsPerSegment) Flush();
             }
-            Flush();
+            if (conflictingRows)
+            {
+                // A duplicated or backtracking entry can contradict a range
+                // already gathered in this sheet. Never publish that range.
+                segments.RemoveRange(firstSegment, segments.Count - firstSegment);
+                total = sheetStart;
+                offset = sheetOffset;
+            }
+            else Flush();
             if (truncated) break;
         }
-        return new ExtractedDocument(path, segments.Count == 0 ? DocumentTier.MetadataOnly : DocumentTier.Structured, segments,
-            truncated, truncated ? "Workbook extraction reached a configured row or text limit." : null, Name);
+        string? note = truncated ? "Workbook extraction reached a configured row or text limit." : null;
+        if (omittedCoordinates)
+            note = (note is null ? "" : note + " ") + "Workbook omitted ambiguous cell coordinates.";
+        return new ExtractedDocument(path, segments.Count == 0 ? DocumentTier.MetadataOnly : DocumentTier.Structured,
+            segments, truncated, note, Name);
     }
 
     private static bool TryRenderRow(List<(int Col, string Value)> cells, IReadOnlyDictionary<int, string>? header,
@@ -512,12 +540,109 @@ internal sealed class OpenXmlSpreadsheetExtractor : IDocumentExtractor
         return cell.CellValue?.Text?.Trim() ?? string.Empty;
     }
 
-    private static int ColumnIndex(string? reference)
+    private static List<(Cell Cell, int Column, bool Implicit)> LocateCells(Row row, CancellationToken ct, out int rowNumber,
+        ref bool omitted)
     {
-        if (string.IsNullOrEmpty(reference)) return 1;
-        int column = 0;
-        foreach (char c in reference) { if (!char.IsLetter(c)) break; column = column * 26 + (char.ToUpperInvariant(c) - 'A' + 1); }
-        return Math.Max(1, column);
+        rowNumber = 0;
+        if (row.RowIndex is { } declared &&
+            (!int.TryParse(declared.InnerText, System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out rowNumber)
+             || rowNumber is < 1 or > MaxWorksheetRow))
+        {
+            omitted = true;
+            rowNumber = 0;
+            return [];
+        }
+
+        bool anchored = row.RowIndex is not null;
+        bool implicitAllowed = anchored;
+        int cursor = 0;
+        var cells = new List<(Cell Cell, int Column, bool Implicit)>();
+        HashSet<int>? observed = null, duplicate = null;
+        int visited = 0;
+        foreach (Cell cell in row.Elements<Cell>())
+        {
+            ct.ThrowIfCancellationRequested();
+            if (++visited > MaxWorksheetColumn)
+            {
+                omitted = true;
+                if (!anchored) rowNumber = 0;
+                return [];
+            }
+            if (cell.CellReference is null)
+            {
+                if (++cursor > MaxWorksheetColumn) implicitAllowed = false;
+                cells.Add((cell, cursor, true));
+                continue;
+            }
+            if (!TryParseCellReference(cell.CellReference.Value ?? "", out int column, out int explicitRow))
+            {
+                implicitAllowed = false;
+                omitted = true;
+                continue;
+            }
+            if (rowNumber == 0) rowNumber = explicitRow;
+            if (explicitRow != rowNumber)
+            {
+                omitted = true;
+                if (!anchored)
+                {
+                    rowNumber = 0;
+                    return []; // Conflicting row evidence without an explicit row anchor.
+                }
+                implicitAllowed = false;
+                continue;
+            }
+            if (column <= cursor)
+            {
+                implicitAllowed = false;
+                // A normal ascending row does not need a second address index.
+                if (observed is null)
+                {
+                    observed = new HashSet<int>();
+                    foreach (var earlier in cells)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        if (!earlier.Implicit) observed.Add(earlier.Column);
+                    }
+                }
+            }
+            cursor = column;
+            if (observed?.Add(column) == false)
+            {
+                (duplicate ??= new()).Add(column);
+                omitted = true;
+            }
+            cells.Add((cell, column, false));
+        }
+
+        if (!implicitAllowed || duplicate is not null)
+            omitted |= cells.RemoveAll(cell =>
+            {
+                ct.ThrowIfCancellationRequested();
+                return (cell.Implicit && !implicitAllowed) || duplicate?.Contains(cell.Column) == true;
+            }) != 0;
+        return cells;
+    }
+
+    private static bool TryParseCellReference(string reference, out int column, out int row)
+    {
+        column = row = 0;
+        if (reference.Length is < 2 or > 10) return false;
+        int split = 0;
+        while (split < reference.Length && reference[split] is >= 'A' and <= 'Z')
+        {
+            if (split == 3) return false;
+            column = column * 26 + reference[split++] - 'A' + 1;
+        }
+        if (split == 0 || column > MaxWorksheetColumn || split == reference.Length || reference[split] == '0')
+            return false;
+        foreach (char digit in reference.AsSpan(split))
+        {
+            if (digit is < '0' or > '9') return false;
+            row = row * 10 + digit - '0';
+        }
+        return row is > 0 and <= MaxWorksheetRow;
     }
 }
 

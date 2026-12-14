@@ -40,7 +40,7 @@ public sealed class ArchiveWorkbookCellCoordinatesTests : IDisposable
     }
 
     [Fact]
-    public void Direct_workbooks_include_hidden_sheets_but_the_archived_reader_only_reads_visible_sheets()
+    public void Direct_and_archived_workbook_readers_only_index_visible_sheets()
     {
         byte[] book = Workbook(
             (SheetXml.SheetStateValues.Visible, [Row(1, Inline("A1", "Visible pencil fixture"))]),
@@ -54,8 +54,8 @@ public sealed class ArchiveWorkbookCellCoordinatesTests : IDisposable
         foreach (string text in new[] { structured, classic })
         {
             Assert.Contains("Visible pencil fixture", text, StringComparison.Ordinal);
-            Assert.Contains("Hidden ruler fixture", text, StringComparison.Ordinal);
-            Assert.Contains("Very hidden eraser fixture", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("Hidden ruler fixture", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("Very hidden eraser fixture", text, StringComparison.Ordinal);
         }
 
         string archivePath = Path.Combine(_root, "stationery.zip");
@@ -64,6 +64,65 @@ public sealed class ArchiveWorkbookCellCoordinatesTests : IDisposable
         Assert.Contains("Visible pencil fixture", archived, StringComparison.Ordinal);
         Assert.DoesNotContain("Hidden ruler fixture", archived, StringComparison.Ordinal);
         Assert.DoesNotContain("Very hidden eraser fixture", archived, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Standalone_sparse_rows_keep_literal_coordinates_and_omit_unanchored_cells()
+    {
+        byte[] book = Workbook((SheetXml.SheetStateValues.Visible,
+        [
+            Row(7, Inline("A7", "11"), new SheetXml.Cell(), Inline(null, "33"),
+                Inline("F7", "66"), Inline(null, "77")),
+            Row(9, new SheetXml.Cell()),
+            new SheetXml.Row(Inline(null, "unanchored prefix"), Inline("B12", "122"), Inline("C12", "123"))
+        ]));
+
+        var document = ReadStandalone(book);
+        Assert.Equal(new[] { "A7:G7", "B12:C12" }, document.Segments.Select(segment => segment.Position.CellRange));
+        Assert.Equal("11\t33\t66\t77\n122\t123", document.FullText);
+        Assert.Contains("omitted ambiguous cell coordinates", document.Note, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Standalone_duplicate_blank_conflicting_and_invalid_references_do_not_claim_a_cell()
+    {
+        var duplicateBlank = new SheetXml.Cell { CellReference = "B7" };
+        byte[] book = Workbook((SheetXml.SheetStateValues.Visible,
+        [
+            Row(7, Inline("A8", "wrong row"), Inline("B7", "duplicate text"), duplicateBlank,
+                Inline(null, "unsafe inferred text"), Inline("C7", "91"), Inline("XFE7", "outside grid")),
+            new SheetXml.Row(Inline("A12", "inconsistent first row"), Inline("B11", "inconsistent second row"))
+        ]));
+
+        var document = ReadStandalone(book);
+        Assert.Equal("C7:C7", Assert.Single(document.Segments).Position.CellRange);
+        Assert.Equal("91", document.FullText);
+        Assert.Contains("omitted ambiguous cell coordinates", document.Note, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Standalone_backtracking_rows_retire_only_that_worksheet_and_its_earlier_citations()
+    {
+        byte[] book = Workbook(
+            (SheetXml.SheetStateValues.Visible, [Row(3, Inline("C3", "already flushed value")),
+                Row(4, Inline("D4", "second value")), Row(3, Inline("C3", "contradiction"))]),
+            (SheetXml.SheetStateValues.Visible, [Row(5, Inline("F5", "independent value"))]));
+
+        var document = ReadStandalone(book);
+        var segment = Assert.Single(document.Segments);
+        Assert.Equal("Fixture 2!F5:F5", segment.Position.Describe());
+        Assert.Equal(0, segment.Position.CharOffset);
+        Assert.Contains("independent value", segment.Text);
+        Assert.DoesNotContain("already flushed value", document.FullText);
+        Assert.Contains("omitted ambiguous cell coordinates", document.Note, StringComparison.Ordinal);
+    }
+
+    private ExtractedDocument ReadStandalone(byte[] book)
+    {
+        string path = Path.Combine(_root, "coordinates.xlsx");
+        File.WriteAllBytes(path, book);
+        return StructuredDocumentExtractor.Extract(path,
+            new ExtractionLimits(SpreadsheetRowsPerSegment: 1));
     }
 
     [Fact]

@@ -1,3 +1,8 @@
+## 2026-12-14 - Keep standalone workbook citations tied to exact cell coordinates
+
+- Structured standalone XLSX/XLSM extraction uses explicit row and cell anchors when preserving sparse coordinates. It omits conflicting or unanchored positions rather than making up citations. Older structured projections are not searched until a successful rescan. The source workbook, classic plain-text extraction and archive reader are unchanged.
+- Compiled actual OpenXML, ExcelDataReader, structured/classic SQLite, archive and Word fixtures: 24 passed versus 17 before the change. Native Office, Windows, real documents and TestHost remain NOT RUN.
+
 ## 2026-12-14 - Make small opposite STL height edits reversible
 
 - Deterministic millimetre-relative height edits now compare against the exact unscaled bed-shifted geometry, so tiny binary32 rounding cannot make an equal reversal appear to compress the original. A real reduction below the original still refuses, and the source receipt remains required. The positive and negative changes preserve the original recipe and exact STL bytes, including the drilled bore.

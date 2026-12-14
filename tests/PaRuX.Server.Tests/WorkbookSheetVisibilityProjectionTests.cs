@@ -25,7 +25,7 @@ public sealed class WorkbookSheetVisibilityProjectionTests : IDisposable
         {
             var result = StructuredDocumentExtractor.Extract(path);
             Assert.Equal(DocumentTier.Structured, result.Tier);
-            Assert.Equal(new[] { "Regular!A7:D7", "ExplicitVisible!A7:D7" },
+            Assert.Equal(new[] { "Regular!D7:D7", "ExplicitVisible!D7:D7" },
                 result.Segments.Select(row => row.Position.Describe()));
             text = result.FullText;
         }
@@ -38,8 +38,10 @@ public sealed class WorkbookSheetVisibilityProjectionTests : IDisposable
         Assert.DoesNotContain("VeryHiddenTab", text);
     }
 
-    [Fact]
-    public async Task Structured_workbook_cache_withholds_hidden_sheets_until_explicit_successful_rescan()
+    [Theory]
+    [InlineData("xlsx")]
+    [InlineData("xlsx-visible-sheets-v1")]
+    public async Task Structured_workbook_cache_withholds_old_sheet_or_coordinate_projections_until_rescan(string priorExtractor)
     {
         string sourceFolder = Directory.CreateDirectory(Path.Combine(_root, "source")).FullName;
         string path = Path.Combine(sourceFolder, "sample.XLSX");
@@ -59,10 +61,11 @@ public sealed class WorkbookSheetVisibilityProjectionTests : IDisposable
             command.CommandText = """
                 DROP VIEW kn_searchable_files;
                 CREATE VIEW kn_searchable_files AS SELECT * FROM kn_files;
-                UPDATE kn_files SET extractor='xlsx' WHERE id=$id;
+                UPDATE kn_files SET extractor=$extractor WHERE id=$id;
                 UPDATE kn_chunks SET text='hiddenworkbookword publicdelta' WHERE file_id=$id;
                 """;
             command.Parameters.AddWithValue("$id", oldId);
+            command.Parameters.AddWithValue("$extractor", priorExtractor);
             command.ExecuteNonQuery();
         }
 
@@ -77,7 +80,7 @@ public sealed class WorkbookSheetVisibilityProjectionTests : IDisposable
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
                 upgraded.IndexFolderAsync("fixture", sourceFolder, ct: cancelled.Token));
         }
-        Assert.Equal("xlsx", Select(db, "SELECT extractor FROM kn_files WHERE id=$id;", oldId));
+        Assert.Equal(priorExtractor, Select(db, "SELECT extractor FROM kn_files WHERE id=$id;", oldId));
         Assert.Contains("hiddenworkbookword", Assert.IsType<string>(Select(db, "SELECT text FROM kn_chunks WHERE file_id=$id;", oldId)));
 
         using (var constrained = new KnowledgeIndex(dbPath, new KnowledgeIndexOptions
@@ -85,16 +88,16 @@ public sealed class WorkbookSheetVisibilityProjectionTests : IDisposable
         {
             Assert.Equal(1, (await constrained.IndexFolderAsync("fixture", sourceFolder)).Failed);
             Assert.Empty(constrained.GetPassages(oldId));
-            Assert.Equal("xlsx", Select(db, "SELECT extractor FROM kn_files WHERE id=$id;", oldId));
+            Assert.Equal(priorExtractor, Select(db, "SELECT extractor FROM kn_files WHERE id=$id;", oldId));
         }
 
         Assert.Equal(1, (await upgraded.IndexFolderAsync("fixture", sourceFolder)).Indexed);
         var refreshed = Assert.Single(upgraded.FindFiles("sample.XLSX", ["fixture"]));
         Assert.Equal(path, refreshed.Path);
-        Assert.Equal("xlsx-visible-sheets-v1", Select(db, "SELECT extractor FROM kn_files WHERE id=$id;", refreshed.Id));
+        Assert.Equal("xlsx-anchored-cells-v2", Select(db, "SELECT extractor FROM kn_files WHERE id=$id;", refreshed.Id));
         Assert.Empty(upgraded.Search("hiddenworkbookword", KnowledgeSearchMode.Exact, sourceIds: ["fixture"]));
         Assert.Contains(upgraded.GetPassages(refreshed.Id),
-            p => p.Position.Describe() == "Regular!A7:D7" && p.Text.Contains("publicdelta", StringComparison.Ordinal));
+            p => p.Position.Describe() == "Regular!D7:D7" && p.Text.Contains("publicdelta", StringComparison.Ordinal));
         Assert.Equal(source, File.ReadAllBytes(path));
     }
 
