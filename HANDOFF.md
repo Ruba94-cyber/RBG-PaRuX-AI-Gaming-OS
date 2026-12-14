@@ -1,3 +1,8 @@
+## 2026-12-14 - Prepare deterministic same-length churn for the 50k benchmark
+
+- BIC-10 benchmark only: the exact 500-file fixture records separate representable timestamps and unchanged lengths before measuring the incremental path. Metadata-equivalent rewrites on coarse volumes cannot silently lower the input cohort. No forced hashing, production change or no-op mutation.
+- Actual benchmark and helper sources compiled against local metadata. Four standalone real temporary-file/source checks passed; the previous benchmark fails the new source prerequisite. The full 50,000-file index workload, SQLite timing and native Windows remain NOT RUN.
+
 ## 2026-12-14 - Require exact terminal frame evidence for story clips
 
 - BIC-13: the existing owned storyboard clip/montage assembly reads one bounded frame count from the final progress block. Intermediate, malformed, contradictory or post-terminal evidence cannot certify visual duration. Narration uses its existing time metric. No renderer, storage authority or export capability was enabled.

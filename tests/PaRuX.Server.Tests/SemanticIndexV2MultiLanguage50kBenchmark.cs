@@ -58,12 +58,15 @@ public sealed class SemanticIndexV2MultiLanguage50kBenchmark
         try
         {
             var planted = new Dictionary<string, string>(StringComparer.Ordinal); // symbol -> relative file
+            int edits = FileCount / 100; // 1% churn: edits, plus a few adds/removes
             Stopwatch generation = Stopwatch.StartNew();
             for (int index = 0; index < FileCount; index++)
             {
                 string? symbol = PlantedSymbolFor(index);
                 string relative = RelativePath(index, extensions);
                 WriteFile(repoDir, relative, index, version: 1, symbol, normalizedPythonPlant: usePython);
+                if (SemanticIndexBenchmarkChurn.Includes(index, edits))
+                    SemanticIndexBenchmarkChurn.RecordInitialEpoch(Path.Combine(repoDir, relative));
                 if (symbol != null) planted[symbol] = relative.Replace('\\', '/');
             }
             generation.Stop();
@@ -100,10 +103,14 @@ public sealed class SemanticIndexV2MultiLanguage50kBenchmark
             Assert.True(initial.FullRebuild);
             Assert.Equal(FileCount, initial.IndexedFiles);
 
-            int edits = FileCount / 100; // 1% churn: edits, plus a few adds/removes
-            for (int index = 1; index <= edits; index++)
-                WriteFile(repoDir, RelativePath(index * 7, extensions), index * 7, version: 2,
-                    PlantedSymbolFor(index * 7), normalizedPythonPlant: usePython);
+            for (int edit = 1; edit <= edits; edit++)
+            {
+                int index = SemanticIndexBenchmarkChurn.CorpusIndex(edit);
+                string relative = RelativePath(index, extensions);
+                SemanticIndexBenchmarkChurn.RewritePreservingLength(Path.Combine(repoDir, relative),
+                    () => WriteFile(repoDir, relative, index, version: 2,
+                        PlantedSymbolFor(index), normalizedPythonPlant: usePython));
+            }
             for (int index = 0; index < 50; index++)
                 File.Delete(Path.Combine(repoDir, RelativePath(FileCount - 1 - index * 3, extensions)));
             for (int index = 0; index < 50; index++)
