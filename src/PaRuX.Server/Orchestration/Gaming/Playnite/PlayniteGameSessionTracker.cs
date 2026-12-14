@@ -70,6 +70,7 @@ internal sealed class PlayniteGameSessionTracker
     private readonly Dictionary<int, DateTime> _agedWindowless = new();
     private ((int Pid, DateTime StartUtc) Identity, TimeSpan Since)? _startCandidate;
     private TimeSpan? _endingSince;
+    private TimeSpan? _lastObservation;
     private bool _active;
 
     public PlayniteGameSessionTracker(int selfPid, TimeSpan? startDebounce = null, TimeSpan? endGrace = null)
@@ -91,6 +92,16 @@ internal sealed class PlayniteGameSessionTracker
     public PlayniteTrackerResult Sample(IReadOnlyList<ProcEntry> table, DateTime nowUtc, TimeSpan observationTime, Func<int, ProcDetail?> identify,
         string? installFolder = null, (int Pid, DateTime StartUtc)? ownedPlaynite = null)
     {
+        // The watcher normally samples candidate/active sessions every second.
+        // Tolerate a delayed poll within one configured
+        // transition window plus a tick, but never credit a stall or suspend
+        // across a complete window as continuous entry/exit evidence.
+        TimeSpan pendingWindow = _active ? _endGrace : _startDebounce;
+        if (_lastObservation is { } prior &&
+            (observationTime < prior || observationTime - prior - PlayniteWatchCadence.Fast > pendingWindow))
+            InterruptObservation();
+        _lastObservation = observationTime;
+
         var byPid = new Dictionary<int, ProcEntry>();
         foreach (ProcEntry e in table) byPid[e.Pid] = e;
 
@@ -286,6 +297,7 @@ internal sealed class PlayniteGameSessionTracker
     /// <summary>Keep the last known session; an observation gap cannot complete either debounce.</summary>
     internal void InterruptObservation()
     {
+        _lastObservation = null;
         _startCandidate = null;
         _endingSince = null;
     }
@@ -294,6 +306,6 @@ internal sealed class PlayniteGameSessionTracker
     public void Reset()
     {
         _tracked.Clear(); _agedWindowless.Clear();
-        _startCandidate = null; _endingSince = null; _active = false;
+        InterruptObservation(); _active = false;
     }
 }

@@ -81,6 +81,71 @@ public sealed class PlayniteGameSessionTrackerTests
     }
 
     [Fact]
+    public void A_long_pause_with_the_same_game_generation_requires_a_fresh_start_debounce()
+    {
+        var world = WithPlaynite().Add(200, 100, "game.exe", 10);
+        var tracker = Tracker();
+        Assert.Equal(PlayniteTrackerEvent.None, At(tracker, world, 10).Event);
+        Assert.Equal(PlayniteTrackerEvent.None, At(tracker, world, 11).Event);
+
+        Assert.Equal(PlayniteTrackerEvent.None, At(tracker, world, 121).Event);
+        Assert.False(tracker.GameActive);
+        Assert.Equal((PlayniteTrackerEvent.Start, 125d), Run(tracker, world, 122, 125));
+    }
+
+    [Fact]
+    public void A_long_pause_does_not_restore_AI_until_absence_has_been_freshly_observed()
+    {
+        var world = WithPlaynite().Add(200, 100, "game.exe", 10);
+        var tracker = Tracker();
+        Assert.Equal((PlayniteTrackerEvent.Start, 14d), Run(tracker, world, 10, 14));
+        world.Remove(200);
+        Assert.Equal(PlayniteTrackerEvent.None, At(tracker, world, 15).Event);
+
+        Assert.Equal(PlayniteTrackerEvent.None, At(tracker, world, 121).Event);
+        Assert.True(tracker.GameActive);
+        Assert.Equal((PlayniteTrackerEvent.End, 129d), Run(tracker, world, 122, 129));
+    }
+
+    [Fact]
+    public void A_gap_does_not_clear_an_active_exact_owned_controller_candidate()
+    {
+        string folder = Path.Combine(Path.GetTempPath(), "fixture-installed-playnite");
+        var world = new FakeProcessWorld()
+            .Add(100, 1, "Playnite.FullscreenApp.exe", -60, path: Path.Combine(folder, "Playnite.FullscreenApp.exe"))
+            .Add(200, 100, "game.exe", 10, path: Path.Combine(folder, "game.exe"));
+        var tracker = Tracker();
+        var owner = (100, FakeProcessWorld.T0.AddSeconds(-60));
+        PlayniteTrackerResult Sample(double elapsed) => tracker.Sample(world.CapturePresent(),
+            FakeProcessWorld.T0.AddSeconds(elapsed), TimeSpan.FromSeconds(elapsed), world.Identify, folder, owner);
+
+        Assert.Equal(PlayniteTrackerEvent.None, Sample(10).Event);
+        var started = Sample(14);
+        Assert.Equal(PlayniteTrackerEvent.Start, started.Event);
+        Assert.Equal(owner, started.ControllerCandidate?.OwnedRoot);
+
+        var afterGap = Sample(121);
+        Assert.Equal(PlayniteTrackerEvent.None, afterGap.Event);
+        Assert.True(afterGap.GameActive);
+        Assert.Equal(started.ControllerCandidate, afterGap.ControllerCandidate);
+    }
+
+    [Fact]
+    public void A_regressed_observation_clock_does_not_immediately_skip_a_fresh_debounce()
+    {
+        var world = WithPlaynite().Add(200, 100, "game.exe", 10);
+        var tracker = Tracker();
+        Assert.Equal(PlayniteTrackerEvent.None, At(tracker, world, 10).Event);
+        Assert.Equal(PlayniteTrackerEvent.None, At(tracker, world, 13).Event);
+        var reset = tracker.Sample(world.CapturePresent(), FakeProcessWorld.T0.AddSeconds(15),
+            TimeSpan.FromSeconds(7), world.Identify);
+        Assert.Equal(PlayniteTrackerEvent.None, reset.Event);
+        var resumed = tracker.Sample(world.CapturePresent(), FakeProcessWorld.T0.AddSeconds(16),
+            TimeSpan.FromSeconds(11), world.Identify);
+        Assert.Equal(PlayniteTrackerEvent.Start, resumed.Event);
+    }
+
+    [Fact]
     public void Rapid_start_and_stop_never_starts_a_session()
     {
         var w = WithPlaynite().Add(200, 100, "stub.exe", 10);

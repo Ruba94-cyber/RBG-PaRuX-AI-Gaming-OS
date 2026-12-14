@@ -1,3 +1,8 @@
+## 2026-12-14 - Do not count unobserved Playnite time toward Gaming transitions
+
+- Gaming: long gaps or regressed observation timestamps restart pending Playnite game entry or exit intervals. Existing cadence and settings are retained. The change does not discard an active game or controller candidate that the current intact observation independently confirms.
+- Exact compiled tracker, cadence and ownership predicates with local process snapshots: 50 passed versus 47 of 50 on the baseline. No real process, suspension/resume, Playnite, GPU or Windows was exercised.
+
 ## 2026-12-14 - Show added or removed workflow step values in saved comparisons
 
 - PRX-AUTO: the explicit details view compares names, goals, roles and ordered input positions even when a step exists in only one saved version. Bilingual missing-step labels are distinct from empty/null values. Existing length, Unicode and review scope limits hold; no edit, save, run, permissions or clipboard changes.
