@@ -595,6 +595,8 @@ public static class CSharpDeclarationIndex
             AddQualifiedIndexers(ordinaryIndexers);
         if (result.Count < MaxDeclarations && constructors is not null)
             AddConstructorLocalLocations(constructors);
+        if (result.Count < MaxDeclarations && ordinaryProperties is not null)
+            AddPropertyLocalLocations(ordinaryProperties);
         cancellationToken.ThrowIfCancellationRequested();
         return result;
 
@@ -657,6 +659,64 @@ public static class CSharpDeclarationIndex
                 label = type.Label + suffix;
                 constructorCounts[name] = constructorCounts.GetValueOrDefault(name) + 1;
                 return true;
+            }
+        }
+
+        void AddPropertyLocalLocations(List<(TypeDeclarationSyntax Owner, SyntaxToken Member)> declarations)
+        {
+            const string prefix = "property local ";
+            var properties = new Dictionary<string, int>(StringComparer.Ordinal);
+            var bodies = new List<(PropertyDeclarationSyntax Property, string Name, string Label)>();
+            foreach (var (owner, member) in declarations)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!TryReadPrimaryOwner(owner, MaxSignatureCharacters, out var type)) return;
+                string name = prefix + type.Name + "." + member.ValueText;
+                properties[name] = properties.GetValueOrDefault(name) + 1;
+                if (member.Parent is PropertyDeclarationSyntax { AccessorList: not null } property)
+                    bodies.Add((property, name, prefix + type.Label + "." + member.Text));
+            }
+
+            var locations = new List<(SyntaxToken Identifier, string Name, string Label)>();
+            var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+            int candidates = 0;
+            foreach (var (property, name, label) in bodies)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (properties[name] != 1) continue;
+                var accessors = property.AccessorList!.Accessors;
+                if (accessors.Count(a => a.IsKind(SyntaxKind.GetAccessorDeclaration)) > 1
+                    || accessors.Count(a => a.IsKind(SyntaxKind.SetAccessorDeclaration) || a.IsKind(SyntaxKind.InitAccessorDeclaration)) > 1)
+                    continue;
+
+                foreach (AccessorDeclarationSyntax accessor in accessors)
+                {
+                    if (accessor.Keyword.IsMissing || accessor.Body is not { } body
+                        || accessor.Kind() is not (SyntaxKind.GetAccessorDeclaration or SyntaxKind.SetAccessorDeclaration
+                            or SyntaxKind.InitAccessorDeclaration)) continue;
+
+                    string scope = name + "." + accessor.Keyword.ValueText;
+                    foreach (SyntaxNode node in body.DescendantNodes(
+                        descendIntoChildren: child => child is not (AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax)))
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        if (node is not LocalFunctionStatementSyntax { Identifier.IsMissing: false } local) continue;
+                        if (++candidates > MaxDeclarations) return; // Truncated evidence cannot establish uniqueness.
+                        string candidate = scope + "." + local.Identifier.ValueText;
+                        if (candidate.Length > 256) continue;
+                        counts[candidate] = counts.GetValueOrDefault(candidate) + 1;
+                        string display = label + "." + accessor.Keyword.Text + "." + local.Identifier.Text;
+                        if (display.Length <= MaxSignatureCharacters)
+                            locations.Add((local.Identifier, candidate, display));
+                    }
+                }
+            }
+
+            foreach (var (identifier, name, label) in locations)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (result.Count == MaxDeclarations) break;
+                if (counts[name] == 1) Add(identifier, label, name);
             }
         }
 

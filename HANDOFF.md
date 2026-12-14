@@ -1,3 +1,9 @@
+## 2026-12-14 - Index exact C Sharp property accessor local symbols
+
+- BIC-10: the syntax-only C# projection appends direct named property accessor local functions at their physical identifier tokens. It separates get, set, and init and refuses duplicate properties, accessors or local spellings. Existing indexer/interface/nested-callable handling stays unchanged; epoch 28 retains prior IDs and links.
+- Compiled Roslyn and temporary production SQLite: 16 passed versus 13 before the change. A separate epoch 27-to-28 reopen verified unchanged-file repair, retained owner link and no-op next sync. No execution of indexed code, native LSP/WinUI or 50,000-file benchmark, network or TestHost.
+- Separate Linux .NET compile-only at exact `af77f16` succeeded with zero errors and 512 warnings; no test execution or native validation.
+
 ## 2026-12-14 - Retire stale storyboard narration in bounded Chat rendering
 
 - Default bounded Chat executes the existing exact narration-retirement check for saved storyboard changes even when duplicate or compacted message painting skips drawing a row. A replaced, detached or stale track no longer retains earlier playback; unchanged sibling/ordinary turns do not stop it. No storage, media or permission policy changes.
