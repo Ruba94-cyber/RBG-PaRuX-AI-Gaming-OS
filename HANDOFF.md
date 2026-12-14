@@ -1,3 +1,8 @@
+## 2026-12-14 - Publish release manifests without replacing verified artifacts
+
+- BIC-07: the optional verifier manifest now uses an exclusively created sibling stage and a final no-replace move. A destination already holding an asset, earlier manifest or directory is refused; final verifier PASS follows any requested successful manifest write. The release guide shows a new output file. Signature checks, native gates and release publication remain unchanged.
+- Actual PowerShell writer extracted via AST: fresh JSON, existing artifact/manifest/directory refusal and staging cleanup passed. The exact prior writer overwrote an inert existing artifact. The separate offline provenance regression also passed. No native verifier, installer, signing or release was exercised.
+
 ## 2026-12-14 - Navigate to unambiguous owner-qualified C# indexers
 
 - BIC-10: Saved Symbols adds ordinary C# indexer locations qualified by owner and parameter arity, at the physical this token. Same-file same-owner/same-arity ambiguity does not receive a guessed navigation target. Explicit interface and old bare entries are unchanged. The C#-only projection epoch appends without replacing existing IDs or owner links; this is not type or cross-file overload resolution.

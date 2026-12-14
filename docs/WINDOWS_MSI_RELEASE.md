@@ -433,8 +433,7 @@ Build the signed-envelope MSI from a clean, committed HEAD, build the Android AP
 .\scripts\publish-android-apk.ps1 -Tag v1.9.6 -LocalOnly     # no tag needed, no gh call
 .\scripts\generate-sbom.ps1 -Scope windows
 .\scripts\verify-release-assets.ps1 -Version 1.9.6 -SourceCommit <HEAD> -RequireAndroid `
-  -PublishDirectory .\artifacts\publish\win-x64 -ManifestOutput .\artifacts\installer
-elease-candidate-manifest.json
+  -PublishDirectory .\artifacts\publish\win-x64 -ManifestOutput .\artifacts\installer\release-candidate-manifest.json
 ```
 
 What binds the artifacts to the commit:
@@ -444,6 +443,6 @@ What binds the artifacts to the commit:
 - `-PublishDirectory` is an additional comparison: that tree must also equal `payloadFiles`, so a publish directory from another commit paired with a valid MSI fails.
 - The signed envelope authenticates the MSI bytes and commit; the SBOM hash (`-SbomPath`, or the default `artifacts\sbom` file) is recorded in the manifest when present.
 - With `-RequireAndroid` the APK's own `versionName` (read with `aapt2`) must equal the release version and match Gradle, and `versionCode` must exceed the previous release's (`-PreviousAndroidVersionCode`, `-PreviousManifest`, or Git history of the Gradle file).
-- `-ManifestOutput` is written only after every check passed and records version, commit, build mode, clean-tree fact, payload tree hash, Android versions and each asset's size and SHA-256.
+- Choose a new file for `-ManifestOutput`; the verifier never overwrites an asset or an earlier manifest. After the checks pass, the manifest records version, commit, build mode, clean-tree fact, payload tree hash, Android versions and each asset's size and SHA-256.
 
 Keep the previous version's MSI outside `artifacts\installer`, because `build-msi.ps1` clears that directory; it is the baseline for `test-msi.ps1 -PreviousMsi`.

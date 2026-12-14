@@ -116,6 +116,34 @@ function Get-CanonicalHash([string]$path) {
     return (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
 }
 
+function Write-ReleaseCandidateManifest([string]$Destination, $Manifest) {
+    $manifestPath = [IO.Path]::GetFullPath($Destination)
+    if (Test-Path -LiteralPath $manifestPath) {
+        throw 'Candidate manifest destination already exists; choose a new file.'
+    }
+    $parent = [IO.Path]::GetDirectoryName($manifestPath)
+    [IO.Directory]::CreateDirectory($parent) | Out-Null
+    $temporary = [IO.Path]::Combine($parent, '.parux-manifest-' + [Guid]::NewGuid().ToString('N') + '.tmp')
+    $created = $false
+    try {
+        $json = $Manifest | ConvertTo-Json -Depth 6
+        $bytes = [Text.UTF8Encoding]::new($false).GetBytes($json)
+        $stream = [IO.File]::Open($temporary, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+        $created = $true
+        try {
+            $stream.Write($bytes, 0, $bytes.Length)
+            $stream.Flush($true)
+        } finally { $stream.Dispose() }
+        # The same-directory no-replace move also refuses a file that appears
+        # after the early check, including a verified asset or existing receipt.
+        [IO.File]::Move($temporary, $manifestPath, $false)
+        $created = $false
+    } finally {
+        if ($created) { [IO.File]::Delete($temporary) }
+    }
+    return $manifestPath
+}
+
 function Assert-WindowsReleaseProvenanceFacts($Provenance, [string]$ExpectedVersion, [string]$ExpectedCommit) {
     if ($Provenance -isnot [pscustomobject]) { throw "Windows release provenance must be a JSON object." }
     $keys = @($Provenance.PSObject.Properties.Name)
@@ -624,8 +652,6 @@ if ($RequireAndroid) {
     Write-Host "[release verify] Android artifact not required by this invocation; signed Android publication remains a separate explicit gate."
 }
 
-Write-Host "[release verify] PASS - release assets are internally consistent for $Version @ $SourceCommit"
-
 if (-not [string]::IsNullOrWhiteSpace($ManifestOutput)) {
     $treeLines = ($expectedPayload.Keys | Sort-Object { $_ } -CaseSensitive | ForEach-Object { "$_`:$($expectedPayload[$_].sha256)" }) -join "`n"
     $payloadTreeHash = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($treeLines))).Replace('-', '').ToLowerInvariant()
@@ -643,8 +669,8 @@ if (-not [string]::IsNullOrWhiteSpace($ManifestOutput)) {
         embeddedCommitBinaries = $embeddedCommitReport
         assets = $manifestAssets
     }
-    $manifestPath = [IO.Path]::GetFullPath($ManifestOutput)
-    New-Item -ItemType Directory -Path (Split-Path -Parent $manifestPath) -Force | Out-Null
-    [IO.File]::WriteAllText($manifestPath, ($manifest | ConvertTo-Json -Depth 6), [Text.UTF8Encoding]::new($false))
+    $manifestPath = Write-ReleaseCandidateManifest -Destination $ManifestOutput -Manifest $manifest
     Write-Host "[release verify] candidate manifest written: $manifestPath"
 }
+
+Write-Host "[release verify] PASS - release assets are internally consistent for $Version @ $SourceCommit"
