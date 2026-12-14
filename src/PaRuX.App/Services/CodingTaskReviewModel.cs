@@ -25,6 +25,18 @@ namespace PaRuX.Services
                     : CodingReviewRefreshKind.ReviewOnly;
     }
 
+    // Two independently scrollable regions are required; expanded controls must
+    // not consume the entire preview when the host is narrow or short.
+    internal static class CodingFindingDiffViewport
+    {
+        internal const double MaximumHeight = 460;
+        internal const double ControlsWeight = 2;
+        internal const double SnapshotWeight = 3;
+
+        internal static double HeightFor(double rootHeight) =>
+            double.IsFinite(rootHeight) && rootHeight > 0 ? Math.Min(MaximumHeight, rootHeight * 0.65) : MaximumHeight;
+    }
+
     /// <summary>A bounded, read-only view over the findings already published for the task.</summary>
     internal sealed class CodingReviewFindingPages
     {

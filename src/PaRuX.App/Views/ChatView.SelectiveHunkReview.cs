@@ -585,16 +585,34 @@ namespace PaRuX.Views
             text.Children.Add(clearFilter);
             text.Children.Add(filterStatus);
             var diffBlocks = new StackPanel { Spacing = 8 };
+            var filterScroll = new ScrollViewer
+            {
+                Content = text,
+                HorizontalScrollMode = ScrollMode.Disabled,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                IsTabStop = true
+            };
+            AutomationProperties.SetAutomationId(filterScroll, "Chat_CodingTask_FindingDiffControlsScroll");
+            AutomationProperties.SetName(filterScroll, GameUi.T("Diff summary and filters", "Riepilogo e filtri del diff"));
             var diffScroll = new ScrollViewer
             {
                 Content = diffBlocks,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                IsTabStop = true
             };
-            var reviewedContent = new Grid { MaxHeight = 460, RowSpacing = 8 };
-            reviewedContent.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            reviewedContent.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-            reviewedContent.Children.Add(text);
+            AutomationProperties.SetAutomationId(diffScroll, "Chat_CodingTask_FindingDiffSnapshotScroll");
+            AutomationProperties.SetName(diffScroll, GameUi.T("Verified file diff snapshot", "Istantanea verificata del diff del file"));
+
+            // Give the scroll viewers finite, independent viewports. An Auto
+            // controls row could consume the entire dialog before the diff was measured.
+            var reviewedContent = new Grid { Height = CodingFindingDiffViewport.HeightFor(anchor.Size.Height), RowSpacing = 8 };
+            reviewedContent.RowDefinitions.Add(new RowDefinition
+                { Height = new GridLength(CodingFindingDiffViewport.ControlsWeight, GridUnitType.Star) });
+            reviewedContent.RowDefinitions.Add(new RowDefinition
+                { Height = new GridLength(CodingFindingDiffViewport.SnapshotWeight, GridUnitType.Star) });
+            reviewedContent.Children.Add(filterScroll);
             Grid.SetRow(diffScroll, 1);
             reviewedContent.Children.Add(diffScroll);
             var rows = new List<(CodingHunkReviewPlanner.PickerHunkText Hunk, TextBlock Block, bool CoversReportedLines)>();

@@ -1,3 +1,8 @@
+## 2026-12-14 - Keep verified code visible in the read-only diff dialog
+
+- BIC-06/BIC-09: the read-only published-diff dialog separates filters and verified code into finite, independently scrollable, named regions. The code retains horizontal scrolling. Existing source receipt, filters, read-only scope and actions are unchanged.
+- Exact compiled layout policy and inert dialog constructor checks: nine passed and three comparable former layouts failed. Native WinUI, input, cursor, scroll and DPI scaling remain NOT RUN.
+
 ## 2026-12-14 - Verify the current decoder before playing a selected range
 
 - BIC-13: the bounded video preview checks the exact active seekable decoder and marks before seek and again before Play. A late decoder failure retires only bounded playback, keeps the selected marks and gives local status. Ordinary seek capability and export policy are separate.
