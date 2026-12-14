@@ -149,6 +149,27 @@ public sealed class ProfileSurfaceUiContractTests
     }
 
     [Fact]
+    public void Document_folder_removal_requires_the_current_confirmation_and_observed_source()
+    {
+        string search = Read("src", "PaRuX.App", "Views", "DocumentSearchView.cs");
+        string hidden = MethodSlice(search, "public void OnHidden()", "private async Task RefreshFoldersAsync(");
+        string refresh = MethodSlice(search, "private async Task RefreshFoldersAsync(", "private FolderRowUi FolderRow(");
+        string review = MethodSlice(search, "private async Task ReviewFolderRemovalAsync(", "private async Task AddFolderAsync(");
+        Assert.Contains("ReviewFolderRemovalAsync(row, id, source.FolderPath, source.AddedUtc)", search, StringComparison.Ordinal);
+        AssertOrdered(hidden, "_shown = false;", "_retireFolderRemoval?.Invoke();");
+        AssertOrdered(refresh, "_sources = await RagClient.Current.ListSourcesAsync(", "_recheckFolderRemoval?.Invoke();",
+            "if (rowsChanged)", "_retireFolderRemoval?.Invoke();", "_rows.Clear();");
+        Assert.Contains("!retired && _shown && IsLoaded", review, StringComparison.Ordinal);
+        Assert.Contains("ReferenceEquals(XamlRoot, root) && row.Container.IsLoaded", review, StringComparison.Ordinal);
+        Assert.Contains("ReferenceEquals(current, row)", review, StringComparison.Ordinal);
+        Assert.Contains("string.Equals(item.Id, id, StringComparison.Ordinal)", review, StringComparison.Ordinal);
+        Assert.Contains("string.Equals(match.FolderPath, path, StringComparison.Ordinal) && match.AddedUtc == addedUtc", review, StringComparison.Ordinal);
+        AssertOrdered(review, "retired = true;", "if (showing) dialog.Hide();", "row.Container.Unloaded += rowUnloaded;",
+            "await dialog.ShowAsync();", "if (choice != ContentDialogResult.Primary || !IsCurrent()) return;",
+            "await RagClient.Current.RemoveSourceAsync(id,", "row.Container.Unloaded -= rowUnloaded;");
+    }
+
+    [Fact]
     public void Android_chat_only_discards_draft_after_successful_local_submission_admission()
     {
         string screen = Read("src", "PaRuX.Android", "app", "src", "main", "java", "com", "parux", "android", "ui", "chat", "ChatScreen.kt");

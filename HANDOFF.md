@@ -1,3 +1,9 @@
+## 2026-12-14 — Keep indexed-folder removal confirmation on its exact visible source
+
+- BIC-08: explicit Primary can enter the existing ID-only removal only from the same sticky cached Documents visit, live row and unique latest observation of its source ID, local displayed path and AddedUtc. A hidden/rebuilt page or changed/withdrawn observation retires the dialog without dispatch; an ordinary same-source observation does not. This does not add a server compare-and-remove contract. Actual UI confirmation member under inert recording ports passed 15/15 versus 3/15 exact parent. Independent review approved. No source was removed and no native WinUI or live Core was run.
+
+- Exact combined managed regression on the admitted source snapshot: 157 passed, 0 failed, 0 skipped after repairing two stale unrelated source contracts. No real indexed-source removal or native UI.
+
 ## 2026-12-14 — Withhold uncertain model attribution in Simple Chat
 
 - BIC-16: if a settled reply carries existing remote metadata inconsistent with or absent from the earlier route indication, the badge and Why this model show generic unverified provider/model instead of claiming the preliminary local selection or its speed. The text does not claim that a fallback happened, who sent an event, or what model answered. Exact reviewed local and comic evidence remains first, and an unchanged announced remote identity keeps the existing display, not a new verification claim. No SSE, storage, policy or network changes. Source-linked presentation checks passed 56/56; two exact original cases had shown stale local identity/speed. Independent review approved the reduced display-only scope. WinUI and a live provider remain NOT RUN.

@@ -71,6 +71,8 @@ namespace PaRuX.Views
         private readonly DocumentSearchOpenFeedback _openFeedback = new();
         private bool _hasSearchFeedback;
         private bool _shown;
+        private Action? _retireFolderRemoval;
+        private Action? _recheckFolderRemoval;
 
         private sealed class FolderRowUi
         {
@@ -291,6 +293,7 @@ namespace PaRuX.Views
         public void OnHidden()
         {
             _shown = false;
+            _retireFolderRemoval?.Invoke();
             _poll.Stop();
             _folderFilterDelay.Stop();
             if (_activeSearch is not null)
@@ -317,6 +320,7 @@ namespace PaRuX.Views
                 if (reload)
                 {
                     _sources = await RagClient.Current.ListSourcesAsync(CancellationToken.None);
+                    _recheckFolderRemoval?.Invoke();
                     var valid = new HashSet<string>(_sources.Select(x => x.Id), StringComparer.Ordinal);
                     foreach (string obsolete in _statusCache.Keys.Where(x => !valid.Contains(x)).ToArray())
                         _statusCache.Remove(obsolete);
@@ -363,6 +367,7 @@ namespace PaRuX.Views
                 bool rowsChanged = !_rowOrder.SequenceEqual(newOrder);
                 if (rowsChanged)
                 {
+                    _retireFolderRemoval?.Invoke();
                     _folders.Children.Clear();
                     _rows.Clear();
                     _rowOrder.Clear();
@@ -537,27 +542,70 @@ namespace PaRuX.Views
                     }
                     row.ControlStatus.Visibility = Visibility.Visible;
                 }));
-            row.Actions.Children.Add(B(T("Remove", "Rimuovi"), "DocSearch_Remove", async () =>
+            row.Actions.Children.Add(B(T("Remove", "Rimuovi"), "DocSearch_Remove",
+                () => ReviewFolderRemovalAsync(row, id, source.FolderPath, source.AddedUtc)));
+        }
+
+        private async Task ReviewFolderRemovalAsync(FolderRowUi row, string id, string path, DateTime addedUtc)
+        {
+            if (_retireFolderRemoval is not null || XamlRoot is not { } root) return;
+
+            bool retired = false;
+            bool IsCurrent() => !retired && _shown && IsLoaded && Visibility == Visibility.Visible
+                && ReferenceEquals(XamlRoot, root) && row.Container.IsLoaded
+                && row.Container.Visibility == Visibility.Visible && ReferenceEquals(row.Container.XamlRoot, root)
+                && _rows.TryGetValue(id, out FolderRowUi? current) && ReferenceEquals(current, row)
+                && _sources.Where(item => string.Equals(item.Id, id, StringComparison.Ordinal))
+                    .Take(2).ToArray() is [var match]
+                && string.Equals(match.FolderPath, path, StringComparison.Ordinal) && match.AddedUtc == addedUtc;
+            if (!IsCurrent()) return;
+
+            var dialog = new ContentDialog
             {
-                var dialog = new ContentDialog
+                XamlRoot = root,
+                Title = T("Remove this indexed folder?", "Rimuovere questa cartella dall'indice?"),
+                Content = new TextBlock
                 {
-                    XamlRoot = XamlRoot,
-                    Title = T("Remove this indexed folder?", "Rimuovere questa cartella dall'indice?"),
-                    Content = new TextBlock
-                    {
-                        Text = source.FolderPath + "\n\n" + T("PaRuX will stop searching this folder and remove its indexed data. Original files will not be deleted.",
-                            "PaRuX smetterà di cercare in questa cartella e ne rimuoverà i dati indicizzati. I file originali non verranno eliminati."),
-                        TextWrapping = TextWrapping.Wrap
-                    },
-                    PrimaryButtonText = T("Remove from index", "Rimuovi dall'indice"),
-                    CloseButtonText = T("Cancel", "Annulla"),
-                    DefaultButton = ContentDialogButton.Close
-                };
-                AutomationProperties.SetAutomationId(dialog, "DocSearch_RemoveConfirm_Dialog");
-                if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+                    Text = path + "\n\n" + T("PaRuX will stop searching this folder and remove its indexed data. Original files will not be deleted.",
+                        "PaRuX smetterà di cercare in questa cartella e ne rimuoverà i dati indicizzati. I file originali non verranno eliminati."),
+                    TextWrapping = TextWrapping.Wrap
+                },
+                PrimaryButtonText = T("Remove from index", "Rimuovi dall'indice"),
+                CloseButtonText = T("Cancel", "Annulla"),
+                DefaultButton = ContentDialogButton.Close
+            };
+            AutomationProperties.SetAutomationId(dialog, "DocSearch_RemoveConfirm_Dialog");
+            bool showing = true;
+            void Retire()
+            {
+                if (retired) return;
+                retired = true;
+                if (showing) dialog.Hide();
+            }
+            void Recheck()
+            {
+                if (!IsCurrent()) Retire();
+            }
+            RoutedEventHandler rowUnloaded = (_, _) => Retire();
+            _retireFolderRemoval = Retire;
+            _recheckFolderRemoval = Recheck;
+            row.Container.Unloaded += rowUnloaded;
+            try
+            {
+                ContentDialogResult choice = await dialog.ShowAsync();
+                showing = false;
+                if (choice != ContentDialogResult.Primary || !IsCurrent()) return;
+
+                // Dispatch only the explicit same-row confirmation; the existing action wrapper refreshes afterwards.
+                // This checks the observed registry, not a server-side compare-and-remove.
                 await RagClient.Current.RemoveSourceAsync(id, CancellationToken.None);
-                _sources = await RagClient.Current.ListSourcesAsync(CancellationToken.None);
-            }));
+            }
+            finally
+            {
+                row.Container.Unloaded -= rowUnloaded;
+                _retireFolderRemoval = null;
+                _recheckFolderRemoval = null;
+            }
         }
 
         private async Task AddFolderAsync()
