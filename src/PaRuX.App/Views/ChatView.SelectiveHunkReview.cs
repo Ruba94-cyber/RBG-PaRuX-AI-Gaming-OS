@@ -478,6 +478,18 @@ namespace PaRuX.Views
             AutomationProperties.SetHelpText(filter, GameUi.T(
                 "Search added or removed lines in this verified snapshot. Matching blocks keep their context.",
                 "Cerca nelle righe aggiunte o rimosse di questa istantanea verificata. I blocchi corrispondenti mantengono il contesto."));
+            var literalFilter = new CheckBox
+            {
+                Content = new TextBlock
+                {
+                    Text = GameUi.T("Match literal source text", "Cerca il testo originale esatto"),
+                    TextWrapping = TextWrapping.Wrap
+                }
+            };
+            AutomationProperties.SetAutomationId(literalFilter, "Chat_CodingTask_FindingDiffLiteral");
+            AutomationProperties.SetHelpText(literalFilter, GameUi.T(
+                "Match the exact case, spaces and backslashes in a changed line. The diff still displays its normal escape notation.",
+                "Distingue maiuscole, spazi e barre inverse nel testo modificato. La visualizzazione del diff mantiene la notazione con escape."));
             var sideFilter = new ComboBox
             {
                 Header = GameUi.T("Changed lines to match", "Righe modificate da cercare")
@@ -552,6 +564,7 @@ namespace PaRuX.Views
             AutomationProperties.SetLiveSetting(filterStatus, AutomationLiveSetting.Polite);
             AutomationProperties.SetAutomationId(filterStatus, "Chat_CodingTask_FindingDiffFilterStatus");
             text.Children.Add(filter);
+            text.Children.Add(literalFilter);
             text.Children.Add(sideFilter);
             text.Children.Add(lineFilter);
             text.Children.Add(compactView);
@@ -600,15 +613,19 @@ namespace PaRuX.Views
                     2 => CodingHunkReviewPlanner.ChangedSide.Removals,
                     _ => CodingHunkReviewPlanner.ChangedSide.Both
                 };
-                foreach (var (hunk, block, coversReportedLines) in rows)
+                bool literal = literalFilter.IsChecked == true;
+                string query = filter.Text;
+                for (int i = 0; i < rows.Count; i++)
                 {
+                    var (hunk, block, coversReportedLines) = rows[i];
                     bool visible = (!onlyReportedLines || coversReportedLines)
-                        && CodingHunkReviewPlanner.MatchesChangedText(hunk, filter.Text, side);
+                        && (literal ? CodingHunkReviewPlanner.MatchesLiteralChangedText(repeated.Hunks[i], query, side)
+                            : CodingHunkReviewPlanner.MatchesChangedText(hunk, filter.Text, side));
                     block.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
                     if (visible) visibleCount++;
                 }
                 diffScroll.ChangeView(null, 0, null, true);
-                clearFilter.IsEnabled = onlyReportedLines || filter.Text.Length != 0
+                clearFilter.IsEnabled = onlyReportedLines || literal || query.Length != 0
                     || side != CodingHunkReviewPlanner.ChangedSide.Both;
                 filterStatus.Visibility = clearFilter.IsEnabled ? Visibility.Visible : Visibility.Collapsed;
                 filterStatus.Text = visibleCount == 0
@@ -637,6 +654,8 @@ namespace PaRuX.Views
             showNumbers.Checked += (_, _) => ToggleContext();
             showNumbers.Unchecked += (_, _) => ToggleContext();
             filter.TextChanged += (_, _) => ApplyFindingDiffFilters();
+            literalFilter.Checked += (_, _) => ApplyFindingDiffFilters();
+            literalFilter.Unchecked += (_, _) => ApplyFindingDiffFilters();
             sideFilter.SelectionChanged += (_, _) => ApplyFindingDiffFilters();
             lineFilter.Checked += (_, _) => ApplyFindingDiffFilters();
             lineFilter.Unchecked += (_, _) => ApplyFindingDiffFilters();
@@ -644,6 +663,7 @@ namespace PaRuX.Views
             {
                 if (!isCurrent()) return;
                 lineFilter.IsChecked = false;
+                literalFilter.IsChecked = false;
                 sideFilter.SelectedIndex = 0;
                 filter.Text = string.Empty;
                 filter.Focus(FocusState.Programmatic);

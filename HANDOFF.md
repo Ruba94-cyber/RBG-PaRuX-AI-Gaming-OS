@@ -1,3 +1,9 @@
+## 2026-12-14 — Find literal changed text in a published finding diff
+
+- BIC-09: the existing read-only finding diff optionally searches the exact admitted raw changed line, not its display escape notation, while displaying the same safe escaped snapshot. Addition and removal filters remain exact; context/headers are not matched, and default search is unchanged. No file read, Git operation, network action or apply capability is added. Source-linked production planner plus inert dialog checks passed 82/82; matched cohort 67/67 versus 66/67 exact original. Independent review approved the bounded behavior. Native WinUI, Git, real files and Core remain NOT RUN.
+
+- Exact combined managed regression on the shared integration snapshot: 216 passed, 0 failed, 0 skipped across selected Chat stream reader, finding/hunk review and active-plan contracts. No WinUI or live source-control operation.
+
 ## 2026-12-14 — Withhold disputed timing-only Chat token counts
 
 - BIC-11: Desktop Chat stream completion never treats contradictory timing-only counts as exact. Conflicts are direction-scoped; an input conflict also retires its dependent cache count. The other exact count, visible text, rates, explicit authoritative usage and existing route-local resets are unchanged. Direct xUnit of the production reader passed 50/50 versus 47/50 with expanded fixtures on exact parent; existing exact parent subset was 44/44. Independent review approved the scoped change. No live Core, provider, or native WinUI.
