@@ -198,6 +198,49 @@ public sealed class RuntimeTokenCounterTests
         Assert.Equal(agrees ? 42 : null, result);
     }
 
+    [Theory]
+    [InlineData("""{"input_tokens":42,"Input_Tokens":5}""", null)]
+    [InlineData("""{"input_tokens":42,"Error":{"message":"tokenizer failure"}}""", null)]
+    [InlineData("""{"input_tokens":42,"Model":"other-model"}""", null)]
+    [InlineData("""{"input_tokens":42,"model":"fixture-model","Model":"fixture-model"}""", null)]
+    [InlineData("""{"input_tokens":42,"error":null,"model":null,"Prefill_Metadata":0}""", 42)]
+    [InlineData("""{"input_tokens":0,"error":null,"model":null}""", null)]
+    public async Task Rendered_evidence_refuses_only_aliases_of_its_recognized_fields(string body, int? expected)
+    {
+        using var client = new HttpClient(new RenderedChatStub(_ => Task.FromResult(
+            new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) })));
+        var counter = new RuntimeTokenCounter(client);
+        int? actual = await counter.TryCountRenderedChatPromptAsync(LocalRuntimeService.CurrentManagedProviderEndpoint,
+            new System.Text.Json.Nodes.JsonObject { ["model"] = "fixture-model" }, default);
+        Assert.Equal(expected, actual);
+    }
+
+    [Theory]
+    [InlineData("""{"tokens":[0,1],"Tokens":[0]}""", true, false)]
+    [InlineData("""{"tokens":[0,1],"Error":{"message":"tokenizer failure"}}""", true, false)]
+    [InlineData("""{"tokens":[0,1],"Model":"other-model"}""", true, false)]
+    [InlineData("""{"tokens":[0,1],"model":"fixture-model","Model":"fixture-model"}""", true, false)]
+    [InlineData("""{"tokens":[0,1],"error":null,"model":null,"Prefill_Metadata":0}""", true, true)]
+    [InlineData("""{"tokens":[0,1],"Model":"external-dialect-metadata"}""", false, true)]
+    [InlineData("""{"tokens":[],"error":null}""", true, false)]
+    public async Task Text_evidence_does_not_cache_ambiguous_measurements(string response, bool managed, bool accepted)
+    {
+        string endpoint = managed ? LocalRuntimeService.CurrentManagedProviderEndpoint : "https://provider.invalid";
+        const string model = "fixture-model", text = "the same text";
+        var handler = new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(response) });
+        using var client = new HttpClient(handler);
+        var counter = new RuntimeTokenCounter(client);
+
+        var first = await counter.PrepareWithBasisAsync(endpoint, model, "fixture-known-generation", [text], default);
+        Assert.Equal(accepted ? RuntimeTokenCounter.CountBasis.Tokenizer : RuntimeTokenCounter.CountBasis.Estimated, first.Basis);
+
+        response = """{"tokens":[0,1,2],"model":"fixture-model"}""";
+        var corrected = await counter.PrepareWithBasisAsync(endpoint, model, "fixture-known-generation", [text], default);
+        Assert.Equal(RuntimeTokenCounter.CountBasis.Tokenizer, corrected.Basis);
+        Assert.Equal((accepted ? 2 : 3) + RuntimeTokenCounter.PerMessageTemplateOverheadTokens, corrected.Count(text));
+        Assert.Equal(accepted ? 1 : 2, handler.Requests);
+    }
+
     private sealed class RenderedChatStub(
         Func<HttpRequestMessage, Task<HttpResponseMessage>> responder) : HttpMessageHandler
     {

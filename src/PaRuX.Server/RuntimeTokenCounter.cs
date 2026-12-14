@@ -249,6 +249,7 @@ public sealed class RuntimeTokenCounter
             using JsonDocument document = JsonDocument.Parse(json, new JsonDocumentOptions { AllowDuplicateProperties = false });
             if (!IsSuccessfulCountShape(document.RootElement)
                 || !ResponseModelAgrees(document.RootElement, requestedModel)
+                || HasCaseAlias(document.RootElement, "input_tokens")
                 || !document.RootElement.TryGetProperty("input_tokens", out JsonElement tokens)
                 || tokens.ValueKind != JsonValueKind.Number
                 || !tokens.TryGetInt32(out int count)
@@ -567,21 +568,32 @@ public sealed class RuntimeTokenCounter
     // An HTTP success status is only transport evidence. A contradictory
     // application error cannot certify a tokenizer count for the prompt.
     private static bool IsSuccessfulCountShape(JsonElement root) =>
-        root.ValueKind == JsonValueKind.Object
+        root.ValueKind == JsonValueKind.Object && !HasCaseAlias(root, "error")
         && (!root.TryGetProperty("error", out JsonElement error) || error.ValueKind == JsonValueKind.Null);
+
+    // Literal duplicates are rejected by the JSON reader. A differently cased
+    // spelling of a consumed evidence field is also ambiguous; do not use
+    // the canonical value while quietly ignoring its conflicting counterpart.
+    private static bool HasCaseAlias(JsonElement root, string canonical)
+    {
+        foreach (JsonProperty property in root.EnumerateObject())
+            if (string.Equals(property.Name, canonical, StringComparison.OrdinalIgnoreCase)
+                && !property.NameEquals(canonical)) return true;
+        return false;
+    }
 
     // A legacy tokenizer may omit its alias, but an explicit contradictory model
     // must not certify this request or be saved under the requested model's cache key.
     private static bool ResponseModelAgrees(JsonElement root, string? requestedModel) =>
-        requestedModel is null
-        || !root.TryGetProperty("model", out JsonElement actual)
-        || actual.ValueKind == JsonValueKind.Null
-        || actual.ValueKind == JsonValueKind.String
-            && string.Equals(actual.GetString(), requestedModel, StringComparison.Ordinal);
+        requestedModel is null || !HasCaseAlias(root, "model")
+        && (!root.TryGetProperty("model", out JsonElement actual)
+            || actual.ValueKind == JsonValueKind.Null
+            || actual.ValueKind == JsonValueKind.String
+                && string.Equals(actual.GetString(), requestedModel, StringComparison.Ordinal));
 
     internal static int ParseTokenCount(JsonElement root)
     {
-        if (!IsSuccessfulCountShape(root)
+        if (!IsSuccessfulCountShape(root) || HasCaseAlias(root, "tokens")
             || !root.TryGetProperty("tokens", out JsonElement tokens)
             || tokens.ValueKind != JsonValueKind.Array)
             return 0;
