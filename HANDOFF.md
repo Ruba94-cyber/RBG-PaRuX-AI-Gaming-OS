@@ -1,3 +1,8 @@
+## 2026-12-14 - Require hardware fit for guided reuse of installed media checkpoints
+
+- Discovery-first Simple setup no longer marks a curated Standard checkpoint ready when its hardware fit is unknown or requires more than light offload. It can still propose a smaller verified current publisher offer for review. Existing ordinary curated and legacy setup behavior, consent and supported formats are unchanged.
+- Linux: 70/70 exact source-linked planner cases versus 67/70 before the change, including unknown GPU, heavy spill, confirmed light offload and a smaller current offer. No live discovery, native WinUI, GPU or rendering was run.
+
 ## 2026-12-14 - Reject ambiguous Candidate evidence ledger properties
 
 - Refuse a local Candidate evidence ledger with duplicate or case-equivalent keys in any object before interpreting or rewriting it. A second collection cannot shadow earlier attempts. A unique legacy nested spelling remains readable, and refused reads and writes leave original bytes untouched. Retention and recommendation authority are unchanged.

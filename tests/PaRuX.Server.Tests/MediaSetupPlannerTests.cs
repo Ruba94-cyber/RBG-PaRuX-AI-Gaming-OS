@@ -143,6 +143,41 @@ public sealed class MediaSetupPlannerTests
     }
 
     [Theory]
+    [InlineData(0, false)]
+    [InlineData(12, false)]
+    [InlineData(14.5, true)]
+    [InlineData(16, true)]
+    public void Guided_discovery_applies_the_same_hardware_fit_rule_to_an_installed_curated_checkpoint(
+        double vramGiB, bool ready)
+    {
+        const string installed = "z_image_turbo_bf16.safetensors";
+        MediaHardware hw = vramGiB == 0 ? new MediaHardware(null, 64 * Gib) : Hw(vramGiB, 64);
+        MediaSetupFacts facts = Facts(true, true, installed) with { CompanionInventoryStamp = "fixture-inventory" };
+        MediaSetupPlan guided = MediaSetupPlanner.Plan(MediaCatalogue.Shipped, hw, facts, NoSpeed,
+            requireCurrentDiscovery: true);
+        MediaSetupStep step = Assert.Single(guided.Steps, item => item.Id == MediaSetupPlanner.CheckpointStepId);
+        Assert.Equal(ready, guided.Ready);
+        Assert.Equal(ready ? MediaSetupStepState.Done : MediaSetupStepState.Blocked, step.State);
+        Assert.Equal(ready ? "fixture-inventory" : null, guided.CompanionInventoryStamp);
+        if (!ready) Assert.Contains("unconfirmed fit or needs more than light offload", step.Detail);
+        Assert.True(Plan(facts, hw).Ready); // Existing/manual setup behavior is unchanged.
+    }
+
+    [Fact]
+    public void A_current_smaller_offer_can_replace_the_false_ready_curated_checkpoint_in_the_plan()
+    {
+        const string installed = "z_image_turbo_bf16.safetensors";
+        MediaSetupPlan plan = MediaSetupPlanner.Plan(DiscoveredCatalogue(new string('a', 64)), Hw(12, 64),
+            Facts(true, true, installed), NoSpeed, allowDiscovered: true, discoveryLastSuccessUtc: DiscoveryObserved,
+            requireCurrentDiscovery: true);
+        MediaSetupStep step = Assert.Single(plan.Steps, item => item.Id == MediaSetupPlanner.CheckpointStepId);
+        Assert.False(plan.Ready);
+        Assert.Equal(MediaSetupStepState.Pending, step.State);
+        Assert.Equal("current-image.safetensors", step.FileName);
+        Assert.NotNull(MediaSetupPlanner.CheckpointOfferToken(plan, "image"));
+    }
+
+    [Theory]
     [InlineData("image")]
     [InlineData("edit")]
     [InlineData("video")]

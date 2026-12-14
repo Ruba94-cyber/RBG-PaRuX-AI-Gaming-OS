@@ -360,7 +360,8 @@ internal static class MediaSetupPlanner
         MediaEvaluatedVariant? installed = selection.Ranked.Where(v =>
             v.Variant.Lane == "standard" && v.AutomaticCandidate && v.Installed && v.Eligible
             && !MediaCheckpointResolution.IsGguf(v.Variant.FileName)
-            && (!requireCurrentDiscovery || !v.Variant.IsDiscovered || IsReviewedLocalDiscovery(v, facts)))
+            && (!requireCurrentDiscovery || (FitsGuidedSetup(v)
+                && (!v.Variant.IsDiscovered || IsReviewedLocalDiscovery(v, facts)))))
             .OrderByDescending(v => MediaSetupFacts.MatchesCheckpoint(facts.CompanionCheckpointName, v.Variant.FileName))
             .FirstOrDefault();
         if (installed is not null)
@@ -400,6 +401,10 @@ internal static class MediaSetupPlanner
                 && v.Variant.IsDiscovered && v.Variant.Lane == "standard"))
                 reason = "An installed discovery checkpoint could not be verified for Simple setup. "
                     + "Review its active family, publisher license, and estimated fit in Model Hub. " + reason;
+            if (requireCurrentDiscovery && selection.Ranked.Any(v => v.Installed && !v.Variant.IsDiscovered
+                && v.Variant.Lane == "standard" && v.AutomaticCandidate && !FitsGuidedSetup(v)))
+                reason = "The installed Standard checkpoint has unconfirmed fit or needs more than light offload. "
+                    + "Review a smaller checkpoint in Model Hub. " + reason;
             return new(checkpointId, title, MediaSetupStepState.Blocked, 0, reason);
         }
 
@@ -419,9 +424,11 @@ internal static class MediaSetupPlanner
         && string.Equals(facts.CompanionCheckpointName, value.Variant.FileName, StringComparison.Ordinal)
         && string.Equals(facts.SupportedCompanionCheckpointFamily, value.Family.RegistryFamily, StringComparison.Ordinal);
 
+    private static bool FitsGuidedSetup(MediaEvaluatedVariant value) =>
+        value.Fit.Class == MediaFitClass.Fits || value.Fit.IsLightOffload;
+
     private static bool IsGuidedDiscoveryOffer(MediaEvaluatedVariant value) =>
-        (value.Fit.Class == MediaFitClass.Fits || value.Fit.IsLightOffload)
-        && HasGuidedDiscoveryMetadata(value.Family, value.Variant);
+        FitsGuidedSetup(value) && HasGuidedDiscoveryMetadata(value.Family, value.Variant);
 
     private static bool HasGuidedDiscoveryMetadata(MediaCatalogueFamily catalogueFamily, MediaCatalogueVariant v) =>
         v.IsDiscovered && v.Lane == "standard" && catalogueFamily.AutoSelect
