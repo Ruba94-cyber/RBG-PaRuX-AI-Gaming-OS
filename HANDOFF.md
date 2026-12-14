@@ -1,3 +1,8 @@
+## 2026-12-14 - Respect observed host RAM in Model Hub advice
+
+- BIC-16: a known available amount within installed RAM can only reduce the existing host budget. Observed zero is distinct from unmeasured memory. Missing or incoherent readings, the GPU budget and manual choice retain their behavior. No probes, downloads or approval changes.
+- Source-linked production adviser, quant policy, and active-plan tests: 25 passed, zero failed; expanded exact baseline 22 passed and 3 failed. The harness uses inert listing fixtures and existing compiled carrier dependencies. Native Windows and live hardware remain NOT RUN.
+
 ## 2026-12-14 — Keep both controller sticks' inversion settings independent
 
 - Existing raw input controls expose left and right X/Y separately. Device and per-game load/save preserve all four flags; a valid asymmetric device default is not refused or collapsed. Existing symmetric defaults, paired Y calibration and invalid button/duplicate checks are unchanged. No new permission, activation, schema, or actual device write. Actual raw mapper and whole selected projection with recording ports passed 25/25 versus 7/25 exact original, including every four-bit combination. Independent review approved. Native WinUI, physical controller, forwarding and Playnite remain NOT RUN.

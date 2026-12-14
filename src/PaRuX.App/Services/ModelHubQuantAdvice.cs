@@ -67,10 +67,18 @@ namespace PaRuX.Services
                 ? Math.Clamp(knownUsableRam, 0, totalRam > 0 ? totalRam : long.MaxValue)
                 : estimatedFreeRam;
 
+            // Physical availability can reduce, but never expand, the conservative host budget.
+            if (ObservedAvailableRam(hardware) is long observedRam)
+                ramFree = Math.Min(ramFree, observedRam);
+
             return new QuantBudget(gpuFree, ramFree, DefaultReserveBytes, alreadyUsableBudget);
         }
 
         /// <summary>True for repositories that name their active parameters ("35B-A3B") or say MoE: the publisher's own words.</summary>
+        private static long? ObservedAvailableRam(RuntimeManagerHardwareStatus hardware) =>
+            hardware.RamTotalBytes > 0 && hardware.RamAvailableBytes is long observed
+                && observed >= 0 && observed <= hardware.RamTotalBytes ? observed : null;
+
         public static bool LooksLikeMixtureOfExperts(string? repoId) => PaRuX.Intelligence.MixtureOfExpertsNaming.LooksLike(repoId);
 
         /// <param name="options">The listed files as built by <see cref="ModelHubSplitSetPresentation.BuildQuantChoiceOptions"/>.</param>
@@ -129,7 +137,8 @@ namespace PaRuX.Services
             }
 
             QuantBudget budget = BudgetFor(hardware);
-            if (pinnedId == null && budget.GpuFreeBytes <= 0 && budget.RamFreeBytes <= 0)
+            if (pinnedId == null && budget.GpuFreeBytes <= 0 && budget.RamFreeBytes <= 0
+                && ObservedAvailableRam(hardware) is null)
             {
                 // Distinguish "hardware unknown" from "this model is too large".
                 // A missing Core probe must never look like a measured failure.

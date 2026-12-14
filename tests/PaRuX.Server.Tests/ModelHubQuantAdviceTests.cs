@@ -185,4 +185,46 @@ public sealed class ModelHubQuantAdviceTests
         Assert.Equal(QuantDecisionStatus.NothingFitsAtFloor, advice.Decision.Status);
         Assert.DoesNotContain("Recommended for this PC:", advice.Text);
     }
+    [Theory]
+    [InlineData(0L, 0L)]
+    [InlineData(3L, 3L)]
+    [InlineData(10L, 8L)]
+    [InlineData(-1L, 8L)]
+    [InlineData(33L, 8L)]
+    [InlineData(null, 8L)]
+    public void Observed_host_ram_only_caps_the_existing_budget(long? observedGiB, long expectedGiB)
+    {
+        var hw = Hw(8 * 1024, 6 * 1024, 32);
+        hw.AcceleratorProfile = new RuntimeAcceleratorProfile
+        {
+            AcceleratorEligible = true,
+            DedicatedVideoMemoryBytes = 8 * Gib,
+            UsableSystemRamBytes = 8 * Gib
+        };
+        hw.RamAvailableBytes = observedGiB * Gib;
+
+        QuantBudget budget = ModelHubQuantAdvice.BudgetFor(hw);
+
+        Assert.Equal(expectedGiB * Gib, budget.RamFreeBytes);
+        Assert.Equal(6 * Gib, budget.GpuFreeBytes);
+        Assert.True(budget.RamAlreadyUsableBudget);
+    }
+
+    [Fact]
+    public void Measured_zero_is_not_missing_hardware_and_does_not_override_a_manual_choice()
+    {
+        var hw = Hw(0, null, 32);
+        hw.RamAvailableBytes = 0;
+        var options = Options();
+
+        var automatic = ModelHubQuantAdvice.Build(options, hw, QuantTask.Technical, italian: false);
+        var manual = ModelHubQuantAdvice.Build(options, hw, QuantTask.Technical, italian: false,
+            pinnedSetName: "m-Q5_K_M");
+
+        Assert.Null(automatic.PreferredIndex);
+        Assert.Equal(QuantDecisionStatus.NothingFitsAtFloor, automatic.Decision.Status);
+        Assert.Equal(QuantDecisionStatus.UserChoice, manual.Decision.Status);
+        Assert.Equal("m-Q5_K_M", options[manual.PreferredIndex!.Value].Choice.SetName);
+        Assert.True(manual.Decision.ExceedsBudget);
+    }
 }
