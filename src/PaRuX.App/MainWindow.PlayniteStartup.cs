@@ -233,6 +233,8 @@ public sealed partial class MainWindow
 
         var result = await PlayniteClient.Current.SwitchAsync(displayId);
         if (!IsCurrent()) return;
+        // The receipt belongs to the original display, even if it is valid.
+        if (!string.Equals(displayId, PlayniteDisplayId(), StringComparison.Ordinal)) return;
         var anchor = result.Succeeded ? PlayniteLauncherAvailability.ConfirmSwitchReturn(before.Value, result.Value) : null;
         if (anchor is null)
         {

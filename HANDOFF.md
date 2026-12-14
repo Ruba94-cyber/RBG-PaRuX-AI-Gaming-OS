@@ -1,3 +1,8 @@
+## 2026-12-14 — Controller Switch display ownership
+
+- The controller shortcut retains its exact original selected display across the existing Playnite Switch request. If the selection is removed or differs when the result arrives, no old return watch or completion toast is presented. Already dispatched work is not retargeted or undone.
+- Linux: 9/9 inert asynchronous cases through the extracted handler and the real receipt binder, versus 6/9 before the guard, plus the focused source contract. Physical controller, Playnite, TV and real display switching: NOT RUN.
+
 ## 2026-12-14 — Indexed document revision evidence
 
 - Deterministic `/diff` counts and compares readable text or structured passages, not fallback filename, size, or modified-time records. Equal normalized indexed text no longer implies formatting-only changes; set comparisons also disclose the ordering and repetition limits. Metadata search and existing workspace pins retain their prior projection.

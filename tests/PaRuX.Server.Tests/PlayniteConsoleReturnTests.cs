@@ -198,8 +198,16 @@ public sealed class PlayniteConsoleReturnTests
         Assert.Contains("!GamingManager.Current.IsActive && !LocalAiController.Current.IsGameActive()", action);
         Assert.Contains("GetLiveStatusAsync();\n        if (!IsCurrent()) return;", action);
         Assert.Contains("!string.Equals(displayId, PlayniteDisplayId(), StringComparison.Ordinal)", action);
-        Assert.Contains("SwitchAsync(displayId);\n        if (!IsCurrent()) return;", action);
-        Assert.Contains("ConfirmSwitchReturn(before.Value, result.Value)", action);
+        const string displayGuard = "!string.Equals(displayId, PlayniteDisplayId(), StringComparison.Ordinal)";
+        int read = action.IndexOf("GetLiveStatusAsync()", StringComparison.Ordinal);
+        int beforeDisplay = action.IndexOf(displayGuard, StringComparison.Ordinal);
+        int dispatch = action.IndexOf("SwitchAsync(displayId);\n        if (!IsCurrent()) return;", StringComparison.Ordinal);
+        int afterDisplay = action.IndexOf("if (" + displayGuard + ") return;", StringComparison.Ordinal);
+        int receipt = action.IndexOf("ConfirmSwitchReturn(before.Value, result.Value)", StringComparison.Ordinal);
+        Assert.True(read >= 0 && read < beforeDisplay && beforeDisplay < dispatch
+            && dispatch < afterDisplay && afterDisplay < receipt,
+            "The exact original display must still match after Switch returns, before consuming its receipt.");
+        Assert.Equal(2, action.Split(displayGuard, StringSplitOptions.None).Length - 1);
         Assert.Contains("if (anchor is null)", action);
         Assert.Contains("BeginPlayniteReturnWatch(anchor.BeforeCloseCounter, expectedLauncherEpoch: anchor.LauncherEpoch)", action);
         Assert.Equal(1, action.Split("SwitchAsync(displayId)", StringSplitOptions.None).Length - 1);
