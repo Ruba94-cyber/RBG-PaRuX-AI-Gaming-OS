@@ -143,6 +143,33 @@ public sealed class MediaHubSelectionPresenterTests
     }
 
     [Fact]
+    public void Media_engine_reads_are_retired_with_their_owning_tab_or_hidden_workspace()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string folder = Path.Combine(root.FullName, "src", "PaRuX.App", "Views");
+        string tabs = File.ReadAllText(Path.Combine(folder, "ModelHubView.Tabs.cs"));
+        string view = File.ReadAllText(Path.Combine(folder, "ModelHubView.cs"));
+        Assert.Contains("if (tab == ModelHubTab.Media) StartEnginePolling();\n            else StopEnginePolling();", tabs);
+        Assert.Contains("Loaded += (_, _) => StartEnginePolling();", tabs);
+        Assert.Contains("Unloaded += (_, _) => OnHidden(keepExplicitDiscovery: false);", view);
+        int hidden = view.IndexOf("public void OnHidden(", StringComparison.Ordinal);
+        int shown = view.IndexOf("public async void OnShown()", StringComparison.Ordinal);
+        int next = view.IndexOf("internal void OnShownCorporateLocalModels()", StringComparison.Ordinal);
+        Assert.True(hidden >= 0 && hidden < shown && shown < next);
+        Assert.Contains("StopEnginePolling();", view[hidden..shown]);
+        Assert.Contains("StartEnginePolling();", view[shown..next]);
+        Assert.Contains("_engineRead = null;\n            // Release ownership first", tabs);
+        Assert.Contains("prior?.Cancel();", tabs);
+        Assert.Contains("if (_finished) _source.Dispose();", tabs);
+        Assert.Contains("if (!_cancelling) _source.Dispose();", tabs);
+        Assert.Contains("GetAsync(engine.Type, token);\n                        if (!OwnsRead()) return;", tabs);
+        Assert.Contains("if (OwnsRead() && _engines.Children.Contains(shell)) RenderEngineCard(shell, model);", tabs);
+        Assert.Contains("if (ReferenceEquals(_engineRead, read)) _engineRead = null;", tabs);
+    }
+
+    [Fact]
     public void Unavailable_status_is_retryable_not_installed()
     {
         var card = MediaEngineHubPresenter.Unavailable(Image, "boom");

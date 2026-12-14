@@ -250,6 +250,7 @@ namespace PaRuX.Views
             _downloadPoll?.Stop();
             _candidateEvaluationPoll?.Stop();
             _startPoll?.Stop();
+            StopEnginePolling();
         }
 
         private bool _shownByCaller;
@@ -257,6 +258,7 @@ namespace PaRuX.Views
         public async void OnShown()
         {
             _shownByCaller = true;
+            StartEnginePolling();
             _firstModelHandoffRepoId = null;
             _firstModelHandoffQuantHint = null;
             await RefreshAllAsync();

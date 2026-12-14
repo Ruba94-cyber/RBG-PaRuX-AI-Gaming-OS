@@ -1,3 +1,8 @@
+## 2026-12-14 — Exact lifetime for Media Hub status reads
+
+- Media status polling owns a cancellable read for the current loaded Model Hub visit. Tab or workspace retirement detaches it before cancellation, so old successes or failures cannot repaint cards or delay a new visit. Reviewed setup and cancel requests, plus other-tab polling, are unchanged.
+- Linux: 96/96 linked managed presenter/source cases and 7/7 extracted lifecycle checks with inert status and timer ports versus 2/7 on the baseline. Native WinUI, real status transport, media setup and hardware acceptance: NOT RUN.
+
 ## 2026-12-14 — Competitive ties and mandatory gate
 
 - A win now needs a strict improvement on at least one of the three existing matched gate metrics and no regression on the others. All-three equality with valid evidence is a conclusive tie; separately counted inconclusive cells never become measured losses. A tie, a conclusive non-win, or an inconclusive mandatory cell still prevents the runtime gate from passing.

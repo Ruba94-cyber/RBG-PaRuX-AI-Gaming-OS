@@ -23,7 +23,7 @@ namespace PaRuX.Views
         private readonly StackPanel _engines = new StackPanel { Spacing = 10 };
         private readonly Dictionary<string, MediaEngineHubCard> _engineCards = new(StringComparer.Ordinal);
         private DispatcherTimer? _enginePoll;
-        private bool _enginePollInFlight;
+        private EngineStatusRead? _engineRead;
 
         private readonly TextBox _hfRepo = new TextBox { PlaceholderText = StartItalian ? "proprietario/nome (repository Hugging Face)" : "owner/name (Hugging Face repository)", MinWidth = 260 };
         private readonly TextBox _hfFile = new TextBox { PlaceholderText = StartItalian ? "percorso/nel/repo/modello.safetensors" : "path/inside/repo/model.safetensors", MinWidth = 320 };
@@ -82,7 +82,7 @@ namespace PaRuX.Views
 
             foreach (MediaEngineDefinition engine in MediaEngineHubPresenter.Engines)
                 _engines.Children.Add(BuildEngineCardShell(engine));
-            Unloaded += (_, _) => _enginePoll?.Stop();
+            Loaded += (_, _) => StartEnginePolling();
         }
 
         private void SelectHubTab(ModelHubTab tab)
@@ -115,7 +115,7 @@ namespace PaRuX.Views
             foreach (KeyValuePair<ModelHubTab, UIElement> pair in _tabPanels)
                 pair.Value.Visibility = pair.Key == tab ? Visibility.Visible : Visibility.Collapsed;
             if (tab == ModelHubTab.Media) StartEnginePolling();
-            else _enginePoll?.Stop();
+            else StopEnginePolling();
             if (tabChanged && tab == ModelHubTab.Text) RenderCandidates();
             if (tab == ModelHubTab.Discover) { RenderDiscover(); StartDiscoverPolling(); }
             else _discoverPoll?.Stop();
@@ -146,42 +146,105 @@ namespace PaRuX.Views
             return card;
         }
 
+        private bool CanPollEngines() =>
+            _activeTab == ModelHubTab.Media && IsLoaded && Visibility == Visibility.Visible;
+
         private void StartEnginePolling()
         {
-            _ = RefreshEnginesAsync();
+            if (!CanPollEngines() || _enginePoll is { IsEnabled: true }) return;
             _enginePoll ??= new DispatcherTimer();
             _enginePoll.Tick -= EnginePollTick;
             _enginePoll.Tick += EnginePollTick;
-            bool anyRunning = _engineCards.Values.Any(c => c.IsCancel || c.StatusLine == "Queued");
-            _enginePoll.Interval = TimeSpan.FromSeconds(anyRunning ? 2 : 6);
+            UpdateEnginePollInterval();
             _enginePoll.Start();
+            _ = RefreshEnginesAsync();
+        }
+
+        private void StopEnginePolling()
+        {
+            _enginePoll?.Stop();
+            EngineStatusRead? prior = _engineRead;
+            _engineRead = null;
+            // Release ownership first: a new visit need not wait for transport
+            // cancellation or for its retired read to complete.
+            prior?.Cancel();
+        }
+
+        private void UpdateEnginePollInterval()
+        {
+            if (_enginePoll != null)
+                _enginePoll.Interval = TimeSpan.FromSeconds(_engineCards.Values.Any(c => c.IsCancel || c.StatusLine == "Queued") ? 2 : 6);
         }
 
         private async void EnginePollTick(object? sender, object e)
         {
-            if (_activeTab != ModelHubTab.Media) { _enginePoll?.Stop(); return; }
+            if (!CanPollEngines()) { StopEnginePolling(); return; }
             await RefreshEnginesAsync();
-            if (_enginePoll != null) _enginePoll.Interval = TimeSpan.FromSeconds(_engineCards.Values.Any(c => c.IsCancel || c.StatusLine == "Queued") ? 2 : 6);
+        }
+
+        // UI-thread lifetime: an await can finish inside a cancellation
+        // callback, so dispose only after both paths have unwound.
+        private sealed class EngineStatusRead
+        {
+            private readonly CancellationTokenSource _source = new();
+            private bool _cancelling;
+            private bool _finished;
+            internal CancellationToken Token => _source.Token;
+
+            internal void Cancel()
+            {
+                _cancelling = true;
+                try { _source.Cancel(); }
+                catch (AggregateException) { }
+                finally
+                {
+                    _cancelling = false;
+                    if (_finished) _source.Dispose();
+                }
+            }
+
+            internal void Finish()
+            {
+                _finished = true;
+                if (!_cancelling) _source.Dispose();
+            }
         }
 
         private async Task RefreshEnginesAsync()
         {
-            if (_enginePollInFlight) return;
-            _enginePollInFlight = true;
+            if (!CanPollEngines() || _engineRead != null) return;
+            var read = new EngineStatusRead();
+            _engineRead = read;
+            CancellationToken token = read.Token;
+            bool OwnsRead() => ReferenceEquals(_engineRead, read) && !token.IsCancellationRequested && CanPollEngines();
             try
             {
                 foreach (Border shell in _engines.Children.OfType<Border>().ToList())
                 {
-                    if (_activeTab != ModelHubTab.Media) return;
+                    if (!OwnsRead()) return;
                     MediaEngineDefinition engine = MediaEngineHubPresenter.Engines.First(e => e.Type == (string)shell.Tag);
                     MediaEngineHubCard model;
-                    try { model = MediaEngineHubPresenter.Present(engine, await MediaSetupClient.Current.GetAsync(engine.Type, CancellationToken.None)); }
-                    catch (Exception ex) when (ex is not OperationCanceledException)
-                    { model = MediaEngineHubPresenter.Unavailable(engine, CustomCheckpointPresenter.ExtractServerError(ex.Message)); }
-                    RenderEngineCard(shell, model);
+                    try
+                    {
+                        var observed = await MediaSetupClient.Current.GetAsync(engine.Type, token);
+                        if (!OwnsRead()) return;
+                        model = MediaEngineHubPresenter.Present(engine, observed);
+                    }
+                    catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
+                    catch (Exception ex)
+                    {
+                        if (!OwnsRead()) return;
+                        model = MediaEngineHubPresenter.Unavailable(engine, CustomCheckpointPresenter.ExtractServerError(ex.Message));
+                    }
+                    if (OwnsRead() && _engines.Children.Contains(shell)) RenderEngineCard(shell, model);
                 }
+                if (OwnsRead()) UpdateEnginePollInterval();
             }
-            finally { _enginePollInFlight = false; }
+            finally
+            {
+                if (ReferenceEquals(_engineRead, read)) _engineRead = null;
+                read.Finish();
+            }
         }
 
         private void RenderEngineCard(Border shell, MediaEngineHubCard model)
