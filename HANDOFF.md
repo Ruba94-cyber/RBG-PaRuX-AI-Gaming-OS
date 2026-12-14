@@ -1,3 +1,8 @@
+## 2026-12-14 — Stronger Corporate low-memory probe evidence
+
+- The Corporate low-memory harness now requires two valid buffered assistant readiness answers and one identical owned llama-server process identity across both observations. Blank, malformed, truncated or error replies; multiple processes; recycled PIDs; and unobservable or ambiguous start timestamps cannot prove acceptance. The approved small fallback and busy-notice alternatives remain unchanged.
+- Linux: 13/13 actual low-memory stage cases executed through the extracted PowerShell with inert process, host and API fixtures, including an unspecified-timestamp negative case. Native low-memory behavior, real package/startup, and Windows notice visibility: NOT RUN.
+
 ## 2026-12-14 — Exact FPS loss reporting
 
 - The paired FPS report now displays the exact loss as a percent fraction and BELOW, AT, or ABOVE the exclusive 2 percent limit. Existing approximate numeric fields, capture receipts, and the strict gate decision are unchanged.

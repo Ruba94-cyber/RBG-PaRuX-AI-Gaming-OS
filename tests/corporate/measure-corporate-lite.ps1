@@ -988,6 +988,35 @@ function Invoke-KillRecoveryStage([string]$stageRoot) {
     return $stage
 }
 
+# The buffered readiness probe needs a completed assistant answer, not only HTTP success.
+function Test-LowMemoryReadyAnswer($Response) {
+    if ($Response.Status -ne 200 -or $null -eq $Response.Json -or $null -ne $Response.Json.error) { return $false }
+    $choices = $Response.Json.choices
+    if ($choices -isnot [array] -or $choices.Count -ne 1) { return $false }
+    $choice = $choices[0]
+    $content = $choice.message.content
+    return (($choice.index -is [int] -or $choice.index -is [long]) -and $choice.index -eq 0 -and
+        $choice.finish_reason -ceq 'stop' -and $choice.message.role -ceq 'assistant' -and
+        $content -is [string] -and $content.Trim() -match '^(?i:ready)[.!]?$')
+}
+
+# Capture value metadata immediately; neither a live Process object nor a PID alone
+# proves that the same process was still serving after the second probe.
+function Get-LowMemoryServerIdentity([object[]]$Processes) {
+    if ($Processes.Count -ne 1) { return $null }
+    try {
+        $process = $Processes[0]
+        $pidValue = $process.Id
+        $started = $process.StartTime
+        if ($pidValue -isnot [int] -or $pidValue -le 0 -or $started -isnot [datetime] -or
+            $started.Kind -notin @([DateTimeKind]::Utc, [DateTimeKind]::Local) -or
+            $started -eq [datetime]::MinValue -or $started -eq [datetime]::MaxValue) { return $null }
+        $startedUtc = $started.ToUniversalTime()
+        if ($startedUtc -eq [datetime]::MinValue -or $startedUtc -eq [datetime]::MaxValue) { return $null }
+        return [pscustomobject]@{ Id = $pidValue; StartUtcTicks = $startedUtc.Ticks }
+    } catch { return $null } # Exited processes and inaccessible metadata do not establish reuse.
+}
+
 # Tight-memory stage (own extracted copy): a helper process OWNED BY THIS TEST holds memory until only reserve + 1.8 GiB remain
 # available. The main model (needs more than that) must be refused by admission and the very small alternative model must
 # answer chat instead. Nothing of the user's is touched; the helper is stopped and the package exited at the end.
@@ -1038,6 +1067,7 @@ while (-not (Test-Path '$hogStop')) { Start-Sleep -Milliseconds 500 }
         $body = @{ model = "local-default"; stream = $false; max_tokens = 24; messages = @(@{ role = "user"; content = "Reply with the single word: ready" }) }
         $r = Api POST "/api/v1/chat/completions" $body 600
         $stage.chat_http_status = $r.Status
+        $stage.chat_answer_confirmed = Test-LowMemoryReadyAnswer $r
         $stage.chat_error = if ($r.Status -ne 200) { $r.Text.Substring(0, [math]::Min(400, $r.Text.Length)) } else { $null }
         $st = Api GET "/api/v1/runtime/status" $null 60
         $stage.active_model = if ($st.Json -and $st.Json.activeModelPath) { Split-Path ([string]$st.Json.activeModelPath) -Leaf } else { $null }
@@ -1045,11 +1075,13 @@ while (-not (Test-Path '$hogStop')) { Start-Sleep -Milliseconds 500 }
         $stage.fallback_notice_en = if ($st.Json) { [string]$st.Json.corporateMemoryFallbackNotice } else { "" }
         $stage.fallback_notice_it = if ($st.Json) { [string]$st.Json.corporateMemoryFallbackNoticeIt } else { "" }
         # A second request must reuse the running small model (same llama-server process, no reload on every request).
-        $serverPids1 = @(& $ours | Where-Object { $_.ProcessName -like "llama-server*" } | ForEach-Object { $_.Id })
+        $server1 = Get-LowMemoryServerIdentity @(& $ours | Where-Object { $_.ProcessName -like "llama-server*" })
         $r2 = Api POST "/api/v1/chat/completions" $body 600
-        $serverPids2 = @(& $ours | Where-Object { $_.ProcessName -like "llama-server*" } | ForEach-Object { $_.Id })
+        $server2 = Get-LowMemoryServerIdentity @(& $ours | Where-Object { $_.ProcessName -like "llama-server*" })
         $stage.second_chat_http_status = $r2.Status
-        $stage.llama_server_reused = [bool]($serverPids1.Count -gt 0 -and (($serverPids1 -join ",") -eq ($serverPids2 -join ",")))
+        $stage.second_chat_answer_confirmed = Test-LowMemoryReadyAnswer $r2
+        $stage.llama_server_reused = [bool]($null -ne $server1 -and $null -ne $server2 -and
+            $server1.Id -eq $server2.Id -and $server1.StartUtcTicks -eq $server2.StartUtcTicks)
         # Owner decision 2026-12-06: under pressure the default model may run "busy" with a visible notice, OR the planner
         # refuses it and the small bundled model answers with its own notice. Either is a PASS only with its notice visible.
         $stage.busy_notice_visible = [bool]($st.Text -match 'Your PC is busy|Il PC (è|è) molto occupato')
@@ -1057,7 +1089,7 @@ while (-not (Test-Path '$hogStop')) { Start-Sleep -Milliseconds 500 }
         $fallbackPass = [bool]($stage.active_model -like "Qwen3-0.6B*" -and $stage.fallback_notice_en -like "Not enough memory for*" -and $stage.fallback_notice_it -like "Memoria insufficiente per*")
         $busyPass = [bool]($stage.active_model -like "Qwen3-4B*" -and $stage.busy_notice_visible)
         $stage.mode = if ($fallbackPass) { "small-model-fallback" } elseif ($busyPass) { "default-model-busy-notice" } elseif ($stage.active_model -like "Qwen3-4B*") { "default-model-without-notice" } else { "other" }
-        $stage.pass = [bool]($r.Status -eq 200 -and ($fallbackPass -or $busyPass) -and $r2.Status -eq 200 -and $stage.llama_server_reused)
+        $stage.pass = [bool]($stage.chat_answer_confirmed -and ($fallbackPass -or $busyPass) -and $stage.second_chat_answer_confirmed -and $stage.llama_server_reused)
     } catch { $stage.error = $_.Exception.Message; $stage.pass = $false }
     finally {
         try { "stop" | Set-Content $hogStop; if ($hog) { $null = $hog.WaitForExit(15000); if (-not $hog.HasExited) { $hog.Kill() } } } catch {}
