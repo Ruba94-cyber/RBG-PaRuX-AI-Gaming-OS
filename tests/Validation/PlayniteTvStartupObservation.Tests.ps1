@@ -36,6 +36,7 @@ function New-Sample {
         PlayniteIdentity = 'f1'
         PlayniteStartedBeforePaRuX = $false
         WindowOnTarget = $true
+        WindowIdentity = 44L
         Seconds = 1
     }
 }
@@ -65,12 +66,12 @@ $d.Seconds = 8
 Assert-Result 'Fresh uninterrupted dwell passes after a sample gap' (Update-PlayniteTvStartupObservation -State $s @d) 'PASS:one-fullscreen-window-on-target-after-parux-startup'
 
 $placement = New-PlayniteTvPlacementDwell
-$null = Update-PlayniteTvPlacementDwell $placement $true 1
-$null = Update-PlayniteTvPlacementDwell $placement $true 2
-Assert-Result 'Stale or repeated sample restarts shared placement dwell' (Update-PlayniteTvPlacementDwell $placement $true 2) $false
-$null = Update-PlayniteTvPlacementDwell $placement $true 3
-Assert-Result 'Invalid clock resets shared placement dwell' (Update-PlayniteTvPlacementDwell $placement $true ([double]::NaN)) $false
-Assert-Result 'No accumulated dwell after invalid clock' (Update-PlayniteTvPlacementDwell $placement $true 4) $false
+$null = Update-PlayniteTvPlacementDwell $placement $true 1 44L
+$null = Update-PlayniteTvPlacementDwell $placement $true 2 44L
+Assert-Result 'Stale or repeated sample restarts shared placement dwell' (Update-PlayniteTvPlacementDwell $placement $true 2 44L) $false
+$null = Update-PlayniteTvPlacementDwell $placement $true 3 44L
+Assert-Result 'Invalid clock resets shared placement dwell' (Update-PlayniteTvPlacementDwell $placement $true ([double]::NaN) 44L) $false
+Assert-Result 'No accumulated dwell after invalid clock' (Update-PlayniteTvPlacementDwell $placement $true 4 44L) $false
 
 $s = New-PlayniteTvStartupObservation
 $d = New-Sample
@@ -131,3 +132,42 @@ Assert-Result 'HotPlug requires the original PaRuX instance throughout observati
 Assert-Result 'Window dwell requires the expected companion observation' (
     $source.Contains('($expectsRemoval -and -not $topology.expectedRemovalObserved))') -and
     $source.Contains('Update-PlayniteTvPlacementDwell $placement $matchesPlacement $elapsed')) $true
+
+$placement = New-PlayniteTvPlacementDwell
+foreach ($seconds in @(1, 2, 3)) {
+    $null = Update-PlayniteTvPlacementDwell $placement $true $seconds 11L
+}
+Assert-Result 'Same process handoff cannot carry dwell to another window' (Update-PlayniteTvPlacementDwell $placement $true 4 22L) $false
+foreach ($seconds in @(5, 6)) {
+    $null = Update-PlayniteTvPlacementDwell $placement $true $seconds 22L
+}
+Assert-Result 'Replacement window can establish its own full new dwell' (Update-PlayniteTvPlacementDwell $placement $true 7 22L) $true
+
+$placement = New-PlayniteTvPlacementDwell
+foreach ($seconds in @(1, 2, 3)) {
+    $null = Update-PlayniteTvPlacementDwell $placement $true $seconds 11L
+}
+Assert-Result 'Unknown zero window is not positive placement evidence' (Update-PlayniteTvPlacementDwell $placement $true 4 0L) $false
+Assert-Result 'Reappearing prior handle has no retained dwell credit' (Update-PlayniteTvPlacementDwell $placement $true 5 11L) $false
+
+$s = New-PlayniteTvStartupObservation
+$d = New-Sample
+foreach ($seconds in @(1, 2, 3)) {
+    $d.Seconds = $seconds
+    $null = Update-PlayniteTvStartupObservation -State $s @d
+}
+$d.Seconds = 4
+$d.WindowIdentity = 55L
+Assert-Result 'Startup cannot finish on a replacement window' (Update-PlayniteTvStartupObservation -State $s @d) $null
+$d.Seconds = 5
+$d.WindowIdentity = 0L
+Assert-Result 'Absent startup window cannot be marked visible' (Update-PlayniteTvStartupObservation -State $s @d) $null
+Assert-Result 'Startup receipt does not mark zero window visible' $s.visibleOnTarget $false
+Assert-Result 'Startup monitor query and dwell consume the same captured handle' (
+    $source.Contains('$window = $playniteApp.MainWindowHandle') -and
+    $source.Contains('::WindowMonitor($window, [uint32]$playniteApp.Id)') -and
+    $source.Contains('-WindowIdentity ($window.ToInt64())')) $true
+Assert-Result 'HotPlug monitor query and dwell consume the same captured handle' (
+    $source.Contains('$window = $process.MainWindowHandle') -and
+    $source.Contains('::WindowMonitor($window, [uint32]$process.Id)') -and
+    $source.Contains('Update-PlayniteTvPlacementDwell $placement $matchesPlacement $elapsed ($window.ToInt64())')) $true

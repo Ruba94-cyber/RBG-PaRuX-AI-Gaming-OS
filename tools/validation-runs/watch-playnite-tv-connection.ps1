@@ -182,6 +182,7 @@ public static class ParuxPlayniteTvObservation
             $playniteEarlier = $false
             $fullscreen = $false
             $placed = $false
+            $window = [IntPtr]::Zero
             if ($paruxApps.Count -eq 1) {
                 $paruxStartTicks = $paruxApps[0].StartTime.ToUniversalTime().Ticks
                 $paruxIdentity = "$($paruxApps[0].Id):$paruxStartTicks"
@@ -191,15 +192,16 @@ public static class ParuxPlayniteTvObservation
                     $playniteEarlier = $playniteStartTicks -lt $paruxStartTicks
                     $playniteIdentity = "$($playniteApp.Id):$playniteStartTicks"
                     $fullscreen = $playniteApp.ProcessName -eq 'Playnite.FullscreenApp'
-                    $placed = $fullscreen -and [ParuxPlayniteTvObservation]::WindowMonitor(
-                        $playniteApp.MainWindowHandle, [uint32]$playniteApp.Id) -eq $StartupDisplayDevice
+                    $window = $playniteApp.MainWindowHandle
+                    $placed = $fullscreen -and $window -ne [IntPtr]::Zero -and
+                        [ParuxPlayniteTvObservation]::WindowMonitor($window, [uint32]$playniteApp.Id) -eq $StartupDisplayDevice
                 }
             }
             $elapsed = $startupClock.Elapsed.TotalSeconds
             $verdict = Update-PlayniteTvStartupObservation -State $startupState -TopologyUnchanged $sameDisplays `
                 -PaRuXCount $paruxApps.Count -PaRuXIdentity $paruxIdentity -PlayniteCount $playniteApps.Count `
                 -IsFullscreen $fullscreen -PlayniteIdentity $playniteIdentity -PlayniteStartedBeforePaRuX $playniteEarlier `
-                -WindowOnTarget $placed -Seconds $elapsed -Deadline:($elapsed -ge $TimeoutSeconds)
+                -WindowOnTarget $placed -WindowIdentity ($window.ToInt64()) -Seconds $elapsed -Deadline:($elapsed -ge $TimeoutSeconds)
             $report.paRuXStartupObserved = $startupState.paRuXObserved
             $report.fullscreenProcessObserved = $startupState.fullscreenObserved
             $report.visibleWindowOnTarget = $startupState.visibleOnTarget
@@ -275,11 +277,12 @@ public static class ParuxPlayniteTvObservation
             Complete-Observation 'FAIL' 'fullscreen-process-changed-during-observation' 1
         }
         $sameProcess = $identity
-        $where = [ParuxPlayniteTvObservation]::WindowMonitor($process.MainWindowHandle, [uint32]$process.Id)
-        $report.visibleWindowOnNewMonitor = $where -eq $tv
+        $window = $process.MainWindowHandle
+        $where = [ParuxPlayniteTvObservation]::WindowMonitor($window, [uint32]$process.Id)
+        $report.visibleWindowOnNewMonitor = $window -ne [IntPtr]::Zero -and $where -eq $tv
         $matchesPlacement = -not (-not $report.visibleWindowOnNewMonitor -or
             ($expectsRemoval -and -not $topology.expectedRemovalObserved))
-        if (Update-PlayniteTvPlacementDwell $placement $matchesPlacement $elapsed) {
+        if (Update-PlayniteTvPlacementDwell $placement $matchesPlacement $elapsed ($window.ToInt64())) {
             Complete-Observation 'PASS' 'one-fullscreen-process-with-visible-window-on-new-monitor' 0
         }
     }

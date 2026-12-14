@@ -1,22 +1,26 @@
 # Synthetic-testable observer state. Inputs are observations, never launch or settings commands.
 function New-PlayniteTvPlacementDwell {
-    @{ since = $null; last = $null }
+    @{ since = $null; last = $null; windowIdentity = 0L }
 }
 
 function Update-PlayniteTvPlacementDwell {
-    param([hashtable]$State, [bool]$Matching, [double]$Seconds)
-    if (-not $Matching -or [double]::IsNaN($Seconds) -or [double]::IsInfinity($Seconds) -or $Seconds -lt 0) {
+    param([hashtable]$State, [bool]$Matching, [double]$Seconds, [long]$WindowIdentity)
+    if (-not $Matching -or $WindowIdentity -eq 0 -or [double]::IsNaN($Seconds) -or [double]::IsInfinity($Seconds) -or $Seconds -lt 0) {
         $State.since = $null
         $State.last = $null
+        $State.windowIdentity = 0L
         return $false
     }
 
     # The observer polls every 300 ms. A long pause or a non-monotonic sample
     # cannot prove continuous placement across the unobserved interval.
-    if ($null -eq $State.last -or $Seconds -le $State.last -or $Seconds - $State.last -gt 1) {
+    # A same-process window replacement is not the same placement.
+    if ($null -eq $State.last -or $Seconds -le $State.last -or $Seconds - $State.last -gt 1 -or
+        $State.windowIdentity -ne $WindowIdentity) {
         $State.since = $Seconds
     }
     $State.last = $Seconds
+    $State.windowIdentity = $WindowIdentity
     return ($Seconds - $State.since -ge 3)
 }
 function New-PlayniteTvStartupObservation {
@@ -41,6 +45,7 @@ function Update-PlayniteTvStartupObservation {
         [AllowNull()][string]$PlayniteIdentity,
         [bool]$PlayniteStartedBeforePaRuX,
         [bool]$WindowOnTarget,
+        [long]$WindowIdentity,
         [double]$Seconds,
         [switch]$Deadline
     )
@@ -72,8 +77,8 @@ function Update-PlayniteTvStartupObservation {
     }
     $State.fullscreenObserved = $true
     $State.fullscreenIdentity = $PlayniteIdentity
-    $State.visibleOnTarget = $WindowOnTarget
-    if (Update-PlayniteTvPlacementDwell $State.placement $WindowOnTarget $Seconds) {
+    $State.visibleOnTarget = $WindowOnTarget -and $WindowIdentity -ne 0
+    if (Update-PlayniteTvPlacementDwell $State.placement $State.visibleOnTarget $Seconds $WindowIdentity) {
         return 'PASS:one-fullscreen-window-on-target-after-parux-startup'
     }
     if ($Deadline) { return 'FAIL:fullscreen-placement-not-confirmed-after-parux-startup' }
