@@ -68,8 +68,8 @@ public sealed class DiscoverAmdIntelHeadroomTests
         Assert.Equal(new[] { "large", "small" }, ModelDiscoverPolicy.Rank([large, small]).Select(e => e.Id));
         Assert.Equal(ModelDiscoverPolicy.CardAction.Download,
             ModelDiscoverPolicy.DescribeCard(large, null, true, null, false).Primary);
-        Assert.Contains("Dedicated VRAM budget remaining: 3 GiB (status checked: 2026-12-14 00:00:00 UTC)", ModelDiscoverPolicy.BrowseFitLabel(large, false));
-        Assert.Contains("Margine residuo di VRAM dedicata: 3 GiB (controllo dello stato: 14/12/2026 00:00:00 UTC)", ModelDiscoverPolicy.BrowseFitLabel(large, true));
+        Assert.Contains("Dedicated VRAM budget remaining: 3 GiB (status checked: 2026-12-14 00:00:00 UTC)", ModelDiscoverPolicy.BrowseFitLabel(large, false, Now));
+        Assert.Contains("Margine residuo di VRAM dedicata: 3 GiB (controllo dello stato: 14/12/2026 00:00:00 UTC)", ModelDiscoverPolicy.BrowseFitLabel(large, true, Now));
 
         // A duplicated repo + quant retains the old exact representative before the browse reordering.
         var alias = small with { RepoId = large.RepoId };
@@ -90,6 +90,38 @@ public sealed class DiscoverAmdIntelHeadroomTests
         Assert.Null(ModelDiscoverPolicy.ObserveDedicatedTextFit(3 * GiB, Hardware(new(4 * GiB, Now)), Now.AddTicks(-1)));
     }
 
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(31)]
+    public void An_existing_card_retires_its_measurement_without_promoting_nominal_capacity(int seconds)
+    {
+        var card = Card("large", 9 * GiB) with
+        {
+            ObservedDedicatedFit = ModelDiscoverPolicy.ObserveDedicatedTextFit(
+                9 * GiB, Hardware(new RuntimeDedicatedVramHeadroom(3 * GiB, Now)), Now)
+        };
+        Assert.NotNull(ModelDiscoverPolicy.CurrentObservedDedicatedFit(card, Now.AddSeconds(30)));
+        Assert.Null(ModelDiscoverPolicy.CurrentObservedDedicatedFit(card, Now.AddSeconds(seconds)));
+        Assert.Equal("VRAM status check expired; refresh to check again.",
+            ModelDiscoverPolicy.BrowseFitLabel(card, false, Now.AddSeconds(seconds)));
+        Assert.Equal(DiscoverFit.RunsFast, card.Fit);
+    }
+
+    [Fact]
+    public void Rollback_cannot_extend_or_revive_a_mounted_zero_headroom_receipt()
+    {
+        var card = Card("measured-zero", 3 * GiB) with
+        {
+            ObservedDedicatedFit = ModelDiscoverPolicy.ObserveDedicatedTextFit(
+                3 * GiB, Hardware(new RuntimeDedicatedVramHeadroom(0, Now)), Now)
+        };
+        Assert.Equal(0, ModelDiscoverPolicy.CurrentObservedDedicatedFit(card, Now)?.RemainingBudgetBytes);
+        var lifetime = new DiscoverDedicatedFitLifetime(Now, Now.AddSeconds(5));
+        Assert.True(lifetime.IsCurrent(Now.AddSeconds(30), TimeSpan.FromSeconds(25)));
+        Assert.False(lifetime.IsCurrent(Now.AddSeconds(10), TimeSpan.FromSeconds(26)));
+        Assert.False(lifetime.IsCurrent(Now.AddSeconds(26), TimeSpan.FromSeconds(1)));
+    }
+
     [Fact]
     public void The_existing_status_sampler_supplies_only_read_only_discover_presentation()
     {
@@ -102,7 +134,16 @@ public sealed class DiscoverAmdIntelHeadroomTests
         Assert.Contains("DedicatedHeadroom = RuntimeSelectedDedicatedHeadroom.Bind(measuredHeadroom, accelerator, gpu, DateTime.UtcNow)", endpoint);
         Assert.Contains("ObservedDedicatedFit = ModelDiscoverPolicy.ObserveDedicatedTextFit", view);
         Assert.Contains("ModelDiscoverPolicy.DescribeCard(e, job, _discoverInternetOn, disk, it)", view);
-        Assert.Contains("ModelDiscoverPolicy.BrowseFitLabel(e, it)", view);
+        Assert.Contains("ModelDiscoverPolicy.BrowseFitLabel(entry, StartItalian, nowUtc)", view);
+        int poll = view.IndexOf("private async Task PollDiscoverAsync()", StringComparison.Ordinal);
+        int expiry = view.IndexOf("UpdateDiscoverFit(card, nowUtc)", poll, StringComparison.Ordinal);
+        int busy = view.IndexOf("if (_discoverPollBusy) return;", poll, StringComparison.Ordinal);
+        int download = view.IndexOf("await ModelDownloadClient.Current.ListDownloadsAsync", poll, StringComparison.Ordinal);
+        Assert.True(poll >= 0 && expiry > poll && busy > expiry && download > busy);
+        Assert.Contains("if (!OwnsPoll()) return;", view[poll..expiry], StringComparison.Ordinal);
+        Assert.Contains("card.Root.IsLoaded", view[poll..expiry], StringComparison.Ordinal);
+        Assert.Contains("ReferenceEquals(visit, _discoverOnlineVisit)", view[poll..expiry], StringComparison.Ordinal);
+        Assert.Contains("AutomationProperties.SetName(card.Root, name)", view, StringComparison.Ordinal);
     }
 
     private static RuntimeManagerHardwareStatus Hardware(RuntimeDedicatedVramHeadroom? free) => new()

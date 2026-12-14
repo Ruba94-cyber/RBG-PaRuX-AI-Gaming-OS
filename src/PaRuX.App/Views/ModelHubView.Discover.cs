@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -71,6 +72,10 @@ namespace PaRuX.Views
             public Button Primary = null!, Cancel = null!, CheckSpeed = null!;
             public DiscoverSpeedTarget? SpeedTarget;
             public string? SpeedStatus;
+            public string AutomationFacts = string.Empty;
+            public bool DedicatedFitRetired;
+            public DiscoverDedicatedFitLifetime? DedicatedFitLifetime;
+            public long DedicatedFitPresentedAt;
             public DiscoverEntry Entry = null!;
             public ModelDiscoverPolicy.CardAction Action;
             public ModelDownloadStatus? Job;
@@ -753,10 +758,10 @@ namespace PaRuX.Views
             v.Facts.Visibility = Visibility.Visible;
             v.Description.Text = e.Description;
             v.Description.Visibility = string.IsNullOrWhiteSpace(e.Description) ? Visibility.Collapsed : Visibility.Visible;
-            string fitLabel = ModelDiscoverPolicy.BrowseFitLabel(e, it);
-            v.Fit.Text = ModelDiscoverPolicy.FitGlyph(e.ObservedDedicatedFit?.Fit ?? e.Fit) + " " + fitLabel;
             UpdateDiscoverSpeed(v);
             v.State.Text = state.Headline;
+            v.AutomationFacts = facts;
+            UpdateDiscoverFit(v, DateTime.UtcNow);
             v.Fix.Text = state.Fix;
             v.Fix.Visibility = state.Fix.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
             v.Bar.Visibility = state.Progress.HasValue && state.Primary is ModelDiscoverPolicy.CardAction.Pause or ModelDiscoverPolicy.CardAction.Resume
@@ -783,7 +788,29 @@ namespace PaRuX.Views
             bool canCancel = job != null && (ModelDownloadStatusPolicy.IsActive(job.Status) || job.Status == "paused");
             v.Cancel.Visibility = canCancel ? Visibility.Visible : Visibility.Collapsed;
             AutomationProperties.SetName(v.Cancel, T("Cancel the download of ", "Annulla il download di ") + e.Title);
-            AutomationProperties.SetName(v.Root, e.Title + ". " + facts + ". " + fitLabel + ". " + state.Headline);
+        }
+
+        private void UpdateDiscoverFit(DiscoverCardView card, DateTime nowUtc)
+        {
+            DiscoverEntry entry = card.Entry;
+            DiscoverObservedDedicatedFit? measured = ModelDiscoverPolicy.CurrentObservedDedicatedFit(entry, nowUtc);
+            if (entry.ObservedDedicatedFit is { } owned && !card.DedicatedFitRetired)
+            {
+                if (card.DedicatedFitLifetime is null)
+                {
+                    card.DedicatedFitLifetime = new(owned.StatusCheckedUtc, nowUtc);
+                    card.DedicatedFitPresentedAt = Stopwatch.GetTimestamp();
+                }
+                card.DedicatedFitRetired = !card.DedicatedFitLifetime.IsCurrent(nowUtc,
+                    Stopwatch.GetElapsedTime(card.DedicatedFitPresentedAt));
+            }
+            string label = card.DedicatedFitRetired ? ModelDiscoverPolicy.ExpiredDedicatedFitLabel(StartItalian)
+                : ModelDiscoverPolicy.BrowseFitLabel(entry, StartItalian, nowUtc);
+            DiscoverFit fit = card.DedicatedFitRetired ? DiscoverFit.Unknown : measured?.Fit ?? entry.Fit;
+            string line = ModelDiscoverPolicy.FitGlyph(fit) + " " + label;
+            if (card.Fit.Text != line) card.Fit.Text = line;
+            string name = entry.Title + ". " + card.AutomationFacts + ". " + label + ". " + card.State.Text;
+            if (AutomationProperties.GetName(card.Root) != name) AutomationProperties.SetName(card.Root, name);
         }
 
         // A speed result belongs only to a currently rendered card and is not an input to automatic
@@ -1237,12 +1264,22 @@ namespace PaRuX.Views
 
         private async Task PollDiscoverAsync()
         {
-            if (_discoverPollBusy || _activeTab != ModelHubTab.Discover) return;
+            object visit = _discoverOnlineVisit;
+            bool OwnsPoll() => IsLoaded && Visibility == Visibility.Visible
+                && _activeTab == ModelHubTab.Discover && ReferenceEquals(visit, _discoverOnlineVisit);
+            if (!OwnsPoll()) return;
+            // Do not wait for a download service reply (or alter controls/card order).
+            DateTime nowUtc = DateTime.UtcNow;
+            foreach (DiscoverCardView card in _discoverCards.Values)
+                if (card.Root.IsLoaded && card.Entry.ObservedDedicatedFit is not null && !card.DedicatedFitRetired)
+                    UpdateDiscoverFit(card, nowUtc);
+            if (_discoverPollBusy) return;
             _discoverPollBusy = true;
             try
             {
                 bool wasBusy = _downloadJobs.Any(j => ModelDownloadStatusPolicy.IsActive(j.Status));
                 List<ModelDownloadStatus> jobs = await ModelDownloadClient.Current.ListDownloadsAsync(CancellationToken.None);
+                if (!OwnsPoll()) return;
                 bool nowBusy = jobs.Any(j => ModelDownloadStatusPolicy.IsActive(j.Status));
                 _downloadJobs = jobs;
                 foreach (DiscoverCardView card in _discoverCards.Values) UpdateDiscoverCard(card);
@@ -1251,8 +1288,9 @@ namespace PaRuX.Views
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                _discoverStatus.Text = T("Lost contact with the download service. It will retry on its own.",
-                    "Contatto perso con il servizio di download. Riproverà da solo.");
+                if (OwnsPoll())
+                    _discoverStatus.Text = T("Lost contact with the download service. It will retry on its own.",
+                        "Contatto perso con il servizio di download. Riproverà da solo.");
                 Log.Write("Discover poll failed: " + ex.Message);
             }
             finally { _discoverPollBusy = false; }

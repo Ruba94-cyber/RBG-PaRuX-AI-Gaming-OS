@@ -62,6 +62,24 @@ public sealed record DiscoverEntry(
 
 internal sealed record DiscoverObservedDedicatedFit(DiscoverFit Fit, long RemainingBudgetBytes, DateTime StatusCheckedUtc);
 
+internal sealed class DiscoverDedicatedFitLifetime(DateTime checkedUtc, DateTime firstPresentationUtc)
+{
+    internal static readonly TimeSpan MaximumAge = TimeSpan.FromSeconds(30);
+    private bool _retired;
+
+    internal bool IsCurrent(DateTime nowUtc, TimeSpan elapsedSinceFirstPresentation)
+    {
+        if (_retired) return false;
+        TimeSpan ageAtPresentation = firstPresentationUtc - checkedUtc;
+        if (checkedUtc.Kind != DateTimeKind.Utc || firstPresentationUtc.Kind != DateTimeKind.Utc
+            || nowUtc.Kind != DateTimeKind.Utc || nowUtc < checkedUtc || nowUtc - checkedUtc > MaximumAge
+            || ageAtPresentation < TimeSpan.Zero || ageAtPresentation > MaximumAge
+            || elapsedSinceFirstPresentation < TimeSpan.Zero || elapsedSinceFirstPresentation > MaximumAge - ageAtPresentation)
+            _retired = true;
+        return !_retired;
+    }
+}
+
 public sealed record DiscoverGroup(DiscoverTask Task, IReadOnlyList<DiscoverEntry> Entries);
 
 /// <summary>Local inventory identity for the Use action; not cryptographic or benchmark evidence.</summary>
@@ -271,8 +289,7 @@ public static class ModelDiscoverPolicy
             { AcceleratorEligible: true, SharedMemoryPrimary: false, Vendor: "amd" or "intel",
                 InventorySource: "dxgi", DedicatedVideoMemoryBytes: > 0, DedicatedHeadroom: { } sample } profile
             || sample.RemainingBudgetBytes < 0 || sample.RemainingBudgetBytes > profile.DedicatedVideoMemoryBytes
-            || sample.StatusCheckedUtc.Kind != DateTimeKind.Utc || nowUtc.Kind != DateTimeKind.Utc
-            || nowUtc < sample.StatusCheckedUtc || nowUtc - sample.StatusCheckedUtc > TimeSpan.FromSeconds(30))
+            || !CurrentDedicatedStatusCheck(sample.StatusCheckedUtc, nowUtc))
             return null;
 
         // Only one adapter was measured. Do not mix its available bytes with the
@@ -295,9 +312,19 @@ public static class ModelDiscoverPolicy
             sample.RemainingBudgetBytes, sample.StatusCheckedUtc);
     }
 
-    internal static string BrowseFitLabel(DiscoverEntry entry, bool italian)
+    private static bool CurrentDedicatedStatusCheck(DateTime checkedUtc, DateTime nowUtc) =>
+        checkedUtc.Kind == DateTimeKind.Utc && nowUtc.Kind == DateTimeKind.Utc
+        && nowUtc >= checkedUtc && nowUtc - checkedUtc <= DiscoverDedicatedFitLifetime.MaximumAge;
+
+    internal static DiscoverObservedDedicatedFit? CurrentObservedDedicatedFit(DiscoverEntry entry, DateTime nowUtc) =>
+        entry.ObservedDedicatedFit is { } sample && CurrentDedicatedStatusCheck(sample.StatusCheckedUtc, nowUtc)
+            ? sample : null;
+
+    internal static string BrowseFitLabel(DiscoverEntry entry, bool italian, DateTime nowUtc)
     {
-        if (entry.ObservedDedicatedFit is not { } sample) return FitLabel(entry.Fit, italian);
+        if (CurrentObservedDedicatedFit(entry, nowUtc) is not { } sample)
+            return entry.ObservedDedicatedFit is null ? FitLabel(entry.Fit, italian)
+                : ExpiredDedicatedFitLabel(italian);
         CultureInfo culture = CultureInfo.GetCultureInfo(italian ? "it-IT" : "en-US");
         string headroom = (sample.RemainingBudgetBytes / (1024d * 1024 * 1024)).ToString("0.##", culture) + " GiB";
         string fit = sample.Fit == DiscoverFit.TooBig
@@ -307,6 +334,10 @@ public static class ModelDiscoverPolicy
             + (italian ? " · Margine residuo di VRAM dedicata: " : " · Dedicated VRAM budget remaining: ") + headroom
             + " (" + (italian ? "controllo dello stato: " : "status checked: ") + sample.StatusCheckedUtc.ToString(italian ? "dd/MM/yyyy HH:mm:ss" : "yyyy-MM-dd HH:mm:ss", culture) + " UTC)";
     }
+
+    internal static string ExpiredDedicatedFitLabel(bool italian) => italian
+        ? "Controllo della VRAM scaduto; aggiorna per verificare di nuovo."
+        : "VRAM status check expired; refresh to check again.";
 
     /// <summary>Hardware compatibility label ONLY (never claims unmeasured speed).</summary>
     public static string FitLabel(DiscoverFit fit, bool italian) => fit switch

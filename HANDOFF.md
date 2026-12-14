@@ -1,3 +1,8 @@
+## 2026-12-14 - Retire expired Discover GPU headroom evidence
+
+- BIC-04: a mounted Discover card replaces expired measured AMD/Intel dedicated headroom with an explicit unknown reading, including its accessible name. Valid measured zero is preserved while fresh; a retired value cannot revive on wall-clock rollback. The expiry check runs before waiting for download status. No fallback to a larger nominal value, new device query, reorder or action change.
+- Compiled policy, exact card/poll projections and recording download status: 10 passed. With the prior exact view, eight passed and the two new view behavior checks failed. Native WinUI, DXGI, AMD/Intel/eGPU and actual VRAM measurements remain NOT RUN.
+
 ## 2026-12-14 - Require a saved storyboard selection before generation
 
 - Normal Chat storyboard batches cannot start new still or video jobs without an admitted saved selection. Valid initial and matching resume selections keep the existing behavior; exact completed clips can still be verified without a new dispatch. The separate comic renderer and private output adoption remain inactive.
