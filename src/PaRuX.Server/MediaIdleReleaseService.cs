@@ -16,9 +16,10 @@ public sealed class MediaIdleReleaseService
     /// <summary>Owner prefix of the exclusive lease a generation holds; the release lease ("media-idle:release") does not match.</summary>
     internal const string JobOwnerPrefix = "media:";
     internal const string MusicJobOwner = "music-generate";
+    internal const string ImageRaceJobOwner = "engine-race:image";
 
     internal static bool TracksJob(string owner) =>
-        owner.StartsWith(JobOwnerPrefix, StringComparison.Ordinal) || owner == MusicJobOwner;
+        owner.StartsWith(JobOwnerPrefix, StringComparison.Ordinal) || owner is MusicJobOwner or ImageRaceJobOwner;
 
     public sealed record IdleReleaseStatus(string State, string Message, DateTime? AtUtc,
         bool? CachedModelsReleased = null, bool? AssistantUnloaded = null,

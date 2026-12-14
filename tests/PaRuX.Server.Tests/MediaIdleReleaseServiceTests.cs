@@ -620,6 +620,31 @@ public sealed class MediaIdleReleaseServiceTests
     }
 
     [Fact]
+    public async Task An_image_engine_race_restarts_idle_release_without_certifying_a_single_image_cycle()
+    {
+        var rig = new Rig { AssistantResult = true };
+        (await rig.Coordinator.AcquireAsync("media:image", CancellationToken.None)).Dispose();
+        TaskCompletionSource previous = await rig.WaitForDelayAsync(0);
+        await using (await rig.Coordinator.AcquireAsync("engine-race:image", CancellationToken.None))
+        {
+            Assert.Equal("busy", rig.Service.Snapshot().State);
+            Assert.False(rig.Service.Snapshot().ImageCycle);
+            previous.TrySetResult();
+            Assert.Equal(0, rig.FreeCalls);
+        }
+
+        TaskCompletionSource latest = await rig.WaitForDelayAsync(1);
+        Assert.Equal(MediaIdleReleaseService.IdleExpiry, rig.Durations[1]);
+        Assert.Equal("armed", rig.Service.Snapshot().State);
+        latest.SetResult();
+        await rig.Service.WhenIdleForTests();
+        Assert.Equal("released", rig.Service.Snapshot().State);
+        Assert.False(rig.Service.Snapshot().ImageCycle);
+        Assert.Equal(1, rig.FreeCalls);
+        Assert.Equal(1, rig.AssistantCalls);
+    }
+
+    [Fact]
     public async Task The_release_lease_and_text_leases_do_not_arm_or_cancel_the_timer()
     {
         var rig = new Rig();

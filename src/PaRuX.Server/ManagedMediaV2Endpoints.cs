@@ -193,7 +193,7 @@ public static class ManagedMediaV2Endpoints
                 using var raceCts = CancellationTokenSource.CreateLinkedTokenSource(
                     ct, runtime.GamingCancellationToken);
                 await using MediaExecutionCoordinator.Lease mediaLease = await MediaExecutionCoordinator.Current
-                    .AcquireAsync("engine-race:image", raceCts.Token).ConfigureAwait(false);
+                    .AcquireAsync(MediaIdleReleaseService.ImageRaceJobOwner, raceCts.Token).ConfigureAwait(false);
                 if (runtime.GamingMode)
                     return Results.Conflict(new { error = "Gaming Mode became active while Engine Race was queued." });
 

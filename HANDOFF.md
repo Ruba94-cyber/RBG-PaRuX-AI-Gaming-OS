@@ -1,3 +1,8 @@
+## 2026-12-14 - Restart the media idle clock after image Engine Race
+
+- An existing owner-only image race now counts as media activity. It invalidates an earlier idle timer and waits the full interval after releasing its lease. It cannot certify a single-image VRAM acceptance cycle. The route and permission, process ownership and Gaming fences are unchanged.
+- Compiled media execution coordinator and idle service with inert resource ports: 46 passed, versus 45 of 46 on the exact source baseline. Native Engine Race, live process unload and VRAM recovery remain NOT RUN.
+
 ## 2026-12-14 - Fence inactive comic panel render cleanup to this run
 
 - Retiring the exact story scope prevents pending observation and limits best-effort cleanup to a canonical create receipt admitted in this run. Retained review jobs are not cancelled, and a matching terminal result is not targeted. No production transport, new dispatch or media persistence was enabled.
