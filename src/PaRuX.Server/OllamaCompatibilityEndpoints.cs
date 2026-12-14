@@ -1030,7 +1030,13 @@ public static class OllamaCompatibilityEndpoints
         }
 
         CopyNumber(options, request, "temperature", "temperature");
-        CopyNumber(options, request, "top_p", "top_p");
+        if (options["top_p"] is JsonNode topPNode)
+        {
+            if (topPNode is not JsonValue topPValue || !topPValue.TryGetValue(out double topP)
+                || !double.IsFinite(topP) || topP is < 0 or > 1)
+                throw new OllamaCompatibilityException("options.top_p must be a finite number from 0 to 1");
+            request["top_p"] = topP;
+        }
         // This compatibility route forwards to PaRuX's owned llama-server.
         // Match the existing local chat sampling domain, without coercion.
         if (options["top_k"] is JsonNode topKNode)

@@ -1,3 +1,8 @@
+## 2026-12-14 - Validate Ollama top-p before managed dispatch
+
+- BIC-05: managed native Chat and Generate accept finite top-p values in the inclusive 0 to 1 interval. Invalid values return the native 400 without dispatch; explicit valid values and omitted provider defaults are preserved. Other parameters, providers and raw OpenAI routes are unchanged.
+- Compiled production endpoint and source-linked sampling cases plus Linux Kestrel HTTP tests with inert provider ports: 98 passed (56 direct and 42 HTTP); exact prior endpoint passed 56 of 98. Full production app fixture, live Ollama SDK, runtime inference and native Windows remain NOT RUN.
+
 ## 2026-12-14 - Keep Playnite launcher focus on the live dialog
 
 - The existing Opened callback focuses only the current surface and dialog, and skips accepted closing or shutdown. Back handled within the dialog stays live. No new launcher, startup, hot-plug, controller or game dispatch behavior.

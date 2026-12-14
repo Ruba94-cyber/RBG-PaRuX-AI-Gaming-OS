@@ -1050,6 +1050,26 @@ public sealed class OllamaCompatibilityIntegrationTests : IClassFixture<ApiSecur
     }
 
     [Theory]
+    [InlineData("/api/chat", false, "-0.001")]
+    [InlineData("/api/chat", true, "1.001")]
+    [InlineData("/api/generate", false, "1.001")]
+    [InlineData("/api/generate", true, "-0.001")]
+    public async Task Out_of_range_top_p_returns_a_typed_400_before_provider_dispatch(
+        string route, bool stream, string topP)
+    {
+        string content = route == "/api/chat" ? ChatMsg : "\"prompt\":\"test\"";
+        string body = $$"""{"model":"parux-main",{{content}},"stream":{{(stream ? "true" : "false")}},"options":{"top_p":{{topP}} } }""";
+        int callsBefore = _rejected.ProviderCalls;
+        using HttpResponseMessage response = await _rejected.PostAsync(route, body);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        using JsonDocument reply = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal("options.top_p must be a finite number from 0 to 1", reply.RootElement.GetProperty("error").GetString());
+        Assert.Equal(1, reply.RootElement.GetProperty("parux_ollama_compatibility").GetInt32());
+        Assert.Equal(callsBefore, _rejected.ProviderCalls);
+    }
+
+    [Theory]
     [InlineData("{\"model\":\"parux-main\"," + ChatMsg + ",\"options\":{\"temperature\":0.1,\"top_p\":0.5,\"seed\":7,\"num_predict\":33,\"stop\":[\"END\"]}}", "\"temperature\":0.1", "\"stop\":[\"END\"]")]
     [InlineData("{\"model\":\"parux-main\"," + ChatMsg + ",\"format\":\"json\"}", "response_format", "json_object")]
     [InlineData("{\"model\":\"parux-main\"," + ChatMsg + ",\"think\":false}", "enable_thinking", "false")]

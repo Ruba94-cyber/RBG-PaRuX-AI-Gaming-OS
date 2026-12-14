@@ -136,6 +136,52 @@ public sealed class OllamaSamplingPenaltyTests
         Assert.False(request.RootElement.TryGetProperty("top_k", out _));
     }
 
+    [Theory]
+    [InlineData(false, 0.0)]
+    [InlineData(true, 0.0)]
+    [InlineData(false, 1.0)]
+    [InlineData(true, 1.0)]
+    [InlineData(false, 0.57)]
+    [InlineData(true, 0.25)]
+    public void Native_top_p_preserves_inclusive_probability_bounds_and_fractional_values(bool generate, double topP)
+    {
+        string body = Body(JsonSerializer.Serialize(new { top_p = topP, temperature = 0.3 }), generate);
+        using var request = JsonDocument.Parse(OllamaCompatibilityEndpoints.ToOpenAiRequest(body, "local-model", generate));
+        Assert.Equal(topP, request.RootElement.GetProperty("top_p").GetDouble());
+        Assert.Equal(0.3, request.RootElement.GetProperty("temperature").GetDouble());
+    }
+
+    [Theory]
+    [InlineData(false, "-0.001")]
+    [InlineData(true, "-0.001")]
+    [InlineData(false, "1.001")]
+    [InlineData(true, "1.001")]
+    [InlineData(false, "1e300")]
+    [InlineData(true, "1e400")]
+    [InlineData(false, "\"0.4\"")]
+    [InlineData(true, "true")]
+    [InlineData(false, "[]")]
+    [InlineData(true, "{}")]
+    public void Invalid_native_top_p_is_refused_without_coercion(bool generate, string topP)
+    {
+        string body = Body($$"""{"top_p":{{topP}}}""", generate);
+        var error = Assert.ThrowsAny<Exception>(() =>
+            OllamaCompatibilityEndpoints.ToOpenAiRequest(body, "local-model", generate));
+        Assert.Equal("options.top_p must be a finite number from 0 to 1", error.Message);
+    }
+
+    [Theory]
+    [InlineData(false, "{}")]
+    [InlineData(true, "{}")]
+    [InlineData(false, """{"top_p":null}""")]
+    [InlineData(true, """{"top_p":null}""")]
+    public void Missing_or_null_top_p_keeps_managed_provider_default(bool generate, string options)
+    {
+        using var request = JsonDocument.Parse(OllamaCompatibilityEndpoints.ToOpenAiRequest(
+            Body(options, generate), "local-model", generate));
+        Assert.False(request.RootElement.TryGetProperty("top_p", out _));
+    }
+
     private static string Body(string options, bool generate) => generate
         ? $$"""{"prompt":"A greeting","options":{{options}}}"""
         : $$"""{"messages":[{"role":"user","content":"A greeting"}],"options":{{options}}}""";
