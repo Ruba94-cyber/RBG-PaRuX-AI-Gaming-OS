@@ -1,3 +1,8 @@
+## 2026-12-14 - Verify one pinned snapshot before the Diffusers cold and warm benchmark
+
+- BIC-13: the dedicated cold/warm benchmark admits one exact verified local snapshot before stop/prepare/timing and retains its handles through both arms and exact worker exit handling. At most one uncertain cold worker retains the input pin and blocks further campaigns; this is not a GPU quarantine or a new signal/kill. Ordinary generation gets no new hashing or policy.
+- Compiled campaign with real small file leases and inert runtime ports: 16 passed versus eight before the change. Eight exact worker lifecycle checks also passed. No actual processes, GPU measurements, generation, Windows, network or TestHost were run.
+
 ## 2026-12-14 - Do not bind a verifier verdict to unchecked action signatures
 
 - UAI-07: the Command Center does not attach a reported goal-verifier PASS to a signed summary with an unchecked, malformed or stale action set. The existing explicit action review rebinds only the exact current stored task, signed run and verified ordinal set. Legacy summary-only evidence stays readable; no permission, action execution or independent effect attestation is added.

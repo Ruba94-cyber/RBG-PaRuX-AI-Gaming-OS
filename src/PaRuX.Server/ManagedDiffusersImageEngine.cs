@@ -37,7 +37,7 @@ public sealed class ManagedDiffusersImageEngine
 
     private static string Root => Path.Combine(PaRuXDataRoot.Path, "ai-runtimes", "media-diffusers-zimage");
     private static string VenvRoot => Path.Combine(Root, "venv");
-    private static string ModelRoot => Path.Combine(Root, "model");
+    internal static string ModelRoot => Path.Combine(Root, "model");
     private static string ReadyMarker => Path.Combine(Root, "ready.json");
     private static string LastInstallErrorPath => Path.Combine(Root, "last-install-error.txt");
     private static string OutputRoot => Path.Combine(PaRuXDataRoot.Path, "media", "diffusers-zimage");
@@ -240,9 +240,19 @@ public sealed class ManagedDiffusersImageEngine
         finally { InstallGate.Release(); }
     }
 
-    public async Task<MediaAsset> GenerateAsync(
+    public Task<MediaAsset> GenerateAsync(
         MediaJobRequest request,
         IProgress<(string Stage, int Percent, int? Eta)>? progress,
+        CancellationToken ct) => GenerateCoreAsync(request, progress, null, ct);
+
+    internal Task<MediaAsset> GenerateBenchmarkAsync(
+        MediaJobRequest request, DiffusersBenchmarkSnapshot snapshot, CancellationToken ct) =>
+        GenerateCoreAsync(request, null, snapshot, ct);
+
+    private async Task<MediaAsset> GenerateCoreAsync(
+        MediaJobRequest request,
+        IProgress<(string Stage, int Percent, int? Eta)>? progress,
+        DiffusersBenchmarkSnapshot? snapshot,
         CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -292,7 +302,7 @@ public sealed class ManagedDiffusersImageEngine
             progress?.Report(("Diffusers · loading local Z-Image", 10, null));
             await RunPythonAsync(
                 new[] { "generate", requestPath },
-                ct, TimeSpan.FromMinutes(timeoutMinutes)).ConfigureAwait(false);
+                ct, TimeSpan.FromMinutes(timeoutMinutes), snapshot).ConfigureAwait(false);
             progress?.Report(("Diffusers · finalizing", 95, 2));
 
             byte[] bytes = await ManagedDiffusersImageArtifact.ReadBoundedAsync(outputPath, maxArtifactBytes, ct)
@@ -320,7 +330,8 @@ public sealed class ManagedDiffusersImageEngine
     }
 
     private static async Task<string> RunPythonAsync(
-        IReadOnlyList<string> arguments, CancellationToken ct, TimeSpan timeout)
+        IReadOnlyList<string> arguments, CancellationToken ct, TimeSpan timeout,
+        DiffusersBenchmarkSnapshot? snapshot = null)
     {
         string python = ManagedPythonRuntime.VenvPython(VenvRoot);
         if (!File.Exists(python)) throw new InvalidOperationException("The PaRuX Diffusers venv is unavailable.");
@@ -348,25 +359,36 @@ public sealed class ManagedDiffusersImageEngine
         info.Environment["HF_HUB_OFFLINE"] = "1";
         info.Environment["TRANSFORMERS_OFFLINE"] = "1";
 
-        using var process = new Process { StartInfo = info };
-        process.Start();
-        ChildProcessJob.Assign(process);
-        Task<string> stdout = process.StandardOutput.ReadToEndAsync(ct);
-        Task<string> stderr = process.StandardError.ReadToEndAsync(ct);
-        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeoutCts.CancelAfter(timeout);
-        try { await process.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false); }
-        catch (OperationCanceledException)
+        var process = new Process { StartInfo = info };
+        bool started = false;
+        try
         {
-            try { process.Kill(entireProcessTree: true); } catch { }
-            ct.ThrowIfCancellationRequested();
-            throw new TimeoutException("The PaRuX-managed Diffusers operation timed out.");
+            started = process.Start();
+            ChildProcessJob.Assign(process);
+            Task<string> stdout = process.StandardOutput.ReadToEndAsync(ct);
+            Task<string> stderr = process.StandardError.ReadToEndAsync(ct);
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(timeout);
+            try { await process.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false); }
+            catch (OperationCanceledException)
+            {
+                try { process.Kill(entireProcessTree: true); } catch { }
+                ct.ThrowIfCancellationRequested();
+                throw new TimeoutException("The PaRuX-managed Diffusers operation timed out.");
+            }
+            string output = await stdout.ConfigureAwait(false);
+            string error = await stderr.ConfigureAwait(false);
+            if (process.ExitCode != 0)
+                throw new InvalidOperationException("PaRuX Diffusers engine failed: " + Trim(error.Length > 0 ? error : output, 1200));
+            return Trim(output, 2000);
         }
-        string output = await stdout.ConfigureAwait(false);
-        string error = await stderr.ConfigureAwait(false);
-        if (process.ExitCode != 0)
-            throw new InvalidOperationException("PaRuX Diffusers engine failed: " + Trim(error.Length > 0 ? error : output, 1200));
-        return Trim(output, 2000);
+        finally
+        {
+            if (started && snapshot is not null)
+                snapshot.HoldUntilColdExit(process);
+            else
+                process.Dispose();
+        }
     }
 
     private static string Trim(string? value, int max)

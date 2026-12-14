@@ -34,12 +34,13 @@ public sealed class ManagedDiffusersResidentSession : IAsyncDisposable
     private StreamReader? _stdout;
     private CancellationTokenRegistration _gamingRegistration;
     private bool _ownsSessionGate;
+    private IDisposable? _benchmarkSnapshot;
     private volatile bool _disposed;
     private int _abortRequested;
 
     private static string Root => Path.Combine(PaRuXDataRoot.Path, "ai-runtimes", "media-diffusers-zimage");
     private static string VenvRoot => Path.Combine(Root, "venv");
-    private static string ModelRoot => Path.Combine(Root, "model");
+    private static string ModelRoot => ManagedDiffusersImageEngine.ModelRoot;
     private static string WorkerPath => Path.Combine(Root, "resident-worker.py");
     private static string OutputRoot => Path.Combine(PaRuXDataRoot.Path, "media", "diffusers-zimage");
 
@@ -54,9 +55,10 @@ public sealed class ManagedDiffusersResidentSession : IAsyncDisposable
     public long LoadReservedBytes { get; private set; }
     public bool IsResident => !_disposed && Volatile.Read(ref _abortRequested) == 0 && _process is { HasExited: false } && _stdin != null && _stdout != null;
 
-    public static async Task<ManagedDiffusersResidentSession> StartAsync(
+    internal static async Task<ManagedDiffusersResidentSession> StartAsync(
         LocalRuntimeService runtime,
         MediaExecutionCoordinator.Lease mediaLease,
+        DiffusersBenchmarkSnapshot snapshot,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(runtime);
@@ -73,6 +75,7 @@ public sealed class ManagedDiffusersResidentSession : IAsyncDisposable
         var session = new ManagedDiffusersResidentSession(runtime, mediaLease) { _ownsSessionGate = true };
         try
         {
+            session._benchmarkSnapshot = snapshot.Retain();
             await session.StartWorkerAsync(cancellationToken).ConfigureAwait(false);
             return session;
         }
@@ -324,10 +327,14 @@ public sealed class ManagedDiffusersResidentSession : IAsyncDisposable
         _process = null;
         _stdin = null;
         _stdout = null;
-        if (_ownsSessionGate)
+        try { Interlocked.Exchange(ref _benchmarkSnapshot, null)?.Dispose(); }
+        finally
         {
-            _ownsSessionGate = false;
-            SessionGate.Release();
+            if (_ownsSessionGate)
+            {
+                _ownsSessionGate = false;
+                SessionGate.Release();
+            }
         }
     }
 

@@ -28,6 +28,8 @@ public sealed class ManagedDiffusersWarmBenchmarkService
     {
         ManagedDiffusersWarmBenchmarkPolicy.NormalizedDiffusersBenchmark normalized =
             ManagedDiffusersWarmBenchmarkPolicy.Normalize(request);
+        cancellationToken.ThrowIfCancellationRequested();
+        DiffusersBenchmarkSnapshot.RequirePriorColdExit();
         var diffusers = new ManagedDiffusersImageEngine(_runtime);
         ManagedMediaEngineStatus status = diffusers.GetStatus();
         if (!status.Ready)
@@ -49,6 +51,17 @@ public sealed class ManagedDiffusersWarmBenchmarkService
                 if (_runtime.GamingMode)
                     throw new InvalidOperationException("Gaming Mode became active while the Diffusers benchmark was queued.");
 
+                // A campaign may have been queued while the previous cold
+                // process was still running. Recheck under the exact writer.
+                DiffusersBenchmarkSnapshot.RequirePriorColdExit();
+
+                // Verify the exact renderer bytes once, before changing residency or
+                // starting either clock. Keep the same handles across both arms.
+                using var snapshot = await DiffusersBenchmarkSnapshot.OpenAsync(linked.Token).ConfigureAwait(false);
+                linked.Token.ThrowIfCancellationRequested();
+                if (_runtime.GamingMode)
+                    throw new InvalidOperationException("Gaming Mode became active during Diffusers benchmark preflight.");
+
                 await _runtime.PrepareForExclusiveMediaAsync(linked.Token).ConfigureAwait(false);
                 bool mediaStopped = _process.StopMedia();
                 bool textStopped = _process.StopText();
@@ -58,14 +71,14 @@ public sealed class ManagedDiffusersWarmBenchmarkService
 
                 MediaJobRequest challenge = normalized.Challenge;
                 var coldClock = Stopwatch.StartNew();
-                MediaAsset coldAsset = await diffusers.GenerateAsync(challenge, null, linked.Token).ConfigureAwait(false);
+                MediaAsset coldAsset = await diffusers.GenerateBenchmarkAsync(challenge, snapshot, linked.Token).ConfigureAwait(false);
                 coldClock.Stop();
                 // The cold artifact is not part of the response. Drop its large in-memory payload before
                 // loading the resident pipeline; the file remains available through the normal media path.
                 coldAsset.Base64Data = string.Empty;
 
                 await using ManagedDiffusersResidentSession resident = await ManagedDiffusersResidentSession
-                    .StartAsync(_runtime, mediaLease, linked.Token).ConfigureAwait(false);
+                    .StartAsync(_runtime, mediaLease, snapshot, linked.Token).ConfigureAwait(false);
 
                 result = new ManagedDiffusersWarmBenchmarkResult
                 {
