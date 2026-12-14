@@ -29,4 +29,30 @@ public sealed class PlayniteOptionalStartupWiringTests
         int release = startup.IndexOf("finally { _consoleLaunchAdmission.Release(); }", StringComparison.Ordinal);
         Assert.True(status >= 0 && status < admit && admit < current && current < launch && launch < watch && watch < release);
     }
+    [Fact]
+    public void Manual_console_start_rechecks_shutting_down_gaming_and_cancellation_during_preflight()
+    {
+        const string relative = "src/PaRuX.App/MainWindow.PlayniteStartup.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string source = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int begin = source.IndexOf("Task<ConsolePlayniteStartResult> TryStartPlayniteConsoleAsync", StringComparison.Ordinal);
+        int end = source.IndexOf("internal void MinimizeForPlayniteConsole", begin, StringComparison.Ordinal);
+        string startup = source[begin..end];
+        Assert.Contains("!App.IsShuttingDown && !cancellationToken.IsCancellationRequested", startup);
+        Assert.Contains("!GamingManager.Current.IsActive", startup);
+        Assert.Contains("!LocalAiController.Current.IsGameActive()", startup);
+        int status = startup.IndexOf("await PlayniteClient.Current.GetStatusAsync(cancellationToken)", StringComparison.Ordinal);
+        int topology = startup.IndexOf("await GamingCoreTopologyProvider.Provider.ReadAsync(cancellationToken)", StringComparison.Ordinal);
+        int publish = startup.IndexOf("RefreshTvSettingsFromSnapshot(topology);", StringComparison.Ordinal);
+        int launch = startup.IndexOf("await PlayniteClient.Current.LaunchAsync(PlayniteModes.Console, PlayniteDisplayId(), cancellationToken", StringComparison.Ordinal);
+        int stale = startup.IndexOf("if (automaticTv == null && !ConsoleVisitAlive())", StringComparison.Ordinal);
+        int handoff = startup.IndexOf("_playniteConsoleHandoffActive = true;", StringComparison.Ordinal);
+        Assert.True(status >= 0 && status < topology && topology < publish && publish < launch && launch < stale && stale < handoff);
+        Assert.Contains("if (!CanDispatchManual())", startup[status..topology]);
+        Assert.Contains("if (!CanDispatchManual())", startup[topology..publish]);
+        Assert.Contains("if (automaticTv == null && !CanDispatchManual())", startup[publish..launch]);
+        Assert.Contains("return ConsolePlayniteStartResult.Unavailable;", startup[stale..handoff]);
+    }
 }

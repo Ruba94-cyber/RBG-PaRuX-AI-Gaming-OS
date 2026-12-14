@@ -1,3 +1,8 @@
+## 2026-12-14 - Retire invalid Playnite Console startup requests during preflight
+
+- Gaming: manual and Console-first startup recheck shutdown, cancellation and active gameplay after status and topology. Retired topology is not published and a pending request cannot dispatch. If Core already accepted the launch, a retired request cannot apply late local changes; PaRuX does not claim to undo it. Automatic TV policy is unchanged.
+- Exact extracted startup method and existing/new wiring checks with inert ports: 16 passed versus seven of 16 on the baseline. Native Windows, TV, Playnite, processes and game launches remain NOT RUN.
+
 ## 2026-12-14 - Stop hands-free Voice when local speech assets are unavailable
 
 - BIC-13: confirmed STT/TTS asset loss after good preflight ends the hands-free run and shows setup guidance without reopening the microphone. User Stop and Gaming take precedence. Untyped transient problems still retry; no automatic recovery download or route changes.

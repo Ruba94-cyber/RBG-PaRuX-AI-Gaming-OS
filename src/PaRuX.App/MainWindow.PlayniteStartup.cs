@@ -71,12 +71,17 @@ public sealed partial class MainWindow
         PlayniteConnectedTvLaunchRequest? automaticTv = null, CancellationToken cancellationToken = default,
         Func<bool>? ownsAutomaticTv = null)
     {
+        bool ConsoleVisitAlive() => !App.IsShuttingDown && !cancellationToken.IsCancellationRequested;
+        bool CanDispatchManual() => ConsoleVisitAlive() && !GamingManager.Current.IsActive
+            && !LocalAiController.Current.IsGameActive();
         bool CanDispatchAutomaticTv() => automaticTv != null && ownsAutomaticTv?.Invoke() == true
             && MayLaunchForSelectedTv(automaticTv, cancellationToken);
         if (!_consoleLaunchAdmission.Wait(0)) return ConsolePlayniteStartResult.Unavailable;
         try
         {
             if (App.IsShuttingDown || _playniteConsoleHandoffActive)
+                return ConsolePlayniteStartResult.Unavailable;
+            if (automaticTv == null && !CanDispatchManual())
                 return ConsolePlayniteStartResult.Unavailable;
             if (automaticTv != null && !CanDispatchAutomaticTv())
                 return ConsolePlayniteStartResult.Unavailable;
@@ -85,17 +90,22 @@ public sealed partial class MainWindow
             if (automaticTv == null)
             {
                 // A manual or app-start Console request keeps its existing behavior and fallback policy.
-                RefreshTvSettingsFromSnapshot(await GamingCoreTopologyProvider.Provider.ReadAsync(default));
+                if (!CanDispatchManual()) return ConsolePlayniteStartResult.Unavailable;
+                var topology = await GamingCoreTopologyProvider.Provider.ReadAsync(cancellationToken);
+                if (!CanDispatchManual()) return ConsolePlayniteStartResult.Unavailable;
+                RefreshTvSettingsFromSnapshot(topology);
             }
             else if (status.Component.Running || status.Session.PlayniteRunning || status.Session.TrackedProcessCount != 0)
                 return ConsolePlayniteStartResult.Unavailable;
             if (!ConsoleModeReadiness.ShouldStartWithConsole(status.Settings, status.Component, explicitRequest)) return ConsolePlayniteStartResult.Unavailable;
 
+            if (automaticTv == null && !CanDispatchManual())
+                return ConsolePlayniteStartResult.Unavailable;
             if (automaticTv != null && !CanDispatchAutomaticTv())
                 return ConsolePlayniteStartResult.Unavailable;
 
             var result = automaticTv == null
-                ? await PlayniteClient.Current.LaunchAsync(PlayniteModes.Console, PlayniteDisplayId(), default, explicitRequest)
+                ? await PlayniteClient.Current.LaunchAsync(PlayniteModes.Console, PlayniteDisplayId(), cancellationToken, explicitRequest)
                 : await PlayniteClient.Current.LaunchForConnectedTvAsync(automaticTv, cancellationToken);
             // The Core request may already have committed. A retired automatic
             // ticket cannot start a second, Desktop-side handoff; do not retry,
@@ -103,6 +113,10 @@ public sealed partial class MainWindow
             if (automaticTv != null && (!result.Succeeded
                 || result.Value is not { Ok: true, Outcome: "started", Mode: PlayniteModes.Console }
                 || !CanDispatchAutomaticTv()))
+                return ConsolePlayniteStartResult.Unavailable;
+            // An accepted Core launch may already have committed. A retired
+            // manual request cannot start local focus, power or helper changes.
+            if (automaticTv == null && !ConsoleVisitAlive())
                 return ConsolePlayniteStartResult.Unavailable;
             Log.Write("Playnite-first Console handoff: " + (result.Value?.Outcome ?? result.Error ?? "no answer"));
             ConsolePlayniteStartResult outcome = result.Succeeded
