@@ -1,3 +1,8 @@
+## 2026-12-14 - Verify bounded previous-clip PNG integrity before continuation
+
+- BIC-13: live and resumed clip continuation verify the exact bounded extracted PNG bytes, chunk checksums, header methods/depth, color and palette consistency, contiguous image data, still-image state and the existing pixel ceiling before dispatch. No second read or silent frame substitution. This is not a decoded-pixel or visual-continuity test.
+- Actual compiled read/extract methods with synthetic PNGs, temporary files and an inert producer: 32 passed versus 24 on prior behavior. Valid rounded dimensions and split contiguous data remain compatible. No real FFmpeg, encoder, decoder, network or native Windows run.
+
 ## 2026-12-14 - Start Playnite Gaming retry backoff at the observed failure
 
 - The original two- and five-second backoff begins when a Gaming yield or AI restoration failure is observed, not when the previous transition started. A slow failure cannot consume its own delay. Existing attempt bounds, Gaming admission and exact ownership are unchanged.

@@ -10,7 +10,7 @@ public sealed class VideoContinuityFrameTests : IDisposable
     private string Frame => Path.Combine(_scratch, "continuation.png");
 
     private static byte[] Png() => Convert.FromBase64String(
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l2cAAAAASUVORK5CYII=");
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGOo/w8AAgABf//RyUkAAAAASUVORK5CYII=");
 
     [Fact]
     public async Task Bounded_exact_png_is_returned_without_resizing()
@@ -65,6 +65,79 @@ public sealed class VideoContinuityFrameTests : IDisposable
         var error = await Assert.ThrowsAsync<InvalidDataException>(() =>
             VideoContinuityFrame.ReadAsync(path, default));
         Assert.Contains("No next clip was submitted", error.Message);
+    }
+
+    [Theory]
+    [InlineData("header-crc")]
+    [InlineData("data-crc")]
+    [InlineData("terminal-crc")]
+    [InlineData("invalid-method")]
+    [InlineData("invalid-depth")]
+    [InlineData("oversized-pixels")]
+    [InlineData("disconnected-idat")]
+    [InlineData("animated")]
+    public async Task Extraction_rejects_bad_png_before_returning_any_upload_bytes(string reason)
+    {
+        byte[] png = BuildEnvelopeFixture(reason);
+        Assert.True(LocalPngEnvelope.IsComplete(png, VideoStartImageUpload.MaximumBytes));
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            VideoContinuityFrame.ExtractAsync("previous.mp4", _scratch, 49,
+                (_, output, ct) => File.WriteAllBytesAsync(output, png, ct), default));
+        Assert.Empty(Directory.EnumerateFileSystemEntries(_scratch));
+    }
+
+    [Fact]
+    public async Task A_genuine_split_idat_and_ancillary_chunk_preserve_the_exact_png_bytes()
+    {
+        byte[] png = BuildEnvelopeFixture("split-idat");
+        await File.WriteAllBytesAsync(Frame, png);
+        Assert.Equal(png, await VideoContinuityFrame.ReadAsync(Frame, default));
+    }
+
+    private static byte[] BuildEnvelopeFixture(string reason)
+    {
+        byte[] original = Png();
+        byte[] header = original[16..29];
+        int dataLength = System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(original.AsSpan(33));
+        byte[] data = original[41..(41 + dataLength)];
+        byte[] text = Chunk("tEXt"u8, "fixture\0split"u8);
+        if (reason == "invalid-depth") header[8] = 4; // Grayscale + alpha requires 8/16.
+        if (reason == "invalid-method") header[9] = 1;
+        if (reason == "oversized-pixels")
+            System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(header, 16_777_217);
+        byte[] first = Chunk("IHDR"u8, header);
+        byte[] body = Chunk("IDAT"u8, data);
+        byte[] last = Chunk("IEND"u8, []);
+        if (reason == "header-crc") first[^1] ^= 1;
+        if (reason == "data-crc") body[^1] ^= 1;
+        if (reason == "terminal-crc") last[^1] ^= 1;
+        return reason switch
+        {
+            "split-idat" => [.. original[..8], .. first, .. text,
+                .. Chunk("IDAT"u8, data.AsSpan(0, 3)), .. Chunk("IDAT"u8, data.AsSpan(3)), .. last],
+            "disconnected-idat" => [.. original[..8], .. first,
+                .. Chunk("IDAT"u8, data.AsSpan(0, 3)), .. text, .. Chunk("IDAT"u8, data.AsSpan(3)), .. last],
+            "animated" => [.. original[..8], .. first, .. Chunk("acTL"u8, [0, 0, 0, 1, 0, 0, 0, 0]),
+                .. body, .. last],
+            _ => [.. original[..8], .. first, .. body, .. last],
+        };
+    }
+
+    private static byte[] Chunk(ReadOnlySpan<byte> name, ReadOnlySpan<byte> body)
+    {
+        var chunk = new byte[12 + body.Length];
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(chunk, body.Length);
+        name.CopyTo(chunk.AsSpan(4));
+        body.CopyTo(chunk.AsSpan(8));
+        uint crc = uint.MaxValue;
+        foreach (byte value in chunk.AsSpan(4, body.Length + 4))
+        {
+            crc ^= value;
+            for (int bit = 0; bit < 8; bit++)
+                crc = (crc >> 1) ^ ((crc & 1) != 0 ? 0xedb88320u : 0u);
+        }
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(chunk.AsSpan(chunk.Length - 4), ~crc);
+        return chunk;
     }
 
     [Fact]

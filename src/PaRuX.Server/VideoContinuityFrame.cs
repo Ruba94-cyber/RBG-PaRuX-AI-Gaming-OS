@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Globalization;
 using PaRuX.Contracts;
 
@@ -7,7 +8,7 @@ namespace PaRuX.Server;
 internal static class VideoContinuityFrame
 {
     private const int MaximumPlannedFrames = 97; // Largest shipped image-conditioned clip (LTX).
-    private const string MaximumDecodedPixels = "16777216"; // Covers the 3840 × 3840 admitted request ceiling.
+    private const int MaximumDecodedPixels = 16_777_216; // Covers the 3840 × 3840 admitted request ceiling.
 
     internal static async Task<byte[]> ExtractAsync(string videoPath, string privateWorkspace, int expectedFrames,
         Func<IReadOnlyList<string>, string, CancellationToken, Task> runMediaCommand, CancellationToken ct)
@@ -33,7 +34,7 @@ internal static class VideoContinuityFrame
             await runMediaCommand(
                 ["-hide_banner", "-loglevel", "error", "-nostdin", "-xerror", "-n",
                  "-protocol_whitelist", "file", "-f", "mp4", "-enable_drefs", "0",
-                 "-threads", "1", "-max_pixels", MaximumDecodedPixels, "-i", videoPath,
+                 "-threads", "1", "-max_pixels", MaximumDecodedPixels.ToString(CultureInfo.InvariantCulture), "-i", videoPath,
                  "-map", "0:V:0", "-filter_threads", "1", "-vf", select,
                  "-fps_mode", "passthrough", "-frames:v", "2", "-threads:v", "1",
                  "-c:v", "png", "-start_number", "1", pattern], first, budget.Token).ConfigureAwait(false);
@@ -76,7 +77,7 @@ internal static class VideoContinuityFrame
             byte[] content = await VideoStartImageUpload.ReadPickedFileAsync(framePath, ct).ConfigureAwait(false);
             // The graph request sets input dimensions, not a verified decoder output size.
             // A family can round to native latent dimensions; retain the supplied PNG as-is.
-            if (!LocalPngEnvelope.IsComplete(content, VideoStartImageUpload.MaximumBytes))
+            if (!IsVerifiedPngEnvelope(content, ct))
                 throw Invalid();
             ct.ThrowIfCancellationRequested();
             return content;
@@ -87,6 +88,89 @@ internal static class VideoContinuityFrame
             ct.ThrowIfCancellationRequested();
             throw Invalid();
         }
+    }
+
+    // This verifies the actual bounded bytes once, not the decoded pixels. A complete
+    // envelope alone is insufficient for a worker-produced continuation attachment.
+    private static bool IsVerifiedPngEnvelope(ReadOnlySpan<byte> bytes, CancellationToken ct)
+    {
+        if (!LocalPngEnvelope.IsComplete(bytes, VideoStartImageUpload.MaximumBytes))
+            return false;
+
+        int width = BinaryPrimitives.ReadInt32BigEndian(bytes[16..]);
+        int height = BinaryPrimitives.ReadInt32BigEndian(bytes[20..]);
+        byte depth = bytes[24];
+        byte color = bytes[25];
+        bool supportedDepth = color switch
+        {
+            0 => depth is 1 or 2 or 4 or 8 or 16,
+            2 or 4 or 6 => depth is 8 or 16,
+            3 => depth is 1 or 2 or 4 or 8,
+            _ => false,
+        };
+        if ((long)width * height > MaximumDecodedPixels || !supportedDepth
+            || bytes[26] != 0 || bytes[27] != 0 || bytes[28] > 1)
+            return false;
+
+        bool seenPalette = false, startedData = false, endedData = false;
+        for (int offset = 8; offset < bytes.Length;)
+        {
+            // IsComplete has already bounded each chunk and proved the exact terminal IEND.
+            int length = (int)BinaryPrimitives.ReadUInt32BigEndian(bytes[offset..]);
+            ReadOnlySpan<byte> chunk = bytes.Slice(offset + 4, length + 4);
+            ReadOnlySpan<byte> name = chunk[..4];
+            uint stored = BinaryPrimitives.ReadUInt32BigEndian(bytes[(offset + 8 + length)..]);
+            if (ComputeCrc(chunk, ct) != stored)
+                return false;
+
+            if (name.SequenceEqual("IDAT"u8))
+            {
+                if (endedData || (color == 3 && !seenPalette)) return false;
+                startedData = true;
+            }
+            else
+            {
+                endedData |= startedData;
+                if (name.SequenceEqual("PLTE"u8))
+                {
+                    if (startedData || seenPalette || color is 0 or 4 || length < 3 || length > 768
+                        || length % 3 != 0 || (color == 3 && length / 3 > (1 << depth)))
+                        return false;
+                    seenPalette = true;
+                }
+                else if (name.SequenceEqual("acTL"u8) || name.SequenceEqual("fcTL"u8) || name.SequenceEqual("fdAT"u8))
+                    return false; // The extraction requests one still frame, not an animation.
+            }
+
+            offset += length + 12;
+        }
+        return true;
+    }
+
+    private static readonly uint[] CrcTable = BuildCrcTable();
+
+    private static uint ComputeCrc(ReadOnlySpan<byte> bytes, CancellationToken ct)
+    {
+        uint crc = uint.MaxValue;
+        for (int i = 0; i < bytes.Length; i++)
+        {
+            if ((i & 0xffff) == 0) ct.ThrowIfCancellationRequested();
+            crc = CrcTable[(byte)(crc ^ bytes[i])] ^ (crc >> 8);
+        }
+        return ~crc;
+    }
+
+    private static uint[] BuildCrcTable()
+    {
+        var table = new uint[256];
+        for (int i = 0; i < table.Length; i++)
+        {
+            uint entry = (uint)i;
+            for (int bit = 0; bit < 8; bit++)
+                entry = (entry >> 1) ^ ((entry & 1) != 0 ? 0xedb88320u : 0u);
+            table[i] = entry;
+        }
+        return table;
     }
 
     private static InvalidDataException Invalid() =>
