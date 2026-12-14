@@ -32,6 +32,7 @@ internal sealed class BootstrapAuthStubServer : IDisposable
     private int _mediaDownloadPostCount;
     private int _redirectedRequestCount;
     private int _conversationPushRequestCount;
+    private int _generationRequestCount;
     private int _identityRequestCount;
     private string? _identityToken;
     private string? _redirectedToken;
@@ -49,6 +50,7 @@ internal sealed class BootstrapAuthStubServer : IDisposable
     internal string Endpoint { get; }
     internal int RedirectedRequestCount => Volatile.Read(ref _redirectedRequestCount);
     internal int ConversationPushRequestCount => Volatile.Read(ref _conversationPushRequestCount);
+    internal int GenerationRequestCount => Volatile.Read(ref _generationRequestCount);
     internal int IdentityRequestCount => Volatile.Read(ref _identityRequestCount);
     internal string? IdentityToken => Volatile.Read(ref _identityToken);
     internal string? RedirectedToken => Volatile.Read(ref _redirectedToken);
@@ -155,6 +157,11 @@ internal sealed class BootstrapAuthStubServer : IDisposable
             bool conversationPush = requestLine?.StartsWith("PUT /api/v1/conversations/", StringComparison.Ordinal) == true;
             if (!redirectTarget && conversationPush)
                 Interlocked.Increment(ref _conversationPushRequestCount);
+
+            if (!redirectTarget && (requestLine?.StartsWith("POST /api/v1/chat/", StringComparison.Ordinal) == true
+                || requestLine?.StartsWith("POST /api/v1/media/comic-story/", StringComparison.Ordinal) == true
+                || requestLine?.StartsWith("POST /api/v1/jobs ", StringComparison.Ordinal) == true))
+                Interlocked.Increment(ref _generationRequestCount);
 
             bool shouldRedirect = (identity && _redirectBootstrapProbe)
                 || (conversationPush && _redirectConversationPush);

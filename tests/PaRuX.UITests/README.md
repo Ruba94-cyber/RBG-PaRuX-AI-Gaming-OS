@@ -25,6 +25,17 @@ powershell -ExecutionPolicy Bypass -File tools\test-ui.ps1 -Suite HardwareE2E
 dotnet test tests\PaRuX.UITests\PaRuX.UITests.csproj --filter "Category=Smoke"
 ```
 
+### Typed comic comparison (focused native regression)
+
+On an authorized interactive Windows desktop, run against a locally published executable built from the same commit. Provision the test dependencies first, then keep external networking off for this loopback fixture:
+
+```powershell
+$env:PARUX_UI_APP_PATH = "D:\PaRuX-test\PaRuX.exe"
+dotnet test tests\PaRuX.UITests\PaRuX.UITests.csproj --no-restore --filter "FullyQualifiedName~ChatComicTypedComparisonUiTests"
+```
+
+This uses one synthetic on-disk standalone comic (two revisions), the real Chat composer, real WinUI controls and the existing refusing loopback Core fixture. It checks exact panel text after reopening, no history or sync change, and incognito refusal without consuming the typed text. Model inference, rendering and real data are outside this test. Native desktop execution is required; a portable compile or fixture check does not satisfy it.
+
 Set `PARUX_UI_APP_PATH` or pass `-AppPath` to test a published/MSI-layout executable. UI tests are serial by design because the Windows desktop, focus and input are shared resources.
 
 ## Adding coverage

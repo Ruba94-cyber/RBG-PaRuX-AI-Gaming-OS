@@ -1,3 +1,8 @@
+## 2026-12-14 — Native typed comic comparison fixture
+
+- Added a focused Windows FlaUI test using an isolated two-revision synthetic comic and the existing refusing loopback Core. It enters the command through real Chat, checks exact previous/current text, and checks incognito refusal without dispatch, saved history changes or consuming the command. It can be run on its own with the documented filter; production code and real accounts are untouched.
+- Linux: the same fixture seed and exact Chat read path passed against the real SQLite history store; 4 C# test/fixture files passed Roslyn syntax. Full native test-project compilation, interactive WinUI/FlaUI, rendering and real device isolation: NOT RUN.
+
 ## 2026-12-14 — Expanded managed regression checkpoint
 
 - Exact public source `9ac6a2d231f20b0f9116059826094b332cf03c3c` built on Linux in a capped serial invocation: 0 errors and 508 warnings. The direct test runner then passed 1,778/1,778 cases in 66 allowlisted compiled classes, without failures or skips. The previously failing Chat source-contract case is included.

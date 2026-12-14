@@ -67,6 +67,7 @@ internal sealed class UiTestApplication : IDisposable
     internal string LogPath => Path.Combine(_testRoot, "parux.log");
     internal int BootstrapRedirectedRequestCount => _bootstrapAuthFixture?.RedirectedRequestCount ?? 0;
     internal int BootstrapConversationPushRequestCount => _bootstrapAuthFixture?.ConversationPushRequestCount ?? 0;
+    internal int BootstrapGenerationRequestCount => _bootstrapAuthFixture?.GenerationRequestCount ?? 0;
     internal int BootstrapIdentityRequestCount => _bootstrapAuthFixture?.IdentityRequestCount ?? 0;
     internal string? BootstrapIdentityToken => _bootstrapAuthFixture?.IdentityToken;
     internal string? BootstrapRedirectedToken => _bootstrapAuthFixture?.RedirectedToken;
@@ -122,7 +123,8 @@ internal sealed class UiTestApplication : IDisposable
         IReadOnlyDictionary<string, string>? extraEnvironment = null,
         bool enableRuntimeActionRefusalFixture = false,
         bool enableAudioModelHubFixture = false,
-        string? uiLanguage = null)
+        string? uiLanguage = null,
+        bool seedComicComparisonHistory = false)
     {
         string isolatedRoot = Path.Combine(Repository.Root, ".ai", "artifacts", "ui-data");
         // Keep Git object/worktree paths below the Windows legacy path limit; the artifact
@@ -196,8 +198,8 @@ internal sealed class UiTestApplication : IDisposable
             initialSettings["AgentCodingWorkspaceRoot"] = initialAgentCodingWorkspaceRoot;
         if (restartDataRoot == null)
             File.WriteAllText(SettingsPath, JsonSerializer.Serialize(initialSettings));
-        if (restartDataRoot == null && seedConversationHistoryCount > 0)
-            SeedConversationHistory(Path.Combine(_testRoot, "parux.db"), seedConversationHistoryCount);
+        if (restartDataRoot == null && (seedConversationHistoryCount > 0 || seedComicComparisonHistory))
+            SeedConversationHistory(Path.Combine(_testRoot, "parux.db"), seedConversationHistoryCount, seedComicComparisonHistory);
 
         // The previous test's Core needs a moment to exit after its window closes. Only 3 of the ~64 test classes waited for
         // this themselves; wait here for every test so a lingering Core is never racing the new one for its port and state.
@@ -597,7 +599,7 @@ internal sealed class UiTestApplication : IDisposable
         return children;
     }
 
-    private static void SeedConversationHistory(string databasePath, int count)
+    private static void SeedConversationHistory(string databasePath, int count, bool seedComicComparisonHistory)
     {
         using var connection = new SqliteConnection("Data Source=" + databasePath + ";Mode=ReadWriteCreate");
         connection.Open();
@@ -666,6 +668,16 @@ VALUES($id, $title, $created, $updated, $document);";
                     },
                 Branches = Array.Empty<object>()
             });
+            insert.ExecuteNonQuery();
+        }
+
+        if (seedComicComparisonHistory)
+        {
+            id.Value = SyntheticComicComparisonHistory.Id;
+            title.Value = SyntheticComicComparisonHistory.Title;
+            created.Value = now.ToString("O", System.Globalization.CultureInfo.InvariantCulture);
+            updated.Value = created.Value;
+            document.Value = SyntheticComicComparisonHistory.Document(now);
             insert.ExecuteNonQuery();
         }
 
