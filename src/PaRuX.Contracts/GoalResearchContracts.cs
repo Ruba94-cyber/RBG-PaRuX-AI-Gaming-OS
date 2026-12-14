@@ -45,12 +45,14 @@ public sealed record ApproveGoalResearchDraftRequest(GoalResearchScope Scope, in
 public sealed record GoalResearchScopeApproval(string Revision, GoalResearchScope Scope,
     int IntervalMinutes, DateTimeOffset ApprovedUtc);
 
-/// <summary>Owner-only schedule overview. A paused schedule may still have an in-flight collection.</summary>
+/// <summary>Owner-only schedule overview. A paused schedule may still have an in-flight collection.
+/// When StateUnavailable is true, the revision is verified but schedule fields are not evidence.</summary>
 public sealed record GoalResearchScheduleOverview(GoalResearchScopeApproval Approval, bool Enabled,
     DateTimeOffset? NextDueUtc, bool Running, string? LastOutcome,
     Guid? ActiveRunId = null, bool StopRequested = false, Guid? LastSettledRunId = null, bool LocalDraft = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool WaitingToResume = false,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? LastCompletedCheckpoint = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? LastCompletedCheckpoint = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool StateUnavailable = false);
 
 /// <summary>Coarse Desktop-owner progress codes, not the private checkpoint contents or final run outcome.</summary>
 public static class GoalResearchCheckpointNames

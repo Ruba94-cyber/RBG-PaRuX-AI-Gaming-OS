@@ -514,7 +514,9 @@ namespace PaRuX.Views
                     CloseButtonText = T("Close", "Chiudi"), DefaultButton = ContentDialogButton.Close,
                     IsPrimaryButtonEnabled = false, XamlRoot = XamlRoot
                 };
-                list.SelectionChanged += (_, _) => pick.IsPrimaryButtonEnabled = list.SelectedIndex >= 0;
+                bool CanReviewSelection() => list.SelectedIndex >= 0 && list.SelectedIndex < entries.Count
+                    && !entries[list.SelectedIndex].StateUnavailable;
+                list.SelectionChanged += (_, _) => pick.IsPrimaryButtonEnabled = CanReviewSelection();
                 ContentDialogResult selected;
                 openDialog = pick;
                 pick.Closed += OnVisitDialogClosed;
@@ -524,8 +526,7 @@ namespace PaRuX.Views
                     pick.Closed -= OnVisitDialogClosed;
                     if (ReferenceEquals(openDialog, pick)) openDialog = null;
                 }
-                if (!IsCurrentVisit() || selected != ContentDialogResult.Primary || list.SelectedIndex is < 0
-                    || list.SelectedIndex >= entries.Count) return;
+                if (!IsCurrentVisit() || selected != ContentDialogResult.Primary || !CanReviewSelection()) return;
                 var revision = entries[list.SelectedIndex].Approval.Revision;
                 GoalResearchScheduleDetails details;
                 using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(visitLifetime.Token))
@@ -1155,6 +1156,8 @@ namespace PaRuX.Views
 
         private static string ScheduleState(GoalResearchScheduleOverview overview)
         {
+            if (overview.StateUnavailable)
+                return T("Schedule state unavailable; reopen this list to retry.", "Stato della pianificazione non disponibile; riapri l’elenco per riprovare.");
             if (overview.StopRequested) return T("Stop requested", "Arresto richiesto");
             string state = overview.WaitingToResume
                 ? (overview.Enabled ? T("Waiting for the PC to resume", "In attesa che il PC possa riprendere")

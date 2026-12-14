@@ -1,3 +1,9 @@
+## 2026-12-14 - Keep independent workflow schedules reviewable when one journal is unreadable
+
+- Desktop schedule listing distinguishes an independently verified approval with unavailable state from a paused or unscheduled revision. The row does not allow review; independent rows remain actionable. Phone grant disclosure and exact details retain their strict checks.
+- Compiled stores on temporary files plus exact linked status presentation/control checks: 92 passed, versus 87 before the change. Native WinUI, TestHost, actual scheduled research and external network remain NOT RUN.
+- Separate Linux .NET compile-only at exact `e54023d` succeeded with zero errors and 512 warnings; no test execution or native validation.
+
 ## 2026-12-14 - Save a montage only for the exact current storyboard operation
 
 - Silent/narrated montage retains the exact chat visit, board/receipt review and Gaming retirement through preparation, dispatch, return and durable history save. A retired operation cannot adopt late output, and a failed checkpoint restores staged title/project and attachment while preserving the separately created local file. Normal eligible conversation sync and existing incomplete-generation exceptions remain unchanged. No preview or renderer authority changes.

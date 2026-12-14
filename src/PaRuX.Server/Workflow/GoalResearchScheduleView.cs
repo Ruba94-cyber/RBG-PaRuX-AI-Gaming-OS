@@ -9,8 +9,20 @@ internal static class GoalResearchScheduleView
     {
         var items = new List<GoalResearchScheduleOverview>();
         foreach (var revision in approvals.ListRevisions())
-            if (approvals.Read(revision) is { } approval)
-                items.Add(Overview(approval, schedules.Read(revision), approvals.ReadDraftRecipe(revision) is not null));
+        {
+            if (approvals.Read(revision) is not { } approval) continue;
+            bool localDraft = approvals.ReadDraftRecipe(revision) is not null;
+            try
+            {
+                items.Add(Overview(approval, schedules.Read(revision), localDraft));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+            {
+                // An unreadable schedule must neither strand other approvals nor
+                // masquerade as paused. Exact details still verify the journal.
+                items.Add(Overview(approval, null, localDraft) with { StateUnavailable = true });
+            }
+        }
         return items.OrderByDescending(row => row.Approval.ApprovedUtc).ThenBy(row => row.Approval.Revision, StringComparer.Ordinal).ToArray();
     }
 
