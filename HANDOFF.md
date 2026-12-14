@@ -1,3 +1,8 @@
+## 2026-12-14 - Enforce the Corporate wrapper's summary limit in offline evidence
+
+- BIC-07: the offline collector applies the native Corporate wrapper producer's 64 KiB input bound while retaining incompatible shared report detection. An oversized but digest-consistent wrapped summary fails that lane. Reuse disqualifies both affected claims, not unrelated upgrade evidence. Bare summary mode remains unchanged.
+- 48 offline collector checks and two exact producer-parser boundary checks passed using temporary synthetic JSON. The public baseline previously accepted the oversized supplied wrapper. Real MSI installation, signature, build artifacts, Corporate execution, network and Windows remain NOT RUN.
+
 ## 2026-12-14 - Refuse ambiguous tokenizer evidence before caching exact counts
 
 - BIC-11: exact rendered and per-text token counting rejects case aliases of consumed evidence fields, including contradictory error or requested-model values. A refused response cannot cache exact tokens; a later verified response can. Existing legacy fields, allowed extensions and fallback estimates stay compatible.

@@ -763,6 +763,62 @@ class WindowsPackageEvidenceTests(unittest.TestCase):
         self.assertEqual("FAIL", report["lanes"]["corporateSyntheticPackage"]["status"])
         self.assertEqual("NOT MATCHED", report["corporateWrapperReceipt"])
 
+    def test_corporate_wrapper_can_bind_a_summary_at_its_exact_byte_limit(self):
+        path = self.root / "corp.json"
+        payload = path.read_bytes()
+        path.write_bytes(payload.ljust(64 * 1024, b" "))
+        self.assertEqual(64 * 1024, path.stat().st_size)
+        self.emit("wrapper.json", self.wrapper_receipt())
+
+        code, report = self.run_collector(wrapper="wrapper.json")
+
+        self.assertEqual((0, "REPORTS MATCHED"), (code, report["collectionStatus"]))
+        self.assertEqual("MATCHED SUPPLIED RECEIPT", report["corporateWrapperReceipt"])
+        self.assertEqual("NOT VERIFIED", report["outsideScope"]["reportAuthenticity"])
+
+    def test_oversized_corporate_summary_cannot_have_a_native_wrapper_receipt(self):
+        path = self.root / "corp.json"
+        payload = path.read_bytes()
+        path.write_bytes(payload.ljust(64 * 1024 + 1, b" "))
+        self.assertEqual(64 * 1024 + 1, path.stat().st_size)
+        self.emit("wrapper.json", self.wrapper_receipt())
+
+        # Bare summary-only consistency is intentionally a different claim.
+        bare_code, bare = self.run_collector()
+        self.assertEqual((0, "REPORTS MATCHED"), (bare_code, bare["collectionStatus"]))
+        self.assertEqual("NOT SUPPLIED", bare["corporateWrapperReceipt"])
+        code, report = self.run_collector(wrapper="wrapper.json")
+
+        self.assertEqual((1, "INCONSISTENT"), (code, report["collectionStatus"]))
+        self.assertEqual("NOT MATCHED", report["corporateWrapperReceipt"])
+        self.assertIsNone(report["corporateWrapperSha256"])
+        self.assertEqual("NOT EVALUATED", report["outsideScope"]["releaseReadiness"])
+        self.assertEqual("NOT VERIFIED", report["outsideScope"]["cleanOfflineCorporateHost"])
+        lanes = report["lanes"]
+        self.assertEqual("PASS", lanes["msiClean"]["status"])
+        self.assertEqual("PASS", lanes["msiUpgrade"]["status"])
+        self.assertEqual("FAIL", lanes["corporateSyntheticPackage"]["status"])
+        self.assertEqual(["Corporate summary exceeds the wrapper's 64 KiB input bound"],
+                         lanes["corporateSyntheticPackage"]["reasons"])
+
+    def test_oversized_corporate_summary_does_not_hide_wrapper_report_reuse(self):
+        path = self.root / "corp.json"
+        path.write_bytes(path.read_bytes().ljust(64 * 1024 + 1, b" "))
+        alias = self.root / "clean-alias.json"
+        os.link(self.root / "clean.json", alias)
+        for wrapper in ("clean.json", alias.name):
+            with self.subTest(wrapper=wrapper):
+                code, report = self.run_collector(wrapper=wrapper)
+
+                self.assertEqual((1, "INCONSISTENT"), (code, report["collectionStatus"]))
+                self.assertEqual("NOT MATCHED", report["corporateWrapperReceipt"])
+                lanes = report["lanes"]
+                for key in ("msiClean", "corporateSyntheticPackage"):
+                    self.assertEqual("FAIL", lanes[key]["status"])
+                    self.assertIn("one report file was supplied for multiple acceptance claims", lanes[key]["reasons"])
+                    self.assertNotIn("reportSha256", lanes[key])
+                self.assertEqual("PASS", lanes["msiUpgrade"]["status"])
+
     def test_wrapper_cannot_upgrade_a_failed_or_missing_native_result(self):
         for delta in ({"status": "BLOCKED"}, {"byteIdentity": "NOT RUN"},
                       {"expectedZipSha256": "0" * 64}, {"expectedSourceCommit": "0" * 40},

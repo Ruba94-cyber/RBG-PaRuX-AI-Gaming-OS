@@ -20,6 +20,9 @@ INVENTORY = runpy.run_path(str(HERE / "inventory-pre-signing-candidate.py"))
 MSI = runpy.run_path(str(HERE / "check-msi-lifecycle-evidence.py"))
 CORPORATE_SCENE = "synthetic-corpus offline package; clean-machine certification is separate"
 CORPORATE_WRAPPER_SCOPE = "strict Windows Corporate synthetic package only"
+# The native wrapper accepts at most this many exact summary bytes before
+# issuing a receipt (verify-corporate-package-local.ps1, Read-PaRuXCorporateLaneReceipt).
+CORPORATE_WRAPPER_MAX_SUMMARY_BYTES = 64 * 1024
 CORPORATE_STAGES = (
     "portable_stage_killrecovery",
     "portable_stage_unicode",
@@ -160,7 +163,7 @@ def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previ
 
     def read_report(name, lane_key, *, is_wrapper=False):
         selected = INVENTORY["relative_file"](root, name, ".json")
-        _, digest, stamp, raw = INVENTORY["measure"](selected, INVENTORY["MAX_JSON"], collect=True)
+        size, digest, stamp, raw = INVENTORY["measure"](selected, INVENTORY["MAX_JSON"], collect=True)
         path_key, identity = name.casefold(), stamp[:2]
         path_claims = claims_by_path.setdefault(path_key, set())
         identity_claims = claims_by_id.setdefault(identity, set())
@@ -175,7 +178,7 @@ def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previ
         if not isinstance(result, dict):
             raise ValueError("report is not a JSON object")
         observations.append((name, stamp, digest, lane_key, is_wrapper))
-        return result, digest
+        return result, digest, size
 
     def evaluate(name, lane_key, binding, check, blocker):
         if name is None:
@@ -183,8 +186,8 @@ def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previ
         if binding is None:
             return lane("BLOCKED", [blocker])
         try:
-            report, digest = read_report(name, lane_key)
-            return check(report, digest) | {"reportSha256": digest}
+            report, digest, size = read_report(name, lane_key)
+            return check(report, digest, size) | {"reportSha256": digest}
         except (OSError, ValueError, RuntimeError):
             return lane("FAIL", ["report is missing, unreadable, reused, or malformed"])
 
@@ -195,9 +198,9 @@ def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previ
             lane_tokens["msiUpgrade" if is_upgrade else "msiClean"] = report["runId"].rsplit("-", 1)[-1]
         return result
 
-    clean = evaluate(clean_name, "msiClean", current, lambda report, _: check_msi(report, False),
+    clean = evaluate(clean_name, "msiClean", current, lambda report, _digest, _size: check_msi(report, False),
                      "candidate MSI bytes and producer receipt did not match")
-    upgrade = evaluate(upgrade_name, "msiUpgrade", current, lambda report, _: (
+    upgrade = evaluate(upgrade_name, "msiUpgrade", current, lambda report, _digest, _size: (
         lane("BLOCKED", ["trusted distinct previous MSI identity is required"])
         if not MSI["valid_identity"](previous) or current["sha256"] == previous["sha256"]
         else check_msi(report, True)),
@@ -206,7 +209,7 @@ def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previ
     wrapper_sha256 = None
     corporate_lane = "corporateSyntheticPackage"
 
-    def check_corporate(report, digest):
+    def check_corporate(report, digest, size):
         nonlocal wrapper_receipt, wrapper_sha256
         revision = inventory["sourceCommit"]
         result = validate_corporate(report, corporate_zip, revision, cutoff)
@@ -217,9 +220,12 @@ def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previ
         lane_tokens[corporate_lane] = report["runId"].rsplit("-", 1)[-1]
         if corporate_wrapper_name is not None:
             try:
-                wrapper, measured_wrapper_digest = read_report(corporate_wrapper_name, corporate_lane, is_wrapper=True)
+                wrapper, measured_wrapper_digest, _ = read_report(corporate_wrapper_name, corporate_lane, is_wrapper=True)
             except (OSError, ValueError, RuntimeError):
                 return lane("FAIL", ["Corporate wrapper is missing, unreadable, reused, or malformed"],
+                            result["timestampEvidence"])
+            if size > CORPORATE_WRAPPER_MAX_SUMMARY_BYTES:
+                return lane("FAIL", ["Corporate summary exceeds the wrapper's 64 KiB input bound"],
                             result["timestampEvidence"])
             if not corporate_wrapper_matches(wrapper, report, digest, corporate_zip, revision):
                 return lane("FAIL", ["Corporate wrapper does not match the candidate and exact summary"],
