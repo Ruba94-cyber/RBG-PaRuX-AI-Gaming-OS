@@ -1,3 +1,8 @@
+## 2026-12-14 — 68-class managed regression checkpoint
+
+- Exact public source `a3ac6b2bbda061e618637269c8a163dc93ed9347` built on Linux in one capped managed invocation: 0 errors and 508 warnings. All 1,810 cases in 68 allowlisted compiled classes passed, with no skips. The selected classes now include named document overview continuity, publisher-pinned Discover advice and the Music/Cutout pre-acquisition recheck.
+- This checkpoint does not measure branch coverage, overall suite pass rate, gaming performance, or Windows/app acceptance. The more recent focused FPS, Corporate notice and Playnite Settings changes keep their own separate evidence in this handoff.
+
 ## 2026-12-14 — Settings Playnite Switch receipt ownership
 
 - Settings observes the chosen display and its precise Gaming view through the existing Playnite Switch request. A stale result after display change, view retirement or shutdown cannot arm the return watch or present an old result. An already dispatched Switch is not retargeted, and current valid receipts retain the existing counter and epoch behavior.
