@@ -60,7 +60,10 @@ public static class ModelHubTabs
 /// <summary>One engine card of the Media tab (ComfyUI image/video/edit, speech, image-to-3D, music).</summary>
 public sealed record MediaEngineHubCard(
     string Type, string Title, string AutomationId, bool Installed, string StatusLine, string SizeLine, string LicenseLine,
-    string Detail, string ButtonLabel, bool ButtonEnabled, bool IsCancel, bool ShowProgress, double Progress, bool Indeterminate);
+    string Detail, string ButtonLabel, bool ButtonEnabled, bool IsCancel, bool ShowProgress, double Progress, bool Indeterminate)
+{
+    public bool IsStatusRetry { get; init; }
+}
 
 public sealed record MediaEngineDefinition(string Type, string Title);
 
@@ -84,7 +87,7 @@ public static class MediaEngineHubPresenter
 
     public static MediaEngineHubCard Unavailable(MediaEngineDefinition engine, string reason) => new(
         engine.Type, engine.Title, AutomationIdFor(engine.Type), false, "Status unavailable", string.Empty, string.Empty,
-        reason, "Retry", true, false, false, 0, false);
+        reason, "Retry", true, false, false, 0, false) { IsStatusRetry = true };
 
     public static MediaEngineHubCard Present(MediaEngineDefinition engine, MediaSetupStatus status)
     {

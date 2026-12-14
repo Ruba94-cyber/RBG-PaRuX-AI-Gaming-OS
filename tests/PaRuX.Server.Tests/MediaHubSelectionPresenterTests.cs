@@ -113,10 +113,40 @@ public sealed class MediaHubSelectionPresenterTests
         Assert.False(card.IsCancel);
     }
 
+    [Theory]
+    [InlineData("idle")]
+    [InlineData("running")]
+    [InlineData("failed")]
+    [InlineData("cancelled")]
+    [InlineData("blocked")]
+    public void A_reviewed_setup_state_does_not_become_a_status_retry(string state) =>
+        Assert.False(MediaEngineHubPresenter.Present(Image, Status(state, false)).IsStatusRetry);
+
+    [Fact]
+    public void Status_retry_only_refreshes_the_current_media_cards_and_does_not_use_download_policy()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Views", "ModelHubView.Tabs.cs"));
+        int start = view.IndexOf("bool storeBlocksEngine =", StringComparison.Ordinal);
+        int end = view.IndexOf("private async Task EngineButtonAsync(", StringComparison.Ordinal);
+        Assert.True(start >= 0 && end > start);
+        string wire = view[start..end];
+        Assert.Contains("!model.Installed && !model.IsCancel && !model.IsStatusRetry", wire);
+        Assert.Contains("_activeTab == ModelHubTab.Media && button.IsLoaded && ReferenceEquals(shell.Child, panel)", wire);
+        int statusRetry = wire.IndexOf("if (model.IsStatusRetry)", StringComparison.Ordinal);
+        int refresh = wire.IndexOf("await RefreshEnginesAsync()", StringComparison.Ordinal);
+        int noSetup = wire.IndexOf("return;", StringComparison.Ordinal);
+        int setup = wire.IndexOf("await EngineButtonAsync(model.Type, model.IsCancel, button)", StringComparison.Ordinal);
+        Assert.True(statusRetry >= 0 && statusRetry < refresh && refresh < noSetup && noSetup < setup);
+    }
+
     [Fact]
     public void Unavailable_status_is_retryable_not_installed()
     {
         var card = MediaEngineHubPresenter.Unavailable(Image, "boom");
+        Assert.True(card.IsStatusRetry);
         Assert.False(card.Installed);
         Assert.Equal("boom", card.Detail);
         Assert.True(card.ButtonEnabled);

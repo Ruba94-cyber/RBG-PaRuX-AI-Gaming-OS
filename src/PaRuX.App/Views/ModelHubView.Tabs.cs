@@ -211,20 +211,29 @@ namespace PaRuX.Views
                 AutomationProperties.SetAutomationId(bar, id + "_Progress");
                 panel.Children.Add(bar);
             }
-            bool storeBlocksEngine = !StoreEditionPolicy.AllowsExecutableDownloads && !model.Installed && !model.IsCancel;
+            bool storeBlocksEngine = !StoreEditionPolicy.AllowsExecutableDownloads
+                && !model.Installed && !model.IsCancel && !model.IsStatusRetry;
             if (storeBlocksEngine)
                 panel.Children.Add(new TextBlock
                 {
                     Text = StartItalian ? "Non disponibile nell'edizione Microsoft Store." : StoreEditionPolicy.Reason,
                     FontSize = 12, Opacity = 0.72, TextWrapping = TextWrapping.Wrap
                 });
-            string buttonLabel = model.ButtonLabel == "Queued" ? (StartItalian ? "In coda" : "Queued") : model.ButtonLabel;
+            string buttonLabel = model.IsStatusRetry && StartItalian ? "Riprova controllo"
+                : model.ButtonLabel == "Queued" ? (StartItalian ? "In coda" : "Queued") : model.ButtonLabel;
             var button = new Button { Content = buttonLabel, IsEnabled = model.ButtonEnabled && !storeBlocksEngine };
             AutomationProperties.SetAutomationId(button, id + "_Button");
-            AutomationProperties.SetName(button, model.ButtonLabel + " " + model.Title);
-            string type = model.Type;
-            bool cancel = model.IsCancel;
-            button.Click += async (_, _) => await EngineButtonAsync(type, cancel, button);
+            AutomationProperties.SetName(button, buttonLabel + " " + model.Title);
+            button.Click += async (_, _) =>
+            {
+                if (model.IsStatusRetry)
+                {
+                    if (_activeTab == ModelHubTab.Media && button.IsLoaded && ReferenceEquals(shell.Child, panel))
+                        await RefreshEnginesAsync(); // Read status only, never start setup from an unknown card.
+                    return;
+                }
+                await EngineButtonAsync(model.Type, model.IsCancel, button);
+            };
             panel.Children.Add(button);
             shell.Child = panel;
         }

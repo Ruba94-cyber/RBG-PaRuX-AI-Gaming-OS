@@ -1,3 +1,8 @@
+## 2026-12-14 — Read-only retry for unknown media engine status
+
+- A status-unavailable Media Hub card exposes a separate read-only Retry action. It refreshes the current Media surface without entering setup, including in the Store edition; retired cards cannot act. Existing reviewed install/cancel paths and executable-download restrictions are unchanged.
+- Linux: 95/95 focused presenter and source-wiring cases, and 8/8 actual extracted click-gate checks with inert ports versus 3/8 on the baseline. Native WinUI, real status transport, installation, runtime and rendering: NOT RUN.
+
 ## 2026-12-14 — Exact model evidence in the competitive matrix
 
 - The candidate and reference responses now require the exact requested model ID in the selected completion, valid terminal, or matched usage evidence. Missing or contradictory model evidence retains diagnostic timings but cannot drive a winner. The report identifies the evidence status without exposing another model ID; the test does not establish physical weight equivalence.
