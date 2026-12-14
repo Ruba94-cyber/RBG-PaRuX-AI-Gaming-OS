@@ -90,7 +90,13 @@ public sealed class RuntimeAcceleratorProfile
     public long? UsableSystemRamBytes { get; set; }
     public bool SharedMemoryPrimary { get; set; }
     public string InventorySource { get; set; } = "unavailable";
+    /// <summary>Optional same-adapter dedicated-memory budget and status validation time for read-only advice.</summary>
+    public RuntimeDedicatedVramHeadroom? DedicatedHeadroom { get; set; }
+
 }
+
+/// <summary>Verified free dedicated bytes at a hardware status observation, not a reservation or launch promise.</summary>
+public sealed record RuntimeDedicatedVramHeadroom(long RemainingBudgetBytes, DateTime StatusCheckedUtc);
 
 /// <summary>One source-tagged whole-adapter dedicated VRAM observation from Core, in MiB.
 /// It is not shared system RAM, a model allocation or proof of the active inference adapter.</summary>

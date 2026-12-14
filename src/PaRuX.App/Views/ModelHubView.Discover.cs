@@ -178,6 +178,7 @@ namespace PaRuX.Views
                 .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal)
                 ?? new Dictionary<string, FirstModelCandidate>(StringComparer.Ordinal);
 
+            DateTime fitObservedNow = DateTime.UtcNow;
             foreach (RecommendedModel model in textCatalog)
             {
                 if (string.IsNullOrWhiteSpace(model.HuggingFaceRepoId) && model.SourceKind != "installed") continue;
@@ -204,7 +205,10 @@ namespace PaRuX.Views
                     advised?.BackendMessage,
                     model.HasVisionProjector,
                     installed is not null && advised?.IsCurrentlyAssigned == true,
-                    model.SourceKind, installed);
+                    model.SourceKind, installed)
+                {
+                    ObservedDedicatedFit = ModelDiscoverPolicy.ObserveDedicatedTextFit(model.EstimatedSizeBytes, _hardware, fitObservedNow)
+                };
                 entries.Add(discoverEntry);
                 if (installed is not null && _discoverReviewedInventory is { } reviewed
                     && ReferenceEquals(reviewed.Models, _managedModels))
@@ -741,7 +745,8 @@ namespace PaRuX.Views
             v.Facts.Visibility = Visibility.Visible;
             v.Description.Text = e.Description;
             v.Description.Visibility = string.IsNullOrWhiteSpace(e.Description) ? Visibility.Collapsed : Visibility.Visible;
-            v.Fit.Text = ModelDiscoverPolicy.FitGlyph(e.Fit) + " " + ModelDiscoverPolicy.FitLabel(e.Fit, it);
+            string fitLabel = ModelDiscoverPolicy.BrowseFitLabel(e, it);
+            v.Fit.Text = ModelDiscoverPolicy.FitGlyph(e.ObservedDedicatedFit?.Fit ?? e.Fit) + " " + fitLabel;
             UpdateDiscoverSpeed(v);
             v.State.Text = state.Headline;
             v.Fix.Text = state.Fix;
@@ -770,7 +775,7 @@ namespace PaRuX.Views
             bool canCancel = job != null && (ModelDownloadStatusPolicy.IsActive(job.Status) || job.Status == "paused");
             v.Cancel.Visibility = canCancel ? Visibility.Visible : Visibility.Collapsed;
             AutomationProperties.SetName(v.Cancel, T("Cancel the download of ", "Annulla il download di ") + e.Title);
-            AutomationProperties.SetName(v.Root, e.Title + ". " + facts + ". " + ModelDiscoverPolicy.FitLabel(e.Fit, it) + ". " + state.Headline);
+            AutomationProperties.SetName(v.Root, e.Title + ". " + facts + ". " + fitLabel + ". " + state.Headline);
         }
 
         // A speed result belongs only to a currently rendered card and is not an input to automatic

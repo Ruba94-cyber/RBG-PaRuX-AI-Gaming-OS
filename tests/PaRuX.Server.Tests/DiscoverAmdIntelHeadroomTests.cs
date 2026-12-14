@@ -1,0 +1,142 @@
+using PaRuX.Contracts;
+using PaRuX.Server;
+using PaRuX.Services;
+using Xunit;
+
+namespace PaRuX.Server.Tests;
+
+public sealed class DiscoverAmdIntelHeadroomTests
+{
+    private const long GiB = 1024L * 1024 * 1024;
+    private static readonly DateTime Now = new(2026, 12, 14, 0, 0, 0, DateTimeKind.Utc);
+
+    [Theory]
+    [InlineData("amd", 0x1002u, 0)]
+    [InlineData("intel", 0x8086u, 3 * GiB)]
+    public void Positively_matched_headroom_including_zero_is_bound_to_the_normalized_profile(string vendor, uint vendorId, long free)
+    {
+        var adapter = Adapter(vendorId);
+        RuntimeHardwareProfile selected = Profile(vendor);
+        var telemetry = new GpuPerformanceTelemetrySnapshot(Now, [],
+            [new(vendorId, 42, adapter.Name, 16 * GiB, 16 * GiB, 1 * GiB, Now,
+                Luid: 17, SystemDedicatedUsageBytes: 16 * GiB - free)]);
+        long admitted = Assert.IsType<long>(RuntimeGpuMemoryBudget.TryResolveAvailableDedicatedGpuBytes(selected, telemetry, Now));
+        var sample = new RuntimeSelectedDedicatedHeadroom(selected, admitted, Now);
+        RuntimeDedicatedVramHeadroom? measured = RuntimeSelectedDedicatedHeadroom.Bind(sample, selected, Inventory(adapter), Now);
+
+        Assert.Equal(new RuntimeDedicatedVramHeadroom(free, Now), measured);
+    }
+
+    [Fact]
+    public void Unmatched_ambiguous_stale_or_uma_observations_do_not_publish_advisory_bytes()
+    {
+        var adapter = Adapter(0x1002);
+        var selected = Profile("amd");
+        var sample = new RuntimeSelectedDedicatedHeadroom(selected, 3 * GiB, Now);
+        var exact = Inventory(adapter);
+        Assert.Null(RuntimeSelectedDedicatedHeadroom.Bind(null, selected, exact, Now));
+        Assert.Null(RuntimeSelectedDedicatedHeadroom.Bind(sample, selected with { SelectedDxgiLuid = 18 }, exact, Now));
+        Assert.Null(RuntimeSelectedDedicatedHeadroom.Bind(sample, selected with { SelectedDxgiDeviceId = 43 }, exact, Now));
+        Assert.Null(RuntimeSelectedDedicatedHeadroom.Bind(sample, selected with { SharedMemoryPrimary = true }, exact, Now));
+        Assert.Null(RuntimeSelectedDedicatedHeadroom.Bind(sample, selected with { AcceleratorEligible = false }, exact, Now));
+        Assert.Null(RuntimeSelectedDedicatedHeadroom.Bind(sample, selected, Inventory(adapter, Adapter(0x1002)), Now));
+        Assert.Null(RuntimeSelectedDedicatedHeadroom.Bind(sample, selected, Inventory(Adapter(0x8086)), Now));
+        Assert.Null(RuntimeSelectedDedicatedHeadroom.Bind(sample, selected, exact, Now.AddSeconds(3)));
+        Assert.Null(RuntimeSelectedDedicatedHeadroom.Bind(sample, selected, exact, Now.AddTicks(-1)));
+        Assert.Null(RuntimeSelectedDedicatedHeadroom.Bind(sample with { RemainingBudgetBytes = 17 * GiB }, selected, exact, Now));
+        exact.Error = "synthetic incomplete inventory";
+        Assert.Null(RuntimeSelectedDedicatedHeadroom.Bind(sample, selected, exact, Now));
+    }
+
+    [Fact]
+    public void Observed_pressure_changes_browse_badge_and_order_but_not_action_or_choice_identity()
+    {
+        var hardware = Hardware(new RuntimeDedicatedVramHeadroom(3 * GiB, Now));
+        // Physical capacity says both GGUF footprints fit, but the status check only supports the smaller one.
+        DiscoverEntry large = Card("large", 9 * GiB) with
+        {
+            ObservedDedicatedFit = ModelDiscoverPolicy.ObserveDedicatedTextFit(9 * GiB, hardware, Now)
+        };
+        DiscoverEntry small = Card("small", 1 * GiB) with
+        {
+            ObservedDedicatedFit = ModelDiscoverPolicy.ObserveDedicatedTextFit(1 * GiB, hardware, Now)
+        };
+        Assert.Equal(DiscoverFit.RunsFast, large.Fit);
+        Assert.Equal(DiscoverFit.TooBig, Assert.IsType<DiscoverObservedDedicatedFit>(large.ObservedDedicatedFit).Fit);
+        Assert.Equal(DiscoverFit.RunsFast, Assert.IsType<DiscoverObservedDedicatedFit>(small.ObservedDedicatedFit).Fit);
+        Assert.Equal(new[] { "small", "large" }, Assert.Single(ModelDiscoverPolicy.Group([large, small])).Entries.Select(e => e.Id));
+        Assert.Equal(new[] { "large", "small" }, ModelDiscoverPolicy.Rank([large, small]).Select(e => e.Id));
+        Assert.Equal(ModelDiscoverPolicy.CardAction.Download,
+            ModelDiscoverPolicy.DescribeCard(large, null, true, null, false).Primary);
+        Assert.Contains("Dedicated VRAM budget remaining: 3 GiB (status checked: 2026-12-14 00:00:00 UTC)", ModelDiscoverPolicy.BrowseFitLabel(large, false));
+        Assert.Contains("Margine residuo di VRAM dedicata: 3 GiB (controllo dello stato: 14/12/2026 00:00:00 UTC)", ModelDiscoverPolicy.BrowseFitLabel(large, true));
+
+        // A duplicated repo + quant retains the old exact representative before the browse reordering.
+        var alias = small with { RepoId = large.RepoId };
+        Assert.Same(large, Assert.Single(Assert.Single(ModelDiscoverPolicy.Group([large, alias])).Entries));
+    }
+
+    [Fact]
+    public void Zero_headroom_can_use_existing_ram_but_never_borrows_a_second_gpu_or_uma()
+    {
+        var hardware = Hardware(new RuntimeDedicatedVramHeadroom(0, Now));
+        hardware.RamAvailableBytes = 8 * GiB;
+        hardware.GpuAdapters = [Adapter(0x1002), Adapter(0x1002, luid: 99)];
+        Assert.Equal(DiscoverFit.CpuOnly, ModelDiscoverPolicy.ObserveDedicatedTextFit(3 * GiB, hardware, Now)?.Fit);
+        hardware.AcceleratorProfile!.SharedMemoryPrimary = true;
+        Assert.Null(ModelDiscoverPolicy.ObserveDedicatedTextFit(3 * GiB, hardware, Now));
+        Assert.Null(ModelDiscoverPolicy.ObserveDedicatedTextFit(3 * GiB, Hardware(null), Now));
+        Assert.Null(ModelDiscoverPolicy.ObserveDedicatedTextFit(3 * GiB, Hardware(new(4 * GiB, Now)), Now.AddSeconds(31)));
+        Assert.Null(ModelDiscoverPolicy.ObserveDedicatedTextFit(3 * GiB, Hardware(new(4 * GiB, Now)), Now.AddTicks(-1)));
+    }
+
+    [Fact]
+    public void The_existing_status_sampler_supplies_only_read_only_discover_presentation()
+    {
+        string manager = Source("src", "PaRuX.Server", "RuntimeManagerService.cs");
+        string endpoint = Source("src", "PaRuX.Server", "RuntimeHardwareEndpointExtensions.cs");
+        string view = Source("src", "PaRuX.App", "Views", "ModelHubView.Discover.cs");
+        Assert.Contains("sample => headroom = sample", manager);
+        Assert.Contains("observeHeadroom?.Invoke(new(hardware, free, statusCheckedUtc))", manager);
+        Assert.Contains("await runtimeManager.GetStatusForHardwareEndpointAsync(cancellationToken)", endpoint);
+        Assert.Contains("DedicatedHeadroom = RuntimeSelectedDedicatedHeadroom.Bind(measuredHeadroom, accelerator, gpu, DateTime.UtcNow)", endpoint);
+        Assert.Contains("ObservedDedicatedFit = ModelDiscoverPolicy.ObserveDedicatedTextFit", view);
+        Assert.Contains("ModelDiscoverPolicy.DescribeCard(e, job, _discoverInternetOn, disk, it)", view);
+        Assert.Contains("ModelDiscoverPolicy.BrowseFitLabel(e, it)", view);
+    }
+
+    private static RuntimeManagerHardwareStatus Hardware(RuntimeDedicatedVramHeadroom? free) => new()
+    {
+        GpuInventoryAvailable = true, GpuInventorySource = "dxgi",
+        RamTotalBytes = 32 * GiB, RamAvailableBytes = 0,
+        AcceleratorProfile = new() { GpuPresent = true, AcceleratorEligible = true,
+            InventorySource = "dxgi", Vendor = "amd", DedicatedVideoMemoryBytes = 16 * GiB,
+            DedicatedHeadroom = free }
+    };
+
+    private static DiscoverEntry Card(string id, long size) =>
+        new(id, id, "", "publisher/" + id, DiscoverTask.Chat, false, size, "Q4", "", 0,
+            DiscoverFit.RunsFast, null, false, false, true);
+
+    private static GpuAdapterStatus Adapter(uint vendor, long luid = 17) =>
+        new() { Name = "Synthetic adapter", VendorId = vendor, DeviceId = 42, DxgiLuid = luid,
+            DedicatedVideoMemoryBytes = 16 * GiB };
+
+    private static RuntimeHardwareProfile Profile(string vendor) =>
+        new(true, true, "text-vulkan", vendor, "Synthetic adapter", 16 * GiB, 0, 32 * GiB, false, "dxgi")
+        { SelectedDxgiLuid = 17, SelectedDxgiDeviceId = 42 };
+
+    private static GpuInventoryStatus Inventory(params GpuAdapterStatus[] adapters) =>
+        new() { Available = true, Source = "dxgi", Adapters = adapters.ToList() };
+
+    private static string Source(params string[] parts)
+    {
+        for (DirectoryInfo? directory = new(AppContext.BaseDirectory); directory != null; directory = directory.Parent)
+        {
+            string path = Path.Combine(directory.FullName, Path.Combine(parts));
+            if (!File.Exists(Path.Combine(directory.FullName, "PaRuX.sln")) || !File.Exists(path)) continue;
+            return File.ReadAllText(path);
+        }
+        throw new DirectoryNotFoundException("PaRuX checkout not found.");
+    }
+}

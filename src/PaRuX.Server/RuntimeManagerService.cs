@@ -70,7 +70,8 @@ public sealed class RuntimeManagerService
         (await ResolveDedicatedVramAsync(status, systemRamTotalBytes, ct).ConfigureAwait(false)).FreeMib;
 
     private async Task<(int? FreeMib, int? UsedMib, string? UsedSource)> ResolveDedicatedVramAsync(
-        RuntimeManagerStatus status, long systemRamTotalBytes, CancellationToken ct)
+        RuntimeManagerStatus status, long systemRamTotalBytes, CancellationToken ct,
+        Action<RuntimeSelectedDedicatedHeadroom>? observeHeadroom = null)
     {
         GpuInventoryStatus? inventory = _inventoryProvider?.Invoke();
         RuntimeHardwareProfile hardware = RuntimeHardwareProfileResolver.ResolveForDedicatedVramStatus(
@@ -81,8 +82,11 @@ public sealed class RuntimeManagerService
             return (null, null, null); // no dedicated pool to measure
 
         GpuPerformanceTelemetrySnapshot? snapshot = await _gpuTelemetryProvider.GetSnapshotAsync(ct).ConfigureAwait(false);
+        DateTime statusCheckedUtc = DateTime.UtcNow;
         long? freeBytes = RuntimeGpuMemoryBudget.TryResolveAvailableDedicatedGpuBytes(
-            hardware, snapshot, DateTime.UtcNow, out long? usedBytes);
+            hardware, snapshot, statusCheckedUtc, out long? usedBytes);
+        if (freeBytes is long free && hardware.Vendor is "amd" or "intel")
+            observeHeadroom?.Invoke(new(hardware, free, statusCheckedUtc));
         string? usedSource = usedBytes is null ? null : hardware.Vendor.ToLowerInvariant() switch
         {
             "nvidia" => "nvidia-device-telemetry",
@@ -101,7 +105,17 @@ public sealed class RuntimeManagerService
         return await GetStatusAsync(ct, ramSnapshot).ConfigureAwait(false);
     }
 
-    internal async Task<RuntimeManagerStatus> GetStatusAsync(CancellationToken ct, SystemRamSnapshot? ramSnapshot)
+    internal async Task<(RuntimeManagerStatus Status, RuntimeSelectedDedicatedHeadroom? Headroom)>
+        GetStatusForHardwareEndpointAsync(CancellationToken ct)
+    {
+        RuntimeSelectedDedicatedHeadroom? headroom = null;
+        RuntimeManagerStatus status = await GetStatusAsync(ct, TryGetSystemRamSnapshot(),
+            sample => headroom = sample).ConfigureAwait(false);
+        return (status, headroom);
+    }
+
+    internal async Task<RuntimeManagerStatus> GetStatusAsync(CancellationToken ct, SystemRamSnapshot? ramSnapshot,
+        Action<RuntimeSelectedDedicatedHeadroom>? observeHeadroom = null)
     {
         // Corporate Lite never scans the GPU just to report status (low-power office machines); the optional
         // Vulkan offload is decided once per model start in LocalAiProcessManager, not here.
@@ -228,7 +242,7 @@ public sealed class RuntimeManagerService
         }
         int? usedMib = null;
         string? usedSource = null;
-        try { (result.VramFreeMib, usedMib, usedSource) = await ResolveDedicatedVramAsync(result, result.RamTotalBytes, ct).ConfigureAwait(false); }
+        try { (result.VramFreeMib, usedMib, usedSource) = await ResolveDedicatedVramAsync(result, result.RamTotalBytes, ct, observeHeadroom).ConfigureAwait(false); }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch { result.VramFreeMib = null; } // a failed sample is unknown, never a guess
         // The same attested sample is useful before model load and after unload;

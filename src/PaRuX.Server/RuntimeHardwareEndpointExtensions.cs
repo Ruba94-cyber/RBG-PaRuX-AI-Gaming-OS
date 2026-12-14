@@ -89,7 +89,7 @@ public static class RuntimeHardwareEndpointExtensions
             RuntimeManagerService runtimeManager,
             CancellationToken cancellationToken) =>
         {
-            RuntimeManagerStatus status = await runtimeManager.GetStatusAsync(cancellationToken);
+            var (status, measuredHeadroom) = await runtimeManager.GetStatusForHardwareEndpointAsync(cancellationToken);
             GpuInventoryStatus gpu = gpuInventory.GetStatus();
             RuntimeHardwareProfile accelerator = RuntimeHardwareProfileResolver.Resolve(status, gpu);
 
@@ -143,7 +143,8 @@ public static class RuntimeHardwareEndpointExtensions
                     SystemRamBytes = accelerator.SystemRamBytes,
                     UsableSystemRamBytes = accelerator.UsableSystemRamBytes,
                     SharedMemoryPrimary = accelerator.SharedMemoryPrimary,
-                    InventorySource = accelerator.InventorySource
+                    InventorySource = accelerator.InventorySource,
+                    DedicatedHeadroom = RuntimeSelectedDedicatedHeadroom.Bind(measuredHeadroom, accelerator, gpu, DateTime.UtcNow)
                 }
             });
         });

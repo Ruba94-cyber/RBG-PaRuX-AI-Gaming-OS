@@ -55,7 +55,12 @@ public sealed record DiscoverEntry(
     bool HasVisionProjector = false,
     bool IsCurrentlyAssigned = false,
     string SourceKind = "curated",
-    DiscoverLocalFile? LocalFile = null);
+    DiscoverLocalFile? LocalFile = null)
+{
+    internal DiscoverObservedDedicatedFit? ObservedDedicatedFit { get; init; }
+}
+
+internal sealed record DiscoverObservedDedicatedFit(DiscoverFit Fit, long RemainingBudgetBytes, DateTime StatusCheckedUtc);
 
 public sealed record DiscoverGroup(DiscoverTask Task, IReadOnlyList<DiscoverEntry> Entries);
 
@@ -256,6 +261,51 @@ public static class ModelDiscoverPolicy
             ModelHardwareFitTier.NotRecommended => DiscoverFit.TooBig,
             _ => DiscoverFit.Unknown
         };
+    }
+
+    internal static DiscoverObservedDedicatedFit? ObserveDedicatedTextFit(long modelBytes,
+        RuntimeManagerHardwareStatus? hardware, DateTime nowUtc)
+    {
+        if (modelBytes <= 0 || hardware is not { GpuInventoryAvailable: true, GpuInventorySource: "dxgi", GpuInventoryError: null }
+            || hardware.AcceleratorProfile is not
+            { AcceleratorEligible: true, SharedMemoryPrimary: false, Vendor: "amd" or "intel",
+                InventorySource: "dxgi", DedicatedVideoMemoryBytes: > 0, DedicatedHeadroom: { } sample } profile
+            || sample.RemainingBudgetBytes < 0 || sample.RemainingBudgetBytes > profile.DedicatedVideoMemoryBytes
+            || sample.StatusCheckedUtc.Kind != DateTimeKind.Utc || nowUtc.Kind != DateTimeKind.Utc
+            || nowUtc < sample.StatusCheckedUtc || nowUtc - sample.StatusCheckedUtc > TimeSpan.FromSeconds(30))
+            return null;
+
+        // Only one adapter was measured. Do not mix its available bytes with the
+        // physical capacities of other devices or present this as launch admission.
+        var budget = new RuntimeManagerHardwareStatus
+        {
+            RamAvailableBytes = hardware.RamAvailableBytes,
+            RamTotalBytes = hardware.RamTotalBytes,
+            AcceleratorProfile = new RuntimeAcceleratorProfile
+            {
+                GpuPresent = profile.GpuPresent,
+                AcceleratorEligible = true,
+                AdapterName = profile.AdapterName,
+                Vendor = profile.Vendor,
+                DedicatedVideoMemoryBytes = sample.RemainingBudgetBytes,
+                UsableSystemRamBytes = profile.UsableSystemRamBytes
+            }
+        };
+        return new(FitFromEstimate(ModelHardwareFitEstimator.Estimate(modelBytes, budget)),
+            sample.RemainingBudgetBytes, sample.StatusCheckedUtc);
+    }
+
+    internal static string BrowseFitLabel(DiscoverEntry entry, bool italian)
+    {
+        if (entry.ObservedDedicatedFit is not { } sample) return FitLabel(entry.Fit, italian);
+        CultureInfo culture = CultureInfo.GetCultureInfo(italian ? "it-IT" : "en-US");
+        string headroom = (sample.RemainingBudgetBytes / (1024d * 1024 * 1024)).ToString("0.##", culture) + " GiB";
+        string fit = sample.Fit == DiscoverFit.TooBig
+            ? (italian ? "Margine GPU/RAM insufficiente al controllo" : "Not enough GPU/RAM headroom at the check")
+            : FitLabel(sample.Fit, italian);
+        return (italian ? "Stima dal controllo dello stato: " : "Estimate from the status check: ") + fit
+            + (italian ? " · Margine residuo di VRAM dedicata: " : " · Dedicated VRAM budget remaining: ") + headroom
+            + " (" + (italian ? "controllo dello stato: " : "status checked: ") + sample.StatusCheckedUtc.ToString(italian ? "dd/MM/yyyy HH:mm:ss" : "yyyy-MM-dd HH:mm:ss", culture) + " UTC)";
     }
 
     /// <summary>Hardware compatibility label ONLY (never claims unmeasured speed).</summary>
@@ -694,9 +744,13 @@ public static class ModelDiscoverPolicy
     }
 
     public static IReadOnlyList<DiscoverEntry> Rank(IEnumerable<DiscoverEntry>? entries) =>
+        RankByFit(entries, e => e.Fit);
+
+    private static IReadOnlyList<DiscoverEntry> RankByFit(IEnumerable<DiscoverEntry>? entries,
+        Func<DiscoverEntry, DiscoverFit> fit) =>
         (entries ?? Enumerable.Empty<DiscoverEntry>())
             .Where(e => e != null)
-            .OrderBy(e => (int)e.Fit)
+            .OrderBy(e => (int)fit(e))
             .ThenBy(e => e.Installed ? 0 : 1)
             .ThenBy(e => e.Curated ? 0 : 1)
             .ThenByDescending(e => e.SizeBytes)
@@ -726,7 +780,9 @@ public static class ModelDiscoverPolicy
                 : (e.RepoId + "|" + e.Quant).ToLowerInvariant())
             .Select(g => g.OrderBy(e => e.Installed ? 0 : 1).ThenBy(e => e.Curated ? 0 : 1).First())
             .ToList();
-        ranked = Rank(ranked);
+        // Preserve the same representative/action identity for duplicate
+        // repository variants. Reorder only the cards already chosen for browsing.
+        ranked = RankByFit(ranked, e => e.ObservedDedicatedFit?.Fit ?? e.Fit);
         var groups = new List<DiscoverGroup>();
         foreach (DiscoverTask task in TaskOrder)
         {
