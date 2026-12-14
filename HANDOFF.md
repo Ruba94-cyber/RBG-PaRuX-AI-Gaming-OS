@@ -1,3 +1,8 @@
+## 2026-12-14 - Conservative private Comfy launch preparation
+
+- Private comic launch preparation rejects reused or redirected storage, overlap with ordinary media, an unreviewed adjacent model-path configuration, or missing required flags. The proposed vector fixes loopback, input/output/temp/user directories and disables previews, API/custom nodes, assets and prompt metadata. These requirements use the [official ComfyUI CLI definitions](https://github.com/Comfy-Org/ComfyUI/blob/master/comfy/cli_args.py); they are not evidence of OS egress confinement or filesystem ownership after process start. Nothing is started or enabled.
+- Linux: 20/20 compiled planner and filesystem fixture cases. Native runtime launch, exact loaded model, operating-system containment, private staging and rendered results: NOT RUN.
+
 ## 2026-12-14 - Exact completion counts for native Ollama replies
 
 - Buffered and streamed native Chat/Generate no longer publish a zero completion count after observed text, provider reasoning (even when not displayed), confirmed tool proposals or accepted token probability evidence from that completion. Valid prompt counts, positive completion counts, explicit empty zero-token replies, and native message/finish behavior are unchanged.
