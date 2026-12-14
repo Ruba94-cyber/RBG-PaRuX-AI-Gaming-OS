@@ -171,6 +171,16 @@ internal sealed class GameSaveBackupPanel : StackPanel
         _conflicts.Children.Clear();
         var result = await GamingOrchestratorClient.Current.GetGameSaveConflictsAsync();
         if (!result.Succeeded || result.Value is null) return;
+        if (result.Value.IdentityConflictLabels.Count > 0)
+        {
+            var notice = new TextBlock
+            {
+                Text = IdentityConflictNotice(result.Value.IdentityConflictLabels),
+                TextWrapping = TextWrapping.Wrap
+            };
+            AutomationProperties.SetAutomationId(notice, Id("GameSaves_IdentityConflicts"));
+            _conflicts.Children.Add(notice);
+        }
         foreach (GameSaveSyncConflictDto conflict in result.Value.Conflicts)
         {
             var card = new StackPanel { Spacing = 6, Padding = new Thickness(12), BorderThickness = new Thickness(1) };
@@ -210,6 +220,11 @@ internal sealed class GameSaveBackupPanel : StackPanel
             _conflicts.Children.Add(card);
         }
     }
+
+    private static string IdentityConflictNotice(IReadOnlyList<string> labels) =>
+        T("Sync paused for these games: a backup ID has conflicting records. Neither copy was changed. Review the backups separately: ",
+          "Sincronizzazione sospesa per questi giochi: uno stesso ID di backup ha dati diversi. Nessuna copia è stata modificata. Verifica i backup separatamente: ")
+        + string.Join(", ", labels) + ".";
 
     private static StackPanel SideColumn(int column, string title, GameSaveSideDto side, int extra)
     {
@@ -312,6 +327,8 @@ internal sealed class GameSaveBackupPanel : StackPanel
             if (r.Problems.Count > 0) text += " " + T("Skipped: ", "Saltati: ") + string.Join(" ", r.Problems);
             if (r.Conflicts.Count > 0)
                 text += " " + T("Held back until you choose: ", "In attesa della tua scelta: ") + string.Join(", ", r.Conflicts) + ".";
+            if (r.IdentityConflictLabels.Count > 0)
+                text += " " + IdentityConflictNotice(r.IdentityConflictLabels);
             _syncStatus.Text = text;
             _busy = false;
             await LoadConflictsAsync();

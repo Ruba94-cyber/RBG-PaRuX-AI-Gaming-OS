@@ -54,6 +54,32 @@ public sealed partial class GameSaveBackupService
         return result;
     }
 
+    private static bool SameManifest(Manifest left, Manifest right) =>
+        left.Version == right.Version && left.Backup == right.Backup &&
+        left.ImportedGameId == right.ImportedGameId && left.Items.SequenceEqual(right.Items);
+
+    private sealed record SyncHistoryComparison(
+        IReadOnlyList<Divergence> Forks, Dictionary<string, string> IdentityHeldLabels);
+
+    private static SyncHistoryComparison CompareHistories(IReadOnlyList<Manifest> local, IReadOnlyList<Manifest> mirror)
+    {
+        var mirrorById = mirror.ToDictionary(m => m.Backup.Id, StringComparer.Ordinal);
+        var held = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (Manifest left in local)
+        {
+            if (!mirrorById.TryGetValue(left.Backup.Id, out Manifest? right) || SameManifest(left, right))
+                continue;
+            // A shared ID with different completion metadata is not a common
+            // ancestor. Neither of the labels can authorize a history merge.
+            held.TryAdd(Key(left.Backup.Label), left.Backup.Label);
+            held.TryAdd(Key(right.Backup.Label), right.Backup.Label);
+        }
+
+        IEnumerable<GameSaveBackupDto> Eligible(IReadOnlyList<Manifest> entries) =>
+            entries.Select(m => m.Backup).Where(b => !held.ContainsKey(Key(b.Label)));
+        return new(Detect(Eligible(local).ToArray(), Eligible(mirror).ToArray()), held);
+    }
+
     private static string Digest<T>(T payload) =>
         Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(payload))).ToLowerInvariant();
 
@@ -96,7 +122,7 @@ public sealed partial class GameSaveBackupService
         return slots;
     }
 
-    private (IReadOnlyList<GameSaveBackupDto> Backups, Dictionary<string, SaveSlot> Occupied) ReadSyncInventory(
+    private (IReadOnlyList<Manifest> Manifests, Dictionary<string, SaveSlot> Occupied) ReadSyncInventory(
         string folder, bool mirror, Action? check = null, bool allowMissingMirror = false)
     {
         if (mirror)
@@ -107,7 +133,7 @@ public sealed partial class GameSaveBackupService
             catch (Exception ex) when (allowMissingMirror && ex is (FileNotFoundException or DirectoryNotFoundException))
             {
                 EnsurePlainSyncDirectory(Path.GetDirectoryName(folder)!);
-                return (Array.Empty<GameSaveBackupDto>(), new(StringComparer.OrdinalIgnoreCase));
+                return (Array.Empty<Manifest>(), new(StringComparer.OrdinalIgnoreCase));
             }
         }
         else CheckLocalDirectory(folder);
@@ -115,7 +141,7 @@ public sealed partial class GameSaveBackupService
         var slots = ReadSaveSlots(folder, mirror ? MaxMirrorSlots : MaxArchives, mirror
             ? "The sync folder has more than 200 backup records. Review its backups before syncing."
             : "This PC has more than 100 backup records. Review its backups before syncing.", check);
-        var list = new List<GameSaveBackupDto>();
+        var list = new List<Manifest>();
         foreach ((string stem, SaveSlot slot) in slots)
         {
             check?.Invoke();
@@ -123,9 +149,9 @@ public sealed partial class GameSaveBackupService
             string id = stem[5..];
             Manifest? manifest = ReadManifestIn(folder, id);
             if (manifest is not null && File.Exists(Path.Combine(folder, stem + ".zip")))
-                list.Add(manifest.Backup);
+                list.Add(manifest);
         }
-        return (list.OrderByDescending(x => x.CreatedUtc).ToArray(), slots);
+        return (list.OrderByDescending(x => x.Backup.CreatedUtc).ToArray(), slots);
     }
 
     private string? MirrorTarget()
@@ -215,8 +241,9 @@ public sealed partial class GameSaveBackupService
         string? target = MirrorTarget();
         if (target is null) return new GameSaveSyncConflictsDto(Array.Empty<GameSaveSyncConflictDto>(), Array.Empty<GameSaveSyncDecisionDto>());
         List<StoredDecision> decisions = ReadDecisions();
-        var conflicts = Detect(ReadSyncInventory(_root, mirror: false).Backups,
-                ReadSyncInventory(target, mirror: true, allowMissingMirror: true).Backups).Select(d =>
+        var comparison = CompareHistories(ReadSyncInventory(_root, mirror: false).Manifests,
+            ReadSyncInventory(target, mirror: true, allowMissingMirror: true).Manifests);
+        var conflicts = comparison.Forks.Select(d =>
         {
             string revision = ReviewRevision(target, d);
             StoredDecision? decided = decisions.FirstOrDefault(x => Key(x.Label) == Key(d.Label) && x.Fingerprint == revision);
@@ -224,7 +251,8 @@ public sealed partial class GameSaveBackupService
                 { ReviewRevision = revision };
         }).ToList();
         return new GameSaveSyncConflictsDto(conflicts,
-            decisions.Select(x => new GameSaveSyncDecisionDto(x.Label, x.Choice, x.PreferredId, x.DecidedUtc)).ToList());
+            decisions.Select(x => new GameSaveSyncDecisionDto(x.Label, x.Choice, x.PreferredId, x.DecidedUtc)).ToList())
+            { IdentityConflictLabels = comparison.IdentityHeldLabels.Values.ToArray() };
     }
 
     /// <summary>Records a choice only for the exact previously reviewed conflict, not an unseen update.</summary>
@@ -244,8 +272,8 @@ public sealed partial class GameSaveBackupService
         {
             if (_gaming()) throw new InvalidOperationException("Save backups are unavailable during Gaming.");
             string target = MirrorTarget() ?? throw new StaleSaveConflictException();
-            Divergence? divergence = Detect(ReadSyncInventory(_root, mirror: false).Backups,
-                ReadSyncInventory(target, mirror: true, allowMissingMirror: true).Backups).FirstOrDefault(d => Key(d.Label) == Key(label));
+            Divergence? divergence = CompareHistories(ReadSyncInventory(_root, mirror: false).Manifests,
+                ReadSyncInventory(target, mirror: true, allowMissingMirror: true).Manifests).Forks.FirstOrDefault(d => Key(d.Label) == Key(label));
             if (divergence is null || !string.Equals(ReviewRevision(target, divergence), reviewRevision, StringComparison.Ordinal))
                 throw new StaleSaveConflictException();
 
@@ -268,19 +296,23 @@ public sealed partial class GameSaveBackupService
     }
 
     /// <summary>The labels (normalized) whose ids must be held back this run: diverged and not decided for this exact divergence.</summary>
-    private (HashSet<string> HeldIds, List<string> HeldLabels) UndecidedConflicts(string target,
-        IReadOnlyList<GameSaveBackupDto> localSnapshot, IReadOnlyList<GameSaveBackupDto> mirrorSnapshot)
+    private (HashSet<string> HeldIds, List<string> HeldLabels, string[] IdentityConflictLabels) UndecidedConflicts(string target,
+        IReadOnlyList<Manifest> localSnapshot, IReadOnlyList<Manifest> mirrorSnapshot)
     {
         List<StoredDecision> decisions = ReadDecisions();
         var held = new HashSet<string>(StringComparer.Ordinal);
         var labels = new List<string>();
-        foreach (Divergence d in Detect(localSnapshot, mirrorSnapshot))
+        var comparison = CompareHistories(localSnapshot, mirrorSnapshot);
+        foreach (Manifest manifest in localSnapshot.Concat(mirrorSnapshot))
+            if (comparison.IdentityHeldLabels.ContainsKey(Key(manifest.Backup.Label)))
+                held.Add(manifest.Backup.Id);
+        foreach (Divergence d in comparison.Forks)
         {
             string revision = ReviewRevision(target, d);
             if (decisions.Any(x => Key(x.Label) == Key(d.Label) && x.Fingerprint == revision)) continue;
             foreach (GameSaveBackupDto b in d.LocalOnly.Concat(d.MirrorOnly)) held.Add(b.Id);
             labels.Add(d.Label);
         }
-        return (held, labels);
+        return (held, labels, comparison.IdentityHeldLabels.Values.ToArray());
     }
 }

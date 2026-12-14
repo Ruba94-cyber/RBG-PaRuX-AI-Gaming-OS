@@ -1,3 +1,8 @@
+## 2026-12-14 - Hold affected game-save histories when an immutable backup ID disagrees
+
+- A shared ID with different validated archive facts, timestamp, item list or game binding is not a trusted common ancestor. The mirror holds both observed game histories and describes the ambiguity separately; a saved ordinary fork choice cannot release it. Unrelated backups may still sync. Transfers recheck the full admitted manifest, and captures and existing files remain untouched.
+- Actual compiled sync and conflict code using temporary ZIP/files and unchanged admission tests: 67 passed versus 61 before the change. No TestHost or route test, actual game, NAS or Windows; bilingual panel syntax was checked, not native WinUI.
+
 ## 2026-12-14 - Retire Game Bar consent with its exact Console handoff
 
 - The optional Game Bar block cannot be armed by consent from a retired or replaced Console session or a failed settings save. The common mutation lane checks exact dispatch authority and orders automatic/explicit restoration behind an already admitted application. An open consent dialog does not delay return. Existing opt-in, permanent setting, Power and support-app rules are unchanged.

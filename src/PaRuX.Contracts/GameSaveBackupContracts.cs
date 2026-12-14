@@ -52,6 +52,9 @@ public sealed record GameSaveSyncResultDto(int Pushed, int Pulled, int AlreadyTh
 {
     /// <summary>Additive: games whose backups diverged on this PC and in the mirror and were held back until the owner chooses. Older payloads omit it.</summary>
     public IReadOnlyList<string> Conflicts { get; init; } = Array.Empty<string>();
+
+    /// <summary>Histories paused by contradictory manifests for the same backup ID. Normal conflict choices cannot release these.</summary>
+    public IReadOnlyList<string> IdentityConflictLabels { get; init; } = Array.Empty<string>();
 }
 
 /// <summary>Metadata of one backup on one side of a conflict (never the files themselves).</summary>
@@ -71,7 +74,10 @@ public sealed record GameSaveSyncConflictDto(
 /// <summary>A recorded choice. PreferredId is the backup marked as the current one (null for keep-both).</summary>
 public sealed record GameSaveSyncDecisionDto(string Label, string Choice, string? PreferredId, DateTime DecidedUtc);
 
-public sealed record GameSaveSyncConflictsDto(IReadOnlyList<GameSaveSyncConflictDto> Conflicts, IReadOnlyList<GameSaveSyncDecisionDto> Decisions);
+public sealed record GameSaveSyncConflictsDto(IReadOnlyList<GameSaveSyncConflictDto> Conflicts, IReadOnlyList<GameSaveSyncDecisionDto> Decisions)
+{
+    public IReadOnlyList<string> IdentityConflictLabels { get; init; } = Array.Empty<string>();
+}
 
 /// <summary>Choice for one game: "keep-local", "keep-mirror" or "keep-both". Every backup on both sides is kept either way.</summary>
 public sealed record GameSaveConflictChoiceRequest(string Label, string Choice, string? ReviewRevision = null);
