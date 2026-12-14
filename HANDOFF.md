@@ -1,3 +1,8 @@
+## 2026-12-14 — Read-only legacy workflow inspection
+
+- The saved-version inspector can display Core-compatible legacy repeated dependencies. English and Italian views show the original ordinals and effective first-occurrence order separately. Invalid edges still refuse; saved records, run preview, dispatch, restore and compare contracts are unchanged.
+- Linux: 112/112 focused workflow cases through the production step editor and run expansion, including synthetic SQLite integration, versus 109/112 before the change. Native WinUI inspector and real workflow execution: NOT RUN.
+
 ## 2026-12-14 — Durable story reopen in normal Chat
 
 - Reopening the exact closed, same-conversation storyboard checks the whole saved predecessor and commits its lifecycle marker under SQLite's existing guarded-write reservation. A newer reply, attachment, or intervening write leaves the saved story closed; no rendering or new media is requested. An already checkpointed incomplete stream stays local-only.

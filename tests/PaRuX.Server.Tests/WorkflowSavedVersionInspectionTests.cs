@@ -33,10 +33,9 @@ public sealed class WorkflowSavedVersionInspectionTests
     }
 
     [Theory]
-    [InlineData(0, 0)]
     [InlineData(-1, 0)]
     [InlineData(3, 0)]
-    public void Ambiguous_or_invalid_predecessors_refuse_the_whole_snapshot(int first, int second)
+    public void Invalid_predecessors_refuse_the_whole_snapshot(int first, int second)
     {
         WorkflowStepTemplate[] malformed =
         [
@@ -46,11 +45,34 @@ public sealed class WorkflowSavedVersionInspectionTests
         Assert.Null(WorkflowStepEditor.InspectSavedSteps(malformed, false));
     }
 
+    [Theory]
+    [InlineData(false, "Saved dependencies (with repeats): Step 2, Step 1, Step 2", "Effective order (repeats ignored): Step 2, Step 1")]
+    [InlineData(true, "Dipendenze salvate (con ripetizioni): Passaggio 2, Passaggio 1, Passaggio 2", "Ordine effettivo (ripetizioni ignorate): Passaggio 2, Passaggio 1")]
+    public void Bounded_legacy_dependencies_remain_inspectable_without_modifying_saved_edges(
+        bool italian, string saved, string effective)
+    {
+        WorkflowStepTemplate[] earlier =
+        [
+            new() { Goal = "One" }, new() { Goal = "Two" },
+            new() { Goal = "Retain the saved goal.", DependsOnStepIndexes = [1, 0, 1] }
+        ];
+        string snapshot = Assert.IsType<string>(WorkflowStepEditor.InspectSavedSteps(earlier, italian));
+        Assert.Contains(saved, snapshot);
+        Assert.Contains(effective, snapshot);
+        Assert.Contains("Retain the saved goal.", snapshot);
+        Assert.Equal(new[] { 1, 0, 1 }, earlier[2].DependsOnStepIndexes);
+        Assert.False(WorkflowStepEditor.HasBoundedSavedSteps(earlier));
+    }
+
     [Fact]
     public void Missing_or_oversized_saved_data_is_not_presented_as_complete()
     {
         Assert.Null(WorkflowStepEditor.InspectSavedSteps([], false));
         Assert.Null(WorkflowStepEditor.InspectSavedSteps([null!], false));
+        Assert.Null(WorkflowStepEditor.InspectSavedSteps([
+            new() { Goal = "One" },
+            new() { Goal = "Two", DependsOnStepIndexes = Enumerable.Repeat(0, WorkflowStepEditor.MaximumSteps + 1).ToList() }
+        ], false));
         Assert.Null(WorkflowStepEditor.InspectSavedSteps(
             [new() { Goal = new string('x', WorkflowStepEditor.MaximumGoalCharacters + 1) }], false));
     }

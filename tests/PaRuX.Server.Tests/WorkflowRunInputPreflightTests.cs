@@ -192,7 +192,9 @@ public sealed class WorkflowRunInputPreflightTests
             WorkflowStepEditor.PreviewRunStep(workflow, 2, "notes"));
         Assert.Equal(new[] { 1, 0 }, review.Dependencies);
         Assert.Equal(new[] { 1, 0, 1, 0 }, workflow.Steps[2].DependsOnStepIndexes);
-        Assert.Null(WorkflowStepEditor.InspectSavedSteps(workflow.Steps, italian: false));
+        string inspect = Assert.IsType<string>(WorkflowStepEditor.InspectSavedSteps(workflow.Steps, italian: false));
+        Assert.Contains("Saved dependencies (with repeats): Step 2, Step 1, Step 2, Step 1", inspect);
+        Assert.Contains("Effective order (repeats ignored): Step 2, Step 1", inspect);
     }
 
     [Fact]

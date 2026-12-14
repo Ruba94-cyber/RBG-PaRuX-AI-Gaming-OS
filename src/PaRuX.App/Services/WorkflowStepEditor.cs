@@ -86,7 +86,7 @@ internal static class WorkflowStepEditor
     // A snapshot preview is literal text, never an editable draft or a rendered prompt.
     internal static string? InspectSavedSteps(IReadOnlyList<WorkflowStepTemplate>? steps, bool italian)
     {
-        if (steps is null || !HasBoundedSavedSteps(steps)) return null;
+        if (steps is null || !HasBoundedSavedSteps(steps, allowLegacyRunDuplicates: true)) return null;
 
         string StepNumber(int index) => (italian ? "Passaggio " : "Step ") + (index + 1);
         var text = new StringBuilder();
@@ -97,9 +97,17 @@ internal static class WorkflowStepEditor
             text.Append(StepNumber(i)).Append(": ").AppendLine(step.Name);
             text.Append(italian ? "Ruolo agente: " : "Agent role: ")
                 .AppendLine(string.IsNullOrEmpty(step.Role) ? (italian ? "Predefinito" : "Default") : step.Role);
-            text.Append(italian ? "Dipende da: " : "Depends on: ")
-                .AppendLine(step.DependsOnStepIndexes.Count == 0 ? (italian ? "Nessuno" : "None") :
-                    string.Join(", ", step.DependsOnStepIndexes.Select(StepNumber)));
+            var savedDependencies = step.DependsOnStepIndexes;
+            int[] effectiveDependencies = savedDependencies.Distinct().ToArray();
+            bool hasLegacyRepeats = effectiveDependencies.Length != savedDependencies.Count;
+            text.Append(hasLegacyRepeats
+                    ? (italian ? "Dipendenze salvate (con ripetizioni): " : "Saved dependencies (with repeats): ")
+                    : (italian ? "Dipende da: " : "Depends on: "))
+                .AppendLine(savedDependencies.Count == 0 ? (italian ? "Nessuno" : "None") :
+                    string.Join(", ", savedDependencies.Select(StepNumber)));
+            if (hasLegacyRepeats)
+                text.Append(italian ? "Ordine effettivo (ripetizioni ignorate): " : "Effective order (repeats ignored): ")
+                    .AppendLine(string.Join(", ", effectiveDependencies.Select(StepNumber)));
             text.AppendLine(italian ? "Obiettivo salvato:" : "Saved goal:").Append(step.Goal);
         }
         return text.ToString();
