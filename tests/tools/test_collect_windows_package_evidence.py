@@ -622,6 +622,37 @@ class WindowsPackageEvidenceTests(unittest.TestCase):
         self.assertEqual(1, code)
         self.assertEqual("FAIL", report["lanes"]["msiClean"]["status"])
 
+    def test_declared_path_reuse_cannot_hide_behind_a_blocked_corporate_artifact(self):
+        (self.root / "corporate-portable.json").unlink()
+        for name in ("clean.json", "CLEAN.JSON"):
+            with self.subTest(name=name):
+                code, report = self.run_collector(corporate=name)
+                self.assertEqual(1, code)
+                self.assertEqual("INCONSISTENT", report["collectionStatus"])
+                for key in ("msiClean", "corporateSyntheticPackage"):
+                    lane = report["lanes"][key]
+                    self.assertEqual("FAIL", lane["status"])
+                    self.assertIn("one report file was supplied for multiple acceptance claims", lane["reasons"])
+                    self.assertNotIn("reportSha256", lane)
+                self.assertEqual("PASS", report["lanes"]["msiUpgrade"]["status"])
+
+        _, control = self.run_collector(corporate="corp.json")
+        self.assertEqual("PASS", control["lanes"]["msiClean"]["status"])
+        self.assertEqual("BLOCKED", control["lanes"]["corporateSyntheticPackage"]["status"])
+
+    def test_declared_wrapper_path_reuse_cannot_hide_behind_a_not_run_summary(self):
+        self.emit("corp.json", self.offline | {"status": "NOT RUN"})
+        code, report = self.run_collector(wrapper="clean.json")
+        self.assertEqual(1, code)
+        self.assertEqual("NOT MATCHED", report["corporateWrapperReceipt"])
+        self.assertIsNone(report["corporateWrapperSha256"])
+        for key in ("msiClean", "corporateSyntheticPackage"):
+            lane = report["lanes"][key]
+            self.assertEqual("FAIL", lane["status"])
+            self.assertIn("one report file was supplied for multiple acceptance claims", lane["reasons"])
+            self.assertNotIn("reportSha256", lane)
+        self.assertEqual("PASS", report["lanes"]["msiUpgrade"]["status"])
+
     def test_hard_link_report_alias_cannot_qualify_the_first_claim_either(self):
         os.link(self.root / "clean.json", self.root / "copy.json")
         code, report = self.run_collector(**{"msi-upgrade": "copy.json"})

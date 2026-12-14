@@ -1,3 +1,8 @@
+## 2026-12-14 — Evidence paths from blocked package lanes
+
+- The offline report collector rejects duplicate declared paths before deciding which package lanes need to open a report. A blocked Corporate package or skipped wrapper cannot leave an incompatible reused MSI claim passing. Separate lane reports and existing observed inode checks retain their behavior; no unnecessary file is read.
+- Linux: 54/54 offline Python cases using synthetic evidence, with three new alias scenarios failing on the baseline. Native MSI execution, clean Windows, signature verification and release approval: NOT RUN.
+
 ## 2026-12-14 — Media Gallery action layout
 
 - The Media Gallery measures the existing buttons against their actual content column and stacks them when localized caption widths and spacing do not fit. Captions can wrap and retain accessibility names; button order, handlers, and eligibility stay unchanged.

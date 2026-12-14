@@ -186,10 +186,24 @@ def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previ
     eligible = {entry["distribution"]: checked_input(entry) for entry in inventory["artifacts"]}
     current = eligible["windows-msi"]
     corporate_zip = eligible["corporate-portable"]
-    claims_by_path, claims_by_id = {}, {}
+    declared_claims_by_path, claims_by_path, claims_by_id = {}, {}, {}
     reused_claims = set()
     observations = []
     lane_tokens = {}
+    corporate_lane = "corporateSyntheticPackage"
+
+    # The caller's path selections already reveal same-name reuse, even if
+    # one lane is blocked or does not need to read its optional wrapper.
+    # Do not open unneeded files to discover this; inode aliases still need
+    # two ordinary read observations below.
+    for name, lane_key in ((clean_name, "msiClean"), (upgrade_name, "msiUpgrade"),
+                           (corporate_name, corporate_lane), (corporate_wrapper_name, corporate_lane)):
+        if not isinstance(name, str) or not name.isascii():
+            continue
+        declared_claims = declared_claims_by_path.setdefault(name.casefold(), set())
+        if declared_claims:
+            reused_claims.update(declared_claims | {lane_key})
+        declared_claims.add(lane_key)
 
     def read_report(name, lane_key, *, is_wrapper=False):
         selected = INVENTORY["relative_file"](root, name, ".json")
@@ -237,7 +251,6 @@ def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previ
         "candidate MSI bytes and producer receipt did not match")
     wrapper_receipt = "NOT SUPPLIED" if corporate_wrapper_name is None else "NOT MATCHED"
     wrapper_sha256 = None
-    corporate_lane = "corporateSyntheticPackage"
 
     def check_corporate(report, digest, size):
         nonlocal wrapper_receipt, wrapper_sha256
