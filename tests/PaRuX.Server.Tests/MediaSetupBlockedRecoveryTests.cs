@@ -79,6 +79,101 @@ public sealed class MediaSetupBlockedRecoveryTests
         Assert.False(service.IsBusy);
     }
 
+    [Theory]
+    [InlineData("speech")]
+    [InlineData("cutout")]
+    public async Task Newly_visible_files_keep_the_active_setup_card_until_the_worker_finishes(string type)
+    {
+        string stepId = type == "speech" ? MediaSetupPlanner.SpeechStepId : MediaSetupPlanner.CutoutModelStepId;
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int installed = 0;
+        var service = new MediaSetupService(null!, null!, internet: new InternetSettingsService(
+            Path.Combine(Path.GetTempPath(), "media-setup-status-" + Guid.NewGuid().ToString("N"))))
+        {
+            PlanOverride = (_, _) => SingleSetupStep(stepId, Volatile.Read(ref installed) == 1),
+            StepOverride = async (_, _, token) =>
+            {
+                Volatile.Write(ref installed, 1);
+                started.TrySetResult();
+                await release.Task.WaitAsync(token);
+            }
+        };
+
+        service.Start(type);
+        try
+        {
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var status = service.GetStatus(type, discover: true);
+            Assert.Equal("running", status.State);
+            Assert.True(status.InventoryReady);
+            Assert.False(status.Ready);
+            var card = MediaSetupPresenter.Present(status);
+            Assert.True(card.Visible);
+            Assert.True(card.ShowProgress);
+            Assert.True(card.ButtonEnabled);
+            Assert.Equal("Cancel setup", card.ButtonLabel);
+        }
+        finally { release.TrySetResult(); }
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        while (service.IsBusy) await Task.Delay(1, timeout.Token);
+        var settled = service.GetStatus(type, discover: true);
+        Assert.Equal("completed", settled.State);
+        Assert.True(settled.Ready);
+        Assert.False(MediaSetupPresenter.Present(settled).Visible);
+    }
+
+    [Fact]
+    public async Task Newly_visible_queued_inventory_does_not_hide_that_setup_is_waiting()
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int firstInstalled = 0, secondInstalled = 0;
+        var service = new MediaSetupService(null!, null!, internet: new InternetSettingsService(
+            Path.Combine(Path.GetTempPath(), "media-setup-status-" + Guid.NewGuid().ToString("N"))))
+        {
+            PlanOverride = (type, _) => type == "speech"
+                ? SingleSetupStep(MediaSetupPlanner.SpeechStepId, Volatile.Read(ref firstInstalled) == 1)
+                : SingleSetupStep(MediaSetupPlanner.CutoutModelStepId, Volatile.Read(ref secondInstalled) == 1),
+            StepOverride = async (_, type, token) =>
+            {
+                if (type != "speech") throw new InvalidOperationException("Queued setup should reuse its now-present inventory.");
+                entered.TrySetResult();
+                await release.Task.WaitAsync(token);
+                Volatile.Write(ref firstInstalled, 1);
+            }
+        };
+
+        service.Start("speech");
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal("queued", service.Start("cutout").State);
+            Volatile.Write(ref secondInstalled, 1);
+            var status = service.GetStatus("cutout", discover: true);
+            Assert.Equal("queued", status.State);
+            Assert.True(status.InventoryReady);
+            Assert.False(status.Ready);
+            var card = MediaSetupPresenter.Present(status);
+            Assert.True(card.Visible);
+            Assert.False(card.ButtonEnabled);
+        }
+        finally { release.TrySetResult(); }
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        while (service.IsBusy) await Task.Delay(1, timeout.Token);
+        var settled = service.GetStatus("cutout", discover: true);
+        Assert.Equal("completed", settled.State);
+        Assert.True(settled.Ready);
+    }
+
+    private static MediaSetupPlan SingleSetupStep(string id, bool installed) => new(new[]
+    {
+        new MediaSetupStep(id, "Fixture", installed ? MediaSetupStepState.Done : MediaSetupStepState.Pending,
+            0, "Inert synthetic inventory.")
+    });
+
     private static MediaSetupService Service(string type, Func<MediaSetupPlan> plan)
     {
         // GetStatus uses only this fixture plan; no runtime, network, or worker is needed.

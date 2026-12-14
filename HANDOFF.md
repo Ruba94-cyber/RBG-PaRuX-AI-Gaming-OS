@@ -1,3 +1,8 @@
+## 2026-12-14 - Keep Guided Media progress visible until setup settles
+
+- Guided status distinguishes newly present files from a settled setup. Speech and Cutout retain the existing progress and Cancel while their worker is active, or the waiting status while queued. Completed readiness and existing checksum, discovery and approval policy are unchanged.
+- Compiled the actual planner, setup service and presenter with inert installation steps: 13 passed versus 10 before the change. Real setup, model/download work, WinUI and native Windows remain NOT RUN.
+
 ## 2026-12-14 - Honor one-hundredth millimetre STL height edits from verified geometry
 
 - Exact STL height commands distinguish a real one-hundredth millimetre change from binary32 noise and verify the direction and resulting height from serialized coordinates. Newly admitted fine edits require the exact source receipt. The original-height floor remains enforced, and returning to nominal stock can recover the original bytes without touching the source file.

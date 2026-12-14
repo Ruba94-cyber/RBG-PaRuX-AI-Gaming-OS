@@ -255,7 +255,10 @@ public sealed class MediaSetupService
             status.CompanionsVerifiedUtc = type is ("3d" or "music") ? null : verifiedUtc;
             status.LocalMusicCheckpointVerificationAvailable = type == "music" && canObserveReceipt;
             status.LocalMusicCheckpointVerifiedUtc = type == "music" ? verifiedUtc : null;
-            status.Ready = plan.Ready && (!tracksCompanions || verifiedUtc is not null);
+            // Newly visible files do not settle a running/queued operation.
+            // Keep its progress and cancellation visible until the worker reports a terminal result.
+            status.Ready = status.State is not ("running" or "queued" or "waiting")
+                && plan.Ready && (!tracksCompanions || verifiedUtc is not null);
             if (discover && status.State is not ("running" or "queued"))
             {
                 status.CheckpointOffer = MediaSetupPlanner.CheckpointOfferToken(plan, type);
