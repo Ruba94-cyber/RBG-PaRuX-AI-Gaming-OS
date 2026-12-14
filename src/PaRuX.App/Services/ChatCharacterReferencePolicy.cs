@@ -127,6 +127,7 @@ internal static class ChatCharacterReferencePolicy
         if (TrySceneSwapFollowUp(trimmed) is { } swap) return (Story, swap);
         if (TryScenePromptFollowUp(trimmed) is { } scenePrompt) return (Story, scenePrompt);
         if (IsReopenStoryFollowUp(trimmed)) return (Story, "reopen");
+        if (TryNamedStoryboardSceneFollowUp(trimmed) is { } namedInspection) return (Story, namedInspection);
         if (TryStoryboardSceneRangeFollowUp(trimmed) is { } inspection) return (Story, inspection);
         if (IsStoryboardChecklistFollowUp(trimmed)) return (Story, "checklist");
         if (hasPin && TryExplicitStoryFollowUp(trimmed) is { } operation) return (Story, operation);
@@ -627,6 +628,39 @@ internal static class ChatCharacterReferencePolicy
         if (text.EndsWith('.')) text = text[..^1].TrimEnd();
         return text.Equals("reopen the character storyboard", StringComparison.OrdinalIgnoreCase)
             || text.Equals("riapri lo storyboard del personaggio", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private const string NamedSceneInspection = "show-scene-title";
+
+    internal static bool IsNamedStoryboardSceneInspection(string command) =>
+        command.StartsWith(NamedSceneInspection, StringComparison.OrdinalIgnoreCase)
+        && (command.Length == NamedSceneInspection.Length || char.IsWhiteSpace(command[NamedSceneInspection.Length]));
+
+    private static string? TryNamedStoryboardSceneFollowUp(string text)
+    {
+        int prefix = PrefixLength(text, "show storyboard scene named", "mostra la scena dello storyboard intitolata");
+        if (prefix == 0 || text.Length <= prefix || !char.IsWhiteSpace(text[prefix])
+            || text.EndsWith('?')) return null;
+        ReadOnlySpan<char> tail = text.AsSpan(prefix).TrimStart();
+        if (tail.IsEmpty || tail[0] is not ('"' or '“' or '«')) return null;
+        if (tail[^1] == '.') tail = tail[..^1];
+        // Once the user supplies a quoted imperative, keep even malformed input
+        // under the local guard rather than passing saved-story intent to a model.
+        return IsBoundedLine(text, 150) && TryReadQuotedSceneTitle(tail, out _)
+            ? NamedSceneInspection + " " + tail.ToString() : NamedSceneInspection;
+    }
+
+    private static bool TryReadQuotedSceneTitle(ReadOnlySpan<char> quoted, out string title)
+    {
+        title = string.Empty;
+        if (quoted.Length is < 3 or > 98) return false;
+        char closing = quoted[0] switch { '"' => '"', '“' => '”', '«' => '»', _ => default };
+        if (closing == default || quoted[^1] != closing || quoted[1..^1].IndexOfAny(quoted[0], closing) >= 0)
+            return false;
+        string candidate = quoted[1..^1].ToString();
+        if (!IsSceneTitle(candidate)) return false;
+        title = candidate;
+        return true;
     }
 
     internal static bool IsStoryboardSceneRangeCommand(string command)
@@ -1195,6 +1229,9 @@ internal static class ChatCharacterReferencePolicy
                 return new(command, narration[1].Trim(), scene);
             return new("invalid", string.Empty);
         }
+        if (command == NamedSceneInspection)
+            return !input.Any(char.IsControl) && TryReadQuotedSceneTitle(value.AsSpan(), out string namedTitle)
+                ? new(command, namedTitle) : new("invalid", string.Empty);
         if (command == "show-scenes" && !input.Any(char.IsControl))
         {
             string[] range = value.Split(' ', StringSplitOptions.RemoveEmptyEntries);
@@ -1219,6 +1256,15 @@ internal static class ChatCharacterReferencePolicy
     internal static Scene? NumberedScene(Storyboard board, int number) =>
         number >= 1 && number <= board.Scenes.Count && number <= MaximumScenes
             ? board.Scenes[number - 1] : null;
+
+    // Current ordinals, not historic labels or file names. Case collisions
+    // are intentionally ambiguous even when one spelling matches verbatim.
+    internal static int[] NamedSceneOrdinals(Storyboard board, string title)
+    {
+        if (!IsSceneTitle(title) || board.Scenes.Count > MaximumScenes) return [];
+        return Enumerable.Range(1, board.Scenes.Count)
+            .Where(number => string.Equals(board.Scenes[number - 1].Title, title, StringComparison.OrdinalIgnoreCase)).ToArray();
+    }
 
     internal static Storyboard? ReadStoryboard(Conversation chat) => ReadStoryboardHistory(chat).Active;
 

@@ -1,3 +1,8 @@
+## 2026-12-14 - Inspect a saved storyboard scene by its exact title
+
+- Normal Chat supports explicit quoted EN/IT requests to show one named scene in the exact current saved storyboard. A duplicated title reports current candidate numbers, and no title or similar title is guessed. The local summary neither opens media nor changes the board. Ordinary questions, the general Chat surface and privacy rules are unchanged.
+- Actual policy and serialized synthetic conversation projection with exact extracted admission/display and inert output sinks: five passed versus zero before the change, plus 37 linked checks. No WinUI, live sync, model request, rendering or TestHost.
+
 ## 2026-12-14 - Identify exact publisher files in guided Model Hub listing review
 
 - BIC-16: a verified publisher file set distinguishes matching size and quantization rows during guided review. Exact ordered paths and any observed revision, sizes or digests must agree. A missing optional listing digest makes the listing only a selector; the existing authoritative plan, license and explicit consent still gate any transfer. No AUTO or download-request authority change.

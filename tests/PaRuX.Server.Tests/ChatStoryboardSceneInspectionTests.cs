@@ -24,6 +24,49 @@ public sealed class ChatStoryboardSceneInspectionTests
         }
     }
 
+    [Theory]
+    [InlineData("Show storyboard scene named \"The pier\".", "show-scene-title", "The pier")]
+    [InlineData("Mostra la scena dello storyboard intitolata «L’alba 🌅»", "show-scene-title", "L’alba 🌅")]
+    [InlineData("/character story show-scene-title “The pier”", "show-scene-title", "The pier")]
+    [InlineData("Show storyboard scene named \"The pier", "invalid", "")]
+    [InlineData("Show storyboard scene named \" PIer \"", "invalid", "")]
+    [InlineData("Show storyboard scene named \"Dawn\nPier\"", "invalid", "")]
+    public void Explicit_quoted_title_inspection_is_handled_locally_even_without_a_pin(
+        string input, string operation, string title)
+    {
+        foreach (bool hasPin in new[] { false, true })
+        {
+            var (action, command) = ChatCharacterReferencePolicy.Parse(input, RouteKind.ChatNormal, hasPin);
+            Assert.Equal(ChatCharacterReferencePolicy.Story, action);
+            var parsed = ChatCharacterReferencePolicy.ParseStoryCommand(command);
+            Assert.Equal((operation, title), (parsed.Operation, parsed.Text));
+        }
+    }
+
+    [Theory]
+    [InlineData("Can you show storyboard scene named \"The pier\"?")]
+    [InlineData("Show storyboard scene named \"The pier\"?")]
+    [InlineData("Show storyboard scene named The pier in the example")]
+    public void Plain_prose_and_questions_stay_in_ordinary_chat_for_named_scenes(string input) =>
+        Assert.Null(ChatCharacterReferencePolicy.Parse(input, RouteKind.ChatNormal, true).Action);
+
+    [Fact]
+    public void Title_lookup_reflects_current_order_and_reports_case_collisions_without_a_guess()
+    {
+        var scene1 = new ChatCharacterReferencePolicy.Scene("id1", "rev1", "Pier", "Dawn", "Walk");
+        var scene2 = new ChatCharacterReferencePolicy.Scene("id2", "rev2", "Hill", "Noon", "Run");
+        var original = new ChatCharacterReferencePolicy.Storyboard("Board", "scope1", [scene1, scene2]);
+        var reordered = original with { Scenes = [scene2, scene1] };
+        var renamed = original with { Scenes = [scene2, scene1 with { Title = "Bridge" }] };
+        var duplicate = original with { Scenes = [scene1, scene2 with { Title = "PIER" }] };
+        Assert.Equal([1], ChatCharacterReferencePolicy.NamedSceneOrdinals(original, "pier"));
+        Assert.Equal([2], ChatCharacterReferencePolicy.NamedSceneOrdinals(reordered, "Pier"));
+        Assert.Empty(ChatCharacterReferencePolicy.NamedSceneOrdinals(renamed, "Pier"));
+        Assert.Equal([2], ChatCharacterReferencePolicy.NamedSceneOrdinals(renamed, "Bridge"));
+        Assert.Equal([1, 2], ChatCharacterReferencePolicy.NamedSceneOrdinals(duplicate, "Pier"));
+        Assert.Empty(ChatCharacterReferencePolicy.NamedSceneOrdinals(original, "Pie"));
+    }
+
     [Fact]
     public void Numbering_uses_only_the_current_exact_board_order_without_mutating_prompts()
     {
