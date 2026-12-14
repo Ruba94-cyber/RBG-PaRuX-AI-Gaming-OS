@@ -366,6 +366,7 @@ public sealed class LocalAiProcessManager
     public sealed record RuntimeResult(bool Success, string Message)
     {
         internal ManagedProcessRecord? PrewarmStartedProcess { get; init; }
+        internal Func<bool>? ExplicitMediaIdleStillOwned { get; init; }
     }
 
     /// <summary>
@@ -840,10 +841,10 @@ public sealed class LocalAiProcessManager
     }
 
     /// <summary>Background eviction never sends a state-changing request to an unverified media listener.</summary>
-    internal async Task<bool> TryFreeOwnedIdleMediaCacheAsync(CancellationToken ct)
+    internal async Task<bool> TryFreeOwnedIdleMediaCacheAsync(CancellationToken ct, Func<bool>? explicitScope = null)
     {
         ct.ThrowIfCancellationRequested();
-        if (!OperatingSystem.IsWindows() || GamingActive) return false;
+        if (!OperatingSystem.IsWindows() || GamingActive || explicitScope?.Invoke() == false) return false;
 
         try
         {
@@ -855,7 +856,7 @@ public sealed class LocalAiProcessManager
 
             if (TryCaptureManagedPeer() is not { } expected) return false;
             Uri endpoint = new(CurrentMediaEndpointUrl + "/free");
-            bool IsCurrent() => !GamingActive
+            bool IsCurrent() => !GamingActive && explicitScope?.Invoke() != false
                 && Uri.TryCreate(CurrentMediaEndpointUrl + "/free", UriKind.Absolute, out Uri? current)
                 && endpoint == current && TryCaptureManagedPeer() == expected;
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -2491,10 +2492,32 @@ public sealed class LocalAiProcessManager
                 (overlapped ? "comfy overlapped with assistant, began at +" + comfyStartedAtMs + " ms; " : "comfy after assistant; ")
                 + (launched.Success ? "ready" : "failed"));
             if (explicitOwnerStart && launched.Success)
+            {
                 AdoptExplicitlyStartedPrewarm(ct);
+                launched = launched with { ExplicitMediaIdleStillOwned = CaptureExplicitMediaIdleOwnership(ct) };
+            }
             return launched;
         }
         finally { _gate.Release(); }
+    }
+
+    private Func<bool>? CaptureExplicitMediaIdleOwnership(CancellationToken ct)
+    {
+        if (!OperatingSystem.IsWindows()) return null;
+        int mediaPort = MediaPortForTests;
+        int textPort = TextPort;
+        long lifecycle = TextLifecycleVersion;
+        return MediaIdleReleaseService.CaptureExplicitStartOwnership(
+            () => !ct.IsCancellationRequested && !GamingActive && HasMediaAssistantProfile
+                && mediaPort == MediaPortForTests && textPort == TextPort && lifecycle == TextLifecycleVersion,
+            () =>
+            {
+                using Process? media = GetManagedProcess(LocalAiPaths.MediaPidFile, "python", "pythonw");
+                return media is null ? null : ReadExactPrewarmIdentity(media);
+            },
+            GetVerifiedCurrentTextLaunchBinding,
+            peer => ManagedListenerOwnership.IsStrictlyOwnedBy(mediaPort, peer.ProcessId),
+            peer => ManagedListenerOwnership.IsStrictlyOwnedBy(textPort, peer.Identity.ProcessId));
     }
 
     /// <summary>A start that failed or was cancelled after ComfyUI had already begun must not leave that ComfyUI behind: before
@@ -2645,7 +2668,7 @@ public sealed class LocalAiProcessManager
     /// profile or starts a replacement. A bounded slot probe protects out-of-band loopback work.
     /// Null means no eligible assistant stop was observed; false means release was not confirmed.
     /// </summary>
-    internal async Task<bool?> TryReleaseIdleMediaAssistantAsync(CancellationToken ct)
+    internal async Task<bool?> TryReleaseIdleMediaAssistantAsync(CancellationToken ct, Func<bool>? explicitScope = null)
     {
         // The shared idle timer already holds the exclusive GPU lease. Never
         // queue behind a foreground process transition while holding that lease.
@@ -2660,7 +2683,8 @@ public sealed class LocalAiProcessManager
             int port = TextPort;
             long lifecycle = TextLifecycleVersion;
             bool IsCurrent() => !GamingActive && HasMediaAssistantProfile && TextPort == port
-                && TextLifecycleVersion == lifecycle && ReferenceEquals(launch, GetVerifiedCurrentTextLaunchBinding());
+                && TextLifecycleVersion == lifecycle && ReferenceEquals(launch, GetVerifiedCurrentTextLaunchBinding())
+                && explicitScope?.Invoke() != false;
             bool StillOwned() => IsCurrent() && ManagedListenerOwnership.IsStrictlyOwnedBy(port, launch.Identity.ProcessId)
                 && IsCurrent();
 

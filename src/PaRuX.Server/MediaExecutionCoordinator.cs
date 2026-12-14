@@ -89,11 +89,16 @@ public sealed class MediaExecutionCoordinator
 
     private long _mediaTransition;
     private long _lastTrackedMediaTransition;
+    private Func<bool>? _completedExplicitStartProof;
 
     private long NextMediaTransition(string owner)
     {
         long transition = ++_mediaTransition;
-        if (MediaIdleReleaseService.TracksJob(owner)) _lastTrackedMediaTransition = transition;
+        if (MediaIdleReleaseService.TracksJob(owner))
+        {
+            _lastTrackedMediaTransition = transition;
+            _completedExplicitStartProof = null;
+        }
         return transition;
     }
     /// <summary>Notifies outside the gate; the sequence is assigned under the gate so observers can discard late callbacks.</summary>
@@ -300,6 +305,22 @@ public sealed class MediaExecutionCoordinator
         }
     }
 
+    internal void MarkExplicitMediaStartCompleted(Lease lease, Func<bool> proof, CancellationToken ct)
+    {
+        lock (_gate)
+        {
+            if (!ct.IsCancellationRequested && !_mediaQuarantined
+                && ReferenceEquals(_activeMediaLease, lease) && ReferenceEquals(lease.Coordinator, this)
+                && lease.Name == MediaIdleReleaseService.ExplicitMediaStartWriter)
+                lease.ExplicitMediaIdleProof = proof;
+        }
+    }
+
+    internal Func<bool>? ReadExplicitMediaStartProof(long transition)
+    {
+        lock (_gate) return transition == _lastTrackedMediaTransition ? _completedExplicitStartProof : null;
+    }
+
     internal bool IsCurrentMediaWriter(Lease? lease, string ownerPrefix)
     {
         if (lease == null) return false;
@@ -352,11 +373,12 @@ public sealed class MediaExecutionCoordinator
     private void Release(Lease lease, ContextScope? scope, int parked)
     {
         long mediaReleased = 0;
-        try { ReleaseCore(lease, scope, parked, ref mediaReleased); }
-        finally { if (mediaReleased != 0) RaiseMediaLeaseChanged(lease.Name, false, mediaReleased); }
+        string observationOwner = lease.Name;
+        try { ReleaseCore(lease, scope, parked, ref mediaReleased, ref observationOwner); }
+        finally { if (mediaReleased != 0) RaiseMediaLeaseChanged(observationOwner, false, mediaReleased); }
     }
 
-    private void ReleaseCore(Lease lease, ContextScope? scope, int parked, ref long mediaReleased)
+    private void ReleaseCore(Lease lease, ContextScope? scope, int parked, ref long mediaReleased, ref string observationOwner)
     {
         lock (_gate)
         {
@@ -371,7 +393,12 @@ public sealed class MediaExecutionCoordinator
                 _activeMediaLease = null;
                 _activeMediaSinceUtc = null;
                 RestoreReader(scope, parked);
-                mediaReleased = NextMediaTransition(lease.Name);
+                Func<bool>? explicitProof = lease.ExplicitMediaIdleProof;
+                if (explicitProof is not null)
+                    observationOwner = MediaIdleReleaseService.ExplicitMediaStartCompleted;
+                mediaReleased = NextMediaTransition(observationOwner);
+                if (explicitProof is not null)
+                    _completedExplicitStartProof = explicitProof;
             }
             else
             {
@@ -427,6 +454,10 @@ public sealed class MediaExecutionCoordinator
         internal MediaExecutionCoordinator? Coordinator => Volatile.Read(ref _owner);
         internal string Name => _name;
         internal LeaseKind Kind => _kind;
+        // Written only by the coordinator under the gate, before disposal
+        // changes observation state. The original authority label is unchanged.
+        internal Func<bool>? ExplicitMediaIdleProof { get; set; }
+
 
         internal void CompleteDeferredRelease(MediaExecutionCoordinator coordinator) =>
             coordinator.Release(this, _scope, _parked);

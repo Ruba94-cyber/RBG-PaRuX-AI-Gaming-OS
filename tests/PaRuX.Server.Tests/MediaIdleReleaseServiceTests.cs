@@ -16,6 +16,8 @@ public sealed class MediaIdleReleaseServiceTests
         public bool Gaming;
         public Func<bool> FreeResult = () => true;
         public Func<bool?>? ReleaseAssistant;
+        public Func<bool>? FreeScope;
+        public Func<bool>? AssistantScope;
         public Action? OnAcquiredMaintenance;
         public readonly MediaIdleReleaseService Service;
 
@@ -23,8 +25,8 @@ public sealed class MediaIdleReleaseServiceTests
         {
             Service = new MediaIdleReleaseService(new MediaIdleReleaseService.Hooks(
                 () => Gaming,
-                _ => { Interlocked.Increment(ref FreeCalls); return Task.FromResult(FreeResult()); },
-                _ => { Interlocked.Increment(ref AssistantCalls); return Task.FromResult(ReleaseAssistant is { } release ? release() : AssistantResult); },
+                (_, scope) => { FreeScope = scope; Interlocked.Increment(ref FreeCalls); return Task.FromResult(FreeResult()); },
+                (_, scope) => { AssistantScope = scope; Interlocked.Increment(ref AssistantCalls); return Task.FromResult(ReleaseAssistant is { } release ? release() : AssistantResult); },
                 transition =>
                 {
                     var admission = Coordinator.TryAcquireIdleRelease(transition);
@@ -42,7 +44,7 @@ public sealed class MediaIdleReleaseServiceTests
                     return tcs.Task.WaitAsync(ct);
                 },
                 utcNow ?? (() => DateTime.UtcNow),
-                MediaIdleReleaseService.IdleExpiry, captureEpoch));
+                MediaIdleReleaseService.IdleExpiry, captureEpoch, Coordinator.ReadExplicitMediaStartProof));
             Coordinator.MediaLeaseChanged += Service.OnLeaseChanged;
         }
 
@@ -214,6 +216,176 @@ public sealed class MediaIdleReleaseServiceTests
         await rig.Service.WhenIdleForTests();
         Assert.Equal(1, rig.FreeCalls);
     }
+
+    [Fact]
+    public async Task Exact_explicit_start_replaces_an_older_idle_window_without_image_acceptance()
+    {
+        var rig = new Rig { AssistantResult = true };
+        try
+        {
+            (await rig.Coordinator.AcquireAsync("media:image", default)).Dispose();
+            Task firstCycle = rig.Service.WhenIdleForTests();
+            TaskCompletionSource early = await rig.WaitForDelayAsync(0);
+            Func<bool> stillOwned = () => true;
+            using (var start = await rig.Coordinator.AcquireAsync(MediaIdleReleaseService.ExplicitMediaStartWriter, default))
+            {
+                rig.Coordinator.MarkExplicitMediaStartCompleted(start, stillOwned, default);
+            }
+
+            var fresh = rig.Service.Snapshot();
+            Assert.Equal("armed", fresh.State);
+            Assert.Null(fresh.Cycle);
+            Assert.Null(fresh.ImageCycle);
+            early.TrySetResult();
+            await firstCycle;
+            Assert.Equal(0, rig.FreeCalls);
+            Assert.Equal(0, rig.AssistantCalls);
+
+            TaskCompletionSource fullDelay = await rig.WaitForDelayAsync(1);
+            Assert.Equal(MediaIdleReleaseService.IdleExpiry, rig.Durations[1]);
+            fullDelay.SetResult();
+            await rig.Service.WhenIdleForTests();
+            Assert.Equal("released", rig.Service.Snapshot().State);
+            Assert.Same(stillOwned, rig.FreeScope);
+            Assert.Same(stillOwned, rig.AssistantScope);
+            Assert.Equal(1, rig.FreeCalls);
+            Assert.Equal(1, rig.AssistantCalls);
+        }
+        finally { rig.Service.CancelPending(); }
+    }
+
+    [Fact]
+    public async Task New_generation_supersedes_the_explicit_window_and_restores_ordinary_ownership()
+    {
+        var rig = new Rig { AssistantResult = true };
+        try
+        {
+            (await rig.Coordinator.AcquireAsync("media:image", default)).Dispose();
+            await rig.WaitForDelayAsync(0);
+            using (var start = await rig.Coordinator.AcquireAsync(MediaIdleReleaseService.ExplicitMediaStartWriter, default))
+                rig.Coordinator.MarkExplicitMediaStartCompleted(start, () => true, default);
+            Assert.Null(rig.Service.Snapshot().Cycle);
+            Task adopted = rig.Service.WhenIdleForTests();
+            TaskCompletionSource earlier = await rig.WaitForDelayAsync(1);
+
+            (await rig.Coordinator.AcquireAsync("media:video", default)).Dispose();
+            TaskCompletionSource latest = await rig.WaitForDelayAsync(2);
+            earlier.TrySetResult();
+            await adopted;
+            Assert.Equal(0, rig.FreeCalls);
+            Assert.Equal(0, rig.AssistantCalls);
+            latest.SetResult();
+            await rig.Service.WhenIdleForTests();
+            Assert.Equal("released", rig.Service.Snapshot().State);
+            Assert.False(rig.Service.Snapshot().ImageCycle);
+            Assert.Null(rig.FreeScope);
+            Assert.Null(rig.AssistantScope);
+        }
+        finally { rig.Service.CancelPending(); }
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    public async Task Canceled_or_foreign_or_unmarked_start_never_resets_the_existing_media_window(bool foreign, bool canceled)
+    {
+        var rig = new Rig { AssistantResult = true };
+        using var request = new CancellationTokenSource();
+        (await rig.Coordinator.AcquireAsync("media:image", default)).Dispose();
+        var original = rig.Service.Snapshot();
+        var delay = await rig.WaitForDelayAsync(0);
+        string owner = foreign ? "maintenance:unrelated" : MediaIdleReleaseService.ExplicitMediaStartWriter;
+        using (var start = await rig.Coordinator.AcquireAsync(owner, default))
+        {
+            if (canceled) request.Cancel();
+            if (foreign || canceled)
+                rig.Coordinator.MarkExplicitMediaStartCompleted(start, () => true, request.Token);
+        }
+
+        Assert.Equal(original, rig.Service.Snapshot());
+        delay.SetResult();
+        await rig.Service.WhenIdleForTests();
+        Assert.Equal("released", rig.Service.Snapshot().State);
+        Assert.Equal(original.Cycle, rig.Service.Snapshot().Cycle);
+        Assert.Null(rig.FreeScope);
+        Assert.Single(rig.Durations);
+    }
+
+    [Fact]
+    public async Task Explicit_start_without_a_pending_generation_timer_does_not_create_new_stop_authority()
+    {
+        var rig = new Rig();
+        using (var start = await rig.Coordinator.AcquireAsync(MediaIdleReleaseService.ExplicitMediaStartWriter, default))
+            rig.Coordinator.MarkExplicitMediaStartCompleted(start, () => true, default);
+        Assert.Equal("idle", rig.Service.Snapshot().State);
+        Assert.True(rig.Service.WhenIdleForTests().IsCompleted);
+        Assert.Empty(rig.Durations);
+        Assert.Equal(0, rig.FreeCalls);
+        Assert.Equal(0, rig.AssistantCalls);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Retired_explicit_scope_cannot_cleanup_a_replacement(bool changedAfterCache)
+    {
+        var rig = new Rig { AssistantResult = true };
+        bool observed = true;
+        try
+        {
+            (await rig.Coordinator.AcquireAsync("media:image", default)).Dispose();
+            await rig.WaitForDelayAsync(0);
+            using (var start = await rig.Coordinator.AcquireAsync(MediaIdleReleaseService.ExplicitMediaStartWriter, default))
+                rig.Coordinator.MarkExplicitMediaStartCompleted(start, () => observed, default);
+            Assert.Null(rig.Service.Snapshot().Cycle);
+            if (changedAfterCache) rig.FreeResult = () => { observed = false; return true; };
+            else observed = false;
+            (await rig.WaitForDelayAsync(1)).SetResult();
+            await rig.Service.WhenIdleForTests();
+            var latest = rig.Service.Snapshot();
+            Assert.Equal("skipped", latest.State);
+            Assert.Equal(changedAfterCache ? true : null, latest.CachedModelsReleased);
+            Assert.Null(latest.AssistantUnloaded);
+            Assert.Equal(changedAfterCache ? 1 : 0, rig.FreeCalls);
+            Assert.Equal(0, rig.AssistantCalls);
+        }
+        finally { rig.Service.CancelPending(); }
+    }
+
+    [Fact]
+    public void Start_proof_requires_same_media_value_same_assistant_launch_and_current_ownership()
+    {
+        var media = new ObservedMedia(5, 50);
+        object assistant = new();
+        bool current = true, mediaListener = true, assistantListener = true;
+        Func<bool>? Capture() => MediaIdleReleaseService.CaptureExplicitStartOwnership(
+            () => current, () => media, () => assistant, _ => mediaListener, _ => assistantListener);
+        var first = Capture();
+        Assert.NotNull(first);
+        Assert.True(first());
+        media = new ObservedMedia(5, 50); // A reread of the same process record is still exact.
+        Assert.True(first());
+        assistant = new object(); // A different launch object is not the observed assistant.
+        Assert.False(first());
+        var second = Capture();
+        Assert.NotNull(second);
+        mediaListener = false;
+        Assert.False(second());
+        Assert.Null(Capture());
+        mediaListener = true;
+        assistantListener = false;
+        Assert.Null(Capture());
+        assistantListener = true;
+        media = new ObservedMedia(5, 51);
+        Assert.False(second()); // Reused PID, different start.
+        var third = Capture();
+        Assert.NotNull(third);
+        current = false; // The operation/Gaming epoch retired even if process fields match.
+        Assert.False(third());
+    }
+
+    private sealed record ObservedMedia(int ProcessId, long Start);
 
     [Fact]
     public async Task Delayed_same_owner_release_cannot_arm_the_timer_for_a_new_running_job()

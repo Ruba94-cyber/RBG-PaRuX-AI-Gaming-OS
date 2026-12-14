@@ -1,3 +1,8 @@
+## 2026-12-14 - Reset an armed media idle timer only for an exact managed start
+
+- An already-armed media inactivity timer now gets a full existing window after an exact positively owned Media Start. Both managed listener identities and the pre-queue Gaming epoch remain fenced through passive cache and assistant release. Unproved, cancelled or failed starts do not mark the writer; no timer starts just because a runtime was explicitly requested. There is no new stop authority or image acceptance claim.
+- Compiled actual coordinator, idle service and scoped runtime bridge with inert clocks/owners: 60 passed versus 55 before the change. Real Windows processes, ComfyUI, RTX VRAM restoration, Gaming, network and TestHost remain NOT RUN.
+
 ## 2026-12-14 - Retire workflow template text with its originating review row
 
 - Saved workflow inspection and the optional portable text modal keep one exact mounted row and workspace visit. Refresh or retirement clears enclosed private text; a delayed click cannot reopen the replaced view. Valid manual inspection stays read-only and no sharing or workflow action was added.

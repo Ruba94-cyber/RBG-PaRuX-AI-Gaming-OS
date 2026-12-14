@@ -17,9 +17,12 @@ public sealed class MediaIdleReleaseService
     internal const string JobOwnerPrefix = "media:";
     internal const string MusicJobOwner = "music-generate";
     internal const string ImageRaceJobOwner = "engine-race:image";
+    internal const string ExplicitMediaStartWriter = "runtime-action:media-start";
+    internal const string ExplicitMediaStartCompleted = "runtime-action:media-start-completed";
 
     internal static bool TracksJob(string owner) =>
-        owner.StartsWith(JobOwnerPrefix, StringComparison.Ordinal) || owner is MusicJobOwner or ImageRaceJobOwner;
+        owner.StartsWith(JobOwnerPrefix, StringComparison.Ordinal)
+        || owner is MusicJobOwner or ImageRaceJobOwner or ExplicitMediaStartCompleted;
 
     public sealed record IdleReleaseStatus(string State, string Message, DateTime? AtUtc,
         bool? CachedModelsReleased = null, bool? AssistantUnloaded = null,
@@ -27,13 +30,14 @@ public sealed class MediaIdleReleaseService
 
     internal sealed record Hooks(
         Func<bool> GamingActive,
-        Func<CancellationToken, Task<bool>> Free,
-        Func<CancellationToken, Task<bool?>> ReleaseAssistant,
+        Func<CancellationToken, Func<bool>?, Task<bool>> Free,
+        Func<CancellationToken, Func<bool>?, Task<bool?>> ReleaseAssistant,
         Func<long, (MediaExecutionCoordinator.IdleReleaseAdmission Outcome, MediaExecutionCoordinator.Lease? Lease)> TryAcquireLease,
         Func<TimeSpan, CancellationToken, Task> Delay,
         Func<DateTime> UtcNow,
         TimeSpan IdleExpiry,
-        Func<Func<bool>>? CaptureGamingEpochRetirement = null);
+        Func<Func<bool>>? CaptureGamingEpochRetirement = null,
+        Func<long, Func<bool>?>? ReadExplicitStartProof = null);
 
     private readonly Hooks _hooks;
     private readonly object _gate = new();
@@ -54,7 +58,8 @@ public sealed class MediaIdleReleaseService
             (delay, ct) => Task.Delay(delay, ct),
             () => DateTime.UtcNow,
             IdleExpiry,
-            runtime.CaptureGamingEpochRetirement))
+            runtime.CaptureGamingEpochRetirement,
+            MediaExecutionCoordinator.Current.ReadExplicitMediaStartProof))
     {
         MediaExecutionCoordinator.Current.MediaLeaseChanged += OnLeaseChanged;
     }
@@ -98,7 +103,16 @@ public sealed class MediaIdleReleaseService
             bool? imageCycle = cycle.HasValue ? owner == "media:image" : null;
             _busyOwner = acquired ? owner : null;
             _lastJobTransition = transition;
+            bool explicitStart = owner == ExplicitMediaStartCompleted;
+            Func<bool>? explicitScope = explicitStart ? _hooks.ReadExplicitStartProof?.Invoke(transition) : null;
+            bool explicitStartWithoutPendingJob = explicitStart && (_timer is null || explicitScope is null);
             CancelTimerUnderLock();
+            if (explicitStartWithoutPendingJob)
+            {
+                _status = new IdleReleaseStatus("idle", "The media runtime was started explicitly; no media job idle release is pending.",
+                    _hooks.UtcNow(), ObservationScope: _observationScope);
+                return;
+            }
             if (acquired)
             {
                 _status = new IdleReleaseStatus("busy", "A media job is running.", _hooks.UtcNow(), ObservationScope: _observationScope, Cycle: cycle, ImageCycle: imageCycle);
@@ -109,9 +123,38 @@ public sealed class MediaIdleReleaseService
             _timer = timer;
             _status = new IdleReleaseStatus("armed", "Idle release will be checked after " + (int)_hooks.IdleExpiry.TotalMinutes + " idle minutes; no unload or memory recovery has been confirmed.", _hooks.UtcNow(), ObservationScope: _observationScope, Cycle: cycle, ImageCycle: imageCycle);
             Func<bool>? epochRetired = _gamingEpochRetired;
-            _running = Task.Run(() => RunAsync(timer, transition, epochRetired));
+            _running = Task.Run(() => RunAsync(timer, transition, epochRetired, explicitScope));
         }
     }
+
+    /// <summary>Bind the explicitly started Comfy peer and exact assistant launch.
+    /// This proof observes ownership only; it confers no stop authority.</summary>
+    internal static Func<bool>? CaptureExplicitStartOwnership<TMedia, TAssistant>(
+        Func<bool> admitted, Func<TMedia?> readMedia, Func<TAssistant?> readAssistant,
+        Func<TMedia, bool> ownsMediaListener, Func<TAssistant, bool> ownsAssistantListener)
+        where TMedia : class where TAssistant : class
+    {
+        try
+        {
+            if (!admitted() || readMedia() is not { } media || readAssistant() is not { } assistant) return null;
+            bool Current()
+            {
+                try
+                {
+                    bool Matches() => admitted() && EqualityComparer<TMedia>.Default.Equals(readMedia(), media)
+                        && ReferenceEquals(readAssistant(), assistant);
+                    return Matches() && ownsMediaListener(media) && ownsAssistantListener(assistant) && Matches();
+                }
+                catch (Exception ex) when (IsObservationFailure(ex)) { return false; }
+            }
+            return Current() ? Current : null;
+        }
+        catch (Exception ex) when (IsObservationFailure(ex)) { return null; }
+    }
+
+    private static bool IsObservationFailure(Exception ex) =>
+        ex is IOException or ArgumentException or UnauthorizedAccessException or InvalidOperationException
+            or System.ComponentModel.Win32Exception or NotSupportedException;
 
     /// <summary>Acknowledge only a timely response for the still-owned listener; this is not a VRAM measurement.</summary>
     internal static bool ConfirmCacheRequest(bool success, Func<bool> isCurrent, Func<bool> ownsPort,
@@ -166,11 +209,14 @@ public sealed class MediaIdleReleaseService
     private const string GamingInterruptedObservation =
         "Gaming Mode interrupted passive-release observation. Any recorded acknowledgements do not establish passive memory recovery.";
 
-    private async Task RunAsync(CancellationTokenSource timer, long endedTransition, Func<bool>? epochRetired)
+    private async Task RunAsync(CancellationTokenSource timer, long endedTransition, Func<bool>? epochRetired,
+        Func<bool>? explicitScope)
     {
         // Do not admit a new cleanup phase from a pre-Gaming cycle even if the
         // desktop has already reopened. A started callback keeps its own fences.
         bool GamingBlocksCleanup() => _hooks.GamingActive() || epochRetired?.Invoke() == true;
+        bool ExplicitScopeRetired() => explicitScope?.Invoke() == false;
+        const string explicitRetired = "The explicitly started media runtime changed; its idle timer did not admit further release.";
 
         try
         {
@@ -185,6 +231,12 @@ public sealed class MediaIdleReleaseService
                 if (GamingBlocksCleanup())
                 {
                     Publish(timer, "skipped", "Gaming Mode interrupted this idle cycle; the timer did not attempt release.");
+                    return;
+                }
+
+                if (ExplicitScopeRetired())
+                {
+                    Publish(timer, "skipped", explicitRetired);
                     return;
                 }
 
@@ -219,9 +271,15 @@ public sealed class MediaIdleReleaseService
                 return;
             }
 
+            if (ExplicitScopeRetired())
+            {
+                Publish(timer, "skipped", explicitRetired);
+                return;
+            }
+
             bool freed = false;
             string? freeError = null;
-            try { freed = await _hooks.Free(timer.Token).ConfigureAwait(false); }
+            try { freed = await _hooks.Free(timer.Token, explicitScope).ConfigureAwait(false); }
             catch (Exception ex) when (IsStepFailure(ex, timer.Token))
             { freeError = ex.GetType().Name; }
 
@@ -233,10 +291,16 @@ public sealed class MediaIdleReleaseService
                 return;
             }
 
+            if (ExplicitScopeRetired())
+            {
+                Publish(timer, "skipped", explicitRetired, freed);
+                return;
+            }
+
             // The cache endpoint and the dedicated assistant have separate ownership and failure modes.
             bool? assistantReleased;
             string? assistantError = null;
-            try { assistantReleased = await _hooks.ReleaseAssistant(timer.Token).ConfigureAwait(false); }
+            try { assistantReleased = await _hooks.ReleaseAssistant(timer.Token, explicitScope).ConfigureAwait(false); }
             catch (Exception ex) when (IsStepFailure(ex, timer.Token))
             {
                 assistantReleased = false;

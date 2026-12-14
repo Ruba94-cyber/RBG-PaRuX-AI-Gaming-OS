@@ -538,8 +538,9 @@ public sealed class LocalRuntimeService
 
         if (normalized == "mediastart")
         {
+            Func<bool> gamingEpochRetired = CaptureGamingEpochRetirement();
             await using MediaExecutionCoordinator.Lease lease = await MediaExecutionCoordinator.Current
-                .AcquireAsync("runtime-action:media-start", cancellationToken).ConfigureAwait(false);
+                .AcquireAsync(MediaIdleReleaseService.ExplicitMediaStartWriter, cancellationToken).ConfigureAwait(false);
             try { await PrepareForExclusiveMediaAsync(cancellationToken).ConfigureAwait(false); }
             catch (TextRuntimeStateUnavailableException) { throw; } // typed 503 at the HTTP edge, not an untyped 409
             catch (Exception ex) when (ex is InvalidOperationException or TimeoutException)
@@ -548,6 +549,12 @@ public sealed class LocalRuntimeService
             }
             await StopAlternativeEnginesAsync(cancellationToken).ConfigureAwait(false);
             LocalAiProcessManager.RuntimeResult mediaResult = await _process.RunActionAsync(action, cancellationToken).ConfigureAwait(false);
+            if (mediaResult is { Success: true, ExplicitMediaIdleStillOwned: { } observed })
+            {
+                bool SameStart() => !gamingEpochRetired() && !GamingMode && observed();
+                if (SameStart())
+                    MediaExecutionCoordinator.Current.MarkExplicitMediaStartCompleted(lease, SameStart, cancellationToken);
+            }
             return new RuntimeResult(mediaResult.Success, mediaResult.Message);
         }
 
