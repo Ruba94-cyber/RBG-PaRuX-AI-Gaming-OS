@@ -1,3 +1,8 @@
+## 2026-12-14 - Refuse malformed selected choices in native Ollama streams
+
+- BIC-05: Native Chat/Generate treats an unrepresentable selected choice as the existing stream error rather than synthesizing success at a later DONE. Valid earlier text, omitted/null/empty heartbeat semantics, numeric receipt rules and raw OpenAI passthrough remain unchanged.
+- Compiled actual translator and exact SSE pumping with in-memory stream fixtures: 168 passed versus 161 before the change. Real native Ollama SDKs, Windows, inference, network and TestHost remain NOT RUN.
+
 ## 2026-12-14 - Keep Corporate local model import tied to its Model Hub visit
 
 - Corporate Model Hub binds its existing local-model list, selection, copy confirmation and fallback to the mounted original view. Leaving it prevents new import submissions and late status/refresh, not reversal of an already accepted import. The ordinary Settings caller, local-only access and import policy stay unchanged.

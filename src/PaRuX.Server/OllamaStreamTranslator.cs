@@ -341,6 +341,8 @@ internal sealed class OllamaStreamTranslator : Stream
             if (error.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null))
                 throw new IOException(ProviderStreamError);
             JsonElement choices = ReadCanonicalProperty(root, "choices");
+            if (choices.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null or JsonValueKind.Array))
+                throw new IOException(ProviderStreamError);
             OllamaReportedTokenUsage usage = OllamaReportedTokenUsage.HasAmbiguousChoice(choices)
                 ? OllamaReportedTokenUsage.Conflicting : OllamaReportedTokenUsage.Read(root);
 
@@ -350,9 +352,13 @@ internal sealed class OllamaStreamTranslator : Stream
             bool doneReasonInvalid = false;
             JsonArray? logprobs = null;
             bool choiceObserved = choices.ValueKind == JsonValueKind.Array && choices.GetArrayLength() > 0;
-            if (choiceObserved && choices[0].ValueKind == JsonValueKind.Object)
+            if (choiceObserved)
             {
                 JsonElement choice = choices[0];
+                // An invalid selected choice is not a usage-only or heartbeat frame.
+                // A later transport DONE cannot make it a representable native reply.
+                if (choice.ValueKind != JsonValueKind.Object)
+                    throw new IOException(ProviderStreamError);
                 EnsureUniqueStructure(choice, allowAmbiguousReason: true);
                 if (includeLogprobs) logprobs = OllamaLogprobs.Read(choice, requestedTopLogprobs);
                 (doneReason, doneReasonInvalid) = ReadFinishReason(choice);

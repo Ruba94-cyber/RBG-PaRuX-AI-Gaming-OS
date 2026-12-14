@@ -206,6 +206,63 @@ public sealed class OllamaTerminalEventTests
         Assert.Equal(2, last.RootElement.GetProperty("eval_count").GetInt32());
     }
 
+    [Theory]
+    [InlineData(false, "{}", false)]
+    [InlineData(true, "\"bad\"", true)]
+    [InlineData(false, "true", true)]
+    [InlineData(true, "[null]", false)]
+    [InlineData(false, "[[]]", true)]
+    [InlineData(true, "[1]", true)]
+    [InlineData(true, """[null,{"delta":{"content":"unselected"},"finish_reason":"stop"}]""", true)]
+    public async Task Malformed_selected_choice_does_not_become_a_successful_native_completion(
+        bool generate, string choices, bool keepEarlierText)
+    {
+        using var output = new MemoryStream();
+        using var translator = new OllamaStreamTranslator(output, "local-default", generate);
+        string payload = $$"""data: {"choices":{{choices}}}""";
+        string stream = (keepEarlierText ? Partial : "") + payload + "\n\n" + "data: [DONE]\n\n";
+
+        var failure = await Assert.ThrowsAsync<IOException>(() => FeedAsync(stream, translator, ollama: true));
+
+        Assert.Equal("the model reported a streaming error", failure.Message);
+        if (!keepEarlierText)
+        {
+            Assert.Equal(0, output.Length);
+            return;
+        }
+
+        using var text = JsonDocument.Parse(Encoding.UTF8.GetString(output.ToArray()).TrimEnd());
+        var reply = text.RootElement;
+        Assert.False(reply.GetProperty("done").GetBoolean());
+        Assert.Equal("partial", (generate ? reply.GetProperty("response") :
+            reply.GetProperty("message").GetProperty("content")).GetString());
+    }
+
+    [Theory]
+    [InlineData(false, "")]
+    [InlineData(true, """ ,"choices":null """)]
+    [InlineData(false, """ ,"choices":[] """)]
+    public async Task Non_choice_frames_preserve_native_text_and_finish(bool generate, string optionalChoices)
+    {
+        using var output = new MemoryStream();
+        using var translator = new OllamaStreamTranslator(output, "local-default", generate);
+        string heartbeat = $$"""data: {"object":"metadata"{{optionalChoices}}}""";
+        await FeedAsync(Partial + heartbeat + "\n\n" + Finish + "\n\n" + Usage + "\n\n"
+            + "data: [DONE]\n\n", translator, ollama: true);
+        await translator.WriteDoneAsync(CancellationToken.None);
+
+        string[] lines = Encoding.UTF8.GetString(output.ToArray()).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(2, lines.Length);
+        using var last = JsonDocument.Parse(lines[1]);
+        Assert.True(last.RootElement.GetProperty("done").GetBoolean());
+        Assert.Equal("stop", last.RootElement.GetProperty("done_reason").GetString());
+        // An explicit null retains the existing conservative accounting policy.
+        if (optionalChoices.Contains("null", StringComparison.Ordinal))
+            Assert.False(last.RootElement.TryGetProperty("eval_count", out _));
+        else
+            Assert.Equal(2, last.RootElement.GetProperty("eval_count").GetInt32());
+    }
+
     private static async Task FeedAsync(string data, Stream output, bool ollama)
     {
         using var body = new StringContent(data, Encoding.UTF8, "text/event-stream");
