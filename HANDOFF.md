@@ -1,3 +1,8 @@
+## 2026-12-14 - Do not count large AMD UMA reservations as independent VRAM
+
+- BIC-04: explicitly recognized AMD integrated adapters are shared-memory devices even when firmware gives DXGI a large dedicated-looking reservation. Runtime advice and launch tiers prioritize real separate capacity; Corporate does not add known UMA to its own shared aperture. Raw inventory figures and unknown or discrete adapters retain existing treatment. Host RAM admission still applies.
+- Actual source-linked hardware profile, launch selection, Vulkan and Corporate budget cases: 22 passed versus 14 before the change. No native DXGI, GPU, Vulkan launch, inference, Windows or benchmark was exercised.
+
 ## 2026-12-14 - Open scoped recovery for a blocked selective coding apply
 
 - BIC-09: when the same-project lease finds an exact unresolved previous journal, Selective Apply now returns its structured private locator to the existing current-chat recovery review. Status text omits the recovery path. Unapproved input and live lease contention do not acquire a journal locator. No restore/delete or new file change is attempted.

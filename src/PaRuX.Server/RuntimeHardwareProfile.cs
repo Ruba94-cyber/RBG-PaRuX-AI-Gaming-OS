@@ -152,7 +152,7 @@ public static class RuntimeHardwareProfileResolver
         if (ram > 0 && sharedLimit > ram) sharedLimit = ram;
 
         bool sharedMemoryPrimary = profileAdapter != null && GpuMemoryTopology.IsSharedMemoryPrimary(profileAdapter);
-        // For an iGPU the small DXGI "dedicated" reservation is not a standalone capacity pool.
+        // An iGPU's DXGI "dedicated" reservation is not a standalone capacity pool.
         // Preserve the raw figure in GpuInventoryStatus, but do not feed it into capacity math where
         // it would be added to the same system RAM that backs the shared aperture.
         long effectiveDedicated = sharedMemoryPrimary ? 0 : dedicated;
@@ -199,7 +199,8 @@ public static class RuntimeHardwareProfileResolver
     }
 
     private static bool IsLikelyDiscrete(GpuAdapterStatus adapter) =>
-        adapter.DedicatedVideoMemoryBytes > GpuMemoryTopology.IntegratedDedicatedMemoryCeilingBytes;
+        adapter.DedicatedVideoMemoryBytes > GpuMemoryTopology.IntegratedDedicatedMemoryCeilingBytes
+        && !GpuMemoryTopology.IsSharedMemoryPrimary(adapter);
 
     private static string VendorName(uint? vendorId) => vendorId switch
     {

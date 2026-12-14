@@ -175,7 +175,7 @@ internal static partial class VulkanDeviceSelector
         if (isHealthy is not null && !isHealthy(device))
             return Refuse("The memory-checked Vulkan device is temporarily unavailable.");
         return new DeviceChoice(device.Id, "The memory-checked adapter matched " + device.Id + ".",
-            Discrete: planned.DedicatedVideoMemoryBytes >= IntegratedDedicatedCeilingBytes);
+            Discrete: !CorporateGpuBackendPolicy.IsIntegrated(planned));
     }
 
     private static long FreeOrTotal(VulkanDevice d) => d.FreeMib >= 0 ? d.FreeMib : d.TotalMib;

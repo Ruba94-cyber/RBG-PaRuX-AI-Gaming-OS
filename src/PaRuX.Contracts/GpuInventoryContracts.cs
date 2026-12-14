@@ -25,13 +25,26 @@ public sealed class GpuAdapterStatus
     public string? DriverVersion { get; set; }
 }
 
-/// <summary>Shared capacity heuristic; a small UMA reservation is not an independent VRAM pool.</summary>
+/// <summary>Conservative memory classification; a UMA reservation is not an independent VRAM pool.</summary>
 internal static class GpuMemoryTopology
 {
     internal const long IntegratedDedicatedMemoryCeilingBytes = 2L * 1024 * 1024 * 1024;
 
+    private static readonly System.Text.RegularExpressions.Regex KnownAmdIntegratedName = new(
+        @"\bRadeon(?:\s*\((?:TM|R)\)|\s*[™®])?\s+(?:Graphics\s+)?(?:(?:6[0-9]{2}|7[0-9]{2}|8[0-9]{2})M|8[0-9]{2}S)\b",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    internal static bool IsKnownAmdIntegrated(GpuAdapterStatus adapter) =>
+        !adapter.IsSoftware && adapter.VendorId == 0x1002 && !string.IsNullOrWhiteSpace(adapter.Name)
+        && KnownAmdIntegratedName.IsMatch(adapter.Name);
+
     internal static bool IsSharedMemoryPrimary(GpuAdapterStatus adapter)
     {
+        // Firmware can reserve more than the small-UMA heuristic for these
+        // explicitly recognized integrated labels. Keep the raw DXGI numbers
+        // for inspection, not as an independent accelerator memory pool.
+        if (IsKnownAmdIntegrated(adapter)) return true;
+
         long dedicated = Math.Max(0, adapter.DedicatedVideoMemoryBytes);
         long shared = Math.Max(0, adapter.SharedSystemMemoryBytes);
         return (adapter.VendorId is 0x1002 or 0x8086)

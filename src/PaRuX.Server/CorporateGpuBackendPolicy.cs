@@ -25,7 +25,7 @@ internal static class CorporateGpuBackendPolicy
     /// <summary>The Vulkan attempt must become healthy within this time or the launch falls back to CPU.</summary>
     internal static readonly TimeSpan StartupTimeout = TimeSpan.FromSeconds(150);
 
-    /// <summary>An adapter with less dedicated video memory than this is an integrated GPU sharing system RAM.</summary>
+    /// <summary>Legacy capacity threshold, supplemented by the shared-memory classifier.</summary>
     internal const long IntegratedDedicatedCeilingBytes = 2L * 1024 * 1024 * 1024;
     internal const double IntegratedOverheadMib = 768;
     internal const double DiscreteOverheadMib = 384;
@@ -48,10 +48,6 @@ internal static class CorporateGpuBackendPolicy
         return v is "force" or "integrated" or "always";
     }
 
-    private static readonly System.Text.RegularExpressions.Regex RdnaIntegratedName = new(
-        @"\bRadeon(?:\s*\((?:TM|R)\)|\s*[™®])?\s+(?:Graphics\s+)?(?:(?:6[0-9]{2}|7[0-9]{2}|8[0-9]{2})M|8[0-9]{2}S)\b",
-        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
-
     /// <summary>
     /// An integrated GPU that is fast enough to beat the CPU engine: AMD RDNA2/RDNA3/RDNA3.5 Radeon 660M-890M (the 760M and
     /// 780M of Ryzen 5/7/9 PRO 7000/8000 laptops). Measured on the Radeon 780M: Qwen3-4B Q4_K_M decodes at about 24-29
@@ -60,7 +56,7 @@ internal static class CorporateGpuBackendPolicy
     /// Intel UHD measured 3.6 tok/s on Vulkan against 6.5 on the CPU engine).
     /// </summary>
     internal static bool IsCapableIntegrated(GpuAdapterStatus adapter) =>
-        adapter.VendorId == 0x1002 && !string.IsNullOrWhiteSpace(adapter.Name) && RdnaIntegratedName.IsMatch(adapter.Name);
+        GpuMemoryTopology.IsKnownAmdIntegrated(adapter);
 
     internal static bool IsDisabledByEnvironment(string? value)
     {
@@ -69,7 +65,7 @@ internal static class CorporateGpuBackendPolicy
     }
 
     internal static bool IsIntegrated(GpuAdapterStatus adapter) =>
-        adapter.DedicatedVideoMemoryBytes < IntegratedDedicatedCeilingBytes;
+        adapter.DedicatedVideoMemoryBytes < IntegratedDedicatedCeilingBytes || GpuMemoryTopology.IsSharedMemoryPrimary(adapter);
 
     /// <summary>The best non-software adapter: discrete before integrated, then the most dedicated, then the most shared memory.</summary>
     internal static GpuAdapterStatus? PickAdapter(GpuInventoryStatus? inventory)
@@ -107,9 +103,12 @@ internal static class CorporateGpuBackendPolicy
     internal static double OverheadMib(GpuAdapterStatus adapter) =>
         IsIntegrated(adapter) ? IntegratedOverheadMib : DiscreteOverheadMib;
 
-    private static double AdapterCapacityMib(GpuAdapterStatus adapter) =>
-        (Math.Max(0, adapter.DedicatedVideoMemoryBytes) + (double)Math.Max(0, adapter.SharedSystemMemoryBytes))
-        / 1048576d;
+    private static double AdapterCapacityMib(GpuAdapterStatus adapter)
+    {
+        long separateDedicated = GpuMemoryTopology.IsSharedMemoryPrimary(adapter)
+            ? 0 : Math.Max(0, adapter.DedicatedVideoMemoryBytes);
+        return (separateDedicated + (double)Math.Max(0, adapter.SharedSystemMemoryBytes)) / 1048576d;
+    }
 
     /// <summary>
     /// RAM admission for the Vulkan launch. Same ceiling, same snapshot, same context ladder as the CPU plan, with the

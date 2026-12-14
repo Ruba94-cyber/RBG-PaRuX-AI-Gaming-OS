@@ -68,7 +68,10 @@ internal static class TextLaunchTierSelector
     }
 
     private static bool IsHeavyDxgi(GpuAdapterStatus adapter) =>
-        Math.Max(0, adapter.DedicatedVideoMemoryBytes) >= LocalAiProcessManager.HeavyGpuDedicatedVramThresholdBytes;
+        SeparateDedicatedBytes(adapter) >= LocalAiProcessManager.HeavyGpuDedicatedVramThresholdBytes;
 
-    private static long MebibytesOf(GpuAdapterStatus adapter) => Math.Max(0, adapter.DedicatedVideoMemoryBytes) / BytesPerMib;
+    private static long SeparateDedicatedBytes(GpuAdapterStatus adapter) =>
+        GpuMemoryTopology.IsSharedMemoryPrimary(adapter) ? 0 : Math.Max(0, adapter.DedicatedVideoMemoryBytes);
+
+    private static long MebibytesOf(GpuAdapterStatus adapter) => SeparateDedicatedBytes(adapter) / BytesPerMib;
 }
