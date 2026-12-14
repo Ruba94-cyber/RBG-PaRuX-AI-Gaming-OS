@@ -210,8 +210,8 @@ public sealed partial class ManualGameLibraryView : UserControl
         root.Children.Add(_games);
         var pages = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         _previous.Content = T("Previous", "Precedente"); _next.Content = T("Next", "Successiva");
-        _previous.Click += (_, _) => { if (_page > 0) { _page--; RenderGames(); } };
-        _next.Click += (_, _) => { _page++; RenderGames(); };
+        _previous.Click += (_, _) => { if (_page > 0) { _page--; RenderGames(_previous); } };
+        _next.Click += (_, _) => { _page++; RenderGames(_next); };
         pages.Children.Add(_previous); pages.Children.Add(_next); root.Children.Add(pages);
 
         root.Children.Add(new TextBlock
@@ -262,11 +262,11 @@ public sealed partial class ManualGameLibraryView : UserControl
         AutomationProperties.SetLiveSetting(_detectedRange, AutomationLiveSetting.Polite);
         _detectedPrevious.Click += (_, _) =>
         {
-            if (!_busy && _detectedPage > 0) { _detectedPage--; RenderDiscoveredGames(); }
+            if (!_busy && _detectedPage > 0) { _detectedPage--; RenderDiscoveredGames(_detectedPrevious); }
         };
         _detectedNext.Click += (_, _) =>
         {
-            if (!_busy && _lastDetectedWindow.HasNext) { _detectedPage++; RenderDiscoveredGames(); }
+            if (!_busy && _lastDetectedWindow.HasNext) { _detectedPage++; RenderDiscoveredGames(_detectedNext); }
         };
         var detectedNavigation = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
         detectedNavigation.Children.Add(_detectedPrevious);

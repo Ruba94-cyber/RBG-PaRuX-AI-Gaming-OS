@@ -9,6 +9,7 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using PaRuX.Contracts;
 using PaRuX.Services;
 using Windows.Storage.Pickers;
@@ -16,7 +17,49 @@ using Windows.Storage.Pickers;
 namespace PaRuX.Views;
 public sealed partial class ManualGameLibraryView
 {
-    private void RenderDiscoveredGames()
+    private int _manualPagerRevision;
+    private int _storePagerRevision;
+
+    private void UpdatePageButtons(Button previous, Button next, bool hasPrevious, bool hasNext,
+        Button? requestedBy, ref int revision)
+    {
+        int currentRevision = ++revision;
+        Button? remaining = ReferenceEquals(requestedBy, next) && !hasNext && hasPrevious ? previous
+            : ReferenceEquals(requestedBy, previous) && !hasPrevious && hasNext ? next : null;
+        if (remaining is not null && requestedBy is not null && XamlRoot is { } root &&
+            IsVisiblePagerControl(requestedBy, root) && IsVisiblePagerControl(remaining, root) &&
+            ReferenceEquals(FocusManager.GetFocusedElement(root), requestedBy))
+        {
+            // At a page boundary the reverse control may not have been enabled until now.
+            // Transfer its existing pager focus before disabling the current control.
+            remaining.IsEnabled = true;
+            if (currentRevision == revision && IsVisiblePagerControl(requestedBy, root) &&
+                IsVisiblePagerControl(remaining, root) &&
+                ReferenceEquals(FocusManager.GetFocusedElement(root), requestedBy))
+                remaining.Focus(FocusState.Programmatic);
+        }
+
+        // Focus events can synchronously render a newer page. The old pager must not overwrite it.
+        if (currentRevision != revision) return;
+        previous.IsEnabled = hasPrevious;
+        if (currentRevision == revision) next.IsEnabled = hasNext;
+    }
+
+    private bool IsVisiblePagerControl(Button button, XamlRoot root)
+    {
+        if (!button.IsLoaded || !ReferenceEquals(button.XamlRoot, root) || !IsLoaded ||
+            !ReferenceEquals(XamlRoot, root)) return false;
+        DependencyObject? current = button;
+        for (int depth = 0; depth < 128 && current is UIElement element; depth++)
+        {
+            if (element.Visibility != Visibility.Visible) return false;
+            if (ReferenceEquals(element, this)) return true;
+            current = VisualTreeHelper.GetParent(element);
+        }
+        return false;
+    }
+
+    private void RenderDiscoveredGames(Button? requestedBy = null)
     {
         _discoveredGames.Children.Clear();
         var matches = GameLibraryQuery.Filter(_lastDetectedGames, _filter.Text,
@@ -25,8 +68,6 @@ public sealed partial class ManualGameLibraryView
         GameLibraryPageWindow window = GameLibraryPageWindow.For(matches.Count, _detectedPage);
         _detectedPage = window.Page;
         _lastDetectedWindow = window;
-        _detectedPrevious.IsEnabled = !_busy && window.HasPrevious;
-        _detectedNext.IsEnabled = !_busy && window.HasNext;
         _detectedRange.Text = window.Count == 0
             ? T("No matching store games.", "Nessun gioco store corrispondente.")
             : T($"Showing store games {window.FirstVisible}–{window.LastVisible} of {window.Total}.",
@@ -118,6 +159,8 @@ public sealed partial class ManualGameLibraryView
             }
             _discoveredGames.Children.Add(item);
         }
+        UpdatePageButtons(_detectedPrevious, _detectedNext, !_busy && window.HasPrevious,
+            !_busy && window.HasNext, requestedBy, ref _storePagerRevision);
     }
 
     private async Task RefreshAsync()
@@ -139,7 +182,7 @@ public sealed partial class ManualGameLibraryView
         RenderGames();
     }
 
-    private void RenderGames()
+    private void RenderGames(Button? requestedBy = null)
     {
         CloseCardModInventory();
         CloseHdrPreference();
@@ -150,7 +193,6 @@ public sealed partial class ManualGameLibraryView
         int last = Math.Min(matches.Count, (_page + 1) * 100);
         _status.Text = matches.Count == 0 ? T("No matching games.", "Nessun gioco corrispondente.") :
             T($"Showing {first}–{last} of {matches.Count}.", $"Mostrati {first}–{last} di {matches.Count}.");
-        _previous.IsEnabled = _page > 0; _next.IsEnabled = last < matches.Count;
         foreach (ManualGameDto game in matches.Skip(_page * 100).Take(100))
         {
             var card = new StackPanel { Spacing = _consolePresentation ? 12 : 4, Padding = new Thickness(_consolePresentation ? 20 : 12) };
@@ -206,5 +248,7 @@ public sealed partial class ManualGameLibraryView
             remove.Click += async (_, _) => await RemoveAsync(game);
             card.Children.Add(remove); _games.Children.Add(card);
         }
+        UpdatePageButtons(_previous, _next, _page > 0, last < matches.Count,
+            requestedBy, ref _manualPagerRevision);
     }
 }

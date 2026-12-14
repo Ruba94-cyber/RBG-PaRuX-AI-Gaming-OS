@@ -1,3 +1,9 @@
+## 2026-12-14 — Keep keyboard focus usable at Game Library page boundaries
+
+- BIC-06: explicit paging from the exact focused and visible button in the current manual or installed-store pager can focus the live reverse action before disabling the outgoing action at a boundary. Reentrant renders cannot publish stale eligibility and passive filter/refresh does not move focus. No game, store, display or launcher action changes. Compiled actual cards and exact event wiring with inert WinUI ports passed 10/10 versus 4/10 exact parent, three C# sources parse, scoped independent review approved. Native WinUI, keyboard, controller and 100/125/150 percent DPI remain NOT RUN.
+
+- Exact combined managed regression on the admitted source snapshot: 94 passed, 0 failed, 0 skipped across guided setup/identity, Desktop focus wiring and active-plan contracts. No WinUI or physical input.
+
 ## 2026-12-14 — Reopen guided media review when an old blocker has cleared
 
 - Guided media GetStatus reprojects only settled blocked state from the current plan. A fresh exact offer can reopen explicit review and a local verify-only plan can reopen checksum verification. A fresh blocker still blocks; pending, failed, canceled, verified and active semantics are not changed. No task silently starts or earns readiness from companion inventory. Actual production status and presenter with inert unreachable dependencies passed 10/10 versus 4/10 exact parent; independent review approved. Live hardware fit, download, native setup and inference remain NOT RUN.
