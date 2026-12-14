@@ -13,7 +13,8 @@ public sealed class GameHdrReadinessTests
     private static GamingDisplayModeDto D(string id, string mode, bool? supported, bool? enabled,
         bool primary = false) =>
         new(id, primary, primary ? 0 : -3840, 0, 3840, 2160, 120)
-        { ColorMode = mode, HdrSupported = supported, HdrEnabled = enabled };
+        { ColorMode = mode, HdrSupported = supported, HdrEnabled = enabled,
+            StableId = primary ? "HDR0001-aaaaaaaaaaaa" : "HDR0002-bbbbbbbbbbbb" };
 
     private static GamingDisplaySnapshotDto Screens(params GamingDisplayModeDto[] displays) =>
         new(true, "snapshot", displays);
@@ -148,6 +149,44 @@ public sealed class GameHdrReadinessTests
         Assert.False(GameHdrReadinessPolicy.Check("require", null, t).MayLaunch);
     }
 
+    [Theory]
+    [InlineData("same", true)]
+    [InlineData("different", false)]
+    [InlineData("missing", false)]
+    [InlineData("weak", false)]
+    [InlineData("duplicate", false)]
+    [InlineData("inactive", false)]
+    public void Require_does_not_transfer_its_preflight_proof_to_a_reused_windows_alias(string change, bool allowed)
+    {
+        var before = D("tv", "hdr", true, true, primary: true);
+        var reviewed = GameHdrReadinessPolicy.Check("require", before.DisplayId, Screens(before));
+        Assert.True(reviewed.MayLaunch);
+        var after = change switch
+        {
+            "different" => Screens(before with { StableId = "HDR0003-cccccccccccc" }),
+            "missing" => Screens(before with { StableId = null }),
+            "weak" => Screens(before with { StableId = "DISPLAY1" }),
+            "duplicate" => Screens(before, before with { DisplayId = "second-tv", Primary = false }),
+            "inactive" => Screens(before with { Width = 0 }),
+            _ => Screens(before with { StableId = before.StableId!.ToUpperInvariant() })
+        };
+        var current = GameHdrReadinessPolicy.Check("require", before.DisplayId, after, reviewed.RequiredStableDisplayId);
+        Assert.Equal(allowed, current.MayLaunch);
+        Assert.Equal(before.StableId, reviewed.RequiredStableDisplayId);
+        Assert.True(GameHdrReadinessPolicy.Check("prefer", before.DisplayId, after).MayLaunch);
+        Assert.Equal("", GameHdrReadinessPolicy.Check("system", before.DisplayId, after).Status);
+    }
+
+    [Fact]
+    public void Required_HDR_never_admits_an_active_alias_without_initial_hardware_identity()
+    {
+        var unknown = Screens(D("tv", "hdr", true, true, primary: true) with { StableId = null });
+        var required = GameHdrReadinessPolicy.Check("require", "tv", unknown);
+        Assert.False(required.MayLaunch);
+        Assert.Null(required.RequiredStableDisplayId);
+        Assert.Equal("hdr-ready", GameHdrReadinessPolicy.Check("prefer", "tv", unknown).Status);
+    }
+
     [Fact]
     public void Invalid_saved_hdr_mode_is_rejected_before_any_game_start()
     {
@@ -183,6 +222,10 @@ public sealed class GameHdrReadinessTests
         Assert.Contains("GamingHdrDisplayProbe.Read(info.Device)", topology);
         Assert.Contains("GameHdrReadinessPolicy.Check(", launcher);
         Assert.Contains("if (!hdr.MayLaunch)", launcher);
+        int check = launcher.IndexOf("hdr.RequiredStableDisplayId", StringComparison.Ordinal);
+        int createProcess = launcher.IndexOf("process = new Process { StartInfo = info };", StringComparison.Ordinal);
+        Assert.True(check >= 0 && check < createProcess);
+        Assert.Contains("if (!hdr.MayLaunch)", launcher[check..createProcess]);
     }
 
     private static string Read(params string[] relative)

@@ -169,7 +169,8 @@ public sealed class ManualGameSessionService : IDisposable
                 // Recheck just before creating the process: a TV can disconnect
                 // or change HDR state while Gaming is releasing AI resources.
                 hdr = GameHdrReadinessPolicy.Check(
-                    launchProfile?.HdrMode, targetDisplayId, launchProfile?.HdrMode is "prefer" or "require" ? _displayTopology?.Snapshot() : null);
+                    launchProfile?.HdrMode, targetDisplayId, launchProfile?.HdrMode is "prefer" or "require" ? _displayTopology?.Snapshot() : null,
+                    hdr.RequiredStableDisplayId);
                 if (!hdr.MayLaunch)
                     throw new InvalidOperationException(hdr.Refusal ?? "HDR readiness changed during launch.");
                 // Default emulator arguments may be executable-specific. The

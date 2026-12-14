@@ -1,3 +1,8 @@
+## 2026-12-14 - Bind required HDR launch to the exact active display
+
+- Gaming: the explicit Require HDR mode now needs the same uniquely identified active display at preflight and final process admission. A new monitor reusing the OS alias cannot inherit the prior proof. Prefer and System remain advisory/default; Windows settings are not changed.
+- Exact compiled HDR policy and extracted launcher checkpoints with inert topology and dispatch: 44 passed versus 34 of 44 on the baseline. Five causal admission checks passed versus three before. No Windows HDR, OS setting write or game process was exercised.
+
 ## 2026-12-14 - Align images in the contextual Chat canvas
 
 - BIC-13: the existing canvas keeps its bounded ratios and defaults to center; explicit edge placement can leave caption space without cropping or resizing original pixels. Alignment changes retire the pending review. Existing dimension, background, output and permission limits are unchanged.
