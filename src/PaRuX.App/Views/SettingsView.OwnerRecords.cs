@@ -871,6 +871,13 @@ namespace PaRuX.Views
                 AuditReviewedSnapshot? snapshot = await _auditVisit.ReadIfCurrentAsync(visit, VisibleAuditRoot,
                     ct => OwnerRecordsClient.Current.ReviewRecentAuditAsync(ActivityLogReviewWindow.Limit, ct));
                 if (!OwnsAuditVisit(visit) || snapshot is null) return;
+                if (!ActivityLogReviewWindow.MatchesRecentSnapshot(snapshot))
+                {
+                    ClearAuditRows();
+                    _auditStatus.Text = T("The recent review did not match the reported log snapshot. Nothing was verified for this view.",
+                        "La revisione recente non corrisponde all’istantanea del registro dichiarata. Nessuna verifica per questa visualizzazione.");
+                    return;
+                }
                 AuditVerification v = snapshot.Verification;
                 if (v.Intact) ShowAuditRows(snapshot.Recent, checkpointMatched: v.Checkpointed);
                 else _auditList.Children.Clear();

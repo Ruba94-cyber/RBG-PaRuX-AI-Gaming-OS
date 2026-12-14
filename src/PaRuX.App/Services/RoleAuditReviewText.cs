@@ -49,6 +49,38 @@ internal static class ActivityLogReviewWindow
 {
     internal const int Limit = 100;
 
+    // Validate the declared recent response window before crediting its
+    // checkpoint, role interpretation, totals or continuation in this view.
+    // The local Core still owns cryptographic verification of the full chain.
+    internal static bool MatchesRecentSnapshot(AuditReviewedSnapshot snapshot)
+    {
+        if (snapshot.Verification is not { Entries: >= 0, ObservedWriteFailures: >= 0 } v
+            || snapshot.Recent is not { Count: <= Limit } rows)
+            return false;
+        if (!v.Intact)
+            return !v.Checkpointed && rows.Count == 0
+                && (v.FirstBrokenSequence is null
+                    || v.FirstBrokenSequence > 0 && v.FirstBrokenSequence <= (long)v.Entries + 1);
+        if (v.FirstBrokenSequence is not null || rows.Count != Math.Min(v.Entries, Limit))
+            return false;
+        if (v.Entries == 0) return !v.Checkpointed;
+
+        for (int i = 0; i < rows.Count; i++)
+        {
+            if (rows[i] is not { } row || row.Sequence != v.Entries - i
+                || !AuditHistoryCursor.IsValidHeadHash(row.Hash))
+                return false;
+            if (i + 1 < rows.Count)
+            {
+                if (rows[i + 1] is not { } previous || row.PreviousHash != previous.Hash) return false;
+            }
+            else if (row.Sequence == 1 ? row.PreviousHash != string.Empty
+                : !AuditHistoryCursor.IsValidHeadHash(row.PreviousHash)) return false;
+        }
+        return true;
+    }
+
+
     internal static string? FailurePositionNotice(AuditVerification verification, bool italian)
     {
         if (verification.Intact || verification.Entries < 0
