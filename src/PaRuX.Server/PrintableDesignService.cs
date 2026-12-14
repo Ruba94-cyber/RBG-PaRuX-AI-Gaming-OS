@@ -223,8 +223,7 @@ public sealed class PrintableDesignService
             if (restore && (float)recipe.HeightScale == 1)
                 return Fail("height_unchanged", "The selected STL is already at its original height. No copy was created.");
 
-            const double tolerance = 0.02; // Millimetres; output coordinates are binary STL floats.
-            const double relativeTolerance = 0.001;
+            const double heightTolerance = 0.001; // Millimetres; below the 0.01 mm input precision.
             // Reset the existing recipe's output Z scale only; never go back to
             // an earlier recipe that might not include newer cuts or features.
             double scale = restore ? 1 : recipe.HeightScale * PrintableHeightRevision.ScaleFactor;
@@ -255,22 +254,30 @@ public sealed class PrintableDesignService
             }
             else if (exact)
             {
-                var unscaled = recipe.HeightScale == 1 && current is not null ? current
-                    : PrintableStlBuilder.Build(recipe.Parts, ct).Mesh;
-                if (unscaled is null)
+                current ??= PrintableStlBuilder.Build(recipe.Parts, ct, recipe.HeightScale).Mesh;
+                if (current is null)
                     return Fail("not_printable", "The earlier geometry did not pass revalidation.");
-                // Display height is rounded to tenths of a millimetre. Use the
-                // actual shifted output extent, with the builder's float Z scale
-                // for the previously saved recipe, before deciding or measuring.
-                double baseExtent = SerializedHeight(unscaled, ct);
-                if (!double.IsFinite(baseExtent) || baseExtent <= 0)
+                double baseExtent = current.UnscaledHeightMm;
+                previousExtent = SerializedHeight(current, ct);
+                if (!double.IsFinite(baseExtent) || baseExtent <= 0 || previousExtent <= 0)
                     return Fail("not_printable", "The earlier geometry did not pass revalidation.");
-                double currentHeight = (float)baseExtent * (float)recipe.HeightScale;
-                if (Math.Abs(currentHeight - requestedHeight) <= tolerance)
+
+                double difference = Math.Abs(previousExtent - requestedHeight);
+                if (difference <= heightTolerance)
                     return Fail("height_unchanged", "The selected STL is already at that height. No copy was created.");
-                scale = requestedHeight / baseExtent;
-                if (scale < 1)
+                // Legacy recipe-only callers cannot make newly admitted fine edits
+                // without proving which actual serialized mesh is being revised.
+                if (difference <= 0.02 && !IsStlReceipt(previousStlSha256))
+                    return Fail("revision_receipt_required", "Select an STL with a verified source file before editing.");
+
+                float stock = (float)baseExtent;
+                double roundoff = 2d * (MathF.BitIncrement(stock) - stock);
+                if (Math.Abs(requestedHeight - baseExtent) <= roundoff)
+                    scale = 1;
+                else if (requestedHeight < baseExtent)
                     return Fail("not_printable", "The requested height would compress the original geometry. The STL was not changed.");
+                else
+                    scale = requestedHeight / baseExtent;
             }
 
             PrintableRecipe revised = recipe with { HeightScale = scale };
@@ -280,7 +287,9 @@ public sealed class PrintableDesignService
             if (exact)
             {
                 double actual = SerializedHeight(mesh, ct);
-                if (!double.IsFinite(actual) || actual <= 0 || Math.Abs(actual - requestedHeight) > tolerance)
+                if (!double.IsFinite(actual) || actual <= 0 || actual > PrintableStlBuilder.MaximumSizeMm
+                    || (requestedHeight > previousExtent ? actual <= previousExtent : actual >= previousExtent)
+                    || Math.Abs(actual - requestedHeight) > heightTolerance)
                     return Fail("not_printable", "The requested STL height could not be verified. The original was not changed.");
             }
             if (relative)
@@ -288,7 +297,7 @@ public sealed class PrintableDesignService
                 double actual = SerializedHeight(mesh, ct);
                 if (!double.IsFinite(actual) || (delta > 0 ? actual <= previousExtent : actual >= previousExtent)
                     || actual > PrintableStlBuilder.MaximumSizeMm
-                    || Math.Abs(actual - requestedHeight) > relativeTolerance)
+                    || Math.Abs(actual - requestedHeight) > heightTolerance)
                     return Fail("not_printable", "The requested STL height change could not be verified. The original was not changed.");
             }
             ct.ThrowIfCancellationRequested();

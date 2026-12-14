@@ -1,3 +1,8 @@
+## 2026-12-14 - Honor one-hundredth millimetre STL height edits from verified geometry
+
+- Exact STL height commands distinguish a real one-hundredth millimetre change from binary32 noise and verify the direction and resulting height from serialized coordinates. Newly admitted fine edits require the exact source receipt. The original-height floor remains enforced, and returning to nominal stock can recover the original bytes without touching the source file.
+- Actual mesh builder and revision code passed 23 synthetic geometry and source-wiring checks. The four new absolute-height cases all failed on the exact parent. Native Windows preview, slicing, printing and physical fit remain NOT RUN.
+
 ## 2026-12-14 - Keep local source previews tied to the visible reviewed row
 
 - Local Sources Settings preview starts and displays only for its exact rendered scan and selection while the button remains in the visible Settings view. A new scan retires the old row, and a duplicate pending click does not start a second read. Finishing a retired request does not modify a visual control. Core route, provider access, configuration and already-presented dialogs are unchanged.
