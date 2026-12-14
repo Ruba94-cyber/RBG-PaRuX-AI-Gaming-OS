@@ -150,7 +150,7 @@ namespace PaRuX.Views
 
         private async Task RefreshRolesAsync(string? currentNotice = null,
             CorporateExpiredGrantRevocation? reviewedExpiredBlock = null,
-            CorporateActiveDeviceRoleEdit? reviewedActiveEdit = null)
+            CorporateActiveDeviceRoleEdit? reviewedActiveEdit = null, bool activeRoleReplyUnconfirmed = false)
         {
             if (_rolesList == null || _rolesStatus == null) return;
             long revision = Interlocked.Increment(ref _rolesViewRevision);
@@ -187,7 +187,7 @@ namespace PaRuX.Views
                         reviewedExpiredBlock.ConfirmsRefreshedInventory(remote.Devices, policy, roles));
                 if (reviewedActiveEdit is not null && currentNotice is null)
                     currentNotice = DescribeActiveCorporateRoleEdit(reviewedActiveEdit.IsExplicitBlockPin,
-                        reviewedActiveEdit.ConfirmsRefreshedInventory(remote.Devices, policy, roles));
+                        reviewedActiveEdit.ConfirmsRefreshedInventory(remote.Devices, policy, roles), activeRoleReplyUnconfirmed);
                 if (currentNotice != null) _rolesStatus.Text = currentNotice + " " + _rolesStatus.Text;
                 TextBlock? inventory = null;
                 TextBlock? policyInventory = null;

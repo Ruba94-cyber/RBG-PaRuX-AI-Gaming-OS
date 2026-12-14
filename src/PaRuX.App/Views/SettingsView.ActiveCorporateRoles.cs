@@ -48,17 +48,25 @@ public sealed partial class SettingsView
 
             var edit = CorporateActiveDeviceRoleEdit.TryCreate(device, policy, saved, role, pin);
             bool confirmed = false;
+            bool attemptedWrite = false;
             try
             {
                 if (edit is not null)
                     confirmed = await edit.ApplyAsync(OwnerRecordsClient.Current.ReviewCorporateDeviceAsync,
-                        OwnerRecordsClient.Current.SetRoleAsync, Owns, lifetime.Token);
+                        (principal, target, previous, ct) =>
+                        {
+                            attemptedWrite = true;
+                            return OwnerRecordsClient.Current.SetRoleAsync(principal, target, previous, ct);
+                        }, Owns, lifetime.Token);
             }
             catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { return; }
             catch (Exception) { /* Refusal or lost receipt: show current state, not success. */ }
             finally { active = null; }
             if (!Owns()) return;
-            await RefreshRolesAsync(confirmed ? null : DescribeActiveCorporateRoleEdit(pin, false), reviewedActiveEdit: edit);
+            // After a write attempt, refresh can establish what is currently
+            // recorded without attributing it to a reply we did not verify.
+            await RefreshRolesAsync(attemptedWrite ? null : DescribeActiveCorporateRoleEdit(pin, false),
+                reviewedActiveEdit: edit, activeRoleReplyUnconfirmed: attemptedWrite && !confirmed);
         }
 
         if (pinBlock != null)
@@ -70,11 +78,16 @@ public sealed partial class SettingsView
         };
     }
 
-    private static string DescribeActiveCorporateRoleEdit(bool pin, bool confirmed) => confirmed
-        ? pin
-            ? T("The explicit block was confirmed for this pairing.", "Il blocco esplicito è confermato per questo abbinamento.")
-            : T("The saved role was confirmed for this pairing.", "Il ruolo salvato è confermato per questo abbinamento.")
-        : pin
-            ? T("Could not confirm an explicit block for this pairing.", "Impossibile confermare un blocco esplicito per questo abbinamento.")
-            : T("Could not confirm the role change for this pairing.", "Impossibile confermare la modifica del ruolo per questo abbinamento.");
+    private static string DescribeActiveCorporateRoleEdit(bool pin, bool confirmed, bool replyUnconfirmed = false) =>
+        (pin, confirmed, replyUnconfirmed) switch
+        {
+            (true, true, true) => T("This pairing currently has an explicit block. The save reply was not confirmed.",
+                "Questo abbinamento risulta bloccato esplicitamente. La risposta al salvataggio non è stata confermata."),
+            (false, true, true) => T("The requested role is currently recorded for this pairing. The save reply was not confirmed.",
+                "Il ruolo richiesto risulta registrato per questo abbinamento. La risposta al salvataggio non è stata confermata."),
+            (true, true, false) => T("The explicit block was confirmed for this pairing.", "Il blocco esplicito è confermato per questo abbinamento."),
+            (false, true, false) => T("The saved role was confirmed for this pairing.", "Il ruolo salvato è confermato per questo abbinamento."),
+            (true, false, _) => T("Could not confirm an explicit block for this pairing.", "Impossibile confermare un blocco esplicito per questo abbinamento."),
+            _ => T("Could not confirm the role change for this pairing.", "Impossibile confermare la modifica del ruolo per questo abbinamento.")
+        };
 }

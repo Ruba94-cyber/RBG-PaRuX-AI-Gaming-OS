@@ -1,3 +1,8 @@
+## 2026-12-14 - Reconcile a Corporate role change after a lost reply
+
+- If a local owner role save was attempted but no exact reply was confirmed, Corporate Settings can still report what is currently recorded for that exact active pairing. It requires the existing matching refresh inventories and distinguishes the unconfirmed reply from the recorded state. No retry, attribution, grant-policy changes or assurance for missing, expired or replaced pairings.
+- Compiled the actual edit and inventory-refresh bodies with inert ports: nine passed versus six before the change, plus 36 policy and wiring checks. Real authenticated Core, WinUI, Windows, TestHost and real privileges remain NOT RUN.
+
 ## 2026-12-14 - Preview the exact recorded storyboard clip from ordinary Chat
 
 - Ordinary Chat accepts an exact EN/IT request such as “Preview storyboard clip 2” without a permanent Story control. It resolves only the current scene and stored clip lineage, rejects absent or replaced bytes, and offers the same checked local handle to the decoder without a second path lookup. This is preview-only: no export, state change, render or substitution. Existing general video review remains available.
