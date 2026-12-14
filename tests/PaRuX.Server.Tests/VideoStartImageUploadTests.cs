@@ -118,6 +118,26 @@ public sealed class VideoStartImageUploadTests
         Assert.DoesNotContain("BitmapDecoder", render, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void Create_preview_advice_uses_the_same_format_and_side_limits_as_generation()
+    {
+        const string path = "src/PaRuX.App/Views/CreateWorkspaceView.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, path))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, path));
+        int from = view.IndexOf("private async Task SetVideoStartImageAsync(", StringComparison.Ordinal);
+        int to = view.IndexOf("private void RenderVideoStartImageAspect()", StringComparison.Ordinal);
+        Assert.True(from >= 0 && to > from);
+        string preview = view[from..to];
+        int read = preview.IndexOf("await VideoStartImageUpload.ReadPickedFileAsync(path,", StringComparison.Ordinal);
+        int selected = preview.IndexOf("if (selection != _videoStartImageRevision) return;", StringComparison.Ordinal);
+        int inspect = preview.IndexOf("VideoStartImageHeader.Inspect(bytes)", StringComparison.Ordinal);
+        int advice = preview.IndexOf("RenderVideoStartImageAspect();", StringComparison.Ordinal);
+        Assert.True(read >= 0 && selected > read && inspect > selected && advice > inspect);
+        Assert.DoesNotContain("BitmapDecoder", preview);
+    }
+
     [Theory]
     [InlineData(0L)]
     [InlineData(VideoStartImageUpload.MaximumBytes + 1)]

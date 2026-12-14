@@ -1,3 +1,8 @@
+## 2026-12-14 - Create Video start-image advice matches submission limits
+
+- The preview now runs the same bounded file reader and format/dimension header check as submission. A tiny, oversized or unsupported image cannot present favorable aspect-ratio advice. Selection ownership and submission-time revalidation remain intact. The header check does not decode pixels or validate the final model graph.
+- Linux: 31/31 direct managed/source checks plus 6/6 exact picker advice logic cases using synthetic local image envelopes and inert UI ports. Previous implementation: 30/31 and 3/6 respectively. Windows picker, full decode and actual video generation: NOT RUN.
+
 ## 2026-12-14 - Exact total and byte-tail integrity for model downloads
 
 - A full model GET accepts a whole-file response only; an unsolicited 206, contradictory Content-Range, or empty model cannot be published. A resumed 206 must describe the exact byte tail through a concrete total and cannot contradict the saved strong validator. Invalid range attempts restart from byte zero; valid ones verify the total even without Content-Length. Existing digest checks and independent source-identity rules remain in place.

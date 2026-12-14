@@ -500,24 +500,19 @@ namespace PaRuX.Views
             _videoStartCheck.Text = T("Reading image dimensions…", "Lettura delle dimensioni dell’immagine…");
             try
             {
-                Windows.Storage.StorageFile file = await Windows.Storage.StorageFile.GetFileFromPathAsync(path);
+                // Match the actual generation preflight, not every file format
+                // the OS can decode. This advice does not validate any pixels.
+                byte[] bytes = await VideoStartImageUpload.ReadPickedFileAsync(path, CancellationToken.None);
                 if (selection != _videoStartImageRevision) return;
-                using Windows.Storage.Streams.IRandomAccessStream stream = await file.OpenAsync(Windows.Storage.FileAccessMode.Read);
-                if (selection != _videoStartImageRevision) return;
-                if (stream.Size == 0 || stream.Size > (ulong)VideoStartImageUpload.MaximumBytes)
-                {
-                    _videoStartCheck.Text = T("Choose an image no larger than 25 MiB.", "Scegli un’immagine di massimo 25 MiB.");
-                    return;
-                }
-                Windows.Graphics.Imaging.BitmapDecoder decoder = await Windows.Graphics.Imaging.BitmapDecoder.CreateAsync(stream);
-                if (selection != _videoStartImageRevision) return;
-                _videoStartImageHeader = (checked((int)decoder.PixelWidth), checked((int)decoder.PixelHeight));
+                var header = VideoStartImageHeader.Inspect(bytes);
+                _videoStartImageHeader = (header.Width, header.Height);
                 RenderVideoStartImageAspect();
             }
             catch (Exception)
             {
                 if (selection == _videoStartImageRevision)
-                    _videoStartCheck.Text = T("This file could not be read as an image.", "Impossibile leggere questo file come immagine.");
+                    _videoStartCheck.Text = T("Choose a readable PNG, JPEG or WebP of at most 25 MiB, with both sides between 64 and 8192 pixels.",
+                        "Scegli un PNG, JPEG o WebP leggibile di massimo 25 MiB, con entrambi i lati tra 64 e 8192 pixel.");
             }
         }
 
