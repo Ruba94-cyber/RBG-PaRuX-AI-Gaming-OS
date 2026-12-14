@@ -1,3 +1,9 @@
+## 2026-12-14 - Keep workflow version actions readable in narrow windows
+
+- Saved workflow history measures its translated action controls and places them below the version details when the inline layout would leave less than 160 DIPs for the details. Labels wrap, and the same controls and callbacks retain their order.
+- Compiled the actual panel and layout policy against inert layout ports: 10 passed versus three before the change. The focused layout policy and its source contracts passed 20 checks. Native WinUI, keyboard, DPI, and TestHost remain NOT RUN.
+- Separate Linux .NET compile-only at exact `4964b8f` succeeded with zero errors and 512 warnings; no test execution or native validation.
+
 ## 2026-12-14 - Report exact storyboard narration playback failures in Chat
 
 - Story narration can distinguish native playback failure from ordinary finish after verified WAV intake. The localized error and playback retirement only apply to the exact current attempt and scene; a later preview is not stopped or repainted. Other shared voice consumers retain their existing completion defaults.

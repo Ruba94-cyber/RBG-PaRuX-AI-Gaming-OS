@@ -7,6 +7,13 @@ internal static class WorkflowActionLayout
 {
     internal const double Spacing = 8;
 
+    internal const double MinimumVersionDetailsWidth = 160;
+
+    internal static double? InlineVersionActionsWidth(double availableWidth, double measuredActionsWidth) =>
+        double.IsFinite(measuredActionsWidth) && measuredActionsWidth > 0
+            && FitsOneRow(availableWidth, [MinimumVersionDetailsWidth, measuredActionsWidth])
+            ? measuredActionsWidth : null;
+
     internal static bool FitsOneRow(double availableWidth, ReadOnlySpan<double> childWidths)
     {
         if (!double.IsFinite(availableWidth) || availableWidth <= 0 || childWidths.IsEmpty) return false;

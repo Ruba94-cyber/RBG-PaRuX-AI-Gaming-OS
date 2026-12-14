@@ -1331,10 +1331,6 @@ namespace PaRuX.Views
         private UIElement BuildVersionRow(WorkflowDto workflow, WorkflowDto? previous, WorkflowDto head)
         {
             bool current = ReferenceEquals(workflow, head);
-            var grid = new Grid { ColumnSpacing = 8 };
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
             var text = new StackPanel { Spacing = 2 };
             text.Children.Add(new TextBlock
             {
@@ -1350,17 +1346,16 @@ namespace PaRuX.Views
                 Opacity = 0.65,
                 TextWrapping = TextWrapping.Wrap
             });
-            Grid.SetColumn(text, 0); grid.Children.Add(text);
 
-            var run = new Button { Content = T("Run v", "Esegui la v") + workflow.VersionNumber, FontSize = 12 };
+            var run = VersionActionButton(T("Run v", "Esegui la v") + workflow.VersionNumber);
             AutomationProperties.SetAutomationId(run, "Workflows_RunVersion_Button");
             run.Click += async (_, _) => await RunAsync(workflow);
-            var inspect = new Button { Content = T("Inspect…", "Ispeziona…"), FontSize = 12 };
+            var inspect = VersionActionButton(T("Inspect…", "Ispeziona…"));
             AutomationProperties.SetAutomationId(inspect, "Workflows_InspectVersion_Button");
             AutomationProperties.SetName(inspect, T("Inspect saved workflow version ", "Ispeziona la versione salvata ") + workflow.VersionNumber);
             inspect.Click += async (_, _) => await InspectSavedVersionAsync(workflow, inspect);
             var actions = new StackPanel { Spacing = 4 };
-            var copy = new Button { Content = T("Use as new workflow…", "Usa come nuovo workflow…"), FontSize = 12 };
+            var copy = VersionActionButton(T("Use as new workflow…", "Usa come nuovo workflow…"));
             AutomationProperties.SetAutomationId(copy, "Workflows_CopyVersion_Button");
             AutomationProperties.SetName(copy, T("Use saved workflow version ", "Usa la versione salvata ") + workflow.VersionNumber
                 + T(" as a new workflow", " come nuovo workflow"));
@@ -1368,7 +1363,7 @@ namespace PaRuX.Views
             actions.Children.Add(inspect);
             if (previous != null)
             {
-                var compare = new Button { Content = T("Compare with previous…", "Confronta con precedente…"), FontSize = 12 };
+                var compare = VersionActionButton(T("Compare with previous…", "Confronta con precedente…"));
                 AutomationProperties.SetAutomationId(compare, "Workflows_ComparePreviousVersion_Button");
                 compare.Click += async (_, _) =>
                 {
@@ -1459,7 +1454,7 @@ namespace PaRuX.Views
             actions.Children.Add(copy);
             if (!current && WorkflowStepEditor.CanRestorePreviousSteps(_snapshot, head, workflow))
             {
-                var restore = new Button { Content = T("Restore steps as a draft…", "Ripristina passaggi in una bozza…"), FontSize = 12 };
+                var restore = VersionActionButton(T("Restore steps as a draft…", "Ripristina passaggi in una bozza…"));
                 AutomationProperties.SetAutomationId(restore, "Workflows_RestorePreviousSteps_Button");
                 restore.Click += async (_, _) =>
                 {
@@ -1468,8 +1463,67 @@ namespace PaRuX.Views
                 actions.Children.Add(restore);
             }
             actions.Children.Add(run);
-            Grid.SetColumn(actions, 1); grid.Children.Add(actions);
-            return grid;
+            return new WorkflowVersionRowPanel(text, actions);
+        }
+
+        private static Button VersionActionButton(string title)
+        {
+            Button button = FamilyActionButton(title);
+            button.FontSize = 12;
+            return button;
+        }
+
+        // One stable set of controls: narrowing the window must not move
+        // focus or squeeze the version label behind a translated action.
+        private sealed class WorkflowVersionRowPanel : Panel
+        {
+            private readonly UIElement _details;
+            private readonly UIElement _actions;
+            private double? _inlineWidth;
+
+            internal WorkflowVersionRowPanel(UIElement details, UIElement actions)
+            {
+                _details = details;
+                _actions = actions;
+                Children.Add(details);
+                Children.Add(actions);
+            }
+
+            protected override Size MeasureOverride(Size availableSize)
+            {
+                _actions.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                _inlineWidth = WorkflowActionLayout.InlineVersionActionsWidth(availableSize.Width, _actions.DesiredSize.Width);
+                if (_inlineWidth is double actionWidth)
+                {
+                    _details.Measure(new Size(availableSize.Width - actionWidth - WorkflowActionLayout.Spacing,
+                        double.PositiveInfinity));
+                    return new Size(availableSize.Width, Math.Max(_details.DesiredSize.Height, _actions.DesiredSize.Height));
+                }
+
+                _details.Measure(new Size(availableSize.Width, double.PositiveInfinity));
+                _actions.Measure(new Size(availableSize.Width, double.PositiveInfinity));
+                return new Size(Math.Max(_details.DesiredSize.Width, _actions.DesiredSize.Width),
+                    _details.DesiredSize.Height + WorkflowActionLayout.Spacing + _actions.DesiredSize.Height);
+            }
+
+            protected override Size ArrangeOverride(Size finalSize)
+            {
+                if (_inlineWidth is double measuredWidth)
+                {
+                    double actionWidth = Math.Min(finalSize.Width, measuredWidth);
+                    double gap = Math.Min(WorkflowActionLayout.Spacing, finalSize.Width - actionWidth);
+                    double detailsWidth = finalSize.Width - actionWidth - gap;
+                    _details.Arrange(new Rect(0, 0, detailsWidth, finalSize.Height));
+                    _actions.Arrange(new Rect(detailsWidth + gap, 0, actionWidth, finalSize.Height));
+                }
+                else
+                {
+                    _details.Arrange(new Rect(0, 0, finalSize.Width, _details.DesiredSize.Height));
+                    _actions.Arrange(new Rect(0, _details.DesiredSize.Height + WorkflowActionLayout.Spacing,
+                        finalSize.Width, _actions.DesiredSize.Height));
+                }
+                return finalSize;
+            }
         }
 
         private async Task InspectSavedVersionAsync(WorkflowDto workflow, Button origin)

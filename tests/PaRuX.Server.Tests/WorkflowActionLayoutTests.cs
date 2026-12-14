@@ -6,6 +6,49 @@ namespace PaRuX.Server.Tests;
 public sealed class WorkflowActionLayoutTests
 {
     [Theory]
+    [InlineData(328, 160, true)]
+    [InlineData(327.9, 160, false)]
+    [InlineData(480, 300, true)]
+    [InlineData(480, 325, false)]
+    [InlineData(320, 330, false)]
+    [InlineData(double.PositiveInfinity, 120, false)]
+    [InlineData(320, double.NaN, false)]
+    [InlineData(320, 0, false)]
+    public void Workflow_history_allocates_inline_actions_only_if_the_version_can_still_be_read(
+        double width, double actions, bool inline)
+    {
+        Assert.Equal(inline ? actions : (double?)null, WorkflowActionLayout.InlineVersionActionsWidth(width, actions));
+    }
+
+    [Fact]
+    public void Saved_version_layout_keeps_the_existing_actions_in_logical_order()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Views", "WorkflowWorkspaceView.cs"));
+        int begin = view.IndexOf("private UIElement BuildVersionRow(", StringComparison.Ordinal);
+        int end = view.IndexOf("private async Task InspectSavedVersionAsync(", begin, StringComparison.Ordinal);
+        string version = view[begin..end];
+        string[] actions = ["inspect", "compare", "copy", "restore", "run"];
+        int cursor = -1;
+        foreach (string action in actions)
+        {
+            int next = version.IndexOf($"actions.Children.Add({action});", StringComparison.Ordinal);
+            Assert.True(next > cursor);
+            cursor = next;
+        }
+        Assert.Contains("return new WorkflowVersionRowPanel(text, actions);", version);
+        Assert.Contains("await InspectSavedVersionAsync(workflow, inspect)", version);
+        Assert.Contains("await RunAsync(workflow)", version);
+        Assert.Contains("WorkflowActionLayout.InlineVersionActionsWidth", version);
+        string layout = version[version.IndexOf("protected override Size MeasureOverride(", StringComparison.Ordinal)..];
+        Assert.DoesNotContain("Children.Add", layout);
+        Assert.DoesNotContain("Children.Clear", layout);
+        Assert.DoesNotContain(".Focus(", layout);
+    }
+
+    [Theory]
     [InlineData(325.99, 79, 92, 139, false)]
     [InlineData(326, 79, 92, 139, true)]
     [InlineData(430, 94, 105, 179, true)]
