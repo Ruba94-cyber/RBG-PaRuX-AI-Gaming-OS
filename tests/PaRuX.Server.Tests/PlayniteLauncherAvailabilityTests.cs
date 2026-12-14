@@ -97,12 +97,27 @@ public sealed class PlayniteLauncherAvailabilityTests
         Assert.True(launchStart >= 0 && switchStart > launchStart);
         string launch = view[launchStart..switchStart];
         AssertOrdered(launch, "await ReadActionStatusAsync()", "if (!available.CanLaunch(mode))",
-            "return;", "PlayniteClient.Current.LaunchAsync(", "if (ok && !_disposed)", "SetPlayniteConsoleLauncherActive(");
+            "return;", "PlayniteClient.Current.LaunchAsync(", "if (!IsCurrent()) return;",
+            "bool sameTarget = SameTarget();", "var receipt = result.Value;",
+            "if (!sameTarget || !result.Succeeded || receipt is not { Ok: true, Outcome:",
+            "receipt.Mode != mode)", "return;", "SetPlayniteConsoleLauncherActive(mode == PlayniteModes.Console)");
         // Assert the refusal itself returns before the call, not merely an earlier guard.
         string refused = launch[launch.IndexOf("if (!available.CanLaunch(mode))", StringComparison.Ordinal)..];
         AssertOrdered(refused, "return;", "PlayniteClient.Current.LaunchAsync(");
         Assert.Contains("GetLiveStatusAsync(_lifetime.Token)", view, StringComparison.Ordinal);
-        AssertOrdered(view[switchStart..], "await ReadActionStatusAsync()", ".CanSwitch", "PlayniteClient.Current.SwitchAsync(");
+        int switchEnd = view.IndexOf("private async Task StreamingAsync(", switchStart, StringComparison.Ordinal);
+        Assert.True(switchEnd > switchStart);
+        string switchMode = view[switchStart..switchEnd];
+        Assert.Contains("bool IsCurrent() => !_disposed && !App.IsShuttingDown && _page == Page.Home && _focusEpoch == pageEpoch", switchMode);
+        Assert.Contains("bool SameDisplay() => string.Equals(displayId, MainWindow.PlayniteDisplayId(), StringComparison.Ordinal)", switchMode);
+        AssertOrdered(switchMode, "SetBusy(true)", "await ReadActionStatusAsync()", "if (!IsCurrent()) return;",
+            "if (!SameDisplay())", "return;", "if (!PlayniteLauncherAvailability.FromStatus(current).CanSwitch)",
+            "return;", "await PlayniteClient.Current.SwitchAsync(displayId, _lifetime.Token)", "if (!IsCurrent()) return;",
+            "var anchor = result.Succeeded && SameDisplay()", "? PlayniteLauncherAvailability.ConfirmSwitchReturn(current, result.Value) : null;",
+            "if (anchor is not null)", "BeginPlayniteReturnWatch(anchor.BeforeCloseCounter, expectedLauncherEpoch: anchor.LauncherEpoch)",
+            "SetMessage(anchor is not null", "T(\"Switched.\", \"Cambiato.\")");
+        // The switch action does not publish an optimistic console-mode flag.
+        Assert.DoesNotContain("SetPlayniteConsoleLauncherActive(", switchMode, StringComparison.Ordinal);
         Assert.Contains("_setup.Visibility = available.ShowSetup", view, StringComparison.Ordinal);
         Assert.Contains("una modalità di avvio trovata", view, StringComparison.Ordinal);
 

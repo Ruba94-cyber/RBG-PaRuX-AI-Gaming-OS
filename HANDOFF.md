@@ -1,3 +1,9 @@
+## 2026-12-14 — Chosen-TV status after a topology read failure
+
+- In the Playnite launcher, a failed optional read now completes the current TV observation as unknown and refreshes the visible status. Cancellation and disposal retain their existing behavior; no launch or display configuration behavior changed.
+- Linux: extracted refresh and real observation binder passed 6/6 inert-port cases (4/6 on the prior implementation); 49/49 focused DTO/source regressions passed. Native Windows, Playnite, TV and controller acceptance: NOT RUN.
+- Separately, the exact managed build at `c897f6808e87c442405643bfbc41b3f124228bda` compiled with 0 errors and 508 warnings; 1,033/1,033 cases in 37 selected managed test classes passed in a direct runner. This was not the full suite, a native test run, or a release acceptance run.
+
 ## 2026-12-14 - Find indentation in the read-only coding diff filter
 
 - The read-only changed-text filter now distinguishes searching for spaces from an empty query. Only added or removed lines can match; unchanged context remains visible only alongside matching blocks. Existing literal mode, side filters and escaped whitespace remain unchanged.

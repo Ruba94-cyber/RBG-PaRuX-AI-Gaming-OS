@@ -1,3 +1,4 @@
+using PaRuX.Contracts;
 using Xunit;
 
 namespace PaRuX.Server.Tests;
@@ -19,9 +20,87 @@ public sealed class PlayniteLauncherOpenReviewWiringTests
         Assert.Contains("if (!SameTarget())", method);
         Assert.Contains("LaunchAsync(mode, displayId, _lifetime.Token, explicitRequest: true)", method);
         Assert.Contains("receipt.Mode != mode", method);
-        Assert.Contains("expectedLauncherEpoch: observed.LauncherEpoch", method);
+        Assert.Contains("var receipt = result.Value;", method);
+        Assert.Contains("if (!sameTarget || !result.Succeeded || receipt is not { Ok: true, Outcome: \"started\" or \"already-running\" }", method);
+        Assert.Contains("if (PlayniteLauncherAvailability.ConfirmOwnedLaunchReturn(receipt) is { } anchor)\n"
+            + "                    App.MainWin?.BeginPlayniteReturnWatch(anchor.BeforeCloseCounter, expectedLauncherEpoch: anchor.LauncherEpoch);", method);
         Assert.Contains("if (IsCurrent() && SameTarget()) _closeDialog();", method);
         int busy = method.IndexOf("SetBusy(true)", StringComparison.Ordinal);
-        Assert.True(busy >= 0 && busy < method.IndexOf("await ReadActionStatusAsync()", StringComparison.Ordinal));
+        int preflight = method.IndexOf("await ReadActionStatusAsync()", StringComparison.Ordinal);
+        int ownerCheck = method.IndexOf("if (!IsCurrent()) return;", preflight, StringComparison.Ordinal);
+        int targetCheck = method.IndexOf("if (!SameTarget())", ownerCheck, StringComparison.Ordinal);
+        int launch = method.IndexOf("await PlayniteClient.Current.LaunchAsync(", targetCheck, StringComparison.Ordinal);
+        int completionOwnerCheck = method.IndexOf("if (!IsCurrent()) return;", launch, StringComparison.Ordinal);
+        int stillSameTarget = method.IndexOf("bool sameTarget = SameTarget();", completionOwnerCheck, StringComparison.Ordinal);
+        int receiptGuard = method.IndexOf("if (!sameTarget || !result.Succeeded", stillSameTarget, StringComparison.Ordinal);
+        int watch = method.IndexOf("ConfirmOwnedLaunchReturn(receipt)", receiptGuard, StringComparison.Ordinal);
+        Assert.True(busy >= 0 && busy < preflight && preflight < ownerCheck && ownerCheck < targetCheck
+            && targetCheck < launch && launch < completionOwnerCheck && completionOwnerCheck < stillSameTarget
+            && stillSameTarget < receiptGuard && receiptGuard < watch);
+    }
+
+    [Theory]
+    [InlineData("started", true, false, 8, true)]
+    [InlineData("already-running", true, false, 8, true)]
+    [InlineData("already-running", false, false, 8, false)]
+    [InlineData("refused", true, false, 8, false)]
+    [InlineData("started", true, true, 8, false)]
+    [InlineData("started", true, false, -1, false)]
+    public void Only_the_exact_admissible_receipt_anchor_is_forwarded(
+        string outcome, bool owned, bool missingEpoch, long counter, bool accepted)
+    {
+        var nativeReply = new PlayniteOwnedLaunchReturnAnchor(missingEpoch ? Guid.Empty : Guid.NewGuid(), counter);
+        var reply = new PlayniteLaunchResultDto
+        {
+            Ok = true, Outcome = outcome, Mode = PlayniteModes.Console,
+            ExistingProcessOwnedByPaRuX = owned, OwnedLaunchReturnAnchor = nativeReply
+        };
+        var anchor = PlayniteLauncherAvailability.ConfirmOwnedLaunchReturn(reply);
+        if (accepted) Assert.Same(nativeReply, anchor);
+        else Assert.Null(anchor);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_close_counter_only_counts_for_the_exact_accepted_launcher_epoch(bool replaced)
+    {
+        Guid launchedEpoch = Guid.NewGuid();
+        var anchor = Assert.IsType<PlayniteOwnedLaunchReturnAnchor>(
+            PlayniteLauncherAvailability.ConfirmOwnedLaunchReturn(new()
+            {
+                Ok = true, Outcome = "started", Mode = PlayniteModes.Console, ExistingProcessOwnedByPaRuX = true,
+                OwnedLaunchReturnAnchor = new(launchedEpoch, 7)
+            }));
+        var result = await PlayniteReturnWatcher.RunAsync(
+            _ => Task.FromResult<PlayniteStatusDto?>(new()
+            {
+                Session = new()
+                {
+                    LauncherEpoch = replaced ? Guid.NewGuid() : launchedEpoch,
+                    ProcessObservationSequence = 1, PaRuXLaunchedClosedCounter = 8
+                }
+            }),
+            (_, _) => Task.CompletedTask, () => false, _ => { },
+            anchor.BeforeCloseCounter, true, false, false, "fixture return",
+            TimeSpan.Zero, maxIdle: 1, expectedLauncherEpoch: anchor.LauncherEpoch);
+        Assert.Equal(replaced ? PlayniteReturnWatchOutcome.Cancelled : PlayniteReturnWatchOutcome.Returned, result);
+    }
+
+    [Fact]
+    public void A_failed_optional_tv_read_updates_instead_of_leaving_the_previous_badge_visible()
+    {
+        const string relative = "src/PaRuX.App/Views/PlayniteLauncherSurface.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        string method = view[view.IndexOf("private async Task RefreshAsync()", StringComparison.Ordinal)
+            ..view.IndexOf("private static PlayniteLauncherTvObservation.Selection CurrentTvSelection()", StringComparison.Ordinal)];
+        int read = method.IndexOf("GetDisplayTopologyAsync(_lifetime.Token)", StringComparison.Ordinal);
+        int failure = method.IndexOf("catch (Exception ex) when (!_lifetime.IsCancellationRequested", StringComparison.Ordinal);
+        int observe = method.IndexOf("_tvObservation.CompleteProbe(ticket, CurrentTvSelection(), snapshot)", StringComparison.Ordinal);
+        int render = method.IndexOf("Render();", StringComparison.Ordinal);
+        Assert.True(read >= 0 && read < failure && failure < observe && observe < render);
     }
 }

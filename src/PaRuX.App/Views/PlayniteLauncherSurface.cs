@@ -423,6 +423,12 @@ namespace PaRuX.Views
                             var topology = await GamingOrchestratorClient.Current.GetDisplayTopologyAsync(_lifetime.Token);
                             if (topology.Succeeded) snapshot = topology.Value;
                         }
+                        catch (Exception ex) when (!_lifetime.IsCancellationRequested && ex is not OutOfMemoryException)
+                        {
+                            // Complete with an unknown sample and render it, rather
+                            // than leaving the last TV state visible after this read failed.
+                            Log.Write("Playnite launcher TV observation failed: " + ex.GetType().Name);
+                        }
                         finally
                         {
                             if (!_disposed)
