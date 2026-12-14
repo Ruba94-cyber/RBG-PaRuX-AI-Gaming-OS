@@ -1,3 +1,8 @@
+## 2026-12-14 - Guard native monitor identity reads at the Windows boundary
+
+- The read-only monitor identity helper now exits with an unknown identity before calling Windows-only display and registry APIs on other hosts. Windows topology and chosen-TV behavior are unchanged.
+- The linked Linux topology fixture passed 20 checks; the earlier source passed 19. The focused analyzer with the actual .NET target metadata emitted zero CA1416 diagnostics for this reader versus three before the explicit guard. Native Windows and physical display acceptance remain NOT RUN.
+
 ## 2026-12-14 - Keep Corporate audit decoding strict and legacy writes consistent
 
 - Corporate audit log and checkpoint readers decode recognized byte-order marks strictly instead of replacing malformed input. Appending to a valid legacy log keeps its original encoding and exact line boundary; new logs are still BOM-less UTF-8. Malformed evidence is not rewritten and the existing authority and audit hash format are unchanged.

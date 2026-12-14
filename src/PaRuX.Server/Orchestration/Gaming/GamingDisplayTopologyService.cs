@@ -130,6 +130,8 @@ public sealed class GamingDisplayTopologyService
     /// </summary>
     internal static ConsoleMonitorIdentity.Info ReadMonitorIdentity(string id)
     {
+        // Keep this shared reader safe even when called outside the topology entry point.
+        if (!OperatingSystem.IsWindows()) return new(null, null, null);
         try
         {
             var device = new DisplayDevice { Size = (uint)Marshal.SizeOf<DisplayDevice>() };

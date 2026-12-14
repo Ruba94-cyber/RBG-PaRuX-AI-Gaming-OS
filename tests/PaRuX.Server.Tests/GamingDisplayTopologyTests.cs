@@ -157,6 +157,17 @@ public sealed class GamingDisplayTopologyTests
         }
     }
 
+    [Fact]
+    public void Native_monitor_identity_is_empty_on_a_non_windows_host()
+    {
+        if (OperatingSystem.IsWindows()) return; // A native monitor read is a separate Windows acceptance test.
+
+        var identity = GamingDisplayTopologyService.ReadMonitorIdentity(@"\.\DISPLAY1");
+        Assert.Null(identity.Code);
+        Assert.Null(identity.ModelName);
+        Assert.Null(identity.StableId);
+    }
+
     [Theory]
     [InlineData("incomplete-source")]
     [InlineData("invalid-row")]
