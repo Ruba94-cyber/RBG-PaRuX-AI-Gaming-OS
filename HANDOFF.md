@@ -1,3 +1,9 @@
+## 2026-12-14 - Exercise named document overview against real SQLite
+
+- BIC-08 test only: add 14 real-index cases for exact owner-admitted source/identity/version and rename, retained copies, bounded passages, legacy discontinuities and exact workbook/presentation citations. Includes the new class in the existing critical filter; no production code or coverage scope reduction.
+- Official targeted VSTest: 24 passed, zero failed, zero skipped. Isolated same-source Coverlet for the named-overview production file moved from 40/48 to 48/48 branches; this is not whole-product coverage or native Office acceptance.
+- Separate official critical Linux diagnostic on exact `834c899` before this test change: 3,401 passed, zero failed, 29 skipped (NOT RUN), 4,476 of 5,211 branches (85.89%, below 90). Verified network isolation and actual denied directory before running. Original test/Core binaries and PDB were restored and verified. Windows acceptance remains NOT RUN.
+
 ## 2026-12-14 - Align external Chat regression fixtures with terminal ordering
 
 - Test only: a valid visible finish precedes usage. Positive fixtures now exercise that order, while malformed, duplicate or late output still preserves wanted text and cannot certify counts. A new negative verifies that even an empty choice after terminal usage invalidates accounting. Production routing and provider behavior are untouched.
