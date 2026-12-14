@@ -98,6 +98,51 @@ public sealed class RevisionDiffSourceEvidenceTests : IDisposable
         Assert.Contains(plan.Citations, cite => cite.StartsWith("policy-v2.txt, offset 0"));
     }
 
+    [Fact]
+    public async Task Comparison_refuses_a_replaced_revision_and_reuses_no_stale_citations()
+    {
+        string folder = Path.Combine(_root, "docs");
+        Directory.CreateDirectory(folder);
+        string prior = Path.Combine(folder, "before.txt");
+        string current = Path.Combine(folder, "after.txt");
+        await File.WriteAllTextAsync(prior, "Synthetic warranty period before this revision: 24 months.");
+        await File.WriteAllTextAsync(current, "Synthetic warranty period after this revision: 36 months.");
+        using var index = new KnowledgeIndex(Path.Combine(_root, "index.db"));
+        await index.IndexFolderAsync("selected", folder);
+        IndexedFile before = Assert.Single(index.FindFiles("before.txt", ["selected"]));
+        IndexedFile after = Assert.Single(index.FindFiles("after.txt", ["selected"]));
+
+        await File.WriteAllTextAsync(current, "Unrelated changed warranty period: 120 months.");
+        await index.IndexFolderAsync("selected", folder);
+        Assert.Null(index.ReadComparison(before, after, 100));
+
+        IndexedFile replacement = Assert.Single(index.FindFiles("after.txt", ["selected"]));
+        var comparison = Assert.IsType<KnowledgeIndex.ComparisonRead>(index.ReadComparison(before, replacement, 100));
+        Assert.False(comparison.Identical);
+        Assert.Contains("24 months", Assert.Single(comparison.First).Text);
+        Assert.Contains("120 months", Assert.Single(comparison.Second).Text);
+    }
+
+    [Fact]
+    public async Task Comparison_budget_uses_readable_chunks_and_never_returns_a_partial_comparison()
+    {
+        string folder = Path.Combine(_root, "docs");
+        Directory.CreateDirectory(folder);
+        await File.WriteAllTextAsync(Path.Combine(folder, "a.txt"), new string('A', 2000));
+        await File.WriteAllTextAsync(Path.Combine(folder, "b.txt"), new string('B', 2500));
+        using var index = new KnowledgeIndex(Path.Combine(_root, "index.db"));
+        await index.IndexFolderAsync("selected", folder);
+        IndexedFile a = Assert.Single(index.FindFiles("a.txt", ["selected"]));
+        IndexedFile b = Assert.Single(index.FindFiles("b.txt", ["selected"]));
+        var limited = Assert.IsType<KnowledgeIndex.ComparisonRead>(index.ReadComparison(a, b, 1));
+        Assert.True(limited.FirstChunks > 1 && limited.SecondChunks > 1);
+        Assert.Empty(limited.First);
+        Assert.Empty(limited.Second);
+        var same = Assert.IsType<KnowledgeIndex.ComparisonRead>(index.ReadComparison(a, a, 1));
+        Assert.True(same.Identical);
+        Assert.Empty(same.First);
+    }
+
     public void Dispose()
     {
         SqliteConnection.ClearAllPools();

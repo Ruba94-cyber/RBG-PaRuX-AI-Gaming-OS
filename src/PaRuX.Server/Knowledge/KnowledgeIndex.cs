@@ -1228,63 +1228,98 @@ VALUES($f,$o,$t,$h,$pg,$sh,$cr,$sl,$co,$e,$ek,$archive_path); SELECT last_insert
     // file/type/size/mtime fallback. The existing pin projection is unchanged.
     private const string ComparisonTierClause = " AND f.tier IN ('Text','Structured')";
 
-    internal int ComparisonPassageChunkCount(long fileId)
+    internal sealed record ComparisonRead(int FirstChunks, int SecondChunks,
+        IReadOnlyList<IndexedPassage> First, IReadOnlyList<IndexedPassage> Second, bool Identical);
+
+    // The name lookups happen before this read. Reconfirm both exact revisions,
+    // measure the cap, and read both sides on one SQLite snapshot.
+    internal ComparisonRead? ReadComparison(IndexedFile first, IndexedFile second, int maxChunks)
     {
         EnsureSchema();
         lock (_gate)
         {
             using SqliteConnection c = Open();
-            return Convert.ToInt32(Scalar(c,
-                "SELECT COUNT(*) FROM kn_chunks k JOIN kn_searchable_files f ON f.id=k.file_id"
-                    + " WHERE f.id=$f AND k.ord>0" + ComparisonTierClause + ";",
-                ("$f", fileId)));
+            using SqliteTransaction snapshot = c.BeginTransaction(deferred: true);
+            bool Matches(IndexedFile file)
+            {
+                using SqliteCommand cmd = c.CreateCommand();
+                cmd.Transaction = snapshot;
+                cmd.CommandText = "SELECT source_id,path,name,hash,mtime_ticks,size FROM kn_files WHERE id=$f;";
+                cmd.Parameters.AddWithValue("$f", file.Id);
+                using SqliteDataReader row = cmd.ExecuteReader();
+                return row.Read() && file == new IndexedFile(file.Id, row.GetString(0), row.GetString(1),
+                    row.GetString(2), row.GetString(3), row.GetInt64(4), row.GetInt64(5));
+            }
+
+            if (!Matches(first) || !Matches(second)) return null;
+            if (string.Equals(first.Hash, second.Hash, StringComparison.OrdinalIgnoreCase))
+                return new(0, 0, [], [], Identical: true);
+
+            int Count(long id)
+            {
+                using SqliteCommand cmd = c.CreateCommand();
+                cmd.Transaction = snapshot;
+                cmd.CommandText = "SELECT COUNT(*) FROM kn_chunks k JOIN kn_searchable_files f ON f.id=k.file_id"
+                    + " WHERE f.id=$f AND k.ord>0" + ComparisonTierClause + ";";
+                cmd.Parameters.AddWithValue("$f", id);
+                return Convert.ToInt32(cmd.ExecuteScalar());
+            }
+
+            int firstChunks = Count(first.Id), secondChunks = Count(second.Id);
+            if (firstChunks > maxChunks || secondChunks > maxChunks)
+                return new(firstChunks, secondChunks, [], [], Identical: false);
+            return new(firstChunks, secondChunks, ReadPassages(c, snapshot, first.Id, comparison: true),
+                ReadPassages(c, snapshot, second.Id, comparison: true), Identical: false);
         }
     }
 
     /// <summary>The text of one indexed file as passages (overlapping chunks are merged back).</summary>
-    // The regular and staged PDF writers both reserve ordinal zero for the
-    // synthetic file-name chunk; a document heading is never an internal discriminator.
-    public IReadOnlyList<IndexedPassage> GetPassages(long fileId) => ReadPassages(fileId, comparison: false);
-
-    internal IReadOnlyList<IndexedPassage> GetComparisonPassages(long fileId) => ReadPassages(fileId, comparison: true);
-
-    private IReadOnlyList<IndexedPassage> ReadPassages(long fileId, bool comparison)
+    public IReadOnlyList<IndexedPassage> GetPassages(long fileId)
     {
         EnsureSchema();
-        var result = new List<IndexedPassage>();
         lock (_gate)
         {
             using SqliteConnection c = Open();
-            using SqliteCommand cmd = c.CreateCommand();
-            cmd.CommandText = @"SELECT k.text,k.heading,k.page,k.sheet,k.cell_range,k.slide,k.char_offset,k.archive_member_path
-FROM kn_chunks k JOIN kn_searchable_files f ON f.id=k.file_id WHERE f.id=$f AND k.ord>0"
-                + (comparison ? ComparisonTierClause : string.Empty) + " ORDER BY k.ord;";
-            cmd.Parameters.AddWithValue("$f", fileId);
-            using SqliteDataReader r = cmd.ExecuteReader();
-            DocumentPosition? groupPos = null;
-            var merged = new StringBuilder();
-            long groupStart = 0;
-            void Flush() { if (groupPos != null && merged.Length > 0) result.Add(new IndexedPassage(merged.ToString(), groupPos)); groupPos = null; merged.Clear(); }
-            while (r.Read())
-            {
-                string text = r.GetString(0);
-                var pos = new DocumentPosition(r.IsDBNull(2) ? null : r.GetInt32(2), r.IsDBNull(3) ? null : r.GetString(3), r.IsDBNull(4) ? null : r.GetString(4),
-                    r.IsDBNull(5) ? null : r.GetInt32(5), r.IsDBNull(1) ? null : r.GetString(1), r.GetInt64(6))
-                {
-                    ArchiveMemberPath = ArchiveMemberPathStorage.Decode(r.IsDBNull(7) ? null : r.GetString(7))
-                };
-                bool continues = groupPos != null && SamePlace(groupPos, pos) && pos.CharOffset >= groupStart && pos.CharOffset <= groupStart + merged.Length;
-                if (!continues)
-                {
-                    Flush();
-                    groupPos = pos; groupStart = pos.CharOffset; merged.Append(text);
-                    continue;
-                }
-                int skip = (int)Math.Min(text.Length, groupStart + merged.Length - pos.CharOffset);
-                merged.Append(text, skip, text.Length - skip);
-            }
-            Flush();
+            return ReadPassages(c, null, fileId, comparison: false);
         }
+    }
+
+    // The regular and staged PDF writers both reserve ordinal zero for the
+    // synthetic file-name chunk; a document heading is never an internal discriminator.
+    private static IReadOnlyList<IndexedPassage> ReadPassages(SqliteConnection connection,
+        SqliteTransaction? snapshot, long fileId, bool comparison)
+    {
+        var result = new List<IndexedPassage>();
+        using SqliteCommand cmd = connection.CreateCommand();
+        cmd.Transaction = snapshot;
+        cmd.CommandText = @"SELECT k.text,k.heading,k.page,k.sheet,k.cell_range,k.slide,k.char_offset,k.archive_member_path
+FROM kn_chunks k JOIN kn_searchable_files f ON f.id=k.file_id WHERE f.id=$f AND k.ord>0"
+            + (comparison ? ComparisonTierClause : string.Empty) + " ORDER BY k.ord;";
+        cmd.Parameters.AddWithValue("$f", fileId);
+        using SqliteDataReader r = cmd.ExecuteReader();
+        DocumentPosition? groupPos = null;
+        var merged = new StringBuilder();
+        long groupStart = 0;
+        void Flush() { if (groupPos != null && merged.Length > 0) result.Add(new IndexedPassage(merged.ToString(), groupPos)); groupPos = null; merged.Clear(); }
+        while (r.Read())
+        {
+            string text = r.GetString(0);
+            var pos = new DocumentPosition(r.IsDBNull(2) ? null : r.GetInt32(2), r.IsDBNull(3) ? null : r.GetString(3), r.IsDBNull(4) ? null : r.GetString(4),
+                r.IsDBNull(5) ? null : r.GetInt32(5), r.IsDBNull(1) ? null : r.GetString(1), r.GetInt64(6))
+            {
+                ArchiveMemberPath = ArchiveMemberPathStorage.Decode(r.IsDBNull(7) ? null : r.GetString(7))
+            };
+            bool continues = groupPos != null && SamePlace(groupPos, pos) && pos.CharOffset >= groupStart && pos.CharOffset <= groupStart + merged.Length;
+            if (!continues)
+            {
+                Flush();
+                groupPos = pos; groupStart = pos.CharOffset; merged.Append(text);
+                continue;
+            }
+            int skip = (int)Math.Min(text.Length, groupStart + merged.Length - pos.CharOffset);
+            merged.Append(text, skip, text.Length - skip);
+        }
+        Flush();
         return result;
     }
 

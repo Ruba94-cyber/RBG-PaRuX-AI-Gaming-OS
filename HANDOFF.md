@@ -1,3 +1,8 @@
+## 2026-12-14 — Stable indexed document comparisons
+
+- Both revisions, the size guard, and all comparison passages now use one SQLite read snapshot. Reindexing that replaces a selected revision before the read causes a retry instead of pairing stale identity or citations with newer text. The prior pin and ordinary metadata projections are unchanged.
+- Linux: 17/17 focused real SQLite/synthetic document cases, including changed revision refusal, renewed matching comparison, finding existing pins, and refusal to return partial passages above the limit. Native Windows and full release suite: NOT RUN.
+
 ## 2026-12-14 — Controller Switch display ownership
 
 - The controller shortcut retains its exact original selected display across the existing Playnite Switch request. If the selection is removed or differs when the result arrives, no old return watch or completion toast is presented. Already dispatched work is not retargeted or undone.
