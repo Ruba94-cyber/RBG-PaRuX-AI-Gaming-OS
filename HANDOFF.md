@@ -1,3 +1,8 @@
+## 2026-12-14 - Keep the verified reference descriptor nonnullable in shortlist admission
+
+- Linux compile-only at exact `26ebbf2`: zero errors, 513 warnings. The only new warning versus the preceding 512-warning scope was CS8602 in the shortlist following a redundant conditional access to its already verified non-null descriptor. Pass the proven value directly; the missing-descriptor refusal and reference admission are unchanged.
+- Reran 35/35 direct compiled shortlist checks with no nullability warning in the affected source. No native Windows, live model or TestHost validation.
+
 ## 2026-12-14 - Refuse unrepresentable tool replies on tool-free Ollama streams
 
 - BIC-05: Native Chat without offered tools and Generate use their existing provider-error path for substantive or malformed unoffered tools and unforwardable tool-only endings. They preserve earlier delivered text and valid ordinary finish, and do not execute tools or change the admitted proposal path.

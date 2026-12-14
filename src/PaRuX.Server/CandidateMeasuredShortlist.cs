@@ -106,7 +106,7 @@ internal sealed partial class CandidateEvidenceService
             if (fence is not ICandidateShortlistLaunchFenceSource exactFence
                 || exactFence.ReadVerifiedLaunch() is not { Descriptor: { } live } launch)
                 return CandidateMeasuredShortlistResult.Refuse("active_reference_unavailable");
-            CandidateEvidenceIdentity? incumbent = TryCaptureDecodeReferenceIdentity(live?.ModelPath);
+            CandidateEvidenceIdentity? incumbent = TryCaptureDecodeReferenceIdentity(live.ModelPath);
             if (incumbent is null || !IsSingleSpeedModelFile(incumbent.ManagedFileName)
                 || !fence.IsLiveExactModel(live.ModelPath, incumbent.LocalSha256))
                 return CandidateMeasuredShortlistResult.Refuse("active_reference_unavailable");
