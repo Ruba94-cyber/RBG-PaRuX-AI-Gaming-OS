@@ -1,3 +1,9 @@
+## 2026-12-14 — Reset one comic draft field and save only what was confirmed
+
+- The existing contextual story text editor restores only the active unsaved Title, Story or Continuity field, leaving the other local drafts intact. Primary captures the exact field and literal text and the existing checkpoint rechecks the sticky visit, exact draft, pin and owner under its gate. A retired or failed save cannot publish a draft revision; a scoped membership channel displays only the accepted row. Natural Chat and panel routes are unchanged and no model, image or renderer is started. Production dialog/transaction with inert WinUI/history ports passed 25/25, matched 24/24 versus 13/24 exact parent. Independent review approved the scoped direct editor. Native WinUI, live HistoryStore, rendering and sync remain NOT RUN.
+
+- Exact combined managed regression on the admitted source snapshot: 322 passed, 0 failed, 0 skipped across selected Corporate readiness, comic draft/checkpoint and active-plan contracts. No native UI, history or rendering.
+
 ## 2026-12-14 — Distinguish unconfirmed Corporate retrieval assets from missing files
 
 - The read-only Corporate Settings status distinguishes a confirmed missing directory, an observed incomplete bundle, and metadata it could not safely read. Known flagged parent or file paths are not traversed or measured. An independently observed embedding or reranker alternative stays visible without implying the sibling was checked. This is point-in-time file metadata, not content/hash proof, an OS lease, or inference verification. CPU/Chat status, Exact/Words search, loader and authorization are unchanged. Source-linked observer and presentation checks passed 37/37; matched real synthetic path tests passed 26/26 versus 21/26 exact original. Reviewed independently. Native Windows, ACL, ONNX and real corpus remain NOT RUN.

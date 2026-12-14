@@ -45,20 +45,51 @@ public sealed class ComicStoryDirectTextEditorTests
         Assert.NotNull(root);
         string view = File.ReadAllText(Path.Combine(root.FullName, "src/PaRuX.App/Views/ChatView.xaml.cs"));
         int context = view.IndexOf("message.CharacterReferenceAction == ChatCharacterReferencePolicy.StoryComicDraft && message.ComicStory is not null", StringComparison.Ordinal);
-        int action = view.IndexOf("editStory.Click += async (_, _) => await ShowComicStoryTextEditorAsync(message);", StringComparison.Ordinal);
+        int action = view.IndexOf("editStory.Click += async (_, _) => await ShowComicStoryTextEditorAsync(message, editStory);", StringComparison.Ordinal);
         Assert.True(context >= 0 && action > context && action - context < 3500);
 
         string editor = File.ReadAllText(Path.Combine(root.FullName, "src/PaRuX.App/Views/ChatView.ComicStoryTextEditor.cs"));
         Assert.Contains("session.PrepareComicPanelEdit(message) is not { } selection", editor);
         Assert.Contains("draft.EditStoryText(fields[selected], box.Text.Trim())", editor);
-        Assert.Contains("result == ContentDialogResult.Primary && XamlRoot == root && selected >= 0", editor);
-        Assert.Contains("session.SavePreparedComicStoryText(selection, fields[selected], box.Text)", editor);
+        int primary = editor.IndexOf("dialog.PrimaryButtonClick", StringComparison.Ordinal);
+        int accept = editor.IndexOf("accepted.Field != fields[selected] || accepted.Text != box.Text", StringComparison.Ordinal);
+        int save = editor.IndexOf("session.SavePreparedComicStoryText(selection, accepted.Field, accepted.Text, OwnsReview)", StringComparison.Ordinal);
+        Assert.True(primary >= 0 && accept > primary && save > accept);
+        Assert.Contains("XamlRoot == root && trigger.XamlRoot == root", editor);
+        Assert.Contains("result != ContentDialogResult.Primary || !OwnsReview()", editor);
         Assert.DoesNotContain("SendAsync", editor);
 
         string service = File.ReadAllText(Path.Combine(root.FullName, "src/PaRuX.App/Services/ChatSession.ComicPanelEdit.cs"));
         Assert.Contains("discussionMode: _comicDiscussion, expectedDraft: selection", service);
         Assert.Contains("expectedDraft.Matches(owner, parent, pin, currentImage?.Id, currentDigest)", service);
         Assert.Contains("HistoryStore.Save(owner, localCheckpoint: true)", service);
+        int start = service.IndexOf("private bool ApplyLiteralComicPanelEdit", StringComparison.Ordinal);
+        int gate = service.IndexOf("lock (_persistGate)", start, StringComparison.Ordinal);
+        int review = service.IndexOf("!PreparedReviewCurrent()", gate, StringComparison.Ordinal);
+        Assert.True(start >= 0 && gate > start && review > gate);
+        Assert.Contains("PublishWholeSceneEditRow(new(owner, ownerId, ownerRevision, revision, request))", service);
+    }
+
+    [Fact]
+    public void Reset_only_restores_the_selected_scratch_field_and_retires_confirmed_value()
+    {
+        const string relative = "src/PaRuX.App/Views/ChatView.ComicStoryTextEditor.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int start = view.IndexOf("reset.Click +=", StringComparison.Ordinal);
+        int end = view.IndexOf("dialog.PrimaryButtonClick", StringComparison.Ordinal);
+        Assert.True(start >= 0 && end > start);
+        string reset = view[start..end];
+        Assert.Contains("!OwnsReview() || !reset.IsEnabled", reset);
+        Assert.Contains("confirmed = null;", reset);
+        Assert.Contains("replacements[selected] = original[selected];", reset);
+        Assert.Contains("box.Text = original[selected];", reset);
+        Assert.DoesNotContain("SavePrepared", reset);
+        Assert.Contains("session.ConversationChanged += Retire", view);
+        Assert.Contains("trigger.Unloaded += RetireOnUnload", view);
+        Assert.Contains("trigger.UnregisterPropertyChangedCallback", view);
     }
 
     private static ComicStoryDraft CreateDraft() => new("Original", "A story.", "Red coat.",

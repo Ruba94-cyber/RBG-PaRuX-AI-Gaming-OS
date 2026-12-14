@@ -9,7 +9,7 @@ public sealed partial class ChatSession
 {
     internal ComicDiscussionMode? PrepareComicPanelEdit(ChatMessage target) => CaptureComicDraft(target);
 
-    internal bool SavePreparedComicStoryText(ComicDiscussionMode selection, ComicStoryTextField field, string text)
+    internal bool SavePreparedComicStoryText(ComicDiscussionMode selection, ComicStoryTextField field, string text, Func<bool> ownsReview)
     {
         ComicStoryCommand? command = field switch
         {
@@ -19,7 +19,7 @@ public sealed partial class ChatSession
             _ => null
         };
         return command is not null && ApplyLiteralComicPanelEdit(command, incompatibleInput: false,
-            discussionMode: _comicDiscussion, expectedDraft: selection);
+            discussionMode: _comicDiscussion, expectedDraft: selection, ownsPreparedStoryReview: ownsReview);
     }
 
     internal bool SavePreparedComicPanelEdit(ComicDiscussionMode selection, int number, ComicPanelField field, string text) =>
@@ -141,16 +141,21 @@ public sealed partial class ChatSession
     }
 
     private bool ApplyLiteralComicPanelEdit(ComicStoryCommand command, bool incompatibleInput,
-        ComicDiscussionMode? discussionMode, ComicDiscussionMode? expectedDraft = null, string? pairedImagePrompt = null)
+        ComicDiscussionMode? discussionMode, ComicDiscussionMode? expectedDraft = null, string? pairedImagePrompt = null,
+        Func<bool>? ownsPreparedStoryReview = null)
     {
         Conversation owner = Conversation;
+        long ownerRevision = ConversationRevision;
+        string ownerId = owner.Id;
+        bool PreparedReviewCurrent() => ownsPreparedStoryReview is null
+            || (owner.Id == ownerId && ConversationRevision == ownerRevision && ownsPreparedStoryReview());
         int? moveTo = command.MovePanelTo;
         int? swapWith = command.SwapPanelWith;
         int? copyCaptionTo = command.CopyCaptionTo;
         bool restorePanelField = command.RestorePanelFieldFromPrevious;
         bool fromChatPair = command.PairedImagePrompt is not null;
         pairedImagePrompt ??= command.PairedImagePrompt;
-        if (IsBusy || _characterIntake || GamingManager.Current.IsActive) return false;
+        if (IsBusy || _characterIntake || GamingManager.Current.IsActive || !PreparedReviewCurrent()) return false;
         bool DiscussionMatches() => discussionMode is null ? _comicDiscussion is null : MatchesComicDiscussion(discussionMode);
         if (owner.IsIncognito || incompatibleInput || !command.Valid || !DiscussionMatches())
         {
@@ -373,6 +378,7 @@ public sealed partial class ChatSession
         {
             var (currentImage, currentDigest) = ChatCharacterReferencePolicy.ChooseEditSource(owner, null, CharacterImageLimit);
             if (!ReferenceEquals(owner, Conversation) || owner.IsIncognito || IsBusy || _characterIntake || GamingManager.Current.IsActive
+                || !PreparedReviewCurrent()
                 || !DiscussionMatches() || !ReferenceEquals(parent, LatestComicDraft(owner))
                 || (expectedDraft is not null && !expectedDraft.Matches(owner, parent, pin, currentImage?.Id, currentDigest))
                 || parent.MessageId != parentId || !ReferenceEquals(parent.ComicStory, draft)
@@ -391,7 +397,7 @@ public sealed partial class ChatSession
             owner.Messages.Add(request);
             owner.Messages.Add(revision);
             bool saved = false;
-            try { saved = HistoryStore.Save(owner, localCheckpoint: true); }
+            try { if (PreparedReviewCurrent()) saved = HistoryStore.Save(owner, localCheckpoint: true); }
             finally
             {
                 if (!saved)
@@ -403,6 +409,18 @@ public sealed partial class ChatSession
             if (!saved) return false;
             if (discussionMode is not null && ReferenceEquals(_comicDiscussion, discussionMode))
                 _comicDiscussion = discussionMode.RebindAfterSavedRevision(owner, revision, pin, pinId, digest);
+        }
+
+        if (ownsPreparedStoryReview is not null)
+        {
+            if (PreparedReviewCurrent())
+            {
+                PublishWholeSceneEditRow(new(owner, ownerId, ownerRevision, request, revision));
+                PublishWholeSceneEditRow(new(owner, ownerId, ownerRevision, revision, request));
+                try { if (discussionMode is not null && PreparedReviewCurrent()) RaiseState(); }
+                catch (Exception) { } // An observer cannot undo the local checkpoint.
+            }
+            return true;
         }
 
         try
