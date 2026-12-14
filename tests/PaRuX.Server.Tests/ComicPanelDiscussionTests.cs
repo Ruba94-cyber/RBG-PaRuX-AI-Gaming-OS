@@ -71,7 +71,22 @@ public sealed class ComicPanelDiscussionTests
     }
 
     [Fact]
-    public void Request_must_select_exact_valid_panel_without_other_modes_or_history()
+    public void Selected_prompt_keeps_exact_dialogue_without_including_the_story_or_other_visuals()
+    {
+        var draft = new ComicStoryDraft("Railway", "Narrative should not be sent.", "The same station.",
+            [new(1, "The train left.", "Neighbor art."), new(2, "We wait.", "Empty tracks.")]);
+        var turn = new ComicStoryDiscussionTurn("Is that the railway keeper?", "Yes, that is the keeper.");
+        using var rendered = JsonDocument.Parse(
+            ComicStoryDraftEndpoints.BuildSelectedPanelDiscussionPrompt("What did he bring?", draft, draft.Panels[1], [turn]));
+        JsonElement dialogue = Assert.Single(rendered.RootElement.GetProperty("recentDiscussion").EnumerateArray());
+        Assert.Equal(turn.Question, dialogue.GetProperty("question").GetString());
+        Assert.Equal(turn.Reply, dialogue.GetProperty("reply").GetString());
+        Assert.DoesNotContain("Narrative should not be sent.", rendered.RootElement.GetRawText());
+        Assert.DoesNotContain("Neighbor art.", rendered.RootElement.GetRawText());
+    }
+
+    [Fact]
+    public void Request_must_select_exact_valid_panel_and_only_bounded_scoped_history()
     {
         var draft = new ComicStoryDraft("Railway", "It rained. The train left.", "Same station.",
             [new(1, "The train leaves.", "A dark platform."), new(2, "We wait.", "Empty tracks.")]);
@@ -80,6 +95,10 @@ public sealed class ComicPanelDiscussionTests
         Assert.True(ComicStoryDraftEndpoints.ValidRequest(request));
         Assert.False(ComicStoryDraftEndpoints.ValidRequest(request with { DiscussPanel = 3 }));
         Assert.False(ComicStoryDraftEndpoints.ValidRequest(request with { DiscussDraft = null }));
+        var recent = new ComicStoryDiscussionTurn("What has the keeper brought?", "A lantern.");
+        Assert.True(ComicStoryDraftEndpoints.ValidRequest(request with { RecentDiscussion = [recent] }));
+        Assert.False(ComicStoryDraftEndpoints.ValidRequest(request with { RecentDiscussion = [recent, recent, recent, recent] }));
+        Assert.False(ComicStoryDraftEndpoints.ValidRequest(request with { RecentDiscussion = [recent with { Reply = "bad\nline" }] }));
         Assert.False(ComicStoryDraftEndpoints.ValidRequest(request with { RecentDiscussion = [] }));
         Assert.False(ComicStoryDraftEndpoints.ValidRequest(request with { ReviseNarrative = true }));
         Assert.False(ComicStoryDraftEndpoints.ValidRequest(request with { PanelRevision = new(1, ComicPanelField.Caption) }));

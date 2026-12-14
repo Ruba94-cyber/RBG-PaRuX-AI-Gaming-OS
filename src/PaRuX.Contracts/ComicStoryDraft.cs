@@ -392,7 +392,8 @@ public sealed record ComicStoryRequest(string RequestId, string Subject, int Pan
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] int? DiscussPanel = null)
 {
     public ComicStoryPanel? SelectedDiscussionPanel() => DiscussPanel is int number
-        && !ReviseEnding && !ReviseNarrative && PanelRevision is null && RecentDiscussion is null
+        && !ReviseEnding && !ReviseNarrative && PanelRevision is null
+        && (RecentDiscussion is null || (RecentDiscussion.Length > 0 && HasValidRecentDiscussion()))
         && DiscussDraft?.Panels is { } panels && number >= 1 && number <= panels.Length
         && panels[number - 1] is { } panel && panel.Number == number ? panel : null;
 

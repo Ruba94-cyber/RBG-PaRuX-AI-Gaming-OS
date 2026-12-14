@@ -1,3 +1,8 @@
+## 2026-12-14 - Preserve exact recent dialogue within one numbered comic panel
+
+- BIC-13: the existing ordinary Chat discussion mode carries up to three accepted recent turns from the exact selected numbered panel and current draft/reference only. Whole-story and sibling histories remain separate; revision or lost ownership retires the transient context. Invalid scoped payloads fail closed; an older Core rejects this previously unsupported context rather than silently rerouting it.
+- Exact compiled mode, contract and extracted request/reply and Core prompt paths with inert boundaries: four passed versus one before the change, plus 13 panel regression checks. No live Core, inference, rendering, TestHost, SQLite, or native WinUI was exercised.
+
 ## 2026-12-14 - Do not count large AMD UMA reservations as independent VRAM
 
 - BIC-04: explicitly recognized AMD integrated adapters are shared-memory devices even when firmware gives DXGI a large dedicated-looking reservation. Runtime advice and launch tiers prioritize real separate capacity; Corporate does not add known UMA to its own shared aperture. Raw inventory figures and unknown or discrete adapters retain existing treatment. Host RAM admission still applies.

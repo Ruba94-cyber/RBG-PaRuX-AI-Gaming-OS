@@ -154,8 +154,11 @@ public sealed partial class ChatSession
         try
         {
             if (!MayPublish()) return;
+            ComicStoryDiscussionTurn[]? recent = command.Discuss && discussionMode is not null
+                ? discussionPanel is int number ? discussionMode.RecentForPanel(number) : discussionMode.Recent()
+                : null;
             var request = new ComicStoryRequest(Guid.NewGuid().ToString("N"), command.Text,
-                requestDraft?.Panels.Length ?? command.Count, requestDraft, command.ReviseEnding, command.Discuss && discussionPanel is null ? discussionMode?.Recent() : null,
+                requestDraft?.Panels.Length ?? command.Count, requestDraft, command.ReviseEnding, recent,
                 command.ReviseNarrative, panelRevision, discussionPanel);
             // A one-shot ordinary text selection is not permission to substitute a
             // comic route. Keep the selection queued and never send this request.
@@ -249,8 +252,9 @@ public sealed partial class ChatSession
                 if (revisesText && discussionMode is not null && ReferenceEquals(_comicDiscussion, discussionMode))
                     _comicDiscussion = discussionMode.RebindAfterSavedRevision(owner, answer, pin, pinId, digest);
             }
-            if (command.Discuss && discussionPanel is null && discussionMode is not null && result.Reply is { } reply)
-                discussionMode.Remember(command.Text, reply);
+            if (command.Discuss && discussionMode is not null && result.Reply is { } reply
+                && MatchesComicDiscussion(discussionMode))
+                discussionMode.Remember(command.Text, reply, discussionPanel);
             try
             {
                 MessageAdded?.Invoke(user);

@@ -17,6 +17,7 @@ internal sealed class ComicDiscussionMode(Conversation owner, ChatMessage draftM
     // the outer draft record has not changed.
     private readonly ComicStoryPanel[]? _reviewedPanels = draft.Panels?.ToArray();
     private readonly List<ComicStoryDiscussionTurn> _recent = [];
+    private readonly Dictionary<int, List<ComicStoryDiscussionTurn>> _panelRecent = [];
 
     internal bool Matches(Conversation live, ChatMessage? latestDraft, ChatMessage? livePin, string? attachmentId, string? digest) =>
         ReferenceEquals(owner, live) && owner.Id == _ownerId && !live.IsIncognito
@@ -41,13 +42,29 @@ internal sealed class ComicDiscussionMode(Conversation owner, ChatMessage draftM
 
     internal ComicStoryDiscussionTurn[] Recent() => _recent.ToArray();
 
-    internal void Remember(string question, string reply)
+    internal ComicStoryDiscussionTurn[]? RecentForPanel(int number) =>
+        IsReviewedPanel(number) && _panelRecent.TryGetValue(number, out var turns) ? turns.ToArray() : null;
+
+    internal void Remember(string question, string reply, int? panelNumber = null)
     {
         if (!ComicStoryDraft.ValidLine(question, ComicStoryDraft.MaximumQuestionLength)
             || !ComicStoryDraft.ValidLine(reply, ComicStoryDraft.MaximumDiscussionReplyLength)) return;
-        if (_recent.Count == ComicStoryDraft.MaximumDiscussionTurns) _recent.RemoveAt(0);
-        _recent.Add(new(question, reply));
+        List<ComicStoryDiscussionTurn> turns = _recent;
+        if (panelNumber is int number)
+        {
+            if (!IsReviewedPanel(number)) return;
+            if (!_panelRecent.TryGetValue(number, out var panelTurns))
+                _panelRecent.Add(number, panelTurns = []);
+            turns = panelTurns;
+        }
+        if (turns.Count == ComicStoryDraft.MaximumDiscussionTurns) turns.RemoveAt(0);
+        turns.Add(new(question, reply));
     }
+
+    private bool IsReviewedPanel(int number) => _reviewedPanels is { } panels
+        && number >= 1 && number <= ComicStoryDraft.MaximumPanels && number <= panels.Length
+        && panels[number - 1] is { } panel && panel.Number == number;
+
 }
 
 internal static class ComicPreviousDraft

@@ -83,6 +83,29 @@ public sealed class ComicDiscussionModeTests
         Assert.False((ordinary with { RecentDiscussion = [.. mode.Recent(), new("One more", "Reply")] }).HasValidRecentDiscussion());
     }
 
+    [Fact]
+    public void Numbered_panel_dialogue_is_bounded_and_never_uses_story_or_another_panel_history()
+    {
+        var owner = new Conversation();
+        var draft = Draft();
+        draft = draft with { Panels = [draft.Panels[0], new(2, "Wait here.", "A keeper on the pier.")] };
+        var message = OwnedDraft(owner, draft);
+        var mode = new ComicDiscussionMode(owner, message, draft, null, null, null);
+        mode.Remember("How does the story end?", "It ends at dawn.");
+        mode.Remember("Who holds the lantern?", "The keeper holds it.", 2);
+        mode.Remember("Invalid panel", "Must not be remembered.", 3);
+        mode.Remember("Invalid panel", "Must not be remembered.", 0);
+        mode.Remember("Bad\nquestion", "Must not be remembered.", 1);
+        Assert.Null(mode.RecentForPanel(1));
+        for (int i = 1; i <= 4; i++) mode.Remember($"Question {i}", $"Reply {i}", 1);
+        Assert.Equal(new[] { "Question 2", "Question 3", "Question 4" }, mode.RecentForPanel(1)!.Select(turn => turn.Question));
+        Assert.Equal("Who holds the lantern?", Assert.Single(mode.RecentForPanel(2)!).Question);
+        Assert.Equal("How does the story end?", Assert.Single(mode.Recent()).Question);
+        Assert.Null(mode.RecentForPanel(3));
+        Assert.Null(mode.RecentForPanel(0));
+        Assert.Null(new ComicDiscussionMode(owner, message, draft, null, null, null).RecentForPanel(1));
+    }
+
     [Theory]
     [InlineData("Riscrivi il finale del fumetto: fallo finire all’alba")]
     [InlineData("Rewrite the comic story text: make it gentle")]
