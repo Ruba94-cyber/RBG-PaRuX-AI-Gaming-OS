@@ -1,3 +1,8 @@
+## 2026-12-14 - Reject contradictory native DPI report rows
+
+- BIC-06: the DPI evidence verifier only accepts the flat xUnit result shape for its exact scenarios. Nested results, duplicate output nodes, row-level errors or an explicit NOT RUN marker cannot hide behind passing outer counters. Clean diagnostics and unrelated metadata remain supported; no evidence or display mode is fabricated.
+- PowerShell fixture: 52 passed versus 48 of 52 on the exact script baseline. Independently generated xUnit/TRX synthetic shape tests produced eight flat rows at each of three mock scales. This is report validation only; Windows 100/125/150 percent acceptance was not run.
+
 ## 2026-12-14 - Keep stable app update discovery unconfirmed on invalid metadata
 
 - BIC-07: stable Update Manager discovery compares canonical three-component MSI versions. Noncanonical tags, contradictory metadata, drafts and previews cannot certify availability. If the installed version is invalid, there is no lookup. Secure installer approval and signature checks remain separate and unchanged.

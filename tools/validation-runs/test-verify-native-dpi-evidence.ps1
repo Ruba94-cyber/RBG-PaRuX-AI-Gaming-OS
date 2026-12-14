@@ -81,6 +81,7 @@ function New-Fixture([string]$Name, [int]$Dpi, [string]$Defect = '', [string]$Ru
                     'extra-case-alias' { $body += "`nAfter initial resize: OWNED PER-MONITOR V2 WINDOW; DPI=96; test-host bounds=$size" }
                     'extra-coordinates-only' { $body += "`nafter initial resize: DPI=96; test-host bounds=$size" }
                     'unrelated-output' { $body = "diagnostic: harness started`r`n`r`n" + $body.Replace("`n", "`r`n") + "`r`ncompleted checks" }
+                    'native-not-run' { $body = "Native DPI acceptance NOT RUN: no expected scale configured.`n" + $body }
                     'only-coordinates' { $body = $body.Replace('owned Per-Monitor V2 window; ', '') }
                     'foreign-definition-class' { $definitionClass = "$class.Other" }
                     'wrong-definition-method' { $definitionName = $cases[1].Method }
@@ -96,9 +97,25 @@ function New-Fixture([string]$Name, [int]$Dpi, [string]$Defect = '', [string]$Ru
                     'missing-entry' { $entryExecution = $null }
                 }
             }
+            $diagnostics = ''
+            $otherOutput = ''
+            $innerResults = ''
+            if ($ordinal -eq 1) {
+                switch ($Defect) {
+                    'stderr-diagnostic' {
+                        $diagnostics = '<StdErr>Unrelated harness diagnostic.</StdErr><Metadata xmlns="urn:parux:synthetic"/>'
+                    }
+                    'row-error-info' { $diagnostics = '<ErrorInfo><Message>Window observation failed.</Message></ErrorInfo>' }
+                    'duplicate-output' { $otherOutput = '<Output><StdErr>Unrelated harness diagnostic.</StdErr></Output>' }
+                    'nested-result' {
+                        $innerResults = '<InnerResults><UnitTestResult testName="nested case" outcome="Failed"/></InnerResults>'
+                    }
+                }
+            }
             $executionAttribute = if ($null -ne $executionId) { ' executionId="' + $executionId + '"' } else { '' }
             $rows.Add('<UnitTestResult' + $executionAttribute + ' testId="' + $resultTestId + '" testName="' +
-                $test + '" outcome="Passed"><Output><StdOut>' + $body + '</StdOut></Output></UnitTestResult>')
+                $test + '" outcome="Passed"><Output><StdOut>' + $body + '</StdOut>' + $diagnostics +
+                '</Output>' + $otherOutput + $innerResults + '</UnitTestResult>')
             if ($emitDefinition) {
                 $executionNode = if ($null -ne $definitionExecution) { '<Execution id="' + $definitionExecution + '"/>' } else { '' }
                 $definitions.Add('<UnitTest id="' + $definitionId + '">' + $executionNode + '<TestMethod className="' +
@@ -144,7 +161,8 @@ try {
     $parameterized = New-Fixture 'parameterized.trx' 120 -ParameterizedDefinitions
     $sharedMethod = New-Fixture 'shared-method-id.trx' 120 -ShareFirstMethodDefinition
     $unrelatedOutput = New-Fixture 'unrelated-output.trx' 120 'unrelated-output'
-    foreach ($compatible in @($parameterized, $sharedMethod, $unrelatedOutput)) {
+    $stderr = New-Fixture 'stderr-diagnostic.trx' 120 'stderr-diagnostic'
+    foreach ($compatible in @($parameterized, $sharedMethod, $unrelatedOutput, $stderr)) {
         $otherProof = (& $checker $a $compatible $c) | ConvertFrom-Json
         if ($otherProof.status -cne 'EVIDENCE_COMPLETE') { throw 'A compatible VSTest method binding was refused.' }
         $checked++
@@ -157,7 +175,7 @@ try {
         'missing-test-entries', 'duplicate-entry-section', 'foreign-definition-class', 'wrong-definition-method',
         'wrong-definition-case', 'duplicate-definition-id', 'missing-definition-execution', 'wrong-definition-execution',
         'non-guid-result-test', 'undefined-result-test', 'wrong-result-test', 'wrong-entry-test', 'duplicate-entry-execution',
-        'missing-entry')) {
+        'missing-entry', 'native-not-run', 'row-error-info', 'duplicate-output', 'nested-result')) {
         $path = New-Fixture "$bad.trx" 120 $bad
         $refused = $false
         try { $null = & $checker $a $path $c } catch { $refused = $true }

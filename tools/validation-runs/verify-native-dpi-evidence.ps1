@@ -155,12 +155,22 @@ function Read-ScaleDpiEvidence([string]$Path, [int]$Scale, [int]$ExpectedDpi,
         if ($label -cnotin $case.Cases.Keys -or $configuredBounds -cne $case.Cases[$label]) {
             throw 'Unexpected native DPI theory label or configured dimensions.'
         }
-        $outputs = $row.SelectNodes('trx:Output/trx:StdOut', $ns)
+        # These xUnit theories are flat executions. Valid outer counters and
+        # stdout must not hide a different nested result or a row error.
+        $output = $row.SelectNodes('trx:Output', $ns)
+        if ($output.Count -ne 1 -or $null -ne $row.SelectSingleNode('trx:InnerResults', $ns) -or
+            $null -ne $output[0].SelectSingleNode('trx:ErrorInfo', $ns)) {
+            throw 'Unexpected nested result or inconsistent native DPI result output.'
+        }
+        $outputs = $output[0].SelectNodes('trx:StdOut', $ns)
         if ($outputs.Count -ne 1) { throw 'Native DPI window observations are absent.' }
         # Classify phase-like lines before validating their payload. Matching
         # only well-formed lines would hide a contradictory malformed duplicate.
         $phaseRecords = [Collections.Generic.List[Text.RegularExpressions.Match]]::new()
         foreach ($line in ($outputs[0].InnerText -split '\r?\n')) {
+            if ($line -match '^[ 	]*Native DPI acceptance NOT RUN:') {
+                throw 'Native DPI window observations contradict an unconfigured run.'
+            }
             if ($line -notmatch 'owned Per-Monitor V2 window|^[ \t]*after [^:]*:[ \t]*(?:DPI[ \t]*=|test-host bounds[ \t]*=)') {
                 continue
             }
