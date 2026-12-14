@@ -1,3 +1,8 @@
+## 2026-12-14 - Show recorded narration state in saved storyboard inspection
+
+- The ordinary Chat storyboard, named/numbered scene and range summaries show exact recorded narration state: recorded, detached, absent or unconfirmed. Duration is reported only from the structurally valid saved receipt for the exact current scene. No file read for the summary, playback, restoration or route change.
+- Compiled actual scene policy, linked formatting and a temporary synthetic PCM fixture: 72 passed; 68 of 71 comparable checks passed on the parent. Native MediaPlayer/WinUI, actual media, network and TestHost remain NOT RUN.
+
 ## 2026-12-14 - Recheck the exact guided media offer before preparing and selecting
 
 - Discovery-first image/edit/video setup verifies that the exact publisher file, checksum, licence and workflow remain a current verified local-catalogue offer before preparation and immediately before the existing selection checks. A later batch can preserve the reviewed offer, not substitute a different winner. Existing bytes, companion leases, prior-selection CAS, Gaming and consent are unchanged; no already prepared file is removed.

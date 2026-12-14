@@ -1750,6 +1750,33 @@ internal static class ChatCharacterReferencePolicy
             && StoryNarrationWav.IsReceipt(marker.CharacterStoryNarration) ? marker : null;
     }
 
+    internal enum RecordedSceneNarration { Missing, Recorded, Detached, Unconfirmed }
+
+    internal static (RecordedSceneNarration Status, double? Seconds) ReviewStoryboardSceneNarration(
+        Conversation chat, Storyboard board, Scene scene, int number)
+    {
+        if (chat.IsIncognito || string.IsNullOrEmpty(chat.Id) || !LocalStoryboardRenderArchive.IsCanonicalId(board.ScopeId)
+            || ReadStoryboard(chat) is not { } current || current.ScopeId != board.ScopeId
+            || current.ReopenedById != board.ReopenedById || NumberedScene(current, number) != scene)
+            return (RecordedSceneNarration.Unconfirmed, null);
+
+        var target = new NarrationTarget(chat.Id, board.ScopeId!, scene.Id, scene.RevisionId);
+        return LatestNarrationMarker(chat, target) switch
+        {
+            null => (RecordedSceneNarration.Missing, null),
+            { CharacterReferenceAction: StoryNarration, CharacterStoryNarration: { } receipt }
+                when StoryNarrationWav.IsReceipt(receipt) => (RecordedSceneNarration.Recorded, Seconds(receipt)),
+            { CharacterReferenceAction: StoryNarrationClear, CharacterStoryNarration: null } detached =>
+                (RecordedSceneNarration.Detached,
+                    NarrationMarkerBefore(chat, target, chat.Messages.IndexOf(detached))
+                        is { CharacterReferenceAction: StoryNarration, CharacterStoryNarration: { } prior }
+                        && StoryNarrationWav.IsReceipt(prior) ? Seconds(prior) : null),
+            _ => (RecordedSceneNarration.Unconfirmed, null)
+        };
+
+        static double Seconds(StoryNarrationReceipt receipt) => (double)receipt.Frames / receipt.SampleRate;
+    }
+
     private static ChatMessage? LatestNarrationMarker(Conversation chat, NarrationTarget target) =>
         NarrationMarkerBefore(chat, target, chat.Messages.Count);
 

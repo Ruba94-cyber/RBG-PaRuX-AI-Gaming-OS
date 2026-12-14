@@ -158,6 +158,39 @@ public sealed class ChatStoryNarrationRestoreTests
         Assert.Contains("ChatSession.Current.MessageAdded += OnMessageAddedWindowed;", view);
     }
 
+    [Fact]
+    public async Task Read_only_scene_summary_distinguishes_detached_unconfirmed_and_missing_narration()
+    {
+        using var root = new Fixture();
+        var story = new Story();
+        var board = ChatCharacterReferencePolicy.ReadStoryboard(story.Chat)!;
+        story.Append("user", ChatCharacterReferencePolicy.StoryScene, "Second | Rain | Wait", board.ScopeId);
+        board = ChatCharacterReferencePolicy.ReadStoryboard(story.Chat)!;
+        var target = ChatCharacterReferencePolicy.MakeNarrationTarget(story.Chat, 1)!;
+        var saved = await StoryNarrationWav.SaveAsync(StoryNarrationWav.ScopedDirectory(root.Root, target),
+            StoryNarrationWav.Parse(Wave()), default);
+
+        var missing = ChatCharacterReferencePolicy.RecordedSceneNarration.Missing;
+        var unconfirmed = ChatCharacterReferencePolicy.RecordedSceneNarration.Unconfirmed;
+        Assert.Equal((missing, (double?)null), Review(story.Chat, 1));
+        story.Attach(saved.Receipt);
+        Assert.Equal((ChatCharacterReferencePolicy.RecordedSceneNarration.Recorded, (double?)1 / 24000), Review(story.Chat, 1));
+        Assert.Equal((missing, (double?)null), Review(story.Chat, 2));
+        story.Detach();
+        var reloaded = JsonSerializer.Deserialize<Conversation>(JsonSerializer.Serialize(story.Chat))!;
+        Assert.Equal((ChatCharacterReferencePolicy.RecordedSceneNarration.Detached, (double?)1 / 24000), Review(reloaded, 1));
+        story.Attach(saved.Receipt with { SizeBytes = saved.Receipt.SizeBytes + 1 });
+        Assert.Equal((unconfirmed, (double?)null), Review(story.Chat, 1));
+        story.Detach();
+        Assert.Equal((ChatCharacterReferencePolicy.RecordedSceneNarration.Detached, (double?)null), Review(story.Chat, 1));
+        Assert.Equal((unconfirmed, (double?)null), Review(ConversationBranching.Duplicate(story.Chat), 1));
+        Assert.Equal(Wave(), await File.ReadAllBytesAsync(saved.FullPath));
+        Assert.Single(Directory.GetFiles(Path.GetDirectoryName(saved.FullPath)!));
+
+        (ChatCharacterReferencePolicy.RecordedSceneNarration, double?) Review(Conversation chat, int number) =>
+            ChatCharacterReferencePolicy.ReviewStoryboardSceneNarration(chat, board, board.Scenes[number - 1], number);
+    }
+
     private static byte[] Wave()
     {
         byte[] wave = new byte[46];

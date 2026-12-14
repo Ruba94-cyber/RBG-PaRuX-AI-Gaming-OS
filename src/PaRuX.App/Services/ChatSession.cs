@@ -2170,10 +2170,23 @@ namespace PaRuX.Services
                 ChatCharacterReferencePolicy.RecordedSceneMedia.Unconfirmed => T("clip unconfirmed", "clip non confermata"),
                 _ => T("no clip recorded", "nessuna clip registrata")
             };
-            var narrationTarget = ChatCharacterReferencePolicy.MakeNarrationTarget(Conversation, number);
-            string narrationStatus = narrationTarget != null && ChatCharacterReferencePolicy.ActiveNarration(Conversation, narrationTarget) != null
-                ? T(", narration recorded", ", narrazione registrata") : string.Empty;
-            return $"{number}. {scene.Title} ({imageStatus}, {clipStatus}{narrationStatus})" +
+            var narration = ChatCharacterReferencePolicy.ReviewStoryboardSceneNarration(Conversation, board, scene, number);
+            string duration = narration.Seconds is { } seconds
+                ? seconds < 0.001 ? "<0.001 s" : FormattableString.Invariant($"{seconds:0.###} s")
+                : string.Empty;
+            string narrationStatus = narration.Status switch
+            {
+                ChatCharacterReferencePolicy.RecordedSceneNarration.Recorded =>
+                    T($"narration recorded, {duration}", $"narrazione registrata, {duration}"),
+                ChatCharacterReferencePolicy.RecordedSceneNarration.Detached when narration.Seconds.HasValue =>
+                    T($"narration detached; previous track recorded, {duration}", $"narrazione scollegata; traccia precedente registrata, {duration}"),
+                ChatCharacterReferencePolicy.RecordedSceneNarration.Detached =>
+                    T("narration detached", "narrazione scollegata"),
+                ChatCharacterReferencePolicy.RecordedSceneNarration.Unconfirmed =>
+                    T("narration unconfirmed", "narrazione non confermata"),
+                _ => T("no narration recorded", "nessuna narrazione registrata")
+            };
+            return $"{number}. {scene.Title} ({imageStatus}, {clipStatus}, {narrationStatus})" +
                 $"\n   {T("Still", "Immagine")}: {scene.Still}\n   {T("Motion", "Movimento")}: {scene.Motion}";
         }
 
