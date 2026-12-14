@@ -12,6 +12,7 @@ import com.parux.android.core.network.ChatModelRoutingClient
 import com.parux.android.core.network.ChatRoutingPreference
 import com.parux.android.core.network.ChatStreamClient
 import com.parux.android.core.network.ChatStreamEvent
+import com.parux.android.core.network.ChatStreamNotEnqueuedException
 import com.parux.android.core.network.ConversationUpsertRequest
 import com.parux.android.core.network.ManagedChatModelInfo
 import com.parux.android.core.network.MediaJobModelOption
@@ -28,6 +29,7 @@ import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -490,17 +492,12 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     /** Drops the last answer and asks again with the same prompt (and image). */
-    fun regenerateLast(): Boolean {
-        if (_state.value.isStreaming) return false
-        val messages = _state.value.current.messages
-        val lastUser = messages.indexOfLast { it.role == "user" }
-        if (lastUser < 0) return false
-        val prompt = messages[lastUser]
-        val before = _state.value.current
-        _state.value = _state.value.copy(current = before.copy(messages = messages.subList(0, lastUser)))
-        val admitted = sendMessage(prompt.content, prompt.imageAttachment)
-        if (!admitted) _state.value = _state.value.copy(current = before)
-        return admitted
+    internal fun regenerateLast(scope: ChatRegenerateScope): Boolean {
+        val state = _state.value
+        val client = currentPairedRoutingClient() ?: return false
+        val prompt = scope.currentPrompt(state, client) ?: return false
+        return enqueueChatTurn(prompt.content, prompt.imageAttachment, null,
+            expectedChatId = state.current.id, expectedIncognito = state.incognito, regeneration = scope)
     }
 
     fun refreshSkills() {
@@ -652,6 +649,15 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         oneShotSkillId: String? = null,
         expectedChatId: String? = null,
         expectedIncognito: Boolean? = null,
+    ): Boolean = enqueueChatTurn(text, image, oneShotSkillId, expectedChatId, expectedIncognito)
+
+    private fun enqueueChatTurn(
+        text: String,
+        image: PendingImage?,
+        oneShotSkillId: String?,
+        expectedChatId: String?,
+        expectedIncognito: Boolean?,
+        regeneration: ChatRegenerateScope? = null,
     ): Boolean {
         if (text.isBlank() && image == null) return false
         val admitted = _state.value
@@ -664,6 +670,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             return false
         }
         val client = container.client.value
+        if (regeneration != null && regeneration.currentPrompt(admitted, currentPairedRoutingClient()) == null) return false
         if (client == null || client.deviceToken != conversationDeviceToken) {
             _state.value = _state.value.copy(errorMessage = container.appContext.getString(R.string.chatvm_not_connected))
             return false
@@ -673,7 +680,11 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         chatJob = viewModelScope.launch {
             val current = _state.value
             if (current.current.id != admitted.current.id || current.incognito != admitted.incognito) return@launch
-            runChatTurn(text, image, oneShotSkillId, expectedClient = if (admitted.incognito) client else null)
+            if (regeneration != null && regeneration.currentPrompt(current, currentPairedRoutingClient()) == null)
+                return@launch
+            runChatTurn(text, image, oneShotSkillId,
+                expectedClient = if (admitted.incognito || regeneration != null) client else null,
+                regeneration = regeneration)
         }
         return true
     }
@@ -774,6 +785,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         oneShotSkillId: String? = null,
         additionalSystemPrompt: String? = null,
         expectedClient: PaRuXHttpClient.AuthenticatedClient? = null,
+        regeneration: ChatRegenerateScope? = null,
     ): String? {
         if (text.isBlank() && image == null) return null
         val client = container.client.value ?: return null
@@ -785,8 +797,11 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         }
 
         val route = if (image != null) RouteKind.Vision else RouterService.classify(text)
-        val previous = _state.value.current
-        val incognito = _state.value.incognito
+        val before = _state.value
+        if (regeneration != null && regeneration.currentPrompt(before, currentPairedRoutingClient()) == null) return null
+        val previous = if (regeneration == null) before.current
+            else before.current.copy(messages = before.current.messages.dropLast(2))
+        val incognito = before.incognito
         if (incognito && image != null) return null
         val userMessage = UiMessage(role = "user", content = text, route = RouterService.label(route), imageAttachment = image)
         val assistantMessage = UiMessage(role = "assistant", content = "", isStreaming = true)
@@ -827,11 +842,35 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 userMessage.id, assistantMessage.id, partial.ifEmpty { notice }, notice.takeIf { showError })
         }
 
+        var enqueueAdmitted = false
+
+        fun canEnqueueRegeneration(): Boolean {
+            val current = _state.value
+            return regeneration?.routeIsCurrent(current.incognito, currentPairedRoutingClient()) == true &&
+                container.client.value === client &&
+                current.hasExactPendingTextTurn(conversation.id, incognito, userMessage.id, assistantMessage.id)
+        }
+
+        fun restoreUnsentRegeneration(): Boolean {
+            if (regeneration == null || enqueueAdmitted || settled) return false
+            settled = true
+            val current = _state.value
+            if (stillOwnsVisibleTurn() && current.hasExactPendingTextTurn(
+                    conversation.id, incognito, userMessage.id, assistantMessage.id)) {
+                _state.compareAndSet(current, current.copy(current = before.current, isStreaming = false))
+            }
+            return true
+        }
+
+        fun retireUnsentRegeneration(): Boolean =
+            regeneration != null && !canEnqueueRegeneration() && restoreUnsentRegeneration()
+
         try {
             if (incognito) {
                 val supportsPrivateChat = try { client.api.health().incognitoChat }
                 catch (e: CancellationException) { throw e }
                 catch (_: Exception) { false }
+                if (retireUnsentRegeneration()) return null
                 if (!supportsPrivateChat) {
                     keepUnconfirmedTurn(container.appContext.getString(R.string.chat_incognito_upgrade_core))
                     return null
@@ -841,6 +880,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 val pack = try { client.api.getProjectKnowledge(selectedProjectId) }
                 catch (e: CancellationException) { throw e }
                 catch (e: Exception) {
+                    if (retireUnsentRegeneration()) return null
                     val message = container.appContext.getString(R.string.chatvm_project_ctx) + friendlyError(e)
                     keepUnconfirmedTurn(message)
                     return null
@@ -853,17 +893,30 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             }
 
             // Project preflight suspends. Do not dispatch on a route or turn that changed meanwhile.
+            if (retireUnsentRegeneration()) return null
             if (container.client.value !== client || !_state.value.hasExactPendingTextTurn(
                     conversation.id, incognito, userMessage.id, assistantMessage.id)) {
                 keepUnconfirmedTurn(container.appContext.getString(R.string.chatvm_stream_interrupted))
                 return null
             }
-            sc.stream(
-                ChatCompletionRequest(model = "local-default", messages = wireMessages, stream = true, skillId = forcedSkillId),
-                conversationId = conversation.id,
-                projectId = selectedProjectId,
-                incognito = incognito,
-            ).collect { event ->
+            val request = ChatCompletionRequest(
+                model = "local-default", messages = wireMessages, stream = true, skillId = forcedSkillId)
+            val events = if (regeneration == null) sc.stream(request, conversation.id, selectedProjectId, incognito)
+            else {
+                val turnContext = currentCoroutineContext()
+                sc.streamReviewed(request, conversation.id, selectedProjectId, incognito) { enqueue ->
+                    container.enqueueForCurrentClient(client) {
+                        if (!canEnqueueRegeneration()) false
+                        else {
+                            turnContext.ensureActive()
+                            // From the enqueue handoff onward a failure is not proof of no send.
+                            enqueue { enqueueAdmitted = true }
+                            true
+                        }
+                    }
+                }
+            }
+            events.collect { event ->
                 if (settled || !stillOwnsVisibleTurn() || !_state.value.hasExactPendingTextTurn(
                         conversation.id, incognito, userMessage.id, assistantMessage.id)) return@collect
                 when (event) {
@@ -931,15 +984,19 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 }
             }
             return confirmedAnswer
+        } catch (_: ChatStreamNotEnqueuedException) {
+            restoreUnsentRegeneration()
+            return null
         } catch (e: CancellationException) {
-            keepUnconfirmedTurn(container.appContext.getString(R.string.chat_media_status_cancelled), showError = false)
+            if (!restoreUnsentRegeneration())
+                keepUnconfirmedTurn(container.appContext.getString(R.string.chat_media_status_cancelled), showError = false)
             throw e
         } catch (e: Exception) {
-            keepUnconfirmedTurn(friendlyError(e))
+            if (!retireUnsentRegeneration()) keepUnconfirmedTurn(friendlyError(e))
             return null
         } finally {
             if (streamClient === sc) streamClient = null
-            if (!settled) keepUnconfirmedTurn(container.appContext.getString(R.string.chatvm_stream_interrupted))
+            if (!settled && !retireUnsentRegeneration()) keepUnconfirmedTurn(container.appContext.getString(R.string.chatvm_stream_interrupted))
         }
     }
 

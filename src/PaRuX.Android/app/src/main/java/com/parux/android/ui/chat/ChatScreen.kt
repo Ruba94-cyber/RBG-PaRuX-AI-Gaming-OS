@@ -55,6 +55,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.key
@@ -79,6 +80,8 @@ import com.parux.android.ui.jobs.CreateJobDialog
 fun ChatScreen(viewModel: ChatViewModel) {
     val state by viewModel.state.collectAsState()
     val localCore by viewModel.localCoreConnection.collectAsState()
+    val regenerateVisit = remember(viewModel) { ChatRegenerateVisit() }
+    DisposableEffect(regenerateVisit) { onDispose(regenerateVisit::retire) }
     val currentCoreStatus = localCore != null && state.coreStatusClient?.get() === localCore
     var showHistory by remember(localCore, state.incognito) { mutableStateOf(false) }
     // A private draft is kept in memory only, separately from saved composer state.
@@ -231,9 +234,9 @@ fun ChatScreen(viewModel: ChatViewModel) {
                 EmptyState(Modifier.weight(1f), !state.incognito && state.selectedProjectId != null)
             } else {
                 LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = listState, contentPadding = PaddingValues(12.dp)) {
-                    val lastAnswerId = state.current.messages.lastOrNull { it.role == "assistant" }?.id
                     items(state.current.messages, key = { it.id }) { message ->
                         val copyScope = ChatReplyCopyScope.capture(state, localCore, message)
+                        val regenerate = ChatRegenerateScope.capture(state, localCore, message, regenerateVisit)
                         MessageBubble(
                             message,
                             onCopy = copyScope?.let { scope ->
@@ -241,8 +244,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                     viewModel.state.value, viewModel.localCoreConnection.value, write
                                 ) }
                             },
-                            canRegenerate = message.id == lastAnswerId && !state.isStreaming,
-                            onRegenerate = { viewModel.regenerateLast() }
+                            onRegenerate = regenerate?.let { scope -> { viewModel.regenerateLast(scope); Unit } }
                         )
                     }
                 }
@@ -578,8 +580,7 @@ private fun EmptyState(modifier: Modifier = Modifier, projectScoped: Boolean = f
 private fun MessageBubble(
     message: UiMessage,
     onCopy: (((String) -> Unit) -> Boolean)?,
-    canRegenerate: Boolean = false,
-    onRegenerate: () -> Unit = {},
+    onRegenerate: (() -> Unit)? = null,
 ) {
     val isUser = message.role == "user"
     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start) {
@@ -621,7 +622,7 @@ private fun MessageBubble(
                         }) { Text(stringResource(if (copied) R.string.chat_copied else R.string.common_copy),
                             style = MaterialTheme.typography.labelSmall) }
                     }
-                    if (canRegenerate) TextButton(onClick = onRegenerate) {
+                    if (onRegenerate != null) TextButton(onClick = onRegenerate) {
                         Text(stringResource(R.string.chat_regenerate), style = MaterialTheme.typography.labelSmall)
                     }
                 }

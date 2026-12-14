@@ -2,6 +2,8 @@ package com.parux.android.core.network
 
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.channels.trySendBlocking
 import kotlinx.coroutines.flow.Flow
@@ -17,10 +19,14 @@ import kotlinx.serialization.json.contentOrNull
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+
+/** The reviewed request was refused before any call could be enqueued. */
+internal class ChatStreamNotEnqueuedException : Exception()
+
+internal typealias ReviewedChatEnqueue = (onHandoff: () -> Unit) -> Unit
 
 /** A content delta, or a terminal/control-plane event. */
 sealed interface ChatStreamEvent {
@@ -65,7 +71,7 @@ sealed interface ChatStreamEvent {
  * cache scope as Windows without changing the saved-chat wire contract. Incognito never
  * uses that route or sends a saved conversation, Project, or skill identity.
  */
-class ChatStreamClient(private val okHttp: OkHttpClient, private val endpoint: String) {
+class ChatStreamClient(private val okHttp: Call.Factory, private val endpoint: String) {
 
     companion object {
         private const val PROJECT_SCOPE_PARAMETER = "__parux_project_scope"
@@ -110,12 +116,27 @@ class ChatStreamClient(private val okHttp: OkHttpClient, private val endpoint: S
         conversationId: String? = null,
         projectId: String? = null,
         incognito: Boolean = false,
-    ): Flow<ChatStreamEvent> = callbackFlow {
-        val httpRequest = buildRequest(request, conversationId, projectId, incognito)
-        val call = okHttp.newCall(httpRequest)
-        activeCall = call
+    ): Flow<ChatStreamEvent> = streamCall(request, conversationId, projectId, incognito, null)
 
-        call.enqueue(object : Callback {
+    internal fun streamReviewed(
+        request: ChatCompletionRequest,
+        conversationId: String?,
+        projectId: String?,
+        incognito: Boolean,
+        enqueueIfCurrent: (ReviewedChatEnqueue) -> Boolean,
+    ): Flow<ChatStreamEvent> = streamCall(request, conversationId, projectId, incognito, enqueueIfCurrent)
+
+    private fun streamCall(
+        request: ChatCompletionRequest,
+        conversationId: String?,
+        projectId: String?,
+        incognito: Boolean,
+        enqueueIfCurrent: ((ReviewedChatEnqueue) -> Boolean)?,
+    ): Flow<ChatStreamEvent> = callbackFlow {
+        fun createCall() = okHttp.newCall(buildRequest(request, conversationId, projectId, incognito))
+        val call = if (enqueueIfCurrent == null) createCall() else withContext(Dispatchers.IO) { createCall() }
+
+        val callback = object : Callback {
             override fun onFailure(call: Call, e: IOException) {
                 if (call.isCanceled()) { close(); return }
                 trySendBlocking(ChatStreamEvent.Interrupted)
@@ -173,10 +194,23 @@ class ChatStreamClient(private val okHttp: OkHttpClient, private val endpoint: S
                     }
                 }
             }
-        })
+        }
 
+        // Reviewed work returns to the collecting UI dispatcher after request construction.
+        // The synchronous handoff keeps the paired credential and exact current UI admission together.
+        fun enqueue(onHandoff: () -> Unit) {
+            if (enqueueIfCurrent != null) coroutineContext.ensureActive()
+            onHandoff()
+            activeCall = call
+            call.enqueue(callback)
+        }
+        if (enqueueIfCurrent == null) enqueue {}
+        else if (!enqueueIfCurrent(::enqueue)) {
+            close(ChatStreamNotEnqueuedException())
+            return@callbackFlow
+        }
         awaitClose { call.cancel() }
-    }.flowOn(Dispatchers.IO)
+    }.let { flow -> if (enqueueIfCurrent == null) flow.flowOn(Dispatchers.IO) else flow }
 
     fun cancel() {
         activeCall?.cancel()

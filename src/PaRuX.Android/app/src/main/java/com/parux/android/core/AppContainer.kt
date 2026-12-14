@@ -78,6 +78,14 @@ class AppContainer(context: Context) {
         try { clientOwner.isCurrent(candidate) }
         catch (_: RuntimeException) { false }
 
+    /** Serialize only the nonblocking enqueue handoff with credential changes and publication. */
+    internal fun enqueueForCurrentClient(
+        candidate: PaRuXHttpClient.AuthenticatedClient,
+        enqueue: () -> Boolean,
+    ): Boolean = synchronized(DeviceCredentialStore.accessMonitor) {
+        ownsCurrentClient(candidate) && enqueue()
+    }
+
     fun refreshClient() {
         clientOwner.rebuild()
         probeRoute()
