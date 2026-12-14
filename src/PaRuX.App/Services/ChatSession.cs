@@ -3147,6 +3147,19 @@ namespace PaRuX.Services
                     AppSettings settings = SettingsStore.Current.Data;
                     string videoSourceBase64 = chainedVideoSourceBase64 ?? string.Empty;
                     bool characterVideo = reply.CharacterReferenceAction == ChatCharacterReferencePolicy.VideoRender;
+                    bool explicitVideoImage = !characterVideo && chainedVideoSourceBase64 is null
+                        && ChatMediaRetryPlanner.HasExplicitVideoImage(request);
+                    var videoStartImage = explicitVideoImage ? ChatMediaRetryPlanner.SelectExplicitVideoImage(request) : null;
+                    void RequireExplicitVideoScope()
+                    {
+                        cts.Token.ThrowIfCancellationRequested();
+                        if (!ReferenceEquals(turnConversation, Conversation))
+                            throw new OperationCanceledException(cts.Token);
+                        if (!ReferenceEquals(request, turnConversation.Messages.LastOrDefault(m => m.Role == "user"))
+                            || videoStartImage is null || videoStartImage != ChatMediaRetryPlanner.SelectExplicitVideoImage(request))
+                            throw new LocalAiException(T("Choose one readable start image. No video was started from a different image.",
+                                "Scegli una sola immagine iniziale leggibile. Nessun video è stato avviato da un’altra immagine."));
+                    }
                     RequireCurrentPinnedVideo();
                     if (characterVideo)
                     {
@@ -3180,14 +3193,21 @@ namespace PaRuX.Services
                             throw new LocalAiException(T("The selected scene image changed while it was checked. The video was not started.",
                                 "L’immagine scelta per la scena è cambiata durante la verifica. Il video non è stato avviato."));
                     }
-                    else
+                    else if (explicitVideoImage)
                     {
-                        ChatAttachment? videoSource = chainedVideoSourceBase64 != null ? null
-                            : request.Attachments?.FirstOrDefault(a =>
-                                a.MediaType != null && a.MediaType.StartsWith("image/", StringComparison.OrdinalIgnoreCase)
-                                && !string.IsNullOrWhiteSpace(a.LocalPath) && File.Exists(a.LocalPath));
-                        if (videoSource != null)
-                            videoSourceBase64 = Convert.ToBase64String(await File.ReadAllBytesAsync(videoSource.LocalPath, cts.Token).ConfigureAwait(false));
+                        RequireExplicitVideoScope();
+                        try
+                        {
+                            videoSourceBase64 = await ChatMediaRetryPlanner.ReadExplicitVideoImageAsync(videoStartImage!, cts.Token)
+                                .ConfigureAwait(false);
+                        }
+                        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
+                            or ArgumentException or NotSupportedException)
+                        {
+                            throw new LocalAiException(T("The selected start image cannot be read. The video was not started.",
+                                "L’immagine iniziale selezionata non è leggibile. Il video non è stato avviato."));
+                        }
+                        RequireExplicitVideoScope();
                     }
                     Status = T("Generating your video locally…", "Generazione del video in corso localmente…");
                     RaiseState();
@@ -3213,7 +3233,8 @@ namespace PaRuX.Services
                             Width = settings.GeneratedVideoWidth, Height = settings.GeneratedVideoHeight,
                             DurationSeconds = settings.GeneratedVideoDurationSeconds,
                             Fps = settings.GeneratedVideoFps, Steps = settings.GeneratedVideoSteps, Seed = -1
-                        }, mediaProgress, cts.Token, pinsVideo ? RequireCurrentPinnedVideo : null).ConfigureAwait(false);
+                        }, mediaProgress, cts.Token,
+                        pinsVideo ? RequireCurrentPinnedVideo : explicitVideoImage ? RequireExplicitVideoScope : null).ConfigureAwait(false);
                     RequireCurrentPinnedVideo();
                     if (characterVideo && !ChatCharacterReferencePolicy.IsVideoOutput(video.MediaType))
                         throw new LocalAiException(T("The local engine did not return a video for this scene.",

@@ -265,6 +265,75 @@ public sealed class ChatMediaJobReconcilerTests
     }
 
     [Fact]
+    public void Video_retry_preserves_an_explicit_start_image_requirement_when_missing_or_ambiguous()
+    {
+        var sameName = Path.Combine(Path.GetTempPath(), "selected-start-image.png");
+        var first = new ChatAttachment { LocalPath = sameName };
+        var user = new ChatMessage { Role = "user", Content = "Animate this", Attachments = [first] };
+        var reply = Running("video");
+        ChatMediaJobReconciler.ApplyCancelled(reply);
+        var plan = Assert.IsType<ChatMediaRetryPlan>(ChatMediaRetryPlanner.Plan([user, reply], reply));
+        Assert.Same(user, plan.ExplicitVideoRequest);
+        Assert.Same(first, plan.ExplicitVideoStartImage!.Attachment);
+        Assert.False(plan.RequiresRetainedVideoSource);
+        first.LocalPath = "";
+        Assert.True(ChatMediaRetryPlanner.HasExplicitVideoImage(user));
+        Assert.Null(ChatMediaRetryPlanner.SelectExplicitVideoImage(user));
+        user.Attachments.Add(new ChatAttachment { LocalPath = sameName });
+        plan = Assert.IsType<ChatMediaRetryPlan>(ChatMediaRetryPlanner.Plan([user, reply], reply));
+        Assert.Same(user, plan.ExplicitVideoRequest);
+        Assert.Null(plan.ExplicitVideoStartImage);
+        user.Attachments.Clear();
+        plan = Assert.IsType<ChatMediaRetryPlan>(ChatMediaRetryPlanner.Plan([user, reply], reply));
+        Assert.Null(plan.ExplicitVideoRequest);
+    }
+
+    [Fact]
+    public async Task Explicit_video_start_image_reads_only_the_selected_bounded_file()
+    {
+        string path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".png");
+        var bytes = new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 };
+        var attachment = new ChatAttachment { LocalPath = path, SizeBytes = bytes.Length };
+        var request = new ChatMessage { Attachments = [attachment] };
+        var captured = Assert.IsType<ChatVideoStartImage>(ChatMediaRetryPlanner.SelectExplicitVideoImage(request));
+        try
+        {
+            await Assert.ThrowsAsync<FileNotFoundException>(() => ChatMediaRetryPlanner.ReadExplicitVideoImageAsync(captured, default));
+            await File.WriteAllBytesAsync(path, bytes);
+            Assert.Equal(Convert.ToBase64String(bytes), await ChatMediaRetryPlanner.ReadExplicitVideoImageAsync(captured, default));
+            await File.WriteAllBytesAsync(path, bytes[..^1]);
+            await Assert.ThrowsAsync<InvalidDataException>(() => ChatMediaRetryPlanner.ReadExplicitVideoImageAsync(captured, default));
+            attachment.LocalPath += ".new";
+            Assert.NotEqual(captured, ChatMediaRetryPlanner.SelectExplicitVideoImage(request));
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                ChatMediaRetryPlanner.ReadExplicitVideoImageAsync(captured, new CancellationToken(true)));
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public void Live_and_retry_create_revalidate_the_reviewed_explicit_video_source()
+    {
+        string Read(string name)
+        {
+            DirectoryInfo? root = new(AppContext.BaseDirectory);
+            while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+            Assert.NotNull(root);
+            return File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Services", name));
+        }
+
+        string live = Read("ChatSession.cs");
+        Assert.Contains("!characterVideo && chainedVideoSourceBase64 is null", live);
+        Assert.Contains("videoStartImage != ChatMediaRetryPlanner.SelectExplicitVideoImage(request)", live);
+        Assert.Contains("ReadExplicitVideoImageAsync(videoStartImage!", live);
+        Assert.Contains("explicitVideoImage ? RequireExplicitVideoScope : null", live);
+        string retry = Read("ChatSession.MediaRecovery.cs");
+        Assert.Contains("ChatMediaRetryPlanner.FindOriginalRequest(owner.Messages, reply)", retry);
+        Assert.Contains("ReadExplicitVideoImageAsync(plan.ExplicitVideoStartImage!", retry);
+        Assert.Contains("plan.ExplicitVideoRequest is not null ? RequireExplicitRetryScope : null", retry);
+    }
+
+    [Fact]
     public void RunningOrNonMediaRepliesAreNotRetryable()
     {
         var user = new ChatMessage { Role = "user", Content = "x" };

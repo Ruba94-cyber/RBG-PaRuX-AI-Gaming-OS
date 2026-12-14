@@ -442,6 +442,17 @@ namespace PaRuX.Services
                     throw new LocalAiException(T("The selected character reference changed; the video was not adopted.",
                         "Il riferimento del personaggio selezionato è cambiato; il video non è stato adottato."));
             }
+            void RequireExplicitRetryScope()
+            {
+                cts.Token.ThrowIfCancellationRequested();
+                if (!ReferenceEquals(owner, Conversation)) throw new OperationCanceledException(cts.Token);
+                if (plan.ExplicitVideoRequest is not { } explicitRequest ||
+                    !ReferenceEquals(explicitRequest, ChatMediaRetryPlanner.FindOriginalRequest(owner.Messages, reply)) ||
+                    plan.ExplicitVideoStartImage is null ||
+                    plan.ExplicitVideoStartImage != ChatMediaRetryPlanner.SelectExplicitVideoImage(explicitRequest))
+                    throw new LocalAiException(T("The selected start image is no longer unambiguous. The video was not restarted.",
+                        "L’immagine iniziale selezionata non è più univoca. Il video non è stato riavviato."));
+            }
             try
             {
                 RequirePinnedRetryScope();
@@ -482,6 +493,23 @@ namespace PaRuX.Services
                     }
                 }
 
+                if (plan.ExplicitVideoRequest is not null)
+                {
+                    RequireExplicitRetryScope();
+                    try
+                    {
+                        sourceBase64 = await ChatMediaRetryPlanner.ReadExplicitVideoImageAsync(plan.ExplicitVideoStartImage!, cts.Token)
+                            .ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
+                        or ArgumentException or NotSupportedException)
+                    {
+                        throw new LocalAiException(T("The selected start image cannot be read. The video was not restarted.",
+                            "L’immagine iniziale selezionata non è leggibile. Il video non è stato riavviato."));
+                    }
+                    RequireExplicitRetryScope();
+                }
+
                 AppSettings settings = SettingsStore.Current.Data;
                 await PaRuXServerController.Current.EnsureRunningAsync(new Progress<string?>(s => { Status = s; RaiseState(); }), cts.Token).ConfigureAwait(false);
                 Status = null;
@@ -508,8 +536,7 @@ namespace PaRuX.Services
                         if (string.IsNullOrEmpty(sourceBase64))
                             throw new LocalAiException("The original scene image could not be verified.");
                     }
-                    else if (string.IsNullOrEmpty(sourceBase64) && !string.IsNullOrWhiteSpace(plan.SourceImagePath) && File.Exists(plan.SourceImagePath))
-                        sourceBase64 = Convert.ToBase64String(await File.ReadAllBytesAsync(plan.SourceImagePath, cts.Token).ConfigureAwait(false));
+                    else if (plan.ExplicitVideoRequest is not null) RequireExplicitRetryScope();
                     MediaAsset video = await RunTrackedMediaJobAsync(reply, "video", plan.RunImage || ChatMediaJobReconciler.HasFinishedImage(reply),
                         new MediaJobRequest
                         {
@@ -518,7 +545,8 @@ namespace PaRuX.Services
                             Width = settings.GeneratedVideoWidth, Height = settings.GeneratedVideoHeight,
                             DurationSeconds = settings.GeneratedVideoDurationSeconds,
                             Fps = settings.GeneratedVideoFps, Steps = settings.GeneratedVideoSteps, Seed = plan.Seed
-                        }, StatusProgress(reply), cts.Token, pinsVideo ? RequirePinnedRetryScope : null).ConfigureAwait(false);
+                        }, StatusProgress(reply), cts.Token, pinsVideo ? RequirePinnedRetryScope
+                            : plan.ExplicitVideoRequest is not null ? RequireExplicitRetryScope : null).ConfigureAwait(false);
                     RequirePinnedRetryScope();
                     if (character && !ChatCharacterReferencePolicy.IsVideoOutput(video.MediaType))
                         throw new LocalAiException(T("The local engine did not return a video for this scene.",

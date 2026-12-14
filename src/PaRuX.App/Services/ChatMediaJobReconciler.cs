@@ -236,12 +236,17 @@ namespace PaRuX.Services
         public bool RunVideo { get; init; }
         public bool RunEdit { get; init; }
         public bool RequiresRetainedVideoSource { get; init; }
+        internal ChatMessage? ExplicitVideoRequest { get; init; }
+        internal ChatVideoStartImage? ExplicitVideoStartImage { get; init; }
         public string EditType { get; init; } = "edit";
         public string Prompt { get; init; } = string.Empty;
         /// <summary>Existing local image to animate/edit; null means use the image produced in this retry (chain) or none.</summary>
         public string? SourceImagePath { get; init; }
         public long Seed => -1;
     }
+
+    internal sealed record ChatVideoStartImage(ChatAttachment Attachment, string Id, string Path, string MediaType,
+        long SizeBytes);
 
     public static class ChatMediaRetryPlanner
     {
@@ -253,11 +258,7 @@ namespace PaRuX.Services
             bool chainOwed = reply.MediaJobState == ChatMediaJobReconciler.Completed && reply.MediaChainVideoPending
                 && ChatMediaJobReconciler.HasFinishedImage(reply);
             if (!settledBad && !chainOwed) return null;
-            int index = -1;
-            for (int i = 0; i < messages.Count; i++) if (ReferenceEquals(messages[i], reply)) { index = i; break; }
-            if (index < 0) return null;
-            ChatMessage? user = null;
-            for (int i = index - 1; i >= 0; i--) if (messages[i].Role == "user") { user = messages[i]; break; }
+            ChatMessage? user = FindOriginalRequest(messages, reply);
             if (user == null || string.IsNullOrWhiteSpace(user.Content)) return null;
 
             string? userImage = user.Attachments?.FirstOrDefault(a => a.MediaType != null
@@ -273,7 +274,9 @@ namespace PaRuX.Services
                     {
                         RunVideo = true, Prompt = user.Content,
                         RequiresRetainedVideoSource = needsRetainedImage,
-                        SourceImagePath = needsRetainedImage ? UniqueGeneratedImagePath(reply) : userImage
+                        SourceImagePath = needsRetainedImage ? UniqueGeneratedImagePath(reply) : userImage,
+                        ExplicitVideoRequest = needsRetainedImage || !HasExplicitVideoImage(user) ? null : user,
+                        ExplicitVideoStartImage = needsRetainedImage ? null : SelectExplicitVideoImage(user)
                     };
                 case "image":
                     return new ChatMediaRetryPlan
@@ -292,6 +295,47 @@ namespace PaRuX.Services
             }
         }
 
+        internal static ChatMessage? FindOriginalRequest(IReadOnlyList<ChatMessage> messages, ChatMessage reply)
+        {
+            for (int i = 0; i < messages.Count; i++)
+                if (ReferenceEquals(messages[i], reply))
+                {
+                    for (int preceding = i - 1; preceding >= 0; preceding--)
+                        if (messages[preceding].Role == "user") return messages[preceding];
+                    break;
+                }
+            return null;
+        }
+
+        internal static bool HasExplicitVideoImage(ChatMessage request) =>
+            request.Attachments?.Any(IsVideoImageAttachment) == true;
+
+        internal static ChatVideoStartImage? SelectExplicitVideoImage(ChatMessage request)
+        {
+            var images = request.Attachments?.Where(IsVideoImageAttachment).Take(2).ToArray();
+            if (images is not { Length: 1 } || images[0] is not { } image ||
+                string.IsNullOrWhiteSpace(image.Id) || string.IsNullOrWhiteSpace(image.LocalPath)
+                || !Path.IsPathFullyQualified(image.LocalPath)) return null;
+            return new(image, image.Id, image.LocalPath, image.MediaType, image.SizeBytes);
+        }
+
+        private static bool IsVideoImageAttachment(ChatAttachment attachment) =>
+            attachment.MediaType?.StartsWith("image/", StringComparison.OrdinalIgnoreCase) == true;
+
+        internal static async Task<string> ReadExplicitVideoImageAsync(ChatVideoStartImage image, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            string path = Path.GetFullPath(image.Path);
+            if (path.StartsWith(@"\\", StringComparison.Ordinal)
+                || (OperatingSystem.IsWindows() && new DriveInfo(Path.GetPathRoot(path)!).DriveType
+                    is not (DriveType.Fixed or DriveType.Removable or DriveType.Ram)))
+                throw new InvalidDataException("A local start image is required.");
+            for (DirectoryInfo? directory = new(Path.GetDirectoryName(path)!); directory != null; directory = directory.Parent)
+                if (directory.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                    throw new InvalidDataException("The selected start image directory is redirected.");
+            return await ReadVideoSourceFileAsync(path, ct, image.SizeBytes).ConfigureAwait(false);
+        }
+
         private static string? UniqueGeneratedImagePath(ChatMessage reply)
         {
             var savedImages = reply.Attachments.Where(a => a.MediaType != null &&
@@ -305,18 +349,20 @@ namespace PaRuX.Services
         // A chained retry is image-to-video, never an implicit text-to-video retry. Keep
         // the bound equal to the Core recovered image budget and read one owned snapshot.
         internal const int MaximumRetainedVideoSourceBytes = 64 * 1024 * 1024;
-        internal static async Task<string> ReadRetainedVideoSourceAsync(ChatMediaRetryPlan plan, CancellationToken ct)
+        internal static Task<string> ReadRetainedVideoSourceAsync(ChatMediaRetryPlan plan, CancellationToken ct) =>
+            ReadVideoSourceFileAsync(plan.SourceImagePath, ct, expectedSize: 0);
+
+        private static async Task<string> ReadVideoSourceFileAsync(string? path, CancellationToken ct, long expectedSize)
         {
             ct.ThrowIfCancellationRequested();
-            if (string.IsNullOrWhiteSpace(plan.SourceImagePath) || !Path.IsPathFullyQualified(plan.SourceImagePath))
+            if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path))
                 throw new InvalidDataException("The retained image is not available.");
-            var path = plan.SourceImagePath;
             if ((File.GetAttributes(path) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
                 throw new InvalidDataException("The retained image is not an ordinary local file.");
             await using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read,
                 4096, FileOptions.Asynchronous | FileOptions.SequentialScan);
             long size = input.Length;
-            if (size is <= 0 or > MaximumRetainedVideoSourceBytes)
+            if (size is <= 0 or > MaximumRetainedVideoSourceBytes || (expectedSize > 0 && size != expectedSize))
                 throw new InvalidDataException("The retained image is outside the supported size.");
             byte[] data = new byte[(int)size];
             await input.ReadExactlyAsync(data, ct).ConfigureAwait(false);

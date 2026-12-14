@@ -1,3 +1,8 @@
+## 2026-12-14 - Do not substitute Chat video start images
+
+- Standard Chat video generation and retry refuse missing, ambiguous or retired explicit attachments. They read one bounded local file, then recheck the same conversation, request and attachment before submission. No sibling image or implicit text-only fallback. Existing character, generated-chain and genuinely text-only routes keep their rules; historical attachments without a digest do not prove unchanged bytes after restart.
+- Compiled media router, retry planner and reconciler with local byte and policy fixtures: 22 passed. The exact source baseline ran its 19 ordinary cases and failed the new wiring observation; two new typed file tests require the candidate helper. All three changed production sources passed syntax checks. No WinUI, live Core or model rendering was exercised.
+
 ## 2026-12-14 - Explain missing assets in the streaming voice preview
 
 - Settings now offers the same local setup and alternate-voice guidance for an exact streaming missing-assets terminal as for the buffered preview. Other failures remain generic and Stop/Gaming still win. No new request, dependency probe or asset download is performed.
