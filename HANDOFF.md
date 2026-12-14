@@ -1,3 +1,9 @@
+## 2026-12-14 - Keep candidate timing evidence bound through ledger publication
+
+- Candidate timing publication keeps one verified file-read lease through the ledger write. It rechecks exact provenance, cancellation and applicable Gaming pause before replacing the ledger; an interrupted writer does not change retained evidence. The redundant pre-commit hash is removed. No ranking, promotion, runtime or quality policy changes.
+- Compiled actual evidence and ledger write bodies with temporary files and gated writers: five passed versus one before the change. Real model benchmarking, Gaming transition and TestHost remain NOT RUN.
+- Separate Linux .NET compile at exact `e9f89c4` succeeded with zero errors and 512 warnings. A direct sequential runner executed 110 compiled model-update, discovery, runtime-policy and Playnite reader/review cases, with zero failures or skips. This was not VSTest, a real Hub connection, or native Windows acceptance.
+
 ## 2026-12-14 - Keep controller trigger range calibration independent
 
 - Learning the second trigger no longer overrides the first trigger range. The wizard, raw editor, mapping clone and saved profile preserve distinct calibration. A manually selected different axis uses the prior shared default instead of inheriting stale calibration; legacy profiles and digital trigger behavior remain compatible.

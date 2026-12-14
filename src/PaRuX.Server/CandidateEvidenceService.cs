@@ -1344,12 +1344,30 @@ internal sealed partial class CandidateEvidenceService
         ArgumentNullException.ThrowIfNull(evidence);
         evidence.RecordedUtc = _utcNow();
         CandidateEvidenceStore.Validate(evidence);
-        if (!await IsStillCurrentAsync(evidence.Identity, cancellationToken).ConfigureAwait(false)) return false;
+        using CandidateEvidenceIdentityReadLease? measured = await TryCaptureSnapshotReadLeaseAsync(
+            evidence.Identity.CandidateKey, evidence.Identity.ManagedFileName, cancellationToken).ConfigureAwait(false);
+        if (measured is null || !SameIdentity(evidence.Identity, measured.Identity)) return false;
         cancellationToken.ThrowIfCancellationRequested();
         if (abortBeforeCommit?.Invoke() == true) return false;
-        cancellationToken.ThrowIfCancellationRequested();
-        _ledger.AddPerformance(evidence);
-        return true;
+
+        // Follow the existing comparison order: checked file lease, metadata
+        // gate, ledger gate. No hashing or awaited operation under either gate.
+        lock (CandidateEvidenceMetadataGate.SyncRoot)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return _ledger.TryAddPerformance(evidence, () =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!IsManagedFilePathCurrent(measured.Identity.ManagedFileName, measured.Identity.SizeBytes)
+                    || !IsProvenanceSnapshotCurrent(measured.Identity))
+                    return false;
+                // Production STOP observation only checks the Gaming marker; it
+                // need not acquire a runtime/process lock in this write boundary.
+                if (abortBeforeCommit?.Invoke() == true) return false;
+                cancellationToken.ThrowIfCancellationRequested();
+                return true;
+            });
+        }
     }
 
     /// <summary>No state transition is made. Only this job's exact committed pair may permit further review.</summary>

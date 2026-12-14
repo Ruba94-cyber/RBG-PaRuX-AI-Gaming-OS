@@ -204,6 +204,98 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
         Assert.Empty(_store.Load().Performance);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Waiting_performance_writer_cannot_publish_after_gaming_or_cancellation(bool cancel)
+    {
+        CandidateEvidenceIdentity identity = (await Snapshot())!;
+        Assert.True(await _service.TryCommitPerformanceAsync(Performance(identity), CancellationToken.None));
+        byte[] retained = await File.ReadAllBytesAsync(Path.Combine(_state, CandidateEvidenceStore.FileName));
+        using var ledgerHeld = new ManualResetEventSlim();
+        using var releaseLedger = new ManualResetEventSlim();
+        using var writerReachedLedger = new ManualResetEventSlim();
+        using var stopped = new CancellationTokenSource();
+        int paused = 0;
+        Thread? writerThread = null;
+        Task holder = Task.Run(() => CandidateEvidenceStore.WithGate(() =>
+        {
+            ledgerHeld.Set();
+            Assert.True(releaseLedger.Wait(TimeSpan.FromSeconds(10)));
+            return true;
+        }));
+        Task<bool>? writer = null;
+        try
+        {
+            Assert.True(ledgerHeld.Wait(TimeSpan.FromSeconds(5)));
+            writer = Task.Run(() => _service.TryCommitPerformanceAsync(Performance(identity), stopped.Token, () =>
+            {
+                bool gaming = Volatile.Read(ref paused) == 1;
+                writerThread = Thread.CurrentThread;
+                writerReachedLedger.Set();
+                return gaming;
+            }));
+            Assert.True(writerReachedLedger.Wait(TimeSpan.FromSeconds(5)));
+            Assert.True(SpinWait.SpinUntil(() => writerThread is { } thread
+                && thread.ThreadState.HasFlag(ThreadState.WaitSleepJoin), TimeSpan.FromSeconds(5)));
+            if (cancel) stopped.Cancel();
+            else Volatile.Write(ref paused, 1);
+        }
+        finally
+        {
+            releaseLedger.Set();
+            await holder;
+        }
+
+        Assert.NotNull(writer);
+        if (cancel) await Assert.ThrowsAnyAsync<OperationCanceledException>(() => writer!);
+        else Assert.False(await writer!);
+        Assert.Equal(retained, await File.ReadAllBytesAsync(Path.Combine(_state, CandidateEvidenceStore.FileName)));
+        Assert.Empty(Directory.GetFiles(_state, CandidateEvidenceStore.FileName + ".*.tmp"));
+    }
+
+    [Fact]
+    public async Task Performance_publication_retires_changed_provenance_after_initial_bytes_verification()
+    {
+        CandidateEvidenceIdentity identity = (await Snapshot())!;
+        int observations = 0;
+        bool saved = await _service.TryCommitPerformanceAsync(Performance(identity), CancellationToken.None, () =>
+        {
+            if (++observations == 1)
+            {
+                _candidate.Disposition = "ignored";
+                _candidate.IgnoredUtc = Now;
+                _catalog.Save(new ModelDiscoveryCatalog { Candidates = new() { _candidate } });
+            }
+            return false;
+        });
+        Assert.False(saved);
+        Assert.Empty(_store.Load().Performance);
+    }
+
+    [Fact]
+    public async Task Performance_writer_holds_the_checked_read_lease_through_publication()
+    {
+        CandidateEvidenceIdentity identity = (await Snapshot())!;
+        int observations = 0;
+        var path = Path.Combine(_models, identity.ManagedFileName);
+        bool saved = await _service.TryCommitPerformanceAsync(Performance(identity), CancellationToken.None, () =>
+        {
+            if (++observations > 1)
+            {
+                Assert.ThrowsAny<IOException>(() =>
+                {
+                    using var competing = new FileStream(path, FileMode.Open, FileAccess.Write, FileShare.None);
+                });
+            }
+            return false;
+        });
+        Assert.True(saved);
+        Assert.True(observations > 1);
+        Assert.Single(_store.Load().Performance);
+        using var nowWritable = new FileStream(path, FileMode.Open, FileAccess.Write, FileShare.None);
+    }
+
     [Fact]
     public async Task LegacyPerformanceRemainsReadableButCannotQualify()
     {

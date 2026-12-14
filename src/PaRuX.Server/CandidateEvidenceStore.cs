@@ -57,7 +57,9 @@ internal sealed class CandidateEvidenceStore
         }
     }
 
-    internal void AddPerformance(CandidatePerformanceEvidence evidence)
+    internal void AddPerformance(CandidatePerformanceEvidence evidence) => TryAddPerformance(evidence, null);
+
+    internal bool TryAddPerformance(CandidatePerformanceEvidence evidence, Func<bool>? publish)
     {
         Validate(evidence);
         lock (Gate)
@@ -66,7 +68,7 @@ internal sealed class CandidateEvidenceStore
             ledger.Performance.Insert(0, evidence);
             ledger.Performance = ledger.Performance.OrderByDescending(item => item.RecordedUtc)
                 .Take(MaximumRecordsPerKind).ToList();
-            SaveCore(ledger);
+            return SaveCore(ledger, publish);
         }
     }
 
@@ -95,7 +97,7 @@ internal sealed class CandidateEvidenceStore
         }
     }
 
-    private void SaveCore(CandidateEvidenceLedger ledger)
+    private bool SaveCore(CandidateEvidenceLedger ledger, Func<bool>? publish = null)
     {
         Validate(ledger);
         string json = JsonSerializer.Serialize(ledger, JsonOptions);
@@ -107,7 +109,9 @@ internal sealed class CandidateEvidenceStore
         try
         {
             File.WriteAllText(temporary, json);
+            if (publish?.Invoke() == false) return false;
             File.Move(temporary, _path, overwrite: true);
+            return true;
         }
         finally
         {

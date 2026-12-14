@@ -311,10 +311,6 @@ internal sealed class CandidateTextPerformanceRunner : IProfiledCandidateTextPer
         CancellationToken commitToken = record.Completed ? positiveCts.Token : timeoutCts.Token;
         try
         {
-            CandidateEvidenceIdentity? current = await _evidence.TryCaptureSnapshotAsync(record.Identity.CandidateKey,
-                record.Identity.ManagedFileName, commitToken).ConfigureAwait(false);
-            if (current is null || current.LocalSha256 != record.Identity.LocalSha256)
-                return new(status, false, record);
             if (record.Completed && (runToken.IsCancellationRequested || _gamingActive()))
             {
                 record.ExecutionStatus = "Cancelled"; record.Completed = false; record.Cancelled = true;
