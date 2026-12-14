@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using PaRuX.Contracts;
 
@@ -85,6 +86,11 @@ internal static class RoleAuditReviewText
 internal static class ActivityLogReviewWindow
 {
     internal const int Limit = 100;
+
+    internal static string FormatRecentTimestamp(DateTime timestamp, CultureInfo culture, bool italian) =>
+        timestamp.Kind == DateTimeKind.Utc && timestamp != default
+            ? timestamp.ToLocalTime().ToString("g", culture)
+            : italian ? "Ora non disponibile" : "Time unavailable";
 
     // Validate the declared recent response window before crediting its
     // checkpoint, role interpretation, totals or continuation in this view.

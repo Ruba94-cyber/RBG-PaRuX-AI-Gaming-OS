@@ -1,3 +1,8 @@
+## 2026-12-14 — Honest recent Corporate audit times
+
+- Recent owner audit rows show an explicit localized unavailable label for unset or non-UTC timestamps. Actual UTC observations still display in the local time zone, and access, audit history, chain verification, and permissions do not change.
+- Linux: 28/28 synthetic DTO/presenter/source cases and 5/5 exact view-expression checks versus 1/5 on the baseline. Real Corporate logs, native Windows settings, and ACL validation: NOT RUN.
+
 ## 2026-12-14 — Ephemeral comparison of one saved comic panel
 
 - Desktop normal Chat can compare the exact previous and current caption or image description for one saved panel, including an unpinned comic. It refuses stale, moved or ambiguous panels. An ephemeral local review adds no transcript row and makes no model request. In incognito or with incompatible attachments or a one-time skill, it leaves the original draft and attachments untouched.

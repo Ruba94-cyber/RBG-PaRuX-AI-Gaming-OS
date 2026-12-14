@@ -580,7 +580,7 @@ namespace PaRuX.Views
             _auditList!.Children.Clear();
             if (entries.Count == 0) _auditList.Children.Add(Line(T("Nothing recorded yet.", "Ancora nulla registrato."), 0.7));
             foreach (AuditEntry entry in entries)
-                _auditList.Children.Add(Line(entry.TimestampUtc.ToLocalTime().ToString("g", CultureInfo.CurrentCulture)
+                _auditList.Children.Add(Line(ActivityLogReviewWindow.FormatRecentTimestamp(entry.TimestampUtc, CultureInfo.CurrentCulture, UiText.IsItalian)
                     + " · " + entry.Action + (string.IsNullOrWhiteSpace(entry.Subject) ? "" : " · " + entry.Subject)
                     + (RoleAuditReviewText.Format(entry, checkpointMatched, UiText.IsItalian) is { } role
                         ? " · " + role : string.Empty), 0.9));
