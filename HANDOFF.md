@@ -1,3 +1,8 @@
+## 2026-12-14 - Isolate KV calibration to the exact winning configuration
+
+- BIC-04: evaluate the full-precision and quantized KV candidates copied from the exact selected topology and serving concurrency. An unrelated or earlier failure no longer overrides a successful equivalent full-precision measurement. A GPU memory estimate remains separate from a failed launch. Mixed K/V results are assessed at the stricter quality floor.
+- Actual compiled policy, copied production orchestration block and runtime contract fixtures: 25 passed, including six isolated race cases versus two of six on the exact baseline. No live inference, GPU timing, network, TestHost or native Windows was exercised.
+
 ## 2026-12-14 - Retire late RAG evaluation evidence after cancellation
 
 - BIC-08: cancellation after a provider returns its final answer prevents metrics publication. Embedding and reranking comparisons pass the same cancellation through unpublished local staging and selection checkpoints; an open SQLite transaction rolls back and the exact prior selection is kept. Already committed publication is not rolled back.

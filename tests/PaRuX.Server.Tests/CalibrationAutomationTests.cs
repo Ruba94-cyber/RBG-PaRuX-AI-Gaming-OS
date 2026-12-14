@@ -129,6 +129,45 @@ public sealed class CalibrationAutomationTests : IDisposable
     }
 
     [Fact]
+    public void An_earlier_full_precision_failure_does_not_override_measured_full_precision()
+    {
+        var f16 = Kv("f16", 50);
+        var sameSpeed = Kv("q8_0", 50);
+        var choice = KvCachePolicy.Choose([f16, sameSpeed], f16, "chat", false, fullPrecisionFailed: true);
+        Assert.Same(f16, choice.Winner);
+        Assert.DoesNotContain("does not fit", choice.Reason, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("f16", "f16", "failed", false, true)]
+    [InlineData("F16", "f16", "failed", false, true)]
+    [InlineData("f16", "q8_0", "failed", false, false)]
+    [InlineData("f16", "", "failed", false, false)]
+    [InlineData("f16", "f16", "queued", false, false)]
+    [InlineData("f16", "f16", "failed", true, false)]
+    public void Only_an_observed_failed_full_precision_pair_without_success_changes_the_fallback(
+        string key, string value, string status, bool addSuccess, bool expected)
+    {
+        var row = Kv(key, 0);
+        row.Status = status;
+        row.Profile.CacheTypeV = value;
+        var rows = new List<RuntimeOptimizationServerResult> { row };
+        if (addSuccess) rows.Add(Kv("f16", 50));
+        Assert.Equal(expected, KvCachePolicy.FullPrecisionAttemptFailed(rows));
+    }
+
+    [Fact]
+    public void A_lossy_value_cache_cannot_bypass_the_stricter_quality_floor()
+    {
+        var f16 = Kv("f16", 50);
+        var mixed = Kv("q8_0", 75, sample: "the quick brown fox jumps over the lazy cat", digest: "d1");
+        mixed.Profile.CacheTypeV = "q4_0";
+        var choice = KvCachePolicy.Choose([f16, mixed], f16, "chat", false, false);
+        Assert.Same(f16, choice.Winner);
+        Assert.Contains("q8_0/q4_0 KV rejected", choice.Reason);
+    }
+
+    [Fact]
     public void Kv_candidates_are_f16_q8_and_q4_without_the_baseline_precision()
     {
         var baseline = new LlamaPerformanceProfileDto { Id = "b", CacheTypeK = "q8_0", CacheTypeV = "q8_0" };

@@ -223,25 +223,17 @@ public sealed class RuntimeOptimizationService
                 concurrencyRace, topologyWinner, entry.Status.PerformanceMode);
 
             Set(entry, "running", "Racing KV cache precision on the winning topology/concurrency…");
+            // The baseline and these copies differ only in K/V precision. Historical
+            // rows from a different topology or serving concurrency cannot prove failure here.
+            var kvRace = new List<RuntimeOptimizationServerResult> { concurrencyWinner };
             foreach (LlamaPerformanceProfileDto kv in BuildKvCandidates(concurrencyWinner.Profile, entry.Status.Workload))
             {
                 RuntimeOptimizationServerResult measured = await MeasureAsync(entry, kv, entry.Request.SustainedValidation).ConfigureAwait(false);
                 lock (entry.Gate) entry.Status.ServerCandidates.Add(measured);
+                kvRace.Add(measured);
             }
-
-            List<RuntimeOptimizationServerResult> kvRace;
-            lock (entry.Gate)
-                kvRace = entry.Status.ServerCandidates
-                    .Where(candidate => candidate.Status == "completed"
-                        && candidate.Profile.SpeculativeType == "none"
-                        && candidate.Profile.ParallelSlots == concurrencyWinner.Profile.ParallelSlots
-                        && SameTopology(candidate.Profile, concurrencyWinner.Profile)).ToList();
             Score(kvRace, entry.Status.PerformanceMode);
-            bool fullPrecisionFailed;
-            lock (entry.Gate)
-                fullPrecisionFailed = entry.Status.ServerCandidates.Any(candidate => candidate.Status == "failed"
-                    && string.Equals(candidate.Profile.CacheTypeK, "f16", StringComparison.OrdinalIgnoreCase)
-                    && candidate.Profile.SpeculativeType == "none");
+            bool fullPrecisionFailed = KvCachePolicy.FullPrecisionAttemptFailed(kvRace);
             long vramBytes = largestVramBytes;
             bool needsQuantisedKv = KvCachePolicy.ContextNeedsQuantisedKv(
                 SafeReadGguf(entry.Status.ModelPath),
@@ -722,13 +714,6 @@ public sealed class RuntimeOptimizationService
     /// <summary>Weighted harmonic mean of free-form (60%) and grounded (40%) decode tok/s: equivalent to total time for a mixed workload.</summary>
     internal static double BlendChatDecode(double freeForm, double grounded) =>
         freeForm <= 0 || grounded <= 0 ? 0 : 1.0 / (0.6 / freeForm + 0.4 / grounded);
-
-    private static bool SameTopology(LlamaPerformanceProfileDto left, LlamaPerformanceProfileDto right) =>
-        string.Equals(left.SplitMode, right.SplitMode, StringComparison.OrdinalIgnoreCase)
-        && string.Equals(left.Device, right.Device, StringComparison.OrdinalIgnoreCase)
-        && string.Equals(left.TensorSplit, right.TensorSplit, StringComparison.OrdinalIgnoreCase)
-        && left.MainGpu == right.MainGpu
-        && left.EnableCudaP2P == right.EnableCudaP2P;
 
     private static double Efficiency(RuntimeOptimizationServerResult candidate)
     {

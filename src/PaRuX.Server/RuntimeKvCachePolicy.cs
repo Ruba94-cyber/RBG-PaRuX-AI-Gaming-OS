@@ -40,7 +40,8 @@ internal static class KvQualityGuard
     internal static bool Passes(RuntimeOptimizationServerResult reference, RuntimeOptimizationServerResult candidate)
     {
         if (reference.OutputDigest != null && reference.OutputDigest == candidate.OutputDigest) return true;
-        return PrefixRatio(reference.OutputSample, candidate.OutputSample) >= MinimumPrefixRatio(candidate.Profile.CacheTypeK);
+        return PrefixRatio(reference.OutputSample, candidate.OutputSample) >= Math.Max(
+            MinimumPrefixRatio(candidate.Profile.CacheTypeK), MinimumPrefixRatio(candidate.Profile.CacheTypeV));
     }
 }
 
@@ -91,6 +92,19 @@ internal static class KvCachePolicy
         return modelBytes + kvBytes + overhead > vramBytes;
     }
 
+    private static int Aggressiveness(LlamaPerformanceProfileDto profile) =>
+        Math.Max(Aggressiveness(profile.CacheTypeK), Aggressiveness(profile.CacheTypeV));
+
+    /// <summary>A failure in the isolated race is not evidence that VRAM was its cause.</summary>
+    internal static bool FullPrecisionAttemptFailed(IReadOnlyList<RuntimeOptimizationServerResult> race)
+    {
+        static bool FullPrecision(RuntimeOptimizationServerResult result) =>
+            string.Equals(result.Profile.CacheTypeK, "f16", StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(result.Profile.CacheTypeV, "f16", StringComparison.OrdinalIgnoreCase);
+        return race.Any(r => r.Status == "failed" && FullPrecision(r))
+            && !race.Any(r => r.Status == "completed" && FullPrecision(r));
+    }
+
     internal static KvChoice Choose(
         IReadOnlyList<RuntimeOptimizationServerResult> raced,
         RuntimeOptimizationServerResult baseline,
@@ -106,9 +120,8 @@ internal static class KvCachePolicy
         if (good.Count == 0) return new KvChoice(baseline, "no KV candidate completed; baseline kept");
 
         RuntimeOptimizationServerResult reference = good
-            .OrderBy(c => Aggressiveness(c.Profile.CacheTypeK))
+            .OrderBy(c => Aggressiveness(c.Profile))
             .ThenByDescending(c => c.Score ?? 0).First();
-        bool needsVram = contextNeedsQuantisedKv || fullPrecisionFailed;
         bool longContext = RuntimePerformanceTuner.NormalizeWorkload(workload) == "long-context";
 
         RuntimeOptimizationServerResult best = reference;
@@ -116,21 +129,22 @@ internal static class KvCachePolicy
         string reason = Describe(reference) + " kept: no quantised KV cache was both faster by "
             + ((MinimumSpeedGain - 1) * 100).ToString("0") + "% and within the output-quality tolerance";
         foreach (RuntimeOptimizationServerResult candidate in good
-            .Where(c => Aggressiveness(c.Profile.CacheTypeK) > Aggressiveness(reference.Profile.CacheTypeK))
-            .OrderBy(c => Aggressiveness(c.Profile.CacheTypeK)).ThenByDescending(c => c.DecodeTokensPerSecond ?? 0))
+            .Where(c => Aggressiveness(c.Profile) > Aggressiveness(reference.Profile))
+            .OrderBy(c => Aggressiveness(c.Profile)).ThenByDescending(c => c.DecodeTokensPerSecond ?? 0))
         {
-            int level = Aggressiveness(candidate.Profile.CacheTypeK);
+            int level = Aggressiveness(candidate.Profile);
             if (candidate.ThermalRegressionSuspected && !reference.ThermalRegressionSuspected) continue;
             if (!KvQualityGuard.Passes(reference, candidate)) { reason += $" ({Describe(candidate)} rejected: output diverges beyond tolerance)"; continue; }
             if ((candidate.TimeToFirstTokenMilliseconds ?? double.MaxValue) > (reference.TimeToFirstTokenMilliseconds ?? 0) * MaximumTtftRegression) continue;
             if ((candidate.PromptTokensPerSecond ?? 0) < (reference.PromptTokensPerSecond ?? 0) * MinimumPromptRatio) continue;
-            if (level >= 3 && longContext && !needsVram) continue;
+            if (level >= 3 && longContext && !contextNeedsQuantisedKv &&
+                !(fullPrecisionFailed && Aggressiveness(reference.Profile) > 1)) continue;
 
-            if (ReferenceEquals(best, reference) && needsVram && !replacedByNeed && Aggressiveness(reference.Profile.CacheTypeK) == 1)
+            if (ReferenceEquals(best, reference) && contextNeedsQuantisedKv && !replacedByNeed && Aggressiveness(reference.Profile) == 1)
             {
                 best = candidate;
                 replacedByNeed = true;
-                reason = Describe(candidate) + " kept: the context does not fit with a full-precision KV cache on this GPU, output within tolerance";
+                reason = Describe(candidate) + " kept: the context does not fit with a full-precision KV cache on this GPU by estimate, output within tolerance";
                 continue;
             }
             double margin = level >= 3 ? MinimumSpeedGainAggressive : MinimumSpeedGain;
@@ -144,5 +158,11 @@ internal static class KvCachePolicy
         return new KvChoice(best, reason);
     }
 
-    private static string Describe(RuntimeOptimizationServerResult r) => (string.IsNullOrWhiteSpace(r.Profile.CacheTypeK) ? "f16" : r.Profile.CacheTypeK) + " KV";
+    private static string Describe(RuntimeOptimizationServerResult result)
+    {
+        static string Type(string? type) => string.IsNullOrWhiteSpace(type) ? "f16" : type;
+        string key = Type(result.Profile.CacheTypeK);
+        string value = Type(result.Profile.CacheTypeV);
+        return string.Equals(key, value, StringComparison.OrdinalIgnoreCase) ? key + " KV" : key + "/" + value + " KV";
+    }
 }
