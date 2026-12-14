@@ -119,9 +119,21 @@ public sealed class AdaptiveWorkspaceUiContractTests
         Assert.Contains("SuggestedQuantHintForHandoff = null;", firstModel, StringComparison.Ordinal);
         Assert.Contains("FindModelRequested?.Invoke(string.Empty)", firstModel, StringComparison.Ordinal);
         Assert.Contains("Browse models in Model Hub", firstModel, StringComparison.Ordinal);
-        Assert.Contains("if (string.IsNullOrWhiteSpace(repoId))", nav, StringComparison.Ordinal);
-        Assert.Contains("else ModelHubPage.OnShownBrowsingChatModels();", nav, StringComparison.Ordinal);
+        int handoffStart = nav.IndexOf("private void OnFirstModelRequested(string repoId)", StringComparison.Ordinal);
+        int handoffEnd = nav.IndexOf("private void ReturnToOnboardingButton_Click", StringComparison.Ordinal);
+        Assert.True(handoffStart >= 0 && handoffEnd > handoffStart);
+        string handoff = nav[handoffStart..handoffEnd];
+        int show = handoff.IndexOf("ShowStudioWorkspace(StudioWorkspace.ModelHub);", StringComparison.Ordinal);
+        int corporate = handoff.IndexOf("if (CorporateMode.IsActive) ModelHubPage.OnShownCorporateLocalModels();", StringComparison.Ordinal);
+        int browseRoute = handoff.IndexOf("else if (string.IsNullOrWhiteSpace(repoId)) ModelHubPage.OnShownBrowsingChatModels();", StringComparison.Ordinal);
+        int exactRoute = handoff.IndexOf("else ModelHubPage.OnShownSearching(repoId, OnboardingPage.SuggestedQuantHintForHandoff);", StringComparison.Ordinal);
+        Assert.True(show >= 0 && corporate > show && browseRoute > corporate && exactRoute > browseRoute);
+        Assert.Contains("_onboardingHandoffActive = true;", handoff[..show], StringComparison.Ordinal);
+        Assert.DoesNotContain("OnboardingCompleted =", handoff, StringComparison.Ordinal);
+        Assert.DoesNotContain("Download", handoff, StringComparison.Ordinal);
         Assert.Contains("ModelHubPage.OnShown();", nav, StringComparison.Ordinal);
+        string lazy = File.ReadAllText(Path.Combine(Path.GetDirectoryName(SourcePath("OnboardingView.xaml"))!, "..", "MainWindow.LazyPages.cs"));
+        Assert.Contains("page.FindModelRequested += OnFirstModelRequested;", lazy, StringComparison.Ordinal);
         string hub = File.ReadAllText(SourcePath("ModelHubView.cs"));
         int start = hub.IndexOf("public async void OnShownBrowsingChatModels()", StringComparison.Ordinal);
         Assert.True(start >= 0);
@@ -132,6 +144,21 @@ public sealed class AdaptiveWorkspaceUiContractTests
         Assert.Contains("_search.Text = string.Empty", browse, StringComparison.Ordinal);
         Assert.Contains("InvalidatePendingSearch()", browse, StringComparison.Ordinal);
         Assert.DoesNotContain("SearchAsync(", browse, StringComparison.Ordinal);
+        Assert.Contains("_firstModelHandoffRepoId = null;", browse, StringComparison.Ordinal);
+        Assert.Contains("_firstModelHandoffQuantHint = null;", browse, StringComparison.Ordinal);
+        Assert.Contains("RenderSearch(Array.Empty<ModelSearchResult>())", browse, StringComparison.Ordinal);
+        Assert.DoesNotContain("Download", browse, StringComparison.Ordinal);
+
+        int searchEnd = hub.IndexOf("private UIElement BuildUi()", end, StringComparison.Ordinal);
+        Assert.True(searchEnd > end);
+        string search = hub[end..searchEnd];
+        int refresh = search.IndexOf("await refreshTask;", StringComparison.Ordinal);
+        int current = search.IndexOf("if (generation != _refreshGeneration) return;", StringComparison.Ordinal);
+        int candidate = search.IndexOf("_firstModelHandoffRepoId = repoId.Trim();", StringComparison.Ordinal);
+        int hint = search.IndexOf("_firstModelHandoffQuantHint = quantizationHint?.Trim();", StringComparison.Ordinal);
+        int query = search.IndexOf("await SearchAsync(generation);", StringComparison.Ordinal);
+        Assert.True(refresh >= 0 && current > refresh && candidate > current && hint > candidate && query > hint);
+        Assert.DoesNotContain("DownloadAsync(", search, StringComparison.Ordinal);
     }
 
     [Fact]
