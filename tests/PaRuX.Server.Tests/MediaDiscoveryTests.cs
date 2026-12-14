@@ -1507,7 +1507,8 @@ public sealed class MediaDiscoveryTests : IDisposable
         var all = MediaDiscoveryProposals.Propose(merged, Hw(), new HashSet<string>(), speed, "standard", new HashSet<string>(), new HashSet<string>(), Now);
         MaintenanceProposal p = Assert.Single(all, x => x.Capability == "image.generate");
         Assert.Equal("media_candidate", p.Kind);
-        Assert.Contains("Better image generation model available for this PC", p.Reason);
+        Assert.Contains("candidate for this PC", p.Reason);
+        Assert.DoesNotContain("better than installed", p.Reason);
         Assert.Contains("1,234 downloads", p.Reason, StringComparison.Ordinal);
         Assert.Contains("discovered, not curated", p.Detail);
         Assert.Contains("nothing is downloaded", p.Detail);
@@ -1523,6 +1524,51 @@ public sealed class MediaDiscoveryTests : IDisposable
         var installedFits = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "z_image_turbo_nvfp4.safetensors" };
         Assert.DoesNotContain(MediaDiscoveryProposals.Propose(merged, Hw(), installedFits, speed, "standard", new HashSet<string>(), new HashSet<string>(), Now),
             x => x.Capability == "image.generate");
+    }
+
+    [Theory]
+    [InlineData("fresh", "x/current")]
+    [InlineData("later", null)]
+    [InlineData("historical", null)]
+    [InlineData("pinned", "x/backup")]
+    [InlineData("format", "x/backup")]
+    [InlineData("installed current", null)]
+    [InlineData("installed historical", "x/current")]
+    [InlineData("explicit lane", "x/alternate")]
+    public void Maintenance_feed_only_suggests_current_publisher_offers_without_inventing_a_speed_comparison(
+        string scenario, string? expected)
+    {
+        var current = Cand("x/current", scenario == "format" ? "current_int8_convrot.safetensors" : "current_bf16.safetensors", 2000);
+        var fallback = Cand("x/backup", "backup_bf16.safetensors", 100);
+        var older = Cand("x/historical", "old_bf16.safetensors", 5000);
+        older.LastSeenUtc = Now.AddMinutes(-1);
+        var alternate = Cand("x/alternate", "alternate_bf16.safetensors", 4000, lane: "uncensored");
+        if (scenario == "later") current.LastSeenUtc = Now.AddMinutes(1);
+        if (scenario == "historical") current.LastSeenUtc = Now.AddMinutes(-1);
+        if (scenario == "pinned") current.Sha256 = null;
+        MediaCatalogue merged = MergedFor(c =>
+        {
+            c.Candidates.Add(current);
+            c.Candidates.Add(older);
+            c.Candidates.Add(alternate);
+            if (scenario is "format" or "pinned") c.Candidates.Add(fallback);
+        });
+        var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (scenario == "installed current") files.Add(current.FileName);
+        if (scenario == "installed historical") files.Add(older.FileName);
+
+        var notices = MediaMaintenanceProposals.ProposeCurrentPublisherOffers(merged, Hw(), files,
+            scenario == "explicit lane" ? "uncensored" : "standard", Now);
+
+        if (expected is null) Assert.Empty(notices);
+        else
+        {
+            var proposal = Assert.Single(notices);
+            Assert.Equal(expected, proposal.Repo);
+            Assert.Equal(Rev('a'), proposal.Revision);
+            Assert.DoesNotContain("better than installed", proposal.Reason);
+            Assert.Contains("nothing is downloaded", proposal.Detail);
+        }
     }
 
     // ---- effective catalogue + store ----

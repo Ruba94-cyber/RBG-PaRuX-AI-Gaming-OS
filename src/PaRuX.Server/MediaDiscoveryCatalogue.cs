@@ -105,11 +105,17 @@ internal static class MediaDiscoveryProposals
         {
             if (skipCapabilities.Contains(cap.Id)) continue;
             MediaSelection sel = MediaSelectionEngine.Select(catalogue, cap.Id, lane, hw, installedFiles, speedFor(cap.Id));
-            MediaEvaluatedVariant? best = MediaDiscoveryRanking.BestProposed(
-                sel.Ranked.Where(v => MediaDiscoveryCatalogue.IsCurrentOffer(v.Variant, batchObservedUtc)), lane);
+            MediaEvaluatedVariant? best = MediaDiscoveryRanking.BestProposed(sel.Ranked.Where(v =>
+                MediaDiscoveryCatalogue.IsCurrentOffer(v.Variant, batchObservedUtc)
+                && v.Variant.ListingVerified && !v.Variant.Bundled && v.Variant.SizeBasis == "exact_listing"
+                && ModelDownloadProvenanceManifestStore.IsSafeFileName(v.Variant.FileName)
+                && MediaDiscoveryPolicy.LiveExecutionBlock(v.Variant.Path!, v.Variant.Precision) is null), lane);
             if (best is null || alreadyProposed.Contains(best.Variant.Id) || best.Variant.DownloadUrl is null) continue;
 
-            MediaEvaluatedVariant? current = sel.Ranked.Where(v => v.Installed && v.AutomaticCandidate && v.Variant.Lane == lane)
+            MediaEvaluatedVariant? current = sel.Ranked.Where(v =>
+                    v.Installed && v.Eligible && v.AutomaticCandidate && v.Variant.Lane == lane
+                    && v.Fit.Class is MediaFitClass.Fits or MediaFitClass.Offload
+                    && (!v.Variant.IsDiscovered || MediaDiscoveryCatalogue.IsCurrentOffer(v.Variant, batchObservedUtc)))
                 .OrderBy(v => v, Comparer<MediaEvaluatedVariant>.Create(MediaSelectionEngine.Compare)).FirstOrDefault();
             // Popularity is not comparable with an installed model's tier, so a discovered model is only proposed when nothing
             // usable is installed in this lane or it fits this PC strictly better than what is installed.
@@ -117,9 +123,10 @@ internal static class MediaDiscoveryProposals
 
             MediaDiscoveryMeta d = best.Variant.Discovery!;
             string why = current is null
-                ? $"No installed {lane} {cap.Label.ToLowerInvariant()} model; it is estimated to {Describe(best.Fit.Class)}"
+                ? $"No comparable installed {lane} {cap.Label.ToLowerInvariant()} model in this catalogue; it is estimated to {Describe(best.Fit.Class)}"
                 : $"It is estimated to {Describe(best.Fit.Class)}, better than installed {current.Variant.Title} ({Describe(current.Fit.Class)})";
-            string reason = $"Better {cap.Label.ToLowerInvariant()} model available for this PC: {best.Variant.Title}. {why}; "
+            string heading = current is null ? $"{cap.Label} candidate for this PC" : $"Better {cap.Label.ToLowerInvariant()} model available for this PC";
+            string reason = $"{heading}: {best.Variant.Title}. {why}; "
                 + $"ranked by hardware fit, then popularity ({MediaDiscoveryCatalogue.N(d.Downloads)} downloads, {MediaDiscoveryCatalogue.N(d.Likes)} likes), then recency.";
             result.Add(new MaintenanceProposal
             {

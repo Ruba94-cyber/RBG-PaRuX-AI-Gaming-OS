@@ -49,29 +49,23 @@ internal static class MediaMaintenanceProposals
     {
         try
         {
-            var (hw, _, _) = MediaCatalogueLive.DetectHardware();
             var snapshot = MediaDiscoveryLive.ReadEffectiveSnapshot();
-            MediaCatalogue catalogue = snapshot.Catalogue;
-            var discovery = snapshot.Status;
-            bool discoveredUsable = MediaDiscoveryLive.IsDiscoveryUsable(discovery);
-            ISet<string> installed = MediaCatalogueLive.InstalledFiles();
-            Func<string, Func<string, double?>> speed = _ => MediaCatalogueLive.NoVerifiedJobTiming;
-            // Curated proposals keep their rank; a discovered one only fills a capability that has none. Standard lane unless the
-            // user chose Uncensored (Automatic stays Standard).
-            List<MaintenanceProposal> curated = Propose(catalogue, hw, installed, speed, new HashSet<string>())
-                .Where(p => !IsDiscoveredKey(catalogue, p.Key)).ToList();
+            if (!MediaDiscoveryLive.IsDiscoveryUsable(snapshot.Status))
+                return Array.Empty<MaintenanceProposal>();
+            var (hw, _, _) = MediaCatalogueLive.DetectHardware();
             string lane = string.Equals(MediaContentLaneStore.Get(), MediaContentLanes.Uncensored, StringComparison.OrdinalIgnoreCase) ? "uncensored" : "standard";
-            var covered = new HashSet<string>(curated.Select(p => p.Capability ?? string.Empty));
-            if (discoveredUsable)
-                curated.AddRange(MediaDiscoveryProposals.Propose(catalogue, hw, installed, speed, lane, covered,
-                    new HashSet<string>(), discovery.LastSuccess));
-            return curated;
+            return ProposeCurrentPublisherOffers(snapshot.Catalogue, hw, MediaCatalogueLive.InstalledFiles(), lane,
+                snapshot.Status.LastSuccess);
         }
         catch (Exception ex) when (ex is not OperationCanceledException) { return Array.Empty<MaintenanceProposal>(); }
     }
 
-    private static bool IsDiscoveredKey(MediaCatalogue catalogue, string key) =>
-        catalogue.Families.SelectMany(f => f.Variants).Any(v => v.Id == key && v.IsDiscovered);
+    // The automatic report is discovery-first. Shipped examples still have their
+    // independent browse path, but must not suppress live offers or substitute for them.
+    internal static IReadOnlyList<MaintenanceProposal> ProposeCurrentPublisherOffers(MediaCatalogue catalogue, MediaHardware hw,
+        ISet<string> installed, string lane, DateTime? batchObservedUtc) =>
+        MediaDiscoveryProposals.Propose(catalogue, hw, installed, _ => MediaCatalogueLive.NoVerifiedJobTiming, lane,
+            new HashSet<string>(), new HashSet<string>(), batchObservedUtc);
 
     private static string Describe(MediaFitClass c) => c switch
     {

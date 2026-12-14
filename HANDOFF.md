@@ -1,3 +1,9 @@
+## 2026-12-14 - Prefer current verified discovery in automatic media proposals
+
+- The production maintenance report uses verified current discovery for media proposals, never a fixed curated fallback. Explicit content lane, offline and freshness gates remain in force. No stale installed catalogue row is assumed a measured comparator; the report distinguishes a fit candidate from a relative fit estimate. No download, model replacement or AUTO authority changes.
+- Compiled actual live report selector with inert catalog/hardware and linked filtering: 14 passed versus zero before the change, plus nine helper checks. Native report presentation, hardware, provider/runtime, network and TestHost remain NOT RUN.
+- Separate Linux .NET compile-only at exact `da8d654` succeeded with zero errors and 512 warnings; no test execution or native validation.
+
 ## 2026-12-14 - Show recorded narration state in saved storyboard inspection
 
 - The ordinary Chat storyboard, named/numbered scene and range summaries show exact recorded narration state: recorded, detached, absent or unconfirmed. Duration is reported only from the structurally valid saved receipt for the exact current scene. No file read for the summary, playback, restoration or route change.
