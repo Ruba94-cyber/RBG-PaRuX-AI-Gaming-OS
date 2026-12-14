@@ -78,15 +78,49 @@ public sealed partial class ChatView
             TextWrapping = TextWrapping.Wrap
         });
         content.Children.Add(input);
+        var validation = new TextBlock { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+        AutomationProperties.SetAutomationId(validation, "Chat_Printable_RevisionValidation");
+        AutomationProperties.SetLiveSetting(validation, Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Polite);
+        content.Children.Add(validation);
         var dialog = new ContentDialog
         {
             XamlRoot = scope.Root, Title = T("Revise this STL", "Modifica questo STL"),
             Content = content, PrimaryButtonText = T("Create revised STL", "Crea STL modificato"),
             CloseButtonText = T("Cancel", "Annulla"), DefaultButton = ContentDialogButton.Close
         };
+        bool Supported(string text) => hole
+            ? PrintableHoleRevision.TryParse(text, out _) || PrintableHoleRevision.IsRemoveLatestBore(text)
+            : PrintableHeightRevision.IsSupported(text);
+        void RefreshValidation()
+        {
+            bool valid = Supported(input.Text);
+            dialog.IsPrimaryButtonEnabled = valid;
+            validation.Visibility = valid ? Visibility.Collapsed : Visibility.Visible;
+            validation.Text = valid ? string.Empty : hole
+                ? T("Specify a centered through hole or an exact X/Y offset, with a diameter of 4–20 mm, or use ‘Remove the last added through hole’.",
+                    "Specifica un foro passante centrato oppure coordinate X/Y esatte, con diametro da 4 a 20 mm, oppure usa «Rimuovi l’ultimo foro passante aggiunto».")
+                : T("Change the height in millimetres or use ‘Restore the original height’.", "Modifica l’altezza in millimetri oppure usa «Ripristina l’altezza iniziale».");
+        }
+
+        string? instruction = null;
+        input.TextChanged += (_, _) => RefreshValidation();
+        dialog.PrimaryButtonClick += (_, args) =>
+        {
+            string proposed = input.Text;
+            if (!scope.IsCurrent() || !Supported(proposed))
+            {
+                instruction = null;
+                args.Cancel = true;
+                RefreshValidation();
+                return;
+            }
+            instruction = proposed;
+        };
+        RefreshValidation();
         try
         {
-            if (await scope.ShowAsync(dialog) != ContentDialogResult.Primary || !scope.IsCurrent()) return;
+            if (await scope.ShowAsync(dialog) != ContentDialogResult.Primary
+                || instruction is null || !scope.IsCurrent()) return;
         }
         catch (OperationCanceledException) when (scope.Token.IsCancellationRequested) { return; }
         catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
@@ -95,18 +129,6 @@ public sealed partial class ChatView
                 ShowTransientStatus(T("The revision dialog could not be opened.", "Impossibile aprire la finestra della modifica."));
             return;
         }
-        string instruction = input.Text;
-        bool supported = hole ? PrintableHoleRevision.TryDiameter(instruction, out _) || PrintableHoleRevision.IsRemoveLatestBore(instruction)
-            : PrintableHeightRevision.IsSupported(instruction);
-        if (!supported)
-        {
-            ShowTransientStatus(hole
-                ? T("Specify a centered through hole or an exact X/Y offset, with a diameter of 4–20 mm, or use ‘Remove the last added through hole’.",
-                    "Specifica un foro passante centrato oppure coordinate X/Y esatte, con diametro da 4 a 20 mm, oppure usa «Rimuovi l’ultimo foro passante aggiunto».")
-                : T("Change the height in millimetres or use ‘Restore the original height’.", "Modifica l’altezza in millimetri oppure usa «Ripristina l’altezza iniziale»."));
-            return;
-        }
-        if (!scope.IsCurrent()) return;
         if (!await scope.Session.RevisePrintableAsync(scope.Owner, scope.Message, instruction, scope.IsCurrent) && scope.IsCurrent())
             ShowTransientStatus(T("That STL is no longer an available revision target in this chat.",
                 "Questo STL non è più disponibile per la modifica in questa chat."));

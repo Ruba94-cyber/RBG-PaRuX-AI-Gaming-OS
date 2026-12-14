@@ -1,3 +1,8 @@
+## 2026-12-14 - Keep invalid STL revision input open for correction
+
+- The contextual STL editor keeps an incomplete height/hole instruction available with localized inline validation. Exact valid text is captured at the owner's click and may dispatch only for the same current saved artifact; late mutable inputs and retired reviews do not substitute. Existing geometry, hash and edit routing remain unchanged.
+- Compiled exact dialog callbacks through inert controls: eight passed versus two before the change, plus seven actual deterministic synthetic phone-stand/cable-clip geometry and receipt regressions. Native WinUI, slicer, printing, network and TestHost remain NOT RUN.
+
 ## 2026-12-14 - Require unambiguous raw axis movement when mapping a controller
 
 - Equal strongest raw axis movement is not enough to determine the intended binding. Ties cannot fall through to a button or satisfy the settled sample window; a uniquely stronger axis, valid hat and ordinary digital mapping retain their behavior. Existing profiles are untouched.
