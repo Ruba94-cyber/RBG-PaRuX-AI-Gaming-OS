@@ -134,6 +134,8 @@ namespace PaRuX.Views
 
         public void OnShown()
         {
+            _imageSetupReady = null;
+            _imageSetupUnavailable = false;
             _status.Text = CreateSetupStatusLine.ForMode(_selectedMode, _imageSetupReady, SetupLineItalian);
             SetProvenance(null);
             UpdateCancelJobVisibility();
@@ -334,9 +336,10 @@ namespace PaRuX.Views
             if (type == "image")
                 card.StatusChanged += status =>
                 {
+                    _imageSetupReady = status?.Ready;
+                    _imageSetupUnavailable = status is null;
                     if (_operations.IsBusy || _operationMessageSticky || !CreateSetupStatusLine.MayReplace(_status.Text)) return;
-                    _imageSetupReady = status.Ready;
-                    _status.Text = CreateSetupStatusLine.ForMode(_selectedMode, _imageSetupReady, SetupLineItalian);
+                    _status.Text = CreateSetupStatusLine.ForMode(_selectedMode, _imageSetupReady, SetupLineItalian, _imageSetupUnavailable);
                 };
             _setupCards.Add(card);
             return card;

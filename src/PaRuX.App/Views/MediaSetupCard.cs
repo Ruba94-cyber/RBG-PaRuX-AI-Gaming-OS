@@ -47,7 +47,7 @@ namespace PaRuX.Views
         private MediaSetupStatus? _status;
 
         public bool IsReady => _status?.Ready == true;
-        public event Action<MediaSetupStatus>? StatusChanged;
+        public event Action<MediaSetupStatus?>? StatusChanged;
 
         public MediaSetupCard(string type, string label, DispatcherQueue dispatcher)
         {
@@ -133,29 +133,38 @@ namespace PaRuX.Views
                     _dispatcher.TryEnqueue(() => { if (CanApplyPoll(ct, version)) Apply(status); });
                     await Task.Delay(status.State == "running" ? 1500 : 5000, ct).ConfigureAwait(false);
                 }
-                catch (OperationCanceledException) { return; }
-                catch (Exception ex)
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
+                catch (Exception)
                 {
-                    _dispatcher.TryEnqueue(() =>
-                    {
-                        if (!CanApplyPoll(ct, version)) return;
-                        Visibility = Visibility.Visible;
-                        _headline.Text = T("The ", "Lo stato di configurazione di ") + _label + T(" setup status is unavailable", " non è disponibile");
-                        _detail.Text = ex.Message;
-                        _status = null;
-                        _checkpointApproval?.Retire();
-                        _checkpointReview.Text = string.Empty;
-                        _checkpointReview.Visibility = Visibility.Collapsed;
-                        _button.IsEnabled = false;
-                        _refresh.IsEnabled = false;
-                        _verifyMusicCheckpoint.Visibility = Visibility.Collapsed;
-                        _verifyMusicCheckpoint.IsEnabled = false;
-                        _locateDepthPack.Visibility = Visibility.Collapsed;
-                        _locateDepthPack.IsEnabled = false;
-                    });
-                    try { await Task.Delay(5000, ct).ConfigureAwait(false); } catch (OperationCanceledException) { return; }
+                    // A request timeout is not cancellation of this workspace visit.
+                    _dispatcher.TryEnqueue(() => ApplyPollUnavailable(ct, version));
+                    try { await Task.Delay(5000, ct).ConfigureAwait(false); }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
                 }
             }
+        }
+
+        private void ApplyPollUnavailable(CancellationToken ct, long version)
+        {
+            if (!CanApplyPoll(ct, version)) return;
+            _status = null;
+            _checkpointApproval?.Retire();
+            Visibility = Visibility.Visible;
+            _headline.Text = T("Media setup status is unavailable", "Stato della configurazione multimediale non disponibile");
+            _detail.Text = T("Waiting for the next status check. This check does not start or retry setup.",
+                "In attesa del prossimo controllo. Il controllo non avvia né ripete la configurazione.");
+            _checkpointReview.Text = string.Empty;
+            _checkpointReview.Visibility = Visibility.Collapsed;
+            _progress.Visibility = Visibility.Collapsed;
+            _button.IsEnabled = false;
+            _button.Visibility = Visibility.Collapsed;
+            _refresh.IsEnabled = false;
+            _refresh.Visibility = Visibility.Collapsed;
+            _verifyMusicCheckpoint.Visibility = Visibility.Collapsed;
+            _verifyMusicCheckpoint.IsEnabled = false;
+            _locateDepthPack.Visibility = Visibility.Collapsed;
+            _locateDepthPack.IsEnabled = false;
+            StatusChanged?.Invoke(null);
         }
 
         private bool CanApplyPoll(CancellationToken ct, long version) =>
@@ -195,6 +204,7 @@ namespace PaRuX.Views
                     : T("Set up with this checkpoint", "Configura con questo checkpoint")
                 : card.ButtonLabel;
             bool canAct = _checkpointApproval is null && _discoveryCts is null && _locateDepthPackCts is null && !ChangingSetup;
+            _button.Visibility = Visibility.Visible;
             _button.IsEnabled = card.ButtonEnabled && canAct && reviewState != MediaSetupPresenter.CheckpointReviewState.Unconfirmed;
             bool canRefresh = MediaSetupPresenter.CanRefreshCatalogue(_type, status);
             _refresh.Visibility = canRefresh ? Visibility.Visible : Visibility.Collapsed;

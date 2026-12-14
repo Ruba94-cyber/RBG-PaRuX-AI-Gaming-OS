@@ -15,6 +15,19 @@ public sealed class MediaSetupPresenterTests
     };
 
     [Theory]
+    [InlineData(false, "unavailable")]
+    [InlineData(true, "non disponibile")]
+    public void Unavailable_image_setup_never_shows_stale_ready_and_remains_replaceable(bool italian, string marker)
+    {
+        string unavailable = CreateSetupStatusLine.ForMode("Image", true, italian, statusUnavailable: true);
+        Assert.Contains(marker, unavailable);
+        Assert.True(CreateSetupStatusLine.MayReplace(unavailable));
+        Assert.False(CreateSetupStatusLine.MayReplace("An image job failed."));
+        Assert.Empty(CreateSetupStatusLine.ForMode("Video", true, italian, statusUnavailable: true));
+        Assert.Equal(CreateSetupStatusLine.For(true, italian), CreateSetupStatusLine.ForMode("Image", true, italian));
+    }
+
+    [Theory]
     [InlineData("image", "idle", false, true)]
     [InlineData("edit", "blocked", false, true)]
     [InlineData("video", "failed", false, true)]

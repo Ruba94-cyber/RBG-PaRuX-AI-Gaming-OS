@@ -18,6 +18,9 @@ namespace PaRuX.Services
         public const string Ready = "Create is ready. Every generation runs locally through PaRuX Core.";
         public const string NeedsSetup = "Image generation needs a one-time setup. Use the setup card in the Image section; everything runs and stays on this PC.";
 
+        public const string Unavailable = "Image setup status is unavailable. Checking again automatically.";
+        public const string ItUnavailable = "Stato della configurazione immagini non disponibile. Il controllo si ripeterà automaticamente.";
+
         public const string ItChecking = "Controllo di ciò che serve alla generazione di immagini su questo PC.";
         public const string ItReady = "Crea è pronto. Ogni generazione viene eseguita in locale tramite PaRuX Core.";
         public const string ItNeedsSetup = "La generazione di immagini richiede una configurazione una tantum. Usa la scheda di configurazione nella sezione Immagine; tutto viene eseguito e resta su questo PC.";
@@ -33,15 +36,16 @@ namespace PaRuX.Services
         /// other tabs (Gallery, Video, Speech, ...) show nothing here so an unrelated banner never sits above them.
         /// <paramref name="imageReady"/> is null until the first setup status has arrived.
         /// </summary>
-        public static string ForMode(string? mode, bool? imageReady, bool italian = false) =>
+        public static string ForMode(string? mode, bool? imageReady, bool italian = false, bool statusUnavailable = false) =>
             !string.Equals(mode, ImageMode, StringComparison.Ordinal) ? string.Empty
+            : statusUnavailable ? (italian ? ItUnavailable : Unavailable)
             : imageReady is null ? (italian ? ItChecking : Checking)
             : For(imageReady.Value, italian);
 
         /// <summary>True when the line still shows only a setup-state message (or nothing), so the refresh may update it.</summary>
         public static bool MayReplace(string? current) =>
             string.IsNullOrWhiteSpace(current) || current == Checking || current == Ready || current == NeedsSetup
-            || current == ItChecking || current == ItReady || current == ItNeedsSetup;
+            || current == Unavailable || current == ItUnavailable || current == ItChecking || current == ItReady || current == ItNeedsSetup;
     }
 
     /// <summary>What the Create "Set up image generation" card shows for one server state. Pure, so tests can pin it.</summary>

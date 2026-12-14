@@ -15,6 +15,7 @@ namespace PaRuX.Views
         private SelectorBar? _modeBar;
         private string? _selectedMode;
         private bool? _imageSetupReady;
+        private bool _imageSetupUnavailable;
         private static bool SetupLineItalian =>
             System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "it";
 
@@ -81,7 +82,7 @@ namespace PaRuX.Views
             _selectedMode = selected;
             // The setup line describes image generation only; follow the tab unless a job/validation message owns the line.
             if (!_operations.IsBusy && !_operationMessageSticky && CreateSetupStatusLine.MayReplace(_status.Text))
-                _status.Text = CreateSetupStatusLine.ForMode(selected, _imageSetupReady, SetupLineItalian);
+                _status.Text = CreateSetupStatusLine.ForMode(selected, _imageSetupReady, SetupLineItalian, _imageSetupUnavailable);
         }
     }
 }

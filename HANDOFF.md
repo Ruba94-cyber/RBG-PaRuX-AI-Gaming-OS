@@ -1,3 +1,9 @@
+## 2026-12-14 - Recover Create setup status after a request-local timeout
+
+- BIC-13: a timed-out status request no longer ends the current workspace polling lifetime. Create removes unconfirmed Ready, progress and controls, retains sticky job messages, and retries the read after the existing five-second delay. Reopening begins in Checking. This never repeats setup or downloads; a current observation restores its controls.
+- Actual extracted poll/card methods and workspace subscription with inert dispatcher/read port: four passed versus one before the change, plus 73 presenter, exact approval and wiring checks. No WinUI, TestHost, runtime, network or installation.
+- Separate current Linux .NET compile-only at exact `0da765a` succeeded with zero errors and 512 warnings; no test execution or native validation.
+
 ## 2026-12-14 - Recommend distinct fresh model files without colliding with installed names
 
 - BIC-16: live first-model discovery evaluates the exact new eligible publisher file even if an older file has the same repository and quantization. Existing managed checkpoint, projector and shard names are reserved case-insensitively; a partially filtered set cannot displace an installed shard or become a recommendation. Offline catalog and local reuse are unchanged, with no transfer or AUTO authority change.
