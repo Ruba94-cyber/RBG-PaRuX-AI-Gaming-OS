@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading;
+using PaRuX.Contracts;
 using System.Threading.Tasks;
 using PaRuX.Models;
 using static PaRuX.Services.ChatCharacterReferencePolicy;
@@ -39,6 +40,30 @@ internal sealed class CharacterReferenceFileReview
         _sources = sources;
     }
 
+    internal static int? CheckReferenceNumber(string? command)
+    {
+        if (command is null || command.Length > 90) return null;
+        string text = command.Trim().TrimEnd('.', '!').Trim();
+        const string english = "check character reference ";
+        const string italian = "controlla il riferimento ", suffix = " del personaggio";
+        ReadOnlySpan<char> number;
+        if (text.StartsWith(english, StringComparison.OrdinalIgnoreCase))
+            number = text.AsSpan(english.Length);
+        else if (text.StartsWith(italian, StringComparison.OrdinalIgnoreCase)
+            && text.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)
+            && text.Length >= italian.Length + suffix.Length)
+            number = text.AsSpan(italian.Length, text.Length - italian.Length - suffix.Length);
+        else return null;
+        if (number.Length is < 1 or > 2) return null;
+        int result = 0;
+        foreach (char digit in number)
+        {
+            if (!char.IsAsciiDigit(digit)) return null;
+            result = result * 10 + digit - '0';
+        }
+        return result;
+    }
+
     internal static CharacterReferenceFileReview? Capture(Conversation owner, ChatMessage pin, long limit)
     {
         if (owner.IsIncognito || !ReferenceEquals(CurrentComicPin(owner), pin)) return null;
@@ -66,29 +91,32 @@ internal sealed class CharacterReferenceFileReview
     }
 
     internal async Task<IReadOnlyList<Result>?> CheckAsync(string attachments, string generatedImages,
-        Func<bool> ownsView, CancellationToken ct)
+        Func<bool> ownsView, CancellationToken ct, int? number = null)
     {
         bool Current() => !ct.IsCancellationRequested && ownsView() && StillMatches();
         if (!Current()) return null;
+        if (number.HasValue && !_sources.Any(slot => slot.Slot.Number == number.Value))
+            return Array.Empty<Result>();
 
-        var result = new List<Result>(_sources.Length);
+        var result = new List<Result>(number.HasValue ? 1 : _sources.Length);
         foreach (Source slot in _sources)
         {
+            if (number.HasValue && number.Value != slot.Slot.Number) continue;
             if (!Current()) return null;
             bool matched = false;
             ChatAttachment frozen = slot.Copy();
             try
             {
-                if (IsManagedSource(frozen, attachments, generatedImages) && Current())
+                if (IsOrdinaryManagedReference(frozen, attachments, generatedImages) && Current())
                 {
                     string digest = await CaptureDigestAsync(frozen, _limit, ct);
                     if (!Current()) return null;
-                    matched = IsManagedSource(frozen, attachments, generatedImages)
+                    matched = IsOrdinaryManagedReference(frozen, attachments, generatedImages)
                         && string.Equals(digest, slot.Digest, StringComparison.OrdinalIgnoreCase);
                 }
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { return null; }
-            catch (Exception ex) when (ex is IOException or ArgumentException or NotSupportedException or UnauthorizedAccessException)
+            catch (Exception ex) when (ex is IOException or ArgumentException or NotSupportedException or UnauthorizedAccessException or System.Security.SecurityException)
             {
                 // Missing/unreadable/invalid and changed are all non-matches.
                 // Underlying paths and exceptions never enter the review output.
@@ -98,4 +126,21 @@ internal sealed class CharacterReferenceFileReview
         }
         return Current() ? result : null;
     }
+    private static bool IsOrdinaryManagedReference(ChatAttachment image, string attachments, string generatedImages)
+    {
+        if (!Path.IsPathFullyQualified(image.LocalPath) || image.LocalPath.StartsWith(@"\", StringComparison.Ordinal)
+            || image.LocalPath.StartsWith("//", StringComparison.Ordinal)) return false;
+        string path = Path.GetFullPath(image.LocalPath);
+        string? parent = Path.GetDirectoryName(path);
+        StringComparison comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        if (parent is null || !Guid.TryParseExact(Path.GetFileNameWithoutExtension(path), "N", out _)
+            || !(string.Equals(parent, Path.GetFullPath(attachments), comparison)
+                || string.Equals(parent, Path.GetFullPath(generatedImages), comparison))
+            || (OperatingSystem.IsWindows() && new DriveInfo(Path.GetPathRoot(path)!).DriveType
+                is not (DriveType.Fixed or DriveType.Removable or DriveType.Ram)))
+            return false;
+        return CorporatePackagePathObservation.InspectDirectoryChain(parent) == DirectoryObservation.Ordinary
+            && (File.GetAttributes(path) & (CorporatePackagePathObservation.UnavailableLocalPath | FileAttributes.Directory)) == 0;
+    }
+
 }

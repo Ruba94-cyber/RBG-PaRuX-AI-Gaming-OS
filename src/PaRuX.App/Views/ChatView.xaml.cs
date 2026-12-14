@@ -3728,6 +3728,20 @@ namespace PaRuX.Views
                 return;
             }
             if (ChatSession.Current.IsBusy || _isSwitchingProfile) return;
+            if (CharacterReferenceFileReview.CheckReferenceNumber(text) is { } referenceNumber)
+            {
+                if (owner.IsIncognito || _pendingAttachments.Count != 0)
+                {
+                    ShowTransientStatus(T("Check the reference in its saved chat without new attachments.",
+                        "Controlla il riferimento nella chat in cui è salvato, senza nuovi allegati."));
+                    return;
+                }
+                ChatDraftCoordinator.Current.ClearDraft(owner.Id);
+                InputBox.Text = string.Empty;
+                SetRoutePreview(null);
+                _ = CheckCharacterReferenceFromComposerAsync(owner, referenceNumber);
+                return;
+            }
             if (!owner.IsIncognito && TryStartStoryNarrationPicker(text)) return;
             if (!owner.IsIncognito && _pendingAttachments.Count == 0
                 && ChatCharacterReferencePolicy.StoryClipPreviewNumber(text) is { } previewScene)

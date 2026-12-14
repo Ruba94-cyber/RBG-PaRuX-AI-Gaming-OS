@@ -60,6 +60,7 @@ public sealed partial class ChatSession
                 && !IsBusy && !_characterIntake && !GamingManager.Current.IsActive;
             if (!IsCurrent() || _comicDiscussion is not null
                 || ChatCharacterReferencePolicy.IsReferenceReview(text)
+                || CharacterReferenceFileReview.CheckReferenceNumber(text) is not null
                 || ChatCharacterReferencePolicy.TrySceneDirectionCopyFollowUp(text) is not null
                 || ComicStoryChat.Parse(text) is not null
                 || ChatCharacterReferencePolicy.Parse(text, route, ChatCharacterReferencePolicy.HasPin(owner)).Action is not null

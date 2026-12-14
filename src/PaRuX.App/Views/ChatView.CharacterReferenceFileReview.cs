@@ -140,6 +140,48 @@ public sealed partial class ChatView
         return button;
     }
 
+    private async Task CheckCharacterReferenceFromComposerAsync(Conversation owner, int number)
+    {
+        using var visit = CaptureVideoReviewVisit(owner);
+        if (visit is null || !visit.IsCurrent || owner.IsIncognito) return;
+        var session = ChatSession.Current;
+        long limit = ChatSession.CharacterImageLimit;
+        var pin = ChatCharacterReferencePolicy.CurrentComicPin(owner);
+        if (pin is null || CharacterReferenceFileReview.Capture(owner, pin, limit) is not { } frozen)
+        {
+            if (visit.IsCurrent)
+                ShowTransientStatus(T("There is no confirmed character reference in this chat.",
+                    "In questa chat non c’è un riferimento del personaggio confermato."));
+            return;
+        }
+
+        using var cancellation = new CancellationTokenSource();
+        visit.ReleaseOnRetire(() =>
+        {
+            try { cancellation.Cancel(); }
+            catch (Exception ex) when (ex is ObjectDisposedException or AggregateException) { }
+        });
+        bool Current() => visit.IsCurrent && !owner.IsIncognito && !session.IsBusy
+            && ChatSession.CharacterImageLimit == limit;
+        if (!Current()) return;
+        var results = await frozen.CheckAsync(AppPaths.AttachmentsDir, AppPaths.GeneratedImagesDir,
+            Current, cancellation.Token, number);
+        if (results is null || !Current() || !frozen.StillMatches()) return;
+        if (results.Count != 1)
+        {
+            ShowTransientStatus(T("That reference number is not in this chat’s saved set.",
+                "Il numero non è presente tra i riferimenti salvati in questa chat."));
+            return;
+        }
+
+        var slot = results[0];
+        ShowTransientStatus(slot.Matched
+            ? T($"Reference {number} matches its saved bytes. The active reference was not changed.",
+                $"Il riferimento {number} corrisponde ai byte salvati. Il riferimento attivo non è cambiato.")
+            : T($"Reference {number} could not be verified locally. The active reference was not changed.",
+                $"Non è stato possibile verificare in locale il riferimento {number}. Il riferimento attivo non è cambiato."));
+    }
+
     private static string ReferenceFileReviewText(IReadOnlyList<CharacterReferenceFileReview.Result> results)
     {
         var lines = new List<string>

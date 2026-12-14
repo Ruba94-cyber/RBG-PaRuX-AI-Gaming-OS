@@ -456,6 +456,9 @@ namespace PaRuX.Services
             bool hasAttachments = attachments != null && attachments.Count > 0;
             if (string.IsNullOrWhiteSpace(text) && !hasAttachments) return Task.CompletedTask;
 
+            // The visual composer owns this local-only file review. Other paths
+            // must not reinterpret its exact command as a provider prompt.
+            if (CharacterReferenceFileReview.CheckReferenceNumber(text) is not null) return Task.CompletedTask;
             if (ChatCharacterReferencePolicy.IsReferenceReview(text))
             {
                 ReviewCharacterReferences(hasAttachments || !string.IsNullOrEmpty(oneShotSkillId));

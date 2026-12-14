@@ -1,3 +1,9 @@
+## 2026-12-14 - Check one saved character reference from ordinary Chat
+
+- A whole-message EN/IT command such as “Check character reference 2” checks only the requested saved file in the exact current ordinary chat. It does not select a different image, change the record, publish a report, or send a model prompt. Both batch and numbered review refuse redirected or unavailable local ancestry. A matching digest verifies file bytes, not visual identity.
+- Compiled actual send, visit and file-review bodies with inert view ports and temporary synthetic PNGs: 84 passed; 72 of 78 comparable checks passed before the change. Native Windows, WinUI, network, TestHost and real generation remain NOT RUN.
+- Separate Linux .NET compile at exact `6021a06` succeeded with zero errors and 514 warnings. A direct sequential runner executed 539 compiled cases in 16 selected suites with no failures or skips. This did not use VSTest/TestHost, real network, models, Windows or physical hardware.
+
 ## 2026-12-14 - Refuse contradictory measurements in candidate benchmark streams
 
 - The Candidate performance response parser excludes measurements with ambiguous scoped event fields or conflicting reported fingerprints. A canonical provider error is kept distinct from a noncanonical alias; consistent optional or absent fingerprints and unrelated extensions remain compatible. This is response coherence, not independent runtime attestation, a ranking change or validation of older samples.

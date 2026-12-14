@@ -146,6 +146,64 @@ public sealed class CharacterReferenceFileReviewTests
 
     }
 
+    [Theory]
+    [InlineData("Check character reference 2.", 2)]
+    [InlineData("Controlla il riferimento 2 del personaggio", 2)]
+    [InlineData("Check character reference 0", 0)]
+    [InlineData("What does ‘Check character reference 2’ do?", null)]
+    [InlineData("Check character reference 2 and publish it", null)]
+    public void Whole_message_requests_exactly_one_number(string command, int? number) =>
+        Assert.Equal(number, CharacterReferenceFileReview.CheckReferenceNumber(command));
+
+    [Fact]
+    public async Task Numbered_read_verifies_only_one_inactive_slot_and_does_not_change_the_saved_set()
+    {
+        using var sandbox = new Sandbox();
+        var owner = new Conversation();
+        byte[] other = [..NeutralPng];
+        other[^1] ^= 16;
+        var active = sandbox.Image("Day.png", other);
+        var selected = sandbox.Image("Night.png", NeutralPng);
+        var pin = Pin(owner, [active, selected], [Digest(other), Digest(NeutralPng)], 1);
+        owner.Messages.Add(pin);
+        File.Delete(active.LocalPath);
+        var frozen = Assert.IsType<CharacterReferenceFileReview>(CharacterReferenceFileReview.Capture(owner, pin, 1024));
+        string before = JsonSerializer.Serialize(owner);
+        int checks = 0;
+        var result = Assert.Single((await frozen.CheckAsync(sandbox.Attachments, sandbox.Generated,
+            () => { checks++; return true; }, default, 2))!);
+        Assert.Equal((2, false, true), (result.Slot.Number, result.Slot.Active, result.Matched));
+        Assert.Equal(6, checks); // Existing per-source pre/post guards run for one file only.
+        Assert.Equal(before, JsonSerializer.Serialize(owner));
+        Assert.Empty((await frozen.CheckAsync(sandbox.Attachments, sandbox.Generated, () => true, default, 3))!);
+
+        other[^2] ^= 1;
+        File.WriteAllBytes(selected.LocalPath, other); // same length, changed bytes
+        Assert.False(Assert.Single((await frozen.CheckAsync(sandbox.Attachments, sandbox.Generated, () => true, default, 2))!).Matched);
+    }
+
+    [Fact]
+    public async Task A_redirected_managed_ancestor_cannot_borrow_the_exact_saved_bytes()
+    {
+        if (OperatingSystem.IsWindows()) return; // Windows link admission requires an authorized native fixture.
+        using var sandbox = new Sandbox();
+        using var outside = new Sandbox();
+        var owner = new Conversation();
+        string bridge = Path.Combine(sandbox.Attachments, "redirect");
+        Directory.CreateSymbolicLink(bridge, outside.Attachments);
+        var image = outside.Image("Night.png", NeutralPng);
+        image.LocalPath = Path.Combine(bridge, "deeper", Path.GetFileName(image.LocalPath));
+        string physical = Path.Combine(outside.Attachments, "deeper");
+        Directory.CreateDirectory(physical);
+        File.WriteAllBytes(Path.Combine(physical, Path.GetFileName(image.LocalPath)), NeutralPng);
+        var pin = Pin(owner, [image], [Digest(NeutralPng)], 1);
+        owner.Messages.Add(pin);
+        var frozen = Assert.IsType<CharacterReferenceFileReview>(CharacterReferenceFileReview.Capture(owner, pin, 1024));
+        var result = Assert.Single((await frozen.CheckAsync(Path.GetDirectoryName(image.LocalPath)!,
+            sandbox.Generated, () => true, default))!);
+        Assert.False(result.Matched);
+    }
+
     private static ChatMessage Pin(Conversation owner, ChatAttachment[] images, string[] digests, int selected) => new()
     {
         Role = "user", CharacterReferenceOwnerId = owner.Id, CharacterReferenceAction = "pin",
