@@ -29,8 +29,10 @@ namespace PaRuX.Services
         /// <summary>Removes the background of the image at <paramref name="sourcePath"/> and returns the transparent PNG as a MediaAsset.</summary>
         public async Task<MediaAsset> RemoveAsync(string sourcePath, CancellationToken ct)
         {
+            byte[] bytes = await CutoutSourceFile.ReadAsync(sourcePath, ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
             ServerBootstrap server = await PaRuXServerController.Current.EnsureRunningAsync(null, ct).ConfigureAwait(false);
-            byte[] bytes = await File.ReadAllBytesAsync(sourcePath, ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
             using var message = new HttpRequestMessage(HttpMethod.Post, server.Endpoint.TrimEnd('/') + "/api/v1/cutout/remove")
             {
                 Content = JsonContent.Create(new CutoutRemoveRequest

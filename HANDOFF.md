@@ -1,3 +1,8 @@
+## 2026-12-14 - Bound background-removal input before Core startup
+
+- The existing local Cutout client reads its source once, within the same 25 MiB binary limit the independent Core inspector uses, before the client starts Core. Empty, oversized, short or growing input is refused locally. A path replacement during startup cannot substitute another image. Chat's separate readiness preflight is unchanged.
+- Compiled actual client and independent inspector with real synthetic PNG/JPEG/WebP and recording startup/HTTP: eight passed versus five of eight. Four reader tests passed for exact bytes, bounds, length changes and cancellation. No real model, Core process, WIC, or WinUI was used.
+
 ## 2026-12-14 - Reject contradictory end-of-file markers before patch selection
 
 - BIC-09: the selective review parser verifies that a no-newline marker terminates the corresponding old or new file side. A later consuming line or hunk cannot follow a closed side. Valid exact missing-newline replacements and independent subsequent files are unchanged.

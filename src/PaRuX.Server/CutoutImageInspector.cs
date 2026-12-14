@@ -12,7 +12,7 @@ internal sealed record CutoutImage(byte[] Bytes, string Extension, string MediaT
 /// </summary>
 internal static class CutoutImageInspector
 {
-    internal const int MaxEncodedBytes = 25 * 1024 * 1024;
+    internal const int MaxEncodedBytes = CutoutRemoveRequest.MaximumEncodedBytes;
     internal const long MaxPixels = 36_000_000;
     internal const int MaxSide = 12_000;
 

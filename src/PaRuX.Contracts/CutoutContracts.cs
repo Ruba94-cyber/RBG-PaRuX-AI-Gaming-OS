@@ -20,6 +20,9 @@ public sealed class CutoutEngineStatus
 
 public sealed class CutoutRemoveRequest
 {
+    /// <summary>Maximum binary source size shared by the desktop reader and Core inspector.</summary>
+    public const int MaximumEncodedBytes = 25 * 1024 * 1024;
+
     /// <summary>Base64 of a PNG, JPEG or WebP image.</summary>
     public string ImageBase64 { get; set; } = string.Empty;
     public string FileName { get; set; } = "image.png";
