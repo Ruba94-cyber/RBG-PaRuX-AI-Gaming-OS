@@ -242,6 +242,7 @@ namespace PaRuX.Views
         /// exactly as it did before navigation began to stop background work.</param>
         public void OnHidden(bool keepExplicitDiscovery = true)
         {
+            RetireDiscoverOnlineSearch(endVisit: true);
             RetireCorporateImportReview();
             InvalidatePendingMediaSearch();
             InvalidateLegacyCheckpointCopy();
@@ -5631,13 +5632,14 @@ namespace PaRuX.Views
             }
         }
 
-        private async Task ChooseRecommendedFileAsync(RecommendedModel recommendation)
+        private async Task ChooseRecommendedFileAsync(RecommendedModel recommendation, Func<bool>? stillOwnsSource = null)
         {
             FirstModelAdvice? reviewedAdvice = _firstAdvice;
             int reviewedGeneration = _refreshGeneration;
             ModelHubTab reviewedTab = _activeTab;
             XamlRoot? reviewedRoot = XamlRoot;
             bool RecommendationIsCurrent() => IsLoaded && Visibility == Visibility.Visible
+                && stillOwnsSource?.Invoke() != false
                 && reviewedRoot is not null && ReferenceEquals(XamlRoot, reviewedRoot)
                 && reviewedGeneration == _refreshGeneration && reviewedTab == _activeTab
                 && ModelHubSplitSetPresentation.IsCurrentDiscoveryRecommendation(

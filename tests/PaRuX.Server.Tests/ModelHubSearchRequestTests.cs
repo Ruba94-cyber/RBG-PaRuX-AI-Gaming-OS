@@ -129,7 +129,7 @@ public sealed class ModelHubSearchRequestTests
         Assert.Contains("_mediaSearchRequest.Invalidate();", invalidate, StringComparison.Ordinal);
         Assert.Contains("InvalidatePendingMediaSearch();", Between(media, "tab.Click +=", "laneRow.Children.Add(tab)"), StringComparison.Ordinal);
         Assert.Contains("InvalidatePendingMediaSearch();", Between(hub, "public void OnHidden", "private bool _shownByCaller"), StringComparison.Ordinal);
-        string departure = Between(tabs, "if (_activeTab == ModelHubTab.Media && tab != ModelHubTab.Media)", "if (_activeTab != tab)");
+        string departure = Between(tabs, "if (_activeTab == ModelHubTab.Media && tab != ModelHubTab.Media)", "bool tabChanged = _activeTab != tab;");
         Assert.Contains("InvalidatePendingMediaSearch();", departure, StringComparison.Ordinal);
     }
 
@@ -211,6 +211,76 @@ public sealed class ModelHubSearchRequestTests
         Assert.Contains("if (isSearchCurrent?.Invoke() == false) return;", dispatch[..callback]);
         Assert.Contains("if (isSearchCurrent?.Invoke() == false)", dispatch[callback..start]);
         Assert.Contains("ConfirmAndStartAtRevisionAsync(", dispatch);
+    }
+
+    [Fact]
+    public void Discover_online_rows_are_retired_on_edit_and_same_query_reopen()
+    {
+        var selection = new DiscoverOnlineSearchSelection<string>();
+        var original = selection.Begin("a-model");
+        Assert.True(selection.Publish(original, "a-model", ["publisher/a-model"]));
+        Assert.Equal("publisher/a-model", Assert.Single(selection.VisibleResults("a-model")));
+        Assert.Empty(selection.VisibleResults("other"));
+
+        selection.Retire(); // The query editor and both visit-exit paths retire this exact lease.
+        Assert.Empty(selection.VisibleResults("a-model"));
+        var replacement = selection.Begin("a-model");
+        Assert.False(selection.Publish(original, "a-model", ["old result"]));
+        Assert.False(selection.Publish(replacement, "other", ["mismatched result"]));
+        Assert.Empty(selection.VisibleResults("a-model"));
+        Assert.True(selection.Publish(replacement, "a-model", ["reviewed result"]));
+        Assert.Equal("reviewed result", Assert.Single(selection.VisibleResults("a-model")));
+    }
+
+    [Fact]
+    public async Task Discover_search_discards_late_rows_and_completion_even_when_provider_ignores_cancel()
+    {
+        var selection = new DiscoverOnlineSearchSelection<string>();
+        var request = new ModelHubSearchRequest();
+        var deferredReply = new TaskCompletionSource<string[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        CancellationToken firstToken = default;
+        var old = selection.Begin("a-model");
+        var callbacks = new ConcurrentQueue<string>();
+        var pending = request.RunAsync(
+            ct => { firstToken = ct; return deferredReply.Task; },
+            rows => { selection.Publish(old, "a-model", rows); callbacks.Enqueue("old rows"); },
+            _ => callbacks.Enqueue("old error"), () => callbacks.Enqueue("old idle"),
+            () => selection.Owns(old, "a-model"));
+
+        selection.Retire();
+        request.Invalidate();
+        Assert.True(firstToken.IsCancellationRequested);
+        var replacement = selection.Begin("a-model");
+        await request.RunAsync(_ => Task.FromResult(new[] { "new rows" }),
+            rows => { selection.Publish(replacement, "a-model", rows); callbacks.Enqueue("new rows"); },
+            _ => callbacks.Enqueue("new error"), () => callbacks.Enqueue("new idle"),
+            () => selection.Owns(replacement, "a-model"));
+        deferredReply.SetResult(["old rows"]);
+        await pending;
+        Assert.Equal("new rows", Assert.Single(selection.VisibleResults("a-model")));
+        Assert.Equal(new[] { "new rows", "new idle" }, callbacks.ToArray());
+    }
+
+    [Fact]
+    public void Discover_uses_current_result_scope_for_cards_and_existing_picker()
+    {
+        string root = FindRepositoryRoot();
+        string views = Path.Combine(root, "src", "PaRuX.App", "Views");
+        string discover = File.ReadAllText(Path.Combine(views, "ModelHubView.Discover.cs"));
+        string tabs = File.ReadAllText(Path.Combine(views, "ModelHubView.Tabs.cs"));
+        string hub = File.ReadAllText(Path.Combine(views, "ModelHubView.cs"));
+        string edit = Between(discover, "_discoverSearch.TextChanged +=", "_discoverSearch.KeyDown +=");
+        Assert.Contains("RetireDiscoverOnlineSearch();", edit);
+        Assert.DoesNotContain("SearchAsync(", edit);
+        Assert.Contains("_discoverOnline.VisibleResults(_discoverSearch.Text", discover);
+        Assert.Contains("SearchAsync(lease.Query, 24, ct)", discover);
+        Assert.Contains("if (!internetOn || !OwnsQuery())", discover);
+        Assert.Contains("RetireDiscoverOnlineSearch(endVisit: true);", tabs);
+        Assert.Contains("RetireDiscoverOnlineSearch(endVisit: true);", Between(hub, "public void OnHidden", "public async void OnShown"));
+        Assert.Contains("if (entry.Online && entry.Id.StartsWith(\"hf:\", StringComparison.Ordinal))", discover);
+        Assert.Contains("ChooseRecommendedFileAsync(model, stillOwnsSource)", discover);
+        Assert.Contains("stillOwnsSource?.Invoke() != false", hub);
+        Assert.Contains("ChooseQuantChoiceAsync(selected.RepoId, selected.Choice, recommendation, RecommendationIsCurrent)", hub);
     }
 
     private static string Between(string text, string first, string after)

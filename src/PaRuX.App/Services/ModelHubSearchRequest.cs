@@ -124,3 +124,38 @@ internal sealed class MediaSearchSelection
 
     internal void Retire() => Current = null;
 }
+
+/// <summary>One explicit query and its visible online results, owned only by the Discover panel.</summary>
+internal sealed class DiscoverOnlineSearchSelection<T>
+{
+    internal sealed record Lease(string Query);
+    private Lease? _query;
+    private System.Collections.Generic.IReadOnlyList<T> _results = Array.Empty<T>();
+
+    internal Lease? Current => _query;
+
+    internal Lease Begin(string query)
+    {
+        Retire();
+        return _query = new Lease(query);
+    }
+
+    internal bool Owns(Lease lease, string draft) => ReferenceEquals(_query, lease)
+        && string.Equals(lease.Query, draft.Trim(), StringComparison.Ordinal);
+
+    internal bool Publish(Lease lease, string draft, System.Collections.Generic.IReadOnlyList<T> results)
+    {
+        if (!Owns(lease, draft)) return false;
+        _results = results;
+        return true;
+    }
+
+    internal System.Collections.Generic.IReadOnlyList<T> VisibleResults(string draft) =>
+        _query is { } lease && Owns(lease, draft) ? _results : Array.Empty<T>();
+
+    internal void Retire()
+    {
+        _query = null;
+        _results = Array.Empty<T>();
+    }
+}

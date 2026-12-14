@@ -45,7 +45,10 @@ namespace PaRuX.Views
         private readonly Dictionary<string, DiscoverCardView> _discoverCards = new Dictionary<string, DiscoverCardView>(StringComparer.Ordinal);
         private FirstModelAdvice? _firstAdvice;
         private List<RecommendedCheckpoint> _discoverMediaOffers = new List<RecommendedCheckpoint>();
-        private List<ModelSearchResult> _discoverOnlineResults = new List<ModelSearchResult>();
+        private readonly DiscoverOnlineSearchSelection<ModelSearchResult> _discoverOnline = new();
+        private readonly ModelHubSearchRequest _discoverOnlineRequest = new();
+        private object _discoverOnlineVisit = new();
+        private object _discoverInternetCheck = new();
         private List<DiscoverEntry> _discoverEntries = new List<DiscoverEntry>();
         private int _discoverHeroRevision;
         private readonly Dictionary<string, RecommendedModel> _discoverTextSource = new Dictionary<string, RecommendedModel>(StringComparer.Ordinal);
@@ -104,7 +107,11 @@ namespace PaRuX.Views
             _discoverSearch.PlaceholderText = it ? "Cerca un modello, un marchio o un compito" : "Search a model, a brand or a task";
             AutomationProperties.SetAutomationId(_discoverSearch, "ModelHub_Discover_Search");
             AutomationProperties.SetName(_discoverSearch, T("Search models", "Cerca modelli"));
-            _discoverSearch.TextChanged += (_, _) => RenderDiscover();
+            _discoverSearch.TextChanged += (_, _) =>
+            {
+                RetireDiscoverOnlineSearch();
+                RenderDiscover();
+            };
             _discoverSearch.KeyDown += async (_, e) =>
             {
                 if (e.Key == Windows.System.VirtualKey.Enter) await DiscoverSearchOnlineAsync();
@@ -277,7 +284,8 @@ namespace PaRuX.Views
 
             }
 
-            foreach (ModelSearchResult result in _discoverOnlineResults)
+            foreach (ModelSearchResult result in _discoverInternetOn && OwnsDiscoverOnlineView()
+                ? _discoverOnline.VisibleResults(_discoverSearch.Text ?? string.Empty) : Array.Empty<ModelSearchResult>())
             {
                 if (string.IsNullOrWhiteSpace(result.RepoId)) continue;
                 ModelQuantChoice? choice = result.QuantChoices.Where(c => c.Complete && c.SizeBytes > 0)
@@ -990,6 +998,16 @@ namespace PaRuX.Views
         /// complete plan once for confirmation (never skipped), checks the disk and then downloads with SHA-256 verification.</summary>
         private async Task DiscoverDownloadAsync(DiscoverEntry entry, Button trigger)
         {
+            Func<bool>? stillOwnsSource = null;
+            if (entry.Online && entry.Id.StartsWith("hf:", StringComparison.Ordinal))
+            {
+                if (_discoverOnline.Current is not { } lease
+                    || !_discoverEntries.Any(visible => ReferenceEquals(visible, entry))) return;
+                stillOwnsSource = () => OwnsDiscoverOnlineView() && _discoverInternetOn
+                    && _discoverOnline.Owns(lease, _discoverSearch.Text ?? string.Empty);
+                if (!stillOwnsSource()) return;
+            }
+
             DiscoverDiskCheck disk = ModelDiscoverPolicy.CheckDisk(entry.SizeBytes, 0,
                 _storageBudget?.DestinationFreeBytes, _storageBudget?.QuotaHeadroomBytes);
             if (!disk.CanStart)
@@ -1009,7 +1027,7 @@ namespace PaRuX.Views
                 if (_discoverMediaSource.TryGetValue(entry.Id, out RecommendedCheckpoint? checkpoint))
                     await DownloadMediaCheckpointAsync(checkpoint, trigger);
                 else if (_discoverTextSource.TryGetValue(entry.Id, out RecommendedModel? model))
-                    await ChooseRecommendedFileAsync(model);
+                    await ChooseRecommendedFileAsync(model, stillOwnsSource);
                 await RefreshAllAsync();
             }
             finally { trigger.IsEnabled = true; }
@@ -1131,60 +1149,84 @@ namespace PaRuX.Views
                 "I modelli audio si configurano in Impostazioni > Voce e audio oppure Crea > Musica.");
         }
 
+        private bool OwnsDiscoverOnlineView() => IsLoaded && Visibility == Visibility.Visible
+            && _activeTab == ModelHubTab.Discover && !CorporateMode.IsActive;
+
+        private void RetireDiscoverOnlineSearch(bool endVisit = false)
+        {
+            _discoverOnline.Retire();
+            _discoverOnlineRequest.Invalidate();
+            _discoverSearching = false;
+            if (endVisit) _discoverOnlineVisit = new object();
+        }
+
         private async Task DiscoverSearchOnlineAsync()
         {
             string query = (_discoverSearch.Text ?? string.Empty).Trim();
-            if (_discoverSearching || query.Length == 0) return;
-            InvalidateDiscoverSpeed();
-            await RefreshDiscoverInternetAsync();
-            RenderDiscoverHero();
-            if (!_discoverInternetOn) { RenderDiscoverOnlineNote(); return; }
+            if (_discoverSearching || query.Length == 0 || !OwnsDiscoverOnlineView()) return;
+
+            object visit = _discoverOnlineVisit;
+            _discoverInternetCheck = new object(); // a late entry status check cannot retire this query
+            var lease = _discoverOnline.Begin(query);
+            bool OwnsQuery() => OwnsDiscoverOnlineView() && ReferenceEquals(visit, _discoverOnlineVisit)
+                && _discoverOnline.Owns(lease, _discoverSearch.Text ?? string.Empty);
+
             _discoverSearching = true;
-            _discoverSearchButton.IsEnabled = false;
+            RenderDiscover();
             _discoverStatus.Text = T("Searching Hugging Face…", "Cerco su Hugging Face…");
-            try
-            {
-                _discoverOnlineResults = await ModelDownloadClient.Current.SearchAsync(query, 24, CancellationToken.None);
-                RenderDiscover();
-                if (_discoverOnlineResults.Count == 0)
-                    _discoverStatus.Text = T("Nothing found online for that. Try fewer or different words.", "Nessun risultato online. Prova con meno parole o parole diverse.");
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                _discoverStatus.Text = T("The online search did not work: ", "La ricerca online non ha funzionato: ") + ex.Message
-                    + " " + T("Check your connection. The curated list still works offline.", "Controlla la connessione. L'elenco selezionato funziona comunque offline.");
-            }
-            finally
-            {
-                _discoverSearching = false;
-                RenderDiscoverOnlineNote();
-            }
+            string? feedback = null;
+            await _discoverOnlineRequest.RunAsync(
+                async ct =>
+                {
+                    bool internetOn = await ReadDiscoverInternetAsync(ct);
+                    ct.ThrowIfCancellationRequested();
+                    if (!internetOn || !OwnsQuery()) return (internetOn, Results: (List<ModelSearchResult>?)null);
+                    return (internetOn, Results: await ModelDownloadClient.Current.SearchAsync(lease.Query, 24, ct));
+                },
+                result =>
+                {
+                    _discoverInternetKnown = true;
+                    _discoverInternetOn = result.internetOn;
+                    if (result.Results is not { } models) return;
+                    if (!_discoverOnline.Publish(lease, _discoverSearch.Text ?? string.Empty, models)) return;
+                    if (models.Count == 0)
+                        feedback = T("Nothing found online for that. Try fewer or different words.", "Nessun risultato online. Prova con meno parole o parole diverse.");
+                },
+                _ => feedback = T("The online search did not work. Check your connection. The curated list still works offline.",
+                    "La ricerca online non ha funzionato. Controlla la connessione. L'elenco selezionato funziona comunque offline."),
+                () =>
+                {
+                    _discoverSearching = false;
+                    RenderDiscover();
+                    if (feedback is not null) _discoverStatus.Text = feedback;
+                },
+                OwnsQuery);
         }
 
-        private async Task RefreshDiscoverInternetAsync()
+        private static async Task<bool> ReadDiscoverInternetAsync(CancellationToken ct)
         {
-            try
-            {
-                InternetStatus status = await InternetClient.Current.GetStatusAsync(CancellationToken.None);
-                _discoverInternetOn = status.Enabled;
-                _discoverInternetKnown = true;
-            }
-            catch
-            {
-                _discoverInternetOn = false;
-                _discoverInternetKnown = true;
-            }
+            try { return (await InternetClient.Current.GetStatusAsync(ct)).Enabled; }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch { return false; }
         }
 
         // ---- Live progress -----------------------------------------------------------------------------------------------
 
+        private async Task RefreshDiscoverInternetForVisitAsync(object visit)
+        {
+            object check = _discoverInternetCheck = new object();
+            bool online = await ReadDiscoverInternetAsync(CancellationToken.None);
+            if (!OwnsDiscoverOnlineView() || !ReferenceEquals(visit, _discoverOnlineVisit)
+                || !ReferenceEquals(check, _discoverInternetCheck) || _discoverSearching) return;
+            _discoverInternetKnown = true;
+            _discoverInternetOn = online;
+            if (!online) RetireDiscoverOnlineSearch();
+            RenderDiscover();
+        }
+
         private void StartDiscoverPolling()
         {
-            _ = RefreshDiscoverInternetAsync().ContinueWith(_ => DispatcherQueue.TryEnqueue(() =>
-            {
-                RenderDiscoverOnlineNote();
-                RenderDiscoverHero();
-            }), TaskScheduler.Default);
+            _ = RefreshDiscoverInternetForVisitAsync(_discoverOnlineVisit);
             if (_discoverPoll == null)
             {
                 _discoverPoll = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };

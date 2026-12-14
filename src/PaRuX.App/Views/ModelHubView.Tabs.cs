@@ -88,7 +88,11 @@ namespace PaRuX.Views
         private void SelectHubTab(ModelHubTab tab)
         {
             if (CorporateMode.IsActive && (tab == ModelHubTab.Media || tab == ModelHubTab.Discover)) tab = ModelHubTab.Text;
-            if (_activeTab == ModelHubTab.Discover && tab != ModelHubTab.Discover) InvalidateDiscoverSpeed();
+            if (_activeTab == ModelHubTab.Discover && tab != ModelHubTab.Discover)
+            {
+                InvalidateDiscoverSpeed();
+                RetireDiscoverOnlineSearch(endVisit: true);
+            }
             if (_activeTab == ModelHubTab.Media && tab != ModelHubTab.Media)
             {
                 _mediaSelectionEpoch++;
