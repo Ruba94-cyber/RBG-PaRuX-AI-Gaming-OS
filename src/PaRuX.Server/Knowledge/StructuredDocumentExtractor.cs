@@ -5,6 +5,7 @@ using DocumentFormat.OpenXml.Packaging;
 using PaRuX.Documents;
 using Draw = DocumentFormat.OpenXml.Drawing;
 using DocumentFormat.OpenXml.Spreadsheet;
+using SpreadsheetColumn = DocumentFormat.OpenXml.Spreadsheet.Column;
 using DocumentFormat.OpenXml.Wordprocessing;
 using ExcelDataReader;
 using UglyToad.PdfPig;
@@ -375,7 +376,8 @@ internal sealed class OpenXmlSpreadsheetExtractor : IDocumentExtractor
 {
     internal const string PriorName = "xlsx";
     internal const string SheetVisibilityOnlyName = "xlsx-visible-sheets-v1";
-    internal const string CurrentName = "xlsx-anchored-cells-v2";
+    internal const string AnchoredCellsName = "xlsx-anchored-cells-v2";
+    internal const string CurrentName = "xlsx-visible-cells-v3";
     private const int MaxWorksheetColumn = 16_384, MaxWorksheetRow = 1_048_576;
     public string Name => CurrentName;
     public bool CanHandle(string path) => Path.GetExtension(path).ToLowerInvariant() is ".xlsx" or ".xlsm";
@@ -385,7 +387,7 @@ internal sealed class OpenXmlSpreadsheetExtractor : IDocumentExtractor
         var segments = new List<DocumentSegment>();
         long total = 0, offset = 0;
         int rowsSeen = 0;
-        bool truncated = false, omittedCoordinates = false;
+        bool truncated = false, omittedCoordinates = false, omittedVisibility = false;
         using SpreadsheetDocument document = SpreadsheetDocument.Open(path, false);
         WorkbookPart workbook = document.WorkbookPart ?? throw new InvalidDataException("No workbook part.");
         Workbook workbookRoot = workbook.Workbook ?? throw new InvalidDataException("No workbook root.");
@@ -404,7 +406,10 @@ internal sealed class OpenXmlSpreadsheetExtractor : IDocumentExtractor
             var block = new List<string>();
             int firstSegment = segments.Count, observedRow = 0;
             long sheetStart = total, sheetOffset = offset;
-            bool conflictingRows = false;
+            bool conflictingRows = false, conflictingVisibility = false, sawRows = false;
+            bool sawSheetFormat = false, defaultRowHidden = false;
+            int[]? hiddenColumns = null;
+            int columnDeclarations = 0;
             int firstRow = 0, lastRow = 0, minCol = MaxWorksheetColumn, maxCol = 1;
             Dictionary<int, string>? header = null;
             bool headerChecked = false;
@@ -423,8 +428,47 @@ internal sealed class OpenXmlSpreadsheetExtractor : IDocumentExtractor
             using OpenXmlReader reader = OpenXmlReader.Create(part);
             while (reader.Read())
             {
-                if (reader.ElementType != typeof(Row) || !reader.IsStartElement) continue;
+                if (!reader.IsStartElement) continue;
+                if (reader.ElementType == typeof(SheetFormatProperties) && reader.Depth == 1)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var format = (SheetFormatProperties)reader.LoadCurrentElement()!;
+                    if (sawRows || sawSheetFormat || !TryReadVisibility(format.ZeroHeight, null, false, out defaultRowHidden))
+                    {
+                        conflictingVisibility = true;
+                        break;
+                    }
+                    sawSheetFormat = true;
+                    continue;
+                }
+                if (reader.ElementType == typeof(SpreadsheetColumn) && reader.Depth == 2)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var column = (SpreadsheetColumn)reader.LoadCurrentElement()!;
+                    if (sawRows || ++columnDeclarations > MaxWorksheetColumn
+                        || !TryReadVisibility(column.Hidden, column.Width, false, out bool hidden))
+                    {
+                        conflictingVisibility = true;
+                        break;
+                    }
+                    if (!hidden) continue;
+                    if (!TryColumnIndex(column.Min, out int first) || !TryColumnIndex(column.Max, out int last) || first > last)
+                    {
+                        conflictingVisibility = true;
+                        break;
+                    }
+                    // Union overlapping hidden intervals without walking each range separately.
+                    hiddenColumns ??= new int[MaxWorksheetColumn + 2];
+                    hiddenColumns[first]++;
+                    hiddenColumns[last + 1]--;
+                    continue;
+                }
+                if (reader.ElementType != typeof(Row)) continue;
                 ct.ThrowIfCancellationRequested();
+                if (!sawRows && hiddenColumns is not null)
+                    for (int column = 1; column <= MaxWorksheetColumn; column++)
+                        hiddenColumns[column] += hiddenColumns[column - 1];
+                sawRows = true;
                 // Budgets belong to the workbook, not a visible-text block or an individual sheet.
                 // Include the eventual newline between every pair of emitted rows.
                 long remaining = limits.MaxCharacters - total - (total == 0 ? 0 : 1);
@@ -441,11 +485,18 @@ internal sealed class OpenXmlSpreadsheetExtractor : IDocumentExtractor
                     }
                     observedRow = rowNumber;
                 }
+                if (!TryReadVisibility(row.Hidden, row.Height, defaultRowHidden, out bool hiddenRow))
+                {
+                    omittedVisibility = true;
+                    continue;
+                }
+                if (hiddenRow) continue;
                 var cells = new List<(int Col, string Value)>();
                 long literalCharacters = 0;
                 foreach (var (cell, column, _) in located)
                 {
                     ct.ThrowIfCancellationRequested();
+                    if (hiddenColumns is not null && hiddenColumns[column] > 0) continue;
                     string value = CellText(cell, shared);
                     if (value.Length == 0) continue;
                     literalCharacters += value.Length;
@@ -478,10 +529,11 @@ internal sealed class OpenXmlSpreadsheetExtractor : IDocumentExtractor
                 total += line.Length + (total == 0 ? 0 : 1);
                 if (block.Count >= limits.SpreadsheetRowsPerSegment) Flush();
             }
-            if (conflictingRows)
+            if (conflictingRows || conflictingVisibility)
             {
-                // A duplicated or backtracking entry can contradict a range
-                // already gathered in this sheet. Never publish that range.
+                // A contradictory row or visibility declaration can invalidate
+                // text already gathered in this sheet. Never publish that range.
+                omittedVisibility |= conflictingVisibility;
                 segments.RemoveRange(firstSegment, segments.Count - firstSegment);
                 total = sheetStart;
                 offset = sheetOffset;
@@ -492,8 +544,35 @@ internal sealed class OpenXmlSpreadsheetExtractor : IDocumentExtractor
         string? note = truncated ? "Workbook extraction reached a configured row or text limit." : null;
         if (omittedCoordinates)
             note = (note is null ? "" : note + " ") + "Workbook omitted ambiguous cell coordinates.";
+        if (omittedVisibility)
+            note = (note is null ? "" : note + " ") + "Workbook omitted ambiguous row or column visibility.";
         return new ExtractedDocument(path, segments.Count == 0 ? DocumentTier.MetadataOnly : DocumentTier.Structured,
             segments, truncated, note, Name);
+    }
+
+    private static bool TryColumnIndex(UInt32Value? value, out int column) =>
+        int.TryParse(value?.InnerText, System.Globalization.NumberStyles.None,
+            System.Globalization.CultureInfo.InvariantCulture, out column)
+        && column is >= 1 and <= MaxWorksheetColumn;
+
+    private static bool TryReadVisibility(BooleanValue? value, DoubleValue? size, bool defaultHidden, out bool hidden)
+    {
+        hidden = defaultHidden;
+        switch (value?.InnerText?.Trim())
+        {
+            case null: break;
+            case "0": case "false": hidden = false; break;
+            case "1": case "true": hidden = true; break;
+            default: return false;
+        }
+        if (size is not null)
+        {
+            if (!double.TryParse(size.InnerText, System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out double measured)
+                || !double.IsFinite(measured) || measured < 0) return false;
+            hidden |= measured == 0;
+        }
+        return true;
     }
 
     private static bool TryRenderRow(List<(int Col, string Value)> cells, IReadOnlyDictionary<int, string>? header,

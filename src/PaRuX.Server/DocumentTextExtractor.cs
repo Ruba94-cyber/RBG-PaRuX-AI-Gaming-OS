@@ -94,12 +94,20 @@ public static class DocumentTextExtractor
             if (visibleSheetsOnly && reader.VisibleState is not (null or "visible")) continue;
             builder.AppendLine("[Sheet: " + reader.Name + "]");
             int rows = 0;
+            bool[]? visibleColumns = null;
             while (rows++ < 1000 && reader.Read())
             {
                 ct.ThrowIfCancellationRequested();
+                if (visibleSheetsOnly && !(reader.RowHeight > 0)) continue;
                 int fields = Math.Min(reader.FieldCount, 100);
+                if (visibleSheetsOnly && (visibleColumns is null || visibleColumns.Length != fields))
+                {
+                    visibleColumns = new bool[fields];
+                    for (int i = 0; i < fields; i++) visibleColumns[i] = reader.GetColumnWidth(i) > 0;
+                }
                 string[] values = new string[fields];
-                for (int i = 0; i < fields; i++) values[i] = reader.GetValue(i)?.ToString() ?? string.Empty;
+                for (int i = 0; i < fields; i++)
+                    values[i] = visibleColumns is null || visibleColumns[i] ? reader.GetValue(i)?.ToString() ?? string.Empty : string.Empty;
                 builder.AppendLine(string.Join("\t", values));
                 if (builder.Length >= MaximumCharacters) return builder.ToString();
             }

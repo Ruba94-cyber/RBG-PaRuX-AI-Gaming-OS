@@ -298,14 +298,15 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
 
     private const string PriorWordExtractorsSql = "'" + WordExtractor.PriorName + "'";
     private const string PriorWorkbookExtractorsSql =
-        "'" + OpenXmlSpreadsheetExtractor.PriorName + "', '" + OpenXmlSpreadsheetExtractor.SheetVisibilityOnlyName + "'";
+        "'" + OpenXmlSpreadsheetExtractor.PriorName + "', '" + OpenXmlSpreadsheetExtractor.SheetVisibilityOnlyName
+        + "', '" + OpenXmlSpreadsheetExtractor.AnchoredCellsName + "'";
 
     private static string? VisibilityRefreshTarget(string? extractor) => extractor switch
     {
         PriorPresentationExtractor => "pptx-visible-slides-v2",
         WordExtractor.PriorName => WordExtractor.CurrentName,
         OpenXmlSpreadsheetExtractor.PriorName or OpenXmlSpreadsheetExtractor.SheetVisibilityOnlyName
-            => OpenXmlSpreadsheetExtractor.CurrentName,
+            or OpenXmlSpreadsheetExtractor.AnchoredCellsName => OpenXmlSpreadsheetExtractor.CurrentName,
         LegacyPptExtractor.PriorName => LegacyPptExtractor.CurrentName,
         PriorEmlExtractor or EmailExtractor.PriorAttachmentName => EmailExtractor.CurrentName,
         PriorMsgExtractor or MsgExtractor.PriorAttachmentName => MsgExtractor.CurrentName,

@@ -1,3 +1,8 @@
+## 2026-12-14 - Hidden standalone workbook rows and columns stay out of retrieval
+
+- Structured XLSX/XLSM and classic XLSX extraction now omit declared hidden rows and columns while retaining visible coordinates and unrelated documents. Old extractor/cache versions do not prove visibility, so previously indexed rows are withheld from retrieval until a successful rescan; the source and existing stored rows are not silently changed. Classic visibility uses the installed ExcelDataReader row height and column width conventions ([project documentation](https://github.com/ExcelDataReader/ExcelDataReader)).
+- Linux: 14/14 exact extractor, SQLite retrieval, migration and adjacent Word regression cases versus 5/14 using the earlier projection with the same fixtures. Native Office, real user workbooks and Windows interaction: NOT RUN.
+
 ## 2026-12-14 - Keep coding findings when the workspace cannot be observed
 
 - Review no longer turns a sharing/access error or unavailable workspace into a fixed finding. The prior state, anchor and audit trail stay intact until a future read can re-anchor that finding. Deletion inside an available workspace still reconciles normally. No Git, workspace write, authorization or undo paths changed.

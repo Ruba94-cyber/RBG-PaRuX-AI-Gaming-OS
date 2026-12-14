@@ -32,7 +32,7 @@ public sealed partial class RagStore
     // projection. Other formats retain their existing checksum semantics.
     private const string PptxCachePrefix = "pptx-live-slides-v1:";
     private const string DocxCachePrefix = "docx-current-revisions-v1:";
-    private const string XlsxCachePrefix = "xlsx-visible-sheets-v1:";
+    private const string XlsxCachePrefix = "xlsx-visible-cells-v2:";
     private static readonly string ReadableDocumentSql =
         $"({ReadableDocumentKindSql(".pptx", PptxCachePrefix)} AND {ReadableDocumentKindSql(".docx", DocxCachePrefix)} AND {ReadableDocumentKindSql(".xlsx", XlsxCachePrefix)})";
 

@@ -16,7 +16,7 @@ public sealed class WorkbookSheetVisibilityProjectionTests : IDisposable
     [InlineData(true, false)]
     [InlineData(false, false)]
     [InlineData(true, true)]
-    public void Standalone_workbooks_omit_hidden_sheets_and_keep_exact_visible_ranges(bool structured, bool macroEnabled)
+    public void Standalone_workbooks_omit_hidden_sheets_rows_and_columns_and_keep_exact_ranges(bool structured, bool macroEnabled)
     {
         string path = Path.Combine(_root, macroEnabled ? "sample.xlsm" : "sample.xlsx");
         WriteWorkbook(path, macroEnabled);
@@ -34,13 +34,39 @@ public sealed class WorkbookSheetVisibilityProjectionTests : IDisposable
         Assert.Contains("explicitvisiblevalue", text);
         Assert.DoesNotContain("hiddenworkbookword", text);
         Assert.DoesNotContain("veryhiddenworkbookword", text);
+        Assert.DoesNotContain("hiddenrowword", text);
+        Assert.DoesNotContain("hiddencolumnword", text);
         Assert.DoesNotContain("HiddenTab", text);
         Assert.DoesNotContain("VeryHiddenTab", text);
+    }
+
+    [Fact]
+    public void Structured_workbook_omits_only_the_sheet_with_an_ambiguous_hidden_range()
+    {
+        string path = Path.Combine(_root, "conflicting-columns.xlsx");
+        WriteWorkbook(path);
+        using (var edit = SpreadsheetDocument.Open(path, true))
+        {
+            var workbook = edit.WorkbookPart!;
+            var selected = workbook.Workbook!.Descendants<Sheet>().Single(sheet => sheet.Name?.Value == "Regular");
+            var sheet = Assert.IsType<WorksheetPart>(workbook.GetPartById(selected.Id!));
+            var column = Assert.Single(sheet.Worksheet!.Descendants<Column>());
+            column.Min = 8;
+            column.Max = 3;
+            sheet.Worksheet.Save();
+        }
+
+        var result = StructuredDocumentExtractor.Extract(path);
+        Assert.DoesNotContain("publicdelta", result.FullText);
+        Assert.DoesNotContain("hiddencolumnword", result.FullText);
+        Assert.Equal("ExplicitVisible!D7:D7", Assert.Single(result.Segments).Position.Describe());
+        Assert.Contains("ambiguous row or column visibility", result.Note);
     }
 
     [Theory]
     [InlineData("xlsx")]
     [InlineData("xlsx-visible-sheets-v1")]
+    [InlineData("xlsx-anchored-cells-v2")]
     public async Task Structured_workbook_cache_withholds_old_sheet_or_coordinate_projections_until_rescan(string priorExtractor)
     {
         string sourceFolder = Directory.CreateDirectory(Path.Combine(_root, "source")).FullName;
@@ -62,7 +88,9 @@ public sealed class WorkbookSheetVisibilityProjectionTests : IDisposable
                 DROP VIEW kn_searchable_files;
                 CREATE VIEW kn_searchable_files AS SELECT * FROM kn_files;
                 UPDATE kn_files SET extractor=$extractor WHERE id=$id;
-                UPDATE kn_chunks SET text='hiddenworkbookword publicdelta' WHERE file_id=$id;
+                UPDATE kn_chunks SET text='hiddenworkbookword hiddenrowword hiddencolumnword publicdelta' WHERE file_id=$id;
+                INSERT INTO kn_fts(kn_fts) VALUES('rebuild');
+                INSERT INTO kn_tri(kn_tri) VALUES('rebuild');
                 """;
             command.Parameters.AddWithValue("$id", oldId);
             command.Parameters.AddWithValue("$extractor", priorExtractor);
@@ -94,15 +122,19 @@ public sealed class WorkbookSheetVisibilityProjectionTests : IDisposable
         Assert.Equal(1, (await upgraded.IndexFolderAsync("fixture", sourceFolder)).Indexed);
         var refreshed = Assert.Single(upgraded.FindFiles("sample.XLSX", ["fixture"]));
         Assert.Equal(path, refreshed.Path);
-        Assert.Equal("xlsx-anchored-cells-v2", Select(db, "SELECT extractor FROM kn_files WHERE id=$id;", refreshed.Id));
+        Assert.Equal("xlsx-visible-cells-v3", Select(db, "SELECT extractor FROM kn_files WHERE id=$id;", refreshed.Id));
         Assert.Empty(upgraded.Search("hiddenworkbookword", KnowledgeSearchMode.Exact, sourceIds: ["fixture"]));
+        Assert.Empty(upgraded.Search("hiddenrowword", KnowledgeSearchMode.Exact, sourceIds: ["fixture"]));
+        Assert.Empty(upgraded.Search("hiddencolumnword", KnowledgeSearchMode.Exact, sourceIds: ["fixture"]));
         Assert.Contains(upgraded.GetPassages(refreshed.Id),
             p => p.Position.Describe() == "Regular!D7:D7" && p.Text.Contains("publicdelta", StringComparison.Ordinal));
         Assert.Equal(source, File.ReadAllBytes(path));
     }
 
-    [Fact]
-    public async Task Classic_workbook_cache_excludes_hidden_sheets_from_retrieval_and_evaluation_until_rescan()
+    [Theory]
+    [InlineData("")]
+    [InlineData("xlsx-visible-sheets-v1:")]
+    public async Task Classic_workbook_cache_excludes_hidden_sheets_rows_and_columns_until_rescan(string priorPrefix)
     {
         string source = Directory.CreateDirectory(Path.Combine(_root, "source")).FullName;
         string folder = Path.Combine(_root, "cache");
@@ -121,10 +153,10 @@ public sealed class WorkbookSheetVisibilityProjectionTests : IDisposable
         {
             command.CommandText = """
                 UPDATE rag_documents SET checksum=$hash WHERE file_path=$path;
-                UPDATE rag_chunks SET content='hiddenworkbookword publicdelta' WHERE document_id=
+                UPDATE rag_chunks SET content='hiddenworkbookword hiddenrowword hiddencolumnword publicdelta' WHERE document_id=
                     (SELECT id FROM rag_documents WHERE file_path=$path);
                 """;
-            command.Parameters.AddWithValue("$hash", originalHash);
+            command.Parameters.AddWithValue("$hash", priorPrefix + originalHash);
             command.Parameters.AddWithValue("$path", path);
             command.ExecuteNonQuery();
         }
@@ -134,11 +166,13 @@ public sealed class WorkbookSheetVisibilityProjectionTests : IDisposable
         Assert.DoesNotContain(upgraded.GetEvaluationCorpus().Chunks, chunk => chunk.FilePath == path);
         Assert.DoesNotContain(upgraded.GetEvaluationDocuments(), document => document.FilePath == path);
         Assert.Contains(upgraded.Retrieve("orchardneighbor"), hit => hit.FilePath == neighbor);
-        Assert.Equal(originalHash, Select(db, "SELECT checksum FROM rag_documents WHERE file_path=$id;", path));
+        Assert.Equal(priorPrefix + originalHash, Select(db, "SELECT checksum FROM rag_documents WHERE file_path=$id;", path));
         await upgraded.IndexSourceAsync(sourceId, source, null, default);
-        Assert.Equal("xlsx-visible-sheets-v1:" + originalHash,
+        Assert.Equal("xlsx-visible-cells-v2:" + originalHash,
             Select(db, "SELECT checksum FROM rag_documents WHERE file_path=$id;", path));
         Assert.Empty(upgraded.Retrieve("hiddenworkbookword"));
+        Assert.Empty(upgraded.Retrieve("hiddenrowword"));
+        Assert.Empty(upgraded.Retrieve("hiddencolumnword"));
         Assert.Contains(upgraded.Retrieve("publicdelta"), hit => hit.FilePath == path);
         Assert.Equal(original, File.ReadAllBytes(path));
     }
@@ -198,10 +232,13 @@ public sealed class WorkbookSheetVisibilityProjectionTests : IDisposable
         void Add(string name, SheetStateValues? state, string value)
         {
             var part = workbook.AddNewPart<WorksheetPart>();
-            part.Worksheet = new Worksheet(new SheetData(new Row(new Cell(new InlineString(new Text(value)))
-            {
-                CellReference = "D7", DataType = CellValues.InlineString
-            }) { RowIndex = 7 }));
+            part.Worksheet = new Worksheet(
+                new Columns(new Column { Min = 3, Max = 3, Hidden = true, Width = 13 }),
+                new SheetData(
+                    new Row(Value("C7", "hiddencolumnword"), Value("D7", value)) { RowIndex = 7 },
+                    new Row(Value("D8", "hiddenrowword")) { RowIndex = 8, Hidden = true }));
+            static Cell Value(string address, string text) => new(new InlineString(new Text(text)))
+                { CellReference = address, DataType = CellValues.InlineString };
             part.Worksheet.Save();
             var tab = new Sheet { Name = name, SheetId = ++id, Id = workbook.GetIdOfPart(part) };
             if (state.HasValue) tab.State = state.Value;
