@@ -52,11 +52,12 @@ public sealed class ComicStoryDirectTextEditorTests
         Assert.Contains("session.PrepareComicPanelEdit(message) is not { } selection", editor);
         Assert.Contains("draft.EditStoryText(fields[selected], box.Text.Trim())", editor);
         int primary = editor.IndexOf("dialog.PrimaryButtonClick", StringComparison.Ordinal);
-        int accept = editor.IndexOf("accepted.Field != fields[selected] || accepted.Text != box.Text", StringComparison.Ordinal);
-        int save = editor.IndexOf("session.SavePreparedComicStoryText(selection, accepted.Field, accepted.Text, OwnsReview)", StringComparison.Ordinal);
+        int accept = editor.IndexOf("result != ContentDialogResult.Primary || !OwnsConfirmedReview()", StringComparison.Ordinal);
+        int save = editor.IndexOf("session.SavePreparedComicStoryText(selection, accepted.Field, accepted.Text, OwnsConfirmedReview)", StringComparison.Ordinal);
         Assert.True(primary >= 0 && accept > primary && save > accept);
         Assert.Contains("XamlRoot == root && trigger.XamlRoot == root", editor);
-        Assert.Contains("result != ContentDialogResult.Primary || !OwnsReview()", editor);
+        Assert.Contains("accepted.Field == fields[selected] && accepted.Text == box.Text", editor);
+        Assert.Contains("bool OwnsConfirmedReview() => OwnsReview() && selected >= 0 && OtherScratchField() < 0", editor);
         Assert.DoesNotContain("SendAsync", editor);
 
         string service = File.ReadAllText(Path.Combine(root.FullName, "src/PaRuX.App/Services/ChatSession.ComicPanelEdit.cs"));
@@ -90,6 +91,25 @@ public sealed class ComicStoryDirectTextEditorTests
         Assert.Contains("session.ConversationChanged += Retire", view);
         Assert.Contains("trigger.Unloaded += RetireOnUnload", view);
         Assert.Contains("trigger.UnregisterPropertyChangedCallback", view);
+    }
+
+    [Fact]
+    public void Saving_one_field_cannot_silently_discard_scratch_text_in_another_field()
+    {
+        const string relative = "src/PaRuX.App/Views/ChatView.ComicStoryTextEditor.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        Assert.Contains("i != selected && !string.Equals(replacements[i].Trim(), original[i], StringComparison.Ordinal)", view);
+        string refresh = view.Split("void RefreshActions()", StringSplitOptions.None)[1]
+            .Split("field.SelectionChanged", StringSplitOptions.None)[0];
+        Assert.Contains("dialog.IsPrimaryButtonEnabled = false;", refresh);
+        int check = refresh.IndexOf("if (other >= 0)", StringComparison.Ordinal);
+        int valid = refresh.IndexOf("dialog.IsPrimaryButtonEnabled = draft.EditStoryText", StringComparison.Ordinal);
+        Assert.True(check >= 0 && valid > check);
+        Assert.Contains("string pending = fieldLabels[other]", refresh);
+        Assert.Contains("box.Text = replacements[selected]", view);
     }
 
     private static ComicStoryDraft CreateDraft() => new("Original", "A story.", "Red coat.",

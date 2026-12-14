@@ -28,11 +28,12 @@ public sealed partial class ChatView
             return;
         }
 
+        string[] fieldLabels = [T("Title", "Titolo"), T("Story text", "Testo del racconto"),
+            T("Visual continuity", "Continuità visiva")];
         var field = new ComboBox
         {
             Header = T("Story field", "Campo del racconto"), HorizontalAlignment = HorizontalAlignment.Stretch,
-            Items = { T("Title", "Titolo"), T("Story text", "Testo del racconto"),
-                T("Visual continuity", "Continuità visiva") }
+            ItemsSource = fieldLabels
         };
         AutomationProperties.SetAutomationId(field, "Chat_ComicStoryText_Field");
         var box = new TextBox { Header = T("Replacement text", "Testo sostitutivo"), TextWrapping = TextWrapping.Wrap };
@@ -51,7 +52,7 @@ public sealed partial class ChatView
             Title = T("Edit story text directly", "Modifica direttamente il testo"),
             XamlRoot = root,
             Content = new ScrollViewer { Content = new StackPanel { Spacing = 8, Children = { field, box, reset, notice } } },
-            PrimaryButtonText = T("Save draft", "Salva bozza"),
+            PrimaryButtonText = T("Save this field", "Salva questo campo"),
             CloseButtonText = T("Cancel", "Annulla"),
             DefaultButton = ContentDialogButton.Close,
             IsPrimaryButtonEnabled = false
@@ -92,11 +93,42 @@ public sealed partial class ChatView
         (ComicStoryTextField Field, string Text)? confirmed = null;
         int selected = -1;
         bool switching = false;
+        int OtherScratchField()
+        {
+            for (int i = 0; i < replacements.Length; i++)
+                if (i != selected && !string.Equals(replacements[i].Trim(), original[i], StringComparison.Ordinal))
+                    return i;
+            return -1;
+        }
+
+        bool OwnsConfirmedReview() => OwnsReview() && selected >= 0 && OtherScratchField() < 0
+            && confirmed is { } accepted && accepted.Field == fields[selected] && accepted.Text == box.Text;
+
         void RefreshActions()
         {
             bool current = OwnsReview() && selected >= 0;
             reset.IsEnabled = current && box.Text != original[selected];
-            dialog.IsPrimaryButtonEnabled = current && draft.EditStoryText(fields[selected], box.Text.Trim()) is not null;
+            dialog.IsPrimaryButtonEnabled = false;
+            if (!current) return;
+
+            int other = OtherScratchField();
+            if (other >= 0)
+            {
+                string pending = fieldLabels[other];
+                notice.Text = box.Text.Trim() == original[selected]
+                    ? T($"“{pending}” has unsaved changes. Select it to review those changes.",
+                        $"«{pending}» contiene modifiche non salvate. Selezionalo per rivederle.")
+                    : T($"“{pending}” also has unsaved changes. Reset the other edited fields before saving this one. Switching fields keeps unsaved changes here.",
+                        $"Anche «{pending}» contiene modifiche non salvate. Ripristina gli altri campi modificati prima di salvare questo. Cambiare campo conserva qui le modifiche.");
+                return;
+            }
+
+            notice.Text = fields[selected] == ComicStoryTextField.Narrative
+                ? T("Saves just the story text. Existing panels may no longer fit. No images change.",
+                    "Salva solo il testo del racconto. Le vignette esistenti potrebbero non corrispondere più. Nessuna immagine cambia.")
+                : T("Saves only the selected field. The character reference, panels and images do not change.",
+                    "Salva solo il campo selezionato. Riferimento del personaggio, vignette e immagini non cambiano.");
+            dialog.IsPrimaryButtonEnabled = draft.EditStoryText(fields[selected], box.Text.Trim()) is not null;
         }
 
         field.SelectionChanged += (_, _) =>
@@ -114,11 +146,6 @@ public sealed partial class ChatView
             selected = field.SelectedIndex;
             box.MaxLength = limits[selected];
             box.Text = replacements[selected];
-            notice.Text = fields[selected] == ComicStoryTextField.Narrative
-                ? T("Saves just the story text. Existing panels may no longer fit. No images change.",
-                    "Salva solo il testo del racconto. Le vignette esistenti potrebbero non corrispondere più. Nessuna immagine cambia.")
-                : T("Saves only the selected field. The character reference, panels and images do not change.",
-                    "Salva solo il campo selezionato. Riferimento del personaggio, vignette e immagini non cambiano.");
             switching = false;
             RefreshActions();
         };
@@ -163,10 +190,9 @@ public sealed partial class ChatView
             if (!OwnsReview()) return;
             field.SelectedIndex = 1;
             ContentDialogResult result = await dialog.ShowAsync();
-            if (result != ContentDialogResult.Primary || !OwnsReview() || selected < 0
-                || confirmed is not { } accepted || accepted.Field != fields[selected] || accepted.Text != box.Text) return;
+            if (result != ContentDialogResult.Primary || !OwnsConfirmedReview() || confirmed is not { } accepted) return;
 
-            if (!session.SavePreparedComicStoryText(selection, accepted.Field, accepted.Text, OwnsReview) && OwnsReview())
+            if (!session.SavePreparedComicStoryText(selection, accepted.Field, accepted.Text, OwnsConfirmedReview) && OwnsReview())
                 ShowTransientStatus(T("The draft could not be saved. Check that the selected story and its reference are still current.",
                     "Impossibile salvare la bozza. Verifica che la storia selezionata e il suo riferimento siano ancora attuali."));
         }

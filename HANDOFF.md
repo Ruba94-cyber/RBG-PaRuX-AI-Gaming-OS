@@ -1,3 +1,8 @@
+## 2026-12-14 - Protect unsaved text across the existing comic editor fields
+
+- BIC-13: the normal Chat story editor explicitly saves one field. It names unsaved scratch text in another field and will not close on a single-field save that would otherwise discard that text silently. Switching fields preserves scratch; Reset applies only to the selected field. The exact reviewed input is rechecked at the existing checkpoint. No changes to the story layout, panels, images or reference are made.
+- Compiled production dialog and actual story contract through inert controls and persistence: 14 passed versus eight of 14 before the change, plus 13 linked field, validation and wiring checks. Native WinUI, persistent reopening, sync and rendering were not exercised.
+
 ## 2026-12-14 - Read each RAG evaluation corpus from a single SQLite snapshot
 
 - BIC-08: count and bounded ordered rows now share a deferred SQLite snapshot. It remains consistent while another writer commits; a later observation can see the new data. Equal chunk positions use the exact chunk ID as a final tie-break. Disabled and withheld material remain excluded.
