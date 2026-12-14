@@ -699,13 +699,18 @@ private fun Composer(
                 }
             )
         }
-        OutlinedTextField(
-            value = text,
-            onValueChange = onTextChange,
-            modifier = Modifier.weight(1f),
-            placeholder = { Text(stringResource(if (voiceModeEnabled) R.string.chat_voice_active_hint else R.string.chat_message_hint)) },
-            maxLines = 6
-        )
+        val field: @Composable (Modifier) -> Unit = { clipboardProtection ->
+            OutlinedTextField(
+                value = text,
+                onValueChange = onTextChange,
+                modifier = Modifier.weight(1f).then(clipboardProtection),
+                placeholder = { Text(stringResource(if (voiceModeEnabled) R.string.chat_voice_active_hint else R.string.chat_message_hint)) },
+                maxLines = 6
+            )
+        }
+        // Only this private field receives the clipboard boundary; the ordinary
+        // composer and other text fields keep the Android default behavior.
+        if (incognito) PrivateComposerClipboard(field) else field(Modifier)
         Spacer(Modifier.width(4.dp))
         if (isStreaming) IconButton(onClick = onStop) { Icon(Icons.Default.Stop, contentDescription = stringResource(R.string.common_stop)) }
         else IconButton(onClick = onSend, enabled = !isMutatingHistory && (text.isNotBlank() || hasAttachment)) { Icon(Icons.AutoMirrored.Filled.Send, contentDescription = stringResource(R.string.common_send)) }

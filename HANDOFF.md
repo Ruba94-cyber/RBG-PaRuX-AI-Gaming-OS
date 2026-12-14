@@ -1,3 +1,8 @@
+## 2026-12-14 - Private Android draft clipboard boundary
+
+- The incognito composer now blocks its own global clipboard writes and suppresses Compose Copy/Cut toolbar, keyboard and accessibility paths. The same field still accepts multiline text, Paste and Select All; normal chat is unchanged. The application never clears the existing clipboard. This does not control a third-party keyboard's own history or isolate another app's clipboard writes.
+- Linux: the exact field wiring and policy compile with Kotlin 2.1.21 and the [pinned Compose dependencies](https://dl.google.com/dl/android/maven2/androidx/compose/compose-bom/2024.09.02/compose-bom-2024.09.02.pom); 3/3 JUnit clipboard, toolbar and keyboard-policy fixtures. Full APK build, physical phone/PC pairing and restart, IME, system clipboard and accessibility behavior: NOT RUN.
+
 ## 2026-12-14 - Exact automation Stop observation across review polls
 
 - Windows run review retains a coherent Stop observation for its exact run and revision. An older active snapshot or unavailable status cannot re-enable the retired Stop action. Foreign or ambiguous results are not evidence, and a later finished state does not establish that Stop caused it. No queue, dispatch or external authority changed.
