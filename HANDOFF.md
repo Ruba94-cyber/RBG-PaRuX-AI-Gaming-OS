@@ -1,3 +1,8 @@
+## 2026-12-14 - Require a new controller shortcut edge after a polling interruption
+
+- Raw and XInput shortcut engines discard unseen hold/tap state across an interrupted dispatcher. The first returned sample sets a fresh baseline without dispatch; a new observed edge still works. Clock regression clears the debounce, scan and retry timestamps for the retired clock.
+- Direct compiled shortcut regression checks using inert controller samples and clocks: 115 passed, versus 107 before the change. Native listener timing, Windows sleep/resume, physical controllers, Playnite and game launch remain NOT RUN.
+
 ## 2026-12-14 - Keep independent workflow schedules reviewable when one journal is unreadable
 
 - Desktop schedule listing distinguishes an independently verified approval with unavailable state from a paused or unscheduled revision. The row does not allow review; independent rows remain actionable. Phone grant disclosure and exact details retain their strict checks.

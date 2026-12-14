@@ -17,6 +17,9 @@ public sealed record PadDeviceInfo(string Id, string Name, ushort VendorId, usho
 public sealed class PadActionPoller
 {
     public const long ScanMs = 3000;
+    // Open devices are sampled every 33 ms. Allow scheduler jitter, but do
+    // not infer continuous input over a stalled dispatcher or system resume.
+    private const long MaxObservationGapMs = 500;
     public const long RetryMs = 30000;
     public const long SameActionDebounceMs = 350;
     public const int MaxDevices = 8;
@@ -39,6 +42,7 @@ public sealed class PadActionPoller
     private readonly Entry?[] _slots = new Entry?[4];
     private IReadOnlyList<PadButtonBinding> _bindings = Array.Empty<PadButtonBinding>();
     private long _nextScan;
+    private long? _lastPollAt;
     private long _holdMs = PadButtonEngine.HoldMs;
 
     public PadActionPoller(Func<IReadOnlyList<PadDeviceInfo>> list, Func<string, IRawGamepadSource?> open,
@@ -75,12 +79,30 @@ public sealed class PadActionPoller
     {
         _devices.Clear();
         Array.Clear(_slots);
+        _lastPollAt = null;
     }
 
     public void Poll()
     {
-        if (!WantsToRun) { if (_devices.Count > 0) CloseAll(); return; }
+        if (!WantsToRun) { CloseAll(); return; }
         long now = _clock();
+        if (_lastPollAt is { } previous)
+        {
+            if (now < previous)
+            {
+                // Debounce, scan and retry timestamps all belong to the old clock.
+                CloseAll();
+                _lastByAction.Clear();
+                _retryAt.Clear();
+                _nextScan = now;
+            }
+            else if (now - previous > MaxObservationGapMs)
+            {
+                foreach (Entry e in _devices.Values) e.Engine.Reset();
+                foreach (Entry? e in _slots) e?.Engine.Reset();
+            }
+        }
+        _lastPollAt = now;
         if (now >= _nextScan)
         {
             _nextScan = now + ScanMs;

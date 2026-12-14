@@ -573,6 +573,82 @@ public sealed class PadActionTests
         Assert.Single(fired);
     }
 
+    [Theory]
+    [InlineData(false, "held")]
+    [InlineData(true, "held")]
+    [InlineData(false, "released")]
+    [InlineData(true, "released")]
+    [InlineData(false, "new press")]
+    [InlineData(true, "new press")]
+    public void Shortcut_state_cannot_cross_an_unobserved_polling_gap(bool xinput, string postGap)
+    {
+        bool held = false;
+        var source = new FakeSource("s1") { Next = () => Frame(held ? new[] { 8 } : null) };
+        PadDeviceInfo[] devices = xinput ? [] : new[] { new PadDeviceInfo("s1", "Stadia", 0x18D1, 0x9400) };
+        var (poller, clock, fired) = MakePoller(devices, new() { ["s1"] = source }, slot =>
+            xinput && slot == 0 ? new Xbox360Report(held ? Xbox360Report.Guide : (ushort)0, 0, 0, 0, 0, 0, 0) : null);
+        string device = xinput ? PadControlId.Any : Stadia;
+        string control = xinput ? "x:Guide" : "raw:8";
+        var tap = PadButtonBinding.Make(device, control, PadActionId.OpenMenu);
+        var hold = PadButtonBinding.Make(device, control, PadActionId.LaunchPlayniteConsole, PadTrigger.Hold);
+        poller.SetBindings(postGap == "new press" ? [tap] : [tap, hold]);
+        void Tick(bool down, long stamp) { held = down; clock[0] = stamp; poller.Poll(); }
+
+        Tick(false, 0);
+        Tick(postGap != "new press", 33);
+        Tick(postGap != "released", 2000);
+        Tick(postGap != "released", 2033);
+        Tick(false, 2066);
+        Assert.Empty(fired);
+
+        Tick(true, 2099);
+        Tick(false, 2132);
+        Assert.Equal(PadActionId.OpenMenu, Assert.Single(fired).Item1.ActionId);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Shortcut_clock_reset_requires_a_new_edge_without_old_debounce(bool xinput)
+    {
+        bool held = false;
+        var source = new FakeSource("s1") { Next = () => Frame(held ? new[] { 8 } : null) };
+        PadDeviceInfo[] devices = xinput ? [] : new[] { new PadDeviceInfo("s1", "Stadia", 0x18D1, 0x9400) };
+        var (poller, clock, fired) = MakePoller(devices, new() { ["s1"] = source }, slot =>
+            xinput && slot == 0 ? new Xbox360Report(held ? Xbox360Report.Guide : (ushort)0, 0, 0, 0, 0, 0, 0) : null);
+        poller.SetBindings([PadButtonBinding.Make(xinput ? PadControlId.Any : Stadia,
+            xinput ? "x:Guide" : "raw:8", PadActionId.OpenMenu)]);
+        void Tick(bool down, long stamp) { held = down; clock[0] = stamp; poller.Poll(); }
+
+        Tick(false, 1000);
+        Tick(true, 1033);
+        Assert.Single(fired);
+        Tick(true, 10); // new time base; held input is only a baseline
+        Assert.Single(fired);
+        Tick(false, 43);
+        Tick(true, 76);
+        Assert.Equal(2, fired.Count);
+    }
+
+    [Fact]
+    public void Observed_hold_across_delayed_but_continuous_ticks_still_fires_once()
+    {
+        var source = new FakeSource("s1");
+        var (poller, clock, fired) = MakePoller([new("s1", "Stadia", 0x18D1, 0x9400)], new() { ["s1"] = source });
+        poller.SetBindings([PadButtonBinding.Make(Stadia, "raw:8", PadActionId.LaunchPlayniteConsole, PadTrigger.Hold)], holdMs: 1000);
+        void Tick(bool down, long stamp)
+        { source.Next = () => Frame(down ? new[] { 8 } : null); clock[0] = stamp; poller.Poll(); }
+
+        Tick(false, 0);
+        Tick(true, 33);
+        Tick(true, 533);
+        Assert.Empty(fired);
+        Tick(true, 1033);
+        Tick(true, 1066);
+        Tick(false, 1099);
+        Assert.Equal(PadActionId.LaunchPlayniteConsole, Assert.Single(fired).Item1.ActionId);
+    }
+
     // ---- hard-off refusal matrix: (action, gamingActive, onGamingWorkspace) -> allowed ----
     [Theory]
     [InlineData(PadActionId.MiniAgent, true, false, false)]
