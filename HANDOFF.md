@@ -1,3 +1,8 @@
+## 2026-12-14 — Complete receipt evidence for the strict FPS procedure
+
+- `--physical-acceptance` now requires v3 receipts and the complete attempt ledger, with both independently reviewed candidate identifiers supplied separately. An incomplete comparison or uncaptured attempt cannot pass, and the existing measured 30-second floor and strict less-than-2-percent arithmetic remain in place. Historical diagnostic results are unchanged.
+- Linux: 43/43 actual offline evaluator tests with synthetic data. The new tests withhold strict acceptance from legacy manifests and complete but unpinned claims while retaining diagnostic behavior. No physical captures, role attestation, hardware or Windows performance conclusion was made.
+
 ## 2026-12-14 — Interrupted passive media-release observations
 
 - If Gaming retired the exact passive cycle, its terminal result is skipped even when the old callbacks return an unconfirmed or failed result after Desktop resumes. The raw cache and assistant acknowledgements, existing lease and process ownership, and genuine uninterrupted failures are preserved. No new stop or runtime authority was added.

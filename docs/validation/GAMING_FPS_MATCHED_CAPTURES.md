@@ -34,13 +34,15 @@ does not control the game, assemble matched pairs or decide the performance gate
      --physical-acceptance --expected-source-commit <full-commit> --expected-artifact-sha256 <sha256>
    ```
 
-   The switch requires at least 30 measured seconds in each selected chain,
-   in addition to the existing receipt and paired-span tolerances. Captures
+   The switch requires the version-3 receipt-bound attempt ledger, both expected
+   candidate identifiers, and at least 30 measured seconds in each selected
+   chain, in addition to the existing receipt and paired-span tolerances.
+   Passing requires at least five qualifying pairs and no uncaptured declared attempt. Captures
    below that floor can still be reviewed diagnostically without the switch,
    but cannot qualify in this procedure. The switch does not prove physical
    execution. The expected values gate consistency with the claimed candidate,
-   not which process ran. Version 1 remains a diagnostic without capture
-   receipts; omitting both flags leaves the candidate comparison unbound.
+   not which process ran. Without the switch, versions 1 and 2 remain diagnostic;
+   omitting both expected identifiers leaves diagnostic candidate comparison unbound.
 
 Exit 0 means every valid pair came in below 2%; 1 means at least one pair did
 not; 2 means the evidence could not be validated. An exact 2% loss does not

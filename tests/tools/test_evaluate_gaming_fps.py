@@ -173,7 +173,7 @@ class EvaluateGamingFpsTests(unittest.TestCase):
                 self.assertEqual(expected, result["pairs"][0]["status"])
 
     def test_receipt_bound_loss_rounded_to_two_still_exposes_which_side_of_the_exact_limit(self):
-        self.bind_receipts(requested=50, frame_ms=50)
+        self.declare_attempts(requested=50, frame_ms=50)
         baseline, candidate = [self.data["pairs"][0][role] for role in ("baseline", "parux")]
 
         def renew_receipt(record):
@@ -271,7 +271,7 @@ class EvaluateGamingFpsTests(unittest.TestCase):
                     self.root, self.manifest, self.data = original_root, original_manifest, original_data
 
     def test_physical_acceptance_does_not_borrow_duration_from_another_chain_or_the_first_row(self):
-        self.bind_receipts(requested=30, frame_ms=30)
+        self.declare_attempts(requested=30, frame_ms=30)
         candidate = self.data["pairs"][0]["parux"]
         candidate["swap_chain"] = "ABC"
         self.capture(candidate, pid=102, duration="29.99", first="50",
@@ -286,10 +286,44 @@ class EvaluateGamingFpsTests(unittest.TestCase):
         diagnostic_code, diagnostic = self.invoke()
         self.assertEqual(0, diagnostic_code)
         self.assertEqual(29990, diagnostic["pairs"][0]["parux"]["duration_ms"])
-        code, result = self.invoke(None, "--physical-acceptance")
+        code, result = self.invoke(None, "--physical-acceptance",
+                                   "--expected-source-commit", "a" * 40,
+                                   "--expected-artifact-sha256", "b" * 64)
         self.assertEqual(2, code)
         self.assertEqual("INVALID", result["status"])
         self.assertIn("pair-0: selected chain has less than 30 measured seconds", result["error"])
+
+    def test_physical_acceptance_refuses_legacy_manifests_without_changing_diagnostics(self):
+        pins = ("--expected-source-commit", "a" * 40, "--expected-artifact-sha256", "b" * 64)
+        for version in (1, 2):
+            with self.subTest(version=version):
+                if version == 2:
+                    self.bind_receipts(requested=45, frame_ms=45)
+                self.assertEqual(version, self.data["version"])
+                self.assertEqual(0, self.invoke(None, *pins)[0])
+                code, result = self.invoke(None, "--physical-acceptance", *pins)
+                self.assertEqual((2, "INVALID"), (code, result["status"]))
+                self.assertIn("requires a version-3 manifest", result["error"])
+
+    def test_physical_acceptance_requires_candidate_identifiers_for_complete_v3_evidence(self):
+        self.declare_attempts()
+        self.assertEqual(0, self.invoke()[0])
+        code, result = self.invoke(None, "--physical-acceptance")
+        self.assertEqual((2, "INVALID"), (code, result["status"]))
+        self.assertIn("both independently reviewed expected candidate identifiers", result["error"])
+
+    def test_physical_acceptance_does_not_qualify_incomplete_v3_attempt_ledgers(self):
+        self.declare_attempts()
+        pins = ("--expected-source-commit", "a" * 40, "--expected-artifact-sha256", "b" * 64)
+        self.data["pairs"].pop()
+        self.data["attempts"].pop()
+        for more_uncaptured in (False, True):
+            with self.subTest(more_uncaptured=more_uncaptured):
+                if more_uncaptured:
+                    self.data["attempts"].append({"id": "missing", "first": "baseline", "outcome": "not-captured"})
+                code, result = self.invoke(None, "--physical-acceptance", *pins)
+                self.assertEqual((2, "INCOMPLETE"), (code, result["status"]))
+                self.assertEqual(4, result["paired_summary"]["valid_pairs"])
 
     def test_old_manifest_remains_unbound_diagnostic(self):
         code, result = self.invoke()

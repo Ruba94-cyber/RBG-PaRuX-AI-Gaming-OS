@@ -52,8 +52,10 @@ of a pair have similar but incorrect spans. For receipt consistency, a
 30-second request allows 28.5–31.5 measured seconds to accommodate the
 frame-window edges. That does not waive the physical acceptance minimum:
 the [matched-captures procedure](../../docs/validation/GAMING_FPS_MATCHED_CAPTURES.md)
-uses `--physical-acceptance` to also require at least 30 measured seconds
-from every selected chain. Use the default 45-second request to leave headroom.
+uses `--physical-acceptance` to require the version-3 receipt-bound ledger,
+both expected candidate identifiers, and at least 30 measured seconds from
+every selected chain. Passing needs at least five qualifying pairs and no
+uncaptured declared attempts. Use the default 45-second request to leave headroom.
 The separate 5% paired-span check still applies. These checks do not prove
 that the selected frames cover the same gameplay or that the machine
 configuration matches the experiment declaration.

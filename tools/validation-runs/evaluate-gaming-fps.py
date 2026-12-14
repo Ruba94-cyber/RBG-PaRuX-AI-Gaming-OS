@@ -5,9 +5,10 @@ Invocation: python tools/validation-runs/evaluate-gaming-fps.py PATH/manifest.js
 For a reviewed candidate, supply both --expected-source-commit and
 --expected-artifact-sha256 from independent evidence, not from the manifest.
 A match checks declarations only; it does not identify what actually ran.
-For the physical acceptance procedure, add --physical-acceptance to require at
-least 30 measured seconds in every selected chain. This is only an offline
-window check, not physical capture or machine/build attestation.
+For the physical acceptance procedure, add --physical-acceptance to require
+a version-3 manifest with receipt-bound attempts, expected candidate identifiers,
+and at least 30 measured seconds in every selected chain. This is an offline
+evidence check, not physical capture or machine/build attestation.
 Exit: 0 all qualifying pairs strictly <2% loss; 1 at least one valid pair fails;
 2 invalid or incomplete evidence.
 The tool emits JSON on stdout and never captures, uploads, edits, or attests the source files.
@@ -341,6 +342,9 @@ def evaluate_exact(manifest, *, expected_source_commit=None, expected_artifact_s
     base_fields = {"version", "source_commit", "parux_artifact_sha256", "pairs"}
     version = obj.get("version") if isinstance(obj, dict) else None
     require(type(version) is int and version in (1, 2, 3), "unsupported manifest version")
+    if require_measured_window:
+        require(version == 3, "physical acceptance requires a version-3 manifest with capture receipts and an attempt ledger")
+        require(pinned, "physical acceptance requires both independently reviewed expected candidate identifiers")
     if version >= 2:
         base_fields |= {"presentmon_sha256", "duration_seconds"}
     if version == 3:
@@ -456,7 +460,7 @@ def main():
     parser.add_argument("--expected-source-commit", help="independently reviewed full candidate commit")
     parser.add_argument("--expected-artifact-sha256", help="independently reviewed candidate artifact SHA-256")
     parser.add_argument("--physical-acceptance", action="store_true",
-                        help="require at least 30 measured seconds per selected chain (offline window check only)")
+                        help="require version 3, expected candidate identifiers, and 30 measured seconds per chain (offline evidence check)")
     args = parser.parse_args()
     try:
         result = evaluate(args.manifest, expected_source_commit=args.expected_source_commit,
