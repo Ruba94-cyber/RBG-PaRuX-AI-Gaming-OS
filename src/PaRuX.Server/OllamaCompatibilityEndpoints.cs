@@ -1192,7 +1192,8 @@ public static class OllamaCompatibilityEndpoints
             payload["logprobs"] = logprobs;
         }
 
-        if (!OllamaReportedTokenUsage.HasAmbiguousChoice(choices)) CopyUsage(root, payload);
+        if (!OllamaReportedTokenUsage.HasAmbiguousChoice(choices))
+            CopyUsage(root, payload, message, content.Length > 0 || hasToolCalls || includeLogprobs);
         return payload.ToJsonString();
     }
 
@@ -1310,11 +1311,18 @@ public static class OllamaCompatibilityEndpoints
         return null;
     }
 
-    private static void CopyUsage(JsonElement root, JsonObject payload)
+    private static void CopyUsage(JsonElement root, JsonObject payload, JsonElement message, bool observedOutput)
     {
         OllamaReportedTokenUsage usage = OllamaReportedTokenUsage.Read(root);
-        if (usage is { Conflict: false, Prompt: int prompt }) payload["prompt_eval_count"] = prompt;
-        if (usage is { Conflict: false, Completion: int completion }) payload["eval_count"] = completion;
+        if (usage.Conflict) return;
+        if (usage.Prompt is int prompt) payload["prompt_eval_count"] = prompt;
+        // A think=false caller still received provider-side accounting for any
+        // reasoning. Inspect only known string fields, without decoding or relaying them.
+        if (!observedOutput && usage.Completion == 0)
+            observedOutput = message.EnumerateObject().Any(field =>
+                (field.NameEquals("reasoning_content") || field.NameEquals("reasoning") || field.NameEquals("thinking"))
+                && field.Value.ValueKind == JsonValueKind.String && field.Value.GetRawText().Length > 2);
+        if (usage.CompletionForObservedOutput(observedOutput) is int completion) payload["eval_count"] = completion;
     }
 
     internal static string ExtractAnswer(string openAiResponseBody)

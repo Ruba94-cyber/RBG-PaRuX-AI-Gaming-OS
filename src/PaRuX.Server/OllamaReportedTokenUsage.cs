@@ -10,6 +10,11 @@ internal readonly record struct OllamaReportedTokenUsage(int? ReportedPrompt, in
 {
     internal int? Prompt => InvalidPrompt ? null : ReportedPrompt;
     internal int? Completion => InvalidCompletion ? null : ReportedCompletion;
+
+    // A provider can report a genuine zero for an immediate stop. Once this exact
+    // completion produced tokens, an otherwise consistent zero is not exact evidence.
+    internal int? CompletionForObservedOutput(bool observedOutput) =>
+        observedOutput && Completion == 0 ? null : Completion;
     internal bool HasEvidence => HasReportedCount || InvalidPrompt || InvalidCompletion;
     internal bool HasReportedCount => Conflict || ReportedPrompt.HasValue || ReportedCompletion.HasValue || Total.HasValue;
     internal static readonly OllamaReportedTokenUsage Conflicting = new(null, null, null, Conflict: true);

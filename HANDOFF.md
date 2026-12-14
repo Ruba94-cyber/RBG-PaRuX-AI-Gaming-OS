@@ -1,3 +1,8 @@
+## 2026-12-14 - Exact completion counts for native Ollama replies
+
+- Buffered and streamed native Chat/Generate no longer publish a zero completion count after observed text, provider reasoning (even when not displayed), confirmed tool proposals or accepted token probability evidence from that completion. Valid prompt counts, positive completion counts, explicit empty zero-token replies, and native message/finish behavior are unchanged.
+- Linux: 253/253 direct compiled native SSE, tool, envelope and usage cases versus 239/253 on the previous implementation. All requests were inert fixtures. Windows, real provider inference and live Ollama SDK runs: NOT RUN.
+
 ## 2026-12-14 - Unregistered Core queue for private comic rendering
 
 - Private comic job state now has a bounded, volatile foundation separate from normal jobs, assets and conversation history. A request needs an exact reviewed local model admission and one desktop lease, and the worker re-admits before claiming the reservation. Observation cannot submit or restart a job; it returns metadata, while a separate exact receipt read exposes only a validated bounded PNG copy. Timeout does not prove the worker exited. The queue has no route, health advertisement or renderer; native isolation and explicit alternate lane integration remain open.

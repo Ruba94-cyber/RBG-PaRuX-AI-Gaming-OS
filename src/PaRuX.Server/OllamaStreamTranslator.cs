@@ -49,6 +49,7 @@ internal sealed class OllamaStreamTranslator : Stream
     private bool _eventOverflow;
     private string _eventName = string.Empty;
     private bool _usagePredatesContent;
+    private bool _observedOutput;
 
     internal OllamaStreamTranslator(Stream destination, string model, bool generate, bool includeThinking = false)
         : this(destination, model, generate, includeThinking, false, null)
@@ -216,8 +217,9 @@ internal sealed class OllamaStreamTranslator : Stream
     {
         // Both visible and suppressed reasoning text are provider output.
         // A previously dispatched count cannot serve as this reply's total.
-        if (_usage.HasReportedCount && (piece.Content is { Length: > 0 } || piece.Thinking is { Length: > 0 }))
-            _usagePredatesContent = true;
+        bool observedText = piece.Content is { Length: > 0 } || piece.Thinking is { Length: > 0 };
+        _observedOutput |= observedText || piece.Logprobs is { Count: > 0 };
+        if (_usage.HasReportedCount && observedText) _usagePredatesContent = true;
         // An entirely ID-less stream remains transport-bound. Once the provider
         // supplies IDs, every choice/usage observation must attest the same reply.
         if (piece.ChoiceObserved || piece.Usage.HasEvidence)
@@ -296,7 +298,8 @@ internal sealed class OllamaStreamTranslator : Stream
                 && !(_missingUsageId && _usageCompletionId is not null))
             {
                 if (_usage.Prompt is int prompt) payload["prompt_eval_count"] = prompt;
-                if (_usage.Completion is int completion) payload["eval_count"] = completion;
+                bool observedOutput = _observedOutput || _completedToolProposals is { Count: > 0 };
+                if (_usage.CompletionForObservedOutput(observedOutput) is int completion) payload["eval_count"] = completion;
             }
         }
 
