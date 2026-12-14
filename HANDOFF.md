@@ -1,3 +1,9 @@
+## 2026-12-14 — Keep Android and Gallery contracts tied to actual ownership gates
+
+- Test-only: the old Android inline dispatch literal and Gallery direct decoder release literals no longer match their previously integrated production paths. On the exact unchanged baseline, the two class members fail (21/23 source-linked); selected wider cohort initially exposed 155 passes and those two failures. The tests now pin accepted-only composer clearing, ordinary/private admission and persistence, dedicated private wire, exact preview ancestry, current decoder ownership, stale callback/retirement behavior and complete device release. Six targeted guard-removal probes fail as expected. The style-final source-only class passes 23/23, and no production code, test exclusion, or native claim is introduced. Independent review approved.
+
+- Reran the same full selected cohort after repair: 157 passed, 0 failed, 0 skipped. The separately tested final source differs from the wider measured snapshot only by the line break separating two existing assertions; source inputs and conditions are unchanged.
+
 ## 2026-12-14 — Reset one comic draft field and save only what was confirmed
 
 - The existing contextual story text editor restores only the active unsaved Title, Story or Continuity field, leaving the other local drafts intact. Primary captures the exact field and literal text and the existing checkpoint rechecks the sticky visit, exact draft, pin and owner under its gate. A retired or failed save cannot publish a draft revision; a scoped membership channel displays only the accepted row. Natural Chat and panel routes are unchanged and no model, image or renderer is started. Production dialog/transaction with inert WinUI/history ports passed 25/25, matched 24/24 versus 13/24 exact parent. Independent review approved the scoped direct editor. Native WinUI, live HistoryStore, rendering and sync remain NOT RUN.

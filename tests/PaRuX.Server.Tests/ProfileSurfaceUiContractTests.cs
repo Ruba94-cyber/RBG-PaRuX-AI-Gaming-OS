@@ -171,15 +171,47 @@ public sealed class ProfileSurfaceUiContractTests
         Assert.Contains("ByteArrayOutputStream()", screen, StringComparison.Ordinal);
         string draft = MethodSlice(screen, "val accepted = viewModel.sendMessage(", "onStop = viewModel::stopGeneration");
         Assert.Matches(@"expectedChatId = composerChatId,\s*expectedIncognito = composerIncognito\)\s*if \(accepted\) \{\s*composerText = """"\s*pendingImage = null\s*attachmentError = null\s*\}\s*\},\s*$", draft);
-        string admit = MethodSlice(model, "fun sendMessage(", "fun startVoiceMode()");
-        AssertOrdered(admit, "expectedChatId: String? = null", "expectedIncognito: Boolean? = null", "): Boolean {",
+        string send = MethodSlice(model, "fun sendMessage(", "private fun enqueueChatTurn(");
+        AssertOrdered(send, "expectedChatId: String? = null", "expectedIncognito: Boolean? = null",
+            "): Boolean = enqueueChatTurn(text, image, oneShotSkillId, expectedChatId, expectedIncognito)");
+        string admit = MethodSlice(model, "private fun enqueueChatTurn(", "fun startVoiceMode()");
+        AssertOrdered(admit, "expectedChatId: String?", "expectedIncognito: Boolean?", "): Boolean {",
             "expectedChatId != null && expectedChatId != admitted.current.id",
             "expectedIncognito != null && expectedIncognito != admitted.incognito) return false",
-            "if (_state.value.gamingMode)", "val client = container.client.value",
-            "if (client == null || client.deviceToken != conversationDeviceToken)", "chatJob = viewModelScope.launch",
+            "|| admitted.incognito && image != null) return false", "if (_state.value.gamingMode)",
+            "val client = container.client.value", "if (client == null || client.deviceToken != conversationDeviceToken)",
+            "chatJob = viewModelScope.launch",
             "if (current.current.id != admitted.current.id || current.incognito != admitted.incognito) return@launch",
-            "runChatTurn(text, image, oneShotSkillId, expectedClient = if (admitted.incognito) client else null)", "return true");
-        Assert.Contains("|| admitted.incognito && image != null) return false", admit, StringComparison.Ordinal);
+            "runChatTurn(text, image, oneShotSkillId,",
+            "expectedClient = if (admitted.incognito || regeneration != null) client else null,",
+            "regeneration = regeneration)", "return true");
+
+        string turn = MethodSlice(model, "private suspend fun runChatTurn(", "events.collect { event ->");
+        AssertOrdered(turn, "if (expectedClient != null && client !== expectedClient) return null",
+            "val incognito = before.incognito", "if (incognito && image != null) return null",
+            "val forcedSkillId = if (incognito) null else", "selectedProjectId.takeUnless { incognito }",
+            "if (incognito) {", "client.api.health().incognitoChat", "if (!supportsPrivateChat) {",
+            "keepUnconfirmedTurn(container.appContext.getString(R.string.chat_incognito_upgrade_core))",
+            "return null", "if (!selectedProjectId.isNullOrBlank())", "if (container.client.value !== client",
+            "sc.stream(request, conversation.id, selectedProjectId, incognito)",
+            "sc.streamReviewed(request, conversation.id, selectedProjectId, incognito)");
+        string persist = MethodSlice(model, "private fun persistConfirmedTextTurn(", "client.api.saveConversation(");
+        AssertOrdered(persist, "container.client.value !== client", "current.current.id != conversationId",
+            "current.incognito != incognito", "if (incognito || conversation.messages.isEmpty()) return",
+            "historyPersistence.persist(", "canRefresh = { !_state.value.incognito }");
+
+        string wire = Read("src", "PaRuX.Android", "app", "src", "main", "java", "com", "parux", "android",
+            "core", "network", "ChatStreamClient.kt");
+        string build = MethodSlice(wire, "internal fun buildRequest(", "fun stream(");
+        AssertOrdered(build, "require(!incognito || request.model == \"local-default\" && request.messages.all { it.images.isEmpty() })",
+            "if (incognito) {", "fields.remove(\"skillId\")", "fields[\"incognito\"] = JsonPrimitive(true)",
+            "fields[\"includeConversationHistory\"] = JsonPrimitive(false)",
+            "conversationId?.takeUnless { incognito }", "projectId?.takeUnless { incognito }",
+            "if (incognito) \"/api/v1/chat/incognito/completions\" else \"/api/v1/chat/completions\"",
+            ".url(endpoint.trimEnd('/') + path)", ".post(body)");
+        AssertOrdered(wire, "fun stream(", "streamCall(request, conversationId, projectId, incognito, null)",
+            "internal fun streamReviewed(", "streamCall(request, conversationId, projectId, incognito, enqueueIfCurrent)",
+            "private fun streamCall(", "okHttp.newCall(buildRequest(request, conversationId, projectId, incognito))");
     }
 
     [Fact]
@@ -368,9 +400,38 @@ public sealed class ProfileSurfaceUiContractTests
         Assert.Contains("GamingManager.Current.IsActive || LocalAiController.Current.IsGameActive()", gallery, StringComparison.Ordinal);
         Assert.Contains("GamingManager.Current.StateChanged += onGamingChange", gallery, StringComparison.Ordinal);
         Assert.Contains("GamingManager.Current.StateChanged -= onGamingChange", gallery, StringComparison.Ordinal);
-        Assert.Contains("DispatcherQueue.TryEnqueue(ReleaseVideoPreview)", gallery, StringComparison.Ordinal);
-        Assert.Contains("previewPlayer.MediaPlayer?.Pause()", gallery, StringComparison.Ordinal);
-        Assert.Contains("previewPlayer.Source = null", gallery, StringComparison.Ordinal);
+        string details = MethodSlice(gallery, "private async Task ShowDetailsAsync(MediaGalleryItem item)",
+            "private static bool CanPermanentlyDelete");
+        string owns = MethodSlice(details, "bool OwnsPreviewVisit()", "void ReleaseImagePreview()");
+        AssertOrdered(owns, "closed || !IsLoaded || !ReferenceEquals(XamlRoot, originRoot)",
+            "if (!ReferenceEquals(node, expected)", "Visibility: not Visibility.Visible",
+            "node = VisualTreeHelper.GetParent(expected)", "return node == null");
+        string release = MethodSlice(details, "void ReleaseVideoPreview()", "void RetirePreview()");
+        AssertOrdered(release, "Interlocked.Exchange(ref videoPlayer, null)", "element = previewPlayer",
+            "previewPlayer = null", "if (previous == null) return", "previous.MediaFailed -= videoFailed",
+            "videoFailed = null", "previous.Pause()", "previous.Source = null",
+            "if (element != null) element.Source = null", "previous.Dispose()");
+        string retire = MethodSlice(details, "void RetirePreview()", "void StopVideoForGaming()");
+        AssertOrdered(retire, "if (closed) return", "closed = true", "ReleaseImagePreview()", "ReleaseVideoPreview()",
+            "previewHost.Children.Clear()", "previewStatus.Text = string.Empty", "dialog.Content = null", "dialog.Hide()");
+        string stopVideo = MethodSlice(details, "void StopVideoForGaming()", "void RenderPreview()");
+        AssertOrdered(stopVideo, "ReleaseVideoPreview()", "previewHost.Children.Clear()", "previewStatus.Text = italian");
+        string gaming = MethodSlice(details, "EventHandler onGamingChange", "var visibilityWatches");
+        AssertOrdered(gaming, "if (!GamingManager.Current.IsActive && !LocalAiController.Current.IsGameActive()) return",
+            "Volatile.Read(ref videoPlayer)", "if (player == null) return", "DispatcherQueue.TryEnqueue(() =>",
+            "if (!OwnsPreviewVisit()) { RetirePreview(); return; }", "if (!ReferenceEquals(videoPlayer, player)) return",
+            "StopVideoForGaming()");
+        string decoder = MethodSlice(details, "videoFailed = (_, _) => DispatcherQueue.TryEnqueue", "player.MediaFailed += videoFailed");
+        AssertOrdered(decoder, "if (!OwnsPreviewVisit()) { RetirePreview(); return; }",
+            "if (!ReferenceEquals(videoPlayer, player)) return", "ReleaseVideoPreview()", "previewHost.Children.Clear()");
+        AssertOrdered(details, "void OnOriginUnloaded(object sender, RoutedEventArgs args) => RetirePreview()",
+            "GamingManager.Current.StateChanged += onGamingChange", "RegisterPropertyChangedCallback(UIElement.VisibilityProperty",
+            "if (sender is UIElement { Visibility: not Visibility.Visible }) RetirePreview()",
+            "framework.Unloaded += OnOriginUnloaded", "if (!OwnsPreviewVisit()) { RetirePreview(); return; }",
+            "RenderPreview()", "if (OwnsPreviewVisit()) await dialog.ShowAsync()", "finally", "closed = true",
+            "GamingManager.Current.StateChanged -= onGamingChange", "UnregisterPropertyChangedCallback",
+            "framework.Unloaded -= OnOriginUnloaded", "ReleaseImagePreview()", "ReleaseVideoPreview()",
+            "previewHost.Children.Clear()");
         Assert.Contains("Preview unavailable", gallery, StringComparison.Ordinal);
         Assert.Contains("!Path.IsPathFullyQualified(path)", admission, StringComparison.Ordinal);
         Assert.Contains("uri.IsUnc", admission, StringComparison.Ordinal);
