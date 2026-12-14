@@ -1,3 +1,9 @@
+## 2026-12-14 - Stop hands-free Voice when local speech assets are unavailable
+
+- BIC-13: confirmed STT/TTS asset loss after good preflight ends the hands-free run and shows setup guidance without reopening the microphone. User Stop and Gaming take precedence. Untyped transient problems still retry; no automatic recovery download or route changes.
+- Exact compiled Live Voice controller, recording policy and typed errors using deterministic inert ports: 47 passed versus 41 of 47 on the baseline. No real device, voice engine, download, HTTP or native Windows run.
+- Separate Linux .NET compile-only check at exact `288b173`: zero errors, 512 warnings (264 platform-analysis CA1416, 207 xUnit analyzer, 41 compiler diagnostics at test source locations). No tests were launched in that command; these counts do not validate native Windows or replace the incomplete combined suite.
+
 ## 2026-12-14 - Verify installed discovery checkpoints before Simple reuse
 
 - BIC-13 media setup: discovery-first planning requires the active exact basename and supported registry family plus the existing guided publisher pin, license and fit checks before reusing a discovered installed checkpoint. A same-name foreign family, unreviewed license or unknown fit is not readiness. Valid local reuse stays offline; curated and manual/legacy flows are unchanged.

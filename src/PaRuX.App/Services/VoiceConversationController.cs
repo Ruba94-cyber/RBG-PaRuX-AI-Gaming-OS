@@ -273,6 +273,11 @@ namespace PaRuX.Services
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
                 catch (OperationCanceledException) { Fail(VoiceConversationMessages.TranscribeTimedOut((int)_o.TranscribeTimeout.TotalSeconds)); continue; }
+                catch (LocalSttFilesUnavailableException)
+                {
+                    return CheckAdmission(ct) ?? new VoiceConversationEnd(VoiceConversationEndReason.EnginesUnavailable,
+                        VoiceConversationMessages.SttAssetsUnavailable());
+                }
                 catch (Exception ex) { Fail(VoiceConversationMessages.TranscribeFailed(ex.Message)); continue; }
                 if (CheckAdmission(ct) is { } afterSttRefusal) return afterSttRefusal;
                 if (text.Length == 0) { Fail(VoiceConversationMessages.NothingRecognized()); continue; }
@@ -332,6 +337,11 @@ namespace PaRuX.Services
                         _notice = VoiceConversationMessages.Interrupted();
                     }
                     else Fail(VoiceConversationMessages.SpeakTimedOut((int)_o.SpeakTimeout.TotalSeconds));
+                }
+                catch (LocalTtsFilesUnavailableException)
+                {
+                    return CheckAdmission(ct) ?? new VoiceConversationEnd(VoiceConversationEndReason.EnginesUnavailable,
+                        VoiceConversationMessages.TtsAssetsUnavailable());
                 }
                 catch (Exception ex) { Fail(VoiceConversationMessages.SpeakFailed(ex.Message)); }
                 finally
@@ -482,6 +492,12 @@ namespace PaRuX.Services
         public static string Interrupted() => "Interrupted.";
         public static string DeviceLost() => "The microphone was disconnected or stopped delivering audio, so voice conversation ended. Reconnect it and turn Voice mode on again.";
         public static string NothingRecognized() => "No speech was recognized.";
+        internal static string SttAssetsUnavailable() =>
+            "The compatible local speech-to-text files are unavailable. " + VoiceMessages.SpeechSetupHint;
+
+        internal static string TtsAssetsUnavailable() =>
+            "The local voice or its dependencies are unavailable. " + VoiceMessages.SpeechSetupHint;
+
         public static string TranscribeFailed(string detail) => "Transcription failed: " + detail + ".";
         public static string TranscribeTimedOut(int seconds) => "Transcription did not finish within " + seconds + " seconds and was cancelled.";
         public static string ReplyFailed(string detail) => "The reply failed: " + detail + ".";

@@ -534,6 +534,65 @@ public class VoiceConversationControllerTests
     }
 
     [Theory]
+    [InlineData(false, "none", VoiceConversationEndReason.EnginesUnavailable)]
+    [InlineData(true, "none", VoiceConversationEndReason.EnginesUnavailable)]
+    [InlineData(false, "stop", VoiceConversationEndReason.UserStopped)]
+    [InlineData(true, "stop", VoiceConversationEndReason.UserStopped)]
+    [InlineData(false, "gaming", VoiceConversationEndReason.GamingMode)]
+    [InlineData(true, "gaming", VoiceConversationEndReason.GamingMode)]
+    public async Task Confirmed_engine_assets_lost_after_preflight_ends_without_another_microphone_open(
+        bool synthesis, string interrupt, VoiceConversationEndReason expected)
+    {
+        var r = new Rig();
+        int openAttempts = 0;
+        r.Mic.OnOpen = _ => openAttempts++;
+        void Interrupt()
+        {
+            if (interrupt == "stop") r.C.Stop();
+            if (interrupt == "gaming") r.Env.Gaming = "Gaming Mode is active.";
+        }
+        if (synthesis)
+            r.Tts.Handler = (_, _, _) => { Interrupt(); throw new LocalTtsFilesUnavailableException(); };
+        else
+            r.Stt.Handler = (_, _) => { Interrupt(); throw new LocalSttFilesUnavailableException(); };
+
+        var end = await r.Run();
+
+        Assert.Equal(expected, end.Reason);
+        Assert.Equal(1, openAttempts);
+        Assert.True(Assert.Single(r.Mic.Captures).Disposed);
+        Assert.Equal(synthesis ? 1 : 0, r.Chat.Sent.Count);
+        Assert.Equal(synthesis ? 1 : 0, r.Tts.Spoken.Count);
+        Assert.Equal(0, r.C.ConsecutiveFailures);
+        if (interrupt == "none")
+        {
+            Assert.Contains(VoiceMessages.SpeechSetupHint, end.Message);
+            Assert.Contains(synthesis ? "local voice" : "speech-to-text", end.Message);
+        }
+        else Assert.DoesNotContain(VoiceMessages.SpeechSetupHint, end.Message);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Untyped_adapter_failure_still_retries_and_can_complete_a_normal_turn(bool synthesis)
+    {
+        var r = new Rig();
+        if (synthesis)
+            r.Tts.Handler = (n, _, _) => n == 1
+                ? Task.FromException(new LocalAiException("Transient voice issue.")) : Task.CompletedTask;
+        else
+            r.Stt.Handler = (n, _) => n == 1
+                ? Task.FromException<string>(new LocalAiException("Transient capture issue.")) : Task.FromResult("hello");
+        r.Mic.OnOpen = n => { if (n == 3) r.C.Stop(); };
+
+        Assert.Equal(VoiceConversationEndReason.UserStopped, (await r.Run()).Reason);
+        Assert.Equal(2, r.Mic.Opens);
+        Assert.Equal(synthesis ? 2 : 1, r.Tts.Spoken.Count);
+        Assert.Equal(0, r.C.ConsecutiveFailures);
+    }
+
+    [Theory]
     [InlineData(false, VoiceConversationEndReason.UserStopped)]
     [InlineData(true, VoiceConversationEndReason.GamingMode)]
     public async Task Stale_transcription_is_not_submitted_after_stop_or_Gaming(

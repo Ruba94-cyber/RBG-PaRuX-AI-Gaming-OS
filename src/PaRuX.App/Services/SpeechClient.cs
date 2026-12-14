@@ -12,16 +12,6 @@ namespace PaRuX.Services
 {
     public sealed record SpeechSynthesisArtifactResult(string FileName, double DurationSeconds, bool ArtifactRegistered, long? TtfaMilliseconds = null);
 
-    internal sealed class LocalTtsFilesUnavailableException()
-        : LocalAiException("The selected local voice or its dependencies are unavailable.")
-    {
-    }
-
-    internal sealed class LocalSttFilesUnavailableException()
-        : LocalAiException("The compatible local speech-to-text files are unavailable.")
-    {
-    }
-
     public sealed class SpeechClient
     {
         public static SpeechClient Current { get; } = new SpeechClient();
