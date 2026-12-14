@@ -3295,7 +3295,8 @@ namespace PaRuX.Services
                             DurationSeconds = settings.GeneratedVideoDurationSeconds,
                             Fps = settings.GeneratedVideoFps, Steps = settings.GeneratedVideoSteps, Seed = -1
                         }, mediaProgress, cts.Token,
-                        pinsVideo ? RequireCurrentPinnedVideo : explicitVideoImage ? RequireExplicitVideoScope : null).ConfigureAwait(false);
+                        pinsVideo ? RequireCurrentPinnedVideo : explicitVideoImage ? RequireExplicitVideoScope : null,
+                        firstPinnedVideoAttempt: pinsVideo).ConfigureAwait(false);
                     RequireCurrentPinnedVideo();
                     if (characterVideo && !ChatCharacterReferencePolicy.IsVideoOutput(video.MediaType))
                         throw new LocalAiException(T("The local engine did not return a video for this scene.",

@@ -1,3 +1,4 @@
+using PaRuX.Contracts;
 using System.Security.Cryptography;
 using System.Text.Json;
 using PaRuX.Models;
@@ -137,6 +138,70 @@ public sealed class ChatPinnedReferenceVideoTests : IDisposable
         Assert.Equal(previousPath, original.CopySource().LocalPath);
     }
 
+    [Theory]
+    [InlineData("exact")]
+    [InlineData("legacy")]
+    [InlineData("different-prompt")]
+    [InlineData("wrong-request")]
+    [InlineData("wrong-reply")]
+    [InlineData("wrong-pin")]
+    [InlineData("wrong-source")]
+    [InlineData("changed-saved-chat")]
+    [InlineData("ambiguous-request")]
+    [InlineData("different-version")]
+    [InlineData("invalid-width")]
+    [InlineData("invalid-duration")]
+    [InlineData("invalid-fps")]
+    [InlineData("invalid-steps")]
+    public void Pinned_video_bindings_survive_only_the_exact_saved_request(string scenario)
+    {
+        var (owner, _, request, reply) = Build();
+        request.MessageId = Id();
+        reply.MessageId = Id();
+        var selected = ChatCharacterReferencePolicy.CapturePinnedVideo(owner, reply, 1024)!;
+        var issued = new MediaJobRequest
+        {
+            Type = "video", Prompt = ChatCharacterReferencePolicy.VideoPrompt(request.Content),
+            Width = 832, Height = 480, DurationSeconds = 4.5, Fps = 16, Steps = 22, Seed = -1
+        };
+        var receipt = Assert.IsType<PinnedVideoGenerationRequest>(
+            ChatCharacterReferencePolicy.CapturePinnedVideoGeneration(selected, issued));
+        reply.PinnedVideoGeneration = scenario switch
+        {
+            "legacy" => null,
+            "wrong-request" => receipt with { RequestId = Id() },
+            "wrong-reply" => receipt with { ReplyId = Id() },
+            "wrong-pin" => receipt with { PinId = Id() },
+            "wrong-source" => receipt with { SourceSha256 = new string('a', 64) },
+            "changed-saved-chat" => receipt with { ChatId = Id() },
+            "different-version" => receipt with { Version = 2 },
+            "invalid-width" => receipt with { Width = 831 },
+            "invalid-duration" => receipt with { DurationSeconds = -1 },
+            "invalid-fps" => receipt with { Fps = 0 },
+            "invalid-steps" => receipt with { Steps = 61 },
+            _ => receipt
+        };
+        if (scenario == "different-prompt") request.Content += " Another shot.";
+        if (scenario == "ambiguous-request") owner.Messages.Insert(0, new ChatMessage { MessageId = request.MessageId });
+
+        var reopened = JsonSerializer.Deserialize<Conversation>(JsonSerializer.Serialize(owner))!;
+        var snapshot = ChatCharacterReferencePolicy.CapturePinnedVideo(reopened, reopened.Messages[^1], 1024)!;
+        Assert.NotNull(snapshot);
+        PinnedVideoGenerationRequest? stored = ChatCharacterReferencePolicy.ReadPinnedVideoGeneration(snapshot);
+        Assert.Equal(scenario == "exact" ? receipt : null, stored);
+        if (stored is not null)
+        {
+            issued.Width = 1600;
+            issued.Height = 900;
+            issued.DurationSeconds = 8;
+            Assert.Equal(832, stored.Width);
+            Assert.Equal(480, stored.Height);
+            Assert.Equal(4.5, stored.DurationSeconds);
+            Assert.Equal(16, stored.Fps);
+            Assert.Equal(22, stored.Steps);
+        }
+    }
+
     [Fact]
     public void Production_uses_the_authoritative_local_queue_and_does_not_adopt_unverified_restart_output()
     {
@@ -150,8 +215,14 @@ public sealed class ChatPinnedReferenceVideoTests : IDisposable
         Assert.Contains("storyLifecycleParentId: pinId", chat);
         Assert.Contains("reply.CharacterStoryLifecycleParentId = turnUser?.CharacterStoryLifecycleParentId;", chat);
         Assert.Contains("SourceImageBase64 = videoSourceBase64", chat);
-        Assert.Contains("pinsVideo ? RequireCurrentPinnedVideo : null", chat);
+        Assert.Contains("pinsVideo ? RequireCurrentPinnedVideo : explicitVideoImage ? RequireExplicitVideoScope : null", chat);
         Assert.Contains("SaveMediaAsset(video, true, reply, RequireCurrentPinnedVideo)", chat);
+        Assert.Contains("firstPinnedVideoAttempt: pinsVideo", chat);
+        Assert.Contains("saved = HistoryStore.Save(owner, localCheckpoint: true);", recovery);
+        Assert.Contains("verifyBeforeCreate: verifyCreate", recovery);
+        Assert.Contains("if (pinsVideo && reviewedVideo is null)", recovery);
+        Assert.Contains("Width = reviewedVideo?.Width ?? settings.GeneratedVideoWidth", recovery);
+        Assert.Contains("Steps = reviewedVideo?.Steps ?? settings.GeneratedVideoSteps", recovery);
         Assert.Contains("FileMode.CreateNew", recovery);
         Assert.Contains("File.Delete(published ? path : partial);", recovery);
         Assert.Contains("UnconfirmedPinnedVideoStage", recovery);

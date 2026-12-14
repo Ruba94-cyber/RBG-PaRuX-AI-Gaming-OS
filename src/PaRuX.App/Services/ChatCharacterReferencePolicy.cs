@@ -884,7 +884,7 @@ internal static class ChatCharacterReferencePolicy
 
     internal sealed record PinnedVideoSnapshot(Conversation Owner, ChatMessage Pin, ChatMessage Request, ChatMessage Reply,
         string OwnerId, string? PinId, string? RequestId, string? ReplyId, int? SelectedIndex,
-        string SourceId, string SourcePath, string MediaType, long Size, string Digest)
+        string SourceId, string SourcePath, string MediaType, long Size, string Digest, string Prompt)
     {
         internal ChatAttachment CopySource() => new()
         {
@@ -901,7 +901,41 @@ internal static class ChatCharacterReferencePolicy
         ChatMessage request = chat.Messages[position - 1];
         return new(chat, current.Pin, request, reply, chat.Id, current.Pin.MessageId, request.MessageId, reply.MessageId,
             current.Pin.CharacterReferenceIndex, current.Image.Id, current.Image.LocalPath, current.Image.MediaType,
-            current.Image.SizeBytes, current.Digest);
+            current.Image.SizeBytes, current.Digest, request.Content);
+    }
+
+    internal static PinnedVideoGenerationRequest? CapturePinnedVideoGeneration(PinnedVideoSnapshot input, MediaJobRequest request)
+    {
+        if (!LocalStoryboardRenderArchive.IsCanonicalId(input.OwnerId)
+            || !LocalStoryboardRenderArchive.IsCanonicalId(input.RequestId) || input.RequestId == input.ReplyId
+            || !LocalStoryboardRenderArchive.IsCanonicalId(input.ReplyId)
+            || input.Owner.Messages.Count(message => message.MessageId == input.RequestId) != 1
+            || input.Owner.Messages.Count(message => message.MessageId == input.ReplyId) != 1
+            || !LocalStoryboardRenderArchive.IsCanonicalId(input.PinId)
+            || !LocalStoryboardRenderArchive.IsCanonicalId(input.SourceId) || !IsDigest(input.Digest)
+            || !IsBoundedLine(input.Prompt, 1600) || request.Type != "video" || request.StoryClip is not null
+            || request.Prompt != VideoPrompt(input.Prompt) || request.MediaModelId is not null
+            || request.Width is < 256 or > 3840 || request.Width % 8 != 0
+            || request.Height is < 256 or > 3840 || request.Height % 8 != 0
+            || !double.IsFinite(request.DurationSeconds) || request.DurationSeconds is < 1 or > 60
+            || request.Fps is < 8 or > 60 || request.Steps is < 8 or > 60 || request.Seed != -1)
+            return null;
+
+        string digest;
+        try { digest = Convert.ToHexString(SHA256.HashData(new System.Text.UTF8Encoding(false, true).GetBytes(request.Prompt))); }
+        catch (System.Text.EncoderFallbackException) { return null; }
+        return new(1, input.OwnerId, input.PinId!, input.RequestId!, input.ReplyId!, input.SourceId,
+            input.Digest, digest, request.Width, request.Height, request.DurationSeconds, request.Fps, request.Steps, request.Seed);
+    }
+
+    internal static PinnedVideoGenerationRequest? ReadPinnedVideoGeneration(PinnedVideoSnapshot input)
+    {
+        if (input.Reply.PinnedVideoGeneration is not { } receipt) return null;
+        return receipt == CapturePinnedVideoGeneration(input, new MediaJobRequest
+        {
+            Type = "video", Prompt = VideoPrompt(input.Prompt), Width = receipt.Width, Height = receipt.Height,
+            DurationSeconds = receipt.DurationSeconds, Fps = receipt.Fps, Steps = receipt.Steps, Seed = receipt.Seed
+        }) ? receipt : null;
     }
 
     internal sealed record PinnedImageEditInput(Conversation Owner, ChatMessage Pin, string OwnerId,

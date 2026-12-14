@@ -1,3 +1,8 @@
+## 2026-12-14 - Pinned character video retries preserve requested settings
+
+- The first pinned-reference video saves an exact request checkpoint before submission. A retry after reopening uses those dimensions, duration, FPS and steps, not the current Settings. The checkpoint binds the same chat, pin, source, request and reply; changing any of them or lacking a valid checkpoint requires a new request. Ordinary video and storyboard retries are unchanged. This records requested scalars, not a resolved graph, served model, random seed, or output-equivalence guarantee.
+- Linux: 37/37 character/source, serialization and source-contract cases; 9/9 exact tracker and retry cases with real SQLite history and an inert queue, versus 1/9 when invoking the old tracker and retry methods with the same fixture. Native WinUI, real runtime/model selection, video rendering and visual continuity: NOT RUN.
+
 ## 2026-12-14 - Bounded evidence is not a fresh model comparison
 
 - The measured shortlist explains a full quality or performance ledger as NoWinner instead of asking the owner to repeat evaluations that cannot restore the accounting. A quality or performance sample excluded by retention no longer reports a durable commit; no existing rows are rewritten for that excluded sample. Standard admission, authority and published winners are unchanged. A new, fully accountable measurement campaign is still open.

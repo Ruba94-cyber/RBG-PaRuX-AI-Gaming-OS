@@ -23,7 +23,7 @@ namespace PaRuX.Services
 
         private async Task<MediaAsset> RunTrackedMediaJobAsync(ChatMessage reply, string kind, bool chainVideoPending,
             MediaJobRequest request, IProgress<MediaJobStatus> progress, CancellationToken ct, Action? verifyBeforeCreate = null,
-            Action<string>? captureJobId = null)
+            Action<string>? captureJobId = null, bool firstPinnedVideoAttempt = false)
         {
             Conversation owner = Conversation;
             CancellationTokenSource? source = _cts;
@@ -33,8 +33,53 @@ namespace PaRuX.Services
             if (binding != null) Volatile.Write(ref _trackedInlineMedia, binding);
             try
             {
-                ChatMediaJobReconciler.BeginStep(reply, kind, chainVideoPending);
-                Persist();
+                Action? verifyCreate = verifyBeforeCreate;
+                if (firstPinnedVideoAttempt || reply.PinnedVideoGeneration is not null
+                    || ChatCharacterReferencePolicy.HasPinnedVideoBinding(owner, reply))
+                {
+                    var reviewed = ChatCharacterReferencePolicy.CapturePinnedVideo(owner, reply, CharacterImageLimit);
+                    var expected = reviewed is not null
+                        ? ChatCharacterReferencePolicy.CapturePinnedVideoGeneration(reviewed, request) : null;
+                    if (reviewed is null || expected is null || kind != "video" || chainVideoPending || binding is null
+                        || (firstPinnedVideoAttempt ? reply.PinnedVideoGeneration is not null
+                            : ChatCharacterReferencePolicy.ReadPinnedVideoGeneration(reviewed) != expected))
+                        throw PinnedVideoParametersUnavailable();
+                    verifyCreate = () =>
+                    {
+                        verifyBeforeCreate?.Invoke();
+                        ct.ThrowIfCancellationRequested();
+                        if (!ReferenceEquals(owner, Conversation) || !ReferenceEquals(binding.Source, _cts)
+                            || reviewed != ChatCharacterReferencePolicy.CapturePinnedVideo(owner, reply, CharacterImageLimit)
+                            || reply.PinnedVideoGeneration != expected
+                            || ChatCharacterReferencePolicy.CapturePinnedVideoGeneration(reviewed, request) != expected)
+                            throw PinnedVideoParametersUnavailable();
+                    };
+                    lock (_persistGate)
+                    {
+                        verifyBeforeCreate?.Invoke();
+                        ct.ThrowIfCancellationRequested();
+                        if (!ReferenceEquals(owner, Conversation) || !ReferenceEquals(binding.Source, _cts)
+                            || reviewed != ChatCharacterReferencePolicy.CapturePinnedVideo(owner, reply, CharacterImageLimit))
+                            throw PinnedVideoParametersUnavailable();
+                        var previous = reply.PinnedVideoGeneration;
+                        reply.PinnedVideoGeneration = expected;
+                        bool saved = false;
+                        try
+                        {
+                            verifyCreate();
+                            ChatMediaJobReconciler.BeginStep(reply, kind, chainVideoPending);
+                            PrepareConversationAttribution(owner);
+                            saved = HistoryStore.Save(owner, localCheckpoint: true);
+                        }
+                        finally { if (!saved) reply.PinnedVideoGeneration = previous; }
+                        if (!saved) throw PinnedVideoParametersUnavailable();
+                    }
+                }
+                else
+                {
+                    ChatMediaJobReconciler.BeginStep(reply, kind, chainVideoPending);
+                    Persist();
+                }
                 var tracked = new Progress<MediaJobStatus>(job =>
                 {
                     ChatMediaJobReconciler.ReportProgress(reply, job);
@@ -45,10 +90,10 @@ namespace PaRuX.Services
                     captureJobId?.Invoke(id);
                     ChatMediaJobReconciler.SetJobId(reply, id);
                     Persist();
-                }, verifyBeforeCreate: verifyBeforeCreate).ConfigureAwait(false);
+                }, verifyBeforeCreate: verifyCreate).ConfigureAwait(false);
             }
             catch (LocalAiException ex) when (reply.CharacterReferenceAction == ChatCharacterReferencePolicy.VideoRender
-                && string.IsNullOrEmpty(reply.MediaJobId))
+                && string.IsNullOrEmpty(reply.MediaJobId) && ex is not PinnedVideoParametersException)
             {
                 throw new LocalAiException(T("The local engine could not start this video. Check that the scene and video have the same aspect ratio and that the selected model supports image-to-video. ",
                     "Il motore locale non ha potuto avviare questo video. Controlla che scena e video abbiano le stesse proporzioni e che il modello selezionato supporti la generazione da immagine. ") + ex.Message);
@@ -58,6 +103,12 @@ namespace PaRuX.Services
                 if (binding != null) Interlocked.CompareExchange(ref _trackedInlineMedia, null, binding);
             }
         }
+
+        private sealed class PinnedVideoParametersException() : LocalAiException(
+            T("The original video settings could not be verified and saved in this chat. No video was started. To use the current settings, request a new video.",
+                "Non è stato possibile verificare e salvare in questa chat i parametri originali del video. Nessun video è stato avviato. Per usare le impostazioni attuali, chiedi un nuovo video."));
+
+        private static LocalAiException PinnedVideoParametersUnavailable() => new PinnedVideoParametersException();
 
         private static ChatAttachment SaveMediaAsset(MediaAsset asset, bool video, ChatMessage? trackedReply = null,
             Action? verifySource = null, Action<string>? captureOutputDigest = null)
@@ -426,6 +477,13 @@ namespace PaRuX.Services
             ChatMediaRetryPlan? plan = character ? characterPlan : ChatMediaRetryPlanner.Plan(owner.Messages, reply);
             if (plan == null) return;
             var pinnedSnapshot = pinsVideo ? ChatCharacterReferencePolicy.CapturePinnedVideo(owner, reply, CharacterImageLimit) : null;
+            var reviewedVideo = pinnedSnapshot is not null ? ChatCharacterReferencePolicy.ReadPinnedVideoGeneration(pinnedSnapshot) : null;
+            if (pinsVideo && reviewedVideo is null)
+            {
+                Status = PinnedVideoParametersUnavailable().Message;
+                RaiseState();
+                return;
+            }
 
             var cts = new CancellationTokenSource();
             _cts = cts;
@@ -438,7 +496,8 @@ namespace PaRuX.Services
                 if (!pinsVideo) return;
                 cts.Token.ThrowIfCancellationRequested();
                 if (!ReferenceEquals(owner, Conversation)) throw new OperationCanceledException(cts.Token);
-                if (pinnedSnapshot is null || pinnedSnapshot != ChatCharacterReferencePolicy.CapturePinnedVideo(owner, reply, CharacterImageLimit))
+                if (pinnedSnapshot is null || pinnedSnapshot != ChatCharacterReferencePolicy.CapturePinnedVideo(owner, reply, CharacterImageLimit)
+                    || reviewedVideo is null || ChatCharacterReferencePolicy.ReadPinnedVideoGeneration(pinnedSnapshot) != reviewedVideo)
                     throw new LocalAiException(T("The selected character reference changed; the video was not adopted.",
                         "Il riferimento del personaggio selezionato è cambiato; il video non è stato adottato."));
             }
@@ -542,9 +601,11 @@ namespace PaRuX.Services
                         {
                             Type = "video", Prompt = plan.Prompt, SourceImageBase64 = sourceBase64 ?? string.Empty,
                             StoryClip = character ? ChatCharacterReferencePolicy.CoreBinding(reply) : null,
-                            Width = settings.GeneratedVideoWidth, Height = settings.GeneratedVideoHeight,
-                            DurationSeconds = settings.GeneratedVideoDurationSeconds,
-                            Fps = settings.GeneratedVideoFps, Steps = settings.GeneratedVideoSteps, Seed = plan.Seed
+                            Width = reviewedVideo?.Width ?? settings.GeneratedVideoWidth,
+                            Height = reviewedVideo?.Height ?? settings.GeneratedVideoHeight,
+                            DurationSeconds = reviewedVideo?.DurationSeconds ?? settings.GeneratedVideoDurationSeconds,
+                            Fps = reviewedVideo?.Fps ?? settings.GeneratedVideoFps,
+                            Steps = reviewedVideo?.Steps ?? settings.GeneratedVideoSteps, Seed = reviewedVideo?.Seed ?? plan.Seed
                         }, StatusProgress(reply), cts.Token, pinsVideo ? RequirePinnedRetryScope
                             : plan.ExplicitVideoRequest is not null ? RequireExplicitRetryScope : null).ConfigureAwait(false);
                     RequirePinnedRetryScope();

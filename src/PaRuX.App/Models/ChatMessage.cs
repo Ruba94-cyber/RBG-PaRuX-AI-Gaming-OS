@@ -7,6 +7,10 @@ namespace PaRuX.Models
     public sealed record StoryStillReuseReceipt(string AttachmentId, string MediaJobId, string Sha256, string PathSha256);
 
     public sealed record StoryNarrationReceipt(string AssetId, string Sha256, long SizeBytes, int Frames, int SampleRate, int Channels);
+    public sealed record PinnedVideoGenerationRequest(int Version, string ChatId, string PinId, string RequestId,
+        string ReplyId, string SourceId, string SourceSha256, string PromptSha256,
+        int Width, int Height, double DurationSeconds, int Fps, int Steps, long Seed);
+
     public sealed record PrintableHoleRetryReceipt(string RequestId, string TargetId, string SourceSha256, string InputsSha256);
 
     internal sealed record LocalChatComputerUseOutcome(Guid AttemptId, string ResultJson)
@@ -97,6 +101,10 @@ namespace PaRuX.Models
 
         /// <summary>Opaque local story WAV evidence. The filename, source path and samples are not part of history.</summary>
         public StoryNarrationReceipt? CharacterStoryNarration { get; set; }
+
+        /// <summary>The exact requested parameters saved with this chat turn, not a result or model attestation.</summary>
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public PinnedVideoGenerationRequest? PinnedVideoGeneration { get; set; }
 
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public PaRuX.Contracts.ComicStoryDraft? ComicStory { get; set; }
