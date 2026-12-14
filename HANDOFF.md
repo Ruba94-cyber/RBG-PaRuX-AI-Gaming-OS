@@ -1,3 +1,8 @@
+## 2026-12-14 - Commit explicit TV routing changes only after settings save
+
+- Gaming: select-as-TV and clear operations stage the exact Settings routing projection synchronously and publish it only on a successful write. Failure restores the same staged projection without overwriting an independent replacement and shows the previous choice was kept. Automatic TV startup, target selection defaults and display OS settings are unchanged.
+- Exact compiled Settings handlers and TV projection policies with inert persistence: 19 passed. Five comparable handler cases passed versus three on the baseline. No settings file, Core, Windows, physical TV or Playnite was exercised.
+
 ## 2026-12-14 - Reject ambiguous field names in offline MSI evidence
 
 - BIC-07: the offline lifecycle and selected repair verifiers reject alternative casing of recognized verdict, timing, package identity, upgrade and repair fields at their exact scope. Unrelated extensions and independent package lanes remain separate.

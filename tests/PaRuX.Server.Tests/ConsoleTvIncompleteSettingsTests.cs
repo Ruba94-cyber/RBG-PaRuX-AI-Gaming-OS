@@ -91,6 +91,62 @@ public sealed class ConsoleTvIncompleteSettingsTests
             settings.ConsoleDisplays.Single(role => role.DisplayId == Tv.DisplayId).Role);
     }
 
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public void Manual_primary_choice_and_clear_only_keep_the_new_routing_projection_after_save(bool choose, bool saved)
+    {
+        var settings = new AppSettings
+        {
+            ConsoleTvs = [new() { StableId = Tv.StableId!, Selected = true, LastDisplayId = Tv.DisplayId }],
+            ConsoleDisplays = [new(Tv.DisplayId, ConsoleDisplaySelectionPolicy.TvRole)],
+            ConsoleTargetDisplayId = Tv.DisplayId,
+            ConsoleStartOnTvWhenPresent = true
+        };
+        var previousTvs = settings.ConsoleTvs;
+        var previousRoles = settings.ConsoleDisplays;
+        var snapshot = new GamingDisplaySnapshotDto(true, "synthetic", [Pc, Tv]);
+        List<ConsoleTvEntry> selected = choose
+            ? ConsoleTvRegistry.SelectObservedPrimary([], snapshot, Now)!
+            : [];
+        int writes = 0;
+        Assert.Equal(saved, ConsoleTvSettingsSync.TryCommitOwnerSelection(settings, selected, snapshot, Now, () =>
+        {
+            writes++;
+            Assert.Equal(choose ? Pc.DisplayId : string.Empty, settings.ConsoleTargetDisplayId);
+            Assert.True(settings.ConsoleTvsMigrated);
+            settings.ConsoleStartOnTvWhenPresent = false; // Independent settings are not rolled back.
+            return saved;
+        }));
+
+        Assert.Equal(1, writes);
+        Assert.False(settings.ConsoleStartOnTvWhenPresent);
+        Assert.Equal(saved, settings.ConsoleTvsMigrated);
+        Assert.Equal(saved ? choose ? Pc.DisplayId : string.Empty : Tv.DisplayId, settings.ConsoleTargetDisplayId);
+        if (!saved)
+        {
+            Assert.Same(previousTvs, settings.ConsoleTvs);
+            Assert.Same(previousRoles, settings.ConsoleDisplays);
+        }
+    }
+
+    [Fact]
+    public void A_reported_failure_never_restores_over_a_replacement_tv_projection()
+    {
+        var settings = new AppSettings();
+        var replacement = new List<ConsoleTvEntry> { new() { StableId = Tv.StableId!, Selected = true } };
+        Assert.False(ConsoleTvSettingsSync.TryCommitOwnerSelection(settings, [], null, Now, () =>
+        {
+            settings.ConsoleTvs = replacement;
+            settings.ConsoleTargetDisplayId = Tv.DisplayId;
+            return false;
+        }));
+        Assert.Same(replacement, settings.ConsoleTvs);
+        Assert.Equal(Tv.DisplayId, settings.ConsoleTargetDisplayId);
+    }
+
     [Fact]
     public void Startup_migration_waits_for_complete_inventory_before_refreshing_saved_settings()
     {

@@ -57,6 +57,34 @@ namespace PaRuX.Services
                 : string.Empty;
         }
 
+        /// <summary>Use on the Settings dispatcher: no await between staging the
+        /// exact TV projection, saving it, and reverting a failed save.</summary>
+        public static bool TryCommitOwnerSelection(AppSettings data, List<ConsoleTvEntry> selected,
+            GamingDisplaySnapshotDto? snapshot, DateTime nowUtc, Func<bool> save)
+        {
+            var previousTvs = data.ConsoleTvs;
+            var previousDisplays = data.ConsoleDisplays;
+            string previousTarget = data.ConsoleTargetDisplayId;
+            bool previousMigration = data.ConsoleTvsMigrated;
+            data.ConsoleTvs = selected;
+            ApplyOwnerSelection(data, snapshot, nowUtc);
+            var proposedTvs = data.ConsoleTvs;
+            var proposedDisplays = data.ConsoleDisplays;
+            string proposedTarget = data.ConsoleTargetDisplayId;
+            bool proposedMigration = data.ConsoleTvsMigrated;
+            if (save()) return true;
+            if (ReferenceEquals(data.ConsoleTvs, proposedTvs) &&
+                ReferenceEquals(data.ConsoleDisplays, proposedDisplays) &&
+                data.ConsoleTargetDisplayId == proposedTarget && data.ConsoleTvsMigrated == proposedMigration)
+            {
+                data.ConsoleTvs = previousTvs;
+                data.ConsoleDisplays = previousDisplays;
+                data.ConsoleTargetDisplayId = previousTarget;
+                data.ConsoleTvsMigrated = previousMigration;
+            }
+            return false;
+        }
+
         /// <summary>Reads the topology through <paramref name="provider"/> and applies it. Returns true when settings changed.</summary>
         public static async Task<bool> RefreshAsync(AppSettings data, IConsoleTopologyProvider provider, ConsoleTvSimulation.Mode simulation,
             CancellationToken ct = default)

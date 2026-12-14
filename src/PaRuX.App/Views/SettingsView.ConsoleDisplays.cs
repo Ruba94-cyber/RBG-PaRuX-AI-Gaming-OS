@@ -275,19 +275,31 @@ public sealed partial class SettingsView
             return;
         }
 
+        if (!TryCommitExplicitTvChoice(selected, snapshot)) return;
         _lastConsoleDisplaySnapshot = snapshot;
         _tvConnectionReadinessSnapshot = snapshot;
-        data.ConsoleTvs = selected;
-        ApplyConsoleTvSelection(snapshot);
+        RenderConsoleDisplays(snapshot);
     }
 
     /// <summary>Deselects every TV: Console then opens on the current screen again.</summary>
     private void ConsoleDisplaysClear_Click(object sender, RoutedEventArgs e)
     {
         _consoleCurrentMonitorRevision++;
-        var data = SettingsStore.Current.Data;
-        data.ConsoleTvs = ConsoleTvRegistry.Sanitize(data.ConsoleTvs).Select(t => { t.Selected = false; return t; }).ToList();
-        ApplyConsoleTvSelection(_lastConsoleDisplaySnapshot);
+        var settings = SettingsStore.Current;
+        var selected = ConsoleTvRegistry.Sanitize(settings.Data.ConsoleTvs).Select(t => { t.Selected = false; return t; }).ToList();
+        if (TryCommitExplicitTvChoice(selected, _lastConsoleDisplaySnapshot))
+            RenderConsoleDisplays(_lastConsoleDisplaySnapshot);
+    }
+
+    private bool TryCommitExplicitTvChoice(List<ConsoleTvEntry> selected, GamingDisplaySnapshotDto? snapshot)
+    {
+        var settings = SettingsStore.Current;
+        if (ConsoleTvSettingsSync.TryCommitOwnerSelection(settings.Data, selected, snapshot,
+            DateTime.UtcNow, settings.TrySave)) return true;
+        ConsoleDisplaysStatus.Text = TvT(
+            "The TV choice could not be saved. The previous choice is unchanged.",
+            "Impossibile salvare la scelta TV. La scelta precedente non è stata modificata.");
+        return false;
     }
 
     /// <summary>Re-derives the older single-target fields from the TV list, saves, and redraws.</summary>
