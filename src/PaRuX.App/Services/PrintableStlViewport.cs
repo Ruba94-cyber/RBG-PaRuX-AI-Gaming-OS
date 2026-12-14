@@ -422,7 +422,7 @@ internal sealed class PrintableStlViewport
     private float Scale(int width, int height, float zoom) =>
         Math.Min(width, height) * 0.67f / _span * Math.Clamp(zoom, 0.65f, 2.5f);
 
-    internal enum AxisView { Front, Side, Bottom, Rear, OppositeSide }
+    internal enum AxisView { Front, Side, Bottom, Rear, OppositeSide, Top }
 
     /// <summary>Exact opposite views of one projection, not unrelated coordinate planes.</summary>
     internal static bool TryOppositeOrthographic(AxisView? current, out AxisView? opposite)
@@ -469,27 +469,28 @@ internal sealed class PrintableStlViewport
     // Rear reverses X and viewing depth while keeping Z up.
     // Bottom keeps X to the right and reverses Y and viewing depth.
     internal void RenderAxisInto(AxisView axis, byte[] frame, int width, int height, float zoom, Vector2 pan = default)
+        => RenderWithSpan(frame, width, height, 0, 0, zoom, pan, _span, AxisProjection(axis));
+
+    private static Matrix4x4 AxisProjection(AxisView axis) => axis switch
     {
-        Matrix4x4 projection = axis switch
-        {
-            AxisView.Front => new(1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1),
-            AxisView.Side => new(0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1),
-            AxisView.OppositeSide => new(0, 0, -1, 0, -1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1),
-            AxisView.Rear => new(-1, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1),
-            AxisView.Bottom => new(1, 0, 0, 0, 0, -1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1),
-            _ => throw new ArgumentOutOfRangeException(nameof(axis))
-        };
-        RenderWithSpan(frame, width, height, 0, 0, zoom, pan, _span, projection);
-    }
+        AxisView.Top => Matrix4x4.Identity,
+        AxisView.Front => new(1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1),
+        AxisView.Side => new(0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1),
+        AxisView.OppositeSide => new(0, 0, -1, 0, -1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1),
+        AxisView.Rear => new(-1, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1),
+        AxisView.Bottom => new(1, 0, 0, 0, 0, -1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1),
+        _ => throw new ArgumentOutOfRangeException(nameof(axis))
+    };
 
     // Keep scale identical whichever version is visible. A centered
     // comparison is useful for shape; a joint frame also shows placement.
     internal void RenderComparisonInto(PrintableStlViewport other, byte[] frame, int width, int height,
-        float yaw, float pitch, float zoom, Vector2 pan = default, bool keepModelPositions = false)
+        float yaw, float pitch, float zoom, Vector2 pan = default, bool keepModelPositions = false, AxisView? axis = null)
     {
+        Matrix4x4? projection = axis is { } knownAxis ? AxisProjection(knownAxis) : null;
         if (!keepModelPositions)
         {
-            RenderWithSpan(frame, width, height, yaw, pitch, zoom, pan, Math.Max(SizeMm.Length(), other.SizeMm.Length()));
+            RenderWithSpan(frame, width, height, yaw, pitch, zoom, pan, Math.Max(SizeMm.Length(), other.SizeMm.Length()), projection);
             return;
         }
 
@@ -497,7 +498,7 @@ internal sealed class PrintableStlViewport
         // diagonal fits both versions under arbitrary camera rotation.
         Vector3 min = Vector3.Min(_min, other._min);
         Vector3 extent = Vector3.Max(_max, other._max) - min;
-        RenderWithSpan(frame, width, height, yaw, pitch, zoom, pan, extent.Length(),
+        RenderWithSpan(frame, width, height, yaw, pitch, zoom, pan, extent.Length(), projection,
             frameCenter: min + extent * 0.5f);
     }
 

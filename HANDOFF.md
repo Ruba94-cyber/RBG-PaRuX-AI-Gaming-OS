@@ -1,3 +1,8 @@
+## 2026-12-14 - Add exact orthographic views to Chat GLB review
+
+- BIC-13: the contextual GLB viewer offers free orbit and exact top, front and side projections. Original/copy comparison shares the projection and scale while keeping its alignment modes. Switching views does not edit geometry, save a file or change export permissions.
+- Actual small GLB bytes through the decoder and viewport rasterizer: 44 passed versus 39 of 44 on the prior source. No native WinUI, pointer/touch, slicer, file write or model runtime was exercised.
+
 ## 2026-12-14 - Use guided discovery for media setup from Model Hub Start
 
 - BIC-13: Simple Install Engine requests the guided plan and shows the exact discovered checkpoint and license before explicit consent. Changes to the plan or visit retire the approval; an inventory-only plan uses the existing local verification route, and a lost acknowledgment does not automatically retry. Advanced/manual and Corporate behaviors are unchanged.

@@ -208,8 +208,8 @@ public sealed class GlbTargetSizeTests
         Assert.Contains("bool keepModelPositions = false;", view);
         Assert.Contains("keepPositions.Checked += (_, _) => { keepModelPositions = true; Invalidate(); };", view);
         Assert.Contains("keepPositions.Unchecked += (_, _) => { keepModelPositions = false; Invalidate(); };", view);
-        Assert.Contains("comparisonOriginal.RenderComparisonInto(scene, frame, width, height, cameraYaw, cameraPitch, cameraZoom, pan, keepModelPositions);", view);
-        Assert.Contains("scene.RenderComparisonInto(comparisonOriginal, frame, width, height, cameraYaw, cameraPitch, cameraZoom, pan, keepModelPositions);", view);
+        Assert.Contains("comparisonOriginal.RenderComparisonInto(scene, frame, width, height, cameraYaw, cameraPitch, cameraZoom, pan, keepModelPositions, axis);", view);
+        Assert.Contains("scene.RenderComparisonInto(comparisonOriginal, frame, width, height, cameraYaw, cameraPitch, cameraZoom, pan, keepModelPositions, axis);", view);
     }
 
     private static (int MinX, int MaxX, int Width, int Height, Vector2 Center) WireBounds(byte[] frame, int width)

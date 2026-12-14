@@ -29,16 +29,25 @@ internal static class LocalGlbPreviewPanel
         var pitch = Control("_Tilt", "Tilt", "Inclinazione", -89, 89, 55, 1);
         var zoom = Control("_Zoom", "Zoom", "Zoom", 0.65, 2.5, 1, 0.05);
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        var top = new Button { Content = translate("Top view", "Vista dall’alto") };
+        var view = new ComboBox { Header = translate("View direction", "Direzione di vista") };
+        foreach (string label in new[] { translate("Free orbit", "Orbita libera"), translate("Top view", "Vista dall’alto"),
+            translate("Front view", "Vista frontale"), translate("Side view", "Vista laterale") })
+            view.Items.Add(label);
+        view.SelectedIndex = 0;
+        AutomationProperties.SetAutomationId(view, automationPrefix + "_ViewDirection");
+        AutomationProperties.SetHelpText(view, translate(
+            "Top looks down the GLB Y axis, front faces the X/Y plane, and side faces the Z/Y plane. Choose Free orbit to rotate by dragging.",
+            "La vista dall’alto guarda lungo l’asse Y del GLB, quella frontale mostra il piano X/Y e quella laterale il piano Z/Y. Scegli Orbita libera per ruotare trascinando."));
         var reset = new Button { Content = translate("Reset view", "Reimposta vista") };
         var move = new Microsoft.UI.Xaml.Controls.Primitives.ToggleButton { Content = translate("Move view", "Sposta vista") };
         AutomationProperties.SetAutomationId(move, automationPrefix + "_MoveView");
         AutomationProperties.SetHelpText(move, translate("Turn on, then drag the model or use arrow keys here.",
             "Attiva, poi trascina il modello o usa qui i tasti freccia."));
-        buttons.Children.Add(reset); buttons.Children.Add(top); buttons.Children.Add(move);
+        buttons.Children.Add(reset); buttons.Children.Add(move);
         var result = new StackPanel { Spacing = 8, MaxWidth = width };
         result.Children.Add(viewport);
         result.Children.Add(buttons);
+        result.Children.Add(view);
         bool showOriginal = false;
         bool keepModelPositions = false;
         if (comparisonOriginal != null)
@@ -69,8 +78,8 @@ internal static class LocalGlbPreviewPanel
         result.Children.Add(yaw); result.Children.Add(pitch); result.Children.Add(zoom);
         result.Children.Add(new TextBlock
         {
-            Text = translate("Drag to rotate or turn on Move view to pan. Wireframe only; no textures.",
-                "Trascina per ruotare oppure attiva Sposta vista. Solo reticolo, senza texture.")
+            Text = translate("Drag in Free orbit to rotate, or turn on Move view to pan any view. Wireframe only; no textures.",
+                "Trascina in Orbita libera per ruotare oppure attiva Sposta vista in qualunque vista. Solo reticolo, senza texture.")
                 + (scene.HasPreviewColors || comparisonOriginal?.HasPreviewColors == true
                     ? translate(" Opaque materials can tint the edges.", " I materiali opachi possono colorare i bordi.")
                     : string.Empty),
@@ -84,8 +93,15 @@ internal static class LocalGlbPreviewPanel
         yaw.ValueChanged += (_, _) => Invalidate();
         pitch.ValueChanged += (_, _) => Invalidate();
         zoom.ValueChanged += (_, _) => Invalidate();
-        top.Click += (_, _) => { yaw.Value = 0; pitch.Value = 0; };
-        reset.Click += (_, _) => { yaw.Value = 35; pitch.Value = 55; zoom.Value = 1; pan = default; Invalidate(); };
+        view.SelectionChanged += (_, _) =>
+        {
+            uint? oldPointer = pointer;
+            pointer = null;
+            if (oldPointer.HasValue) image.ReleasePointerCaptures();
+            yaw.IsEnabled = pitch.IsEnabled = view.SelectedIndex == 0;
+            Invalidate();
+        };
+        reset.Click += (_, _) => { view.SelectedIndex = 0; yaw.Value = 35; pitch.Value = 55; zoom.Value = 1; pan = default; Invalidate(); };
         move.PreviewKeyDown += (_, e) =>
         {
             if (move.IsChecked != true || !LocalMeshPanKeys.TryDelta(e.Key, out Vector2 delta)) return;
@@ -94,7 +110,8 @@ internal static class LocalGlbPreviewPanel
         };
         image.PointerPressed += (_, e) =>
         {
-            if (pointer.HasValue || !image.CapturePointer(e.Pointer)) return;
+            if (pointer.HasValue || (view.SelectedIndex != 0 && move.IsChecked != true)
+                || !image.CapturePointer(e.Pointer)) return;
             pointer = e.Pointer.PointerId;
             movingPointer = move.IsChecked == true;
             previous = e.GetCurrentPoint(image).Position;
@@ -160,12 +177,22 @@ internal static class LocalGlbPreviewPanel
         void Draw()
         {
             float cameraYaw = (float)yaw.Value, cameraPitch = (float)pitch.Value, cameraZoom = (float)zoom.Value;
+            PrintableStlViewport.AxisView? axis = view.SelectedIndex switch
+            {
+                1 => PrintableStlViewport.AxisView.Top,
+                2 => PrintableStlViewport.AxisView.Front,
+                3 => PrintableStlViewport.AxisView.Side,
+                _ => null
+            };
             if (comparisonOriginal == null)
-                scene.RenderInto(frame, width, height, cameraYaw, cameraPitch, cameraZoom, pan);
+            {
+                if (axis is { } direction) scene.RenderAxisInto(direction, frame, width, height, cameraZoom, pan);
+                else scene.RenderInto(frame, width, height, cameraYaw, cameraPitch, cameraZoom, pan);
+            }
             else if (showOriginal)
-                comparisonOriginal.RenderComparisonInto(scene, frame, width, height, cameraYaw, cameraPitch, cameraZoom, pan, keepModelPositions);
+                comparisonOriginal.RenderComparisonInto(scene, frame, width, height, cameraYaw, cameraPitch, cameraZoom, pan, keepModelPositions, axis);
             else
-                scene.RenderComparisonInto(comparisonOriginal, frame, width, height, cameraYaw, cameraPitch, cameraZoom, pan, keepModelPositions);
+                scene.RenderComparisonInto(comparisonOriginal, frame, width, height, cameraYaw, cameraPitch, cameraZoom, pan, keepModelPositions, axis);
             using Stream pixels = bitmap.PixelBuffer.AsStream();
             pixels.Write(frame, 0, frame.Length);
             bitmap.Invalidate();
