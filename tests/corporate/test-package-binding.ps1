@@ -186,12 +186,32 @@ try {
     }
 } finally { $zip.Dispose() }
 
+# Exact producer metadata does not make an empty required startup file usable.
+foreach ($path in ($requiredPaths | Where-Object { $_ -cne 'app/parux.corporate' })) {
+    $metadata = New-InertManifest $source
+    $row = $metadata.files | Where-Object path -CEQ $path
+    $empty = [byte[]]::new(0)
+    $row.size = 0
+    $row.sha256 = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($empty)).ToLowerInvariant()
+    $zip = New-InertZip ($metadata | ConvertTo-Json -Depth 4 -Compress) -Payloads @{ $path = $empty }
+    try {
+        $sha = (Get-FileHash -InputStream $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+        $observed = @{}
+        Assert-Refused { Read-CorporateBoundManifest $zip $sha $source $observed } 'empty required startup'
+        if ($observed.bindingStatus -cne 'FAIL' -or $observed.memberHashesVerified -or
+            $observed.sha256 -cne $sha -or $observed.sourceCommit -cne $source -or $zip.Position -ne 0) {
+            throw 'A matching but empty startup member must leave a failed binding on a reusable stream.'
+        }
+    } finally { $zip.Dispose() }
+}
+
 # Verify an entry spanning several reads, a zero-byte marker and a following small entry.
 $paths = $requiredPaths + @('app/multichunk.dll', 'app/empty.txt', 'app/following.txt')
 $metadata = New-InertManifest $source $paths
 $big = [byte[]]::new(2MB + 73)
 $big[0] = 3; $big[1MB] = 17; $big[-1] = 31
-$payloads = @{ 'app/multichunk.dll' = $big; 'app/empty.txt' = [byte[]]::new(0) }
+$payloads = @{ 'app/multichunk.dll' = $big; 'app/empty.txt' = [byte[]]::new(0);
+    'app/parux.corporate' = [byte[]]::new(0) }
 foreach ($row in $metadata.files) {
     if (!$payloads.ContainsKey($row.path)) { continue }
     $bytes = $payloads[$row.path]

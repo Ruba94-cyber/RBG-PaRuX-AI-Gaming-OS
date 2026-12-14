@@ -165,6 +165,11 @@ function Assert-CorporateBoundInventory([IO.Compression.ZipArchive]$Archive, $Ma
         if (-not $archiveFiles.ContainsKey($required) -or $archiveFiles[$required].FullName -cne ($prefix + $required)) {
             throw 'Corporate ZIP inventory lacks a required product file.'
         }
+        # The edition marker is presence-only. In contrast, an empty startup
+        # member cannot launch even when both its declared hashes match exactly.
+        if ($required -cne 'app/parux.corporate' -and $archiveFiles[$required].Length -eq 0) {
+            throw 'Corporate ZIP inventory contains an empty required startup file.'
+        }
     }
     # Validate the complete inventory and decompression budget before opening
     # any listed payload. Keep only the entry references and one shared buffer.

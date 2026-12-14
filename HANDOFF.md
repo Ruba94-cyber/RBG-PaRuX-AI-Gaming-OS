@@ -1,3 +1,8 @@
+## 2026-12-14 - Reject empty startup files in the exact Corporate Portable package
+
+- BIC-07: the offline package binding refuses zero-byte root, Desktop and Core executables or the required launch script before expanding any payload. A matching inventory and digest cannot make an empty startup file executable. Ordinary empty files and the edition marker are allowed; identity and failed-binding semantics are unchanged.
+- Actual PowerShell validation helpers with inert ZIP streams: 33 passed. The previous 29 checks still pass and the four new exact-bound empty startup cases were individually confirmed as previously admitted. No native installation, execution, signing or package acceptance was exercised.
+
 ## 2026-12-14 - Require a canonical task state for Command Center receipts
 
 - UAI-07: the Command Center withholds old or ambiguous receipt display when the current task state is missing, unrecognized, or a case/whitespace alias. A reported verifier PASS still requires the exact signed task/run and now also the canonical completed state and pass verdict. Local Chat retains its separate status-free receipt path. The read-only display does not affect execution, signatures or effect proof.
