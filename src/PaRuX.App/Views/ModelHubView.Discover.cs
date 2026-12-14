@@ -864,6 +864,14 @@ namespace PaRuX.Views
                 && IsCandidatePinnedSourceValid(candidate, target.LocalFile.FileName)) ? target : null;
         }
 
+        private WorkflowQueueIdentity? ReviewedDiscoverInventoryPeer(DiscoverEntry entry) =>
+            _discoverReviewedPeers.TryGetValue(entry, out WorkflowQueueIdentity? reviewedPeer)
+                && TryGetShortlistInventoryPeer() == reviewedPeer ? reviewedPeer : null;
+
+        private string DiscoverSpeedCoreChanged() => T(
+            "Refresh Model Hub to verify this file on the current Core.",
+            "Aggiorna il Centro modelli per verificare questo file con il Core attuale.");
+
         private string NoVerifiedDiscoverSpeed() => ModelDiscoverPolicy.SpeedText(null, false, StartItalian);
 
         private bool OwnsDiscoverSpeedRead(DiscoverCardView card) => ReferenceEquals(_discoverSpeedReadCard, card)
@@ -921,6 +929,13 @@ namespace PaRuX.Views
                 return;
             }
 
+            if (ReviewedDiscoverInventoryPeer(card.Entry) is not { } reviewedCore)
+            {
+                card.SpeedStatus = DiscoverSpeedCoreChanged();
+                UpdateDiscoverSpeed(card);
+                return;
+            }
+
             using var request = new PreparedEvidenceReadLifetime(CancellationToken.None, TimeSpan.FromSeconds(35));
             _discoverSpeedRead = request;
             _discoverSpeedReadCard = card;
@@ -933,6 +948,8 @@ namespace PaRuX.Views
             bool OwnsCard() => generation == _refreshGeneration && OwnsDiscoverSpeedRead(card)
                 && ReferenceEquals(_discoverSpeedRead, request) && CurrentDiscoverSpeedTarget(card.Entry) == target;
             bool MayPublish() => !request.Token.IsCancellationRequested && OwnsCard();
+            bool ReviewedCoreChanged() => ReviewedDiscoverInventoryPeer(card.Entry) != reviewedCore
+                || PaRuXServerController.TryReadReviewedCoreIdentity() != reviewedCore;
 
             try
             {
@@ -940,10 +957,12 @@ namespace PaRuX.Views
                 // its verification must have happened during this exact read.
                 DateTime requestedUtc = DateTime.UtcNow;
                 DiscoverSpeedRead response = await ModelDownloadClient.Current.ReadVerifiedCandidateSpeedAsync(
-                    target, request.Token);
+                    target, reviewedCore, request.Token);
                 if (!MayPublish()) return;
                 DateTime receivedUtc = DateTime.UtcNow;
-                if (ModelDiscoverPolicy.IsVerifiedSpeedFor(target, response, requestedUtc, receivedUtc))
+                if (response.Status == "review_core_changed" || ReviewedCoreChanged())
+                    card.SpeedStatus = DiscoverSpeedCoreChanged();
+                else if (ModelDiscoverPolicy.IsVerifiedSpeedFor(target, response, requestedUtc, receivedUtc))
                 {
                     DiscoverSpeedObservation observation = response.Observation!;
                     string speed = ModelDiscoverPolicy.SpeedText(observation.DecodeTokensPerSecond, true, StartItalian);
@@ -973,7 +992,8 @@ namespace PaRuX.Views
             catch (Exception)
             {
                 if (MayPublish())
-                    card.SpeedStatus = T("Could not verify speed. Try again.", "Velocità non verificata. Riprova.");
+                    card.SpeedStatus = ReviewedCoreChanged() ? DiscoverSpeedCoreChanged()
+                        : T("Could not verify speed. Try again.", "Velocità non verificata. Riprova.");
             }
             finally
             {

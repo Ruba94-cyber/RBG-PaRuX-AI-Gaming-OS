@@ -200,30 +200,39 @@ namespace PaRuX.Services
         }
 
         /// <summary>Explicitly revalidates existing speed evidence. It never starts a benchmark or activates a model.</summary>
-        public async Task<DiscoverSpeedRead> ReadVerifiedCandidateSpeedAsync(
-            DiscoverSpeedTarget target, CancellationToken ct)
+        internal async Task<DiscoverSpeedRead> ReadVerifiedCandidateSpeedAsync(
+            DiscoverSpeedTarget target, WorkflowQueueIdentity reviewedCore, CancellationToken ct)
         {
-            ServerBootstrap server = await PaRuXServerController.Current.EnsureRunningAsync(null, ct)
-                .ConfigureAwait(false);
-            using var request = new HttpRequestMessage(HttpMethod.Post,
-                server.Endpoint.TrimEnd('/') + "/api/v1/models/candidate-utility/verified-speed");
-            request.Headers.Add("X-PaRuX-Token", server.Token);
-            request.Content = JsonContent.Create(new
+            // The benchmark receipt belongs to the exact Core that provided the
+            // reviewed inventory. A card read never starts or reattaches to Core.
+            ct.ThrowIfCancellationRequested();
+            if (PaRuXServerController.TryReadReviewedCoreIdentity() != reviewedCore)
+                return new("review_core_changed");
+
+            try
             {
-                candidateKey = target.CandidateKey,
-                managedFileName = target.LocalFile.FileName,
-                reviewedPublisherSha256 = target.Sha256,
-                reviewedPublisherSizeBytes = target.LocalFile.SizeBytes
-            });
-            using HttpResponseMessage response = await Http.SendAsync(request, ct).ConfigureAwait(false);
-            if (response.StatusCode == System.Net.HttpStatusCode.Conflict)
-                return new DiscoverSpeedRead("gaming");
-            if (response.StatusCode == System.Net.HttpStatusCode.TooManyRequests)
-                return new DiscoverSpeedRead("busy");
-            if (!response.IsSuccessStatusCode)
-                throw new LocalAiException("Core rejected the speed check (" + (int)response.StatusCode + ").");
-            return await response.Content.ReadFromJsonAsync<DiscoverSpeedRead>(cancellationToken: ct)
-                .ConfigureAwait(false) ?? throw new LocalAiException("Core returned an empty speed-check response.");
+                DiscoverSpeedRead response = await MediaCheckpointsClient.SendReviewedAsync<DiscoverSpeedRead>(
+                    reviewedCore, "/api/v1/models/candidate-utility/verified-speed", new
+                    {
+                        candidateKey = target.CandidateKey,
+                        managedFileName = target.LocalFile.FileName,
+                        reviewedPublisherSha256 = target.Sha256,
+                        reviewedPublisherSizeBytes = target.LocalFile.SizeBytes
+                    }, ct, maximumResponseBytes: 8192, timeout: TimeSpan.FromSeconds(30), knownFailure: status => status switch
+                    {
+                        System.Net.HttpStatusCode.Conflict => new("gaming"),
+                        System.Net.HttpStatusCode.TooManyRequests => new("busy"),
+                        _ => null
+                    }).ConfigureAwait(false);
+                ct.ThrowIfCancellationRequested();
+                return PaRuXServerController.TryReadReviewedCoreIdentity() == reviewedCore
+                    ? response : new("review_core_changed");
+            }
+            catch (Exception ex) when (ex is HttpRequestException or LocalAiException
+                && !ct.IsCancellationRequested && PaRuXServerController.TryReadReviewedCoreIdentity() != reviewedCore)
+            {
+                return new("review_core_changed");
+            }
         }
 
         /// <summary>Owner click only: reads saved stages for one exact publisher file; does not start evaluation.</summary>

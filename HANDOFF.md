@@ -1,3 +1,8 @@
+## 2026-12-14 - Verify Discover speed only against the reviewed inventory Core
+
+- BIC-16: an explicit Discover speed read binds the exact rendered inventory peer and exact publisher/workload evidence. The existing passive attested request does not start, replace or attach Core. A still-current card requests refresh after peer drift; a retired card never adopts a result. Ranking, authority and download are unchanged.
+- Compiled exact Desktop callback, client transport and speed policy with inert in-memory requests: 14 passed versus six before the change. Native Model Hub on Windows, live Core identity, model inference, downloads, fresh benchmark and TestHost remain NOT RUN.
+
 ## 2026-12-14 - Anchor Console return to the accepted owned Playnite launch
 
 - Ordinary startup, explicit Console and connected-TV launch bind automatic return to the accepted Core epoch and its owned close counter. An already exited predecessor settles under the launch gate before the next anchor, with a separate short once-only exit monitor. A different Core or delayed predecessor cannot substitute its close. External and legacy Console replies can still clean up without taking focus.

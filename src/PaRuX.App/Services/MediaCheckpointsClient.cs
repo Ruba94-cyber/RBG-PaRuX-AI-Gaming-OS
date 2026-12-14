@@ -123,7 +123,8 @@ namespace PaRuX.Services
 
         internal static async Task<T> SendReviewedAsync<T>(WorkflowQueueIdentity identity, string route, object? body,
             CancellationToken ct, bool readConflict = false, HttpMethod? method = null,
-            int maximumResponseBytes = 8192, TimeSpan? timeout = null) where T : class
+            int maximumResponseBytes = 8192, TimeSpan? timeout = null,
+            Func<System.Net.HttpStatusCode, T?>? knownFailure = null) where T : class
         {
             var peer = new ExpectedPeerIdentity(identity.ProcessId, identity.ProcessStartUtcTicks, identity.ImagePath);
             using var client = new HttpClient(AttestedLoopbackHttp.CreateHandler(
@@ -138,7 +139,8 @@ namespace PaRuX.Services
             request.Headers.Add("X-PaRuX-Token", identity.OwnerToken);
             using HttpResponseMessage response = await client.SendAsync(request, ct).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode && !(readConflict && response.StatusCode == System.Net.HttpStatusCode.Conflict))
-                throw new LocalAiException("Core did not confirm the requested checkpoint action.");
+                return knownFailure?.Invoke(response.StatusCode)
+                    ?? throw new LocalAiException("Core did not confirm the requested checkpoint action.");
             return await response.Content.ReadFromJsonAsync<T>(cancellationToken: ct).ConfigureAwait(false)
                 ?? throw new LocalAiException("Core returned no checkpoint action receipt.");
         }
