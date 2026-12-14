@@ -678,7 +678,7 @@ namespace PaRuX.Views
                         runObservation.Visibility = Visibility.Visible;
                     }
 
-                    bool stopAttempted = overview.StopRequested;
+                    bool stopAttempted = GoalResearchSavedCollectionPresenter.RetainStopEvidence(false, revision, runId, overview);
                     Button? stopControl = null;
                     var checkRun = new Button
                     {
@@ -706,6 +706,7 @@ namespace PaRuX.Views
                             // A read failure never confirms the state of this run.
                         }
                         if (!OwnsReview()) return;
+                        stopAttempted = GoalResearchSavedCollectionPresenter.RetainStopEvidence(stopAttempted, revision, runId, latest);
                         var exactResult = GoalResearchSavedCollectionPresenter.PresentExactRunResult(approval, runId, exactDetails, italian);
                         ShowObservation(GoalResearchSavedCollectionPresenter.PresentRunObservation(
                             revision, runId, latest, italian, afterStop: stopAttempted, exactResultShown: exactResult is not null));
@@ -732,7 +733,7 @@ namespace PaRuX.Views
                     panel.Children.Insert(4, runObservation);
                     panel.Children.Insert(5, checkRun);
 
-                    if (overview.StopRequested)
+                    if (stopAttempted)
                         ShowObservation(GoalResearchSavedCollectionPresenter.PresentStopObservation(revision, runId, overview, italian));
                     else
                     {

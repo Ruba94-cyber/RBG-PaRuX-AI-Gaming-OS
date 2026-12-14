@@ -1,3 +1,8 @@
+## 2026-12-14 - Exact automation Stop observation across review polls
+
+- Windows run review retains a coherent Stop observation for its exact run and revision. An older active snapshot or unavailable status cannot re-enable the retired Stop action. Foreign or ambiguous results are not evidence, and a later finished state does not establish that Stop caused it. No queue, dispatch or external authority changed.
+- Linux: 37/37 presenter and source checks; 6/6 exact poll/opening behavior fixtures versus 4/6 on the prior code. Windows UI, live cross-client Stop, Gaming pause and physical restart recovery: NOT RUN.
+
 ## 2026-12-14 - Corporate Device Access visit ownership
 
 - Reopening or reloading Device Access starts a fresh read-only inventory for the exact section. Hiding or unloading retires in-flight reads and clears their rows, so an older response cannot repopulate controls or leave retired role editors permanently disabled. The role policy, grant authority and admitted write behavior are unchanged.

@@ -30,6 +30,12 @@ internal static class GoalResearchSavedCollectionPresenter
             ? RunObservation.Ended : RunObservation.Unknown;
     }
 
+    // Stop is durable for one exact claim. An incoherent or older later read
+    // must not let the same dialog offer a second Stop or forget the observation.
+    internal static bool RetainStopEvidence(bool previouslyObservedOrAttempted, string revision, Guid runId,
+        GoalResearchScheduleOverview? observed) =>
+        previouslyObservedOrAttempted || ObserveRun(revision, runId, observed) == RunObservation.StopPending;
+
     internal static bool MayRequestStop(string revision, Guid runId, GoalResearchScheduleOverview? observed) =>
         ObserveRun(revision, runId, observed) is RunObservation.Active or RunObservation.Parked or RunObservation.ParkedWhilePaused;
 

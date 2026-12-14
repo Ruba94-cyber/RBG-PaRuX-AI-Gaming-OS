@@ -31,6 +31,27 @@ public sealed class GoalResearchStopObservationPresenterTests
     }
 
     [Fact]
+    public void Polling_a_pending_stop_keeps_the_exact_run_fenced_across_later_reads()
+    {
+        bool ReadStop(bool retained, GoalResearchScheduleOverview? observed) =>
+            GoalResearchSavedCollectionPresenter.RetainStopEvidence(retained, Revision, Run, observed);
+        Assert.False(ReadStop(false, Read(true, active: OtherRun, stop: true)));
+        Assert.False(ReadStop(false, Read(true, active: Run, stop: true, revision: "another-revision")));
+        Assert.False(ReadStop(false, Read(true, active: Run, stop: true) with { StateUnavailable = true }));
+
+        bool retained = ReadStop(false, Read(true, active: Run, stop: true, parked: true));
+        Assert.True(retained);
+        retained = ReadStop(retained, null);
+        Assert.True(retained);
+        var older = Read(true, active: Run);
+        retained = ReadStop(retained, older);
+        Assert.True(retained);
+        Assert.False(!retained && GoalResearchSavedCollectionPresenter.MayRequestStop(Revision, Run, older));
+        Assert.Contains("does not establish that Stop caused it", GoalResearchSavedCollectionPresenter.PresentRunObservation(
+            Revision, Run, Read(false, settled: Run), false, afterStop: retained));
+    }
+
+    [Fact]
     public void Exact_matching_terminal_observation_does_not_infer_causation()
     {
         Assert.Equal("This run has ended. The recorded state does not establish that Stop caused it.",
@@ -106,6 +127,11 @@ public sealed class GoalResearchStopObservationPresenterTests
         int confirmation = view.IndexOf("MatchesAvailableRevision(revision, saved.Overview)", mutation, StringComparison.Ordinal);
         Assert.True(detailCheck >= 0 && controls > detailCheck && mutation > controls && confirmation > mutation);
         Assert.Contains("PresentParkedSchedule(overview,", view);
+        int poll = view.IndexOf("checkRun.Click +=", StringComparison.Ordinal);
+        int retain = view.IndexOf("RetainStopEvidence(stopAttempted, revision, runId, latest)", poll, StringComparison.Ordinal);
+        int render = view.IndexOf("afterStop: stopAttempted", poll, StringComparison.Ordinal);
+        int enable = view.IndexOf("stopControl.IsEnabled = !stopAttempted", poll, StringComparison.Ordinal);
+        Assert.True(poll >= 0 && retain > poll && render > retain && enable > render);
     }
 
     private static GoalResearchScopeApproval ReviewedApproval =>
