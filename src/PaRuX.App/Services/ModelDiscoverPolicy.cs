@@ -541,6 +541,12 @@ public static class ModelDiscoverPolicy
                 " Il confronto non dispone di abbastanza prove di qualità comparabili."),
             "performance_evidence_incomplete_or_incomparable" => Text(" The comparison lacks a complete comparable performance result.",
                 " Il confronto non dispone di un risultato prestazionale completo e comparabile."),
+            "shortlist_decode_measurement_unavailable" => Text(" The latency margins were met, but a comparable generation speed could not be verified.",
+                " I margini di latenza sono stati raggiunti, ma non è stato possibile verificare una velocità di generazione comparabile."),
+            "completion_latency_censored" => Text(" At least one response reached the test's answer limit. Completion times cannot be compared.",
+                " Almeno una risposta ha raggiunto il limite del test. I tempi di completamento non sono confrontabili."),
+            "candidate_does_not_meet_reference_margin" => Text(" The configured latency margins were not met.",
+                " I margini di latenza configurati non sono stati raggiunti."),
             "not_current_trending_cohort" or "trending_cohort_changed" =>
                 Text(" Refresh Trending and choose current Standard-lane candidates.",
                     " Aggiorna Tendenze e scegli candidati Standard della ricerca corrente."),

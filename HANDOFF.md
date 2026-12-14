@@ -1,3 +1,9 @@
+## 2026-12-14 - Explain why a measured Model Hub shortlist has no winner
+
+- BIC-16: a latency-qualified pair with no representable comparable decode rate returns a truthful bilingual NoWinner rather than a positive margin reason. Censored completions and failed latency margins retain specific reasons; ownership of recovery and authority are unchanged.
+- Compiled comparison/store and exact shortlist/display branches with inert workloads: 66 passed versus 58 before the change. Native Model Hub, fresh real cohort, AUTO, hardware, network and TestHost remain NOT RUN.
+- Generic starter advice still does not claim comparable speed, and routing's legacy history remains inspection-only. The first automatic ranking integration needs a bounded same-PC comparable cohort that proves exact model bytes, runtime/launch, hardware and workload without path-only reuse or per-chat multi-GB hashing.
+
 ## 2026-12-14 - Reject reused PresentMon run identity in offline FPS evidence
 
 - Receipt-bound FPS v2/v3 comparisons refuse an original PresentMon run ID reused by any role, pair or attempt, including distinct nested folders and different CSV bytes. v1 diagnostics and independent runs are unchanged. This check is not proof of capture authenticity.

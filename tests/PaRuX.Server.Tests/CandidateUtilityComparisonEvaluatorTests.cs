@@ -265,13 +265,15 @@ public sealed class CandidateUtilityComparisonEvaluatorTests
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void LengthCappedSamplesOnEitherSideAreCensoredAndCannotWin(bool candidateCapped)
+    [InlineData(true, 300)]
+    [InlineData(false, 300)]
+    [InlineData(true, 450)]
+    [InlineData(false, 450)]
+    public void LengthCappedSamplesOnEitherSideAreCensoredAndCannotWin(bool candidateCapped, int candidateCompletion)
     {
-        CandidateUtilityComparisonSubject candidate = Subject(Identity("candidate"), 10000, 300);
+        CandidateUtilityComparisonSubject candidate = Subject(Identity("candidate"), 10000, candidateCompletion);
         CandidateUtilityComparisonSubject reference = Subject(Identity("reference"), 10000, 450);
-        Completion(candidate.Performance!, 300); Completion(reference.Performance!, 450);
+        Completion(candidate.Performance!, candidateCompletion); Completion(reference.Performance!, 450);
         Ttft(candidate.Performance!, 50); Ttft(reference.Performance!, 100);
         CandidatePerformanceEvidence capped = (candidateCapped ? candidate : reference).Performance!;
         capped.Samples[1].FinishReason = "length";
@@ -280,10 +282,14 @@ public sealed class CandidateUtilityComparisonEvaluatorTests
         capped.Metrics.Single(m => m.Name == CandidatePerformanceMetric.DecodeTokensPerSecondId).Value =
             1000d * capped.TokenCount / capped.Samples.Sum(s => s.DecodeMilliseconds);
 
-        CandidateUtilityComparisonResult result = CandidateUtilityComparisonEvaluator.Compare(Policy(), candidate, reference);
+        CandidateUtilityComparisonResult result = CandidateUtilityComparisonEvaluator.Compare(Policy(), candidate, reference, DateTimeOffset.UtcNow);
 
         Assert.Equal(CandidateUtilityComparisonDisposition.NoWinner, result.Disposition);
         Assert.Equal("completion_latency_censored", result.ReasonCode);
+        Assert.Null(result.DecodeSpeed);
+        var shortlist = CandidateMeasuredShortlistResult.RefuseWithoutDecode(result, candidate.Identity.CandidateKey);
+        Assert.Equal("completion_latency_censored", shortlist.ReasonCode);
+        Assert.Empty(shortlist.Items);
     }
 
     [Fact]
@@ -477,6 +483,30 @@ public sealed class CandidateUtilityComparisonEvaluatorTests
             Policy(), candidate, reference, DateTimeOffset.UtcNow);
         Assert.Equal(CandidateUtilityComparisonDisposition.CandidateMeetsReferenceMargin, result.Disposition);
         Assert.Null(result.DecodeSpeed);
+        var shortlist = CandidateMeasuredShortlistResult.RefuseWithoutDecode(result, candidate.Identity.CandidateKey);
+        Assert.Equal("NoWinner", shortlist.Disposition);
+        Assert.Equal("shortlist_decode_measurement_unavailable", shortlist.ReasonCode);
+        Assert.Empty(shortlist.Items);
+        Assert.Null(shortlist.ReviewCandidateKey);
+    }
+
+    [Theory]
+    [InlineData("completion_latency_censored", null, null)]
+    [InlineData("candidate_does_not_meet_reference_margin", null, null)]
+    [InlineData("performance_evidence_incomplete_or_incomparable", "incumbent", null)]
+    [InlineData("performance_evidence_incomplete_or_incomparable", "challenger", "reviewed")]
+    public void Shortlist_keeps_an_existing_refusal_and_exact_recovery_side(string reason, string? side, string? key)
+    {
+        var comparison = new CandidateUtilityComparisonResult(CandidateUtilityComparisonDisposition.NoWinner, reason)
+        {
+            EvidenceRecovery = side is null ? null : new(side, "completed_performance")
+        };
+        var result = CandidateMeasuredShortlistResult.RefuseWithoutDecode(comparison, "reviewed");
+        Assert.Equal("NoWinner", result.Disposition);
+        Assert.Equal(reason, result.ReasonCode);
+        Assert.Equal(side, result.EvidenceRecovery?.Side);
+        Assert.Equal(key, result.EvidenceRecoveryChallengerKey);
+        Assert.Empty(result.Items);
     }
 
     private static void Timings(CandidatePerformanceEvidence evidence, double[] milliseconds)

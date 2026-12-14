@@ -20,6 +20,21 @@ internal sealed record CandidateMeasuredShortlistResult(string Disposition, stri
     public string? EvidenceRecoveryChallengerKey { get; init; }
 
     internal static CandidateMeasuredShortlistResult Refuse(string reason) => new("NoWinner", reason, []);
+
+    internal static CandidateMeasuredShortlistResult RefuseWithoutDecode(
+        CandidateUtilityComparisonResult comparison, string challengerKey)
+    {
+        // A latency-qualified pair still needs a comparable decode rate before
+        // the shortlist may rank it. Do not publish a positive reason with NoWinner.
+        string reason = comparison.Disposition == CandidateUtilityComparisonDisposition.CandidateMeetsReferenceMargin
+            ? "shortlist_decode_measurement_unavailable" : comparison.ReasonCode;
+        return Refuse(reason) with
+        {
+            EvidenceRecovery = comparison.EvidenceRecovery,
+            EvidenceRecoveryChallengerKey = comparison.EvidenceRecovery?.Side is "challenger" or "both"
+                ? challengerKey : null
+        };
+    }
 }
 
 internal sealed partial class CandidateEvidenceService
@@ -156,12 +171,7 @@ internal sealed partial class CandidateEvidenceService
                 CandidateUtilityComparisonResult comparison = CandidateUtilityComparisonEvaluator.Compare(policy,
                     candidate, subjects[0], new DateTimeOffset(observed));
                 if (comparison.DecodeSpeed is not { } speed)
-                    return CandidateMeasuredShortlistResult.Refuse(comparison.ReasonCode) with
-                    {
-                        EvidenceRecovery = comparison.EvidenceRecovery,
-                        EvidenceRecoveryChallengerKey = comparison.EvidenceRecovery?.Side is "challenger" or "both"
-                            ? candidate.Identity.CandidateKey : null
-                    };
+                    return CandidateMeasuredShortlistResult.RefuseWithoutDecode(comparison, candidate.Identity.CandidateKey);
                 if (rows.Count == 0)
                     rows.Add(new(incumbent.CandidateKey, true, speed.ReferenceTokensPerSecond, speed.ReferenceRecordedUtc, false));
                 rows.Add(new(candidate.Identity.CandidateKey, false, speed.CandidateTokensPerSecond, speed.CandidateRecordedUtc,

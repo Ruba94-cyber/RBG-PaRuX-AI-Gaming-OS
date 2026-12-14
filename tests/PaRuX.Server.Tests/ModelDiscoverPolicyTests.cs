@@ -10,6 +10,23 @@ namespace PaRuX.Server.Tests;
 public sealed class ModelDiscoverPolicyTests
 {
     [Theory]
+    [InlineData("shortlist_decode_measurement_unavailable", false, "latency margins were met, but a comparable generation speed")]
+    [InlineData("completion_latency_censored", false, "reached the test's answer limit")]
+    [InlineData("candidate_does_not_meet_reference_margin", false, "latency margins were not met")]
+    [InlineData("shortlist_decode_measurement_unavailable", true, "margini di latenza sono stati raggiunti")]
+    [InlineData("completion_latency_censored", true, "raggiunto il limite del test")]
+    [InlineData("candidate_does_not_meet_reference_margin", true, "configurati non sono stati raggiunti")]
+    public void No_winner_distinguishes_capped_answers_failed_margins_and_unavailable_decode(
+        string reason, bool italian, string expected)
+    {
+        var reply = new CandidateMeasuredShortlistRead("NoWinner", reason, [], null, null, null, null);
+        string text = ModelDiscoverPolicy.MeasuredShortlistText(reply, new string('a', 64), DateTimeOffset.UtcNow, italian);
+        Assert.StartsWith(italian ? "Nessun vincitore." : "No winner.", text);
+        Assert.Contains(expected, text, StringComparison.Ordinal);
+        Assert.DoesNotContain("tok/s", text, StringComparison.Ordinal);
+    }
+
+    [Theory]
     [InlineData("incumbent", false, "active reference model")]
     [InlineData("incumbent", true, "modello di riferimento attivo")]
     [InlineData("challenger", false, "reviewed.gguf")]
