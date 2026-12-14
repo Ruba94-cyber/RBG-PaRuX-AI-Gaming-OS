@@ -971,6 +971,8 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
     [InlineData("future-speed", "NoWinner", "measurement_time_inconsistent")]
     [InlineData("quality-retention-limit", "NoWinner", "comparison_ledger_retention_limit")]
     [InlineData("performance-retention-limit", "NoWinner", "comparison_ledger_retention_limit")]
+    [InlineData("quality-byte-retention", "NoWinner", "comparison_ledger_retention_limit")]
+    [InlineData("performance-byte-retention", "NoWinner", "comparison_ledger_retention_limit")]
     [InlineData("clock-reversed", "NoWinner", "measurement_time_inconsistent")]
     [InlineData("uncensored", "NoWinner", "shortlist_requires_standard_candidate")]
     [InlineData("custom-licence", "NoWinner", "shortlist_requires_standard_candidate")]
@@ -1066,6 +1068,17 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
                     ledger.Performance.Add(extra);
                 }
             }
+            File.WriteAllText(Path.Combine(_state, CandidateEvidenceStore.FileName),
+                JsonSerializer.Serialize(ledger, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+        }
+
+        if (scenario is "quality-byte-retention" or "performance-byte-retention")
+        {
+            CandidateEvidenceLedger ledger = _store.Load();
+            Assert.True(ledger.Quality.Count < CandidateEvidenceStore.MaximumRecordsPerKind);
+            Assert.True(ledger.Performance.Count < CandidateEvidenceStore.MaximumRecordsPerKind);
+            ledger.SchemaVersion = 2;
+            ledger.RetentionLossMask = scenario == "quality-byte-retention" ? 1 : 2;
             File.WriteAllText(Path.Combine(_state, CandidateEvidenceStore.FileName),
                 JsonSerializer.Serialize(ledger, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
         }
@@ -1220,7 +1233,8 @@ public sealed class CandidateEvidenceServiceTests : IDisposable
             Assert.Equal(scenario == "missing-row" ? second!.CandidateKey :
                 affected is "challenger" or "both" ? challenger.CandidateKey : null,
                 result.EvidenceRecoveryChallengerKey);
-            if (scenario is "quality-retention-limit" or "performance-retention-limit")
+            if (scenario is "quality-retention-limit" or "performance-retention-limit"
+                or "quality-byte-retention" or "performance-byte-retention")
             {
                 var wire = new JsonSerializerOptions(JsonSerializerDefaults.Web);
                 var desktop = JsonSerializer.Deserialize<PaRuX.Services.CandidateMeasuredShortlistRead>(JsonSerializer.Serialize(result, wire), wire)!;

@@ -135,6 +135,165 @@ public sealed class CandidateEvidenceStoreTests : IDisposable
     }
 
     [Fact]
+    public void Invalid_UTF8_cannot_be_interpreted_as_a_larger_replacement_string()
+    {
+        CandidateQualityEvidence prior = CandidateEvidenceServiceTests.Quality(Identity());
+        prior.RecordVersion = 1;
+        prior.Cases[0].FinishReason = "encoding-probe";
+        Directory.CreateDirectory(_directory);
+        string json = JsonSerializer.Serialize(new CandidateEvidenceLedger { Quality = [prior] },
+            new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        byte[] bytes = System.Text.Encoding.UTF8.GetBytes(json);
+        int start = json.IndexOf("encoding-probe", StringComparison.Ordinal);
+        Assert.True(start > 0);
+        bytes[start] = 0xff;
+        File.WriteAllBytes(PathToLedger, bytes);
+        Assert.Throws<InvalidDataException>(() => Store.Load());
+        Assert.Throws<InvalidDataException>(() => Store.TryAddQuality(CandidateEvidenceServiceTests.Quality(Identity())));
+        Assert.Equal(bytes, File.ReadAllBytes(PathToLedger));
+    }
+
+    [Theory]
+    [InlineData(true, 1)]
+    [InlineData(false, 2)]
+    public void Byte_retention_marks_only_the_refused_kind_and_preserves_prior_rows(bool quality, int expectedMask)
+    {
+        const int boundary = 2 * 1024 * 1024;
+        CandidateEvidenceIdentity firstIdentity = Identity();
+        CandidateQualityEvidence prior = CandidateEvidenceServiceTests.Quality(firstIdentity);
+        prior.RecordVersion = 1; // Retained structural-only history can carry longer metadata.
+        var existing = new CandidateEvidenceLedger { Quality = [prior] };
+        string Serialize() => JsonSerializer.Serialize(existing, new JsonSerializerOptions(JsonSerializerDefaults.Web)
+            { WriteIndented = true });
+        int initial = Serialize().Length;
+        prior.Cases[0].FinishReason = new string('a', boundary - initial - 512 + prior.Cases[0].FinishReason.Length);
+        Directory.CreateDirectory(_directory);
+        string seed = Serialize();
+        Assert.Equal(boundary - 512, seed.Length);
+        File.WriteAllText(PathToLedger, seed);
+        Assert.False(CandidateEvidenceStore.QualityAccountingWasBounded(Store.Load()));
+        CandidateEvidenceIdentity nextIdentity = Identity();
+        CandidateQualityEvidence nextQuality = CandidateEvidenceServiceTests.Quality(nextIdentity);
+        CandidatePerformanceEvidence nextPerformance = CandidateEvidenceServiceTests.Performance(nextIdentity);
+        bool Submit(Func<bool> authorize) => quality ? Store.TryAddQuality(nextQuality, authorize)
+            : Store.TryAddPerformance(nextPerformance, authorize);
+        int checks = 0;
+        Assert.False(Submit(() => { checks++; return false; }));
+        Assert.Equal(1, checks);
+        Assert.Equal(seed, File.ReadAllText(PathToLedger));
+        Assert.False(Submit(() => { checks++; return true; }));
+        Assert.Equal(2, checks);
+
+        CandidateEvidenceLedger reloaded = Store.Load();
+        Assert.Equal(2, reloaded.SchemaVersion);
+        Assert.Equal(expectedMask, reloaded.RetentionLossMask);
+        Assert.Equal(quality, CandidateEvidenceStore.QualityAccountingWasBounded(reloaded));
+        Assert.Equal(!quality, CandidateEvidenceStore.PerformanceAccountingWasBounded(reloaded));
+        Assert.Equal(prior.Cases[0].FinishReason, Assert.Single(reloaded.Quality).Cases[0].FinishReason);
+        Assert.Empty(reloaded.Performance);
+        Assert.False(quality ? Store.TryAddPerformance(nextPerformance, () => true)
+            : Store.TryAddQuality(nextQuality));
+        Assert.Equal(3, Store.Load().RetentionLossMask);
+    }
+
+    [Theory]
+    [InlineData("utf8")]
+    [InlineData("utf16")]
+    [InlineData("utf32be")]
+    public void A_sparse_historical_row_keeps_its_raw_shape_when_recording_loss(string format)
+    {
+        const int boundary = 2 * 1024 * 1024;
+        CandidateQualityEvidence prior = CandidateEvidenceServiceTests.Quality(Identity());
+        prior.RecordVersion = 1;
+        var wire = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        var root = System.Text.Json.Nodes.JsonNode.Parse(JsonSerializer.Serialize(
+            new CandidateEvidenceLedger { Quality = [prior] }, wire))!.AsObject();
+        var legacy = root["quality"]![0]!.AsObject();
+        legacy.Remove("qualityProfileId");
+        legacy.Remove("qualityProfileVersion");
+        legacy.Remove("qualityProfileSha256");
+        legacy.Remove("environment");
+        legacy.Remove("executionStatus");
+        legacy.Remove("externalFallbackUsed");
+        legacy["legacyMetadata"] = "untouched";
+        var firstCase = legacy["cases"]![0]!.AsObject();
+        System.Text.Encoding encoding = format switch
+        {
+            "utf16" => System.Text.Encoding.Unicode,
+            "utf32be" => new System.Text.UTF32Encoding(true, true),
+            _ => new System.Text.UTF8Encoding(false)
+        };
+        int room = boundary - 192 - encoding.Preamble.Length - encoding.GetByteCount(root.ToJsonString());
+        string padding = new('a', room / encoding.GetByteCount("a"));
+        firstCase["finishReason"] = "stop" + padding;
+        string json = root.ToJsonString();
+        // A legacy wide-encoded file can contain unescaped Unicode whose
+        // normal escaped serializer projection is larger than the original.
+        if (format != "utf8") json = json.Replace(padding, new string('Ω', padding.Length), StringComparison.Ordinal);
+        Directory.CreateDirectory(_directory);
+        File.WriteAllText(PathToLedger, json, encoding);
+        Assert.False(CandidateEvidenceStore.QualityAccountingWasBounded(Store.Load()));
+        CandidateQualityEvidence next = CandidateEvidenceServiceTests.Quality(Identity());
+        Assert.False(Store.TryAddQuality(next, () => true));
+        Assert.Equal(1, Store.Load().RetentionLossMask);
+        using var saved = JsonDocument.Parse(File.ReadAllText(PathToLedger));
+        using var original = JsonDocument.Parse(json);
+        Assert.Equal(original.RootElement.GetProperty("quality").GetRawText(),
+            saved.RootElement.GetProperty("quality").GetRawText());
+        Assert.True(new FileInfo(PathToLedger).Length <= boundary);
+    }
+
+    [Theory]
+    [InlineData("""{"schemaVersion":2,"quality":[],"performance":[]}""")]
+    [InlineData("""{"schemaVersion":1,"retentionLossMask":1,"quality":[],"performance":[]}""")]
+    [InlineData("""{"schemaVersion":2,"RetentionLossMask":1,"quality":[],"performance":[]}""")]
+    [InlineData("""{"schemaVersion":2,"retentionLossMask":"1","quality":[],"performance":[]}""")]
+    [InlineData("""{"schemaVersion":2,"retentionLossMask":4,"quality":[],"performance":[]}""")]
+    public void Invalid_retention_markers_do_not_get_rewritten(string json)
+    {
+        Directory.CreateDirectory(_directory);
+        File.WriteAllText(PathToLedger, json);
+        Assert.Throws<InvalidDataException>(() => Store.Load());
+        Assert.Throws<InvalidDataException>(() => Store.TryAddQuality(CandidateEvidenceServiceTests.Quality(Identity())));
+        Assert.Equal(json, File.ReadAllText(PathToLedger));
+    }
+
+    [Fact]
+    public void A_legacy_file_without_marker_reserve_cannot_become_complete_on_reopen()
+    {
+        const int boundary = 2 * 1024 * 1024;
+        const string empty = """{"schemaVersion":1,"quality":[],"performance":[]}""";
+        string seed = empty.PadRight(boundary);
+        Directory.CreateDirectory(_directory);
+        File.WriteAllText(PathToLedger, seed);
+        CandidateEvidenceLedger prior = Store.Load();
+        Assert.True(CandidateEvidenceStore.QualityAccountingWasBounded(prior));
+        Assert.True(CandidateEvidenceStore.PerformanceAccountingWasBounded(prior));
+        CandidateQualityEvidence accepted = CandidateEvidenceServiceTests.Quality(Identity());
+        Assert.False(Store.TryAddQuality(accepted, () => false));
+        Assert.Equal(seed, File.ReadAllText(PathToLedger));
+        Assert.True(Store.TryAddQuality(accepted));
+        CandidateEvidenceLedger reloaded = Store.Load();
+        Assert.Equal(3, reloaded.RetentionLossMask);
+        Assert.True(CandidateEvidenceStore.QualityAccountingWasBounded(reloaded));
+        Assert.True(CandidateEvidenceStore.PerformanceAccountingWasBounded(reloaded));
+    }
+
+    [Fact]
+    public void A_later_successful_append_cannot_clear_a_retained_loss()
+    {
+        Directory.CreateDirectory(_directory);
+        File.WriteAllText(PathToLedger, """{"schemaVersion":2,"retentionLossMask":1,"quality":[],"performance":[]}""");
+        CandidateQualityEvidence accepted = CandidateEvidenceServiceTests.Quality(Identity());
+        Assert.True(Store.TryAddQuality(accepted));
+        CandidateEvidenceLedger reloaded = Store.Load();
+        Assert.Equal(1, reloaded.RetentionLossMask);
+        Assert.True(CandidateEvidenceStore.QualityAccountingWasBounded(reloaded));
+        Assert.False(CandidateEvidenceStore.PerformanceAccountingWasBounded(reloaded));
+        Assert.Equal(accepted.InvocationId, Assert.Single(reloaded.Quality).InvocationId);
+    }
+
+    [Fact]
     public void RetentionKeepsNewestBoundedEvidenceAcrossRestart()
     {
         CandidateEvidenceIdentity identity = Identity();

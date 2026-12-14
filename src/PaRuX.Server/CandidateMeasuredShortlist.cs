@@ -152,8 +152,8 @@ internal sealed partial class CandidateEvidenceService
                 return CandidateMeasuredShortlistResult.Refuse("not_current_trending_cohort");
             // At the cap the bounded ledger cannot attest that all relevant earlier attempts
             // are still present. More measurement runs cannot restore that accounting.
-            if (ledger.Quality.Count >= CandidateEvidenceStore.MaximumRecordsPerKind
-                || ledger.Performance.Count >= CandidateEvidenceStore.MaximumRecordsPerKind)
+            if (CandidateEvidenceStore.QualityAccountingWasBounded(ledger)
+                || CandidateEvidenceStore.PerformanceAccountingWasBounded(ledger))
                 return CandidateMeasuredShortlistResult.Refuse("comparison_ledger_retention_limit");
             var subjects = new List<CandidateUtilityComparisonSubject>(identities.Count);
             foreach (CandidateEvidenceIdentity identity in identities)

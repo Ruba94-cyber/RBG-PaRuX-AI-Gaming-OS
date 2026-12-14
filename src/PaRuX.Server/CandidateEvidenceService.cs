@@ -151,8 +151,10 @@ internal sealed partial class CandidateEvidenceService
             bool IsCurrentWorkload(CandidatePerformanceEvidence item) => item.RecordVersion == 3
                 && SameIdentity(item.Identity, expected) && profile.MatchesPerformance(item);
 
-            // Avoid hashing model files when this ledger has no observation for the Candidate.
-            if (!_ledger.Load().Performance.Any(IsCurrentWorkload)) return null;
+            // Avoid hashing model files when there is no usable observation.
+            CandidateEvidenceLedger available = _ledger.Load();
+            if (CandidateEvidenceStore.PerformanceByteAccountingWasBounded(available)
+                || !available.Performance.Any(IsCurrentWorkload)) return null;
 
             using CandidateEvidenceIdentityReadLease? lease = await TryCaptureSnapshotReadLeaseAsync(
                 candidateKey, managedFileName, ct).ConfigureAwait(false);
@@ -191,7 +193,9 @@ internal sealed partial class CandidateEvidenceService
                 {
                     ct.ThrowIfCancellationRequested();
                     DateTime observed = _utcNow();
-                    var exactScope = _ledger.Load().Performance.Where(item =>
+                    CandidateEvidenceLedger ledger = _ledger.Load();
+                    if (CandidateEvidenceStore.PerformanceByteAccountingWasBounded(ledger)) return null;
+                    var exactScope = ledger.Performance.Where(item =>
                         IsCurrentWorkload(item) && SameEnvironment(item.Environment, spec.Environment)).ToArray();
                     // A saved speed is only advisory for the launch configuration observed
                     // in this request, not for a newer local execution-profile revision.
@@ -554,7 +558,7 @@ internal sealed partial class CandidateEvidenceService
         bool unscopedAttempt = relevant.Any(item => item.Environment is null);
         // The ledger is intentionally bounded. At capacity, it may have evicted an earlier failed
         // invocation from this cohort; the retained suffix is not a complete reliability sample.
-        bool retentionMayHaveEvictedAttempts = ledger.Quality.Count >= CandidateEvidenceStore.MaximumRecordsPerKind;
+        bool retentionMayHaveEvictedAttempts = CandidateEvidenceStore.QualityAccountingWasBounded(ledger);
         bool accountingComplete = !legacyCouldOverlap && !unscopedAttempt && !retentionMayHaveEvictedAttempts;
 
         int successful = attempts.Count(item => ReliabilitySuccess(item,
@@ -741,8 +745,8 @@ internal sealed partial class CandidateEvidenceService
 
     private static string? CaptureDecodeLedgerDigest(CandidateDecodeLedgerWitness witness, CandidateEvidenceLedger ledger)
     {
-        if (ledger.Quality.Count >= CandidateEvidenceStore.MaximumRecordsPerKind
-            || ledger.Performance.Count >= CandidateEvidenceStore.MaximumRecordsPerKind
+        if (CandidateEvidenceStore.QualityAccountingWasBounded(ledger)
+            || CandidateEvidenceStore.PerformanceAccountingWasBounded(ledger)
             || !CandidateEvaluationProfileCatalog.TryResolveQualityWorkload(witness.Quality.WorkloadFingerprint,
                 out CandidateEvaluationProfileDefinition profile)
             || profile.PerformanceWorkloadFingerprint != witness.Performance.WorkloadFingerprint)
@@ -1301,7 +1305,7 @@ internal sealed partial class CandidateEvidenceService
     {
         if (!CandidateEvaluationProfileCatalog.TryResolveCapability(policy.Capability, out CandidateEvaluationProfileDefinition profile))
             return (null, false);
-        bool complete = ledger.Performance.Count < CandidateEvidenceStore.MaximumRecordsPerKind
+        bool complete = !CandidateEvidenceStore.PerformanceAccountingWasBounded(ledger)
             && !ledger.Performance.Any(item => item.RecordVersion == 1
                 && SameIdentity(item.Identity, identity)
                 && item.Capability == (profile.PerformanceCapability ?? profile.Capability));

@@ -277,6 +277,29 @@ public sealed class CandidateVerifiedDecodeSpeedTests : IDisposable
         Assert.NotNull(await Read());
     }
 
+    [Theory]
+    [InlineData(2, false, false)]
+    [InlineData(2, true, false)]
+    [InlineData(1, false, true)]
+    public async Task A_performance_retention_loss_withholds_the_saved_speed(int mask, bool duringPlan, bool expected)
+    {
+        AddEvidence(Now);
+        void Mark()
+        {
+            CandidateEvidenceLedger ledger = _ledger.Load();
+            ledger.SchemaVersion = 2;
+            ledger.RetentionLossMask = mask;
+            var web = new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web);
+            File.WriteAllText(Path.Combine(_root, CandidateEvidenceStore.FileName),
+                System.Text.Json.JsonSerializer.Serialize(ledger, web));
+        }
+        if (duringPlan) _runtime.DuringPlan = Mark;
+        else Mark();
+        CandidateDecodeSpeedObservation? speed = await Read();
+        Assert.Equal(expected, speed is not null);
+        if (!expected && !duringPlan) Assert.Null(_runtime.ResolvedPath);
+    }
+
     [Fact]
     public async Task Caller_cancellation_is_propagated_without_returning_a_measurement()
     {

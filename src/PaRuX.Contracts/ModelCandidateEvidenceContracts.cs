@@ -117,6 +117,12 @@ public sealed class CandidatePerformanceEvidence
 public sealed class CandidateEvidenceLedger
 {
     public int SchemaVersion { get; set; } = 1;
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public int RetentionLossMask { get; set; }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool LoadedNearByteLimit { get; set; }
+
     public List<CandidateQualityEvidence> Quality { get; set; } = new();
     public List<CandidatePerformanceEvidence> Performance { get; set; } = new();
 }

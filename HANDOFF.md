@@ -1,3 +1,8 @@
+## 2026-12-14 - Preserve prospective Candidate ledger byte-limit loss
+
+- Reserve space inside the bounded ledger for monotonic per-kind loss accounting. If an authorized write cannot retain a new record by size, update only the version and the marker, keep the old observations, and do not report the new record saved. Malformed input and unauthorized replacements are refused. Affected comparisons and saved speed badges no longer certify the incomplete history. The existing count limit still applies. Older builds refuse, not overwrite, this marked schema; this is not recovery of any earlier or external loss and does not change recommendation authority.
+- Linux: 260/260 direct source-linked store, shortlist, speed and evidence-proof cases with the rebuilt Contracts assembly and real temporary ledger files versus 248/260 on the base reader with the same cases. Includes cancellation at the write gate, sparse UTF-8/UTF-16/UTF-32 legacy data, malformed encoding, the reserve boundary, and late badge retirement. Native Windows, real inference and the release gate remain NOT RUN.
+
 ## 2026-12-14 - Bound Candidate ledger reads on the opened file
 
 - Enforce the 2 MiB limit on the read handle, not only path metadata. Early EOF and excess bytes reject the snapshot before parsing, while existing BOM handling is preserved. This does not claim atomic detection of every external same-length edit or add any retention or recommendation authority.
