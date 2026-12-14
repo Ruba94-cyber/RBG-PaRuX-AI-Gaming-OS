@@ -59,8 +59,11 @@ namespace PaRuX.Views
         private readonly NumberBox _videoFps = new NumberBox { Minimum = 1, Maximum = 60, Value = 24, SmallChange = 1, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact };
         private readonly NumberBox _videoSteps = new NumberBox { Minimum = 1, Maximum = 100, Value = 30, SmallChange = 1, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact };
         // Optional start image (image-to-video): becomes the first frame of clip one. Empty means text-to-video.
+        private bool _videoTemplateRequiresStartImage;
+        private readonly Button _videoUseTextOnly = new() { Visibility = Visibility.Collapsed };
         private string? _videoStartImagePath;
         private long _videoStartPickerRequest;
+        private long _videoInputVisit;
         private long _videoStartImageRevision;
         private (int Width, int Height)? _videoStartImageHeader;
         private readonly TextBlock _videoStartLabel = new TextBlock { Text = T("No start image: text-to-video", "Nessuna immagine iniziale: da testo a video"), FontSize = 12, Opacity = 0.75, TextWrapping = TextWrapping.Wrap };
@@ -106,7 +109,7 @@ namespace PaRuX.Views
             _modelRefresh = new(MediaCheckpointsClient.Current.GetLaneAsync,
                 MediaCheckpointsClient.Current.GetCheckpointsAsync, ApplyModelInventory);
             foreach (MediaModelRow row in ModelRows()) row.AttachWorkspaceRefresh(_modelRefresh);
-            RegisterPropertyChangedCallback(VisibilityProperty, (_, _) => ObserveModelInventory());
+            RegisterPropertyChangedCallback(VisibilityProperty, (_, _) => OnCreateWorkspaceVisibilityChanged());
             Content = BuildUi();
             _runButtons.Add(_editRunButton);
             Loaded += (_, _) =>
@@ -119,6 +122,7 @@ namespace PaRuX.Views
             {
                 _createLoaded = false;
                 ++_videoStartPickerRequest;
+                ++_videoInputVisit;
                 ObserveModelInventory();
                 GamingManager.Current.StateChanged -= OnCreateGamingStateChanged;
                 ReleaseInlineVideoPreview();
@@ -135,6 +139,18 @@ namespace PaRuX.Views
             PaRuX.Services.MediaPrewarmClient.Request("create-opened");
             ObserveModelInventory();
             foreach (MediaSetupCard card in _setupCards) card.StartPolling();
+        }
+
+        private void OnCreateWorkspaceVisibilityChanged()
+        {
+            // MainWindow collapses the cached workspace without unloading it.
+            // Retire pending work without clearing an already selected reference.
+            if (Visibility != Visibility.Visible)
+            {
+                ++_videoStartPickerRequest;
+                ++_videoInputVisit;
+            }
+            ObserveModelInventory();
         }
 
         private void ObserveModelInventory() => _modelRefresh.Observe(_createLoaded && Visibility == Visibility.Visible);
@@ -262,14 +278,36 @@ namespace PaRuX.Views
 
         private void ApplyVideoTemplate(WorkspaceTemplate template)
         {
+            bool needsStartImage = template.Field("needsStartImage") == "true";
+            SetVideoTemplateInput(needsStartImage);
             _videoPrompt.Text = template.Prompt.Pick();
             _videoWidth.Value = int.Parse(template.Field("width", "832"));
             _videoHeight.Value = int.Parse(template.Field("height", "480"));
             _videoDuration.Value = int.Parse(template.Field("seconds", "5"));
             _videoPrompt.Focus(FocusState.Programmatic);
-            _status.Text = template.Field("needsStartImage") == "true"
-                ? T("Template filled in. Now choose your start image, then press Generate video.", "Modello compilato. Ora scegli l'immagine iniziale, poi premi Genera il video.")
-                : T("Template filled in. Press Generate video when you are ready.", "Modello compilato. Premi Genera il video quando sei pronto.");
+            _status.Text = needsStartImage
+                ? T("Template filled in. Choose a start image for this clip. The previous selection was cleared.",
+                    "Modello compilato. Scegli un’immagine iniziale per questa clip. La selezione precedente è stata rimossa.")
+                : T("Text-only template filled in. The previous start image was cleared.",
+                    "Modello da testo compilato. L’immagine iniziale precedente è stata rimossa.");
+        }
+
+        private void SetVideoTemplateInput(bool needsStartImage)
+        {
+            // A picker or gallery handoff opened before this choice belongs to the old draft.
+            ++_videoStartPickerRequest;
+            _videoTemplateRequiresStartImage = needsStartImage;
+            _videoUseTextOnly.Visibility = needsStartImage ? Visibility.Visible : Visibility.Collapsed;
+            _ = SetVideoStartImageAsync(null); // The clear branch runs synchronously without opening a file.
+        }
+
+        private void UseVideoTextOnly()
+        {
+            if (!_videoTemplateRequiresStartImage) return;
+            SetVideoTemplateInput(false);
+            _status.Text = T("Using text only. Your prompt and video settings were kept.",
+                "Verrà usato solo il testo. Il prompt e le impostazioni del video sono rimasti invariati.");
+            _videoPrompt.Focus(FocusState.Programmatic);
         }
 
         /// <summary>One-click aspect-ratio presets that fill the width and height boxes.</summary>
@@ -359,12 +397,15 @@ namespace PaRuX.Views
         private IReadOnlyDictionary<string, string>? _pendingEnhancementDetails;
 
         /// <summary>Optional, default-off prompt enhancement with user review. Returns false when the user cancels.</summary>
-        private async Task<bool> ApplyPromptEnhancementAsync(CheckBox toggle, MediaJobRequest request, string kind)
+        private async Task<bool> ApplyPromptEnhancementAsync(CheckBox toggle, MediaJobRequest request, string kind,
+            CancellationToken ct = default, Func<bool>? stillCurrent = null)
         {
+            if (stillCurrent?.Invoke() == false) return false;
             _pendingEnhancementDetails = null;
             if (toggle.IsChecked != true) return true;
             _status.Text = T("Enhancing prompt with the local text model…", "Miglioramento del prompt con il modello di testo locale…");
-            MediaPromptEnhancerUi.Outcome? outcome = await MediaPromptEnhancerUi.ReviewAsync(XamlRoot, kind, request.Prompt, CancellationToken.None);
+            MediaPromptEnhancerUi.Outcome? outcome = await MediaPromptEnhancerUi.ReviewAsync(XamlRoot, kind, request.Prompt, ct, stillCurrent);
+            if (stillCurrent?.Invoke() == false) return false;
             if (outcome == null) { _status.Text = T("Generation cancelled.", "Generazione annullata."); return false; }
             request.Prompt = outcome.PromptToUse;
             request.PromptAlreadyReviewed = true; // the reviewed text runs verbatim; server skips its silent rewrite
@@ -405,7 +446,9 @@ namespace PaRuX.Views
             {
                 long picker = ++_videoStartPickerRequest;
                 string? picked = await PickFileAsync(new[] { ".png", ".jpg", ".jpeg", ".webp" });
-                if (picker == _videoStartPickerRequest && !string.IsNullOrEmpty(picked))
+                if (picker == _videoStartPickerRequest && !string.IsNullOrEmpty(picked)
+                    && _selectedMode == "Video" && _createLoaded && Visibility == Visibility.Visible
+                    && !GamingManager.Current.IsActive)
                     await SetVideoStartImageAsync(picked);
             };
             var clearStart = new Button { Content = T("Clear start image", "Cancella l'immagine iniziale") };
@@ -417,6 +460,10 @@ namespace PaRuX.Views
             startRow.Children.Add(chooseStart);
             startRow.Children.Add(clearStart);
             panel.Children.Add(startRow);
+            _videoUseTextOnly.Content = T("Use text only instead", "Usa solo il testo");
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(_videoUseTextOnly, "Create_Video_UseTextOnly_Button");
+            _videoUseTextOnly.Click += (_, _) => UseVideoTextOnly();
+            panel.Children.Add(_videoUseTextOnly);
             panel.Children.Add(_videoStartLabel);
             panel.Children.Add(_videoStartCheck);
             _videoWidth.ValueChanged += (_, _) => RenderVideoStartImageAspect();
@@ -438,7 +485,9 @@ namespace PaRuX.Views
             _videoStartCheck.Text = string.Empty;
             if (string.IsNullOrEmpty(path))
             {
-                _videoStartLabel.Text = T("No start image: text-to-video", "Nessuna immagine iniziale: da testo a video");
+                _videoStartLabel.Text = _videoTemplateRequiresStartImage
+                    ? T("Start image required by this template", "Il modello richiede un’immagine iniziale")
+                    : T("No start image: text-to-video", "Nessuna immagine iniziale: da testo a video");
                 return;
             }
 
@@ -718,6 +767,10 @@ namespace PaRuX.Views
             return panel;
         }
 
+        private bool IsCurrentRequiredVideoInput(long visit, long selection) =>
+            _createLoaded && Visibility == Visibility.Visible && _selectedMode == "Video" && !GamingManager.Current.IsActive
+            && _videoTemplateRequiresStartImage && _videoInputVisit == visit && _videoStartImageRevision == selection;
+
         private async Task GenerateMediaAsync(string type)
         {
             CreateOperationTicket? ticket = null;
@@ -726,6 +779,9 @@ namespace PaRuX.Views
                 var request = new MediaJobRequest { Type = type, Seed = -1 };
                 string? selectedStartImage = type == "video" ? _videoStartImagePath : null;
                 long selectedStartImageRevision = _videoStartImageRevision;
+                long videoVisit = _videoInputVisit;
+                bool requiresVideoReference = type == "video" && _videoTemplateRequiresStartImage;
+                byte[]? reviewedVideoReference = null;
                 if (type == "image")
                 {
                     if (!CreateImageSeed.TryRead(_imageSeed.Text, out long imageSeed))
@@ -750,8 +806,46 @@ namespace PaRuX.Views
                 }
                 else if (type == "video")
                 {
+                    if (requiresVideoReference && string.IsNullOrEmpty(selectedStartImage))
+                    {
+                        FinishOperation(null, T("Choose a start image for this template, or explicitly use text only.",
+                            "Scegli un’immagine iniziale per questo modello oppure scegli esplicitamente di usare solo il testo."));
+                        return;
+                    }
                     request.Prompt = RequireText(_videoPrompt.Text, T("A video prompt is required.", "Serve una descrizione del video."));
-                    if (!await ApplyPromptEnhancementAsync(_enhanceVideo, request, "video")) return;
+                    if (requiresVideoReference)
+                    {
+                        if (!IsCurrentRequiredVideoInput(videoVisit, selectedStartImageRevision)) return;
+                        ticket = BeginOperation(T("Checking the selected start image…", "Verifica dell’immagine iniziale selezionata…"));
+                        if (ticket is null) return;
+                        try
+                        {
+                            reviewedVideoReference = await VideoStartImageUpload.ReadPickedFileAsync(selectedStartImage!, ticket.Token);
+                            ticket.Token.ThrowIfCancellationRequested();
+                            if (!IsCurrentRequiredVideoInput(videoVisit, selectedStartImageRevision)) { FinishOperation(ticket); return; }
+                            _ = VideoStartImageHeader.Inspect(reviewedVideoReference);
+                        }
+                        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+                        {
+                            if (!IsCurrentRequiredVideoInput(videoVisit, selectedStartImageRevision)) { FinishOperation(ticket); return; }
+                            throw new InvalidOperationException(T("Choose a readable PNG, JPEG or WebP of at most 25 MiB, with both sides between 64 and 8192 pixels.",
+                                "Scegli un PNG, JPEG o WebP leggibile di massimo 25 MiB, con entrambi i lati tra 64 e 8192 pixel."));
+                        }
+                    }
+                    if (!await ApplyPromptEnhancementAsync(_enhanceVideo, request, "video", ticket?.Token ?? CancellationToken.None,
+                        requiresVideoReference ? () => IsCurrentRequiredVideoInput(videoVisit, selectedStartImageRevision) : null))
+                    {
+                        if (ticket is not null) FinishOperation(ticket);
+                        return;
+                    }
+                    if (requiresVideoReference)
+                    {
+                        ticket!.Token.ThrowIfCancellationRequested();
+                        if (!IsCurrentRequiredVideoInput(videoVisit, selectedStartImageRevision)) { FinishOperation(ticket); return; }
+                    }
+                    if (selectedStartImageRevision != _videoStartImageRevision)
+                        throw new InvalidOperationException(T("The selected video input changed. Review it and try again.",
+                            "L’input video selezionato è cambiato. Controllalo e riprova."));
                     request.Width = IntValue(_videoWidth, 1280);
                     request.Height = IntValue(_videoHeight, 720);
                     request.DurationSeconds = Math.Clamp(_videoDuration.Value, 1, 60);
@@ -769,14 +863,20 @@ namespace PaRuX.Views
                 }
                 else throw new InvalidOperationException("Unknown media generation mode.");
 
-                ticket = BeginOperation(type == "video" ? T("Generating video…", "Generazione del video…") : type == "image" ? T("Generating image…", "Generazione dell'immagine…") : type == "inpaint" ? T("Repainting masked area…", "Ridipintura dell'area mascherata…") : T("Editing image…", "Modifica dell'immagine…"));
+                ticket ??= BeginOperation(type == "video" ? T("Generating video…", "Generazione del video…") : type == "image" ? T("Generating image…", "Generazione dell'immagine…") : type == "inpaint" ? T("Repainting masked area…", "Ridipintura dell'area mascherata…") : T("Editing image…", "Modifica dell'immagine…"));
                 if (ticket == null) return;
                 if (type == "video")
                 {
                     if (selectedStartImageRevision != _videoStartImageRevision)
                         throw new InvalidOperationException(T("The selected start image changed. Review it and try again.",
                             "L’immagine iniziale selezionata è cambiata. Controllala e riprova."));
-                    if (!string.IsNullOrEmpty(selectedStartImage))
+                    if (reviewedVideoReference is not null)
+                    {
+                        if (!IsCurrentRequiredVideoInput(videoVisit, selectedStartImageRevision)) { FinishOperation(ticket); return; }
+                        request.SourceImageBase64 = Convert.ToBase64String(reviewedVideoReference);
+                        _status.Text = T("Generating video…", "Generazione del video…");
+                    }
+                    else if (!string.IsNullOrEmpty(selectedStartImage))
                     {
                         byte[] start;
                         try { start = await VideoStartImageUpload.ReadPickedFileAsync(selectedStartImage, ticket.Token); }

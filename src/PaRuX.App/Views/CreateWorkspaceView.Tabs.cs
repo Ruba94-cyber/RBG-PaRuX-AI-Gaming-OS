@@ -69,6 +69,13 @@ namespace PaRuX.Views
         private void ShowSelectedMode()
         {
             string? selected = (_modeBar?.SelectedItem as SelectorBarItem)?.Tag as string;
+            if (_selectedMode == "Video" && selected != "Video")
+            {
+                // Leaving retires unfinished pickers and required-image preparation.
+                // Entering does not consume an explicit gallery handoff into Video.
+                ++_videoStartPickerRequest;
+                ++_videoInputVisit;
+            }
             foreach (KeyValuePair<string, UIElement> pair in _modePanels)
                 pair.Value.Visibility = pair.Key == selected ? Visibility.Visible : Visibility.Collapsed;
             _selectedMode = selected;

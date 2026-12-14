@@ -57,9 +57,11 @@ public sealed class CreateResultVideoHandoffTests
         Assert.Contains("_videoStartCheck.Text = string.Empty;", selection);
         Assert.Contains("if (selection != _videoStartImageRevision) return;", selection);
         Assert.Contains("RenderVideoStartImageAspect();", selection);
-        Assert.Contains("if (picker == _videoStartPickerRequest && !string.IsNullOrEmpty(picked))", create);
+        Assert.Contains("if (picker == _videoStartPickerRequest && !string.IsNullOrEmpty(picked)", create);
         string generation = create.Split("private async Task GenerateMediaAsync")[1];
-        int read = generation.IndexOf("VideoStartImageUpload.ReadPickedFileAsync(selectedStartImage", StringComparison.Ordinal);
+        int optional = generation.IndexOf("if (!string.IsNullOrEmpty(selectedStartImage))", StringComparison.Ordinal);
+        Assert.True(optional >= 0);
+        int read = generation.IndexOf("VideoStartImageUpload.ReadPickedFileAsync(selectedStartImage, ticket.Token)", optional, StringComparison.Ordinal);
         int before = generation.IndexOf("if (selectedStartImageRevision != _videoStartImageRevision)", StringComparison.Ordinal);
         int after = generation.LastIndexOf("if (selectedStartImageRevision != _videoStartImageRevision)", StringComparison.Ordinal);
         Assert.True(before >= 0 && read > before && after > read);

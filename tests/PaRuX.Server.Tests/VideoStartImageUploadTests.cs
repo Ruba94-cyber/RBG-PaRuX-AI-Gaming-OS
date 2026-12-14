@@ -67,9 +67,44 @@ public sealed class VideoStartImageUploadTests
         while (root != null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
         Assert.NotNull(root);
         string view = File.ReadAllText(Path.Combine(root!.FullName, "src", "PaRuX.App", "Views", "CreateWorkspaceView.cs"));
-        Assert.Contains("_videoWidth.ValueChanged += (_, _) => RenderVideoStartImageAspect();", view, StringComparison.Ordinal);
-        Assert.Contains("_videoHeight.ValueChanged += (_, _) => RenderVideoStartImageAspect();", view, StringComparison.Ordinal);
-        Assert.Contains("if (picker == _videoStartPickerRequest && !string.IsNullOrEmpty(picked))", view, StringComparison.Ordinal);
+        int panelStart = view.IndexOf("private UIElement BuildVideoPanel()", StringComparison.Ordinal);
+        int panelEnd = view.IndexOf("private async Task SetVideoStartImageAsync(", StringComparison.Ordinal);
+        Assert.True(panelStart >= 0 && panelEnd > panelStart);
+        string panel = view[panelStart..panelEnd];
+        Assert.Contains("_videoWidth.ValueChanged += (_, _) => RenderVideoStartImageAspect();", panel, StringComparison.Ordinal);
+        Assert.Contains("_videoHeight.ValueChanged += (_, _) => RenderVideoStartImageAspect();", panel, StringComparison.Ordinal);
+
+        int clickStart = panel.IndexOf("chooseStart.Click += async", StringComparison.Ordinal);
+        int clearStart = panel.IndexOf("var clearStart", StringComparison.Ordinal);
+        Assert.True(clickStart >= 0 && clearStart > clickStart);
+        string click = panel[clickStart..clearStart];
+        int request = click.IndexOf("long picker = ++_videoStartPickerRequest;", StringComparison.Ordinal);
+        int pick = click.IndexOf("await PickFileAsync(", StringComparison.Ordinal);
+        int guard = click.IndexOf("if (picker == _videoStartPickerRequest", StringComparison.Ordinal);
+        int adopt = click.IndexOf("await SetVideoStartImageAsync(picked);", StringComparison.Ordinal);
+        Assert.True(request >= 0 && pick > request && guard > pick && adopt > guard);
+        string admission = click[guard..adopt];
+        Assert.Contains("!string.IsNullOrEmpty(picked)", admission, StringComparison.Ordinal);
+        Assert.Contains("_selectedMode == \"Video\" && _createLoaded && Visibility == Visibility.Visible", admission, StringComparison.Ordinal);
+        Assert.Contains("!GamingManager.Current.IsActive", admission, StringComparison.Ordinal);
+
+        Assert.Contains("RegisterPropertyChangedCallback(VisibilityProperty, (_, _) => OnCreateWorkspaceVisibilityChanged());",
+            view, StringComparison.Ordinal);
+        int hiddenStart = view.IndexOf("private void OnCreateWorkspaceVisibilityChanged()", StringComparison.Ordinal);
+        int hiddenEnd = view.IndexOf("private void ObserveModelInventory()", StringComparison.Ordinal);
+        Assert.True(hiddenStart >= 0 && hiddenEnd > hiddenStart);
+        string workspaceVisibility = view[hiddenStart..hiddenEnd];
+        int hidden = workspaceVisibility.IndexOf("if (Visibility != Visibility.Visible)", StringComparison.Ordinal);
+        Assert.True(hidden >= 0);
+        Assert.Contains("++_videoStartPickerRequest;", workspaceVisibility[hidden..], StringComparison.Ordinal);
+        Assert.Contains("++_videoInputVisit;", workspaceVisibility[hidden..], StringComparison.Ordinal);
+
+        string tabs = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Views", "CreateWorkspaceView.Tabs.cs"));
+        int leaves = tabs.IndexOf("if (_selectedMode == \"Video\" && selected != \"Video\")", StringComparison.Ordinal);
+        int changes = tabs.IndexOf("foreach (KeyValuePair<string, UIElement> pair", StringComparison.Ordinal);
+        Assert.True(leaves >= 0 && changes > leaves);
+        Assert.Contains("++_videoStartPickerRequest;", tabs[leaves..changes], StringComparison.Ordinal);
+
         int start = view.IndexOf("private void RenderVideoStartImageAspect()", StringComparison.Ordinal);
         Assert.True(start >= 0);
         int end = view.IndexOf("private UIElement BuildEditPanel()", start, StringComparison.Ordinal);

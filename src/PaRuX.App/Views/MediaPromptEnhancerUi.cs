@@ -33,8 +33,11 @@ namespace PaRuX.Views
         public sealed record Outcome(string PromptToUse, PromptEnhancementResult Result, bool UsedEnhanced);
 
         /// <summary>Returns null when the user cancels generation.</summary>
-        public static async Task<Outcome?> ReviewAsync(XamlRoot root, string kind, string prompt, CancellationToken ct)
+        public static async Task<Outcome?> ReviewAsync(XamlRoot root, string kind, string prompt, CancellationToken ct,
+            Func<bool>? stillCurrent = null)
         {
+            ct.ThrowIfCancellationRequested();
+            if (stillCurrent?.Invoke() == false) return null;
             bool remoteSeen = false;
             // Decide locality BEFORE anything is sent. If cloud fallback is configured, the text route may leave the
             // device, and there is no per-feature consent for enhancement - so fail closed (also when status is unknown).
@@ -42,8 +45,12 @@ namespace PaRuX.Views
             try { modelIsLocal = !(await CloudFallbackClient.Current.GetStatusAsync(ct)).Enabled; }
             catch (OperationCanceledException) { throw; }
             catch { modelIsLocal = false; }
+            ct.ThrowIfCancellationRequested();
+            if (stillCurrent?.Invoke() == false) return null;
             PromptEnhancementResult result = await MediaPromptEnhancer.EnhanceAsync(kind, prompt, async (instruction, token) =>
             {
+                token.ThrowIfCancellationRequested();
+                if (stillCurrent?.Invoke() == false) throw new OperationCanceledException(token);
                 var answer = new StringBuilder();
                 await ChatClient.Current.StreamAsync(
                     new[] { new PaRuX.Models.ChatMessage { Role = "user", Content = instruction } },
@@ -55,6 +62,8 @@ namespace PaRuX.Views
                 if (remoteSeen) throw new InvalidOperationException("remote provider not permitted");
                 return answer.ToString();
             }, localOnly: false, modelIsLocal: modelIsLocal, cloudConsent: false, ct: ct);
+            ct.ThrowIfCancellationRequested();
+            if (stillCurrent?.Invoke() == false) return null;
 
             var original = new TextBlock { Text = T("Your prompt", "Il tuo prompt"), FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
             var originalText = new TextBlock { Text = prompt, TextWrapping = TextWrapping.Wrap, Opacity = 0.8 };
@@ -82,7 +91,8 @@ namespace PaRuX.Views
                 DefaultButton = ContentDialogButton.Secondary
             };
             ContentDialogResult choice = await dialog.ShowAsync();
-            if (choice == ContentDialogResult.None) return null;
+            ct.ThrowIfCancellationRequested();
+            if (stillCurrent?.Invoke() == false || choice == ContentDialogResult.None) return null;
             if (choice == ContentDialogResult.Secondary) return new Outcome(prompt, result, false);
 
             string chosen = enhancedBox.Text.Trim();
