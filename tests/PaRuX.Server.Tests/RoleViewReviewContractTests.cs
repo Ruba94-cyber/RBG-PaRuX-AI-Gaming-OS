@@ -12,7 +12,14 @@ public sealed class RoleViewReviewContractTests
         int clear = source.IndexOf("_rolesList.Children.Clear();", StringComparison.Ordinal);
         int fetch = source.IndexOf("await OwnerRecordsClient.Current.RemoteStatusAsync(", StringComparison.Ordinal);
         Assert.True(generation >= 0 && generation < clear && clear < fetch);
-        Assert.Contains("bool IsCurrent() => revision == Interlocked.Read(ref _rolesViewRevision);", source);
+        Assert.Contains("bool IsCurrent() => revision == Interlocked.Read(ref _rolesViewRevision)", source);
+        Assert.Contains("view == _rolesExplanationGeneration && section.IsLoaded && section.Visibility == Visibility.Visible", source);
+        Assert.Contains("ReferenceEquals(_rolesSection, section) && ReferenceEquals(XamlRoot, root)", source);
+        Assert.Contains("ReferenceEquals(section.XamlRoot, root);", source);
+        Assert.Contains("section.Loaded += (_, _) => StartRoleVisit();", source);
+        Assert.Contains("section.Unloaded += (_, _) => EndRoleVisit();", source);
+        Assert.Contains("if (section.Visibility == Visibility.Visible) StartRoleVisit();", source);
+        Assert.Contains("if (!ReferenceEquals(_rolesSection, section)) return;\n                Interlocked.Increment(ref _rolesViewRevision);", source);
         Assert.Contains("RemoteStatusAsync(CancellationToken.None);\n                if (!IsCurrent()) return;", source);
         Assert.Contains("GetRolePolicyAsync(CancellationToken.None);\n                if (!IsCurrent()) return;", source);
         Assert.Contains("ListRolesAsync(CancellationToken.None);\n                if (!IsCurrent()) return;", source);
@@ -23,10 +30,10 @@ public sealed class RoleViewReviewContractTests
     public void A_retired_role_row_cannot_publish_mutation_or_summary_status_into_a_new_review()
     {
         string source = ReadRoleView();
-        Assert.Contains("if (!IsCurrent() || choice.SelectedItem", source);
-        Assert.Contains("SetRoleAsync(principal, role, current, CancellationToken.None);\n                            if (!IsCurrent()) return;", source);
-        Assert.Equal(2, source.Split("if (IsCurrent() && refresh == inventoryRefresh)").Length - 1);
-        Assert.Contains("finally { if (IsCurrent()) choice.IsEnabled = policy.StoreHealthy; }", source);
+        Assert.Contains("if (!IsCurrent() || !choice.IsEnabled || choice.SelectedItem", source);
+        Assert.Contains("principal, role, current, CancellationToken.None);\n                                if (!IsCurrent()) return;", source);
+        Assert.Contains("current = role;\n                                _rolesStatus!.Text", source);
+        Assert.Contains("if (IsCurrent())\n                                {\n                                    choice.IsEnabled = policy.StoreHealthy;", source);
         Assert.Contains("await RefreshRolesAsync(T(\"Could not confirm the role change.\"", source);
         Assert.DoesNotContain("ex.Message", source);
     }
@@ -38,7 +45,7 @@ public sealed class RoleViewReviewContractTests
             string path = Path.Combine(directory.FullName, "src", "PaRuX.App", "Views", "SettingsView.OwnerRecords.cs");
             if (!File.Exists(Path.Combine(directory.FullName, "PaRuX.sln")) || !File.Exists(path)) continue;
             string source = File.ReadAllText(path).ReplaceLineEndings("\n");
-            int start = source.IndexOf("private async Task RefreshRolesAsync(", StringComparison.Ordinal);
+            int start = source.IndexOf("private StackPanel BuildRolesSection(", StringComparison.Ordinal);
             int end = source.IndexOf("private sealed class AccessibleStackPanel", StringComparison.Ordinal);
             Assert.True(start >= 0 && end > start);
             return source[start..end];

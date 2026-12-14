@@ -127,11 +127,30 @@ namespace PaRuX.Views
                 out _rolesList, out _rolesStatus, "Settings_Roles",
                 (T("Refresh", "Aggiorna"), () => _ = RefreshRolesAsync()));
             _rolesSection = section;
-            section.Unloaded += (_, _) => RetireDeviceExplanations();
+            section.Loaded += (_, _) => StartRoleVisit();
+            section.Unloaded += (_, _) => EndRoleVisit();
             section.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) =>
             {
-                if (section.Visibility != Visibility.Visible) RetireDeviceExplanations();
+                if (section.Visibility == Visibility.Visible) StartRoleVisit();
+                else EndRoleVisit();
             });
+
+            void StartRoleVisit()
+            {
+                if (ReferenceEquals(_rolesSection, section) && section.IsLoaded
+                    && section.Visibility == Visibility.Visible)
+                    _ = RefreshRolesAsync();
+            }
+
+            void EndRoleVisit()
+            {
+                if (!ReferenceEquals(_rolesSection, section)) return;
+                Interlocked.Increment(ref _rolesViewRevision);
+                RetireDeviceExplanations();
+                _retireDeviceExplanations.Clear();
+                _rolesList?.Children.Clear();
+                if (_rolesStatus is { } status) status.Text = string.Empty;
+            }
             AutomationProperties.SetAutomationId(section, "Settings_Roles_Section");
             if (CorporateMode.IsActive)
             {
@@ -139,7 +158,6 @@ namespace PaRuX.Views
                 AddUnpairedRuleReview(section);
                 section.Children.Add(BuildUnpairedGrantBlockButton(section));
             }
-            _ = RefreshRolesAsync();
             return section;
         }
 
@@ -152,19 +170,18 @@ namespace PaRuX.Views
             CorporateExpiredGrantRevocation? reviewedExpiredBlock = null,
             CorporateActiveDeviceRoleEdit? reviewedActiveEdit = null, bool activeRoleReplyUnconfirmed = false)
         {
-            if (_rolesList == null || _rolesStatus == null) return;
+            if (_rolesList == null || _rolesStatus == null
+                || _rolesSection is not { IsLoaded: true, Visibility: Visibility.Visible } section
+                || section.XamlRoot is not XamlRoot root || !ReferenceEquals(XamlRoot, root)) return;
             long revision = Interlocked.Increment(ref _rolesViewRevision);
             // Old controls no longer represent the permission view being refreshed.
             RetireDeviceExplanations();
             _retireDeviceExplanations.Clear();
             long view = _rolesExplanationGeneration;
-            StackPanel? section = _rolesSection;
-            XamlRoot? root = XamlRoot;
             bool IsCurrent() => revision == Interlocked.Read(ref _rolesViewRevision)
-                && ((reviewedExpiredBlock is null && reviewedActiveEdit is null) || (view == _rolesExplanationGeneration
-                    && section is { IsLoaded: true, Visibility: Visibility.Visible }
-                    && ReferenceEquals(_rolesSection, section) && root is not null
-                    && ReferenceEquals(XamlRoot, root) && ReferenceEquals(section.XamlRoot, root)));
+                && view == _rolesExplanationGeneration && section.IsLoaded && section.Visibility == Visibility.Visible
+                && ReferenceEquals(_rolesSection, section) && ReferenceEquals(XamlRoot, root)
+                && ReferenceEquals(section.XamlRoot, root);
             _rolesList.Children.Clear();
             _rolesStatus.Text = T("Reading device access…", "Lettura dell’accesso dei dispositivi…");
             try

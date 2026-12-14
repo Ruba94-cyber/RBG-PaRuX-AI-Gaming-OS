@@ -1,3 +1,8 @@
+## 2026-12-14 - Corporate Device Access visit ownership
+
+- Reopening or reloading Device Access starts a fresh read-only inventory for the exact section. Hiding or unloading retires in-flight reads and clears their rows, so an older response cannot repopulate controls or leave retired role editors permanently disabled. The role policy, grant authority and admitted write behavior are unchanged.
+- Linux: 6/6 behavior cases invoking exact Settings event/refresh logic through inert UI and inventory ports versus 1/6 on the prior code, plus 2/2 source contracts. Native WinUI, real paired devices, account roles and grants: NOT RUN.
+
 ## 2026-12-14 - Conservative private Comfy launch preparation
 
 - Private comic launch preparation rejects reused or redirected storage, overlap with ordinary media, an unreviewed adjacent model-path configuration, or missing required flags. The proposed vector fixes loopback, input/output/temp/user directories and disables previews, API/custom nodes, assets and prompt metadata. These requirements use the [official ComfyUI CLI definitions](https://github.com/Comfy-Org/ComfyUI/blob/master/comfy/cli_args.py); they are not evidence of OS egress confinement or filesystem ownership after process start. Nothing is started or enabled.
