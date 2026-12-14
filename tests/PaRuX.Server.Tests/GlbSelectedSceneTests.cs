@@ -1,0 +1,89 @@
+using System.Buffers.Binary;
+using System.Numerics;
+using System.Text;
+using PaRuX.Services;
+using Xunit;
+
+namespace PaRuX.Server.Tests;
+
+public sealed class GlbSelectedSceneTests
+{
+    private const string TwoNodes = """ "nodes":[{"mesh":0},{"mesh":0,"translation":[10,0,0],"scale":[2,1,1]}], """;
+
+    [Theory]
+    [InlineData(""" "scene":0,"scenes":[{"nodes":[]},{"nodes":[1]}], """, TwoNodes)]
+    [InlineData(""" "scene":0,"scenes":[{},{"nodes":[1]}], """, TwoNodes)]
+    [InlineData(""" "scene":0,"scenes":[{"nodes":[0]},{"nodes":[1]}], """, """ "nodes":[{},{"mesh":0}], """)]
+    [InlineData(""" "scene":99,"scenes":[{"nodes":[0]},{"nodes":[1]}], """, TwoNodes)]
+    [InlineData(""" "scene":"1","scenes":[{"nodes":[0]},{"nodes":[1]}], """, TwoNodes)]
+    [InlineData(""" "scene":0,"scenes":[{"nodes":[9]},{"nodes":[1]}], """, TwoNodes)]
+    [InlineData(""" "scene":0,"scenes":[{"nodes":[0,9]},{"nodes":[1]}], """, TwoNodes)]
+    [InlineData(""" "scene":0,"scenes":[{"nodes":[0]}], """, "")]
+    [InlineData(""" "scene":1, """, TwoNodes)]
+    public void Empty_or_invalid_selected_scene_cannot_preview_other_meshes(string scene, string nodes)
+    {
+        byte[] source = MakeGlb(scene, nodes), unchanged = source.ToArray();
+        Assert.Throws<InvalidDataException>(() => LocalGlbPreview.Read(source));
+        Assert.Throws<InvalidDataException>(() => GlbMeshConverter.ParseGlb(source));
+        Assert.Equal(unchanged, source);
+    }
+
+    [Theory]
+    [InlineData(""" "scene":1,"scenes":[{"nodes":[0]},{"nodes":[1]}], """, 10, 2, 1)]
+    [InlineData(""" "scenes":[{"nodes":[0]},{"nodes":[1]}], """, 0, 1, 1)]
+    [InlineData("", 0, 12, 2)]
+    public void Visible_bounds_follow_the_exact_active_scene_and_keep_legacy_defaults(
+        string sceneSelection, int minX, int sizeX, int triangles)
+    {
+        byte[] source = MakeGlb(sceneSelection, TwoNodes), unchanged = source.ToArray();
+        GlbMeshData mesh = LocalGlbPreview.ReadMesh(source);
+        var viewport = LocalGlbPreview.Read(source);
+        Assert.Equal((float)minX, mesh.Positions.Min(vertex => vertex.X));
+        Assert.Equal((float)sizeX, LocalGlbPreview.ModelBoundsMetres(viewport).X);
+        Assert.Equal(triangles, viewport.TriangleCount);
+        Assert.Equal((uint)triangles, BinaryPrimitives.ReadUInt32LittleEndian(GlbMeshConverter.ExportStlBinary(mesh).AsSpan(80)));
+        byte[] frame = new byte[128 * 128 * 4];
+        viewport.RenderInto(frame, 128, 128, 35, 55, 1);
+        Assert.Contains(frame.Where((_, i) => i % 4 != 3), channel => channel > 32);
+        Assert.Equal(unchanged, source);
+    }
+
+    [Fact]
+    public void Scene_less_mesh_only_legacy_document_still_has_geometry()
+    {
+        byte[] source = MakeGlb("", "");
+        Assert.Equal(3, LocalGlbPreview.ReadMesh(source).VertexCount);
+        Assert.Equal(1, LocalGlbPreview.Read(source).TriangleCount);
+    }
+
+    private static byte[] MakeGlb(string scenes, string nodes)
+    {
+        byte[] json = Encoding.UTF8.GetBytes($$"""
+            {"asset":{"version":"2.0"},{{scenes}}{{nodes}}
+            "meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1}]}],
+            "buffers":[{"byteLength":44}],"bufferViews":[{"buffer":0,"byteLength":36},
+            {"buffer":0,"byteOffset":36,"byteLength":6}],
+            "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},
+            {"bufferView":1,"componentType":5123,"count":3,"type":"SCALAR"}]}
+            """);
+        int jsonLength = (json.Length + 3) & ~3;
+        byte[] result = new byte[28 + jsonLength + 44];
+        void Word(int at, uint value) => BinaryPrimitives.WriteUInt32LittleEndian(result.AsSpan(at), value);
+        Word(0, GlbMeshConverter.GlbMagic);
+        Word(4, 2);
+        Word(8, (uint)result.Length);
+        Word(12, (uint)jsonLength);
+        Word(16, GlbMeshConverter.ChunkTypeJson);
+        result.AsSpan(20, jsonLength).Fill(0x20);
+        json.CopyTo(result.AsSpan(20));
+        int bin = 20 + jsonLength;
+        Word(bin, 44);
+        Word(bin + 4, GlbMeshConverter.ChunkTypeBin);
+        int start = bin + 8;
+        BinaryPrimitives.WriteSingleLittleEndian(result.AsSpan(start + 12), 1f);
+        BinaryPrimitives.WriteSingleLittleEndian(result.AsSpan(start + 28), 1f);
+        BinaryPrimitives.WriteUInt16LittleEndian(result.AsSpan(start + 38), 1);
+        BinaryPrimitives.WriteUInt16LittleEndian(result.AsSpan(start + 40), 2);
+        return result;
+    }
+}

@@ -1,3 +1,8 @@
+## 2026-12-14 - Respect the selected scene in GLB review
+
+- BIC-13: preview and binary STL copy use the selected GLB scene rather than falling back to hidden geometry. A scene without usable geometry cannot produce a preview or export; valid alternate/default scenes and legacy scene-less imports retain their own paths.
+- Exact production parser, transforms, wireframe framing and STL export against GLB byte fixtures: 49 passed versus 40 of 49 on the exact baseline. Original bytes were preserved. Native WinUI, slicer and printing remain NOT RUN.
+
 ## 2026-12-14 - Validate the exact video plan before resuming clips
 
 - BIC-13: new continuation work first verifies the saved fitted canvas, frame count sequence and the same family constraints used at initial planning. Invalid dimensions or changed clip counts never reach new preparation or submission. Reattachment of already generated output is unchanged.

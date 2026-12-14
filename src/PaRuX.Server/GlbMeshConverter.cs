@@ -340,35 +340,41 @@ public static class GlbMeshConverter
     private static List<(int MeshIndex, Matrix4x4 Transform)> CollectMeshInstances(JsonElement root, int meshCount)
     {
         var instances = new List<(int MeshIndex, Matrix4x4 Transform)>();
-        if (!root.TryGetProperty("nodes", out JsonElement nodesEl) || nodesEl.ValueKind != JsonValueKind.Array || nodesEl.GetArrayLength() == 0)
-        {
-            for (int i = 0; i < meshCount; i++) instances.Add((i, Matrix4x4.Identity));
-            return instances;
-        }
+        bool hasScenes = root.TryGetProperty("scenes", out JsonElement scenes);
+        bool hasSelection = root.TryGetProperty("scene", out JsonElement selection);
+        if (!hasScenes && hasSelection)
+            throw new InvalidDataException("A selected GLB scene requires a scene table.");
 
-        int nodeCount = nodesEl.GetArrayLength();
+        bool hasNodes = root.TryGetProperty("nodes", out JsonElement nodesEl) && nodesEl.ValueKind == JsonValueKind.Array;
+        int nodeCount = hasNodes ? nodesEl.GetArrayLength() : 0;
         var rootNodeIndices = new List<int>();
-        if (root.TryGetProperty("scenes", out JsonElement scenesEl) && scenesEl.ValueKind == JsonValueKind.Array && scenesEl.GetArrayLength() > 0)
+        if (hasScenes)
         {
-            int sceneIdx = root.TryGetProperty("scene", out JsonElement defaultSceneEl) && defaultSceneEl.ValueKind == JsonValueKind.Number
-                ? defaultSceneEl.GetInt32()
-                : 0;
-            if (sceneIdx >= 0 && sceneIdx < scenesEl.GetArrayLength()
-                && scenesEl[sceneIdx].TryGetProperty("nodes", out JsonElement sceneNodes) && sceneNodes.ValueKind == JsonValueKind.Array)
+            int sceneIndex = 0;
+            if (scenes.ValueKind != JsonValueKind.Array
+                || (hasSelection && (selection.ValueKind != JsonValueKind.Number || !selection.TryGetInt32(out sceneIndex)))
+                || (uint)sceneIndex >= (uint)scenes.GetArrayLength()
+                || scenes[sceneIndex].ValueKind != JsonValueKind.Object)
+                throw new InvalidDataException("The selected GLB scene is not valid.");
+
+            // Empty scenes are valid, but they do not have geometry to preview.
+            // Never replace an explicitly selected scene with another scene or with raw mesh definitions.
+            if (scenes[sceneIndex].TryGetProperty("nodes", out JsonElement sceneNodes))
             {
-                foreach (JsonElement n in sceneNodes.EnumerateArray())
+                if (sceneNodes.ValueKind != JsonValueKind.Array)
+                    throw new InvalidDataException("The selected GLB scene has an invalid root list.");
+                foreach (JsonElement node in sceneNodes.EnumerateArray())
                 {
-                    if (n.ValueKind == JsonValueKind.Number)
-                    {
-                        int idx = n.GetInt32();
-                        if (idx >= 0 && idx < nodeCount) rootNodeIndices.Add(idx);
-                    }
+                    if (node.ValueKind != JsonValueKind.Number || !node.TryGetInt32(out int index)
+                        || (uint)index >= (uint)nodeCount || nodesEl[index].ValueKind != JsonValueKind.Object)
+                        throw new InvalidDataException("The selected GLB scene points outside its node table.");
+                    rootNodeIndices.Add(index);
                 }
             }
         }
-
-        if (rootNodeIndices.Count == 0)
+        else
         {
+            // Scene-less imports keep the old geometry-only compatibility path.
             for (int i = 0; i < nodeCount; i++) rootNodeIndices.Add(i);
         }
 
@@ -395,7 +401,7 @@ public static class GlbMeshConverter
 
         foreach (int r in rootNodeIndices) Walk(r, Matrix4x4.Identity, 0);
 
-        if (instances.Count == 0)
+        if (!hasScenes && instances.Count == 0)
         {
             for (int i = 0; i < meshCount; i++) instances.Add((i, Matrix4x4.Identity));
         }
