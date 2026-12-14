@@ -1,3 +1,8 @@
+## 2026-12-14 — Exact passage continuity for named document overviews
+
+- A common prefix on another cited page no longer hides the actual leading overview. The ordinary named-document overview refuses to construct a passage when overlapping indexed chunks disagree. Exact version, retained-copy labelling, bounds and archive behavior are unchanged.
+- Linux: 12/12 focused exact source-linked checks with real SQLite and the document Chat planner, versus 10/12 on the baseline. No real user documents, inference, HTTP, or native Windows/Office checks were used.
+
 ## 2026-12-14 — Exact picked video reference before enhancement
 
 - Create Video preflights any explicitly selected start image with one bounded header/dimension check before prompt enhancement. The same bytes are submitted. Mode, view, template, selection and Gaming changes retire that request before dispatch or companion retry, without revoking an already dispatched job. Deliberate no-image mode and missing-required-image behavior stay separate.

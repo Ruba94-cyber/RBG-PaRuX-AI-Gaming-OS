@@ -55,6 +55,10 @@ WHERE f.id=$id AND f.hash=$hash AND f.path=$path AND f.name=$name AND f.previous
                 if (!SamePlace(first, position) || delta < 0 || delta > text.Length) break;
                 string fragment = reader.GetString(1);
                 int skip = (int)Math.Min(fragment.Length, text.Length - delta);
+                // An offset and heading do not establish the overlap by
+                // themselves. Do not create a sentence from conflicting chunks.
+                for (int i = 0; i < skip; i++)
+                    if (text[(int)delta + i] != fragment[i]) return null;
                 int take = Math.Min(fragment.Length - skip, NamedOverviewCharacters - text.Length);
                 if (take > 0 && char.IsHighSurrogate(fragment[skip + take - 1])) take--;
                 text.Append(fragment, skip, take);

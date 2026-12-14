@@ -506,8 +506,10 @@ public static class DocumentChatPlanner
         if (hits.Any(h => string.Equals(h.FileName, first.FileName, StringComparison.OrdinalIgnoreCase) && !SameVersion(h)))
             return hits; // The requested basename can refer to more than one returned document version.
         KnowledgeHit? overview = index.ReadNamedFileOverview(first, allowed);
-        if (overview == null || hits.Any(h => SameVersion(h) &&
-            (h.ChunkId == overview.ChunkId || h.Text.StartsWith(overview.Text[..Math.Min(80, overview.Text.Length)], StringComparison.Ordinal))))
+        if (overview is null) return hits;
+        // Shared boilerplate on another page is not the same cited passage.
+        if (hits.Any(h => SameVersion(h) && (h.ChunkId == overview.ChunkId
+            || (h.Position == overview.Position && h.Text.StartsWith(overview.Text, StringComparison.Ordinal)))))
             return hits;
         var list = new List<KnowledgeHit> { overview };
         list.AddRange(hits);

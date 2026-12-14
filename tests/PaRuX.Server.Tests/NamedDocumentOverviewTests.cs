@@ -79,8 +79,48 @@ public sealed class NamedDocumentOverviewTests
         using var fixture = new Fixture();
         string body = new string('a', 1499) + "📄" + new string('z', 55);
         fixture.Exec("UPDATE kn_chunks SET text=$value WHERE id=101;", body);
+        // Keep the later overlapping fixture consistent with the new prefix.
+        fixture.Exec("UPDATE kn_chunks SET text='aaaaaa' WHERE id=102;");
         var hits = DocumentChatPlanner.WithFileOverview(Query, [fixture.Admitted], fixture.Index, ["one"]);
         Assert.Equal(new string('a', 1499), hits[0].Text);
+    }
+
+    [Fact]
+    public void Shared_boilerplate_on_a_different_page_cannot_hide_the_correct_overview_from_chat()
+    {
+        using var fixture = new Fixture();
+        string boilerplate = new('a', 90);
+        const string overview = " Duration 100 ms.";
+        fixture.Exec("UPDATE kn_chunks SET text=$value WHERE id=101;", boilerplate + overview);
+        fixture.Exec("DELETE FROM kn_chunks WHERE id=102; UPDATE kn_chunks SET ord=2, text=$value WHERE id=103;",
+            boilerplate + " unrelated section.");
+        var otherPage = fixture.Admitted with
+        {
+            Position = new DocumentPosition(Page: 2, Heading: "Details"),
+            Text = boilerplate + " unrelated section."
+        };
+
+        var hits = DocumentChatPlanner.WithFileOverview(Query, [otherPage], fixture.Index, ["one"]);
+        var plan = DocumentChatPlanner.Plan(Query, hits);
+        Assert.Equal(DocumentChatKind.NeedsModel, plan.Kind);
+        Assert.Equal(2, plan.Hits.Count);
+        Assert.Equal("report.txt, p. 1, § Overview", plan.Citations[0]);
+        Assert.Equal(boilerplate + overview, plan.Hits[0].Text);
+        Assert.Equal(otherPage, plan.Hits[1]);
+    }
+
+    [Fact]
+    public void Conflicting_indexed_overlap_cannot_make_an_unsupported_overview_ground_chat()
+    {
+        using var fixture = new Fixture();
+        fixture.Exec("UPDATE kn_chunks SET text='999 ms' WHERE id=102;");
+        var hits = new[] { fixture.Admitted };
+        var scoped = DocumentChatPlanner.WithFileOverview(Query, hits, fixture.Index, ["one"]);
+        Assert.Same(hits, scoped);
+        var plan = DocumentChatPlanner.Plan(Query, scoped);
+        Assert.Equal(DocumentChatKind.NotEnoughInformation, plan.Kind);
+        Assert.Empty(plan.Citations);
+        Assert.Empty(plan.Hits);
     }
 
     private sealed class Fixture : IDisposable
