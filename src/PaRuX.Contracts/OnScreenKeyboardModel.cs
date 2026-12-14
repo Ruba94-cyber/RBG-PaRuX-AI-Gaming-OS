@@ -35,9 +35,11 @@ public sealed class OnScreenKeyboardModel
         bool showAccentRow = false)
     {
         _text = text ?? string.Empty;
-        Caret = Math.Clamp(caret, 0, _text.Length);
         InitialText = _text;
-        InitialCaret = Caret;
+        InitialCaret = Math.Clamp(caret, 0, _text.Length);
+        // Keep the host's exact original position for Cancel, but never edit in
+        // the middle of a supplementary Unicode character.
+        Caret = SnapAfterSurrogatePair(InitialCaret);
         IsPassword = isPassword;
         MaxLength = Math.Max(1, maxLength);
         ShowAccentRow = showAccentRow;
@@ -87,11 +89,10 @@ public sealed class OnScreenKeyboardModel
         return new OnScreenKey(id ?? "k_" + c, s, s);
     }
 
-    /// <summary>Inserts one key's output at the caret. Returns false when rejected (control chars, length limit).</summary>
+    /// <summary>Inserts one key's output at the caret. Returns false when rejected (control chars, malformed UTF-16, length limit).</summary>
     public bool Type(string output)
     {
-        if (string.IsNullOrEmpty(output) || output.Any(char.IsControl)) return false;
-        if (_text.Length + output.Length > MaxLength) return false;
+        if (string.IsNullOrEmpty(output) || output.Length > MaxLength - _text.Length || !CanType(output)) return false;
         _text = _text.Insert(Caret, output);
         Caret += output.Length;
         ShiftActive = false;
@@ -103,14 +104,41 @@ public sealed class OnScreenKeyboardModel
     public bool Backspace()
     {
         if (Caret == 0) return false;
-        _text = _text.Remove(Caret - 1, 1);
-        Caret--;
+        int previous = PreviousScalar(Caret);
+        _text = _text.Remove(previous, Caret - previous);
+        Caret = SnapAfterSurrogatePair(previous);
         return true;
     }
 
     public void Clear() { _text = string.Empty; Caret = 0; }
 
-    public void MoveCaret(int delta) => Caret = Math.Clamp(Caret + delta, 0, _text.Length);
+    public void MoveCaret(int delta)
+    {
+        while (delta < 0 && Caret > 0) { Caret = PreviousScalar(Caret); delta++; }
+        while (delta > 0 && Caret < _text.Length)
+        {
+            Caret += char.IsSurrogatePair(_text, Caret) ? 2 : 1;
+            delta--;
+        }
+    }
+
+    private int PreviousScalar(int caret) => caret >= 2 && char.IsSurrogatePair(_text, caret - 2)
+        ? caret - 2 : caret - 1;
+
+    private int SnapAfterSurrogatePair(int caret) =>
+        caret > 0 && caret < _text.Length && char.IsSurrogatePair(_text, caret - 1) ? caret + 1 : caret;
+
+    private static bool CanType(string text)
+    {
+        for (int i = 0; i < text.Length; i++)
+        {
+            if (char.IsControl(text[i])) return false;
+            if (!char.IsSurrogate(text[i])) continue;
+            if (!char.IsSurrogatePair(text, i)) return false;
+            i++; // Both UTF-16 units are valid only as one complete scalar.
+        }
+        return true;
+    }
 
     public void ToggleShift() => ShiftActive = !ShiftActive;
 

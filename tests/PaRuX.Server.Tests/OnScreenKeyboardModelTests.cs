@@ -49,6 +49,59 @@ public sealed class OnScreenKeyboardModelTests
     }
 
     [Fact]
+    public void Console_pad_moves_and_erases_one_complete_supplementary_character()
+    {
+        var model = new OnScreenKeyboardModel("A😀B", 4);
+        model.Apply(OnScreenKeyboardModel.ResolvePad(200));
+        Assert.Equal(3, model.Caret);
+        model.Apply(OnScreenKeyboardModel.ResolvePad(200));
+        Assert.Equal(("A😀B", 1), model.ResultFor(commit: true));
+        model.Apply(OnScreenKeyboardModel.ResolvePad(199));
+        Assert.Equal(3, model.Caret);
+        model.Apply(OnScreenKeyboardModel.ResolvePad(197));
+        Assert.Equal(("AB", 1), model.ResultFor(commit: true));
+        Assert.Equal(("A😀B", 4), model.ResultFor(commit: false));
+    }
+
+    [Fact]
+    public void Editing_never_inserts_inside_a_pair_and_cancel_keeps_original_position()
+    {
+        var model = new OnScreenKeyboardModel("A😀B", 2);
+        Assert.Equal("A😀|B", model.PreviewWithCaret);
+        Assert.True(model.Type("Z"));
+        Assert.Equal(("A😀ZB", 4), model.ResultFor(commit: true));
+        Assert.Equal(("A😀B", 2), model.ResultFor(commit: false));
+    }
+
+    [Fact]
+    public void Extreme_moves_clamp_and_do_not_overflow_or_split_an_existing_pair()
+    {
+        var model = new OnScreenKeyboardModel("A😀𐐷B", 1);
+        model.MoveCaret(int.MaxValue);
+        Assert.Equal(6, model.Caret);
+        model.MoveCaret(int.MinValue);
+        Assert.Equal(0, model.Caret);
+        model.MoveCaret(2);
+        Assert.Equal(3, model.Caret);
+    }
+
+    [Fact]
+    public void Malformed_keys_fail_without_change_but_a_complete_scalar_keeps_the_existing_length_policy()
+    {
+        var model = new OnScreenKeyboardModel("a", 1, isPassword: true, maxLength: 3);
+        model.ToggleShift();
+        Assert.False(model.Type("\uD800"));
+        Assert.False(model.Type("\uDC00"));
+        Assert.Equal("a", model.Text);
+        Assert.True(model.ShiftActive);
+        Assert.True(model.Type("😀"));
+        Assert.Equal(new string(OnScreenKeyboardModel.MaskChar, 3), model.Preview);
+        Assert.False(model.Type("b"));
+        Assert.True(model.Backspace());
+        Assert.Equal(("a", 1), model.ResultFor(commit: true));
+    }
+
+    [Fact]
     public void Control_characters_and_length_limit_are_rejected()
     {
         var m = new OnScreenKeyboardModel("ab", 2, maxLength: 3);
