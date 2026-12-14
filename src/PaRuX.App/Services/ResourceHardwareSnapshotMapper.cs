@@ -133,6 +133,7 @@ namespace PaRuX.Services
             ArgumentNullException.ThrowIfNull(snapshot);
             ArgumentNullException.ThrowIfNull(status);
             snapshot.CoreHardware = status;
+            snapshot.GpuInventoryConflict = false;
 
             RuntimeAcceleratorProfile? profile = status.AcceleratorProfile;
             if (profile != null)
@@ -186,12 +187,23 @@ namespace PaRuX.Services
             // describe physical capacity, but cannot certify backend eligibility.
             snapshot.GpuBackendEligible = null;
             GpuAdapterStatus? adapter = (status.GpuAdapters ?? new())
-                .Where(item => !item.IsSoftware)
+                .Where(item => item is not null && !item.IsSoftware)
                 .OrderByDescending(item => item.DedicatedVideoMemoryBytes)
                 .ThenByDescending(item => item.SharedSystemMemoryBytes)
                 .FirstOrDefault();
 
-            if (adapter == null) return;
+            if (adapter == null)
+            {
+                if (ConfirmsNoPhysicalAdapter(status))
+                {
+                    // The unbound CLI observation and the complete DXGI inventory
+                    // disagree. Neither identifies a current physical GPU here.
+                    snapshot.GpuInventoryConflict = snapshot.GpuAvailable && snapshot.GpuUsageMeasured;
+                    snapshot.GpuAvailable = false;
+                    ClearGpuTelemetry(snapshot);
+                }
+                return;
+            }
             snapshot.GpuAvailable = true;
             snapshot.GpuName = adapter.Name;
             bool shared = (adapter.VendorId == 0x1002 || adapter.VendorId == 0x8086)
@@ -207,6 +219,15 @@ namespace PaRuX.Services
             snapshot.GpuUsageMeasured = false;
         }
 
+        private static bool ConfirmsNoPhysicalAdapter(RuntimeManagerHardwareStatus status) =>
+            status is { GpuInventoryAvailable: true, GpuInventorySource: "dxgi",
+                GpuAdapters: { Count: <= MaximumGpuRows } adapters }
+            && string.IsNullOrEmpty(status.GpuInventoryError)
+            && adapters.All(adapter => adapter is not null && adapter.IsSoftware && adapter.Index >= 0
+                && adapter.DedicatedVideoMemoryBytes >= 0 && adapter.DedicatedSystemMemoryBytes >= 0
+                && adapter.SharedSystemMemoryBytes >= 0)
+            && adapters.Select(adapter => adapter.Index).Distinct().Count() == adapters.Count;
+
         private static void ClearGpuTelemetry(ResourceSnapshot snapshot)
         {
             snapshot.GpuName = string.Empty;
@@ -221,6 +242,8 @@ namespace PaRuX.Services
         public static string DescribeGpu(ResourceSnapshot snapshot)
         {
             ArgumentNullException.ThrowIfNull(snapshot);
+            if (snapshot.GpuInventoryConflict)
+                return "GPU observations disagree; current adapter and VRAM use not confirmed";
             if (!snapshot.GpuAvailable) return "No GPU detected; CPU/RAM fallback";
             string name = string.IsNullOrWhiteSpace(snapshot.GpuName) ? "GPU" : snapshot.GpuName;
             string memory = snapshot.GpuMemoryIsShared

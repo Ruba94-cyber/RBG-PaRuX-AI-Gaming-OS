@@ -1,3 +1,8 @@
+## 2026-12-14 - Do not present disputed standalone GPU use as current
+
+- BIC-04: Desktop Diagnostics withholds live-looking standalone NVIDIA usage when a complete successful profile-less DXGI inventory contradicts it. The conflict is not proof of GPU absence. Unknown/incomplete inventories, raw DTO/sample values and GPU execution budgets are unchanged.
+- Compiled actual snapshot mapper and fit rules with inert observations: 39 passed versus 36 before the change. Native GPU/eGPU, drivers/CLI, Settings/WinUI, network and TestHost remain NOT RUN.
+
 ## 2026-12-14 - Require exact retained ciphertext before returning a staged comic panel
 
 - The dormant private archive validates the same captured ciphertext and immutable panel/job/attempt/asset binding before returning a decrypted result. A same-length replacement, different row key or retired saved owner cannot borrow the earlier PNG. This is point-in-time evidence, not a display lifetime grant or a cross-store transaction.

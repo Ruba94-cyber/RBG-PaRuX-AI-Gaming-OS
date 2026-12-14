@@ -249,6 +249,47 @@ public sealed class ResourceHardwareSnapshotMapperTests
         Assert.Equal(1024, state.VramUsedMb);
     }
 
+
+    [Theory]
+    [InlineData(true, "dxgi", null, 0, true)]
+    [InlineData(true, "dxgi", null, 1, true)]
+    [InlineData(true, "dxgi", "", 0, true)]
+    [InlineData(false, "dxgi", null, 0, false)]
+    [InlineData(true, "dxgi", "unavailable", 0, false)]
+    [InlineData(true, "dxgi-error", null, 0, false)]
+    [InlineData(true, "dxgi", null, 2, false)]
+    public void Profileless_inventory_disagreement_never_presents_unbound_vram_as_current(
+        bool inventoryAvailable, string source, string? error, int softwareRows, bool conflict)
+    {
+        var cli = ResourceHardwareSnapshotMapper.ReadNvidiaSample("Standalone adapter, 1024, 8192, 41");
+        Assert.NotNull(cli);
+        var state = new ResourceSnapshot
+        {
+            CoreHardwareProbeAttempted = true, RamAvailable = true, RamTotalMb = 16 * 1024
+        };
+        cli.PopulateStandalone(state);
+        var status = new RuntimeManagerHardwareStatus
+        {
+            GpuInventoryAvailable = inventoryAvailable, GpuInventorySource = source, GpuInventoryError = error,
+            GpuAdapters = Enumerable.Range(0, softwareRows)
+                .Select(_ => new GpuAdapterStatus { Index = 0, IsSoftware = true }).ToList()
+        };
+
+        ResourceHardwareSnapshotMapper.Apply(state, status, cli);
+
+        Assert.Same(status, state.CoreHardware);
+        Assert.Equal(softwareRows, status.GpuAdapters.Count);
+        Assert.Equal(1024, cli.First.UsedMb);
+        Assert.Equal(!conflict, state.GpuAvailable);
+        Assert.Equal(!conflict, state.GpuUsageMeasured);
+        Assert.Equal(conflict ? 0 : 1024, state.VramUsedMb);
+        Assert.Equal(conflict ? 0 : 8192, state.VramTotalMb);
+        Assert.Equal(conflict ? 0 : 41, state.GpuUtilizationPercent);
+        Assert.Contains(conflict ? "GPU observations disagree" : "Standalone adapter",
+            ResourceHardwareSnapshotMapper.DescribeGpu(state));
+        Assert.Equal(ModelFit.CpuRamOnly, ModelFitClassifier.Classify(Model(), state));
+    }
+
     private static RuntimeManagerHardwareStatus NvidiaInventory(int matches = 1, string source = "dxgi", bool complete = true) =>
         new()
         {
