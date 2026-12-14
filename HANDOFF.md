@@ -1,3 +1,8 @@
+## 2026-12-14 - Require exact terminal frame evidence for story clips
+
+- BIC-13: the existing owned storyboard clip/montage assembly reads one bounded frame count from the final progress block. Intermediate, malformed, contradictory or post-terminal evidence cannot certify visual duration. Narration uses its existing time metric. No renderer, storage authority or export capability was enabled.
+- Exact extracted parser and synthetic stdout: 15 passed versus six of 15 on the baseline. A real Linux FFmpeg synthetic 24-frame null-output process also produced the expected accepted terminal duration in clip and montage modes. No actual story export, Windows renderer, audio inference or user media was exercised.
+
 ## 2026-12-14 - Reset pending GLB model changes independently of the view
 
 - BIC-13: the existing Chat GLB editor adds a contextual model reset. It clears pending edits including hidden modes and invalid offsets, retires the reviewed copy, disables unchanged preview/save and restores the original viewport and its camera without writing a file.

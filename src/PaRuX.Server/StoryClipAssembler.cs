@@ -362,11 +362,13 @@ internal sealed class StoryClipAssembler
 
     private static long FrameDurationUs(int frames) => (frames * 1_000_000L + 12) / 24;
 
-    private static async Task<long> ReadProgressAsync(StreamReader text, ProgressMetric metric, CancellationToken ct)
+    internal static async Task<long> ReadProgressAsync(StreamReader text, ProgressMetric metric, CancellationToken ct)
     {
         long latest = 0;
-        int frames = 0;
-        bool ended = false;
+        int? blockFrames = null;
+        int terminalFrames = 0;
+        bool visual = metric != ProgressMetric.OutTime;
+        bool ended = false, invalidFrame = false, malformedProgress = false;
         // FFmpeg controls this progress pipe, not filenames or user strings. Bound retained line memory anyway.
         char[] buffer = new char[1024];
         var line = new StringBuilder(128);
@@ -386,10 +388,37 @@ internal sealed class StoryClipAssembler
                         if (value.StartsWith("out_time_us=", StringComparison.Ordinal) &&
                             long.TryParse(value.AsSpan(12), NumberStyles.None, CultureInfo.InvariantCulture, out long us))
                             latest = us;
-                        if (value.StartsWith("frame=", StringComparison.Ordinal) &&
-                            int.TryParse(value.AsSpan(6).Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out int seen))
-                            frames = seen;
-                        if (value == "progress=end") ended = true;
+                        if (visual && value.Length != 0)
+                        {
+                            if (ended) malformedProgress = true;
+                            else if (value.StartsWith("frame=", StringComparison.Ordinal))
+                            {
+                                if (blockFrames.HasValue
+                                    || !int.TryParse(value.AsSpan(6).Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out int seen))
+                                    invalidFrame = true;
+                                else blockFrames = seen;
+                            }
+                            else if (value.StartsWith("progress=", StringComparison.Ordinal))
+                            {
+                                if (value == "progress=end")
+                                {
+                                    ended = true;
+                                    if (!invalidFrame) terminalFrames = blockFrames ?? 0;
+                                }
+                                else if (value != "progress=continue") malformedProgress = true;
+
+                                // Earlier blocks are useful for progress, never for final evidence.
+                                blockFrames = null;
+                                invalidFrame = false;
+                            }
+                        }
+                    }
+                    else if (visual)
+                    {
+                        if (ended || line.ToString().StartsWith("progress=", StringComparison.Ordinal))
+                            malformedProgress = true;
+                        else if (line.ToString().StartsWith("frame=", StringComparison.Ordinal))
+                            invalidFrame = true;
                     }
                     oversized = false;
                     line.Clear();
@@ -401,11 +430,12 @@ internal sealed class StoryClipAssembler
         // Normalization emits 24 fps and concatenation copies those frames. FFmpeg
         // out_time_us can omit the B-frame delay on every clip or track the audio mux
         // clock, neither of which describes the assembled visual timeline.
-        if (metric != ProgressMetric.OutTime)
+        if (visual)
         {
             int maximumFrames = 21 * 24 * (metric == ProgressMetric.StoryFramesAt24Fps
                 ? StoryClipProvenance.MaximumClips : 1);
-            return ended && frames > 0 && frames <= maximumFrames ? FrameDurationUs(frames) : 0;
+            return ended && !malformedProgress && line.Length == 0 && terminalFrames > 0 && terminalFrames <= maximumFrames
+                ? FrameDurationUs(terminalFrames) : 0;
         }
         return latest;
     }
