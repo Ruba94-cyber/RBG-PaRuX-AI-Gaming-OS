@@ -1,3 +1,9 @@
+## 2026-12-14 — Admit a complete valid media-job journal before recovery
+
+- BIC-13: whole decoded journal version/shape and unique IDs must be valid before any job is returned for recovery. An incompatible or duplicate batch keeps its exact original bytes and refuses Save without a valid reread. Valid legacy and empty journals still load; existing syntax-damage quarantine and missing-file handling are separate. No runtime, job runner, reattachment, encoder, or dispatch behavior is broadened. Actual temporary store checks passed 17/17 versus 4/17 exact original with expanded fixtures. Independent review approved the decoded-shape boundary, not raw JSON key analysis or concurrent external-file ownership. Native Windows and real recovery are NOT RUN.
+
+- Exact combined managed regression on the shared source snapshot: 56 passed, 0 failed, 0 skipped across selected media journal, provenance, Markdown extraction and active-plan contracts. The intervening Console-only commit changed none of these admitted sources. No native recovery.
+
 ## 2026-12-14 — Keep Console controller events inside the active dialog
 
 - Raw Accept and directional control act only on the foremost attached keyboard, interactive popup or launcher scope. Failed focus rescue does not activate the previous focused control. The owned launcher consumes mapped directions even if focus cannot move; outside it remains unhandled. Direct raw keyboard commands recheck the same-root live keyboard and accepted Closing, and nonvisual focus does not enter the bounded visual ancestor walk. No display, Playnite startup, system or launch decision is changed.

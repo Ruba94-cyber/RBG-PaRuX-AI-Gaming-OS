@@ -79,9 +79,35 @@ internal sealed class MediaJobStore
                 return Array.Empty<MediaJobRecord>();
             }
 
+            // Recovery publishes entries and builds its in-flight list from this
+            // batch. Validate the whole batch before yielding even one record.
+            if (file is not { Version: 1, Jobs: { Count: <= MaximumRecords } jobs } || !CanHydrate(jobs))
+            {
+                _loadUnavailable = true;
+                throw new MediaJobStoreUnavailableException(
+                    "The saved media job journal has an unsupported version or inconsistent records. Recovery and saving are disabled until a valid journal is read.");
+            }
+
             _loadUnavailable = false;
-            return file?.Jobs ?? new List<MediaJobRecord>();
+            return jobs;
         }
+    }
+
+    private static bool CanHydrate(List<MediaJobRecord> jobs)
+    {
+        // IDs are generated as lowercase GUIDs; story-output lookup also
+        // matches them without case. Keep older nonempty IDs compatible.
+        var identities = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (MediaJobRecord job in jobs)
+        {
+            if (job is null || string.IsNullOrWhiteSpace(job.Id) || !identities.Add(job.Id)
+                || job.ClientIds is null || job.PromptIds is null
+                || job.VideoClips is null || job.VideoClips.Any(clip => clip is null))
+                return false;
+        }
+        // Older records omit optional fields, and hydration already treats null
+        // VideoClipSeeds as empty. Do not invent authority by validating them here.
+        return true;
     }
 
     // Writes the newest MaximumRecords records. The snapshot is taken under the store lock, so an older snapshot can never
@@ -115,7 +141,7 @@ internal sealed class MediaJobStoreUnavailableException : IOException
 internal sealed class MediaJobFile
 {
     public int Version { get; set; } = 1;
-    public List<MediaJobRecord> Jobs { get; set; } = new();
+    public List<MediaJobRecord>? Jobs { get; set; }
 }
 
 // Intent and status of one media job. The source image and any generated media are deliberately absent.
