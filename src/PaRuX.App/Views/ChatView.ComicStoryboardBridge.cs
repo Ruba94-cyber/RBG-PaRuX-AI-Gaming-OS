@@ -12,14 +12,19 @@ namespace PaRuX.Views;
 
 public sealed partial class ChatView
 {
-    private async Task ShowComicStoryboardCopyAsync(ChatMessage message)
+    private async Task ShowComicStoryboardCopyAsync(ChatMessage message,
+        ChatSession.ComicStoryboardSelection? composerSelection = null, int? composerPanel = null, string? composerText = null)
     {
         var session = ChatSession.Current;
         var owner = session.Conversation;
         var visit = _boundAttachmentVisit;
         var gaming = GamingManager.Current;
         if (XamlRoot is not { } root || !IsLoaded || !OwnsComposerVisit(owner, visit)
-            || session.PrepareComicStoryboardCopy(message) is not { } selection)
+            || (composerSelection ?? session.PrepareComicStoryboardCopy(message)) is not { } selection
+            || !ReferenceEquals(owner, selection.Owner)
+            || (composerPanel is { } number && (composerText is null || InputBox.Text != composerText
+                || number < 1 || number > selection.Draft.Panels.Length
+                || selection.Board.Scenes.Count >= ChatCharacterReferencePolicy.MaximumScenes)))
         {
             ShowTransientStatus(T("Open a current comic and a storyboard on the same pinned character. Finish or discard any pending render review first.",
                 "Apri un fumetto corrente e uno storyboard sullo stesso personaggio fissato. Prima completa o scarta eventuali rendering in sospeso."));
@@ -31,6 +36,7 @@ public sealed partial class ChatView
         foreach (var item in selection.Draft.Panels) panel.Items.Add(T("Panel ", "Vignetta ") + item.Number);
         for (int i = 0; i < selection.Board.Scenes.Count; i++)
             scene.Items.Add((i + 1) + ". " + selection.Board.Scenes[i].Title);
+        panel.IsEnabled = scene.IsEnabled = composerPanel is null;
         int appendIndex = selection.Board.Scenes.Count;
         if (appendIndex < ChatCharacterReferencePolicy.MaximumScenes)
             scene.Items.Add(T("Add a new scene at the end", "Aggiungi una scena in coda"));
@@ -64,7 +70,8 @@ public sealed partial class ChatView
         AutomationProperties.SetAutomationId(dialog, "Chat_ComicStoryboard_Dialog");
         int retired = 0;
         bool OwnsReview() => Volatile.Read(ref retired) == 0 && IsLoaded && XamlRoot == root
-            && !gaming.IsActive && OwnsComposerVisit(owner, visit);
+            && !gaming.IsActive && OwnsComposerVisit(owner, visit)
+            && (composerText is null || (InputBox.Text == composerText && _pendingAttachments.Count == 0));
         void Retire()
         {
             if (Interlocked.Exchange(ref retired, 1) != 0) return;
@@ -119,7 +126,12 @@ public sealed partial class ChatView
             appendConfirmed = OwnsReview() ? appendShown : null;
             if (confirmed is null && appendConfirmed is null) args.Cancel = true;
         };
-        if (appendIndex == 0) scene.SelectedIndex = 0;
+        if (composerPanel is { } selectedPanel)
+        {
+            panel.SelectedIndex = selectedPanel - 1;
+            scene.SelectedIndex = appendIndex;
+        }
+        else if (appendIndex == 0) scene.SelectedIndex = 0;
         Refresh();
         session.ConversationChanged += Retire;
         Unloaded += RetireOnUnload;
@@ -137,7 +149,13 @@ public sealed partial class ChatView
                 if (confirmed is null || !ReferenceEquals(shown, confirmed)) return;
                 saved = session.SaveComicStoryboardCopy(selection, confirmed, OwnsReview);
             }
-            if (!saved && OwnsReview())
+            if (saved && composerText is not null && OwnsReview())
+            {
+                ChatDraftCoordinator.Current.ClearDraft(owner.Id);
+                InputBox.Text = string.Empty;
+                SetRoutePreview(null);
+            }
+            else if (!saved && OwnsReview())
                 ShowTransientStatus(T("The comic, pinned reference or storyboard changed, or the draft could not be saved. No prompt was changed.",
                     "Il fumetto, il riferimento fissato o lo storyboard è cambiato, oppure non è stato possibile salvare la bozza. Nessuna descrizione è stata modificata."));
         }

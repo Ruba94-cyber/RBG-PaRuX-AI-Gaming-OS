@@ -14,6 +14,32 @@ internal static class ComicStoryboardBridge
 
     internal sealed record AppendReview(ComicStoryPanel Panel, string BoardTitle, string Title, string Motion, string Fields, int Position);
 
+    // null is ordinary Chat; 0 is an exact local review shape without a supported panel number.
+    internal static int? AppendPanelFromComposer(string? text)
+    {
+        if (text is null || text.Length > 120 || text.Any(char.IsControl)) return null;
+        string request = text.Trim();
+        if (request.EndsWith(".", StringComparison.Ordinal)) request = request[..^1];
+        return Match("Add comic panel ", " as a storyboard scene")
+            ?? Match("Add comic panel ", " as a new storyboard scene")
+            ?? Match("Aggiungi la vignetta ", " come scena dello storyboard")
+            ?? Match("Aggiungi la vignetta ", " come nuova scena dello storyboard");
+
+        int? Match(string prefix, string suffix)
+        {
+            if (!request.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+                || !request.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)
+                || request.Length < prefix.Length + suffix.Length) return null;
+            ReadOnlySpan<char> ordinal = request.AsSpan(prefix.Length, request.Length - prefix.Length - suffix.Length);
+            if (ordinal.IsEmpty || ordinal.Length > 2 || ordinal[0] == '0') return 0;
+            foreach (char ch in ordinal)
+                if (ch is < '0' or > '9') return 0;
+            int number = ordinal[0] - '0';
+            if (ordinal.Length == 2) number = number * 10 + ordinal[1] - '0';
+            return number <= ComicStoryDraft.MaximumPanels ? number : 0;
+        }
+    }
+
     internal static AppendReview? SelectAppend(ComicStoryDraft draft, Storyboard board, int panelNumber, string? title, string? motion)
     {
         if (draft.Panels is not { } panels || panelNumber < 1 || panelNumber > panels.Length

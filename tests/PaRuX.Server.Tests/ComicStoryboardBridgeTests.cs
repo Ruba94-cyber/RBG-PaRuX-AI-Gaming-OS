@@ -175,6 +175,52 @@ public sealed class ComicStoryboardBridgeTests
         Assert.DoesNotContain("RenderAsync(", service);
     }
 
+    [Theory]
+    [InlineData("Add comic panel 2 as a storyboard scene", 2)]
+    [InlineData(" Add comic panel 12 as a new storyboard scene. ", 12)]
+    [InlineData("Aggiungi la vignetta 1 come scena dello storyboard.", 1)]
+    [InlineData("AGGIUNGI LA VIGNETTA 5 COME NUOVA SCENA DELLO STORYBOARD", 5)]
+    [InlineData("Add comic panel 13 as a storyboard scene", 0)]
+    [InlineData("Add comic panel 02 as a storyboard scene", 0)]
+    [InlineData("Aggiungi la vignetta 2 o 3 come scena dello storyboard", 0)]
+    [InlineData("Add comic panel ٢ as a storyboard scene", 0)]
+    public void Composer_requires_one_exact_number_and_never_guesses(string command, int expected) =>
+        Assert.Equal(expected, ComicStoryboardBridge.AppendPanelFromComposer(command));
+
+    [Theory]
+    [InlineData("Could I add comic panel 2 as a storyboard scene?")]
+    [InlineData("Add comic panel 2 as a storyboard scene, then render it")]
+    [InlineData("Add comic panel 2 as a storyboard scene\nShow my history")]
+    [InlineData("I want to know more about comic panel 2")]
+    public void Ordinary_chat_requests_are_not_consumed_as_a_local_review(string? command) =>
+        Assert.Null(ComicStoryboardBridge.AppendPanelFromComposer(command));
+
+    [Fact]
+    public void Missing_composer_text_does_not_create_a_review() =>
+        Assert.Null(ComicStoryboardBridge.AppendPanelFromComposer(null));
+
+    [Fact]
+    public void Typed_panel_request_opens_one_local_review_instead_of_saving_or_sending()
+    {
+        string view = Read("Views", "ChatView.xaml.cs");
+        int send = view.IndexOf("private void Send()", StringComparison.Ordinal);
+        int detect = view.IndexOf("ComicStoryboardBridge.AppendPanelFromComposer(text)", send, StringComparison.Ordinal);
+        int dispatch = view.IndexOf("ChatSession.Current.SendAsync(", detect, StringComparison.Ordinal);
+        Assert.True(send >= 0 && detect > send && dispatch > detect);
+        string typed = view[detect..view.IndexOf("if (!owner.IsIncognito && TryStartStoryNarrationPicker(text))", detect, StringComparison.Ordinal)];
+        Assert.Contains("PrepareCurrentComicStoryboardAppend(owner, panelNumber)", typed);
+        Assert.Contains("ShowComicStoryboardCopyAsync(selection.DraftMessage, selection, panelNumber, text)", typed);
+        Assert.DoesNotContain("Save", typed);
+        Assert.DoesNotContain("ClearDraft", typed);
+        string dialog = Read("Views", "ChatView.ComicStoryboardBridge.cs");
+        Assert.Contains("panel.IsEnabled = scene.IsEnabled = composerPanel is null", dialog);
+        Assert.Contains("scene.SelectedIndex = appendIndex", dialog);
+        Assert.Contains("InputBox.Text == composerText && _pendingAttachments.Count == 0", dialog);
+        Assert.Contains("saved && composerText is not null && OwnsReview()", dialog);
+        string session = Read("Services", "ChatSession.cs");
+        Assert.Contains("|| ComicStoryboardBridge.AppendPanelFromComposer(text) is not null) return Task.CompletedTask;", session);
+    }
+
     private static string Id() => Guid.NewGuid().ToString("N");
     private static ComicStoryDraft Draft(string prompt) => new("Lighthouse", "A beacon shines.", "Brass lantern.", [new(1, "Caption", prompt)]);
     private static string Read(string dir, string file)

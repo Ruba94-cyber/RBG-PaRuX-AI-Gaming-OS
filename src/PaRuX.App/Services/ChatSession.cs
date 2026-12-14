@@ -458,7 +458,8 @@ namespace PaRuX.Services
 
             // The visual composer owns this local-only file review. Other paths
             // must not reinterpret its exact command as a provider prompt.
-            if (CharacterReferenceFileReview.CheckReferenceNumber(text) is not null) return Task.CompletedTask;
+            if (CharacterReferenceFileReview.CheckReferenceNumber(text) is not null
+                || ComicStoryboardBridge.AppendPanelFromComposer(text) is not null) return Task.CompletedTask;
             if (ChatCharacterReferencePolicy.IsReferenceReview(text))
             {
                 ReviewCharacterReferences(hasAttachments || !string.IsNullOrEmpty(oneShotSkillId));

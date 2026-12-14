@@ -1,3 +1,9 @@
+## 2026-12-14 — Typed review for one comic panel
+
+- Normal Chat accepts “Add comic panel 2 as a storyboard scene” and the equivalent Italian phrasing. The exact current same-chat comic/pin and ordinal open the existing local append review; no model, automatic save, rendering, or fixed Story control is introduced. Title, motion and explicit confirmation remain required; cancel or refusal keeps the composer.
+- Linux: 44/44 focused managed policy, real SQLite and extracted route/source tests with inert UI ports. Native WinUI, physical model continuity and image/video rendering: NOT RUN.
+- Focused Linux build warning triage at `f10b6e1`: 116 platform warnings in Windows coding sandbox and ACL source, 145 platform warnings from tests, 206 xUnit analyzer warnings, and 41 test compiler warnings. No shipping WinUI build was attempted on Linux, and this accounting does not waive the native warning gate.
+
 ## 2026-12-14 — Honest buffered Ollama completion
 
 - Buffered native Chat and Generate now refuse obsolete or noncanonical call fields when they cannot represent the proposal, instead of silently dropping it and reporting success. Ordinary text and exact counts, a canonical null legacy field, modern supported Chat tools, and streaming behavior are unchanged.

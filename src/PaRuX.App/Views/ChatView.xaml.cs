@@ -3662,6 +3662,13 @@ namespace PaRuX.Views
         private void UpdateRouteLabel()
         {
             string text = InputBox.Text ?? string.Empty;
+            if (ComicStoryboardBridge.AppendPanelFromComposer(text) is not null)
+            {
+                SetRoutePreview(T("Storyboard review · this chat", "Revisione storyboard · questa chat"));
+                ToolTipService.SetToolTip(RoutePill, T("Opens a local review of the selected comic panel. Nothing is saved or rendered on send.",
+                    "Apre una revisione locale della vignetta selezionata. L’invio non salva né genera nulla."));
+                return;
+            }
             var character = ChatCharacterReferencePolicy.Parse(text, RouterService.Classify(text),
                 ChatCharacterReferencePolicy.HasPin(ChatSession.Current.Conversation));
             if (character.Action != null)
@@ -3743,6 +3750,21 @@ namespace PaRuX.Views
                 InputBox.Text = string.Empty;
                 SetRoutePreview(null);
                 _ = CheckCharacterReferenceFromComposerAsync(owner, referenceNumber);
+                return;
+            }
+            if (ComicStoryboardBridge.AppendPanelFromComposer(text) is { } panelNumber)
+            {
+                if (owner.IsIncognito || _pendingAttachments.Count != 0)
+                    ShowTransientStatus(T("Use this command in the saved comic’s chat without new attachments.",
+                        "Usa questo comando nella chat in cui hai salvato il fumetto, senza nuovi allegati."));
+                else if (panelNumber == 0)
+                    ShowTransientStatus(T("Use one comic panel number from 1 to 12.",
+                        "Indica un solo numero di vignetta da 1 a 12."));
+                else if (ChatSession.Current.PrepareCurrentComicStoryboardAppend(owner, panelNumber) is { } selection)
+                    _ = ShowComicStoryboardCopyAsync(selection.DraftMessage, selection, panelNumber, text);
+                else
+                    ShowTransientStatus(T("That panel needs the current saved comic and a storyboard with room on the same pinned character.",
+                        "Per usare quella vignetta servono il fumetto salvato corrente e uno storyboard con spazio per lo stesso personaggio fissato."));
                 return;
             }
             if (!owner.IsIncognito && TryStartStoryNarrationPicker(text)) return;

@@ -32,6 +32,19 @@ public sealed partial class ChatSession
         }
     }
 
+    internal ComicStoryboardSelection? PrepareCurrentComicStoryboardAppend(Conversation owner, int panel)
+    {
+        lock (_persistGate)
+        {
+            if (!ReferenceEquals(owner, Conversation) || owner.IsIncognito || panel < 1
+                || LatestComicDraft(owner) is not { } current || PrepareComicStoryboardCopy(current) is not { } selection
+                || selection.Board.Scenes.Count >= MaximumScenes
+                || panel > selection.Draft.Panels.Length || selection.Draft.Panels[panel - 1].Number != panel)
+                return null;
+            return selection;
+        }
+    }
+
     internal bool SaveComicStoryboardAppend(ComicStoryboardSelection selection, ComicStoryboardBridge.AppendReview review,
         Func<bool> stillCurrent)
     {
