@@ -61,6 +61,11 @@ public sealed partial class ChatView
             var ratio = new ComboBox { Header = T("Canvas proportions", "Proporzioni della tela") };
             foreach (string label in new[] { "1:1", "16:9", "9:16", T("Original image dimensions", "Dimensioni originali") })
                 ratio.Items.Add(label);
+            var placement = new ComboBox { Header = T("Image placement", "Posizione dell’immagine") };
+            foreach (string label in new[] { T("Center", "Centro"), T("Top", "In alto"), T("Bottom", "In basso"),
+                T("Left", "A sinistra"), T("Right", "A destra") })
+                placement.Items.Add(label);
+            placement.SelectedIndex = 0;
             var background = new ComboBox { Header = T("Canvas background", "Sfondo della tela") };
             background.Items.Add(T("Transparent", "Trasparente"));
             background.Items.Add(T("Solid white", "Bianco coprente"));
@@ -74,10 +79,12 @@ public sealed partial class ChatView
                 BorderThickness = new Thickness(1), HorizontalAlignment = HorizontalAlignment.Center, Child = preview
             };
             AutomationProperties.SetAutomationId(ratio, "Chat_ImageFitCanvas_Ratio");
+            AutomationProperties.SetAutomationId(placement, "Chat_ImageFitCanvas_Placement");
             AutomationProperties.SetAutomationId(preview, "Chat_ImageFitCanvas_Preview");
             AutomationProperties.SetAutomationId(background, "Chat_ImageFitCanvas_Background");
             var body = new StackPanel { Spacing = 8, MaxWidth = 440 };
             body.Children.Add(ratio);
+            body.Children.Add(placement);
             body.Children.Add(background);
             body.Children.Add(canvasPreview);
             body.Children.Add(details);
@@ -101,12 +108,21 @@ public sealed partial class ChatView
                     2 => ChatImageCanvasFit.Background.Black,
                     _ => null
                 };
-                if (chosenBackground is not { } paint) return null;
+                ChatImageCanvasFit.Placement? chosenPlacement = placement.SelectedIndex switch
+                {
+                    0 => ChatImageCanvasFit.Placement.Center,
+                    1 => ChatImageCanvasFit.Placement.Top,
+                    2 => ChatImageCanvasFit.Placement.Bottom,
+                    3 => ChatImageCanvasFit.Placement.Left,
+                    4 => ChatImageCanvasFit.Placement.Right,
+                    _ => null
+                };
+                if (chosenBackground is not { } paint || chosenPlacement is not { } align) return null;
                 var layout = ratio.SelectedIndex switch
                 {
-                    0 => ChatImageCanvasFit.Plan(width, height, 1, 1, paint),
-                    1 => ChatImageCanvasFit.Plan(width, height, 16, 9, paint),
-                    2 => ChatImageCanvasFit.Plan(width, height, 9, 16, paint),
+                    0 => ChatImageCanvasFit.Plan(width, height, 1, 1, paint, align),
+                    1 => ChatImageCanvasFit.Plan(width, height, 16, 9, paint, align),
+                    2 => ChatImageCanvasFit.Plan(width, height, 9, 16, paint, align),
                     3 => ChatImageCanvasFit.PlanAtOriginalSize(width, height, paint),
                     _ => null
                 };
@@ -157,6 +173,7 @@ public sealed partial class ChatView
             bool StillReviewed() => !ct.IsCancellationRequested && scope.IsCurrent() && review.CanUse(CurrentChoice());
             ratio.SelectionChanged += (_, _) => RefreshPreview();
             background.SelectionChanged += (_, _) => RefreshPreview();
+            placement.SelectionChanged += (_, _) => RefreshPreview();
             dialog.PrimaryButtonClick += (_, args) =>
             {
                 if (!scope.IsCurrent() || !review.TryConfirm(CurrentChoice())) args.Cancel = true;

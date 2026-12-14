@@ -1,3 +1,8 @@
+## 2026-12-14 - Align images in the contextual Chat canvas
+
+- BIC-13: the existing canvas keeps its bounded ratios and defaults to center; explicit edge placement can leave caption space without cropping or resizing original pixels. Alignment changes retire the pending review. Existing dimension, background, output and permission limits are unchanged.
+- Exact compiled layout and compositor: 39 passed; 32 of 38 comparable baseline tests passed. Synthetic transparent and opaque preview/copy checked every pixel and preserved the original. No native WIC, WinUI, production file save or generation.
+
 ## 2026-12-14 - Report document opening separately from citation positioning
 
 - BIC-08: Excel and PowerPoint distinguish a read-only open from a failed jump to a citation. In that case the result gives the exact location to find without starting a second copy. PDF reports a viewer launch request rather than claiming navigation was acknowledged. Existing fallback and Corporate policy are unchanged.
