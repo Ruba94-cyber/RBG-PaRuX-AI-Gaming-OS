@@ -18,7 +18,7 @@ public sealed class MediaIdleReleaseServiceTests
         public Func<bool?>? ReleaseAssistant;
         public readonly MediaIdleReleaseService Service;
 
-        public Rig(Func<DateTime>? utcNow = null)
+        public Rig(Func<DateTime>? utcNow = null, Func<Func<bool>>? captureEpoch = null)
         {
             Service = new MediaIdleReleaseService(new MediaIdleReleaseService.Hooks(
                 () => Gaming,
@@ -36,7 +36,7 @@ public sealed class MediaIdleReleaseServiceTests
                     return tcs.Task.WaitAsync(ct);
                 },
                 utcNow ?? (() => DateTime.UtcNow),
-                MediaIdleReleaseService.IdleExpiry));
+                MediaIdleReleaseService.IdleExpiry, captureEpoch));
             Coordinator.MediaLeaseChanged += Service.OnLeaseChanged;
         }
 
@@ -498,6 +498,64 @@ public sealed class MediaIdleReleaseServiceTests
         Assert.Equal("skipped", status.State);
         Assert.True(status.CachedModelsReleased);
         Assert.Null(status.AssistantUnloaded);
+    }
+
+    [Fact]
+    public async Task Gaming_active_after_positive_acknowledgements_cannot_certify_passive_release()
+    {
+        var rig = new Rig();
+        rig.ReleaseAssistant = () => { rig.Gaming = true; return true; };
+        (await rig.Coordinator.AcquireAsync("media:image", CancellationToken.None)).Dispose();
+        var armed = rig.Service.Snapshot();
+        (await rig.WaitForDelayAsync(0)).SetResult();
+        await rig.Service.WhenIdleForTests();
+        var status = rig.Service.Snapshot();
+        Assert.Equal("skipped", status.State);
+        Assert.True(status.CachedModelsReleased);
+        Assert.True(status.AssistantUnloaded);
+        Assert.Contains("do not establish passive memory recovery", status.Message);
+        Assert.Equal(1, rig.FreeCalls);
+        Assert.Equal(1, rig.AssistantCalls);
+        Assert.Contains("no unload or memory recovery has been confirmed", armed.Message);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_gaming_epoch_change_cannot_be_hidden_by_reopening_before_observation(bool beforeRelease)
+    {
+        bool retired = false;
+        Func<bool> capturedEpoch = () => retired;
+        var rig = new Rig(captureEpoch: () => capturedEpoch) { AssistantResult = true };
+        (await rig.Coordinator.AcquireAsync("media:image", CancellationToken.None)).Dispose();
+        var armed = rig.Service.Snapshot();
+        if (beforeRelease) RetireAndReopen();
+
+        (await rig.WaitForDelayAsync(0)).SetResult();
+        await rig.Service.WhenIdleForTests();
+        if (!beforeRelease)
+        {
+            Assert.Equal("released", rig.Service.Snapshot().State);
+            RetireAndReopen();
+        }
+        var interrupted = rig.Service.Snapshot();
+        Assert.Equal("skipped", interrupted.State);
+        Assert.Equal(armed.Cycle, interrupted.Cycle);
+        Assert.Equal(armed.ObservationScope, interrupted.ObservationScope);
+        Assert.True(interrupted.CachedModelsReleased);
+        Assert.True(interrupted.AssistantUnloaded);
+
+        // A later uninterrupted cycle takes its own fresh observation epoch.
+        (await rig.Coordinator.AcquireAsync("media:image", CancellationToken.None)).Dispose();
+        (await rig.WaitForDelayAsync(1)).SetResult();
+        await rig.Service.WhenIdleForTests();
+        Assert.Equal("released", rig.Service.Snapshot().State);
+
+        void RetireAndReopen()
+        {
+            retired = true;
+            capturedEpoch = () => false;
+        }
     }
 
     [Theory]

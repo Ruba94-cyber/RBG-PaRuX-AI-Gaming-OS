@@ -92,6 +92,14 @@ public sealed class LocalRuntimeService
     // Reading cancellation state does not register callbacks or touch a token handle.
     internal bool IsGamingEpochClosed => Volatile.Read(ref _gamingCancellation).IsCancellationRequested;
 
+    // A read-only observation may outlive the epoch. Checking the captured source's flag
+    // remains safe after disposal and does not take the Gaming lock or register callbacks.
+    internal Func<bool> CaptureGamingEpochRetirement()
+    {
+        CancellationTokenSource epoch = Volatile.Read(ref _gamingCancellation);
+        return () => epoch.IsCancellationRequested;
+    }
+
     public CancellationToken GamingCancellationToken
     {
         get { lock (_gamingGate) return _gamingCancellation.Token; }

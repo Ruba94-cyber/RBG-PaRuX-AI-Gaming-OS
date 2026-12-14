@@ -31,7 +31,8 @@ public sealed class MediaIdleReleaseService
         Func<long, (MediaExecutionCoordinator.IdleReleaseAdmission Outcome, MediaExecutionCoordinator.Lease? Lease)> TryAcquireLease,
         Func<TimeSpan, CancellationToken, Task> Delay,
         Func<DateTime> UtcNow,
-        TimeSpan IdleExpiry);
+        TimeSpan IdleExpiry,
+        Func<Func<bool>>? CaptureGamingEpochRetirement = null);
 
     private readonly Hooks _hooks;
     private readonly object _gate = new();
@@ -41,6 +42,7 @@ public sealed class MediaIdleReleaseService
     private Task _running = Task.CompletedTask;
     private long _lastJobTransition;
     private string? _busyOwner;
+    private Func<bool>? _gamingEpochRetired;
 
     public MediaIdleReleaseService(LocalRuntimeService runtime, LocalAiProcessManager process)
         : this(new Hooks(
@@ -50,7 +52,8 @@ public sealed class MediaIdleReleaseService
             MediaExecutionCoordinator.Current.TryAcquireIdleRelease,
             (delay, ct) => Task.Delay(delay, ct),
             () => DateTime.UtcNow,
-            IdleExpiry))
+            IdleExpiry,
+            runtime.CaptureGamingEpochRetirement))
     {
         MediaExecutionCoordinator.Current.MediaLeaseChanged += OnLeaseChanged;
     }
@@ -63,7 +66,15 @@ public sealed class MediaIdleReleaseService
 
     public IdleReleaseStatus Snapshot()
     {
-        lock (_gate) return _status;
+        lock (_gate)
+        {
+            // A historical acknowledgement may still be true, but Gaming makes it
+            // unusable as passive-only evidence for whole-adapter recovery.
+            if (_status.State is "released" or "partially-released"
+                && _gamingEpochRetired?.Invoke() == true)
+                return _status with { State = "skipped", Message = GamingInterruptedObservation };
+            return _status;
+        }
     }
 
     /// <summary>Test seam: completes when the timer task armed most recently has finished.</summary>
@@ -81,6 +92,8 @@ public sealed class MediaIdleReleaseService
             long? cycle = acquired ? transition :
                 _status.State == "busy" && _status.Cycle == transition - 1 &&
                 string.Equals(_busyOwner, owner, StringComparison.Ordinal) ? _status.Cycle : null;
+            if (acquired || !cycle.HasValue)
+                _gamingEpochRetired = _hooks.CaptureGamingEpochRetirement?.Invoke();
             bool? imageCycle = cycle.HasValue ? owner == "media:image" : null;
             _busyOwner = acquired ? owner : null;
             _lastJobTransition = transition;
@@ -93,7 +106,7 @@ public sealed class MediaIdleReleaseService
 
             var timer = new CancellationTokenSource();
             _timer = timer;
-            _status = new IdleReleaseStatus("armed", "Cached media models and the media assistant are released after " + (int)_hooks.IdleExpiry.TotalMinutes + " idle minutes.", _hooks.UtcNow(), ObservationScope: _observationScope, Cycle: cycle, ImageCycle: imageCycle);
+            _status = new IdleReleaseStatus("armed", "Idle release will be checked after " + (int)_hooks.IdleExpiry.TotalMinutes + " idle minutes; no unload or memory recovery has been confirmed.", _hooks.UtcNow(), ObservationScope: _observationScope, Cycle: cycle, ImageCycle: imageCycle);
             _running = Task.Run(() => RunAsync(timer, transition));
         }
     }
@@ -131,6 +144,12 @@ public sealed class MediaIdleReleaseService
         lock (_gate)
         {
             if (!ReferenceEquals(_timer, timer)) return;
+            if (state is "released" or "partially-released"
+                && _gamingEpochRetired?.Invoke() == true)
+            {
+                state = "skipped";
+                message = GamingInterruptedObservation;
+            }
             _status = new IdleReleaseStatus(state, message, _hooks.UtcNow(), cachedModelsReleased, assistantUnloaded,
                 _observationScope, _status.Cycle, _status.ImageCycle);
         }
@@ -141,6 +160,9 @@ public sealed class MediaIdleReleaseService
     // cycle. Do not mask an independent cache or assistant cleanup outcome.
     private static bool IsStepFailure(Exception error, CancellationToken timer) =>
         error is not OutOfMemoryException && (error is not OperationCanceledException || !timer.IsCancellationRequested);
+
+    private const string GamingInterruptedObservation =
+        "Gaming Mode interrupted passive-release observation. Any recorded acknowledgements do not establish passive memory recovery.";
 
     private async Task RunAsync(CancellationTokenSource timer, long endedTransition)
     {
@@ -156,7 +178,7 @@ public sealed class MediaIdleReleaseService
                 if (!IsCurrent(timer)) return;
                 if (_hooks.GamingActive())
                 {
-                    Publish(timer, "skipped", "Gaming Mode is active; local AI is already stopped.");
+                    Publish(timer, "skipped", "Gaming Mode is active; the idle timer did not attempt release.");
                     return;
                 }
 
@@ -187,7 +209,7 @@ public sealed class MediaIdleReleaseService
             if (!IsCurrent(timer)) return;
             if (_hooks.GamingActive())
             {
-                Publish(timer, "skipped", "Gaming Mode is active; local AI is already stopped.");
+                Publish(timer, "skipped", "Gaming Mode is active; the idle timer did not attempt release.");
                 return;
             }
 
@@ -216,7 +238,8 @@ public sealed class MediaIdleReleaseService
             }
 
             timer.Token.ThrowIfCancellationRequested();
-            if (_hooks.GamingActive() && assistantReleased is null)
+            bool gamingNow = _hooks.GamingActive();
+            if (gamingNow && assistantReleased is null)
             {
                 Publish(timer, "skipped", "Gaming Mode started during idle release; no assistant release was confirmed.", freed);
                 return;
@@ -235,7 +258,10 @@ public sealed class MediaIdleReleaseService
             string state = freed && assistantReleased == true ? "released"
                 : freed || assistantReleased == true ? "partially-released"
                 : freeError is not null || assistantError is not null ? "failed" : "not-released";
-            Publish(timer, state, media + assistant, freed, assistantReleased);
+            if (gamingNow && state is ("released" or "partially-released"))
+                Publish(timer, "skipped", GamingInterruptedObservation, freed, assistantReleased);
+            else
+                Publish(timer, state, media + assistant, freed, assistantReleased);
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
