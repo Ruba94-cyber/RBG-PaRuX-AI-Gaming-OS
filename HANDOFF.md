@@ -1,3 +1,8 @@
+## 2026-12-14 - Keep passive media cleanup retired after a Gaming interruption
+
+- A passive media idle cycle now carries its original Gaming observation through the existing in-flight cache and exact assistant commit checks. A completed Gaming round trip cannot reactivate an old cycle; existing process ownership, stop authority and observations stay in force. This does not establish GPU memory recovery.
+- Compiled the actual idle coordinator and assistant release policy with inert timing and process gates: 60 passed versus 55 before the change. Native assistant exit, VRAM, Windows Gaming behavior, network and TestHost remain NOT RUN.
+
 ## 2026-12-14 - Restore workflow steps from an exact saved ancestor
 
 - Workflow history can seed a steps-only draft from an exact older saved version linked by a contiguous unbranched path to the current head. The draft keeps the current name and description. Inconsistent lineage or a retired editor prevents restoration; explicit save creates a revision and does not run or publish a workflow.

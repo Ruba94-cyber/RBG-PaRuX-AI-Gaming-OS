@@ -216,6 +216,11 @@ public sealed class MediaIdleReleaseService
         // desktop has already reopened. A started callback keeps its own fences.
         bool GamingBlocksCleanup() => _hooks.GamingActive() || epochRetired?.Invoke() == true;
         bool ExplicitScopeRetired() => explicitScope?.Invoke() == false;
+        // Carry the cycle's Gaming epoch into the ongoing listener and exact
+        // assistant commit observations, including an ordinary generation cycle.
+        // A transient Gaming interval can end while either observation waits.
+        Func<bool>? actionScope = epochRetired is null ? explicitScope : () =>
+            !epochRetired() && !ExplicitScopeRetired() && !epochRetired();
         const string explicitRetired = "The explicitly started media runtime changed; its idle timer did not admit further release.";
 
         try
@@ -279,7 +284,7 @@ public sealed class MediaIdleReleaseService
 
             bool freed = false;
             string? freeError = null;
-            try { freed = await _hooks.Free(timer.Token, explicitScope).ConfigureAwait(false); }
+            try { freed = await _hooks.Free(timer.Token, actionScope).ConfigureAwait(false); }
             catch (Exception ex) when (IsStepFailure(ex, timer.Token))
             { freeError = ex.GetType().Name; }
 
@@ -300,7 +305,7 @@ public sealed class MediaIdleReleaseService
             // The cache endpoint and the dedicated assistant have separate ownership and failure modes.
             bool? assistantReleased;
             string? assistantError = null;
-            try { assistantReleased = await _hooks.ReleaseAssistant(timer.Token, explicitScope).ConfigureAwait(false); }
+            try { assistantReleased = await _hooks.ReleaseAssistant(timer.Token, actionScope).ConfigureAwait(false); }
             catch (Exception ex) when (IsStepFailure(ex, timer.Token))
             {
                 assistantReleased = false;

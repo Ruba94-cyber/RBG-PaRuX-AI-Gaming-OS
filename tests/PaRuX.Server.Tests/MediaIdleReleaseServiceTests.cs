@@ -16,6 +16,7 @@ public sealed class MediaIdleReleaseServiceTests
         public bool Gaming;
         public Func<bool> FreeResult = () => true;
         public Func<bool?>? ReleaseAssistant;
+        public Func<CancellationToken, Func<bool>?, Task<bool?>>? ReleaseAssistantAsync;
         public Func<bool>? FreeScope;
         public Func<bool>? AssistantScope;
         public Action? OnAcquiredMaintenance;
@@ -26,7 +27,13 @@ public sealed class MediaIdleReleaseServiceTests
             Service = new MediaIdleReleaseService(new MediaIdleReleaseService.Hooks(
                 () => Gaming,
                 (_, scope) => { FreeScope = scope; Interlocked.Increment(ref FreeCalls); return Task.FromResult(FreeResult()); },
-                (_, scope) => { AssistantScope = scope; Interlocked.Increment(ref AssistantCalls); return Task.FromResult(ReleaseAssistant is { } release ? release() : AssistantResult); },
+                (ct, scope) =>
+                {
+                    AssistantScope = scope;
+                    Interlocked.Increment(ref AssistantCalls);
+                    return ReleaseAssistantAsync is { } asyncRelease ? asyncRelease(ct, scope)
+                        : Task.FromResult(ReleaseAssistant is { } release ? release() : AssistantResult);
+                },
                 transition =>
                 {
                     var admission = Coordinator.TryAcquireIdleRelease(transition);
@@ -675,6 +682,98 @@ public sealed class MediaIdleReleaseServiceTests
         var status = rig.Service.Snapshot();
         Assert.Equal("skipped", status.State);
         Assert.True(status.CachedModelsReleased);
+        Assert.Null(status.AssistantUnloaded);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task A_gaming_epoch_retired_during_exact_assistant_observation_cannot_commit_after_reopening(
+        bool explicitStart, bool retireAtFinalObservation)
+    {
+        bool retired = false;
+        var rig = new Rig(captureEpoch: () => () => retired);
+        void SimulateGamingRoundTrip()
+        {
+            rig.Gaming = true;
+            retired = true;
+            rig.Gaming = false;
+        }
+        var idleProbeStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finishIdleProbe = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int stops = 0;
+        rig.ReleaseAssistantAsync = async (ct, scope) =>
+            await PassiveMediaAssistantRelease.TryStopAsync(
+                () => !rig.Gaming && scope?.Invoke() != false,
+                async cancel =>
+                {
+                    idleProbeStarted.SetResult();
+                    await finishIdleProbe.Task.WaitAsync(cancel);
+                },
+                canCommit =>
+                {
+                    if (retireAtFinalObservation) SimulateGamingRoundTrip();
+                    if (!canCommit()) return false;
+                    Interlocked.Increment(ref stops);
+                    return true;
+                }, ct, ct);
+
+        (await rig.Coordinator.AcquireAsync("media:image", default)).Dispose();
+        int delayIndex = 0;
+        if (explicitStart)
+        {
+            await rig.WaitForDelayAsync(delayIndex++);
+            using var lease = await rig.Coordinator.AcquireAsync(MediaIdleReleaseService.ExplicitMediaStartWriter, default);
+            rig.Coordinator.MarkExplicitMediaStartCompleted(lease, () => true, default);
+        }
+
+        try
+        {
+            (await rig.WaitForDelayAsync(delayIndex)).SetResult();
+            await idleProbeStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            if (!retireAtFinalObservation) SimulateGamingRoundTrip();
+            finishIdleProbe.SetResult();
+            await rig.Service.WhenIdleForTests();
+
+            Assert.Equal(0, stops);
+            var status = rig.Service.Snapshot();
+            Assert.Equal("skipped", status.State);
+            Assert.True(status.CachedModelsReleased);
+            Assert.False(status.AssistantUnloaded);
+        }
+        finally
+        {
+            finishIdleProbe.TrySetResult();
+            rig.Service.CancelPending();
+        }
+    }
+
+    [Fact]
+    public async Task A_gaming_epoch_retired_inside_cache_peer_observation_cannot_confirm_that_acknowledgement()
+    {
+        bool retired = false;
+        var rig = new Rig(captureEpoch: () => () => retired);
+        rig.FreeResult = () => MediaIdleReleaseService.ConfirmCacheRequest(
+            true, () => !rig.Gaming && rig.FreeScope?.Invoke() != false,
+            () =>
+            {
+                rig.Gaming = true;
+                retired = true;
+                rig.Gaming = false;
+                return true;
+            },
+            default, default);
+
+        (await rig.Coordinator.AcquireAsync("media:image", default)).Dispose();
+        (await rig.WaitForDelayAsync(0)).SetResult();
+        await rig.Service.WhenIdleForTests();
+
+        Assert.Equal(0, rig.AssistantCalls);
+        var status = rig.Service.Snapshot();
+        Assert.Equal("skipped", status.State);
+        Assert.False(status.CachedModelsReleased);
         Assert.Null(status.AssistantUnloaded);
     }
 
