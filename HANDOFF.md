@@ -1,3 +1,8 @@
+## 2026-12-14 - Open scoped recovery for a blocked selective coding apply
+
+- BIC-09: when the same-project lease finds an exact unresolved previous journal, Selective Apply now returns its structured private locator to the existing current-chat recovery review. Status text omits the recovery path. Unapproved input and live lease contention do not acquire a journal locator. No restore/delete or new file change is attempted.
+- Actual service and transaction with synthetic text, temporary filesystem and journal: 34 passed versus 33 before the change. The old code kept the same bytes but discarded the recovery handoff. No worktree change, real user file, native dialog, TestHost or Windows was exercised.
+
 ## 2026-12-14 - Recover Create setup status after a request-local timeout
 
 - BIC-13: a timed-out status request no longer ends the current workspace polling lifetime. Create removes unconfirmed Ready, progress and controls, retains sticky job messages, and retries the read after the existing five-second delay. Reopening begins in Checking. This never repeats setup or downloads; a current observation restores its controls.

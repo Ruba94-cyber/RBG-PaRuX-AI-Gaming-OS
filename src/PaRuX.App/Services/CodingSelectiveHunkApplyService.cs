@@ -216,6 +216,12 @@ namespace PaRuX.Services
                         restored ? null : tx.RecoveryPath);
                 }
             }
+            catch (ShadowApplyTransaction.PendingJournalException pending)
+            {
+                return new(false,
+                    "An earlier apply has an unresolved recovery journal. No new file changes were attempted.",
+                    pending.RecoveryDirectory);
+            }
             catch (OperationCanceledException)
             { return Refuse("Selective apply was cancelled; no new operation was authorized."); }
             catch (Exception ex) when (ex is IOException or InvalidOperationException

@@ -21,6 +21,14 @@ namespace PaRuX.Services
     {
         internal sealed record Mutation(string Kind, string RelativePath, string? OldPath = null);
 
+        internal sealed class PendingJournalException(string recoveryDirectory)
+            : InvalidOperationException("An earlier non-Git apply has an unresolved recovery journal. No new file changes were attempted.")
+        {
+            // Structured locator issued under the existing project lease. It is
+            // not permission to restore or keep files.
+            internal string RecoveryDirectory { get; } = recoveryDirectory;
+        }
+
         // Action states what PaRuX does to the path ("Write" or "Remove"). The recovery inspector checks that the
         // recorded version digest agrees with it, so a written entry cannot quietly lose its digest.
         private sealed record Snapshot(string RelativePath, string? BeforeSha256,
@@ -116,15 +124,7 @@ namespace PaRuX.Services
                     ? findUnresolvedJournal(target)
                     : FindUnresolvedJournal(target);
                 if (pendingDirectory != null)
-                {
-                    ShadowApplyRecoveryInspector.RecoveryAssessment finding =
-                        ShadowApplyRecoveryInspector.Inspect(pendingDirectory, target);
-                    throw new InvalidOperationException(
-                        "An earlier non-Git apply is unresolved ("
-                        + finding.Status + "). " + finding.Message
-                        + " Recovery folder: " + pendingDirectory
-                        + ". No new file changes were attempted.");
-                }
+                    throw new PendingJournalException(pendingDirectory);
                 transaction = new ShadowApplyTransaction(target, source, recovery, lease);
             }
             catch

@@ -195,11 +195,12 @@ public sealed class ShadowApplyTransactionTests : IDisposable
             Assert.False(first.TryRollback());
         }
         Assert.True(File.Exists(Path.Combine(pending, "PENDING.json")));
-        Assert.Throws<InvalidOperationException>(() =>
+        var refusal = Assert.ThrowsAny<InvalidOperationException>(() =>
             ShadowApplyTransaction.Begin(Original, Source, new[]
             {
                 new ShadowApplyTransaction.Mutation("Modified", "code.txt")
             }));
+        Assert.Contains("unresolved", refusal.Message);
         Assert.Equal("outside edit", File.ReadAllText(Path.Combine(Original, "code.txt")));
         Directory.Delete(pending, recursive: true); // Synthetic test recovery only.
     }
@@ -248,11 +249,12 @@ public sealed class ShadowApplyTransactionTests : IDisposable
             File.WriteAllText(Path.Combine(Original, "code.txt"), "outside edit");
             Assert.False(first.TryRollback());
         }
-        Assert.Throws<InvalidOperationException>(() =>
+        var refusal = Assert.ThrowsAny<InvalidOperationException>(() =>
             ShadowApplyTransaction.Begin(Original, Source, new[]
             {
                 new ShadowApplyTransaction.Mutation("Modified", "code.txt")
             }));
+        Assert.Contains("unresolved", refusal.Message);
         using (ShadowApplyTransaction.AcquireProjectLease(Original))
         {
         }

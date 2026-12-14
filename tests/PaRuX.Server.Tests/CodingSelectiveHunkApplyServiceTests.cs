@@ -100,6 +100,72 @@ public sealed class CodingSelectiveHunkApplyServiceTests : IDisposable
         Assert.Equal(preview.CandidateText, File.ReadAllText(Target));
     }
 
+    [Fact]
+    public void Prior_same_project_journal_is_forwarded_without_leaking_it_in_the_status_or_writing_files()
+    {
+        const string before = "one\nold\nmiddle\nlast\n";
+        File.WriteAllText(Target, before);
+        string previousTarget = Path.Combine(_root, "prior.txt");
+        File.WriteAllText(previousTarget, "prior before");
+        DirectoryInfo stage = Directory.CreateTempSubdirectory("parux-prior-journal-fixture");
+        string? pending = null;
+        try
+        {
+            File.WriteAllText(Path.Combine(stage.FullName, "prior.txt"), "prior planned");
+            using (var prior = ShadowApplyTransaction.Begin(_root, stage.FullName,
+                [new ShadowApplyTransaction.Mutation("Modified", "prior.txt")]))
+            {
+                pending = prior.RecoveryPath;
+                // Simulate an ordinary newer edit with synthetic local text.
+                File.WriteAllText(previousTarget, "newer editor change");
+                Assert.False(prior.TryRollback());
+            }
+            string journal = Path.Combine(pending!, "PENDING.json");
+            byte[] previousJournal = File.ReadAllBytes(journal);
+            var projectJournals = ShadowApplyRecoveryService.ListPendingJournals(_root);
+            Assert.Equal(pending, Assert.Single(projectJournals).RecoveryDirectory);
+
+            var reviewed = Approve(before);
+            var unapproved = CodingSelectiveHunkApplyService.Apply(_root, "code.txt", Diff, reviewed.Decisions,
+                reviewed.Preview.PreimageSha256, reviewed.Preview.CandidateSha256!, explicitOneShotApproval: false);
+            Assert.False(unapproved.Applied);
+            Assert.Null(unapproved.UnresolvedRecoveryPath);
+            var result = CodingSelectiveHunkApplyService.Apply(_root, "code.txt", Diff, reviewed.Decisions,
+                reviewed.Preview.PreimageSha256, reviewed.Preview.CandidateSha256!, explicitOneShotApproval: true);
+
+            Assert.False(result.Applied);
+            Assert.Equal(pending, result.UnresolvedRecoveryPath);
+            Assert.DoesNotContain(pending!, result.Explanation);
+            Assert.Equal(previousJournal, File.ReadAllBytes(journal));
+            Assert.Equal(before, File.ReadAllText(Target));
+            Assert.Equal("newer editor change", File.ReadAllText(previousTarget));
+            Assert.Single(ShadowApplyRecoveryService.ListPendingJournals(_root));
+            Assert.Empty(ShadowApplyRecoveryService.ListPendingJournals(stage.FullName));
+            using var lease = ShadowApplyTransaction.AcquireProjectLease(_root);
+        }
+        finally
+        {
+            if (pending != null && Directory.Exists(pending)) Directory.Delete(pending, recursive: true);
+            stage.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void A_live_locked_project_does_not_claim_to_have_an_unresolved_journal()
+    {
+        const string before = "one\nold\nmiddle\nlast\n";
+        File.WriteAllText(Target, before);
+        var reviewed = Approve(before);
+        using var lease = ShadowApplyTransaction.AcquireProjectLease(_root);
+        var result = CodingSelectiveHunkApplyService.Apply(_root, "code.txt", Diff, reviewed.Decisions,
+            reviewed.Preview.PreimageSha256, reviewed.Preview.CandidateSha256!, explicitOneShotApproval: true);
+
+        Assert.False(result.Applied);
+        Assert.Null(result.UnresolvedRecoveryPath);
+        Assert.Equal(before, File.ReadAllText(Target));
+        Assert.Empty(ShadowApplyRecoveryService.ListPendingJournals(_root));
+    }
+
     [Theory]
     [InlineData("one\r\nold\r\nmiddle\nlast\r\n")]
     [InlineData("one\nold\nmiddle\r\nlast\n")]
