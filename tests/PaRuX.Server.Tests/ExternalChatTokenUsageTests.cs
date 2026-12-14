@@ -30,6 +30,18 @@ public sealed class ExternalChatTokenUsageTests
     }
 
     [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void An_explicit_zero_completion_count_only_attests_an_empty_relay(bool relayedText, bool relayedReasoning)
+    {
+        const string wire = """{"choices":[],"usage":{"prompt_tokens":8,"completion_tokens":0,"total_tokens":8}}""";
+        var exact = ExternalChatTokenUsage.ReadFinalReport(wire, relayedReasoning, relayedOutput: relayedText);
+        if (relayedText || relayedReasoning) Assert.Null(exact);
+        else Assert.Equal(0, Assert.IsType<ExternalChatTokenUsage>(exact).Completion);
+    }
+
+    [Theory]
     [InlineData("{}")]
     [InlineData("null")]
     [InlineData("[]")]
@@ -434,6 +446,30 @@ public sealed class ExternalChatTokenUsageTests
     }
 
     [Theory]
+    [InlineData(""" "text":"separate output" """, false)]
+    [InlineData(""" "text":false """, false)]
+    [InlineData(""" "text":" " """, false)]
+    [InlineData(""" "Text":null """, false)]
+    [InlineData(""" "message":{"role":"assistant","content":"not relayed"} """, false)]
+    [InlineData(""" "message":{"tool_calls":[]} """, false)]
+    [InlineData(""" "message":[] """, false)]
+    [InlineData(""" "Message":{} """, false)]
+    [InlineData(""" "text":null """, true)]
+    [InlineData(""" "text":"" """, true)]
+    [InlineData(""" "message":null """, true)]
+    [InlineData(""" "message":{} """, true)]
+    [InlineData(""" "extension":{"text":"diagnostic metadata"} """, true)]
+    public void Alternate_choice_output_can_never_certify_the_relayed_delta_token_count(string field, bool expected)
+    {
+        var seen = new ExternalChatUsageIdentity();
+        string choice = $$"""{"choices":[{"index":0,"delta":{"content":"visible"},{{field}}}]}""";
+        seen.Observe(JsonNode.Parse(choice)!.AsObject(), false);
+        seen.Observe(JsonNode.Parse("""{"choices":[{"index":0,"finish_reason":"stop"}]}""")!.AsObject(), false);
+        seen.Observe(JsonNode.Parse(Report("{}"))!.AsObject(), true);
+        Assert.Equal(expected, seen.CanPublish);
+    }
+
+    [Theory]
     [InlineData("""{"choices":[{"index":0,"delta":{}}],"usage":{"total_tokens":999}}""", false, false)]
     [InlineData("""{"choices":[{"index":0,"finish_reason":"stop"}],"usage":{}}""", false, false)]
     [InlineData("""{"usage":{"prompt_tokens":15,"completion_tokens":9,"total_tokens":24}}""", false, false)]
@@ -543,7 +579,7 @@ public sealed class ExternalChatTokenUsageTests
         Assert.Contains("bool isUsageReport = ExternalChatUsageIdentity.IsTerminalUsageFrame(chunk);", provider, StringComparison.Ordinal);
         Assert.Contains("streamAccountingConsistent &= !dispatch.HasPendingMessage && usageIdentity.CanPublish", provider, StringComparison.Ordinal);
         Assert.Contains("streamAccountingConsistent &= usageIdentity.CanPublish", provider, StringComparison.Ordinal);
-        Assert.Contains("usageSeen ? null : ExternalChatTokenUsage.ReadFinalReport(data, relayedReasoning)", provider, StringComparison.Ordinal);
+        Assert.Contains("usageSeen ? null : ExternalChatTokenUsage.ReadFinalReport(data, relayedReasoning, relayedOutput: total > 0)", provider, StringComparison.Ordinal);
         Assert.Contains("ExternalUsage = streamAccountingConsistent ? usage : null", provider, StringComparison.Ordinal);
         Assert.Contains("string? content = StringOf(delta?[\"content\"]);", provider, StringComparison.Ordinal);
         Assert.Contains("StringOf(delta?[\"reasoning_content\"]) ?? StringOf(delta?[\"reasoning\"])", provider, StringComparison.Ordinal);

@@ -1,3 +1,8 @@
+## 2026-12-14 - Withhold exact external token counts for hidden choice output
+
+- External Chat keeps the actual streamed text and reasoning, but reports no exact aggregate counts if a choice carries substantive, malformed or ambiguous legacy content the bridge does not deliver. An explicit zero completion count remains eligible for an empty reply, not one with relayed text or reasoning. No new provider behavior, networking or routing.
+- Compiled actual token and frame policies and the extracted receive loop with in-memory stream fixtures: 187 passed versus 171 before the change, including ten receive-loop scenarios. Live provider, inference, Windows and TestHost remain NOT RUN.
+
 ## 2026-12-14 - Reconcile a Corporate role change after a lost reply
 
 - If a local owner role save was attempted but no exact reply was confirmed, Corporate Settings can still report what is currently recorded for that exact active pairing. It requires the existing matching refresh inventories and distinguishes the unconfirmed reply from the recorded state. No retry, attribution, grant-policy changes or assurance for missing, expired or replaced pairings.

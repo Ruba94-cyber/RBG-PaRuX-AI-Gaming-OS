@@ -756,7 +756,7 @@ public sealed class OpenAiCompatibleProviderService
                 {
                     // A usage-only terminal frame is advisory until normal completion.
                     // Ambiguous repeated or malformed reports must not become exact counts.
-                    usage = usageSeen ? null : ExternalChatTokenUsage.ReadFinalReport(data, relayedReasoning);
+                    usage = usageSeen ? null : ExternalChatTokenUsage.ReadFinalReport(data, relayedReasoning, relayedOutput: total > 0);
                     usageSeen = true;
                 }
 

@@ -6,7 +6,7 @@ namespace PaRuX.Server;
 /// <summary>Exact provider counters from one external terminal report, never derived from timings.</summary>
 internal sealed record ExternalChatTokenUsage(int Prompt, int Completion, int? CachedPrompt = null)
 {
-    internal static ExternalChatTokenUsage? ReadFinalReport(string data, bool relayedReasoning = false)
+    internal static ExternalChatTokenUsage? ReadFinalReport(string data, bool relayedReasoning = false, bool relayedOutput = false)
     {
         if (data.Length > 4096) return null;
         try
@@ -20,6 +20,8 @@ internal sealed record ExternalChatTokenUsage(int Prompt, int Completion, int? C
                 || HasCaseAlias(usage, "prompt_tokens", "completion_tokens", "total_tokens")
                 || !Count(usage, "prompt_tokens", out int prompt) || prompt == 0
                 || !Count(usage, "completion_tokens", out int completion)
+                // Zero is legitimate for an empty reply, not when the bridge already relayed output.
+                || (completion == 0 && (relayedOutput || relayedReasoning))
                 || !Count(usage, "total_tokens", out int total)
                 || (long)prompt + completion != total) return null;
 
@@ -101,7 +103,7 @@ internal sealed class ExternalChatUsageIdentity
 {
     private const int MaximumIdCharacters = 256;
     private static readonly string[] FrameEvidenceFields = ["usage", "choices", "id", "model"];
-    private static readonly string[] ChoiceEvidenceFields = ["index", "finish_reason", "delta"];
+    private static readonly string[] ChoiceEvidenceFields = ["index", "finish_reason", "delta", "text", "message"];
     private static readonly string[] DeltaOutputFields =
         ["role", "content", "reasoning_content", "reasoning", "thinking", "tool_calls", "function_call", "refusal", "audio"];
     private string? _replyId;
@@ -149,6 +151,10 @@ internal sealed class ExternalChatUsageIdentity
                 if (choices is JsonArray { Count: 0 }) return; // Compatible heartbeat.
                 if (choices is not JsonArray { Count: 1 } only || only[0] is not JsonObject visible
                     || visible.Any(property => ExternalChatTokenUsage.IsCaseAlias(property.Key, ChoiceEvidenceFields))
+                    // Legacy completion text and a buffered assistant message are not
+                    // streamed deltas. Their tokens cannot certify only the relayed reply.
+                    || !IsEmptyText(visible["text"])
+                    || visible["message"] is not (null or JsonObject { Count: 0 })
                     || HasUnrenderedOutput(visible["delta"])
                     || (visible.TryGetPropertyValue("index", out JsonNode? index)
                         && (index is not JsonValue literal || !literal.TryGetValue<int>(out int number) || number != 0)))
@@ -249,16 +255,16 @@ internal sealed class ExternalChatUsageIdentity
             || fields["audio"] is not null
             || !IsEmptyText(fields["refusal"])
             || !IsEmptyText(fields["thinking"]);
-
-        static bool TryReadOptionalText(JsonNode? value, out string? text)
-        {
-            text = null;
-            return value is null || value is JsonValue literal && literal.TryGetValue(out text);
-        }
-
-        static bool IsEmptyText(JsonNode? value) =>
-            TryReadOptionalText(value, out string? text) && string.IsNullOrEmpty(text);
     }
+
+    private static bool TryReadOptionalText(JsonNode? value, out string? text)
+    {
+        text = null;
+        return value is null || value is JsonValue literal && literal.TryGetValue(out text);
+    }
+
+    private static bool IsEmptyText(JsonNode? value) =>
+        TryReadOptionalText(value, out string? text) && string.IsNullOrEmpty(text);
 
     internal bool CanPublish => _sawUsageReport && !_ambiguous && (_replyId is null && _usageId is null
         || (!_replyFrameWithoutId && _replyId is not null && _replyId == _usageId));
