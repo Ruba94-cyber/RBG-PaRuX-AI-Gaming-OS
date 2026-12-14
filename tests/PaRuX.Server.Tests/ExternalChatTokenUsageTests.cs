@@ -132,6 +132,15 @@ public sealed class ExternalChatTokenUsageTests
 
     [Theory]
     [InlineData("""{"delta":{"content":"visible"}}""", true)]
+    [InlineData("""{"delta":{"role":"assistant","content":"visible"}}""", true)]
+    [InlineData("""{"delta":{"role":null,"content":"visible"}}""", true)]
+    [InlineData("""{"delta":{"role":"tool","content":"visible"}}""", false)]
+    [InlineData("""{"delta":{"role":"user","content":"visible"}}""", false)]
+    [InlineData("""{"delta":{"role":false,"content":"visible"}}""", false)]
+    [InlineData("""{"delta":{"role":"","content":"visible"}}""", false)]
+    [InlineData("""{"delta":{"role":"Assistant","content":"visible"}}""", false)]
+    [InlineData("""{"delta":{"Role":"tool","content":"visible"}}""", false)]
+    [InlineData("""{"delta":{"role":"assistant","Role":"tool","content":"visible"}}""", false)]
     [InlineData("""{"delta":{"reasoning_content":"rendered reason","content":"visible","tool_calls":[],"function_call":null,"refusal":"","audio":null}}""", true)]
     [InlineData("""{"delta":{"content":"","reasoning_content":null,"reasoning":"relayed","thinking":"","refusal":null}}""", true)]
     [InlineData("""{"delta":{"content":null,"reasoning_content":"relayed","reasoning":"","thinking":null}}""", true)]
@@ -176,6 +185,44 @@ public sealed class ExternalChatTokenUsageTests
             string message = Assert.IsType<string>(dispatch.AcceptTerminatedLine(string.Empty));
             identity.Observe(Assert.IsType<JsonObject>(JsonNode.Parse(message)), usageReport);
         }
+    }
+
+    [Theory]
+    [InlineData("stop", """ "role":"assistant", """, true)]
+    [InlineData("length", "", true)]
+    [InlineData("content_filter", """ "role":"assistant", """, false)]
+    [InlineData("stop", """ "role":"tool", """, false)]
+    public async Task Accounting_gate_keeps_the_same_visible_reply_with_or_without_exact_usage(
+        string finish, string roleField, bool exact)
+    {
+        var dispatch = new ExternalChatSseDispatch();
+        var identity = new ExternalChatUsageIdentity();
+        string delta = """{"choices":[{"index":0,"delta":{""" + roleField
+            + """ "content":"Visible answer","reasoning_content":"Visible note"}}]} """;
+        string terminal = """{"choices":[{"index":0,"finish_reason":""" +
+            System.Text.Json.JsonSerializer.Serialize(finish) + "}]}";
+        string report = Report("""{"cached_tokens":7}""");
+        foreach (string input in new[] { delta, terminal, report })
+        {
+            Assert.Null(dispatch.AcceptTerminatedLine("data: " + input));
+            string message = Assert.IsType<string>(dispatch.AcceptTerminatedLine(string.Empty));
+            var frame = Assert.IsType<JsonObject>(JsonNode.Parse(message));
+            identity.Observe(frame, ExternalChatUsageIdentity.IsTerminalUsageFrame(frame));
+        }
+
+        // Mirrors the bridge's account-or-omit decision, over an inert in-memory SSE.
+        // The source wiring check below confirms that withholding usage does not gate these deltas.
+        var usage = ExternalChatTokenUsage.ReadFinalReport(report, relayedReasoning: true);
+        Assert.NotNull(usage);
+        const string visible = """{"choices":[{"delta":{"content":"Visible answer","reasoning_content":"Visible note"}}]}""";
+        using var wire = new StringReader("data: " + visible + "\n\n" +
+            (identity.CanPublish ? usage.ToUsageFrame() : string.Empty) + "data: [DONE]\n\n");
+        var chat = new ChatReplyStreamReader(wire);
+        Assert.Equal(visible, await chat.ReadPayloadAsync(CancellationToken.None));
+        while (await chat.ReadPayloadAsync(CancellationToken.None) is not null) { }
+        Assert.Equal(exact ? 24 : (int?)null, chat.CompletedUsage?.PromptTokens);
+        Assert.Equal(exact ? 3 : (int?)null, chat.CompletedUsage?.CompletionTokens);
+        Assert.Equal(exact ? 7 : (int?)null, chat.CompletedUsage?.CachedPromptTokens);
     }
 
     [Fact]
@@ -390,6 +437,11 @@ public sealed class ExternalChatTokenUsageTests
     [InlineData("""{"choices":[{"index":0,"finish_reason":null}]}""", false)]
     [InlineData("""{"choices":[{"index":0,"finish_reason":" "}]}""", false)]
     [InlineData("""{"choices":[{"index":0,"Finish_Reason":"stop"}]}""", false)]
+    [InlineData("""{"choices":[{"index":0,"finish_reason":"content_filter"}]}""", false)]
+    [InlineData("""{"choices":[{"index":0,"finish_reason":"cancelled"}]}""", false)]
+    [InlineData("""{"choices":[{"index":0,"finish_reason":"error"}]}""", false)]
+    [InlineData("""{"choices":[{"index":0,"finish_reason":"unknown"}]}""", false)]
+    [InlineData("""{"choices":[{"index":0,"finish_reason":"STOP"}]}""", false)]
     public void Usage_requires_an_unambiguous_finish_before_the_report(string finish, bool allows)
     {
         foreach (bool early in new[] { false, true })

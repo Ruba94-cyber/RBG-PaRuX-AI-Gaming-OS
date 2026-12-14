@@ -94,7 +94,7 @@ internal sealed class ExternalChatUsageIdentity
     private static readonly string[] FrameEvidenceFields = ["usage", "choices", "id", "model"];
     private static readonly string[] ChoiceEvidenceFields = ["index", "finish_reason", "delta"];
     private static readonly string[] DeltaOutputFields =
-        ["content", "reasoning_content", "reasoning", "thinking", "tool_calls", "function_call", "refusal", "audio"];
+        ["role", "content", "reasoning_content", "reasoning", "thinking", "tool_calls", "function_call", "refusal", "audio"];
     private string? _replyId;
     private string? _usageId;
     private string? _observedModel;
@@ -157,11 +157,12 @@ internal sealed class ExternalChatUsageIdentity
                 }
                 if (visible["finish_reason"] is { } reportedFinish)
                 {
+                    // A filtered, interrupted or unknown ending can include
+                    // output not relayed by this adapter. This is only an
+                    // accounting fence, not a decision about displayed text.
                     if (reportedFinish is not JsonValue finish
                         || !finish.TryGetValue<string>(out string? reason)
-                        || reason is not { Length: > 0 and <= 80 }
-                        || string.IsNullOrWhiteSpace(reason)
-                        || reason is "tool_calls" or "function_call")
+                        || reason is not ("stop" or "length"))
                     {
                         _ambiguous = true;
                         return;
@@ -224,6 +225,8 @@ internal sealed class ExternalChatUsageIdentity
         if (delta is null) return false;
         if (delta is not JsonObject fields) return true;
         if (fields.Any(property => ExternalChatTokenUsage.IsCaseAlias(property.Key, DeltaOutputFields))
+            || !TryReadOptionalText(fields["role"], out string? role)
+            || role is not (null or "assistant")
             || !TryReadOptionalText(fields["content"], out _)
             || !TryReadOptionalText(fields["reasoning_content"], out string? primaryReasoning)
             || !TryReadOptionalText(fields["reasoning"], out string? alternateReasoning))

@@ -1,3 +1,8 @@
+## 2026-12-14 - Withhold exact counts on unverified external Chat endings
+
+- BIC-11: exact external Chat usage requires a recognized stop or length ending and a canonical assistant role when the provider supplies one. Filtered, interrupted, unknown or ambiguous endings or nonassistant delta roles cannot certify aggregates for the visible reply. Text, reasoning and completion UX are unchanged.
+- Actual compiled SSE identity, token parser and downstream reader with local in-memory frames: 144 passed versus 130 of 144 on the baseline. No HTTP, real provider, vendor runtime or native Windows run.
+
 ## 2026-12-14 - Locate nested C# local declarations in Saved Symbols
 
 - BIC-10: append physical declaration lines for uniquely scoped nested local functions. Ambiguous owners, duplicate ancestors, anonymous scopes and bounded scan overflow cannot invent a location. Existing displayed declarations and user links stay stable.
