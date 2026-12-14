@@ -62,6 +62,9 @@ internal static class CorporateAuditMiddleware
         ["POST /api/v1/models/roles/{role}/reset"] = "model.role_binding.reset.request",
         ["POST /api/v1/models/roles/{role}/adapter"] = "model.role_binding.adapter_set.request",
         ["DELETE /api/v1/models/roles/{role}/adapter"] = "model.role_binding.adapter_clear.request",
+        // A utility-policy request changes comparison policy only; never audit its scope or measured data.
+        ["PUT /api/v1/models/candidate-utility/policy/configure"] = "model.utility_policy.configure.request",
+        ["DELETE /api/v1/models/candidate-utility/policy"] = "model.utility_policy.clear.request",
         // Recommendation controls record only the HTTP result, not a loaded model or comparison proof.
         ["POST /api/v1/models/candidate-recommendation/promote"] = "model.recommendation.promote.request",
         ["POST /api/v1/models/candidate-recommendation/rollback"] = "model.recommendation.rollback.request",

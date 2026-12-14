@@ -457,6 +457,38 @@ public sealed class CorporateAuditMiddlewareTests
     }
 
     [Theory]
+    [InlineData("PUT", "/api/v1/models/candidate-utility/policy/configure", "configure", 200, "success http=200")]
+    [InlineData("PUT", "/api/v1/models/candidate-utility/policy/configure", "configure", 409, "rejected http=409")]
+    [InlineData("DELETE", "/api/v1/models/candidate-utility/policy", "clear", 200, "success http=200")]
+    [InlineData("DELETE", "/api/v1/models/candidate-utility/policy", "clear", 403, "denied http=403")]
+    public async Task Candidate_utility_policy_controls_record_only_the_http_outcome(
+        string method, string route, string action, int status, string outcome)
+    {
+        var ctx = Context(method, route);
+        ctx.Request.RouteValues["id"] = "synthetic-private-file";
+        var entries = new List<(string Action, string Actor, string Detail)>();
+        await CorporateAuditMiddleware.InvokeAsync(ctx, c =>
+        {
+            c.Response.StatusCode = status;
+            return c.Response.WriteAsync("private policy fingerprint and measurements");
+        }, (a, s, d) => entries.Add((a, s, d)));
+
+        var entry = Assert.Single(entries);
+        Assert.Equal(("http.model.utility_policy." + action + ".request", "desktop", outcome), entry);
+        Assert.Equal(AuditHistoryCategory.Models, AuditHistoryCategoryClassifier.Classify(entry.Action));
+        Assert.Equal(0, ctx.Request.Body.Position);
+    }
+
+    [Theory]
+    [InlineData("GET", "/api/v1/models/candidate-utility/policy")]
+    [InlineData("GET", "/api/v1/models/candidate-utility/policy/context")]
+    [InlineData("PUT", "/api/v1/models/candidate-utility/policy")]
+    [InlineData("POST", "/api/v1/models/candidate-utility/compare")]
+    [InlineData("POST", "/api/v1/models/candidate-utility/verified-speed")]
+    public void Candidate_utility_reads_and_the_retired_nonmutating_write_are_not_audited(string method, string route) =>
+        Assert.Null(CorporateAuditMiddleware.ActionFor(method, route));
+
+    [Theory]
     [InlineData("GET", "/api/v1/models/roles")]
     [InlineData("POST", "/api/v1/models/roles/auto-assign")]
     [InlineData("DELETE", "/api/v1/models/roles/{role}")]

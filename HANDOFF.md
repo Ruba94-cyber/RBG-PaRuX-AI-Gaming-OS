@@ -1,3 +1,8 @@
+## 2026-12-14 - Record Candidate Utility policy outcomes without private data
+
+- Corporate audit recognizes the existing configure and clear controls as fixed Models requests and records only their HTTP outcomes. The route sets, ownership and permissions are unchanged. No request or response body, policy fingerprint or measurements are stored.
+- Compiled middleware and classifier: nine passed versus five of nine on the exact source baseline. No real policy change or native validation. Separately, official expanded Linux VSTest at exact `010e4d7`: 552 passed, zero failed, zero skipped, confirming the repaired provider fixture ordering and recent regression lanes.
+
 ## 2026-12-14 - Navigate directly to JavaScript instance declarations
 
 - BIC-10: Saved Symbols adds exact class-qualified instance definitions after earlier declarations and aliases. Static and instance methods resolve independently. Inherited methods, callable fields, dynamic keys and ambiguous owners are not guessed. Incremental JavaScript repair keeps existing symbol identities, unrelated languages and manual links.
