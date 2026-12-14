@@ -1,3 +1,8 @@
+## 2026-12-14 - Bound Discover cards without narrowing the catalogue
+
+- BIC-16: Discover starts with six unpinned cards per task and keeps installed entries and observed active/paused transfers in their original order. Local bilingual reveal controls keep all results available, are scoped to the current render and do not change discovery, ranking or selection authority.
+- Exact extracted rendering with recording controls and real window policy: 12 passed; six of nine comparable cases passed on the baseline. Initial controls fell from 721 to 14 in that synthetic fixture, not a latency or hardware measurement. Native WinUI layout and performance remain NOT RUN.
+
 ## 2026-12-14 - Add exact orthographic views to Chat GLB review
 
 - BIC-13: the contextual GLB viewer offers free orbit and exact top, front and side projections. Original/copy comparison shares the projection and scale while keeping its alignment modes. Switching views does not edit geometry, save a file or change export permissions.

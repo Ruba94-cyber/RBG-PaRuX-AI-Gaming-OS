@@ -9,6 +9,7 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using PaRuX.Contracts;
 using PaRuX.Intelligence;
 using PaRuX.Models;
@@ -55,6 +56,7 @@ namespace PaRuX.Views
         private readonly Dictionary<string, RecommendedModel> _discoverTextSource = new Dictionary<string, RecommendedModel>(StringComparer.Ordinal);
         private readonly Dictionary<string, RecommendedCheckpoint> _discoverMediaSource = new Dictionary<string, RecommendedCheckpoint>(StringComparer.Ordinal);
         private DiscoverTask? _discoverFilter;
+        private readonly DiscoveredBrowseReveal<DiscoverTask> _discoverReveal = new();
         private bool _discoverInternetOn;
         private bool _discoverInternetKnown;
         private DispatcherTimer? _discoverPoll;
@@ -352,23 +354,26 @@ namespace PaRuX.Views
 
         // ---- Rendering --------------------------------------------------------------------------------------------------
 
-        private void RenderDiscover()
+        private void RenderDiscover(DiscoverTask? restoreRevealFocus = null, bool preferMore = true)
         {
             InvalidateDiscoverSpeed();
             bool it = StartItalian;
             _discoverHardware.Text = _hardwareSummary.Text;
             _discoverEntries = BuildDiscoverEntries();
             IReadOnlyList<DiscoverEntry> shown = ModelDiscoverPolicy.Search(_discoverEntries, _discoverSearch.Text);
+            IReadOnlyList<DiscoverGroup> allGroups = ModelDiscoverPolicy.Group(shown);
+            object render = _discoverReveal.Begin(_discoverSearch.Text);
+            object visit = _discoverOnlineVisit;
 
             RenderDiscoverOnlineNote();
             RenderDiscoverHero();
+            RenderDiscoverFilters(allGroups);
             RenderDiscoverTiers();
-            RenderDiscoverFilters(ModelDiscoverPolicy.Group(shown));
 
             _discoverGroups.Children.Clear();
             _discoverCards.Clear();
-            IReadOnlyList<DiscoverGroup> groups = ModelDiscoverPolicy.Group(shown, _discoverFilter);
-            if (groups.Count == 0)
+            IEnumerable<DiscoverGroup> groups = allGroups.Where(g => _discoverFilter is null || g.Task == _discoverFilter);
+            if (allGroups.Count == 0)
             {
                 _discoverStatus.Text = _startRecommended.Count == 0 && _discoverEntries.Count == 0
                     ? T("The catalogue is still loading. If this stays empty, open Chat models and tap Refresh.",
@@ -377,6 +382,7 @@ namespace PaRuX.Views
                 return;
             }
             _discoverStatus.Text = string.Empty;
+            Button? restoreFocus = null;
             foreach (DiscoverGroup group in groups)
             {
                 var section = new StackPanel { Spacing = 8 };
@@ -390,14 +396,49 @@ namespace PaRuX.Views
                 string hint = ModelDiscoverPolicy.TaskHint(group.Task, it);
                 if (hint.Length > 0)
                     section.Children.Add(new TextBlock { Text = hint, TextWrapping = TextWrapping.Wrap, FontSize = 12, Opacity = 0.8 });
-                foreach (DiscoverEntry entry in group.Entries)
+                DiscoveredWindowResult<DiscoverEntry> window = _discoverReveal.Window(group.Task, group.Entries,
+                    entry => entry.Installed || (DiscoverMediaTransfer(entry)?.Job is { } transfer
+                        && (ModelDownloadStatusPolicy.IsActive(transfer.Status) || transfer.Status == "paused")));
+                foreach (DiscoverEntry entry in window.Visible)
                 {
                     DiscoverCardView card = BuildDiscoverCard(entry);
                     _discoverCards[entry.Id] = card;
                     section.Children.Add(card.Root);
                 }
+                if (window.CanShowMore || window.CanShowFewer)
+                {
+                    var reveal = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+                    Button? more = window.CanShowMore ? AddRevealButton(more: true) : null;
+                    Button? fewer = window.CanShowFewer ? AddRevealButton(more: false) : null;
+                    section.Children.Add(reveal);
+                    if (restoreRevealFocus == group.Task)
+                        restoreFocus = preferMore ? more ?? fewer : fewer ?? more;
+
+                    Button AddRevealButton(bool more)
+                    {
+                        string label = more
+                            ? T($"Show {window.NextRevealCount} more", $"Mostra altri {window.NextRevealCount}")
+                            : T("Show fewer", "Mostra meno");
+                        var button = new Button { Content = label, MinHeight = 44 };
+                        AutomationProperties.SetAutomationId(button,
+                            (more ? "ModelHub_Discover_ShowMore_" : "ModelHub_Discover_ShowFewer_") + group.Task);
+                        AutomationProperties.SetName(button, label + " · " + ModelDiscoverPolicy.TaskTitle(group.Task, it));
+                        button.Click += (_, _) =>
+                        {
+                            if (!OwnsDiscoverOnlineView() || !ReferenceEquals(visit, _discoverOnlineVisit)
+                                || !_discoverReveal.TryChange(render, group.Task, window, more)) return;
+                            bool keepFocus = XamlRoot is { } root
+                                && ReferenceEquals(FocusManager.GetFocusedElement(root), button);
+                            RenderDiscover(keepFocus ? group.Task : null, preferMore: more);
+                        };
+                        reveal.Children.Add(button);
+                        return button;
+                    }
+                }
                 _discoverGroups.Children.Add(section);
             }
+            if (restoreFocus is not null && _discoverReveal.IsCurrent(render) && OwnsDiscoverOnlineView())
+                restoreFocus.Focus(FocusState.Programmatic);
         }
 
         private void RenderDiscoverOnlineNote()

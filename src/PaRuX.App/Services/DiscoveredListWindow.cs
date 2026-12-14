@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 
 namespace PaRuX.Services;
 
@@ -26,13 +25,14 @@ public static class DiscoveredListWindow
     {
         int cap = Math.Max(0, limit);
         int shown = 0;
+        int unpinnedTotal = 0;
         var visible = new List<T>();
         foreach (T item in items)
         {
             if (isPinned(item)) { visible.Add(item); continue; }
+            unpinnedTotal++;
             if (shown < cap) { visible.Add(item); shown++; }
         }
-        int unpinnedTotal = items.Count(i => !isPinned(i));
         int hidden = unpinnedTotal - shown;
         return new DiscoveredWindowResult<T>(visible, hidden, items.Count, cap, hidden > 0,
             cap > DefaultLimit && unpinnedTotal > DefaultLimit, Math.Min(ExpandStep, hidden));
@@ -40,4 +40,35 @@ public static class DiscoveredListWindow
 
     public static int Expand(int limit) => Math.Max(DefaultLimit, limit) + ExpandStep;
     public static int Collapse(int limit) => DefaultLimit;
+}
+
+/// <summary>Local reveal limits, reset for a changed search. An old card list cannot change a new one.</summary>
+internal sealed class DiscoveredBrowseReveal<TKey> where TKey : notnull
+{
+    private readonly Dictionary<TKey, int> _limits = new();
+    private object _render = new();
+    private string _query = string.Empty;
+
+    internal object Begin(string? query)
+    {
+        string normalized = (query ?? string.Empty).Trim();
+        if (!string.Equals(_query, normalized, StringComparison.OrdinalIgnoreCase)) _limits.Clear();
+        _query = normalized;
+        return _render = new object();
+    }
+
+    internal bool IsCurrent(object render) => ReferenceEquals(_render, render);
+
+    internal DiscoveredWindowResult<T> Window<T>(TKey key, IReadOnlyList<T> items, Func<T, bool> isPinned) =>
+        DiscoveredListWindow.Compute(items, isPinned, Limit(key));
+
+    internal bool TryChange<T>(object render, TKey key, DiscoveredWindowResult<T> window, bool more)
+    {
+        if (!IsCurrent(render) || Limit(key) != window.Limit || !(more ? window.CanShowMore : window.CanShowFewer))
+            return false;
+        _limits[key] = more ? DiscoveredListWindow.Expand(window.Limit) : DiscoveredListWindow.DefaultLimit;
+        return true;
+    }
+
+    private int Limit(TKey key) => _limits.TryGetValue(key, out int limit) ? limit : DiscoveredListWindow.DefaultLimit;
 }
