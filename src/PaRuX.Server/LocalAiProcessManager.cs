@@ -2439,7 +2439,9 @@ public sealed class LocalAiProcessManager
 
     private const int LaunchHealthPollMs = 500;
 
-    public async Task<RuntimeResult> StartMediaAsync(CancellationToken ct)
+    public Task<RuntimeResult> StartMediaAsync(CancellationToken ct) => StartMediaAsync(ct, explicitOwnerStart: false);
+
+    private async Task<RuntimeResult> StartMediaAsync(CancellationToken ct, bool explicitOwnerStart)
     {
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
@@ -2488,6 +2490,8 @@ public sealed class LocalAiProcessManager
             MediaSwapTimings.Record("media-runtime-start", total.Elapsed,
                 (overlapped ? "comfy overlapped with assistant, began at +" + comfyStartedAtMs + " ms; " : "comfy after assistant; ")
                 + (launched.Success ? "ready" : "failed"));
+            if (explicitOwnerStart && launched.Success)
+                AdoptExplicitlyStartedPrewarm(ct);
             return launched;
         }
         finally { _gate.Release(); }
@@ -2560,6 +2564,8 @@ public sealed class LocalAiProcessManager
 
             RuntimeResult result = await EnsureComfyRunningAsync(state, ct, capturePrewarmIdentity: true).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
+            if (result.Success && state.ExactProcess is { } exact)
+                _prewarmedMediaAdoption.RecordUnused(exact);
             return result.Success ? result with { PrewarmStartedProcess = state.ExactProcess } : result;
         }
         catch (OperationCanceledException)
@@ -2584,9 +2590,51 @@ public sealed class LocalAiProcessManager
         try
         {
             ct.ThrowIfCancellationRequested();
-            return !GamingActive && !HasMediaAssistantProfile && TryStopExactPrewarmedMedia(expected);
+            return !GamingActive && !HasMediaAssistantProfile
+                && _prewarmedMediaAdoption.AllowsUnusedExpiry(expected) && TryStopExactPrewarmedMedia(expected);
         }
         finally { _gate.Release(); }
+    }
+
+    private readonly PrewarmedMediaAdoption _prewarmedMediaAdoption = new();
+
+    private void AdoptExplicitlyStartedPrewarm(CancellationToken ct)
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        int port = MediaPortForTests;
+        try
+        {
+            _prewarmedMediaAdoption.TryAdopt(
+                () => !ct.IsCancellationRequested && !GamingActive && port == MediaPortForTests,
+                () =>
+                {
+                    using Process? process = GetManagedProcess(LocalAiPaths.MediaPidFile, "python", "pythonw");
+                    return process is null ? null : ReadExactPrewarmIdentity(process);
+                },
+                pid => ManagedListenerOwnership.IsStrictlyOwnedBy(port, pid));
+        }
+        catch (Exception ex) when (ex is IOException or ArgumentException or UnauthorizedAccessException
+            or InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
+        {
+            // Adopt only exact evidence. An inability to observe it does not change the existing start result.
+        }
+    }
+
+    /// <summary>Called under the process gate; scoped only to unused-prewarm expiry, not generation idle release.</summary>
+    internal sealed class PrewarmedMediaAdoption
+    {
+        private ManagedProcessRecord? _unused;
+
+        internal void RecordUnused(ManagedProcessRecord exact) => _unused = exact;
+
+        internal bool AllowsUnusedExpiry(ManagedProcessRecord expected) => _unused == expected;
+
+        internal void TryAdopt(Func<bool> current, Func<ManagedProcessRecord?> capture, Func<int, bool> ownsListener)
+        {
+            if (_unused is not { } expected || !current() || capture() != expected
+                || !ownsListener(expected.ProcessId) || capture() != expected || !current()) return;
+            _unused = null;
+        }
     }
 
     internal bool HasMediaAssistantProfile =>
@@ -3601,7 +3649,7 @@ public sealed class LocalAiProcessManager
                 return await StartTextAsync(ct, modelPathOverride, profileIntent).ConfigureAwait(false);
             case "MediaStart":
                 if (GetMode() == "OFF") return new RuntimeResult(false, "Local AI is in OFF mode.");
-                return await StartMediaAsync(ct).ConfigureAwait(false);
+                return await StartMediaAsync(ct, explicitOwnerStart: true).ConfigureAwait(false);
             case "MediaStop":
                 bool mediaStopped = StopMedia();
                 bool textStopped = StopText();

@@ -1,3 +1,8 @@
+## 2026-12-14 - Preserve a verified Comfy process adopted by explicit Media Start
+
+- BIC-13 resource lifecycle: successful explicit Media Start can adopt the exact unused prewarmed process. Matching identity before and after the owned-listener check retires only that prewarm timer. Failed and ordinary starts do not adopt; later unused prewarms, normal generation-idle release and 4B retirement remain separate.
+- Exact extracted lifecycle methods with inert OS/process/listener ports: nine passed versus eight of nine on the baseline, plus eight compiled receipt/source checks. No process, Windows inference, GPU or VRAM observation was exercised.
+
 ## 2026-12-14 - Scope Corporate Vulkan backoff to the verified adapter
 
 - BIC-04: use monotonic cooldown and exact nonzero DXGI adapter identity. A failure on one confirmed adapter no longer suppresses a different confirmed adapter for the same model. Unknown or zero identity retains conservative fallback, and returning to the failed adapter keeps its original cooldown. Normal hardware fit, CPU budget and launch gates are unchanged.
