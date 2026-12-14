@@ -454,6 +454,13 @@ internal sealed class PrintableStlViewport
         return new(Math.Clamp(pan.X, -width * 0.4f, width * 0.4f), Math.Clamp(pan.Y, -height * 0.4f, height * 0.4f));
     }
 
+    // Windows reports 120 delta units per detent; high-resolution wheels may
+    // report a fraction and coalesced input may report multiple detents.
+    internal static double ZoomForVerticalWheel(double zoom, double minimum, double maximum, int delta)
+    {
+        return Math.Clamp(zoom * Math.Pow(1.1, delta / 120d), minimum, maximum);
+    }
+
     internal static Vector2 PanForAnchoredZoom(int width, int height, Vector2 pan, Vector2 anchor,
         float previousZoom, float nextZoom)
     {

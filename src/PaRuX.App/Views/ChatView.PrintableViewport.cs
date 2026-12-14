@@ -453,9 +453,11 @@ public sealed partial class ChatView
         {
             var pointer = e.GetCurrentPoint(image);
             int delta = pointer.Properties.MouseWheelDelta;
-            if (delta == 0) return;
+            if (pointer.Properties.IsHorizontalMouseWheel || delta == 0) return;
             double previousZoom = zoom.Value;
-            zoom.Value = Math.Clamp(previousZoom * (delta > 0 ? 1.1 : 1 / 1.1), zoom.Minimum, zoom.Maximum);
+            zoom.Value = PrintableStlViewport.ZoomForVerticalWheel(previousZoom, zoom.Minimum, zoom.Maximum, delta);
+            // Let the surrounding view scroll when the viewport did not zoom.
+            if (zoom.Value == previousZoom) return;
             pan = PrintableStlViewport.PanForAnchoredZoom(width, height, pan,
                 new((float)pointer.Position.X, (float)pointer.Position.Y), (float)previousZoom, (float)zoom.Value);
             e.Handled = true;

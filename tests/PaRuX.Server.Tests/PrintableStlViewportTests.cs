@@ -329,6 +329,19 @@ public sealed class PrintableStlViewportTests
         Assert.InRange(Vector2.Distance(target, picked), 0, 0.11f);
     }
 
+    [Theory]
+    [InlineData(30, 1.0241136891)]
+    [InlineData(120, 1.1)]
+    [InlineData(240, 1.21)]
+    [InlineData(-240, 0.8264462810)]
+    [InlineData(0, 1)]
+    [InlineData(int.MaxValue, 2.5)]
+    [InlineData(int.MinValue, 0.65)]
+    public void Precision_wheel_zoom_respects_delta_magnitude_and_existing_limits(int delta, double expected)
+    {
+        Assert.Equal(expected, PrintableStlViewport.ZoomForVerticalWheel(1, 0.65, 2.5, delta), precision: 9);
+    }
+
     [Fact]
     public void Anchored_zoom_keeps_existing_pan_limits_and_ignores_invalid_anchors()
     {

@@ -1,3 +1,8 @@
+## 2026-12-14 — Precision wheel input in Chat mesh previews
+
+- STL and GLB wheel zoom now follows the full vertical delta while preserving the existing pointer anchor and zoom limits. Horizontal, zero and clamped no-change events do not prevent the surrounding view from scrolling. Neither mesh bytes nor export behavior changes. The delta/axis convention follows [Windows App SDK](https://learn.microsoft.com/en-us/windows/windows-app-sdk/api/winrt/microsoft.ui.input.pointerpointproperties.mousewheeldelta?view=windows-app-sdk-1.8).
+- Linux: 20/20 checks invoking both actual extracted pointer handlers with inert input and exact viewport mathematics versus 8/20 on the baseline. Native WinUI routing, real trackpad/mouse and renderer: NOT RUN.
+
 ## 2026-12-14 — Exact deduplication of research passages
 
 - Goal-driven draft preparation now uses the same comparison-only canonical Unicode normalization for recent and historic duplicate passages. It retains the first exact cited text and source position, including digits and signs that distinguish separate claims. Recency checks, source scope and permissions are unchanged.

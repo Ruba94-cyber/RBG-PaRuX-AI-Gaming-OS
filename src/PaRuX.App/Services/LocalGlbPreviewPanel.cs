@@ -149,9 +149,11 @@ internal static class LocalGlbPreviewPanel
         {
             var wheelPoint = e.GetCurrentPoint(image);
             int delta = wheelPoint.Properties.MouseWheelDelta;
-            if (delta == 0) return;
+            if (wheelPoint.Properties.IsHorizontalMouseWheel || delta == 0) return;
             double priorZoom = zoom.Value;
-            zoom.Value = Math.Clamp(priorZoom * (delta > 0 ? 1.1 : 1 / 1.1), zoom.Minimum, zoom.Maximum);
+            zoom.Value = PrintableStlViewport.ZoomForVerticalWheel(priorZoom, zoom.Minimum, zoom.Maximum, delta);
+            // Let the surrounding view scroll when the viewport did not zoom.
+            if (zoom.Value == priorZoom) return;
             // Use the effective slider value, including any coercion, for the shared comparison camera.
             pan = PrintableStlViewport.PanForAnchoredZoom(width, height, pan,
                 new((float)wheelPoint.Position.X, (float)wheelPoint.Position.Y), (float)priorZoom, (float)zoom.Value);
