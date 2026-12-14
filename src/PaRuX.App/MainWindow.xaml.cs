@@ -122,6 +122,7 @@ namespace PaRuX
             ChatSession.Current.ConversationChanged += OnConversationChanged;
             ChatSession.Current.MessageAdded += _ => OnConversationTouched();
             ChatSession.Current.DictationRowAdded += _ => OnConversationTouched();
+            ChatSession.Current.WholeSceneEditRowAdded += _ => OnConversationTouched();
             ChatSession.Current.OpenInMainRequested += OnOpenInMainRequested;
             ChatSession.Current.StateChanged += OnSessionStateChangedForTrayNotification;
             ChatSession.Current.StateChanged += OnSessionStateChangedForGuidedTour;

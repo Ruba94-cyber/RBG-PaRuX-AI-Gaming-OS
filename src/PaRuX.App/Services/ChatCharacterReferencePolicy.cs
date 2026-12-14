@@ -1844,6 +1844,20 @@ internal static class ChatCharacterReferencePolicy
             ? (SceneDuplicateAdmission.Allowed, fields) : (SceneDuplicateAdmission.ChangedBoard, null);
     }
 
+    internal static (SceneDuplicateAdmission Admission, Scene? Proposed) PrepareWholeSceneEdit(Conversation chat,
+        Storyboard board, StoryCommand command, ChatAttachment? pin, string? digest, StoryRenderResumeTicket? resume)
+    {
+        if (chat.IsIncognito || command.Operation != "edit" || pin is null || !IsDigest(digest)
+            || !string.Equals(LastPin(chat)?.CharacterReferenceDigest, digest, StringComparison.OrdinalIgnoreCase))
+            return (SceneDuplicateAdmission.ChangedBoard, null);
+        var admission = AdmitSceneCopyOrTitleChange(chat, board, command.Number, pin, digest, resume);
+        if (admission != SceneDuplicateAdmission.Allowed) return (admission, null);
+        Scene current = board.Scenes[command.Number - 1];
+        Scene? proposed = ParseScene(current.Id, command.Text);
+        if (proposed is null) return (SceneDuplicateAdmission.ChangedBoard, null);
+        return (SceneDuplicateAdmission.Allowed, proposed);
+    }
+
     internal static (SceneDuplicateAdmission Admission, string? Fields) PrepareSceneTitleChange(Conversation chat,
         Storyboard board, int number, string title, ChatAttachment? pin, string? digest, StoryRenderResumeTicket? resume)
     {

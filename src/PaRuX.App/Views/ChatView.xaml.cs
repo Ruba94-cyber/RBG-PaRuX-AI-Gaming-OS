@@ -159,6 +159,7 @@ namespace PaRuX.Views
             ChatSession.Current.ConversationChanged += OnConversationChanged;
             ChatSession.Current.MessageAdded += OnMessageAdded;
             ChatSession.Current.DictationRowAdded += OnDictationRowAdded;
+            ChatSession.Current.WholeSceneEditRowAdded += OnWholeSceneEditRowAdded;
             ChatSession.Current.MessageUpdated += OnMessageUpdated;
             ChatSession.Current.StateChanged += OnSessionStateChanged;
 

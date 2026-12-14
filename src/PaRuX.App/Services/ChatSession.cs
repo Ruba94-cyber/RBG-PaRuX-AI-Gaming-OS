@@ -786,7 +786,9 @@ namespace PaRuX.Services
                 return;
             }
 
-            var board = ChatCharacterReferencePolicy.ReadStoryboard(Conversation);
+            long boardVisit = ConversationRevision;
+            Conversation boardOwner = Conversation;
+            var board = ChatCharacterReferencePolicy.ReadStoryboard(boardOwner);
             if (command.Operation == ChatCharacterReferencePolicy.DiscardStoryboardResume)
             {
                 if (IsBusy || _characterIntake || ChatCharacterReferencePolicy.HasActiveStoryJobs(Conversation))
@@ -815,8 +817,14 @@ namespace PaRuX.Services
                 return;
             }
 
-            // Even a title-only scene edit follows the same conservative admission as board rename.
-            if (board is not null && command.Operation is ("new" or "scene" or "restore" or "edit" or "move" or "remove" or "image" or "video"))
+            if (board is not null && command.Operation == "edit")
+            {
+                CommitWholeStoryboardSceneEdit(boardOwner, boardVisit, board, command);
+                return;
+            }
+
+            // These existing storyboard mutations also respect the saved-render admission.
+            if (board is not null && command.Operation is ("new" or "scene" or "restore" or "move" or "remove" or "image" or "video"))
             {
                 var (pin, digest) = ChatCharacterReferencePolicy.ChooseEditSource(Conversation, null, CharacterImageLimit);
                 var admission = ChatCharacterReferencePolicy.AdmitIdleStoryboardChange(Conversation, board, pin, digest,
@@ -1427,29 +1435,6 @@ namespace PaRuX.Services
             }
 
             var chosen = board.Scenes[command.Number - 1];
-            if (command.Operation == "edit")
-            {
-                if (!Guid.TryParseExact(board.ScopeId, "N", out _))
-                {
-                    RecordStoryNotice(T("This storyboard cannot be edited safely. Start a new storyboard in this chat.",
-                        "Non è possibile modificare in sicurezza questo storyboard. Creane uno nuovo in questa chat."), error: true);
-                    return;
-                }
-                if (ChatCharacterReferencePolicy.HasActiveStoryJobs(Conversation))
-                {
-                    RecordStoryNotice(T("Wait for the current storyboard job to finish before editing a scene.",
-                        "Attendi la fine del lavoro sullo storyboard prima di modificare una scena."), error: true);
-                    return;
-                }
-                AddCharacterMessage("user", ChatCharacterReferencePolicy.StoryEdit, command.Text, storySceneId: chosen.Id,
-                    storyScopeId: board.ScopeId);
-                var revised = ChatCharacterReferencePolicy.ReadStoryboard(Conversation)?.Scenes[command.Number - 1];
-                RecordStoryNotice(revised?.RevisionId != chosen.RevisionId
-                    ? T("Scene updated. Generate a new image and clip for the revised prompts.",
-                        "Scena aggiornata. Genera una nuova immagine e una nuova clip per le descrizioni modificate.")
-                    : T("Scene updated. Existing media is unchanged.", "Scena aggiornata. I contenuti già generati non cambiano."));
-                return;
-            }
             if (command.Operation == "swap")
             {
                 if (IsBusy || _characterIntake) return;
