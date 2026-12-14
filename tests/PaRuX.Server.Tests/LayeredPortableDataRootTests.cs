@@ -77,6 +77,54 @@ public sealed class LayeredPortableDataRootTests : IDisposable
         Assert.Equal(Path.Combine(_root, "pkg", "PaRuXData"), ex.Folder);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Two_existing_corporate_data_folders_refuse_both_executable_levels_without_selecting_either(
+        bool coreDirectory)
+    {
+        string app = Dir("pkg", "app");
+        string nested = Dir("pkg", "app", "PaRuXData");
+        string canonical = Dir("pkg", "PaRuXData");
+        string profile = Dir("independent-profile");
+        Marker(app, CorporateMode.MarkerFileName);
+        Marker(nested, "nested-only");
+        Marker(canonical, "canonical-only");
+        string program = coreDirectory ? Dir("pkg", "app", "PaRuX.Server") : app;
+
+        var failure = Assert.Throws<CorporateStorageLocationRefusedException>(() =>
+            PaRuXDataRoot.ResolveDefaultLocation(program, profile));
+        Assert.Contains("Two PaRuXData folders", failure.Message);
+        Assert.DoesNotContain(_root, failure.Message);
+        Assert.Throws<CorporateStorageLocationRefusedException>(() => PaRuXDataRoot.FindCorporatePortableDataRoot(program));
+        Assert.Equal("marker", File.ReadAllText(Path.Combine(nested, "nested-only")));
+        Assert.Equal("marker", File.ReadAllText(Path.Combine(canonical, "canonical-only")));
+        Assert.Empty(Directory.GetFileSystemEntries(profile));
+    }
+
+    [Fact]
+    public void A_preexisting_single_nested_corporate_workspace_keeps_its_location()
+    {
+        string app = Dir("pkg", "app");
+        string nested = Dir("pkg", "app", "PaRuXData");
+        Marker(app, CorporateMode.MarkerFileName);
+
+        Assert.Equal(nested, PaRuXDataRoot.FindPortableDataRoot(app));
+        Assert.Equal(nested, PaRuXDataRoot.FindCorporatePortableDataRoot(app));
+        Assert.False(Directory.Exists(Path.Combine(_root, "pkg", "PaRuXData")));
+    }
+
+    [Fact]
+    public void Two_existing_standard_data_folders_keep_legacy_priority()
+    {
+        string app = Dir("pkg", "app");
+        string nested = Dir("pkg", "app", "PaRuXData");
+        Dir("pkg", "PaRuXData");
+        Marker(app, PaRuXDataRoot.LegacyStandardPortableMarkerFileName);
+
+        Assert.Equal(nested, PaRuXDataRoot.FindPortableDataRoot(app));
+    }
+
     [Fact]
     public void Corporate_mode_is_detected_from_the_desktop_and_from_the_core_in_the_layered_package()
     {

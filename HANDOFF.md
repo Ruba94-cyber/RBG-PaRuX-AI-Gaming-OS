@@ -1,3 +1,8 @@
+## 2026-12-14 - Refuse an ambiguous Corporate portable data root
+
+- Corporate portable Desktop and Core use existing redacted startup refusal if both canonical and nested data directories are observed. Nothing is opened, combined, moved or created in those candidate workspaces, and the host profile is not substituted. Supported single layouts and Standard behavior remain unchanged.
+- Compiled actual portable-root policy on temporary directories: 38 passed versus 36 before the change. Native volume inspection, clean Windows startup, process, install, UAC, actual files, network and TestHost remain NOT RUN.
+
 ## 2026-12-14 - Fence MP4 mark navigation to the reviewed decoder timeline
 
 - Ordinary Chat MP4 mark navigation reads seek properties within the safe decoder fence, requires the reviewed duration, and rechecks the exact chat visit and timeline after Pause. No mark, export setting or media file is changed; valid preview-only navigation remains available.

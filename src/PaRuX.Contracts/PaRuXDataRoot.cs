@@ -204,16 +204,19 @@ public static class PaRuXDataRoot
                     foreach (string data in candidates) RequireLocalWindowsPath(data);
                 }
 
-                foreach (string data in candidates)
-                    if (System.IO.Directory.Exists(data)) return data;
-
                 if (corporateMarker)
                 {
+                    if (ChooseExistingCorporateDataFolder(candidates) is { } existing) return existing;
                     // No profile fallback when the Corporate package cannot create its own data folder.
                     string corporateData = candidates[^1];
                     try { System.IO.Directory.CreateDirectory(corporateData); }
                     catch (Exception ex) { throw new CorporateDataRootUnavailableException(corporateData, ex); }
                     return corporateData;
+                }
+                else
+                {
+                    foreach (string data in candidates)
+                        if (System.IO.Directory.Exists(data)) return data;
                 }
             }
         }
@@ -258,17 +261,33 @@ public static class PaRuXDataRoot
             foreach (string root in PackageSearchDirectories(baseDirectory))
             {
                 if (!System.IO.File.Exists(System.IO.Path.Combine(root, CorporateMode.MarkerFileName))) continue;
-                foreach (string data in DataFolderCandidates(root))
-                {
-                    if (OperatingSystem.IsWindows()) RequireLocalWindowsPath(data);
-                    if (System.IO.Directory.Exists(data)) return data;
-                }
+                string[] candidates = DataFolderCandidates(root).ToArray();
+                if (OperatingSystem.IsWindows())
+                    foreach (string data in candidates) RequireLocalWindowsPath(data);
+                if (ChooseExistingCorporateDataFolder(candidates) is { } existing) return existing;
             }
         }
         catch (CorporateStorageLocationRefusedException) { throw; }
         catch (Exception) { /* ordinary local profile fallback */ }
         return null;
     }
+    private static string? ChooseExistingCorporateDataFolder(IEnumerable<string> candidates)
+    {
+        string? found = null;
+        foreach (string data in candidates)
+        {
+            if (!System.IO.Directory.Exists(data)) continue;
+            // Do not open an arbitrary workspace, combine data, or switch to
+            // the host profile when two positive package locations disagree.
+            if (found is not null)
+                throw new CorporateStorageLocationRefusedException(
+                    "Two PaRuXData folders were found in this Corporate package, one beside app and one inside it. " +
+                    "PaRuX did not choose or merge them. Keep both backups and ask your administrator which workspace to keep before restarting.");
+            found = data;
+        }
+        return found;
+    }
+
 }
 
 /// <summary>Corporate package whose own PaRuXData folder cannot be created: startup is refused rather
@@ -280,7 +299,12 @@ public sealed class CorporateDataRootUnavailableException(string folder, Excepti
     public string Folder { get; } = folder;
 }
 
-/// <summary>Windows Corporate storage could not be admitted as an ordinary local drive path.</summary>
-public sealed class CorporateStorageLocationRefusedException()
-    : IOException("Corporate data must be on a local Windows volume. Move the extracted PaRuX folder " +
-                  "to a local NTFS directory owned by your Windows account and try again.");
+/// <summary>Corporate storage could not be admitted as one unambiguous local workspace.</summary>
+public sealed class CorporateStorageLocationRefusedException : IOException
+{
+    public CorporateStorageLocationRefusedException() :
+        this("Corporate data must be on a local Windows volume. Move the extracted PaRuX folder " +
+             "to a local NTFS directory owned by your Windows account and try again.") { }
+
+    internal CorporateStorageLocationRefusedException(string guidance) : base(guidance) { }
+}
