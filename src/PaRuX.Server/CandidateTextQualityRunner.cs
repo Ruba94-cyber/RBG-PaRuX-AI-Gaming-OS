@@ -303,12 +303,19 @@ internal sealed class CandidateTextQualityRunner : IProfiledCandidateTextQuality
     private async Task<CandidateTextQualityRunResult> CommitAsync(CandidateQualityEvidence record, string status,
         CancellationToken runToken)
     {
-        // Gaming/caller/overall timeout cancellation must win over an all-pass commit, including the narrow
-        // window after the final response and during the identity recheck.
-        if (status == "Completed" && (runToken.IsCancellationRequested || _gamingActive())) status = "Cancelled";
-        record.ExecutionStatus = status;
-        record.Completed = status == "Completed";
-        record.Cancelled = status == "Cancelled";
+        bool gamingObserved = false;
+        bool GamingObserved() => gamingObserved |= _gamingActive();
+        bool StopObserved() => runToken.IsCancellationRequested || GamingObserved();
+        void SetStatus(string value)
+        {
+            record.ExecutionStatus = value;
+            record.Completed = value == "Completed";
+            record.Cancelled = value == "Cancelled";
+        }
+
+        // Caller cancellation and observed Gaming Mode cannot certify a run.
+        if (status == "Completed" && StopObserved()) status = "Cancelled";
+        SetStatus(status);
         record.PassCount = record.Cases.Count(c => c.Outcome == "pass");
         record.FailCount = record.Cases.Count(c => c.Outcome == "fail");
         record.InconclusiveCount = record.Cases.Count(c => c.Outcome == "inconclusive");
@@ -325,35 +332,43 @@ internal sealed class CandidateTextQualityRunner : IProfiledCandidateTextQuality
                 record.Identity.CandidateKey, record.Identity.ManagedFileName, commitToken).ConfigureAwait(false);
             if (current is null || current.LocalSha256 != record.Identity.LocalSha256)
                 return new(status, false, record, record.InvocationId);
-            if (status == "Completed" && (runToken.IsCancellationRequested || _gamingActive()))
-            {
-                record.ExecutionStatus = "Cancelled";
-                record.Completed = false;
-                record.Cancelled = true;
-                return new("Cancelled", false, record, record.InvocationId);
-            }
+            if (status == "Completed" && StopObserved())
+                return await RetainLateCancellationAsync().ConfigureAwait(false);
             bool committed = await _evidence.TryCommitQualityAsync(record, commitToken,
-                record.Completed ? _gamingActive : null).ConfigureAwait(false);
-            if (!committed && record.Completed && (runToken.IsCancellationRequested || _gamingActive()))
-            {
-                record.ExecutionStatus = "Cancelled";
-                record.Completed = false;
-                record.Cancelled = true;
-                return new("Cancelled", false, record, record.InvocationId);
-            }
+                record.Completed ? GamingObserved : null).ConfigureAwait(false);
+            if (!committed && record.Completed && StopObserved())
+                return await RetainLateCancellationAsync().ConfigureAwait(false);
             return new(status, committed, record, record.InvocationId);
         }
         catch (OperationCanceledException) when (status == "Completed")
         {
-            record.ExecutionStatus = "Cancelled";
-            record.Completed = false;
-            record.Cancelled = true;
+            if (StopObserved())
+                return await RetainLateCancellationAsync().ConfigureAwait(false);
+            SetStatus("Cancelled"); // An internal commit deadline alone is not a recorded interruption.
             return new("Cancelled", false, record, record.InvocationId);
         }
         catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException
             or OperationCanceledException)
         {
             return new(status, false, record, record.InvocationId);
+        }
+
+        async Task<CandidateTextQualityRunResult> RetainLateCancellationAsync()
+        {
+            // The positive publication did not complete. Make one independent,
+            // bounded attempt to retain the same invocation as non-positive
+            // evidence. The store still verifies identity and rejects duplicates.
+            SetStatus("Cancelled");
+            try
+            {
+                bool saved = await _evidence.TryCommitQualityAsync(record, timeoutCts.Token).ConfigureAwait(false);
+                return new("Cancelled", saved, record, record.InvocationId);
+            }
+            catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException
+                or OperationCanceledException)
+            {
+                return new("Cancelled", false, record, record.InvocationId);
+            }
         }
     }
 }

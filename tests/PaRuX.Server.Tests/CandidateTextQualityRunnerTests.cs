@@ -16,6 +16,7 @@ public sealed class CandidateTextQualityRunnerTests : IDisposable
     private readonly ModelDiscoveryCatalogStore _catalog;
     private readonly CandidateEvidenceService _service;
     private readonly CandidateEvidenceStore _ledger;
+    private Action? _onEvidenceCommit;
 
     public CandidateTextQualityRunnerTests()
     {
@@ -34,7 +35,11 @@ public sealed class CandidateTextQualityRunnerTests : IDisposable
         _catalog = new ModelDiscoveryCatalogStore(state);
         _catalog.Save(new ModelDiscoveryCatalog { Candidates = new List<ModelDiscoveryCandidate> { _candidate } });
         _ledger = new CandidateEvidenceStore(state);
-        _service = new CandidateEvidenceService(_catalog, _ledger, _models, () => Now);
+        _service = new CandidateEvidenceService(_catalog, _ledger, _models, () =>
+        {
+            _onEvidenceCommit?.Invoke();
+            return Now;
+        });
         File.WriteAllText(Path.Combine(_models, "model.gguf"), "payload-1");
         string hash = Hash("payload-1");
         ModelDownloadProvenanceManifestStore.Upsert(_models, "model.gguf", new ModelDownloadProvenance
@@ -466,6 +471,47 @@ public sealed class CandidateTextQualityRunnerTests : IDisposable
         Assert.False(run.Evidence!.Completed);
         Assert.True(run.Evidence.Cancelled);
         Assert.Equal("Cancelled", _ledger.Load().Quality.Single().ExecutionStatus);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task Stop_during_a_positive_write_retains_only_the_same_cancelled_invocation(bool cancel, bool retire)
+    {
+        using var cts = new CancellationTokenSource();
+        int commitAttempts = 0, gaming = 0;
+        _onEvidenceCommit = () =>
+        {
+            if (Interlocked.Increment(ref commitAttempts) != 1) return;
+            if (retire)
+            {
+                _candidate.Disposition = "ignored";
+                _candidate.IgnoredUtc = Now;
+                _catalog.Save(new ModelDiscoveryCatalog { Candidates = new() { _candidate } });
+            }
+            if (cancel) cts.Cancel();
+            else Volatile.Write(ref gaming, 1);
+        };
+        var runtime = new FakeRuntime((item, _) => Task.FromResult(new TextQualityCompletion(item.Expected, "stop")));
+        CandidateTextQualityRunResult run = await Runner(runtime, () => Volatile.Read(ref gaming) == 1)
+            .RunAsync(_candidate.Key, "model.gguf", cts.Token);
+        Assert.Equal(!retire, run.Committed);
+        Assert.Equal("Cancelled", run.Status);
+        Assert.Equal(2, commitAttempts);
+        Assert.True(runtime.Disposed);
+        Assert.Equal(CandidateTextQualitySuite.Cases.Count, runtime.CompletedCaseIds.Count);
+        if (retire)
+        {
+            Assert.Empty(_ledger.Load().Quality);
+            return;
+        }
+
+        CandidateQualityEvidence stored = Assert.Single(_ledger.Load().Quality);
+        Assert.Equal(run.InvocationId, stored.InvocationId);
+        Assert.Equal("Cancelled", stored.ExecutionStatus);
+        Assert.False(stored.Completed);
+        Assert.True(stored.Cancelled);
     }
 
     [Fact]

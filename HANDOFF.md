@@ -1,3 +1,8 @@
+## 2026-12-14 - Preserve a late quality stop as non-positive evidence
+
+- If Gaming Mode or cancellation is observed before a positive quality write completes, make one bounded attempt to retain the same invocation as Cancelled without rerunning inference. A retired or changed identity cannot publish a replacement. An internal write deadline alone does not create a durable interruption; failed writes and truncated-cohort recovery are still not completeness evidence. No promotion or AUTO authority change.
+- Linux: 53/53 exact source-linked runner tests with the real local ledger versus 50/53 on the parent. New cases cover caller stop, Gaming Mode and a concurrently retired identity at publication. Runtime calls in those fixtures are inert; native model inference, hardware and the release gate are NOT RUN.
+
 ## 2026-12-14 - Directly hidden Word runs stay out of archive retrieval
 
 - Bounded DOCX body extraction inside an archive omits directly hidden Word runs and their separators, without resolving inherited styles. The v14 visibility refresh withholds earlier archives only when typed DOCX passages were stored (in addition to earlier blanket rules). Checked the v9-v13 source writers for canonical member-path persistence; unrelated archives and the existing additive legacy slide refresh do not lose eligibility. Failed refreshes cannot republish the old Word passages.
