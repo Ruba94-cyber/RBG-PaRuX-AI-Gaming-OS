@@ -16,13 +16,20 @@ namespace PaRuX.Views
     internal static class ExternalModelImportPicker
     {
         private static string T(string en, string it) => PaRuX.Services.UiText.Pick(en, it);
-        public static async Task ShowAsync(XamlRoot xamlRoot, Action<string> reportStatus, Func<Task> refreshLibrary)
+        public static async Task ShowAsync(XamlRoot xamlRoot, Action<string> reportStatus, Func<Task> refreshLibrary,
+            Func<bool>? stillOwnsReview = null)
         {
             if (xamlRoot == null) throw new ArgumentNullException(nameof(xamlRoot));
             if (reportStatus == null) throw new ArgumentNullException(nameof(reportStatus));
             if (refreshLibrary == null) throw new ArgumentNullException(nameof(refreshLibrary));
 
-            while (true)
+            bool OwnsReview() => stillOwnsReview?.Invoke() ?? true;
+            void ReportCurrent(string message)
+            {
+                if (OwnsReview()) reportStatus(message);
+            }
+
+            while (OwnsReview())
             {
                 List<ExternalModelCandidate> candidates;
                 try
@@ -31,17 +38,18 @@ namespace PaRuX.Views
                 }
                 catch (Exception ex)
                 {
-                    reportStatus("Could not read models from Ollama or LM Studio: " + ex.Message);
+                    ReportCurrent("Could not read models from Ollama or LM Studio: " + ex.Message);
                     return;
                 }
 
+                if (!OwnsReview()) return;
                 ExternalModelCandidate? selected = await PickModelAsync(xamlRoot, candidates);
-                if (selected == null) return;
+                if (!OwnsReview() || selected == null) return;
 
                 ExternalModelImportRoute route = ExternalModelImportPolicy.Decide(selected, copyConsentAccepted: false);
                 if (route == ExternalModelImportRoute.AlreadyImported)
                 {
-                    reportStatus("That model is already in PaRuX's managed library.");
+                    ReportCurrent("That model is already in PaRuX's managed library.");
                     continue;
                 }
 
@@ -49,27 +57,34 @@ namespace PaRuX.Views
                 if (route == ExternalModelImportRoute.CopyConsentRequired)
                 {
                     copyConsent = await ConfirmCopyAsync(xamlRoot, selected);
+                    if (!OwnsReview()) return;
                     if (!copyConsent)
                     {
-                        reportStatus("Import cancelled. No copy was made.");
+                        ReportCurrent("Import cancelled. No copy was made.");
                         return;
                     }
 
                     route = ExternalModelImportPolicy.Decide(selected, copyConsentAccepted: true);
                 }
 
+                if (!OwnsReview()) return;
                 try
                 {
+                    // Retirement prevents new submissions; it cannot undo an
+                    // import already accepted by Core.
                     await ImportAsync(selected, route == ExternalModelImportRoute.Copy);
-                    reportStatus("Imported " + selected.DisplayName + " into PaRuX's managed library.");
-                    await RefreshLibraryAfterImportAsync(refreshLibrary, reportStatus, selected.DisplayName);
+                    ReportCurrent("Imported " + selected.DisplayName + " into PaRuX's managed library.");
+                    if (!OwnsReview()) return;
+                    await RefreshLibraryAfterImportAsync(refreshLibrary, ReportCurrent, selected.DisplayName);
                 }
                 catch (Exception ex) when (route == ExternalModelImportRoute.HardLink && IsHardLinkFailure(ex))
                 {
+                    if (!OwnsReview()) return;
                     bool allowCopy = await ConfirmCopyAsync(xamlRoot, selected);
+                    if (!OwnsReview()) return;
                     if (!allowCopy)
                     {
-                        reportStatus("Copy cancelled. No model was imported.");
+                        ReportCurrent("Copy cancelled. No model was imported.");
                         return;
                     }
 
@@ -78,18 +93,19 @@ namespace PaRuX.Views
                         ExternalModelImportRoute copyRoute = ExternalModelImportPolicy.Decide(
                             selected, copyConsentAccepted: true, hardLinkFailed: true);
                         await ImportAsync(selected, copyRoute == ExternalModelImportRoute.Copy);
-                        reportStatus("Copied " + selected.DisplayName + " into PaRuX's managed library.");
-                        await RefreshLibraryAfterImportAsync(refreshLibrary, reportStatus, selected.DisplayName);
+                        ReportCurrent("Copied " + selected.DisplayName + " into PaRuX's managed library.");
+                        if (!OwnsReview()) return;
+                        await RefreshLibraryAfterImportAsync(refreshLibrary, ReportCurrent, selected.DisplayName);
                     }
                     catch (Exception copyError)
                     {
-                        reportStatus("Could not import " + selected.DisplayName + ": " + copyError.Message);
+                        ReportCurrent("Could not import " + selected.DisplayName + ": " + copyError.Message);
                         return;
                     }
                 }
                 catch (Exception ex)
                 {
-                    reportStatus("Could not import " + selected.DisplayName + ": " + ex.Message);
+                    ReportCurrent("Could not import " + selected.DisplayName + ": " + ex.Message);
                     return;
                 }
             }

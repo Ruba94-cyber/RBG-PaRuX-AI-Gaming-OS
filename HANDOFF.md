@@ -1,3 +1,8 @@
+## 2026-12-14 - Keep Corporate local model import tied to its Model Hub visit
+
+- Corporate Model Hub binds its existing local-model list, selection, copy confirmation and fallback to the mounted original view. Leaving it prevents new import submissions and late status/refresh, not reversal of an already accepted import. The ordinary Settings caller, local-only access and import policy stay unchanged.
+- Compiled exact picker handler and existing import-route policy through inert async ports: eight passed versus two before the change. Native file picker/modal behavior, real provider files and Corporate Windows, network and TestHost remain NOT RUN.
+
 ## 2026-12-14 - Restore the reviewed lasso when a redraw is cancelled
 
 - An interrupted ordinary Chat lasso redraw restores the exact reviewed predecessor for that same live visit and mode. The pointer retires before capture release, so a second cancellation cannot restore again. A completed redraw keeps existing behavior and no source, output or dispatch is touched.

@@ -60,6 +60,19 @@ public sealed class CorporateLiteSourceContractTests
     }
 
     [Fact]
+    public void Corporate_external_import_uses_the_mounted_model_hub_visit_lease()
+    {
+        string view = Read("src", "PaRuX.App", "Views", "ModelHubView.Corporate.cs");
+        int begin = view.IndexOf("existing.Click +=", StringComparison.Ordinal);
+        int end = view.IndexOf("panel.Children.Add(existing);", begin, StringComparison.Ordinal);
+        string entry = view[begin..end];
+        Assert.Contains("++_corporateImportRevision", entry, StringComparison.Ordinal);
+        Assert.Contains("ReferenceEquals(origin, existing.XamlRoot)", entry, StringComparison.Ordinal);
+        Assert.Contains("existing.IsLoaded && Visibility == Visibility.Visible", entry, StringComparison.Ordinal);
+        Assert.Contains("() => RefreshAllAsync(), IsCurrent", entry, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Corporate_server_still_blocks_runtime_gaming_media_and_unapproved_downloads()
     {
         string server = Read("src", "PaRuX.Server", "Program.cs");

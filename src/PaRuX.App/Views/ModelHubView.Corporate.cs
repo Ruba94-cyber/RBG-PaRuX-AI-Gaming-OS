@@ -92,15 +92,25 @@ namespace PaRuX.Views
             AutomationProperties.SetAutomationId(existing, "ModelHub_Corporate_ImportExternal_Button");
             existing.Click += async (_, _) =>
             {
+                XamlRoot? origin = XamlRoot;
+                if (origin is null || !CorporateMode.IsActive || !IsLoaded || !existing.IsLoaded
+                    || Visibility != Visibility.Visible || _activeTab != ModelHubTab.Start) return;
+                int revision = ++_corporateImportRevision;
+                bool IsCurrent() => revision == _corporateImportRevision && ReferenceEquals(origin, XamlRoot)
+                    && ReferenceEquals(origin, existing.XamlRoot) && CorporateMode.IsActive && IsLoaded
+                    && existing.IsLoaded && Visibility == Visibility.Visible && _activeTab == ModelHubTab.Start;
+                if (!IsCurrent()) return;
+
                 existing.IsEnabled = false;
                 try
                 {
-                    await ExternalModelImportPicker.ShowAsync(XamlRoot,
+                    await ExternalModelImportPicker.ShowAsync(origin,
                         message => status.Text = message,
-                        () => RefreshAllAsync());
+                        () => RefreshAllAsync(), IsCurrent);
                 }
                 catch (Exception ex)
                 {
+                    if (!IsCurrent()) return;
                     Log.Write("Corporate external model import: " + ex.GetType().Name);
                     status.Text = UserFailureRecoveryMapper.Map(ex,
                         it ? "Importazione non riuscita" : "Import failed").FormatStatusLine();
