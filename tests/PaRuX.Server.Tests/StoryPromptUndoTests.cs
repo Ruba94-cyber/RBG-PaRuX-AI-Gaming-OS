@@ -22,6 +22,57 @@ public sealed class StoryPromptUndoTests
         Assert.Null(ChatCharacterReferencePolicy.Parse("Can I undo the last storyboard prompt edit?", RouteKind.ChatNormal, hasPin: true).Action);
     }
 
+    [Theory]
+    [InlineData("Compare the last storyboard prompt edit.")]
+    [InlineData("Confronta l’ultima modifica dei prompt dello storyboard")]
+    [InlineData("/character story compare-prompt-edit")]
+    public void Exact_prompt_comparison_is_local_and_never_implicit(string input)
+    {
+        foreach (bool hasPin in new[] { false, true })
+        {
+            var route = ChatCharacterReferencePolicy.Parse(input, RouteKind.ChatNormal, hasPin);
+            Assert.Equal(ChatCharacterReferencePolicy.Story, route.Action);
+            Assert.Equal(ChatCharacterReferencePolicy.ComparePromptEdit, ChatCharacterReferencePolicy.ParseStoryCommand(route.Prompt).Operation);
+        }
+        Assert.Null(ChatCharacterReferencePolicy.Parse("Can I compare the last storyboard prompt edit?", RouteKind.ChatNormal, hasPin: true).Action);
+    }
+
+    [Fact]
+    public void Comparison_uses_saved_before_and_after_fields_without_showing_an_unchanged_still()
+    {
+        var (chat, _, _, edit) = Fixture();
+        edit.Content = "Renamed | Dawn | Slow zoom";
+        string serialized = JsonSerializer.Serialize(chat);
+        var reopened = JsonSerializer.Deserialize<Conversation>(serialized)!;
+        var board = Read(reopened);
+        var actual = Assert.IsType<ChatCharacterReferencePolicy.StoryPromptComparison>(
+            ChatCharacterReferencePolicy.CompareCurrentStoryPromptEdit(reopened, board));
+        Assert.Equal(1, actual.Number);
+        Assert.Equal("Renamed", actual.Title);
+        Assert.Collection(actual.Changes,
+            title => Assert.Equal((ChatCharacterReferencePolicy.StoryPromptField.Title, "First", "Renamed"), (title.Field, title.Before, title.After)),
+            motion => Assert.Equal((ChatCharacterReferencePolicy.StoryPromptField.Motion, "Run", "Slow zoom"), (motion.Field, motion.Before, motion.After)));
+        Assert.Equal(serialized, JsonSerializer.Serialize(reopened));
+    }
+
+    [Fact]
+    public void Legacy_wrong_owner_and_retired_projection_never_supply_an_older_edit()
+    {
+        var (chat, _, _, edit) = Fixture();
+        var originalScope = edit.CharacterStoryScopeId;
+        edit.CharacterStoryScopeId = null;
+        Assert.Null(ChatCharacterReferencePolicy.CompareCurrentStoryPromptEdit(chat, Read(chat)));
+        edit.CharacterStoryScopeId = originalScope;
+        var reviewed = Read(chat);
+        Assert.NotNull(ChatCharacterReferencePolicy.CompareCurrentStoryPromptEdit(chat, reviewed));
+        edit.CharacterReferenceOwnerId = OtherId;
+        Assert.Null(ChatCharacterReferencePolicy.CompareCurrentStoryPromptEdit(chat, reviewed));
+        edit.CharacterReferenceOwnerId = chat.Id;
+        Record(chat, ChatCharacterReferencePolicy.StoryScene, "Third | Night | Track");
+        Assert.Null(ChatCharacterReferencePolicy.CompareCurrentStoryPromptEdit(chat, reviewed));
+        Assert.Null(ChatCharacterReferencePolicy.CompareCurrentStoryPromptEdit(chat, Read(chat)));
+    }
+
     [Fact]
     public void Undo_restores_prior_text_under_a_new_revision_and_never_reuses_still_lineage()
     {

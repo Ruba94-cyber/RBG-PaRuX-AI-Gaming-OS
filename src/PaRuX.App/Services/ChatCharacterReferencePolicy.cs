@@ -127,6 +127,7 @@ internal static class ChatCharacterReferencePolicy
         if (TrySceneSwapFollowUp(trimmed) is { } swap) return (Story, swap);
         if (TryScenePromptFollowUp(trimmed) is { } scenePrompt) return (Story, scenePrompt);
         if (IsReopenStoryFollowUp(trimmed)) return (Story, "reopen");
+        if (IsStoryboardPromptComparisonFollowUp(trimmed)) return (Story, ComparePromptEdit);
         if (TryNamedStoryboardSceneFollowUp(trimmed) is { } namedInspection) return (Story, namedInspection);
         if (TryStoryboardSceneRangeFollowUp(trimmed) is { } inspection) return (Story, inspection);
         if (IsStoryboardChecklistFollowUp(trimmed)) return (Story, "checklist");
@@ -628,6 +629,21 @@ internal static class ChatCharacterReferencePolicy
         if (text.EndsWith('.')) text = text[..^1].TrimEnd();
         return text.Equals("reopen the character storyboard", StringComparison.OrdinalIgnoreCase)
             || text.Equals("riapri lo storyboard del personaggio", StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal const string ComparePromptEdit = "compare-prompt-edit";
+
+    internal static bool IsStoryboardPromptComparisonCommand(string command) =>
+        command.StartsWith(ComparePromptEdit, StringComparison.OrdinalIgnoreCase)
+        && (command.Length == ComparePromptEdit.Length || char.IsWhiteSpace(command[ComparePromptEdit.Length]));
+
+    private static bool IsStoryboardPromptComparisonFollowUp(string text)
+    {
+        if (!IsBoundedLine(text, 96)) return false;
+        if (text.EndsWith('.')) text = text[..^1].TrimEnd(' ');
+        return text.Equals("compare the last storyboard prompt edit", StringComparison.OrdinalIgnoreCase)
+            || text.Equals("confronta l’ultima modifica dei prompt dello storyboard", StringComparison.OrdinalIgnoreCase)
+            || text.Equals("confronta l'ultima modifica dei prompt dello storyboard", StringComparison.OrdinalIgnoreCase);
     }
 
     private const string NamedSceneInspection = "show-scene-title";
@@ -1145,7 +1161,7 @@ internal static class ChatCharacterReferencePolicy
         string command = fields[0].ToLowerInvariant();
         string value = fields.Length == 2 ? fields[1].Trim() : string.Empty;
         if ((command is "show" or "close" or "reopen" or "checklist" or "check" or "assemble" or "assemble-narrated" or "runtime"
-            or "render" or RenderWholeBoard or RenderNextScene or ResumeStoryboard or DiscardStoryboardResume or "restore" or "undo-move" or "undo-prompt-edit") && value.Length == 0)
+            or "render" or RenderWholeBoard or RenderNextScene or ResumeStoryboard or DiscardStoryboardResume or "restore" or "undo-move" or "undo-prompt-edit" or ComparePromptEdit) && value.Length == 0)
             return new(command, string.Empty);
         if ((command is "new" or "start") && IsBoundedLine(value, 96)) return new(command, value);
         if (command == "rename" && !input.Any(char.IsControl) && IsStoryboardRenameTitle(value))
@@ -1821,6 +1837,33 @@ internal static class ChatCharacterReferencePolicy
             || !IsDigest(digest) || !string.Equals(LastPin(chat)?.CharacterReferenceDigest, digest, StringComparison.OrdinalIgnoreCase))
             return (StoryboardChangeAdmission.ChangedBoard, null);
         return (StoryboardChangeAdmission.Allowed, current.UndoPromptEdit);
+    }
+
+    internal enum StoryPromptField { Title, Still, Motion }
+    internal sealed record StoryPromptDifference(StoryPromptField Field, string Before, string After);
+    internal sealed record StoryPromptComparison(int Number, string Title, IReadOnlyList<StoryPromptDifference> Changes);
+
+    // Reuse only the supported undoable projection. Older track and prompt events
+    // are not independently replayed and are not an authority for a new comparison.
+    internal static StoryPromptComparison? CompareCurrentStoryPromptEdit(Conversation chat, Storyboard board)
+    {
+        if (chat.IsIncognito || !LocalStoryboardRenderArchive.IsCanonicalId(board.ScopeId)
+            || ReadStoryboard(chat) is not { UndoPromptEdit: { } edit } current
+            || current.ScopeId != board.ScopeId || current.ReopenedById != board.ReopenedById || current.Title != board.Title
+            || !current.Scenes.SequenceEqual(board.Scenes) || edit != board.UndoPromptEdit
+            || edit.Index < 0 || edit.Index >= current.Scenes.Count || edit.Edited != current.Scenes[edit.Index]
+            || edit.Previous.Id != edit.Edited.Id || edit.Previous.RevisionId == edit.Edited.RevisionId)
+            return null;
+
+        var changes = new List<StoryPromptDifference>(3);
+        void Add(StoryPromptField field, string before, string after)
+        {
+            if (!string.Equals(before, after, StringComparison.Ordinal)) changes.Add(new(field, before, after));
+        }
+        Add(StoryPromptField.Title, edit.Previous.Title, edit.Edited.Title);
+        Add(StoryPromptField.Still, edit.Previous.Still, edit.Edited.Still);
+        Add(StoryPromptField.Motion, edit.Previous.Motion, edit.Edited.Motion);
+        return changes.Count == 0 ? null : new(edit.Index + 1, edit.Edited.Title, changes.AsReadOnly());
     }
 
     internal enum SceneDuplicateAdmission { Allowed, ChangedBoard, Busy, HasResume, MissingScene, FullBoard }

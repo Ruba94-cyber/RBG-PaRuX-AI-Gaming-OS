@@ -1,3 +1,8 @@
+## 2026-12-14 - Compare the last saved storyboard prompt edit in normal Chat
+
+- An explicit normal Chat request compares only title, still or motion fields that changed on the current undoable storyboard edit. Local history must prove the same scene revision, predecessor and board activation. The comparison never edits or re-renders the scene and adds no fixed Story control; unrelated questions stay on their ordinary path.
+- Compiled exact prompt admission and comparison using temporary production SQLite and inert notices: five passed versus zero before the change, plus 20 linked prompt and undo checks. Native WinUI, actual media and inference, live sync, network and TestHost remain NOT RUN.
+
 ## 2026-12-14 - Verify Discover speed only against the reviewed inventory Core
 
 - BIC-16: an explicit Discover speed read binds the exact rendered inventory peer and exact publisher/workload evidence. The existing passive attested request does not start, replace or attach Core. A still-current card requests refresh after peer drift; a retired card never adopts a result. Ranking, authority and download are unchanged.
