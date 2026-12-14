@@ -1,3 +1,8 @@
+## 2026-12-14 - Bind published workflow receipt chronology to its staging evidence
+
+- PRX-AUTO-003: completion must not predate the latest durable collection, extraction or draft checkpoint, and every recorded retrieval must fall within the exact claim-to-save interval. Equality at the bounds is allowed. Refusal leaves prior receipt, active claim and staged bytes intact at this store boundary; Stop and legacy reads are unchanged.
+- Actual compiled schedule and approval storage using temporary files, synthetic clock and inert ports: 48 passed versus 45 on prior behavior. No live Core dispatch, web/provider calls, TestHost or native Windows were exercised.
+
 ## 2026-12-14 - Respect occupied GPU memory before managed retrieval loading
 
 - BIC-04: admission uses a per-adapter conservative occupied floor from valid used and free telemetry. Explicit zero free is not treated as an empty adapter; incomplete or duplicate observation cannot borrow a different nominal capacity. The existing cold-only DXGI fallback excludes known shared UMA reservations. Gaming and cancellation are rechecked after the observation.

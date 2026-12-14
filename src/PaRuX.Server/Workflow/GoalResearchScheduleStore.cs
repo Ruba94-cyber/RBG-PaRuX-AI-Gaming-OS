@@ -501,8 +501,12 @@ internal sealed class GoalResearchScheduleStore
                 if (state.StagedExtraction is { } extraction && draft?.Draft is { } completed
                     && !GoalResearchDraftPipeline.MatchesExtraction(completed, extraction.Extraction)) throw InvalidState();
                 DateTimeOffset savedUtc = _clock.GetUtcNow();
-                if (savedUtc < (state.StagedDraft?.SavedUtc ?? state.StagedExtraction?.SavedUtc ?? claim.ClaimedUtc))
-                    throw new OperationCanceledException("The clock moved backwards during this research run.");
+                // Completion must not predate any durable dependency, including a
+                // source-only checkpoint from a draft that did not produce text.
+                if (savedUtc < (state.StagedDraft?.SavedUtc ?? state.StagedExtraction?.SavedUtc
+                    ?? state.StagedCollection?.SavedUtc ?? claim.ClaimedUtc)
+                    || sources.Pages.Any(page => page.RetrievedUtc < claim.ClaimedUtc || page.RetrievedUtc > savedUtc))
+                    throw new OperationCanceledException("The research receipt has inconsistent timestamps.");
                 collection = new GoalResearchCollectionReceipt(claim, savedUtc, sources, draft);
                 outcome = sources.Pages.Count > 0 && (draft is null || draft.Outcome == GoalResearchDraftOutcome.Ready)
                     ? GoalResearchRunOutcome.Completed : GoalResearchRunOutcome.Failed;

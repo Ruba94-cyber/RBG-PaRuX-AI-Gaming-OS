@@ -663,6 +663,72 @@ public sealed class GoalResearchScheduleStoreTests : IDisposable
     }
 
     [Fact]
+    public void Completion_cannot_predate_a_durable_collection_only_checkpoint()
+    {
+        string revision = Approvals.ApproveDraft(new(new("public trends", ["one.example.com"], 4), 60, true),
+            new(1, "Private draft goal", 3), true).Revision;
+        var store = Open();
+        store.SetEnabled(revision, true);
+        _clock.Now = _clock.Now.AddHours(1);
+        using var run = store.TryClaim(revision, allowLocalDraft: true)!;
+        var result = Collection();
+        _clock.Now = _clock.Now.AddMinutes(2);
+        Assert.True(run.TryStageCollection(result));
+        string path = Path.Combine(ScheduleDirectory, revision + ".json");
+        byte[] stagedBytes = File.ReadAllBytes(path);
+        var stage = Open().Read(revision)!.StagedCollection!;
+        _clock.Now = stage.SavedUtc.AddTicks(-1);
+        var noEvidence = new GoalResearchDraftResult(GoalResearchDraftOutcome.NoEvidence);
+
+        Assert.Throws<OperationCanceledException>(() => run.TrySaveDraft(result, noEvidence, default));
+        Assert.Equal(stagedBytes, File.ReadAllBytes(path));
+        Assert.Equal(run.Claim, Open().Read(revision)!.ActiveRun);
+        Assert.Null(Open().Read(revision)!.LastCollection);
+
+        _clock.Now = stage.SavedUtc; // the exact included boundary
+        Assert.True(run.TrySaveDraft(result, noEvidence, default));
+        Assert.Equal(stage.SavedUtc, Open().Read(revision)!.LastCollection!.SavedUtc);
+        Assert.Null(Open().Read(revision)!.StagedCollection);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Collection_receipt_refuses_page_outside_the_run_and_preserves_a_previous_receipt(bool beforeClaim)
+    {
+        string revision = Approve().Revision;
+        var store = Open();
+        store.SetEnabled(revision, true);
+        _clock.Now = _clock.Now.AddHours(1);
+        using (var first = store.TryClaim(revision)!)
+            Assert.True(first.TrySaveCollection(Collection("https://one.example.com/prior")));
+        var prior = Open().Read(revision)!.LastCollection!;
+        _clock.Now = _clock.Now.AddHours(1);
+        using var run = store.TryClaim(revision)!;
+        _clock.Now = _clock.Now.AddMinutes(2);
+        var current = Collection();
+        var page = Assert.Single(current.Pages);
+        var invalid = current with
+        {
+            Pages = [page with { RetrievedUtc = beforeClaim ? run.Claim.ClaimedUtc.AddTicks(-1) : _clock.Now.AddTicks(1) }]
+        };
+        string path = Path.Combine(ScheduleDirectory, revision + ".json");
+        byte[] originalBytes = File.ReadAllBytes(path);
+
+        Assert.Throws<OperationCanceledException>(() => run.TrySaveCollection(invalid));
+        Assert.Equal(originalBytes, File.ReadAllBytes(path));
+        Assert.Equal(prior.Run, Open().Read(revision)!.LastCollection!.Run);
+        Assert.Equal(run.Claim, Open().Read(revision)!.ActiveRun);
+        var boundaryPages = new[]
+        {
+            page with { RetrievedUtc = run.Claim.ClaimedUtc },
+            page with { Url = "https://one.example.com/another", Excerpt = "Another observed excerpt." }
+        };
+        Assert.True(run.TrySaveCollection(current with { Pages = boundaryPages, AttemptedPages = boundaryPages.Length }));
+        Assert.Equal(run.Claim, Open().Read(revision)!.LastCollection!.Run);
+    }
+
+    [Fact]
     public void Publication_not_valid_at_retrieval_cannot_be_saved_as_evidence()
     {
         var revision = Approve().Revision;
