@@ -90,6 +90,25 @@ class WindowsPackageEvidenceTests(unittest.TestCase):
         self.assertEqual("NOT VERIFIED", report["outsideScope"]["cleanOfflineCorporateHost"])
         self.assertEqual("NOT EVALUATED", report["outsideScope"]["releaseReadiness"])
 
+    def test_noncanonical_msi_evidence_only_invalidates_the_selected_lane(self):
+        for changes, expected in (
+            ({"Uninstall": "FAIL"}, "FAIL"),
+            ({"currentInput": self.current | {"SHA256": "e" * 64}}, "FAIL"),
+            ({"previousInput": self.previous | {"SizeBytes": 1}}, "FAIL"),
+            ({"upgradePair": self.upgrade["upgradePair"] | {"PreviousProductVersion": "9.0.0"}}, "FAIL"),
+            ({"Extra": {"SHA256": "not evidence"}, "extra": {}}, "PASS"),
+        ):
+            with self.subTest(changes=changes):
+                self.emit("upgrade.json", self.upgrade | changes)
+                _, report = self.run_collector()
+                lanes = report["lanes"]
+                self.assertEqual("PASS", lanes["msiClean"]["status"])
+                self.assertEqual("PASS", lanes["corporateSyntheticPackage"]["status"])
+                self.assertEqual(expected, lanes["msiUpgrade"]["status"])
+                if expected == "FAIL":
+                    self.assertEqual(["MSI evidence field spelling is ambiguous or noncanonical"],
+                                     lanes["msiUpgrade"]["reasons"])
+
     def test_msi_aliased_as_another_distribution_cannot_certify_any_of_its_lanes(self):
         plan = json.loads((self.root / "candidate.json").read_text(encoding="utf-8-sig"))
         data = (self.root / "candidate.msi").read_bytes()

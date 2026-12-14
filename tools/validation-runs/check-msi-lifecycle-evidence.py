@@ -48,6 +48,30 @@ UPGRADE_GATES = {
 }
 
 
+LIFECYCLE_FIELDS = (COMMON_GATES.keys() | CLEAN_GATES.keys() | UPGRADE_GATES.keys()
+                    | {"evidenceVersion", "runId", "startedUtc", "completedUtc",
+                       "currentInput", "previousInput", "upgradePair"})
+IDENTITY_FIELDS = ("sizeBytes", "sha256")
+UPGRADE_PAIR_FIELDS = ("upgradeCode", "currentProductVersion", "previousProductVersion")
+REPAIR_FIELDS = ("observationVersion", "status", "runId", "probe", "candidateInput",
+                 "lifecycleReport", "restoredFile")
+
+
+def has_case_alias(value, fields):
+    """Refuse alternative spellings only for evidence fields in this object."""
+    if not isinstance(value, dict):
+        return False
+    canonical = {key.casefold(): key for key in fields}
+    return any(key.casefold() in canonical and key != canonical[key.casefold()] for key in value)
+
+
+def has_lifecycle_case_alias(report):
+    return (has_case_alias(report, LIFECYCLE_FIELDS)
+            or any(has_case_alias(report.get(key), IDENTITY_FIELDS)
+                   for key in ("currentInput", "previousInput"))
+            or has_case_alias(report.get("upgradePair"), UPGRADE_PAIR_FIELDS))
+
+
 def valid_identity(value):
     return (
         isinstance(value, dict)
@@ -136,6 +160,9 @@ def evaluate(current, previous, clean, upgrade, not_before=None, *, baseline=Non
         if not isinstance(report, dict) or type(report.get("evidenceVersion")) is not int or report["evidenceVersion"] != EVIDENCE_VERSION:
             failures.append(f"{label}: missing or unsupported MSI evidence schema")
             continue
+        if has_lifecycle_case_alias(report):
+            failures.append(f"{label}: MSI evidence field spelling is ambiguous or noncanonical")
+            continue
         token, _, time_error = run_time_evidence(report, not_before)
         if time_error:
             failures.append(f"{label}: {time_error}")
@@ -168,6 +195,10 @@ def repair_observation_failures(report, current, expected_run, expected_summary)
     if (not isinstance(report, dict) or type(report.get("observationVersion")) is not int
             or report["observationVersion"] != REPAIR_OBSERVATION_VERSION):
         return ["unsupported repair observation schema"]
+    if (has_case_alias(report, REPAIR_FIELDS)
+            or any(has_case_alias(report.get(key), IDENTITY_FIELDS)
+                   for key in ("candidateInput", "lifecycleReport", "restoredFile"))):
+        return ["repair evidence field spelling is ambiguous or noncanonical"]
     expected = {"status": "PASS", "runId": expected_run, "probe": "missing-installed-cli"}
     failures = [f"repair {key} does not match the requested observation"
                 for key, value in expected.items() if report.get(key) != value]

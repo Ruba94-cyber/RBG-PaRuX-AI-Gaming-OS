@@ -50,6 +50,8 @@ def validate_msi(report, current, previous, is_upgrade, not_before=None, baselin
     schema = report.get("evidenceVersion")
     if type(schema) is not int or schema != MSI["EVIDENCE_VERSION"]:
         return lane("FAIL", ["unsupported MSI evidence schema"])
+    if MSI["has_lifecycle_case_alias"](report):
+        return lane("FAIL", ["MSI evidence field spelling is ambiguous or noncanonical"])
     if not MSI["matches_identity"](report.get("currentInput"), current):
         return lane("FAIL", ["tested MSI bytes differ from the exact candidate"])
     if is_upgrade:

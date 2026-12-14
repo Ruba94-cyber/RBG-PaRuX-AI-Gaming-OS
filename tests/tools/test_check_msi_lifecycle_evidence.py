@@ -188,6 +188,53 @@ class CheckMsiLifecycleEvidenceTests(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual(json.loads(result.stdout)["status"], "PASS")
 
+    def test_cli_rejects_case_aliases_of_evidence_but_not_unrelated_extensions(self):
+        with tempfile.TemporaryDirectory() as root:
+            clean = Path(root) / "clean.json"
+            upgrade = Path(root) / "upgrade.json"
+            clean.write_text(json.dumps(self.clean | {
+                "private": {"STATUS": "not evidence", "status": "not evidence either"},
+            }), encoding="utf-8")
+            for changes, expected in (
+                ({"Status": "FAIL"}, "FAIL"),
+                ({"CLEANINSTALL": "PASS"}, "FAIL"),
+                ({"currentInput": self.current | {"SHA256": "e" * 64}}, "FAIL"),
+                ({"previousInput": self.previous | {"SizeBytes": 1}}, "FAIL"),
+                ({"upgradePair": self.upgrade["upgradePair"] | {"CurrentProductVersion": "4.9.9"}}, "FAIL"),
+                ({"Detail": {"SHA256": "not evidence"}, "detail": {}}, "PASS"),
+            ):
+                with self.subTest(changes=changes):
+                    upgrade.write_text(json.dumps(self.upgrade | changes), encoding="utf-8")
+                    result = self.run_cli(clean, upgrade)
+                    self.assertEqual(0 if expected == "PASS" else 1, result.returncode, result.stderr)
+                    payload = json.loads(result.stdout)
+                    self.assertEqual(expected, payload["status"])
+                    if expected == "FAIL":
+                        self.assertEqual(["upgrade: MSI evidence field spelling is ambiguous or noncanonical"],
+                                         payload["failures"])
+                    self.assertNotIn(str(upgrade), result.stdout)
+
+    def test_repair_alias_cannot_certify_any_of_its_exact_byte_observations(self):
+        with tempfile.TemporaryDirectory() as root:
+            clean, upgrade, repair, valid = self.repair_files(root)
+            for changes, expected in (
+                ({"Status": "FAIL"}, "FAIL"),
+                ({"candidateInput": valid["candidateInput"] | {"SHA256": "e" * 64}}, "FAIL"),
+                ({"lifecycleReport": valid["lifecycleReport"] | {"SizeBytes": 1}}, "FAIL"),
+                ({"restoredFile": valid["restoredFile"] | {"SizeBytes": -1}}, "FAIL"),
+                ({"Extra": {"SHA256": "not evidence"}, "extra": {}}, "PASS"),
+            ):
+                with self.subTest(changes=changes):
+                    repair.write_text(json.dumps(valid | changes), encoding="utf-8")
+                    result = self.run_cli(clean, upgrade, repair=repair, repair_lane="clean")
+                    self.assertEqual(0 if expected == "PASS" else 1, result.returncode, result.stderr)
+                    observation = json.loads(result.stdout)["repairObservation"]
+                    self.assertEqual(expected, observation["status"])
+                    if expected == "FAIL":
+                        self.assertEqual(["repair evidence field spelling is ambiguous or noncanonical"],
+                                         observation["failures"])
+                        self.assertNotIn("reportSha256", observation)
+
     def test_cli_rejects_duplicate_verdict_and_oversized_report(self):
         with tempfile.TemporaryDirectory() as root:
             clean = Path(root) / "clean.json"
