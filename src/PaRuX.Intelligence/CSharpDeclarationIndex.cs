@@ -49,6 +49,7 @@ public static class CSharpDeclarationIndex
         List<(TypeDeclarationSyntax Owner, ExplicitInterfaceSpecifierSyntax Scope, SyntaxToken Member, bool Indexer)>? explicitMembers = null;
         List<(TypeDeclarationSyntax Owner, SyntaxToken Member)>? ordinaryMethods = null;
         List<(TypeDeclarationSyntax Owner, SyntaxToken Member)>? ordinaryProperties = null;
+        List<(TypeDeclarationSyntax Owner, SyntaxToken Keyword, int Arity)>? ordinaryIndexers = null;
         List<(TypeDeclarationSyntax Owner, SyntaxToken Member)>? ordinaryEvents = null;
         List<(TypeDeclarationSyntax Owner, SyntaxToken Member)>? ordinaryFields = null;
         List<(TypeDeclarationSyntax Owner, SyntaxToken Identifier, int Arity)>? constructors = null;
@@ -217,6 +218,11 @@ public static class CSharpDeclarationIndex
                 (constructors ??= new()).Add((constructorOwner, identifier, constructorDeclaration.ParameterList.Parameters.Count));
             if (declaration is PropertyDeclarationSyntax { ExplicitInterfaceSpecifier: null, Parent: TypeDeclarationSyntax propertyOwner })
                 (ordinaryProperties ??= new()).Add((propertyOwner, identifier));
+
+            if (declaration is IndexerDeclarationSyntax { ExplicitInterfaceSpecifier: null,
+                    Parent: TypeDeclarationSyntax indexerOwner } ordinaryIndexer
+                && ordinaryIndexer.ParameterList.Parameters.Count > 0)
+                (ordinaryIndexers ??= new()).Add((indexerOwner, identifier, ordinaryIndexer.ParameterList.Parameters.Count));
 
             if (declaration is EventDeclarationSyntax { ExplicitInterfaceSpecifier: null, Parent: TypeDeclarationSyntax accessorEventOwner })
                 (ordinaryEvents ??= new()).Add((accessorEventOwner, identifier));
@@ -585,8 +591,40 @@ public static class CSharpDeclarationIndex
             AddQualifiedConstructors(constructors);
         if (result.Count < MaxDeclarations && localFunctionOwners is not null && nestedLocalRoots is not null)
             AddNestedLocalLocations(localFunctionOwners, nestedLocalRoots);
+        if (result.Count < MaxDeclarations && ordinaryIndexers is not null)
+            AddQualifiedIndexers(ordinaryIndexers);
         cancellationToken.ThrowIfCancellationRequested();
         return result;
+
+        void AddQualifiedIndexers(List<(TypeDeclarationSyntax Owner, SyntaxToken Keyword, int Arity)> declarations)
+        {
+            const string prefix = "indexer ";
+            const string member = ".this[]/";
+            const int maximumNameLength = 256;
+            var locations = new List<(SyntaxToken Keyword, string Name, string Label)>();
+            var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (var (owner, keyword, arity) in declarations)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                string suffix = member + arity.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                // Count a canonical duplicate even if its displayed spelling cannot fit.
+                if (!TryReadPrimaryOwner(owner, MaxSignatureCharacters, out var type)) return;
+                string name = prefix + type.Name + suffix;
+                if (name.Length > maximumNameLength) continue;
+                counts[name] = counts.GetValueOrDefault(name) + 1;
+                string label = prefix + type.Label + suffix;
+                if (label.Length <= MaxSignatureCharacters) locations.Add((keyword, name, label));
+            }
+
+            // Arity identifies a location only within this source file: do not
+            // choose same-arity overloads by type or merge declarations in other files.
+            foreach (var (keyword, name, label) in locations)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (result.Count == MaxDeclarations) break;
+                if (counts[name] == 1) Add(keyword, label, name);
+            }
+        }
 
         void AddNestedLocalLocations(List<MethodDeclarationSyntax> methods,
             List<(MethodDeclarationSyntax Method, BlockSyntax Body, string Name, string Label)> roots)

@@ -1,3 +1,8 @@
+## 2026-12-14 - Navigate to unambiguous owner-qualified C# indexers
+
+- BIC-10: Saved Symbols adds ordinary C# indexer locations qualified by owner and parameter arity, at the physical this token. Same-file same-owner/same-arity ambiguity does not receive a guessed navigation target. Explicit interface and old bare entries are unchanged. The C#-only projection epoch appends without replacing existing IDs or owner links; this is not type or cross-file overload resolution.
+- Actual Roslyn declarations and temporary SQLite: 10 passed versus six before the change. A separate exact old-to-new database check preserved existing IDs/USES, updated an unchanged file at the physical line, and verified the next sync was a no-op. No code execution, native LSP, Windows, TestHost or 50,000-file benchmark.
+
 ## 2026-12-14 - Bind reference SSE benchmark counts to one completion
 
 - BIC-03: meaningful choice and usage events must identify the same completion when identification is present. A conflict or mixed identity withholds prompt, completion and reasoning evidence and does not award a comparison. The report retains visible output/timing and records a redacted status, not IDs. Legacy entirely ID-less streams remain transport-bound.
