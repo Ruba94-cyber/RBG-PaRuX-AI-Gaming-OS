@@ -1,3 +1,8 @@
+## 2026-12-14 - 83-class managed regression checkpoint
+
+- Exact public 4b19561796cdfecb907e6f53d9c4c4edbdb3ea7e compiled on Linux in one capped managed build with 0 errors and 508 warnings. The direct runner passed 2,257 of 2,257 selected cases across 83 compiled classes, without skipped cases in that selected set. These included 65 protected comic archive, journal and coordinator cases, 42 private queue/planner cases, and 95 native Ollama usage cases.
+- This checkpoint is not a full suite, coverage measurement, native Windows run or physical-device acceptance. Later changes have separate targeted evidence; nothing is promoted to DONE by this result.
+
 ## 2026-12-14 - Private Android draft clipboard boundary
 
 - The incognito composer now blocks its own global clipboard writes and suppresses Compose Copy/Cut toolbar, keyboard and accessibility paths. The same field still accepts multiline text, Paste and Select All; normal chat is unchanged. The application never clears the existing clipboard. This does not control a third-party keyboard's own history or isolate another app's clipboard writes.

@@ -24,8 +24,8 @@ is never DONE. GitHub Actions remains disabled: validation is local (`tools\vali
   The Windows-contained archive launcher still needs native proof. Do not rerun without verified isolation.
 - The isolated `11062e3` attempt had 3,384 passes, two failures and 29 skips. The stale Playnite assertion was
   corrected and namespace permissions were verified before the passing critical rerun above.
-- **Latest focused managed regression:** exact `c4770ba` compiled on Linux with 0 errors and 508 warnings;
-  2,053 of 2,053 cases passed in 75 selected compiled test classes with the direct runner. Not a full suite,
+- **Latest focused managed regression:** exact `4b19561` compiled on Linux with 0 errors and 508 warnings;
+  2,257 of 2,257 cases passed in 83 selected compiled test classes with the direct runner. Not a full suite,
   an instrumented coverage result, or native Windows acceptance.
 - **Expanded managed check:** exact `aef9feb` compiled with 0 errors and 509 warnings. 1,706 of 1,707 cases in
   61 selected classes passed; one source assertion still expected the earlier one-line Chat guard and was corrected
