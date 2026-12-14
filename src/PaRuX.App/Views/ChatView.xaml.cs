@@ -2640,16 +2640,14 @@ namespace PaRuX.Views
                     catch (IOException ex) { ShowTransientStatus(ex.Message); continue; }
 
                     if (!CanAttachToComposer(owner, visit)) return;
-                    StorageFile stored = await file.CopyAsync(
-                        destination, Guid.NewGuid().ToString("N") + extension, NameCollisionOption.FailIfExists);
-                    if (!CanAttachToComposer(owner, visit)) return;
-                    _pendingAttachments.Add(new ChatAttachment
+                    var attachment = new ChatAttachment
                     {
                         FileName = file.Name,
-                        LocalPath = stored.Path,
                         MediaType = MediaTypeFor(extension),
                         SizeBytes = (long)properties.Size
-                    });
+                    };
+                    if (!await CopyToExactComposerAsync(owner, visit, destination, extension, attachment,
+                        async (stage, name) => (await file.CopyAsync(stage, name, NameCollisionOption.FailIfExists)).Path)) return;
                     if (isVideo) videoCount++; else if (isDocument) documentCount++; else imageCount++;
                 }
 
@@ -2695,30 +2693,14 @@ namespace PaRuX.Views
                 string extensionName = Path.GetExtension(file.Name).ToLowerInvariant();
                 StorageFolder destination = await StorageFolder.GetFolderFromPathAsync(AppPaths.AttachmentsDir);
                 if (!CanAttachToComposer(owner, visit)) return;
-                StorageFile stored = await file.CopyAsync(
-                    destination, Guid.NewGuid().ToString("N") + extensionName, NameCollisionOption.FailIfExists);
-                if (!CanAttachToComposer(owner, visit)) return;
-
-                TimeSpan? duration = null;
-                if (extensionName == ".wav")
-                {
-                    try
-                    {
-                        using var fs = new FileStream(stored.Path, FileMode.Open, FileAccess.Read, FileShare.Read);
-                        duration = ChatAudioAttachmentPolicy.TryReadWavDuration(fs);
-                    }
-                    catch (IOException) { }
-                }
-
                 var attachment = new ChatAttachment
                 {
                     FileName = file.Name,
-                    LocalPath = stored.Path,
                     MediaType = ChatAudioAttachmentPolicy.MediaTypeFor(extensionName)!,
                     SizeBytes = (long)properties.Size
                 };
-                _audioDurations[attachment.Id] = duration;
-                _pendingAttachments.Add(attachment);
+                if (!await CopyToExactComposerAsync(owner, visit, destination, extensionName, attachment,
+                    async (stage, name) => (await file.CopyAsync(stage, name, NameCollisionOption.FailIfExists)).Path)) return;
                 RefreshAttachmentPanel();
                 UpdateRouteLabel();
             }

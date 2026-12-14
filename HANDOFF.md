@@ -1,3 +1,9 @@
+## 2026-12-14 - Keep retired composer attachments out of the permanent store
+
+- Ordinary Desktop attachment acquisition stages the exact local copy, verifies the expected leaf and length, and promotes without replacement only in the same still-owned composer turn. Late or refused copies never add chips or enter the permanent store. Cleanup is narrow and best effort; the original, adopted files, and unrelated staged paths are not removed.
+- Compiled three exact acquisition paths through inert storage/picker ports and real temporary local files: 13 passed versus five before the change, plus 23 linked checks. Native WinUI/Windows broker, paired Android, real user files, network and TestHost remain NOT RUN.
+- Separate Linux .NET compile-only at exact `e69e070` succeeded with zero errors and 512 warnings; no test execution or native validation.
+
 ## 2026-12-14 - Explain why a measured Model Hub shortlist has no winner
 
 - BIC-16: a latency-qualified pair with no representable comparable decode rate returns a truthful bilingual NoWinner rather than a positive margin reason. Censored completions and failed latency margins retain specific reasons; ownership of recovery and authority are unchanged.

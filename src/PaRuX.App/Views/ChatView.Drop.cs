@@ -158,26 +158,14 @@ namespace PaRuX.Views
                     StorageQuotaService.EnsureCapacity(decision.Item.SizeBytes);
                     string ext = Path.GetExtension(file.Name).ToLowerInvariant();
                     if (!CanAttachToComposer(owner, visit)) return;
-                    string storedPath = await CopyIntoAttachmentsAsync(file, destination, Guid.NewGuid().ToString("N") + ext);
-                    if (!CanAttachToComposer(owner, visit)) return;
                     var attachment = new ChatAttachment
                     {
                         FileName = file.Name,
-                        LocalPath = storedPath,
                         MediaType = decision.Kind == DroppedKind.Audio ? ChatAudioAttachmentPolicy.MediaTypeFor(ext)! : MediaTypeFor(ext),
                         SizeBytes = decision.Item.SizeBytes
                     };
-                    if (decision.Kind == DroppedKind.Audio)
-                    {
-                        TimeSpan? duration = null;
-                        if (ext == ".wav")
-                        {
-                            try { using var fs = new FileStream(storedPath, FileMode.Open, FileAccess.Read, FileShare.Read); duration = ChatAudioAttachmentPolicy.TryReadWavDuration(fs); }
-                            catch (IOException) { }
-                        }
-                        _audioDurations[attachment.Id] = duration;
-                    }
-                    _pendingAttachments.Add(attachment);
+                    if (!await CopyToExactComposerAsync(owner, visit, destination, ext, attachment,
+                        (stage, name) => CopyIntoAttachmentsAsync(file, stage, name))) return;
                     attached++;
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -191,6 +179,83 @@ namespace PaRuX.Views
             // Honest result: what was attached, what was refused and why, what failed to copy.
             string summary = AttachedSummary(attached, plan, failed);
             if (!string.IsNullOrWhiteSpace(summary)) ShowTransientStatus(summary);
+        }
+
+        /// <summary>Only a pending chip in the exact current composer may adopt this copy.</summary>
+        private async Task<bool> CopyToExactComposerAsync(Conversation owner, ComposerAttachmentVisit? visit,
+            StorageFolder destination, string extension, ChatAttachment attachment, Func<StorageFolder, string, Task<string>> copy)
+        {
+            if (!CanAttachToComposer(owner, visit)) return false;
+            if (extension.Length > 16 || extension.Any(c => c != '.' && !char.IsAsciiLetterOrDigit(c)))
+                throw new IOException("The attachment extension is not supported.");
+
+            string id = Guid.NewGuid().ToString("N");
+            string root = Path.GetFullPath(destination.Path);
+            string stageName = ".pending-chat-" + id;
+            string stagePath = Path.Combine(root, stageName);
+            const string payloadName = "attachment.part";
+            string stagedFile = Path.Combine(stagePath, payloadName);
+            string final = Path.Combine(root, id + extension);
+            StorageFolder stage = await destination.CreateFolderAsync(stageName, CreationCollisionOption.FailIfExists);
+            // Never clean up an unverified path supplied by a storage provider.
+            if (!string.Equals(Path.GetFullPath(stage.Path), stagePath, StringComparison.Ordinal)
+                || !IsOrdinaryAttachmentStage(stagePath)) throw new IOException("The local attachment staging folder is unavailable.");
+
+            try
+            {
+                if (!CanAttachToComposer(owner, visit)) return false;
+                string copiedPath = await copy(stage, payloadName);
+                if (!CanAttachToComposer(owner, visit)) return false;
+                if (!string.Equals(Path.GetFullPath(copiedPath), stagedFile, StringComparison.Ordinal)
+                    || !IsOrdinaryAttachmentStage(stagePath)
+                    || !IsOrdinaryAttachmentStage(stagedFile, directory: false)
+                    || new FileInfo(stagedFile).Length != attachment.SizeBytes)
+                    throw new IOException("The local attachment copy did not match the reviewed file size.");
+
+                bool audio = ChatAudioAttachmentPolicy.IsAudioMediaType(attachment.MediaType);
+                TimeSpan? duration = null;
+                if (audio && extension == ".wav")
+                {
+                    try
+                    {
+                        using var fs = new FileStream(stagedFile, FileMode.Open, FileAccess.Read, FileShare.Read);
+                        duration = ChatAudioAttachmentPolicy.TryReadWavDuration(fs);
+                    }
+                    catch (IOException) { }
+                }
+
+                // Preserve the existing filename/format in the final store. Do not
+                // yield between this last visit check, no-replace move, and adoption.
+                if (!CanAttachToComposer(owner, visit)) return false;
+                File.Move(stagedFile, final, overwrite: false);
+                attachment.LocalPath = final;
+                _pendingAttachments.Add(attachment);
+                if (audio) _audioDurations[attachment.Id] = duration;
+                return true;
+            }
+            finally
+            {
+                try
+                {
+                    if (IsOrdinaryAttachmentStage(stagePath))
+                    {
+                        // Only the specifically named leaf in this exclusively
+                        // created stage; never recursive, never a published copy.
+                        if (File.Exists(stagedFile) && IsOrdinaryAttachmentStage(stagedFile, directory: false))
+                            File.Delete(stagedFile);
+                        Directory.Delete(stagePath, recursive: false);
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            }
+        }
+
+        private static bool IsOrdinaryAttachmentStage(string path, bool directory = true)
+        {
+            const FileAttributes recall = (FileAttributes)0x00440000;
+            FileAttributes attributes = File.GetAttributes(path);
+            return attributes.HasFlag(FileAttributes.Directory) == directory
+                && (attributes & (FileAttributes.ReparsePoint | FileAttributes.Device | FileAttributes.Offline | recall)) == 0;
         }
 
         /// <summary>

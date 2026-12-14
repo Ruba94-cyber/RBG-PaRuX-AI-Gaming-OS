@@ -138,6 +138,32 @@ public sealed class AttachmentDropPolicyTests
     }
 
     [Fact]
+    public void All_desktop_chat_attachment_ports_adopt_only_after_the_same_owned_staging_check()
+    {
+        string drop = Read("src", "PaRuX.App", "Views", "ChatView.Drop.cs");
+        string view = Read("src", "PaRuX.App", "Views", "ChatView.xaml.cs");
+        int begin = drop.IndexOf("private async Task<bool> CopyToExactComposerAsync", StringComparison.Ordinal);
+        int copy = drop.IndexOf("await copy(stage, payloadName)", begin, StringComparison.Ordinal);
+        int publish = drop.IndexOf("File.Move(stagedFile, final, overwrite: false);", copy, StringComparison.Ordinal);
+        int adopt = drop.IndexOf("_pendingAttachments.Add(attachment);", publish, StringComparison.Ordinal);
+        Assert.True(begin >= 0 && copy > begin && publish > copy && adopt > publish);
+        Assert.Contains("CreationCollisionOption.FailIfExists", drop[begin..copy]);
+        Assert.Contains("!CanAttachToComposer(owner, visit)", drop[copy..publish]);
+        Assert.Contains("new FileInfo(stagedFile).Length != attachment.SizeBytes", drop[copy..publish]);
+        Assert.DoesNotContain("await ", drop[publish..adopt]);
+        int cleanup = drop.IndexOf("Directory.Delete(stagePath, recursive: false)", adopt, StringComparison.Ordinal);
+        Assert.True(cleanup > adopt);
+        Assert.DoesNotContain("File.Delete(final)", drop[adopt..cleanup]);
+
+        Assert.Contains("await CopyToExactComposerAsync(owner, visit, destination, ext", drop[..begin]);
+        int media = view.IndexOf("private async void Attach_Click(", StringComparison.Ordinal);
+        int audio = view.IndexOf("private async void AttachAudio_Click(", media, StringComparison.Ordinal);
+        int voice = view.IndexOf("// Voice input (microphone)", audio, StringComparison.Ordinal);
+        Assert.Contains("await CopyToExactComposerAsync", view[media..audio]);
+        Assert.Contains("await CopyToExactComposerAsync", view[audio..voice]);
+    }
+
+    [Fact]
     public void The_chat_and_the_Knowledge_page_both_accept_drops_through_the_shared_policy()
     {
         string chat = Read("src", "PaRuX.App", "Views", "ChatView.Drop.cs");
