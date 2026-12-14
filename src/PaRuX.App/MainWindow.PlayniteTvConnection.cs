@@ -105,9 +105,9 @@ public sealed partial class MainWindow
     private void OnTvInitialEnumerationCompleted(DisplayAreaWatcher sender, object args) =>
         DispatcherQueue.TryEnqueue(() =>
         {
-            if (_tvConnectionWatcher != sender) return;
+            if (_tvConnectionWatcher != sender || _tvInitialEnumerationCompleted) return;
             _tvInitialEnumerationCompleted = true;
-            QueuePlayniteTvProbe(PlayniteTvProbeTrigger.ReadOnlyBaseline);
+            QueuePlayniteTvProbe(PlayniteTvProbeTrigger.ReadOnlyBaseline, retryUnavailableInitialBaseline: true);
         });
 
     private void OnTvDisplayAdded(DisplayAreaWatcher sender, DisplayArea args) =>
@@ -124,7 +124,7 @@ public sealed partial class MainWindow
                 QueuePlayniteTvProbe(PlayniteTvProbeTrigger.Removal);
         });
 
-    private void QueuePlayniteTvProbe(PlayniteTvProbeTrigger trigger)
+    private void QueuePlayniteTvProbe(PlayniteTvProbeTrigger trigger, bool retryUnavailableInitialBaseline = false)
     {
         // Fullscreen itself can raise another display-change event. Do not cancel
         // or duplicate an already admitted automatic start because of that event.
@@ -138,11 +138,12 @@ public sealed partial class MainWindow
         _tvConnectionProbe = ticket;
         _tvProbeMayLaunch = allowLaunch;
         previous?.Cancel();
-        _ = ProbePlayniteTvConnectionAsync(ticket, allowLaunch, new PlayniteTvProbeBinding(watcher, ticket, selection));
+        _ = ProbePlayniteTvConnectionAsync(ticket, allowLaunch, new PlayniteTvProbeBinding(watcher, ticket, selection),
+            retryUnavailableInitialBaseline);
     }
 
     private async Task ProbePlayniteTvConnectionAsync(CancellationTokenSource ticket, bool allowLaunch,
-        PlayniteTvProbeBinding binding)
+        PlayniteTvProbeBinding binding, bool retryUnavailableInitialBaseline)
     {
         bool OwnsProbe() => binding.IsCurrent(_tvConnectionWatcher, _tvConnectionProbe,
             _tvConnectionSelectionKey, EligibleTvConnectionSelectionKey());
@@ -155,7 +156,21 @@ public sealed partial class MainWindow
             if (!OwnsProbe()) return;
             PlayniteConnectedTvLaunchRequest? request = _tvConnectionGate.Observe(true,
                 SettingsStore.Current.Data.ConsoleTvs, first, allowLaunch && CanLaunchForTvConnection());
-            if (first is not { Supported: true }) return;
+            if (first is not { Supported: true })
+            {
+                if (!retryUnavailableInitialBaseline || allowLaunch) return;
+                // Keep one bounded opportunity to establish the initially-off baseline.
+                // This read can neither start Core nor certify an appearance, even if the
+                // TV becomes visible before Core recovers.
+                await Task.Delay(TimeSpan.FromMilliseconds(350), ct);
+                if (!OwnsProbe()) return;
+                ct.ThrowIfCancellationRequested();
+                var recovered = await GamingOrchestratorClient.Current.ReadRunningDisplayTopologyAsync(ct);
+                if (!OwnsProbe()) return;
+                ct.ThrowIfCancellationRequested();
+                _tvConnectionGate.Observe(true, SettingsStore.Current.Data.ConsoleTvs, recovered, canLaunch: false);
+                return;
+            }
 
             await Task.Delay(TimeSpan.FromMilliseconds(350), ct);
             if (!OwnsProbe()) return;

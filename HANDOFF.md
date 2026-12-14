@@ -1,3 +1,8 @@
+## 2026-12-14 — Recover one missing chosen-TV baseline without launching anything
+
+- A transient unavailable initial snapshot has one passive baseline retry on the exact watcher, selection and ticket. The existing authenticated running Core is read only; no Core start or launch action is allowed. A two-second linked attempt deadline covers authentication, headers, bounded body and parsing; watcher cancellation remains cancellation, a timeout is not display evidence. An already-connected TV is baseline only. A later real display event still uses the existing checked appearance rules.
+- Exact watcher, gate and transport tests against inert inputs passed 15/15 versus 10/15 first-held and 2/15 original; root reproduced 15/15 and staged exact tested sources. Independent review approved the refinement. Uncooperative native I/O, actual Windows TV topology, Playnite, Core and startup remain NOT RUN.
+
 ## 2026-12-14 — Keep keyboard focus usable at Game Library page boundaries
 
 - BIC-06: explicit paging from the exact focused and visible button in the current manual or installed-store pager can focus the live reverse action before disabling the outgoing action at a boundary. Reentrant renders cannot publish stale eligibility and passive filter/refresh does not move focus. No game, store, display or launcher action changes. Compiled actual cards and exact event wiring with inert WinUI ports passed 10/10 versus 4/10 exact parent, three C# sources parse, scoped independent review approved. Native WinUI, keyboard, controller and 100/125/150 percent DPI remain NOT RUN.
