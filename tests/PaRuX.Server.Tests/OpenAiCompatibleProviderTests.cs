@@ -388,6 +388,65 @@ public sealed class OpenAiCompatibleProviderTests : IDisposable
         Assert.False(string.IsNullOrWhiteSpace(result.Message));
     }
 
+    [Theory]
+    [InlineData("""{"object":"list","data":[{"id":"wrong"}],"error":{"message":"synthetic private detail"}}""",
+        OpenAiCompatibleStates.ServerError)]
+    [InlineData("""{"object":"error","data":[{"id":"wrong"}]}""", OpenAiCompatibleStates.ServerError)]
+    [InlineData("""{"data":[{"id":"wrong"}],"error":false}""", OpenAiCompatibleStates.ServerError)]
+    [InlineData("""{"data":[{"id":"wrong"}],"ERROR":{"message":"synthetic private detail"}}""",
+        OpenAiCompatibleStates.NotOpenAiCompatible)]
+    [InlineData("""{"object":"model","data":[{"id":"wrong"}]}""", OpenAiCompatibleStates.NotOpenAiCompatible)]
+    [InlineData("""{"object":"list","data":["not a row",9,[],null,{"id":true}]}""",
+        OpenAiCompatibleStates.NotOpenAiCompatible)]
+    [InlineData("""{"data":[{"id":"wrong","id":"other"}]}""", OpenAiCompatibleStates.NotOpenAiCompatible)]
+    [InlineData("""{"data":[{"id":"wrong","ID":"other"}]}""", OpenAiCompatibleStates.NotOpenAiCompatible)]
+    [InlineData("""{"data":[],"data":[{"id":"wrong"}]}""", OpenAiCompatibleStates.NotOpenAiCompatible)]
+    public async Task An_invalid_success_status_catalog_cannot_admit_chat_or_pass_settings_test(
+        string payload, string expectedState)
+    {
+        var requests = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        FakeServer server = Start(ctx =>
+        {
+            requests.Enqueue(ctx.Request.Url!.AbsolutePath);
+            return Json(ctx, 200, payload);
+        });
+        OpenAiCompatibleProviderService service = NewService();
+        service.Save(Request(server.Url));
+
+        OpenAiCompatibleTestResult result = await service.TestAsync(null, CancellationToken.None);
+        var refused = await Assert.ThrowsAsync<OpenAiCompatibleProviderException>(
+            () => service.ResolveChatTargetAsync(CancellationToken.None));
+
+        Assert.Equal(expectedState, result.State);
+        Assert.Empty(result.Models);
+        Assert.Equal(expectedState, refused.State);
+        Assert.Equal(StatusCodes.Status502BadGateway, refused.HttpStatus);
+        Assert.DoesNotContain("synthetic private detail", result.Message);
+        Assert.DoesNotContain("synthetic private detail", refused.Message);
+        Assert.Equal(new[] { "/v1/models", "/v1/models" }, requests);
+    }
+
+    [Fact]
+    public async Task A_valid_catalog_keeps_exact_order_and_selection_despite_unusable_rows_and_null_error()
+    {
+        const string payload = """
+            {"object":"list","error":null,"data":[false,[],null,{"id":"invalid","ID":"ambiguous"},
+               {"id":"Vendor/Alpha:7b","object":"model"},{"id":"Vendor/Alpha:7b"},{"id":12},
+               {"id":"vendor/beta:13B","object":"model"}],"metadata":{"Error":"not evidence"}}
+            """;
+        FakeServer server = Start(ctx => Json(ctx, 200, payload));
+        OpenAiCompatibleProviderService service = NewService();
+        service.Save(Request(server.Url));
+
+        OpenAiCompatibleTestResult result = await service.TestAsync(null, CancellationToken.None);
+
+        Assert.Equal(OpenAiCompatibleStates.Ok, result.State);
+        Assert.Equal(new[] { "Vendor/Alpha:7b", "vendor/beta:13B" }, result.Models);
+        Assert.Equal("Vendor/Alpha:7b", (await service.ResolveChatTargetAsync(CancellationToken.None)).Model);
+        service.Save(Request(server.Url, model: "vendor/beta:13B"));
+        Assert.Equal("vendor/beta:13B", (await service.ResolveChatTargetAsync(CancellationToken.None)).Model);
+    }
+
     [Fact]
     public async Task Test_does_not_follow_a_redirect()
     {

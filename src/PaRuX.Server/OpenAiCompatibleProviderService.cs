@@ -349,7 +349,9 @@ public sealed class OpenAiCompatibleProviderService
             }
 
             string body = await ReadBoundedAsync(response, ct).ConfigureAwait(false);
-            List<string>? models = ParseModels(body);
+            List<string>? models = ParseModels(body, out bool applicationError);
+            if (applicationError)
+                return Fail(OpenAiCompatibleStates.ServerError, "The server reported an error instead of an OpenAI-style model list.");
             if (models == null)
                 return Fail(OpenAiCompatibleStates.NotOpenAiCompatible, "The server answered, but not with an OpenAI-style model list.");
             if (models.Count == 0)
@@ -372,22 +374,42 @@ public sealed class OpenAiCompatibleProviderService
         }
     }
 
-    internal static List<string>? ParseModels(string body)
+    internal static List<string>? ParseModels(string body) => ParseModels(body, out _);
+
+    private static List<string>? ParseModels(string body, out bool applicationError)
     {
+        applicationError = false;
         try
         {
-            if (JsonNode.Parse(body) is not JsonObject root || root["data"] is not JsonArray data) return null;
+            using JsonDocument document = JsonDocument.Parse(body, new JsonDocumentOptions { AllowDuplicateProperties = false });
+            JsonElement root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object || HasCaseAlias(root, "data") ||
+                HasCaseAlias(root, "error") || HasCaseAlias(root, "object")) return null;
+            bool hasKind = root.TryGetProperty("object", out JsonElement kind) && kind.ValueKind != JsonValueKind.Null;
+            applicationError = (root.TryGetProperty("error", out JsonElement error) && error.ValueKind != JsonValueKind.Null)
+                || (hasKind && kind.ValueKind == JsonValueKind.String && kind.ValueEquals("error"));
+            if (applicationError || (hasKind && (kind.ValueKind != JsonValueKind.String || !kind.ValueEquals("list"))) ||
+                !root.TryGetProperty("data", out JsonElement data) || data.ValueKind != JsonValueKind.Array) return null;
+
             var ids = new List<string>();
-            foreach (JsonNode? item in data)
+            foreach (JsonElement item in data.EnumerateArray())
             {
-                string? id = item?["id"] is JsonValue value && value.TryGetValue(out string? text) ? text : null;
+                if (item.ValueKind != JsonValueKind.Object || HasCaseAlias(item, "id") ||
+                    !item.TryGetProperty("id", out JsonElement value) || value.ValueKind != JsonValueKind.String) continue;
+                string? id = value.GetString();
                 if (string.IsNullOrWhiteSpace(id) || id.Length > 200 || ContainsControl(id)) continue;
                 if (!ids.Contains(id, StringComparer.Ordinal)) ids.Add(id);
                 if (ids.Count >= MaxModels) break;
             }
-            return ids;
+            // An explicitly empty catalog is supported. Garbage in place of
+            // every model object is not proof that the server has no models.
+            return ids.Count > 0 || data.GetArrayLength() == 0 ? ids : null;
         }
-        catch (JsonException) { return null; }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException) { return null; }
+
+        static bool HasCaseAlias(JsonElement value, string name) =>
+            value.EnumerateObject().Any(property => !property.NameEquals(name)
+                && string.Equals(property.Name, name, StringComparison.OrdinalIgnoreCase));
     }
 
     private static OpenAiCompatibleTestResult Fail(string state, string message) =>

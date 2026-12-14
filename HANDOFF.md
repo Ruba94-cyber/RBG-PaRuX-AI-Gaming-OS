@@ -1,3 +1,8 @@
+## 2026-12-14 - Do not admit providers from error-bearing model catalogs
+
+- BIC-03: Settings connection test and Chat preflight share one catalog parser. Application errors, contradictory fields and wholly malformed model data do not certify a Chat target. Explicit valid empty lists remain distinct; good entries keep their case, order and model selection. No network authority, request or authentication change.
+- Compiled provider and Chat bridge with synthetic Linux loopback: 30 passed versus 20 of 30 against the exact prior service. No live third-party provider, credential, inference or Windows test. Separate official Linux VSTest at exact `d133c0b`: 260 passed, zero failed, zero skipped on receipt, image, workflow and download lanes.
+
 ## 2026-12-14 - Retire expired Discover GPU headroom evidence
 
 - BIC-04: a mounted Discover card replaces expired measured AMD/Intel dedicated headroom with an explicit unknown reading, including its accessible name. Valid measured zero is preserved while fresh; a retired value cannot revive on wall-clock rollback. The expiry check runs before waiting for download status. No fallback to a larger nominal value, new device query, reorder or action change.
