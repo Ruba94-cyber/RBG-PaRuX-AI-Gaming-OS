@@ -41,6 +41,8 @@ namespace PaRuX.Views
 
         private void PaintMessageAddedWindowed(ChatMessage message, Conversation? owner = null)
         {
+            // Story commits can retire the active WAV even if a rebuild already drew the row.
+            StopStaleStoryNarration();
             // A rebuild can have materialized the exact row already.
             if (_contentPanels.ContainsKey(message)) return;
             EmptyState.Visibility = Visibility.Collapsed;

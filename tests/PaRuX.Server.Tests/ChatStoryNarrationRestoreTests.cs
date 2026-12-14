@@ -85,6 +85,25 @@ public sealed class ChatStoryNarrationRestoreTests
         Assert.Null(ChatCharacterReferencePolicy.CaptureNarrationRestore(story.Chat, 1));
     }
 
+    [Fact]
+    public void Bounded_transcript_rechecks_active_narration_before_skipping_an_already_drawn_row()
+    {
+        const string target = "src/PaRuX.App/Views/ChatView.RenderWindow.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, target)))
+            root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, target));
+        const string method = "private void PaintMessageAddedWindowed(";
+        int start = view.IndexOf(method, StringComparison.Ordinal);
+        int end = view.IndexOf("private void RebuildMessagesWindowed(", start, StringComparison.Ordinal);
+        string handler = view[start..end];
+        int check = handler.IndexOf("StopStaleStoryNarration();", StringComparison.Ordinal);
+        int skip = handler.IndexOf("_contentPanels.ContainsKey(message)", StringComparison.Ordinal);
+        Assert.True(check >= 0 && check < skip);
+        Assert.Contains("ChatSession.Current.MessageAdded += OnMessageAddedWindowed;", view);
+    }
+
     private static byte[] Wave()
     {
         byte[] wave = new byte[46];

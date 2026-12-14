@@ -1,3 +1,8 @@
+## 2026-12-14 - Retire stale storyboard narration in bounded Chat rendering
+
+- Default bounded Chat executes the existing exact narration-retirement check for saved storyboard changes even when duplicate or compacted message painting skips drawing a row. A replaced, detached or stale track no longer retains earlier playback; unchanged sibling/ordinary turns do not stop it. No storage, media or permission policy changes.
+- Compiled exact bounded render/stop callbacks and actual Story policy with inert playback and synthetic WAVs: 72 passed versus 66 before the change. Native Windows MediaPlayer/WinUI, real files, network and TestHost remain NOT RUN.
+
 ## 2026-12-14 - Bind starter recommendations to the selected publisher file policy
 
 - BIC-16: first-run advice checks the exact file/set selected by hardware fit against the advertised publisher licence and capability set. Disputes remove automatic eligibility and exact pins rather than silently switching artefacts. Coherent single/split files, manual review, installed and user-managed models and AUTO authority are unchanged.
