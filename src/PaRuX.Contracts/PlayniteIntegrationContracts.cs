@@ -225,6 +225,9 @@ public sealed record PlayniteConnectedTvLaunchRequest(string? DisplayId, string?
 /// <summary>Baseline observed when beginning an exact owned mode switch. Not a session key or process identifier.</summary>
 public sealed record PlayniteSwitchReturnAnchor(Guid LauncherEpoch, long BeforeCloseCounter, string PreviousMode);
 
+/// <summary>Close counter from the exact Core launcher admitting this owned launch, not from an earlier client status.</summary>
+public sealed record PlayniteOwnedLaunchReturnAnchor(Guid LauncherEpoch, long BeforeCloseCounter);
+
 public sealed class PlayniteLaunchResultDto
 {
     public bool Ok { get; set; }
@@ -234,6 +237,8 @@ public sealed class PlayniteLaunchResultDto
     public string? Message { get; set; }
     /// <summary>For accepted already-running replies, whether Core owns that process. Null means unreported.</summary>
     public bool? ExistingProcessOwnedByPaRuX { get; set; }
+    /// <summary>Only for an accepted new or already-running PaRuX-owned frontend.</summary>
+    public PlayniteOwnedLaunchReturnAnchor? OwnedLaunchReturnAnchor { get; set; }
     /// <summary>Only for a confirmed different mode started after closing the owned source.</summary>
     public PlayniteSwitchReturnAnchor? SwitchReturnAnchor { get; set; }
 }

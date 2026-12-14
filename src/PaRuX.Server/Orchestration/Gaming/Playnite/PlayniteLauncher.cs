@@ -91,6 +91,7 @@ internal sealed class PlayniteLauncher
     private readonly Func<string, string, bool> _stableDisplayConnected;
     private readonly object _gate = new();
     private IOwnedPlayniteProcess? _owned;
+    private Action? _recordOwnedExit;
     private string? _ownedMode;
     private long _closedCounter;
 
@@ -173,6 +174,7 @@ internal sealed class PlayniteLauncher
             // A just-started process may not yet be visible in a Windows process snapshot.
             // The exact process PaRuX owns is stronger evidence than discovery, and must
             // prevent another launch even if a user has since changed the located folder.
+            long beforeOwnedFocus = ClosedCounter;
             if (_owned is { HasExited: false } owned)
             {
                 if (requireConnectedDisplay) return Refused("Playnite is already running; nothing was changed.");
@@ -184,6 +186,7 @@ internal sealed class PlayniteLauncher
                     Outcome = "already-running",
                     Mode = _ownedMode,
                     ExistingProcessOwnedByPaRuX = sameMode ? true : null,
+                    OwnedLaunchReturnAnchor = sameMode ? new(ObservationEpoch, beforeOwnedFocus) : null,
                     Message = sameMode
                         ? (focused ? "Playnite is already running; it was brought to the front."
                                    : "Playnite is already running; Windows kept the focus elsewhere.")
@@ -225,6 +228,11 @@ internal sealed class PlayniteLauncher
                     if (canDispatch?.Invoke() == false)
                         return Refused("The automatic start is no longer available; nothing was changed.");
                 }
+                // HasExited can become visible before its event callback runs.
+                // Account for that exact retired process before anchoring a new
+                // launch, so a delayed predecessor signal cannot prove this close.
+                if (_owned is { HasExited: true }) _recordOwnedExit?.Invoke();
+                long beforeStart = ClosedCounter;
                 IOwnedPlayniteProcess? started = _host.Start(exe, component.Folder, minimized);
                 if (started is null) return Refused("Windows did not start Playnite.");
                 _owned?.Dispose();
@@ -233,15 +241,28 @@ internal sealed class PlayniteLauncher
                 LastExePath = exe;
                 // An exit that races event subscription and the initial HasExited
                 // check must advance the return-watch counter exactly once.
-                int exitRecorded = 0;
+                var exitGate = new object();
+                bool exitRecorded = false;
                 void RecordExit()
                 {
-                    if (Interlocked.Exchange(ref exitRecorded, 1) == 0)
+                    // A successor's synchronous reconciliation must not
+                    // observe a claimed exit before its counter is published.
+                    // Never acquire the launcher gate from the process event.
+                    lock (exitGate)
+                    {
+                        if (exitRecorded) return;
                         Interlocked.Increment(ref _closedCounter);
+                        exitRecorded = true;
+                    }
                 }
+                _recordOwnedExit = RecordExit;
                 started.Exited += RecordExit;
                 if (started.HasExited) RecordExit();
-                return new PlayniteLaunchResultDto { Ok = true, Outcome = "started", Mode = mode, Message = note };
+                return new PlayniteLaunchResultDto
+                {
+                    Ok = true, Outcome = "started", Mode = mode, Message = note,
+                    OwnedLaunchReturnAnchor = new(ObservationEpoch, beforeStart)
+                };
             }
             catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException or UnauthorizedAccessException)
             {

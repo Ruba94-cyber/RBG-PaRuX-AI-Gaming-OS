@@ -1,3 +1,8 @@
+## 2026-12-14 - Anchor Console return to the accepted owned Playnite launch
+
+- Ordinary startup, explicit Console and connected-TV launch bind automatic return to the accepted Core epoch and its owned close counter. An already exited predecessor settles under the launch gate before the next anchor, with a separate short once-only exit monitor. A different Core or delayed predecessor cannot substitute its close. External and legacy Console replies can still clean up without taking focus.
+- Compiled launch and return watcher policy with inert process and UI ports: 18 passed versus four on the baseline, including delayed predecessor and inline exit; 96 linked launcher/watcher regressions passed. Physical television, Playnite process, startup/hot-plug, Windows focus and TestHost remain NOT RUN.
+
 ## 2026-12-14 - Bind a picked narration WAV to its exact storyboard selection
 
 - A selected local WAV cannot reach file intake or the SQLite history marker after the exact chat, scene or track review is retired. A deliberate replacement of the same reviewed track remains available and does not change sibling narration. No fixed Story control or alternate route is added.

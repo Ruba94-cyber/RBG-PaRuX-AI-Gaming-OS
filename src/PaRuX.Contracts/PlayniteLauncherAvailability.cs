@@ -32,6 +32,13 @@ public readonly record struct PlayniteLauncherAvailability(
         return new(true, false, desktop, fullscreen, canSwitch);
     }
 
+    public static PlayniteOwnedLaunchReturnAnchor? ConfirmOwnedLaunchReturn(PlayniteLaunchResultDto? result) =>
+        result is { Ok: true, OwnedLaunchReturnAnchor: { BeforeCloseCounter: >= 0 } anchor }
+        && anchor.LauncherEpoch != Guid.Empty && PlayniteModes.IsValid(result.Mode)
+        && ((result.Outcome == "started" && result.ExistingProcessOwnedByPaRuX != false) ||
+            (result.Outcome == "already-running" && result.ExistingProcessOwnedByPaRuX == true))
+            ? anchor : null;
+
     public static PlayniteSwitchReturnAnchor? ConfirmSwitchReturn(PlayniteStatusDto? before, PlayniteLaunchResultDto? result)
     {
         if (!FromStatus(before).CanSwitch || before?.Session is not { } session ||

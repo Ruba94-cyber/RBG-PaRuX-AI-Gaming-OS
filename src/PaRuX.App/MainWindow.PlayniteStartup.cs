@@ -47,9 +47,9 @@ public sealed partial class MainWindow
                 if (!CanDispatch()) return;
                 var result = await PlayniteClient.Current.LaunchAsync(null, PlayniteDisplayId());
                 Log.Write("Playnite startup: " + (result.Value?.Outcome ?? result.Error ?? "no answer"));
-                if (IsCurrent() && result.Succeeded && result.Value is { Ok: true } &&
-                    (result.Value.Outcome == "started" || s.Session.PaRuXLaunchedPlaynite))
-                    BeginPlayniteReturnWatch(s.Session.PaRuXLaunchedClosedCounter);
+                if (IsCurrent() && result.Succeeded &&
+                    PlayniteLauncherAvailability.ConfirmOwnedLaunchReturn(result.Value) is { } anchor)
+                    BeginPlayniteReturnWatch(anchor.BeforeCloseCounter, expectedLauncherEpoch: anchor.LauncherEpoch);
             }
             finally { _consoleLaunchAdmission.Release(); }
         }
@@ -143,16 +143,18 @@ public sealed partial class MainWindow
             ConsoleSupportAppLifecycle.Session? support = _consoleSupportApps.TryBegin(
                 CanStartConsoleSupportAppsAsync, () => StartConsoleSupportAppsAsync(supportSession),
                 () => StopConsoleSupportAppsAsync(supportSession));
-            bool watchExternalClose = !ConsoleModeReadiness.IsOwnedConsoleHandoff(result.Value);
-            // An existing user-owned Fullscreen cannot increment our owned-close counter. Observe
-            // its exit for cleanup, never to steal focus. Console owns a dedicated watch even if
-            // the generic return watch is already running. An accepted already-running
-            // reply is enough to observe presence, even if the earlier snapshot missed it.
-            BeginPlayniteReturnWatchCore(status.Session.PaRuXLaunchedClosedCounter, forceReturn: false,
-                watchExternalClose: watchExternalClose,
-                externalInitiallyRunning: watchExternalClose,
+            var anchor = ConsoleModeReadiness.IsOwnedConsoleHandoff(result.Value)
+                ? PlayniteLauncherAvailability.ConfirmOwnedLaunchReturn(result.Value) : null;
+            // Only the accepted launch can supply a counter from its own Core lifetime.
+            // Legacy replies and external Fullscreen can still drive cleanup, not focus return.
+            // Console owns a dedicated watch even if the generic return watch is running.
+            bool cleanupOnly = anchor is null;
+            BeginPlayniteReturnWatchCore(anchor?.BeforeCloseCounter, forceReturn: false,
+                watchExternalClose: cleanupOnly,
+                externalInitiallyRunning: cleanupOnly,
                 consoleHandoffWatcher: true, support: support,
-                mayReleaseOnOwnedDesktop: explicitRequest && result.Value!.Outcome == "started");
+                mayReleaseOnOwnedDesktop: anchor != null && explicitRequest && result.Value!.Outcome == "started",
+                expectedLauncherEpoch: anchor?.LauncherEpoch);
             return ConsolePlayniteStartResult.Fullscreen;
         }
         catch (Exception ex)

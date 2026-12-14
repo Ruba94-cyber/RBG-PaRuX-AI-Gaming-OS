@@ -570,6 +570,95 @@ public sealed class PlayniteLauncherTests
         Assert.False(l.PaRuXLaunched);
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task Owned_launch_receipt_anchors_the_exact_Core_and_pre_exit_counter(bool connectedTv, bool alreadyOwned)
+    {
+        var (launcher, host, _, component, dir) = Make();
+        try
+        {
+            var settings = new PlayniteSettingsDto();
+            Assert.True(launcher.Launch(component, settings, PlayniteModes.Desktop, null).Ok);
+            host.Last!.ExitNow();
+            Assert.Equal(1, launcher.ClosedCounter);
+            if (alreadyOwned) Assert.True(launcher.Launch(component, settings, PlayniteModes.Console, null).Ok);
+
+            var reply = connectedTv
+                ? launcher.LaunchForConnectedTv(component, settings, "display:fixture", "ABC1234-001122334455")
+                : launcher.Launch(component, settings, PlayniteModes.Console, null);
+            host.Last!.ExitNow();
+            Assert.Equal(2, launcher.ClosedCounter);
+
+            var anchor = Assert.IsType<PlayniteOwnedLaunchReturnAnchor>(
+                PlayniteLauncherAvailability.ConfirmOwnedLaunchReturn(reply));
+            Assert.Equal(launcher.ObservationEpoch, anchor.LauncherEpoch);
+            Assert.Equal(1, anchor.BeforeCloseCounter); // not the later count in status
+
+            Task<PlayniteReturnWatchOutcome> ObserveClose(Guid observedEpoch) => PlayniteReturnWatcher.RunAsync(
+                _ => Task.FromResult<PlayniteStatusDto?>(new() { Session = new()
+                {
+                    LauncherEpoch = observedEpoch,
+                    ProcessObservationSequence = 1,
+                    PaRuXLaunchedClosedCounter = launcher.ClosedCounter
+                } }),
+                (_, _) => Task.CompletedTask, () => false, _ => { },
+                anchor.BeforeCloseCounter, forceReturn: true, externalOwned: false, externalInitiallyRunning: false,
+                "fixture return", TimeSpan.Zero, maxIdle: 1, expectedLauncherEpoch: anchor.LauncherEpoch);
+            Assert.Equal(PlayniteReturnWatchOutcome.Cancelled, await ObserveClose(Guid.NewGuid()));
+            Assert.Equal(PlayniteReturnWatchOutcome.Returned, await ObserveClose(launcher.ObservationEpoch));
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
+
+    [Fact]
+    public void A_delayed_predecessor_callback_cannot_advance_a_new_launch_anchor()
+    {
+        var (launcher, host, _, component, dir) = Make();
+        try
+        {
+            var settings = new PlayniteSettingsDto();
+            Assert.True(launcher.Launch(component, settings, PlayniteModes.Desktop, null).Ok);
+            var prior = host.Last!;
+            prior.HasExited = true; // process exited; its event thread has not run
+            Assert.Equal(0, launcher.ClosedCounter);
+
+            var reply = launcher.LaunchForConnectedTv(component, settings, "display:fixture", "ABC1234-001122334455");
+            var anchor = Assert.IsType<PlayniteOwnedLaunchReturnAnchor>(
+                PlayniteLauncherAvailability.ConfirmOwnedLaunchReturn(reply));
+            Assert.Equal(1, anchor.BeforeCloseCounter);
+            Assert.Equal(anchor.BeforeCloseCounter, launcher.ClosedCounter);
+            prior.ExitNow();
+            Assert.Equal(anchor.BeforeCloseCounter, launcher.ClosedCounter);
+            Assert.True(launcher.PaRuXLaunched);
+
+            host.Last!.ExitNow();
+            Assert.Equal(anchor.BeforeCloseCounter + 1, launcher.ClosedCounter);
+            prior.ExitNow();
+            Assert.Equal(anchor.BeforeCloseCounter + 1, launcher.ClosedCounter);
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
+
+    [Fact]
+    public void External_or_legacy_launch_cannot_nominate_an_owned_return_anchor()
+    {
+        var (launcher, _, env, component, dir) = Make();
+        try
+        {
+            env.Running.Add(new PlayniteRunningProcess(321, Path.Combine(dir, "Playnite.FullscreenApp.exe")));
+            var reply = launcher.Launch(component, new(), PlayniteModes.Console, null);
+            Assert.True(reply.Ok);
+            Assert.Null(reply.OwnedLaunchReturnAnchor);
+            reply.OwnedLaunchReturnAnchor = new(launcher.ObservationEpoch, 0);
+            Assert.Null(PlayniteLauncherAvailability.ConfirmOwnedLaunchReturn(reply));
+            Assert.Null(PlayniteLauncherAvailability.ConfirmOwnedLaunchReturn(new()
+                { Ok = true, Outcome = "started", Mode = PlayniteModes.Console }));
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
+
     [Fact]
     public void An_owned_process_exit_event_is_counted_only_once_even_if_it_is_reported_twice()
     {
