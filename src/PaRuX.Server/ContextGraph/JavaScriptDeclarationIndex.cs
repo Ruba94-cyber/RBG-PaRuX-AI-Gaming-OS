@@ -53,6 +53,7 @@ internal static class JavaScriptDeclarationIndex
         var callableFields = new List<Identifier>();
         List<(Identifier Binding, ClassExpression Type)>? classBindings = null;
         List<(string Name, string Kind, int Line)>? literalMembers = null;
+        List<(Identifier Binding, ObjectExpression Value)>? objectBindings = null;
         foreach (Statement statement in syntax.Body)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -94,6 +95,11 @@ internal static class JavaScriptDeclarationIndex
                             && variable is { Id: Identifier localClass, Init: ClassExpression classExpression }
                             && localClass.Name.Length <= MaxNameCharacters)
                             (classBindings ??= []).Add((localClass, classExpression));
+                        else if (variables.Kind == VariableDeclarationKind.Const
+                            && (objectBindings?.Count ?? 0) < MaxDeclarations
+                            && variable is { Id: Identifier localObject, Init: ObjectExpression objectExpression }
+                            && localObject.Name.Length <= MaxNameCharacters)
+                            (objectBindings ??= []).Add((localObject, objectExpression));
                         if (rows.Count == MaxDeclarations) break;
                     }
                     break;
@@ -161,8 +167,52 @@ internal static class JavaScriptDeclarationIndex
                 if (rows.Count == MaxDeclarations) break;
                 AddAt(name, kind, line);
             }
+        // A direct const object's concise methods are saved source locations,
+        // not call targets or proof of the object's eventual runtime shape.
+        if (objectBindings is not null)
+            foreach (var (binding, value) in objectBindings)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (rows.Count == MaxDeclarations) break;
+                AppendObjectMethods(binding, value);
+            }
         cancellationToken.ThrowIfCancellationRequested();
         return rows;
+
+        void AppendObjectMethods(Identifier binding, ObjectExpression value)
+        {
+            // Unknown spread/computed names can shadow any key. Suppress this
+            // object only; known duplicate keys suppress their own location.
+            var names = new HashSet<string>(StringComparer.Ordinal);
+            var duplicates = new HashSet<string>(StringComparer.Ordinal);
+            foreach (Node member in value.Properties)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (member is not ObjectProperty property || ReadStaticObjectKey(property) is not { } key) return;
+                if (!names.Add(key)) duplicates.Add(key);
+            }
+
+            foreach (Node member in value.Properties)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (rows.Count == MaxDeclarations) return;
+                if (member is not ObjectProperty { Method: true, Value: FunctionExpression } property
+                    || property.Kind is not (PropertyKind.Init or PropertyKind.Method)
+                    || ReadStaticObjectKey(property) is not { } key || duplicates.Contains(key)
+                    || key == "__proto__" || key.Contains('.') || key != key.Trim()) continue;
+
+                string qualified = binding.Name + "." + key;
+                if (SavedRepoSymbolSearchPolicy.IsSafeName(key) && SavedRepoSymbolSearchPolicy.IsSafeName(qualified))
+                    AddAt(qualified, "object method", property.Key.Location.Start.Line);
+            }
+        }
+
+        static string? ReadStaticObjectKey(ObjectProperty property) => property.Key switch
+        {
+            Identifier id when !property.Computed => id.Name,
+            StringLiteral { Value: string name } => name,
+            _ => null
+        };
 
         void RememberLiteral(Node member)
         {

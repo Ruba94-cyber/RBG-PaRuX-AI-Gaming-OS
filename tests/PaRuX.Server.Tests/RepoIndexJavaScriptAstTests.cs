@@ -115,7 +115,7 @@ public sealed class RepoIndexJavaScriptAstTests
             "        run = () => true;",
             "        static restoreFrom = function () {};",
             "        #hiddenField = () => true;",
-            "        [dynamic()] = () => false;",
+            "        [dynamic()] = () => false; [dynamicMethod()]() {}",
             "        'literalField' = () => true;",
             "        count = 2;",
             "        callback = factory();",
@@ -136,8 +136,16 @@ public sealed class RepoIndexJavaScriptAstTests
             ("state", "method state", 7),
             ("visible", "method visible", 19),
             ("run", "callable field run", 11),
-            ("restoreFrom", "callable field restoreFrom", 12)
+            ("restoreFrom", "callable field restoreFrom", 12),
+            // A computed syntax form with a direct string literal is still
+            // an exact key. Append these at the physical key token lines.
+            ("computed", "method computed", 9),
+            ("literal", "method literal", 10),
+            ("literalField", "callable field literalField", 15)
         }, rows);
+        Assert.DoesNotContain(rows, row => row.Name is "dynamic" or "dynamicMethod" or "constructor"
+            or "hidden" or "hiddenField" or "count" or "callback" or "notAClass" or "Internal"
+            or "Expression" or "notDirect" or "Factory" or "Input" or "wrapped" or "Argument" or "argumentMethod");
     }
 
     [Fact]
