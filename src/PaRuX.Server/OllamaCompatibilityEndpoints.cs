@@ -1143,7 +1143,14 @@ public static class OllamaCompatibilityEndpoints
         if (OllamaStreamTranslator.IsExplicitFailureReason(doneReason))
             throw new OllamaCompatibilityException("local model did not complete the buffered response");
 
-        JsonElement toolCalls = ReadResponseProperty(message, "tool_calls");
+        // Legacy OpenAI function_call has no native proposal mapping here.
+        // Do not let accompanying text turn a dropped proposal into success.
+        JsonElement legacyFunctionCall = ReadResponseProperty(message, "function_call", canonicalOnly: true);
+        if (doneReason == "function_call"
+            || legacyFunctionCall.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null))
+            throw new OllamaCompatibilityException("local model returned a legacy function call that cannot be represented by the native Ollama response");
+
+        JsonElement toolCalls = ReadResponseProperty(message, "tool_calls", canonicalOnly: true);
         bool hasToolCalls = toolCalls.ValueKind == JsonValueKind.Array && toolCalls.GetArrayLength() > 0;
         if (toolCalls.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null or JsonValueKind.Array)
             || (doneReason == "tool_calls" && !hasToolCalls))

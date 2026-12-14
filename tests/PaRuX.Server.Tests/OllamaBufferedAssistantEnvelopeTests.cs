@@ -116,6 +116,36 @@ public sealed class OllamaBufferedAssistantEnvelopeTests
             : result.GetProperty("message").GetProperty("content")).GetString());
     }
 
+    [Theory]
+    [InlineData(false, """{"choices":[{"message":{"role":"assistant","content":"partial","function_call":{"name":"synthetic","arguments":"{}"}},"finish_reason":"stop"}]}""")]
+    [InlineData(true, """{"choices":[{"message":{"content":"partial","function_call":{"name":"synthetic","arguments":"{}"}}}]}""")]
+    [InlineData(false, """{"choices":[{"message":{"content":""},"finish_reason":"function_call"}]}""")]
+    [InlineData(true, """{"choices":[{"message":{"content":""},"finish_reason":"function_call"}]}""")]
+    [InlineData(false, """{"choices":[{"message":{"content":"partial","Function_Call":{"name":"synthetic"}}}]}""")]
+    [InlineData(true, """{"choices":[{"message":{"content":"partial","Tool_Calls":[{"function":{"name":"synthetic","arguments":"{}"}}]}}]}""")]
+    public void Native_buffered_completion_does_not_drop_an_unrepresentable_call_and_report_success(bool generate, string body)
+    {
+        TargetInvocationException wrapped = Assert.Throws<TargetInvocationException>(() => Render(body, generate));
+        var error = Assert.IsType<OllamaCompatibilityEndpoints.OllamaCompatibilityException>(wrapped.InnerException);
+        Assert.DoesNotContain("synthetic", error.Message);
+        Assert.DoesNotContain("partial", error.Message);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Explicit_null_legacy_field_does_not_hide_a_valid_buffered_text_reply(bool generate)
+    {
+        using JsonDocument payload = JsonDocument.Parse(Render(
+            """{"choices":[{"message":{"content":"answer","function_call":null},"finish_reason":"stop"}],"usage":{"completion_tokens":4}}""",
+            generate));
+        var root = payload.RootElement;
+        Assert.True(root.GetProperty("done").GetBoolean());
+        Assert.Equal(4, root.GetProperty("eval_count").GetInt32());
+        Assert.Equal("answer", (generate ? root.GetProperty("response")
+            : root.GetProperty("message").GetProperty("content")).GetString());
+    }
+
     [Fact]
     public void Supported_tool_only_and_explicit_thinking_only_messages_keep_exact_native_fields()
     {

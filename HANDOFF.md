@@ -1,3 +1,9 @@
+## 2026-12-14 — Honest buffered Ollama completion
+
+- Buffered native Chat and Generate now refuse obsolete or noncanonical call fields when they cannot represent the proposal, instead of silently dropping it and reporting success. Ordinary text and exact counts, a canonical null legacy field, modern supported Chat tools, and streaming behavior are unchanged.
+- Linux: 229/229 focused actual linked translation and inert JSON/SSE cases versus 223/229 on the baseline. Live upstream SDKs, runtime execution, and native Windows: NOT RUN.
+- Separately, the exact managed build at `f10b6e1a9cccc2d5f56aa4c43a540b7f6259c983` finished with 0 errors and 508 warnings. The 52 allowlisted compiled classes passed 1,301/1,301 cases, with no failures or skips, using the direct managed runner. No full VSTest suite, instrumented coverage result, or native release acceptance is claimed.
+
 ## 2026-12-14 — Add a comic panel as a new scene in normal Chat
 
 - The existing contextual comic-to-storyboard dialog now offers Add scene, including the first scene of a saved empty same-character storyboard. The exact selected description is reviewed alongside a title and motion prompt; missing, malformed or changed input refuses. A guarded history commit appends the new scene without replacing previous scenes, attaching media, or rendering. The general Chat layout is unchanged.
