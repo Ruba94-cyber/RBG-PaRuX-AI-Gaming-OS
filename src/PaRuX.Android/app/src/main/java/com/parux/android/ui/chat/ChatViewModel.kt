@@ -901,12 +901,17 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             }
             val request = ChatCompletionRequest(
                 model = "local-default", messages = wireMessages, stream = true, skillId = forcedSkillId)
-            val events = if (regeneration == null) sc.stream(request, conversation.id, selectedProjectId, incognito)
+            val events = if (!incognito && regeneration == null) sc.stream(request, conversation.id, selectedProjectId, incognito)
             else {
                 val turnContext = currentCoroutineContext()
                 sc.streamReviewed(request, conversation.id, selectedProjectId, incognito) { enqueue ->
                     container.enqueueForCurrentClient(client) {
-                        if (!canEnqueueRegeneration()) false
+                        // Health and the cold Flow's request construction can both outlive pairing.
+                        // A fresh private prompt needs the same credential fence as Regenerate.
+                        val canEnqueue = if (regeneration != null) canEnqueueRegeneration()
+                            else _state.value.hasExactPendingTextTurn(conversation.id, incognito,
+                                userMessage.id, assistantMessage.id)
+                        if (!canEnqueue) false
                         else {
                             turnContext.ensureActive()
                             // From the enqueue handoff onward a failure is not proof of no send.

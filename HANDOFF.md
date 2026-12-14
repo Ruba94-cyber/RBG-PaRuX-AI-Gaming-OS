@@ -1,3 +1,8 @@
+## 2026-12-14 - Fence fresh mobile private sends to the current pair
+
+- Fresh Android Incognito requests now use the same reviewed enqueue boundary as Regenerate. Re-pairing or forgetting after the health check and before handoff cannot enqueue the private prompt on the retired client. Normal shared chat and already-enqueued cancellation behavior are unchanged.
+- Compiled Kotlin/OkHttp client, exact dispatch projection and credential owner under recording call factory: 16 passed, versus 14 of 16 on the exact source baseline (re-pair and forget both allowed the old private call there). Candidate used no socket. Native Gradle, physical phone/PC pairing and real restart remain NOT RUN.
+
 ## 2026-12-14 - Record Candidate Utility policy outcomes without private data
 
 - Corporate audit recognizes the existing configure and clear controls as fixed Models requests and records only their HTTP outcomes. The route sets, ownership and permissions are unchanged. No request or response body, policy fingerprint or measurements are stored.

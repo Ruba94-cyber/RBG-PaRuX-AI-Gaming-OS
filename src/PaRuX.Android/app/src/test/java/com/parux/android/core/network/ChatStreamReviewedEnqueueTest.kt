@@ -1,5 +1,6 @@
 package com.parux.android.core.network
 
+import com.parux.android.core.pairing.PairedClientOwner
 import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -99,6 +100,55 @@ class ChatStreamReviewedEnqueueTest {
                 assertEquals(!privateLane, body.contains("saved-skill"))
                 assertEquals(if (privateLane) "/api/v1/chat/incognito/completions" else "/api/v1/chat/completions",
                     recorded.url.encodedPath)
+            }
+        }
+    }
+
+    @Test
+    fun privateBodyNeverEnqueuesAfterFreshHealthIfPairingWasReplacedOrForgottenDuringConstruction() = runBlocking {
+        withTimeout(10_000) {
+            for ((drop, replacement) in listOf(false to null, true to "paired-b", true to null)) {
+                val monitor = Any()
+                var stored: String? = "paired-a"
+                var published: Any? = null
+                val owner = PairedClientOwner(monitor, { stored }, { stored = it }, { Any() }, { published = it })
+                val admittedClient = checkNotNull(owner.rebuild())
+                // Model the completed health check on the then-current credential.
+                assertTrue(owner.isCurrent(admittedClient))
+                val factory = RecordingFactory(hold = true)
+                val transport = ChatStreamClient(factory, "https://example.invalid")
+                val finished = CompletableDeferred<Throwable?>()
+                val collector = launch {
+                    try {
+                        transport.streamReviewed(request, "saved-chat", "saved-project", true) { enqueue ->
+                            synchronized(monitor) {
+                                if (!owner.isCurrent(admittedClient)) false
+                                else { enqueue {}; true }
+                            }
+                        }.toList()
+                        finished.complete(null)
+                    } catch (e: ChatStreamNotEnqueuedException) { finished.complete(e) }
+                }
+                try {
+                    factory.constructed.await()
+                    if (drop) synchronized(monitor) { stored = replacement }
+                    // Pairing storage can change before the observable client does.
+                    assertSame(admittedClient, published)
+                    factory.release.countDown()
+                    val refusal = finished.await()
+                    assertEquals(drop, refusal is ChatStreamNotEnqueuedException)
+                    assertEquals(!drop, factory.call.isExecuted())
+                    val captured = factory.call.request()
+                    val body = Buffer().also { captured.body!!.writeTo(it) }.readUtf8()
+                    assertTrue(body.contains("Neutral synthetic message"))
+                    assertFalse(body.contains("saved-chat"))
+                    assertFalse(body.contains("saved-project"))
+                    assertFalse(body.contains("saved-skill"))
+                    assertEquals("/api/v1/chat/incognito/completions", captured.url.encodedPath)
+                } finally {
+                    factory.release.countDown()
+                    collector.cancelAndJoin()
+                }
             }
         }
     }
