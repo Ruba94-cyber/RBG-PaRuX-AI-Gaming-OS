@@ -59,7 +59,8 @@ internal static class WorkflowStepEditor
 
     // Versions do not have stable step IDs. Compare by saved position rather
     // than guessing whether an item was edited, inserted or moved.
-    internal static string? CompareSavedVersions(WorkflowDto newer, WorkflowDto previous, bool italian)
+    internal static string? CompareSavedVersions(WorkflowDto newer, WorkflowDto previous, bool italian,
+        bool showValues = false)
     {
         if (!Guid.TryParseExact(newer.Id, "N", out var nextId) || nextId == Guid.Empty
             || !Guid.TryParseExact(previous.Id, "N", out var priorId) || priorId == Guid.Empty || nextId == priorId
@@ -73,32 +74,89 @@ internal static class WorkflowStepEditor
         var text = new StringBuilder(T(
             "Compared by saved position. Moved steps may affect more than one position.",
             "Confronto per posizione salvata. Uno spostamento può cambiare più posizioni."));
+        const int maximumDetailCharacters = 32_768;
+        const int maximumFieldCharacters = 4_096;
+        var values = new StringBuilder();
+        bool omittedValues = false;
+        void AddValue(string label, string? oldValue, string? newValue)
+        {
+            if (!showValues) return;
+            if (oldValue?.Length > maximumFieldCharacters || newValue?.Length > maximumFieldCharacters
+                || (oldValue != null && !CanEncodeLiteralText(oldValue))
+                || (newValue != null && !CanEncodeLiteralText(newValue)))
+            {
+                omittedValues = true;
+                return;
+            }
+
+            // JSON string literals keep whitespace, empty/missing and line breaks unambiguous in plain text.
+            string pair = label + Environment.NewLine
+                + T("  Previous: ", "  Precedente: ") + System.Text.Json.JsonSerializer.Serialize(oldValue) + Environment.NewLine
+                + T("  Newer: ", "  Più recente: ") + System.Text.Json.JsonSerializer.Serialize(newValue);
+            if (values.Length + pair.Length + Environment.NewLine.Length > maximumDetailCharacters)
+            {
+                omittedValues = true;
+                return;
+            }
+            values.AppendLine().Append(pair);
+        }
+
         if (!string.Equals(newer.Name, previous.Name, StringComparison.Ordinal))
+        {
             text.AppendLine().Append(T("Workflow name changed.", "Nome del workflow modificato."));
+            AddValue(T("Workflow name", "Nome del workflow"), previous.Name, newer.Name);
+        }
         if (!string.Equals(newer.Description, previous.Description, StringComparison.Ordinal))
+        {
             text.AppendLine().Append(T("Description changed.", "Descrizione modificata."));
+            AddValue(T("Description", "Descrizione"), previous.Description, newer.Description);
+        }
 
         int reported = text.Length;
         for (int i = 0; i < Math.Max(before.Count, after.Count); i++)
         {
+            string position = T("Step ", "Passaggio ") + (i + 1);
             string? summary = null;
             if (i >= before.Count) summary = T("Only in the newer version", "Solo nella versione più recente");
             else if (i >= after.Count) summary = T("Only in the previous version", "Solo nella versione precedente");
             else
             {
                 var fields = new List<string>(4);
-                if (!string.Equals(before[i].Name, after[i].Name, StringComparison.Ordinal)) fields.Add(T("name", "nome"));
-                if (!string.Equals(before[i].Goal, after[i].Goal, StringComparison.Ordinal)) fields.Add(T("goal", "obiettivo"));
-                if (!string.Equals(before[i].Role, after[i].Role, StringComparison.Ordinal)) fields.Add(T("role", "ruolo"));
+                void AddChangedField(string field, string? oldValue, string? newValue)
+                {
+                    if (string.Equals(oldValue, newValue, StringComparison.Ordinal)) return;
+                    fields.Add(field);
+                    AddValue(position + " · " + field, oldValue, newValue);
+                }
+
+                AddChangedField(T("name", "nome"), before[i].Name, after[i].Name);
+                AddChangedField(T("goal", "obiettivo"), before[i].Goal, after[i].Goal);
+                AddChangedField(T("role", "ruolo"), before[i].Role, after[i].Role);
                 if (!before[i].DependsOnStepIndexes.SequenceEqual(after[i].DependsOnStepIndexes))
-                    fields.Add(T("dependency positions or order", "posizioni o ordine delle dipendenze"));
+                {
+                    string field = T("dependency positions or order", "posizioni o ordine delle dipendenze");
+                    fields.Add(field);
+                    if (showValues)
+                        AddValue(position + " · " + field,
+                            "[" + string.Join(", ", before[i].DependsOnStepIndexes.Select(index => index + 1)) + "]",
+                            "[" + string.Join(", ", after[i].DependsOnStepIndexes.Select(index => index + 1)) + "]");
+                }
                 if (fields.Count > 0) summary = string.Join(", ", fields);
             }
             if (summary != null)
-                text.AppendLine().Append(T("Step ", "Passaggio ")).Append(i + 1).Append(": ").Append(summary);
+                text.AppendLine().Append(position).Append(": ").Append(summary);
         }
         if (text.Length == reported)
             text.AppendLine().Append(T("No step fields changed.", "Nessun campo dei passaggi è cambiato."));
+        if (values.Length > 0)
+            text.AppendLine().AppendLine().Append(T(
+                "Changed values at matching positions (quoted and escaped; null means not set):",
+                "Valori modificati nelle stesse posizioni (tra virgolette e con escape; null indica un valore non impostato):"))
+                .Append(values);
+        if (omittedValues)
+            text.AppendLine().AppendLine().Append(T(
+                "Some value pairs could not be shown safely within the comparison limits. Inspect each saved version to review its steps.",
+                "Alcune coppie di valori non possono essere mostrate in sicurezza entro i limiti del confronto. Ispeziona ogni versione salvata per controllarne i passaggi."));
         return text.ToString();
     }
 

@@ -34,6 +34,7 @@ namespace PaRuX.Views
         private readonly StackPanel _families = new StackPanel { Spacing = 12 };
         private List<WorkflowDto> _snapshot = new();
         private Action? _retireDraftRevision;
+        private Action? _retireVersionComparison;
 
         public WorkflowWorkspaceView()
         {
@@ -1134,6 +1135,7 @@ namespace PaRuX.Views
 
         private void Render()
         {
+            _retireVersionComparison?.Invoke();
             _families.Children.Clear();
             if (_snapshot.Count == 0)
             {
@@ -1306,23 +1308,87 @@ namespace PaRuX.Views
                 AutomationProperties.SetAutomationId(compare, "Workflows_ComparePreviousVersion_Button");
                 compare.Click += async (_, _) =>
                 {
-                    if (!IsLoaded || !compare.IsLoaded || XamlRoot is null
-                        || !_snapshot.Any(v => ReferenceEquals(v, workflow))
-                        || !_snapshot.Any(v => ReferenceEquals(v, previous))) return;
-                    string? diff = WorkflowStepEditor.CompareSavedVersions(workflow, previous, T("en", "it") == "it");
-                    var details = new TextBox
+                    var root = XamlRoot;
+                    bool retired = false;
+                    bool ReviewIsCurrent() => !retired && IsLoaded && compare.IsLoaded && Visibility == Visibility.Visible
+                        && root is not null && ReferenceEquals(XamlRoot, root) && ReferenceEquals(compare.XamlRoot, root)
+                        && _snapshot.Any(v => ReferenceEquals(v, workflow))
+                        && _snapshot.Any(v => ReferenceEquals(v, previous));
+                    if (_retireVersionComparison != null || !ReviewIsCurrent()) return;
+                    bool italian = T("en", "it") == "it";
+                    string? diff = WorkflowStepEditor.CompareSavedVersions(workflow, previous, italian);
+                    string unavailable = T("The saved versions could not be compared safely.",
+                        "Impossibile confrontare in sicurezza le versioni salvate.");
+                    var details = new TextBlock
                     {
-                        IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MaxHeight = 440,
-                        Text = diff ?? T("The saved versions could not be compared safely.", "Impossibile confrontare in sicurezza le versioni salvate.")
+                        IsTextSelectionEnabled = false, TextWrapping = TextWrapping.Wrap, Text = diff ?? unavailable
                     };
-                    ScrollViewer.SetVerticalScrollBarVisibility(details, ScrollBarVisibility.Auto);
                     AutomationProperties.SetAutomationId(details, "Workflows_VersionComparison_Text");
+                    var reveal = new CheckBox
+                    {
+                        Content = T("Show previous and newer values", "Mostra valori precedenti e più recenti"),
+                        IsEnabled = diff != null
+                    };
+                    AutomationProperties.SetAutomationId(reveal, "Workflows_VersionComparison_RevealValues");
+                    var body = new StackPanel { Spacing = 8 };
+                    body.Children.Add(reveal);
+                    body.Children.Add(new ScrollViewer
+                    {
+                        Content = details, MaxHeight = 440, VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+                    });
                     var dialog = new ContentDialog
                     {
                         Title = "v" + previous.VersionNumber + " → v" + workflow.VersionNumber,
-                        XamlRoot = XamlRoot, Content = details, CloseButtonText = T("Close", "Chiudi")
+                        XamlRoot = root, Content = body, CloseButtonText = T("Close", "Chiudi")
                     };
-                    await dialog.ShowAsync();
+
+                    bool showing = false;
+                    void RetireReview()
+                    {
+                        if (retired) return;
+                        retired = true;
+                        details.Text = string.Empty;
+                        reveal.IsEnabled = false;
+                        if (showing) dialog.Hide();
+                    }
+                    RoutedEventHandler unloaded = (_, _) => RetireReview();
+                    RoutedEventHandler revealChecked = (_, _) =>
+                    {
+                        if (!ReviewIsCurrent()) { RetireReview(); return; }
+                        details.Text = WorkflowStepEditor.CompareSavedVersions(workflow, previous, italian, showValues: true)
+                            ?? unavailable;
+                    };
+                    RoutedEventHandler revealUnchecked = (_, _) =>
+                    {
+                        if (!ReviewIsCurrent()) { RetireReview(); return; }
+                        details.Text = diff ?? unavailable;
+                    };
+                    _retireVersionComparison = RetireReview;
+                    Unloaded += unloaded;
+                    compare.Unloaded += unloaded;
+                    reveal.Checked += revealChecked;
+                    reveal.Unchecked += revealUnchecked;
+                    long visibilityCallback = RegisterPropertyChangedCallback(VisibilityProperty, (_, _) =>
+                    {
+                        if (Visibility != Visibility.Visible) RetireReview();
+                    });
+                    try
+                    {
+                        if (!ReviewIsCurrent()) return;
+                        showing = true;
+                        await dialog.ShowAsync();
+                    }
+                    finally
+                    {
+                        showing = false;
+                        RetireReview();
+                        Unloaded -= unloaded;
+                        compare.Unloaded -= unloaded;
+                        reveal.Checked -= revealChecked;
+                        reveal.Unchecked -= revealUnchecked;
+                        UnregisterPropertyChangedCallback(VisibilityProperty, visibilityCallback);
+                        if (_retireVersionComparison == RetireReview) _retireVersionComparison = null;
+                    }
                 };
                 actions.Children.Add(compare);
             }
