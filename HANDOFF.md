@@ -1,3 +1,8 @@
+## 2026-12-14 - Bind an Android workflow proposal to the displayed paired PC
+
+- The Android proposal form keeps the exact displayed paired identity rather than reading a newer device identity when the Submit callback fires. The existing controller rejects a retired form even at the same address. No network, pairing, privacy or workflow authority changes.
+- Compiled actual Android proposal/controller policy with inert transport and exact Compose callback: 45 passed versus 44 before the change. The full affected Kotlin Compose source compiled against local dependencies; physical phone, real pairing/network and WinUI remain NOT RUN.
+
 ## 2026-12-14 - Prefer current verified discovery in automatic media proposals
 
 - The production maintenance report uses verified current discovery for media proposals, never a fixed curated fallback. Explicit content lane, offline and freshness gates remain in force. No stale installed catalogue row is assumed a measured comparator; the report distinguishes a fit candidate from a relative fit estimate. No download, model replacement or AUTO authority changes.

@@ -537,6 +537,39 @@ class ResearchScheduleControllerTest {
         } finally { scope.cancel() }
     }
 
+    @Test fun dismissed_proposal_callback_cannot_target_a_new_pc_at_the_same_address() = runBlocking {
+        val scope = SupervisorJob(coroutineContext[Job])
+        try {
+            var requestsA = 0
+            var requestsB = 0
+            val pcA = client("same-address", details("revision-a"), proposal = { args ->
+                requestsA++
+                receipt((args.first() as SubmitResearchProposalDto).requestId)
+            }) { error("Unexpected update") }
+            val pcB = client("same-address", details("revision-b"), proposal = { args ->
+                requestsB++
+                receipt((args.first() as SubmitResearchProposalDto).requestId)
+            }) { error("Unexpected update") }
+            val clients = MutableStateFlow<PaRuXHttpClient.AuthenticatedClient?>(pcA)
+            val controller = ResearchScheduleController(clients, { it.toString() }, CoroutineScope(coroutineContext + scope)) { true }
+            await { controller.state.value.loaded }
+            val oldTap = controller.proposalSubmitter(controller.state.value.pcNonce)
+
+            clients.value = pcB
+            await { controller.state.value.entries.singleOrNull()?.schedule?.approval?.revision == "revision-b" }
+            oldTap(proposal)
+            yield()
+            assertEquals(0, requestsA)
+            assertEquals(0, requestsB)
+            assertNull(controller.state.value.pendingProposal)
+
+            controller.proposalSubmitter(controller.state.value.pcNonce)(proposal)
+            await { controller.state.value.pendingProposal != null }
+            assertEquals(0, requestsA)
+            assertEquals(1, requestsB)
+        } finally { scope.cancel() }
+    }
+
     @Test fun refreshUsesOnlyTheExactIdleDetailGetAndUpdatesTheMatchingOverview() = runBlocking {
         val scope = SupervisorJob(coroutineContext[Job])
         try {

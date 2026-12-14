@@ -37,7 +37,9 @@ import java.time.format.FormatStyle
 
 @Composable
 internal fun ResearchScheduleSection(controller: ResearchScheduleController) {
-    val state by controller.state.collectAsState()
+    // Retained callbacks belong to the displayed state, not the latest PC
+    // selected after this composition. In particular, never retarget a form.
+    val state = controller.state.collectAsState().value
     var proposing by remember(state.pcNonce) { mutableStateOf(false) }
     Card(Modifier.fillMaxWidth().padding(top = 12.dp)) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -72,9 +74,8 @@ internal fun ResearchScheduleSection(controller: ResearchScheduleController) {
     }
 
     if (proposing) {
-        ResearchProposalDialog(state, onClose = { proposing = false }, onSubmit = { form ->
-            controller.submitProposal(state.pcNonce, form)
-        })
+        ResearchProposalDialog(state, onClose = { proposing = false },
+            onSubmit = controller.proposalSubmitter(state.pcNonce))
     }
 
     val visibleReview = state

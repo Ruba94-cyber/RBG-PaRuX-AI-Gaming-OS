@@ -241,6 +241,9 @@ internal class ResearchScheduleController(
         loaded = false, entries = emptyList(), details = null, message = getString(R.string.research_schedule_access)
     )
 
+    fun proposalSubmitter(pcNonce: Any): (ResearchProposalForm) -> Unit =
+        { form -> submitProposal(pcNonce, form) }
+
     fun submitProposal(pcNonce: Any, form: ResearchProposalForm) {
         if (_state.value.pcNonce !== pcNonce) return
         val request = form.request(UUID.randomUUID()) ?: return
