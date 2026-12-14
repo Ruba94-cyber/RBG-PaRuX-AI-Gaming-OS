@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -9,7 +10,8 @@ namespace PaRuX.Server.Orchestration;
 /// local llama-server instance LocalRuntimeService manages, same endpoint/shape ChatProxyService
 /// uses for the interactive chat path. Model is set to "local-default" (ChatCompletionRequest's
 /// own default) rather than resolving an AiProfileService role, since agent work should use
-/// whatever model is currently active - matching how ordinary chat behaves.
+/// whatever model is currently active for undirected helpers. A routed specialist
+/// instead names its exact model from the same verified launch under the text lease.
 ///
 /// Structured completions remain engine-neutral above this class. Managed llama-server receives
 /// the OpenAI-compatible response_format mapping; USER_MANAGED providers receive it only after a
@@ -34,6 +36,83 @@ public sealed class LlamaServerCompletionClient : ILocalCompletionClient
         string userPrompt,
         CancellationToken cancellationToken) =>
         CompleteCoreAsync(systemPrompt, userPrompt, structuredOutput: null, structuredOutputApplied: false, cancellationToken);
+
+    public async Task<CompletionResult> CompleteRoutedAsync(string? modelPath, string systemPrompt,
+        string userPrompt, CancellationToken cancellationToken)
+    {
+        if (_runtime.UsesExternalProvider) return CompletionResult.Failure("The routed model must be local.");
+        var launch = CurrentLaunch();
+        string endpoint = _runtime.ProviderEndpoint;
+        await using MediaExecutionCoordinator.Lease textLease = await _runtime
+            .AcquireTextInferenceAsync("orchestration:routed-completion", cancellationToken).ConfigureAwait(false);
+        var uri = new Uri(endpoint);
+        return await CompleteOnRoutedLaunchAsync(modelPath, launch, CurrentLaunch,
+            () => !_runtime.UsesExternalProvider && !_runtime.GamingMode && !_runtime.IsGamingEpochClosed
+                && !GamingHardOffWatch.MarkerActive() && _runtime.ProviderEndpoint == endpoint,
+            async (current, alias, stillCurrent, ct) =>
+            {
+                using var client = new HttpClient(new ManagedRuntimeKeyHandler(AttestedLoopbackHttp.CreateHandler(
+                    server => server.Address.Equals(IPAddress.Loopback) && server.Port == uri.Port && stillCurrent()
+                        ? [current.Identity] : Array.Empty<ExpectedPeerIdentity>(),
+                    allowUnattestedWhenPlatformUnsupported: false,
+                    connectedPeerCheck: ManagedListenerOwnership.IsConnectedPeerStrictlyOwnedBy)))
+                { Timeout = Timeout.InfiniteTimeSpan };
+                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                deadline.CancelAfter(TimeSpan.FromMinutes(5));
+                return await SendAsync(client, endpoint, alias, systemPrompt, userPrompt,
+                    structuredOutput: null, structuredOutputApplied: false, requireModelEcho: true, deadline.Token).ConfigureAwait(false);
+            }, cancellationToken).ConfigureAwait(false);
+
+        static TextLaunchBinding? CurrentLaunch()
+        {
+            TextLaunchBinding? current = LocalAiProcessManager.ReadTextLaunchBinding();
+            return current is not null && current.VerifyStillCurrent(LocalAiProcessManager.ReadTextLaunchBinding)
+                ? current : null;
+        }
+    }
+
+    internal static async Task<CompletionResult> CompleteOnRoutedLaunchAsync(string? modelPath, TextLaunchBinding? launch,
+        Func<TextLaunchBinding?> readLaunch, Func<bool> scopeCurrent,
+        Func<TextLaunchBinding, string, Func<bool>, CancellationToken, Task<CompletionResult>> send, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (launch is null || !TryResolveRoutedAlias(launch, modelPath, out string alias) || !StillCurrent())
+            return Refused();
+
+        CompletionResult result = await send(launch, alias, StillCurrent, ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        return StillCurrent() ? result : Refused();
+
+        bool StillCurrent() => !ct.IsCancellationRequested && scopeCurrent() && ReferenceEquals(launch, readLaunch());
+        static CompletionResult Refused() => CompletionResult.Failure(
+            "The exact routed local model is no longer confirmed; no other model was selected.");
+    }
+
+    private static bool TryResolveRoutedAlias(TextLaunchBinding launch, string? modelPath, out string alias)
+    {
+        alias = string.Empty;
+        if (launch.Descriptor is { } single)
+        {
+            if (launch.LaunchedPoolEntries.Count != 0 || !ExactTextModelProof.SameAbsolutePath(single.ModelPath, modelPath)
+                || !SafeAlias(single.ModelAlias)) return false;
+            alias = single.ModelAlias!;
+            return true;
+        }
+
+        // Use the immutable argv-derived pool, not the mutable catalogue/default.
+        if (launch.HasDescriptorRefusal || launch.LaunchedPoolEntries.Count is < 2 or > 3) return false;
+        var entries = launch.LaunchedPoolEntries;
+        if (entries.Any(entry => entry is null || !SafeAlias(entry.Alias))
+            || entries.Select(entry => entry.Alias).Distinct(StringComparer.OrdinalIgnoreCase).Count() != entries.Count)
+            return false;
+        var matching = entries.Where(entry => ExactTextModelProof.SameAbsolutePath(entry.ModelPath, modelPath)).Take(2).ToArray();
+        if (matching.Length != 1) return false;
+        alias = matching[0].Alias;
+        return true;
+    }
+
+    private static bool SafeAlias(string? value) => value is { Length: > 0 and <= 128 }
+        && value.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.');
 
     public async Task<CompletionResult> CompleteStructuredAsync(
         string systemPrompt,
@@ -70,15 +149,20 @@ public sealed class LlamaServerCompletionClient : ILocalCompletionClient
         bool structuredOutputApplied,
         CancellationToken cancellationToken)
     {
+        await using MediaExecutionCoordinator.Lease textLease = await _runtime
+            .AcquireTextInferenceAsync("orchestration:completion", cancellationToken).ConfigureAwait(false);
+        string alias = HotModelPoolCatalog.TryGetDefaultAlias(out string poolAlias) ? poolAlias : "local-default";
+        return await SendAsync(Http, _runtime.ProviderEndpoint, alias, systemPrompt, userPrompt,
+            structuredOutput, structuredOutputApplied, requireModelEcho: false, cancellationToken).ConfigureAwait(false);
+    }
+
+    internal static async Task<CompletionResult> SendAsync(HttpClient client, string endpoint, string alias,
+        string systemPrompt, string userPrompt, LocalStructuredOutputRequest? structuredOutput,
+        bool structuredOutputApplied, bool requireModelEcho, CancellationToken cancellationToken)
+    {
         var payload = new JsonObject
         {
-            // "local-default" is only a model the provider knows on a single-model launch. While a
-            // hot model pool is resident, llama-server exposes exclusively the pool's hashed
-            // aliases and rejects that id with HTTP 400 "model 'local-default' not found", which
-            // kills the orchestration call outright. Address the pool's own default in that case.
-            ["model"] = HotModelPoolCatalog.TryGetDefaultAlias(out string poolAlias)
-                ? poolAlias
-                : "local-default",
+            ["model"] = alias,
             ["stream"] = false,
             ["messages"] = new JsonArray
             {
@@ -107,23 +191,18 @@ public sealed class LlamaServerCompletionClient : ILocalCompletionClient
         if (structuredOutput != null)
             payload["response_format"] = StructuredOutputJson.BuildOpenAiResponseFormat(structuredOutput);
 
-        using var request = new HttpRequestMessage(HttpMethod.Post, _runtime.ProviderEndpoint + "/v1/chat/completions")
+        using var request = new HttpRequestMessage(HttpMethod.Post, endpoint + "/v1/chat/completions")
         {
             Content = new StringContent(payload.ToJsonString(JsonOptions), Encoding.UTF8, "application/json")
         };
         // No-op unless the endpoint is genuinely remote and the user stored a key.
-        ExternalTextProviderService.ApplyRemoteAuthorization(request, _runtime.ProviderEndpoint);
-
-        // Keep the shared text reader for the complete provider request, not only startup. A queued
-        // media writer may wait behind this orchestration answer, but it can never stop llama-server
-        // while the answer is still being generated or parsed.
-        await using MediaExecutionCoordinator.Lease textLease = await _runtime
-            .AcquireTextInferenceAsync("orchestration:completion", cancellationToken).ConfigureAwait(false);
+        ExternalTextProviderService.ApplyRemoteAuthorization(request, endpoint);
 
         HttpResponseMessage response;
         try
         {
-            response = await Http.SendAsync(request, cancellationToken).ConfigureAwait(false);
+            response = await client.SendAsync(request, requireModelEcho ? HttpCompletionOption.ResponseHeadersRead
+                : HttpCompletionOption.ResponseContentRead, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -136,6 +215,8 @@ public sealed class LlamaServerCompletionClient : ILocalCompletionClient
         {
             if (!response.IsSuccessStatusCode)
             {
+                if (requireModelEcho)
+                    return CompletionResult.Failure($"The routed local provider returned HTTP {(int)response.StatusCode}.");
                 string detail = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
                 return CompletionResult.Failure(
                     $"Model provider returned HTTP {(int)response.StatusCode}: {Trim(detail)}",
@@ -150,7 +231,12 @@ public sealed class LlamaServerCompletionClient : ILocalCompletionClient
             // Failure result rather than stranding an orchestration task.
             try
             {
-                JsonNode? resultNode = JsonNode.Parse(await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false));
+                if (requireModelEcho)
+                    await response.Content.LoadIntoBufferAsync(256 * 1024, cancellationToken).ConfigureAwait(false);
+                string json = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+                if (requireModelEcho && !ConfirmsModel(json, alias))
+                    return CompletionResult.Failure("The local model reply did not confirm the exact routed model.");
+                JsonNode? resultNode = JsonNode.Parse(json);
                 string? content = resultNode?["choices"]?[0]?["message"]?["content"]?.GetValue<string>();
                 if (string.IsNullOrWhiteSpace(content))
                     return CompletionResult.Failure("The model returned an empty response.", structuredOutputApplied);
@@ -167,6 +253,27 @@ public sealed class LlamaServerCompletionClient : ILocalCompletionClient
                     structuredOutputApplied);
             }
         }
+    }
+
+    private static bool ConfirmsModel(string json, string alias)
+    {
+        using JsonDocument document = JsonDocument.Parse(json,
+            new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
+        if (document.RootElement.ValueKind != JsonValueKind.Object) return false;
+        bool matched = false;
+        foreach (JsonProperty property in document.RootElement.EnumerateObject())
+        {
+            if (string.Equals(property.Name, "model", StringComparison.OrdinalIgnoreCase))
+            {
+                if (matched || property.Name != "model" || property.Value.ValueKind != JsonValueKind.String
+                    || property.Value.GetString() != alias) return false;
+                matched = true;
+            }
+            else if (string.Equals(property.Name, "error", StringComparison.OrdinalIgnoreCase)
+                && (property.Name != "error" || property.Value.ValueKind != JsonValueKind.Null))
+                return false;
+        }
+        return matched;
     }
 
     private static string Trim(string value)

@@ -1,3 +1,8 @@
+## 2026-12-14 - Bind local text specialists to their routed model
+
+- PRX-AUTO-002: ordinary text specialists use the alias of the routed file in the exact verified process launch. A different default member, changed launch, ambiguous path, missing model echo or oversized reply cannot supply the result. Provider response bounds apply from the headers, under a cancellation deadline. Other completion and tool paths are unchanged.
+- Source-linked VSTest: 51 passed (14 exact-transport checks with recording responses and 37 existing SQLite worker cases). The 37 shared cases also pass on the exact baseline. No real local provider, hot-pool execution, GPU or Windows was exercised.
+
 ## 2026-12-14 - Respect the selected scene in GLB review
 
 - BIC-13: preview and binary STL copy use the selected GLB scene rather than falling back to hidden geometry. A scene without usable geometry cannot produce a preview or export; valid alternate/default scenes and legacy scene-less imports retain their own paths.

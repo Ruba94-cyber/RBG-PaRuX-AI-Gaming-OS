@@ -391,7 +391,8 @@ public sealed class AgentWorkerService
             result = hasUsableToolGrant
                 ? await RunCapabilityToolLoopAsync(
                     task, role, userPrompt, executionBudget, lease, executionToken, childEvidence).ConfigureAwait(false)
-                : await _client.CompleteAsync(SystemPromptFor(role), userPrompt, executionToken).ConfigureAwait(false);
+                : await CompleteTextSpecialistAsync(routing.ModelPath, SystemPromptFor(role), userPrompt, executionToken)
+                    .ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (lease.StopToken.IsCancellationRequested)
         {
@@ -438,6 +439,12 @@ public sealed class AgentWorkerService
             }, JsonOptions)
         }, "Worker received a response (" + content.Length + " chars)");
     }
+
+    private Task<CompletionResult> CompleteTextSpecialistAsync(string? modelPath, string systemPrompt,
+        string userPrompt, CancellationToken ct) =>
+        _client is LlamaServerCompletionClient managed
+            ? managed.CompleteRoutedAsync(modelPath, systemPrompt, userPrompt, ct)
+            : _client.CompleteAsync(systemPrompt, userPrompt, ct);
 
     private static bool ApplyExecutionDeadline(
         CancellationTokenSource executionCts,
