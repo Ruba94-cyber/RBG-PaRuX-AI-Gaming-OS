@@ -16,6 +16,10 @@ internal static class IncognitoChatEndpoint
     private static readonly JsonSerializerOptions Wire = new(JsonSerializerDefaults.Web)
     {
         AllowDuplicateProperties = false,
+        // The dedicated privacy boundary accepts one canonical wire shape.
+        // Otherwise case aliases bind to the same DTO property as the exact
+        // spelling even though the duplicate-property check sees two names.
+        PropertyNameCaseInsensitive = false,
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
         MaxDepth = 12
     };

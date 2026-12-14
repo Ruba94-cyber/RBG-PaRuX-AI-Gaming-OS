@@ -71,6 +71,55 @@ public sealed class IncognitoChatEndpointTests
     }
 
     [Theory]
+    [InlineData("\"Incognito\":false,")]
+    [InlineData("\"IncludeConversationHistory\":true,")]
+    [InlineData("\"ConversationId\":\"saved-chat\",\"conversationId\":null,")]
+    [InlineData("\"FORCEDMODELROUTE\":{},\"forcedModelRoute\":null,")]
+    [InlineData("\"STREAM\":true,")]
+    [InlineData("\"Max_Tokens\":16,")]
+    public async Task Case_aliases_cannot_admit_an_ambiguous_private_turn(string fields)
+    {
+        var context = Make("device:test", Valid.Insert(1, fields));
+        int forwarded = 0;
+        await IncognitoChatEndpoint.HandleAsync(context, (_, _) =>
+        {
+            forwarded++;
+            return Task.CompletedTask;
+        });
+        Assert.Equal(0, forwarded);
+        Assert.Equal(400, context.Response.StatusCode);
+        Assert.Equal("no-store", context.Response.Headers.CacheControl);
+    }
+
+    [Theory]
+    [InlineData("\"Role\":\"assistant\",")]
+    [InlineData("\"Content\":\"different\",")]
+    [InlineData("\"Images\":[],")]
+    public async Task A_private_message_requires_canonical_nested_fields(string fields)
+    {
+        var context = Make("device:test", Valid.Replace(
+            "{\"role\":\"user\",\"content\":\"Which color?\"}", "{" + fields + "\"role\":\"user\",\"content\":\"Which color?\"}"));
+        await IncognitoChatEndpoint.HandleAsync(context, (_, _) => throw new InvalidOperationException("Unexpected dispatch."));
+        Assert.Equal(400, context.Response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Canonical_sampling_and_empty_optional_attachments_remain_compatible()
+    {
+        string body = Valid.Insert(1, "\"max_tokens\":16,").Replace(
+            "\"content\":\"Which color?\"", "\"content\":\"Which color?\",\"images\":[],\"audio\":[]");
+        var context = Make("device:test", body);
+        int forwarded = 0;
+        await IncognitoChatEndpoint.HandleAsync(context, (request, _) =>
+        {
+            forwarded++;
+            Assert.Equal(16, IncognitoChatEndpoint.BuildLocalPayload(request, "local-selected")["max_tokens"]!.GetValue<int>());
+            return Task.CompletedTask;
+        });
+        Assert.Equal(1, forwarded);
+    }
+
+    [Theory]
     [InlineData("\"images\":[{\"base64Data\":\"fixture\"}]")]
     [InlineData("\"audio\":[{\"base64Data\":\"fixture\"}]")]
     public async Task Non_text_attachments_are_refused_before_any_worker(string field)

@@ -1,3 +1,8 @@
+## 2026-12-14 - Accept only canonical wire fields at the Incognito Chat boundary
+
+- The dedicated private text route now reads the canonical DTO property spelling. Nested message and root aliases are rejected before invoking the local dispatch delegate, keeping the duplicate-property and unmapped-field guards intact. Valid private text and exact sampling fields continue to work. Ordinary Chat behavior is unchanged.
+- Actual HTTP body handler and local payload boundary compiled with in-memory context and inert model dispatch: 29 passed versus 26 before the change. The prior handler admitted three new noncanonical fixtures. No socket, model, TestHost, paired phone, Windows or restart test was run.
+
 ## 2026-12-14 - Do not attest Ollama residency from an expired status read
 
 - BIC-05: supported passive status probes check the same linked observation deadline after headers, stream acquisition and full parsing. A late successful observation cannot confirm residency. Caller cancellation still terminates the operation, and no replacement probe or model wake is added.
