@@ -1,3 +1,8 @@
+## 2026-12-14 — Distinct diagnostic and physical FPS evidence
+
+- The Windows plan now describes the default evaluator as diagnostic and its strict physical-acceptance procedure separately. It lists measured duration, v3 receipts and attempt ledger, independently expected candidate identifiers, and the existing required pair count without treating a synthetic or owner-declared receipt as proof of a native run.
+- The canonical plan contract remains green. No software, capture data, thresholds or live validation changed in this documentation-only update.
+
 ## 2026-12-14 — 69-class managed regression checkpoint
 
 - Exact public source `176a31be928a0ae4534491c6475ef083c5638f49` compiled on Linux in one capped managed run with 0 errors and 508 warnings. The direct runner passed all 1,844 test cases across 69 allowlisted compiled classes without skips. The expanded selection includes earlier audit projection and retired idle-media observations.

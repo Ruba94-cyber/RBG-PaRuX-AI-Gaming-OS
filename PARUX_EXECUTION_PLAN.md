@@ -472,11 +472,12 @@ execution and measures no timing or memory. Keep recordings, references and tran
   time-to-first-visible-token and verified decode throughput, and comparable media/RAG completion and
   quality. For gaming, keep the strict average-FPS gate and report present-interval tails separately.
   The offline evaluator reports valid and passing pair counts, failed pair IDs, and min/median/max
-  FPS loss and p99 interval change. The optional receipt-bound version 3 manifest records
-  declared attempts with alternating first condition. A declared uncaptured pair or fewer than
-  five measured pairs cannot yield PASS; measured failures stay visible. The evaluator cannot
-  attest run order or detect omitted attempts. Native matched captures and the real Windows
-  performance verdict remain NOT RUN.
+  FPS loss and p99 interval change. The diagnostic command can still read legacy manifests.
+  The physical acceptance procedure uses the strict option with a receipt-bound version-3 attempt
+  ledger, independently expected candidate identifiers, and at least 30 measured seconds per
+  selected chain. A declared uncaptured pair or fewer than five qualifying pairs cannot pass.
+  The evaluator cannot attest run order, actual build execution, or detect omitted attempts.
+  Native matched captures and the actual Windows performance verdict remain NOT RUN.
 - A fixture, unverified parity, unsupported operation or missing native measurement cannot support a
   competitor win. Use scoped same-machine results, never a global best-in-class assertion.
 
