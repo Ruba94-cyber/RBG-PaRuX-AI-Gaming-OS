@@ -216,8 +216,8 @@ public sealed partial class ChatView
             };
             uint? pointerId = null;
             Point origin = default;
-            ChatImageCropBounds? selected = null, rectangleAtPress = null;
-            bool updatingFields = false, lassoAtPress = false, overflow = false;
+            ChatImageCropBounds? selected = null, rectangleAtPress = null, previousShape = null;
+            bool updatingFields = false, lassoAtPress = false, ovalAtPress = false, overflow = false;
             var trace = new List<ChatImageLassoPoint>();
             ChatImageLassoPoint[]? reviewedLasso = null;
             foreach (var (button, area) in presets)
@@ -268,8 +268,8 @@ public sealed partial class ChatView
                 Select(ReadFields());
                 e.Handled = true;
             };
-            oval.Checked += (_, _) => { moveSelection.IsChecked = false; Select(selected); };
-            oval.Unchecked += (_, _) => Select(selected);
+            oval.Checked += (_, _) => SwitchOval(true);
+            oval.Unchecked += (_, _) => SwitchOval(false);
             lasso.Checked += (_, _) => SwitchLasso(true);
             lasso.Unchecked += (_, _) => SwitchLasso(false);
             canvas.PointerPressed += (_, e) =>
@@ -278,6 +278,8 @@ public sealed partial class ChatView
                 pointerId = e.Pointer.PointerId;
                 origin = Clamp(e.GetCurrentPoint(canvas).Position);
                 lassoAtPress = lasso.IsChecked == true;
+                ovalAtPress = oval.IsChecked == true;
+                previousShape = !lassoAtPress ? selected : null;
                 rectangleAtPress = StillMoving() ? selected : null;
                 if (lassoAtPress)
                 {
@@ -318,7 +320,7 @@ public sealed partial class ChatView
                     RestoreUncommittedSelection();
                     return;
                 }
-                rectangleAtPress = null;
+                rectangleAtPress = previousShape = null;
                 if (lassoAtPress)
                 {
                     if (!overflow && ChatImageRegionPixels.LassoBounds(width, height, trace) is { } bounds)
@@ -389,8 +391,13 @@ public sealed partial class ChatView
 
             void RestoreUncommittedSelection()
             {
+                // A cancelled replacement does not erase the previous crop.
+                // Restore only the same shape mode in the original active review.
                 ChatImageCropBounds? originalRectangle = rectangleAtPress;
-                rectangleAtPress = null;
+                if (originalRectangle is null && !lassoAtPress && lasso.IsChecked != true
+                    && ovalAtPress == (oval.IsChecked == true) && CanEditSelection())
+                    originalRectangle = previousShape;
+                rectangleAtPress = previousShape = null;
                 ClearLasso();
                 SetFields(originalRectangle);
                 Select(originalRectangle);
@@ -411,8 +418,16 @@ public sealed partial class ChatView
                 overflow = false;
             }
 
+            void SwitchOval(bool next)
+            {
+                previousShape = null;
+                if (next) moveSelection.IsChecked = false;
+                Select(selected);
+            }
+
             void SwitchLasso(bool next)
             {
+                previousShape = null;
                 if (next)
                 {
                     moveSelection.IsChecked = false;

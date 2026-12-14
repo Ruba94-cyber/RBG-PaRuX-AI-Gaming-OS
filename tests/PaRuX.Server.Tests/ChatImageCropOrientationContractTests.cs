@@ -48,6 +48,30 @@ public sealed class ChatImageCropOrientationContractTests
         Assert.DoesNotContain("dialog.ShowAsync()", source);
     }
     [Fact]
+    public void Capture_loss_restores_the_original_reviewed_shape_without_saving()
+    {
+        const string relativePath = "src/PaRuX.App/Views/ChatView.ImageCrop.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName, relativePath)))
+            root = root.Parent;
+        Assert.NotNull(root);
+        string source = File.ReadAllText(Path.Combine(root.FullName, relativePath));
+
+        int capture = source.IndexOf("canvas.PointerPressed +=", StringComparison.Ordinal);
+        int move = source.IndexOf("canvas.PointerMoved +=", StringComparison.Ordinal);
+        int lost = source.IndexOf("canvas.PointerCaptureLost +=", StringComparison.Ordinal);
+        int dialog = source.IndexOf("await scope.ShowAsync(dialog)", StringComparison.Ordinal);
+        int restore = source.IndexOf("void RestoreUncommittedSelection()", StringComparison.Ordinal);
+        int update = source.IndexOf("void Update(Point end)", StringComparison.Ordinal);
+        Assert.True(capture >= 0 && capture < move && move < lost && lost < dialog && dialog < restore && restore < update);
+        Assert.Contains("previousShape = !lassoAtPress ? selected : null;", source[capture..move]);
+        Assert.Contains("RestoreUncommittedSelection();", source[lost..dialog]);
+        Assert.Contains("ovalAtPress == (oval.IsChecked == true) && CanEditSelection()", source[restore..update]);
+        Assert.Contains("SetFields(originalRectangle);", source[restore..update]);
+        Assert.DoesNotContain("Save", source[restore..update]);
+    }
+
+    [Fact]
     public void Inpaint_carries_the_exact_crop_review_to_dispatch_and_save()
     {
         const string relativePath = "src/PaRuX.App/Views/ChatView.ImageRegion.cs";

@@ -1,3 +1,8 @@
+## 2026-12-14 - Preserve the reviewed crop after an interrupted drag
+
+- BIC-13: losing pointer capture during a replacement rectangle or oval restores the previous review bounds when that same review and mode remain active. Changing shape mode retires the temporary baseline. Completing a drag and explicit Save remain separate.
+- Nine extracted production event/geometry checks passed with inert controls, versus seven of nine on the exact callback baseline; 27 geometry, Move, orientation and source-contract checks passed. Native WinUI, WIC and real media writes remain NOT RUN.
+
 ## 2026-12-14 - Reject unusable local E5 embedding output
 
 - BIC-08: the local E5 probe no longer reports a usable dimension for zero or nonfinite vectors. Single and batch embedding leave those rows unavailable so existing keyword fallback can apply. Double-precision pooling and normalization retain tiny and large finite vectors, with the same token mask and row ordering.
