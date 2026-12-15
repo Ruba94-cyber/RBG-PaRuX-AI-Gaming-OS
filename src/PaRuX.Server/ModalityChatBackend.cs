@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using PaRuX.Contracts;
 
 namespace PaRuX.Server;
@@ -14,7 +13,6 @@ public sealed class ModalityChatBackend : IModalityChatBackend
     private readonly SmartRouterService _router;
     private readonly CapabilityProfiler.CapabilityProfilerStore _profiler;
     private readonly LocalRuntimeService _runtime;
-    private readonly ConcurrentDictionary<string, string> _roleByFile = new(StringComparer.OrdinalIgnoreCase);
 
     public ModalityChatBackend(SpeechService speech, SmartRouterService router,
         CapabilityProfiler.CapabilityProfilerStore profiler, LocalRuntimeService runtime)
@@ -35,20 +33,21 @@ public sealed class ModalityChatBackend : IModalityChatBackend
             tts = status.TtsInstalled;
         }
 
-        var models = new List<ToolModelFact>();
+        IReadOnlyList<ToolModelFact> models = Array.Empty<ToolModelFact>();
         if (role == ModalityRoles.ToolUse)
         {
+            var candidates = new List<(string Role, CandidateEvidenceDto Candidate)>();
             foreach (string textRole in ToolRoles)
-            {
                 foreach (CandidateEvidenceDto candidate in await _router.GetCandidateEvidenceAsync(textRole, cancellationToken).ConfigureAwait(false))
-                {
-                    if (models.Any(m => string.Equals(m.ModelId, candidate.FileName, StringComparison.OrdinalIgnoreCase))) continue;
-                    bool verified = ModalityRouter.IsToolCallingVerified(_profiler.GetModelSummary(candidate.FilePath)?.CategoryPassRates);
-                    _roleByFile[candidate.FileName] = textRole;
-                    models.Add(new ToolModelFact(candidate.FileName, verified, candidate.HardwareCompatible != false,
-                        candidate.IntelligenceScore ?? 0));
-                }
-            }
+                    candidates.Add((textRole, candidate));
+
+            models = ToolModelRouteObservation.Review(candidates, path =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                try { return _profiler.GetModelSummary(path)?.CategoryPassRates; }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException
+                    or FormatException or InvalidCastException) { return null; }
+            });
         }
 
         return new ModalityRouteFacts(
@@ -65,10 +64,6 @@ public sealed class ModalityChatBackend : IModalityChatBackend
     public Task<SynthesizeResponse> SynthesizeAsync(SynthesizeRequest request, CancellationToken cancellationToken) =>
         _speech.SynthesizeAsync(request, cancellationToken);
 
-    public RouteRequest CreateToolModelPin(string modelId) => new()
-    {
-        Role = _roleByFile.TryGetValue(modelId, out string? role) ? role : "standard",
-        Mode = RouteMode.Manual,
-        ExactCandidateFileName = modelId
-    };
+    public RouteRequest? CreateToolModelPin(string modelId, ModalityRouteFacts facts) =>
+        ToolModelRouteObservation.CreatePin(modelId, facts);
 }

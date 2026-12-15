@@ -809,6 +809,8 @@ public sealed class SmartRouterService : IRoleRouter
                 result = Failure(normalizedTextRole,
                     "The forced model \"" + requestedFile + "\" is not a registered candidate for role \""
                     + normalizedTextRole + "\". PaRuX did not substitute another model.");
+            else if (!ToolModelRouteObservation.MatchesPreloadObservation(request, normalizedTextRole, selectedEvidence))
+                result = Failure(normalizedTextRole, "The reviewed tool model no longer matches the current file or hardware fit. No model was substituted.");
             else
                 result = await _runtimeManager.EnsureExactCandidateLoadedAsync(
                     normalizedTextRole, selectedEvidence.FilePath, ct);

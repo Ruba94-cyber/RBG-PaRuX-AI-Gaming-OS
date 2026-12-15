@@ -960,7 +960,7 @@ public sealed class ChatProxyService
             // An exact registered candidate and an exact managed-library model are distinct contracts.
             // Synthesizing both from one field routes a managed-only GGUF through the registered-candidate
             // gate and falsely rejects a perfectly valid local model on a clean install.
-            return new RouteRequest
+            return ToolModelRouteObservation.CopyTo(forcedNextChatRoute, new RouteRequest
             {
                 Role = forcedNextChatRoute.Role,
                 Mode = RouteMode.Manual,
@@ -968,7 +968,7 @@ public sealed class ChatProxyService
                 ExactManagedModelFileName = forcedNextChatRoute.ExactManagedModelFileName,
                 ScopedCandidateKey = forcedNextChatRoute.ScopedCandidateKey,
                 ScopedCandidateRevision = forcedNextChatRoute.ScopedCandidateRevision
-            };
+            });
         }
 
         if (preference.Mode == RouteMode.Manual)

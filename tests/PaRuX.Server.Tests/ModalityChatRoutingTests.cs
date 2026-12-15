@@ -30,7 +30,9 @@ public sealed class ModalityChatRoutingTests
             Calls.Add("tts:" + r.Text);
             return Task.FromResult(new SynthesizeResponse { Base64Data = "AAAA", DurationSeconds = 1.5 });
         }
-        public RouteRequest CreateToolModelPin(string modelId) => new() { Role = "standard", Mode = RouteMode.Manual, ExactCandidateFileName = modelId };
+        public bool RefuseToolPin { get; set; }
+        public RouteRequest? CreateToolModelPin(string modelId, ModalityRouteFacts facts) => RefuseToolPin
+            ? null : new() { Role = "standard", Mode = RouteMode.Manual, ExactCandidateFileName = modelId };
     }
 
     private static ChatCompletionRequest Req(string text, bool audio = false, bool consent = false)
@@ -183,6 +185,25 @@ public sealed class ModalityChatRoutingTests
         Assert.Equal(503, ctx2.Response.StatusCode);
         Assert.Null(second.ForcedModelRoute);
         Assert.Contains("verified tool calling", Text(body2));
+    }
+
+    [Fact]
+    public async Task A_review_that_cannot_bind_this_turn_refuses_instead_of_falling_through()
+    {
+        var backend = new FakeBackend
+        {
+            RefuseToolPin = true,
+            Facts = new FakeBackend().Facts with { TextModels = [new ToolModelFact("tools.gguf", true, true, 3)] }
+        };
+        var (ctx, body) = Http();
+        ChatCompletionRequest request = Req("use the tools to check the weather");
+        ModalityChatResult refused = await ModalityChatGate.TryHandleAsync(request, backend, ctx.Response, default);
+        Assert.True(refused.Handled);
+        Assert.False(refused.Route!.Success);
+        Assert.Null(request.ForcedModelRoute);
+        Assert.Equal(503, ctx.Response.StatusCode);
+        Assert.Contains("No model was substituted", Text(body));
+        Assert.Single(backend.Calls);
     }
 
     [Theory]

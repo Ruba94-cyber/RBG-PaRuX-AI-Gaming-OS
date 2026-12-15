@@ -32,7 +32,10 @@ public static class ModalityEngineClasses
 
 /// <summary>A text model with the evidence the router needs to call its tool support verified.</summary>
 public sealed record ToolModelFact(string ModelId, bool ToolCallingVerified, bool HardwareFit, double Score,
-    string? RepoId = null, string? Architecture = null);
+    string? RepoId = null, string? Architecture = null)
+{
+    internal ToolModelRouteObservation? ToolObservation { get; init; }
+}
 
 public sealed record ModalityRouteFacts(
     bool GamingActive,
@@ -83,10 +86,14 @@ public static class ModalityRouter
         return ExplicitToolIntentPolicy.MatchesNormalized(normalized) ? ModalityRoles.ToolUse : null;
     }
 
-    /// <summary>Tool support counts as verified only with a measured tool_calling pass rate of at least one half.</summary>
+    /// <summary>Historical tool-prompt checks are not a live runtime or current model-byte verification.</summary>
     public static bool IsToolCallingVerified(IReadOnlyDictionary<string, double>? categoryPassRates) =>
+        HasPassingSavedToolProbe(categoryPassRates);
+
+    internal static bool HasPassingSavedToolProbe(IReadOnlyDictionary<string, double>? categoryPassRates) =>
         categoryPassRates is not null
-        && categoryPassRates.TryGetValue(CapabilityProbeCategory.ToolCalling, out double rate) && rate >= 0.5;
+        && categoryPassRates.TryGetValue(CapabilityProbeCategory.ToolCalling, out double rate)
+        && rate is >= 0.5 and <= 1;
 
     public static ModalityRouteOutcome Resolve(string role, ModalityRouteFacts facts)
     {
@@ -145,13 +152,18 @@ public static class ModalityRouter
         CapabilityRouteOutcome o = CapabilityRouteResolver.Resolve(ctx, over, candidates);
         trace.AddRange(o.FallbackTrace);
         if (o.Success)
+        {
+            if (facts.TextModels.Any(m => m.ModelId == o.ChosenModelId && m.ToolObservation is not null))
+                return Ok(capability, engine, o.ChosenModelId, trace, $"Local model \"{o.ChosenModelId}\" was selected from a saved "
+                    + "synthetic tool-prompt check and a positive hardware fit estimate. The saved check does not verify the currently loaded bytes or any actual tool action.");
             return Ok(capability, engine, o.ChosenModelId, trace,
                 (over is null ? "Chosen among local models whose tool calling was verified" : "Your manual selection")
                 + $": \"{o.ChosenModelId}\". Models without verified tool calling are never used for tools.");
+        }
         string code = o.RefusalCode == "wrong_capability" ? "tool_calling_unverified" : o.RefusalCode ?? "no_eligible_model";
         return Refuse(capability, engine, code == "no_eligible_model" ? "no_eligible_engine" : code, trace,
             over is null
-                ? "No installed local model has verified tool calling. Run the capability check on a model or install one that supports tools."
+                ? "No unambiguous, fitting local model has a saved passing tool-prompt check. Run the verified tool calling diagnostic and check hardware fit."
                 : o.Explanation);
     }
 

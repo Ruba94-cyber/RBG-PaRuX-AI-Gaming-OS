@@ -11,7 +11,7 @@ public interface IModalityChatBackend
     Task<TranscribeResponse> TranscribeAsync(TranscribeRequest request, CancellationToken cancellationToken);
     Task<SynthesizeResponse> SynthesizeAsync(SynthesizeRequest request, CancellationToken cancellationToken);
     /// <summary>The exact-candidate pin that makes the normal chat path use the verified tool model.</summary>
-    RouteRequest CreateToolModelPin(string modelId);
+    RouteRequest? CreateToolModelPin(string modelId, ModalityRouteFacts facts);
 }
 
 /// <summary>Outcome of the modality step: either the turn was fully answered here, or it continues on the text path.</summary>
@@ -52,7 +52,14 @@ public static class ModalityChatGate
         {
             case ModalityRoles.ToolUse:
                 // Validated and pinned: the normal path now serves the turn with the verified model only.
-                request.ForcedModelRoute = backend.CreateToolModelPin(route.EngineId!);
+                request.ForcedModelRoute = backend.CreateToolModelPin(route.EngineId!, facts);
+                if (request.ForcedModelRoute is null)
+                {
+                    var unavailable = route with { Success = false, EngineId = null, RefusalCode = "no_eligible_engine",
+                        Explanation = "The selected tool model could not be tied to this turn. No model was substituted." };
+                    await WriteRefusalAsync(downstream, unavailable, cancellationToken).ConfigureAwait(false);
+                    return new ModalityChatResult(true, unavailable);
+                }
                 return new ModalityChatResult(false, route);
 
             case ModalityRoles.ComputerUse:

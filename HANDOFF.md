@@ -1,3 +1,8 @@
+## 2026-12-15 - Refuse ambiguous or unfit automatic tool-model selections
+
+- This commit stops the existing automatic tool-model selection from borrowing a mutable role lookup, selecting unknown or unfit hardware, or picking a filename shared by different paths. The selected registration has a request-private observation checked before the existing asynchronous load call. Existing historical synthetic tool checks stay historical; resident bytes and post-wait generation are not attested. Manual choices and all tool permissions and dispatch remain unchanged.
+- Linux: 64/64 policy, filesystem, inert HTTP and source checks, with the direct new wiring contract failing on the parent. Independent review of the narrowed change found no scoped blocker. Native Windows, real tool execution and actual loaded weights remain NOT RUN.
+
 ## 2026-12-15 - Require the reviewed Windows alias in the Playnite hot-plug check
 
 - This commit makes the existing passive hot-plug watcher honor the optional reviewed Windows alias. It must be absent in baseline, not the companion removal alias, and match the only new display before fullscreen placement evidence. Unqualified startup or controller scenarios are unchanged. Display alias is not physical TV identity.
