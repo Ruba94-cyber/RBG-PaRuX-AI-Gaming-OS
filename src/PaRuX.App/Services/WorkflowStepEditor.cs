@@ -374,6 +374,52 @@ internal static class WorkflowStepEditor
         return string.Join("\n", lines);
     }
 
+    // Dependency levels are structural only, never a queue or concurrency estimate.
+    internal static string ReviewRunDependencyOrder(WorkflowDto workflow, bool italian)
+    {
+        if (workflow.Steps is not { Count: > 0 and <= MaximumSteps } steps)
+            return italian ? "Il workflow salvato contiene passaggi non validi."
+                : "The saved workflow contains invalid steps.";
+
+        Span<int> levels = stackalloc int[steps.Count];
+        Span<bool> consumed = stackalloc bool[steps.Count];
+        consumed.Clear();
+        int highest = 0;
+        for (int i = 0; i < steps.Count; i++)
+        {
+            if (steps[i] is not { } step || !ValidRunDependencies(step.DependsOnStepIndexes, i))
+                return italian ? $"Il passaggio {i + 1} contiene una dipendenza salvata non valida."
+                    : $"Step {i + 1} has an invalid saved dependency.";
+
+            int level = 1;
+            foreach (int predecessor in step.DependsOnStepIndexes)
+            {
+                level = Math.Max(level, levels[predecessor] + 1);
+                consumed[predecessor] = true;
+            }
+            levels[i] = level;
+            highest = Math.Max(highest, level);
+        }
+
+        var groups = new List<int>[highest];
+        var outputs = new List<int>();
+        for (int i = 0; i < steps.Count; i++)
+        {
+            (groups[levels[i] - 1] ??= []).Add(i + 1);
+            if (!consumed[i]) outputs.Add(i + 1);
+        }
+
+        var lines = new List<string>(highest + 2)
+        {
+            italian ? "Solo dipendenze salvate: i livelli non indicano esecuzione in parallelo o tempi."
+                : "Saved dependencies only: levels do not indicate parallel execution or timings."
+        };
+        for (int i = 0; i < groups.Length; i++)
+            lines.Add((italian ? $"Livello {i + 1}: " : $"Level {i + 1}: ") + string.Join(", ", groups[i]));
+        lines.Add((italian ? "Passaggi senza successori: " : "Steps with no downstream consumers: ") + string.Join(", ", outputs));
+        return string.Join("\n", lines);
+    }
+
     private static string? ReviewRunInputIssue(WorkflowDto workflow, string? runInput, bool italian, out int? stepsUsingInput,
         Span<int> stepSubstitutions)
     {

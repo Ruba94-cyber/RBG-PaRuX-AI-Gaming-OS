@@ -2818,6 +2818,11 @@ namespace PaRuX.Views
                 AutomationProperties.SetAutomationId(preview, "Workflows_RunPreview_Button");
                 var overview = new Button { Content = T("Review input across steps", "Verifica input in tutti i passaggi") };
                 AutomationProperties.SetAutomationId(overview, "Workflows_RunInputOverview_Button");
+                var dependenciesOverview = new Button
+                {
+                    Content = T("Review dependency order", "Verifica l’ordine delle dipendenze")
+                };
+                AutomationProperties.SetAutomationId(dependenciesOverview, "Workflows_RunDependencyOrder_Button");
                 var review = new TextBox
                 {
                     Visibility = Visibility.Collapsed, IsReadOnly = true, AcceptsReturn = true, MaxHeight = 210,
@@ -2837,6 +2842,12 @@ namespace PaRuX.Views
                 {
                     if (!ownsPreview()) return;
                     review.Text = WorkflowStepEditor.ReviewRunInputOverview(workflow, input.Text, UiText.IsItalian);
+                    review.Visibility = Visibility.Visible;
+                };
+                dependenciesOverview.Click += (_, _) =>
+                {
+                    if (!ownsPreview()) return;
+                    review.Text = WorkflowStepEditor.ReviewRunDependencyOrder(workflow, UiText.IsItalian);
                     review.Visibility = Visibility.Visible;
                 };
                 preview.Click += (_, _) =>
@@ -2876,6 +2887,7 @@ namespace PaRuX.Views
                 };
                 previewControls.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { choose, preview } });
                 previewControls.Children.Add(overview);
+                previewControls.Children.Add(dependenciesOverview);
                 previewControls.Children.Add(review);
                 content.Children.Add(previewControls);
             }

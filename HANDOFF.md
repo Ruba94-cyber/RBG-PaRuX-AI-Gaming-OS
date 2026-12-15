@@ -1,3 +1,8 @@
+## 2026-12-15 - Review saved workflow dependency levels before running
+
+- The saved Run Review offers a local dependency summary grouped by structural level and identifies steps without downstream consumers. Malformed edges fail closed. No goals or input are displayed by this action, no work is queued, and parallel scheduling and timings are not inferred.
+- Linux: 42/42 exact source and xUnit checks versus 35/42 on the parent. Native WinUI, live Core and a real workflow remain NOT RUN.
+
 ## 2026-12-15 - Match storyboard scene titles across canonical accents
 
 - Existing text commands to show or edit a named scene accept Unicode spellings that differ only by canonical composition. Saved titles remain unchanged; accent-distinct and compatibility-only matches still refuse. Multiple matches require an exact current scene number. No new Story control, render, or change in conversation authority.
