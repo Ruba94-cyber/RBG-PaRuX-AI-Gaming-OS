@@ -1,3 +1,8 @@
+## 2026-12-15 - Collect MSI repair evidence only with its exact lifecycle run
+
+- This commit adds optional repair evidence to the offline collector. It verifies the repair sidecar against the exact MSI and matching verified clean or upgrade report, and revokes repair credit if that report later drifts. Repair evidence does not stand in for the parent lifecycle run. Legacy output is unchanged when no repair is supplied.
+- Linux: 60/60 package collector fixtures and 36/36 standalone lifecycle checks. Two positive new CLI cases fail on the parent with absent flags. No real MSI, UAC, Windows launch, install or signing was performed.
+
 ## 2026-12-15 - Require a complete prompt and decode pair in quick autotuning
 
 - This commit admits only the requested prompt and decode rows for the same selected file in a quick autotuning trial. Native sample timings and rates must agree with the reported means, and contradictory backend, GPU and layer labels refuse both rows. It changes no launch action or profile setting and does not attest physical device identity or resident weights.

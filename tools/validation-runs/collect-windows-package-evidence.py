@@ -181,7 +181,10 @@ def corporate_wrapper_matches(wrapper, report, summary_digest, candidate_zip, re
 
 
 def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previous=None, cutoff=None,
-            corporate_wrapper_name=None, msi_cutoff=None, *, rehash_candidate_artifacts=False, msi_baseline=None):
+            corporate_wrapper_name=None, msi_cutoff=None, *, rehash_candidate_artifacts=False, msi_baseline=None,
+            repair_name=None, repair_lane=None):
+    if (repair_name is None) != (repair_lane is None) or repair_lane not in (None, "clean", "upgrade"):
+        raise ValueError("specify both the MSI repair observation and the clean or upgrade lifecycle lane")
     previous = MSI["resolve_previous_identity"](previous, msi_baseline)
     inventory, witness = INVENTORY["_inventory_with_observations"](plan)
     root = witness.canonical_plan.parent
@@ -192,6 +195,9 @@ def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previ
     reused_claims = set()
     observations = []
     lane_tokens = {}
+    msi_summaries = {}
+    repair_key = "msiRepairObservation"
+    repair_parent = {"clean": "msiClean", "upgrade": "msiUpgrade"}.get(repair_lane)
     corporate_lane = "corporateSyntheticPackage"
 
     # The caller's path selections already reveal same-name reuse, even if
@@ -199,7 +205,8 @@ def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previ
     # Do not open unneeded files to discover this; inode aliases still need
     # two ordinary read observations below.
     for name, lane_key in ((clean_name, "msiClean"), (upgrade_name, "msiUpgrade"),
-                           (corporate_name, corporate_lane), (corporate_wrapper_name, corporate_lane)):
+                           (corporate_name, corporate_lane), (corporate_wrapper_name, corporate_lane),
+                           (repair_name, repair_key)):
         if not isinstance(name, str) or not name.isascii():
             continue
         declared_claims = declared_claims_by_path.setdefault(name.casefold(), set())
@@ -237,19 +244,21 @@ def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previ
         except (OSError, ValueError, RuntimeError):
             return lane("FAIL", ["report is missing, unreadable, reused, or malformed"])
 
-    def check_msi(report, is_upgrade):
+    def check_msi(report, is_upgrade, digest, size):
         result = validate_msi(report, current, previous, is_upgrade, msi_cutoff, msi_baseline)
         if result["status"] == "PASS":
             # A PASS already proves the exact run-ID format.
-            lane_tokens["msiUpgrade" if is_upgrade else "msiClean"] = report["runId"].rsplit("-", 1)[-1]
+            key = "msiUpgrade" if is_upgrade else "msiClean"
+            lane_tokens[key] = report["runId"].rsplit("-", 1)[-1]
+            msi_summaries[key] = (report["runId"], {"sizeBytes": size, "sha256": digest})
         return result
 
-    clean = evaluate(clean_name, "msiClean", current, lambda report, _digest, _size: check_msi(report, False),
+    clean = evaluate(clean_name, "msiClean", current, lambda report, digest, size: check_msi(report, False, digest, size),
                      "candidate MSI bytes and producer receipt did not match")
-    upgrade = evaluate(upgrade_name, "msiUpgrade", current, lambda report, _digest, _size: (
+    upgrade = evaluate(upgrade_name, "msiUpgrade", current, lambda report, digest, size: (
         lane("BLOCKED", ["trusted distinct previous MSI identity is required"])
         if not MSI["valid_identity"](previous) or current["sha256"] == previous["sha256"]
-        else check_msi(report, True)),
+        else check_msi(report, True, digest, size)),
         "candidate MSI bytes and producer receipt did not match")
     wrapper_receipt = "NOT SUPPLIED" if corporate_wrapper_name is None else "NOT MATCHED"
     wrapper_sha256 = None
@@ -285,6 +294,23 @@ def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previ
     corporate = evaluate(corporate_name, corporate_lane, corporate_zip, check_corporate,
                          "candidate Corporate ZIP bytes and producer receipt did not match")
     lanes = {"msiClean": clean, "msiUpgrade": upgrade, corporate_lane: corporate}
+    if repair_name is not None:
+        if repair_parent not in msi_summaries:
+            repair = lane("BLOCKED", ["the selected lifecycle lane did not establish exact passing evidence"])
+        else:
+            run_id, parent_summary = msi_summaries[repair_parent]
+
+            def check_repair(report, _digest, _size):
+                problems = MSI["repair_observation_failures"](report, current, run_id, parent_summary)
+                result = lane("FAIL" if problems else "PASS", problems,
+                              lanes[repair_parent]["timestampEvidence"] if not problems else "NOT AVAILABLE")
+                if not problems:
+                    result["lifecycleReportSha256"] = parent_summary["sha256"]
+                return result
+
+            repair = evaluate(repair_name, repair_key, current, check_repair,
+                              "candidate MSI bytes and producer receipt did not match")
+        lanes[repair_key] = repair | {"lifecycleLane": repair_lane}
     # A timestamp prefix may differ when a nonce is copied. Do not let the
     # same declared execution contribute to distinct Windows acceptance lanes.
     lanes_by_token = {}
@@ -384,6 +410,16 @@ def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previ
         if not observe_report(name, stamp):
             report_changed(lane_key, is_wrapper)
 
+    # The repair observation is a sidecar of its exact lifecycle run, not a
+    # replacement for a valid lifecycle summary or an independent native run.
+    if repair_name is not None:
+        repair = lanes[repair_key]
+        if repair["status"] == "PASS" and lanes[repair_parent]["status"] != "PASS":
+            repair["status"] = "FAIL"
+            repair["reasons"].append("the selected lifecycle lane lost its passing evidence")
+            repair["timestampEvidence"] = "NOT AVAILABLE"
+        if repair["status"] != "PASS":
+            repair.pop("lifecycleReportSha256", None)
     statuses = {result["status"] for result in lanes.values()}
     return {
         "schemaVersion": 1,
@@ -413,6 +449,8 @@ def main():
     parser.add_argument("candidate_plan", type=Path)
     parser.add_argument("--msi-clean", help="JSON summary relative to the candidate plan's directory")
     parser.add_argument("--msi-upgrade", help="separate upgrade JSON summary relative to candidate plan")
+    parser.add_argument("--msi-repair-report", help="optional repair sidecar relative to the candidate plan")
+    parser.add_argument("--msi-repair-lane", choices=("clean", "upgrade"), help="exact lifecycle summary that produced the repair sidecar")
     parser.add_argument("--corporate", help="Corporate synthetic run summary relative to candidate plan")
     parser.add_argument("--corporate-lane-receipt", help="optional Windows wrapper receipt relative to the candidate plan; its summary checksum must match")
     parser.add_argument("--previous-msi-sha256", help="trusted previously accepted MSI manifest digest")
@@ -424,6 +462,8 @@ def main():
     parser.add_argument("--rehash-candidate-artifacts", action="store_true",
                         help="reread exact Windows candidate bytes for supplied lanes (slower, not atomic)")
     args = parser.parse_args()
+    if (args.msi_repair_report is None) != (args.msi_repair_lane is None):
+        parser.error("--msi-repair-report and --msi-repair-lane must be supplied together")
     previous = None
     if args.previous_msi_sha256 is not None or args.previous_msi_size_bytes is not None:
         if args.msi_baseline is not None:
@@ -444,7 +484,8 @@ def main():
     try:
         result = collect(args.candidate_plan, args.msi_clean, args.msi_upgrade, args.corporate, previous, cutoff,
                          args.corporate_lane_receipt, msi_cutoff,
-                         rehash_candidate_artifacts=args.rehash_candidate_artifacts, msi_baseline=args.msi_baseline)
+                         rehash_candidate_artifacts=args.rehash_candidate_artifacts, msi_baseline=args.msi_baseline,
+                         repair_name=args.msi_repair_report, repair_lane=args.msi_repair_lane)
     except (OSError, ValueError, RuntimeError):
         print(json.dumps({"schemaVersion": 1, "collectionStatus": "BLOCKED",
                           "reason": "candidate plan is missing, unreadable, or invalid"}))

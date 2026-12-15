@@ -73,6 +73,10 @@ class WindowsPackageEvidenceTests(unittest.TestCase):
             arguments.extend(["--corporate-not-before-utc", changes["cutoff"]])
         if "msi_cutoff" in changes:
             arguments.extend(["--msi-not-before-utc", changes["msi_cutoff"]])
+        if "repair" in changes:
+            arguments.extend(["--msi-repair-report", changes["repair"]])
+        if "repair_lane" in changes:
+            arguments.extend(["--msi-repair-lane", changes["repair_lane"]])
         if changes.get("rehash_candidate_artifacts"):
             arguments.append("--rehash-candidate-artifacts")
         result = subprocess.run(arguments, capture_output=True, check=False, text=True, timeout=10)
@@ -89,6 +93,79 @@ class WindowsPackageEvidenceTests(unittest.TestCase):
         self.assertEqual("DECLARED; NO CUTOFF REQUESTED", report["lanes"]["msiClean"]["timestampEvidence"])
         self.assertEqual("NOT VERIFIED", report["outsideScope"]["cleanOfflineCorporateHost"])
         self.assertEqual("NOT EVALUATED", report["outsideScope"]["releaseReadiness"])
+
+    def repair_fixture(self, parent_name, body):
+        raw = (self.root / parent_name).read_bytes()
+        return {
+            "observationVersion": 2, "status": "PASS", "runId": body["runId"],
+            "candidateInput": self.current, "probe": "missing-installed-cli",
+            "restoredFile": {"sha256": "c" * 64, "sizeBytes": 12},
+            "lifecycleReport": {"sha256": hashlib.sha256(raw).hexdigest(), "sizeBytes": len(raw)},
+            "privateDiagnostic": "must-not-echo",
+        }
+
+    def test_optional_repair_only_matches_the_selected_exact_passing_lifecycle_bytes(self):
+        for lane, body in (("clean", self.clean), ("upgrade", self.upgrade)):
+            with self.subTest(lane=lane):
+                observation = self.repair_fixture(lane + ".json", body)
+                self.emit("repair.json", observation)
+                code, report = self.run_collector(repair="repair.json", repair_lane=lane)
+                self.assertEqual(0, code)
+                self.assertEqual("REPORTS MATCHED", report["collectionStatus"])
+                repair = report["lanes"]["msiRepairObservation"]
+                self.assertEqual(lane, repair["lifecycleLane"])
+                self.assertEqual("PASS", repair["status"])
+                self.assertEqual(observation["lifecycleReport"]["sha256"], repair["lifecycleReportSha256"])
+                self.assertEqual(hashlib.sha256((self.root / "repair.json").read_bytes()).hexdigest(), repair["reportSha256"])
+                self.assertEqual("NOT EVALUATED", report["outsideScope"]["releaseReadiness"])
+
+    def test_repair_with_wrong_summary_candidate_or_probe_cannot_get_credit(self):
+        good = self.repair_fixture("clean.json", self.clean)
+        for changes in ({"runId": self.upgrade["runId"]}, {"candidateInput": self.previous},
+                        {"lifecycleReport": {"sha256": "1" * 64, "sizeBytes": 17}},
+                        {"probe": "installer-launched"}, {"status": "NOT RUN"}):
+            with self.subTest(field=next(iter(changes))):
+                self.emit("repair.json", good | changes)
+                code, report = self.run_collector(repair="repair.json", repair_lane="clean")
+                self.assertEqual(1, code)
+                self.assertEqual("FAIL", report["lanes"]["msiRepairObservation"]["status"])
+                self.assertNotIn("lifecycleReportSha256", report["lanes"]["msiRepairObservation"])
+                self.assertEqual("PASS", report["lanes"]["msiClean"]["status"])
+
+    def test_passing_repair_cannot_rescue_failed_lifecycle_or_hide_reused_report(self):
+        self.emit("clean.json", self.clean | {"cleanInstall": "NOT RUN"})
+        self.emit("repair.json", self.repair_fixture("clean.json", self.clean))
+        code, report = self.run_collector(repair="repair.json", repair_lane="clean")
+        self.assertEqual(1, code)
+        self.assertEqual("BLOCKED", report["lanes"]["msiRepairObservation"]["status"])
+        self.assertEqual("PASS", report["lanes"]["msiUpgrade"]["status"])
+
+        code, report = self.run_collector(repair="upgrade.json", repair_lane="clean")
+        self.assertEqual(1, code)
+        self.assertEqual("FAIL", report["lanes"]["msiRepairObservation"]["status"])
+        self.assertEqual("FAIL", report["lanes"]["msiUpgrade"]["status"])
+        self.assertIn("one report file was supplied for multiple acceptance claims", report["lanes"]["msiUpgrade"]["reasons"])
+
+    def test_parent_summary_rewritten_after_repair_was_read_retires_dependent_credit(self):
+        self.emit("repair.json", self.repair_fixture("clean.json", self.clean))
+        module = runpy.run_path(str(SCRIPT))
+        measure = module["INVENTORY"]["measure"]
+
+        def measure_then_rewrite(path, *args, **kwargs):
+            result = measure(path, *args, **kwargs)
+            if path.name == "repair.json" and kwargs.get("collect"):
+                parent = self.root / "clean.json"
+                parent.write_bytes(parent.read_bytes() + b" ")
+            return result
+
+        with patch.dict(module["INVENTORY"], measure=measure_then_rewrite):
+            report = module["collect"](self.root / "candidate.json", "clean.json", "upgrade.json", "corp.json",
+                                       self.previous, repair_name="repair.json", repair_lane="clean")
+        self.assertEqual("INCONSISTENT", report["collectionStatus"])
+        repair = report["lanes"]["msiRepairObservation"]
+        self.assertEqual("FAIL", repair["status"])
+        self.assertNotIn("lifecycleReportSha256", repair)
+        self.assertEqual("PASS", report["lanes"]["msiUpgrade"]["status"])
 
     def test_noncanonical_msi_evidence_only_invalidates_the_selected_lane(self):
         for changes, expected in (
