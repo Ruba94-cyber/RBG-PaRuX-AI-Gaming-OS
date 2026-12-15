@@ -99,6 +99,9 @@ namespace PaRuX.Views
         private readonly TextBlock _sttSourceLabel = new TextBlock { Text = T("No audio file selected", "Nessun file audio selezionato"), TextWrapping = TextWrapping.Wrap, Opacity = 0.7 };
         private readonly TextBox _transcription = new TextBox { IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 90, PlaceholderText = T("Transcription appears here", "La trascrizione appare qui") };
         private string? _sttSourcePath;
+        private long _sttVisit;
+        private long _sttPickerRequest;
+        private long _sttSelection;
 
         private readonly CreateMediaModelRefresh _modelRefresh;
         private bool _createLoaded;
@@ -123,6 +126,7 @@ namespace PaRuX.Views
                 _createLoaded = false;
                 ++_videoStartPickerRequest;
                 ++_videoInputVisit;
+                ++_sttVisit;
                 ObserveModelInventory();
                 GamingManager.Current.StateChanged -= OnCreateGamingStateChanged;
                 ReleaseInlineAudioPreview();
@@ -152,6 +156,7 @@ namespace PaRuX.Views
             {
                 ++_videoStartPickerRequest;
                 ++_videoInputVisit;
+                ++_sttVisit;
                 ReleaseInlineAudioPreview();
             }
             ObserveModelInventory();
@@ -755,8 +760,7 @@ namespace PaRuX.Views
             var choose = new Button { Content = T("Choose audio file…", "Scegli il file audio…") };
             choose.Click += async (_, _) =>
             {
-                _sttSourcePath = await PickFileAsync(new[] { ".wav", ".mp3", ".m4a", ".flac", ".ogg" });
-                _sttSourceLabel.Text = _sttSourcePath ?? T("No audio file selected", "Nessun file audio selezionato");
+                await ChooseTranscriptionSourceAsync();
             };
             panel.Children.Add(choose);
             panel.Children.Add(_sttSourceLabel);
@@ -1237,25 +1241,65 @@ namespace PaRuX.Views
             }
         }
 
+        private bool IsCurrentTranscriptionVisit(long visit) =>
+            _createLoaded && Visibility == Visibility.Visible && _selectedMode == "Speech"
+            && !GamingManager.Current.IsActive && !LocalAiController.Current.IsGameActive() && _sttVisit == visit;
+
+        private async Task ChooseTranscriptionSourceAsync()
+        {
+            long visit = _sttVisit;
+            if (!IsCurrentTranscriptionVisit(visit) || _operations.IsBusy) return;
+            long request = ++_sttPickerRequest;
+            string? selected = await PickFileAsync(ChatAudioAttachmentPolicy.Extensions);
+            if (string.IsNullOrWhiteSpace(selected) || !IsCurrentTranscriptionVisit(visit)
+                || _sttPickerRequest != request || _operations.IsBusy)
+                return;
+
+            _sttSourcePath = selected;
+            ++_sttSelection;
+            _sttSourceLabel.Text = Path.GetFileName(selected);
+            _transcription.Text = string.Empty;
+        }
+
         private async Task TranscribeAsync()
         {
+            long visit = _sttVisit;
+            if (!IsCurrentTranscriptionVisit(visit)) return;
+            long selection = _sttSelection;
             string source = _sttSourcePath ?? string.Empty;
             if (source.Length == 0) { _status.Text = T("Choose an audio file first.", "Scegli prima un file audio."); return; }
             CreateOperationTicket? ticket = BeginOperation(T("Transcribing locally…", "Trascrizione in locale…"));
             if (ticket == null) return;
+            ++_sttPickerRequest;
+            bool OwnsResult() => IsCurrentTranscriptionVisit(visit) && _sttSelection == selection;
+            string? outcome = null;
             try
             {
-                byte[] bytes = await File.ReadAllBytesAsync(source, ticket.Token);
+                byte[] bytes = await LocalTranscriptionUpload.ReadAsync(source, ticket.Token);
+                ticket.Token.ThrowIfCancellationRequested();
+                if (!OwnsResult()) return;
+
+                var audio = Convert.ToBase64String(bytes);
+                ticket.Token.ThrowIfCancellationRequested();
+                if (!OwnsResult()) return;
                 TranscribeResponse result = await SpeechClient.Current.TranscribeAsync(
-                    Convert.ToBase64String(bytes), Path.GetFileName(source), ticket.Token);
+                    audio, Path.GetFileName(source), ticket.Token);
+
+                ticket.Token.ThrowIfCancellationRequested();
+                if (!OwnsResult()) return;
                 _transcription.Text = result.Text;
-                _status.Text = T("Transcription completed locally", "Trascrizione completata in locale")
+                outcome = T("Transcription completed locally", "Trascrizione completata in locale")
                     + (string.IsNullOrWhiteSpace(result.LanguageDetected) ? "." : T(" · language ", " · lingua ") + result.LanguageDetected + ".");
                 _lastOutput.Text = T("Transcribed: ", "Trascritto: ") + Path.GetFileName(source) + " · " + result.DurationSeconds.ToString("0.0") + "s";
-                FinishOperation(ticket);
             }
-            catch (OperationCanceledException) { FinishOperation(ticket, T("Transcription cancelled.", "Trascrizione annullata.")); }
-            catch (Exception ex) { FinishOperation(ticket, T("Transcription failed: ", "Trascrizione non riuscita: ") + ex.Message); }
+            catch (OperationCanceledException) { outcome = T("Transcription cancelled.", "Trascrizione annullata."); }
+            catch (InvalidDataException)
+            {
+                outcome = T("Could not read the selected audio. Choose an unchanged, non-empty file up to 45 MiB.",
+                    "Impossibile leggere l'audio selezionato. Scegli un file invariato, non vuoto e fino a 45 MiB.");
+            }
+            catch (Exception) { outcome = T("Local transcription failed for the selected audio.", "Trascrizione locale non riuscita per l'audio selezionato."); }
+            finally { FinishOperation(ticket, OwnsResult() ? outcome : null); }
         }
 
         /// <summary>

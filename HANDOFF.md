@@ -1,3 +1,8 @@
+## 2026-12-15 - Bind Create transcription to the reviewed local audio selection
+
+- This commit preserves the current audio and transcript on picker cancellation. A new accepted file changes the draft and stale picker or speech responses cannot change the active view. The existing local endpoint receives only the bounded exact file read.
+- Linux: 16/16 linked gate and temporary inert-audio read checks and 8/8 extracted inert handler cases versus 1/8 exact parent handlers. Actual Windows picker, Whisper or Parakeet, codecs and speech accuracy remain NOT RUN.
+
 ## 2026-12-15 - Use the selected GGUF architecture for guided runtime compatibility
 
 - This commit evaluates the exact selected GGUF variant or split rather than borrowing a separate repository file's architecture. Contradictory or partly missing split claims cannot produce a guided offer.

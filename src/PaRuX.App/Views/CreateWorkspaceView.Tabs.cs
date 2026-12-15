@@ -109,6 +109,7 @@ namespace PaRuX.Views
                 ++_videoStartPickerRequest;
                 ++_videoInputVisit;
             }
+            if (_selectedMode == "Speech" && selected != "Speech") ++_sttVisit;
             foreach (KeyValuePair<string, UIElement> pair in _modePanels)
                 pair.Value.Visibility = pair.Key == selected ? Visibility.Visible : Visibility.Collapsed;
             _selectedMode = selected;

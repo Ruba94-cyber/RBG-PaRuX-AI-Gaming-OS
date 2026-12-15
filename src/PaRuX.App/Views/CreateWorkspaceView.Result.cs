@@ -352,6 +352,7 @@ namespace PaRuX.Views
                 return;
             // A start-image preflight must not resume on returning from Gaming.
             ++_videoInputVisit;
+            ++_sttVisit;
             bool hadAudio = _resultAudio.Visibility == Visibility.Visible;
             ReleaseInlineAudioPreview();
             ReleaseInlineVideoPreview();
