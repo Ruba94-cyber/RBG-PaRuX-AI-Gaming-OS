@@ -11,6 +11,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+. (Join-Path $PSScriptRoot 'assert-unified-local-pilot-inputs.ps1')
+Assert-PaRuXUnifiedLocalPilotInputs
 . (Join-Path $PSScriptRoot 'require-native-windows-amd64.ps1')
 Assert-PaRuXNativeWindowsAmd64
 if ($UiSmoke) {

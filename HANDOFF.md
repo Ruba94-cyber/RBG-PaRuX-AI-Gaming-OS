@@ -1,3 +1,5 @@
+- **Windows validation:** Unified local preflight now refuses separate supported owner pilot flags before invoking native or child work, without exposing values. Seven inert redaction/preservation cases plus guard order passed. No restore, full suite, network or actual owner pilot ran; native remains NOT RUN.
+
 - **Windows BIC-16:** Existing exact General Chat pair review can request a read-only incumbent and complete-proof digest. Witness unavailability is separate from NoWinner. Twenty-two offline linked proof tests plus six source checks passed; no actual endpoint/runtime or write/promotion. Core consumption of the reviewed witness and native proof remain open.
 
 - **Windows BIC-13:** Chat can review a color-only copy of an exact unshared opaque factor-only GLB material. Six new encoded-copy tests plus 93 linked regressions passed. The original, unchanged materials, geometry and BIN are preserved; shared and textured material edits are refused. Native preview and attachment save remain NOT RUN.
