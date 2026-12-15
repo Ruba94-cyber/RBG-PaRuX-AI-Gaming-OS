@@ -1,3 +1,8 @@
+## 2026-12-15 - Prepare a version-3 gaming capture manifest without retyping digests
+
+- The opt-in preparation mode takes a version-3 draft and independently expected candidate identifiers. It fills only absent CSV digests from original receipt-matched bytes, preserves explicit conditions and uncaptured attempts, and emits a separate manifest without modifying inputs or emitting an FPS result. A mismatched supplied digest cannot be replaced. The separate physical evaluation and exclusive 2% gate are unchanged.
+- Linux: 52/52 evaluator tests passed, including seven new command-line cases (absent on the parent). Both a complete but failing FPS replay and an incomplete replay remain unqualified after successful preparation. Native PresentMon collection, Windows and matched physical benchmark remain NOT RUN.
+
 ## 2026-12-15 - Omit unresolved Word compatibility branches from local retrieval
 
 - Standalone DOCX readers no longer interpret both branches of unresolved Word markup-compatibility alternatives as visible content. The shared exact-namespace projection preserves ordinary paragraphs, tables, adjacent text and unrelated namespaces. Both earlier standalone cached projections are withheld until a successful rescan. Original documents and archived Word handling are unchanged.

@@ -481,6 +481,7 @@ execution and measures no timing or memory. Keep recordings, references and tran
   ledger, independently expected candidate identifiers, and at least 30 measured seconds per
   selected chain. A declared uncaptured pair or fewer than five qualifying pairs cannot pass.
   The evaluator cannot attest run order, actual build execution, or detect omitted attempts.
+  An opt-in version-3 preparation step fills omitted CSV digests only from intact receipt-matched captures and leaves the draft unchanged. Preparation does not evaluate performance or waive the separate physical check.
   Native matched captures and the actual Windows performance verdict remain NOT RUN.
 - A fixture, unverified parity, unsupported operation or missing native measurement cannot support a
   competitor win. Use scoped same-machine results, never a global best-in-class assertion.

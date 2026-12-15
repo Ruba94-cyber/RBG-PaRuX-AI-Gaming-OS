@@ -83,6 +83,110 @@ class EvaluateGamingFpsTests(unittest.TestCase):
                 (run / "receipt.json").write_text(json.dumps(receipt), encoding="utf-8")
         return (self.root / self.data["pairs"][0]["baseline"]["path"]).with_name("receipt.json")
 
+    def prepare(self, *expected):
+        self.manifest.write_text(json.dumps(self.data), encoding="utf-8")
+        return subprocess.run(
+            [sys.executable, "-B", str(SCRIPT), str(self.manifest), "--prepare-manifest", *expected],
+            capture_output=True, text=True, timeout=10,
+        )
+
+    def prepared_candidate_args(self):
+        return ("--expected-source-commit", "a" * 40, "--expected-artifact-sha256", "b" * 64)
+
+    def test_prepare_copies_only_omitted_digests_into_reusable_manifest(self):
+        self.declare_attempts()
+        known = copy.deepcopy(self.data)
+        untouched = self.data["pairs"][1]["baseline"]
+        untouched["sha256"] = untouched["sha256"].upper()
+        known["pairs"][1]["baseline"]["sha256"] = untouched["sha256"]
+        for pair in self.data["pairs"]:
+            del pair["parux"]["sha256"]
+        result = self.prepare(*self.prepared_candidate_args())
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual("", result.stderr)
+        self.assertEqual(known, json.loads(result.stdout))
+        self.assertEqual(self.data, json.loads(self.manifest.read_bytes()))
+        code, evaluated = self.invoke(result.stdout, "--physical-acceptance", *self.prepared_candidate_args())
+        self.assertEqual(0, code)
+        self.assertEqual("PASS", evaluated["status"])
+
+    def test_prepare_keeps_uncaptured_attempt_and_reports_no_verdict(self):
+        self.declare_attempts()
+        lost = self.data["pairs"].pop()
+        self.assertEqual(lost["id"], self.data["attempts"][-1]["id"])
+        self.data["attempts"][-1]["outcome"] = "not-captured"
+        del self.data["pairs"][0]["baseline"]["sha256"]
+        prepared = self.prepare(*self.prepared_candidate_args())
+        self.assertEqual(0, prepared.returncode, prepared.stderr)
+        manifest = json.loads(prepared.stdout)
+        self.assertNotIn("status", manifest)
+        self.assertEqual(self.data["attempts"], manifest["attempts"])
+        code, evaluated = self.invoke(prepared.stdout, "--physical-acceptance", *self.prepared_candidate_args())
+        self.assertEqual(2, code)
+        self.assertEqual("INCOMPLETE", evaluated["status"])
+
+    def test_prepare_is_not_a_performance_pass_even_with_every_attempt_captured(self):
+        self.declare_attempts()
+        capture = self.data["pairs"][0]["parux"]
+        receipt_path = (self.root / capture["path"]).with_name("receipt.json")
+        self.capture(capture, pid=102, duration=47)
+        receipt = json.loads(receipt_path.read_bytes())
+        receipt["capture"].update(sha256=capture.pop("sha256"),
+                                  sizeBytes=(self.root / capture["path"]).stat().st_size)
+        receipt_path.write_text(json.dumps(receipt), encoding="utf-8")
+        prepared = self.prepare(*self.prepared_candidate_args())
+        self.assertEqual(0, prepared.returncode, prepared.stderr)
+        self.assertNotIn("status", json.loads(prepared.stdout))
+        code, evaluated = self.invoke(prepared.stdout, "--physical-acceptance", *self.prepared_candidate_args())
+        self.assertEqual(1, code)
+        self.assertEqual(["pair-0"], evaluated["paired_summary"]["failed_pair_ids"])
+
+    def test_prepare_validates_expected_candidate_before_capture_paths(self):
+        self.declare_attempts()
+        self.data["pairs"][0]["parux"]["path"] = "absent.csv"
+        for flags, problem in (
+            ((), "independently reviewed expected candidate identifiers"),
+            (("--expected-source-commit", "c" * 40, "--expected-artifact-sha256", "b" * 64),
+             "does not match the expected candidate"),
+        ):
+            with self.subTest(problem=problem):
+                result = self.prepare(*flags)
+                self.assertEqual(2, result.returncode)
+                self.assertEqual("", result.stdout)
+                self.assertIn(problem, result.stderr)
+
+    def test_prepare_refuses_overwritten_bytes_even_if_digest_is_omitted(self):
+        self.declare_attempts()
+        capture = self.data["pairs"][-1]["parux"]
+        path = self.root / capture["path"]
+        raw = path.read_bytes()
+        path.write_bytes(raw[:-3] + (b"1" if raw[-3:-2] == b"0" else b"0") + raw[-2:])
+        del capture["sha256"]
+        result = self.prepare(*self.prepared_candidate_args())
+        self.assertEqual(2, result.returncode)
+        self.assertEqual("", result.stdout)
+        self.assertIn("receipt does not match exact CSV bytes", result.stderr)
+
+    def test_prepare_never_repairs_supplied_wrong_or_null_digest(self):
+        self.declare_attempts()
+        capture = self.data["pairs"][0]["baseline"]
+        for digest, message in (("9" * 64, "capture SHA-256 mismatch"), (None, "invalid declared SHA-256")):
+            with self.subTest(digest=digest):
+                capture["sha256"] = digest
+                result = self.prepare(*self.prepared_candidate_args())
+                self.assertEqual(2, result.returncode)
+                self.assertEqual("", result.stdout)
+                self.assertIn(message, result.stderr)
+
+    def test_prepare_does_not_relax_legacy_or_normal_evaluation_requirements(self):
+        result = self.prepare(*self.prepared_candidate_args())
+        self.assertEqual(2, result.returncode)
+        self.assertEqual("", result.stdout)
+        self.assertIn("version-3 draft", result.stderr)
+        self.declare_attempts()
+        del self.data["pairs"][0]["parux"]["sha256"]
+        self.assert_invalid("missing or unknown manifest properties")
+
     def test_expected_candidate_matches_with_ordinary_hex_case_and_no_native_claim(self):
         self.declare_attempts()
         code, result = self.invoke(None, "--expected-source-commit", "A" * 40,

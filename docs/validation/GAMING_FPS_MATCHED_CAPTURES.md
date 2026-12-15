@@ -27,6 +27,20 @@ does not control the game, assemble matched pairs or decide the performance gate
    relative CSV paths and their SHA-256 values. Include the candidate's full
    source commit and artifact digest. Obtain those two expected values
    independently from the reviewed build/package, not the capture manifest.
+
+   To avoid retyping capture digests, omit only the capture-level `sha256`
+   keys in the version-3 draft and prepare a **new filename** in the same folder:
+
+   ```powershell
+   python tools/validation-runs/evaluate-gaming-fps.py evidence/draft.json `
+     --prepare-manifest --expected-source-commit <full-commit> --expected-artifact-sha256 <sha256> > evidence/manifest.json
+   ```
+
+   Preparation fills a missing digest only if the original receipt matches the
+   CSV bytes, and never replaces an existing bad digest. Keep the candidate and
+   tool pins, attempts, roles, paths and conditions explicit. Exit 0 here means
+   a manifest was emitted, not a performance pass; run step 4 separately. On
+   failure discard the empty redirected output and keep the original draft.
 4. Run the offline check with those expected values:
 
    ```powershell

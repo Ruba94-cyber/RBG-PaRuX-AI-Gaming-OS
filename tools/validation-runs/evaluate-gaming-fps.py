@@ -9,7 +9,10 @@ For the physical acceptance procedure, add --physical-acceptance to require
 a version-3 manifest with receipt-bound attempts, expected candidate identifiers,
 and at least 30 measured seconds in every selected chain. This is an offline
 evidence check, not physical capture or machine/build attestation.
-Exit: 0 all qualifying pairs strictly <2% loss; 1 at least one valid pair fails;
+Use --prepare-manifest with a version-3 draft and both expected identifiers
+to fill omitted CSV digests from original receipt-matched captures. The output
+is a manifest, not a verdict; keep it next to the draft and run evaluation separately.
+Exit (evaluation): 0 all qualifying pairs strictly <2% loss; 1 at least one valid pair fails;
 2 invalid or incomplete evidence.
 The tool emits JSON on stdout and never captures, uploads, edits, or attests the source files.
 
@@ -255,8 +258,10 @@ def match_receipt(path, capture_digest, capture_size, process_id, expected_tool,
 
 
 def identify_capture(root, capture, used_paths, used_hashes, used_files, used_run_ids, receipt_context,
-                     *, require_measured_window=False):
-    fields(capture, {"path", "sha256", "context"}, {"swap_chain"})
+                     *, require_measured_window=False, prepare_manifest=False):
+    allow_missing_digest = prepare_manifest and receipt_context is not None
+    fields(capture, {"path", "context"} if allow_missing_digest else {"path", "sha256", "context"},
+           {"swap_chain", "sha256"} if allow_missing_digest else {"swap_chain"})
     context = capture["context"]
     fields(context, CONTEXT_KEYS)
     require(all(label(value) for value in context.values()), "invalid capture context")
@@ -264,15 +269,18 @@ def identify_capture(root, capture, used_paths, used_hashes, used_files, used_ru
             and context["application"].casefold().endswith(".exe")
             and not any(char in context["application"] for char in "\\/:")
             and context["capture_profile"] == "presentmon-v1-all-presents", "unsupported capture context")
-    digest = capture["sha256"]
-    require(isinstance(digest, str) and HEX64.fullmatch(digest), "invalid declared SHA-256")
-    digest = digest.lower()
+    declared_digest = capture.get("sha256")
+    if "sha256" in capture:
+        require(isinstance(declared_digest, str) and HEX64.fullmatch(declared_digest), "invalid declared SHA-256")
     path = capture_path(root, capture["path"])
     path_key = str(path).casefold()
-    require(path_key not in used_paths and digest not in used_hashes, "reused capture path or SHA-256")
+    require(path_key not in used_paths and (declared_digest is None or declared_digest.lower() not in used_hashes),
+            "reused capture path or SHA-256")
     data, identity = file_bytes(path, MAX_CSV)
+    digest = hashlib.sha256(data).hexdigest()
+    require(digest not in used_hashes, "reused capture path or SHA-256")
     require(identity not in used_files, "reused physical capture file")
-    require(hashlib.sha256(data).hexdigest() == digest, "capture SHA-256 mismatch")
+    require(declared_digest is None or digest == declared_digest.lower(), "capture SHA-256 mismatch")
     used_paths.add(path_key)
     used_hashes.add(digest)
     used_files.add(identity)
@@ -298,7 +306,7 @@ def identify_capture(root, capture, used_paths, used_hashes, used_files, used_ru
 
 
 def evaluate(manifest, *, expected_source_commit=None, expected_artifact_sha256=None,
-             require_measured_window=False):
+             require_measured_window=False, prepare_manifest=False):
     # Each accepted interval has at most 8 integral and 14 fractional digits.
     # Even the sum of MAX_ROWS, multiplied by its paired row count and by 100,
     # stays under 40 significant digits. Keep these comparisons exact without
@@ -306,7 +314,8 @@ def evaluate(manifest, *, expected_source_commit=None, expected_artifact_sha256=
     with localcontext(Context(prec=64)):
         return evaluate_exact(manifest, expected_source_commit=expected_source_commit,
                               expected_artifact_sha256=expected_artifact_sha256,
-                              require_measured_window=require_measured_window)
+                              require_measured_window=require_measured_window,
+                              prepare_manifest=prepare_manifest)
 
 
 def parse_attempts(attempts):
@@ -330,7 +339,7 @@ def parse_attempts(attempts):
 
 
 def evaluate_exact(manifest, *, expected_source_commit=None, expected_artifact_sha256=None,
-                   require_measured_window=False):
+                   require_measured_window=False, prepare_manifest=False):
     require((expected_source_commit is None) == (expected_artifact_sha256 is None),
             "supply both expected candidate identifiers or neither")
     pinned = expected_source_commit is not None
@@ -349,6 +358,8 @@ def evaluate_exact(manifest, *, expected_source_commit=None, expected_artifact_s
     if require_measured_window:
         require(version == 3, "physical acceptance requires a version-3 manifest with capture receipts and an attempt ledger")
         require(pinned, "physical acceptance requires both independently reviewed expected candidate identifiers")
+    if prepare_manifest:
+        require(version == 3 and pinned, "manifest preparation requires a version-3 draft and both independently reviewed expected candidate identifiers")
     if version >= 2:
         base_fields |= {"presentmon_sha256", "duration_seconds"}
     if version == 3:
@@ -395,7 +406,10 @@ def evaluate_exact(manifest, *, expected_source_commit=None, expected_artifact_s
                 capture = pair[role]
                 metrics = identify_capture(source.parent, capture, used_paths, used_hashes, used_files,
                                            used_run_ids, receipt_context,
-                                           require_measured_window=require_measured_window)
+                                           require_measured_window=require_measured_window,
+                                           prepare_manifest=prepare_manifest)
+                if prepare_manifest and "sha256" not in capture:
+                    capture["sha256"] = metrics["sha256"]
                 if context is None:
                     context = capture["context"]
                 require(capture["context"] == context, "declared capture context does not match the experiment")
@@ -407,6 +421,8 @@ def evaluate_exact(manifest, *, expected_source_commit=None, expected_artifact_s
         elapsed_base, elapsed_parux = base["duration_ms"], parux["duration_ms"]
         require(abs(elapsed_base - elapsed_parux) <= max(elapsed_base, elapsed_parux) * MAX_DURATION_RELATIVE_DELTA,
                 f"{name}: selected chain capture windows differ by more than 5%")
+        if prepare_manifest:
+            continue
         # Compare exact products before dividing or rounding, including exactly 2% as a failure.
         base_factor = base["intervals"] * elapsed_parux
         parux_factor = parux["intervals"] * elapsed_base
@@ -431,6 +447,8 @@ def evaluate_exact(manifest, *, expected_source_commit=None, expected_artifact_s
                         "loss_limit_comparison": comparison,
                         "application_present_interval_p99_change_percent": float(tail_change),
                         "status": "PASS" if passed else "FAIL"})
+    if prepare_manifest:
+        return obj
     failures = [item["id"] for item in results if item["status"] == "FAIL"]
     incomplete = attempt_summary is not None and (len(results) < 5 or bool(uncaptured))
     verdict = "FAIL" if failures else "INCOMPLETE" if incomplete else "PASS"
@@ -465,17 +483,28 @@ def main():
     parser.add_argument("manifest", type=Path)
     parser.add_argument("--expected-source-commit", help="independently reviewed full candidate commit")
     parser.add_argument("--expected-artifact-sha256", help="independently reviewed candidate artifact SHA-256")
-    parser.add_argument("--physical-acceptance", action="store_true",
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--prepare-manifest", action="store_true",
+                       help="fill omitted digests in a version-3 draft from intact original receipts; output a manifest, not a verdict")
+    modes.add_argument("--physical-acceptance", action="store_true",
                         help="require version 3, expected candidate identifiers, and 30 measured seconds per chain (offline evidence check)")
     args = parser.parse_args()
     try:
         result = evaluate(args.manifest, expected_source_commit=args.expected_source_commit,
                           expected_artifact_sha256=args.expected_artifact_sha256,
-                          require_measured_window=args.physical_acceptance)
+                          require_measured_window=args.physical_acceptance,
+                          prepare_manifest=args.prepare_manifest)
+        if args.prepare_manifest:
+            prepared_json = json.dumps(result, indent=2)
+            require(len(prepared_json) + 2 <= MAX_MANIFEST, "prepared manifest exceeds the byte limit")
     except (OSError, ValueError, RuntimeError) as error:
         message = str(error) if isinstance(error, InvalidEvidence) else "manifest unreadable or malformed"
-        print(json.dumps({"status": "INVALID", "error": message}))
+        print(json.dumps({"status": "INVALID", "error": message}),
+              file=sys.stderr if args.prepare_manifest else sys.stdout)
         return 2
+    if args.prepare_manifest:
+        print(prepared_json)
+        return 0
     print(json.dumps(result, indent=2))
     return {"PASS": 0, "FAIL": 1, "INCOMPLETE": 2}[result["status"]]
 
