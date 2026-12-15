@@ -1,3 +1,8 @@
+## 2026-12-15 - Make comic text reviews scrollable from the keyboard
+
+- The comic brief and previous/current panel text dialogs each use one named, Tab-reachable, vertically scrollable region. The brief keeps both selectors and its wrapping preview inside the same region. No automatic focus move, horizontal scrolling, native text selection or change to explicit copy behavior was added.
+- Linux: 16/16 direct comic text and view-wiring checks versus 14/16 on the previous view. Native WinUI keyboard, Narrator and 100/125/150 percent display scaling remain NOT RUN.
+
 ## 2026-12-15 - Return to the reviewed saved file outline
 
 - In Saved Symbols, after Find within an exact reviewed file, Back to saved file outline returns to the preceding verified outline for that file, even if it is empty. The selected file and repository query must still match. The restored display has fresh identity, and a response that the file is no longer indexed or a retired file selection clears the saved outline. No new query, file read, live location claim or copy permission was added.

@@ -135,6 +135,42 @@ public sealed class ComicTextBriefTests
         Assert.Contains("!expected.Matches(owner, target, pin, image?.Id, digest)", session);
     }
 
+    [Theory]
+    [InlineData("ShowPreviousComicPanelComparisonAsync", "Chat_ComicPanelPreviousText_Scroll")]
+    [InlineData("ShowComicBriefAsync", "Chat_ComicBrief_Scroll")]
+    public void Text_review_has_a_named_vertical_keyboard_scroll_region_and_no_horizontal_scroll(
+        string method, string automationId)
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !Directory.Exists(Path.Combine(root.FullName, "src", "PaRuX.App"))) root = root.Parent;
+        Assert.NotNull(root);
+        var view = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Views", "ChatView.ComicBrief.cs"));
+        int helper = view.IndexOf("private ScrollViewer CreateComicTextReviewScroll(", StringComparison.Ordinal);
+        int comparison = view.IndexOf("private async Task ShowPreviousComicPanelComparisonAsync(", StringComparison.Ordinal);
+        int brief = view.IndexOf("private async Task ShowComicBriefAsync(", StringComparison.Ordinal);
+        Assert.True(helper >= 0 && comparison > helper && brief > comparison);
+        string scroll = view[helper..comparison];
+        Assert.Contains("IsTabStop = true", scroll);
+        Assert.Contains("VerticalScrollMode = ScrollMode.Enabled", scroll);
+        Assert.Contains("VerticalScrollBarVisibility = ScrollBarVisibility.Auto", scroll);
+        Assert.Contains("HorizontalScrollMode = ScrollMode.Disabled", scroll);
+        Assert.Contains("HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled", scroll);
+        Assert.Contains("AutomationProperties.SetAutomationId(scroll, automationId)", scroll);
+        Assert.Contains("AutomationProperties.SetName(scroll, label)", scroll);
+
+        string dialog = method == "ShowComicBriefAsync" ? view[brief..] : view[comparison..brief];
+        Assert.Contains("Content = CreateComicTextReviewScroll(", dialog);
+        Assert.Contains(automationId, dialog);
+        Assert.Contains("TextWrapping = TextWrapping.Wrap", dialog);
+        Assert.Contains("IsTextSelectionEnabled = false", dialog);
+        Assert.DoesNotContain("new ScrollViewer", dialog);
+        Assert.DoesNotContain(".Focus(", dialog);
+        if (method == "ShowComicBriefAsync")
+            Assert.Contains("Children = { scope, field, preview }", dialog);
+        else
+            Assert.DoesNotContain("PrimaryButtonText", dialog);
+    }
+
     private static ComicStoryDraft Sample() => new("Lighthouse", "The boat arrives.", "A red scarf.",
         [new(1, "Look!", "Empty dock."), new(2, "There!", "Lit doorway.")]);
 }

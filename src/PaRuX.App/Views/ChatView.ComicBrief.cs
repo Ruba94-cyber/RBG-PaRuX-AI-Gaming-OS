@@ -14,6 +14,22 @@ namespace PaRuX.Views;
 
 public sealed partial class ChatView
 {
+    private ScrollViewer CreateComicTextReviewScroll(UIElement content, string label, string automationId)
+    {
+        var scroll = new ScrollViewer
+        {
+            Content = content,
+            IsTabStop = true,
+            HorizontalScrollMode = ScrollMode.Disabled,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollMode = ScrollMode.Enabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+        };
+        AutomationProperties.SetAutomationId(scroll, automationId);
+        AutomationProperties.SetName(scroll, label);
+        return scroll;
+    }
+
     private async Task ShowPreviousComicPanelComparisonAsync(Conversation owner, int number, string exactCommand)
     {
         var session = ChatSession.Current;
@@ -51,8 +67,10 @@ public sealed partial class ChatView
             Title = T($"Comic panel {number}: previous and current text", $"Vignetta {number}: testo precedente e attuale"),
             CloseButtonText = T("Close", "Chiudi"),
             DefaultButton = ContentDialogButton.Close,
-            Content = new ScrollViewer { MaxHeight = 340, Content = new TextBlock
-            { Text = string.Join("\n\n", lines), TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = false } }
+            Content = CreateComicTextReviewScroll(new TextBlock
+            {
+                Text = string.Join("\n\n", lines), TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = false
+            }, T("Previous and current panel text", "Testo precedente e attuale della vignetta"), "Chat_ComicPanelPreviousText_Scroll")
         };
         AutomationProperties.SetAutomationId(dialog, "Chat_ComicPanelPreviousText");
         void Retire()
@@ -129,11 +147,11 @@ public sealed partial class ChatView
         {
             Title = T("Comic brief (text only)", "Riepilogo del fumetto (solo testo)"),
             XamlRoot = root,
-            Content = new StackPanel
+            Content = CreateComicTextReviewScroll(new StackPanel
             {
                 Spacing = 8,
-                Children = { scope, field, new ScrollViewer { MaxHeight = 290, Content = preview } }
-            },
+                Children = { scope, field, preview }
+            }, T("Comic brief preview", "Anteprima del riepilogo del fumetto"), "Chat_ComicBrief_Scroll"),
             PrimaryButtonText = T("Copy preview", "Copia anteprima"),
             CloseButtonText = T("Close", "Chiudi"),
             DefaultButton = ContentDialogButton.Close,
