@@ -1,3 +1,8 @@
+## 2026-12-15 - Verify an upstream body before admitting gateway SSE
+
+- The shared Anthropic Messages and OpenAI Responses stream no longer emits a successful start when a provider replies with success headers but cannot open a readable body. Opening uses the existing provider deadline, failed or late opens release the response, and an admitted stream continues with caller cancellation rather than the opening deadline. Existing routing, HTTP refusals and Ollama/raw OpenAI streaming paths are unchanged.
+- Linux: 20/20 HTTP-content and streaming cases versus 16/20 on the parent. The exact stream methods and xUnit compiled with inert routing, no provider connection, and deterministic in-memory HTTP handlers. Live gateway clients, a real model provider and Windows remain NOT RUN.
+
 ## 2026-12-15 - Label challengers that meet the comparison margin
 
 - In the validated Model Hub shortlist, each exact challenger that met the configured comparison margin is labelled in English and Italian. When more than one meets policy, NoWinner is preserved, rather than suggesting promotion. The active reference and existing latency explanations remain distinct. No thresholds, ranking, activation or AUTO authority change.

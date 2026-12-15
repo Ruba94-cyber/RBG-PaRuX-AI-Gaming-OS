@@ -62,6 +62,8 @@ Real evidence through the real app (Windows UI Automation or FlaUI) unless state
 
 ## 2. Implemented, only real testing is missing (NOT RUN)
 
+The Anthropic Messages and OpenAI Responses streaming gateway now opens a readable provider body before announcing downstream SSE success. An open failure or expired admission budget remains a regular upstream error; accepted streams still follow caller cancellation. Verify this failure path and normal streaming with real native clients and the exact local runtime.
+
 The code exists and its automated tests pass; the real check needs the owner, hardware or a machine this PC is not.
 
 | Check | Why it is not run | How to run it |

@@ -597,9 +597,32 @@ public sealed class LocalApiServerService
             if (!response.IsSuccessStatusCode)
                 return await ReadStreamingAdmissionErrorAsync(response, deadline.Token, cancellationToken);
 
-            await onStarted();
-            await using Stream source = await response.Content.ReadAsStreamAsync(cancellationToken);
+            Stream opened;
+            try
+            {
+                opened = await response.Content.ReadAsStreamAsync(deadline.Token);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                return LocalApiCompletionResult.UpstreamFailure("Opening the local model stream timed out.");
+            }
+            catch (Exception ex) when (ex is IOException or HttpRequestException or InvalidOperationException or NotSupportedException)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                return LocalApiCompletionResult.UpstreamFailure("The local model response stream could not be opened.");
+            }
+
+            await using Stream source = opened;
+            cancellationToken.ThrowIfCancellationRequested();
+            if (deadline.IsCancellationRequested)
+                return LocalApiCompletionResult.UpstreamFailure("Opening the local model stream timed out.");
+            if (!source.CanRead)
+                return LocalApiCompletionResult.UpstreamFailure("The local model response stream could not be opened.");
+
+            // Only admit the downstream protocol after a readable upstream
+            // stream exists, and do not give successful stream reads the opening deadline.
             using var reader = new StreamReader(source, Encoding.UTF8);
+            await onStarted();
             var bounded = new BoundedSseLineReader(reader);
             try
             {

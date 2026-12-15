@@ -128,6 +128,89 @@ public sealed class LocalApiBufferedProviderTests
         Assert.True(body.Disposed);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Gateway_does_not_open_downstream_SSE_if_provider_stream_is_unavailable(bool throws)
+    {
+        using var content = new TestStreamContent(_ =>
+        {
+            if (throws) throw new IOException("private provider details");
+            var unreadable = new MemoryStream();
+            unreadable.Dispose();
+            return Task.FromResult<Stream>(unreadable);
+        });
+        using var client = new HttpClient(new FixtureProvider(HttpStatusCode.OK, content));
+        bool started = false;
+        int chunks = 0;
+
+        var result = await Service(client).StreamChunksAsync(Request,
+            () => { started = true; return Task.CompletedTask; },
+            _ => { chunks++; return Task.CompletedTask; }, default);
+
+        Assert.Equal(502, result.StatusCode);
+        Assert.Contains("response stream could not be opened", result.Body);
+        Assert.DoesNotContain("private provider details", result.Body);
+        Assert.False(started);
+        Assert.Equal(0, chunks);
+        Assert.True(content.Disposed);
+    }
+
+    [Fact]
+    public async Task Stream_opening_deadline_refuses_late_admission_and_disposes_the_opened_body()
+    {
+        var stream = new MemoryStream();
+        using var content = new TestStreamContent(async ct =>
+        {
+            try { await Task.Delay(Timeout.InfiniteTimeSpan, ct); }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+            return stream;
+        });
+        using var client = new HttpClient(new FixtureProvider(HttpStatusCode.OK, content))
+            { Timeout = TimeSpan.FromMilliseconds(350) };
+        bool started = false;
+        var result = await Service(client).StreamChunksAsync(Request,
+            () => { started = true; return Task.CompletedTask; }, _ => Task.CompletedTask, default)
+            .WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal(502, result.StatusCode);
+        Assert.Contains("timed out", result.Body);
+        Assert.False(started);
+        Assert.True(content.Disposed);
+        Assert.False(stream.CanRead);
+    }
+
+    [Fact]
+    public async Task Successfully_opened_stream_can_read_chunks_after_opening_deadline_expires()
+    {
+        CancellationToken openingToken = default;
+        using var content = new TestStreamContent(ct =>
+        {
+            openingToken = ct;
+            return Task.FromResult<Stream>(new MemoryStream(
+                Encoding.UTF8.GetBytes("data: {\"choices\":[{\"delta\":{\"content\":\"hello\"}}]}\n\ndata: [DONE]\n\n")));
+        });
+        using var client = new HttpClient(new FixtureProvider(HttpStatusCode.OK, content))
+            { Timeout = TimeSpan.FromMilliseconds(350) };
+        var events = new List<string?>();
+
+        var result = await Service(client).StreamChunksAsync(Request,
+            async () =>
+            {
+                Assert.True(openingToken.CanBeCanceled);
+                using var observed = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                var expired = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                using var registration = openingToken.Register(() => expired.TrySetResult());
+                await expired.Task.WaitAsync(observed.Token);
+                events.Add("start");
+            },
+            chunk => { events.Add(chunk.Text); return Task.CompletedTask; }, default);
+
+        Assert.Equal(200, result.StatusCode);
+        Assert.Equal(new[] { "start", "hello" }, events);
+        Assert.True(content.Disposed);
+    }
+
     private static HttpContent Utf16(string text)
     {
         var content = new ByteArrayContent(Encoding.Unicode.GetPreamble().Concat(Encoding.Unicode.GetBytes(text)).ToArray());
@@ -176,6 +259,13 @@ public sealed class LocalApiBufferedProviderTests
                 BytesWritten += length;
             }
         }
+    }
+
+    private sealed class TestStreamContent(Func<CancellationToken, Task<Stream>> open) : FixtureContent
+    {
+        protected override bool TryComputeLength(out long length) { length = 0; return false; }
+        protected override Task<Stream> CreateContentReadStreamAsync(CancellationToken cancellationToken) =>
+            open(cancellationToken);
     }
 
     private sealed class StalledContent : FixtureContent
