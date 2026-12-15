@@ -1,3 +1,8 @@
+## 2026-12-15 - Copy the recorded public publisher SHA-256 from exact model review
+
+- This commit offers a separate read-only copy of the canonical public publisher digest during exact Standard manual review. It neither rehashes a local file nor changes Chat selection. Stale review cannot copy; local paths and clipboard sharing/history are excluded.
+- Linux: 31/31 direct linked exact review/copy and source checks, versus 29/31 on the prior code. Actual Windows clipboard, WinUI and model runtime remain NOT RUN.
+
 ## 2026-12-15 - Bind scoped document search to the exact observed source identity
 
 - This commit binds a selected source to its exact current registered folder identity. A removed, changed or ambiguous observation cannot submit or publish a stale scoped search, and does not widen it to all folders.

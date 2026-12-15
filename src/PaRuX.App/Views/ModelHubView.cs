@@ -2976,9 +2976,12 @@ namespace PaRuX.Views
             object visit = _measuredShortlistVisit.Capture();
             string? selection = SettingsStore.Current.Data.ChatModelSelection;
             string key = reviewed.File.CandidateKey;
-            bool OwnsVisit() => IsLoaded && Visibility == Visibility.Visible && _isAdvancedMode
+            XamlRoot? dialogRoot = XamlRoot;
+            bool OwnsVisit() => dialogRoot is not null && ReferenceEquals(XamlRoot, dialogRoot)
+                && IsLoaded && Visibility == Visibility.Visible && _isAdvancedMode
                 && _measuredShortlistVisit.Owns(visit, _activeTab == ModelHubTab.Text);
-            bool IsCurrent() => OwnsVisit() && scope == _candidateUtilityStateVersion
+            bool IsCurrent() => OwnsVisit() && trigger.IsLoaded && ReferenceEquals(trigger.XamlRoot, dialogRoot)
+                && scope == _candidateUtilityStateVersion
                 && _candidateUtilityCompareInFlight.Count == 0
                 && selection == SettingsStore.Current.Data.ChatModelSelection
                 && TryGetShortlistInventoryPeer() == peer && PaRuXServerController.TryReadReviewedCoreIdentity() == peer
@@ -2998,13 +3001,16 @@ namespace PaRuX.Views
             _discoverUseInFlight = true;
             trigger.IsEnabled = false;
             bool dispatched = false;
+            string? displayedChecksum = CandidateManualChatReview.RecordedPublisherChecksum(reviewed, reviewed);
             try
             {
                 var confirm = new ContentDialog
                 {
                     Title = T("Use this exact file manually in Chat?", "Usare questo file esatto manualmente in Chat?"),
-                    XamlRoot = XamlRoot,
+                    XamlRoot = dialogRoot,
                     PrimaryButtonText = T("Use this file in Chat", "Usa questo file in Chat"),
+                    SecondaryButtonText = displayedChecksum is null ? string.Empty
+                        : T("Copy publisher SHA-256", "Copia SHA-256 del publisher"),
                     CloseButtonText = T("Cancel", "Annulla"),
                     DefaultButton = ContentDialogButton.Close,
                     Content = new TextBlock
@@ -3012,12 +3018,32 @@ namespace PaRuX.Views
                         Text = reviewed.File.LocalFile.FileName + "\n" + reviewed.File.RepoId
                             + "\n" + T("Revision: ", "Revisione: ") + reviewed.File.Revision
                             + "\n" + T("Publisher-declared licence: ", "Licenza dichiarata dall'autore: ") + reviewed.DeclaredLicense
+                            + (displayedChecksum is null ? string.Empty
+                                : "\n" + T("Recorded publisher SHA-256 (not a new file check): ", "SHA-256 del publisher registrato (non è una nuova verifica del file): ")
+                                    + displayedChecksum)
                             + "\n\n" + T("This saves a manual Chat choice. It does not run a model now, verify quality, or change any recommendation. You can return to Auto from Chat.",
                                 "Questa operazione salva una scelta manuale per la Chat. Non avvia il modello, non ne verifica la qualità e non cambia raccomandazioni. Puoi tornare ad Auto dalla Chat."),
                         TextWrapping = TextWrapping.Wrap
                     }
                 };
-                if (await confirm.ShowAsync() != ContentDialogResult.Primary) return;
+                ContentDialogResult decision = await confirm.ShowAsync();
+                if (decision == ContentDialogResult.Secondary)
+                {
+                    if (displayedChecksum is null || !IsCurrent()
+                        || CandidateManualChatReview.RecordedPublisherChecksum(reviewed, GetCandidateManualChatReview(key)) != displayedChecksum)
+                    {
+                        Report(uncertain: false);
+                        return;
+                    }
+
+                    _status.Text = TryCopyCandidatePublisherChecksum(displayedChecksum)
+                        ? T("Publisher SHA-256 copied. Chat selection was not changed.",
+                            "SHA-256 del publisher copiato. La selezione della Chat non è cambiata.")
+                        : T("Could not copy the publisher SHA-256. Chat selection was not changed.",
+                            "Impossibile copiare lo SHA-256 del publisher. La selezione della Chat non è cambiata.");
+                    return;
+                }
+                if (decision != ContentDialogResult.Primary) return;
                 if (!IsCurrent()) { Report(uncertain: false); return; }
 
                 dispatched = true;
@@ -3041,6 +3067,19 @@ namespace PaRuX.Views
                 _discoverUseInFlight = false;
                 if (trigger.IsLoaded && OwnsVisit()) trigger.IsEnabled = true;
             }
+        }
+
+        private static bool TryCopyCandidatePublisherChecksum(string checksum)
+        {
+            try
+            {
+                var data = new Windows.ApplicationModel.DataTransfer.DataPackage();
+                data.SetText(checksum);
+                return Windows.ApplicationModel.DataTransfer.Clipboard.SetContentWithOptions(data,
+                    new Windows.ApplicationModel.DataTransfer.ClipboardContentOptions
+                    { IsAllowedInHistory = false, IsRoamable = false });
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException) { return false; }
         }
 
         private async Task<DiscoverSpeedTarget[]?> ChooseShortlistAsync(string candidateKey,

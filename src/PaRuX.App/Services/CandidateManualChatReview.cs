@@ -29,6 +29,11 @@ internal static class CandidateManualChatReview
         return stored;
     }
 
+    /// <summary>The public publisher digest from the same reviewed receipt, not a new file hash.</summary>
+    internal static string? RecordedPublisherChecksum(GeneralChatCandidateReview displayed, GeneralChatCandidateReview? current) =>
+        displayed == current && new CandidateUtilityReviewedPublisherPin(displayed.File.Sha256, displayed.File.LocalFile.SizeBytes).IsValid()
+            ? displayed.File.Sha256 : null;
+
     internal static bool Confirms(GeneralChatCandidateReview review, ChatRoutingPreferenceDto? result) =>
         result is { Mode: RouteMode.Manual, Unreadable: false }
         && result.ManualModelFileName == review.File.LocalFile.FileName

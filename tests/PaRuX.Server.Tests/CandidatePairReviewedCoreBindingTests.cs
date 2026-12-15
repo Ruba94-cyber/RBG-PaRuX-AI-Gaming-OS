@@ -13,7 +13,10 @@ public sealed class CandidatePairReviewedCoreBindingTests
         Assert.Contains("OwnsReviewedPairPeer(pairPeer)", comparison);
         Assert.Contains("CompareCandidateUtilityAsync(request, pairPeer!, ct)", comparison);
         Assert.Contains("ReadReviewedCandidateRecommendationStatusAsync(pairPeer!, ct)", comparison);
-        Assert.Contains("(reviewedPairTarget, pairPeer)", comparison);
+        Assert.Contains("pairReview?.Peer != pairPeer", comparison);
+        Assert.Contains("OwnsReviewedPairPeer(pairReview.Peer)", comparison);
+        Assert.Contains("CaptureUtilityPairReview(candidateKey) == pairReview", comparison);
+        Assert.Contains("_candidateUtilityPairTargets[candidateKey] = pairReview", comparison);
 
         string client = AppSource("Services", "ModelDownloadClient.cs");
         string read = Between(client, "private static async Task<T> ReadReviewedRecommendationAsync<T>",

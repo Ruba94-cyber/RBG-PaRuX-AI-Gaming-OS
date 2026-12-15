@@ -98,17 +98,66 @@ public sealed class CandidateManualChatReviewTests
         Assert.Contains("reviewed.File.Revision", action);
         Assert.Contains("reviewed.File.LocalFile.FileName", action);
         Assert.Contains("reviewed.DeclaredLicense", action);
-        int consent = action.IndexOf("await confirm.ShowAsync() != ContentDialogResult.Primary", StringComparison.Ordinal);
+        int consent = action.IndexOf("confirm.ShowAsync()", StringComparison.Ordinal);
         int recheck = action.IndexOf("if (!IsCurrent())", consent, StringComparison.Ordinal);
         int post = action.IndexOf("UseReviewedLocalModelAsync(", recheck, StringComparison.Ordinal);
         int receipt = action.IndexOf("CandidateManualChatReview.Confirms(reviewed, result)", post, StringComparison.Ordinal);
         int chat = action.IndexOf("ShowChat()", receipt, StringComparison.Ordinal);
         Assert.True(consent >= 0 && consent < recheck && recheck < post && post < receipt && receipt < chat);
+        Assert.Contains("ContentDialogResult.Primary", action[consent..recheck]);
         Assert.Contains("reviewed.File.LocalFile, peer", action);
         Assert.Equal(1, action.Split("UseReviewedLocalModelAsync(", StringSplitOptions.None).Length - 1);
         Assert.DoesNotContain("PromoteCandidate", action);
         Assert.DoesNotContain("StartDownload", action);
         Assert.DoesNotContain("StartCandidateEvaluation", action);
+    }
+
+    [Theory]
+    [InlineData("exact", true)]
+    [InlineData("missing-current-review", false)]
+    [InlineData("new-file", false)]
+    [InlineData("new-revision", false)]
+    [InlineData("new-license", false)]
+    [InlineData("invalid-digest", false)]
+    [InlineData("invalid-size", false)]
+    public void Only_the_current_exact_review_exposes_the_canonical_public_checksum(string scenario, bool expected)
+    {
+        var review = Review(Candidate());
+        if (scenario == "invalid-digest") review = review with { File = review.File with { Sha256 = new string('C', 64) } };
+        if (scenario == "invalid-size") review = review with { File = review.File with { LocalFile = review.File.LocalFile with { SizeBytes = 0 } } };
+        GeneralChatCandidateReview? current = scenario switch
+        {
+            "missing-current-review" => null,
+            "new-file" => review with { File = review.File with { LocalFile = review.File.LocalFile with { FileName = "different.gguf" } } },
+            "new-revision" => review with { File = review.File with { Revision = new string('d', 40) } },
+            "new-license" => review with { DeclaredLicense = "MIT" },
+            _ => review with { }
+        };
+        Assert.Equal(expected ? new string('c', 64) : null, CandidateManualChatReview.RecordedPublisherChecksum(review, current));
+    }
+
+    [Fact]
+    public void Copy_publisher_checksum_is_separate_from_the_existing_manual_assignment()
+    {
+        string view = Read("Views", "ModelHubView.cs");
+        int start = view.IndexOf("private async Task UseCandidateInChatAsync(", StringComparison.Ordinal);
+        int secondary = view.IndexOf("if (decision == ContentDialogResult.Secondary)", start, StringComparison.Ordinal);
+        int primary = secondary < 0 ? -1 : view.IndexOf("if (decision != ContentDialogResult.Primary) return;", secondary, StringComparison.Ordinal);
+        Assert.True(secondary > start && primary > secondary);
+        string copy = view[secondary..primary];
+        Assert.Contains("!IsCurrent()", copy);
+        Assert.Contains("RecordedPublisherChecksum(reviewed, GetCandidateManualChatReview(key)) != displayedChecksum", copy);
+        Assert.Contains("TryCopyCandidatePublisherChecksum(displayedChecksum)", copy);
+        Assert.DoesNotContain("UseReviewedLocalModelAsync", copy);
+        Assert.DoesNotContain("SettingsStore", copy);
+        Assert.DoesNotContain("ShowChat()", copy);
+        Assert.Contains("not a new file check", view[start..secondary]);
+        Assert.Contains("ReferenceEquals(trigger.XamlRoot, dialogRoot)", view[start..secondary]);
+        int clip = view.IndexOf("private static bool TryCopyCandidatePublisherChecksum", primary, StringComparison.Ordinal);
+        int end = view.IndexOf("private async Task<DiscoverSpeedTarget[]?> ChooseShortlistAsync", clip, StringComparison.Ordinal);
+        string payload = view[clip..end];
+        Assert.Contains("data.SetText(checksum)", payload);
+        Assert.Contains("IsAllowedInHistory = false, IsRoamable = false", payload);
     }
 
     private static string Read(string area, string file)
