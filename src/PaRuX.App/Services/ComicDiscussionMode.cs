@@ -207,3 +207,38 @@ internal sealed record ComicDraftRouteReview(ChatModelRouteInfo Current, ChatMod
             reply.ModelId, reply.Locality == "local", reply.ComicTextRuntimeBackend, reply.ComicTextRoles, reply.ComicTextSelection);
     }
 }
+
+
+internal static class ComicCaptionInsertion
+{
+    internal static bool MatchesSuffix(Conversation candidate, Conversation durable, string draftId, int source, int after,
+        string? imagePrompt, string requestId, string revisionId) =>
+        !candidate.IsIncognito && candidate.Id == durable.Id
+        && LocalStoryboardRenderArchive.IsCanonicalId(requestId) && LocalStoryboardRenderArchive.IsCanonicalId(revisionId)
+        && requestId != revisionId && requestId != draftId && revisionId != draftId
+        && FromSaved(durable, draftId, source, after, imagePrompt) is { } updated
+        && candidate.Messages is { Count: >= 2 } messages
+        && messages.Count(message => message.MessageId == requestId) == 1
+        && messages.Count(message => message.MessageId == revisionId) == 1
+        && messages[^2] is { Role: "user", IsStreaming: false, IsError: false, Attachments: { Count: 0 } } request && request.MessageId == requestId
+        && request.CharacterReferenceAction == ChatCharacterReferencePolicy.StoryComicDiscussion
+        && ChatCharacterReferencePolicy.IsOwnedBy(candidate, request)
+        && messages[^1] is { Role: "assistant", IsStreaming: false, IsError: false, Attachments: { Count: 0 } } revision && revision.MessageId == revisionId
+        && revision.CharacterReferenceAction == ChatCharacterReferencePolicy.StoryComicDraft
+        && revision.CharacterStoryPromptEditId == draftId && ChatCharacterReferencePolicy.IsOwnedBy(candidate, revision)
+        && revision.CharacterStoryLifecycleParentId == durable.Messages.Single(message => message.MessageId == draftId).CharacterStoryLifecycleParentId
+        && revision.CharacterReferenceDigest == durable.Messages.Single(message => message.MessageId == draftId).CharacterReferenceDigest
+        && ComicStoryChat.MatchesRequestDraft(revision.ComicStory, updated);
+
+    internal static ComicStoryDraft? FromSaved(Conversation saved, string markerId, int source, int after, string? imagePrompt)
+    {
+        if (saved.IsIncognito || !LocalStoryboardRenderArchive.IsCanonicalId(markerId)
+            || saved.Messages.Count(message => message.MessageId == markerId) != 1
+            || saved.Messages.LastOrDefault(message => message.Role == "assistant"
+                && message.CharacterReferenceAction == ChatCharacterReferencePolicy.StoryComicDraft
+                && ChatCharacterReferencePolicy.IsOwnedBy(saved, message)) is not { IsStreaming: false, IsError: false } marker
+            || marker.MessageId != markerId)
+            return null;
+        return marker.ComicStory?.InsertAfterWithCopiedCaption(source, after, imagePrompt);
+    }
+}

@@ -270,6 +270,14 @@ public sealed record ComicStoryDraft(string Title, string Narrative, string Cont
         return EditPanel(destination, ComicPanelField.Caption, Panels[source - 1].Caption);
     }
 
+    /// <summary>Create one new text panel with existing dialogue and a distinct visual prompt.</summary>
+    public ComicStoryDraft? InsertAfterWithCopiedCaption(int source, int after, string? imagePrompt)
+    {
+        if (!IsValid(Panels?.Length ?? 0) || source < 1 || source > Panels!.Length)
+            return null;
+        return InsertPanelAfter(after, Panels[source - 1].Caption, imagePrompt);
+    }
+
     /// <summary>Append a single text panel without modifying the existing story or illustrations.</summary>
     public ComicStoryDraft? AppendPanel(string? caption, string? imagePrompt) =>
         InsertPanelAfter(Panels?.Length ?? 0, caption, imagePrompt);

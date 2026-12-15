@@ -483,6 +483,13 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
                 && ChatCharacterReferencePolicy.ReadStoryboard(candidate) is { } reopened
                 && reopened.ScopeId == closed.ScopeId && reopened.ReopenedById == markerId);
 
+        internal static bool SaveComicCaptionInsertion(Conversation conversation, NamedStoryboardCheckpoint checkpoint,
+            string draftId, int source, int after, string? imagePrompt, string requestId, string revisionId) =>
+            SaveCore(conversation, localCheckpoint: true, checkpoint, (candidate, durable) =>
+                MatchesStoryboardEditableHistory(candidate, durable, stagedSuffix: 2)
+                && ComicCaptionInsertion.MatchesSuffix(candidate, durable, draftId, source, after, imagePrompt,
+                    requestId, revisionId));
+
         internal static bool SaveComicStoryboardAppend(Conversation conversation, NamedStoryboardCheckpoint checkpoint,
             ChatCharacterReferencePolicy.Storyboard reviewed, ComicStoryboardBridge.AppendReview append, string sceneId) =>
             SaveCore(conversation, localCheckpoint: true, checkpoint, (candidate, durable) =>

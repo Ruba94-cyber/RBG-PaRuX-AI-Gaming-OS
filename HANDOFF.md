@@ -1,3 +1,8 @@
+## 2026-12-15 - Reuse a saved comic caption in a new ordered text panel
+
+- This commit lets ordinary saved Chat insert one panel using an exact existing caption and a distinct visual description at a chosen position. The previous draft and images remain intact. The saved predecessor and staged additions are rechecked before a durable revision. An exact Incognito request is refused locally; no inference, upload, rendering or image copy is triggered.
+- Linux: 184/184 directly compiled xUnit cases including 23 new cases (nine using a real SQLite-loaded durable row) and 161 legacy cases passing on the exact parent. Native WinUI, application HistoryStore transaction acceptance and rendering remain NOT RUN.
+
 ## 2026-12-15 - Keep verified release availability when the installer envelope fails
 
 - This commit retains verified stable release metadata when signed-envelope retrieval fails or is late. The envelope read receives a separate 20-second cancellation budget and late responses cannot create installer readiness. A review link is shown only when it exactly matches the official release tag. No installer is offered without complete verification.

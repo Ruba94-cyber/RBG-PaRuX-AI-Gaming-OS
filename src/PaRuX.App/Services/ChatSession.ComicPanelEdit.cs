@@ -152,6 +152,7 @@ public sealed partial class ChatSession
         int? moveTo = command.MovePanelTo;
         int? swapWith = command.SwapPanelWith;
         int? copyCaptionTo = command.CopyCaptionTo;
+        int? insertCopiedCaption = command.InsertCopiedCaptionAfter;
         bool restorePanelField = command.RestorePanelFieldFromPrevious;
         bool fromChatPair = command.PairedImagePrompt is not null;
         pairedImagePrompt ??= command.PairedImagePrompt;
@@ -174,6 +175,9 @@ public sealed partial class ChatSession
                 : command.RenameTitle
                 ? T("In a saved chat, use “Rename the comic: New title” without attachments or a skill.",
                     "In una chat salvata, usa «Rinomina il fumetto: Nuovo titolo» senza allegati o skill.")
+                : insertCopiedCaption.HasValue
+                ? T("In a saved chat, use “Reuse the caption from comic panel 2 in a new panel after 3: new image description” without attachments or a skill.",
+                    "In una chat salvata, usa «Riusa la didascalia della vignetta 2 del fumetto in una nuova vignetta dopo la vignetta 3: nuova descrizione» senza allegati o skill.")
                 : command.InsertBefore.HasValue
                 ? T("In a saved chat, use “Insert a comic panel before 1: caption | image description” without attachments or a skill.",
                     "In una chat salvata, usa «Inserisci una vignetta del fumetto prima della vignetta 1: didascalia | descrizione» senza allegati o skill.")
@@ -224,6 +228,7 @@ public sealed partial class ChatSession
             : command.ReplaceNarrative ? draft?.EditStoryText(ComicStoryTextField.Narrative, command.Text)
             : command.EditContinuity ? draft?.EditStoryText(ComicStoryTextField.Continuity, command.Text)
             : command.RenameTitle ? draft?.EditStoryText(ComicStoryTextField.Title, command.Text)
+            : insertCopiedCaption is { } reuseAfter ? draft?.InsertAfterWithCopiedCaption(command.Count, reuseAfter, command.AppendImagePrompt)
             : command.InsertBefore is { } beforeAnchor ? draft?.InsertPanelBefore(beforeAnchor, command.Text, command.AppendImagePrompt)
             : command.InsertAfter is { } anchor ? draft?.InsertPanelAfter(anchor, command.Text, command.AppendImagePrompt)
             : command.AppendPanel ? draft?.AppendPanel(command.Text, command.AppendImagePrompt)
@@ -256,6 +261,9 @@ public sealed partial class ChatSession
                 : command.RenameTitle
                 ? T("The title could not be changed in the current draft. Nothing changed.",
                     "Il titolo non può essere modificato nella bozza corrente. Nessuna modifica effettuata.")
+                : insertCopiedCaption.HasValue
+                ? T("Use two existing panel positions, leave room for a new panel, and provide a distinct image description. Nothing was added.",
+                    "Usa due posizioni esistenti, lascia spazio per una nuova vignetta e indica una descrizione diversa. Non è stato aggiunto nulla.")
                 : command.InsertBefore.HasValue
                 ? T("Insert before an existing panel in the current draft with space and a distinct image description. Nothing was added.",
                     "Inserisci prima di una vignetta esistente nella bozza corrente, con spazio e una descrizione nuova. Non è stato aggiunto nulla.")
@@ -301,6 +309,9 @@ public sealed partial class ChatSession
             : command.RenameTitle
             ? T("Changed only the title. The previous draft and images were kept.",
                 "È cambiato solo il titolo. La bozza precedente e le immagini sono rimaste invariate.")
+            : insertCopiedCaption is { } copiedAfter
+            ? T($"Reused the caption of panel {command.Count} in a new text panel after {copiedAfter}. The previous draft and images were kept. No image was copied or generated.",
+                $"La didascalia della vignetta {command.Count} è stata riusata in una nuova vignetta testuale dopo la vignetta {copiedAfter}. La bozza precedente e le immagini sono rimaste invariate. Nessuna immagine è stata copiata o generata.")
             : command.InsertBefore is { } insertedBefore
             ? T($"Inserted a text panel before panel {insertedBefore}. The narrative and the previous draft were kept. No images were moved, reused, or generated.",
                 $"È stata inserita una vignetta testuale prima della vignetta {insertedBefore}. Il racconto e la bozza precedente sono rimasti invariati. Nessuna immagine è stata spostata, riutilizzata o generata.")
@@ -347,6 +358,9 @@ public sealed partial class ChatSession
                 ? T("Change comic continuity: ", "Cambia la continuità del fumetto: ") + command.Text
                 : command.RenameTitle
                 ? T("Rename the comic: ", "Rinomina il fumetto: ") + command.Text
+                : insertCopiedCaption is { } afterCopy
+                ? T($"Reuse the caption from comic panel {command.Count} in a new panel after {afterCopy}: ",
+                    $"Riusa la didascalia della vignetta {command.Count} del fumetto in una nuova vignetta dopo la vignetta {afterCopy}: ") + command.AppendImagePrompt
                 : command.InsertBefore is { } before
                 ? T($"Insert a comic panel before {before}: ", $"Inserisci una vignetta del fumetto prima della vignetta {before}: ") + command.Text + " | " + command.AppendImagePrompt
                 : command.InsertAfter is { } after
@@ -401,17 +415,35 @@ public sealed partial class ChatSession
                     || !ComicStoryChat.MatchesRequestDraft(
                         ComicPreviousDraft.Resolve(owner, parent, requireUnchangedPinEvent: true), restorePrevious)))
                 || ((moveTo.HasValue || swapWith.HasValue || copyCaptionTo.HasValue || command.RemovePanel || command.AppendPanel
-                    || command.InsertBefore.HasValue || command.RenameTitle || command.EditContinuity
+                    || command.InsertBefore.HasValue || insertCopiedCaption.HasValue || command.RenameTitle || command.EditContinuity
                     || command.ReplaceNarrative || pairedImagePrompt is not null)
                     && owner.Messages.Count(message => message.MessageId == parentId) != 1)
                 || !ReferenceEquals(pin, ChatCharacterReferencePolicy.CurrentComicPin(owner))
                 || currentImage?.Id != pinId || currentDigest != digest
                 || parent.CharacterStoryLifecycleParentId != pinId || parent.CharacterReferenceDigest != digest) return false;
 
+            HistoryStore.NamedStoryboardCheckpoint? insertionCheckpoint = null;
+            if (insertCopiedCaption is { } insertionAfter)
+            {
+                insertionCheckpoint = HistoryStore.CaptureNamedStoryboardCheckpoint(ownerId, readOnly: true);
+                if (insertionCheckpoint is null || !HistoryStore.MatchesNamedStoryboardEditableHistory(owner, insertionCheckpoint)
+                    || !ComicStoryChat.MatchesRequestDraft(updated, ComicCaptionInsertion.FromSaved(
+                        insertionCheckpoint.Conversation, parentId!, command.Count, insertionAfter, command.AppendImagePrompt))
+                    || ownerRevision != ConversationRevision || !ReferenceEquals(owner, Conversation) || owner.IsIncognito)
+                    return false;
+            }
+
             owner.Messages.Add(request);
             owner.Messages.Add(revision);
             bool saved = false;
-            try { if (PreparedReviewCurrent()) saved = HistoryStore.Save(owner, localCheckpoint: true); }
+            try
+            {
+                if (PreparedReviewCurrent())
+                    saved = insertionCheckpoint is not null && insertCopiedCaption is { } committedAnchor
+                        ? HistoryStore.SaveComicCaptionInsertion(owner, insertionCheckpoint, parentId!, command.Count,
+                            committedAnchor, command.AppendImagePrompt, request.MessageId!, revision.MessageId!)
+                        : HistoryStore.Save(owner, localCheckpoint: true);
+            }
             finally
             {
                 if (!saved)

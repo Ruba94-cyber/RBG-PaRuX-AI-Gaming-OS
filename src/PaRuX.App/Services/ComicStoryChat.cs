@@ -6,10 +6,10 @@ using PaRuX.Contracts;
 
 namespace PaRuX.Services;
 
-internal sealed record ComicStoryCommand(string Text, int Count, bool Discuss, bool Valid, bool ReviseEnding = false, ComicPanelField EditPanelField = ComicPanelField.None, bool ReviseNarrative = false, int? MovePanelTo = null, bool RemovePanel = false, bool AppendPanel = false, string? AppendImagePrompt = null, ComicPanelRevision? PanelRevision = null, int? DiscussPanel = null, bool RestorePreviousDraft = false, bool RenameTitle = false, bool EditContinuity = false, int? InsertAfter = null, bool ReplaceNarrative = false, int? SwapPanelWith = null, int? InsertBefore = null, int? CopyCaptionTo = null, bool SwapOnlyImagePrompts = false, bool RestorePanelFieldFromPrevious = false, string? PairedImagePrompt = null, bool SwapOnlyCaptions = false)
+internal sealed record ComicStoryCommand(string Text, int Count, bool Discuss, bool Valid, bool ReviseEnding = false, ComicPanelField EditPanelField = ComicPanelField.None, bool ReviseNarrative = false, int? MovePanelTo = null, bool RemovePanel = false, bool AppendPanel = false, string? AppendImagePrompt = null, ComicPanelRevision? PanelRevision = null, int? DiscussPanel = null, bool RestorePreviousDraft = false, bool RenameTitle = false, bool EditContinuity = false, int? InsertAfter = null, bool ReplaceNarrative = false, int? SwapPanelWith = null, int? InsertBefore = null, int? CopyCaptionTo = null, bool SwapOnlyImagePrompts = false, bool RestorePanelFieldFromPrevious = false, string? PairedImagePrompt = null, bool SwapOnlyCaptions = false, int? InsertCopiedCaptionAfter = null)
 {
     internal bool RevisesText => ReviseEnding || ReviseNarrative || PanelRevision is not null;
-    internal bool EditsPanels => EditPanelField != ComicPanelField.None || MovePanelTo.HasValue || SwapPanelWith.HasValue || CopyCaptionTo.HasValue || PairedImagePrompt is not null || RemovePanel || AppendPanel;
+    internal bool EditsPanels => EditPanelField != ComicPanelField.None || MovePanelTo.HasValue || SwapPanelWith.HasValue || CopyCaptionTo.HasValue || InsertCopiedCaptionAfter.HasValue || PairedImagePrompt is not null || RemovePanel || AppendPanel;
     internal bool RevisesSavedDraft => RevisesText || EditsPanels || RestorePreviousDraft || RenameTitle || EditContinuity || ReplaceNarrative;
 }
 
@@ -62,6 +62,10 @@ internal static class ComicStoryChat
 
     private static readonly Regex CopyCaption = new(
         @"\A(?:copy the caption from comic panel (?<from>[1-9][0-9]?) to panel (?<to>[1-9][0-9]?)|copia la didascalia della vignetta (?<from>[1-9][0-9]?) del fumetto nella vignetta (?<to>[1-9][0-9]?))\.?\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
+    private static readonly Regex InsertCopiedCaption = new(
+        @"\A(?:reuse the caption from comic panel (?<source>[1-9][0-9]?) in a new panel after (?<after>[1-9][0-9]?)|riusa la didascalia della vignetta (?<source>[1-9][0-9]?) del fumetto in una nuova vignetta dopo la vignetta (?<after>[1-9][0-9]?))\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     private static readonly Regex RemovePanel = new(
@@ -145,6 +149,29 @@ internal static class ComicStoryChat
             ComicStoryDraft.ValidLine(caption, ComicStoryDraft.PanelFieldLimit(ComicPanelField.Caption))
             && ComicStoryDraft.ValidLine(prompt, ComicStoryDraft.PanelFieldLimit(ComicPanelField.ImagePrompt)),
             AppendPanel: true, AppendImagePrompt: prompt, InsertAfter: after, InsertBefore: before);
+    }
+
+    internal static ComicStoryCommand? ParseCaptionInsertion(string text)
+    {
+        text = text.Trim();
+        string exact = text.TrimEnd('.');
+        foreach (string prefix in new[] { "Reuse the caption from comic panel", "Riusa la didascalia della vignetta" })
+        {
+            if (!exact.Equals(prefix, StringComparison.OrdinalIgnoreCase) && !text.StartsWith(prefix + " ", StringComparison.OrdinalIgnoreCase)) continue;
+            if (prefix.StartsWith("Riusa", StringComparison.Ordinal) && !text.Contains(" del fumetto", StringComparison.OrdinalIgnoreCase))
+                continue;
+            int colon = text.IndexOf(':');
+            Match? target = text.Length <= 700 && colon >= 0 ? InsertCopiedCaption.Match(text[..colon]) : null;
+            if (target?.Success != true)
+                return new(string.Empty, 0, false, false, InsertCopiedCaptionAfter: 0);
+            int source = int.Parse(target.Groups["source"].Value, CultureInfo.InvariantCulture);
+            int after = int.Parse(target.Groups["after"].Value, CultureInfo.InvariantCulture);
+            string prompt = text[(colon + 1)..].Trim();
+            return new(string.Empty, source, false, source <= ComicStoryDraft.MaximumPanels && after <= ComicStoryDraft.MaximumPanels
+                && ComicStoryDraft.ValidLine(prompt, ComicStoryDraft.PanelFieldLimit(ComicPanelField.ImagePrompt)),
+                AppendImagePrompt: prompt, InsertCopiedCaptionAfter: after);
+        }
+        return null;
     }
 
     private static bool TrySplitPanelFields(string arguments, out string caption, out string prompt)
@@ -261,6 +288,8 @@ internal static class ComicStoryChat
             if (!text.Equals(prefix, StringComparison.OrdinalIgnoreCase) && !Starts(prefix + ":")) continue;
             return ParsePanelAddition(text, prefix.Length, after: null);
         }
+
+        if (ParseCaptionInsertion(text) is { } captionInsertion) return captionInsertion;
 
         foreach (string prefix in new[] { "Copy the caption from comic panel", "Copia la didascalia della vignetta" })
         {

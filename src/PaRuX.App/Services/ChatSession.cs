@@ -489,7 +489,7 @@ namespace PaRuX.Services
                 return printableFollowUp;
 
             var comic = Conversation.IsIncognito ? ComicStoryChat.ParsePreviousPanelField(text)
-                ?? ComicStoryChat.ParseLiteralPanelPair(text) : ComicStoryChat.Parse(text);
+                ?? ComicStoryChat.ParseLiteralPanelPair(text) ?? ComicStoryChat.ParseCaptionInsertion(text) : ComicStoryChat.Parse(text);
             if (comic is not null)
                 return RunComicStoryAsync(comic, incompatibleInput: hasAttachments || !string.IsNullOrEmpty(oneShotSkillId));
 
