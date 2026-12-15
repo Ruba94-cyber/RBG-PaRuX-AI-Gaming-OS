@@ -1,3 +1,8 @@
+## 2026-12-15 - Allow the VRAM watcher to arm after a verified explicit media start
+
+- This commit describes a successful explicit Media Start with no pending job using a scoped transition in the existing idle observation. The watcher can bracket the same valid observation on both sides of the baseline sample. A change, ambiguous receipt or job acknowledgement refuses the baseline. It adds no GPU, scheduler, process or launch action and does not attest memory release.
+- Linux: 69/69 direct coordinator/JSON checks with inert lifecycle callbacks versus 68/69 on the parent. The watcher PowerShell checks passed, including explicit-start scope, timestamp and acknowledgement cases. Native Windows, real ComfyUI/assistant process exit and VRAM recovery remain NOT RUN.
+
 ## 2026-12-15 - Reuse a saved comic caption in a new ordered text panel
 
 - This commit lets ordinary saved Chat insert one panel using an exact existing caption and a distinct visual description at a chosen position. The previous draft and images remain intact. The saved predecessor and staged additions are rechecked before a durable revision. An exact Incognito request is refused locally; no inference, upload, rendering or image copy is triggered.

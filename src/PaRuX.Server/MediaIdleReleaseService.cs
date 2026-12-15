@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text.Json.Serialization;
 
 namespace PaRuX.Server;
 
@@ -26,7 +27,10 @@ public sealed class MediaIdleReleaseService
 
     public sealed record IdleReleaseStatus(string State, string Message, DateTime? AtUtc,
         bool? CachedModelsReleased = null, bool? AssistantUnloaded = null,
-        Guid ObservationScope = default, long? Cycle = null, bool? ImageCycle = null);
+        Guid ObservationScope = default, long? Cycle = null, bool? ImageCycle = null,
+        // A quiescent explicit-start observation is not a job cycle, release, or measurement.
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        long? ExplicitIdleStartTransition = null);
 
     internal sealed record Hooks(
         Func<bool> GamingActive,
@@ -110,7 +114,8 @@ public sealed class MediaIdleReleaseService
             if (explicitStartWithoutPendingJob)
             {
                 _status = new IdleReleaseStatus("idle", "The media runtime was started explicitly; no media job idle release is pending.",
-                    _hooks.UtcNow(), ObservationScope: _observationScope);
+                    _hooks.UtcNow(), ObservationScope: _observationScope,
+                    ExplicitIdleStartTransition: explicitScope is null ? null : transition);
                 return;
             }
             if (acquired)

@@ -6,7 +6,7 @@ $tokens = $null; $errors = $null
 $path = Join-Path $PSScriptRoot 'watch-media-assistant-idle.ps1'
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$errors)
 if ($errors.Count) { throw "Watcher syntax error: $errors" }
-foreach ($name in @('Get-IdleStampTicks', 'Test-ExactIdleStamp', 'Test-IdleStampAfter', 'Get-SharedIdleTiming', 'Select-NvidiaAdapterSample', 'Test-SameIdleCycle', 'Test-ImageIdleCycle', 'Get-ObservedBusyPeak', 'Test-QuiescentBaselinePair', 'Test-PostReleaseVramSample')) {
+foreach ($name in @('Get-IdleStampTicks', 'Test-ExactIdleStamp', 'Test-IdleStampAfter', 'Get-SharedIdleTiming', 'Select-NvidiaAdapterSample', 'Test-SameIdleCycle', 'Test-ImageIdleCycle', 'Get-ObservedBusyPeak', 'Get-ExplicitIdleStartTransition', 'Test-QuiescentBaselinePair', 'Test-PostReleaseVramSample')) {
     $definition = $ast.Find({
         param($node)
         $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq $name
@@ -111,6 +111,31 @@ Check-Baseline 'missing baseline status cannot establish stability' $false $idle
 Check-Baseline 'invalid matching receipt stamps are not stable evidence' $false (Release 'bad') (Release 'bad')
 Check-Baseline 'two terminal rows without a receipt are not stable evidence' $false (State released) (State released)
 Check-Baseline 'initial idle unexpectedly carries a timestamp' $false (State idle $later) (State idle $later)
+function Explicit-Idle($utc, $transition = 12, $scope = $core) {
+    $value = State idle $utc $null $scope
+    $value.explicitIdleStartTransition = $transition
+    return $value
+}
+$explicitIdle = Explicit-Idle $later
+Check-Baseline 'confirmed explicit media start admits stable quiescent mode in the same scope' $true $explicitIdle $explicitIdle
+Check-Baseline 'explicit-start receipt survives the same parsed UTC timestamp on wire objects' $true ([pscustomobject](Explicit-Idle $dt)) ([pscustomobject](Explicit-Idle $dt))
+Check-Baseline 'identical clock tick of a different explicit start does not match' $false $explicitIdle (Explicit-Idle $later 13)
+Check-Baseline 'changed timestamp on the same explicit start does not match' $false $explicitIdle (Explicit-Idle $stamp)
+Check-Baseline 'explicit-start observation without valid UTC is not quiescent proof' $false (Explicit-Idle 'bad') (Explicit-Idle 'bad')
+Check-Baseline 'explicit-start observation without a timestamp cannot qualify' $false (Explicit-Idle $null) (Explicit-Idle $null)
+Check-Baseline 'string-shaped explicit transition is not evidence' $false (Explicit-Idle $later '12') (Explicit-Idle $later '12')
+Check-Baseline 'zero explicit transition is not evidence' $false (Explicit-Idle $later 0) (Explicit-Idle $later 0)
+Check-Baseline 'transition from another Core does not qualify' $false $explicitIdle (Explicit-Idle $later 12 $restart)
+Check-Baseline 'legacy initial idle cannot silently take ownership of explicit idle' $false $explicitIdle $idle
+$wrongCycle = Explicit-Idle $later
+$wrongCycle.cycle = 12
+Check-Baseline 'quiescent explicit idle cannot carry a media job cycle' $false $wrongCycle $wrongCycle
+$wrongAck = Explicit-Idle $later
+$wrongAck.cachedModelsReleased = $true
+Check-Baseline 'quiescent explicit idle is not cache or assistant acknowledgment' $false $wrongAck $wrongAck
+$wrongTerminal = Release $later
+$wrongTerminal.explicitIdleStartTransition = 12
+Check-Baseline 'release receipt cannot carry an explicit idle transition' $false $wrongTerminal $wrongTerminal
 Check-Baseline 'same terminal stamp with changed cache evidence cannot establish baseline' $false $terminal (Release $later $false)
 Check-Baseline 'same terminal stamp with changed assistant evidence cannot establish baseline' $false $terminal (Release $later $true $false)
 $baseline = $ast.Find({

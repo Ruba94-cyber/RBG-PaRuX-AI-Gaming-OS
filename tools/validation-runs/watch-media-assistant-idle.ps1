@@ -120,17 +120,37 @@ function Get-ObservedBusyPeak([int]$peak, [int]$used, $busyStamp, $before, $afte
     return $peak
 }
 
+function Get-ExplicitIdleStartTransition($snapshot) {
+    if ($snapshot -is [System.Collections.IDictionary]) { return $snapshot['explicitIdleStartTransition'] }
+    $property = $snapshot.PSObject.Properties['explicitIdleStartTransition']
+    if ($null -ne $property) { return $property.Value }
+    return $null
+}
+
 function Test-QuiescentBaselinePair($before, $after) {
     if ($null -eq $before -or $null -eq $after -or $before.state -cne $after.state -or
         $before.state -cnotin @('idle', 'released', 'partially-released', 'not-released', 'skipped', 'failed')) { return $false }
     if (-not (Test-SameIdleCycle $before $after -AllowNoCycle)) { return $false }
     if ($before.imageCycle -cne $after.imageCycle -or $before.assistantUnloaded -cne $after.assistantUnloaded -or
         $before.cachedModelsReleased -cne $after.cachedModelsReleased) { return $false }
+    $startBefore = Get-ExplicitIdleStartTransition $before
+    $startAfter = Get-ExplicitIdleStartTransition $after
     if ($before.state -ceq 'idle') {
-        return ($null -eq $before.atUtc -and $null -eq $after.atUtc -and
-            $null -eq $before.imageCycle -and $null -eq $before.assistantUnloaded -and $null -eq $before.cachedModelsReleased)
+        foreach ($observation in @($before, $after)) {
+            if ($null -ne $observation.cycle -or $null -ne $observation.imageCycle -or
+                $null -ne $observation.assistantUnloaded -or $null -ne $observation.cachedModelsReleased) { return $false }
+        }
+        if ($null -eq $startBefore -and $null -eq $startAfter) {
+            return ($null -eq $before.atUtc -and $null -eq $after.atUtc)
+        }
+        foreach ($transition in @($startBefore, $startAfter)) {
+            if (($transition -isnot [int] -and $transition -isnot [long]) -or $transition -le 0) { return $false }
+        }
+        # A preparatory explicit start is quiescent, but a second start in the
+        # same clock tick is a different observation and invalidates the baseline.
+        return ($startBefore -eq $startAfter -and (Test-ExactIdleStamp $before.atUtc $after.atUtc))
     }
-    return (Test-ExactIdleStamp $before.atUtc $after.atUtc)
+    return ($null -eq $startBefore -and $null -eq $startAfter -and (Test-ExactIdleStamp $before.atUtc $after.atUtc))
 }
 
 function Test-PostReleaseVramSample($receipt, [string]$adapterIdentity, [int]$adapterTotal, $before, $gpu, $after) {

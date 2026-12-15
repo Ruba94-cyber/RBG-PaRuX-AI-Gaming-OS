@@ -371,6 +371,57 @@ public sealed class MediaIdleReleaseServiceTests
         Assert.Equal(0, rig.AssistantCalls);
     }
 
+    [Fact]
+    public async Task Quiescent_explicit_start_has_its_own_transition_even_if_the_wall_clock_repeats()
+    {
+        var rig = new Rig(() => DateTime.UnixEpoch);
+        var web = new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web);
+        const string field = "explicitIdleStartTransition";
+        System.Text.Json.JsonElement Wire() => System.Text.Json.JsonSerializer.SerializeToElement(rig.Service.Snapshot(), web);
+        Assert.False(Wire().TryGetProperty(field, out _));
+
+        async Task<long> ObserveExplicitStart()
+        {
+            using (var start = await rig.Coordinator.AcquireAsync(MediaIdleReleaseService.ExplicitMediaStartWriter, default))
+                rig.Coordinator.MarkExplicitMediaStartCompleted(start, () => true, default);
+            var view = rig.Service.Snapshot();
+            Assert.Equal("idle", view.State);
+            Assert.Equal(DateTime.UnixEpoch, view.AtUtc);
+            Assert.Null(view.Cycle);
+            Assert.Null(view.ImageCycle);
+            Assert.Null(view.AssistantUnloaded);
+            Assert.Null(view.CachedModelsReleased);
+            long transition = Wire().GetProperty(field).GetInt64();
+            Assert.True(transition > 0);
+            return transition;
+        }
+
+        long first = await ObserveExplicitStart();
+        long second = await ObserveExplicitStart();
+        Assert.True(second > first);
+        Assert.Empty(rig.Durations);
+        Assert.Equal(0, rig.FreeCalls);
+        Assert.Equal(0, rig.AssistantCalls);
+
+        using (var image = await rig.Coordinator.AcquireAsync("media:image", default))
+            Assert.False(Wire().TryGetProperty(field, out _));
+        try { Assert.False(Wire().TryGetProperty(field, out _)); }
+        finally { rig.Service.CancelPending(); }
+    }
+
+    [Fact]
+    public void Timestamp_without_the_exact_coordinator_proof_is_not_an_explicit_idle_baseline_receipt()
+    {
+        var rig = new Rig(() => DateTime.UnixEpoch);
+        rig.Service.OnLeaseChanged(MediaIdleReleaseService.ExplicitMediaStartCompleted, acquired: false, transition: 100);
+        var status = rig.Service.Snapshot();
+        Assert.Equal("idle", status.State);
+        Assert.Equal(DateTime.UnixEpoch, status.AtUtc);
+        var web = new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web);
+        Assert.False(System.Text.Json.JsonSerializer.SerializeToElement(status, web)
+            .TryGetProperty("explicitIdleStartTransition", out _));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
