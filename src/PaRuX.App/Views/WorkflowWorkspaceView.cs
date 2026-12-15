@@ -2420,20 +2420,35 @@ namespace PaRuX.Views
                     };
                     AutomationProperties.SetAutomationId(duplicate, "Workflows_DuplicateStep_" + i);
                     AutomationProperties.SetName(duplicate, T("Duplicate step ", "Duplica il passaggio ") + (i + 1));
-                    duplicate.Click += (_, _) =>
+                    void DuplicateDraftStep(bool atEnd)
                     {
                         if (rendered != editorRender || index >= steps.Count || !ReferenceEquals(steps[index], step)) return;
-                        if (WorkflowStepEditor.DuplicateWithUndo(steps, index) is not { } ticket)
+                        var copy = atEnd ? WorkflowStepEditor.DuplicateAtEndWithUndo(steps, index)
+                            : WorkflowStepEditor.DuplicateWithUndo(steps, index);
+                        if (copy is not { } ticket)
                         {
                             error.Text = T("Cannot duplicate this step. Check the dependencies and the 64-step limit. No steps were changed.",
                                 "Impossibile duplicare il passaggio. Controlla le dipendenze e il limite di 64 passaggi. Nessun passaggio è stato modificato.");
                             return;
                         }
                         lastDuplicate = ticket;
-                        error.Text = T("Step duplicated at position ", "Passaggio duplicato in posizione ") + (index + 2) + ".";
-                        RenderSteps(index + 1, focusGoal: true);
-                    };
+                        error.Text = T("Step duplicated at position ", "Passaggio duplicato in posizione ") + (ticket.Position + 1) + ".";
+                        RenderSteps(ticket.Position, focusGoal: true);
+                    }
+                    duplicate.Click += (_, _) => DuplicateDraftStep(atEnd: false);
                     fields.Children.Add(duplicate);
+                    if (index < steps.Count - 1 && steps.Count < WorkflowStepEditor.MaximumSteps)
+                    {
+                        var appendCopy = new Button { Content = T("Duplicate at end", "Duplica in fondo") };
+                        AutomationProperties.SetAutomationId(appendCopy, "Workflows_DuplicateStepAtEnd_" + index);
+                        AutomationProperties.SetName(appendCopy, T("Duplicate at end: ", "Duplica in fondo: ")
+                            + WorkflowStepEditor.StepLabel(step, index, T("en", "it") == "it"));
+                        AutomationProperties.SetHelpText(appendCopy, T(
+                            "Adds an independent copy with the same ordered inputs. Existing steps keep using the original.",
+                            "Aggiunge una copia indipendente con gli stessi input nello stesso ordine. I passaggi esistenti continuano a usare l’originale."));
+                        appendCopy.Click += (_, _) => DuplicateDraftStep(atEnd: true);
+                        fields.Children.Add(appendCopy);
+                    }
 
                     var inspectImpact = new Button
                     {

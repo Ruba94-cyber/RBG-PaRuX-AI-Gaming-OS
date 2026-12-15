@@ -1,3 +1,8 @@
+## 2026-12-15 - Duplicate a workflow draft step at the end without reindexing inputs
+
+- This commit adds Duplicate at end for an exact existing draft step, preserving prior positions, existing consumer edges and ordered selected inputs. Existing adjacent duplication remains available. The operation focuses the appended card, can only undo its unchanged copy and does not save or start any workflow.
+- Linux: 54/54 linked draft and source-wiring checks, versus 51/54 on the prior code. Actual WinUI/FlaUI and execution remain NOT RUN.
+
 ## 2026-12-15 - Keep an empty Ollama tools array on the plain chat request path
 
 - This commit omits the translated tools field when the Ollama chat input contains an empty list. Null or omitted fields remain plain Chat, and valid nonempty proposals and malformed input boundaries are unchanged.

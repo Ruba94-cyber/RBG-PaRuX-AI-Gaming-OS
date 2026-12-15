@@ -1068,12 +1068,12 @@ internal static class WorkflowStepEditor
 
     // A blank card has no implied dependencies, including on the preceding card.
     internal static bool TryInsertBlank(List<WorkflowStepTemplate> steps, int position) =>
-        TryInsert(steps, position, duplicatePrevious: false);
+        TryInsert(steps, position, duplicateIndex: null);
 
     // Copy only the source card's own dependencies; other cards continue to target
     // the originals after their numeric indexes have been shifted.
     internal static bool TryDuplicate(List<WorkflowStepTemplate> steps, int index) =>
-        index >= 0 && index < steps.Count && TryInsert(steps, index + 1, duplicatePrevious: true);
+        index >= 0 && index < steps.Count && TryInsert(steps, index + 1, duplicateIndex: index);
 
     internal sealed class DuplicatedStep
     {
@@ -1117,9 +1117,18 @@ internal static class WorkflowStepEditor
     internal static DuplicatedStep? DuplicateWithUndo(List<WorkflowStepTemplate> steps, int index) =>
         TryDuplicate(steps, index) ? new DuplicatedStep(steps, index + 1) : null;
 
-    private static bool TryInsert(List<WorkflowStepTemplate> steps, int position, bool duplicatePrevious)
+    // Append an exact, independent copy without redirecting the original's
+    // existing consumers. Its inputs keep their stored priority.
+    internal static DuplicatedStep? DuplicateAtEndWithUndo(List<WorkflowStepTemplate> steps, int index)
     {
-        if (steps.Count is < 1 or >= MaximumSteps || position < 0 || position > steps.Count)
+        int position = steps.Count;
+        return TryInsert(steps, position, duplicateIndex: index) ? new DuplicatedStep(steps, position) : null;
+    }
+
+    private static bool TryInsert(List<WorkflowStepTemplate> steps, int position, int? duplicateIndex)
+    {
+        if (steps.Count is < 1 or >= MaximumSteps || position < 0 || position > steps.Count
+            || (duplicateIndex is { } sourceIndex && (sourceIndex < 0 || sourceIndex >= position)))
             return false;
 
         var seenSteps = new HashSet<WorkflowStepTemplate>(ReferenceEqualityComparer.Instance);
@@ -1143,9 +1152,9 @@ internal static class WorkflowStepEditor
         }
 
         WorkflowStepTemplate insertion = new();
-        if (duplicatePrevious)
+        if (duplicateIndex is { } sourcePosition)
         {
-            WorkflowStepTemplate source = steps[position - 1];
+            WorkflowStepTemplate source = steps[sourcePosition];
             insertion.Name = source.Name;
             insertion.Goal = source.Goal;
             insertion.Role = source.Role;
