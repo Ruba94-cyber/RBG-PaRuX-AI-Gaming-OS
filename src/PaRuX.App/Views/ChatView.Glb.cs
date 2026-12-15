@@ -17,7 +17,7 @@ public sealed partial class ChatView
 {
     private sealed record GlbEditDraft(double Yaw, double Pitch, double Roll, double Scale,
         double XScale, double YScale, double ZScale, bool AxesInitialized, bool Separate,
-        bool TargetMode, string Target, bool Ground, bool KeepGroundXZ, bool BoundsPivot, bool CenterXZ,
+        bool TargetMode, string Target, int TargetAxisIndex, bool Ground, bool KeepGroundXZ, bool BoundsPivot, bool CenterXZ,
         string XOffset, string YOffset, string ZOffset);
 
     private async void PreviewLocalGlb_Click(object sender, RoutedEventArgs args) =>
@@ -149,12 +149,23 @@ public sealed partial class ChatView
             AutomationProperties.SetAutomationId(scale, "Chat_GLB_ModelScale_Percent");
             var targetMode = new CheckBox
             {
-                Content = T("Fit longest dimension proportionally (mm)", "Adatta proporzionalmente il lato maggiore (mm)")
+                Content = T("Fit a dimension proportionally (mm)", "Adatta proporzionalmente una dimensione (mm)")
             };
             AutomationProperties.SetAutomationId(targetMode, "Chat_GLB_TargetSize_Enable");
+            var targetAxis = new ComboBox
+            {
+                Header = T("Dimension after model rotation", "Dimensione dopo la rotazione del modello"),
+                Visibility = Visibility.Collapsed
+            };
+            targetAxis.Items.Add(T("Longest (X, Y or Z)", "Maggiore (X, Y o Z)"));
+            targetAxis.Items.Add("X");
+            targetAxis.Items.Add("Y");
+            targetAxis.Items.Add("Z");
+            targetAxis.SelectedIndex = 0;
+            AutomationProperties.SetAutomationId(targetAxis, "Chat_GLB_TargetSize_Axis");
             var targetMm = new TextBox
             {
-                Header = T("Longest X, Y or Z dimension after rotation (mm)", "Dimensione maggiore X, Y o Z dopo la rotazione (mm)"),
+                Header = T("Target dimension (mm)", "Dimensione desiderata (mm)"),
                 PlaceholderText = T("For example, 75", "Per esempio, 75"),
                 MaxLength = 7, Visibility = Visibility.Collapsed
             };
@@ -228,7 +239,7 @@ public sealed partial class ChatView
                 "I comandi della vista non modificano il file. Imposta orientamento, dimensione o posizione del modello, verifica l’anteprima e salva una copia separata.") };
             content.Children.Add(status); content.Children.Add(yaw); content.Children.Add(pitch);
             content.Children.Add(halfTurnX); content.Children.Add(roll);
-            content.Children.Add(targetMode); content.Children.Add(targetMm); content.Children.Add(separateAxes);
+            content.Children.Add(targetMode); content.Children.Add(targetAxis); content.Children.Add(targetMm); content.Children.Add(separateAxes);
             content.Children.Add(scale); content.Children.Add(axes);
             content.Children.Add(boundsPivot); content.Children.Add(ground); content.Children.Add(keepGroundXZ); content.Children.Add(centerXZ); content.Children.Add(displacement); content.Children.Add(review);
             content.Children.Add(restoreDraft);
@@ -240,6 +251,7 @@ public sealed partial class ChatView
             targetMode.Checked += (_, _) => ScaleModeChanged();
             targetMode.Unchecked += (_, _) => ScaleModeChanged();
             targetMm.TextChanged += (_, _) => Invalidate();
+            targetAxis.SelectionChanged += (_, _) => Invalidate();
             separateAxes.Checked += (_, _) => ScaleModeChanged();
             separateAxes.Unchecked += (_, _) => ScaleModeChanged();
             foreach ((string axis, Slider slider) in new[] { ("X", xScale), ("Y", yScale), ("Z", zScale) })
@@ -323,8 +335,13 @@ public sealed partial class ChatView
                     status.Text = T("Verified bounds (X × Y × Z): ", "Ingombro verificato (X × Y × Z): ")
                         + dimensions + "\n";
                     if (target is { } reviewedTarget)
-                        status.Text += T($"Longest dimension verified within 0.25 mm of {reviewedTarget.Millimetres} mm.",
-                            $"Dimensione maggiore verificata entro 0,25 mm da {reviewedTarget.Millimetres} mm.") + "\n";
+                    {
+                        string dimension = reviewedTarget.Axis == LocalGlbTargetAxis.Longest
+                            ? T("Longest dimension", "Dimensione maggiore")
+                            : T($"{reviewedTarget.Axis} dimension", $"Dimensione {reviewedTarget.Axis}");
+                        status.Text += T($"{dimension} verified within 0.25 mm of {reviewedTarget.Millimetres} mm.",
+                            $"{dimension} verificata entro 0,25 mm da {reviewedTarget.Millimetres} mm.") + "\n";
+                    }
                     if (groundRequested)
                         status.Text += T("Ground placement was verified on the visible geometry before the requested offsets.",
                             "L’appoggio a terra è stato verificato sulla geometria visibile prima degli spostamenti richiesti.") + "\n";
@@ -386,9 +403,10 @@ public sealed partial class ChatView
                 target = null;
                 if (targetMode.IsChecked != true) return true;
                 if (separateAxes.IsChecked == true
+                    || targetAxis.SelectedIndex is < 0 or > 3
                     || !LocalGlbTargetSize.TryParse(targetMm.Text, out LocalGlbTargetSize parsed))
                     return false;
-                target = parsed;
+                target = parsed with { Axis = (LocalGlbTargetAxis)targetAxis.SelectedIndex };
                 return true;
             }
 
@@ -405,7 +423,7 @@ public sealed partial class ChatView
                     xScale.Value = yScale.Value = zScale.Value = scale.Value;
                 }
                 bool sized = targetMode.IsChecked == true;
-                targetMm.Visibility = sized ? Visibility.Visible : Visibility.Collapsed;
+                targetAxis.Visibility = targetMm.Visibility = sized ? Visibility.Visible : Visibility.Collapsed;
                 axes.Visibility = !sized && separate ? Visibility.Visible : Visibility.Collapsed;
                 scale.Visibility = !sized && !separate ? Visibility.Visible : Visibility.Collapsed;
                 Invalidate();
@@ -439,13 +457,13 @@ public sealed partial class ChatView
                 centerXZ.IsEnabled = enabled && CanCenterXZ();
                 yaw.IsEnabled = pitch.IsEnabled = roll.IsEnabled = halfTurnX.IsEnabled = scale.IsEnabled = ground.IsEnabled =
                     separateAxes.IsEnabled = xScale.IsEnabled = yScale.IsEnabled = zScale.IsEnabled =
-                    targetMode.IsEnabled = targetMm.IsEnabled = xOffset.IsEnabled = yOffset.IsEnabled = zOffset.IsEnabled = enabled;
+                    targetMode.IsEnabled = targetMm.IsEnabled = targetAxis.IsEnabled = xOffset.IsEnabled = yOffset.IsEnabled = zOffset.IsEnabled = enabled;
             }
 
             bool HasChanges() => TryOffset(out LocalGlbOffset offset) && TryTarget(out LocalGlbTargetSize? target)
                 && (target.HasValue || (int)yaw.Value != 0 || (int)pitch.Value != 0 || (int)roll.Value != 0
                     || !ReadScale().IsIdentity || ground.IsChecked == true || CentersXZ() || !offset.IsIdentity);
-            bool HasPendingModelEdits() => revised != null || lastReviewedDraft is not null || targetMode.IsChecked == true || targetMm.Text.Length != 0
+            bool HasPendingModelEdits() => revised != null || lastReviewedDraft is not null || targetMode.IsChecked == true || targetMm.Text.Length != 0 || targetAxis.SelectedIndex != 0
                 || separateAxes.IsChecked == true || yaw.Value != 0 || pitch.Value != 0 || roll.Value != 0
                 || scale.Value != 100 || xScale.Value != 100 || yScale.Value != 100 || zScale.Value != 100
                 || ground.IsChecked == true || keepGroundXZ.IsChecked == true || boundsPivot.IsChecked == true || centerXZ.IsChecked == true
@@ -453,7 +471,7 @@ public sealed partial class ChatView
 
             GlbEditDraft CaptureDraft() => new(yaw.Value, pitch.Value, roll.Value, scale.Value,
                 xScale.Value, yScale.Value, zScale.Value, axesInitialized, separateAxes.IsChecked == true,
-                targetMode.IsChecked == true, targetMm.Text, ground.IsChecked == true, keepGroundXZ.IsChecked == true,
+                targetMode.IsChecked == true, targetMm.Text, targetAxis.SelectedIndex, ground.IsChecked == true, keepGroundXZ.IsChecked == true,
                 boundsPivot.IsChecked == true, centerXZ.IsChecked == true, xOffset.Text, yOffset.Text, zOffset.Text);
 
             bool CanRestoreDraft() => lastReviewedDraft is { } reviewed && reviewed != CaptureDraft();
@@ -469,6 +487,7 @@ public sealed partial class ChatView
                     targetMode.IsChecked = settings.TargetMode;
                     separateAxes.IsChecked = settings.Separate;
                     targetMm.Text = settings.Target;
+                    targetAxis.SelectedIndex = settings.TargetAxisIndex;
                     yaw.Value = settings.Yaw; pitch.Value = settings.Pitch; roll.Value = settings.Roll;
                     scale.Value = settings.Scale;
                     xScale.Value = settings.XScale; yScale.Value = settings.YScale; zScale.Value = settings.ZScale;
@@ -496,6 +515,7 @@ public sealed partial class ChatView
                     targetMode.IsChecked = separateAxes.IsChecked = false;
                     ground.IsChecked = keepGroundXZ.IsChecked = boundsPivot.IsChecked = centerXZ.IsChecked = false;
                     targetMm.Text = string.Empty;
+                    targetAxis.SelectedIndex = 0;
                     xOffset.Text = yOffset.Text = zOffset.Text = "0";
                     yaw.Value = pitch.Value = roll.Value = 0;
                     scale.Value = xScale.Value = yScale.Value = zScale.Value = 100;

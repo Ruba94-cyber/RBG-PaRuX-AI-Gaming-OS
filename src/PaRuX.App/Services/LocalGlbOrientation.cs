@@ -69,14 +69,17 @@ internal readonly record struct LocalGlbOffset(int X, int Y, int Z)
     }
 }
 
-/// <summary>Requested longest indexed world-axis extent, expressed in whole millimetres.</summary>
-internal readonly record struct LocalGlbTargetSize(int Millimetres)
+internal enum LocalGlbTargetAxis { Longest, X, Y, Z }
+
+/// <summary>Requested indexed world-axis extent after rotation, expressed in whole millimetres.</summary>
+internal readonly record struct LocalGlbTargetSize(int Millimetres, LocalGlbTargetAxis Axis = LocalGlbTargetAxis.Longest)
 {
     internal const int MaximumMillimetres = 1_000_000;
     // GLB node transforms use floats. Refuse a result when the saved bytes cannot reproduce
     // the requested whole millimetre to within one quarter millimetre.
     internal const double ToleranceMetres = 0.00025d;
-    internal bool IsSupported => Millimetres is >= 1 and <= MaximumMillimetres;
+    internal bool IsSupported => Millimetres is >= 1 and <= MaximumMillimetres
+        && Axis is LocalGlbTargetAxis.Longest or LocalGlbTargetAxis.X or LocalGlbTargetAxis.Y or LocalGlbTargetAxis.Z;
     internal double Metres => Millimetres / 1000d;
 
     internal static bool TryParse(string text, out LocalGlbTargetSize target)
@@ -162,7 +165,7 @@ internal static class LocalGlbOrientation
         if (targetSize is { } requested)
         {
             rotatedBounds = IndexedBounds(original, cancellationToken, rotation);
-            double multiplier = requested.Metres / LongestExtent(rotatedBounds);
+            double multiplier = requested.Metres / MeasureExtent(rotatedBounds, requested.Axis);
             if (!double.IsFinite(multiplier) || multiplier < MinimumScalePercent / 100d
                 || multiplier > MaximumScalePercent / 100d)
                 throw Invalid();
@@ -285,7 +288,7 @@ internal static class LocalGlbOrientation
         if (targetSize is { } verified)
         {
             double tolerance = LocalGlbTargetSize.ToleranceMetres;
-            if (Math.Abs(LongestExtent((afterMin, afterMax)) - verified.Metres) > tolerance
+            if (Math.Abs(MeasureExtent((afterMin, afterMax), verified.Axis) - verified.Metres) > tolerance
                 || !ExtentMatches(rotatedBounds.Min.X, rotatedBounds.Max.X, afterMin.X, afterMax.X)
                 || !ExtentMatches(rotatedBounds.Min.Y, rotatedBounds.Max.Y, afterMin.Y, afterMax.Y)
                 || !ExtentMatches(rotatedBounds.Min.Z, rotatedBounds.Max.Z, afterMin.Z, afterMax.Z))
@@ -325,9 +328,15 @@ internal static class LocalGlbOrientation
     private static bool WithinPlacementTolerance(double actual, double expected) =>
         Math.Abs(actual - expected) <= 0.00025d;
 
-    private static double LongestExtent((Vector3 Min, Vector3 Max) bounds) =>
-        Math.Max((double)bounds.Max.X - bounds.Min.X,
-            Math.Max((double)bounds.Max.Y - bounds.Min.Y, (double)bounds.Max.Z - bounds.Min.Z));
+    private static double MeasureExtent((Vector3 Min, Vector3 Max) bounds, LocalGlbTargetAxis axis) => axis switch
+    {
+        LocalGlbTargetAxis.X => (double)bounds.Max.X - bounds.Min.X,
+        LocalGlbTargetAxis.Y => (double)bounds.Max.Y - bounds.Min.Y,
+        LocalGlbTargetAxis.Z => (double)bounds.Max.Z - bounds.Min.Z,
+        LocalGlbTargetAxis.Longest => Math.Max((double)bounds.Max.X - bounds.Min.X,
+            Math.Max((double)bounds.Max.Y - bounds.Min.Y, (double)bounds.Max.Z - bounds.Min.Z)),
+        _ => throw Invalid()
+    };
 
     private static Vector3 Midpoint(Vector3 min, Vector3 max) => new(
         (float)(((double)min.X + max.X) / 2),

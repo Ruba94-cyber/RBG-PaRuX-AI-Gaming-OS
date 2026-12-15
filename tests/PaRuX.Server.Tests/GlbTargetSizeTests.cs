@@ -38,6 +38,60 @@ public sealed class GlbTargetSizeTests
         AssertClose(57, Math.Max(displayed.X, Math.Max(displayed.Y, displayed.Z)));
     }
 
+    [Theory]
+    [InlineData(1, 0, 60, 60, 30, 15)]
+    [InlineData(1, 90, 55, 55, 110, 27.5)]
+    [InlineData(2, 0, 50, 100, 50, 25)]
+    [InlineData(3, 90, 30, 60, 120, 30)]
+    public void A_selected_axis_sets_the_exact_final_dimension_without_stretching_the_others(
+        int axis, int roll, int millimetres, double x, double y, double z)
+    {
+        byte[] source = CableLabelBlank(true), snapshot = source.ToArray();
+        byte[] copy = Transform(source, new(millimetres, (LocalGlbTargetAxis)axis), out var placement,
+            roll, ground: true, offset: new(2, 7, -3));
+        Vector3 displayed = LocalGlbPreview.ModelBoundsMetres(LocalGlbPreview.Read(copy)) * 1000;
+        AssertClose(x, displayed.X);
+        AssertClose(y, displayed.Y);
+        AssertClose(z, displayed.Z);
+        AssertClose(7, placement.AfterMin.Y * 1000);
+        Assert.Equal(LocalGlbPreview.ReadMesh(source).TriangleIndices, LocalGlbPreview.ReadMesh(copy).TriangleIndices);
+        Assert.Equal(Binary(source), Binary(copy));
+        Assert.Equal(snapshot, source);
+    }
+
+    [Fact]
+    public void Axis_fit_rejects_flat_selected_dimensions_invalid_axis_and_excessive_scaling()
+    {
+        byte[] source = CableLabelBlank(false);
+        int start = 28 + (int)BinaryPrimitives.ReadUInt32LittleEndian(source.AsSpan(12));
+        for (int i = 0; i < 8; i++)
+            BinaryPrimitives.WriteSingleLittleEndian(source.AsSpan(start + i * 12 + 8), 0.2f);
+        byte[] snapshot = source.ToArray();
+        Assert.Throws<InvalidDataException>(() => Transform(source, new(5, LocalGlbTargetAxis.Z), out _));
+        Assert.Throws<InvalidDataException>(() => Transform(source, new(10, (LocalGlbTargetAxis)4), out _));
+        Assert.Throws<InvalidDataException>(() => Transform(source, new(1, LocalGlbTargetAxis.X), out _));
+        Assert.Throws<InvalidDataException>(() => Transform(source, new(100, LocalGlbTargetAxis.Y), out _));
+        Assert.Equal(snapshot, source);
+    }
+
+    [Fact]
+    public void Axis_choice_is_part_of_each_preview_draft_and_retires_old_copy_authority()
+    {
+        const string relative = "src/PaRuX.App/Views/ChatView.Glb.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        Assert.Contains("Chat_GLB_TargetSize_Axis", view);
+        Assert.Contains("targetAxis.SelectionChanged += (_, _) => Invalidate();", view);
+        Assert.Contains("target = parsed with { Axis = (LocalGlbTargetAxis)targetAxis.SelectedIndex };", view);
+        Assert.Contains("currentTarget == target", view);
+        Assert.Contains("targetMm.Text, targetAxis.SelectedIndex", view);
+        Assert.Contains("targetAxis.SelectedIndex = settings.TargetAxisIndex;", view);
+        Assert.Contains("targetAxis.SelectedIndex = 0;", view);
+        Assert.Contains("!session.CanSaveGlbCopy(owner) || matchesReview?.Invoke() != true", view);
+    }
+
     [Fact]
     public void Offsets_do_not_change_target_extent_and_end_up_in_the_same_reviewed_coordinates()
     {

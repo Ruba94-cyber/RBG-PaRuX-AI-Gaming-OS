@@ -1,3 +1,8 @@
+## 2026-12-15 - Fit a GLB proportionally to a selected axis
+
+- The existing local GLB editor can fit the rotated X, Y or Z extent to a selected whole-millimetre size while preserving proportions. Longest remains the default. The reviewed encoded geometry must match the exact target to within 0.25 mm, and choosing or restoring a different axis requires a fresh preview before the separate-copy action is enabled.
+- Linux: 88/88 compiled GLB encoding, reparsing, geometry and wiring checks. The exact parent passed 82/83 comparable checks; a longest-only math mutation passed 84/88 and exposed all four new geometry regressions. WinUI, native preview/picker and saving through the running Windows app remain NOT RUN.
+
 ## 2026-12-15 - Accept bounded Ollama repetition penalties
 
 - The native Chat and Generate adapter now advertises and forwards an explicit finite repetition factor from 0.01 to 100. A factor of 1 is neutral. Omitted or null values preserve the managed supplier default; presence and frequency penalties remain independent. Other request, sampler-window and residency rules are unchanged.
