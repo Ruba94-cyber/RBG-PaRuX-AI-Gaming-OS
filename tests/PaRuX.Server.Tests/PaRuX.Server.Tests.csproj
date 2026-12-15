@@ -400,6 +400,7 @@
     <Compile Include="..\..\src\PaRuX.App\Services\CandidatePreparedEvaluationPresentation.cs" Link="ModelHub\CandidatePreparedEvaluationPresentation.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ModelDiscoverPolicy.cs" Link="ModelHub\ModelDiscoverPolicy.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ModelHubStartPresenter.cs" Link="ModelHub\ModelHubStartPresenter.cs" />
+    <Compile Include="..\..\src\PaRuX.App\Services\StartChatTransferReview.cs" Link="ModelHub\StartChatTransferReview.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\SetupProfilePolicy.cs" Link="Setup\SetupProfilePolicy.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\SetupProfileTransition.cs" Link="Setup\SetupProfileTransition.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\RoleProfilePolicy.cs" Link="Setup\RoleProfilePolicy.cs" />

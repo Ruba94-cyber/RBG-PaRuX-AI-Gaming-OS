@@ -1,3 +1,8 @@
+## 2026-12-15 - Show the exact reviewed Chat transfer from the Start board
+
+- This commit matches a single-file reviewed Standard Chat offer to its existing exact transfer. The tile reports the relevant state and can navigate to the exact Downloads row without initiating, resuming, or stopping work.
+- Linux: 63/63 linked presenter, identity and source checks, versus 43/63 on the prior code. Actual Core downloads, native WinUI and transfer controls remain NOT RUN.
+
 ## 2026-12-15 - Compare two inspectable returned document excerpts in place
 
 - This commit lets a user compare two exact current result excerpts and their citations without opening originals or starting a new query. Retired or hidden rows clear the selection; a third row cannot silently replace a chosen pair. Previous-index warnings remain visible.

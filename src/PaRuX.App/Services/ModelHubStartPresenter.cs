@@ -8,7 +8,8 @@ namespace PaRuX.Services;
 
 public enum StartReadiness { Checking, Ready, NeedsSetup, Installing, Problem }
 
-public enum StartStepState { Unknown, Done, Todo, Running, Queued, Failed, Blocked, Starting }
+public enum StartStepState { Unknown, Done, Todo, Running, Queued, Failed, Blocked, Starting, Paused }
+public enum StartChatTransferState { None, Queued, Downloading, Retrying, Paused, Failed }
 
 public enum StartActionKind
 {
@@ -19,7 +20,8 @@ public enum StartActionKind
     UseDownloadedModel,
     OpenModels,
     OpenRuntimeSettings,
-    ChooseInstalledChatModel
+    ChooseInstalledChatModel,
+    OpenExactChatTransfer
 }
 
 /// <summary>One requirement of a capability: the engine/runtime that executes it, or the model it runs.</summary>
@@ -66,7 +68,9 @@ public sealed record StartModelInput(
     bool Downloading,
     double DownloadProgress,
     bool DownloadedNotInstalled,
-    bool InstalledAvailable = false);
+    bool InstalledAvailable = false,
+    StartChatTransferState ChatTransfer = StartChatTransferState.None,
+    string? ChatTransferFileName = null);
 
 /// <summary>Facts for one capability. A null engine/model means the capability has no such requirement.</summary>
 public sealed record StartCapabilityInput(string Id, StartEngineInput? Engine, StartModelInput? Model);
@@ -169,7 +173,8 @@ public static class ModelHubStartPresenter
         double? progress = null;
         bool indeterminate = false;
         if (engineState == StartStepState.Running && e != null) { progress = e.Progress; indeterminate = e.Indeterminate; }
-        else if (modelState == StartStepState.Running && m != null) progress = m.DownloadProgress;
+        else if ((modelState is StartStepState.Running or StartStepState.Paused
+            || modelState == StartStepState.Failed && isChat) && m != null) progress = m.DownloadProgress;
 
         string status = readiness switch
         {
@@ -186,10 +191,14 @@ public static class ModelHubStartPresenter
             StartReadiness.Problem => engineState == StartStepState.Blocked
                 ? ((isChat ? e?.Error : null) ?? (it ? "Non disponibile su questo PC" : "Not available on this PC"))
                 : (it ? "Serve attenzione" : "Needs attention"),
+            _ when modelState == StartStepState.Paused => it ? "Download in pausa" : "Download paused",
             _ => StepsLeft(steps.Count(s => s.State is StartStepState.Todo), it)
         };
 
         (StartAction primary, StartAction? secondary) = Actions(c, e, m, engineState, modelState, it);
+        if (isChat && m is { ChatTransfer: not StartChatTransferState.None } && secondary is null
+            && primary.Kind != StartActionKind.OpenExactChatTransfer)
+            secondary = ReviewChatTransfer(it);
         return new StartCard(c.Id, title, tagline, glyph, readiness, status, steps, primary, secondary, progress, indeterminate);
     }
 
@@ -214,7 +223,12 @@ public static class ModelHubStartPresenter
         if (m == null) return StartStepState.Done;
         if (!m.Known) return StartStepState.Unknown;
         if (!string.IsNullOrWhiteSpace(m.ActiveName)) return StartStepState.Done;
-        return m.Downloading ? StartStepState.Running : StartStepState.Todo;
+        return m.ChatTransfer switch
+        {
+            StartChatTransferState.Paused => StartStepState.Paused,
+            StartChatTransferState.Failed => StartStepState.Failed,
+            _ => m.Downloading ? StartStepState.Running : StartStepState.Todo
+        };
     }
 
     private static string EngineDetail(string id, StartEngineInput e, StartStepState state, bool it)
@@ -241,12 +255,23 @@ public static class ModelHubStartPresenter
 
     private static string ModelDetail(string id, StartModelInput m, StartStepState state, bool it)
     {
+        string suffix = m.ChatTransferFileName is { Length: > 0 } file ? " · " + file : string.Empty;
         switch (state)
         {
             case StartStepState.Done:
                 return id == "chat" ? (it ? "Caricato: " : "Loaded: ") + m.ActiveName : m.ActiveName!;
             case StartStepState.Running:
-                return (it ? "Download in corso" : "Downloading") + " · " + Percent(m.DownloadProgress);
+                string transfer = m.ChatTransfer switch
+                {
+                    StartChatTransferState.Queued => it ? "Download in coda" : "Download queued",
+                    StartChatTransferState.Retrying => it ? "Nuovo tentativo in attesa" : "Download retry pending",
+                    _ => it ? "Download in corso" : "Downloading"
+                };
+                return transfer + " · " + Percent(m.DownloadProgress) + suffix;
+            case StartStepState.Paused:
+                return (it ? "Download in pausa" : "Download paused") + " · " + Percent(m.DownloadProgress) + suffix;
+            case StartStepState.Failed:
+                return (it ? "Trasferimento non riuscito" : "Transfer failed") + " · " + Percent(m.DownloadProgress) + suffix;
             case StartStepState.Unknown:
                 if (id == "chat" && !string.IsNullOrWhiteSpace(m.ActiveName))
                     return it ? "Modello caricato non confermato" : "Loaded model not confirmed";
@@ -297,6 +322,10 @@ public static class ModelHubStartPresenter
                 }
         }
 
+        if (c.Id == "chat" && m is { ChatTransfer: not StartChatTransferState.None }
+            && modelState is StartStepState.Running or StartStepState.Paused or StartStepState.Failed)
+            return (ReviewChatTransfer(it), null);
+
         switch (modelState)
         {
             case StartStepState.Unknown:
@@ -322,6 +351,9 @@ public static class ModelHubStartPresenter
             m != null ? new StartAction(c.Id == "chat" ? StartActionKind.ChooseInstalledChatModel : StartActionKind.OpenModels,
                 it ? "Cambia modello" : "Change model") : null);
     }
+
+    private static StartAction ReviewChatTransfer(bool italian) => new(StartActionKind.OpenExactChatTransfer,
+        italian ? "Controlla il trasferimento" : "Review transfer");
 
     private static string StepsLeft(int n, bool it) => n <= 1
         ? (it ? "Manca 1 passaggio" : "1 step left")

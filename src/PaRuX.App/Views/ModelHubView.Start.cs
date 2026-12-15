@@ -40,6 +40,9 @@ namespace PaRuX.Views
         private IReadOnlyList<RecommendedModel> _startRecommended = Array.Empty<RecommendedModel>();
         private List<MediaCheckpointStatus> _startMediaStatuses = new List<MediaCheckpointStatus>();
         private RecommendedModel? _startTextOffer;
+        private StartChatTransferReview? _startChatTransfer;
+        private WorkflowQueueIdentity? _startChatJobsPeer;
+        private IReadOnlyList<ModelDownloadStatus>? _startChatObservedJobs;
         private bool _startHubLoaded;
         private bool _startModelsKnown;
         private SimpleModeRuntimeHealthInfo? _startRuntime;
@@ -199,16 +202,22 @@ namespace PaRuX.Views
             try
             {
                 Task<SimpleModeRuntimeHealthInfo?> runtimeTask = TryGetStartRuntimeAsync();
+                WorkflowQueueIdentity? observedCore = PaRuXServerController.TryReadReviewedCoreIdentity();
                 Task<List<ModelDownloadStatus>?> jobsTask = TryGetStartJobsAsync();
                 Task<List<ManagedModelInfo>?> modelsTask = TryGetStartModelsAsync();
                 await Task.WhenAll(runtimeTask, jobsTask, modelsTask);
                 _startRuntime = runtimeTask.Result; // A failed observation is not fresh readiness.
+                _startChatJobsPeer = jobsTask.Result is not null
+                    && observedCore == PaRuXServerController.TryReadReviewedCoreIdentity() ? observedCore : null;
+                _startChatObservedJobs = _startChatJobsPeer is null ? null : jobsTask.Result;
                 if (jobsTask.Result is { } jobs) _downloadJobs = jobs;
                 _startModelsKnown = modelsTask.Result is not null;
                 if (modelsTask.Result is { } models) _managedModels = models;
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
+                _startChatJobsPeer = null;
+                _startChatObservedJobs = null;
                 Log.Write("Model Hub Start refresh failed: " + ex.Message);
             }
             finally { _startInFlight.Remove("text"); }
@@ -308,6 +317,7 @@ namespace PaRuX.Views
 
         private StartModelInput BuildStartTextModel(bool known)
         {
+            _startChatTransfer = null;
             if (!known) return new StartModelInput(false, null, null, 0, null, false, false, 0, false);
 
             string? active = ModelHubStartPresenter.LoadedStandardChatModelName(
@@ -329,11 +339,16 @@ namespace PaRuX.Views
             };
             _startTextOffer = offer;
 
-            ModelDownloadStatus? running = _downloadJobs.FirstOrDefault(j => IsActive(j)
-                && j.FileName.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase));
-            double progress = running is { TotalBytes: > 0 } ? Math.Clamp((double)running.BytesDownloaded / running.TotalBytes, 0, 1) : 0;
+            ModelDownloadStatus? exact = _startChatJobsPeer is { } peer && !CorporateMode.IsActive
+                && ReferenceEquals(_startChatObservedJobs, _downloadJobs)
+                && PaRuXServerController.TryReadReviewedCoreIdentity() == peer
+                ? StartChatTransferReview.Find(offer, _downloadJobs) : null;
+            _startChatTransfer = exact is null ? null : StartChatTransferReview.From(exact);
+            double progress = exact is null ? 0 : (double)exact.BytesDownloaded / exact.TotalBytes;
             return new StartModelInput(true, active, offer?.Title, offer?.EstimatedSizeBytes ?? 0, fitWords,
-                offer != null && _firstAdvice?.OfflineMode == false, running != null, progress, false, InstalledAvailable: installed);
+                offer != null && _firstAdvice?.OfflineMode == false, exact is not null && IsActive(exact),
+                progress, false, InstalledAvailable: installed, ChatTransfer: StartChatTransferReview.State(exact),
+                ChatTransferFileName: exact?.FileName);
         }
 
         /// <summary>Null when the capability has no model of its own to choose (image-to-3D).</summary>
@@ -575,13 +590,16 @@ namespace PaRuX.Views
             AutomationProperties.SetName(button, action.Label + " · " + card.Title);
             string id = card.Id;
             StartActionKind kind = action.Kind;
-            button.Click += async (_, _) => await RunStartActionAsync(id, kind, button);
+            StartChatTransferReview? reviewedTransfer = kind == StartActionKind.OpenExactChatTransfer ? _startChatTransfer : null;
+            WorkflowQueueIdentity? reviewedPeer = reviewedTransfer is null ? null : _startChatJobsPeer;
+            button.Click += async (_, _) => await RunStartActionAsync(id, kind, button, reviewedTransfer, reviewedPeer);
             return button;
         }
 
         // ---- Actions -------------------------------------------------------------------------------------------------
 
-        private async Task RunStartActionAsync(string id, StartActionKind kind, Button button)
+        private async Task RunStartActionAsync(string id, StartActionKind kind, Button button,
+            StartChatTransferReview? reviewedTransfer, WorkflowQueueIdentity? reviewedPeer)
         {
             try
             {
@@ -621,6 +639,24 @@ namespace PaRuX.Views
                         {
                             if (!profiles.TryFocusManualChoice()) profiles.StartBringIntoView();
                         }
+                        break;
+                    case StartActionKind.OpenExactChatTransfer:
+                        if (id != "chat" || reviewedTransfer is null || !OwnsStartNavigation(button) || CorporateMode.IsActive)
+                            break;
+                        if (reviewedPeer is null || _startChatJobsPeer != reviewedPeer
+                            || PaRuXServerController.TryReadReviewedCoreIdentity() != reviewedPeer
+                            || !ReferenceEquals(_startChatObservedJobs, _downloadJobs) || _startChatTransfer != reviewedTransfer
+                            || StartChatTransferReview.Find(_startTextOffer, _downloadJobs) is not { } latest
+                            || !reviewedTransfer.Matches(latest))
+                        {
+                            _status.Text = T("This exact transfer is no longer confirmed. Refresh Model Hub.",
+                                "Questo trasferimento non è più confermato. Aggiorna il Centro modelli.");
+                            break;
+                        }
+                        // Navigation only: Resume is a separate action in Downloads.
+                        ShowHubTab(ModelHubTab.Downloads);
+                        RenderDownloads(_downloadJobs, latest);
+                        _downloads.StartBringIntoView();
                         break;
                     case StartActionKind.OpenRuntimeSettings:
                         // The chat engine is installed from the Runtime Manager, not from the general Settings page.
