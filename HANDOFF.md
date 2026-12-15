@@ -1,3 +1,8 @@
+## 2026-12-15 - Publish VS Code review diagnostics only from the current refresh
+
+- This commit ensures outdated async refreshes cannot republish retired diagnostics. A saved finding follows its exact moved anchor, but an ambiguous or replaced line cannot be selected. Existing disposition and Apply behavior remain unchanged.
+- Linux: 76/76 Node extension checks with inert host, versus 73/76 on the prior code. Native VS Code, paired WinUI and actual Apply remain NOT RUN.
+
 ## 2026-12-15 - Require equal explicit prompt-cache usage for competitive measurements
 
 - This commit retains exact cached-prompt usage from the same verified report, requires paired equality, and does not infer a warm or cold hardware cache from a token count. Missing or invalid cache evidence preserves diagnostics but blocks a winner.

@@ -174,6 +174,10 @@ function registerReviewFindings(vscode, workspaceState, fileSystem = fs) {
   const diagnostics = vscode.languages.createDiagnosticCollection('parux-review');
   let findings = normalizeStoredFindings(workspaceState?.get(REVIEW_FINDINGS_STATE_KEY, []));
 
+  let refreshGeneration = 0;
+  let navigationGeneration = 0;
+  let disposed = false;
+
   async function persist() {
     if (workspaceState?.update) await workspaceState.update(REVIEW_FINDINGS_STATE_KEY, findings);
   }
@@ -264,11 +268,12 @@ function registerReviewFindings(vscode, workspaceState, fileSystem = fs) {
   }
 
   async function ingestDocument(document) {
-    if (document.languageId !== 'markdown') return;
+    if (disposed || document.languageId !== 'markdown') return;
     const parsed = parseReviewMarkdown(document.getText());
     if (!parsed.length) return;
     const captured = [];
     for (const item of parsed) {
+      if (disposed) return;
       // An unavailable or ambiguous source cannot prevent independent,
       // exactly located findings in the same review from being imported.
       try {
@@ -276,14 +281,16 @@ function registerReviewFindings(vscode, workspaceState, fileSystem = fs) {
         if (finding) captured.push(finding);
       } catch { }
     }
+    if (disposed) return;
     const skipped = parsed.length - captured.length;
     if (skipped)
       vscode.window.showWarningMessage(`PaRuX: ${skipped} review finding(s) had no unique available file and exact line range. Review their locations before importing again.`);
     if (!captured.length) return;
     findings = mergeFindings(findings, captured);
+    refreshGeneration++;
     await persist();
     await refresh();
-    vscode.window.showInformationMessage(`PaRuX: ${captured.length} review finding(s) attached to source locations.`);
+    if (!disposed) vscode.window.showInformationMessage(`PaRuX: ${captured.length} review finding(s) attached to source locations.`);
   }
 
   async function resolveCurrent(item) {
@@ -295,11 +302,17 @@ function registerReviewFindings(vscode, workspaceState, fileSystem = fs) {
   }
 
   async function refresh() {
-    diagnostics.clear();
+    if (disposed) return;
+    const generation = ++refreshGeneration;
+    const ownsDisplay = () => !disposed && generation === refreshGeneration;
     const byUri = new Map();
     for (const item of findings.filter(f => f.state === 'open')) {
       let current;
-      try { current = await resolveCurrent(item); } catch { continue; }
+      try { current = await resolveCurrent(item); } catch {
+        if (!ownsDisplay()) return;
+        continue;
+      }
+      if (!ownsDisplay()) return;
       if (current.resolution.status !== 'ok') continue;
       const range = new vscode.Range(
         new vscode.Position(current.resolution.startLine, 0),
@@ -317,6 +330,8 @@ function registerReviewFindings(vscode, workspaceState, fileSystem = fs) {
       entry.values.push(diagnostic);
       byUri.set(key, entry);
     }
+    if (!ownsDisplay()) return;
+    diagnostics.clear();
     for (const { uri, values } of byUri.values()) diagnostics.set(uri, values);
     emitter.fire(undefined);
   }
@@ -359,47 +374,87 @@ function registerReviewFindings(vscode, workspaceState, fileSystem = fs) {
     }
   };
 
-  async function openFinding(item) {
+  async function openFinding(requested) {
+    const item = findings.find(finding => finding.id === requested?.id);
+    if (disposed || !item) return;
+    const generation = ++navigationGeneration;
+    const ownsNavigation = () => !disposed && generation === navigationGeneration && findings.includes(item);
+    const unavailable = "PaRuX: this finding's source file is no longer available in the workspace; re-run review after restoring or reopening the file.";
+    const stale = 'PaRuX: this finding is stale or ambiguous after source edits; re-run review instead of navigating to a guessed line.';
     let current;
     try { current = await resolveCurrent(item); }
     catch {
-      vscode.window.showWarningMessage('PaRuX: this finding\'s source file is no longer available in the workspace; re-run review after restoring or reopening the file.');
+      if (ownsNavigation()) vscode.window.showWarningMessage(unavailable);
       return;
     }
+    if (!ownsNavigation()) return;
     if (current.resolution.status !== 'ok') {
-      vscode.window.showWarningMessage('PaRuX: this finding is stale or ambiguous after source edits; re-run review instead of navigating to a guessed line.');
+      vscode.window.showWarningMessage(stale);
       return;
     }
-    const editor = await vscode.window.showTextDocument(current.document, { preview: true });
+    let editor;
+    try { editor = await vscode.window.showTextDocument(current.document, { preview: true }); }
+    catch {
+      if (ownsNavigation()) vscode.window.showWarningMessage(unavailable);
+      return;
+    }
+    if (!ownsNavigation()) return;
+    const uri = editor.document.uri;
+    try {
+      if (uri.toString() !== item.fileUri || !await isWithinWorkspace(uri))
+        throw new Error('Review target changed while opening.');
+      const observed = await vscode.workspace.fs.stat(uri);
+      if ((observed.type & vscode.FileType.File) === 0) throw new Error('Review target is not an available file.');
+    } catch {
+      if (ownsNavigation()) vscode.window.showWarningMessage(unavailable);
+      return;
+    }
+    if (!ownsNavigation()) return;
+    // The editor may change while Show launches. Use the current exact hunk,
+    // not coordinates retained across the asynchronous editor transition.
+    const published = resolveHunk(editor.document.getText(), item.descriptor);
+    if (published.status !== 'ok') {
+      vscode.window.showWarningMessage(stale);
+      return;
+    }
     const selection = new vscode.Selection(
-      new vscode.Position(current.resolution.startLine, 0),
-      current.document.lineAt(current.resolution.endLine).range.end);
+      new vscode.Position(published.startLine, 0),
+      editor.document.lineAt(published.endLine).range.end);
     editor.selection = selection;
     editor.revealRange(selection, vscode.TextEditorRevealType.InCenterIfOutsideViewport);
   }
 
   async function setState(item, state) {
     const id = item?.id || item?.finding?.id;
-    if (!id) return;
+    if (disposed || !id) return;
     findings = findings.map(f => f.id === id ? { ...f, state } : f);
+    refreshGeneration++;
     await persist();
     await refresh();
   }
 
+  function refreshFile(document, removePrior) {
+    if (disposed || !findings.some(item => item.fileUri === document.uri.toString())) return;
+    if (removePrior) diagnostics.delete(document.uri);
+    return refresh().catch(() => {});
+  }
+
   const tree = vscode.window.createTreeView('paruxReviewFindings', { treeDataProvider: provider, showCollapseAll: false });
   const subscriptions = [
+    { dispose() { disposed = true; } },
     diagnostics,
     emitter,
     tree,
-    vscode.workspace.onDidOpenTextDocument(document => ingestDocument(document).catch(() => {})),
-    vscode.workspace.onDidChangeTextDocument(event => {
-      if (findings.some(item => item.fileUri === event.document.uri.toString())) refresh().catch(() => {});
-    }),
-    ...(vscode.workspace.onDidCloseTextDocument ? [vscode.workspace.onDidCloseTextDocument(document => {
-      if (findings.some(item => item.fileUri === document.uri.toString())) refresh().catch(() => {});
+    vscode.workspace.onDidOpenTextDocument(document => document.languageId === 'markdown'
+      ? ingestDocument(document).catch(() => {}) : refreshFile(document, false)),
+    vscode.workspace.onDidChangeTextDocument(event => refreshFile(event.document, true)),
+    ...(vscode.workspace.onDidCloseTextDocument ? [vscode.workspace.onDidCloseTextDocument(document => refreshFile(document, true))] : []),
+    ...(vscode.workspace.onDidDeleteFiles ? [vscode.workspace.onDidDeleteFiles(event => {
+      if (disposed) return;
+      for (const uri of event.files) diagnostics.delete(uri);
+      return refresh().catch(() => {});
     })] : []),
-    ...(vscode.workspace.onDidDeleteFiles ? [vscode.workspace.onDidDeleteFiles(() => refresh().catch(() => {}))] : []),
-    vscode.commands.registerCommand('parux.openReviewFinding', item => openFinding(item.finding || item)),
+    vscode.commands.registerCommand('parux.openReviewFinding', item => openFinding(item?.finding || item)),
     vscode.commands.registerCommand('parux.resolveReviewFinding', item => setState(item, 'resolved')),
     vscode.commands.registerCommand('parux.dismissReviewFinding', item => setState(item, 'dismissed')),
     vscode.commands.registerCommand('parux.reopenReviewFinding', item => setState(item, 'open'))

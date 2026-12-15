@@ -132,6 +132,7 @@ function createHarness(saved = [], existingRoot = null) {
       createDiagnosticCollection() {
         return {
           clear: () => diagnostics.clear(),
+          delete: uri => diagnostics.delete(uri.toString()),
           set: (uri, values) => diagnostics.set(uri.toString(), values),
           dispose() {}
         };
@@ -391,3 +392,71 @@ test('source unavailable while opening does not discard independent findings fro
   assert.equal(persisted.length, 1);
   assert.equal(persisted[0].fileUri, unique.uri.toString());
 });
+
+function deferred() {
+  let resolve;
+  const done = new Promise(next => { resolve = next; });
+  return { done, resolve };
+}
+
+test('a refresh held on another source cannot re-publish diagnostics retired by a later edit', async () => {
+  const harness = createHarness();
+  const secondary = harness.addFile(path.join(harness.root, 'src', 'secondary.js'), 'first\nsecond');
+  await ingest(harness, REVIEW + '\n- [Low] src/secondary.js:2 - keep this independent review.');
+  const originalSource = harness.documents.get(harness.sourcePath);
+  const uri = originalSource.uri.toString();
+  assert.ok(harness.diagnostics.has(uri));
+
+  const entered = deferred(), release = deferred();
+  let holdOnce = true;
+  const open = harness.vscode.workspace.openTextDocument;
+  harness.vscode.workspace.openTextDocument = async target => {
+    if (target.fsPath === secondary.uri.fsPath && holdOnce) {
+      holdOnce = false;
+      entered.resolve();
+      await release.done;
+    }
+    return open(target);
+  };
+  for (const callback of harness.changed) callback({ document: secondary });
+  await entered.done;
+  originalSource.setText('header\nnow fixed\ntail');
+  for (const callback of harness.changed) callback({ document: originalSource });
+  assert.equal(harness.diagnostics.has(uri), false);
+  await flushEvents();
+  assert.equal(harness.diagnostics.has(uri), false);
+  release.resolve();
+  await flushEvents();
+  assert.equal(harness.diagnostics.has(uri), false);
+  assert.ok(harness.diagnostics.has(secondary.uri.toString()));
+});
+
+for (const canRelocate of [true, false]) {
+  test(`revealing a finding re-observes the exact line after editor opening (${canRelocate ? 'moved' : 'changed'})`, async () => {
+    const harness = createHarness();
+    await ingest(harness);
+    const [item] = await harness.treeProvider.getChildren();
+    const source = harness.documents.get(harness.sourcePath);
+    const entered = deferred(), release = deferred();
+    const goto = [];
+    const editor = { document: source, selection: null, revealRange: range => goto.push(range) };
+    harness.vscode.window.showTextDocument = async () => {
+      entered.resolve();
+      await release.done;
+      return editor;
+    };
+    const pending = harness.commandHandlers.get('parux.openReviewFinding')(item);
+    await entered.done;
+    source.setText(canRelocate ? 'new header\nheader\ncancel()\ntail' : 'header\nnew content\ntail');
+    release.resolve();
+    await pending;
+    if (canRelocate) {
+      assert.equal(editor.selection.start.line, 2);
+      assert.equal(goto[0].start.line, 2);
+    } else {
+      assert.equal(editor.selection, null);
+      assert.equal(goto.length, 0);
+      assert.match(harness.warnings.at(-1), /stale or ambiguous/);
+    }
+  });
+}
