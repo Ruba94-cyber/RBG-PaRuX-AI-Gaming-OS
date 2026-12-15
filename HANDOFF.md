@@ -1,3 +1,8 @@
+## 2026-12-15 - Undo and redo complete mask edits on the current inpaint source
+
+- This commit adds bounded source-specific mask history for completed strokes, erase, invert and clear. Undo and Redo stay scoped to the exact selected source; no-op and retired pointers cannot overwrite another mask. It neither modifies original bytes nor sends a model request.
+- Linux: 5/5 exact mask policy, 7/7 extracted inert handler and 6/6 accepted-snapshot regression cases. The same new policy fixtures were 0/5 on the prior code. Actual WinUI input/render and model inpaint remain NOT RUN.
+
 ## 2026-12-15 - Remove one exact document excerpt without clearing its partner
 
 - This commit allows removing one exact visible result from an in-app excerpt comparison while leaving its saved partner and provenance label intact. It enables choosing a different comparison without opening files or running a search.

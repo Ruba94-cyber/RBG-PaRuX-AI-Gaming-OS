@@ -110,7 +110,11 @@ namespace PaRuX.Views
                 ++_videoInputVisit;
             }
             if (_selectedMode == "Gallery" && selected != "Gallery") ++_galleryVideoStartVisit;
-            if (_selectedMode == "Edit" && selected != "Edit") ++_editVisit;
+            if (_selectedMode == "Edit" && selected != "Edit")
+            {
+                ++_editVisit;
+                FinishInpaintStroke();
+            }
             if (_selectedMode == "Speech" && selected != "Speech") ++_sttVisit;
             foreach (KeyValuePair<string, UIElement> pair in _modePanels)
                 pair.Value.Visibility = pair.Key == selected ? Visibility.Visible : Visibility.Collapsed;

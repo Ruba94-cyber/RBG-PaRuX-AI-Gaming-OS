@@ -134,6 +134,7 @@ namespace PaRuX.Views
                 ++_videoInputVisit;
                 ++_sttVisit;
                 ++_editVisit;
+                FinishInpaintStroke();
                 ObserveModelInventory();
                 GamingManager.Current.StateChanged -= OnCreateGamingStateChanged;
                 ReleaseInlineAudioPreview();
@@ -165,6 +166,7 @@ namespace PaRuX.Views
                 ++_videoInputVisit;
                 ++_sttVisit;
                 ++_editVisit;
+                FinishInpaintStroke();
                 ReleaseInlineAudioPreview();
             }
             ObserveModelInventory();

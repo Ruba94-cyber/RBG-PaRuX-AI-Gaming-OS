@@ -39,6 +39,10 @@ namespace PaRuX.Views
         private readonly TextBlock _inpaintResultCaption = new TextBlock { FontSize = 12, Opacity = 0.75, TextWrapping = TextWrapping.Wrap };
         private InpaintMaskModel? _inpaintMask;
         private WriteableBitmap? _inpaintOverlay;
+        private readonly Button _inpaintUndo = new() { Content = T("Undo mask change", "Annulla modifica maschera"), IsEnabled = false };
+        private readonly Button _inpaintRedo = new() { Content = T("Redo mask change", "Ripristina modifica maschera"), IsEnabled = false };
+        private uint _inpaintPointerId;
+        private long _inpaintStrokeVisit;
         private bool _inpaintDrawing;
         private (double X, double Y)? _inpaintLast;
 
@@ -75,12 +79,20 @@ namespace PaRuX.Views
             tools.Children.Add(_inpaintEraseTool);
             var invert = new Button { Content = T("Invert mask", "Inverti la maschera") };
             AutomationProperties.SetAutomationId(invert, CreateInpaintPresenter.InvertButton);
-            invert.Click += (_, _) => { _inpaintMask?.Invert(); RefreshInpaintOverlay(); };
+            invert.Click += (_, _) => ChangeInpaintMask(mask => mask.Invert());
             var clear = new Button { Content = T("Clear mask", "Cancella la maschera") };
             AutomationProperties.SetAutomationId(clear, CreateInpaintPresenter.ClearButton);
-            clear.Click += (_, _) => { _inpaintMask?.Clear(); RefreshInpaintOverlay(); };
+            clear.Click += (_, _) => ChangeInpaintMask(mask => mask.Clear());
             tools.Children.Add(invert);
             tools.Children.Add(clear);
+            AutomationProperties.SetAutomationId(_inpaintUndo, "Create_Inpaint_Undo_Button");
+            AutomationProperties.SetAutomationId(_inpaintRedo, "Create_Inpaint_Redo_Button");
+            _inpaintUndo.Click += (_, _) => MoveInpaintMaskHistory(redo: false);
+            _inpaintRedo.Click += (_, _) => MoveInpaintMaskHistory(redo: true);
+            // Keep the extra controls off the brush row on narrower windows.
+            var history = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            history.Children.Add(_inpaintUndo);
+            history.Children.Add(_inpaintRedo);
 
             var brushRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
             brushRow.Children.Add(_inpaintBrush);
@@ -88,6 +100,7 @@ namespace PaRuX.Views
 
             _inpaintPanel.Children.Add(_inpaintCanvas);
             _inpaintPanel.Children.Add(tools);
+            _inpaintPanel.Children.Add(history);
             _inpaintPanel.Children.Add(brushRow);
             _inpaintPanel.Children.Add(Labeled("Edge blend (pixels)", _inpaintGrow, ControlHelpIds.MediaMaskBlend));
             _inpaintPanel.Children.Add(_inpaintCoverage);
@@ -106,7 +119,8 @@ namespace PaRuX.Views
         private void ApplyInpaintModeVisibility()
         {
             _inpaintPanel.Visibility = InpaintMode ? Visibility.Visible : Visibility.Collapsed;
-            if (InpaintMode) RefreshInpaintCoverage();
+            if (!InpaintMode) FinishInpaintStroke();
+            RefreshInpaintCoverage();
         }
 
         private long _editVisit;
@@ -149,8 +163,7 @@ namespace PaRuX.Views
             _editSourcePath = path;
             _editSourceLabel.Text = Path.GetFileName(path);
             _inpaintReviewedSource = null;
-            _inpaintDrawing = false;
-            _inpaintLast = null;
+            FinishInpaintStroke();
             _inpaintMask = null;
             _inpaintOverlay = null;
             _inpaintCanvas.Visibility = Visibility.Collapsed;
@@ -197,9 +210,16 @@ namespace PaRuX.Views
 
         private void OnInpaintPointerPressed(object sender, PointerRoutedEventArgs e)
         {
-            if (_inpaintMask == null) return;
+            if (!CanChangeInpaintMask() || _inpaintMask is not { } mask
+                || !_inpaintCanvas.CapturePointer(e.Pointer)) return;
+            if (!mask.BeginEdit())
+            {
+                _inpaintCanvas.ReleasePointerCapture(e.Pointer);
+                return;
+            }
             _inpaintDrawing = true;
-            _inpaintCanvas.CapturePointer(e.Pointer);
+            _inpaintPointerId = e.Pointer.PointerId;
+            _inpaintStrokeVisit = _editVisit;
             (double x, double y) = ToCell(e);
             _inpaintLast = (x, y);
             Paint(e, x, y, x, y);
@@ -208,7 +228,13 @@ namespace PaRuX.Views
 
         private void OnInpaintPointerMoved(object sender, PointerRoutedEventArgs e)
         {
-            if (!_inpaintDrawing || _inpaintMask == null || _inpaintLast is not { } last) return;
+            if (!_inpaintDrawing || _inpaintPointerId != e.Pointer.PointerId || _inpaintLast is not { } last) return;
+            if (_inpaintStrokeVisit != _editVisit || _operations.IsBusy
+                || _inpaintReviewedSource is not { } snapshot || !OwnsInpaintSnapshot(snapshot, _editVisit))
+            {
+                FinishInpaintStroke();
+                return;
+            }
             (double x, double y) = ToCell(e);
             Paint(e, last.X, last.Y, x, y);
             _inpaintLast = (x, y);
@@ -217,11 +243,34 @@ namespace PaRuX.Views
 
         private void OnInpaintPointerEnd(object sender, PointerRoutedEventArgs e)
         {
+            if (_inpaintDrawing && _inpaintPointerId == e.Pointer.PointerId) FinishInpaintStroke();
+        }
+
+        private void FinishInpaintStroke()
+        {
             if (!_inpaintDrawing) return;
             _inpaintDrawing = false;
             _inpaintLast = null;
+            _inpaintMask?.EndEdit();
             try { _inpaintCanvas.ReleasePointerCaptures(); } catch { }
             RefreshInpaintCoverage();
+        }
+
+        private bool CanChangeInpaintMask() => !_inpaintDrawing && !_operations.IsBusy
+            && _inpaintReviewedSource is { } snapshot && OwnsInpaintSnapshot(snapshot, _editVisit);
+
+        private void ChangeInpaintMask(Action<InpaintMaskModel> change)
+        {
+            if (!CanChangeInpaintMask() || _inpaintMask is not { } mask || !mask.BeginEdit()) return;
+            try { change(mask); }
+            finally { mask.EndEdit(); }
+            RefreshInpaintOverlay();
+        }
+
+        private void MoveInpaintMaskHistory(bool redo)
+        {
+            if (!CanChangeInpaintMask() || _inpaintMask is not { } mask) return;
+            if (redo ? mask.Redo() : mask.Undo()) RefreshInpaintOverlay();
         }
 
         private (double X, double Y) ToCell(PointerRoutedEventArgs e)
@@ -261,8 +310,12 @@ namespace PaRuX.Views
             RefreshInpaintCoverage();
         }
 
-        private void RefreshInpaintCoverage() =>
+        private void RefreshInpaintCoverage()
+        {
             _inpaintCoverage.Text = CreateInpaintPresenter.Coverage(_inpaintMask != null, _inpaintMask?.PaintedFraction ?? 0);
+            _inpaintUndo.IsEnabled = _inpaintMask?.CanUndo == true;
+            _inpaintRedo.IsEnabled = _inpaintMask?.CanRedo == true;
+        }
 
         /// <summary>Adds the mask and edge blend to an inpaint request, or throws the reason the run must not start.</summary>
         private void ApplyInpaintRequest(PaRuX.Contracts.MediaJobRequest request)

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 
@@ -17,6 +18,43 @@ namespace PaRuX.Services
         public const byte Painted = 255;
 
         private readonly byte[] _cells;
+
+        private const int UndoDepth = 8;
+        private readonly List<byte[]> _undo = new(UndoDepth);
+        private readonly List<byte[]> _redo = new(UndoDepth);
+        private byte[]? _beforeEdit;
+
+        internal bool CanUndo => _beforeEdit is null && _undo.Count != 0;
+        internal bool CanRedo => _beforeEdit is null && _redo.Count != 0;
+
+        internal bool BeginEdit()
+        {
+            // History is for the bounded editor grid, not arbitrary larger masks.
+            if (_beforeEdit is not null || Width > MaxSide || Height > MaxSide) return false;
+            _beforeEdit = (byte[])_cells.Clone();
+            return true;
+        }
+
+        internal void EndEdit()
+        {
+            byte[]? before = _beforeEdit;
+            _beforeEdit = null;
+            if (before is null || before.AsSpan().SequenceEqual(_cells)) return;
+            if (_undo.Count == UndoDepth) _undo.RemoveAt(0);
+            _undo.Add(before);
+            _redo.Clear();
+        }
+
+        internal bool Undo() => CanUndo && Restore(_undo, _redo);
+        internal bool Redo() => CanRedo && Restore(_redo, _undo);
+
+        private bool Restore(List<byte[]> from, List<byte[]> to)
+        {
+            to.Add((byte[])_cells.Clone());
+            from[^1].CopyTo(_cells, 0);
+            from.RemoveAt(from.Count - 1);
+            return true;
+        }
 
         public int Width { get; }
         public int Height { get; }

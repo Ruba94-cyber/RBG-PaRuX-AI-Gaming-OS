@@ -45,7 +45,8 @@ public sealed class InpaintSourceSnapshotTests
         Assert.Contains("await ChooseEditSourceAsync()", view);
         Assert.Contains("await UseHandedOffEditSourceAsync(filePath)", view);
         Assert.Contains("await UseHandedOffEditSourceAsync(path)", Read(".Result.cs"));
-        Assert.Contains("if (_selectedMode == \"Edit\" && selected != \"Edit\") ++_editVisit;", Read(".Tabs.cs"));
+        string tabs = Read(".Tabs.cs").Replace("\r\n", "\n");
+        Assert.Contains("if (_selectedMode == \"Edit\" && selected != \"Edit\")\n            {\n                ++_editVisit;\n                FinishInpaintStroke();", tabs);
         Assert.Contains("if (!Current()) return;", Read(".Inpaint.cs"));
     }
 
