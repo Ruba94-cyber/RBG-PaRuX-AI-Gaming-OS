@@ -61,6 +61,7 @@ internal static class ChatCharacterReferencePolicy
     internal const int MaximumNewScenesPerRender = 3;
     internal const string RenderWholeBoard = "render-all";
     internal const string RenderNextScene = "render-next";
+    internal const string RenderSelectedScene = "render-scene";
     internal const string ResumeStoryboard = "resume";
     internal const string DiscardStoryboardResume = "discard-resume";
     internal const long MaximumBytes = 20L * 1024 * 1024;
@@ -114,6 +115,7 @@ internal static class ChatCharacterReferencePolicy
         if (ParsePinnedVideo(trimmed) is { } motion) return (AnimatePinnedReference, motion);
         // An explicitly addressed scene is never a generic media prompt. The storyboard handler
         // refuses it in an unpinned chat instead of falling back to an unrelated image or video job.
+        if (TryRenderSelectedSceneFollowUp(trimmed) is { } selectedRender) return (Story, selectedRender);
         if (TryStoryboardMediaFollowUp(trimmed) is { } mediaOperation) return (Story, mediaOperation);
         if (StoryClipPreviewTitle(trimmed) is not null) return (Story, "invalid"); // Desktop preview only; never model dispatch.
         if (TryStoryboardNarrationFollowUp(trimmed) is { } narration) return (Story, narration);
@@ -270,6 +272,34 @@ internal static class ChatCharacterReferencePolicy
     private static readonly Regex NarratedRangeExportFollowUp = new(
         @"\A(?:export storyboard scenes (?<first>-?[0-9]{1,10}) to (?<last>-?[0-9]{1,10}) with narration|esporta le scene dalla (?<first>-?[0-9]{1,10}) alla (?<last>-?[0-9]{1,10}) dello storyboard con narrazione)\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static string? TryRenderSelectedSceneFollowUp(string text)
+    {
+        // A narrow explicit action, not a general model instruction.
+        const string english = "Render only storyboard scene";
+        const string italian = "Genera solo la scena";
+        if (text.EndsWith('?')) return null;
+        if (!text.Equals(english, StringComparison.OrdinalIgnoreCase)
+            && !text.StartsWith(english + " ", StringComparison.OrdinalIgnoreCase)
+            && !(text.StartsWith(italian + " ", StringComparison.OrdinalIgnoreCase)
+                && text.Contains(" dello storyboard", StringComparison.OrdinalIgnoreCase))) return null;
+        if (text.Length > 96 || text.Any(char.IsControl)) return "invalid";
+        if (text.EndsWith('.')) text = text[..^1].TrimEnd();
+        string value;
+        if (text.StartsWith(english + " ", StringComparison.OrdinalIgnoreCase))
+            value = text[(english.Length + 1)..];
+        else if (text.StartsWith(italian + " ", StringComparison.OrdinalIgnoreCase)
+            && text.EndsWith(" dello storyboard", StringComparison.OrdinalIgnoreCase))
+            value = text[(italian.Length + 1)..^" dello storyboard".Length];
+        else
+            return "invalid";
+        return TryCanonicalFocusedSceneNumber(value, out int number)
+            ? FormattableString.Invariant($"{RenderSelectedScene} {number}") : "invalid";
+    }
+
+    private static bool TryCanonicalFocusedSceneNumber(string value, out int number) =>
+        TrySceneNumber(value, out number)
+        && value == number.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
     private static string? TryStoryboardMediaFollowUp(string text)
     {
@@ -1304,6 +1334,9 @@ internal static class ChatCharacterReferencePolicy
                 && TrySceneNumber(ordinals[0], out int first) && TrySceneNumber(ordinals[1], out int second) && first != second
                 ? new(command, string.Empty, first, second) : new("invalid", string.Empty);
         }
+        if (command == RenderSelectedScene)
+            return !input.Any(char.IsControl) && TryCanonicalFocusedSceneNumber(value, out int focus)
+                ? new(command, string.Empty, focus) : new("invalid", string.Empty);
         if (command == ShowStoryboardProgress)
             return value.Length == 0 && !input.Any(char.IsControl) ? new(command, string.Empty) : new("invalid", string.Empty);
         if ((command is "show" or "close" or "reopen" or "checklist" or "check" or "assemble" or "assemble-narrated" or "runtime"
@@ -2308,13 +2341,61 @@ internal static class ChatCharacterReferencePolicy
         return LocalStoryboardRenderArchive.IsValid(ticket) ? ticket : null;
     }
 
-    internal static bool MatchesStoryRenderResume(Conversation chat, Storyboard board, ChatAttachment pin,
-        string digest, StoryRenderResumeTicket ticket)
+    // Domain-separate a focused receipt from legacy render-next receipts.
+    // Older builds cannot interpret a focused ticket as a whole-board action.
+    private static string? FocusedStoryRenderFingerprint(Conversation chat, string boardDigest, string revision)
     {
+        if (CurrentComicPin(chat) is not { MessageId: { } eventId } pin
+            || !LocalStoryboardRenderArchive.IsCanonicalId(eventId)) return null;
+        string subject = FormattableString.Invariant($"focused-story-render-v1:{boardDigest}:{revision}:{eventId}:{pin.CharacterReferenceIndex}");
+        return Convert.ToHexStringLower(SHA256.HashData(Encoding.ASCII.GetBytes(subject)));
+    }
+
+    internal static StoryRenderResumeTicket? SelectFocusedStoryRenderResume(Conversation chat, Storyboard board,
+        ChatAttachment pin, string digest, string revision, long imageLimit)
+    {
+        string? scope = StoryRenderScopeFingerprint(chat, board, pin, digest);
+        var targets = StoryRenderTargets(board, revision);
+        if (scope is null || targets.Length != 1 || FocusedStoryRenderFingerprint(chat, scope, revision) is not { } focusedScope
+            || NextSceneRenderStage(chat, board, targets[0].Scene, imageLimit) is not (SceneRenderStage.Image or SceneRenderStage.Video))
+            return null;
+        var ticket = new StoryRenderResumeTicket(Guid.NewGuid().ToString("N"),
+            focusedScope, [revision], NextOnly: true);
+        return LocalStoryboardRenderArchive.IsValid(ticket) ? ticket : null;
+    }
+
+    private static bool MatchesFocusedStoryRenderRevision(Conversation chat, Storyboard board, string scope,
+        StoryRenderResumeTicket ticket, string revision) =>
+        ticket.BoardSha256 == FocusedStoryRenderFingerprint(chat, scope, revision)
+        && StoryRenderTargets(board, revision).Length == 1;
+
+    internal static (Scene Scene, int Number)[] StoryRenderTargets(Storyboard board, string? focusedRevision)
+    {
+        var targets = board.Scenes.Select((scene, index) => (Scene: scene, Number: index + 1));
+        if (focusedRevision is null) return targets.ToArray();
+        if (!LocalStoryboardRenderArchive.IsCanonicalId(focusedRevision)) return [];
+        var exact = targets.Where(item => item.Scene.RevisionId == focusedRevision).Take(2).ToArray();
+        return exact.Length == 1 ? exact : [];
+    }
+
+    internal static bool MatchesStoryRenderResume(Conversation chat, Storyboard board, ChatAttachment pin,
+        string digest, StoryRenderResumeTicket ticket) =>
+        TryGetStoryRenderResumeFocus(chat, board, pin, digest, ticket, out _);
+
+    internal static bool TryGetStoryRenderResumeFocus(Conversation chat, Storyboard board, ChatAttachment pin,
+        string digest, StoryRenderResumeTicket ticket, out string? focusedRevision)
+    {
+        focusedRevision = null;
         if (!LocalStoryboardRenderArchive.IsValid(ticket)
-            || !string.Equals(ticket.BoardSha256, StoryRenderScopeFingerprint(chat, board, pin, digest),
-                StringComparison.Ordinal))
+            || StoryRenderScopeFingerprint(chat, board, pin, digest) is not { } scope)
             return false;
+        if (!string.Equals(ticket.BoardSha256, scope, StringComparison.Ordinal))
+        {
+            if (!ticket.NextOnly || ticket.AllowedRevisions is not [string revision]
+                || !MatchesFocusedStoryRenderRevision(chat, board, scope, ticket, revision)) return false;
+            focusedRevision = revision;
+            return true;
+        }
         int next = 0;
         foreach (var scene in board.Scenes)
             if (scene.RevisionId == ticket.AllowedRevisions[next] && ++next == ticket.AllowedRevisions.Length)

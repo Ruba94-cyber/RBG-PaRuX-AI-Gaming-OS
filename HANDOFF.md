@@ -1,3 +1,8 @@
+## 2026-12-15 - Render only the explicitly selected storyboard scene in Chat
+
+- This commit adds exact English and Italian ordinary Chat command forms for a selected current scene. Existing local still, video and receipt paths remain fenced; focused interruption resumes only the exact revision without touching earlier scenes. Older sequential and saved legacy resume remain supported.
+- Linux: 16/16 direct focused policy/source and in-memory SQLite checkpoint checks, 91/91 established storyboard regressions, and 8/8 extracted inert orchestration cases versus 4/8 on the same fixtures previously. Actual WinUI, model/renderer, continuity and full native chat persistence remain NOT RUN.
+
 ## 2026-12-15 - Verify Corporate Portable startup members before native acceptance extraction
 
 - This commit checks actual required nonempty startup members and the exact bounded default GGUF marker before extracting the same held ZIP in strict acceptance. Generic hash-only diagnostics remain compatible. The prerequisite does not imply launch, inference or signing.

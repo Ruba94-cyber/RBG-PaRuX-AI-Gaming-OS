@@ -504,6 +504,15 @@ namespace PaRuX.Services
                 return Task.CompletedTask;
             }
             if (character.Action == ChatCharacterReferencePolicy.Story
+                && ChatCharacterReferencePolicy.ParseStoryCommand(character.Prompt).Operation == ChatCharacterReferencePolicy.RenderSelectedScene
+                && (Conversation.IsIncognito || hasAttachments || !string.IsNullOrEmpty(oneShotSkillId)))
+            {
+                if (!Conversation.IsIncognito)
+                    RecordStoryNotice(T("Render the selected scene in its saved storyboard chat without attachments or a one-time skill.",
+                        "Genera la scena nella chat salvata dello storyboard, senza allegati o skill per questo invio."), error: true, persist: false);
+                return Task.CompletedTask;
+            }
+            if (character.Action == ChatCharacterReferencePolicy.Story
                 && ChatCharacterReferencePolicy.IsStoryboardPromptComparisonCommand(character.Prompt)
                 && (Conversation.IsIncognito || hasAttachments || !string.IsNullOrEmpty(oneShotSkillId)))
             {
@@ -1182,6 +1191,18 @@ namespace PaRuX.Services
                 await RenderCharacterStoryAsync(board, resume.AllowedRevisions.Length, resume.NextOnly, resume);
                 return;
             }
+            if (command.Operation == ChatCharacterReferencePolicy.RenderSelectedScene)
+            {
+                if (boardOwner.IsIncognito || !ReferenceEquals(boardOwner, Conversation) || boardVisit != ConversationRevision) return;
+                if (ChatCharacterReferencePolicy.NumberedScene(board, command.Number) is not { } scene)
+                {
+                    RecordStoryNotice(T("That scene does not exist in the saved storyboard. Nothing was queued.",
+                        "La scena non esiste nello storyboard salvato. Non è stato messo in coda nulla."), error: true, persist: false);
+                    return;
+                }
+                await RenderCharacterStoryAsync(board, 1, nextOnly: true, focusedRevision: scene.RevisionId);
+                return;
+            }
             if (command.Operation is "render" or ChatCharacterReferencePolicy.RenderWholeBoard
                 or ChatCharacterReferencePolicy.RenderNextScene)
             {
@@ -1317,6 +1338,9 @@ namespace PaRuX.Services
                 for (int i = 0; i < board.Scenes.Count; i++)
                     lines.Add(DescribeStoryboardScene(board, board.Scenes[i], i + 1));
                 if (board.Scenes.Count == 0) lines.Add(StoryHelp());
+                if (board.Scenes.Count >= 2)
+                    lines.Add(T("To render one scene without queuing earlier scenes, say: Render only storyboard scene 2.",
+                        "Per generare una sola scena senza mettere in coda quelle precedenti, scrivi: Genera solo la scena 2 dello storyboard."));
                 if (board.Scenes.Count >= 2)
                     lines.Add(T("To export just two or more consecutive finished scenes, say: Export storyboard scenes 1 to 2 without audio.",
                         "Per esportare solo due o più scene consecutive già pronte, scrivi: Esporta le scene dalla 1 alla 2 dello storyboard senza audio."));
@@ -1606,11 +1630,12 @@ namespace PaRuX.Services
         }
 
         private async Task RenderCharacterStoryAsync(ChatCharacterReferencePolicy.Storyboard board, int newSceneLimit, bool nextOnly,
-            StoryRenderResumeTicket? resume = null)
+            StoryRenderResumeTicket? resume = null, string? focusedRevision = null)
         {
             Conversation owner = Conversation;
-            if (IsBusy || _characterIntake) return;
+            if (owner.IsIncognito || IsBusy || _characterIntake) return;
             string ownerId = owner.Id;
+            long ownerVisit = ConversationRevision;
             var pinEvent = ChatCharacterReferencePolicy.CurrentComicPin(owner);
             int? pinIndex = pinEvent?.CharacterReferenceIndex;
             string? pinEventId = pinEvent?.MessageId;
@@ -1643,7 +1668,7 @@ namespace PaRuX.Services
             {
                 if (gaming.IsActive) throw new StoryMediaException("gaming_active");
                 ct.ThrowIfCancellationRequested();
-                if (!ReferenceEquals(_storyRender, batch) || !ReferenceEquals(owner, Conversation))
+                if (!ReferenceEquals(_storyRender, batch) || !ReferenceEquals(owner, Conversation) || ConversationRevision != ownerVisit)
                     throw new OperationCanceledException(ct);
                 var (current, digest) = ChatCharacterReferencePolicy.ChooseEditSource(owner, null, imageLimit);
                 if (owner.IsIncognito || owner.Id != ownerId || !ReferenceEquals(pinEvent, ChatCharacterReferencePolicy.CurrentComicPin(owner))
@@ -1679,13 +1704,15 @@ namespace PaRuX.Services
                 if (resume != null && (observed is null || observed.AttemptId != resume.AttemptId
                     || observed.BoardSha256 != resume.BoardSha256 || observed.NextOnly != resume.NextOnly
                     || !observed.AllowedRevisions.SequenceEqual(resume.AllowedRevisions, StringComparer.Ordinal)
-                    || !ChatCharacterReferencePolicy.MatchesStoryRenderResume(owner, board, pin, pinDigest!, resume)))
+                    || !ChatCharacterReferencePolicy.TryGetStoryRenderResumeFocus(owner, board, pin, pinDigest!, resume, out focusedRevision)))
                 {
                     RecordStoryNotice(T("The saved render changed or no longer matches the reference and scene revisions. No render was started.",
                         "La generazione salvata è cambiata o non corrisponde più al riferimento e alle revisioni delle scene. Nessuna generazione è stata avviata."),
                         error: true);
                     return;
                 }
+                var targets = ChatCharacterReferencePolicy.StoryRenderTargets(board, focusedRevision);
+                if (targets.Length == 0) throw new StoryMediaException("story_scope_changed");
                 if (checkpoint == null)
                 {
                     var admission = ChatCharacterReferencePolicy.AdmitIdleStoryboardChange(owner, board, pin, pinDigest, observed);
@@ -1700,8 +1727,11 @@ namespace PaRuX.Services
                             "Attendi il lavoro in corso e controlla lo storyboard attivo prima di avviare una generazione."), error: true);
                         return;
                     }
-                    var selected = ChatCharacterReferencePolicy.SelectStoryRenderResume(owner, board, pin, pinDigest!,
-                        newSceneLimit, nextOnly, CharacterImageLimit);
+                    var selected = focusedRevision is null
+                        ? ChatCharacterReferencePolicy.SelectStoryRenderResume(owner, board, pin, pinDigest!,
+                            newSceneLimit, nextOnly, CharacterImageLimit)
+                        : ChatCharacterReferencePolicy.SelectFocusedStoryRenderResume(owner, board, pin, pinDigest!,
+                            focusedRevision, CharacterImageLimit);
                     if (selected != null)
                     {
                         CheckScope();
@@ -1719,10 +1749,9 @@ namespace PaRuX.Services
                 var allowed = checkpoint?.AllowedRevisions.ToHashSet(StringComparer.Ordinal);
                 var verifiedSelection = new HashSet<string>(StringComparer.Ordinal);
 
-                for (int i = 0; i < board.Scenes.Count; i++)
+                foreach (var (scene, number) in targets)
                 {
-                    sceneNumber = i + 1;
-                    var scene = board.Scenes[i];
+                    sceneNumber = number;
                     CheckScope();
                     var stage = ChatCharacterReferencePolicy.NextSceneRenderStage(owner, board, scene, CharacterImageLimit);
                     if (stage == ChatCharacterReferencePolicy.SceneRenderStage.Busy)
@@ -1781,6 +1810,16 @@ namespace PaRuX.Services
                 CheckScope();
                 if (checkpoint != null && verifiedSelection.Count == checkpoint.AllowedRevisions.Length)
                     HistoryStore.ClearStoryRenderResume(owner, checkpoint.AttemptId);
+                if (focusedRevision is not null)
+                {
+                    if (preserved + rendered != 1) throw new StoryMediaException("story_selection_unverified");
+                    RecordStoryNotice(rendered == 1
+                        ? T($"Scene {sceneNumber} rendered and its clip receipt verified. Other scenes were left unchanged. Nothing was assembled.",
+                            $"Scena {sceneNumber} generata e ricevuta della clip verificata. Le altre scene sono rimaste invariate. Nessun montaggio eseguito.")
+                        : T($"Scene {sceneNumber} already had a verified clip. No generation or assembly was started.",
+                            $"La scena {sceneNumber} aveva già una clip verificata. Nessuna generazione o montaggio avviato."));
+                    return;
+                }
                 bool complete = preserved + rendered == board.Scenes.Count;
                 string continueCommand = nextOnly ? "/character story render-next" : "/character story render";
                 RecordStoryNotice(complete
