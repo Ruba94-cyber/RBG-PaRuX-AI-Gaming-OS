@@ -1,3 +1,8 @@
+## 2026-12-15 - Keep an empty Ollama tools array on the plain chat request path
+
+- This commit omits the translated tools field when the Ollama chat input contains an empty list. Null or omitted fields remain plain Chat, and valid nonempty proposals and malformed input boundaries are unchanged.
+- Linux: 132/132 linked provider-independent translator checks, versus 131/132 on the prior code. Actual providers, SDK, inference and Windows remain NOT RUN.
+
 ## 2026-12-15 - Choose a localized voice preset in Create Text to Speech
 
 - This commit adds explicit Automatic, English, Italian, Spanish, French, Portuguese and custom local voice selection. Presets reuse existing audition IDs; switching preserves but does not apply the custom draft, and an invalid or retired choice refuses before synthesis. No model or permission changes.

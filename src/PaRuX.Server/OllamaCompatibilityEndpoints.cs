@@ -953,6 +953,10 @@ public static class OllamaCompatibilityEndpoints
         if (generate) throw Unsupported("tools on /api/generate");
         if (root["tools"] is not JsonArray tools) throw new OllamaCompatibilityException("'tools' must be an array");
 
+        // An empty Ollama tool list requests ordinary chat. Do not send tool
+        // metadata to the provider unless the client offered a function.
+        if (tools.Count == 0) return;
+
         var translated = new JsonArray();
         foreach (JsonNode? node in tools)
         {
