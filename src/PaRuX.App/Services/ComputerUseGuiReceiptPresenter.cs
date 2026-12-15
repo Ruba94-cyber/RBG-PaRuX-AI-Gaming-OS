@@ -70,8 +70,8 @@ namespace PaRuX.Services
                 AgentTaskDto? after = await readTask(_taskId);
                 if (!isCurrent()) return new(CommandCenterDispatchReviewState.Retired);
                 if (!Matches(after)) return new(CommandCenterDispatchReviewState.Changed);
-                return observed is { Attempted: > 0 and <= ComputerUseActionDeliveryPolicy.MaximumActionOrdinals } set
-                    && (set.Mask >> set.Attempted) == 0
+                return observed is { } set
+                    && ComputerUseGuiReceiptPresenter.MatchesDispatchSummary(_receipt, set)
                     ? new(CommandCenterDispatchReviewState.Verified, set)
                     : new(CommandCenterDispatchReviewState.Unverified);
             }
@@ -237,6 +237,38 @@ namespace PaRuX.Services
                 // Refuse ambiguous or undecodable evidence without disrupting task history.
                 return null;
             }
+        }
+
+        // The verifier and both task observations already ran. Independently
+        // reconcile the bounded display projection before showing any ordinal:
+        // a well-formed set from the wrong receipt is not the current evidence.
+        internal static bool MatchesDispatchSummary(string resultJson,
+            ComputerUseRunAttestation.VerifiedActionDispatches observed)
+        {
+            if (resultJson.Length > MaxResultCharacters
+                || observed.Attempted is <= 0 or > ComputerUseActionDeliveryPolicy.MaximumActionOrdinals
+                || (observed.Mask >> observed.Attempted) != 0) return false;
+
+            try
+            {
+                using var document = JsonDocument.Parse(resultJson,
+                    new JsonDocumentOptions { AllowDuplicateProperties = false });
+                JsonElement root = document.RootElement;
+                return root.ValueKind == JsonValueKind.Object
+                    && root.TryGetProperty("guiRunReceipt", out JsonElement receipt)
+                    && receipt.ValueKind == JsonValueKind.Object
+                    && TryInt(receipt, "schemaVersion", 1, 1, out _)
+                    && TryInt(receipt, "actionsAttempted", 1, ComputerUseActionDeliveryPolicy.MaximumActionOrdinals, out int count)
+                    && count == observed.Attempted
+                    && TryInt(receipt, "actionsDelivered", 0, count, out int delivered)
+                    && TryInt(receipt, "stepsTaken", count, ComputerUseActionDeliveryPolicy.MaximumActionOrdinals, out _)
+                    && receipt.TryGetProperty("actionDeliveryOrdinalMask", out JsonElement mask)
+                    && mask.ValueKind == JsonValueKind.Number && mask.TryGetUInt32(out uint value) && value == observed.Mask
+                    && ComputerUseActionDeliveryPolicy.IsConsistent(value, count, delivered)
+                    && root.TryGetProperty(ComputerUseActionDeliveryPolicy.ActionAttestationsField, out JsonElement actions)
+                    && actions.ValueKind == JsonValueKind.Array && actions.GetArrayLength() == count;
+            }
+            catch (JsonException) { return false; }
         }
 
         internal static string BuildVerifiedDispatchReview(

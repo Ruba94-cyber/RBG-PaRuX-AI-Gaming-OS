@@ -165,6 +165,51 @@ public sealed class CommandCenterDispatchReviewTests
         Assert.Null(CommandCenterDispatchReview.Capture(task, true, true));
     }
 
+    [Theory]
+    [InlineData(3, 5, true)]
+    [InlineData(3, 6, false)]
+    [InlineData(2, 1, false)]
+    public async Task An_ordinal_review_accepts_only_the_counts_and_bits_of_its_unchanged_receipt(
+        int attempts, int mask, bool expected)
+    {
+        // The callbacks are inert; the completed read can still receive a
+        // shape-valid summary from a different check. Never surface it.
+        const string json = """
+            {"guiRunReceipt":{"schemaVersion":1,"actionsAttempted":3,"actionsDelivered":2,
+             "stepsTaken":3,"actionDeliveryOrdinalMask":5},"guiActionAttestations":[{},{},{}]}
+            """;
+        var task = TaskFixture(json);
+        var review = Assert.IsType<CommandCenterDispatchReview>(CommandCenterDispatchReview.Capture(task, true, true));
+        int reads = 0;
+        var result = await review.CheckAsync(
+            _ => { reads++; return Task.FromResult<AgentTaskDto?>(TaskFixture(json)); },
+            (_, _, _) => Task.FromResult<ComputerUseRunAttestation.VerifiedActionDispatches?>(new(attempts, (uint)mask)),
+            () => true);
+        Assert.Equal(2, reads);
+        Assert.Equal(expected ? CommandCenterDispatchReviewState.Verified : CommandCenterDispatchReviewState.Unverified, result.State);
+        if (!expected)
+        {
+            Assert.Null(result.Dispatches);
+            Assert.Equal("Action signatures unverified.",
+                ComputerUseGuiReceiptPresenter.BuildVerifiedDispatchReview(result.Dispatches, italian: false));
+        }
+    }
+
+    [Fact]
+    public async Task A_summary_with_no_corresponding_action_set_cannot_display_ordinals()
+    {
+        const string json = """
+            {"guiRunReceipt":{"schemaVersion":1,"actionsAttempted":1,"actionsDelivered":1,
+             "stepsTaken":1,"actionDeliveryOrdinalMask":1},"guiActionAttestations":[]}
+            """;
+        var task = TaskFixture(json);
+        var review = Assert.IsType<CommandCenterDispatchReview>(CommandCenterDispatchReview.Capture(task, true, true));
+        var result = await review.CheckAsync(_ => Task.FromResult<AgentTaskDto?>(TaskFixture(json)),
+            (_, _, _) => Task.FromResult<ComputerUseRunAttestation.VerifiedActionDispatches?>(new(1, 1)), () => true);
+        Assert.Equal(CommandCenterDispatchReviewState.Unverified, result.State);
+        Assert.Null(result.Dispatches);
+    }
+
     [Fact]
     public void Owner_control_uses_current_Core_task_reads_and_never_dispatches_actions()
     {

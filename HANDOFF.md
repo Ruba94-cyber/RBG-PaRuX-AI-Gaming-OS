@@ -1,3 +1,8 @@
+## 2026-12-15 - Reconcile verified Computer Use attempts with the exact displayed receipt
+
+- This commit confirms the exact displayed receipt counts and ordered action set against the verifier result before presenting signature status. Evidence belonging to a different or incomplete receipt cannot certify ordinals, and no UI status attests actual effects.
+- Linux: 144/144 linked receipt, presenter and ephemeral-key verifier cases, versus 141/144 on the prior code. Actual Core, native signature provider, WinUI and Windows actions remain NOT RUN.
+
 ## 2026-12-15 - Preview the exact transparent cutout on an optional light or dark backdrop
 
 - This commit offers contextual Theme, Light and Dark preview controls for the same transparent PNG, without altering, saving or rendering a replacement. Registration failure leaves existing local output visible and describes what was not confirmed.
