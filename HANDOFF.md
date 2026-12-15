@@ -1,3 +1,8 @@
+## 2026-12-15 - Verify the localized, responsive Gallery preview action
+
+- The source contract now follows the exact Preview action into the responsive helper that presents visible and accessible text, and confirms that the attached control opens its own item. Existing lifetime and cleanup assertions remain. No production behavior changed.
+- Linux: 24/24 real xUnit source-contract checks versus 23/24 with the stale assertion; separately blanking the wrapped caption or disconnecting the action each failed the new contract. Native image/video preview remains NOT RUN.
+
 ## 2026-12-15 - Adjust saturation in the existing Chat image review
 
 - The existing contextual image editor previews color saturation from 0% to 200% and saves only the exact accepted choice in a separate local copy. Grayscale overrides the slider; Reset restores 100%. Transform order and premultiplied alpha are preserved and the original attachment stays unchanged. No new top-level Chat control, inference or network activity.

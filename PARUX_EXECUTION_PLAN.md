@@ -280,6 +280,8 @@ is authorized. Revisit this scope with the owner only after Windows meets the ap
 
 ## Validation prerequisites
 
+- The Media Gallery source contract verifies localized Preview text through the responsive button helper and checks exact item activation. Native preview remains NOT RUN.
+
 - Test report validation rejects partial, malformed, empty or repeated per-result execution IDs when VSTest supplies them. A report without any such IDs remains legacy evidence with `NOT REPORTED`, not proof of distinct execution identities. This does not change Windows acceptance or report provenance requirements.
 
 - Managed Linux follow-up on exact `6ac20cd11a009a2dded1a057b9b53dd20f5425b8`: the server test project compiled without C# errors and VSTest passed 106 selected tests across the Corporate expired-grant, Playnite return, ODS visibility and release-contract classes, with no skips. This does not certify newer source, the full suite, physical control, or native acceptance. Exact `862b4dd9ab596b4f9facebf59902b8478119086e` separately compiled and passed 109 selected managed checks covering narration scope/gain, backup receipts, local source selection and release status, with no skips. A separate six-class filtered build on `4a832c83e7fd1072333a3b71a190d53b46477108` compiled and passed 127 managed Ollama, routing, Chat, image and plan checks, with no skips.
