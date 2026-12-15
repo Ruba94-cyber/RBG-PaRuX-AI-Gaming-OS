@@ -1,3 +1,5 @@
+- **Windows BIC-16/4B:** Guided assistant setup now passes the exact detached plan pins to the existing immutable tree and replan checks. Thirty-nine linked planner and exact inert entry-point cases passed. No provider, real download, runtime or native Windows executed.
+
 - **Windows BIC-13:** Ordinary English and Italian questions about story pacing, framing or tone no longer get consumed by exact numbered-scene review. 140 focused projection checks and the existing actual TEMP SQLite/linked inert discussion flow passed. Native WinUI, Core and inference remain NOT RUN.
 
 - **Windows BIC-13:** Ordinary Chat now supports an explicit question about an exact saved text-only storyboard scene via the reviewed already running local Standard path. 131 projection checks, five wire checks and actual TEMP SQLite/linked inert session scenarios passed, including cancellation, changed scope/revision, wrong Core and no fallback. No native model inference, runtime/media or Windows UI was exercised.

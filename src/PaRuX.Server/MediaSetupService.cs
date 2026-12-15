@@ -850,12 +850,34 @@ public sealed class MediaSetupService
         string setName = Path.GetFileNameWithoutExtension(LocalAiPaths.StandardAssistantFileName);
         ModelDownloadPlan plan = await _downloads.PlanModelDownloadAsync(step.RepoId!, "Q4_K_M", ct,
             setName: setName, partCount: 1);
+        IReadOnlyList<RecommendedModelPublisherFile> reviewedFiles = RequireAssistantPublisherPins(plan);
         IReadOnlyList<ModelDownloadStatus> jobs = await _downloads.StartModelDownloadPlanAsync(
             step.RepoId!, "Q4_K_M", null, ct, setName: setName, expectedRevision: plan.Revision,
-            directory: plan.Directory, partCount: 1);
+            directory: plan.Directory, partCount: 1, expectedPublisherFiles: reviewedFiles);
         // The plan start may reuse jobs admitted by another caller. This setup may stop
         // observing those jobs, but does not own their transfer lifecycle.
         await WaitForDownloadsAsync(step, jobs.Select(j => j.Id).ToList(), ct, ownsJobs: false);
+    }
+
+    internal static IReadOnlyList<RecommendedModelPublisherFile> RequireAssistantPublisherPins(ModelDownloadPlan plan)
+    {
+        if (!plan.Complete || plan.PartCount != 1 || plan.Parts.Count != 1
+            || !string.Equals(plan.Parts[0].FileName, LocalAiPaths.StandardAssistantFileName, StringComparison.Ordinal))
+            throw new InvalidDataException("The guided prompt assistant requires its exact standalone GGUF file.");
+
+        // Preserve the planner's existing matched-projector behavior, but never silently add or
+        // change it on replan. Supplying these pins also requires the immutable publisher-tree check.
+        IEnumerable<ModelDownloadPlanFile> files = plan.Projector is { } projector
+            ? plan.Parts.Append(projector) : plan.Parts;
+        var pins = new List<RecommendedModelPublisherFile>(2);
+        foreach (var file in files)
+        {
+            string? digest = ModelDiscoveryIdentity.NormalizeSha256(file.Sha256);
+            if (!ModelDiscoveryIdentity.IsSafeRepoFilePath(file.RepoFilePath) || file.SizeBytes <= 0 || digest is null)
+                throw new InvalidDataException("Every guided prompt assistant file requires an exact publisher size and SHA-256.");
+            pins.Add(new() { Path = file.RepoFilePath, SizeBytes = file.SizeBytes, Sha256 = digest });
+        }
+        return pins;
     }
 
     private sealed record PreparedGuidedCheckpoint(MediaSetupStep Step, GuidedMediaCheckpointIdentity Identity,
