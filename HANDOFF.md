@@ -1,3 +1,8 @@
+## 2026-12-15 - Audit workspace Chat settings saves without content
+
+- This commit adds the fixed Documents event for owner workspace Chat settings saves. It records an HTTP outcome rather than settings, identifiers, body text or an applied-effect receipt. Reads and unauthenticated requests are unchanged; older verified history shows only the category.
+- Linux: 13/13 direct ASP.NET middleware and local audit hash-chain/checkpoint/history cases versus 10/13 on the parent. Native Corporate UI, ACLs and end-to-end settings saves remain NOT RUN.
+
 ## 2026-12-15 - Reserve the forwarded output cap in ordinary Chat
 
 - This commit keeps retrieval and prompt fitting within the admitted context ceiling after reserving the normalized output cap, with the existing minimum default. An impossible reserve returns the existing typed context failure. MCP rounds retain their previous restriction; no provider option or window attestation was added.

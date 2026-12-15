@@ -136,6 +136,9 @@ internal static class CorporateAuditMiddleware
         // The outcome records an owner request, not the publisher fingerprint or an uninstall.
         ["DELETE /api/v2/plugins/trusted-publishers/{fingerprint}"] = "plugin.publisher_trust.revoke.request",
         ["POST /api/v1/desktop/documents/output"] = "documents.output.policy",
+        // The workspace save updates prompt/pin policy. Preserve the HTTP
+        // outcome only: do not record template, sources, names or project ID.
+        ["PUT /api/v1/projects/{projectId}/chat-settings"] = "documents.workspace_chat_settings.request",
         ["POST /api/v1/mcp/servers"] = "mcp.server.add",
         ["POST /api/v1/mcp/servers/{id}/allowed-tools"] = "mcp.tools.policy",
         ["DELETE /api/v1/mcp/servers/{id}"] = "mcp.server.delete",
