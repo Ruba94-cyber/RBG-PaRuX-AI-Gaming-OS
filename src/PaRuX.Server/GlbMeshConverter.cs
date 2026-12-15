@@ -12,12 +12,15 @@ namespace PaRuX.Server;
 
 internal readonly record struct GlbWireColorRun(int FirstTriangle, int TriangleCount, int Rgb);
 
+internal readonly record struct GlbPreviewPart(int? NodeIndex, int MeshIndex, int PrimitiveIndex, int? MaterialIndex, int TriangleCount);
+
 public sealed class GlbMeshData
 {
     public Vector3[] Positions { get; init; } = Array.Empty<Vector3>();
     public Vector3[] Normals { get; init; } = Array.Empty<Vector3>();
     public int[] TriangleIndices { get; init; } = Array.Empty<int>();
     internal GlbWireColorRun[] PreviewColorRuns { get; init; } = Array.Empty<GlbWireColorRun>();
+    internal GlbPreviewPart[] PreviewParts { get; init; } = Array.Empty<GlbPreviewPart>();
     public int VertexCount => Positions.Length;
     public int TriangleCount => TriangleIndices.Length / 3;
 }
@@ -52,7 +55,7 @@ public static class GlbMeshConverter
 
     public static GlbMeshData ParseGlb(byte[] bytes) => ParseGlb(bytes, readPreviewColors: false);
 
-    internal static GlbMeshData ParseGlb(byte[] bytes, bool readPreviewColors)
+    internal static GlbMeshData ParseGlb(byte[] bytes, bool readPreviewColors, bool inspectParts = false)
     {
         ArgumentNullException.ThrowIfNull(bytes);
         if (bytes.Length < 20)
@@ -132,11 +135,11 @@ public static class GlbMeshConverter
 
         using (doc)
         {
-            return ExtractMeshData(doc.RootElement, binChunk.Span, readPreviewColors);
+            return ExtractMeshData(doc.RootElement, binChunk.Span, readPreviewColors, inspectParts);
         }
     }
 
-    private static GlbMeshData ExtractMeshData(JsonElement root, ReadOnlySpan<byte> binChunk, bool readPreviewColors)
+    private static GlbMeshData ExtractMeshData(JsonElement root, ReadOnlySpan<byte> binChunk, bool readPreviewColors, bool inspectParts)
     {
         List<byte[]> buffers = ResolveBuffers(root, binChunk);
         if (!root.TryGetProperty("bufferViews", out JsonElement bufferViewsEl) || bufferViewsEl.ValueKind != JsonValueKind.Array)
@@ -153,13 +156,14 @@ public static class GlbMeshConverter
         var allNormals = new List<Vector3>();
         var allIndices = new List<int>();
         List<GlbWireColorRun>? coloredRuns = readPreviewColors ? new() : null;
-        JsonElement materials = readPreviewColors && root.TryGetProperty("materials", out JsonElement materialList)
+        List<GlbPreviewPart>? parts = inspectParts ? new() : null;
+        JsonElement materials = (readPreviewColors || inspectParts) && root.TryGetProperty("materials", out JsonElement materialList)
             ? materialList : default;
         bool hasAnyExplicitNormals = false;
 
-        List<(int MeshIndex, Matrix4x4 Transform)> instances = CollectMeshInstances(root, meshesEl.GetArrayLength());
+        List<(int? NodeIndex, int MeshIndex, Matrix4x4 Transform)> instances = CollectMeshInstances(root, meshesEl.GetArrayLength());
 
-        foreach ((int meshIndex, Matrix4x4 worldTransform) in instances)
+        foreach ((int? nodeIndex, int meshIndex, Matrix4x4 worldTransform) in instances)
         {
             JsonElement meshEl = meshesEl[meshIndex];
             if (!meshEl.TryGetProperty("primitives", out JsonElement primitivesEl) || primitivesEl.ValueKind != JsonValueKind.Array)
@@ -171,8 +175,9 @@ public static class GlbMeshConverter
             // discards the transform, so keep the exported geometry counterclockwise.
             bool reverseWinding = HasMirroredOrientation(worldTransform);
 
-            foreach (JsonElement prim in primitivesEl.EnumerateArray())
+            for (int primitiveIndex = 0; primitiveIndex < primitivesEl.GetArrayLength(); primitiveIndex++)
             {
+                JsonElement prim = primitivesEl[primitiveIndex];
                 int mode = prim.TryGetProperty("mode", out JsonElement modeEl) && modeEl.ValueKind == JsonValueKind.Number
                     ? modeEl.GetInt32()
                     : ModeTriangles;
@@ -234,6 +239,20 @@ public static class GlbMeshConverter
                 int startTriangle = allIndices.Count / 3;
                 AppendTriangles(rawIndices, mode, baseVertex, allIndices, reverseWinding);
                 int added = allIndices.Count / 3 - startTriangle;
+                if (parts != null && added > 0)
+                {
+                    int? materialIndex = null;
+                    if (prim.TryGetProperty("material", out var material))
+                    {
+                        if (materials.ValueKind == JsonValueKind.Array && material.ValueKind == JsonValueKind.Number && material.TryGetInt32(out int m)
+                            && (uint)m < (uint)materials.GetArrayLength() && materials[m].ValueKind == JsonValueKind.Object)
+                            materialIndex = m;
+                        else
+                            parts = null; // Malformed references cannot be described as a default material.
+                    }
+                    if (parts?.Count == 128) parts = null; // Do not present a partial inventory as exhaustive.
+                    parts?.Add(new(nodeIndex, meshIndex, primitiveIndex, materialIndex, added));
+                }
                 if (coloredRuns != null && added > 0 && !attrs.TryGetProperty("COLOR_0", out _)
                     && TryGetOpaquePreviewColor(materials, prim) is { } rgb)
                 {
@@ -257,7 +276,8 @@ public static class GlbMeshConverter
             Positions = finalPositions,
             Normals = finalNormals,
             TriangleIndices = finalIndices,
-            PreviewColorRuns = coloredRuns?.ToArray() ?? Array.Empty<GlbWireColorRun>()
+            PreviewColorRuns = coloredRuns?.ToArray() ?? Array.Empty<GlbWireColorRun>(),
+            PreviewParts = parts?.ToArray() ?? Array.Empty<GlbPreviewPart>()
         };
     }
 
@@ -337,9 +357,9 @@ public static class GlbMeshConverter
         return result;
     }
 
-    private static List<(int MeshIndex, Matrix4x4 Transform)> CollectMeshInstances(JsonElement root, int meshCount)
+    private static List<(int? NodeIndex, int MeshIndex, Matrix4x4 Transform)> CollectMeshInstances(JsonElement root, int meshCount)
     {
-        var instances = new List<(int MeshIndex, Matrix4x4 Transform)>();
+        var instances = new List<(int? NodeIndex, int MeshIndex, Matrix4x4 Transform)>();
         bool hasScenes = root.TryGetProperty("scenes", out JsonElement scenes);
         bool hasSelection = root.TryGetProperty("scene", out JsonElement selection);
         if (!hasScenes && hasSelection)
@@ -388,7 +408,7 @@ public static class GlbMeshConverter
             if (node.TryGetProperty("mesh", out JsonElement meshIdxEl) && meshIdxEl.ValueKind == JsonValueKind.Number)
             {
                 int meshIdx = meshIdxEl.GetInt32();
-                if (meshIdx >= 0 && meshIdx < meshCount) instances.Add((meshIdx, world));
+                if (meshIdx >= 0 && meshIdx < meshCount) instances.Add((nodeIndex, meshIdx, world));
             }
             if (node.TryGetProperty("children", out JsonElement childrenEl) && childrenEl.ValueKind == JsonValueKind.Array)
             {
@@ -403,7 +423,7 @@ public static class GlbMeshConverter
 
         if (!hasScenes && instances.Count == 0)
         {
-            for (int i = 0; i < meshCount; i++) instances.Add((i, Matrix4x4.Identity));
+            for (int i = 0; i < meshCount; i++) instances.Add((null, i, Matrix4x4.Identity));
         }
 
         return instances;

@@ -22,6 +22,12 @@ internal static class LocalGlbPreview
         return PrintableStlViewport.FromGlbMesh(mesh.Positions, mesh.TriangleIndices, mesh.PreviewColorRuns);
     }
 
+    internal static (PrintableStlViewport View, GlbPreviewPart[] Parts) ReadWithParts(byte[] bytes)
+    {
+        GlbMeshData mesh = ReadMesh(bytes, readPreviewColors: true, inspectParts: true);
+        return (PrintableStlViewport.FromGlbMesh(mesh.Positions, mesh.TriangleIndices, mesh.PreviewColorRuns), mesh.PreviewParts);
+    }
+
     internal static Vector3 ModelBoundsMetres(PrintableStlViewport preview)
     {
         // The shared renderer converts glTF's Y-up axes to its Z-up camera.
@@ -30,7 +36,7 @@ internal static class LocalGlbPreview
         return new(bounds.X, bounds.Z, bounds.Y);
     }
 
-    internal static GlbMeshData ReadMesh(byte[] bytes, bool readPreviewColors = false)
+    internal static GlbMeshData ReadMesh(byte[] bytes, bool readPreviewColors = false, bool inspectParts = false)
     {
         if (bytes.Length is < 32 or > MaximumBytes)
             throw Invalid();
@@ -88,7 +94,7 @@ internal static class LocalGlbPreview
             }
         }
 
-        return GlbMeshConverter.ParseGlb(bytes, readPreviewColors);
+        return GlbMeshConverter.ParseGlb(bytes, readPreviewColors, inspectParts);
 
         uint Word(int offset) => BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(offset, 4));
         static InvalidDataException Invalid() => new("The file is not a supported self-contained GLB preview.");

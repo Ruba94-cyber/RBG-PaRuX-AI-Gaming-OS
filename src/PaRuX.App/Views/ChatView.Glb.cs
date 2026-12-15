@@ -9,6 +9,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using PaRuX.Models;
+using GlbPreviewPart = PaRuX.Server.GlbPreviewPart;
 using PaRuX.Services;
 
 namespace PaRuX.Views;
@@ -102,11 +103,11 @@ public sealed partial class ChatView
         Func<bool> StillHere, Action<ContentDialog?> setShowing, CancellationToken ct)
     {
         if (!StillHere()) return;
-        (byte[] source, PrintableStlViewport original, byte[] originalDigest) = await Task.Run(() =>
+        (byte[] source, PrintableStlViewport original, GlbPreviewPart[] parts, byte[] originalDigest) = await Task.Run(() =>
         {
             byte[] bytes = ReadLocalGlb(path, ct);
-            var view = LocalGlbPreview.Read(bytes);
-            return (bytes, view, ComputeGlbDigest(bytes, ct));
+            var (view, projectedParts) = LocalGlbPreview.ReadWithParts(bytes);
+            return (bytes, view, projectedParts, ComputeGlbDigest(bytes, ct));
         }, ct);
         if (!StillHere()) return;
 
@@ -117,6 +118,32 @@ public sealed partial class ChatView
         viewportHolder.Children.Add(originalPanel);
         var content = new StackPanel { Spacing = 8 };
         content.Children.Add(viewportHolder);
+        if (parts.Length != 0)
+        {
+            var partChoice = new ComboBox { Header = T("Inspect an original part (read only)", "Esamina una parte originale (sola lettura)") };
+            AutomationProperties.SetAutomationId(partChoice, "Chat_GLB_OriginalPart");
+            for (int i = 0; i < parts.Length; i++)
+                partChoice.Items.Add(T($"Part {i + 1}", $"Parte {i + 1}"));
+            var partInfo = new TextBlock { TextWrapping = TextWrapping.Wrap };
+            partChoice.SelectionChanged += (_, _) =>
+            {
+                if (!StillHere() || (uint)partChoice.SelectedIndex >= (uint)parts.Length) return;
+                var part = parts[partChoice.SelectedIndex];
+                int uses = 0;
+                if (part.MaterialIndex is int material)
+                    foreach (var row in parts)
+                        if (row.MaterialIndex == material) uses++;
+                string node = part.NodeIndex is int n ? T($"Node index: {n}. ", $"Indice nodo: {n}. ") : "";
+                string materialInfo = part.MaterialIndex is int m
+                    ? T($"Material index: {m} ({uses} parts in the original preview).",
+                        $"Indice materiale: {m} ({uses} parti nell’anteprima dell’originale).")
+                    : T("No explicit material.", "Nessun materiale esplicito.");
+                partInfo.Text = node + T($"Mesh index: {part.MeshIndex}. Primitive index: {part.PrimitiveIndex}. Triangles: {part.TriangleCount}. ",
+                    $"Indice mesh: {part.MeshIndex}. Indice primitiva: {part.PrimitiveIndex}. Triangoli: {part.TriangleCount}. ") + materialInfo;
+            };
+            content.Children.Add(partChoice);
+            content.Children.Add(partInfo);
+        }
         bool editAvailable = source.Length <= LocalGlbOrientation.MaximumSourceBytes && session.CanSaveGlbCopy(owner);
         var dialog = new ContentDialog
         {

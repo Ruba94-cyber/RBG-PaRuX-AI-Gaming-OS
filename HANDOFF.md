@@ -1,3 +1,5 @@
+- **Windows BIC-13:** Ordinary Chat GLB preview can inspect the exact original part and declared shared material indices. Six new encoded-GLB checks and 93 linked regressions passed, with unchanged geometry/source. This is read-only inspection, not recoloring or texture rendering. Native WinUI remains NOT RUN.
+
 - **Windows Playnite:** Sign-in and ordinary automatic Console startup recheck the specific TV or Always Console opt-in before dispatch and local handoff. Eighteen offline policy/wiring checks passed; no Playnite, OS, controller or game launch occurred. Native behavior remains NOT RUN.
 
 - **Windows BIC-16:** Simple can now explicitly recheck a completed exact evaluation-only job and compare saved evidence for the same file. Seventeen additional offline cases and five linked-route checks passed, alongside 255 prior linked cases and syntax checks. No Core, inference, promotion or native app launched. Full cohort and native evidence remain open.
