@@ -1,3 +1,8 @@
+## 2026-12-15 - Keep local comic journals outside portable history transfers
+
+- This commit keeps the exact known device-local comic journal out of portable backup export and public restore. The import preflight treats a detached archive as untrusted, omitting the known journal by reconstruction and refusing ambiguous layout and unattested outbox. Exact private automatic rollback is unchanged. No deletion or private media operation is enabled.
+- Linux: 16/16 real SQLite/extracted archive cases versus 8/8 parent regressions. Independent review found no scoped blocker. Real Windows import/restore, durable deletion across history replacement, DPAPI and image publication remain NOT RUN or open.
+
 ## 2026-12-15 - Navigate Go methods by receiver in Saved Symbols
 
 - This commit enables `Decoder.Read` and `Encoder.Read` navigation to exact physical method-token lines in supported Go receiver declarations. Comments, strings and nested code are outside the projection; case ambiguity refuses a qualified alias. Old rows remain, and a Go-only declaration witness enables incremental refresh without invoking external tools.

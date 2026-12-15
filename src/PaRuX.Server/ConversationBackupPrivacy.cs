@@ -40,6 +40,44 @@ internal static class ConversationBackupPrivacy
             """)
     ];
 
+    // These are recognized schema shapes, not export selections. Retaining them
+    // in the source must neither block a portable export nor leak device-only
+    // panel attempts or tombstones into the newly created target.
+    private static readonly (string Name, string Columns)[] DeviceOnly =
+    [
+        ("local_comic_panel_journal", "chat_id,revision_id,document_json"),
+    ];
+
+    /// <summary>A portable import must not supply device-only comic state. The file is
+    /// already isolated in restore staging. Private in-process rollback does not use this path.</summary>
+    internal static void PreparePortableImport(string stagedPath, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        RefuseSidecars(stagedPath);
+        bool hasDeviceOnlyShape;
+        string immutableSource = new Uri(Path.GetFullPath(stagedPath)).AbsoluteUri + "?immutable=1";
+        try
+        {
+            using var source = Open(immutableSource, SqliteOpenMode.ReadOnly);
+            using var probe = source.CreateCommand();
+            probe.CommandText = "PRAGMA trusted_schema=OFF;";
+            probe.ExecuteNonQuery();
+            probe.CommandText = """
+                SELECT 1 FROM pragma_table_list WHERE schema='main'
+                AND name COLLATE NOCASE IN ('local_comic_panel_journal', 'local_comic_panel_deletions') LIMIT 1;
+                """;
+            hasDeviceOnlyShape = probe.ExecuteScalar() is not null;
+        }
+        catch (SqliteException ex)
+        {
+            throw new InvalidDataException("The portable conversation backup is not a readable database.", ex);
+        }
+        // Rebuild exact known journal layouts with existing privacy projection,
+        // never importing its schema or bytes. Alias, view, an unrecognized local
+        // deletion table or unfamiliar extra layouts are refused by ReviewTables.
+        if (hasDeviceOnlyShape) FilterStagedExport(stagedPath, ct);
+    }
+
     internal static void FilterStagedExport(string stagedPath, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
@@ -170,14 +208,15 @@ internal static class ConversationBackupPrivacy
             while (reader.Read())
             {
                 string name = reader.GetString(0);
-                if (reader.GetString(1) != "table" || !Tables.Any(table => table.Name == name) || !present.Add(name))
+                bool known = Tables.Any(table => table.Name == name) || DeviceOnly.Any(table => table.Name == name);
+                if (reader.GetString(1) != "table" || !known || !present.Add(name))
                     throw new InvalidDataException("The conversation export has an unsupported table layout.");
             }
         }
         if (!present.Contains("conversations"))
             throw new InvalidDataException("The conversation export has no retained-history table.");
 
-        foreach (Table table in Tables)
+        foreach (var table in Tables.Select(table => (table.Name, table.Columns)).Concat(DeviceOnly))
         {
             if (!present.Contains(table.Name)) continue;
             cmd.CommandText = $"SELECT name,hidden FROM pragma_table_xinfo('{table.Name}');";

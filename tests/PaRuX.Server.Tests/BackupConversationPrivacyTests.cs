@@ -55,9 +55,47 @@ public sealed class BackupConversationPrivacyTests : IDisposable
         Assert.Contains("CURRENT_PRIVATE_SENTINEL", Encoding.UTF8.GetString(copied));
     }
 
+    [Fact]
+    public void Device_comic_journal_is_local_only_without_blocking_portable_backup_or_restore()
+    {
+        Seed(paired: false);
+        using (var db = Connect(Source))
+        using (var command = db.CreateCommand())
+        {
+            command.CommandText = """
+                CREATE TABLE local_comic_panel_journal(chat_id TEXT NOT NULL, revision_id TEXT NOT NULL, document_json BLOB NOT NULL,
+                    PRIMARY KEY(chat_id,revision_id), FOREIGN KEY(chat_id) REFERENCES conversations(id) ON DELETE CASCADE);
+                INSERT INTO local_comic_panel_journal VALUES('explicit','COMIC_DEVICE_JOURNAL_SENTINEL',x'1234');
+                """;
+            command.ExecuteNonQuery();
+        }
+
+        BackupService.BackupSqliteFileTo(Source, Stage);
+        byte[] privateCopy = File.ReadAllBytes(Stage);
+        string privateStage = Path.Combine(_root.FullName, "private-stage.db");
+        File.WriteAllBytes(privateStage, privateCopy);
+        Assert.Equal(7, BackupService.PrepareConversationArchive(privateStage, privateRollbackSnapshot: true, default));
+        Assert.Equal(privateCopy, File.ReadAllBytes(privateStage));
+        Assert.Contains("COMIC_DEVICE_JOURNAL_SENTINEL", Encoding.UTF8.GetString(privateCopy));
+        Assert.Equal(2, BackupService.PrepareConversationArchive(Stage, privateRollbackSnapshot: false, default));
+        Assert.DoesNotContain("COMIC_DEVICE_", Encoding.UTF8.GetString(File.ReadAllBytes(Stage)));
+        File.WriteAllBytes(Stage, privateCopy); // A manually imported local copy is not trusted rollback authority.
+        ConversationBackupPrivacy.PreparePortableImport(Stage, default);
+        Assert.DoesNotContain("COMIC_DEVICE_", Encoding.UTF8.GetString(File.ReadAllBytes(Stage)));
+        using var export = Connect(Stage);
+        using var query = export.CreateCommand();
+        query.CommandText = "SELECT COUNT(*) FROM sqlite_schema WHERE name IN ('local_comic_panel_journal','local_comic_panel_deletions');";
+        Assert.Equal(0L, query.ExecuteScalar());
+        query.CommandText = "SELECT group_concat(id) FROM (SELECT id FROM conversations ORDER BY id);";
+        Assert.Equal("explicit,legacy", query.ExecuteScalar());
+    }
+
     [Theory]
     [InlineData("CREATE TABLE unexpected(content TEXT);")]
     [InlineData("ALTER TABLE conversations RENAME COLUMN document_json TO unknown_shape;")]
+    [InlineData("CREATE TABLE local_comic_panel_deletions(chat TEXT, pending INTEGER, unexpected TEXT);")]
+    [InlineData("CREATE TABLE Local_comic_panel_deletions(chat TEXT, pending INTEGER);")]
+    [InlineData("CREATE VIEW local_comic_panel_journal AS SELECT id AS chat_id, title AS revision_id, document_json FROM conversations;")]
     public void Unsupported_legacy_layout_refuses_before_creating_a_transferable_snapshot(string change)
     {
         Seed(paired: false);
@@ -71,6 +109,35 @@ public sealed class BackupConversationPrivacyTests : IDisposable
         BackupService.BackupSqliteFileTo(Source, Stage);
         Assert.Throws<InvalidDataException>(() => BackupService.PrepareConversationArchive(Stage, privateRollbackSnapshot: false, default));
         Assert.Equal(originals, File.ReadAllBytes(Source));
+    }
+
+    [Theory]
+    [InlineData("CREATE TABLE Local_comic_panel_journal(chat_id TEXT, revision_id TEXT, document_json BLOB);")]
+    [InlineData("CREATE VIEW local_comic_panel_journal AS SELECT id AS chat_id,title AS revision_id,document_json FROM conversations;")]
+    [InlineData("CREATE TABLE local_comic_panel_deletions(chat TEXT, pending INTEGER);")]
+    public void Incoming_unrecognized_device_comic_layout_is_rejected_without_changing_staging(string addition)
+    {
+        Seed(paired: false);
+        using (var source = Connect(Source))
+        using (var command = source.CreateCommand())
+        {
+            command.CommandText = addition;
+            command.ExecuteNonQuery();
+        }
+        BackupService.BackupSqliteFileTo(Source, Stage);
+        byte[] before = File.ReadAllBytes(Stage);
+        Assert.Throws<InvalidDataException>(() => ConversationBackupPrivacy.PreparePortableImport(Stage, default));
+        Assert.Equal(before, File.ReadAllBytes(Stage));
+    }
+
+    [Fact]
+    public void Standard_portable_history_thats_already_clean_does_not_get_rewritten_on_import()
+    {
+        Seed(paired: true);
+        BackupService.BackupSqliteFileTo(Source, Stage);
+        byte[] before = File.ReadAllBytes(Stage);
+        ConversationBackupPrivacy.PreparePortableImport(Stage, default);
+        Assert.Equal(before, File.ReadAllBytes(Stage));
     }
 
     [Fact]

@@ -688,6 +688,8 @@ public sealed class BackupService
             {
                 conversationsPath = Path.Combine(workDir, "conversations.db");
                 ExtractEntryOrThrow(archive, "conversations.db", conversationsPath);
+                if (takeSnapshot) // Untrusted portable import, not our automatic local rollback.
+                    ConversationBackupPrivacy.PreparePortableImport(conversationsPath, ct);
                 ValidateSqliteFileOrThrow(conversationsPath, "conversations.db");
             }
             if (manifest.Contents.MemoryIncluded)
