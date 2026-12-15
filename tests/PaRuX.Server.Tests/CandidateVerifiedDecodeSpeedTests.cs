@@ -130,6 +130,53 @@ public sealed class CandidateVerifiedDecodeSpeedTests : IDisposable
         Assert.Equal(ModelPath, _runtime.ResolvedPath);
     }
 
+    [Fact]
+    public async Task A_metadata_only_discovery_refresh_reuses_the_exact_local_measurement()
+    {
+        _candidate.FirstSeenUtc = Now.AddHours(-2);
+        _candidate.LastSeenUtc = Now.AddHours(-1);
+        SaveCandidate();
+        AddEvidence(Now.AddMinutes(-2));
+        var before = Assert.IsType<CandidateDecodeSpeedObservation>(await Read());
+
+        _candidate.LastSeenUtc = Now.AddMinutes(-1);
+        SaveCandidate();
+        var after = Assert.IsType<CandidateDecodeSpeedObservation>(await Read());
+
+        Assert.Equal(before, after);
+        Assert.Equal(ModelPath, _runtime.ResolvedPath);
+    }
+
+    [Fact]
+    public async Task Equal_time_failed_attempt_evicted_at_capacity_does_not_uncover_a_measured_pass()
+    {
+        DateTime boundary = Now.AddMinutes(-2);
+        AddEvidence(boundary, failed: true);
+        CandidateEvidenceLedger ledger = _ledger.Load();
+        CandidateEvidenceIdentity identity = ledger.Performance.Single().Identity;
+        for (int i = 1; i < CandidateEvidenceStore.MaximumRecordsPerKind; i++)
+        {
+            CandidatePerformanceEvidence otherEnvironment = CandidateEvidenceServiceTests.Performance(identity);
+            otherEnvironment.RecordedUtc = boundary.AddMilliseconds(i);
+            otherEnvironment.Environment = Plan(ModelPath).Environment;
+            otherEnvironment.Environment.HardwareFingerprint = "hw2-sha256:" + new string('d', 64);
+            ledger.Performance.Add(otherEnvironment);
+        }
+        var web = new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web);
+        File.WriteAllText(Path.Combine(_root, CandidateEvidenceStore.FileName),
+            System.Text.Json.JsonSerializer.Serialize(ledger, web));
+
+        AddEvidence(boundary); // The writer prepends and retains only the first 128 sorted rows.
+        CandidateEvidenceLedger retained = _ledger.Load();
+        Assert.Equal(CandidateEvidenceStore.MaximumRecordsPerKind, retained.Performance.Count);
+        Assert.Single(retained.Performance.Where(row => row.RecordedUtc == boundary));
+        Assert.Null(await Read());
+
+        AddEvidence(Now.AddMinutes(-1));
+        var result = Assert.IsType<CandidateDecodeSpeedObservation>(await Read());
+        Assert.Equal(Now.AddMinutes(-1), result.RecordedUtc);
+    }
+
     [Theory]
     [InlineData("missing_provider_digest")]
     [InlineData("different_provider_digest")]

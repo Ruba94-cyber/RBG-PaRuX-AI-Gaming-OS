@@ -200,7 +200,7 @@ internal sealed partial class CandidateEvidenceService
                     // A saved speed is only advisory for the launch configuration observed
                     // in this request, not for a newer local execution-profile revision.
                     return routingRevision == _readRoutingRevision()
-                        ? ProjectVerifiedDecodeSpeed(exactScope, lease.Identity, observed)
+                        ? ProjectVerifiedDecodeSpeed(exactScope, lease.Identity, observed, ledger)
                         : null;
                 });
             }
@@ -220,12 +220,19 @@ internal sealed partial class CandidateEvidenceService
     // Already scoped to the exact admitted publisher bytes and planned launch environment.
     // Select first, then classify: a newer cap-hit must never uncover an older successful speed.
     internal static CandidateDecodeSpeedObservation? ProjectVerifiedDecodeSpeed(
-        IReadOnlyCollection<CandidatePerformanceEvidence> exactScope, CandidateEvidenceIdentity identity, DateTime observed)
+        IReadOnlyCollection<CandidatePerformanceEvidence> exactScope, CandidateEvidenceIdentity identity, DateTime observed,
+        CandidateEvidenceLedger? retainedLedger = null)
     {
         CandidatePerformanceEvidence? latest = LatestUnique(exactScope, item => item.RecordedUtc);
         if (latest is null || !PerformanceComplete(latest) || observed.Kind != DateTimeKind.Utc
             || latest.RecordedUtc.Kind != DateTimeKind.Utc || latest.RecordedUtc <= DateTime.UnixEpoch || latest.RecordedUtc > observed
             || latest.Samples.Any(sample => sample.FinishReason is not ("stop" or "length"))) return null;
+
+        // Count retention keeps the newest rows, but may split a timestamp tie.
+        // An exact row at the retained boundary could have a discarded peer at
+        // the same timestamp. A strictly newer row is not affected by that cut.
+        if (retainedLedger is not null && retainedLedger.Performance.Count >= CandidateEvidenceStore.MaximumRecordsPerKind
+            && latest.RecordedUtc <= retainedLedger.Performance.Min(item => item.RecordedUtc)) return null;
 
         CandidateMeasuredMetric? decode = latest.Metrics.SingleOrDefault(item =>
             item.Name == CandidatePerformanceMetric.DecodeTokensPerSecondId

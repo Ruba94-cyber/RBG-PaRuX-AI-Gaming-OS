@@ -31,6 +31,34 @@ public sealed class CandidateDiscoverSpeedProjectionTests
             Unit = CandidatePerformanceMetric.TokensPerSecondUnit, Value = speed }]
     };
 
+    [Theory]
+    [InlineData("cut-at-measurement", "stop", false)]
+    [InlineData("cut-at-measurement", "length", false)]
+    [InlineData("cut-behind-measurement", "stop", true)]
+    [InlineData("cut-behind-measurement", "length", true)]
+    [InlineData("not-saturated", "stop", true)]
+    public void Exact_saved_speed_cannot_use_an_ambiguous_retention_boundary(
+        string history, string finish, bool expected)
+    {
+        var measuredAt = Observed.AddMinutes(-2);
+        CandidatePerformanceEvidence exact = Report(measuredAt, finish);
+        int count = CandidateEvidenceStore.MaximumRecordsPerKind - (history == "not-saturated" ? 1 : 0);
+        var ledger = new CandidateEvidenceLedger
+        {
+            Performance = Enumerable.Repeat(Report(Observed.AddMinutes(-1)), count - 1).Append(exact).ToList()
+        };
+        if (history == "cut-behind-measurement") ledger.Performance[0] = Report(measuredAt.AddTicks(-1));
+
+        CandidateDecodeSpeedObservation? shown = CandidateEvidenceService.ProjectVerifiedDecodeSpeed([exact], Exact, Observed, ledger);
+
+        Assert.Equal(expected, shown is not null);
+        if (shown is not null)
+        {
+            Assert.Equal(measuredAt, shown.RecordedUtc);
+            Assert.Equal(finish == "length" ? null : (double?)100d, shown.DecodeTokensPerSecond);
+        }
+    }
+
     private static DiscoverSpeedTarget Target() => new(Exact.CandidateKey,
         new(Exact.ManagedFileName, "fixture.gguf", Exact.SizeBytes, Observed), "fixture/model",
         new string('c', 40), "fixture.gguf", "fixture", Exact.LocalSha256);

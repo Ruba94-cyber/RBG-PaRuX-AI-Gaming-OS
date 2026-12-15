@@ -1,3 +1,5 @@
+- **Windows BIC-16:** A saturated measured ledger no longer exposes an apparently unique speed at its oldest timestamp if a tied attempt may have been evicted. 255 offline projection/linked checks and two exact service paths with temporary production JSON stores passed; actual inference, hardware timing and AUTO remain NOT RUN.
+
 - **Windows BIC-06:** Document Search preserves focus when a keyboard page change would otherwise disable the active direction. 70 offline checks and eight extracted pager scenarios passed; native WinUI, Narrator and DPI remain NOT RUN.
 
 - **Windows BIC-13:** Ordinary Chat can review a consecutive panel range from a saved same-character comic with its current admitted pin and append the ordered scenes in one checkpoint. No fixed Story control or rendering. 53 offline checks passed, including four temp SQLite reopen, conflicting-write, trigger-veto and incomplete-suffix cases. Native WinUI and media remain NOT RUN.
