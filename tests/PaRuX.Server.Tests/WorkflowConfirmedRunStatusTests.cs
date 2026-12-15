@@ -159,9 +159,10 @@ public sealed class WorkflowConfirmedRunStatusTests
         var review = await Read(session, attempt);
         Assert.NotNull(review);
 
-        var choose = typeof(WorkflowQueueSession).GetMethod("FirstStepNeedingReview", BindingFlags.Static | BindingFlags.NonPublic);
+        var choose = typeof(WorkflowQueueSession).GetMethod("ReviewIssueOrdinals", BindingFlags.Static | BindingFlags.NonPublic);
         Assert.NotNull(choose);
-        Assert.Equal(expected, (int?)choose.Invoke(null, [review]));
+        Assert.Equal(expected is int index ? new[] { index } : Array.Empty<int>(),
+            Assert.IsAssignableFrom<IReadOnlyList<int>>(choose.Invoke(null, [review])));
         Assert.Equal(middleStatus is null ? 2 : 3, reads);
         Assert.Equal(1, sends);
 
@@ -174,6 +175,30 @@ public sealed class WorkflowConfirmedRunStatusTests
             Assert.Equal(before + 1, reads);
             Assert.Equal(1, sends);
         }
+    }
+
+    [Fact]
+    public async Task Run_review_keeps_each_observed_issue_and_only_the_first_unconfirmed_step()
+    {
+        var peer = Peer();
+        var attempt = new WorkflowQueueAttempt(Guid.NewGuid().ToString("N"), "fixture input", 6);
+        var receipt = new WorkflowQueueSession.Receipt(attempt.Nonce, attempt.WorkflowId,
+            Enumerable.Range(1, 6).Select(_ => Guid.NewGuid().ToString("N")).ToList());
+        string?[] states = [AgentTaskStatus.Blocked, AgentTaskStatus.Queued, AgentTaskStatus.Cancelled,
+            AgentTaskStatus.Failed, null, null];
+        int observations = 0;
+        var session = new WorkflowQueueSession(peer, () => peer,
+            (_, _, _, _) => Task.FromResult<WorkflowQueueSession.Receipt?>(receipt),
+            (_, id, _) => Task.FromResult<WorkflowQueueSession.StepStatus?>(new(id, states[observations++]!)));
+        Assert.True(await session.SendAsync(attempt, false, default));
+        var review = await Read(session, attempt);
+        Assert.NotNull(review);
+
+        var choose = typeof(WorkflowQueueSession).GetMethod("ReviewIssueOrdinals", BindingFlags.Static | BindingFlags.NonPublic);
+        Assert.NotNull(choose);
+        Assert.Equal(new[] { 0, 2, 3, 4 },
+            Assert.IsAssignableFrom<IReadOnlyList<int>>(choose.Invoke(null, [review])));
+        Assert.Equal(5, observations);
     }
 
     [Fact]
@@ -192,16 +217,18 @@ public sealed class WorkflowConfirmedRunStatusTests
         string marker = "selectNeedsReview.Click +=";
         Assert.DoesNotContain(marker, source[..start]);
         Assert.DoesNotContain("SetReviewOrdinal", source[..start]);
-        Assert.Contains("void SetReviewOrdinal(int? index)", view);
+        Assert.Contains("void SetReviewOrdinals(IReadOnlyList<int> indices)", view);
         Assert.Contains(marker, view);
         string action = view.Split(marker)[1].Split("checkRun.Click +=")[0];
         Assert.Contains("!OwnsReview() || !confirmed || checkingStep || submitted is null", action);
         Assert.Contains("stepToCheck.SelectedIndex = index;", action);
         Assert.Contains("checkStep.Focus(FocusState.Programmatic);", action);
+        Assert.Contains("reviewIssueIndex = (reviewIssueIndex + 1) % reviewOrdinals.Count;", action);
+        Assert.Contains("reviewIssueIndex = 0;", view);
         Assert.DoesNotContain("CheckStepAsync(", action);
         Assert.DoesNotContain("SendAsync(", action);
-        Assert.Contains("SetReviewOrdinal(WorkflowQueueSession.FirstStepNeedingReview(states));", view);
-        Assert.Contains("SetReviewOrdinal(null);\n                lifetime.Cancel();", view);
+        Assert.Contains("SetReviewOrdinals(WorkflowQueueSession.ReviewIssueOrdinals(states));", view);
+        Assert.Contains("SetReviewOrdinals(Array.Empty<int>());\n                lifetime.Cancel();", view);
     }
 
     [Fact]
@@ -219,6 +246,8 @@ public sealed class WorkflowConfirmedRunStatusTests
         Assert.Contains("!OwnsReview() || !confirmed || checkingStep || session is null || submitted is null", check);
         Assert.Contains("await session.CheckRunAsync(submitted, reviewToken);\n                    if (!OwnsReview()) return;", check);
         Assert.Contains("not at one instant", check);
+        Assert.Contains("earlierUnconfirmed ? T(\"Not reached\"", check);
+        Assert.Contains("earlierUnconfirmed |= status is null;", check);
         Assert.DoesNotContain("SendAsync(", check);
         Assert.Contains("recordedStepStatus.Text = recordedRunStatus.Text = string.Empty;", view);
         Assert.Contains("reviewHidden = true;\n                RetireReview();", view);

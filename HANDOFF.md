@@ -1,3 +1,8 @@
+## 2026-12-15 - Distinguish unchecked steps and navigate all observed workflow issues
+
+- This commit separates the first unconfirmed workflow step from later steps the check did not reach. The existing shortcut cycles through exact observed issues and that first unconfirmed ordinal. It only selects the row; it does not request another read, stop, retry or submit.
+- Linux: 32/32 direct xUnit and view checks; comparable new cases passed 22/32 on the parent, and all 31 original parent regressions passed. Native WinUI, actual queues and Core transport remain NOT RUN.
+
 ## 2026-12-15 - Refuse unavailable Corporate Portable workspace paths
 
 - This commit shares ancestor-first metadata observation between Corporate Portable startup and its read-only probe. Only a confirmed missing candidate permits search or creation. Redirected, recalled/offline, blocking or unreadable paths refuse without workspace migration or silent profile fallback. This observation is not a filesystem handle lease.

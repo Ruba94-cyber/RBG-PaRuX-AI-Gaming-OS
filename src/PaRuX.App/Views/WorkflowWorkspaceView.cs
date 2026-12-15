@@ -3083,7 +3083,8 @@ namespace PaRuX.Views
             }
             string? legacyInput = null;
             bool checkingStep = false;
-            int? reviewOrdinal = null;
+            IReadOnlyList<int> reviewOrdinals = Array.Empty<int>();
+            int reviewIssueIndex = 0;
             bool reviewHidden = false;
             long stepSelectionVersion = 0;
             bool OwnsReview() => !closed && !reviewHidden && !reviewToken.IsCancellationRequested && IsLoaded
@@ -3119,7 +3120,7 @@ namespace PaRuX.Views
                     if (OwnsReview())
                     {
                         checkStep.IsEnabled = checkRun.IsEnabled = true;
-                        selectNeedsReview.IsEnabled = reviewOrdinal.HasValue;
+                        selectNeedsReview.IsEnabled = reviewOrdinals.Count > 0;
                     }
                 }
             };
@@ -3135,23 +3136,33 @@ namespace PaRuX.Views
                 AgentTaskStatus.Cancelled => T("Cancelled", "Annullato"),
                 _ => null
             };
-            void SetReviewOrdinal(int? index)
+            void RefreshIssueAction()
             {
-                reviewOrdinal = index;
-                selectNeedsReview.Content = index is { } ordinal
-                    ? T($"Select step {ordinal + 1} from this check", $"Seleziona il passaggio {ordinal + 1} da questo controllo")
+                bool hasIssue = reviewOrdinals.Count > 0;
+                selectNeedsReview.Content = hasIssue
+                    ? T($"Select step {reviewOrdinals[reviewIssueIndex] + 1} · issue {reviewIssueIndex + 1}/{reviewOrdinals.Count}",
+                        $"Seleziona il passaggio {reviewOrdinals[reviewIssueIndex] + 1} · problema {reviewIssueIndex + 1}/{reviewOrdinals.Count}")
                     : string.Empty;
-                selectNeedsReview.IsEnabled = index.HasValue;
-                selectNeedsReview.Visibility = index.HasValue ? Visibility.Visible : Visibility.Collapsed;
+                selectNeedsReview.IsEnabled = hasIssue;
+                selectNeedsReview.Visibility = hasIssue ? Visibility.Visible : Visibility.Collapsed;
+            }
+            void SetReviewOrdinals(IReadOnlyList<int> indices)
+            {
+                reviewOrdinals = indices;
+                reviewIssueIndex = 0;
+                RefreshIssueAction();
             }
             selectNeedsReview.Click += (_, _) =>
             {
-                if (!OwnsReview() || !confirmed || checkingStep || submitted is null
-                    || reviewOrdinal is not { } index || index < 0 || index >= stepToCheck.Items.Count)
+                if (!OwnsReview() || !confirmed || checkingStep || submitted is null || reviewOrdinals.Count == 0)
                     return;
-                // This only selects the exact recorded ordinal. A new status read
-                // still requires an explicit click on Check selected step.
+                int index = reviewOrdinals[reviewIssueIndex];
+                if (index < 0 || index >= stepToCheck.Items.Count) return;
+                // This only selects an ordinal from the same frozen check.
+                // Reading it again still requires an explicit Check selected step.
                 stepToCheck.SelectedIndex = index;
+                reviewIssueIndex = (reviewIssueIndex + 1) % reviewOrdinals.Count;
+                RefreshIssueAction();
                 checkStep.Focus(FocusState.Programmatic);
             };
             checkRun.Click += async (_, _) =>
@@ -3160,7 +3171,7 @@ namespace PaRuX.Views
                 checkingStep = true;
                 checkStep.IsEnabled = checkRun.IsEnabled = false;
                 recordedStepStatus.Text = string.Empty;
-                SetReviewOrdinal(null);
+                SetReviewOrdinals(Array.Empty<int>());
                 recordedRunStatus.Text = T("Checking queued steps…", "Controllo dei passaggi accodati…");
                 try
                 {
@@ -3174,17 +3185,21 @@ namespace PaRuX.Views
                     }
                     var lines = new List<string>(states.Count + 1)
                     {
-                        T("Step statuses were checked separately, not at one instant. Unconfirmed includes steps not reached.",
-                            "Gli stati sono stati controllati separatamente, non nello stesso istante. Non confermato include i passaggi non raggiunti.")
+                        T("Step statuses were checked separately, not at one instant. The check stops at the first unconfirmed step.",
+                            "Gli stati sono stati controllati separatamente, non nello stesso istante. Il controllo si ferma al primo passaggio non confermato.")
                     };
+                    bool earlierUnconfirmed = false;
                     for (int index = 0; index < states.Count; index++)
                     {
-                        string caption = StatusCaption(states[index]) ?? T("Unconfirmed", "Non confermato");
+                        string? status = StatusCaption(states[index]);
+                        string caption = earlierUnconfirmed ? T("Not reached", "Non raggiunto")
+                            : status ?? T("Unconfirmed", "Non confermato");
                         lines.Add(T($"Step {index + 1}: {caption}", $"Passaggio {index + 1}: {caption}"));
+                        earlierUnconfirmed |= status is null;
                     }
                     recordedRunStatus.Text = string.Join("\n", lines);
                     if (states.Count == stepCount)
-                        SetReviewOrdinal(WorkflowQueueSession.FirstStepNeedingReview(states));
+                        SetReviewOrdinals(WorkflowQueueSession.ReviewIssueOrdinals(states));
                 }
                 finally
                 {
@@ -3277,7 +3292,7 @@ namespace PaRuX.Views
                 closed = true;
                 retirePreview();
                 recordedStepStatus.Text = recordedRunStatus.Text = string.Empty;
-                SetReviewOrdinal(null);
+                SetReviewOrdinals(Array.Empty<int>());
                 lifetime.Cancel();
             }
             dialog.Closing += (_, _) => RetireReview();

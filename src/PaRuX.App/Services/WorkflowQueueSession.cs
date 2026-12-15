@@ -151,14 +151,18 @@ internal sealed class WorkflowQueueSession(
         finally { lock (_gate) _checkingStep = false; }
     }
 
-    // Find an ordinal from the frozen review, not from current task state. The
-    // unconfirmed entry includes the first unavailable result or an unread step.
-    internal static int? FirstStepNeedingReview(IReadOnlyList<string?> states)
+    // Include observed exceptions and the first unconfirmed position, but
+    // never treat the remaining unvisited positions as individual failures.
+    internal static IReadOnlyList<int> ReviewIssueOrdinals(IReadOnlyList<string?> states)
     {
+        var issues = new List<int>();
         for (int index = 0; index < states.Count; index++)
+        {
             if (states[index] is null or AgentTaskStatus.Blocked or AgentTaskStatus.Failed or AgentTaskStatus.Cancelled)
-                return index;
-        return null;
+                issues.Add(index);
+            if (states[index] is null) break;
+        }
+        return issues.AsReadOnly();
     }
 
     private async Task<string?> ReadVerifiedStatusAsync(string taskId, CancellationToken ct)
