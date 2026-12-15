@@ -86,7 +86,14 @@ public sealed partial class ChatView
             background.Items.Add(T("Transparent", "Trasparente"));
             background.Items.Add(T("Solid white", "Bianco coprente"));
             background.Items.Add(T("Solid black", "Nero coprente"));
+            background.Items.Add(T("Custom solid color", "Colore coprente personalizzato"));
             background.SelectedIndex = 0;
+            var customColor = new TextBox
+            {
+                Header = T("Opaque color (#RRGGBB)", "Colore coprente (#RRGGBB)"),
+                PlaceholderText = "#3C5269", MaxLength = 32, Visibility = Visibility.Collapsed
+            };
+            AutomationProperties.SetAutomationId(customColor, "Chat_ImageFitCanvas_CustomColor");
             var preview = new Image { Stretch = Stretch.Uniform, MaxWidth = 440, MaxHeight = 310 };
             var details = new TextBlock { TextWrapping = TextWrapping.Wrap };
             var canvasPreview = new Border
@@ -103,6 +110,7 @@ public sealed partial class ChatView
             body.Children.Add(exactSize);
             body.Children.Add(placement);
             body.Children.Add(background);
+            body.Children.Add(customColor);
             body.Children.Add(canvasPreview);
             body.Children.Add(details);
             var dialog = new ContentDialog
@@ -123,6 +131,7 @@ public sealed partial class ChatView
                     0 => ChatImageCanvasFit.Background.Transparent,
                     1 => ChatImageCanvasFit.Background.White,
                     2 => ChatImageCanvasFit.Background.Black,
+                    3 => ChatImageCanvasFit.Background.Custom,
                     _ => null
                 };
                 ChatImageCanvasFit.Placement? chosenPlacement = placement.SelectedIndex switch
@@ -135,6 +144,9 @@ public sealed partial class ChatView
                     _ => null
                 };
                 if (chosenBackground is not { } paint || chosenPlacement is not { } align) return null;
+                var color = paint == ChatImageCanvasFit.Background.Custom
+                    ? ChatImageCanvasFit.ParseCustomColor(customColor.Text) : null;
+                if (!ChatImageCanvasFit.IsValidBackground(paint, color)) return null;
                 var layout = ratio.SelectedIndex switch
                 {
                     0 => ChatImageCanvasFit.Plan(width, height, 1, 1, paint, align),
@@ -145,7 +157,7 @@ public sealed partial class ChatView
                     _ => null
                 };
                 return layout is { } plan && ((plan.Width, plan.Height) != (width, height) || hasTransparency)
-                    ? new(plan, paint) : null;
+                    ? new(plan, paint, color) : null;
             }
 
             void RefreshPreview()
@@ -161,7 +173,10 @@ public sealed partial class ChatView
                 if (!scope.IsCurrent()) return;
                 if (CurrentChoice() is not { } choice)
                 {
-                    details.Text = ratio.SelectedIndex == 4
+                    details.Text = background.SelectedIndex == 3 && ChatImageCanvasFit.ParseCustomColor(customColor.Text) is null
+                        ? T("Enter one opaque color as #RRGGBB, for example #3C5269.",
+                            "Inserisci un colore coprente nel formato #RRGGBB, per esempio #3C5269.")
+                        : ratio.SelectedIndex == 4
                         ? T("Enter whole pixel dimensions that contain the image and fit the local size limit. An unchanged transparent canvas cannot be saved.",
                             "Inserisci dimensioni intere in pixel che contengano l’immagine e rispettino il limite locale. Una tela trasparente invariata non può essere salvata.")
                         : T("This selection would not change the image, or the canvas exceeds the local size limit.",
@@ -169,9 +184,9 @@ public sealed partial class ChatView
                     return;
                 }
 
-                var (plan, paint) = choice;
+                var (plan, paint, color) = choice;
                 (byte[] Pixels, int Width, int Height) sample;
-                try { sample = ChatImageCanvasFit.Preview(sourcePixels, width, height, plan, ct, paint); }
+                try { sample = ChatImageCanvasFit.Preview(sourcePixels, width, height, plan, ct, paint, color); }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
                 if (!scope.IsCurrent() || CurrentChoice() != choice) return;
                 var bitmap = new WriteableBitmap(sample.Width, sample.Height);
@@ -184,6 +199,9 @@ public sealed partial class ChatView
                         $"{plan.Width} × {plan.Height} px. Il bianco riempie la tela e le zone trasparenti. Nessun ritaglio o ridimensionamento."),
                     ChatImageCanvasFit.Background.Black => T($"{plan.Width} × {plan.Height} px. Black fills the canvas and any transparency. No crop or resize.",
                         $"{plan.Width} × {plan.Height} px. Il nero riempie la tela e le zone trasparenti. Nessun ritaglio o ridimensionamento."),
+                    ChatImageCanvasFit.Background.Custom => T(
+                        $"{plan.Width} × {plan.Height} px. {color!.Value.Hex} fills the canvas and any transparency. No crop or resize.",
+                        $"{plan.Width} × {plan.Height} px. Il colore {color!.Value.Hex} riempie la tela e le zone trasparenti. Nessun ritaglio o ridimensionamento."),
                     _ => T($"{plan.Width} × {plan.Height} px. Adds transparent margins only. The image is not cropped or resized.",
                         $"{plan.Width} × {plan.Height} px. Aggiunge solo margini trasparenti, senza ritagliare o ridimensionare l’immagine.")
                 };
@@ -199,7 +217,12 @@ public sealed partial class ChatView
             };
             customWidth.TextChanged += (_, _) => { if (ratio.SelectedIndex == 4) RefreshPreview(); };
             customHeight.TextChanged += (_, _) => { if (ratio.SelectedIndex == 4) RefreshPreview(); };
-            background.SelectionChanged += (_, _) => RefreshPreview();
+            background.SelectionChanged += (_, _) =>
+            {
+                customColor.Visibility = background.SelectedIndex == 3 ? Visibility.Visible : Visibility.Collapsed;
+                RefreshPreview();
+            };
+            customColor.TextChanged += (_, _) => { if (background.SelectedIndex == 3) RefreshPreview(); };
             placement.SelectionChanged += (_, _) => RefreshPreview();
             dialog.PrimaryButtonClick += (_, args) =>
             {
@@ -209,9 +232,9 @@ public sealed partial class ChatView
             if (await scope.ShowAsync(dialog) != ContentDialogResult.Primary || review.Accepted is not { } chosen
                 || !StillReviewed()) return;
 
-            var (chosenLayout, chosenBackground) = chosen;
+            var (chosenLayout, chosenBackground, chosenColor) = chosen;
             byte[] outputPixels = await Task.Run(() => ChatImageCanvasFit.CopyBgra(sourcePixels, width, height,
-                chosenLayout, ct, chosenBackground), ct);
+                chosenLayout, ct, chosenBackground, chosenColor), ct);
             if (!StillReviewed()) return;
             using var output = new MemoryStream();
             using (var target = output.AsRandomAccessStream())
@@ -234,7 +257,7 @@ public sealed partial class ChatView
                     throw new InvalidDataException("The saved pixels did not match the reviewed canvas.");
             }
             if (StillReviewed() && !await session.SavePaddedImageCopyAsync(owner, source, selectedPath,
-                output.ToArray(), chosenLayout.Width, chosenLayout.Height, ct, chosenBackground) && StillReviewed())
+                output.ToArray(), chosenLayout.Width, chosenLayout.Height, ct, chosenBackground, chosenColor) && StillReviewed())
                 ShowTransientStatus(T("The canvas copy was not added to this chat.", "La copia con margini non è stata aggiunta alla chat."));
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }

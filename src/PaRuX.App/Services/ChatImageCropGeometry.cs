@@ -235,12 +235,28 @@ internal static class ChatImageCanvasFit
 {
     internal const int MaximumPixels = 8_500_000;
 
-    internal enum Background { Transparent, White, Black }
+    internal enum Background { Transparent, White, Black, Custom }
     internal enum Placement { Center, Top, Bottom, Left, Right }
 
     internal readonly record struct Layout(int Width, int Height, int Left, int Top);
 
-    internal readonly record struct Choice(Layout Layout, Background Background);
+    internal readonly record struct Rgb(byte Red, byte Green, byte Blue)
+    {
+        internal string Hex => $"#{Red:X2}{Green:X2}{Blue:X2}";
+    }
+
+    internal readonly record struct Choice(Layout Layout, Background Background, Rgb? Custom = null);
+
+    internal static Rgb? ParseCustomColor(string? text)
+    {
+        if (text is not { Length: 7 } || text[0] != '#' || !text[1..].All(char.IsAsciiHexDigit)) return null;
+        int rgb = int.Parse(text.AsSpan(1), System.Globalization.NumberStyles.AllowHexSpecifier,
+            System.Globalization.CultureInfo.InvariantCulture);
+        return new((byte)(rgb >> 16), (byte)((rgb >> 8) & 255), (byte)(rgb & 255));
+    }
+
+    internal static bool IsValidBackground(Background background, Rgb? custom) =>
+        IsBackground(background) && (background == Background.Custom) == custom.HasValue;
 
     internal sealed class Review
     {
@@ -256,7 +272,7 @@ internal static class ChatImageCanvasFit
 
         internal void MarkPreviewed(Choice choice)
         {
-            if (Accepted is null) _visible = choice;
+            if (Accepted is null) _visible = IsValidBackground(choice.Background, choice.Custom) ? choice : null;
         }
 
         internal bool TryConfirm(Choice? current)
@@ -316,7 +332,7 @@ internal static class ChatImageCanvasFit
     }
 
     internal static Layout? PlanAtOriginalSize(int width, int height, Background background) =>
-        (background is Background.White or Background.Black) && SupportsSize(width, height)
+        IsBackground(background) && background != Background.Transparent && SupportsSize(width, height)
             ? new(width, height, 0, 0) : null;
 
     internal static bool HasTransparency(byte[] source, int width, int height, CancellationToken ct)
@@ -334,9 +350,9 @@ internal static class ChatImageCanvasFit
     }
 
     internal static byte[] CopyBgra(byte[] source, int width, int height, Layout layout, CancellationToken ct,
-        Background background = Background.Transparent)
+        Background background = Background.Transparent, Rgb? custom = null)
     {
-        Validate(source, width, height, layout, background, ct);
+        Validate(source, width, height, layout, background, custom, ct);
         var pixels = new byte[layout.Width * layout.Height * 4];
         if (background == Background.Transparent)
         {
@@ -349,7 +365,7 @@ internal static class ChatImageCanvasFit
         }
         else
         {
-            byte solid = background == Background.White ? (byte)255 : (byte)0;
+            Rgb solid = SolidColor(background, custom);
             for (int y = 0; y < layout.Height; y++)
             {
                 ct.ThrowIfCancellationRequested();
@@ -364,14 +380,14 @@ internal static class ChatImageCanvasFit
 
     /// <summary>Small display-only sample, with straight source alpha converted to premultiplied BGRA.</summary>
     internal static (byte[] Pixels, int Width, int Height) Preview(byte[] source, int width, int height,
-        Layout layout, CancellationToken ct, Background background = Background.Transparent)
+        Layout layout, CancellationToken ct, Background background = Background.Transparent, Rgb? custom = null)
     {
-        Validate(source, width, height, layout, background, ct);
+        Validate(source, width, height, layout, background, custom, ct);
         double scale = Math.Min(1, Math.Min(440d / layout.Width, 310d / layout.Height));
         int columns = Math.Max(1, (int)Math.Round(layout.Width * scale));
         int rows = Math.Max(1, (int)Math.Round(layout.Height * scale));
         var pixels = new byte[columns * rows * 4];
-        byte solid = background == Background.White ? (byte)255 : (byte)0;
+        Rgb solid = SolidColor(background, custom);
         for (int y = 0; y < rows; y++)
         {
             ct.ThrowIfCancellationRequested();
@@ -385,7 +401,7 @@ internal static class ChatImageCanvasFit
     }
 
     private static void PaintSample(byte[] source, int width, int height, int x, int y,
-        byte[] destination, int to, Background background, byte solid)
+        byte[] destination, int to, Background background, Rgb solid)
     {
         bool inSource = (uint)x < width && (uint)y < height;
         bool opaque = background != Background.Transparent;
@@ -393,7 +409,9 @@ internal static class ChatImageCanvasFit
         {
             if (opaque)
             {
-                destination[to] = destination[to + 1] = destination[to + 2] = solid;
+                destination[to] = solid.Blue;
+                destination[to + 1] = solid.Green;
+                destination[to + 2] = solid.Red;
                 destination[to + 3] = 255;
             }
             return;
@@ -401,16 +419,23 @@ internal static class ChatImageCanvasFit
 
         int from = (y * width + x) * 4;
         int alpha = source[from + 3];
-        int backgroundContribution = opaque ? solid * (255 - alpha) : 0;
-        // The source is straight sRGB BGRA. Use the same integer blend for the
-        // opaque preview and encoded pixels; transparent previews premultiply only for display.
-        for (int i = 0; i < 3; i++)
-            destination[to + i] = (byte)((source[from + i] * alpha + backgroundContribution + 127) / 255);
+        int backdrop = opaque ? 255 - alpha : 0;
+        // Straight-alpha source. The same integer sRGB blend powers preview and saved opaque pixels.
+        destination[to] = (byte)((source[from] * alpha + solid.Blue * backdrop + 127) / 255);
+        destination[to + 1] = (byte)((source[from + 1] * alpha + solid.Green * backdrop + 127) / 255);
+        destination[to + 2] = (byte)((source[from + 2] * alpha + solid.Red * backdrop + 127) / 255);
         destination[to + 3] = opaque ? (byte)255 : (byte)alpha;
     }
 
     private static bool IsBackground(Background background) =>
-        background is Background.Transparent or Background.White or Background.Black;
+        background is Background.Transparent or Background.White or Background.Black or Background.Custom;
+
+    private static Rgb SolidColor(Background background, Rgb? custom) => background switch
+    {
+        Background.White => new(255, 255, 255),
+        Background.Custom => custom!.Value,
+        _ => default
+    };
 
     private static void ValidateSource(byte[] source, int width, int height, CancellationToken ct)
     {
@@ -420,10 +445,10 @@ internal static class ChatImageCanvasFit
     }
 
     private static void Validate(byte[] source, int width, int height, Layout layout, Background background,
-        CancellationToken ct)
+        Rgb? custom, CancellationToken ct)
     {
         ValidateSource(source, width, height, ct);
-        if (!IsBackground(background) || !Enum.GetValues<Placement>().Any(placement =>
+        if (!IsValidBackground(background, custom) || !Enum.GetValues<Placement>().Any(placement =>
             PlanExact(width, height, layout.Width, layout.Height, background, placement) == layout))
             throw new InvalidDataException("The reviewed image does not fit the bounded canvas.");
     }

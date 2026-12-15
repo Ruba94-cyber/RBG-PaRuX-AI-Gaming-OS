@@ -27,16 +27,17 @@ public sealed partial class ChatSession
 
     internal Task<bool> SavePaddedImageCopyAsync(Conversation owner, ChatAttachment source, string selectedPath,
         byte[] png, int width, int height, CancellationToken ct,
-        ChatImageCanvasFit.Background background = ChatImageCanvasFit.Background.Transparent)
+        ChatImageCanvasFit.Background background = ChatImageCanvasFit.Background.Transparent, ChatImageCanvasFit.Rgb? custom = null)
     {
-        if (background is not (ChatImageCanvasFit.Background.Transparent or ChatImageCanvasFit.Background.White
-            or ChatImageCanvasFit.Background.Black)) return Task.FromResult(false);
+        if (!ChatImageCanvasFit.IsValidBackground(background, custom)) return Task.FromResult(false);
         var (prefix, receipt) = background switch
         {
             ChatImageCanvasFit.Background.White => ("canvas-white-",
                 T("Image copy with an opaque white background", "Copia con sfondo bianco coprente")),
             ChatImageCanvasFit.Background.Black => ("canvas-black-",
                 T("Image copy with an opaque black background", "Copia con sfondo nero coprente")),
+            ChatImageCanvasFit.Background.Custom => ("canvas-color-",
+                T($"Image copy with opaque background {custom!.Value.Hex}", $"Copia con sfondo coprente {custom!.Value.Hex}")),
             _ => ("canvas-", T("Padded image copy", "Copia con margini"))
         };
         return SaveChatImageCopyAsync(owner, source, selectedPath, png, prefix,

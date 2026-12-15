@@ -1,3 +1,8 @@
+## 2026-12-15 - Choose an exact custom canvas color for a reviewed Chat image copy
+
+- This commit lets ordinary Chat set an opaque `#RRGGBB` background for padding or flattening transparency at the original dimensions. The pixel verification and exact preview must match before a separate PNG is saved; malformed input refuses and the original remains unchanged.
+- Linux: 50/50 direct compiled pixel and source checks versus 37/37 exact-parent regressions. WinUI, WIC and real save remain NOT RUN.
+
 ## 2026-12-15 - Reject case-ambiguous publisher GGUF paths in discovery
 
 - This commit refuses a repository detail with case-aliased runnable checkpoint paths before publishing offers. Explicit targeted lookup fails if ambiguous and a broad refresh can retain independently healthy repositories. No transfer or promotion authority changes.

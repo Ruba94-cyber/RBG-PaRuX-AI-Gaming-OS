@@ -95,6 +95,65 @@ public sealed class ChatImageSolidCanvasTests
         Assert.False(review.CanUse(choice));
     }
 
+    [Theory]
+    [InlineData("#3c5269", "#3C5269")]
+    [InlineData("#Ff0800", "#FF0800")]
+    [InlineData("#000000", "#000000")]
+    [InlineData("#ffffff", "#FFFFFF")]
+    [InlineData(null, null)]
+    [InlineData("123456", null)]
+    [InlineData("#12345", null)]
+    [InlineData("#123456FF", null)]
+    [InlineData("#１２3456", null)]
+    [InlineData("#A0123G", null)]
+    [InlineData(" #123456", null)]
+    public void Exact_opaque_swatches_require_ascii_rgb_hex_and_never_admit_alpha(string? input, string? expected) =>
+        Assert.Equal(expected, Canvas.ParseCustomColor(input)?.Hex);
+
+    [Fact]
+    public void Custom_background_applies_to_padding_and_partial_alpha_per_channel_without_changing_original()
+    {
+        byte[] source = [90, 120, 240, 128, 200, 50, 90, 0, 11, 22, 33, 255];
+        byte[] before = source.ToArray();
+        Canvas.Rgb color = Canvas.ParseCustomColor("#3C5269")!.Value;
+        var layout = Canvas.Plan(3, 1, 1, 1, Canvas.Background.Custom)!.Value;
+        byte[] output = Canvas.CopyBgra(source, 3, 1, layout, default, Canvas.Background.Custom, color);
+        var preview = Canvas.Preview(source, 3, 1, layout, default, Canvas.Background.Custom, color);
+        Assert.Equal(output, preview.Pixels);
+        byte[] pad = [105, 82, 60, 255];
+        Assert.Equal(pad.Concat(pad).Concat(pad), output.Take(12));
+        Assert.Equal(new byte[] { 97, 101, 150, 255 }, output[12..16]);
+        Assert.Equal(pad, output[16..20]);
+        Assert.Equal(new byte[] { 11, 22, 33, 255 }, output[20..24]);
+        Assert.Equal(pad.Concat(pad).Concat(pad), output.Skip(24));
+        Assert.Equal(before, source);
+        var originalSize = Canvas.PlanAtOriginalSize(3, 1, Canvas.Background.Custom)!.Value;
+        Assert.Equal(new Canvas.Layout(3, 1, 0, 0), originalSize);
+        Assert.Equal(output[12..24], Canvas.CopyBgra(source, 3, 1, originalSize, default, Canvas.Background.Custom, color));
+    }
+
+    [Fact]
+    public void Custom_color_is_bound_to_the_exact_preview_and_required_only_for_its_mode()
+    {
+        var layout = Canvas.PlanAtOriginalSize(1, 1, Canvas.Background.Custom)!.Value;
+        byte[] source = [9, 15, 20, 100];
+        var first = new Canvas.Choice(layout, Canvas.Background.Custom, Canvas.ParseCustomColor("#AA3399"));
+        var next = first with { Custom = Canvas.ParseCustomColor("#AA4499") };
+        var review = new Canvas.Review();
+        review.MarkPreviewed(first);
+        review.MarkPreviewed(first with { Custom = null });
+        Assert.False(review.TryConfirm(first));
+        review.MarkPreviewed(first);
+        Assert.False(review.TryConfirm(next));
+        Assert.True(review.TryConfirm(first));
+        Assert.True(review.CanUse(first));
+        Assert.False(review.CanUse(next));
+        Assert.True(review.RetirePreview());
+        Assert.False(review.CanUse(first));
+        Assert.Throws<InvalidDataException>(() => Canvas.CopyBgra(source, 1, 1, layout, default, Canvas.Background.Custom));
+        Assert.Throws<InvalidDataException>(() => Canvas.Preview(source, 1, 1, layout, default, Canvas.Background.White, first.Custom));
+    }
+
     [Fact]
     public void Existing_viewer_requires_exact_review_and_pixel_readback_before_the_separate_copy()
     {
@@ -117,7 +176,12 @@ public sealed class ChatImageSolidCanvasTests
         int compare = view.IndexOf("savedPixels.AsSpan().SequenceEqual(outputPixels)", StringComparison.Ordinal);
         int save = view.IndexOf("StillReviewed() && !await session.SavePaddedImageCopyAsync(owner, source, selectedPath", StringComparison.Ordinal);
         Assert.True(confirm >= 0 && compare > confirm && save > compare);
-        Assert.Contains("ct, chosenBackground", view);
+        Assert.Contains("ct, chosenBackground, chosenColor", view);
+        Assert.Contains("customColor.TextChanged += (_, _) => { if (background.SelectedIndex == 3) RefreshPreview(); };", view);
+        Assert.Contains("ChatImageCanvasFit.ParseCustomColor(customColor.Text)", view);
+        Assert.Contains("new(plan, paint, color)", view);
+        Assert.Contains("canvas-color-", persistence);
+        Assert.Contains("ChatImageCanvasFit.IsValidBackground(background, custom)", persistence);
         Assert.Contains("canvas-white-", persistence);
         Assert.Contains("canvas-black-", persistence);
         Assert.Contains("PublishMediaCopy(owner, copy, notice, StillOwned)", persistence);
