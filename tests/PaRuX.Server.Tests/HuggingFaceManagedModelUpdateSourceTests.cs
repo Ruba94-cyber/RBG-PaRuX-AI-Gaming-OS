@@ -53,6 +53,89 @@ public sealed class HuggingFaceManagedModelUpdateSourceTests : IDisposable
         Assert.Equal(sha, record.LocalSha256);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Same_size_same_timestamp_replacement_is_rehashed_without_inheriting_old_revision(bool publisherMatchesReplacement)
+    {
+        byte[] oldBytes = Encoding.UTF8.GetBytes("installed-old");
+        byte[] replacement = Encoding.UTF8.GetBytes("installed-new");
+        ManagedModelInfo model = WriteModel("model.gguf", oldBytes);
+        DateTime stamp = File.GetLastWriteTimeUtc(model.FilePath);
+        var revisions = new ManagedModelRevisionStore(Path.Combine(_root, "revisions.json"));
+        using var priorHttp = Client(Json(RevisionA, model.FileName, Sha(oldBytes), oldBytes.Length));
+        var prior = new HuggingFaceManagedModelUpdateSource(model, revisions, priorHttp, _internet);
+        Assert.False((await prior.CheckAsync(CancellationToken.None)).UpdateAvailable);
+        File.WriteAllBytes(model.FilePath, replacement);
+        File.SetLastWriteTimeUtc(model.FilePath, stamp);
+        Assert.Equal(stamp, File.GetLastWriteTimeUtc(model.FilePath));
+        Assert.Equal(oldBytes.Length, new FileInfo(model.FilePath).Length);
+
+        byte[] publisher = publisherMatchesReplacement ? replacement : oldBytes;
+        using var http = Client(Json(RevisionB, model.FileName, Sha(publisher), publisher.Length));
+        var source = new HuggingFaceManagedModelUpdateSource(model, revisions, http, _internet);
+
+        var result = await source.CheckAsync(CancellationToken.None);
+        Assert.Equal(!publisherMatchesReplacement, result.UpdateAvailable);
+        var checkedBytes = Assert.IsType<ManagedModelRevisionRecord>(revisions.Find(model.FileName, model.RepoId!));
+        Assert.Equal(Sha(replacement), checkedBytes.LocalSha256);
+        Assert.Equal(publisherMatchesReplacement ? RevisionB : null, checkedBytes.RepoRevision);
+        Assert.Equal(publisherMatchesReplacement ? RevisionB : "artifact:" + Sha(replacement)[..12], result.InstalledVersion);
+    }
+
+    [Fact]
+    public async Task Changed_bytes_under_a_verified_download_pin_do_not_replace_the_saved_revision()
+    {
+        byte[] pinned = Encoding.UTF8.GetBytes("installed-old");
+        byte[] replacement = Encoding.UTF8.GetBytes("installed-new");
+        ManagedModelInfo model = WriteModel("model.gguf", pinned);
+        model.LastWriteTimeUtc = File.GetLastWriteTimeUtc(model.FilePath);
+        model.Provenance = new()
+        {
+            RepoId = model.RepoId!, RepoFilePath = model.FileName, IntegrityStatus = "verified",
+            ExpectedSha256 = Sha(pinned), ComputedSha256 = Sha(pinned)
+        };
+        string revisionPath = Path.Combine(_root, "revisions.json");
+        var revisions = new ManagedModelRevisionStore(revisionPath);
+        using var priorHttp = Client(Json(RevisionA, model.FileName, Sha(pinned), pinned.Length));
+        var prior = new HuggingFaceManagedModelUpdateSource(model, revisions, priorHttp, _internet);
+        Assert.False((await prior.CheckAsync(CancellationToken.None)).UpdateAvailable);
+        byte[] before = File.ReadAllBytes(revisionPath);
+        File.WriteAllBytes(model.FilePath, replacement);
+        File.SetLastWriteTimeUtc(model.FilePath, model.LastWriteTimeUtc);
+
+        using var http = Client(Json(RevisionB, model.FileName, Sha(replacement), replacement.Length));
+        var source = new HuggingFaceManagedModelUpdateSource(model, revisions, http, _internet);
+
+        var error = await Assert.ThrowsAsync<InvalidDataException>(() => source.CheckAsync(CancellationToken.None));
+        Assert.Contains("saved publisher digest", error.Message);
+        Assert.Equal(before, File.ReadAllBytes(revisionPath));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Only_a_same_size_same_digest_receipt_retains_the_previous_revision(bool sameSize)
+    {
+        byte[] bytes = Encoding.UTF8.GetBytes("installed");
+        ManagedModelInfo model = WriteModel("model.gguf", bytes);
+        string digest = Sha(bytes);
+        var revisions = new ManagedModelRevisionStore(Path.Combine(_root, "revisions.json"));
+        revisions.Save(new ManagedModelRevisionRecord
+        {
+            FileName = model.FileName, RepoId = model.RepoId!, RepoRevision = RevisionA,
+            LocalSha256 = digest, SizeBytes = sameSize ? bytes.Length : bytes.Length + 1,
+            LastWriteTimeUtc = File.GetLastWriteTimeUtc(model.FilePath)
+        });
+        using var http = Client(Json(RevisionB, model.FileName, Sha(Encoding.UTF8.GetBytes("updated"))));
+        var source = new HuggingFaceManagedModelUpdateSource(model, revisions, http, _internet);
+
+        var result = await source.CheckAsync(CancellationToken.None);
+        Assert.True(result.UpdateAvailable);
+        Assert.Equal(sameSize ? RevisionA : "artifact:" + digest[..12], result.InstalledVersion);
+        Assert.Equal(sameSize ? RevisionA : null, revisions.Find(model.FileName, model.RepoId!)!.RepoRevision);
+    }
+
     [Fact]
     public async Task Different_lfs_sha_creates_real_model_update_notification_evidence()
     {

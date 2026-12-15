@@ -107,35 +107,73 @@ public sealed class HuggingFaceManagedModelUpdateSource : IManagedAiUpdateSource
         if (string.IsNullOrWhiteSpace(upstreamDigest))
             return NoUpdate("Hugging Face did not expose an LFS SHA-256 for this variant; update status remains unverified.");
 
-        FileInfo file = new(_model.FilePath);
-        ManagedModelRevisionRecord? cached = _revisions.Find(_model.FileName, _model.RepoId!);
-        string localSha;
-        if (_revisions.CanReuseLocalHash(cached, file))
-        {
-            localSha = cached!.LocalSha256;
-        }
-        else
-        {
-            await using FileStream input = File.OpenRead(file.FullName);
-            localSha = Convert.ToHexString(
-                await SHA256.HashDataAsync(input, cancellationToken).ConfigureAwait(false)).ToLowerInvariant();
-        }
+        // Only this explicit update check rehashes the managed local file. A
+        // saved size/timestamp is not evidence that the cached digest still applies.
+        string localPath = Path.GetFullPath(_model.FilePath);
+        const string changed = "The installed model changed or is unavailable; update status remains unverified.";
+        cancellationToken.ThrowIfCancellationRequested();
+        ManagedModelUpdateInstallJobService.RequireOrdinaryLocalModelPath(localPath);
+        var selected = new FileInfo(localPath);
+        long size = selected.Length;
+        DateTime writeUtc = selected.LastWriteTimeUtc;
+        DateTime createdUtc = selected.CreationTimeUtc;
+        if (size <= 0 || size != _model.SizeBytes || Path.GetFileName(localPath) != _model.FileName
+            || (_model.LastWriteTimeUtc != default && writeUtc != _model.LastWriteTimeUtc))
+            throw new InvalidDataException(changed);
+        await using var input = new FileStream(localPath, FileMode.Open, FileAccess.Read, FileShare.Read,
+            128 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        RequireCurrentLocalObservation();
+        string localSha = Convert.ToHexString(
+            await SHA256.HashDataAsync(input, cancellationToken).ConfigureAwait(false)).ToLowerInvariant();
+        RequireCurrentLocalObservation();
+        if (_model.Provenance is { IntegrityStatus: "verified" } pin
+            && (ModelDiscoveryIdentity.NormalizeSha256(pin.ExpectedSha256) != localSha
+                || ModelDiscoveryIdentity.NormalizeSha256(pin.ComputedSha256) != localSha))
+            throw new InvalidDataException("The installed model no longer matches its saved publisher digest; update status remains unverified.");
 
         string upstreamSha = upstreamDigest;
         bool currentArtifact = string.Equals(localSha, upstreamSha, StringComparison.OrdinalIgnoreCase);
-        if (currentArtifact && upstreamSize is { } declared && file.Length != declared)
+        if (currentArtifact && upstreamSize is { } declared && size != declared)
             throw new InvalidDataException("The selected publisher size contradicts the local artifact with the same SHA-256; update status remains unverified.");
-        cancellationToken.ThrowIfCancellationRequested();
-        ManagedModelRevisionRecord stored = admission.Start(() => _revisions.Save(new ManagedModelRevisionRecord
+        ManagedModelRevisionRecord? cached = _revisions.Find(_model.FileName, _model.RepoId!);
+        string? knownLocalRevision = cached is { } previous && previous.SizeBytes == size
+            && string.Equals(previous.LocalSha256, localSha, StringComparison.OrdinalIgnoreCase)
+            ? ModelRevisionIdentity.Normalize(previous.RepoRevision) : null;
+        ManagedModelRevisionRecord stored = admission.Start(() =>
         {
-            FileName = _model.FileName,
-            RepoId = _model.RepoId!,
-            RepoRevision = currentArtifact ? revision : cached?.RepoRevision,
-            LocalSha256 = localSha,
-            UpstreamArtifactSha256 = upstreamSha,
-            SizeBytes = file.Length,
-            LastWriteTimeUtc = file.LastWriteTimeUtc
-        }));
+            RequireCurrentLocalObservation();
+            return _revisions.Save(new ManagedModelRevisionRecord
+            {
+                FileName = _model.FileName,
+                RepoId = _model.RepoId!,
+                RepoRevision = currentArtifact ? revision : knownLocalRevision,
+                LocalSha256 = localSha,
+                UpstreamArtifactSha256 = upstreamSha,
+                SizeBytes = size,
+                LastWriteTimeUtc = writeUtc
+            });
+        });
+
+        void RequireCurrentLocalObservation()
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            ManagedModelUpdateInstallJobService.RequireOrdinaryLocalModelPath(localPath);
+            var current = new FileInfo(localPath);
+            if (current.Length != size || current.LastWriteTimeUtc != writeUtc || current.CreationTimeUtc != createdUtc
+                || input.Length != size || File.GetLastWriteTimeUtc(input.SafeFileHandle) != writeUtc
+                || File.GetCreationTimeUtc(input.SafeFileHandle) != createdUtc)
+                throw new InvalidDataException(changed);
+            // Windows read sharing denies ordinary writes/deletes under this
+            // handle. On Linux require the held descriptor to still name this file.
+            if (OperatingSystem.IsLinux())
+            {
+                string fd = "/proc/self/fd/" + input.SafeFileHandle.DangerousGetHandle().ToInt64()
+                    .ToString(System.Globalization.CultureInfo.InvariantCulture);
+                if (!string.Equals(new FileInfo(fd).LinkTarget, localPath, StringComparison.Ordinal))
+                    throw new InvalidDataException(changed);
+            }
+            cancellationToken.ThrowIfCancellationRequested();
+        }
         cancellationToken.ThrowIfCancellationRequested();
         if (!admission.IsCurrent)
             return NoUpdate("Internet permission changed; online update check deferred.");

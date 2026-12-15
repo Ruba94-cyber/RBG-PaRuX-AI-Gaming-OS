@@ -1,3 +1,5 @@
+- **Windows BIC-16:** Explicit managed update review reads the selected file under a cancellable lease and will not reuse an old verified revision for new bytes. Twenty-seven inert-provider/synthetic-file cases passed; real provider, large file performance and native Windows sharing are NOT RUN.
+
 - **Windows BIC-13:** Ordinary rectangular crops and oval/freehand region copies verify exact decoded straight-alpha PNG bytes before intake. Twenty-one inert codec and synthetic geometry cases plus five checked-in source contracts passed. No user assets, WIC, native generation, WinUI or actual saving exercised.
 
 - **Windows BIC-16:** Legacy saved model update admission refuses noncanonical immutable-object URLs or missing digest before staging. Twenty-five linked inert admission cases passed. No provider, transfer, installation or native Windows invoked.

@@ -241,7 +241,7 @@ public sealed class ManagedModelUpdateInstallJobService : IDisposable
 
         if (HasStagedDestination(destination))
         {
-            RequireOrdinaryStagedPath(destination);
+            RequireOrdinaryLocalModelPath(destination);
             await using FileStream existing = File.OpenRead(destination);
             string existingHash = Convert.ToHexString(await SHA256.HashDataAsync(existing, ct).ConfigureAwait(false)).ToLowerInvariant();
             if (string.Equals(existingHash, expected, StringComparison.Ordinal))
@@ -333,15 +333,15 @@ public sealed class ManagedModelUpdateInstallJobService : IDisposable
         catch (DirectoryNotFoundException) { return false; }
     }
 
-    private static void RequireOrdinaryStagedPath(string path)
+    internal static void RequireOrdinaryLocalModelPath(string path)
     {
-        // Apply only to existing-byte recovery. This is a bounded metadata
+        // Use before opening existing model bytes. This is a bounded metadata
         // observation, not a guarantee against concurrent pathname replacement.
         string fullPath = Path.GetFullPath(path);
         if (fullPath.StartsWith(@"\\", StringComparison.Ordinal)
             || (OperatingSystem.IsWindows() && new DriveInfo(Path.GetPathRoot(fullPath)!).DriveType
                 is DriveType.Network or DriveType.Unknown or DriveType.NoRootDirectory))
-            throw new InvalidDataException("An existing staged model must be on an ordinary local volume.");
+            throw new InvalidDataException("An existing managed model must be on an ordinary local volume.");
 
         var ancestors = new Stack<string>();
         for (string? directory = Path.GetDirectoryName(fullPath); directory is not null;
@@ -349,9 +349,9 @@ public sealed class ManagedModelUpdateInstallJobService : IDisposable
             ancestors.Push(directory);
         while (ancestors.TryPop(out string? directory))
             if (!GuidedMediaCheckpointIdentity.IsOrdinaryLocalDirectory(directory))
-                throw new InvalidDataException("An existing staged model must be in an ordinary local folder.");
+                throw new InvalidDataException("An existing managed model must be in an ordinary local folder.");
         if (!GuidedMediaCheckpointIdentity.IsOrdinaryLocalFile(fullPath))
-            throw new InvalidDataException("An existing staged model is not an ordinary local file.");
+            throw new InvalidDataException("An existing managed model is not an ordinary local file.");
     }
 
     private void SaveStagedRevision(ManagedAiUpdateRecord update, string stagedName, string expected,
