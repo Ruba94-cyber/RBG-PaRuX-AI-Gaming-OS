@@ -131,6 +131,74 @@ public sealed class StoryboardStillComparisonTests
         Assert.DoesNotContain("HistoryStore.Save", comparison);
     }
 
+    [Theory]
+    [InlineData("Compare the pinned character reference with storyboard scene 2.", 2)]
+    [InlineData("Confronta il riferimento fissato del personaggio con la scena 2 dello storyboard", 2)]
+    [InlineData("Compare the pinned character reference with storyboard scene 02", 0)]
+    [InlineData("Compare the pinned character reference with storyboard scene 2 and render", 0)]
+    [InlineData("Compare the pinned character reference with storyboard scene 2?", -1)]
+    public void The_reference_route_is_explicit_and_remains_local(string text, int scene)
+    {
+        var route = StoryboardStillComparison.Parse(text);
+        Assert.Equal(scene < 0 ? null : new StoryboardStillComparison.Selection(0, scene, true), route);
+        Assert.Equal(scene < 0 ? null : Story, Parse(text, RouteKind.ChatNormal).Action);
+    }
+
+    [Fact]
+    public void Review_uses_the_active_saved_reference_and_exact_later_scene_never_an_inactive_or_ambiguous_pin()
+    {
+        var (chat, a, b) = RecordPair();
+        var pin = chat.Messages[0];
+        var active = pin.Attachments[0];
+        var inactive = new ChatAttachment { FileName = "other.png", LocalPath = "other.png", SizeBytes = Png.Length };
+        pin.Attachments.Insert(0, inactive);
+        pin.CharacterReferenceDigests = [new string('b', 64), PinDigest];
+        pin.CharacterReferenceIndex = 2;
+        var selection = new StoryboardStillComparison.Selection(0, 2, true);
+        var result = Assert.IsType<StoryboardStillComparison.Pair>(StoryboardStillComparison.Capture(chat, selection, Limit));
+        Assert.True(result.First.IsReference);
+        Assert.False(result.Second.IsReference);
+        Assert.Equal((2, active.Id, PinDigest), (result.First.Number, result.First.Id, result.First.Sha256));
+        Assert.Equal((2, b.Id), (result.Second.Number, result.Second.Id));
+        Assert.NotEqual(a.Id, result.Second.Id);
+        Assert.Null(StoryboardStillComparison.Capture(ConversationBranching.Duplicate(chat), selection, Limit));
+        Assert.Null(StoryboardStillComparison.Capture(chat, new(0, 3, true), Limit));
+        active.FileName = "new.png";
+        Assert.NotEqual(result, StoryboardStillComparison.Capture(chat, selection, Limit));
+        chat.Messages.Add(new ChatMessage { MessageId = pin.MessageId });
+        Assert.Null(StoryboardStillComparison.Capture(chat, selection, Limit));
+    }
+
+    [Theory]
+    [InlineData("image/jpeg", ".jpeg", "FFD8FFC0000B080004000301011100FFD9", 3, 4, true)]
+    [InlineData("image/webp", ".webp", "524946461600000057454250565038580A00000000000000020000030000", 3, 4, true)]
+    [InlineData("image/jpeg", ".webp", "FFD8FFC0000B080004000301011100FFD9", 3, 4, false)]
+    [InlineData("image/webp", ".webp", "FFD8FFC0000B080004000301011100FFD9", 3, 4, false)]
+    [InlineData("image/jpeg", ".jpeg", "FFD8FFC0000B08FFFF000301011100FFD9", 3, 65535, false)]
+    public async Task Reference_review_checks_exact_local_bytes_and_format_bounds_before_decode(
+        string mime, string extension, string hex, int width, int height, bool accept)
+    {
+        var root = Directory.CreateTempSubdirectory("parux-reference-compare-");
+        try
+        {
+            string path = Path.Combine(root.FullName, Guid.NewGuid().ToString("N") + extension);
+            byte[] original = Convert.FromHexString(hex);
+            await File.WriteAllBytesAsync(path, original);
+            var source = new StoryboardStillComparison.Source(1, "", "pin", "asset", "reference",
+                path, null, original.Length, Digest(original), true, mime);
+            byte[]? bytes = await StoryboardStillComparison.ReadVerifiedAsync(source, root.FullName, root.FullName, default);
+            if (accept)
+            {
+                Assert.Equal(original, bytes);
+                Assert.Equal((width, height), StoryboardStillComparison.ReadDimensions(source, bytes!));
+            }
+            else Assert.Null(bytes);
+            Assert.Null(await StoryboardStillComparison.ReadVerifiedAsync(source with { IsReference = false }, root.FullName, root.FullName, default));
+            Assert.Equal(original, await File.ReadAllBytesAsync(path));
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
     private static (Conversation, ChatAttachment A, ChatAttachment B) RecordPair()
     {
         var chat = new Conversation();

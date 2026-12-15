@@ -1376,6 +1376,9 @@ namespace PaRuX.Services
                 if (board.Scenes.Count >= 2)
                     lines.Add(T("When two scenes have recorded stills, compare them with: Compare storyboard stills 1 and 2.",
                         "Quando due scene hanno immagini registrate, confrontale con: Confronta le immagini delle scene 1 e 2 dello storyboard."));
+                if (board.Scenes.Count > 0)
+                    lines.Add(T("When a scene has a recorded still, say: Compare the pinned character reference with storyboard scene 1.",
+                        "Quando una scena ha un’immagine registrata, scrivi: Confronta il riferimento fissato del personaggio con la scena 1 dello storyboard."));
                 if (board.Scenes.Count > 0 && HistoryStore.ReadStoryRenderResume(Conversation) is { } paused)
                 {
                     var (pin, digest) = ChatCharacterReferencePolicy.ChooseEditSource(Conversation, null, CharacterImageLimit);

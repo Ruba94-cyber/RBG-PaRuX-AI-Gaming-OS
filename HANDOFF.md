@@ -1,3 +1,8 @@
+## 2026-12-15 - Compare the active character reference with a saved scene still
+
+- This commit adds exact English and Italian ordinary Chat comparison between the active saved local character reference and one later recorded storyboard still. Stale, duplicate or missing evidence cannot substitute an image. It is read-only and does not score identity, render or export.
+- Linux: 49/49 linked synthetic file and SQLite cases plus 9/9 exact extracted inert view cases, versus 38 original regressions and 7/9 same view cases on the prior code. Actual WIC, WinUI and physical media remain NOT RUN.
+
 ## 2026-12-15 - Require a confirmed local drive before Corporate offline package lookup
 
 - This commit refuses relative paths, namespace aliases, and network or unknown drive roots before probing Corporate offline package members. Existing admissible ordinary local drives remain available. No network content is opened and no operating-system identity lease is claimed.

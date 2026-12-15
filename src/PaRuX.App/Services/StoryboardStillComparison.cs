@@ -1,19 +1,21 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using PaRuX.Models;
+using PaRuX.Contracts;
 using static PaRuX.Services.ChatCharacterReferencePolicy;
 
 namespace PaRuX.Services;
 
 internal static class StoryboardStillComparison
 {
-    internal readonly record struct Selection(int First, int Second);
+    internal readonly record struct Selection(int First, int Second, bool WithPinnedReference = false);
     internal sealed record Source(int Number, string Title, string Revision, string Id, string Name, string Path,
-        string JobId, long Size, string Sha256);
+        string? JobId, long Size, string Sha256, bool IsReference = false, string MediaType = "image/png");
     internal sealed record Pair(string ChatId, string Scope, string? Activation, string PinId, int? PinIndex,
         string PinDigest, Source First, Source Second);
 
@@ -21,12 +23,24 @@ internal static class StoryboardStillComparison
         @"\A(?:compare storyboard stills (?<first>[0-9]{1,2}) and (?<second>[0-9]{1,2})|confronta le immagini delle scene (?<first>[0-9]{1,2}) e (?<second>[0-9]{1,2}) dello storyboard)[.!]?\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+    private static readonly Regex ReferenceCommand = new(
+        @"\A(?:compare the pinned character reference with storyboard scene (?<scene>[0-9]{1,2})|confronta il riferimento fissato del personaggio con la scena (?<scene>[0-9]{1,2}) dello storyboard)[.!]?\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
     // Null means ordinary talk; a zero selection consumes a malformed explicit
     // visual command without forwarding it to a provider.
     internal static Selection? Parse(string? input)
     {
         string text = input?.Trim() ?? string.Empty;
-        if (text.EndsWith('?') || !(text.StartsWith("compare storyboard stills ", StringComparison.OrdinalIgnoreCase)
+        if (text.EndsWith('?')) return null;
+        if (text.StartsWith("compare the pinned character reference with storyboard scene ", StringComparison.OrdinalIgnoreCase)
+            || text.StartsWith("confronta il riferimento fissato del personaggio con la scena ", StringComparison.OrdinalIgnoreCase))
+        {
+            Match reference = text.Length <= 130 ? ReferenceCommand.Match(text) : Match.Empty;
+            return reference.Success && Number(reference.Groups["scene"].Value, out int scene)
+                ? new(0, scene, WithPinnedReference: true) : new(0, 0, WithPinnedReference: true);
+        }
+        if (!(text.StartsWith("compare storyboard stills ", StringComparison.OrdinalIgnoreCase)
             || (text.StartsWith("confronta le immagini delle scene ", StringComparison.OrdinalIgnoreCase)
                 && text.Contains(" dello storyboard", StringComparison.OrdinalIgnoreCase)))) return null;
         if (text.Length > 100) return default(Selection);
@@ -45,8 +59,20 @@ internal static class StoryboardStillComparison
             || ReadStoryboard(owner) is not { ScopeId: { } scope } board
             || CurrentComicPin(owner) is not { MessageId: { } pinId, CharacterReferenceDigest: { } pinDigest } pin
             || !LocalStoryboardRenderArchive.IsCanonicalId(pinId) || !IsDigest(pinDigest)
-            || Read(selection.First) is not { } first || Read(selection.Second) is not { } second) return null;
+            || (selection.WithPinnedReference && (selection.First != 0
+                || owner.Messages.Count(message => message.MessageId == pinId) != 1))
+            || (selection.WithPinnedReference ? Reference() : Read(selection.First)) is not { } first
+            || Read(selection.Second) is not { } second) return null;
         return new(owner.Id, scope, board.ReopenedById, pinId, pin.CharacterReferenceIndex, pinDigest, first, second);
+
+        Source? Reference()
+        {
+            var slot = ReadReferenceReview(owner, limit).Rows.SingleOrDefault(row => row.Active);
+            if (slot is null || SingleVideoStill([pin.Attachments[slot.Number - 1]], limit) is not { } image
+                || !LocalStoryboardRenderArchive.IsCanonicalId(image.Id)) return null;
+            return new(slot.Number, string.Empty, pinId, image.Id, image.FileName, image.LocalPath,
+                image.MediaJobId, image.SizeBytes, pinDigest, IsReference: true, MediaType: image.MediaType);
+        }
 
         Source? Read(int number)
         {
@@ -66,7 +92,7 @@ internal static class StoryboardStillComparison
         ct.ThrowIfCancellationRequested();
         string path = selected.Path;
         if (selected.Size is <= 0 or > MaximumBytes || !IsDigest(selected.Sha256)
-            || !string.Equals(Path.GetExtension(path), ".png", StringComparison.OrdinalIgnoreCase)
+            || !AllowsExtension(selected, Path.GetExtension(path))
             || !CharacterReferenceFileReview.IsOrdinaryManagedReference(new ChatAttachment { LocalPath = path },
                 attachmentsRoot, generatedImagesRoot)) return null;
         await using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read,
@@ -76,8 +102,26 @@ internal static class StoryboardStillComparison
         await file.ReadExactlyAsync(bytes, ct).ConfigureAwait(false);
         if (await file.ReadAsync(new byte[1], ct).ConfigureAwait(false) != 0 || file.Length != selected.Size
             || !CryptographicOperations.FixedTimeEquals(SHA256.HashData(bytes), Convert.FromHexString(selected.Sha256))
-            || !IsPinnedImageEditOutput(bytes, "image/png")) return null;
+            || ReadDimensions(selected, bytes) is null) return null;
         ct.ThrowIfCancellationRequested();
         return bytes;
+    }
+    private static bool AllowsExtension(Source selected, string extension) => selected.MediaType.ToLowerInvariant() switch
+    {
+        "image/png" => extension.Equals(".png", StringComparison.OrdinalIgnoreCase),
+        "image/jpeg" when selected.IsReference => extension.Equals(".jpg", StringComparison.OrdinalIgnoreCase)
+            || extension.Equals(".jpeg", StringComparison.OrdinalIgnoreCase),
+        "image/webp" when selected.IsReference => extension.Equals(".webp", StringComparison.OrdinalIgnoreCase),
+        _ => false
+    };
+
+    internal static (int Width, int Height)? ReadDimensions(Source selected, byte[] bytes)
+    {
+        string mime = selected.MediaType.ToLowerInvariant();
+        if (mime == "image/png" && !IsPinnedImageEditOutput(bytes, mime)) return null;
+        if (mime != "image/png" && !selected.IsReference) return null;
+        if (VideoStartImageHeader.TryReadInfo(bytes) is not { } image || mime != "image/" + image.Format
+            || !ChatImageCropGeometry.IsSupportedSize(image.Width, image.Height)) return null;
+        return (image.Width, image.Height);
     }
 }

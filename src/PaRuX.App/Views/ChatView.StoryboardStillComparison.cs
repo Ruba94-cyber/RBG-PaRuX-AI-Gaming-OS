@@ -1,5 +1,4 @@
 using System;
-using System.Buffers.Binary;
 using System.IO;
 using System.Runtime.InteropServices.WindowsRuntime;
 using System.Threading;
@@ -29,8 +28,11 @@ public sealed partial class ChatView
         var accepted = StoryboardStillComparison.Capture(owner, selection, limit);
         if (accepted is null)
         {
-            ShowTransientStatus(T("The current storyboard needs two recorded local PNG stills to compare.",
-                "Per il confronto servono due immagini PNG locali registrate nello storyboard corrente."));
+            ShowTransientStatus(selection.WithPinnedReference
+                ? T("Compare the active saved reference with a recorded still from this storyboard.",
+                    "Confronta il riferimento salvato attivo con un’immagine registrata in questo storyboard.")
+                : T("The current storyboard needs two recorded local PNG stills to compare.",
+                    "Per il confronto servono due immagini PNG locali registrate nello storyboard corrente."));
             return;
         }
 
@@ -90,9 +92,9 @@ public sealed partial class ChatView
                 return;
             }
 
-            BitmapImage firstImage = await Decode(first);
+            BitmapImage firstImage = await Decode(accepted.First, first);
             if (!Current()) return;
-            BitmapImage secondImage = await Decode(second);
+            BitmapImage secondImage = await Decode(accepted.Second, second);
             if (!Current()) return;
 
             var images = new AdaptiveVideoReviewPanel();
@@ -101,14 +103,19 @@ public sealed partial class ChatView
             var body = new StackPanel { Spacing = 8 };
             body.Children.Add(new TextBlock
             {
-                Text = T("Compare visual continuity yourself. The local files match these saved scene records; identity was not scored.",
-                    "Valuta tu la continuità visiva. I file locali corrispondono alle scene salvate; l’identità non è stata valutata."),
+                Text = accepted.First.IsReference
+                    ? T("Compare the pinned reference and saved scene visually. The local files match their saved records; identity was not scored.",
+                        "Confronta a vista il riferimento fissato e la scena salvata. I file locali corrispondono ai record salvati; l’identità non è stata valutata.")
+                    : T("Compare visual continuity yourself. The local files match these saved scene records; identity was not scored.",
+                        "Valuta tu la continuità visiva. I file locali corrispondono alle scene salvate; l’identità non è stata valutata."),
                 TextWrapping = TextWrapping.Wrap
             });
             body.Children.Add(images);
             dialog = new ContentDialog
             {
-                XamlRoot = root, Title = T("Compare storyboard stills", "Confronta immagini dello storyboard"),
+                XamlRoot = root, Title = accepted.First.IsReference
+                    ? T("Compare reference and storyboard scene", "Confronta riferimento e scena dello storyboard")
+                    : T("Compare storyboard stills", "Confronta immagini dello storyboard"),
                 Content = new ScrollViewer { Content = body, MaxHeight = 480 },
                 CloseButtonText = T("Close", "Chiudi"), DefaultButton = ContentDialogButton.Close
             };
@@ -137,17 +144,17 @@ public sealed partial class ChatView
             _storyStillComparisonActive = false;
         }
 
-        static async Task<BitmapImage> Decode(byte[] png)
+        static async Task<BitmapImage> Decode(StoryboardStillComparison.Source source, byte[] bytes)
         {
-            int width = BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(16, 4));
-            int height = BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(20, 4));
+            var (width, height) = StoryboardStillComparison.ReadDimensions(source, bytes)
+                ?? throw new InvalidOperationException("The reviewed image dimensions are unavailable.");
             double scale = Math.Min(1, Math.Min(360d / width, 310d / height));
             var bitmap = new BitmapImage
             {
                 DecodePixelWidth = Math.Max(1, (int)(width * scale)),
                 DecodePixelHeight = Math.Max(1, (int)(height * scale))
             };
-            using var memory = new MemoryStream(png, writable: false);
+            using var memory = new MemoryStream(bytes, writable: false);
             using var stream = memory.AsRandomAccessStream();
             await bitmap.SetSourceAsync(stream);
             return bitmap;
@@ -156,7 +163,9 @@ public sealed partial class ChatView
         static StackPanel Panel(StoryboardStillComparison.Source source, BitmapImage bitmap)
         {
             var panel = new StackPanel { Spacing = 4, MaxWidth = 360 };
-            string label = T($"Scene {source.Number}: {source.Title}", $"Scena {source.Number}: {source.Title}");
+            string label = source.IsReference
+                ? T($"Pinned character reference {source.Number}", $"Riferimento fissato {source.Number} del personaggio")
+                : T($"Scene {source.Number}: {source.Title}", $"Scena {source.Number}: {source.Title}");
             panel.Children.Add(new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap });
             var image = new Image { Source = bitmap, Stretch = Stretch.Uniform, MaxHeight = 310 };
             AutomationProperties.SetName(image, label);
