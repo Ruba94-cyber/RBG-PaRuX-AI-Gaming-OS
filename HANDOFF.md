@@ -1,3 +1,5 @@
+- **Windows BIC-16:** A transient Simple cohort evidence failure can be rechecked once by the owner without rerunning evaluations. Four new exact inert cases passed along with 245 linked cases and parsing; no actual transport, model or native action. Windows/RTX acceptance must separately cover first pass, repeated candidate/incumbent qualification and proof-bound manual adoption.
+
 - **Windows BIC-13:** Text-only story scenes can be removed and precisely restored even after a saved close/reopen. Three new focused behavior cases plus actual temporary SQLite validation of ordered restore, conflicting write and later-edit refusal passed, alongside 105 prior linked checks. No WinUI or rendering was run.
 
 - **Windows BIC-16:** Simple can run a first-pass frozen one/two-file Standard Trending cohort serially with an exact confirmation per job, then compare the same files read-only. Thirteen new inert workflow cases plus six source checks passed, alongside 232 prior cases and parse checks. No actual Core/WinUI or inference ran; a one-pass cohort cannot establish the required repeated native qualification or promote.

@@ -15,7 +15,7 @@ public sealed class SimpleTrendingEvaluationCohortTests
         internal readonly SimpleTrendingEvaluationCohort Batch;
         internal readonly List<StartCandidateEvaluationJobRequest> Starts = [];
         internal readonly Dictionary<string, CandidateEvaluationJobStatus> Jobs = new();
-        internal bool Owned = true, CancelledStart, ReplacePrevious;
+        internal bool Owned = true, CancelledStart, ReplacePrevious, DropStatus, DropComparison, TimeBudget;
         internal WorkflowQueueIdentity? Observed = Peer;
         internal string? Protocol = StartCandidateEvaluationJobRequest.EvaluationOnlyProtocol;
         internal string? Refusal;
@@ -71,6 +71,7 @@ public sealed class SimpleTrendingEvaluationCohortTests
             (receipt, _) =>
             {
                 Checks++;
+                if (DropStatus) throw new InvalidOperationException("inert at-rest receipt read failure");
                 var status = Jobs[receipt.JobId];
                 if (ReplacePrevious) status.JobId = new('8', 32);
                 return Task.FromResult(status);
@@ -80,7 +81,9 @@ public sealed class SimpleTrendingEvaluationCohortTests
                 CompareCount++;
                 Assert.Equal(Peer, peer);
                 Compared = requests;
-                return Task.FromResult(new CandidateMeasuredShortlistRead("NoWinner", "quality_insufficient_runs",
+                if (DropComparison) throw new InvalidOperationException("inert lost comparison response");
+                return Task.FromResult(new CandidateMeasuredShortlistRead("NoWinner",
+                    TimeBudget ? "shortlist_time_budget_exceeded" : "quality_insufficient_runs",
                     [], null, null, null, null));
             }, () => Now.AddMinutes(1));
 
@@ -197,6 +200,46 @@ public sealed class SimpleTrendingEvaluationCohortTests
             Assert.Equal("not_sent", await f.Batch.StartNextAsync(first, true, f.Ports, () => f.Owned, default));
             Assert.Single(f.Starts);
         }
+    }
+
+    [Theory]
+    [InlineData("status")]
+    [InlineData("transport")]
+    [InlineData("budget")]
+    public async Task OneExplicitRetryOfAComparisonWithoutAResultReusesTheExactCompletedReceipt(string failure)
+    {
+        var f = new Fixture(1);
+        Assert.Equal("accepted", await f.Start());
+        f.Terminal("Completed");
+        Assert.Equal("batch_complete", await f.Check());
+        f.DropStatus = failure == "status";
+        f.DropComparison = failure == "transport";
+        f.TimeBudget = failure == "budget";
+        Assert.Null(await f.Compare());
+        Assert.True(f.Batch.CanCompare);
+        Assert.Null(await f.Compare(false));
+        f.DropStatus = f.DropComparison = f.TimeBudget = false;
+        Assert.Contains("No winner", await f.Compare());
+        Assert.False(f.Batch.CanCompare);
+        Assert.Single(f.Starts);
+        Assert.Equal("b.gguf", Assert.Single(f.Compared!).ManagedFileName);
+        Assert.Null(await f.Compare());
+    }
+
+    [Fact]
+    public async Task RepeatedTransportLossDoesNotAllowUnboundedReadAttempts()
+    {
+        var f = new Fixture(0);
+        Assert.Equal("accepted", await f.Start());
+        f.Terminal("Completed");
+        Assert.Equal("batch_complete", await f.Check());
+        f.DropComparison = true;
+        Assert.Null(await f.Compare());
+        Assert.Null(await f.Compare());
+        Assert.False(f.Batch.CanCompare);
+        Assert.Null(await f.Compare());
+        Assert.Equal(2, f.CompareCount);
+        Assert.Single(f.Starts);
     }
 
     [Fact]

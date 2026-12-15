@@ -18,13 +18,16 @@ internal sealed class SimpleTrendingEvaluationCohort(SimpleTrendingReview review
         Func<DateTime> NowUtc);
     private readonly List<SimpleEvaluationComparison> _completed = [];
     private SimpleCandidateEvaluation.Receipt? _pending;
-    private bool _blocked, _comparisonRequested;
+    private const int MaximumComparisonReads = 2;
+    private bool _blocked, _comparisonDelivered;
+    private int _comparisonReads;
     private int _busy;
     internal SimpleTrendingReview Review { get; } = review;
     internal bool UnknownStart { get; private set; }
     internal bool Waiting => _pending is not null && !_blocked;
     internal GeneralChatCandidateReview? Next => _blocked || Waiting ? null : Review.ReviewedAt(_completed.Count);
-    internal bool CanCompare => !_blocked && !_comparisonRequested && !Waiting && _completed.Count > 0
+    internal bool CanCompare => !_blocked && !_comparisonDelivered && _comparisonReads < MaximumComparisonReads
+        && !Waiting && _completed.Count > 0
         && Review.ReviewedAt(_completed.Count) is null;
 
     internal async Task<string> StartNextAsync(GeneralChatCandidateReview displayed, bool confirmed,
@@ -89,11 +92,34 @@ internal sealed class SimpleTrendingEvaluationCohort(SimpleTrendingReview review
             return null;
         try
         {
-            _comparisonRequested = true;
+            _comparisonReads++;
             foreach (var job in _completed)
-                if (!await RecheckAsync(job, ports, owns, ct)) return null;
-            return await Review.CompareAsync(true, () => Current(ports, owns, ct),
-                (requests, token) => ports.Compare(Review.Peer, requests, token), italian, ct);
+            {
+                var status = await ReadJobAsync(job.Receipt, ports, owns, ct);
+                if (status is null) return null;
+                if (SimpleEvaluationComparison.Capture(job.Receipt, status, ports.NowUtc()) != job)
+                {
+                    // Do not substitute a later job or repair the batch by starting another evaluation.
+                    _blocked = true;
+                    return null;
+                }
+            }
+
+            // Every new click needs its own consent and gets one read of the same frozen files.
+            // This cannot restart a job, replace a row, or reuse a retired Core.
+            if (Review.Select(_completed.Count == 1 ? [0] : [0, 1]) is not { } readReview)
+                return null;
+            bool timedOut = false;
+            string? summary = await readReview.CompareAsync(true, () => Current(ports, owns, ct),
+                async (requests, token) =>
+                {
+                    var response = await ports.Compare(Review.Peer, requests, token);
+                    timedOut = response.ReasonCode == "shortlist_time_budget_exceeded";
+                    return response;
+                }, italian, ct);
+            if (timedOut) return null;
+            if (summary is not null) _comparisonDelivered = true;
+            return summary;
         }
         catch (Exception) { return null; }
         finally { Volatile.Write(ref _busy, 0); }

@@ -191,7 +191,7 @@ public sealed partial class ModelHubView
                     "Compare", "Confronta")) return;
 
                 message = await batch.ReadMeasurementsAsync(true, ports, Owns, StartItalian, operation.Token)
-                    ?? DescribeSimpleCohortResult("comparison_unavailable");
+                    ?? DescribeSimpleCohortResult(batch.CanCompare ? "comparison_can_retry" : "comparison_unavailable");
             }
             else return;
             if (CanShow()) result.Text = message;
@@ -235,6 +235,8 @@ public sealed partial class ModelHubView
             "Avvio non confermato; una prova potrebbe essere attiva. Nessun nuovo tentativo o prova successiva. Controlla la cronologia in Avanzata."),
         "status_unavailable" or "previous_unverified" => T("The exact evaluation status is unavailable. No next run was requested.",
             "Lo stato della valutazione esatta non è disponibile. Nessuna prova successiva richiesta."),
+        "comparison_can_retry" => T("The exact comparison did not return a result. You can explicitly retry once without repeating the evaluations.",
+            "Il confronto esatto non ha restituito un risultato. Puoi riprovare una volta senza ripetere le valutazioni."),
         "comparison_unavailable" => T("The exact batch comparison is unavailable; no winner was inferred.",
             "Il confronto esatto del gruppo non è disponibile; nessun vincitore dedotto."),
         "candidate_evaluation_on_battery" or "candidate_evaluation_power_unknown" or "candidate_license_evidence_missing"
