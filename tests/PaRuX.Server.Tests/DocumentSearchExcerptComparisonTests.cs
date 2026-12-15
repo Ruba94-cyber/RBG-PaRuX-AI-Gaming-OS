@@ -55,6 +55,44 @@ public sealed class DocumentSearchExcerptComparisonTests
         Assert.Null(comparison.RetainVisible(active, _ => true).Second);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Removing_either_exact_excerpt_keeps_its_partner_and_accepts_a_replacement(bool removeFirst)
+    {
+        var active = new DocumentSearchOpenFeedback.ResultList();
+        var first = Item(active, "one", "First", prior: true);
+        var second = Item(active, "two", "Second", prior: true);
+        var replacement = Item(active, "three", "Third");
+        var comparison = new DocumentSearchExcerptComparison();
+        Assert.True(comparison.TryAdd(active, first, _ => true));
+        Assert.True(comparison.TryAdd(active, second, _ => true));
+        var removed = removeFirst ? first : second;
+        var kept = removeFirst ? second : first;
+        Assert.True(comparison.TryRemove(active, removed, _ => true));
+        Assert.Equal((kept, null), comparison.RetainVisible(active, _ => true));
+        Assert.True(comparison.TryAdd(active, replacement, _ => true));
+        Assert.False(comparison.TryRemove(active, removed, _ => true));
+        Assert.Equal((kept, replacement), comparison.RetainVisible(active, _ => true));
+        Assert.True(kept.Previous);
+    }
+
+    [Fact]
+    public void Retired_or_value_equivalent_remove_cannot_change_the_current_selection()
+    {
+        var active = new DocumentSearchOpenFeedback.ResultList();
+        var prior = new DocumentSearchOpenFeedback.ResultList();
+        var first = Item(active, "one", "First");
+        var comparison = new DocumentSearchExcerptComparison();
+        Assert.True(comparison.TryAdd(active, first, _ => true));
+        Assert.False(comparison.TryRemove(prior, first, _ => true));
+        Assert.False(comparison.TryRemove(active, first with { }, _ => true));
+        Assert.False(comparison.TryRemove(active, first, _ => false));
+        Assert.Equal((first, null), comparison.RetainVisible(active, _ => true));
+        Assert.True(comparison.TryRemove(active, first, _ => true));
+        Assert.Equal((null, null), comparison.RetainVisible(active, _ => true));
+    }
+
     [Fact]
     public void Windows_comparison_uses_only_displayed_rows_without_files_search_or_clipboard()
     {
@@ -70,6 +108,8 @@ public sealed class DocumentSearchExcerptComparisonTests
         Assert.Contains("_comparison.RetainVisible(current, IsVisibleComparisonCard)", review);
         Assert.Contains("row.Excerpt.Expanded ?? row.Excerpt.Summary", review);
         Assert.Contains("if (row.Previous)", review);
+        Assert.Contains("_comparisonRows.Children.Contains(remove)", review);
+        Assert.Contains("_comparison.TryRemove(shown, row, IsVisibleComparisonCard)", review);
         Assert.DoesNotContain("KnowledgeClient", review);
         Assert.DoesNotContain("DocumentOpener", review);
         Assert.DoesNotContain("Clipboard", review);

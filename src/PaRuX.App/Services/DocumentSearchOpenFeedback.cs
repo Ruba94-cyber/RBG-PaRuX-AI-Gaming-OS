@@ -185,6 +185,18 @@ internal sealed class DocumentSearchExcerptComparison
         return true;
     }
 
+    // The rendered comparison can remove exactly one selected row, not the
+    // current occupant of a reused slot or a value-equivalent replacement.
+    internal bool TryRemove(DocumentSearchOpenFeedback.ResultList? active, Row expected,
+        Func<object, bool> cardVisible)
+    {
+        if (!ReferenceEquals(active, expected.Displayed) || !cardVisible(expected.Card)) return false;
+        var (first, second) = RetainVisible(active, cardVisible);
+        if (ReferenceEquals(first, expected)) { (_first, _second) = (second, null); return true; }
+        if (ReferenceEquals(second, expected)) { _second = null; return true; }
+        return false;
+    }
+
     internal (Row? First, Row? Second) RetainVisible(DocumentSearchOpenFeedback.ResultList? active,
         Func<object, bool> cardVisible)
     {

@@ -998,8 +998,8 @@ namespace PaRuX.Views
                 ? T("First excerpt selected. Choose a different returned excerpt to compare.",
                     "Primo estratto selezionato. Scegli un altro estratto restituito da confrontare.")
                 : announceFull
-                    ? T("Two excerpts are already selected. Clear the comparison to select a new pair.",
-                        "Sono già selezionati due estratti. Azzera il confronto per scegliere un’altra coppia.")
+                    ? T("Two excerpts are selected. Remove one to keep the other, or clear both.",
+                        "Sono selezionati due estratti. Rimuovine uno per mantenere l’altro, oppure azzerali entrambi.")
                     : T("Comparing two saved excerpts. The current files were not checked.",
                         "Confronto tra due estratti salvati. Non è stata verificata la versione corrente dei file.");
             if (first is not null) AddExcerpt(first, "A");
@@ -1026,6 +1026,19 @@ namespace PaRuX.Views
                 {
                     Text = row.Excerpt.Expanded ?? row.Excerpt.Summary, TextWrapping = TextWrapping.Wrap
                 });
+                string removeLabel = T("Remove this excerpt", "Rimuovi questo estratto");
+                var remove = new Button { Content = removeLabel };
+                AutomationProperties.SetAutomationId(remove, "DocSearch_RemoveComparedExcerpt_" + label);
+                AutomationProperties.SetName(remove, removeLabel + " " + label + ": " + row.Citation);
+                remove.Click += (_, _) =>
+                {
+                    if (!_shown || !_comparisonRows.Children.Contains(remove)
+                        || _displayedResults is not { } shown || !_openFeedback.IsDisplayed(shown))
+                        return;
+                    if (!_comparison.TryRemove(shown, row, IsVisibleComparisonCard)) return;
+                    RefreshExcerptComparison();
+                };
+                _comparisonRows.Children.Add(remove);
             }
         }
 

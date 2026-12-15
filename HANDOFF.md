@@ -1,3 +1,8 @@
+## 2026-12-15 - Remove one exact document excerpt without clearing its partner
+
+- This commit allows removing one exact visible result from an in-app excerpt comparison while leaving its saved partner and provenance label intact. It enables choosing a different comparison without opening files or running a search.
+- Linux: 58/58 linked source and policy cases, versus 54/58 on the prior code. Actual WinUI, Office and live search remain NOT RUN.
+
 ## 2026-12-15 - Render one storyboard scene by its exact quoted title in Chat
 
 - This commit accepts explicit normal Chat title-based single-scene rendering. Exact titles resolve within the current saved storyboard; duplicates or missing titles do not dispatch. The existing numbered option and local one-revision scope remain unchanged.
