@@ -1,3 +1,8 @@
+## 2026-12-15 - Preview the exact transparent cutout on an optional light or dark backdrop
+
+- This commit offers contextual Theme, Light and Dark preview controls for the same transparent PNG, without altering, saving or rendering a replacement. Registration failure leaves existing local output visible and describes what was not confirmed.
+- Linux: 54/54 adjacent linked cases (including two new cutout contracts) and 9/9 extracted inert cutout handler cases, versus 3/9 same handler cases on the original code. Together with the adjacent video patch, 72 distinct checks pass. Native WinUI and actual cutout backend remain NOT RUN.
+
 ## 2026-12-15 - Reconfirm the same selected video source immediately before read and retry
 
 - This commit adds exact ownership checks after operation UI effects and before retry dispatch, so a change cannot reuse a previously reviewed start image. Updated source assertions check that the ownership gate brackets the one bounded read, verifies reuse, and refuses after companion decline. These supersede three stale syntactic assertions without dropping their safety invariants.

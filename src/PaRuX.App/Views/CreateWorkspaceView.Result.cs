@@ -15,6 +15,13 @@ namespace PaRuX.Views
     public sealed partial class CreateWorkspaceView
     {
         private readonly Image _resultImage = new Image { MaxHeight = 520, Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Left, Visibility = Visibility.Collapsed };
+        private readonly Border _resultImageBackdrop = new() { HorizontalAlignment = HorizontalAlignment.Left };
+        private readonly ComboBox _cutoutBackdrop = new()
+        {
+            Header = T("Cutout preview backdrop", "Sfondo dell’anteprima ritaglio"),
+            Visibility = Visibility.Collapsed
+        };
+        private BitmapImage? _cutoutPreviewImage;
         private readonly StackPanel _resultActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Visibility = Visibility.Collapsed };
         private readonly MediaPlayerElement _resultAudio = new MediaPlayerElement
         {
@@ -78,7 +85,17 @@ namespace PaRuX.Views
             var panel = new StackPanel { Spacing = 8 };
             AutomationProperties.SetAutomationId(_resultImage, "Create_Result_Image");
             AutomationProperties.SetName(_resultImage, T("Generated result", "Risultato generato"));
-            panel.Children.Add(_resultImage);
+            _resultImageBackdrop.Child = _resultImage;
+            panel.Children.Add(_resultImageBackdrop);
+            AutomationProperties.SetAutomationId(_cutoutBackdrop, "Create_Result_CutoutBackdrop_ComboBox");
+            _cutoutBackdrop.Items.Add(T("Theme", "Tema"));
+            _cutoutBackdrop.Items.Add(T("Light", "Chiaro"));
+            _cutoutBackdrop.Items.Add(T("Dark", "Scuro"));
+            _cutoutBackdrop.SelectedIndex = 0;
+            _cutoutBackdrop.SelectionChanged += (_, _) => ApplyCutoutPreviewBackdrop();
+            ToolTipService.SetToolTip(_cutoutBackdrop, T("Check edges against light or dark without changing the cutout file.",
+                "Controlla i bordi su uno sfondo chiaro o scuro senza modificare il file del ritaglio."));
+            panel.Children.Add(_cutoutBackdrop);
             AutomationProperties.SetAutomationId(_resultAudio, "Create_Result_Audio");
             AutomationProperties.SetName(_resultAudio, T("Generated audio player", "Lettore audio del risultato generato"));
             panel.Children.Add(_resultAudio);
@@ -163,8 +180,35 @@ namespace PaRuX.Views
             return button;
         }
 
-        private void ShowResult(string path)
+        private void RetireCutoutPreviewBackdrop()
         {
+            _cutoutPreviewImage = null;
+            _cutoutBackdrop.Visibility = Visibility.Collapsed;
+            _cutoutBackdrop.SelectedIndex = 0;
+            _resultImageBackdrop.Background = null;
+        }
+
+        private void ApplyCutoutPreviewBackdrop()
+        {
+            if (_cutoutPreviewImage is not { } exact || !ReferenceEquals(exact, _resultImage.Source)
+                || _resultImage.Visibility != Visibility.Visible)
+            {
+                _resultImageBackdrop.Background = null;
+                return;
+            }
+            _resultImageBackdrop.Background = _cutoutBackdrop.SelectedIndex switch
+            {
+                1 => new SolidColorBrush(Microsoft.UI.Colors.White),
+                2 => new SolidColorBrush(Microsoft.UI.Colors.Black),
+                _ => null
+            };
+        }
+
+        private void ShowResult(string path) => ShowResult(path, isCutout: false);
+
+        private void ShowResult(string path, bool isCutout)
+        {
+            RetireCutoutPreviewBackdrop();
             ReleaseInlineAudioPreview();
             ReleaseInlineVideoPreview();
             _resultPath = path;
@@ -183,13 +227,29 @@ namespace PaRuX.Views
                 // The Create result strip is a preview, not an export. Do not
                 // decode the full 4K/8K image into a permanently resident WinUI
                 // bitmap on low-memory PCs; Open still accesses the original.
-                _resultImage.Source = new BitmapImage(new Uri(path))
+                if (!isCutout || !Path.GetExtension(path).Equals(".png", StringComparison.OrdinalIgnoreCase))
                 {
-                    DecodePixelWidth = 1280
+                    _resultImage.Source = new BitmapImage(new Uri(path)) { DecodePixelWidth = 1280 };
+                    return;
+                }
+                var preview = new BitmapImage { DecodePixelWidth = 1280 };
+                _cutoutPreviewImage = preview;
+                preview.ImageOpened += (_, _) =>
+                {
+                    if (ReferenceEquals(preview, _cutoutPreviewImage) && ReferenceEquals(preview, _resultImage.Source))
+                        _cutoutBackdrop.Visibility = Visibility.Visible;
                 };
+                preview.ImageFailed += (_, _) =>
+                {
+                    if (ReferenceEquals(preview, _cutoutPreviewImage))
+                        RetireCutoutPreviewBackdrop();
+                };
+                _resultImage.Source = preview;
+                preview.UriSource = new Uri(path);
             }
             catch (Exception ex) when (ex is UriFormatException or IOException or UnauthorizedAccessException)
             {
+                RetireCutoutPreviewBackdrop();
                 _resultImage.Source = null;
                 _resultImage.Visibility = Visibility.Collapsed;
                 _status.Text = T("Generated image preview is unavailable; the original output was not changed.", "L'anteprima dell'immagine generata non è disponibile; l'output originale non è stato modificato.");

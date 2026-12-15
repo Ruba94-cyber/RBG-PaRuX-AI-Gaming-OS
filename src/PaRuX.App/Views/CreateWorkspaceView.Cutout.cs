@@ -40,14 +40,27 @@ namespace PaRuX.Views
             {
                 MediaAsset asset = await CutoutClient.Current.RemoveAsync(sourcePath, ticket.Token);
                 string path = await CutoutClient.SaveAsync(asset, null, ticket.Token);
-                await ArtifactCaptureService.Current.CaptureFileAsync(
-                    path, "image", string.IsNullOrWhiteSpace(asset.FileName) ? Path.GetFileName(path) : asset.FileName, "create-workspace",
-                    new { operation = "cutout", source = Path.GetFileName(sourcePath), mediaType = asset.MediaType, width = asset.Width, height = asset.Height, seconds = asset.DurationSeconds },
-                    markFinal: true, CancellationToken.None);
+                bool registered = false;
+                try
+                {
+                    registered = await ArtifactCaptureService.Current.CaptureFileAsync(
+                        path, "image", string.IsNullOrWhiteSpace(asset.FileName) ? Path.GetFileName(path) : asset.FileName, "create-workspace",
+                        new { operation = "cutout", source = Path.GetFileName(sourcePath), mediaType = asset.MediaType, width = asset.Width, height = asset.Height, seconds = asset.DurationSeconds },
+                        markFinal: true, CancellationToken.None) is not null;
+                }
+                catch (Exception ex)
+                {
+                    // A failed index write must not hide a successfully saved result.
+                    Log.Write("Cutout Artifact Workspace registration failed: " + ex.GetType().Name);
+                }
                 _lastOutput.Text = T("Output: ", "Output: ") + path;
-                ShowResult(path);
+                ShowResult(path, isCutout: true);
                 SetProvenance(new MediaProvenanceRecord { EngineFamily = "Local Cutout Engine", Model = "BiRefNet-lite (ONNX, MIT)", IsLocal = true });
-                FinishOperation(ticket, T("Background removed locally; the transparent PNG is registered in Artifact Workspace.", "Sfondo rimosso in locale; il PNG trasparente è registrato nell'area di lavoro degli artefatti."));
+                FinishOperation(ticket, registered
+                    ? T("Background removed locally; the transparent PNG is registered in Artifact Workspace.",
+                        "Sfondo rimosso in locale; il PNG trasparente è registrato nell'area di lavoro degli artefatti.")
+                    : T("Background removed and PNG saved locally; Artifact Workspace registration could not be confirmed.",
+                        "Sfondo rimosso e PNG salvato in locale; registrazione nell'area di lavoro degli artefatti non confermata."));
             }
             catch (OperationCanceledException) { FinishOperation(ticket, T("Background removal cancelled.", "Rimozione dello sfondo annullata.")); }
             catch (Exception ex) { FinishOperation(ticket, T("Background removal failed: ", "Rimozione dello sfondo non riuscita: ") + ex.Message); }
