@@ -1392,6 +1392,8 @@ app.MapPost("/api/v1/jobs", (MediaJobRequest request, MediaJobService jobs, Loca
 
 app.MapPost("/api/v1/media/comic-story/draft", ComicStoryDraftEndpoints.Run)
     .RequireDesktopOwner();
+app.MapPost("/api/v1/text/storyboard-discussion", TextStoryboardDiscussionEndpoint.Run)
+    .RequireDesktopOwner();
 app.MapPost("/api/v1/media/story-clips/validate", StoryClipValidationEndpoints.Validate)
     .RequireDesktopOwner();
 app.MapPost("/api/v1/media/story-clips/runtime",

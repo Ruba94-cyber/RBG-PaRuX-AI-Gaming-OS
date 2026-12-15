@@ -8,7 +8,7 @@ using PaRuX.Server.Orchestration;
 
 namespace PaRuX.Server.Workflow;
 
-internal enum GoalResearchStage { ExtractEvidence, SynthesizeDraft, DesignObject, SynthesizeSocialDraft, DraftComicStory, DiscussComicStory, RewriteComicNarrative, RewriteComicPanel, RewriteComicEnding, DiscussComicPanel, RewriteComicCaption }
+internal enum GoalResearchStage { ExtractEvidence, SynthesizeDraft, DesignObject, SynthesizeSocialDraft, DraftComicStory, DiscussComicStory, RewriteComicNarrative, RewriteComicPanel, RewriteComicEnding, DiscussComicPanel, RewriteComicCaption, DiscussTextStoryboard }
 
 /// <summary>Local text inference for a single research step. No tools, provider fallback or public requests.</summary>
 internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRuntimeService runtime)
@@ -45,6 +45,11 @@ internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRun
                 TimeSpan.FromMinutes(5), ct, profileIsCurrent: reviewIsCurrent, draftPanelCount: draftPanelCount, reviewedComic: reviewed)
             : Task.FromResult<GoalResearchStageOutput?>(null);
 
+    internal Task<GoalResearchStageOutput?> RunReviewedStoryboardDiscussionAsync(string question, string instruction,
+        string prompt, ChatRoutingPreferenceStore.ReviewedLocalSelection reviewed, Func<bool> isCurrent, CancellationToken ct) =>
+        RunCoreAsync(GoalResearchStage.DiscussTextStoryboard, question, instruction, prompt, 0, TimeSpan.FromMinutes(5),
+            ct, profileIsCurrent: isCurrent, reviewedComic: reviewed);
+
     /// <summary>An object design; empty content means the routed model is too small for it.</summary>
     internal Task<GoalResearchStageOutput?> RunDesignAsync(string systemInstruction, string prompt, CancellationToken ct) =>
         RunCoreAsync(GoalResearchStage.DesignObject, "Design a printable 3D object.", systemInstruction, prompt,
@@ -55,7 +60,8 @@ internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRun
         string? profile = null, Func<bool>? profileIsCurrent = null, int? draftPanelCount = null,
         ChatRoutingPreferenceStore.ReviewedLocalSelection? reviewedComic = null)
     {
-        if (runtime.UsesExternalProvider || !CanRun() || profileIsCurrent?.Invoke() == false || string.IsNullOrWhiteSpace(goal)
+        if ((stage == GoalResearchStage.DiscussTextStoryboard && reviewedComic is null)
+            || runtime.UsesExternalProvider || !CanRun() || profileIsCurrent?.Invoke() == false || string.IsNullOrWhiteSpace(goal)
             || string.IsNullOrWhiteSpace(systemInstruction) || systemInstruction.Length > 4096
             || string.IsNullOrWhiteSpace(prompt) || prompt.Length > 32_768)
             return null;
@@ -90,7 +96,7 @@ internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRun
                 : ChatRoutingPreferenceStore.TryHoldReviewedLocalSelection(reviewedComic, token);
             if (reviewedComic is not null)
             {
-                if (reviewedFile is null || !TryAdmitReviewedComicText(stage, reviewedComic, launch, out alias)
+                if (reviewedFile is null || !TryAdmitReviewedLocalText(stage, reviewedComic, launch, out alias)
                     || !StillCurrent()) return null;
             }
             else if (route is null || !TryAdmit(stage, route, launch, out alias)) return null;
@@ -168,14 +174,14 @@ internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRun
             GoalResearchStage.SynthesizeSocialDraft => SocialSchema,
             GoalResearchStage.DesignObject => DesignSchema,
             GoalResearchStage.DraftComicStory => ExactComicDraftSchema(draftPanelCount),
-            GoalResearchStage.DiscussComicStory or GoalResearchStage.DiscussComicPanel => ComicDiscussionSchema,
+            GoalResearchStage.DiscussComicStory or GoalResearchStage.DiscussComicPanel or GoalResearchStage.DiscussTextStoryboard => ComicDiscussionSchema,
             GoalResearchStage.RewriteComicNarrative => ComicNarrativeSchema,
             GoalResearchStage.RewriteComicPanel => ComicPanelSchema(ComicPanelField.ImagePrompt),
             GoalResearchStage.RewriteComicCaption => ComicPanelSchema(ComicPanelField.Caption),
             GoalResearchStage.RewriteComicEnding => ComicEndingSchema,
             _ => throw new ArgumentOutOfRangeException(nameof(stage))
         };
-        return new
+        var body = new
         {
             model = alias, stream = false,
             max_tokens = stage switch
@@ -183,7 +189,7 @@ internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRun
                 GoalResearchStage.ExtractEvidence => 256,
                 GoalResearchStage.RewriteComicPanel or GoalResearchStage.RewriteComicCaption => 512,
                 GoalResearchStage.RewriteComicEnding => 1024,
-                GoalResearchStage.DiscussComicPanel => 1536,
+                GoalResearchStage.DiscussComicPanel or GoalResearchStage.DiscussTextStoryboard => 1536,
                 GoalResearchStage.DesignObject or GoalResearchStage.DraftComicStory => 4096,
                 _ => 2560
             },
@@ -197,6 +203,11 @@ internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRun
             messages = new[] { new { role = "system", content = systemInstruction },
                 new { role = "user", content = prompt } }
         };
+        if (stage != GoalResearchStage.DiscussTextStoryboard) return body;
+        var textOnly = JsonSerializer.SerializeToNode(body)!.AsObject();
+        textOnly["cache_prompt"] = false;
+        textOnly["n_cache_reuse"] = 0;
+        return textOnly;
     }
 
     private const string PickSchema = """{"type":"array","maxItems":12,"items":{"type":"integer","minimum":1}}""";
@@ -282,7 +293,7 @@ internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRun
 
     private static string ExpectedRole(GoalResearchStage stage) => stage switch
     {
-        GoalResearchStage.ExtractEvidence or GoalResearchStage.DiscussComicPanel
+        GoalResearchStage.ExtractEvidence or GoalResearchStage.DiscussComicPanel or GoalResearchStage.DiscussTextStoryboard
             or GoalResearchStage.RewriteComicCaption => "standard",
         GoalResearchStage.SynthesizeDraft or GoalResearchStage.SynthesizeSocialDraft
             or GoalResearchStage.DraftComicStory or GoalResearchStage.DiscussComicStory or GoalResearchStage.RewriteComicNarrative
@@ -299,7 +310,14 @@ internal sealed class GoalResearchLocalStage(SmartRouterService router, LocalRun
         ChatRoutingPreferenceStore.ReviewedLocalSelection reviewed, TextLaunchBinding? launch, out string alias)
     {
         alias = string.Empty;
-        if (!IsReviewedComicText(stage)
+        return IsReviewedComicText(stage) && TryAdmitReviewedLocalText(stage, reviewed, launch, out alias);
+    }
+
+    private static bool TryAdmitReviewedLocalText(GoalResearchStage stage,
+        ChatRoutingPreferenceStore.ReviewedLocalSelection reviewed, TextLaunchBinding? launch, out string alias)
+    {
+        alias = string.Empty;
+        if (!(IsReviewedComicText(stage) || stage == GoalResearchStage.DiscussTextStoryboard)
             || launch?.Descriptor is not { ModelAlias: { Length: > 0 and <= 128 } recordedAlias } descriptor
             || !IsSupportedLocalBackend(descriptor.Backend)
             || !recordedAlias.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.')

@@ -1,3 +1,5 @@
+- **Windows BIC-13:** Core has a distinct owner-only local Standard text-storyboard discussion endpoint with exact read-only identity/digest exchange. Eighteen inert exact handler/request cases passed, with no actual server, runtime, network or native testing. Desktop must still bind and verify the exact saved scene before invoking it.
+
 - **Windows BIC-11:** Unified diagnostics reject inherited inputs for four known separate tokenizer pilot settings, including private fixture credentials and numeric measurement output. Eleven inert redaction/preservation cases passed; no endpoints, keys or runtimes opened. Native exact tokenizer comparison remains NOT RUN.
 
 - **Windows BIC-13:** Internal read-only storyboard discussion preparation validates an exact saved text scene, board revision and still-current owner using temporary SQLite. Twenty-three additional projection/wiring checks and the SQLite fixture passed, alongside 108 prior cases. No public command interception, model routing, write or native execution.
