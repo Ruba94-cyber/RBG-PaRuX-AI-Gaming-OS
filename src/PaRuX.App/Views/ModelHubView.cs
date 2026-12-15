@@ -1851,6 +1851,24 @@ namespace PaRuX.Views
             ? "Impossibile confermare l'orario del controllo. Il catalogo precedente rimane disponibile; verifica l'orologio del PC e riprova."
             : "The check time could not be confirmed. The previous catalog is unchanged; check the PC clock and try again.";
 
+        private string PartialDiscoveryRefreshMessage(ModelDiscoveryRefreshResult result)
+        {
+            var unavailable = result.UnavailableCohorts ?? [];
+            var names = new List<string>(4);
+            if (unavailable.Contains("popular", StringComparer.Ordinal)) names.Add(StartItalian ? "popolari" : "Popular");
+            if (unavailable.Contains("new", StringComparer.Ordinal)) names.Add(StartItalian ? "nuovi" : "New");
+            if (unavailable.Contains("recently_updated", StringComparer.Ordinal)) names.Add(StartItalian ? "aggiornati di recente" : "Recently updated");
+            if (unavailable.Contains("trending", StringComparer.Ordinal)) names.Add(StartItalian ? "di tendenza" : "Trending");
+            string missing = names.Count > 0 ? " (" + string.Join(", ", names) + ")" : "";
+            string message = StartItalian
+                ? "Catalogo aggiornato in parte: alcune fonti non erano disponibili" + missing + "."
+                : "Catalog partially refreshed: some feeds were unavailable" + missing + ".";
+            if (result.ReasonCode == "catalogue_feeds_and_capacity_limited")
+                message += StartItalian ? " Alcuni repository sono esclusi anche per il limite del catalogo."
+                    : " Some repositories also did not fit the catalog limit.";
+            return message;
+        }
+
         private async Task RefreshCandidateCatalogAsync()
         {
             InvalidateExplicitDiscovery();
@@ -1871,6 +1889,8 @@ namespace PaRuX.Views
                 }
                 outcomeMessage = result.Outcome switch
                 {
+                    "refreshed" when result.ReasonCode is "catalogue_feeds_unavailable" or "catalogue_feeds_and_capacity_limited"
+                        => PartialDiscoveryRefreshMessage(result),
                     "refreshed" when result.ReasonCode == "catalogue_capacity_limited" => StartItalian
                         ? "Catalogo aggiornato in parte: il limite del catalogo esclude alcuni repository."
                         : "Catalog partially refreshed: some repositories did not fit the catalog limit.",

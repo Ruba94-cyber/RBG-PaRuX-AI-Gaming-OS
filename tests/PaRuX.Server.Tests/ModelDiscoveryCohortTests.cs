@@ -254,6 +254,44 @@ public sealed class ModelDiscoveryCohortTests : IDisposable
         Assert.Null(Reopen().GetCatalog().LastErrorCode);
     }
 
+    [Theory]
+    [InlineData("non-success")]
+    [InlineData("invalid-json")]
+    [InlineData("malformed-nonempty")]
+    [InlineData("valid-empty")]
+    public async Task Partial_success_distinguishes_unavailable_trending_from_valid_empty_trending(string response)
+    {
+        using var offline = ModelNetworkPolicy.OverrideForTests(false);
+        var handler = new RecordingHandler(request =>
+        {
+            if (request.RequestUri!.Query.Contains("sort=trendingScore&", StringComparison.Ordinal))
+            {
+                if (response == "non-success") return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+                string body = response switch
+                {
+                    "invalid-json" => "{",
+                    "malformed-nonempty" => """[{"id":"invalid id"}]""",
+                    _ => "[]"
+                };
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) };
+            }
+            return Reply(request, new() { ["downloads"] = ["org/a"] });
+        });
+        using var http = new HttpClient(handler);
+        DateTime now = new(2026, 12, 10, 10, 0, 0, DateTimeKind.Utc);
+        var service = new ModelDiscoveryService(new HuggingFaceModelDiscoveryProvider(http),
+            new ModelDiscoveryCatalogStore(_directory), () => now);
+        ModelDiscoveryRefreshResult result = await service.RefreshAsync(CancellationToken.None);
+        Assert.Equal("refreshed", result.Outcome);
+        Assert.Equal(now, result.ObservedUtc);
+        Assert.Equal(response == "valid-empty" ? null : "catalogue_feeds_unavailable", result.ReasonCode);
+        Assert.Equal(response == "valid-empty" ? null : new List<string> { "trending" }, result.UnavailableCohorts);
+        ModelDiscoveryCatalog saved = service.GetCatalog();
+        Assert.Null(saved.CapacityLimitedBroadRefreshUtc);
+        Assert.Equal(new[] { "popular" }, Assert.Single(saved.Candidates).DiscoveryCohorts);
+        Assert.Equal(5, handler.Requests.Count);
+    }
+
     private sealed class CapacityTimelineProvider : IModelDiscoveryProvider, IExplicitModelDiscoveryProvider
     {
         internal bool CapacityLimited = true;

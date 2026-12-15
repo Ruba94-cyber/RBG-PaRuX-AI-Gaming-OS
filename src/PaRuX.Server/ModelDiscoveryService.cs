@@ -225,7 +225,8 @@ internal sealed class ModelDiscoveryService
                     }
                     nextCandidates.Add(retainedCandidate.Key, retainedCandidate);
                 }
-                bool capacityLimited = discovered is BoundedModelDiscoveryBatch;
+                var bounded = explicitRepositoryIds is null ? discovered as BoundedModelDiscoveryBatch : null;
+                bool capacityLimited = bounded?.CapacityLimited == true;
                 // An exact lookup never renews broad-feed evidence, and a future observation
                 // cannot be kept as a successful broad observation on the recovered clock.
                 DateTime? previousBroad = NotInFuture(CandidateTrendingShortlist.ReadBroadObservation(current), now);
@@ -250,6 +251,14 @@ internal sealed class ModelDiscoveryService
                 // can no longer attest the start of this exact request.
                 if (!CompletionClockConfirms(now)) return UnconfirmedClock(current);
                 _store.Save(updated);
+                if (bounded is { UnavailableCohorts.Count: > 0 })
+                {
+                    ModelDiscoveryRefreshResult partial = Result("refreshed", updated,
+                        capacityLimited ? "catalogue_feeds_and_capacity_limited" : "catalogue_feeds_unavailable",
+                        "Only available feeds were refreshed. Previously observed candidates were not reverified by missing feeds.");
+                    partial.UnavailableCohorts = bounded.UnavailableCohorts.ToList();
+                    return partial;
+                }
                 return capacityLimited
                     ? Result("refreshed", updated, "catalogue_capacity_limited",
                         "Only whole repositories fitting the candidate limit were refreshed.")

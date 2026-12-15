@@ -10,8 +10,14 @@ internal interface IModelDiscoveryProvider
     Task<IReadOnlyList<ModelDiscoveryCandidate>> DiscoverAsync(CancellationToken cancellationToken);
 }
 
-internal sealed class BoundedModelDiscoveryBatch(List<ModelDiscoveryCandidate> candidates)
-    : System.Collections.ObjectModel.ReadOnlyCollection<ModelDiscoveryCandidate>(candidates);
+internal sealed class BoundedModelDiscoveryBatch(List<ModelDiscoveryCandidate> candidates,
+    bool capacityLimited = true, IReadOnlyList<string>? unavailableCohorts = null)
+    : System.Collections.ObjectModel.ReadOnlyCollection<ModelDiscoveryCandidate>(candidates)
+{
+    internal bool CapacityLimited { get; } = capacityLimited;
+    internal IReadOnlyList<string> UnavailableCohorts { get; } =
+        Array.AsReadOnly(unavailableCohorts?.ToArray() ?? []);
+}
 
 internal interface IExplicitModelDiscoveryProvider
 {
@@ -84,6 +90,7 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
         var detailsByRepo = new Dictionary<string, List<ModelDiscoveryCandidate>>(StringComparer.OrdinalIgnoreCase);
         var cohortRepositories = new List<List<string>>(Cohorts.Length);
         ModelDiscoveryFetchException? firstFailure = null;
+        var unavailableCohorts = new List<string>(Cohorts.Length);
         int succeededCohorts = 0;
         foreach ((string label, string sort, int limit) in Cohorts)
         {
@@ -134,11 +141,14 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
                         if (!known.DiscoveryCohorts.Contains(label)) known.DiscoveryCohorts.Add(label);
                     }
                 }
+                if (feed.RootElement.GetArrayLength() > 0 && seenRepositories.Count == 0)
+                    throw new ModelDiscoveryFetchException("invalid_feed");
                 succeededCohorts++;
             }
             catch (ModelDiscoveryFetchException ex) when (ex.Code is not ("rate_limited" or "redirect_rejected"
                 or "unsafe_endpoint" or "timeout"))
             {
+                unavailableCohorts.Add(label);
                 firstFailure ??= ex;
             }
         }
@@ -147,7 +157,9 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
         if (succeededCohorts == 0 && firstFailure is not null) throw firstFailure;
         if (byKey.Count == 0)
             throw new ModelDiscoveryFetchException("no_safe_gguf_candidate");
-        if (byKey.Count <= ModelDiscoveryCatalogStore.MaximumCandidates) return byKey.Values.ToList();
+        if (byKey.Count <= ModelDiscoveryCatalogStore.MaximumCandidates)
+            return unavailableCohorts.Count == 0 ? byKey.Values.ToList()
+                : new BoundedModelDiscoveryBatch(byKey.Values.ToList(), capacityLimited: false, unavailableCohorts);
 
         // Take whole observed repositories in round-robin feed rank order. A full
         // downloads feed must not crowd out the first Trending/New/Updated offers,
@@ -163,7 +175,7 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
             if (group.Count <= ModelDiscoveryCatalogStore.MaximumCandidates - candidates.Count)
                 candidates.AddRange(group);
         }
-        return new BoundedModelDiscoveryBatch(candidates);
+        return new BoundedModelDiscoveryBatch(candidates, capacityLimited: true, unavailableCohorts);
     }
 
     private async Task AppendDetailsAsync(string repoId, bool required,

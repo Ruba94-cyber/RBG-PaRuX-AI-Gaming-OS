@@ -1,3 +1,8 @@
+## 2026-12-15 - Distinguish a partial model feed refresh from a complete catalogue
+
+- This commit reports which broad feed queries could not be used, separately from candidate-cap overflow. Valid empty feeds do not count as unavailable, and a nonempty malformed feed cannot count as success with no valid repository. Observed offers, existing eligibility and AUTO authority are unchanged.
+- Linux: 15/15 real catalogue persistence and inert HTTP cases versus 12/15 on the parent. Live Hugging Face, individual repository availability and WinUI are not certified.
+
 ## 2026-12-15 - Distinguish XInput and raw controller observations in Playnite settings
 
 - This commit extends the existing explicit check with a distinct filtered Windows raw controller count and completeness status. It never sums it with XInput or exposes names or device IDs. Nothing is launched, remapped or injected, and this does not verify Playnite input.

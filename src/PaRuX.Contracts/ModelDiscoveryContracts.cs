@@ -74,6 +74,9 @@ public sealed class ModelDiscoveryRefreshResult
     public DateTime? NextRefreshUtc { get; set; }
     public string? ErrorCode { get; set; }
     public string? ReasonCode { get; set; }
+    /// <summary>Public feed categories unavailable during this individual refresh, if any.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public List<string>? UnavailableCohorts { get; set; }
     public string? Message { get; set; }
 }
 
