@@ -161,7 +161,8 @@ public sealed partial class ChatSession
         var explicitComic = ComicStoryChat.Parse(trimmed);
         if (incompatibleInput || trimmed.StartsWith("/", StringComparison.Ordinal)
             || (explicitComic is not null && !explicitComic.Discuss && !explicitComic.RevisesSavedDraft)
-            || ChatCharacterReferencePolicy.Parse(trimmed, RouteKind.ChatNormal, ChatCharacterReferencePolicy.HasPin(Conversation)).Action is not null)
+            || ChatCharacterReferencePolicy.Parse(trimmed, RouteKind.ChatNormal, ChatCharacterReferencePolicy.HasPin(Conversation),
+                ChatCharacterReferencePolicy.ReadTextStoryboard(Conversation).Active is not null).Action is not null)
         {
             RecordStoryNotice(T("Exit comic discussion before using other Chat actions. Nothing was sent.",
                 "Esci dalla discussione del fumetto prima di usare altre azioni della chat. Non è stato inviato nulla."), error: true);

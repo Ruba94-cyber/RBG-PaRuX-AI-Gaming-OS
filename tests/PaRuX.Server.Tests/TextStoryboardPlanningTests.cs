@@ -1,0 +1,141 @@
+using PaRuX.Models;
+using PaRuX.Services;
+using Xunit;
+using static PaRuX.Services.ChatCharacterReferencePolicy;
+
+namespace PaRuX.Server.Tests;
+
+public sealed class TextStoryboardPlanningTests
+{
+    [Theory]
+    [InlineData("Start a storyboard: After the storm", "After the storm")]
+    [InlineData("Inizia uno storyboard: Dopo il temporale", "Dopo il temporale")]
+    public void Start_accepts_exact_EN_and_IT_text_without_a_pin(string prompt, string title)
+    {
+        var route = Parse(prompt, RouteKind.ChatNormal);
+        Assert.Equal(Story, route.Action);
+        Assert.Equal(("plan-start", title), (ParseStoryCommand(route.Prompt).Operation, ParseStoryCommand(route.Prompt).Text));
+        Assert.Null(Parse("Can I " + prompt, RouteKind.ChatNormal).Action);
+        Assert.Null(Parse("Add storyboard scene: One | Still | Move", RouteKind.ChatNormal).Action);
+        Assert.Equal(Story, Parse("Add storyboard scene: One | Still | Move", RouteKind.ChatNormal,
+            hasTextStoryboard: true).Action);
+    }
+
+    [Fact]
+    public void Draft_start_add_edit_move_close_and_reopen_keep_one_scope_and_never_form_a_media_board()
+    {
+        var owner = new Conversation();
+        Apply(owner, new("plan-start", "After the storm"));
+        var first = ReadTextStoryboard(owner).Active!;
+        Apply(owner, new("scene", "Pier|The old pier|Tracking left"));
+        Apply(owner, new("scene", "Light|Lighthouse at dawn|Static"));
+        var second = ReadTextStoryboard(owner).Active!;
+        Apply(owner, new("edit", "Pier|The old pier in fog|Tracking left", 1));
+        Assert.NotEqual(second.Scenes[0].RevisionId, ReadTextStoryboard(owner).Active!.Scenes[0].RevisionId);
+        Assert.Equal(second.Scenes[0].Id, ReadTextStoryboard(owner).Active!.Scenes[0].Id);
+        Apply(owner, new("move", "", 2, 1));
+        Assert.Equal(new[] { "Light", "Pier" }, ReadTextStoryboard(owner).Active!.Scenes.Select(x => x.Title));
+        Apply(owner, new("plan-close", ""));
+        Assert.Null(ReadTextStoryboard(owner).Active);
+        Assert.Null(PrepareStoryboardReopen(owner));
+        Assert.Equal(first.ScopeId, ReadTextStoryboard(owner).Closed!.ScopeId);
+        Apply(owner, new("plan-reopen", ""));
+        Assert.Equal(first.ScopeId, ReadTextStoryboard(owner).Active!.ScopeId);
+        Assert.Equal(2, ReadTextStoryboard(owner).Active!.Scenes.Count);
+        Assert.Null(ReadStoryboard(owner));
+    }
+
+    [Fact]
+    public void Pin_added_later_cannot_promote_plan_or_apply_a_media_receipt_to_its_text()
+    {
+        var owner = new Conversation();
+        Apply(owner, new("plan-start", "After the storm"));
+        Apply(owner, new("scene", "Pier|The old pier|Tracking left"));
+        var plan = ReadTextStoryboard(owner).Active!;
+        owner.Messages.Add(new ChatMessage { Role = "user", Content = "Pin", MessageId = Id(),
+            CharacterReferenceAction = Pin, CharacterReferenceOwnerId = owner.Id, CharacterReferenceDigest = new string('a', 64) });
+        owner.Messages.Add(new ChatMessage { Role = "user", Content = "Pier|Different image|Hold", MessageId = Id(),
+            CharacterReferenceAction = StoryEdit, CharacterReferenceOwnerId = owner.Id, CharacterStoryScopeId = plan.ScopeId,
+            CharacterStorySceneId = plan.Scenes[0].Id, CharacterStoryStillParentRevisionId = plan.Scenes[0].RevisionId,
+            CharacterReferenceDigest = new string('a', 64) });
+        Assert.Equal(plan.Scenes, ReadTextStoryboard(owner).Active!.Scenes);
+        Assert.Null(ReadStoryboard(owner));
+        Assert.Null(TextStoryboardPlanning.Prepare(owner, new("render", ""), Id()));
+        Assert.Null(TextStoryboardPlanning.Prepare(owner, new("assemble", ""), Id()));
+        Assert.Null(TextStoryboardPlanning.Prepare(owner, new("narrate", "spoken words", 1), Id()));
+    }
+
+    [Fact]
+    public void Private_existing_pinned_and_incompatible_mutations_fail_closed()
+    {
+        var owner = new Conversation { IsIncognito = true };
+        Assert.Null(TextStoryboardPlanning.Prepare(owner, new("plan-start", "Private"), Id()));
+        owner.IsIncognito = false;
+        owner.Messages.Add(new ChatMessage { Role = "user", Content = "Pin", MessageId = Id(),
+            CharacterReferenceAction = Pin, CharacterReferenceOwnerId = owner.Id, CharacterReferenceDigest = new string('a', 64) });
+        owner.Messages.Add(new ChatMessage { Role = "user", Content = "Existing pinned", MessageId = Id(),
+            CharacterReferenceAction = StoryStart, CharacterReferenceOwnerId = owner.Id });
+        Assert.NotNull(ReadStoryboard(owner));
+        Assert.Null(ReadTextStoryboard(owner).Active);
+        Assert.Null(TextStoryboardPlanning.Prepare(owner, new("plan-start", "Not a replacement"), Id()));
+    }
+
+    [Fact]
+    public void Unscoped_or_foreign_rows_are_not_part_of_the_plan()
+    {
+        var owner = new Conversation();
+        Apply(owner, new("plan-start", "Outline"));
+        string scope = ReadTextStoryboard(owner).Active!.ScopeId!;
+        owner.Messages.Add(new ChatMessage
+        {
+            Role = "user", Content = "Hidden|Bad|Invalid", MessageId = Id(), CharacterReferenceAction = StoryScene,
+            CharacterReferenceOwnerId = owner.Id
+        });
+        owner.Messages.Add(new ChatMessage
+        {
+            Role = "user", Content = "Foreign|Bad|Invalid", MessageId = Id(), CharacterReferenceAction = StoryScene,
+            CharacterReferenceOwnerId = Id(), CharacterStoryScopeId = scope
+        });
+        Assert.Empty(ReadTextStoryboard(owner).Active!.Scenes);
+    }
+
+    [Fact]
+    public void The_whole_plan_stays_on_the_local_command_path_and_transaction_gate()
+    {
+        string session = Source("ChatSession.cs");
+        int dedicated = session.IndexOf("if (TryHandleTextStoryboard(prompt, command, input)) return;", StringComparison.Ordinal);
+        int media = session.IndexOf("RenderCharacterStoryAsync(board,", dedicated, StringComparison.Ordinal);
+        Assert.True(dedicated >= 0 && media > dedicated);
+        Assert.Contains("Conversation.IsIncognito || hasAttachments || !string.IsNullOrEmpty(oneShotSkillId)", session[..media]);
+        string plan = Source("ChatSession.TextStoryboard.cs");
+        Assert.Contains("HistoryStore.SaveTextStoryboardPlan(owner, checkpoint, review)", plan);
+        Assert.DoesNotContain("RunTurnAsync", plan);
+        Assert.DoesNotContain("StartAsync", plan);
+        Assert.DoesNotContain("MediaClient", plan);
+        string history = Source("HistoryStore.cs");
+        Assert.Contains("requireMissingConversation: checkpoint is null", history);
+        Assert.Contains("SELECT 1 FROM conversations WHERE id = $id;", history);
+        Assert.Contains("TextStoryboardPlanning.MatchesSuccessor(candidate, review)", history);
+    }
+
+    private static void Apply(Conversation owner, StoryCommand command)
+    {
+        var review = Assert.IsType<TextStoryboardPlanning.Mutation>(TextStoryboardPlanning.Prepare(owner, command, Id()));
+        Assert.True(TextStoryboardPlanning.MatchesPredecessor(owner, review));
+        owner.Messages.Add(review.Marker);
+        owner.Messages.Add(new ChatMessage { Role = "assistant", Content = "Text only.", CharacterReferenceOwnerId = owner.Id,
+            CharacterReferenceAction = StorySummary });
+        Assert.True(TextStoryboardPlanning.MatchesSuccessor(owner, review));
+    }
+
+    private static string Source(string name)
+    {
+        string relative = Path.Combine("src", "PaRuX.App", "Services", name);
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        return File.ReadAllText(Path.Combine(root.FullName, relative));
+    }
+
+    private static string Id() => Guid.NewGuid().ToString("N");
+}

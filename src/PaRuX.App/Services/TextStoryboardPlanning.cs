@@ -1,0 +1,103 @@
+using System;
+using System.Linq;
+using PaRuX.Models;
+using static PaRuX.Services.ChatCharacterReferencePolicy;
+
+namespace PaRuX.Services;
+
+/// <summary>Text-only storyboard changes over ordinary Chat's existing scoped history records.</summary>
+internal static class TextStoryboardPlanning
+{
+    internal sealed record Mutation(Storyboard? Before, ClosedStoryboard? ClosedBefore,
+        ChatMessage Marker, Storyboard? After, ClosedStoryboard? ClosedAfter);
+
+    internal static Mutation? Prepare(Conversation owner, StoryCommand command, string id)
+    {
+        if (owner.IsIncognito || HasActiveStoryJobs(owner) || !LocalStoryboardRenderArchive.IsCanonicalId(id)
+            || owner.Messages.Any(row => row.MessageId == id)
+            || ReadStoryboard(owner) is not null || PrepareStoryboardReopen(owner) is not null)
+            return null;
+
+        var (before, closed) = ReadTextStoryboard(owner);
+        string content = command.Text;
+        string? scope = before?.ScopeId;
+        string? scene = null, parent = null;
+        string action;
+        switch (command.Operation)
+        {
+            case TextStoryStartCommand when before is null && closed is null && IsStoryboardRenameTitle(content):
+                action = StoryTextStart;
+                break;
+            case TextStoryReopenCommand when before is null && closed is not null:
+                action = StoryReopen;
+                scope = closed.ScopeId;
+                parent = closed.CloseId;
+                content = "reopen";
+                break;
+            case "plan-close" or "close" when before is not null:
+                action = StoryClose;
+                parent = before.ReopenedById ?? before.ScopeId;
+                content = "close";
+                break;
+            case "scene" when before is { Scenes.Count: < MaximumScenes }:
+                action = StoryScene;
+                break;
+            case "edit" when before is not null && NumberedScene(before, command.Number) is { } editing:
+                action = StoryEdit;
+                scene = editing.Id;
+                break;
+            case "move" when before is not null && NumberedScene(before, command.Number) is { } moving
+                && command.Destination >= 1 && command.Destination <= before.Scenes.Count && command.Number != command.Destination:
+                action = StoryMove;
+                scene = moving.Id;
+                content = command.Destination.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                break;
+            default:
+                return null;
+        }
+
+        var marker = new ChatMessage
+        {
+            MessageId = id, Role = "user", Content = content, CharacterReferenceAction = action,
+            CharacterReferenceOwnerId = owner.Id, CharacterStoryScopeId = scope,
+            CharacterStorySceneId = scene, CharacterStoryLifecycleParentId = parent
+        };
+        var projected = new Conversation { Id = owner.Id, Messages = owner.Messages.Append(marker).ToList() };
+        var (after, closedAfter) = ReadTextStoryboard(projected);
+        if (Same(before, after) && closed == closedAfter) return null;
+        if (command.Operation == TextStoryStartCommand && (after?.ScopeId != id || after.Scenes.Count != 0))
+            return null;
+        if (command.Operation == "scene" && (after is null || after.Scenes.Count != before!.Scenes.Count + 1))
+            return null;
+        return new(before, closed, marker, after, closedAfter);
+    }
+
+    internal static bool MatchesPredecessor(Conversation durable, Mutation review)
+    {
+        var (board, closed) = ReadTextStoryboard(durable);
+        return !durable.IsIncognito && ReadStoryboard(durable) is null && PrepareStoryboardReopen(durable) is null
+            && Same(board, review.Before) && closed == review.ClosedBefore;
+    }
+
+    internal static bool MatchesSuccessor(Conversation candidate, Mutation review)
+    {
+        if (candidate.IsIncognito || candidate.Messages.Count < 2
+            || candidate.Messages[^2] is not { Role: "user", Attachments.Count: 0 } marker
+            || marker.MessageId != review.Marker.MessageId || marker.Content != review.Marker.Content
+            || marker.CharacterReferenceAction != review.Marker.CharacterReferenceAction
+            || marker.CharacterReferenceOwnerId != candidate.Id
+            || marker.CharacterStoryScopeId != review.Marker.CharacterStoryScopeId
+            || marker.CharacterStorySceneId != review.Marker.CharacterStorySceneId
+            || marker.CharacterStoryLifecycleParentId != review.Marker.CharacterStoryLifecycleParentId
+            || candidate.Messages[^1] is not { Role: "assistant", Attachments.Count: 0, CharacterReferenceAction: StorySummary } notice
+            || notice.CharacterReferenceOwnerId != candidate.Id
+            || ReadStoryboard(candidate) is not null || PrepareStoryboardReopen(candidate) is not null)
+            return false;
+        var (board, closed) = ReadTextStoryboard(candidate);
+        return Same(board, review.After) && closed == review.ClosedAfter;
+    }
+
+    private static bool Same(Storyboard? left, Storyboard? right) =>
+        left is null ? right is null : right is not null && left.Title == right.Title && left.ScopeId == right.ScopeId
+            && left.ReopenedById == right.ReopenedById && left.Scenes.SequenceEqual(right.Scenes);
+}

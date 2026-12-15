@@ -39,6 +39,9 @@ internal static class ChatCharacterReferencePolicy
     internal const string VideoRender = "video-render";
     internal const string Story = "story";
     internal const string StoryStart = "story-start";
+    internal const string StoryTextStart = "story-text-start";
+    internal const string TextStoryStartCommand = "plan-start";
+    internal const string TextStoryReopenCommand = "plan-reopen";
     internal const string StoryComicDraft = ComicStoryDraft.LocalDraftTurn;
     internal const string StoryComicDiscussion = ComicStoryDraft.LocalDiscussionTurn;
     internal const string StoryClose = "story-close";
@@ -76,7 +79,7 @@ internal static class ChatCharacterReferencePolicy
         @"^(?:mettigli|mettile|fagli\s+indossare|falle\s+indossare|put\s+him\s+in|put\s+her\s+in)\s+\S",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-    internal static (string? Action, string Prompt) Parse(string? text, RouteKind ordinaryRoute, bool hasPin = false)
+    internal static (string? Action, string Prompt) Parse(string? text, RouteKind ordinaryRoute, bool hasPin = false, bool hasTextStoryboard = false)
     {
         string trimmed = text?.Trim() ?? string.Empty;
         if (IsReferenceReview(trimmed)) return (ShowReferences, string.Empty);
@@ -147,7 +150,8 @@ internal static class ChatCharacterReferencePolicy
         if (TryStoryboardSceneRangeFollowUp(trimmed) is { } inspection) return (Story, inspection);
         if (IsStoryboardChecklistFollowUp(trimmed)) return (Story, "checklist");
         if (IsStoryboardProgressFollowUp(trimmed)) return (Story, ShowStoryboardProgress);
-        if (hasPin && TryExplicitStoryFollowUp(trimmed) is { } operation) return (Story, operation);
+        if (TryExplicitStoryFollowUp(trimmed) is { } operation
+            && (hasPin || hasTextStoryboard || IsTextStoryboardPrompt(operation))) return (Story, operation);
 
         if (ordinaryRoute == RouteKind.Video && SameCharacter.IsMatch(trimmed)) return (Video, trimmed);
 
@@ -961,6 +965,13 @@ internal static class ChatCharacterReferencePolicy
 
     private static string? TryExplicitStoryFollowUp(string text)
     {
+        int planPrefix = PrefixLength(text, "start a storyboard:", "inizia uno storyboard:");
+        if (planPrefix != 0)
+        {
+            if (!IsBoundedLine(text, planPrefix + 1 + 96)) return TextStoryStartCommand;
+            string title = text[planPrefix..].Trim();
+            return IsBoundedLine(title, 96) ? TextStoryStartCommand + " " + title : TextStoryStartCommand;
+        }
         int startLength = PrefixLength(text, "start a character storyboard:", "inizia uno storyboard del personaggio:");
         if (startLength > 0)
         {
@@ -1005,7 +1016,10 @@ internal static class ChatCharacterReferencePolicy
                 or "annulla l'ultimo spostamento dello storyboard" => "undo-move",
             "undo the last storyboard prompt edit" or "annulla l’ultima modifica dei prompt dello storyboard"
                 or "annulla l'ultima modifica dei prompt dello storyboard" => "undo-prompt-edit",
-            "show the character storyboard" or "mostra lo storyboard del personaggio" => "show",
+            "show the character storyboard" or "mostra lo storyboard del personaggio"
+                or "show the storyboard" or "mostra lo storyboard" => "show",
+            "reopen the text-only storyboard" or "riapri lo storyboard testuale" => TextStoryReopenCommand,
+            "close the text-only storyboard" or "chiudi lo storyboard testuale" => "plan-close",
             "close the character storyboard" or "chiudi lo storyboard del personaggio" => "close",
             "render the missing storyboard scenes" or "genera le scene mancanti dello storyboard" => "render",
             "export the storyboard with narration" or "esporta lo storyboard con la narrazione" or "esporta lo storyboard con narrazione" => "assemble-narrated",
@@ -1019,7 +1033,7 @@ internal static class ChatCharacterReferencePolicy
 
     internal static bool IsLocalTurn(ChatMessage message) =>
         message.CharacterReferenceAction is Pin or PinSet or UseSetReference or Clear or Edit or Notice or Render or Video or VideoRender
-            or StoryStart or StoryClose or StoryReopen or StoryRename or StoryScene or StoryInsert or StoryEdit or StoryMove or StoryUndoMove
+            or StoryStart or StoryTextStart or StoryClose or StoryReopen or StoryRename or StoryScene or StoryInsert or StoryEdit or StoryMove or StoryUndoMove
             or StoryUndoPromptEdit or StoryRemove or StoryRestore or StorySummary or StoryNarration or StoryNarrationClear
             or StoryComicDraft or StoryComicDiscussion;
 
@@ -1027,7 +1041,7 @@ internal static class ChatCharacterReferencePolicy
         message.ComicStory is not null || message.CharacterReferenceAction is StoryComicDraft or StoryComicDiscussion;
 
     internal static bool IsStoryTurn(ChatMessage message) =>
-        message.CharacterReferenceAction is StoryStart or StoryClose or StoryReopen or StoryRename or StoryScene or StoryInsert or StoryEdit or StoryMove or StoryUndoMove
+        message.CharacterReferenceAction is StoryStart or StoryTextStart or StoryClose or StoryReopen or StoryRename or StoryScene or StoryInsert or StoryEdit or StoryMove or StoryUndoMove
             or StoryUndoPromptEdit or StoryRemove or StoryRestore or StorySummary or StoryNarration or StoryNarrationClear
             or StoryComicDraft or StoryComicDiscussion || message.CharacterStorySceneId != null;
 
@@ -1452,7 +1466,10 @@ internal static class ChatCharacterReferencePolicy
         if ((command is "show" or "close" or "reopen" or "checklist" or "check" or "assemble" or "assemble-narrated" or "runtime"
             or "render" or RenderWholeBoard or RenderNextScene or ResumeStoryboard or DiscardStoryboardResume or "restore" or "undo-move" or "undo-prompt-edit" or ComparePromptEdit) && value.Length == 0)
             return new(command, string.Empty);
-        if ((command is "new" or "start") && IsBoundedLine(value, 96)) return new(command, value);
+        if ((command is "new" or "start" or TextStoryStartCommand) && IsBoundedLine(value, 96)
+            && (command != TextStoryStartCommand || !input.Any(char.IsControl))) return new(command, value);
+        if ((command is TextStoryReopenCommand or "plan-close") && value.Length == 0 && !input.Any(char.IsControl))
+            return new(command, string.Empty);
         if (command == "rename" && !input.Any(char.IsControl) && IsStoryboardRenameTitle(value))
             return new(command, value);
         if (command == "insert")
@@ -1586,11 +1603,24 @@ internal static class ChatCharacterReferencePolicy
     internal static ClosedStoryboard? PrepareStoryboardReopen(Conversation chat) =>
         HasActiveStoryJobs(chat) ? null : ReadStoryboardHistory(chat).Closed;
 
-    private static (Storyboard? Active, ClosedStoryboard? Closed) ReadStoryboardHistory(Conversation chat)
+    // The same projection and message structure are used for text plans, but
+    // the separate start marker can never appear in the pinned media board.
+    internal static bool IsTextStoryboardPrompt(string prompt)
     {
-        ChatMessage? pin = LastPin(chat);
+        int end = prompt.AsSpan().IndexOfAny(" \t\r\n");
+        string operation = (end < 0 ? prompt : prompt[..end]).ToLowerInvariant();
+        return operation is TextStoryStartCommand or TextStoryReopenCommand or "plan-close";
+    }
+
+    internal static (Storyboard? Active, ClosedStoryboard? Closed) ReadTextStoryboard(Conversation chat) =>
+        chat.IsIncognito || !chat.Messages.Any(message => message.CharacterReferenceAction == StoryTextStart)
+            ? default : ReadStoryboardHistory(chat, textOnly: true);
+
+    private static (Storyboard? Active, ClosedStoryboard? Closed) ReadStoryboardHistory(Conversation chat, bool textOnly = false)
+    {
+        ChatMessage? pin = textOnly ? null : LastPin(chat);
         string? pinDigest = pin?.CharacterReferenceDigest;
-        if (pin == null || !IsDigest(pinDigest)) return default;
+        if (!textOnly && (pin == null || !IsDigest(pinDigest))) return default;
         string? title = null;
         string? scopeId = null;
         string? closedBy = null;
@@ -1601,7 +1631,7 @@ internal static class ChatCharacterReferencePolicy
         MovedScene? moved = null;
         PromptEdit? promptEdit = null;
         var ids = new HashSet<string>(StringComparer.Ordinal);
-        int pinIndex = chat.Messages.IndexOf(pin);
+        int pinIndex = pin is null ? -1 : chat.Messages.IndexOf(pin);
         // Remember prior lifecycle identities without rebuilding their scenes.
         // Replaying an older Start after pinning the same bytes is not a new board.
         for (int i = 0; i < pinIndex; i++)
@@ -1616,7 +1646,16 @@ internal static class ChatCharacterReferencePolicy
         {
             ChatMessage message = chat.Messages[i];
             if (message.Role != "user" || !IsOwnedBy(chat, message)) continue;
-            if (message.CharacterReferenceAction == StoryStart && IsBoundedLine(message.Content, 96))
+            if (textOnly && (message.CharacterReferenceAction is not (StoryTextStart or StoryClose or StoryReopen
+                    or StoryScene or StoryEdit or StoryMove)
+                || message.CharacterReferenceOwnerId != chat.Id || message.CharacterReferenceDigest is not null
+                || message.Attachments is not { Count: 0 }
+                || message.CharacterStoryStillParentRevisionId is not null || message.CharacterStoryStillReuseReceipt is not null
+                || message.CharacterStorySwap is not null || !LocalStoryboardRenderArchive.IsCanonicalId(message.MessageId)
+                || (message.CharacterReferenceAction != StoryTextStart && (scopeId is null || message.CharacterStoryScopeId != scopeId))
+                || (message.CharacterReferenceAction == StoryTextStart && (title is not null || message.CharacterStoryScopeId is not null))))
+                continue;
+            if (message.CharacterReferenceAction == (textOnly ? StoryTextStart : StoryStart) && IsBoundedLine(message.Content, 96))
             {
                 string? nextScope = Guid.TryParseExact(message.MessageId, "N", out _) ? message.MessageId : null;
                 if (nextScope is not null && !lifecycleIds.Add(nextScope)) continue; // An old Start must not revive its scope.
@@ -1822,7 +1861,7 @@ internal static class ChatCharacterReferencePolicy
                 if (!stillChanged && motionChanged && scopeId != null && message.CharacterStoryScopeId == scopeId
                     && message.CharacterStoryStillParentRevisionId == current.RevisionId
                     && LocalStoryboardRenderArchive.IsCanonicalId(current.RevisionId)
-                    && string.Equals(message.CharacterReferenceDigest, pin.CharacterReferenceDigest, StringComparison.OrdinalIgnoreCase)
+                    && !textOnly && string.Equals(message.CharacterReferenceDigest, pinDigest, StringComparison.OrdinalIgnoreCase)
                     && (current.StillLineage?.Length ?? 0) <= (MaximumStillParents - 1) * 33 - 1)
                 {
                     lineage = current.RevisionId + (current.StillLineage is { } ancestors ? "," + ancestors : string.Empty);
@@ -1846,7 +1885,7 @@ internal static class ChatCharacterReferencePolicy
             }
         }
         if (title is null) return default;
-        if (closedBy is not null) return (null, new ClosedStoryboard(scopeId!, closedBy, pinDigest!));
+        if (closedBy is not null) return (null, new ClosedStoryboard(scopeId!, closedBy, textOnly ? string.Empty : pinDigest!));
         return (new Storyboard(title, scopeId, scenes)
         { UndoRemoval = removed, UndoMove = moved, UndoPromptEdit = promptEdit, ReopenedById = reopenedBy }, null);
     }
@@ -3030,7 +3069,7 @@ internal static class ChatCharacterReferencePolicy
 
     private static bool IsSceneTitle(string title) => IsStoryboardRenameTitle(title) && !title.Contains('|');
 
-    private static bool IsStoryboardRenameTitle(string? title) =>
+    internal static bool IsStoryboardRenameTitle(string? title) =>
         IsBoundedLine(title, 96) && string.Equals(title, title!.Trim(), StringComparison.Ordinal);
 
     private static bool IsBoundedLine(string? value, int maximum)

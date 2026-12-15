@@ -476,6 +476,14 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
             }
         }
 
+        internal static bool SaveTextStoryboardPlan(Conversation conversation, NamedStoryboardCheckpoint? checkpoint,
+            TextStoryboardPlanning.Mutation review) =>
+            SaveCore(conversation, localCheckpoint: true, checkpoint, (candidate, durable) =>
+                MatchesStoryboardEditableHistory(candidate, durable, stagedSuffix: 2)
+                && TextStoryboardPlanning.MatchesPredecessor(durable, review)
+                && TextStoryboardPlanning.MatchesSuccessor(candidate, review),
+                requireMissingConversation: checkpoint is null);
+
         internal static bool SaveNamedStoryboardSceneEdit(Conversation conversation, ChatCharacterReferencePolicy.Storyboard reviewed,
             NamedStoryboardCheckpoint checkpoint) => SaveCore(conversation, localCheckpoint: true, checkpoint, (candidate, durable) =>
                 ChatCharacterReferencePolicy.MatchesNamedSceneEditPredecessor(candidate, durable, reviewed));
@@ -553,12 +561,12 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
                     ChatCharacterReferencePolicy.ReadStoryboard(candidate)));
 
         private static bool SaveCore(Conversation conversation, bool localCheckpoint, NamedStoryboardCheckpoint? checkpoint,
-            Func<Conversation, Conversation, bool>? matchesCheckpoint)
+            Func<Conversation, Conversation, bool>? matchesCheckpoint, bool requireMissingConversation = false)
         {
             System.Threading.Interlocked.Increment(ref _writeVersion);
             if (conversation == null || conversation.IsIncognito) return false;
             // An untouched empty conversation is intentionally not materialized on disk.
-            if (conversation.Messages == null || conversation.Messages.Count == 0) return checkpoint is null;
+            if (conversation.Messages == null || conversation.Messages.Count == 0) return checkpoint is null && !requireMissingConversation;
 
             Conversation? candidate = CloneConversation(conversation);
             if (candidate == null)
@@ -576,9 +584,25 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
                     {
                         // Reviewed storyboard writes reserve the row before matching the captured predecessor.
                         // A newer write cannot replace it between verification and commit.
-                        using SqliteTransaction? guardedWrite = checkpoint is null ? null : connection.BeginTransaction(deferred: false);
+                        using SqliteTransaction? guardedWrite = checkpoint is null && !requireMissingConversation
+                            ? null : connection.BeginTransaction(deferred: false);
                         Conversation? previous;
-                        if (checkpoint is null)
+                        if (requireMissingConversation)
+                        {
+                            // A fresh draft has no checkpoint to compare. Reserve the row
+                            // before proving absence, including unreadable existing rows.
+                            using var probe = connection.CreateCommand();
+                            probe.Transaction = guardedWrite;
+                            probe.CommandText = "SELECT 1 FROM conversations WHERE id = $id;";
+                            probe.Parameters.AddWithValue("$id", candidate.Id);
+                            if (checkpoint is not null || probe.ExecuteScalar() is not null
+                                || matchesCheckpoint is null || CloneConversation(candidate) is not { } empty)
+                                return false;
+                            empty.Messages.Clear();
+                            if (!matchesCheckpoint(candidate, empty)) return false;
+                            previous = null;
+                        }
+                        else if (checkpoint is null)
                             previous = LoadExisting(connection, candidate.Id);
                         else
                         {

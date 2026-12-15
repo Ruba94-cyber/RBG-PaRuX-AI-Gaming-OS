@@ -496,7 +496,18 @@ namespace PaRuX.Services
                 return RunComicStoryAsync(comic, incompatibleInput: hasAttachments || !string.IsNullOrEmpty(oneShotSkillId));
 
             RouteKind ordinaryRoute = RouterService.Classify(text);
-            var character = ChatCharacterReferencePolicy.Parse(text, ordinaryRoute, ChatCharacterReferencePolicy.HasPin(Conversation));
+            bool hasTextStoryboard = ChatCharacterReferencePolicy.ReadTextStoryboard(Conversation).Active is not null;
+            var character = ChatCharacterReferencePolicy.Parse(text, ordinaryRoute,
+                ChatCharacterReferencePolicy.HasPin(Conversation), hasTextStoryboard);
+            if (character.Action == ChatCharacterReferencePolicy.Story
+                && (ChatCharacterReferencePolicy.IsTextStoryboardPrompt(character.Prompt) || hasTextStoryboard)
+                && (Conversation.IsIncognito || hasAttachments || !string.IsNullOrEmpty(oneShotSkillId)))
+            {
+                if (!Conversation.IsIncognito)
+                    RecordStoryNotice(T("Use the text-only storyboard in its saved chat without attachments or a one-time skill.",
+                        "Usa lo storyboard testuale nella chat salvata, senza allegati o skill per questo invio."), error: true, persist: false);
+                return Task.CompletedTask;
+            }
             if (character.Action == ChatCharacterReferencePolicy.Story
                 && ChatCharacterReferencePolicy.ParseStoryCommand(character.Prompt).Operation == ChatCharacterReferencePolicy.CheckSceneNarration
                 && (Conversation.IsIncognito || hasAttachments || !string.IsNullOrEmpty(oneShotSkillId)))
@@ -826,6 +837,7 @@ namespace PaRuX.Services
         private async Task SendCharacterStoryAsync(string prompt, IReadOnlyList<ChatAttachment>? input)
         {
             var command = ChatCharacterReferencePolicy.ParseStoryCommand(prompt);
+            if (TryHandleTextStoryboard(prompt, command, input)) return;
             if (command.Operation == "reopen" && (IsBusy || _characterIntake
                 || ChatCharacterReferencePolicy.HasActiveStoryJobs(Conversation))) return;
             if (command.Operation == "invalid" || input is { Count: > 0 })

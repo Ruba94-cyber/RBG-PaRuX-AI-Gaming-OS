@@ -3749,8 +3749,18 @@ namespace PaRuX.Views
                         "Indica un numero di vignetta valido nella chat del fumetto salvato, senza nuovi allegati."));
                 return;
             }
+            var chat = ChatSession.Current.Conversation;
+            bool hasTextStoryboard = ChatCharacterReferencePolicy.ReadTextStoryboard(chat).Active is not null;
             var character = ChatCharacterReferencePolicy.Parse(text, RouterService.Classify(text),
-                ChatCharacterReferencePolicy.HasPin(ChatSession.Current.Conversation));
+                ChatCharacterReferencePolicy.HasPin(chat), hasTextStoryboard);
+            if (character.Action == ChatCharacterReferencePolicy.Story
+                && (hasTextStoryboard || ChatCharacterReferencePolicy.IsTextStoryboardPrompt(character.Prompt)))
+            {
+                SetRoutePreview(T("Text-only storyboard · this chat", "Storyboard testuale · questa chat"));
+                ToolTipService.SetToolTip(RoutePill, T("Use this saved chat to plan scenes. No pinned reference or media job is involved.",
+                    "Usa questa chat salvata per pianificare le scene. Non servono riferimenti fissati e non parte alcun lavoro multimediale."));
+                return;
+            }
             if (character.Action != null)
             {
                 SetRoutePreview(character.Action == ChatCharacterReferencePolicy.Video

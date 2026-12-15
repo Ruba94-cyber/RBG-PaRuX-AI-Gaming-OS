@@ -63,7 +63,8 @@ public sealed partial class ChatSession
                 || CharacterReferenceFileReview.CheckReferenceNumber(text) is not null
                 || ChatCharacterReferencePolicy.TrySceneDirectionCopyFollowUp(text) is not null
                 || ComicStoryChat.Parse(text) is not null
-                || ChatCharacterReferencePolicy.Parse(text, route, ChatCharacterReferencePolicy.HasPin(owner)).Action is not null
+                || ChatCharacterReferencePolicy.Parse(text, route, ChatCharacterReferencePolicy.HasPin(owner),
+                    ChatCharacterReferencePolicy.ReadTextStoryboard(owner).Active is not null).Action is not null
                 || ChatCharacterReferencePolicy.Parse(text, RouteKind.ChatNormal).Action is not null
                 || ModalityIntent.Classify(text) is not null
                 || PrintableHoleRevision.IsRemoveLatestBore(text)

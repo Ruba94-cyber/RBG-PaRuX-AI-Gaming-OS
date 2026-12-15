@@ -1,3 +1,5 @@
+- **Windows BIC-13:** The generalist Chat can create and refine a saved text-only storyboard without a pinned reference, or reopen it later. No persistent Story button and no automatic media binding. 110 focused offline checks passed, including real temporary SQLite checkpoint/reopen/conflict cases and the linked Chat lifecycle. Native WinUI and media remain NOT RUN.
+
 - **Windows BIC-16/BIC-13:** Discovery-first Simple media can recover from an inactive checkpoint match by offering the exact currently eligible publisher file, even if already present. It stays pending and no installer, activation or render is launched. 93 offline planner/ranker/fit cases passed. Live RTX 5080, provider and image/video rendering remain NOT RUN.
 
 - **Windows BIC-07:** Unsigned Android artifact inspection binds DEX, aapt and apksigner observations to one bounded local snapshot and revalidates the original before returning evidence. Seven offline fixtures passed. Actual SDK, APK signing/installation and Android acceptance remain NOT RUN.

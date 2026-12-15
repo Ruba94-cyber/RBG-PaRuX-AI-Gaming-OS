@@ -1,0 +1,116 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using PaRuX.Models;
+using static PaRuX.Services.ChatCharacterReferencePolicy;
+
+namespace PaRuX.Services;
+
+public sealed partial class ChatSession
+{
+    private bool TryHandleTextStoryboard(string prompt, StoryCommand command, IReadOnlyList<ChatAttachment>? input)
+    {
+        Conversation owner = Conversation;
+        long visit = ConversationRevision;
+        var (plan, _) = ReadTextStoryboard(owner);
+        if (plan is null && !IsTextStoryboardPrompt(prompt)) return false;
+        // Consume this operation even when unavailable. It is never a model or media instruction.
+        if (owner.IsIncognito || IsBusy || _characterIntake || GamingManager.Current.IsActive) return true;
+
+        if (input is { Count: > 0 } || _comicDiscussion is not null)
+        {
+            RecordStoryNotice(T("Use the text-only storyboard without attachments and outside comic discussion.",
+                "Usa lo storyboard testuale senza allegati e fuori dalla discussione del fumetto."), error: true, persist: false);
+            return true;
+        }
+
+        if (plan is not null && command.Operation is ("show" or "show-scenes" or "show-scene" or "checklist"))
+        {
+            if (command.Operation == "show-scene" && NumberedScene(plan, command.Number) is { } scene)
+            {
+                RecordStoryNotice(T($"Scene {command.Number}: {scene.Title}\nImage description: {scene.Still}\nMovement: {scene.Motion}\nText only. No media was opened.",
+                    $"Scena {command.Number}: {scene.Title}\nDescrizione dell’immagine: {scene.Still}\nMovimento: {scene.Motion}\nSolo testo. Nessun media è stato aperto."),
+                    persist: false);
+                return true;
+            }
+
+            if (command.Operation == "show-scene" || (command.Operation == "show-scenes"
+                && (command.Number < 1 || command.Destination > plan.Scenes.Count)))
+            {
+                RecordStoryNotice(T("That selection is outside the current text-only storyboard.",
+                    "La selezione non rientra nello storyboard testuale corrente."), error: true, persist: false);
+                return true;
+            }
+
+            int first = command.Operation == "show-scenes" ? command.Number : 1;
+            int count = command.Operation == "show-scenes" ? command.Destination - first + 1 : plan.Scenes.Count;
+            var outline = plan.Scenes.Skip(first - 1).Take(count).Select((outlineScene, i) => $"{first + i}. {outlineScene.Title}");
+            RecordStoryNotice(T($"Text-only storyboard: {plan.Title}", $"Storyboard testuale: {plan.Title}") + "\n"
+                + (count == 0 ? T("No scenes yet.", "Nessuna scena per ora.") : string.Join("\n", outline))
+                + "\n" + T("Use Show storyboard scene N for its full text. No render or reference is bound to this draft.",
+                    "Scrivi Mostra la scena N dello storyboard per leggere tutto il testo. Nessun rendering o riferimento è associato a questa bozza."),
+                persist: false);
+            return true;
+        }
+
+        if (command.Operation is not (TextStoryStartCommand or TextStoryReopenCommand or "plan-close" or "close" or "scene" or "edit" or "move"))
+        {
+            RecordStoryNotice(T("This storyboard is text only. Add, edit, move, show or close its scenes. It does not run any media jobs.",
+                "Questo storyboard è testuale. Puoi aggiungere, modificare, spostare, mostrare o chiudere le scene. Non avvia lavori multimediali."),
+                error: true, persist: false);
+            return true;
+        }
+
+        void Refused() => RecordStoryNotice(T("The text-only storyboard could not be changed. Check the scene number, available space and active or closed storyboard, then try again.",
+            "Non è stato possibile modificare lo storyboard testuale. Controlla il numero della scena, lo spazio disponibile e lo storyboard attivo o chiuso, poi riprova."),
+            error: true, persist: false);
+        bool Current() => ReferenceEquals(Conversation, owner) && ConversationRevision == visit && !owner.IsIncognito
+            && !IsBusy && !_characterIntake && _comicDiscussion is null && !GamingManager.Current.IsActive;
+        ChatMessage marker, notice;
+        lock (_persistGate)
+        {
+            if (!Current()) return true;
+            if (TextStoryboardPlanning.Prepare(owner, command, Guid.NewGuid().ToString("N")) is not { } review)
+            {
+                Refused();
+                return true;
+            }
+            var checkpoint = HistoryStore.CaptureNamedStoryboardCheckpoint(owner.Id, readOnly: true);
+            if (!Current()) return true;
+            marker = review.Marker;
+            notice = new ChatMessage
+            {
+                Role = "assistant", CharacterReferenceOwnerId = owner.Id, CharacterReferenceAction = StorySummary,
+                Content = command.Operation switch
+                {
+                    TextStoryStartCommand => T("Text-only storyboard saved. Add storyboard scene: <title> | <image description> | <movement>. No pinned reference is needed.",
+                        "Storyboard testuale salvato. Scrivi Aggiungi una scena allo storyboard: <titolo> | <descrizione immagine> | <movimento>. Non serve fissare un riferimento."),
+                    "plan-close" or "close" => T("Text-only storyboard closed. Say Reopen the text-only storyboard to continue the saved plan later.",
+                        "Storyboard testuale chiuso. Scrivi Riapri lo storyboard testuale per continuare la bozza salvata."),
+                    _ => T("Text-only storyboard updated. No media was generated or changed.",
+                        "Storyboard testuale aggiornato. Nessun media è stato generato o modificato.")
+                }
+            };
+            owner.Messages.Add(marker);
+            owner.Messages.Add(notice);
+            bool saved = false;
+            try { saved = Current() && HistoryStore.SaveTextStoryboardPlan(owner, checkpoint, review); }
+            finally
+            {
+                if (!saved) { owner.Messages.Remove(notice); owner.Messages.Remove(marker); }
+            }
+            if (!saved)
+            {
+                if (Current()) Refused();
+                return true;
+            }
+        }
+
+        if (Current())
+        {
+            PublishWholeSceneEditRow(new(owner, owner.Id, visit, marker, null));
+            if (Current()) PublishWholeSceneEditRow(new(owner, owner.Id, visit, notice, marker));
+        }
+        return true;
+    }
+}
