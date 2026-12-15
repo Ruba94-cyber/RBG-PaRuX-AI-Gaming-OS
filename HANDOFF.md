@@ -1,3 +1,8 @@
+## 2026-12-15 - Reject inconsistent benchmark prompt and total counts
+
+- New Candidate performance samples reject malformed, aliased or contradictory prompt and total usage. When present, the total must agree with the reported prompt and measured output, or at least cover measured output if the prompt is omitted. Prompt usage is not equated with the runtime's timed prompt evaluation count. Existing length-bound, same-completion, and stop rules are unchanged; no authority or historical evidence changes.
+- Linux: 111/111 exact linked parser and extracted response-reader checks using existing recorded SSE fixtures, versus 98/111 on the previous parser. The reader used a bounded in-memory stream, not a live runtime. Windows benchmarking, provider inference and ranking remain NOT RUN.
+
 ## 2026-12-15 - Match canonical Unicode in returned document filters
 
 - The local filter on already returned filenames and citation labels now recognizes canonically equivalent Unicode, such as a composed accented letter and its decomposed spelling. It keeps case-insensitive ordinal matching without dropping accents or expanding ligatures. Only bounded label/filter comparisons change; displayed text, source identity, excerpts, indexing and search requests remain unchanged.

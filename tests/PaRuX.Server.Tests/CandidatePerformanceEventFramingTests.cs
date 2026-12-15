@@ -152,6 +152,47 @@ public sealed class CandidatePerformanceEventFramingTests
         Assert.Equal(49, Parse(WithFinishUsage(Stop, "stop", usage)).GeneratedTokens);
     }
 
+    [Theory]
+    [InlineData("{\"prompt_tokens\":42}", "usage_timings_disagree")]
+    [InlineData("{\"total_tokens\":93}", "usage_timings_disagree")]
+    [InlineData("{\"Prompt_Tokens\":42}", "stream_invalid")]
+    [InlineData("{\"TOTAL_TOKENS\":93}", "stream_invalid")]
+    [InlineData("{\"prompt_tokens\":null}", "stream_invalid")]
+    [InlineData("{\"total_tokens\":\"92\"}", "stream_invalid")]
+    [InlineData("{\"prompt_tokens\":-1}", "stream_invalid")]
+    [InlineData("{\"total_tokens\":0}", "stream_invalid")]
+    [InlineData("{\"total_tokens\":2147483648}", "stream_invalid")]
+    public void Prompt_and_total_usage_cannot_be_ambiguous_malformed_or_contradictory(
+        string usage, string expectedCode)
+    {
+        Assert.Equal(expectedCode, PerformanceStreamException.CodeOf(Assert.Throws<InvalidDataException>(
+            () => Parse(WithFinishUsage(Stop, "stop", usage)))));
+    }
+
+    [Theory]
+    [InlineData("\"prompt_tokens\":43,\"total_tokens\":93")]
+    [InlineData("\"prompt_tokens\":2147483647,\"total_tokens\":2147483647")]
+    [InlineData("\"total_tokens\":48")]
+    public void Contradictory_terminal_total_cannot_certify_even_without_explicit_completion_count(string fields)
+    {
+        string captured = Capture(Stop).Replace("\"completion_tokens\":49,\"prompt_tokens\":43,\"total_tokens\":92",
+            fields, StringComparison.Ordinal);
+        Assert.Equal("usage_timings_disagree", PerformanceStreamException.CodeOf(
+            Assert.Throws<InvalidDataException>(() => Parse(captured))));
+    }
+
+    [Fact]
+    public void Whole_prompt_usage_can_exceed_timed_prompt_evaluation_on_a_cached_run()
+    {
+        string captured = WithFinishUsage(Stop, "stop", "{\"prompt_tokens\":52}")
+            .Replace("\"prompt_tokens\":43,\"total_tokens\":92", "\"prompt_tokens\":52,\"total_tokens\":101",
+                StringComparison.Ordinal)
+            .Replace("\"cached_tokens\":0", "\"cached_tokens\":9", StringComparison.Ordinal);
+        var result = Parse(captured);
+        Assert.Equal(43, result.PromptTokens);
+        Assert.Equal(49, result.GeneratedTokens);
+    }
+
     [Fact]
     public void Inline_usage_cannot_replace_the_terminal_count_required_for_length()
     {
@@ -370,6 +411,7 @@ public sealed class CandidatePerformanceEventFramingTests
     [InlineData("fingerprint", "stream_provider_fingerprint_invalid")]
     [InlineData("alias-null-error", "stream_invalid")]
     [InlineData("canonical-error", "stream_provider_error")]
+    [InlineData("usage-total", "usage_timings_disagree")]
     public async Task Benchmark_response_reader_only_yields_coherent_timing_from_the_same_response(
         string change, string? failure)
     {
@@ -387,6 +429,8 @@ public sealed class CandidatePerformanceEventFramingTests
             captured = "data: {\"Error\":null}\n\n" + captured;
         else if (change == "canonical-error")
             captured = "data: {\"error\":{\"message\":\"private fixture\"}}\n\n" + captured;
+        else if (change == "usage-total")
+            captured = captured.Replace("\"total_tokens\":92", "\"total_tokens\":93", StringComparison.Ordinal);
         using var wire = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(captured), writable: false);
         var timer = System.Diagnostics.Stopwatch.StartNew();
         if (failure is null)

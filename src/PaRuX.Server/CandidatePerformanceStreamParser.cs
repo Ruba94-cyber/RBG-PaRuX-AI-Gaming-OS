@@ -23,13 +23,14 @@ internal sealed class CandidatePerformanceStreamParser
 {
     private static readonly string[] FrameFields = ["error", "model", "choices", "timings", "usage", "system_fingerprint"];
     private static readonly string[] ChoiceFields = ["index", "delta"];
-    private static readonly string[] UsageFields = ["completion_tokens"];
+    private static readonly string[] UsageFields = ["prompt_tokens", "completion_tokens", "total_tokens"];
     private static readonly string[] TimingFields = ["prompt_n", "prompt_ms", "predicted_n", "predicted_ms"];
 
     private readonly string _alias;
     private readonly int _maxTokens;
     private string _finishReason = "";
     private int? _observedUsageCompletionTokens;
+    private int? _observedUsagePromptTokens, _observedUsageTotalTokens;
     private readonly List<string> _data = new();
     private string _eventName = "";
     private string? _completionId;
@@ -95,8 +96,14 @@ internal sealed class CandidatePerformanceStreamParser
         // "length" is a valid deterministic end only when generation stopped exactly at the workload's
         // max_tokens bound and the server's own usage and timings frames agree; anything else is untrusted.
         if (_observedUsageCompletionTokens is int reported && reported != _generatedTokens)
-            throw PerformanceStreamException.Create("usage_timings_disagree",
-                "Performance usage and timings disagree on generated tokens.");
+            throw UsageDisagrees();
+        // Usage describes the whole prompt. Do not equate it with the
+        // runtime's timed prompt evaluation count, which may exclude cached work.
+        if (_observedUsageTotalTokens is int total
+            && (_observedUsagePromptTokens is int prompt
+                ? (long)prompt + _generatedTokens != total
+                : _generatedTokens > total))
+            throw UsageDisagrees();
         if (_finishReason == "length"
             && (!_sawTerminalUsageCompletionTokens || _generatedTokens != _maxTokens))
             throw PerformanceStreamException.Create("length_not_at_bound",
@@ -236,16 +243,10 @@ internal sealed class CandidatePerformanceStreamParser
             if (usage.ValueKind != JsonValueKind.Object)
                 throw PerformanceStreamException.Create("stream_invalid", "Invalid local performance stream usage.");
             if (HasCaseAlias(usage, UsageFields)) throw AmbiguousMeasurement();
-            if (usage.TryGetProperty("completion_tokens", out JsonElement count))
-            {
-                if (count.ValueKind != JsonValueKind.Number || !count.TryGetInt32(out int tokens) || tokens <= 0)
-                    throw PerformanceStreamException.Create("stream_invalid", "Invalid local performance completion count.");
-                if (_observedUsageCompletionTokens is int previous && previous != tokens)
-                    throw PerformanceStreamException.Create("usage_timings_disagree",
-                        "Performance usage and timings disagree on generated tokens.");
-                _observedUsageCompletionTokens = tokens;
+            ObserveUsageCount(usage, "prompt_tokens", 0, ref _observedUsagePromptTokens);
+            ObserveUsageCount(usage, "total_tokens", 1, ref _observedUsageTotalTokens);
+            if (ObserveUsageCount(usage, "completion_tokens", 1, ref _observedUsageCompletionTokens))
                 _sawTerminalUsageCompletionTokens |= hasTerminalUsage;
-            }
         }
         if (root.TryGetProperty("timings", out JsonElement timings))
         {
@@ -267,6 +268,19 @@ internal sealed class CandidatePerformanceStreamParser
                 (promptTokens, promptMilliseconds, generatedTokens, decodeMilliseconds);
         }
     }
+
+    private static bool ObserveUsageCount(JsonElement usage, string name, int minimum, ref int? observed)
+    {
+        if (!usage.TryGetProperty(name, out JsonElement count)) return false;
+        if (count.ValueKind != JsonValueKind.Number || !count.TryGetInt32(out int tokens) || tokens < minimum)
+            throw PerformanceStreamException.Create("stream_invalid", "Invalid local performance usage count.");
+        if (observed is int previous && previous != tokens) throw UsageDisagrees();
+        observed = tokens;
+        return true;
+    }
+
+    private static InvalidDataException UsageDisagrees() =>
+        PerformanceStreamException.Create("usage_timings_disagree", "Local performance usage and timing evidence is inconsistent.");
 
     // This workload asks for one assistant text answer (with optional local
     // reasoning), not tool calls or a different output modality. A malformed
