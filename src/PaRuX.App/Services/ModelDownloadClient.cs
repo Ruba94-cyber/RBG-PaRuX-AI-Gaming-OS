@@ -235,25 +235,32 @@ namespace PaRuX.Services
             }
         }
 
-        /// <summary>Owner click only: reads saved stages for one exact publisher file; does not start evaluation.</summary>
+        /// <summary>Owner click only: reads saved stages from the exact reviewed Core; no startup or evaluation.</summary>
         internal async Task<CandidatePreparedEvaluationRead> ReadPreparedCandidateEvaluationAsync(
-            CandidateUtilityComparisonRequest selection, CancellationToken ct)
+            CandidateUtilityComparisonRequest selection, WorkflowQueueIdentity reviewedCore, CancellationToken ct)
         {
-            ServerBootstrap server = await PaRuXServerController.Current.EnsureRunningAsync(null, ct)
-                .ConfigureAwait(false);
-            using var request = new HttpRequestMessage(HttpMethod.Post,
-                server.Endpoint.TrimEnd('/') + "/api/v1/models/candidate-utility/prepared-evaluation");
-            request.Headers.Add("X-PaRuX-Token", server.Token);
-            request.Content = JsonContent.Create(selection);
-            using HttpResponseMessage response = await Http.SendAsync(request, ct).ConfigureAwait(false);
-            if (response.StatusCode == System.Net.HttpStatusCode.Conflict)
-                return new("gaming");
-            if (response.StatusCode == System.Net.HttpStatusCode.TooManyRequests)
-                return new("busy");
-            if (!response.IsSuccessStatusCode)
-                return new("unavailable");
-            return await response.Content.ReadFromJsonAsync<CandidatePreparedEvaluationRead>(cancellationToken: ct)
-                .ConfigureAwait(false) ?? new("unavailable");
+            ct.ThrowIfCancellationRequested();
+            if (PaRuXServerController.TryReadReviewedCoreIdentity() != reviewedCore)
+                return new("review_core_changed");
+            try
+            {
+                var response = await MediaCheckpointsClient.SendReviewedAsync<CandidatePreparedEvaluationRead>(
+                    reviewedCore, "/api/v1/models/candidate-utility/prepared-evaluation", selection, ct,
+                    maximumResponseBytes: 8192, timeout: TimeSpan.FromSeconds(30), knownFailure: status => status switch
+                    {
+                        System.Net.HttpStatusCode.Conflict => new("gaming"),
+                        System.Net.HttpStatusCode.TooManyRequests => new("busy"),
+                        _ => new("unavailable")
+                    }).ConfigureAwait(false);
+                ct.ThrowIfCancellationRequested();
+                return PaRuXServerController.TryReadReviewedCoreIdentity() == reviewedCore
+                    ? response : new("review_core_changed");
+            }
+            catch (Exception ex) when (ex is HttpRequestException or LocalAiException
+                && !ct.IsCancellationRequested && PaRuXServerController.TryReadReviewedCoreIdentity() != reviewedCore)
+            {
+                return new("review_core_changed");
+            }
         }
 
         /// <summary>Reads explicit Candidate utility policy readiness; no policy is synthesized.</summary>

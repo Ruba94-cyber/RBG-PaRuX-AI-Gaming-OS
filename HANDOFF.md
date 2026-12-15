@@ -1,3 +1,8 @@
+## 2026-12-15 - Keep saved model evidence on its reviewed Core
+
+- The Model Hub check for saved evidence carries the exact peer that supplied the displayed inventory. It uses the attested owner transport with an 8 KiB response bound and never starts Core. Changed peers cannot be probed as a fallback or publish evidence; the card asks for a refresh. Saved-file, policy and view checks, cancellation and authority are unchanged.
+- Linux: 5/5 source and cancellation-lifetime checks versus 3/5 on the previous sources, plus 9/9 exact extracted client checks with inert transport and peer observations. Actual Windows peer attestation, UI and live model tests remain NOT RUN.
+
 ## 2026-12-15 - Show passive 4B cleanup observations in Model Hub
 
 - Media shows the last observed ComfyUI acknowledgement and confirmed 4B process exit separately. Interrupted or contradictory observations cannot imply success. The existing active Media refresh drives one independent, bounded, read-only owner request at most every six seconds; it does not start Core or change timers, runtime behavior or cleanup authority. The card does not claim to measure VRAM.

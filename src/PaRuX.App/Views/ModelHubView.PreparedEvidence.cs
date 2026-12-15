@@ -14,7 +14,7 @@ namespace PaRuX.Views
     public sealed partial class ModelHubView
     {
         private sealed record PreparedEvidenceReview(DiscoverSpeedTarget File, string PolicyDigest,
-            string? JobId, string? JobStatus, DateTime? CompletedUtc);
+            WorkflowQueueIdentity Core, string? JobId, string? JobStatus, DateTime? CompletedUtc);
         private PreparedEvidenceReadLifetime? _preparedEvidenceRequest;
         private Button? _preparedEvidenceStopButton;
         private TextBlock? _preparedEvidenceStatus;
@@ -39,7 +39,7 @@ namespace PaRuX.Views
                 || _candidateEvaluationStartInFlight || _candidateIgnoreInFlight.Count > 0
                 || _candidateUtilityPolicy is not { Configured: true, Readiness: "WellFormed", Policy: { } policy }
                 || _candidateStatusRefreshFailures.Contains(key) || _candidateDownloadUnknown.Contains(key)
-                || _candidateDownloadInFlight.Contains(key))
+                || _candidateDownloadInFlight.Contains(key) || TryGetShortlistInventoryPeer() is not { } core)
                 return null;
             // History survives Core restart. A terminal job is a fence when present, not a prerequisite.
             _candidateJobStatuses.TryGetValue(key, out var job);
@@ -58,7 +58,7 @@ namespace PaRuX.Views
                 return null;
             // UI's latest terminal job is only an ownership fence. The response's two stages
             // may be from different runs and are not tied to this job ID.
-            return new(file, CandidatePreparedEvaluationRead.Digest(policy), job?.JobId, job?.Status, job?.CompletedUtc);
+            return new(file, CandidatePreparedEvaluationRead.Digest(policy), core, job?.JobId, job?.Status, job?.CompletedUtc);
         }
 
         private void AddPreparedEvidenceReview(StackPanel card, string candidateKey)
@@ -124,6 +124,8 @@ namespace PaRuX.Views
                 : "Checking the file and saved evidence… No test will start.";
             string unavailable = StartItalian ? "Nessuna prova salvata confermata per questo file e questi criteri."
                 : "No saved evidence could be confirmed for this file and these criteria.";
+            string refreshCore = StartItalian ? "Core è cambiato o non è disponibile. Aggiorna Model Hub e riprova."
+                : "Core changed or is unavailable. Refresh Model Hub and try again.";
             string CancelledOrUnavailable() => request.OwnerStopRequested
                 ? StartItalian ? "Verifica annullata in Model Hub. Nessun risultato è stato accettato."
                     : "Check cancelled in Model Hub. No result was accepted."
@@ -143,12 +145,18 @@ namespace PaRuX.Views
             {
                 DateTimeOffset requestedUtc = DateTimeOffset.UtcNow;
                 CandidatePreparedEvaluationRead? read = await CandidateUtilityReadFence.ReadAsync(
-                    ct => ModelDownloadClient.Current.ReadPreparedCandidateEvaluationAsync(selection, ct),
+                    ct => ModelDownloadClient.Current.ReadPreparedCandidateEvaluationAsync(selection, review.Core, ct),
                     request.Token, OwnsView);
                 if (!OwnsView()) return;
                 if (read is null || request.Token.IsCancellationRequested)
                 {
                     status.Text = CancelledOrUnavailable();
+                    return;
+                }
+                if (read.Status == "review_core_changed"
+                    || PaRuXServerController.TryReadReviewedCoreIdentity() != review.Core)
+                {
+                    status.Text = refreshCore;
                     return;
                 }
                 status.Text = CandidatePreparedEvaluationPresentation.Match(read, review.File, policy,

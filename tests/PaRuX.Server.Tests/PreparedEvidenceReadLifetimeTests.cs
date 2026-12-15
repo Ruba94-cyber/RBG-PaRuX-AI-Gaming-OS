@@ -44,4 +44,42 @@ public sealed class PreparedEvidenceReadLifetimeTests
         Assert.False(reader.TryStopFromOwner(ownsCurrentRead: true));
         Assert.False(reader.OwnerStopRequested);
     }
+
+    [Fact]
+    public void Saved_evidence_read_uses_the_rendered_inventory_peer_and_never_starts_Core()
+    {
+        string client = Source("Services", "ModelDownloadClient.cs");
+        int start = client.IndexOf("Task<CandidatePreparedEvaluationRead> ReadPreparedCandidateEvaluationAsync(", StringComparison.Ordinal);
+        int end = client.IndexOf("public Task<CandidateUtilityPolicyStatus>", start, StringComparison.Ordinal);
+        string read = client[start..end];
+        Assert.DoesNotContain("EnsureRunningAsync", read);
+        int pre = read.IndexOf("TryReadReviewedCoreIdentity() != reviewedCore", StringComparison.Ordinal);
+        int send = read.IndexOf("reviewedCore, \"/api/v1/models/candidate-utility/prepared-evaluation\"", StringComparison.Ordinal);
+        int after = read.IndexOf("TryReadReviewedCoreIdentity() == reviewedCore", StringComparison.Ordinal);
+        Assert.True(pre >= 0 && send > pre && after > send);
+        Assert.Contains("maximumResponseBytes: 8192, timeout: TimeSpan.FromSeconds(30)", read);
+    }
+
+    [Fact]
+    public void Saved_evidence_card_requires_its_inventory_peer_at_publication()
+    {
+        string view = Source("Views", "ModelHubView.PreparedEvidence.cs");
+        Assert.Contains("TryGetShortlistInventoryPeer() is not { } core", view);
+        Assert.Contains("ReadPreparedCandidateEvaluationAsync(selection, review.Core, ct)", view);
+        int changed = view.IndexOf("TryReadReviewedCoreIdentity() != review.Core", StringComparison.Ordinal);
+        int display = view.IndexOf("CandidatePreparedEvaluationPresentation.Match", StringComparison.Ordinal);
+        Assert.True(changed >= 0 && changed < display);
+        Assert.Contains("status.Text = refreshCore;", view[changed..display]);
+    }
+
+    private static string Source(string folder, string file)
+    {
+        for (DirectoryInfo? directory = new(AppContext.BaseDirectory); directory != null; directory = directory.Parent)
+        {
+            string path = Path.Combine(directory.FullName, "src", "PaRuX.App", folder, file);
+            if (File.Exists(Path.Combine(directory.FullName, "PaRuX.sln")) && File.Exists(path))
+                return File.ReadAllText(path);
+        }
+        throw new DirectoryNotFoundException("PaRuX checkout not found.");
+    }
 }
