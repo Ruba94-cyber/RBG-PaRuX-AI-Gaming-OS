@@ -67,6 +67,38 @@ public sealed class ChatStoryboardSceneInspectionTests
         Assert.Empty(ChatCharacterReferencePolicy.NamedSceneOrdinals(original, "Pie"));
     }
 
+    [Theory]
+    [InlineData("Mostra la scena dello storyboard intitolata «Caffe\u0300»", false)]
+    [InlineData("Edit storyboard scene named \"Caffe\u0300\": New title | Dawn | Walk", true)]
+    public void Quoted_title_commands_match_canonical_spellings_but_report_ambiguity(
+        string input, bool edit)
+    {
+        var scene = new ChatCharacterReferencePolicy.Scene("id1", "rev1", "Caffè", "Dawn", "Walk");
+        var board = new ChatCharacterReferencePolicy.Storyboard("Board", "scope", [scene]);
+        var (action, command) = ChatCharacterReferencePolicy.Parse(input, RouteKind.ChatNormal, true);
+        Assert.Equal(ChatCharacterReferencePolicy.Story, action);
+        var parsed = ChatCharacterReferencePolicy.ParseStoryCommand(command);
+        Assert.Equal(edit ? "edit-named" : "show-scene-title", parsed.Operation);
+        string title = edit ? Assert.IsType<string>(parsed.TargetTitle) : parsed.Text;
+        Assert.Equal("Caffe\u0300", title);
+        Assert.Equal([1], ChatCharacterReferencePolicy.NamedSceneOrdinals(board, title));
+
+        var ambiguous = board with { Scenes = [scene, scene with { Id = "id2", Title = "CAFFE\u0300" }] };
+        Assert.Equal([1, 2], ChatCharacterReferencePolicy.NamedSceneOrdinals(ambiguous, scene.Title));
+        Assert.Equal("Caffè", board.Scenes[0].Title);
+    }
+
+    [Fact]
+    public void Title_lookup_does_not_remove_accents_or_expand_compatibility_characters()
+    {
+        var scene = new ChatCharacterReferencePolicy.Scene("id", "rev", "Étage ①", "Dawn", "Walk");
+        var board = new ChatCharacterReferencePolicy.Storyboard("Board", "scope", [scene]);
+        Assert.Empty(ChatCharacterReferencePolicy.NamedSceneOrdinals(board, "Etage ①"));
+        Assert.Empty(ChatCharacterReferencePolicy.NamedSceneOrdinals(board, "Étage 1"));
+        Assert.Empty(ChatCharacterReferencePolicy.NamedSceneOrdinals(board, "\ud800"));
+        Assert.Equal([1], ChatCharacterReferencePolicy.NamedSceneOrdinals(board, "Étage ①"));
+    }
+
     [Fact]
     public void Numbering_uses_only_the_current_exact_board_order_without_mutating_prompts()
     {

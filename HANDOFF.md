@@ -1,3 +1,8 @@
+## 2026-12-15 - Match storyboard scene titles across canonical accents
+
+- Existing text commands to show or edit a named scene accept Unicode spellings that differ only by canonical composition. Saved titles remain unchanged; accent-distinct and compatibility-only matches still refuse. Multiple matches require an exact current scene number. No new Story control, render, or change in conversation authority.
+- Linux: 53/53 exact source and xUnit checks, versus 51/53 on the parent. Native WinUI, actual media and SQLite mutation through the UI remain NOT RUN.
+
 ## 2026-12-15 - Explain individual release readiness blockers
 
 - The offline dashboard's opt-in `--explain` view lists exact failed, blocked and unexecuted check IDs, excluding passed and out-of-scope checks and omitting their evidence references. Missing scope, candidate, eligible checks and critical coverage appear separately. Default fields, percentages, exit codes and release decisions are unchanged.

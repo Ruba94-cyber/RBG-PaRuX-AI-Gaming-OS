@@ -6,6 +6,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -1360,13 +1361,19 @@ internal static class ChatCharacterReferencePolicy
         number >= 1 && number <= board.Scenes.Count && number <= MaximumScenes
             ? board.Scenes[number - 1] : null;
 
-    // Current ordinals, not historic labels or file names. Case collisions
-    // are intentionally ambiguous even when one spelling matches verbatim.
+    // Compare canonical Unicode spellings without rewriting any saved titles.
+    // Case and canonical collisions are ambiguous even for a verbatim match.
     internal static int[] NamedSceneOrdinals(Storyboard board, string title)
     {
         if (!IsSceneTitle(title) || board.Scenes.Count > MaximumScenes) return [];
+        string key = title.Normalize(NormalizationForm.FormC);
         return Enumerable.Range(1, board.Scenes.Count)
-            .Where(number => string.Equals(board.Scenes[number - 1].Title, title, StringComparison.OrdinalIgnoreCase)).ToArray();
+            .Where(number =>
+            {
+                string saved = board.Scenes[number - 1].Title;
+                return IsSceneTitle(saved)
+                    && string.Equals(saved.Normalize(NormalizationForm.FormC), key, StringComparison.OrdinalIgnoreCase);
+            }).ToArray();
     }
 
     internal static Storyboard? ReadStoryboard(Conversation chat) => ReadStoryboardHistory(chat).Active;
