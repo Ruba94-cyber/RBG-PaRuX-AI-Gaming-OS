@@ -1,3 +1,8 @@
+## 2026-12-15 - Accept direct comic requests in general Chat
+
+- This commit routes ordinary requests such as `Creami un fumetto su un faro in quattro vignette` and `Make a 3-panel comic about the moon` through the existing count-bound text-draft flow. Missing, unsupported and clearly contradictory counts are refused; unrelated chat remains unrelated. No fixed button, rendering route or authority was added.
+- Linux: 161/161 direct xUnit cases versus 141/161 on the exact parent. Native WinUI, live text inference and generated panel images remain NOT RUN.
+
 ## 2026-12-15 - Explain saved decode measurements in installed Model Hub details
 
 - The existing installed inventory can include precise recorded UTC, reported backend and device label, synthetic decode-token count, repetitions and sample count for the matching desktop-owner file. Details distinguish saved history from current Chat, physical GPU, runtime and driver evidence. Old or malformed scope does not become an attestation; a retired card cannot open stale Details. No new read route, benchmark, ranking or authority.

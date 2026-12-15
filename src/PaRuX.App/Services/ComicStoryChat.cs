@@ -22,6 +22,24 @@ internal static class ComicStoryChat
         @"\A(?:(?:creami|crea|scrivimi|scrivi|inventami|inventa) una storia su (?<topic>.+?) (?:con|in) (?:un['’](?=immagine)|(?<count>[^\s]+) )(?:immagin[ei] a fumetto|vignett[ae])|(?:create|make|write)(?: me)? a story about (?<topic>.+?) (?:with|in) (?<count>[^\s]+) comic (?:panels?|images?))[.!?]?\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(50));
 
+    // Common direct comic wording uses the same saved text-draft route. Detect
+    // malformed forms separately so an ambiguous count cannot fall through as Chat.
+    private static readonly Regex DirectComic = new(
+        @"\A(?:(?:creami|crea|scrivimi|scrivi|inventami|inventa) un fumetto su (?<topic>.+?) (?:con|in) (?<count>[^\s]+) vignett[ae]|(?:create|make|write)(?: me)? a comic about (?<topic>.+?) (?:with|in) (?<count>[^\s]+) (?:comic )?(?:panels?|images?))[.!?]?\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(50));
+
+    private static readonly Regex CountedComic = new(
+        @"\A(?:create|make|write)(?: me)? a (?<count>[^\s]+)-panel comic about (?<topic>.+?)[.!?]?\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(50));
+
+    private static readonly Regex CountedComicPrefix = new(
+        @"\A(?:create|make|write)(?: me)? a [^\s]+(?: or [^\s]+)?-panel comic about(?: |\z)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
+    private static readonly Regex RepeatedCountedComicClause = new(
+        @"(?:\A| )(?:with|in) [^\s]+ (?:comic )?(?:panels?|images?)[.!?]?\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(50));
+
     private static readonly Regex MovePanel = new(
         @"\A(?:move comic panel (?<from>[1-9][0-9]?) to position (?<to>[1-9][0-9]?)|sposta la vignetta (?<from>[1-9][0-9]?) del fumetto alla posizione (?<to>[1-9][0-9]?))\.?\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
@@ -400,6 +418,40 @@ internal static class ComicStoryChat
                 return new(question, 0, true, ComicStoryDraft.ValidLine(question, 600));
             }
 
+        bool directItalian = Starts("creami un fumetto su ") || Starts("crea un fumetto su ")
+            || Starts("scrivimi un fumetto su ") || Starts("scrivi un fumetto su ")
+            || Starts("inventami un fumetto su ") || Starts("inventa un fumetto su ");
+        bool directEnglish = Starts("create a comic about ") || Starts("create me a comic about ")
+            || Starts("make a comic about ") || Starts("make me a comic about ")
+            || Starts("write a comic about ") || Starts("write me a comic about ");
+        bool countedEnglish = CountedComicPrefix.IsMatch(text);
+        if (directItalian || directEnglish || countedEnglish)
+        {
+            if (text.Length > 700) return InvalidCreation();
+            try
+            {
+                Regex form = countedEnglish ? CountedComic : DirectComic;
+                Match direct = form.Match(text);
+                if (!direct.Success) return InvalidCreation();
+                Group subject = direct.Groups["topic"];
+                string value = subject.Value;
+                if (countedEnglish)
+                {
+                    if (RepeatedCountedComicClause.IsMatch(value)) return InvalidCreation();
+                }
+                else
+                {
+                    string leading = text[..(subject.Index + subject.Length)].TrimEnd(',', ';', ' ');
+                    string conjunction = directItalian ? " e" : " and";
+                    if (leading.EndsWith(conjunction, StringComparison.OrdinalIgnoreCase))
+                        leading = leading[..^conjunction.Length].TrimEnd(',', ';', ' ');
+                    if (DirectComic.IsMatch(leading)) return InvalidCreation();
+                }
+                return Creation(value, direct.Groups["count"].Value, directItalian);
+            }
+            catch (RegexMatchTimeoutException) { return InvalidCreation(); }
+        }
+
         bool existingItalian = Starts("creami una storia su ") || Starts("crea una storia su ");
         bool existingEnglish = Starts("create a story about ") || Starts("create me a story about ")
             || Starts("make a story about ") || Starts("make me a story about ");
@@ -434,11 +486,18 @@ internal static class ComicStoryChat
         }
         catch (RegexMatchTimeoutException) { return new(string.Empty, 0, false, false); }
         if (!match.Success) return new(string.Empty, 0, false, false);
-        string word = match.Groups["count"].Success ? match.Groups["count"].Value.ToLowerInvariant() : "un";
-        if (!int.TryParse(word, NumberStyles.None, CultureInfo.InvariantCulture, out int count))
-            count = word == "un" && italian ? 1 : Array.IndexOf(italian ? Italian : English, word) + 1;
-        string topic = match.Groups["topic"].Value;
-        return new(topic, count, false, count is >= 1 and <= ComicStoryDraft.MaximumPanels && ComicStoryDraft.ValidLine(topic, 600));
+        return Creation(match.Groups["topic"].Value,
+            match.Groups["count"].Success ? match.Groups["count"].Value : "un", italian);
+
+        static ComicStoryCommand InvalidCreation() => new(string.Empty, 0, false, false);
+        static ComicStoryCommand Creation(string topic, string rawCount, bool isItalian)
+        {
+            string word = rawCount.ToLowerInvariant();
+            if (!int.TryParse(word, NumberStyles.None, CultureInfo.InvariantCulture, out int count))
+                count = word == "un" && isItalian ? 1 : Array.IndexOf(isItalian ? Italian : English, word) + 1;
+            return new(topic, count, false, count is >= 1 and <= ComicStoryDraft.MaximumPanels
+                && ComicStoryDraft.ValidLine(topic, 600));
+        }
 
         bool HasPanelClause(string first, string second, params string[] forms)
         {
