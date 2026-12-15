@@ -163,13 +163,13 @@ public sealed class DocumentSearchOpenFeedbackTests
         string body = view[apply..end];
         Assert.Contains("_filterByExcerpt.IsChecked = false;", view[retire..apply]);
         Assert.Contains("_filterByExcerpt.IsChecked == true", body);
-        Assert.Contains("MatchesExcerpt(row.Excerpt, _resultFilter.Text, matchAllExcerptTerms)", body);
+        Assert.Contains("excerptQuery.Matches(row.Excerpt)", body);
         Assert.Contains("MatchesDocumentGroup(_selectedDocumentGroup, row.Group)", body);
         Assert.Contains("MatchesVersion(row.Previous, filteringVersions)", body);
         Assert.Contains("RetirePendingOpen", body);
         Assert.DoesNotContain("SearchAsync", body);
         Assert.DoesNotContain("DocumentOpener", body);
-        Assert.Contains("_resultRows.Add((hit.FileName, hit.Citation, excerpt, card", view);
+        Assert.Contains("_resultRows.Add((hit.FileName, hit.Citation, new DocumentSearchResultFilter.SearchableExcerpt(excerpt)", view);
     }
 
     [Fact]

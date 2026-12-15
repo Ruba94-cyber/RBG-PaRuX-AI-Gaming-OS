@@ -130,21 +130,55 @@ internal static class DocumentSearchResultFilter
                 : label.Contains(filter, StringComparison.OrdinalIgnoreCase));
     }
 
-    internal static bool MatchesExcerpt(DocumentSearchExcerpt.Preview excerpt, string text, bool allTerms = false)
+    // Each projection belongs to one current results list. Cache only the
+    // already displayed, bounded content, and only if it is actually filtered.
+    internal sealed class SearchableExcerpt(DocumentSearchExcerpt.Preview excerpt)
     {
-        string filter = text.Trim();
-        if (filter.Length == 0) return true;
-        if (filter.Length > MaximumLength || CanonicalText(filter) is not { } normalized) return false;
-        string returned = excerpt.Expanded ?? excerpt.Summary;
-        if (excerpt.ExpandedWasClipped) returned = returned[..^1];
-        if (CanonicalText(returned) is not { } available) return false;
-        if (!allTerms) return available.Contains(normalized, StringComparison.OrdinalIgnoreCase);
+        private bool _prepared;
+        private string? _available;
 
-        // Split only on whitespace. Punctuation remains literal; no provider
-        // syntax, stemming, scoring, or access beyond this returned excerpt.
-        return normalized.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
-            .All(term => available.Contains(term, StringComparison.OrdinalIgnoreCase));
+        internal string? GetCanonicalText()
+        {
+            if (!_prepared)
+            {
+                string returned = excerpt.Expanded ?? excerpt.Summary;
+                if (excerpt.ExpandedWasClipped) returned = returned[..^1];
+                _available = CanonicalText(returned);
+                _prepared = true;
+            }
+            return _available;
+        }
     }
+
+    internal readonly struct ExcerptQuery
+    {
+        private readonly string? _normalized;
+        private readonly string[]? _terms;
+
+        internal ExcerptQuery(string text, bool allTerms)
+        {
+            string filter = text.Trim();
+            _normalized = filter.Length <= MaximumLength ? CanonicalText(filter) : null;
+            // Punctuation remains literal; no provider syntax or access
+            // beyond each returned excerpt. Split once for all visible rows.
+            _terms = allTerms && _normalized is { Length: > 0 }
+                ? _normalized.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries) : null;
+        }
+
+        internal bool Matches(SearchableExcerpt excerpt)
+        {
+            if (_normalized is null) return false;
+            if (_normalized.Length == 0) return true;
+            if (excerpt.GetCanonicalText() is not { } available) return false;
+            if (_terms is null) return available.Contains(_normalized, StringComparison.OrdinalIgnoreCase);
+            foreach (string term in _terms)
+                if (!available.Contains(term, StringComparison.OrdinalIgnoreCase)) return false;
+            return true;
+        }
+    }
+
+    internal static bool MatchesExcerpt(DocumentSearchExcerpt.Preview excerpt, string text, bool allTerms = false) =>
+        new ExcerptQuery(text, allTerms).Matches(new SearchableExcerpt(excerpt));
 
     private static string? CanonicalText(string value)
     {

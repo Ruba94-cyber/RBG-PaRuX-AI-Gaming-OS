@@ -61,7 +61,7 @@ namespace PaRuX.Views
         private readonly CheckBox _hidePreviousVersions = new() { MinHeight = 40, Visibility = Visibility.Collapsed };
         private string? _selectedDocumentGroup;
         private readonly TextBlock _resultFilterStatus = new() { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
-        private readonly List<(string FileName, string Citation, DocumentSearchExcerpt.Preview Excerpt, Border Card, string? Group, Button? RestrictToGroup, bool Previous)> _resultRows = new();
+        private readonly List<(string FileName, string Citation, DocumentSearchResultFilter.SearchableExcerpt Excerpt, Border Card, string? Group, Button? RestrictToGroup, bool Previous)> _resultRows = new();
         private DocumentSearchOpenFeedback.ResultList? _displayedResults;
         private readonly TextBlock _status = new TextBlock { TextWrapping = TextWrapping.Wrap, Opacity = 0.8 };
         private readonly DispatcherTimer _poll = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
@@ -964,7 +964,10 @@ namespace PaRuX.Views
                 || _resultRows.Count == 0) return;
             bool filterExcerpts = _filterByExcerpt.IsChecked == true;
             _matchAllExcerptTerms.Visibility = filterExcerpts ? Visibility.Visible : Visibility.Collapsed;
-            bool matchAllExcerptTerms = filterExcerpts && _matchAllExcerptTerms.IsChecked == true;
+            string filterText = _resultFilter.Text;
+            var excerptQuery = filterExcerpts
+                ? new DocumentSearchResultFilter.ExcerptQuery(filterText, _matchAllExcerptTerms.IsChecked == true)
+                : default;
             bool canFilterVersions = _resultRows.Any(row => row.Previous);
             _hidePreviousVersions.Visibility = canFilterVersions ? Visibility.Visible : Visibility.Collapsed;
             bool filteringVersions = canFilterVersions && _hidePreviousVersions.IsChecked == true;
@@ -974,8 +977,8 @@ namespace PaRuX.Views
             foreach (var row in _resultRows)
             {
                 bool matches = (filterExcerpts
-                    ? DocumentSearchResultFilter.MatchesExcerpt(row.Excerpt, _resultFilter.Text, matchAllExcerptTerms)
-                    : DocumentSearchResultFilter.Matches(row.FileName, row.Citation, _resultFilter.Text))
+                    ? excerptQuery.Matches(row.Excerpt)
+                    : DocumentSearchResultFilter.Matches(row.FileName, row.Citation, filterText))
                     && DocumentSearchResultFilter.MatchesDocumentGroup(_selectedDocumentGroup, row.Group)
                     && DocumentSearchResultFilter.MatchesVersion(row.Previous, filteringVersions);
                 if (matches && row.Group is { } group)
@@ -1356,7 +1359,8 @@ namespace PaRuX.Views
                         restrictToGroup = button;
                         item.Children.Add(button);
                     }
-                    _resultRows.Add((hit.FileName, hit.Citation, excerpt, card, hit.ReturnedDocumentGroup, restrictToGroup,
+                    _resultRows.Add((hit.FileName, hit.Citation, new DocumentSearchResultFilter.SearchableExcerpt(excerpt),
+                        card, hit.ReturnedDocumentGroup, restrictToGroup,
                         hit.IsPreviousIndexedVersion));
                     _results.Children.Add(card);
                 }

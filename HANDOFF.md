@@ -1,3 +1,8 @@
+## 2026-12-15 - Reuse prepared bounded excerpt text while filtering returned documents
+
+- This commit prepares one visible-result filter query and reuses exact normalized excerpts across input changes for the same returned list. It does not expose hidden text, modify search semantics or read originals.
+- Linux: 67/67 linked cases, versus 66/67 on the prior code. In the synthetic 60-by-50 excerpt check, equivalent 1,500 matches allocated 13,440 managed thread bytes versus 7,320,000 previously; this is not native UI timing. Actual WinUI and Core remain NOT RUN.
+
 ## 2026-12-15 - Copy the recorded public publisher SHA-256 from exact model review
 
 - This commit offers a separate read-only copy of the canonical public publisher digest during exact Standard manual review. It neither rehashes a local file nor changes Chat selection. Stale review cannot copy; local paths and clipboard sharing/history are excluded.

@@ -19,6 +19,47 @@ public sealed class DocumentSearchExcerptTests
     }
 
     [Fact]
+    public void Multiple_filters_reuse_only_the_bounded_excerpt_and_agree_with_phrase_and_term_modes()
+    {
+        var shown = DocumentSearchExcerpt.FromReturnedText("valve cafe\u0301 " + new string('x', 4100) + " hidden");
+        var entry = new DocumentSearchResultFilter.SearchableExcerpt(shown);
+        Assert.True(new DocumentSearchResultFilter.ExcerptQuery("café valve", true).Matches(entry));
+        Assert.False(new DocumentSearchResultFilter.ExcerptQuery("café valve", false).Matches(entry));
+        Assert.False(new DocumentSearchResultFilter.ExcerptQuery("… hidden", true).Matches(entry));
+        Assert.False(new DocumentSearchResultFilter.ExcerptQuery(new string('x', 201), true).Matches(entry));
+        Assert.True(new DocumentSearchResultFilter.ExcerptQuery("  ", true).Matches(entry));
+    }
+
+    [Fact]
+    public void Retyping_a_filter_reuses_prepared_text_for_50_returned_excerpts()
+    {
+        string prefix = string.Concat(Enumerable.Repeat("cafe\u0301 ", 200));
+        var rows = Enumerable.Range(0, 50)
+            .Select(i => new DocumentSearchResultFilter.SearchableExcerpt(
+                DocumentSearchExcerpt.FromReturnedText(prefix + (i % 2 == 0 ? "motor" : "valve")))).ToArray();
+        string[] queries = ["cafe\u0301 motor", "café valve"];
+        Assert.Equal(25, Scan(queries[0]));
+        Assert.Equal(25, Scan(queries[1]));
+        long start = GC.GetAllocatedBytesForCurrentThread();
+        int total = 0;
+        for (int i = 0; i < 60; i++) total += Scan(queries[i % 2]);
+        long bytes = GC.GetAllocatedBytesForCurrentThread() - start;
+        Console.WriteLine($"60 prepared excerpt filter passes x 50 rows: {bytes} managed bytes");
+        Assert.Equal(1500, total);
+        // Far above the measured cost of 60 small queries, but below even one
+        // re-normalization of every decomposed excerpt in each pass.
+        Assert.InRange(bytes, 0, 128_000);
+
+        int Scan(string text)
+        {
+            var query = new DocumentSearchResultFilter.ExcerptQuery(text, true);
+            int matches = 0;
+            foreach (var row in rows) if (query.Matches(row)) matches++;
+            return matches;
+        }
+    }
+
+    [Fact]
     public void All_terms_does_not_change_phrase_mode_or_allow_clipped_words()
     {
         var separated = DocumentSearchExcerpt.FromReturnedText("valve is open after the pump");
