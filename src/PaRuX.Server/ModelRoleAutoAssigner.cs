@@ -17,7 +17,7 @@ public static class ModelRoleAutoAssigner
         IReadOnlyList<ManagedModelInfo> availableModels,
         RuntimeManagerStatus? status,
         GpuInventoryStatus? inventory,
-        IReadOnlyDictionary<string, double>? measuredTokensPerSecondByPath = null)
+        IReadOnlyList<ModelBenchmarkSummary>? benchmarkSummaries = null)
     {
         var response = new RoleAutoAssignResponse();
         if (availableModels == null || availableModels.Count == 0)
@@ -53,10 +53,6 @@ public static class ModelRoleAutoAssigner
                 var caps = FirstModelAdvisor.InferCapabilities(m.FileName, m.Alias, m.RepoId);
                 var contentProfile = FirstModelAdvisor.InferContentProfile(m.FileName, m.Alias);
                 var suitability = FirstModelAdvisor.Classify(m.SizeBytes, vram, ram);
-                double? measuredTps = m.LastBenchmarkTokensPerSecond;
-                if (measuredTps is null && measuredTokensPerSecondByPath != null
-                    && measuredTokensPerSecondByPath.TryGetValue(m.FilePath, out double foundTps) && foundTps > 0)
-                    measuredTps = foundTps;
                 return new
                 {
                     Model = m,
@@ -64,8 +60,7 @@ public static class ModelRoleAutoAssigner
                     ContentProfile = contentProfile,
                     Suitability = suitability,
                     IsGpuFit = suitability == ModelSuitability.FitsOnGpu,
-                    IsRamFit = suitability is ModelSuitability.FitsOnGpu or ModelSuitability.SplitWithRam or ModelSuitability.CpuOnly,
-                    MeasuredTokPerSec = measuredTps
+                    IsRamFit = suitability is ModelSuitability.FitsOnGpu or ModelSuitability.SplitWithRam or ModelSuitability.CpuOnly
                 };
             })
             .Where(m => m.IsRamFit)
@@ -124,15 +119,15 @@ public static class ModelRoleAutoAssigner
             Assign(response, "uncensored", uncensoredPick.Model, "Explicit uncensored candidate matching available hardware.");
         }
 
-        var fastPick = scoredModels
-            .OrderByDescending(m => m.IsGpuFit)
-            .ThenByDescending(m => m.MeasuredTokPerSec ?? 0d)
-            .ThenBy(m => m.Model.SizeBytes)
-            .FirstOrDefault() ?? standardPick;
-        string fastReason = fastPick.MeasuredTokPerSec is > 0
-            ? $"Measured fastest fitting model on this PC ({fastPick.MeasuredTokPerSec.Value:0.0} tok/s)."
-            : "Smallest fitting file (unmeasured speed) matching available hardware.";
-        Assign(response, "fast", fastPick.Model, fastReason);
+        var fast = SelectFastRole(scoredModels.Where(m => m.ContentProfile == ModelContentProfileIds.Standard)
+            .Select(m => (m.Model, m.IsGpuFit)).ToArray(), profile, inventory, benchmarkSummaries);
+        if (fast.Model is { } fastPick)
+        {
+            string reason = fast.SavedRate is double rate
+                ? $"Highest saved llama-bench decode rate among fitting Standard files in the same recorded workload and device-label group ({rate:G4} tok/s; not a current Chat test)."
+                : "Smallest fitting Standard file (comparable speed unavailable) matching available hardware.";
+            Assign(response, "fast", fastPick, reason);
+        }
 
         Assign(response, "planner", reasoningPick.Model, "Assigned reasoning specialist for planning and task decomposition.");
         Assign(response, "reviewer", codingPick.Model, "Assigned coding specialist for code reviews and audits.");
@@ -141,6 +136,82 @@ public static class ModelRoleAutoAssigner
         response.Summary = $"Automatically assigned {response.Assignments.Count} roles from {scoredModels.Count} available local models."
             + (response.Skipped.Count > 0 ? $" {response.Skipped.Count} role(s) were left unchanged (your own assignments are never replaced)." : string.Empty);
         return response;
+    }
+
+    /// <summary>Rank explicit Fast assignments only when every model in the best fit tier has
+    /// comparable installed-file history for the selected adapter/backend. These are historical
+    /// labels and file observations, not current runtime, driver, or cryptographic identity.</summary>
+    internal static (ManagedModelInfo? Model, double? SavedRate) SelectFastRole(
+        IReadOnlyList<(ManagedModelInfo Model, bool IsGpuFit)> standard,
+        RuntimeHardwareProfile? profile, GpuInventoryStatus? inventory,
+        IReadOnlyList<ModelBenchmarkSummary>? summaries)
+    {
+        if (standard.Count == 0) return default;
+        bool gpuTier = standard.Any(row => row.IsGpuFit);
+        var tier = standard.Where(row => row.IsGpuFit == gpuTier).Select(row => row.Model)
+            .OrderBy(row => row.SizeBytes).ToArray();
+        var fallback = (Model: tier[0], SavedRate: (double?)null);
+
+        if (!gpuTier || tier.Length < 2 || summaries is null
+            || profile is not { AcceleratorEligible: true, AdapterName: { Length: > 0 } adapterName, InventorySource: "dxgi" }
+            || inventory is not { Available: true, Source: "dxgi", Error: null })
+            return fallback;
+        string? backend = profile.Value.Backend switch
+        {
+            "text-cuda" => "CUDA",
+            "text-vulkan" => "Vulkan",
+            _ => null
+        };
+        if (backend is null) return fallback;
+        // A saved device label is not a physical adapter identity, and CUDA bench did not pin
+        // a device. Reject mixed hardware or an incomplete, contradictory inventory rather
+        // than attributing historical measurements by name inside a hybrid topology.
+        GpuAdapterStatus[] observedAdapters = inventory.Adapters.Where(adapter => !adapter.IsSoftware).Take(2).ToArray();
+        if (observedAdapters.Length != 1
+            || observedAdapters[0] is not { DedicatedVideoMemoryBytes: > 0 } observedAdapter
+            || !string.Equals(observedAdapter.Name, adapterName, StringComparison.OrdinalIgnoreCase)
+            || (backend == "CUDA" && observedAdapter.VendorId != 0x10DE)
+            || (backend == "Vulkan" && observedAdapter.VendorId is not (0x10DE or 0x1002 or 0x8086)))
+            return fallback;
+        string hardware = backend + " | " + adapterName;
+
+        var byPath = summaries.ToLookup(summary => summary.ModelPath, StringComparer.OrdinalIgnoreCase);
+        var modelPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var winner = fallback;
+        DateTime now = DateTime.UtcNow;
+        foreach (ManagedModelInfo model in tier)
+        {
+            if (!modelPaths.Add(model.FilePath) || model.SplitSet is not null) return fallback;
+            ModelBenchmarkSummary[] rows = byPath[model.FilePath].Take(2).ToArray();
+            if (rows.Length != 1) return fallback;
+            ModelBenchmarkSummary row = rows[0];
+            if (row.AverageTokensPerSecond is not double observed || !double.IsFinite(observed) || observed <= 0
+                || row is not { LastMeasuredUtc: { Kind: DateTimeKind.Utc } recorded, CompletedRunCount: > 0,
+                    MeasuredGeneratedTokens: LlamaBenchRunner.DecodeWorkloadTokens,
+                    MeasuredRepetitions: LlamaBenchRunner.DecodeWorkloadRepetitions }
+                || recorded <= model.LastWriteTimeUtc || recorded > now
+                || !ModelBenchmarkService.MatchesInstalledSpeedObservation(model, row)
+                || !string.Equals(row.Backend, backend, StringComparison.OrdinalIgnoreCase)
+                || !string.Equals(row.HardwareKey, hardware, StringComparison.OrdinalIgnoreCase)
+                || !IsSameOrdinaryFileObservation(model))
+                return fallback;
+            if (winner.SavedRate is not double previous || observed > previous) winner = (model, observed);
+        }
+        return winner;
+
+        static bool IsSameOrdinaryFileObservation(ManagedModelInfo model)
+        {
+            try
+            {
+                var file = new FileInfo(model.FilePath);
+                return (file.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == 0
+                    && file.Length == model.SizeBytes && file.LastWriteTimeUtc == model.LastWriteTimeUtc;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                return false;
+            }
+        }
     }
 
     private static void Assign(RoleAutoAssignResponse response, string role, ManagedModelInfo model, string reason)

@@ -3717,7 +3717,7 @@ app.MapGet("/api/v1/models/recommended/for-this-pc", async (
 }).RequireDesktopOwner();
 
 app.MapPost("/api/v1/models/roles/auto-assign", async (
-    RuntimeManagerService runtime, ModelDownloadService models, CancellationToken ct) =>
+    RuntimeManagerService runtime, ModelDownloadService models, ModelBenchmarkService benchmarks, CancellationToken ct) =>
 {
     var gpuInventory = new GpuInventoryService();
 
@@ -3733,7 +3733,15 @@ app.MapPost("/api/v1/models/roles/auto-assign", async (
     }
     catch (Exception ex) when (ex is not OperationCanceledException) { }
 
-    RoleAutoAssignResponse result = ModelRoleAutoAssigner.AutoAssignRoles(localModels, status, gpu);
+    IReadOnlyList<ModelBenchmarkSummary>? saved = null;
+    ct.ThrowIfCancellationRequested();
+    if (localModels.Count > 1)
+    {
+        try { saved = benchmarks.ListModels(); }
+        catch (Exception ex) when (ex is not OperationCanceledException) { }
+    }
+    ct.ThrowIfCancellationRequested();
+    RoleAutoAssignResponse result = ModelRoleAutoAssigner.AutoAssignRoles(localModels, status, gpu, saved);
     return Results.Ok(result);
 }).RequireDesktopOwner();
 

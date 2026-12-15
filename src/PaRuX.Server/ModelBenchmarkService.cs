@@ -25,6 +25,8 @@ public sealed record ModelBenchmarkMeasurement(
 /// No token count is inferred from text: a missing/invalid avg_ts makes the run fail honestly.</summary>
 public sealed class LlamaBenchRunner : IModelBenchmarkRunner
 {
+    internal const int DecodeWorkloadTokens = 128;
+    internal const int DecodeWorkloadRepetitions = 3;
     private readonly LocalAiProcessManager _process;
     private readonly Func<GpuInventoryStatus> _inventory;
 
@@ -98,7 +100,7 @@ public sealed class LlamaBenchRunner : IModelBenchmarkRunner
             int generatedTokens = measurement.GetProperty("n_gen").GetInt32();
             string backend = measurement.TryGetProperty("backends", out JsonElement b) ? b.GetString() ?? "unknown" : "unknown";
             string hardware = measurement.TryGetProperty("gpu_info", out JsonElement g) ? g.GetString() ?? "unknown" : "unknown";
-            return new ModelBenchmarkMeasurement(tokensPerSecond, generatedTokens, 3, backend, backend + " | " + hardware);
+            return new ModelBenchmarkMeasurement(tokensPerSecond, generatedTokens, DecodeWorkloadRepetitions, backend, backend + " | " + hardware);
         }
         finally
         {
@@ -118,7 +120,9 @@ public sealed class LlamaBenchRunner : IModelBenchmarkRunner
     {
         var arguments = new List<string>
         {
-            "-m", modelPath, "-p", "0", "-n", "128", "-r", "3", "-ngl", cpuOnly ? "0" : "99",
+            "-m", modelPath, "-p", "0", "-n", DecodeWorkloadTokens.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            "-r", DecodeWorkloadRepetitions.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            "-ngl", cpuOnly ? "0" : "99",
             "-fa", "on", "--offline", "-o", "json"
         };
         if (!hasGpu && !cpuOnly) arguments.AddRange(["-dev", VulkanDeviceSelector.ArgumentFor(VulkanDeviceSelector.ResolveBlockingChoice())]);

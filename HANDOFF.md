@@ -1,3 +1,8 @@
+## 2026-12-15 - Use comparable saved decode evidence for the owner Fast role action
+
+- Explicit owner assignment considers saved llama-bench rates only among fitting Standard models, for the current sole compatible observed adapter label, the recorded 128-token and three-repeat workload, and the same ordinary installed file observations. Ambiguous hybrid hardware and incomplete history use the smallest fitting Standard file without claiming speed. The result labels historical decode, not current Chat performance, driver or physical GPU identity. Default Fast eligibility stays Standard in maintenance; maintenance does not gain access to this new evidence input. Manual overrides, explicit alternate roles and AUTO authority are unchanged.
+- Linux: 24/24 compiled exact selector, real local file-observation and owner-route wiring cases; the parent did not expose the selector and failed the owner wiring case. 4/4 existing benchmark argument regressions against the extracted actual builder on both revisions. Native benchmark, Windows, inference and live owner assignment remain NOT RUN.
+
 ## 2026-12-15 - Keep reported Ollama stream counts bound to one observed model
 
 - Native Chat and Generate withhold exact usage if an upstream choice or usage report supplies conflicting, aliased or malformed model identity. A later matching frame cannot restore certainty. Existing content, finish reason, request alias, consistent provider-canonicalized model names and legacy omission remain compatible.
