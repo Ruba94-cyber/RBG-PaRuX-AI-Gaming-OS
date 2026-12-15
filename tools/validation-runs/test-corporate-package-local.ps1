@@ -153,6 +153,23 @@ try {
     Remove-Item -LiteralPath $placeholderFile
     ('x' * 65537) | Set-Content -LiteralPath $file -Encoding UTF8
     Check-Rejected { Read-Fixture } 'oversized summary'
+    $canonicalPrereq = '{"schemaVersion":2,"scope":"prerequisite inventory only","platform":"Win32NT","nativeTests":"NOT RUN","windows":{"architecture":"AMD64","nativeAmd64Runner":"OBSERVED NATIVE AMD64"}}'
+    $validPrereq = New-PaRuXCorporatePrerequisiteEvidence $canonicalPrereq
+    Assert-PaRuXCorporatePrerequisiteRecord $validPrereq.bytes
+    foreach ($bad in @(
+        $canonicalPrereq.Replace('"schemaVersion":2', '"schemaVersion":1'),
+        $canonicalPrereq.Replace('"schemaVersion":2', '"schemaVersion":"2"'),
+        $canonicalPrereq.Replace('"Win32NT"', '"Unix"'),
+        $canonicalPrereq.Replace('"AMD64"', '"ARM64"'),
+        $canonicalPrereq.Replace('"OBSERVED NATIVE AMD64"', '"NOT OBSERVED"'),
+        $canonicalPrereq.Replace('"architecture":', '"Architecture":'),
+        $canonicalPrereq.Replace('"architecture":"AMD64"', '"architecture":"AMD64","architecture":"AMD64"'),
+        $canonicalPrereq.Replace('"nativeTests":"NOT RUN"', '"nativeTests":"PASS"')
+    )) {
+        $badEvidence = New-PaRuXCorporatePrerequisiteEvidence $bad
+        Check-Rejected { Assert-PaRuXCorporatePrerequisiteRecord $badEvidence.bytes } 'incompatible or ambiguous prerequisite evidence rejected'
+    }
+
     $inventoryText = '{"scope":"prerequisite inventory only","nativeTests":"NOT RUN","fixture":"è"}'
     $inventoryEvidence = New-PaRuXCorporatePrerequisiteEvidence $inventoryText
     $inventoryPath = Join-Path $base 'prerequisites.json'

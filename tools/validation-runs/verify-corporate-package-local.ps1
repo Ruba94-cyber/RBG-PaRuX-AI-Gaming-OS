@@ -70,7 +70,7 @@ function Test-PaRuXCanonicalCorporateKeys($Actual, [string[]]$Required) {
 }
 
 function Assert-PaRuXCorporateRawSummary([byte[]]$Utf8, [string[]]$SummaryKeys,
-    [string[]]$PackageKeys, [string[]]$StageKeys) {
+    [string[]]$PackageKeys, [string[]]$StageKeys, [string]$FirstGroup = 'package') {
     # The framework JSON reader preserves decoded member occurrences on both supported
     # PowerShell editions. ConvertFrom-Json alone can collapse duplicates or unwrap an array.
     if ($PSVersionTable.PSEdition -eq 'Desktop') {
@@ -100,12 +100,12 @@ function Assert-PaRuXCorporateRawSummary([byte[]]$Utf8, [string[]]$SummaryKeys,
                 if ($name -in $SummaryKeys -and ($name -cnotin $SummaryKeys -or -not $seenSummary.Add($name))) {
                     throw 'A required Corporate harness summary field is ambiguous.'
                 }
-                if ($name -cin @('package', 'stages')) {
+                if ($name -cin @($FirstGroup, 'stages')) {
                     if ($reader.GetAttribute('type') -cne 'object') { throw 'A Corporate evidence group is not an object.' }
                     $group = $name
                 }
             } elseif ($reader.Depth -eq 2) {
-                if (($group -ceq 'package' -and $name -in $PackageKeys -and
+                if (($group -ceq $FirstGroup -and $name -in $PackageKeys -and
                         ($name -cnotin $PackageKeys -or -not $seenPackage.Add($name))) -or
                     ($group -ceq 'stages' -and $name -in $StageKeys -and
                         ($name -cnotin $StageKeys -or -not $seenStages.Add($name)))) {
@@ -125,6 +125,26 @@ function New-PaRuXCorporatePrerequisiteEvidence([string]$Json) {
     try {
         return @{ bytes = $bytes; sha256 = [BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-', '').ToLowerInvariant() }
     } finally { $sha.Dispose() }
+}
+
+function Assert-PaRuXCorporatePrerequisiteRecord([byte[]]$Utf8) {
+    $top = @('schemaVersion', 'scope', 'platform', 'nativeTests', 'windows')
+    $native = @('architecture', 'nativeAmd64Runner')
+    try { Assert-PaRuXCorporateRawSummary $Utf8 $top $native @() 'windows' }
+    catch { throw 'The Windows prerequisite inventory is malformed or has ambiguous diagnostic fields.' }
+
+    $record = ConvertFrom-Json -InputObject ([Text.UTF8Encoding]::new($false, $true).GetString($Utf8)) -ErrorAction Stop
+    if (-not (Test-PaRuXCanonicalCorporateKeys $record $top) -or
+        ($record.schemaVersion -isnot [int] -and $record.schemaVersion -isnot [long]) -or
+        $record.schemaVersion -ne 2 -or
+        -not (Test-PaRuXExactCorporateText $record.scope 'prerequisite inventory only') -or
+        -not (Test-PaRuXExactCorporateText $record.platform 'Win32NT') -or
+        -not (Test-PaRuXExactCorporateText $record.nativeTests 'NOT RUN') -or
+        -not (Test-PaRuXCanonicalCorporateKeys $record.windows $native) -or
+        -not (Test-PaRuXExactCorporateText $record.windows.architecture 'AMD64') -or
+        -not (Test-PaRuXExactCorporateText $record.windows.nativeAmd64Runner 'OBSERVED NATIVE AMD64')) {
+        throw 'The Windows prerequisite inventory did not record native AMD64 diagnostic evidence.'
+    }
 }
 
 function Read-PaRuXCorporateLaneReceipt([string]$Directory, [string]$Sha, [string]$Commit,
@@ -236,11 +256,8 @@ $receipt = [ordered]@{
 
 try {
     $inventoryJson = (& $inventory.FullName) -join "`n"
-    $prereqs = ConvertFrom-Json -InputObject $inventoryJson
-    if ($prereqs.scope -cne 'prerequisite inventory only' -or $prereqs.nativeTests -cne 'NOT RUN') {
-        throw 'The Windows prerequisite inventory did not produce its expected diagnostic record.'
-    }
     $prereqEvidence = New-PaRuXCorporatePrerequisiteEvidence $inventoryJson
+    Assert-PaRuXCorporatePrerequisiteRecord $prereqEvidence.bytes
     [IO.File]::WriteAllBytes((Join-Path $run.FullName 'prerequisites.json'), $prereqEvidence.bytes)
     $receipt.prereqFile = 'prerequisites.json'
     $receipt.prereqSha256 = $prereqEvidence.sha256

@@ -1,3 +1,5 @@
+- **Windows Corporate:** Live validation wrapper and offline collector now share strict native AMD64 prerequisite evidence requirements. Eight additional synthetic observations passed along with 73 prior checks; no company data, native harness, package execution or device accessed.
+
 - **Windows BIC-13:** Internal read-only review for an exact unpinned comic panel range and text-only storyboard now validates durable source lineage and exact desired scene text. Seventeen new projection/reopen cases and 108 prior linked cases passed. Batch persistence and ordinary Chat interaction remain unwired; no model, asset or native use.
 
 - **Windows BIC-16:** The first-use offline picker will not assign a split model while only its entry file can be verified; Model Hub remains the whole-set review path. Eighteen offline file/wiring checks passed; native Windows path semantics and generic activation-time split verification remain open.
