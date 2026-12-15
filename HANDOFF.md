@@ -1,3 +1,5 @@
+- **Windows BIC-11:** Tokenizer pilot does not write optional measurement evidence before the final tool budget assertion. One inert xUnit regression passed, including fail/no-record and exact boundary/pass cases. No runtime, tool or endpoint accessed; native pilot remains NOT RUN.
+
 - **Windows media:** Verify files and status polling preserve the exact selected checkpoint if it cannot be observed instead of clearing it and verifying a default. Sixteen focused exact resolver/reader and source cases passed; the added full-suite fixture and native Windows/ComfyUI remain NOT RUN. This does not attest main publisher bytes.
 
 - **Windows BIC-08 test follow-up:** Preserve the concrete TEMP SQLite regression for project-pin lookup across disable, competing registry change, removal and re-enable. The linked targeted run now includes all 11 passing cases on the checked-in test source. Windows/full suite remain NOT RUN.

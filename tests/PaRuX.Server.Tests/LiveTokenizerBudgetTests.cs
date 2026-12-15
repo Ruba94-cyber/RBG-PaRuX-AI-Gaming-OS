@@ -165,36 +165,56 @@ public sealed class LiveTokenizerBudgetTests
         Assert.True(repricedTotal >= finalRendered.Value,
             $"re-priced plan {repricedTotal} undercounts rendered {finalRendered}");
 
-        string? log = Environment.GetEnvironmentVariable("PARUX_BIC11_LOG");
-        if (!string.IsNullOrWhiteSpace(log))
+        VerifyToolBudgetThenRecordMeasurement(pricedToolsWithAllowance, renderedToolDelta, () =>
         {
-            string measurement = JsonSerializer.Serialize(new
+            string? log = Environment.GetEnvironmentVariable("PARUX_BIC11_LOG");
+            if (!string.IsNullOrWhiteSpace(log))
             {
-                at = DateTimeOffset.UtcNow,
-                window,
-                messages = messages.Count,
-                renderedMessages = rendered.Value,
-                pricedMessages = priced,
-                templateOverheadPerMessageObserved = Math.Round(overheadPerMessage, 2),
-                templateAllowancePerMessage = RuntimeTokenCounter.PerMessageTemplateOverheadTokens,
-                renderedToolDelta,
-                pricedTools,
-                pricedToolsWithAllowance,
-                plannedTokens = plan.EstimatedTokens,
-                repricedTotal,
-                finalRendered = finalRendered.Value,
-                keptTurns = plan.KeptTurns,
-                compactedTurns = plan.CompactedTurns
-            }) + Environment.NewLine;
-            try { File.AppendAllText(log, measurement, Encoding.UTF8); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
-            { throw new InvalidOperationException("Could not write the optional BIC-11 measurement log."); }
-        }
+                string measurement = JsonSerializer.Serialize(new
+                {
+                    at = DateTimeOffset.UtcNow,
+                    window,
+                    messages = messages.Count,
+                    renderedMessages = rendered.Value,
+                    pricedMessages = priced,
+                    templateOverheadPerMessageObserved = Math.Round(overheadPerMessage, 2),
+                    templateAllowancePerMessage = RuntimeTokenCounter.PerMessageTemplateOverheadTokens,
+                    renderedToolDelta,
+                    pricedTools,
+                    pricedToolsWithAllowance,
+                    plannedTokens = plan.EstimatedTokens,
+                    repricedTotal,
+                    finalRendered = finalRendered.Value,
+                    keptTurns = plan.KeptTurns,
+                    compactedTurns = plan.CompactedTurns
+                }) + Environment.NewLine;
+                try { File.AppendAllText(log, measurement, Encoding.UTF8); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+                { throw new InvalidOperationException("Could not write the optional BIC-11 measurement log."); }
+            }
+        });
+    }
 
+    private static void VerifyToolBudgetThenRecordMeasurement(int pricedToolsWithAllowance,
+        int renderedToolDelta, Action recordMeasurement)
+    {
         // The rendered tool block is the schema plus the template's own tool-use preamble, so the
         // raw schema alone undercounts; the budget adds a fixed allowance for that preamble.
         Assert.True(pricedToolsWithAllowance >= renderedToolDelta,
-            $"tool pricing {pricedTools} undercounts the rendered tool delta {renderedToolDelta}");
+            $"tool pricing {pricedToolsWithAllowance} undercounts the rendered tool delta {renderedToolDelta}");
+        recordMeasurement();
+    }
+
+    [Fact]
+    public void Underpriced_tool_budget_never_publishes_a_measurement()
+    {
+        int writes = 0;
+        var error = Record.Exception(() => VerifyToolBudgetThenRecordMeasurement(19, 20, () => writes++));
+        Assert.NotNull(error);
+        Assert.Equal(0, writes);
+
+        VerifyToolBudgetThenRecordMeasurement(20, 20, () => writes++);
+        Assert.Equal(1, writes);
     }
 
     private static async Task<int> ReadContextAsync(HttpClient http, string endpoint)
