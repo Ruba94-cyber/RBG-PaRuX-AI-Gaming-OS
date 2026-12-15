@@ -218,7 +218,8 @@ public sealed partial class ChatSession
         ChatMessage? edit = null, notice = null;
         string? text = null;
         bool error = true;
-        bool namedEdit = command.Operation == NamedSceneEdit;
+        bool namedStillEdit = command.Operation == NamedSceneStillEdit;
+        bool namedEdit = command.Operation == NamedSceneEdit || namedStillEdit;
         bool titleOnly = command.Operation == "rename-scene", notifySharedSave = false;
         string? ownerId = null;
         lock (_persistGate)
@@ -240,6 +241,14 @@ public sealed partial class ChatSession
                     || !HistoryStore.MatchesNamedStoryboardEditableHistory(owner, checkpoint))
                     text = T("The open chat or selected scene does not match the saved storyboard. Reopen the chat before editing.",
                         "La chat aperta o la scena selezionata non coincide con lo storyboard salvato. Riapri la chat prima di modificarla.");
+                else if (namedStillEdit)
+                {
+                    if (BindNamedStoryboardStillEdit(board, command, matches[0]) is { } bound)
+                        command = bound;
+                    else
+                        text = T("The exact scene still prompt could not be changed. Nothing was changed.",
+                            "Impossibile modificare la descrizione dell’immagine di quella scena. Nessuna modifica effettuata.");
+                }
                 else
                     command = command with { Operation = "edit", Number = matches[0] };
                 if (!Current() || IsBusy || _characterIntake) return;
@@ -293,7 +302,10 @@ public sealed partial class ChatSession
                         };
                         Scene expected = promptsChanged ? proposed with { RevisionId = edit.MessageId! }
                             : current with { Title = proposed.Title };
-                        string success = promptsChanged
+                        string success = namedStillEdit
+                            ? T("Image description updated. The title and movement were kept. The new revision needs its own media; none was generated.",
+                                "Descrizione dell’immagine aggiornata. Titolo e movimento invariati. La nuova revisione richiede propri media: non è stato generato nulla.")
+                            : promptsChanged
                             ? T("Scene updated. The new revision needs its own media. Nothing was generated.",
                                 "Scena aggiornata. La nuova revisione richiede propri media. Non è stato generato nulla.")
                             : T("Scene title updated. Its prompts and existing media links were kept.",

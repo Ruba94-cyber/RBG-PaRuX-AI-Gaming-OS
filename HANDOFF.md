@@ -1,3 +1,8 @@
+## 2026-12-15 - Edit only a named storyboard scene's image description
+
+- This commit lets ordinary Chat replace one exact saved scene's still description by quoted title. It preserves the title, movement, scene identity, prior revisions, media files and undo. Duplicate names require disambiguation. No media is generated or overwritten; the new revision needs its own media.
+- Linux: 94/94 compiled scope, parser, projection, undo and source cases versus 84/84 exact parent regressions. WinUI, actual saved conversation writes/reopen and rendering remain NOT RUN.
+
 ## 2026-12-15 - Show a selected document's visible indexed outline in Chat
 
 - This commit adds deterministic `/outline` and `/indice` commands for one exact file in the selected document scope. It displays up to 40 distinct indexed headings, sheets, slides or pages, labels a previous retained copy, and excludes archive-member coordinates. It does not expose paths, read body text into a prompt, invoke Office or auto-send.

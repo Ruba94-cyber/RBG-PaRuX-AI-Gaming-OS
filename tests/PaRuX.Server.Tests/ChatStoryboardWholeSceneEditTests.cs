@@ -88,6 +88,98 @@ public sealed class ChatStoryboardWholeSceneEditTests
         Assert.Equal("invalid", ParseStoryCommand(prompt).Operation);
     }
 
+    [Theory]
+    [InlineData("Change the still prompt for storyboard scene named \"Porch: dusk\": Moonlight on the water", "Porch: dusk")]
+    [InlineData("Cambia la descrizione dell’immagine della scena dello storyboard intitolata «L’alba 🌅»: Moonlight on the water", "L’alba 🌅")]
+    [InlineData("/character story edit-named-still “Porch”: Moonlight on the water", "Porch")]
+    public void Named_still_edit_routes_locally_and_carries_only_the_literal_prompt(string input, string target)
+    {
+        foreach (bool hasPin in new[] { false, true })
+        {
+            var (action, local) = Parse(input, RouteKind.ChatNormal, hasPin);
+            Assert.Equal(Story, action);
+            Assert.True(IsNamedStoryboardSceneEditCommand(local));
+            Assert.Equal(new StoryCommand(NamedSceneStillEdit, "Moonlight on the water", TargetTitle: target),
+                ParseStoryCommand(local));
+        }
+    }
+
+    [Theory]
+    [InlineData("Change the still prompt for storyboard scene named \"Porch: Moonlight")]
+    [InlineData("Change the still prompt for storyboard scene named \"Porch\" and \"Roof\": Moonlight")]
+    [InlineData("Change the still prompt for storyboard scene named \"Porch\": Other title | Morning | Pan")]
+    [InlineData("/character story edit-named-still \"Porch\": Moonlight\nthrough the window")]
+    public void Malformed_named_still_edit_remains_local_and_grants_no_edit(string input)
+    {
+        var (action, local) = Parse(input, RouteKind.Image, false);
+        Assert.Equal(Story, action);
+        Assert.True(IsNamedStoryboardSceneEditCommand(local));
+        Assert.Equal("invalid", ParseStoryCommand(local).Operation);
+    }
+
+    [Fact]
+    public void Named_still_edit_replaces_one_prompt_preserving_the_prior_revision_and_other_scenes()
+    {
+        var chat = Fixture();
+        var board = ReadStoryboard(chat)!;
+        var (pin, digest) = ChooseEditSource(chat, null, 1024);
+        var edit = new StoryCommand(NamedSceneStillEdit, "Moonlight", TargetTitle: "pOrCh");
+        Assert.Null(BindNamedStoryboardStillEdit(board, edit, 2));
+        var numbered = Assert.IsType<StoryCommand>(BindNamedStoryboardStillEdit(board, edit, 1));
+        Assert.Equal("Porch|Moonlight|Pan", numbered.Text);
+        var (admission, proposal) = PrepareWholeSceneEdit(chat, board, numbered, pin, digest, null);
+        Assert.Equal(SceneDuplicateAdmission.Allowed, admission);
+        Assert.Equal(("Porch", "Moonlight", "Pan"), (proposal!.Title, proposal.Still, proposal.Motion));
+        Assert.Equal("Dawn", board.Scenes[0].Still);
+        var first = board.Scenes[0];
+        var marker = Add(chat, StoryEdit, numbered.Text, board.ScopeId);
+        marker.CharacterStorySceneId = first.Id;
+        var updated = ReadStoryboard(chat)!;
+        Assert.Equal(first.Id, updated.Scenes[0].Id);
+        Assert.NotEqual(first.RevisionId, updated.Scenes[0].RevisionId);
+        Assert.Equal(board.Scenes[1], updated.Scenes[1]);
+        var comparison = CompareCurrentStoryPromptEdit(chat, updated);
+        Assert.NotNull(comparison);
+        Assert.Equal(new StoryPromptDifference(StoryPromptField.Still, "Dawn", "Moonlight"), Assert.Single(comparison.Changes));
+        Assert.Equal("Porch | Dawn | Pan", chat.Messages[2].Content);
+    }
+
+    [Fact]
+    public void Named_still_edit_respects_normalized_exact_title_and_refuses_ambiguous_ordinals()
+    {
+        var chat = Fixture();
+        chat.Messages[2].Content = "Caffè | Dawn | Pan";
+        var board = ReadStoryboard(chat)!;
+        var edit = new StoryCommand(NamedSceneStillEdit, "Moonlight", TargetTitle: "CAFFE\u0300");
+        Assert.NotNull(BindNamedStoryboardStillEdit(board, edit, 1));
+        var duplicate = board with { Scenes = [board.Scenes[0], board.Scenes[1] with { Title = "CAFFE\u0300" }] };
+        Assert.Null(BindNamedStoryboardStillEdit(duplicate, edit, 1));
+        Assert.Null(BindNamedStoryboardStillEdit(duplicate, edit, 2));
+        Assert.Null(BindNamedStoryboardStillEdit(board, edit with { TargetTitle = "Caffe" }, 1));
+    }
+
+    [Fact]
+    public void Named_still_uses_existing_exact_save_before_publishing_and_never_renders()
+    {
+        const string relative = "src/PaRuX.App/Services/ChatSession.StoryWholeSceneEdit.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string source = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int commit = source.IndexOf("private void CommitWholeStoryboardSceneEdit", StringComparison.Ordinal);
+        int bind = source.IndexOf("BindNamedStoryboardStillEdit(board, command, matches[0])", commit, StringComparison.Ordinal);
+        int save = source.IndexOf("HistoryStore.SaveNamedStoryboardSceneEdit(owner, board, checkpoint!)", bind, StringComparison.Ordinal);
+        int undo = source.IndexOf("owner.Messages.Remove(edit)", save, StringComparison.Ordinal);
+        int publish = source.IndexOf("PublishWholeSceneEditRow(new(owner", undo, StringComparison.Ordinal);
+        Assert.True(commit >= 0 && bind > commit && save > bind && undo > save && publish > undo);
+        Assert.Contains("MatchesNamedStoryboardEditableHistory(owner, checkpoint)", source[commit..bind]);
+        Assert.DoesNotContain("StoryMediaClient", source[commit..]);
+        Assert.DoesNotContain("RunTurnAsync", source[commit..]);
+        string session = File.ReadAllText(Path.Combine(root.FullName, "src/PaRuX.App/Services/ChatSession.cs"));
+        Assert.Contains("IsNamedStoryboardSceneEditCommand(character.Prompt)", session);
+        Assert.Contains("command.Operation is ChatCharacterReferencePolicy.NamedSceneEdit or ChatCharacterReferencePolicy.NamedSceneStillEdit", session);
+    }
+
     [Fact]
     public void Named_edit_needs_same_full_checkpoint_and_reference_identity()
     {
