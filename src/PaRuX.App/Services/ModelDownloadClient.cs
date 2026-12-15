@@ -522,6 +522,23 @@ namespace PaRuX.Services
         public Task<List<ManagedModelInfo>> ListManagedModelsAsync(CancellationToken ct) =>
             SendAsync<List<ManagedModelInfo>>(HttpMethod.Get, "/api/v1/models/library", null, ct);
 
+        // Explicit Chat picker refresh observes the already-running local
+        // inventory only. Never start Core or retry on a replacement process.
+        internal async Task<List<ManagedModelInfo>> ReadReviewedManagedModelsAsync(
+            WorkflowQueueIdentity peer, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (PaRuXServerController.TryReadReviewedCoreIdentity() != peer)
+                throw new LocalAiException("The local inventory Core changed.");
+            List<ManagedModelInfo> models = await MediaCheckpointsClient.SendReviewedAsync<List<ManagedModelInfo>>(
+                peer, "/api/v1/models/library", null, ct, method: HttpMethod.Get,
+                maximumResponseBytes: 4 * 1024 * 1024, timeout: TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            if (PaRuXServerController.TryReadReviewedCoreIdentity() != peer)
+                throw new LocalAiException("The local inventory Core changed.");
+            return models;
+        }
+
         public Task<List<ExternalModelCandidate>> ListExternalModelsAsync(CancellationToken ct) =>
             SendAsync<List<ExternalModelCandidate>>(HttpMethod.Get, "/api/v1/models/library/external", null, ct);
 

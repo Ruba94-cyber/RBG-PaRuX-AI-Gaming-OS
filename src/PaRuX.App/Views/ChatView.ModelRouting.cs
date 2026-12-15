@@ -15,6 +15,7 @@ namespace PaRuX.Views
     {
         private bool _modelSelectorLoaded;
         private bool _suppressModelSelectorEvents;
+        private bool _modelRoutingPreferenceUnreadable;
         private bool _modelRoutedSubscribed;
         private ChatModelRouteInfo? _lastChatModelRoute;
 
@@ -501,59 +502,73 @@ namespace PaRuX.Views
                 _chatModelCatalog = models;
                 // Only a successful, empty listing means "no model yet"; a failed read must not invent a call to action.
                 _ = RefreshHomeNoModelCallToActionAsync(modelListRead && models.Count == 0);
-                ModelSelector.Items.Clear();
-                AddModelChoice("Auto · Balanced", "parux-auto:balanced");
-                AddModelChoice("Auto · Max intelligence", "parux-auto:max_intelligence");
-                AddModelChoice("Auto · Responsive", "parux-auto:responsive");
-                AddModelChoice("Auto · Custom…", "parux-auto:custom");
-                foreach (ManagedModelInfo model in models.OrderBy(
-                    m => string.IsNullOrWhiteSpace(m.Alias) ? m.FileName : m.Alias + " · " + m.FileName, StringComparer.OrdinalIgnoreCase))
+                if (!ProjectChatModelChoices(selectedSelector, models) && ModelSelector.SelectedItem is ComboBoxItem fallback)
                 {
-                    // Keep the collapsed selector readable while preserving the exact manual pin.
-                    string display = ModelHubRowPresentation.CompactManualLabel(model.Alias, model.FileName);
-                    var item = new ComboBoxItem
-                    {
-                        Content = T("Manual · ", "Manuale · ") + display,
-                        Tag = "parux-manual:" + model.FileName
-                    };
-                    string fullDetails = model.FileName + " · " + model.Quantization;
-                    ToolTipService.SetToolTip(item, fullDetails);
-                    Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(item,
-                        T("Manual model ", "Modello manuale ") + display + T(". File ", ". File ") + fullDetails);
-                    ModelSelector.Items.Add(item);
-                }
-
-                ComboBoxItem? selected = ModelSelector.Items.OfType<ComboBoxItem>().FirstOrDefault(item =>
-                    string.Equals(item.Tag as string, selectedSelector, StringComparison.OrdinalIgnoreCase));
-                if (selected == null && selectedSelector.StartsWith("parux-manual:", StringComparison.OrdinalIgnoreCase))
-                {
-                    string missing = selectedSelector.Substring("parux-manual:".Length);
-                    selected = new ComboBoxItem
-                    {
-                        Content = T("Manual · ", "Manuale · ") + missing + T(" (missing)", " (mancante)"), Tag = selectedSelector, IsEnabled = false
-                    };
-                    ModelSelector.Items.Add(selected);
-                }
-                if (selected == null)
-                {
-                    selected = ModelSelector.Items.OfType<ComboBoxItem>().First();
-                    SettingsStore.Current.Data.ChatModelSelection = selected.Tag as string ?? string.Empty;
+                    SettingsStore.Current.Data.ChatModelSelection = fallback.Tag as string ?? string.Empty;
                     SettingsStore.Current.Save();
                 }
-                ModelSelector.SelectedItem = selected;
-                if (routingUnreadable)
-                {
-                    // Never present a corrupt saved preference as "Auto": say it is unreadable. Choosing any
-                    // entry re-saves a valid preference.
-                    var unreadable = new ComboBoxItem
-                    {
-                        Content = T("Routing preference unreadable (re-select to repair)", "Preferenza di instradamento illeggibile (riseleziona per ripararla)"), Tag = selected.Tag, IsEnabled = false
-                    };
-                    ModelSelector.Items.Add(unreadable);
-                    ModelSelector.SelectedItem = unreadable;
-                }
+                _modelRoutingPreferenceUnreadable = routingUnreadable;
+                AddUnreadableModelPreferenceNotice();
             }
             finally { _suppressModelSelectorEvents = false; }
+        }
+
+        // Rebuilding this projection cannot write preferences. Callers
+        // suppress SelectionChanged while preserving the exact manual pin.
+        private bool ProjectChatModelChoices(string selectedSelector, List<ManagedModelInfo> models)
+        {
+            ModelSelector.Items.Clear();
+            AddModelChoice("Auto · Balanced", "parux-auto:balanced");
+            AddModelChoice("Auto · Max intelligence", "parux-auto:max_intelligence");
+            AddModelChoice("Auto · Responsive", "parux-auto:responsive");
+            AddModelChoice("Auto · Custom…", "parux-auto:custom");
+            foreach (ManagedModelInfo model in models.OrderBy(
+                m => string.IsNullOrWhiteSpace(m.Alias) ? m.FileName : m.Alias + " · " + m.FileName, StringComparer.OrdinalIgnoreCase))
+            {
+                // Keep the collapsed selector readable while preserving the exact manual pin.
+                string display = ModelHubRowPresentation.CompactManualLabel(model.Alias, model.FileName);
+                var item = new ComboBoxItem
+                {
+                    Content = T("Manual · ", "Manuale · ") + display,
+                    Tag = "parux-manual:" + model.FileName
+                };
+                string fullDetails = model.FileName + " · " + model.Quantization;
+                ToolTipService.SetToolTip(item, fullDetails);
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(item,
+                    T("Manual model ", "Modello manuale ") + display + T(". File ", ". File ") + fullDetails);
+                ModelSelector.Items.Add(item);
+            }
+
+            ComboBoxItem? selected = ModelSelector.Items.OfType<ComboBoxItem>().FirstOrDefault(item =>
+                string.Equals(item.Tag as string, selectedSelector, StringComparison.OrdinalIgnoreCase));
+            if (selected == null && selectedSelector.StartsWith("parux-manual:", StringComparison.OrdinalIgnoreCase))
+            {
+                string missing = selectedSelector.Substring("parux-manual:".Length);
+                selected = new ComboBoxItem
+                {
+                    Content = T("Manual · ", "Manuale · ") + missing + T(" (missing)", " (mancante)"), Tag = selectedSelector, IsEnabled = false
+                };
+                ModelSelector.Items.Add(selected);
+            }
+            bool exact = selected != null;
+            ModelSelector.SelectedItem = selected ?? ModelSelector.Items.OfType<ComboBoxItem>().First();
+            return exact;
+        }
+
+        private void AddUnreadableModelPreferenceNotice()
+        {
+            ComboBoxItem selected = (ComboBoxItem)ModelSelector.SelectedItem;
+            if (_modelRoutingPreferenceUnreadable)
+            {
+                // Never present a corrupt saved preference as "Auto": say it is unreadable. Choosing any
+                // entry re-saves a valid preference.
+                var unreadable = new ComboBoxItem
+                {
+                    Content = T("Routing preference unreadable (re-select to repair)", "Preferenza di instradamento illeggibile (riseleziona per ripararla)"), Tag = selected.Tag, IsEnabled = false
+                };
+                ModelSelector.Items.Add(unreadable);
+                ModelSelector.SelectedItem = unreadable;
+            }
         }
 
         private void AddModelChoice(string label, string selector) =>
@@ -574,6 +589,7 @@ namespace PaRuX.Views
                 ChatRoutingPreferenceDto persisted = await ModelRoutingClient.Current.SetChatPreferenceAsync(
                     RequestForSelector(selector), CancellationToken.None);
                 string canonical = NormalizeSavedModelSelection(persisted.Selector);
+                _modelRoutingPreferenceUnreadable = false;
                 SettingsStore.Current.Data.ChatModelSelection = canonical;
                 if (canonical.StartsWith("parux-manual:", StringComparison.OrdinalIgnoreCase))
                     SettingsStore.Current.Data.ChatModelRecents = ChatModelPickerPolicy.RecordRecent(

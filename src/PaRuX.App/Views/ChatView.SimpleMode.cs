@@ -20,6 +20,8 @@ namespace PaRuX.Views
         private bool _isSimpleMode;
         private List<ManagedModelInfo> _chatModelCatalog = new List<ManagedModelInfo>();
         private bool _allModelsBrowserOpen;
+        private bool _pickerInventoryRefreshInFlight;
+        private string? _pickerInventoryNotice;
 
         private static bool ChatItalian => CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "it";
 
@@ -61,23 +63,21 @@ namespace PaRuX.Views
             items.Add(autoItem);
 
             items.Add(new MenuFlyoutSeparator());
+            string pinnedFile = current.StartsWith("parux-manual:", StringComparison.OrdinalIgnoreCase)
+                ? current.Substring("parux-manual:".Length) : string.Empty;
+            if (!string.IsNullOrEmpty(pinnedFile) && !ChatPickerInventoryRefresh.HasExactPin(_chatModelCatalog, pinnedFile))
+                items.Add(new MenuFlyoutItem
+                {
+                    Text = (it ? "Modello fissato non elencato: " : "Pinned model not listed: ") + pinnedFile,
+                    IsEnabled = false
+                });
             if (_chatModelCatalog.Count == 0)
             {
                 items.Add(new MenuFlyoutItem { Text = it ? "Nessun modello installato" : "No models installed yet", IsEnabled = false });
             }
             else
             {
-                string pinnedFile = current.StartsWith("parux-manual:", StringComparison.OrdinalIgnoreCase)
-                    ? current.Substring("parux-manual:".Length) : string.Empty;
-                // Keep the exact manually chosen model visible even when it would sort outside the quick list; the
-                // full list stays searchable. Favourites and recents come first so switching is one click.
-                if (!string.IsNullOrEmpty(pinnedFile) && !_chatModelCatalog.Any(m =>
-                        string.Equals(m.FileName, pinnedFile, StringComparison.OrdinalIgnoreCase)))
-                    items.Add(new MenuFlyoutItem
-                    {
-                        Text = it ? "Il modello fissato non è più disponibile" : "Pinned model is no longer available",
-                        IsEnabled = false
-                    });
+                // Keep the exact manually chosen model visible even when it would sort outside the quick list.
                 ChatModelPickerPolicy.QuickLayoutResult layout = ChatModelPickerPolicy.QuickLayout(
                     _chatModelCatalog, pinnedFile, SettingsStore.Current.Data.ChatModelFavourites,
                     SettingsStore.Current.Data.ChatModelRecents);
@@ -108,6 +108,17 @@ namespace PaRuX.Views
                 }
             }
 
+            var refreshModels = new MenuFlyoutItem
+            {
+                Text = it ? "Aggiorna modelli installati" : "Refresh installed models",
+                IsEnabled = !_pickerInventoryRefreshInFlight
+            };
+            AutomationProperties.SetAutomationId(refreshModels, "Chat_SimpleMode_ModelPicker_RefreshInstalled");
+            refreshModels.Click += async (_, _) => await RefreshPickerInventoryAsync();
+            items.Add(refreshModels);
+            if (_pickerInventoryNotice is { } notice)
+                items.Add(new MenuFlyoutItem { Text = notice, IsEnabled = false });
+
             AppendPickerHonestState(items, it);
             items.Add(new MenuFlyoutSeparator());
             if (_chatModelCatalog.Count > ChatModelPickerPolicy.QuickChoices)
@@ -124,6 +135,70 @@ namespace PaRuX.Views
             AutomationProperties.SetAutomationId(more, "Chat_SimpleMode_ModelPicker_GetMore");
             more.Click += (_, _) => App.MainWin?.ShowModelHubDiscover();
             items.Add(more);
+        }
+
+        private async Task RefreshPickerInventoryAsync()
+        {
+            XamlRoot? root = XamlRoot;
+            if (_pickerInventoryRefreshInFlight || _suppressModelSelectorEvents || root is null
+                || !IsLoaded || Visibility != Visibility.Visible || !_isSimpleMode) return;
+
+            string selected = NormalizeSavedModelSelection(SettingsStore.Current.Data.ChatModelSelection);
+            object? priorItem = ModelSelector.SelectedItem;
+            bool OwnsPicker() => IsLoaded && _isSimpleMode && Visibility == Visibility.Visible
+                && ReferenceEquals(root, XamlRoot) && !_suppressModelSelectorEvents
+                && ReferenceEquals(ModelSelector.SelectedItem, priorItem)
+                && NormalizeSavedModelSelection(SettingsStore.Current.Data.ChatModelSelection) == selected;
+
+            bool it = ChatItalian;
+            void ReportUnavailable()
+            {
+                string message = it
+                    ? "Impossibile aggiornare i modelli installati. L'elenco precedente e la scelta restano invariati."
+                    : "Could not refresh installed models. The previous list and selection were kept.";
+                _pickerInventoryNotice = message;
+                ShowTransientStatus(message);
+            }
+
+            _pickerInventoryRefreshInFlight = true;
+            try
+            {
+                if (PaRuXServerController.TryReadReviewedCoreIdentity() is not { } peer)
+                {
+                    if (OwnsPicker()) ReportUnavailable();
+                    return;
+                }
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                var models = await ModelDownloadClient.Current.ReadReviewedManagedModelsAsync(peer, timeout.Token);
+                if (!OwnsPicker()) return;
+                if (PaRuXServerController.TryReadReviewedCoreIdentity() != peer || !ChatPickerInventoryRefresh.IsUsable(models))
+                {
+                    ReportUnavailable();
+                    return;
+                }
+
+                _suppressModelSelectorEvents = true;
+                try
+                {
+                    _chatModelCatalog = models;
+                    ProjectChatModelChoices(selected, models);
+                    AddUnreadableModelPreferenceNotice();
+                }
+                finally { _suppressModelSelectorEvents = false; }
+                _pickerInventoryNotice = null;
+                ShowTransientStatus(it ? "Modelli installati aggiornati. La scelta non è cambiata."
+                                       : "Installed models refreshed. Your selection did not change.");
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                if (OwnsPicker()) ReportUnavailable();
+            }
+            finally
+            {
+                _pickerInventoryRefreshInFlight = false;
+                if (IsLoaded && _isSimpleMode && Visibility == Visibility.Visible && ReferenceEquals(root, XamlRoot))
+                    BuildSimpleModeModelMenu();
+            }
         }
 
         // ---- Picker context: real hardware fit and transfer state ---------------------------------------------------------
@@ -521,7 +596,7 @@ namespace PaRuX.Views
         {
             ComboBoxItem? target = ModelSelector.Items.OfType<ComboBoxItem>()
                 .FirstOrDefault(i => string.Equals(i.Tag as string, selector, StringComparison.OrdinalIgnoreCase));
-            if (target == null)
+            if (target is null || !target.IsEnabled)
             {
                 ShowTransientStatus(ChatItalian ? "Modello non disponibile. Riapri il selettore." : "That model is not available. Reopen the picker.");
                 return;

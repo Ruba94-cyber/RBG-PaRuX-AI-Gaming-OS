@@ -1,3 +1,8 @@
+## 2026-12-15 - Refresh installed models explicitly in Simple Chat without restarting
+
+- This commit adds a read-only refresh of installed models in the existing Simple Chat menu through an already running attested Core. A restored exact model can appear without restart; missing, invalid, stale or aliased inventory cannot replace a saved pin or silently transfer authority to Auto.
+- Linux: 21/21 linked picker, transport and source-wiring cases, versus 12/21 on the prior code. Actual Core requests, Windows UI and inference remain NOT RUN.
+
 ## 2026-12-15 - Distinguish unconfirmed TV topology in Windows sign-in dry runs
 
 - This commit reports a positively observed absent TV separately from unavailable, ambiguous or exhausted topology. Dry run describes existing normal-window fallback when optional Playnite cannot start; permission and startup behavior remain unchanged.
