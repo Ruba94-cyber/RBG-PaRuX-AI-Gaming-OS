@@ -307,16 +307,19 @@ namespace PaRuX.Services
             !advice.DiscoveryFirst
             || (!advice.OfflineMode
                 && advice.CatalogFreshness == "live"
-                && IsFreshUtc(advice.DiscoveryLastSuccessUtc, now)
-                && candidate.Model is { SourceKind: "discovered", PublicUngatedVerified: true, IsGated: false }
                 && candidate.LicenseStatus == "permissive"
-                && IsFreshUtc(candidate.Model.ProviderObservedUtc, now)
-                && CompletePublisherInventory(candidate.Model));
+                && HasCurrentPublisherOffer(candidate.Model, advice.DiscoveryLastSuccessUtc, now));
 
-        private static bool IsFreshUtc(DateTime? timestamp, DateTimeOffset now) =>
-            timestamp is { Kind: DateTimeKind.Utc } utc
-            && now.UtcDateTime - utc >= TimeSpan.Zero
-            && now.UtcDateTime - utc <= TimeSpan.FromHours(24);
+        internal static bool HasCurrentPublisherOffer(RecommendedModel model, DateTime? catalogueUtc, DateTimeOffset now) =>
+            model is { SourceKind: "discovered", PublicUngatedVerified: true, IsGated: false, ProviderObservedUtc: { } observed }
+            && catalogueUtc is { } published && IsFreshUtc(published, now) && IsFreshUtc(observed, now)
+            && observed <= published
+            && CompletePublisherInventory(model);
+
+        private static bool IsFreshUtc(DateTime timestamp, DateTimeOffset now) =>
+            timestamp.Kind == DateTimeKind.Utc && timestamp != default
+            && now.UtcDateTime - timestamp >= TimeSpan.Zero
+            && now.UtcDateTime - timestamp <= TimeSpan.FromHours(24);
 
         internal static bool CompletePublisherInventory(RecommendedModel model)
         {
@@ -324,13 +327,18 @@ namespace PaRuX.Services
                 || model.ProviderFiles is not { Count: > 0 } files)
                 return false;
             long bytesLeft = model.EstimatedSizeBytes;
-            var paths = new HashSet<string>(StringComparer.Ordinal);
+            // Managed GGUF downloads place selected parts under one local
+            // model directory. Distinct publisher directories or case spellings
+            // cannot turn the same local filename into independent evidence.
+            var localNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (RecommendedModelPublisherFile pin in files)
             {
-                if (pin == null || string.IsNullOrWhiteSpace(pin.Path) || !paths.Add(pin.Path)
+                if (pin == null || string.IsNullOrWhiteSpace(pin.Path)
                     || pin.SizeBytes <= 0 || pin.SizeBytes > bytesLeft
                     || !IsSha256(pin.Sha256))
                     return false;
+                string fileName = pin.Path[(pin.Path.LastIndexOf('/') + 1)..];
+                if (fileName.Length == 0 || !localNames.Add(fileName)) return false;
                 bytesLeft -= pin.SizeBytes;
             }
             return bytesLeft == 0;

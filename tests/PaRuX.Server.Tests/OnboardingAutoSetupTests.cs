@@ -173,6 +173,9 @@ namespace PaRuX.Server.Tests
         [InlineData("candidate-stale")]
         [InlineData("candidate-unverified")]
         [InlineData("candidate-future")]
+        [InlineData("candidate-after-catalogue")]
+        [InlineData("same-case-folded-part")]
+        [InlineData("same-destination-part")]
         [InlineData("candidate-missing")]
         [InlineData("candidate-unspecified-kind")]
         [InlineData("missing-revision")]
@@ -193,6 +196,16 @@ namespace PaRuX.Server.Tests
                 case "candidate-stale": candidate.Model.ProviderObservedUtc = DiscoveryNow.UtcDateTime.AddHours(-25); break;
                 case "candidate-unverified": candidate.Model.PublicUngatedVerified = false; break;
                 case "candidate-future": candidate.Model.ProviderObservedUtc = DiscoveryNow.UtcDateTime.AddSeconds(1); break;
+                case "candidate-after-catalogue": advice.DiscoveryLastSuccessUtc = DiscoveryNow.UtcDateTime.AddTicks(-1); break;
+                case "same-case-folded-part":
+                case "same-destination-part":
+                    candidate.Model.ProviderFiles[0].SizeBytes = 2 * Gb;
+                    candidate.Model.ProviderFiles.Add(new()
+                    {
+                        Path = scenario == "same-case-folded-part" ? ModelPath.ToUpperInvariant() : "other/" + ModelPath,
+                        SizeBytes = 2 * Gb, Sha256 = Hash
+                    });
+                    break;
                 case "candidate-missing": candidate.Model.ProviderObservedUtc = null; break;
                 case "candidate-unspecified-kind": candidate.Model.ProviderObservedUtc = DateTime.SpecifyKind(DiscoveryNow.UtcDateTime, DateTimeKind.Unspecified); break;
                 case "missing-revision": candidate.Model.ProviderRevision = null; break;

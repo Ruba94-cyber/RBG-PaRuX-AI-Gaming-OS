@@ -97,6 +97,7 @@ namespace PaRuX.Services
             if (advice is not { Candidates: { } pool } || now.Kind != DateTimeKind.Utc)
                 return Array.Empty<FirstModelCandidate>();
 
+            DateTimeOffset observedNow = new(now);
             DateTime? last = advice.DiscoveryLastSuccessUtc;
             if (last is { } stamp)
             {
@@ -117,9 +118,7 @@ namespace PaRuX.Services
                     && !string.IsNullOrWhiteSpace(model.HuggingFaceRepoId)
                     && (last is { } publishedBatch
                         ? model.SourceKind == "discovered" && model.SizeBasis == "exact_hf_listing"
-                            && (advice.OfflineMode || model.PublicUngatedVerified
-                                && model.ProviderObservedUtc is { } publisher && IsObservedUtc(publisher, publishedBatch)
-                                && now - publisher <= TimeSpan.FromHours(24))
+                            && (advice.OfflineMode || AutoSetupModelPicker.HasCurrentPublisherOffer(model, publishedBatch, observedNow))
                         : model.SourceKind == "curated"))
                 .OrderByDescending(candidate => candidate.Rank)
                 .DistinctBy(candidate => candidate.Model.HuggingFaceRepoId, StringComparer.OrdinalIgnoreCase)

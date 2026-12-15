@@ -1,3 +1,8 @@
+## 2026-12-15 - Share one published Model Hub offer gate for hints and setup
+
+- This commit applies one online publication and exact publisher-inventory check to both visible hints and guided setup. Aliased Windows destinations do not count as separate parts. Offline dated browsing, explicit review and AUTO authority are unchanged.
+- Linux: 219/219 direct compiled recommendation, onboarding and split presentation checks, versus 212/219 on the prior code. Native Windows, real publisher, transfer and model start remain NOT RUN.
+
 ## 2026-12-15 - Verify persisted file churn in the mixed-language 50k benchmark
 
 - This commit verifies persisted membership for the existing 50 additions and removals outside timings, still requiring old names and aliases to retire. A distinct Go method alias cannot invalidate the unique correctly located type. The exact proof requires both observed totals.

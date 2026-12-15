@@ -227,6 +227,10 @@ public sealed class FirstModelRecommendationPresenterTests
     [InlineData("publisher-after-catalogue")]
     [InlineData("invalid-publisher-clock")]
     [InlineData("no-public-proof")]
+    [InlineData("no-pin-inventory")]
+    [InlineData("contradicted-part-size")]
+    [InlineData("unverified-part-hash")]
+    [InlineData("same-windows-destination")]
     public void Online_starter_hints_require_current_rows_not_just_a_recent_catalogue_date(string kind)
     {
         FirstModelCandidate recent = Hint("fixture/recent", "discovered");
@@ -250,12 +254,40 @@ public sealed class FirstModelRecommendationPresenterTests
                     case "publisher-after-catalogue": uncertain.Model.ProviderObservedUtc = HintNow; break;
                     case "invalid-publisher-clock": uncertain.Model.ProviderObservedUtc = DateTime.SpecifyKind(HintNow.AddMinutes(-5), DateTimeKind.Unspecified); break;
                     case "no-public-proof": uncertain.Model.PublicUngatedVerified = false; break;
+                    case "no-pin-inventory": uncertain.Model.ProviderFiles.Clear(); break;
+                    case "contradicted-part-size": uncertain.Model.ProviderFiles[0].SizeBytes++; break;
+                    case "unverified-part-hash": uncertain.Model.ProviderFiles[0].Sha256 = ""; break;
+                    case "same-windows-destination":
+                        uncertain.Model.ProviderFiles[0].SizeBytes = Gb / 2;
+                        uncertain.Model.ProviderFiles.Add(new()
+                        {
+                            Path = "other/MODEL.GGUF", SizeBytes = Gb / 2, Sha256 = new string('b', 64)
+                        });
+                        break;
                 }
                 break;
         }
         var hints = FirstModelRecommendationPresenter.PickDiscoveryHints(advice, HintNow);
         if (allWithdrawn) Assert.Empty(hints);
         else Assert.Same(recent, Assert.Single(hints));
+    }
+
+    [Fact]
+    public void Current_distinct_parts_are_both_browsable_and_eligible_for_guided_review()
+    {
+        FirstModelCandidate model = Hint("fixture/split", "discovered");
+        model.Model.ProviderFiles =
+        [
+            new() { Path = "quant/model-00001-of-00002.gguf", SizeBytes = Gb / 2, Sha256 = new string('a', 64) },
+            new() { Path = "quant/model-00002-of-00002.gguf", SizeBytes = Gb / 2, Sha256 = new string('b', 64) }
+        ];
+        var advice = new FirstModelAdvice
+        {
+            DiscoveryFirst = true, CatalogFreshness = "live", DiscoveryLastSuccessUtc = HintNow.AddMinutes(-5),
+            Candidates = [model]
+        };
+        Assert.Same(model, Assert.Single(FirstModelRecommendationPresenter.PickDiscoveryHints(advice, HintNow)));
+        Assert.Same(model, Assert.Single(AutoSetupModelPicker.RankedCandidates(advice, new DateTimeOffset(HintNow))));
     }
 
     [Fact]
@@ -279,7 +311,9 @@ public sealed class FirstModelRecommendationPresenterTests
         Model = new RecommendedModel
         {
             HuggingFaceRepoId = repo, SourceKind = source, SizeBasis = "exact_hf_listing", RequiredBackend = "text",
-            PublicUngatedVerified = true, ProviderObservedUtc = HintNow.AddMinutes(-5),
+            PublicUngatedVerified = true, ProviderObservedUtc = HintNow.AddMinutes(-5), EstimatedSizeBytes = Gb,
+            ProviderRevision = new string('a', 40),
+            ProviderFiles = [new() { Path = "quant/model.gguf", SizeBytes = Gb, Sha256 = new string('b', 64) }],
             ContentProfileId = ModelContentProfileIds.Standard, CapabilityIds = [ModelCapabilityIds.GeneralChat]
         }
     };
