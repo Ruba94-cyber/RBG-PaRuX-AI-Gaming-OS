@@ -111,6 +111,8 @@ public static class DocumentSkills
         KnowledgeIndex.ComparisonRead? comparison = index.ReadComparison(a, b, MaxWholeDocumentDiffChunks);
         if (comparison is null)
             return NotEnough("The indexed revisions changed while preparing the comparison. Nothing was compared; retry /diff.");
+        if (comparison.ConflictingProjection)
+            return NotEnough("The indexed chunks disagree or their order cannot be verified. Nothing was compared; rescan the selected sources before retrying /diff.");
         if (comparison.Identical)
             return new(DocumentChatKind.Deterministic, "A and B have the same content hash (" + a.ShortHash + "): the files are identical, nothing changed.\nA = " + Label(a) + "\nB = " + Label(b),
                 Array.Empty<string>(), Array.Empty<KnowledgeHit>());

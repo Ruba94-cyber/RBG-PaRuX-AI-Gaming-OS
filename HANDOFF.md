@@ -1,3 +1,8 @@
+## 2026-12-15 - Reject contradictory indexed revision fragments before diffing
+
+- This commit verifies offsets, complete overlaps and body ordinals for both selected revisions before reconstructing their text. A contradiction produces no excerpts or citations and asks for a rescan. Unrelated ordinary search and pin behavior stay unchanged.
+- Linux: 11/11 exact document command, comparison and real seeded SQLite cases versus 5/11 on the parent. Full index ingestion, native Office/WinUI and Chat transport remain NOT RUN.
+
 ## 2026-12-15 - Export only retained conversations in portable backups
 
 - This commit rebuilds the staged history member of a portable backup with known schema, exact retained rows and child references whose case-exact parent is retained. The source schema, old SQLite pages and sidecars do not travel. Unsupported layouts refuse export. The live store and its separate local rollback snapshot are unchanged.

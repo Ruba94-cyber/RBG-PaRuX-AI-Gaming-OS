@@ -1256,7 +1256,8 @@ VALUES($f,$o,$t,$h,$pg,$sh,$cr,$sl,$co,$e,$ek,$archive_path); SELECT last_insert
     private const string ComparisonTierClause = " AND f.tier IN ('Text','Structured')";
 
     internal sealed record ComparisonRead(int FirstChunks, int SecondChunks,
-        IReadOnlyList<IndexedPassage> First, IReadOnlyList<IndexedPassage> Second, bool Identical);
+        IReadOnlyList<IndexedPassage> First, IReadOnlyList<IndexedPassage> Second, bool Identical,
+        bool ConflictingProjection = false);
 
     // The name lookups happen before this read. Reconfirm both exact revisions,
     // measure the cap, and read both sides on one SQLite snapshot.
@@ -1295,8 +1296,12 @@ VALUES($f,$o,$t,$h,$pg,$sh,$cr,$sl,$co,$e,$ek,$archive_path); SELECT last_insert
             int firstChunks = Count(first.Id), secondChunks = Count(second.Id);
             if (firstChunks > maxChunks || secondChunks > maxChunks)
                 return new(firstChunks, secondChunks, [], [], Identical: false);
-            return new(firstChunks, secondChunks, ReadPassages(c, snapshot, first.Id, comparison: true),
-                ReadPassages(c, snapshot, second.Id, comparison: true), Identical: false);
+            IReadOnlyList<IndexedPassage> oldPassages = ReadPassages(c, snapshot, first.Id, comparison: true, out bool oldConflict);
+            if (oldConflict) return new(firstChunks, secondChunks, [], [], Identical: false, ConflictingProjection: true);
+            IReadOnlyList<IndexedPassage> newPassages = ReadPassages(c, snapshot, second.Id, comparison: true, out bool newConflict);
+            return newConflict
+                ? new(firstChunks, secondChunks, [], [], Identical: false, ConflictingProjection: true)
+                : new(firstChunks, secondChunks, oldPassages, newPassages, Identical: false);
         }
     }
 
@@ -1314,19 +1319,25 @@ VALUES($f,$o,$t,$h,$pg,$sh,$cr,$sl,$co,$e,$ek,$archive_path); SELECT last_insert
     // The regular and staged PDF writers both reserve ordinal zero for the
     // synthetic file-name chunk; a document heading is never an internal discriminator.
     private static IReadOnlyList<IndexedPassage> ReadPassages(SqliteConnection connection,
-        SqliteTransaction? snapshot, long fileId, bool comparison)
+        SqliteTransaction? snapshot, long fileId, bool comparison) =>
+        ReadPassages(connection, snapshot, fileId, comparison, out _);
+
+    private static IReadOnlyList<IndexedPassage> ReadPassages(SqliteConnection connection,
+        SqliteTransaction? snapshot, long fileId, bool comparison, out bool conflicting)
     {
+        conflicting = false;
         var result = new List<IndexedPassage>();
         using SqliteCommand cmd = connection.CreateCommand();
         cmd.Transaction = snapshot;
-        cmd.CommandText = @"SELECT k.text,k.heading,k.page,k.sheet,k.cell_range,k.slide,k.char_offset,k.archive_member_path
+        cmd.CommandText = @"SELECT k.text,k.heading,k.page,k.sheet,k.cell_range,k.slide,k.char_offset,k.archive_member_path,k.ord
 FROM kn_chunks k JOIN kn_searchable_files f ON f.id=k.file_id WHERE f.id=$f AND k.ord>0"
             + (comparison ? ComparisonTierClause : string.Empty) + " ORDER BY k.ord;";
         cmd.Parameters.AddWithValue("$f", fileId);
         using SqliteDataReader r = cmd.ExecuteReader();
         DocumentPosition? groupPos = null;
         var merged = new StringBuilder();
-        long groupStart = 0;
+        long groupStart = 0, expectedOrdinal = 1;
+        Span<char> overlapBuffer = stackalloc char[256];
         void Flush() { if (groupPos != null && merged.Length > 0) result.Add(new IndexedPassage(merged.ToString(), groupPos)); groupPos = null; merged.Clear(); }
         while (r.Read())
         {
@@ -1336,6 +1347,12 @@ FROM kn_chunks k JOIN kn_searchable_files f ON f.id=k.file_id WHERE f.id=$f AND 
             {
                 ArchiveMemberPath = ArchiveMemberPathStorage.Decode(r.IsDBNull(7) ? null : r.GetString(7))
             };
+            if (comparison && (pos.CharOffset < 0 || pos.CharOffset > long.MaxValue - text.Length
+                || r.GetInt64(8) != expectedOrdinal++))
+            {
+                conflicting = true;
+                return [];
+            }
             bool continues = groupPos != null && SamePlace(groupPos, pos) && pos.CharOffset >= groupStart && pos.CharOffset <= groupStart + merged.Length;
             if (!continues)
             {
@@ -1344,6 +1361,23 @@ FROM kn_chunks k JOIN kn_searchable_files f ON f.id=k.file_id WHERE f.id=$f AND 
                 continue;
             }
             int skip = (int)Math.Min(text.Length, groupStart + merged.Length - pos.CharOffset);
+            if (comparison && skip > 0)
+            {
+                // A position is not proof of matching bytes. Compare the entire
+                // UTF-16 overlap before joining; a contradiction admits neither side.
+                int start = (int)(pos.CharOffset - groupStart);
+                for (int checkedChars = 0; checkedChars < skip;)
+                {
+                    int take = Math.Min(skip - checkedChars, overlapBuffer.Length);
+                    merged.CopyTo(start + checkedChars, overlapBuffer, take);
+                    if (!overlapBuffer[..take].SequenceEqual(text.AsSpan(checkedChars, take)))
+                    {
+                        conflicting = true;
+                        return [];
+                    }
+                    checkedChars += take;
+                }
+            }
             merged.Append(text, skip, text.Length - skip);
         }
         Flush();
