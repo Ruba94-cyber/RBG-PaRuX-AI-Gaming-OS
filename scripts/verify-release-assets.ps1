@@ -116,6 +116,15 @@ function Get-CanonicalHash([string]$path) {
     return (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
 }
 
+function Assert-UniqueReleaseAssetNames($Assets) {
+    $names = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($asset in $Assets) {
+        if (-not $names.Add($asset.fileName)) {
+            throw 'Verified release inputs reuse a Windows asset filename; choose distinct names.'
+        }
+    }
+}
+
 function Write-ReleaseCandidateManifest([string]$Destination, $Manifest) {
     $manifestPath = [IO.Path]::GetFullPath($Destination)
     if (Test-Path -LiteralPath $manifestPath) {
@@ -690,6 +699,10 @@ if ($RequireAndroid) {
 } else {
     Write-Host "[release verify] Android artifact not required by this invocation; signed Android publication remains a separate explicit gate."
 }
+
+# All sources share one output namespace even when they were verified in
+# separate directories. Do not bless an ambiguous handoff without a manifest either.
+Assert-UniqueReleaseAssetNames $manifestAssets
 
 if (-not [string]::IsNullOrWhiteSpace($ManifestOutput)) {
     $treeLines = ($expectedPayload.Keys | Sort-Object { $_ } -CaseSensitive | ForEach-Object { "$_`:$($expectedPayload[$_].sha256)" }) -join "`n"

@@ -24,6 +24,33 @@ if (-not $writer.Extent.Text.Contains('[IO.FileMode]::CreateNew') -or
     throw 'Manifest output must exclusively create its stage and use a no-replace final move.'
 }
 
+$assetNameGuard = $ast.Find({
+    param($node)
+    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+        $node.Name -eq 'Assert-UniqueReleaseAssetNames'
+}, $true)
+# A verifier without a guard allows both independently valid assets below.
+$assetNameGuardCall = if ($null -ne $assetNameGuard) {
+    [scriptblock]::Create($assetNameGuard.Extent.Text + "`n" + 'Assert-UniqueReleaseAssetNames $args[0]')
+} else { {} }
+$msi = [ordered]@{ fileName = 'PaRuX-9.1.2-win-x64.msi'; sizeBytes = 4; sha256 = 'a' * 64 }
+$sbom = [ordered]@{ fileName = 'SBOM.windows.cyclonedx.json'; sizeBytes = 8; sha256 = 'b' * 64 }
+& $assetNameGuardCall @($msi, $sbom)
+foreach ($conflictingName in @($msi.fileName, $msi.fileName.ToUpperInvariant())) {
+    $sbom.fileName = $conflictingName
+    $rejected = $false
+    try { & $assetNameGuardCall @($msi, $sbom) }
+    catch {
+        if ($_.Exception.Message -cne 'Verified release inputs reuse a Windows asset filename; choose distinct names.') { throw }
+        $rejected = $true
+    }
+    if (-not $rejected) { throw 'A conflicting asset name escaped the candidate release gate.' }
+}
+$checkAssetNames = $ast.Extent.Text.LastIndexOf('Assert-UniqueReleaseAssetNames $manifestAssets', [StringComparison]::Ordinal)
+if ($checkAssetNames -lt 0 -or $checkAssetNames -ge $writeCall -or $checkAssetNames -ge $releasePass) {
+    throw 'The combined namespace check must precede manifest publication and release PASS.'
+}
+
 $fixture = [IO.Directory]::CreateTempSubdirectory('parux-manifest-publish-')
 try {
     $manifest = [ordered]@{ schemaVersion = 1; version = '9.1.2'; assets = @(
@@ -54,5 +81,5 @@ try {
     if (@(Get-ChildItem -LiteralPath $fixture.FullName -Recurse -Filter '.parux-manifest-*.tmp' -Force).Count) {
         throw 'The manifest writer left staging files.'
     }
-    Write-Host 'PASS: fresh JSON manifest, existing artifact/manifest/directory refusal, no staging residue, no native verification.'
+    Write-Host 'PASS: unique asset names, fresh JSON manifest, existing artifact/manifest/directory refusal, no staging residue, no native verification.'
 } finally { $fixture.Delete($true) }
