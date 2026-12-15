@@ -19,7 +19,21 @@ internal static class NativeDpiAcceptance
         _ => throw new InvalidOperationException($"BLOCKED: {ScaleVariable} must be 100, 125 or 150 (without %).")
     };
 
-    internal static string RequireOwnedWindow(nint hwnd, int ownedProcessId, uint expectedDpi, int width, int height)
+    internal sealed class Cell
+    {
+        private nint _window, _monitor;
+
+        internal bool TryObserve(nint window, nint monitorBefore, nint monitorAfter)
+        {
+            if (window == 0 || monitorBefore == 0 || monitorBefore != monitorAfter) return false;
+            if (_window != 0) return _window == window && _monitor == monitorBefore;
+            _window = window;
+            _monitor = monitorBefore;
+            return true;
+        }
+    }
+
+    internal static string RequireOwnedWindow(Cell cell, nint hwnd, int ownedProcessId, uint expectedDpi, int width, int height)
     {
         Assert.True(OperatingSystem.IsWindows(), "BLOCKED: actual Windows monitor and HWND are required.");
         Assert.True(hwnd != 0 && ownedProcessId > 0
@@ -31,6 +45,7 @@ internal static class NativeDpiAcceptance
         Assert.True(context != 0 && AreDpiAwarenessContextsEqual(context, new nint(-4)),
             "BLOCKED: Windows did not report Per-Monitor V2 DPI awareness for the owned window.");
 
+        nint monitorBefore = MonitorFromWindow(hwnd, 0 /* MONITOR_DEFAULTTONULL */);
         uint observedDpi = GetDpiForWindow(hwnd);
         Assert.True(observedDpi == expectedDpi,
             $"BLOCKED: expected {expectedDpi} DPI but the owned window reported {observedDpi} DPI. "
@@ -41,6 +56,10 @@ internal static class NativeDpiAcceptance
         Assert.True(read && observedWidth == width && observedHeight == height,
             $"BLOCKED: requested {width}x{height} test-host bounds but got {observedWidth}x{observedHeight}. "
             + "A clamped or otherwise resized window does not count for this matrix cell.");
+        nint monitorAfter = MonitorFromWindow(hwnd, 0 /* MONITOR_DEFAULTTONULL */);
+        Assert.True(cell.TryObserve(hwnd, monitorBefore, monitorAfter),
+            "BLOCKED: the phase did not confirm the same owned window and monitor. "
+            + "Keep the window on one monitor throughout this case.");
         // GetWindowRect uses Windows coordinates for the calling test host's awareness, not WinUI DIPs.
         return $"owned Per-Monitor V2 window; DPI={observedDpi}; test-host bounds={observedWidth}x{observedHeight}";
     }
@@ -51,6 +70,7 @@ internal static class NativeDpiAcceptance
     [DllImport("user32.dll")] private static extern nint GetAncestor(nint hwnd, uint flags);
     [DllImport("user32.dll")] private static extern nint GetWindowDpiAwarenessContext(nint hwnd);
     [DllImport("user32.dll")] private static extern bool AreDpiAwarenessContextsEqual(nint first, nint second);
+    [DllImport("user32.dll")] private static extern nint MonitorFromWindow(nint hwnd, uint flags);
     [DllImport("user32.dll")] private static extern uint GetDpiForWindow(nint hwnd);
     [DllImport("user32.dll")] private static extern bool GetWindowRect(nint hwnd, out WindowRect rect);
 }

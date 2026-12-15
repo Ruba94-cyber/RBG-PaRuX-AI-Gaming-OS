@@ -1,3 +1,8 @@
+## 2026-12-15 - Require one owned window and monitor throughout each DPI case
+
+- This commit binds the observations of each opt-in matrix case to the same owned HWND and selected monitor, even when DPI and bounds still match. Handles stay in process and the TRX schema is unchanged.
+- Linux: 16/16 direct policy cases, versus 11/16 on the previous code, plus 63/63 offline TRX verifier fixture regressions. Real WinUI and physical 100/125/150 percent acceptance remain NOT RUN; older TRX does not attest this continuity.
+
 ## 2026-12-15 - Do not count VRAM polling gaps as observed assistant idle
 
 - This commit withholds physical-idle evidence after a poll discontinuity across the baseline, active and post-release phases. It uses both UTC and monotonic clocks, without changing device/cycle binding or treating missing telemetry as zero.
