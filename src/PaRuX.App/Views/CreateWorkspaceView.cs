@@ -1284,6 +1284,8 @@ namespace PaRuX.Views
 
         private async Task SynthesizeAsync()
         {
+            long visit = _sttVisit;
+            if (!IsCurrentTranscriptionVisit(visit)) return;
             string text;
             try { text = RequireText(_ttsText.Text, T("Enter text to synthesize.", "Inserisci il testo da sintetizzare.")); }
             catch (Exception ex) { _status.Text = ex.Message; return; }
@@ -1304,6 +1306,8 @@ namespace PaRuX.Views
                 return;
             }
 
+            string? outcome = null;
+            bool OwnsSpeechVisit() => IsCurrentTranscriptionVisit(visit);
             try
             {
                 SpeechSynthesisArtifactResult result = await SpeechClient.Current.SynthesizeStreamToArtifactAsync(
@@ -1311,26 +1315,27 @@ namespace PaRuX.Views
                     voice,
                     ticket.Token);
 
+                ticket.Token.ThrowIfCancellationRequested();
+                if (!OwnsSpeechVisit()) return;
                 _ttsStatus.Text = SpeechTimingPresenter.FormatTtfa(result.TtfaMilliseconds);
-                _status.Text = result.ArtifactRegistered
+                outcome = result.ArtifactRegistered
                     ? T("Speech synthesis completed and registered in Artifact Workspace.", "Sintesi vocale completata e registrata nell'area di lavoro degli artefatti.")
                     : T("Speech synthesis completed and saved locally, but Artifact Workspace registration failed.", "Sintesi vocale completata e salvata in locale, ma la registrazione nell'area di lavoro degli artefatti non è riuscita.");
                 _lastOutput.Text = T("Generated: ", "Generato: ") + (string.IsNullOrWhiteSpace(result.FileName) ? "speech.wav" : result.FileName)
                     + " · " + result.DurationSeconds.ToString("0.0") + "s";
-                FinishOperation(ticket);
             }
             catch (OperationCanceledException)
             {
-                string cancelledMessage = SpeechTimingPresenter.FormatCancelled();
-                _ttsStatus.Text = cancelledMessage;
-                FinishOperation(ticket, cancelledMessage);
+                outcome = SpeechTimingPresenter.FormatCancelled();
+                if (OwnsSpeechVisit()) _ttsStatus.Text = outcome;
             }
             catch (Exception ex)
             {
-                string failedMessage = SpeechTimingPresenter.FormatFailed(ex.Message);
-                _ttsStatus.Text = failedMessage;
-                FinishOperation(ticket, failedMessage);
+                outcome = ticket.Token.IsCancellationRequested ? SpeechTimingPresenter.FormatCancelled()
+                    : SpeechTimingPresenter.FormatFailed(ex.Message);
+                if (OwnsSpeechVisit()) _ttsStatus.Text = outcome;
             }
+            finally { FinishOperation(ticket, OwnsSpeechVisit() ? outcome : null); }
         }
 
         private bool IsCurrentTranscriptionVisit(long visit) =>
