@@ -42,6 +42,19 @@ The physical Android phone and public signing identity are **not blockers for th
 
 A public `-Release` build requires `PARUX_RELEASE_PRIVATE_KEY` / `PARUX_RELEASE_KEY_PASSWORD`; the matching public trust anchor is embedded in PaRuX. The detached update signature remains mandatory even when the explicit `-AllowUnsignedRelease` option permits an MSI without Authenticode. Private signing material must never be committed.
 
+For an offline, path-free receipt of the exact signed update envelope and
+MSI reviewed, run the verifier with its optional JSON output:
+
+```powershell
+dotnet run --project tools/PaRuX.ReleaseVerifier -- --msi <candidate-msi> --envelope <signed-envelope> --version <release-version> --source-commit <40-hex-commit> --format json
+```
+
+A successful receipt includes both SHA-256 values, the MSI byte count and
+the matched release/source. A rejected check exits nonzero. The receipt
+does not attest MSI Authenticode, installation, native acceptance, or
+publication, and it contains no local input paths.
+
+
 ## Mandatory local software gate
 
 On the target Windows workstation run the full gate without diagnostic skips:

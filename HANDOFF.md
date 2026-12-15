@@ -1,3 +1,8 @@
+## 2026-12-15 - Emit a path-free machine-readable release verification receipt
+
+- This commit adds opt-in JSON output for the existing local release verifier with envelope digest, proven MSI information and explicit failure stages. Local paths are not emitted in the receipt. The default text output and existing trust verification remain unchanged.
+- Linux: 7/7 exact verifier/CLI negative checks and 3/3 linked inert output-contract cases. No production key, real release signature, Authenticode or native MSI installation was used.
+
 ## 2026-12-15 - Open the exact saved file outline from a repository symbol result
 
 - This commit adds a contextual saved-outline action for the exact displayed repository symbol result. It refuses a retired query, repository or view. The existing read-only saved declaration outline opens without opening project source or running a new index.
