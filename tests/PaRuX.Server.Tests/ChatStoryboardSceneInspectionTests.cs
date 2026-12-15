@@ -139,6 +139,100 @@ public sealed class ChatStoryboardSceneInspectionTests
         Assert.Equal(saved, System.Text.Json.JsonSerializer.Serialize(reopened));
     }
 
+    [Theory]
+    [InlineData("Compare storyboard scenes 3 and 1.", "compare-scenes", 3, 1)]
+    [InlineData("Confronta le scene 1 e 2 dello storyboard", "compare-scenes", 1, 2)]
+    [InlineData("/character story compare-scenes 2 3", "compare-scenes", 2, 3)]
+    [InlineData("Compare storyboard scenes 1 and 1", "invalid", 0, 0)]
+    [InlineData("Compare storyboard scenes +1 and 2", "invalid", 0, 0)]
+    [InlineData("Compare storyboard scenes 1 and 2 with a new image", "invalid", 0, 0)]
+    public void Scene_pair_commands_remain_local_with_or_without_a_pin(string text, string op, int first, int second)
+    {
+        foreach (bool hasPin in new[] { false, true })
+        {
+            var (action, local) = ChatCharacterReferencePolicy.Parse(text, RouteKind.ChatNormal, hasPin);
+            Assert.Equal(ChatCharacterReferencePolicy.Story, action);
+            Assert.True(ChatCharacterReferencePolicy.IsStoryboardScenePairCommand(local));
+            var parsed = ChatCharacterReferencePolicy.ParseStoryCommand(local);
+            Assert.Equal((op, first, second), (parsed.Operation, parsed.Number, parsed.Destination));
+        }
+    }
+
+    [Theory]
+    [InlineData("Compare storyboard scenes as a storytelling exercise")]
+    [InlineData("Compare storyboard scenes 1 and 2?")]
+    [InlineData("Confronta le scene 1 e 2 del film")]
+    public void Ordinary_prose_and_questions_are_not_scene_pair_commands(string text) =>
+        Assert.Null(ChatCharacterReferencePolicy.Parse(text, RouteKind.ChatNormal, true).Action);
+
+    [Theory]
+    [InlineData("current", true)]
+    [InlineData("same text", true)]
+    [InlineData("changed durable prompt", false)]
+    [InlineData("changed live ordering", false)]
+    [InlineData("private", false)]
+    [InlineData("other chat", false)]
+    [InlineData("out of range", false)]
+    public void Pair_projection_compares_only_differences_in_two_exact_saved_scopes(string scenario, bool allowed)
+    {
+        var owner = new Conversation();
+        void Add(string action, string content) =>
+            owner.Messages.Add(new ChatMessage { Role = "user", Content = content, MessageId = Guid.NewGuid().ToString("N"),
+                CharacterReferenceOwnerId = owner.Id, CharacterReferenceAction = action,
+                CharacterReferenceDigest = action == ChatCharacterReferencePolicy.Pin ? new string('a', 64) : null });
+        Add(ChatCharacterReferencePolicy.Pin, "Pin");
+        Add(ChatCharacterReferencePolicy.StoryStart, "Local storyboard");
+        Add(ChatCharacterReferencePolicy.StoryScene, "First | Dawn | Walk");
+        Add(ChatCharacterReferencePolicy.StoryScene, scenario == "same text" ? "First | Dawn | Walk" : "Second | Dawn | Run");
+        string saved = System.Text.Json.JsonSerializer.Serialize(owner);
+        var durable = System.Text.Json.JsonSerializer.Deserialize<Conversation>(saved)!;
+        var board = ChatCharacterReferencePolicy.ReadStoryboard(owner)!;
+        if (scenario == "changed durable prompt") durable.Messages[^1].Content = "Second | Noon | Run";
+        if (scenario == "changed live ordering") (owner.Messages[^1], owner.Messages[^2]) = (owner.Messages[^2], owner.Messages[^1]);
+        if (scenario == "private") durable.IsIncognito = true;
+        if (scenario == "other chat") durable.Id = Guid.NewGuid().ToString("N");
+        string liveBefore = System.Text.Json.JsonSerializer.Serialize(owner);
+        string durableBefore = System.Text.Json.JsonSerializer.Serialize(durable);
+        var comparison = ChatCharacterReferencePolicy.CompareSavedScenePair(owner, durable, board, 2,
+            scenario == "out of range" ? 3 : 1);
+        Assert.Equal(allowed, comparison is not null);
+        if (scenario == "current")
+        {
+            Assert.NotNull(comparison);
+            Assert.Equal((2, 1, "Second", "First"), (comparison.First, comparison.Second, comparison.FirstTitle, comparison.SecondTitle));
+            Assert.Equal(new[]
+            {
+                new ChatCharacterReferencePolicy.StoryPromptDifference(ChatCharacterReferencePolicy.StoryPromptField.Title, "Second", "First"),
+                new ChatCharacterReferencePolicy.StoryPromptDifference(ChatCharacterReferencePolicy.StoryPromptField.Motion, "Run", "Walk")
+            }, comparison.Changes);
+        }
+        if (scenario == "same text") Assert.Empty(comparison!.Changes);
+        Assert.Equal(liveBefore, System.Text.Json.JsonSerializer.Serialize(owner));
+        Assert.Equal(durableBefore, System.Text.Json.JsonSerializer.Serialize(durable));
+    }
+
+    [Fact]
+    public void Scene_pair_projection_reads_exact_history_twice_and_never_opens_media_or_enters_a_turn()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string source = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Services", "ChatSession.cs"));
+        int incompatible = source.IndexOf("IsStoryboardScenePairCommand(character.Prompt)", StringComparison.Ordinal);
+        int gate = source.IndexOf("Conversation.IsIncognito || hasAttachments || !string.IsNullOrEmpty(oneShotSkillId)", incompatible, StringComparison.Ordinal);
+        int start = source.IndexOf("private void ReviewSavedStoryboardScenePair", StringComparison.Ordinal);
+        int end = source.IndexOf("private void RecordStoryNotice", start, StringComparison.Ordinal);
+        Assert.True(incompatible >= 0 && gate > incompatible && start > gate && end > start);
+        string body = source[start..end];
+        Assert.Equal(2, body.Split("CaptureNamedStoryboardCheckpoint(owner.Id, readOnly: true)", StringSplitOptions.None).Length - 1);
+        Assert.Contains("?.Identity != checkpoint.Identity", body);
+        Assert.Contains("visit == ConversationRevision", body);
+        Assert.Contains("persist: false", body);
+        Assert.DoesNotContain("Persist(", body);
+        Assert.DoesNotContain("RunTurnAsync", body);
+        Assert.DoesNotContain("File.", body);
+    }
+
     [Fact]
     public void Questions_are_not_treated_as_inspection_commands()
     {

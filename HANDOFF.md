@@ -1,3 +1,8 @@
+## 2026-12-15 - Compare the exact saved storyboard scenes in normal Chat
+
+- This commit lets ordinary Chat compare exact saved titles, still descriptions and motion for two numbered scenes, in request order. The current visit and saved board are rechecked. The command does not edit scenes, open files, render, infer or add a permanent UI control. Private or attachment requests are refused.
+- Linux: 70/70 direct linked xUnit cases including 17 new and 53 exact-parent regressions. WinUI and an actual saved conversation in the app remain NOT RUN.
+
 ## 2026-12-15 - Publish multi-clip assembly only with complete MP4 framing
 
 - This commit requires bounded top-level MP4 framing in the private multi-clip assembly before final publication. Empty, truncated, wrong-container and changing-size files cannot become completed output. Single-clip paths and existing failure cleanup are unchanged. This is container framing, not frame, track or audio validation.

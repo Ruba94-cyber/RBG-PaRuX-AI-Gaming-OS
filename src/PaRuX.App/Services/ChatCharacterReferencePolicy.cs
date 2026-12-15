@@ -132,6 +132,7 @@ internal static class ChatCharacterReferencePolicy
         if (IsStoryboardPromptComparisonFollowUp(trimmed)) return (Story, ComparePromptEdit);
         if (TryNamedStoryboardSceneEditFollowUp(trimmed) is { } namedEdit) return (Story, namedEdit);
         if (TryNamedStoryboardSceneFollowUp(trimmed) is { } namedInspection) return (Story, namedInspection);
+        if (TryStoryboardScenePairFollowUp(trimmed) is { } pairInspection) return (Story, pairInspection);
         if (TryStoryboardSceneRangeFollowUp(trimmed) is { } inspection) return (Story, inspection);
         if (IsStoryboardChecklistFollowUp(trimmed)) return (Story, "checklist");
         if (IsStoryboardProgressFollowUp(trimmed)) return (Story, ShowStoryboardProgress);
@@ -747,6 +748,34 @@ internal static class ChatCharacterReferencePolicy
             ? FormattableString.Invariant($"show-scenes {first} {last}") : "show-scenes";
     }
 
+    internal const string CompareStoryboardScenes = "compare-scenes";
+
+    internal static bool IsStoryboardScenePairCommand(string command) =>
+        command.StartsWith(CompareStoryboardScenes, StringComparison.OrdinalIgnoreCase)
+        && (command.Length == CompareStoryboardScenes.Length || char.IsWhiteSpace(command[CompareStoryboardScenes.Length]));
+
+    private static string? TryStoryboardScenePairFollowUp(string text)
+    {
+        const string english = "compare storyboard scenes";
+        const string italian = "confronta le scene";
+        int prefix = PrefixLength(text, english, italian);
+        if (prefix == 0 || (text.Length > prefix && !char.IsWhiteSpace(text[prefix]) && text[prefix] != '.')
+            || text.EndsWith('?')) return null;
+        ReadOnlySpan<char> tail = text.AsSpan(prefix).TrimStart(' ');
+        if (!tail.IsEmpty && tail[0] != '.' && tail[0] is not ('+' or '-')
+            && !char.IsDigit(tail[0]) && !char.IsControl(tail[0])) return null;
+        bool isItalian = prefix == italian.Length;
+        const string suffix = " dello storyboard";
+        if (!IsBoundedLine(text, 96)) return CompareStoryboardScenes;
+        if (text.EndsWith('.')) text = text[..^1].TrimEnd();
+        if (isItalian && !text.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)) return null;
+        string argument = (isItalian ? text[prefix..^suffix.Length] : text[prefix..]).Trim();
+        string[] fields = argument.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        return fields.Length == 3 && fields[1].Equals(isItalian ? "e" : "and", StringComparison.OrdinalIgnoreCase)
+            && TrySceneNumber(fields[0], out int first) && TrySceneNumber(fields[2], out int second) && first != second
+            ? FormattableString.Invariant($"{CompareStoryboardScenes} {first} {second}") : CompareStoryboardScenes;
+    }
+
     internal const string ShowStoryboardProgress = "progress";
 
     internal static bool IsStoryboardProgressCommand(string command) =>
@@ -1245,6 +1274,13 @@ internal static class ChatCharacterReferencePolicy
         if (fields.Length == 0) return new("show", string.Empty);
         string command = fields[0].ToLowerInvariant();
         string value = fields.Length == 2 ? fields[1].Trim() : string.Empty;
+        if (command == CompareStoryboardScenes)
+        {
+            string[] ordinals = value.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            return !input.Any(char.IsControl) && ordinals.Length == 2
+                && TrySceneNumber(ordinals[0], out int first) && TrySceneNumber(ordinals[1], out int second) && first != second
+                ? new(command, string.Empty, first, second) : new("invalid", string.Empty);
+        }
         if (command == ShowStoryboardProgress)
             return value.Length == 0 && !input.Any(char.IsControl) ? new(command, string.Empty) : new("invalid", string.Empty);
         if ((command is "show" or "close" or "reopen" or "checklist" or "check" or "assemble" or "assemble-narrated" or "runtime"
@@ -1966,6 +2002,29 @@ internal static class ChatCharacterReferencePolicy
     internal enum StoryPromptField { Title, Still, Motion }
     internal sealed record StoryPromptDifference(StoryPromptField Field, string Before, string After);
     internal sealed record StoryPromptComparison(int Number, string Title, IReadOnlyList<StoryPromptDifference> Changes);
+
+    internal sealed record StoryScenePairComparison(int First, int Second, string FirstTitle, string SecondTitle,
+        IReadOnlyList<StoryPromptDifference> Changes);
+
+    internal static StoryScenePairComparison? CompareSavedScenePair(Conversation owner, Conversation persisted,
+        Storyboard board, int first, int second)
+    {
+        if (owner.IsIncognito || persisted.IsIncognito || owner.Id != persisted.Id || first == second
+            || !ComicStoryboardBridge.MatchesBoard(board, ReadStoryboard(owner))
+            || !ComicStoryboardBridge.MatchesBoard(board, ReadStoryboard(persisted))
+            || NumberedScene(board, first) is not { } a || NumberedScene(board, second) is not { } b) return null;
+        var changes = new List<StoryPromptDifference>(3);
+        AddDifference(StoryPromptField.Title, a.Title, b.Title);
+        AddDifference(StoryPromptField.Still, a.Still, b.Still);
+        AddDifference(StoryPromptField.Motion, a.Motion, b.Motion);
+        return new(first, second, a.Title, b.Title, changes);
+
+        void AddDifference(StoryPromptField field, string left, string right)
+        {
+            if (!string.Equals(left, right, StringComparison.Ordinal)) changes.Add(new(field, left, right));
+        }
+    }
+
 
     // Reuse only the supported undoable projection. Older track and prompt events
     // are not independently replayed and are not an authority for a new comparison.
