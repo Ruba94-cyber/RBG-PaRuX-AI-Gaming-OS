@@ -114,6 +114,7 @@ namespace PaRuX.Views
             {
                 ++_editVisit;
                 FinishInpaintStroke();
+                RetireInpaintComparison();
             }
             if (_selectedMode == "Speech" && selected != "Speech") ++_sttVisit;
             foreach (KeyValuePair<string, UIElement> pair in _modePanels)

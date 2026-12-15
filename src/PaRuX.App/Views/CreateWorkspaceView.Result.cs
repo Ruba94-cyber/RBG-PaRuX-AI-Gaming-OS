@@ -546,6 +546,7 @@ namespace PaRuX.Views
             ++_sttVisit;
             ++_editVisit;
             FinishInpaintStroke();
+            RetireInpaintComparison();
             bool hadAudio = _resultAudio.Visibility == Visibility.Visible;
             ReleaseInlineAudioPreview();
             ReleaseInlineVideoPreview();

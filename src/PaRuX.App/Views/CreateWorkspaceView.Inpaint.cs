@@ -36,6 +36,14 @@ namespace PaRuX.Views
         private readonly TextBlock _inpaintCoverage = new TextBlock { TextWrapping = TextWrapping.Wrap, Opacity = 0.8 };
         private readonly StackPanel _inpaintResultStrip = new StackPanel { Spacing = 4, Visibility = Visibility.Collapsed };
         private readonly Image _inpaintResultImage = new Image { MaxWidth = InpaintDisplayMax, MaxHeight = InpaintDisplayMax, Stretch = Microsoft.UI.Xaml.Media.Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Left };
+        private readonly Button _inpaintCompare = new()
+        {
+            Content = T("Show original", "Mostra originale"), Visibility = Visibility.Collapsed
+        };
+        private sealed record InpaintComparison(InpaintSourceSnapshot Snapshot, long Visit,
+            BitmapImage Original, BitmapImage Result, string ResultCaption);
+        private InpaintComparison? _inpaintComparison;
+        private long _inpaintResultRequest;
         private readonly TextBlock _inpaintResultCaption = new TextBlock { FontSize = 12, Opacity = 0.75, TextWrapping = TextWrapping.Wrap };
         private InpaintMaskModel? _inpaintMask;
         private WriteableBitmap? _inpaintOverlay;
@@ -105,9 +113,12 @@ namespace PaRuX.Views
             _inpaintPanel.Children.Add(Labeled("Edge blend (pixels)", _inpaintGrow, ControlHelpIds.MediaMaskBlend));
             _inpaintPanel.Children.Add(_inpaintCoverage);
 
-            _inpaintResultStrip.Children.Add(new TextBlock { Text = T("Result", "Risultato"), FontSize = 12, Opacity = 0.68 });
+            _inpaintResultStrip.Children.Add(new TextBlock { Text = T("Inpaint preview", "Anteprima ritocco"), FontSize = 12, Opacity = 0.68 });
             _inpaintResultStrip.Children.Add(_inpaintResultImage);
             _inpaintResultStrip.Children.Add(_inpaintResultCaption);
+            AutomationProperties.SetAutomationId(_inpaintCompare, "Create_Inpaint_Compare_Button");
+            _inpaintCompare.Click += (_, _) => ToggleInpaintComparison();
+            _inpaintResultStrip.Children.Add(_inpaintCompare);
 
             editPanel.Children.Add(_inpaintPanel);
             editPanel.Children.Add(_inpaintResultStrip);
@@ -119,7 +130,11 @@ namespace PaRuX.Views
         private void ApplyInpaintModeVisibility()
         {
             _inpaintPanel.Visibility = InpaintMode ? Visibility.Visible : Visibility.Collapsed;
-            if (!InpaintMode) FinishInpaintStroke();
+            if (!InpaintMode)
+            {
+                FinishInpaintStroke();
+                RetireInpaintComparison();
+            }
             RefreshInpaintCoverage();
         }
 
@@ -169,6 +184,7 @@ namespace PaRuX.Views
             _inpaintCanvas.Visibility = Visibility.Collapsed;
             _inpaintSourceImage.Source = null;
             _inpaintOverlayImage.Source = null;
+            RetireInpaintComparison();
             _inpaintResultImage.Source = null;
             _inpaintResultStrip.Visibility = Visibility.Collapsed;
             RefreshInpaintCoverage();
@@ -330,24 +346,88 @@ namespace PaRuX.Views
             ApplyLoraStack(request);
         }
 
+        private void ToggleInpaintComparison()
+        {
+            if (_operations.IsBusy || _inpaintComparison is not { } review
+                || _inpaintCompare.Visibility != Visibility.Visible || _inpaintResultStrip.Visibility != Visibility.Visible
+                || !OwnsInpaintSnapshot(review.Snapshot, review.Visit)
+                || !ReferenceEquals(_inpaintSourceImage.Source, review.Original)) return;
+
+            bool showingResult = ReferenceEquals(_inpaintResultImage.Source, review.Result);
+            if (!showingResult && !ReferenceEquals(_inpaintResultImage.Source, review.Original)) return;
+            var displayed = showingResult ? review.Original : review.Result;
+            _inpaintResultImage.Source = displayed;
+            if (!ReferenceEquals(_inpaintComparison, review) || !OwnsInpaintSnapshot(review.Snapshot, review.Visit)
+                || !ReferenceEquals(_inpaintResultImage.Source, displayed)) return;
+            _inpaintCompare.Content = showingResult ? T("Show result", "Mostra risultato") : T("Show original", "Mostra originale");
+            AutomationProperties.SetName(_inpaintResultImage, showingResult
+                ? T("Original image before inpainting", "Immagine originale prima del ritocco")
+                : T("Inpainted result", "Risultato dell'inpainting"));
+            _inpaintResultCaption.Text = showingResult
+                ? T("Original image before inpainting. The mask and output are unchanged.",
+                    "Immagine originale prima del ritocco. La maschera e il risultato sono invariati.")
+                : review.ResultCaption;
+        }
+
+        private void RetireInpaintComparison()
+        {
+            long retired = ++_inpaintResultRequest;
+            var review = _inpaintComparison;
+            _inpaintComparison = null;
+            _inpaintCompare.Visibility = Visibility.Collapsed;
+            if (retired != _inpaintResultRequest) return;
+            _inpaintCompare.Content = T("Show original", "Mostra originale");
+            if (retired != _inpaintResultRequest) return;
+            if (review is not null && ReferenceEquals(_inpaintResultImage.Source, review.Original))
+            {
+                _inpaintResultImage.Source = review.Result;
+                if (retired != _inpaintResultRequest || !ReferenceEquals(_inpaintResultImage.Source, review.Result)) return;
+                _inpaintResultCaption.Text = review.ResultCaption;
+                AutomationProperties.SetName(_inpaintResultImage, T("Inpainted result", "Risultato dell'inpainting"));
+            }
+        }
+
         /// <summary>Shows the finished image in the result strip under the canvas.</summary>
         private async Task ShowInpaintResultAsync(string path, Func<bool> stillCurrent)
         {
             if (!stillCurrent()) return;
+            long request = unchecked(_inpaintResultRequest + 1);
+            RetireInpaintComparison();
+            bool Current() => request == _inpaintResultRequest && stillCurrent();
+            if (!Current()) return;
+            long visit = _editVisit;
+            var snapshot = _inpaintReviewedSource;
+            var original = _inpaintSourceImage.Source as BitmapImage;
+            _inpaintResultImage.Source = null;
+            if (!Current()) return;
+            _inpaintResultStrip.Visibility = Visibility.Collapsed;
             try
             {
+                if (!Current()) return;
                 Windows.Storage.StorageFile file = await Windows.Storage.StorageFile.GetFileFromPathAsync(path);
+                if (!Current()) return;
                 using IRandomAccessStream stream = await file.OpenAsync(Windows.Storage.FileAccessMode.Read);
+                if (!Current()) return;
                 var bitmap = new BitmapImage();
                 await bitmap.SetSourceAsync(stream);
-                if (!stillCurrent()) return;
+                if (!Current()) return;
+
+                string caption = CreateInpaintPresenter.ResultCaption(path);
                 _inpaintResultImage.Source = bitmap;
-                _inpaintResultCaption.Text = CreateInpaintPresenter.ResultCaption(path);
+                if (!Current()) return;
+                _inpaintResultCaption.Text = caption;
                 _inpaintResultStrip.Visibility = Visibility.Visible;
+                if (Current() && snapshot is not null && original is not null && OwnsInpaintSnapshot(snapshot, visit)
+                    && ReferenceEquals(_inpaintSourceImage.Source, original) && ReferenceEquals(_inpaintResultImage.Source, bitmap)
+                    && bitmap.PixelWidth == snapshot.Width && bitmap.PixelHeight == snapshot.Height)
+                {
+                    _inpaintComparison = new(snapshot, visit, original, bitmap, caption);
+                    _inpaintCompare.Visibility = Visibility.Visible;
+                }
             }
             catch (Exception ex)
             {
-                if (!stillCurrent()) return;
+                if (!Current()) return;
                 _inpaintResultCaption.Text = T("The result was saved but could not be previewed: ", "Il risultato è stato salvato ma non è stato possibile mostrarne l'anteprima: ") + ex.Message;
                 _inpaintResultStrip.Visibility = Visibility.Visible;
             }
