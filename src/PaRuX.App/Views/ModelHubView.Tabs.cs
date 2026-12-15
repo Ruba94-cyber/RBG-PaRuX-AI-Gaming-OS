@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
+using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
@@ -21,9 +23,13 @@ namespace PaRuX.Views
         private ModelHubTab _activeTab = ModelHubTab.Start;
 
         private readonly StackPanel _engines = new StackPanel { Spacing = 10 };
+        private readonly TextBlock _mediaIdleStatus = new() { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
         private readonly Dictionary<string, MediaEngineHubCard> _engineCards = new(StringComparer.Ordinal);
         private DispatcherTimer? _enginePoll;
         private EngineStatusRead? _engineRead;
+        private EngineStatusRead? _mediaIdleRead;
+        private long? _lastMediaIdleReadStarted;
+        private static readonly TimeSpan MediaIdleReadInterval = TimeSpan.FromSeconds(6);
 
         private readonly TextBox _hfRepo = new TextBox { PlaceholderText = StartItalian ? "proprietario/nome (repository Hugging Face)" : "owner/name (Hugging Face repository)", MinWidth = 260 };
         private readonly TextBox _hfFile = new TextBox { PlaceholderText = StartItalian ? "percorso/nel/repo/modello.safetensors" : "path/inside/repo/model.safetensors", MinWidth = 320 };
@@ -49,6 +55,8 @@ namespace PaRuX.Views
 
             var mediaPanel = new StackPanel { Spacing = 18 };
             mediaPanel.Children.Add(Section(StartItalian ? "MOTORI · COMFYUI (IMMAGINE / VIDEO / MODIFICA), VOCE, IMMAGINE-A-3D, MUSICA" : "ENGINES · COMFYUI (IMAGE / VIDEO / EDIT), SPEECH, IMAGE-TO-3D, MUSIC", _engines));
+            AutomationProperties.SetAutomationId(_mediaIdleStatus, "ModelHub_Media_IdleCleanup");
+            mediaPanel.Children.Add(_mediaIdleStatus);
             mediaPanel.Children.Add(_mediaSection!);
             mediaPanel.Children.Add(BuildHuggingFaceSection());
             var downloadsPanel = new StackPanel { Spacing = 18 };
@@ -147,7 +155,7 @@ namespace PaRuX.Views
         }
 
         private bool CanPollEngines() =>
-            _activeTab == ModelHubTab.Media && IsLoaded && Visibility == Visibility.Visible;
+            _activeTab == ModelHubTab.Media && IsLoaded && Visibility == Visibility.Visible && !CorporateMode.IsActive;
 
         private void StartEnginePolling()
         {
@@ -158,16 +166,22 @@ namespace PaRuX.Views
             UpdateEnginePollInterval();
             _enginePoll.Start();
             _ = RefreshEnginesAsync();
+            _ = RefreshMediaIdleStatusAsync();
         }
 
         private void StopEnginePolling()
         {
             _enginePoll?.Stop();
+            _mediaIdleStatus.Text = string.Empty;
+            _mediaIdleStatus.Visibility = Visibility.Collapsed;
             EngineStatusRead? prior = _engineRead;
+            EngineStatusRead? priorIdle = _mediaIdleRead;
             _engineRead = null;
+            _mediaIdleRead = null;
             // Release ownership first: a new visit need not wait for transport
             // cancellation or for its retired read to complete.
             prior?.Cancel();
+            priorIdle?.Cancel();
         }
 
         private void UpdateEnginePollInterval()
@@ -179,6 +193,7 @@ namespace PaRuX.Views
         private async void EnginePollTick(object? sender, object e)
         {
             if (!CanPollEngines()) { StopEnginePolling(); return; }
+            _ = RefreshMediaIdleStatusAsync();
             await RefreshEnginesAsync();
         }
 
@@ -243,6 +258,38 @@ namespace PaRuX.Views
             finally
             {
                 if (ReferenceEquals(_engineRead, read)) _engineRead = null;
+                read.Finish();
+            }
+        }
+
+        private async Task RefreshMediaIdleStatusAsync()
+        {
+            // Reuse the Media tab's existing timer, but keep this bounded
+            // observation independent of card reads and their busy cadence.
+            if (!CanPollEngines() || _mediaIdleRead is not null
+                || (_lastMediaIdleReadStarted is long started && Stopwatch.GetElapsedTime(started) < MediaIdleReadInterval))
+                return;
+            _lastMediaIdleReadStarted = Stopwatch.GetTimestamp();
+            var read = new EngineStatusRead();
+            _mediaIdleRead = read;
+            CancellationToken token = read.Token;
+            bool OwnsRead() => ReferenceEquals(_mediaIdleRead, read) && !token.IsCancellationRequested && CanPollEngines();
+            try
+            {
+                MediaIdleReleaseObservation? idle = null;
+                try { idle = await MediaIdleReleaseClient.ReadAsync(token); }
+                catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
+                catch (Exception ex) when (ex is HttpRequestException or System.IO.IOException
+                    or OperationCanceledException or System.Text.Json.JsonException or LocalAiException
+                    or InvalidOperationException) { }
+                if (!OwnsRead()) return;
+                string status = MediaIdleReleaseStatusText.Present(idle, StartItalian);
+                if (_mediaIdleStatus.Text != status) _mediaIdleStatus.Text = status;
+                _mediaIdleStatus.Visibility = Visibility.Visible;
+            }
+            finally
+            {
+                if (ReferenceEquals(_mediaIdleRead, read)) _mediaIdleRead = null;
                 read.Finish();
             }
         }

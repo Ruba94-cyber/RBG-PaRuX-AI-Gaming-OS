@@ -1,3 +1,8 @@
+## 2026-12-15 - Show passive 4B cleanup observations in Model Hub
+
+- Media shows the last observed ComfyUI acknowledgement and confirmed 4B process exit separately. Interrupted or contradictory observations cannot imply success. The existing active Media refresh drives one independent, bounded, read-only owner request at most every six seconds; it does not start Core or change timers, runtime behavior or cleanup authority. The card does not claim to measure VRAM.
+- Linux: 12/12 presenter and source-wiring checks (11/12 against the previous view), 7/7 exact transport checks with an inert handler, and 7/7 exact visit and read checks with inert controls. Native WinUI, actual GPU residency and VRAM recovery remain NOT RUN.
+
 ## 2026-12-15 - Prevent native clipboard writes from the Incognito composer
 
 - The Windows TextBox uses its pre-copy and pre-cut events to block the default clipboard operation for the exact private composer, including during a visit transition. The guard stays in place through draft replacement and the editor's undo/redo cleanup. No global clipboard write, ordinary paste/typing change, or change to explicit no-history/no-roaming message Copy was added. This does not cover operating-system clipboard policy or other text selection surfaces.
