@@ -33,7 +33,8 @@ namespace PaRuX.Views
         private bool _plConsoleTestBusy;
         private PlayniteStatusDto? _plState;
         private PlayniteInstallPlanDto? _plPlan;
-        private bool _plLoading, _plApplying;
+        private bool _plApplying;
+        private object? _plRefreshTicket;
         private int _plSaveRevision;
         private PlayniteReviewedPreferences? _plReviewedPreferences;
 
@@ -41,6 +42,7 @@ namespace PaRuX.Views
         {
             var consoleTestOutput = new TextBlock { TextWrapping = TextWrapping.Wrap, Opacity = 0.85 };
             _plConsoleTestStatus = consoleTestOutput;
+            _plRefreshTicket = null;
             _plReviewedPreferences = null;
             StackPanel section = OwnerSection("Gaming & AI Sharing", T("PLAYNITE CONSOLE MODE", "PLAYNITE MODALITÀ CONSOLE"),
                 T("Playnite is optional and stays yours: PaRuX finds it, can open it as Desktop or Fullscreen (Console) on the TV you chose, and while a Playnite game runs it stops PaRuX's own AI and frees the graphics card, then gives AI back when the game ends. PaRuX never changes your Playnite library; it only installs or selects the optional Aniki ReMake theme after your explicit confirmation and can restore the previous choice. It never closes programs it did not start.",
@@ -157,6 +159,7 @@ namespace PaRuX.Views
             {
                 if (!ReferenceEquals(reviewedRows, _plRows)) return;
                 _plSaveRevision++;
+                _plRefreshTicket = null;
                 _plReviewedPreferences = null;
                 _plConsoleTestVisit++;
                 if (_plConsoleTestStatus is { } testStatus) testStatus.Text = string.Empty;
@@ -191,12 +194,15 @@ namespace PaRuX.Views
 
         private async Task RefreshPlayniteAsync()
         {
-            if (_plLoading || _plRows is not { } rows) return;
-            _plLoading = true;
+            if (_plRefreshTicket is not null || _plRows is not { } rows || App.IsShuttingDown) return;
+            object ticket = new();
+            _plRefreshTicket = ticket;
+            bool OwnsRefresh() => ReferenceEquals(ticket, _plRefreshTicket) && ReferenceEquals(rows, _plRows)
+                && !App.IsShuttingDown;
             try
             {
                 var status = await PlayniteClient.Current.GetStatusAsync();
-                if (!ReferenceEquals(rows, _plRows)) return;
+                if (!OwnsRefresh()) return;
                 if (!status.Succeeded || status.Value is null)
                 {
                     SetPlayniteStatus(T("PaRuX could not read the Playnite state: ", "PaRuX non ha potuto leggere lo stato di Playnite: ") + status.Error);
@@ -207,6 +213,7 @@ namespace PaRuX.Views
                 // Streaming and sign-in apps already have their own services; their state is read, never faked.
                 string streaming = T("not available", "non disponibile");
                 var s = await PlayniteClient.Current.GetStreamingStatusAsync();
+                if (!OwnsRefresh()) return;
                 if (s.Succeeded && s.Value.ValueKind == JsonValueKind.Object &&
                     (s.Value.TryGetProperty("state", out JsonElement st) || s.Value.TryGetProperty("State", out st)))
                     streaming = st.GetString() ?? streaming;
@@ -214,16 +221,24 @@ namespace PaRuX.Views
                 try
                 {
                     SignInAppListStatus apps = await SignInAppListClient.Current.GetAsync(System.Threading.CancellationToken.None);
+                    if (!OwnsRefresh()) return;
                     AddPlayniteRow("SignInApps", T("After-sign-in apps (skipped in Console when set)", "App dopo l'accesso (saltate in Console se impostato)"),
                         apps.Enabled ? T("on, ", "attivo, ") + apps.Apps.Count + T(" apps", " app") : T("off", "spento"));
                 }
-                catch (Exception) { AddPlayniteRow("SignInApps", T("After-sign-in apps", "App dopo l'accesso"), T("not available", "non disponibile")); }
+                catch (Exception)
+                {
+                    if (!OwnsRefresh()) return;
+                    AddPlayniteRow("SignInApps", T("After-sign-in apps", "App dopo l'accesso"), T("not available", "non disponibile"));
+                }
                 var pad = SettingsStore.Current.Data.PadActions;
                 AddPlayniteRow("Pad", T("Controller buttons (any pad)", "Pulsanti del controller (qualsiasi pad)"),
                     (pad?.Enabled ?? true) ? T("on - set actions in Controller buttons", "attivo - imposta le azioni in Pulsanti del controller") : T("off", "spento"));
-                await AddConsoleReadinessRowsAsync(status.Value);
+                await AddConsoleReadinessRowsAsync(status.Value, OwnsRefresh);
             }
-            finally { _plLoading = false; }
+            finally
+            {
+                if (ReferenceEquals(ticket, _plRefreshTicket)) _plRefreshTicket = null;
+            }
         }
 
         private void RenderPlaynite(PlayniteStatusDto st)
@@ -402,11 +417,12 @@ namespace PaRuX.Views
         }
 
         // The state rows of the Console flow come from Core (Playnite, theme), the saved display and the existing pad services (any pad).
-        private async Task AddConsoleReadinessRowsAsync(PlayniteStatusDto status)
+        private async Task AddConsoleReadinessRowsAsync(PlayniteStatusDto status, Func<bool> ownsRefresh)
         {
             PlayniteThemeComponentDto? theme = null;
             try { theme = (await PlayniteClient.Current.GetThemeStatusAsync()).Value?.Component; }
             catch (Exception) { /* shown as "not checked yet" */ }
+            if (!ownsRefresh()) return;
             bool displayChosen = !string.IsNullOrWhiteSpace(SettingsStore.Current.Data.ConsoleTargetDisplayId);
             var padInventory = WindowsRawGamepadSource.ReadSetupInventory();
             string[] pads = padInventory.Devices.Select(d => string.IsNullOrWhiteSpace(d.Name)

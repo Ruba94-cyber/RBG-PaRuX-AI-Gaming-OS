@@ -1,3 +1,8 @@
+## 2026-12-15 - Fence Playnite Settings readiness to the open section
+
+- This commit isolates read-only Playnite readiness updates to the current Settings visit. Reopening no longer waits for an old visit and obsolete successes or errors cannot mutate the reopened view or trigger inventory. No settings write or launch behavior changes.
+- Linux: 9/9 extracted exact UI methods with inert ports, versus 2/9 on the prior code. Native WinUI, Playnite and real controller inventory remain NOT RUN.
+
 ## 2026-12-15 - Require requested matched warmups in competitive inference evidence
 
 - This commit keeps measured scores separate from recorded warmup slots and withholds a winner when the requested paired warmup evidence is incomplete or inconsistent. Zero configured warmups is explicitly not a cold-start attestation.
