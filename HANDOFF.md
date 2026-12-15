@@ -1,3 +1,8 @@
+## 2026-12-15 - Review saved managed model updates in Update Manager
+
+- The explicit Review saved model updates action shows bounded saved matches from the reviewed already-running local Core and its managed library. Exact single-file GGUF name and publisher path, unambiguous managed provenance, immutable revisions and SHA-256 are required. No online check, download, install, link, autoswitch or Core start is added. A stale card or replacement Core cannot contribute a result.
+- Linux: 18/18 directly compiled projection and source-wiring checks, including the actual web-serialized Core update record and incomplete installed pin refusals. The parent has no review control. Native WinUI, live Core/online data and installation remain NOT RUN.
+
 ## 2026-12-15 - Preserve launcher focus when streaming controls retire
 
 - The Playnite launcher observes exact Home focus before hiding Stop streaming or disabling an action such as Console, Desktop or Switch. It recognizes focused descendants, does not take focus from Close or another usable control, and changes no launch, streaming, controller mapping or hot-plug policy.

@@ -1,0 +1,100 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json;
+using PaRuX.Contracts;
+using PaRuX.Intelligence;
+
+namespace PaRuX.Services;
+
+internal sealed record SavedManagedModelOffer(string FileName, string Repository, string Revision, string Sha256);
+
+/// <summary>Read-only projection of saved update offers. Does not confer transport, install or activation authority.</summary>
+internal static class SavedManagedModelOffers
+{
+    internal const int MaximumVisible = 20;
+    private const int ModelKind = 3;
+    private const int AvailableState = 0;
+
+    internal static IReadOnlyList<SavedManagedModelOffer> Select(
+        IEnumerable<JsonElement> rows, IReadOnlyList<ManagedModelInfo> inventory)
+    {
+        var identified = new List<SavedManagedModelOffer>();
+        foreach (JsonElement row in rows)
+        {
+            if (!ReadFields(row, "asset state userManaged availableVersion sourceRevision sourceUri expectedSha256", out var fields)
+                || !ReadFields(fields.GetValueOrDefault("asset"), "kind assetId variantId", out var asset)
+                || !IsNumber(asset, "kind", ModelKind) || !IsNumber(fields, "state", AvailableState)
+                || fields.GetValueOrDefault("userManaged").ValueKind != JsonValueKind.False
+                || ReadString(asset, "assetId") is not { } repo || !SafeRepo(repo)
+                || ReadString(asset, "variantId") is not { } leaf || !SafePart(leaf)
+                || !leaf.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase)
+                || GgufFileNaming.TryParseSplitPart(leaf, out _)
+                || ReadString(fields, "sourceRevision") is not { } revision
+                || ModelRevisionIdentity.Normalize(revision) != revision
+                || ReadString(fields, "availableVersion") != revision
+                || ReadString(fields, "expectedSha256") is not { } digest || !IsCanonicalDigest(digest))
+                continue;
+
+            ManagedModelInfo[] found = inventory.Where(model =>
+                string.Equals(model.FileName, leaf, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+            if (found is not [var file] || file.FileName != leaf || file.RepoId != repo || file.SizeBytes <= 0
+                || file.SplitSet is not null || file.Provenance is not { } pin || pin.RepoId != repo
+                || pin.RepoFilePath is not { Length: > 0 and <= 400 } path
+                || pin.Revision is not { } installedRevision
+                || ModelRevisionIdentity.Normalize(installedRevision) != installedRevision
+                || pin.ComputedSha256 is not { } installedDigest || !IsCanonicalDigest(installedDigest)
+                || installedDigest == digest || installedRevision == revision)
+                continue;
+
+            string[] segments = path.Split('/');
+            if (segments[^1] != leaf || segments.Any(part => !SafePart(part))) continue;
+            string expectedUrl = "https://huggingface.co/" + repo + "/resolve/" + revision + "/"
+                + string.Join("/", segments.Select(Uri.EscapeDataString));
+            if (ReadString(fields, "sourceUri") != expectedUrl) continue;
+
+            identified.Add(new(leaf, repo, revision, digest));
+        }
+        // Never show a choice for a duplicate file identity, even when the displayed text agrees.
+        return identified.GroupBy(offer => offer.FileName, StringComparer.OrdinalIgnoreCase)
+            .Where(group => group.Count() == 1).Select(group => group.Single())
+            .Take(MaximumVisible + 1).ToArray();
+    }
+
+    private static bool IsCanonicalDigest(string hash) => hash.Length == 64
+        && hash.All(ch => ch is >= '0' and <= '9' or >= 'a' and <= 'f');
+
+    private static bool SafePart(string part) =>
+        part.Length is > 0 and <= 200 && part is not "." and not ".." && part == part.Trim()
+        && !part.EndsWith(".", StringComparison.Ordinal)
+        && !part.Any(ch => ch is '/' or '\\' or ':' || char.IsControl(ch) || char.IsSurrogate(ch)
+            || char.GetUnicodeCategory(ch) == System.Globalization.UnicodeCategory.Format);
+
+    private static bool SafeRepo(string repo)
+    {
+        string[] pair = repo.Split('/');
+        return pair is [var first, var second] && SafePart(first) && SafePart(second)
+            && pair.All(part => part.Length <= 100 && part.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is '.' or '-' or '_'));
+    }
+
+    private static bool ReadFields(JsonElement source, string names, out Dictionary<string, JsonElement> fields)
+    {
+        fields = new(StringComparer.OrdinalIgnoreCase);
+        if (source.ValueKind != JsonValueKind.Object) return false;
+        string[] known = names.Split(' ');
+        foreach (JsonProperty property in source.EnumerateObject())
+        {
+            string? expected = known.FirstOrDefault(name => string.Equals(name, property.Name, StringComparison.OrdinalIgnoreCase));
+            if (expected is not null && (property.Name != expected || !fields.TryAdd(expected, property.Value)))
+                return false;
+        }
+        return true;
+    }
+
+    private static string? ReadString(Dictionary<string, JsonElement> fields, string name) =>
+        fields.GetValueOrDefault(name) is { ValueKind: JsonValueKind.String } value ? value.GetString() : null;
+
+    private static bool IsNumber(Dictionary<string, JsonElement> fields, string name, int expected) =>
+        fields.GetValueOrDefault(name) is { ValueKind: JsonValueKind.Number } value
+        && value.TryGetInt32(out int actual) && actual == expected;
+}

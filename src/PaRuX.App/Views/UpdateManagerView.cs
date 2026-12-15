@@ -649,6 +649,7 @@ namespace PaRuX.Views
             List<ManagedModelInfo> models = await ModelDownloadClient.Current.ListManagedModelsAsync(CancellationToken.None);
             if (!_session.IsCurrent(revision)) return;
             _models.Children.Clear();
+            AddSavedModelOffers(revision);
             _models.Children.Add(new TextBlock
             {
                 Text = models.Count + T(" installed model file(s). Select a model below to inspect its quantization and source.", " file di modello installati. Seleziona un modello qui sotto per vedere quantizzazione e origine."),
@@ -679,6 +680,72 @@ namespace PaRuX.Views
                     Text = T("Showing the first 30 files. Open Model Hub to browse all installed models.", "Mostrati i primi 30 file. Apri il Model Hub per sfogliare tutti i modelli installati."),
                     TextWrapping = TextWrapping.Wrap, FontSize = 12, Opacity = 0.72
                 });
+        }
+
+        private void AddSavedModelOffers(object revision)
+        {
+            var review = new Button { Content = T("Review saved model updates", "Esamina aggiornamenti modelli salvati") };
+            var results = new StackPanel { Spacing = 6 };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(review, "UpdateManager_ReviewSavedModelOffers");
+            review.Click += async (_, _) => await RunButtonBusyAsync(review, T("Reading…", "Lettura…"), async () =>
+            {
+                if (!_session.IsCurrent(revision) || !review.IsLoaded) return;
+                results.Children.Clear();
+                string unavailable = T("The saved offers could not be read from this Core. Refresh Update Manager and try again.",
+                    "Impossibile leggere le proposte salvate da questo Core. Aggiorna Update Manager e riprova.");
+                using var lifetime = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+                RoutedEventHandler unloaded = (_, _) => lifetime.Cancel();
+                review.Unloaded += unloaded;
+                try
+                {
+                    if (PaRuXServerController.TryReadReviewedCoreIdentity() is not { } reviewedCore)
+                    {
+                        AddLine(unavailable);
+                        return;
+                    }
+                    var response = await MediaCheckpointsClient.SendReviewedAsync<List<System.Text.Json.JsonElement>>(
+                        reviewedCore, "/api/v1/updates", null, lifetime.Token, method: System.Net.Http.HttpMethod.Get,
+                        maximumResponseBytes: 64 * 1024, timeout: TimeSpan.FromSeconds(4));
+                    if (!_session.IsCurrent(revision) || !review.IsLoaded || lifetime.IsCancellationRequested) return;
+                    if (PaRuXServerController.TryReadReviewedCoreIdentity() != reviewedCore)
+                    {
+                        AddLine(unavailable);
+                        return;
+                    }
+                    var models = await MediaCheckpointsClient.SendReviewedAsync<List<ManagedModelInfo>>(
+                        reviewedCore, "/api/v1/models/library", null, lifetime.Token, method: System.Net.Http.HttpMethod.Get,
+                        maximumResponseBytes: 128 * 1024, timeout: TimeSpan.FromSeconds(4));
+                    if (!_session.IsCurrent(revision) || !review.IsLoaded || lifetime.IsCancellationRequested) return;
+                    if (PaRuXServerController.TryReadReviewedCoreIdentity() != reviewedCore)
+                    {
+                        AddLine(unavailable);
+                        return;
+                    }
+                    var offers = SavedManagedModelOffers.Select(response, models);
+                    AddLine(offers.Count == 0
+                        ? T("No matching saved offer. This did not check online.", "Nessuna proposta salvata corrispondente. Non è stato fatto alcun controllo online.")
+                        : T("Saved offers only. Availability was not rechecked. Nothing will download or install.",
+                            "Solo proposte salvate. La disponibilità non è stata ricontrollata. Nulla verrà scaricato o installato."));
+                    foreach (var offer in offers.Take(SavedManagedModelOffers.MaximumVisible))
+                        AddLine(offer.FileName + " · " + offer.Repository + "\n"
+                            + T("Publisher revision: ", "Revisione del publisher: ") + offer.Revision + "\nSHA-256: " + offer.Sha256);
+                    if (offers.Count > SavedManagedModelOffers.MaximumVisible)
+                        AddLine(T("Only the first 20 matching offers are shown.", "Sono mostrate solo le prime 20 proposte corrispondenti."));
+                }
+                catch (Exception)
+                {
+                    if (_session.IsCurrent(revision) && review.IsLoaded)
+                        AddLine(unavailable);
+                }
+                finally
+                {
+                    review.Unloaded -= unloaded;
+                }
+            });
+            _models.Children.Add(review);
+            _models.Children.Add(results);
+
+            void AddLine(string text) => results.Children.Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap });
         }
 
         private static string? Backend(string componentId) => componentId switch
