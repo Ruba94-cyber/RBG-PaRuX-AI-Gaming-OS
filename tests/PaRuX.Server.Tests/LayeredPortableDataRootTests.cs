@@ -153,6 +153,31 @@ public sealed class LayeredPortableDataRootTests : IDisposable
         Assert.True(CorporateMode.Evaluate(null, Dir("legacy-corporate", "PaRuX.Server")));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Corporate_marker_wins_over_a_nearer_retired_workspace_without_merging_it(bool canonicalAlreadyExists)
+    {
+        string app = Dir("pkg", "app");
+        string core = Dir("pkg", "app", "PaRuX.Server");
+        string cli = Dir("pkg", "app", "Cli");
+        string stale = Dir("pkg", "app", "PaRuX.Server", "PaRuXData");
+        string canonical = Path.Combine(_root, "pkg", "PaRuXData");
+        Marker(app, CorporateMode.MarkerFileName);
+        Marker(core, PaRuXDataRoot.LegacyStandardPortableMarkerFileName);
+        Marker(stale, "old-workspace-only");
+        if (canonicalAlreadyExists) Directory.CreateDirectory(canonical);
+
+        // Start the nested Core first: it must neither adopt nor create anything in the retired root.
+        Assert.Equal(canonical, PaRuXDataRoot.ResolveDefaultLocation(core, null, null));
+        Assert.Equal(canonical, PaRuXDataRoot.FindPortableDataRoot(app));
+        Assert.Equal(canonical, PaRuXDataRoot.FindPortableDataRoot(cli));
+        Assert.Equal(canonical, PaRuXDataRoot.FindCorporatePortableDataRoot(core));
+        Assert.Empty(Directory.GetFileSystemEntries(canonical));
+        Assert.Equal("marker", File.ReadAllText(Path.Combine(stale, "old-workspace-only")));
+        Assert.Single(Directory.GetFileSystemEntries(stale));
+    }
+
     [Fact]
     public void Installed_editions_without_markers_do_not_become_portable()
     {

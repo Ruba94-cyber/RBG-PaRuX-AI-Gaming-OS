@@ -1,3 +1,8 @@
+## 2026-12-15 - Keep Corporate Portable components on one selected data root
+
+- This commit resolves the edition-specific package marker before a retired Standard marker. Desktop, Core and CLI resolve and create the same selected Corporate data root rather than drifting to stale nested folders. It does not merge or migrate stale data or relax the local-path policy.
+- Linux: 23/23 actual path and marker fixture checks versus 21/23 on the parent. Native clean Windows package, standard-user ACL and physical startup remain NOT RUN.
+
 ## 2026-12-15 - Keep Android Live Voice bound to the exact chat and paired PC
 
 - This commit ties ordinary Live Voice to its originating screen, chat and paired client. Retired microphone/track startup, late permission callbacks and deferred speech requests cannot adopt a new visit's identity. A permanent retirement is separate from restartable playback interruption. The boundary does not promise atomic cancellation of transport already dispatched; Incognito and stored history are unchanged.

@@ -188,36 +188,36 @@ public static class PaRuXDataRoot
         if (explicitWindowsCorporate) RequireLocalWindowsPath(baseDirectory);
         try
         {
-            foreach (string root in PackageSearchDirectories(baseDirectory))
+            // Look for the edition-specific marker before honoring any retired
+            // Standard marker. Otherwise a stale marker beside nested Core can
+            // attach only Core to a different PaRuXData from the Desktop.
+            string[] roots = PackageSearchDirectories(baseDirectory).ToArray();
+            string? corporateRoot = FindCorporateMarkerDirectory(roots);
+            if (corporateRoot is not null)
             {
-                bool corporateMarker = System.IO.File.Exists(System.IO.Path.Combine(root, CorporateMode.MarkerFileName));
-                if (!corporateMarker && !System.IO.File.Exists(System.IO.Path.Combine(root, LegacyStandardPortableMarkerFileName)))
-                    continue;
-
-                string[] candidates = DataFolderCandidates(root).ToArray();
-                if (OperatingSystem.IsWindows() && (explicitWindowsCorporate || corporateMarker ||
-                    CorporateMode.Evaluate(null, baseDirectory))) // A nearer retired marker does not override Corporate mode.
+                string[] candidates = DataFolderCandidates(corporateRoot).ToArray();
+                if (OperatingSystem.IsWindows())
                 {
-                    // Marker-only launch needs the marker read above to distinguish it from Standard.
-                    // From here, do not touch candidate data paths until their location is admitted.
                     if (!explicitWindowsCorporate) RequireLocalWindowsPath(baseDirectory);
                     foreach (string data in candidates) RequireLocalWindowsPath(data);
                 }
+                if (ChooseExistingCorporateDataFolder(candidates) is { } existing) return existing;
+                // No profile fallback when the Corporate package cannot create its own data folder.
+                string corporateData = candidates[^1];
+                try { System.IO.Directory.CreateDirectory(corporateData); }
+                catch (Exception ex) { throw new CorporateDataRootUnavailableException(corporateData, ex); }
+                return corporateData;
+            }
 
-                if (corporateMarker)
-                {
-                    if (ChooseExistingCorporateDataFolder(candidates) is { } existing) return existing;
-                    // No profile fallback when the Corporate package cannot create its own data folder.
-                    string corporateData = candidates[^1];
-                    try { System.IO.Directory.CreateDirectory(corporateData); }
-                    catch (Exception ex) { throw new CorporateDataRootUnavailableException(corporateData, ex); }
-                    return corporateData;
-                }
-                else
-                {
-                    foreach (string data in candidates)
-                        if (System.IO.Directory.Exists(data)) return data;
-                }
+            foreach (string root in roots)
+            {
+                if (!System.IO.File.Exists(System.IO.Path.Combine(root, LegacyStandardPortableMarkerFileName)))
+                    continue;
+                string[] candidates = DataFolderCandidates(root).ToArray();
+                if (explicitWindowsCorporate)
+                    foreach (string data in candidates) RequireLocalWindowsPath(data);
+                foreach (string data in candidates)
+                    if (System.IO.Directory.Exists(data)) return data;
             }
         }
         catch (CorporateStorageLocationRefusedException) { throw; }
@@ -258,19 +258,20 @@ public static class PaRuXDataRoot
     {
         try
         {
-            foreach (string root in PackageSearchDirectories(baseDirectory))
-            {
-                if (!System.IO.File.Exists(System.IO.Path.Combine(root, CorporateMode.MarkerFileName))) continue;
-                string[] candidates = DataFolderCandidates(root).ToArray();
-                if (OperatingSystem.IsWindows())
-                    foreach (string data in candidates) RequireLocalWindowsPath(data);
-                if (ChooseExistingCorporateDataFolder(candidates) is { } existing) return existing;
-            }
+            string? root = FindCorporateMarkerDirectory(PackageSearchDirectories(baseDirectory));
+            if (root is null) return null;
+            string[] candidates = DataFolderCandidates(root).ToArray();
+            if (OperatingSystem.IsWindows())
+                foreach (string data in candidates) RequireLocalWindowsPath(data);
+            return ChooseExistingCorporateDataFolder(candidates);
         }
         catch (CorporateStorageLocationRefusedException) { throw; }
         catch (Exception) { /* ordinary local profile fallback */ }
         return null;
     }
+    private static string? FindCorporateMarkerDirectory(IEnumerable<string> roots) =>
+        roots.FirstOrDefault(root => System.IO.File.Exists(System.IO.Path.Combine(root, CorporateMode.MarkerFileName)));
+
     private static string? ChooseExistingCorporateDataFolder(IEnumerable<string> candidates)
     {
         string? found = null;
