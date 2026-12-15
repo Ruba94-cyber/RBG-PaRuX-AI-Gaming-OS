@@ -725,6 +725,8 @@ public static class OllamaCompatibilityEndpoints
 
         var output = new JsonArray();
         var pendingToolIds = new Dictionary<string, Queue<string>>(StringComparer.Ordinal);
+        var pendingExplicitToolNames = new Dictionary<string, string>(StringComparer.Ordinal);
+        var completedToolIds = new HashSet<string>(StringComparer.Ordinal);
         var usedToolIds = new HashSet<string>(StringComparer.Ordinal);
         int generatedToolId = 0;
 
@@ -739,13 +741,36 @@ public static class OllamaCompatibilityEndpoints
 
             if (role == "tool")
             {
-                string toolName = RequireString(message, "tool_name");
-                if (!pendingToolIds.TryGetValue(toolName, out Queue<string>? queue) || queue.Count == 0)
-                    throw new OllamaCompatibilityException("tool result for '" + toolName + "' has no preceding matching assistant tool call");
+                string? explicitId = message.ContainsKey("tool_call_id") ? RequireString(message, "tool_call_id") : null;
+                string id;
+                if (explicitId is not null)
+                {
+                    string? toolName = ReadOptionalString(message, "tool_name");
+                    if (explicitId.Length > 256
+                        || !pendingExplicitToolNames.TryGetValue(explicitId, out string? expectedName)
+                        || (toolName is not null && !string.Equals(toolName, expectedName, StringComparison.Ordinal))
+                        || completedToolIds.Contains(explicitId))
+                        throw new OllamaCompatibilityException("tool result does not match an unused preceding assistant tool_call_id");
+                    id = explicitId;
+                }
+                else
+                {
+                    string toolName = RequireString(message, "tool_name");
+                    if (!pendingToolIds.TryGetValue(toolName, out Queue<string>? queue))
+                        throw new OllamaCompatibilityException("tool result has no preceding matching assistant tool call");
+                    // Results matched by ID can arrive out of order. An older
+                    // name-only result must consume the next still unused call.
+                    while (queue.Count > 0 && completedToolIds.Contains(queue.Peek()))
+                        queue.Dequeue();
+                    if (queue.Count == 0)
+                        throw new OllamaCompatibilityException("tool result has no preceding matching assistant tool call");
+                    id = queue.Dequeue();
+                }
+                completedToolIds.Add(id);
                 output.Add(new JsonObject
                 {
                     ["role"] = "tool",
-                    ["tool_call_id"] = queue.Dequeue(),
+                    ["tool_call_id"] = id,
                     ["content"] = ReadOptionalString(message, "content") ?? string.Empty
                 });
                 continue;
@@ -774,7 +799,7 @@ public static class OllamaCompatibilityEndpoints
             {
                 if (role != "assistant")
                     throw new OllamaCompatibilityException("tool_calls are valid only on assistant messages");
-                JsonArray translatedCalls = TranslateAssistantToolCalls(calls, pendingToolIds, usedToolIds, ref generatedToolId);
+                JsonArray translatedCalls = TranslateAssistantToolCalls(calls, pendingToolIds, pendingExplicitToolNames, usedToolIds, ref generatedToolId);
                 translated["tool_calls"] = translatedCalls;
                 if (content.Length == 0 && images == null) translated["content"] = null;
             }
@@ -788,7 +813,7 @@ public static class OllamaCompatibilityEndpoints
     private static void ValidateMessageFields(JsonObject message, string role)
     {
         HashSet<string> allowed = role == "tool"
-            ? new(StringComparer.Ordinal) { "role", "content", "tool_name" }
+            ? new(StringComparer.Ordinal) { "role", "content", "tool_name", "tool_call_id" }
             : role == "assistant"
                 ? new(StringComparer.Ordinal) { "role", "content", "images", "tool_calls", "thinking" }
                 : new(StringComparer.Ordinal) { "role", "content", "images" };
@@ -802,6 +827,7 @@ public static class OllamaCompatibilityEndpoints
     private static JsonArray TranslateAssistantToolCalls(
         JsonArray calls,
         Dictionary<string, Queue<string>> pendingToolIds,
+        Dictionary<string, string> pendingExplicitToolNames,
         HashSet<string> usedToolIds,
         ref int generatedToolId)
     {
@@ -844,6 +870,7 @@ public static class OllamaCompatibilityEndpoints
                 id = suppliedId;
                 if (!usedToolIds.Add(id))
                     throw new OllamaCompatibilityException("tool_call id '" + id + "' is duplicated in the Ollama transcript");
+                pendingExplicitToolNames.Add(id, name);
             }
             else
             {

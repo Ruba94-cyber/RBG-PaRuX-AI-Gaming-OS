@@ -1,3 +1,8 @@
+## 2026-12-15 - Correlate Ollama tool transcript results by their exact explicit ID
+
+- This commit matches supplied result IDs to the exact preceding assistant call, supports out-of-order same-name results and rejects invalid or reused IDs without falling back. When no ID was provided, the legacy first unused call by name is preserved. No tool is executed by translation.
+- Linux: 104/104 linked transcript and sampling checks, versus 97/104 on the prior code. Live Python/JS SDK, HTTP/provider and native inference remain NOT RUN.
+
 ## 2026-12-15 - Bind Model Hub saved speed revalidation to the current request
 
 - This commit withholds pair and shortlist speed with a verification stamp outside the active request. Historical samples remain visible only after a fresh verification; an independent pair policy outcome is unchanged.
