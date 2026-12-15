@@ -407,5 +407,32 @@ namespace PaRuX.Server.Tests
         {
             Assert.Equal(expected, WorkspaceNavigationOrder.IsWorkspaceAutomationId(automationId));
         }
+
+        [Fact]
+        public void Chat_history_keyboard_action_reuses_the_existing_labeled_search_on_compact_layouts()
+        {
+            const string relative = "src/PaRuX.App/MainWindow.Accessibility.cs";
+            DirectoryInfo? root = new(AppContext.BaseDirectory);
+            while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+            Assert.NotNull(root);
+            string shell = Path.Combine(root.FullName, "src", "PaRuX.App");
+            string code = File.ReadAllText(Path.Combine(shell, "MainWindow.Accessibility.cs"));
+            string markup = File.ReadAllText(Path.Combine(shell, "MainWindow.xaml"));
+            string palette = File.ReadAllText(Path.Combine(shell, "MainWindow.CommandPalette.cs"));
+            Assert.Contains("Key = VirtualKey.F, Modifiers = VirtualKeyModifiers.Control", code);
+            Assert.Contains("if (TryFocusChatHistorySearch()) args.Handled = true;", code);
+            Assert.Contains("case QuickActionCatalog.SearchChats: TryFocusChatHistorySearch(); break;", palette);
+            int search = markup.IndexOf("MainWindow_ChatSearch_TextBox", StringComparison.Ordinal);
+            Assert.True(search >= 0);
+            Assert.Contains("AutomationProperties.AcceleratorKey=\"Ctrl+F\"", markup[search..markup.IndexOf("/>", search, StringComparison.Ordinal)]);
+            int method = code.IndexOf("private bool TryFocusChatHistorySearch()", StringComparison.Ordinal);
+            int end = code.IndexOf("private void RootGrid_WorkspaceArrowPreviewKeyDown", method, StringComparison.Ordinal);
+            string focus = code[method..end];
+            Assert.Contains("OverlayEscapeManager.Instance.ActiveCount == 0", focus);
+            Assert.Contains("ReferenceEquals(search.XamlRoot, root)", focus);
+            Assert.Contains("if (!focused && navigation.IsPaneOpen) navigation.IsPaneOpen = false;", focus);
+            Assert.DoesNotContain("TryNavigateWorkspace", focus);
+            Assert.DoesNotContain(".Text =", focus);
+        }
     }
 }

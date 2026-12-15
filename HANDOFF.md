@@ -1,3 +1,8 @@
+## 2026-12-15 - Make the advertised Ctrl+F shortcut reach Chat history search
+
+- This commit routes Ctrl+F to the existing labeled Chat history control, including opening a compact pane only when focus succeeds. The existing command palette reuses that guarded path. Conversation and text stay unchanged.
+- Linux: 12/12 exact source-extracted focus cases plus one durable wiring check, versus 7/12 and missing wiring on the prior code. Native WinUI, keyboard, Narrator and DPI acceptance remain NOT RUN.
+
 ## 2026-12-15 - Show the exact reviewed Chat transfer from the Start board
 
 - This commit matches a single-file reviewed Standard Chat offer to its existing exact transfer. The tile reports the relevant state and can navigate to the exact Downloads row without initiating, resuming, or stopping work.

@@ -135,6 +135,8 @@
                 <AutoSuggestBox
                     x:Name="SearchBox"
                     AutomationProperties.AutomationId="MainWindow_ChatSearch_TextBox"
+                    AutomationProperties.Name="Search chat history" loc:Loc.ItName="Cerca nella cronologia chat"
+                    AutomationProperties.AcceleratorKey="Ctrl+F"
                     QueryIcon="Find"
                     PlaceholderText="Search chats" loc:Loc.ItPlaceholder="Cerca nelle chat"
                     CornerRadius="{StaticResource PaRuXRadiusMedium}"

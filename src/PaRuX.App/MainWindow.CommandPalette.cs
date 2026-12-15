@@ -68,7 +68,7 @@ namespace PaRuX
 
                 switch (id)
                 {
-                    case QuickActionCatalog.SearchChats: SearchBox.Focus(FocusState.Keyboard); break;
+                    case QuickActionCatalog.SearchChats: TryFocusChatHistorySearch(); break;
                     case QuickActionCatalog.ChooseModel: ChatPage.QuickOpenModelPicker(); break;
                     case QuickActionCatalog.GenerationSettings: ChatPage.QuickOpenGenerationSettings(); break;
                     case QuickActionCatalog.AttachFile: ChatPage.QuickOpenAttachPicker(); break;

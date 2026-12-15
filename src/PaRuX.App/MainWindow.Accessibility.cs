@@ -21,6 +21,9 @@ namespace PaRuX
         {
             if (RootGrid == null) return;
             RootGrid.KeyDown += RootGrid_AccessibilityKeyDown;
+            var chatSearch = new KeyboardAccelerator { Key = VirtualKey.F, Modifiers = VirtualKeyModifiers.Control };
+            chatSearch.Invoked += (_, args) => { if (TryFocusChatHistorySearch()) args.Handled = true; };
+            RootGrid.KeyboardAccelerators.Add(chatSearch);
             // NavigationView items consume Up/Down for their own XY focus move (which can skip or overshoot
             // neighbouring workspaces), so the deterministic workspace order is applied on the tunnelling event.
             RootGrid.PreviewKeyDown += RootGrid_WorkspaceArrowPreviewKeyDown;
@@ -42,6 +45,41 @@ namespace PaRuX
                     RememberWorkspaceNavigationFocus(focusedId);
                 }
             };
+        }
+
+        // Reuse the labeled history search even when a compact layout has
+        // collapsed the pane. This is a focus action, not a workspace or
+        // conversation change; only a successful focus keeps the pane open.
+        private bool TryFocusChatHistorySearch()
+        {
+            if (NavView is not { } navigation || SearchBox is not { } search || RootGrid?.XamlRoot is not { } root)
+                return false;
+
+            bool CanFocus() => !App.IsShuttingDown && !FirstRunSetupScreenOpen
+                && CurrentSetupPlan.ShowAiWorkspaces && OverlayEscapeManager.Instance.ActiveCount == 0
+                && navigation.IsPaneVisible && search.IsLoaded && search.IsEnabled
+                && search.Visibility == Visibility.Visible && ReferenceEquals(root, RootGrid?.XamlRoot)
+                && ReferenceEquals(search.XamlRoot, root);
+
+            if (!CanFocus()) return false;
+            if (navigation.IsPaneOpen) return search.Focus(FocusState.Keyboard);
+
+            bool previousProgrammatic = _isProgrammaticPaneChange;
+            bool focused = false;
+            _isProgrammaticPaneChange = true;
+            try
+            {
+                navigation.IsPaneOpen = true;
+                navigation.UpdateLayout();
+                focused = CanFocus() && navigation.IsPaneOpen && search.Focus(FocusState.Keyboard);
+                if (focused) _userExplicitlyToggledPane = true;
+                return focused;
+            }
+            finally
+            {
+                if (!focused && navigation.IsPaneOpen) navigation.IsPaneOpen = false;
+                _isProgrammaticPaneChange = previousProgrammatic;
+            }
         }
 
         private void RootGrid_WorkspaceArrowPreviewKeyDown(object sender, KeyRoutedEventArgs e)
