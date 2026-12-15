@@ -3675,14 +3675,14 @@ namespace PaRuX.Views
                 });
                 return;
             }
+            DateTime deviceActivityObservedUtc = DateTime.UtcNow;
             foreach (PairedDeviceInfo device in devices)
             {
                 var row = new Grid { ColumnSpacing = 12 };
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                string lastSeen = device.LastSeenUtc.HasValue
-                    ? "Last seen " + device.LastSeenUtc.Value.ToLocalTime().ToString("g")
-                    : "Never connected";
+                string lastSeen = PairedDeviceInventoryText.DescribeRecordedActivity(device, deviceActivityObservedUtc,
+                    System.Globalization.CultureInfo.CurrentCulture, UiText.IsItalian);
                 string? expiry = UiText.PairedDeviceExpiryNotice(device.Expired);
                 string summary = device.Name + " · " + lastSeen + (expiry == null ? string.Empty : " · " + expiry);
                 row.Children.Add(new TextBlock { Text = summary, TextWrapping = TextWrapping.Wrap });

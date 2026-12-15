@@ -1,11 +1,32 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using PaRuX.Contracts;
 
 namespace PaRuX.Services;
 
 internal static class PairedDeviceInventoryText
 {
+    // A pairing record reports history only. Null does not prove that the
+    // device never connected, and a clock contradiction must stay unknown.
+    internal static string DescribeRecordedActivity(PairedDeviceInfo device, DateTime observedUtc, CultureInfo culture,
+        bool italian)
+    {
+        if (device.LastSeenUtc is not { } last)
+            return italian ? "Nessuna attività registrata" : "No recorded activity";
+        if (!IsObservedUtc(last) || !IsObservedUtc(device.CreatedUtc) || !IsObservedUtc(observedUtc)
+            || last < device.CreatedUtc || last > observedUtc)
+            return italian ? "Ora dell’attività registrata non disponibile" : "Recorded activity time unavailable";
+        // Core initializes the sliding clock at pairing time. That value
+        // does not distinguish any later authenticated device activity.
+        if (last == device.CreatedUtc)
+            return italian ? "Nessuna attività registrata dopo l’abbinamento" : "No recorded activity after pairing";
+        string time = last.ToLocalTime().ToString("g", culture);
+        return (italian ? "Ultima attività registrata: " : "Last recorded activity: ") + time;
+    }
+
+    private static bool IsObservedUtc(DateTime timestamp) => timestamp.Kind == DateTimeKind.Utc && timestamp != default;
+
     // Three owner reads can observe different registry/policy versions. Equal
     // role/expiry counts are a consistency check, not an identity witness.
     internal static bool MatchesCorporateRoleInventory(IReadOnlyList<PairedDeviceInfo> devices,

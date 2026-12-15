@@ -227,6 +227,7 @@ namespace PaRuX.Views
                 if (PairedDeviceInventoryText.DescribeEmptyList(remote.Devices.Count, policy.Corporate,
                     policy.PairedDeviceRoles, UiText.IsItalian) is { } emptyList)
                     _rolesList.Children.Add(Line(emptyList, 0.7));
+                DateTime deviceActivityObservedUtc = DateTime.UtcNow;
                 foreach (PairedDeviceInfo device in remote.Devices)
                 {
                     string principal = "device:" + device.Id;
@@ -238,7 +239,10 @@ namespace PaRuX.Views
                     row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                     row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                     string? expiry = UiText.PairedDeviceExpiryNotice(device.Expired);
-                    row.Children.Add(Line(expiry == null ? device.Name : device.Name + " · " + expiry));
+                    string activity = PairedDeviceInventoryText.DescribeRecordedActivity(device, deviceActivityObservedUtc,
+                        CultureInfo.CurrentCulture, UiText.IsItalian);
+                    string deviceSummary = device.Name + " · " + activity + (expiry == null ? string.Empty : " · " + expiry);
+                    row.Children.Add(Line(deviceSummary));
                     if (policy.Corporate && device.Expired)
                     {
                         var expiredControls = new StackPanel { Spacing = 4 };

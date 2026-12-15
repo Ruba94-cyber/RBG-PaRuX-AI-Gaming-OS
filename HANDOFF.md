@@ -1,3 +1,8 @@
+## 2026-12-15 - Show only recorded activity in paired-device settings
+
+- Both owner pairing and Corporate Device Access describe the same historical activity evidence in the selected UI language. A usable UTC date is displayed in local time; missing, contradictory and future observations do not produce a date. An initial last-seen value equal to pairing time does not imply a subsequent connection. No online status, role, expiry or pairing behavior changed.
+- Linux: 27/27 direct localized timestamp and settings-wiring checks versus 15/27 on the previous sources. The three production files parsed without syntax errors. Native WinUI, a live paired device and Corporate/Core acceptance remain NOT RUN.
+
 ## 2026-12-15 - Keep local storyboard notices out of token coverage
 
 - The local Chat usage report omits exact storyboard notices that carry no token evidence. They no longer replace the latest completed model reply or dilute coverage. Explicitly reported usage, unmarked legacy replies without usage and normal partial/failed/interrupted handling are unchanged. No accounting, provider or transmission defaults changed.
