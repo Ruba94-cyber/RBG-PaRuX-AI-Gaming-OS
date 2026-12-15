@@ -599,18 +599,22 @@ public static class CSharpDeclarationIndex
             AddConstructorLocalLocations(constructors);
         if (result.Count < MaxDeclarations && ordinaryProperties is not null)
             AddNamedAccessorLocalLocations(ordinaryProperties, events: false);
+        List<(OperatorDeclarationSyntax Declaration, string Name, string Label)>? uniqueOperatorBodies = null;
         if (result.Count < MaxDeclarations && !operatorsOverflow && operators.Count != 0)
             AddQualifiedOperators();
         if (result.Count < MaxDeclarations && ordinaryIndexers is not null)
             AddIndexerLocalLocations(ordinaryIndexers);
         if (result.Count < MaxDeclarations && ordinaryEvents is not null)
             AddNamedAccessorLocalLocations(ordinaryEvents, events: true);
+        if (result.Count < MaxDeclarations && uniqueOperatorBodies is not null)
+            AddOperatorLocalLocations(uniqueOperatorBodies);
         cancellationToken.ThrowIfCancellationRequested();
         return result;
 
         void AddQualifiedOperators()
         {
-            var locations = new List<(SyntaxToken Token, string Name, string Label, string Unqualified)>();
+            var locations = new List<(OperatorDeclarationSyntax Declaration, SyntaxToken Token, string Name, string Label,
+                string Unqualified)>();
             var counts = new Dictionary<string, int>(StringComparer.Ordinal);
             var unqualifiedCounts = new Dictionary<string, int>(StringComparer.Ordinal);
             foreach (OperatorDeclarationSyntax declaration in operators)
@@ -632,15 +636,56 @@ public static class CSharpDeclarationIndex
                 counts[name] = counts.GetValueOrDefault(name) + 1;
                 string unqualified = prefix + token.Text;
                 unqualifiedCounts[unqualified] = unqualifiedCounts.GetValueOrDefault(unqualified) + 1;
-                if (label.Length <= MaxSignatureCharacters) locations.Add((token, name, label, unqualified));
+                if (label.Length <= MaxSignatureCharacters) locations.Add((declaration, token, name, label, unqualified));
             }
 
             // Disambiguate shared short spellings without disturbing existing row IDs.
-            foreach (var (token, name, label, unqualified) in locations)
+            foreach (var (declaration, token, name, label, unqualified) in locations)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (result.Count == MaxDeclarations) break;
-                if (unqualifiedCounts[unqualified] > 1 && counts[name] == 1) Add(token, label, name);
+                if (counts[name] != 1) continue;
+                if (unqualifiedCounts[unqualified] > 1) Add(token, label, name);
+                // Even declarations without a statement body participated above, so
+                // a body cannot make an otherwise ambiguous overload navigable.
+                if (declaration is { Body: not null, ExplicitInterfaceSpecifier: null })
+                    (uniqueOperatorBodies ??= new()).Add((declaration, name, label));
+            }
+        }
+
+        void AddOperatorLocalLocations(
+            List<(OperatorDeclarationSyntax Declaration, string Name, string Label)> bodies)
+        {
+            const string qualifier = " local";
+            const int maximumNameLength = 256;
+            var locations = new List<(SyntaxToken Identifier, string Name, string Label)>();
+            var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+            int candidates = 0;
+            foreach (var (declaration, name, label) in bodies)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                int prefixLength = "operator".Length;
+                string canonicalScope = name.Insert(prefixLength, qualifier);
+                string displayScope = label.Insert(prefixLength, qualifier);
+                foreach (SyntaxNode node in declaration.Body!.DescendantNodes(
+                    descendIntoChildren: child => child is not (AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax)))
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (node is not LocalFunctionStatementSyntax { Identifier.IsMissing: false } local) continue;
+                    if (++candidates > MaxDeclarations) return; // Cannot establish uniqueness from a truncated scan.
+                    string candidate = canonicalScope + "." + local.Identifier.ValueText;
+                    if (candidate.Length > maximumNameLength) continue;
+                    counts[candidate] = counts.GetValueOrDefault(candidate) + 1;
+                    string display = displayScope + "." + local.Identifier.Text;
+                    if (display.Length <= MaxSignatureCharacters) locations.Add((local.Identifier, candidate, display));
+                }
+            }
+
+            foreach (var (identifier, name, label) in locations)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (result.Count == MaxDeclarations) break;
+                if (counts[name] == 1) Add(identifier, label, name);
             }
         }
 

@@ -1,3 +1,8 @@
+## 2026-12-15 - Find exact local function declarations inside ordinary C# operators
+
+- Saved Symbols distinguishes operator-local declarations by qualified owner, token, arity and checked kind, addresses their physical source lines, and omits unresolved or duplicate names. New rows append after existing declarations, and the C# projection epoch marks existing indexes for incremental refresh.
+- Linux: 38/38 directly compiled parser xUnit checks versus 36/38 on the prior parser; standalone SQLite Saved Symbols exact-location read 1/1 versus 0/1 using a seeded fixture. Full service migration/restart, native WinUI/LSP and 50,000-file benchmark remain NOT RUN.
+
 ## 2026-12-15 - Insert the existing run-input placeholder in editable workflow goals
 
 - Each current draft goal provides a localized action that inserts the literal marker at the caret or replaces the selection through the existing text-editing path. The current visit and step ownership are checked; a damaged Unicode selection or oversized result leaves the draft unchanged. No workflow is saved, dispatched or granted authority. Core expansion keeps the same meaning and now uses the shared marker constant.
