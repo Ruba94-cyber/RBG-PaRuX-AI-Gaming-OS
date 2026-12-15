@@ -1,3 +1,8 @@
+## 2026-12-15 - Keep media discovery evidence tied to a valid observation
+
+- This commit keeps the prior catalogue and schedule when feed timing is invalid or cancellation is observed before saving. Live searches do not publish new evidence across an invalid clock; complete in-memory search reuse is now limited to the same Internet permission period. No change to publisher hosts, ranking, download or consent.
+- Linux: 36/36 direct xUnit cases with real temporary catalogue JSON and a fixture publisher, versus 26/36 on the parent. Native Windows and live publisher calls remain NOT RUN.
+
 ## 2026-12-15 - Show the observed TV mode in the Playnite launcher
 
 - This commit adds resolution and valid reported refresh to the read-only row for one matched TV. For several matches it shows their count rather than choosing an output. Unknown observations reveal no mode or display identity. It makes no new probe and changes no startup, hot-plug, controller or launch action.

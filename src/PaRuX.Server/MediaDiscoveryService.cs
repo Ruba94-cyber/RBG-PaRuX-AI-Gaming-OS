@@ -17,6 +17,9 @@ internal sealed class MediaDiscoveryService
     internal static readonly TimeSpan ManualMinimumInterval = TimeSpan.FromSeconds(30);
     internal static readonly TimeSpan LiveSearchBudget = TimeSpan.FromSeconds(25);
     internal static readonly TimeSpan LiveResultReuse = TimeSpan.FromMinutes(5);
+    // Feed HTTP is bounded to four minutes; allow a little headroom for local work,
+    // but do not stamp a result across a large wall-clock change.
+    private static readonly TimeSpan MaximumPublicationClockSpan = TimeSpan.FromMinutes(5);
     internal const int MaxLiveInspections = 12;
     internal const int LiveInspectionParallelism = 4;
     internal const int MaxLiveQueryVariants = 4;
@@ -55,7 +58,7 @@ internal sealed class MediaDiscoveryService
     private readonly InternetSettingsService? _internetSettings;
     private readonly TimeSpan _liveSearchBudget;
     private readonly SemaphoreSlim _gate = new(1, 1);
-    private readonly Dictionary<string, (DateTime At, LiveSearchResult Result)> _liveCache = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (DateTime At, CancellationToken InternetPeriod, LiveSearchResult Result)> _liveCache = new(StringComparer.Ordinal);
 
     internal MediaDiscoveryService(IMediaDiscoveryProvider provider, MediaDiscoveryStore store, MediaCompanionRegistry registry,
         Func<DateTime>? utcNow = null, Func<bool>? isGamingActive = null, Func<TimeSpan, CancellationToken, Task>? pause = null,
@@ -113,12 +116,25 @@ internal sealed class MediaDiscoveryService
         string cacheKey = query.Trim().ToLowerInvariant();
         DateTime now = _utcNow();
         ct.ThrowIfCancellationRequested();
+        if (!IsAdmissibleUtc(now)) return UnverifiedSearchClock();
+        bool observedClockChange = false;
+        LiveSearchResult? PublicationBlock()
+        {
+            if (CurrentBlock() is { } blocked) return blocked;
+            if (!observedClockChange) observedClockChange = !CanPublishAt(now, _utcNow());
+            return observedClockChange ? UnverifiedSearchClock() : null;
+        }
         lock (_liveCache)
         {
-            if (CurrentBlock() is { } cacheBlock) return cacheBlock;
-            // Both lanes ask for the same query back to back: reuse a COMPLETE answer for a few minutes instead of searching twice.
-            if (_liveCache.TryGetValue(cacheKey, out var cached) && now >= cached.At && now - cached.At < LiveResultReuse)
-                return cached.Result;
+            if (PublicationBlock() is { } cacheBlock) return cacheBlock;
+            // Both lanes ask for the same query back to back: reuse a COMPLETE answer only in
+            // this Internet permission period. A toggle or rollback retires the old observation.
+            if (_liveCache.TryGetValue(cacheKey, out var cached))
+            {
+                if (cached.InternetPeriod == internetSwitchOffToken && now >= cached.At && now - cached.At < LiveResultReuse)
+                    return cached.Result;
+                _liveCache.Remove(cacheKey);
+            }
         }
 
         using var permission = CancellationTokenSource.CreateLinkedTokenSource(ct, internetSwitchOffToken);
@@ -147,14 +163,14 @@ internal sealed class MediaDiscoveryService
         }
 
         ct.ThrowIfCancellationRequested();
-        if (CurrentBlock() is { } lookupBlock) return lookupBlock;
+        if (PublicationBlock() is { } lookupBlock) return lookupBlock;
         if (eligible.Count == 0)
         {
             if (conflicts > 0 || incompleteLookup is not null)
                 return new("search_incomplete", IncompleteLookupMessage(conflicts, incompleteLookup),
                     Array.Empty<MediaDiscoveredCandidate>());
-            return Remember(cacheKey, now, new("empty", "No runnable media checkpoints matched the query.", []),
-                CurrentBlock);
+            return Remember(cacheKey, now, internetSwitchOffToken, new("empty", "No runnable media checkpoints matched the query.", []),
+                PublicationBlock);
         }
 
         // Phase 2: inspect only the most relevant repositories, a few at a time, all under the same global deadline.
@@ -188,7 +204,7 @@ internal sealed class MediaDiscoveryService
         catch (OperationCanceledException) when (BudgetExpired()) { timedOut = true; }
 
         ct.ThrowIfCancellationRequested();
-        if (CurrentBlock() is { } inspectionBlock) return inspectionBlock;
+        if (PublicationBlock() is { } inspectionBlock) return inspectionBlock;
         List<MediaDiscoveredCandidate> results = found.OrderByDescending(c => c.Downloads).ThenBy(c => c.Key, StringComparer.Ordinal).ToList();
         // The live search can surface GGUF name hints, but the persisted
         // catalogue accepts only header-inspected safetensors (or reviewed
@@ -198,7 +214,7 @@ internal sealed class MediaDiscoveryService
         try
         {
             if (persistable.Length > 0)
-                await TryPersistLiveResultsAsync(persistable, now, permission.Token, () => CurrentBlock() is null)
+                await TryPersistLiveResultsAsync(persistable, now, permission.Token, () => PublicationBlock() is null)
                     .ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested && !OriginalInternetPeriodIsCurrent())
@@ -206,7 +222,7 @@ internal sealed class MediaDiscoveryService
             return InternetOff();
         }
         ct.ThrowIfCancellationRequested();
-        if (CurrentBlock() is { } persistenceBlock) return persistenceBlock;
+        if (PublicationBlock() is { } persistenceBlock) return persistenceBlock;
 
         int done = Volatile.Read(ref inspected);
         int failures = Volatile.Read(ref failed);
@@ -226,9 +242,9 @@ internal sealed class MediaDiscoveryService
         if (results.Count == 0 && eligible.Count > toInspect.Count)
             return new("search_incomplete", "Search incomplete: " + scope
                 + ". No runnable checkpoints were found in the repositories checked.", results);
-        return Remember(cacheKey, now, results.Count == 0
+        return Remember(cacheKey, now, internetSwitchOffToken, results.Count == 0
             ? new("empty", "No runnable media checkpoints matched the query (" + scope + ").", results)
-            : new("ok", scope + ".", results), CurrentBlock);
+            : new("ok", scope + ".", results), PublicationBlock);
     }
 
     private static string IncompleteLookupMessage(int conflicts, string? lookupError)
@@ -242,7 +258,17 @@ internal sealed class MediaDiscoveryService
         return "Search incomplete: " + string.Join(" ", reasons);
     }
 
-    private LiveSearchResult Remember(string key, DateTime now, LiveSearchResult result,
+    private static LiveSearchResult UnverifiedSearchClock() =>
+        new("search_incomplete", "Search incomplete: the PC clock could not verify when this lookup ran. Recheck the time before trying again.", []);
+
+    private static bool IsAdmissibleUtc(DateTime value) =>
+        value.Kind == DateTimeKind.Utc && value != default && value <= DateTime.MaxValue - SuccessCooldown;
+
+    private static bool CanPublishAt(DateTime started, DateTime ended) =>
+        IsAdmissibleUtc(started) && IsAdmissibleUtc(ended)
+        && ended >= started && ended - started <= MaximumPublicationClockSpan;
+
+    private LiveSearchResult Remember(string key, DateTime now, CancellationToken internetPeriod, LiveSearchResult result,
         Func<LiveSearchResult?> currentBlock)
     {
         lock (_liveCache)
@@ -251,7 +277,7 @@ internal sealed class MediaDiscoveryService
             if (_liveCache.Count >= 16)
                 foreach (string stale in _liveCache.OrderBy(kv => kv.Value.At).Take(_liveCache.Count - 15).Select(kv => kv.Key).ToList())
                     _liveCache.Remove(stale);
-            _liveCache[key] = (now, result);
+            _liveCache[key] = (now, internetPeriod, result);
         }
         return result;
     }
@@ -407,6 +433,7 @@ internal sealed class MediaDiscoveryService
             if (ModelNetworkPolicy.IsOffline())
                 return Result("offline_cached", catalog, null, "Offline mode is active; keeping the cached media list.", "offline");
             DateTime now = _utcNow();
+            if (!IsAdmissibleUtc(now)) return ClockRefusal(catalog);
             // The wall clock can move backwards. A pending attempt is evidence of a past
             // refresh only when its saved UTC timestamp actually precedes this reading.
             DateTime? observedAttempt = now.Kind == DateTimeKind.Utc
@@ -462,6 +489,9 @@ internal sealed class MediaDiscoveryService
                 catalog.NextRefreshUtc = now + FailureCooldown;
             }
             if (error is null) Prune(catalog, now);
+            ct.ThrowIfCancellationRequested();
+            if (!CanPublishAt(now, _utcNow())) return ClockRefusal(_store.Load());
+            ct.ThrowIfCancellationRequested();
             _store.Save(catalog);
             if (error is not null)
                 return Result(error is "offline" or "timeout" ? "offline_cached" : "failed_cached", catalog, counters,
@@ -474,6 +504,9 @@ internal sealed class MediaDiscoveryService
         }
         finally { _gate.Release(); }
     }
+
+    private MediaDiscoveryRefreshResultDto ClockRefusal(MediaDiscoveryCatalog catalog) =>
+        Result("failed_cached", catalog, null, "The PC clock could not verify when media discovery ran. The saved catalogue and retry schedule are unchanged.", "clock_unverified");
 
     private sealed class Counters { public int Inspected; public int Rejected; public int IncompleteCards; }
 
