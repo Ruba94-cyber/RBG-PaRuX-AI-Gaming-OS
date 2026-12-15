@@ -35,11 +35,13 @@ internal sealed class OllamaStreamToolProposals(HashSet<string> offeredNames)
             if (!_calls.TryGetValue(i, out Proposal? call) || call.Arguments.Length == 0) throw Invalid();
             string name = call.Name.ToString();
             if (!offeredNames.Contains(name)) throw Invalid();
-            buffered.Add(new JsonObject
+            var proposal = new JsonObject
             {
                 ["type"] = "function",
                 ["function"] = new JsonObject { ["name"] = name, ["arguments"] = call.Arguments.ToString() }
-            });
+            };
+            if (call.Id is not null) proposal["id"] = call.Id;
+            buffered.Add(proposal);
         }
         try
         {
@@ -140,7 +142,7 @@ internal sealed class OllamaStreamToolProposals(HashSet<string> offeredNames)
                 case "id":
                     string? id = ReadString(property.Value);
                     if (string.IsNullOrEmpty(id)) break;
-                    if (id.Length > MaximumNameCharacters || (call.Id != null && id != call.Id)) throw Invalid();
+                    if (!OllamaCompatibilityEndpoints.IsPortableProviderToolId(id) || (call.Id != null && id != call.Id)) throw Invalid();
                     if (call.Id == null && !_ids.Add(id)) throw Invalid();
                     call.Id = id;
                     break;

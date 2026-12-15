@@ -1236,6 +1236,7 @@ public static class OllamaCompatibilityEndpoints
     {
         var result = new JsonArray();
         int index = 0;
+        var usedIds = new HashSet<string>(StringComparer.Ordinal);
         try
         {
             foreach (JsonElement call in calls.EnumerateArray())
@@ -1248,6 +1249,17 @@ public static class OllamaCompatibilityEndpoints
                         (type.ValueKind != JsonValueKind.String || type.GetString() != "function")))
                     throw new OllamaCompatibilityException("local model returned a malformed tool call");
 
+                JsonElement identifier = ReadResponseProperty(call, "id", canonicalOnly: true);
+                string? id = null;
+                if (identifier.ValueKind != JsonValueKind.Undefined)
+                {
+                    if (identifier.ValueKind != JsonValueKind.String
+                        || identifier.GetString() is not { } text || !IsPortableProviderToolId(text)
+                        || !usedIds.Add(text))
+                        throw new OllamaCompatibilityException("local model returned an invalid or duplicate tool call ID");
+                    id = text;
+                }
+
                 JsonElement reported = ReadResponseProperty(function, "arguments");
                 if (reported.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.String))
                     throw new OllamaCompatibilityException("local model returned malformed tool-call arguments");
@@ -1259,7 +1271,7 @@ public static class OllamaCompatibilityEndpoints
                 ValidateToolArgumentStrings(argumentDocument.RootElement);
                 JsonNode? arguments = JsonNode.Parse(argumentText);
 
-                result.Add(new JsonObject
+                var translated = new JsonObject
                 {
                     ["type"] = "function",
                     ["function"] = new JsonObject
@@ -1268,7 +1280,9 @@ public static class OllamaCompatibilityEndpoints
                         ["name"] = name,
                         ["arguments"] = arguments
                     }
-                });
+                };
+                if (id is not null) translated["id"] = id;
+                result.Add(translated);
             }
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException or ArgumentException)
@@ -1278,6 +1292,12 @@ public static class OllamaCompatibilityEndpoints
         }
         return result;
     }
+
+    // This is opaque transcript identity, not a tool authorization, model
+    // identity, or a place to relay arbitrary provider text.
+    internal static bool IsPortableProviderToolId(string id) =>
+        id.Length is >= 1 and <= 128 &&
+        id.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-' or '.' or ':');
 
     private static void ValidateToolArgumentStrings(JsonElement value)
     {

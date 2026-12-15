@@ -1,3 +1,8 @@
+## 2026-12-15 - Preserve explicit Ollama proposal identities in response translation
+
+- This commit preserves valid provider proposal IDs in complete and assembled streaming responses. Existing transcript input can then correlate same-name results even out of order. Unspecified IDs remain optional and no tool is executed by translation.
+- Linux: 126/126 exact linked parser, stream assembly and roundtrip cases, versus 115/126 on the prior code. Actual SDK/listener or inference remain NOT RUN.
+
 ## 2026-12-15 - Bind Create transcription to the reviewed local audio selection
 
 - This commit preserves the current audio and transcript on picker cancellation. A new accepted file changes the draft and stale picker or speech responses cannot change the active view. The existing local endpoint receives only the bounded exact file read.
