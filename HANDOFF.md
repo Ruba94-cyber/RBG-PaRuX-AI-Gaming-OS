@@ -1,3 +1,5 @@
+- **Windows BIC-08:** Local RAG reindex reuses failed-directory ancestry for canonical paths, preserving legacy fallback. Eight synthetic cases plus one distinct exact temporary SQLite prune fixture checked the same IDs and retained chunks. In the affected 4,096-check synthetic workload allocations changed from about 201.7 MB to 1.8 MB. Windows/Office/real corpus acceptance remains NOT RUN.
+
 - **Windows BIC-13:** Late Create TTS results and errors cannot overwrite current Speech status or the last output after cancellation or view retirement. Six exact extracted/inert handler cases plus one source check passed. Native WinUI, audio and actual cancellation remain NOT RUN.
 
 - **Windows BIC-10:** Incremental JVM review reuses a change-set leaf lookup. For a synthetic allocation-heavy cohort with 4,096 exact returned referrers, managed allocations were approximately 53.5 MB before and 3.1 MB after. The same eight actual SQLite JVM topology regressions passed before and after. No JVM code execution, native throughput claim, LSP or Windows 50,000-file run.

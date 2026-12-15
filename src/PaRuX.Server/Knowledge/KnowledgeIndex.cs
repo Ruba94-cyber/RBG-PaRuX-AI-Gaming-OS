@@ -428,6 +428,8 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
         var files = new List<string>();
         await WalkAsync(root, root, files, failedDirs, unclassifiedEntries, skippedByPolicy, Checkpoint).ConfigureAwait(false);
         foreach (string f in files) onDisk.Add(f);
+        var unreadableDirectories = new HashSet<string>(failedDirs.Select(Path.TrimEndingDirectorySeparator),
+            StringComparer.OrdinalIgnoreCase);
 
         await Checkpoint().ConfigureAwait(false);
         lock (_gate) { using SqliteConnection c = Open(); Exec(c, "DELETE FROM kn_problems WHERE source_id=$s;", ("$s", sourceId)); }
@@ -504,7 +506,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
             // original path. File.Exists alone also returns false on denied access.
             bool confirmedTwinMove = existing == null && twin is { } candidate
                 && !onDisk.Contains(candidate.path)
-                && !IsIncompleteObservation(candidate.path, failedDirs, unclassifiedEntries)
+                && !IsIncompleteObservation(candidate.path, unreadableDirectories, failedDirs, unclassifiedEntries)
                 && IsConfirmedAbsent(candidate.path);
             var movedAdditiveTwin = additiveTwin && confirmedTwinMove ? twin : null;
             if (twin is { failed: false } t && twinRefreshTarget == null && !additiveTwin)
@@ -615,7 +617,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
         }
         // Deleted files are removed after the walk so a rename is recognised first; an incomplete observation is not a deletion.
         await Checkpoint().ConfigureAwait(false);
-        removed += RemoveMissing(sourceId, onDisk, failedDirs, unclassifiedEntries);
+        removed += RemoveMissing(sourceId, onDisk, unreadableDirectories, failedDirs, unclassifiedEntries);
         IndexProgress final = Snap(ct.IsCancellationRequested ? "cancelled" : "done");
         progress?.Report(final);
         return final;
@@ -793,11 +795,25 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
         return false;
     }
 
-    private static bool IsIncompleteObservation(string path, List<string> failedDirs,
-        Dictionary<string, bool> unclassifiedEntries) =>
-        IsUnclassified(path, unclassifiedEntries)
-        || failedDirs.Any(dir => path.StartsWith(Path.EndsInDirectorySeparator(dir)
-            ? dir : dir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase));
+    private static bool IsIncompleteObservation(string path, HashSet<string> unreadableDirectories, List<string> failedDirs,
+        Dictionary<string, bool> unclassifiedEntries)
+    {
+        if (IsUnclassified(path, unclassifiedEntries)) return true;
+        if (unreadableDirectories.Count == 0) return false;
+        // Do not make legacy path spelling safer to remove by normalizing it.
+        // Rows from a current walk are canonical; other rows keep the old check.
+        bool canonical;
+        try { canonical = Path.IsPathFullyQualified(path) && Path.GetFullPath(path).Equals(path, StringComparison.Ordinal); }
+        catch (Exception ex) when (ex is ArgumentException or IOException or NotSupportedException) { canonical = false; }
+        if (!canonical || Path.EndsInDirectorySeparator(path)
+            || (OperatingSystem.IsWindows() && path.StartsWith(@"\\", StringComparison.Ordinal)))
+            return failedDirs.Any(dir => path.StartsWith(Path.EndsInDirectorySeparator(dir)
+                ? dir : dir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase));
+        // Ancestors protect indexed children, not similarly prefixed siblings.
+        for (string? dir = Path.GetDirectoryName(path); dir != null; dir = Path.GetDirectoryName(dir))
+            if (unreadableDirectories.Contains(dir)) return true;
+        return false;
+    }
 
     private static bool IsConfirmedAbsent(string path)
     {
@@ -806,7 +822,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException) { return false; }
     }
 
-    private int RemoveMissing(string sourceId, HashSet<string> onDisk, List<string> failedDirs,
+    private int RemoveMissing(string sourceId, HashSet<string> onDisk, HashSet<string> unreadableDirectories, List<string> failedDirs,
         Dictionary<string, bool> unclassifiedEntries)
     {
         int removed = 0;
@@ -822,7 +838,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
                 while (r.Read())
                 {
                     string path = r.GetString(1);
-                    if (onDisk.Contains(path) || IsIncompleteObservation(path, failedDirs, unclassifiedEntries)) continue;
+                    if (onDisk.Contains(path) || IsIncompleteObservation(path, unreadableDirectories, failedDirs, unclassifiedEntries)) continue;
                     gone.Add(r.GetInt64(0));
                 }
             }
