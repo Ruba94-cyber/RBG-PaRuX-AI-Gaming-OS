@@ -97,6 +97,52 @@ public sealed class WorkflowAppendDependentStepTests
         Assert.Equal(WorkflowStepEditor.MaximumSteps, full.Count);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Blank_follow_up_undo_keeps_original_dependencies_and_later_edits(bool adjacent)
+    {
+        var source = new WorkflowStepTemplate { Goal = "Source" };
+        var other = new WorkflowStepTemplate { Goal = "Other", DependsOnStepIndexes = [0] };
+        var consumer = new WorkflowStepTemplate { Goal = "Consumer", DependsOnStepIndexes = [1, 0] };
+        var steps = new List<WorkflowStepTemplate> { source, other, consumer };
+        var ticket = WorkflowStepEditor.AddFollowUpWithUndo(steps, 0, source, adjacent);
+        Assert.NotNull(ticket);
+        other.Goal = "Edited after insertion";
+        Assert.Equal(adjacent ? 1 : 3, ticket.Added.Position);
+        Assert.True(ticket.Added.TryUndo(steps));
+        Assert.Equal(new[] { source, other, consumer }, steps);
+        Assert.Equal(new[] { 1, 0 }, consumer.DependsOnStepIndexes);
+        Assert.Equal("Edited after insertion", other.Goal);
+        Assert.False(ticket.Added.TryUndo(steps));
+    }
+
+    [Theory]
+    [InlineData("goal")]
+    [InlineData("role")]
+    [InlineData("name")]
+    [InlineData("dependent")]
+    [InlineData("replacement")]
+    public void Follow_up_undo_refuses_new_user_work_or_replacement_even_when_labels_match(string change)
+    {
+        var source = new WorkflowStepTemplate { Goal = "Source" };
+        var other = new WorkflowStepTemplate { Goal = "Other" };
+        var steps = new List<WorkflowStepTemplate> { source, other };
+        var ticket = WorkflowStepEditor.AddFollowUpWithUndo(steps, 0, source, immediatelyAfter: true);
+        Assert.NotNull(ticket);
+        switch (change)
+        {
+            case "goal": steps[1].Goal = "Write a summary"; break;
+            case "role": steps[1].Role = "review"; break;
+            case "name": steps[1].Name = "Review"; break;
+            case "dependent": other.DependsOnStepIndexes = [1]; break;
+            case "replacement": steps[1] = new WorkflowStepTemplate { DependsOnStepIndexes = [0] }; break;
+        }
+
+        Assert.False(ticket.Added.TryUndo(steps));
+        Assert.Equal(3, steps.Count);
+    }
+
     [Fact]
     public void Windows_follow_up_uses_visible_card_and_focuses_the_unsaved_goal_only()
     {
@@ -110,11 +156,12 @@ public sealed class WorkflowAppendDependentStepTests
         string edit = view[start..view.IndexOf("var inspectImpact", start, StringComparison.Ordinal)];
         Assert.Contains("rendered != editorRender", edit);
         Assert.Contains("ReferenceEquals(steps[index], step)", edit);
-        Assert.Contains("AppendDependentDraftStep(steps, index, step)", edit);
+        Assert.Contains("AddFollowUpWithUndo(steps, index, step, immediatelyAfter)", edit);
         Assert.Contains("Workflows_InsertNextDependentStep_", edit);
-        Assert.Contains("InsertNextDependentDraftStep(steps, index, step)", edit);
         Assert.Contains("AddDraftFollowUp(immediatelyAfter: true)", edit);
-        Assert.Contains("RenderSteps(position, focusGoal: true)", edit);
+        Assert.Contains("RenderSteps(inserted.Added.Position, focusGoal: true)", edit);
+        Assert.Contains("!ReconnectVisitCurrent() || lastFollowUp is not { } ticket", view);
+        Assert.Contains("RenderSteps(ticket.Source, focusGoal: true)", view);
         Assert.DoesNotContain("await ", edit);
         Assert.DoesNotContain("SaveAsync", edit);
         Assert.DoesNotContain("RunAsync", edit);

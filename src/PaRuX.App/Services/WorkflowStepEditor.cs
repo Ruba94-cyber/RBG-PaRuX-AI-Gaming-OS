@@ -1099,12 +1099,12 @@ internal static class WorkflowStepEditor
     internal static bool TryDuplicate(List<WorkflowStepTemplate> steps, int index) =>
         index >= 0 && index < steps.Count && TryInsert(steps, index + 1, duplicateIndex: index);
 
-    internal sealed class DuplicatedStep
+    internal class AddedDraftStep
     {
         private readonly WorkflowStepTemplate[] _order;
         private readonly WorkflowStepTemplate _copy;
 
-        internal DuplicatedStep(IReadOnlyList<WorkflowStepTemplate> steps, int position)
+        internal AddedDraftStep(IReadOnlyList<WorkflowStepTemplate> steps, int position)
         {
             Position = position;
             _order = steps.ToArray();
@@ -1118,9 +1118,9 @@ internal static class WorkflowStepEditor
             if (!steps.SequenceEqual(_order, ReferenceEqualityComparer.Instance) || !HasCanonicalEdges(steps))
                 return false;
 
-            WorkflowStepTemplate duplicate = steps[Position];
-            return duplicate.Name == _copy.Name && duplicate.Goal == _copy.Goal && duplicate.Role == _copy.Role
-                && duplicate.DependsOnStepIndexes.SequenceEqual(_copy.DependsOnStepIndexes)
+            WorkflowStepTemplate added = steps[Position];
+            return added.Name == _copy.Name && added.Goal == _copy.Goal && added.Role == _copy.Role
+                && added.DependsOnStepIndexes.SequenceEqual(_copy.DependsOnStepIndexes)
                 && DirectDependentIndexes(steps, Position).Count == 0;
         }
 
@@ -1136,6 +1136,19 @@ internal static class WorkflowStepEditor
             for (int i = 0; i < survivors.Length; i++) survivors[i].DependsOnStepIndexes = remapped[i];
             return true;
         }
+    }
+
+    internal sealed class DuplicatedStep(IReadOnlyList<WorkflowStepTemplate> steps, int position)
+        : AddedDraftStep(steps, position);
+
+    internal sealed record FollowUpInsertion(int Source, AddedDraftStep Added);
+
+    internal static FollowUpInsertion? AddFollowUpWithUndo(List<WorkflowStepTemplate> steps, int source,
+        WorkflowStepTemplate expectedSource, bool immediatelyAfter)
+    {
+        var inserted = immediatelyAfter ? InsertNextDependentDraftStep(steps, source, expectedSource)
+            : AppendDependentDraftStep(steps, source, expectedSource);
+        return inserted is int position ? new(source, new AddedDraftStep(steps, position)) : null;
     }
 
     internal static DuplicatedStep? DuplicateWithUndo(List<WorkflowStepTemplate> steps, int index) =>

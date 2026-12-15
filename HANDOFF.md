@@ -1,3 +1,8 @@
+## 2026-12-15 - Undo only an unchanged newly added workflow follow-up
+
+- This commit lets a user undo a newly added blank follow-up, whether placed adjacent or at the end, while preserving later unrelated draft edits. Changed cards, replacements and new dependents refuse. Nothing is saved or dispatched.
+- Linux: 67/67 linked draft and exact wiring cases, versus 59/67 on the prior code. Native WinUI, Core and workflow execution remain NOT RUN.
+
 ## 2026-12-15 - Allow explicit looping of the current local Create video preview
 
 - This commit adds Loop and Stop looping to the existing local video preview. It does not start playback; retiring the preview resets and disposes the kept source, and ordinary local-volume paths are required.

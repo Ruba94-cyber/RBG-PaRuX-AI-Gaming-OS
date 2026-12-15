@@ -1879,6 +1879,21 @@ namespace PaRuX.Views
                 undoDuplicate.Visibility = lastDuplicate is null ? Visibility.Collapsed : Visibility.Visible;
             }
 
+            WorkflowStepEditor.FollowUpInsertion? lastFollowUp = null;
+            var undoFollowUp = new Button
+            {
+                Content = new TextBlock { Text = T("Undo blank follow-up", "Annulla passaggio vuoto a valle"),
+                    TextWrapping = TextWrapping.Wrap },
+                Visibility = Visibility.Collapsed
+            };
+            AutomationProperties.SetAutomationId(undoFollowUp, "Workflows_UndoFollowUp_Button");
+            void UpdateFollowUpUndo()
+            {
+                if (lastFollowUp is { } ticket && !ticket.Added.CanUndo(steps)) lastFollowUp = null;
+                undoFollowUp.IsEnabled = lastFollowUp is not null;
+                undoFollowUp.Visibility = lastFollowUp is null ? Visibility.Collapsed : Visibility.Visible;
+            }
+
             bool offersStarter = previous is null && copyFrom is null && imported is null;
             bool starterVisitRetired = false;
             bool StarterVisitCurrent() => !starterVisitRetired && ReconnectVisitCurrent();
@@ -1913,6 +1928,7 @@ namespace PaRuX.Views
                 UpdateReplacementUndo();
                 UpdatePriorityUndo();
                 UpdateDuplicateUndo();
+                UpdateFollowUpUndo();
                 UpdateReconnectUndo();
                 if (lastRemoval is { } ticket && !WorkflowStepEditor.MatchesRemovalDraft(steps, ticket))
                     lastRemoval = null;
@@ -1949,6 +1965,7 @@ namespace PaRuX.Views
                         UpdateStarterUndo();
                         if (lastSplice?.Position == index) UpdateSpliceUndo();
                         if (lastDuplicate?.Position == index) UpdateDuplicateUndo();
+                        if (lastFollowUp?.Added.Position == index) UpdateFollowUpUndo();
                     }
                     stepName.TextChanged += (_, _) =>
                     {
@@ -2170,6 +2187,7 @@ namespace PaRuX.Views
                                 UpdateReplacementUndo();
                                 UpdatePriorityUndo();
                                 UpdateDuplicateUndo();
+                                UpdateFollowUpUndo();
                                 UpdateReconnectUndo();
                                 var selected = step.DependsOnStepIndexes;
                                 if (!reviewedInputs.SequenceEqual(selected)) RefreshReplacementReview();
@@ -2461,19 +2479,18 @@ namespace PaRuX.Views
                         "Aggiunge in fondo un passaggio vuoto con questo passaggio come unico input. Gli input esistenti non cambiano."));
                     void AddDraftFollowUp(bool immediatelyAfter)
                     {
-                        if (rendered != editorRender || index >= steps.Count || !ReferenceEquals(steps[index], step)) return;
-                        var inserted = immediatelyAfter
-                            ? WorkflowStepEditor.InsertNextDependentDraftStep(steps, index, step)
-                            : WorkflowStepEditor.AppendDependentDraftStep(steps, index, step);
-                        if (inserted is not int position)
+                        if (!ReconnectVisitCurrent() || rendered != editorRender
+                            || index >= steps.Count || !ReferenceEquals(steps[index], step)) return;
+                        if (WorkflowStepEditor.AddFollowUpWithUndo(steps, index, step, immediatelyAfter) is not { } inserted)
                         {
                             error.Text = T("Cannot add a follow-up. Check the dependencies and the 64-step limit. No steps were changed.",
                                 "Impossibile aggiungere il passaggio. Controlla le dipendenze e il limite di 64 passaggi. Nessun passaggio è stato modificato.");
                             return;
                         }
+                        lastFollowUp = inserted;
                         error.Text = T("A blank follow-up was added to the draft. Enter its goal before saving.",
                             "Aggiunto un passaggio vuoto a valle nella bozza. Inserisci l’obiettivo prima di salvare.");
-                        RenderSteps(position, focusGoal: true);
+                        RenderSteps(inserted.Added.Position, focusGoal: true);
                     }
                     followUp.Click += (_, _) => AddDraftFollowUp(immediatelyAfter: false);
                     fields.Children.Add(followUp);
@@ -2708,6 +2725,21 @@ namespace PaRuX.Views
                     "Duplicato rimosso dalla bozza. Gli altri passaggi sono rimasti invariati.");
                 RenderSteps(ticket.Position - 1, focusGoal: true);
             };
+            undoFollowUp.Click += (_, _) =>
+            {
+                if (!ReconnectVisitCurrent() || lastFollowUp is not { } ticket) return;
+                lastFollowUp = null;
+                if (!ticket.Added.TryUndo(steps))
+                {
+                    UpdateFollowUpUndo();
+                    error.Text = T("The draft changed. No step was removed.",
+                        "La bozza è cambiata. Nessun passaggio è stato rimosso.");
+                    return;
+                }
+                error.Text = T("Blank follow-up removed from the draft. Other steps were kept.",
+                    "Passaggio vuoto a valle rimosso dalla bozza. Gli altri passaggi sono rimasti invariati.");
+                RenderSteps(ticket.Source, focusGoal: true);
+            };
             undoPriorityChange.Click += (_, _) =>
             {
                 if (lastPriorityChange is not { } ticket) return;
@@ -2845,6 +2877,7 @@ namespace PaRuX.Views
             panel.Children.Add(undoReplacement);
             panel.Children.Add(undoPriorityChange);
             panel.Children.Add(undoDuplicate);
+            panel.Children.Add(undoFollowUp);
             RenderSteps();
 
             var scroll = new ScrollViewer
