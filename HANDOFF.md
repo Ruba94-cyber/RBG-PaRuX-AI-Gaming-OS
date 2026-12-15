@@ -1,3 +1,8 @@
+## 2026-12-15 - Show when unchanged workflow inputs point to edited predecessors
+
+- This commit indicates saved input ordinals that remain identical while a direct predecessor's name, goal or role changed. The diagnostic is bounded, does not expose those values, and does not infer a stable step identity or submit work.
+- Linux: 13/13 direct compiled saved-version and source-wiring checks, versus 10/13 on the prior code. Native WinUI, Core and workflow dispatch remain NOT RUN.
+
 ## 2026-12-15 - Withhold exact MCP usage for contradictory nested stream fields
 
 - This commit withholds exact MCP usage and rates when case aliases make nested recognized output or accounting fields contradictory. A later valid frame does not rehabilitate that round. Unrelated vendor extensions, streamed text and tool behavior are unchanged.

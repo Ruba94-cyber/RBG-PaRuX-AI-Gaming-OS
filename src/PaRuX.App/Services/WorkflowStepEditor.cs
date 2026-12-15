@@ -205,6 +205,7 @@ internal static class WorkflowStepEditor
         {
             string position = T("Step ", "Passaggio ") + (i + 1);
             string? summary = null;
+            string? unchangedReferenceNotice = null;
             if (i >= before.Count || i >= after.Count)
             {
                 bool newStepExists = i < after.Count;
@@ -245,10 +246,31 @@ internal static class WorkflowStepEditor
                         AddValue(position + " · " + field,
                             FormatDependencies(before[i]), FormatDependencies(after[i]));
                 }
+                else
+                {
+                    // An unchanged list of positions can still refer to different
+                    // saved text after editing or replacing a predecessor. This
+                    // compares only direct targets, not persistent step identity.
+                    int[] changedTargets = after[i].DependsOnStepIndexes.Where(target =>
+                        !SameSavedText(before[target], after[target])).ToArray();
+                    if (changedTargets.Length > 0)
+                    {
+                        const int shownTargets = 8;
+                        string numbers = string.Join(", ", changedTargets.Take(shownTargets).Select(index => index + 1));
+                        if (changedTargets.Length > shownTargets)
+                            numbers += T(" and ", " e ") + (changedTargets.Length - shownTargets) + T(" more", " altri");
+                        unchangedReferenceNotice = T(
+                            "dependency positions and order unchanged; saved text changed at input steps: ",
+                            "posizioni e ordine delle dipendenze invariati; testo salvato modificato nei passaggi di input: ")
+                            + numbers + ".";
+                    }
+                }
                 if (fields.Count > 0) summary = string.Join(", ", fields);
             }
             if (summary != null)
                 text.AppendLine().Append(position).Append(": ").Append(summary);
+            if (unchangedReferenceNotice != null)
+                text.AppendLine().Append(position).Append(": ").Append(unchangedReferenceNotice);
         }
         if (text.Length == reported)
             text.AppendLine().Append(T("No step fields changed.", "Nessun campo dei passaggi è cambiato."));
@@ -262,6 +284,11 @@ internal static class WorkflowStepEditor
                 "Some value pairs could not be shown safely within the comparison limits. Inspect each saved version to review its steps.",
                 "Alcune coppie di valori non possono essere mostrate in sicurezza entro i limiti del confronto. Ispeziona ogni versione salvata per controllarne i passaggi."));
         return text.ToString();
+
+        static bool SameSavedText(WorkflowStepTemplate first, WorkflowStepTemplate second) =>
+            string.Equals(first.Name, second.Name, StringComparison.Ordinal)
+            && string.Equals(first.Goal, second.Goal, StringComparison.Ordinal)
+            && string.Equals(first.Role, second.Role, StringComparison.Ordinal);
 
         static string FormatDependencies(WorkflowStepTemplate step) =>
             "[" + string.Join(", ", step.DependsOnStepIndexes.Select(index => index + 1)) + "]";

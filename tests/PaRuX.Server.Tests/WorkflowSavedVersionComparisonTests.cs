@@ -154,6 +154,50 @@ public sealed class WorkflowSavedVersionComparisonTests
         Assert.True(detail.Length < 38_000);
     }
 
+    [Theory]
+    [InlineData(false, "Step 3: dependency positions and order unchanged; saved text changed at input steps: 1.")]
+    [InlineData(true, "Passaggio 3: posizioni e ordine delle dipendenze invariati; testo salvato modificato nei passaggi di input: 1.")]
+    public void Exact_version_comparison_calls_out_a_changed_direct_target_without_revealing_text(
+        bool italian, string expected)
+    {
+        var previous = Snapshot(Prior, null, 1);
+        var newer = Snapshot(Next, Prior, 2);
+        newer.Steps[0].Goal = "New private project material.";
+        previous.Steps.Add(new() { Goal = "Independent branch", DependsOnStepIndexes = [1] });
+        newer.Steps.Add(new() { Goal = "Independent branch", DependsOnStepIndexes = [1] });
+
+        string summary = Assert.IsType<string>(WorkflowStepEditor.CompareSavedVersions(newer, previous, italian));
+        Assert.Contains(expected, summary);
+        Assert.DoesNotContain("New private project material", summary);
+        Assert.DoesNotContain(italian ? "Passaggio 4:" : "Step 4:", summary);
+        Assert.Contains(expected, WorkflowStepEditor.CompareSavedVersions(newer, previous, italian, showValues: true));
+        Assert.Equal(new[] { 0, 1 }, newer.Steps[2].DependsOnStepIndexes);
+
+        newer.Steps[2].DependsOnStepIndexes = [1, 0];
+        string reordered = Assert.IsType<string>(WorkflowStepEditor.CompareSavedVersions(newer, previous, italian));
+        Assert.DoesNotContain(expected, reordered);
+        Assert.Contains(italian ? "Passaggio 3: posizioni o ordine delle dipendenze"
+            : "Step 3: dependency positions or order", reordered);
+    }
+
+    [Fact]
+    public void The_notice_preserves_the_saved_input_order_and_bounds_its_target_list()
+    {
+        var previous = Snapshot(Prior, null, 1);
+        var newer = Snapshot(Next, Prior, 2);
+        previous.Steps = Enumerable.Range(1, 12).Select(i => new WorkflowStepTemplate { Goal = $"Old {i}" }).ToList();
+        newer.Steps = Enumerable.Range(1, 12).Select(i => new WorkflowStepTemplate { Goal = $"New {i}" }).ToList();
+        int[] ordered = [9, 3, 2, 1, 0, 4, 8, 7, 5, 6, 10, 11];
+        previous.Steps.Add(new() { Goal = "Merge inputs", DependsOnStepIndexes = ordered.ToList() });
+        newer.Steps.Add(new() { Goal = "Merge inputs", DependsOnStepIndexes = ordered.ToList() });
+
+        string summary = Assert.IsType<string>(WorkflowStepEditor.CompareSavedVersions(newer, previous, false));
+        Assert.Contains("Step 13: dependency positions and order unchanged; saved text changed at input steps: "
+            + "10, 4, 3, 2, 1, 5, 9, 8 and 4 more.", summary);
+        Assert.DoesNotContain("Old 1", summary);
+        Assert.Equal(ordered, newer.Steps[12].DependsOnStepIndexes);
+    }
+
     [Fact]
     public void Value_reveal_is_explicit_read_only_and_rechecks_the_current_version_pair()
     {
