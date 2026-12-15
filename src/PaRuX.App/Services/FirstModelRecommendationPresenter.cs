@@ -155,6 +155,12 @@ namespace PaRuX.Services
         public static string Headline(FirstModelCandidate candidate, FirstModelAdvice advice, bool italian) =>
             (italian ? "Consigliato per il tuo PC: " : "Recommended for your PC: ") + candidate.Model.Title + ". " + Reason(candidate, advice, italian);
 
+        /// <summary>Offline discovery is browse-only. Open the existing local picker instead of
+        /// treating a saved online hint (or the absence of one) as a provider handoff.</summary>
+        internal static bool UseLocalChatPicker(FirstModelAdvice? advice, FirstModelCandidate? choice, bool corporate) =>
+            advice is not null && string.IsNullOrWhiteSpace(advice.BundledPortableStarterModel)
+            && (choice?.IsInstalled == true || advice.OfflineMode && !corporate);
+
         /// <summary>Inventory presence does not prove that the configured local Chat can answer.</summary>
         public static string InstalledChatGuidance(bool italian) => italian
             ? "Se serve, apri Scegli un modello locale per Chat e conferma Usa per Chat. Controlla poi la risposta con Verifica la Chat locale."

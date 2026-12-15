@@ -230,8 +230,13 @@ namespace PaRuX.Views
             var (selected, isExplicit) = FirstModelRecommendationPresenter.ResolveReviewedSelection(advice, _explicitlySelectedFirstModel);
             if (!isExplicit) _explicitlySelectedFirstModel = null;
             bool selectedIsRecommended = selected != null && !isExplicit;
+            bool localPicker = FirstModelRecommendationPresenter.UseLocalChatPicker(advice, selected, CorporateMode.IsActive);
             FirstModelHeadlineText.Text = selected == null
-                ? T("Choose a compatible chat model in Model Hub.", "Scegli un modello di chat compatibile nel Model Hub.")
+                ? localPicker
+                    ? T("Browse models stored on this PC.", "Sfoglia i modelli presenti su questo PC.")
+                    : T("Choose a compatible chat model in Model Hub.", "Scegli un modello di chat compatibile nel Model Hub.")
+                : advice.OfflineMode && !selected.IsInstalled
+                ? T("Saved catalogue option (not installed): ", "Opzione del catalogo salvato (non installata): ") + selected.Model.Title
                 : selectedIsRecommended
                 ? FirstModelRecommendationPresenter.Headline(selected, advice, UiText.IsItalian)
                 : T("Selected model: ", "Modello selezionato: ") + selected.Model.Title + ". "
@@ -255,10 +260,10 @@ namespace PaRuX.Views
                     FirstModelDetailText.Text += "\n" + FirstModelRecommendationPresenter.InstalledChatGuidance(UiText.IsItalian);
                 FirstModelDetailText.Visibility = Visibility.Visible;
                 if (FirstModelInstallButton != null)
-                    FirstModelInstallButton.Content = selected.IsInstalled
+                    FirstModelInstallButton.Content = localPicker
                         ? T("Choose a local Chat model", "Scegli un modello locale per Chat")
                         : advice.OfflineMode
-                            ? T("Browse local models", "Sfoglia i modelli locali")
+                            ? T("Browse models in Model Hub", "Sfoglia i modelli nel Model Hub")
                             : selectedIsRecommended
                                 ? T("Get the recommended model", "Scarica il modello consigliato")
                                 : T("Open selected model in Model Hub", "Apri il modello selezionato nel Model Hub");
@@ -269,7 +274,9 @@ namespace PaRuX.Views
                 FirstModelDetailText.Text = explanation ?? string.Empty;
                 FirstModelDetailText.Visibility = explanation is null ? Visibility.Collapsed : Visibility.Visible;
                 if (FirstModelInstallButton != null)
-                    FirstModelInstallButton.Content = T("Browse models in Model Hub", "Sfoglia i modelli nel Model Hub");
+                    FirstModelInstallButton.Content = localPicker
+                        ? T("Choose a local Chat model", "Scegli un modello locale per Chat")
+                        : T("Browse models in Model Hub", "Sfoglia i modelli nel Model Hub");
             }
 
             ShowFirstModelActions(installable: true);
@@ -324,18 +331,52 @@ namespace PaRuX.Views
 
         private async Task ShowLocalChatAssignmentAsync()
         {
-            if (_localChatAssignmentOpen || !IsLoaded || XamlRoot is null) return;
-            _localChatAssignmentOpen = true;
+            if (_localChatAssignmentOpen || !IsLoaded || XamlRoot is not { } root || _modelAdvice is not { } advice) return;
             int epoch = _firstModelAdviceEpoch;
+            bool corporate = CorporateMode.IsActive;
+            bool offlineBrowse = advice.OfflineMode && !corporate;
+
+            bool OwnsPicker() => IsLoaded && _modelDownloadViewLoaded && ReferenceEquals(XamlRoot, root)
+                && epoch == _firstModelAdviceEpoch && ReferenceEquals(_modelAdvice, advice)
+                && CorporateMode.IsActive == corporate
+                && FirstModelRecommendationPresenter.UseLocalChatPicker(advice,
+                    FirstModelRecommendationPresenter.ResolveReviewedSelection(advice, _explicitlySelectedFirstModel).Candidate, corporate);
+
+            void Report(string english, string italian)
+            {
+                if (!OwnsPicker() || FirstModelStatusText is null) return;
+                FirstModelStatusText.Text = T(english, italian);
+                FirstModelStatusText.Visibility = Visibility.Visible;
+            }
+
+            if (!OwnsPicker()) return;
+            _localChatAssignmentOpen = true;
             try
             {
-                // This existing owner-local inventory request runs only after the explicit click.
-                // Do not use recommendation descriptions or display names as paths.
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-                var inventory = await ModelDownloadClient.Current.ListManagedModelsAsync(timeout.Token);
-                if (!IsLoaded || XamlRoot is null || epoch != _firstModelAdviceEpoch ||
-                    FirstModelRecommendationPresenter.ResolveReviewedSelection(_modelAdvice, _explicitlySelectedFirstModel).Candidate?.IsInstalled != true)
-                    return;
+                List<ManagedModelInfo> inventory;
+                if (offlineBrowse)
+                {
+                    // Do not open a provider or start/reconnect Core to browse offline.
+                    if (PaRuXServerController.TryReadReviewedCoreIdentity() is not { } peer)
+                    {
+                        Report("Local models are unavailable because Core is not running or cannot be confirmed. Check Runtime Manager and try again.",
+                            "I modelli locali non sono disponibili perché Core non è in esecuzione o non può essere confermato. Controlla il Gestore runtime e riprova.");
+                        return;
+                    }
+                    inventory = await ModelDownloadClient.Current.ReadReviewedManagedModelsAsync(peer, timeout.Token);
+                    if (!OwnsPicker()) return;
+                    if (PaRuXServerController.TryReadReviewedCoreIdentity() != peer)
+                    {
+                        Report("The local inventory changed while opening the picker. Try again.",
+                            "L’inventario locale è cambiato durante l’apertura. Riprova.");
+                        return;
+                    }
+                }
+                else
+                    inventory = await ModelDownloadClient.Current.ListManagedModelsAsync(timeout.Token);
+
+                if (!OwnsPicker()) return;
                 var dialog = new ContentDialog
                 {
                     Title = T("Choose a local Chat model", "Scegli un modello locale per Chat"),
@@ -346,18 +387,14 @@ namespace PaRuX.Views
                         Content = RoleProfilePanel.CreateChatAssignmentPicker(inventory)
                     },
                     CloseButtonText = T("Done", "Fine"),
-                    XamlRoot = XamlRoot
+                    XamlRoot = root
                 };
                 AutomationProperties.SetAutomationId(dialog, "Setup_LocalChatAssignment_Dialog");
                 await dialog.ShowAsync();
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
-                if (IsLoaded && epoch == _firstModelAdviceEpoch && FirstModelStatusText != null)
-                {
-                    FirstModelStatusText.Text = T("Could not open the local model picker.", "Impossibile aprire la scelta del modello locale.");
-                    FirstModelStatusText.Visibility = Visibility.Visible;
-                }
+                Report("Could not open the local model picker.", "Impossibile aprire la scelta del modello locale.");
             }
             finally { _localChatAssignmentOpen = false; }
         }
@@ -411,21 +448,15 @@ namespace PaRuX.Views
         {
             FirstModelCandidate? best =
                 FirstModelRecommendationPresenter.ResolveReviewedSelection(_modelAdvice, _explicitlySelectedFirstModel).Candidate;
-            if (best == null)
+            if (FirstModelRecommendationPresenter.UseLocalChatPicker(_modelAdvice, best, CorporateMode.IsActive))
             {
+                // An offline hint never identifies a file to assign or a provider to open.
                 SuggestedQuantHintForHandoff = null;
-                FindModelRequested?.Invoke(string.Empty);
-                return;
-            }
-
-            // An installed model needs no download. Opening the local picker is not an assignment.
-            if (best.IsInstalled)
-            {
                 await ShowLocalChatAssignmentAsync();
                 return;
             }
 
-            if (_modelAdvice?.OfflineMode == true)
+            if (best == null || _modelAdvice?.OfflineMode == true)
             {
                 SuggestedQuantHintForHandoff = null;
                 FindModelRequested?.Invoke(string.Empty);

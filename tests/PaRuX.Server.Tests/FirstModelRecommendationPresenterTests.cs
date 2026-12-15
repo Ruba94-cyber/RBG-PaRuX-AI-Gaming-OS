@@ -6,6 +6,32 @@ namespace PaRuX.Server.Tests;
 
 public sealed class FirstModelRecommendationPresenterTests
 {
+    [Theory]
+    [InlineData("offline-no-hint", true)]
+    [InlineData("offline-cached-publisher-hint", true)]
+    [InlineData("offline-installed", true)]
+    [InlineData("online-installed", true)]
+    [InlineData("online-catalogue", false)]
+    [InlineData("unknown-advice", false)]
+    [InlineData("corporate-no-hint", false)]
+    [InlineData("corporate-installed", true)]
+    [InlineData("bundled-portable", false)]
+    public void Only_existing_install_or_confirmed_non_corporate_offline_mode_opens_local_picker(string kind, bool expected)
+    {
+        var advice = kind == "unknown-advice" ? null : new FirstModelAdvice
+        {
+            OfflineMode = !kind.StartsWith("online", StringComparison.Ordinal),
+            BundledPortableStarterModel = kind == "bundled-portable" ? "fixture.gguf" : null
+        };
+        var choice = kind.EndsWith("-installed", StringComparison.Ordinal)
+            ? new FirstModelCandidate { IsInstalled = true }
+            : kind.EndsWith("-hint", StringComparison.Ordinal) || kind == "online-catalogue"
+                ? new FirstModelCandidate { IsInstalled = false } : null;
+        Assert.Equal(expected, FirstModelRecommendationPresenter.UseLocalChatPicker(
+            advice, choice, kind.StartsWith("corporate", StringComparison.Ordinal)));
+    }
+
+
     private const long Gb = 1024L * 1024 * 1024;
 
     private static readonly DateTime DiscoveryClock = new(2026, 12, 10, 0, 0, 0, DateTimeKind.Utc);

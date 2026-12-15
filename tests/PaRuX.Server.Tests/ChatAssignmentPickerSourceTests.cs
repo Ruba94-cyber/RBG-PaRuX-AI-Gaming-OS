@@ -36,14 +36,34 @@ public sealed class ChatAssignmentPickerSourceTests
             "private async void FirstModelInstall_Click");
         Assert.Contains("ListManagedModelsAsync(timeout.Token)", picker, StringComparison.Ordinal);
         Assert.Contains("RoleProfilePanel.CreateChatAssignmentPicker(inventory)", picker, StringComparison.Ordinal);
-        Assert.Contains("epoch != _firstModelAdviceEpoch", picker, StringComparison.Ordinal);
+        Assert.Contains("epoch == _firstModelAdviceEpoch", picker, StringComparison.Ordinal);
         Assert.DoesNotContain("SetRoleAsync", picker, StringComparison.Ordinal);
         Assert.DoesNotContain("TryHandoffToModelHub", picker, StringComparison.Ordinal);
         Assert.DoesNotContain("VerifyChatCore", picker, StringComparison.Ordinal);
         string click = source[source.IndexOf("private async void FirstModelInstall_Click", StringComparison.Ordinal)..];
-        Assert.Contains("if (best.IsInstalled)", click, StringComparison.Ordinal);
+        Assert.Contains("UseLocalChatPicker(_modelAdvice, best, CorporateMode.IsActive)", click, StringComparison.Ordinal);
         Assert.Contains("await ShowLocalChatAssignmentAsync();", click, StringComparison.Ordinal);
 
+    }
+
+    [Fact]
+    public void Offline_setup_opens_only_the_current_local_peer_inventory_without_provider_handoff()
+    {
+        string source = ReadViewSource("OnboardingView.FirstModel.cs");
+        string picker = Between(source, "private async Task ShowLocalChatAssignmentAsync()",
+            "private async void FirstModelInstall_Click");
+        string offline = Between(picker, "if (offlineBrowse)", "else\n                    inventory");
+        Assert.Contains("TryReadReviewedCoreIdentity() is not { } peer", offline);
+        Assert.Contains("ReadReviewedManagedModelsAsync(peer, timeout.Token)", offline);
+        Assert.Contains("TryReadReviewedCoreIdentity() != peer", offline);
+        Assert.DoesNotContain("ListManagedModelsAsync", offline);
+        Assert.DoesNotContain("FindModelRequested", offline);
+        Assert.Contains("ReferenceEquals(_modelAdvice, advice)", picker);
+        string click = Between(source, "private async void FirstModelInstall_Click", "private async void FirstModelOther_Click");
+        string localAction = Between(click, "UseLocalChatPicker(_modelAdvice", "if (best == null");
+        Assert.Contains("await ShowLocalChatAssignmentAsync();", localAction);
+        Assert.DoesNotContain("FindModelRequested", localAction);
+        Assert.Contains("Saved catalogue option (not installed): ", source);
     }
 
     [Fact]

@@ -1,3 +1,8 @@
+## 2026-12-15 - Open the existing local model picker from confirmed offline Setup
+
+- This commit replaces an empty offline setup handoff with the existing explicit local model picker from confirmed running Core inventory, including when any cached recommendation is not installed. It does not choose from cached hints, launch Core or write a preference by opening.
+- Linux: 69/69 linked first-model and source-wiring cases, versus 65/69 on the prior code. Native picker, Windows path fixture, actual Core and role Apply remain NOT RUN.
+
 ## 2026-12-15 - Reuse prepared bounded excerpt text while filtering returned documents
 
 - This commit prepares one visible-result filter query and reuses exact normalized excerpts across input changes for the same returned list. It does not expose hidden text, modify search semantics or read originals.
