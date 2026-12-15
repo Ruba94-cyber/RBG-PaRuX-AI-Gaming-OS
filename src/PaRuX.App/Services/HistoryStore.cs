@@ -531,6 +531,12 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
                 && ComicStoryboardBridge.MatchesBoard(ComicStoryboardBridge.ExpectedAfterAppend(reviewed, append, sceneId),
                     ChatCharacterReferencePolicy.ReadStoryboard(candidate)));
 
+        internal static bool SaveComicStoryboardBatchAppend(Conversation conversation, NamedStoryboardCheckpoint checkpoint,
+            ChatCharacterReferencePolicy.Storyboard reviewed, ComicStoryboardBridge.BatchAppendReview batch, IReadOnlyList<string> ids) =>
+            SaveCore(conversation, localCheckpoint: true, checkpoint, (candidate, durable) =>
+                MatchesStoryboardEditableHistory(candidate, durable, stagedSuffix: ids.Count + 1)
+                && ComicStoryboardBridge.MatchesBatchSuffix(candidate, durable, reviewed, batch, ids));
+
         internal static bool SaveComicStoryboardCopy(Conversation conversation, NamedStoryboardCheckpoint checkpoint,
             ChatCharacterReferencePolicy.Storyboard reviewed, ComicStoryboardBridge.Review review, string editId, string fields) =>
             SaveCore(conversation, localCheckpoint: true, checkpoint, (candidate, durable) =>

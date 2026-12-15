@@ -230,7 +230,7 @@ public sealed class ComicStoryboardBridgeTests
         int detect = view.IndexOf("ComicStoryboardBridge.AppendPanelFromComposer(text)", send, StringComparison.Ordinal);
         int dispatch = view.IndexOf("ChatSession.Current.SendAsync(", detect, StringComparison.Ordinal);
         Assert.True(send >= 0 && detect > send && dispatch > detect);
-        string typed = view[detect..view.IndexOf("if (!owner.IsIncognito && TryStartStoryNarrationPicker(text))", detect, StringComparison.Ordinal)];
+        string typed = view[detect..view.IndexOf("if (StoryboardStillComparison.Parse(slash.stripped)", detect, StringComparison.Ordinal)];
         Assert.Contains("PrepareCurrentComicStoryboardAppend(owner, panelNumber)", typed);
         Assert.Contains("ShowComicStoryboardCopyAsync(selection.DraftMessage, selection, panelNumber, text)", typed);
         Assert.DoesNotContain("Save", typed);
@@ -241,7 +241,7 @@ public sealed class ComicStoryboardBridgeTests
         Assert.Contains("InputBox.Text == composerText && _pendingAttachments.Count == 0", dialog);
         Assert.Contains("saved && composerText is not null && OwnsReview()", dialog);
         string session = Read("Services", "ChatSession.cs");
-        int local = session.IndexOf("if (CharacterReferenceFileReview.CheckReferenceNumber(text) is not null", StringComparison.Ordinal);
+        int local = session.IndexOf("if (StoryboardStillComparison.Parse(text) is not null", StringComparison.Ordinal);
         int next = session.IndexOf("if (ChatCharacterReferencePolicy.IsReferenceReview(text))", StringComparison.Ordinal);
         Assert.True(local >= 0 && next > local);
         string localGuard = session[local..next];

@@ -3699,6 +3699,13 @@ namespace PaRuX.Views
         private void UpdateRouteLabel()
         {
             string text = InputBox.Text ?? string.Empty;
+            if (ComicStoryboardBridge.AppendPanelsFromComposer(text) is not null)
+            {
+                SetRoutePreview(T("Storyboard scene batch review · this chat", "Revisione di più scene · questa chat"));
+                ToolTipService.SetToolTip(RoutePill, T("Reviews the selected comic panels locally. Nothing is saved or rendered on send.",
+                    "Rivede in locale le vignette selezionate. L’invio non salva né genera nulla."));
+                return;
+            }
             if (ComicStoryboardBridge.AppendPanelFromComposer(text) is not null)
             {
                 SetRoutePreview(T("Storyboard review · this chat", "Revisione storyboard · questa chat"));
@@ -3844,6 +3851,19 @@ namespace PaRuX.Views
                 InputBox.Text = string.Empty;
                 SetRoutePreview(null);
                 _ = CheckCharacterReferenceFromComposerAsync(owner, referenceNumber);
+                return;
+            }
+            if (ComicStoryboardBridge.AppendPanelsFromComposer(slash.stripped) is { } batch)
+            {
+                if (owner.IsIncognito || _pendingAttachments.Count != 0 || slash.skillId is not null)
+                    ShowTransientStatus(T("Use this command in the saved comic’s chat without attachments or a one-time skill.",
+                        "Usa questo comando nella chat in cui hai salvato il fumetto, senza allegati o skill per questo invio."));
+                else if (batch.First != 0 && ChatSession.Current.PrepareCurrentComicStoryboardAppend(owner, batch.First) is { } selection
+                    && batch.Fits(selection.Draft, selection.Board))
+                    _ = ShowComicStoryboardBatchAppendAsync(selection, batch, text);
+                else
+                    ShowTransientStatus(T("Choose an increasing range of comic panels with room in the storyboard for the same pinned character.",
+                        "Scegli un intervallo crescente di vignette che entri nello storyboard dello stesso personaggio fissato."));
                 return;
             }
             if (ComicStoryboardBridge.AppendPanelFromComposer(text) is { } panelNumber)

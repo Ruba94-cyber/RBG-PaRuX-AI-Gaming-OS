@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
@@ -170,4 +171,104 @@ public sealed partial class ChatView
             gaming.StateChanged -= RetireOnGaming;
         }
     }
+
+    private async Task ShowComicStoryboardBatchAppendAsync(ChatSession.ComicStoryboardSelection selection,
+        ComicStoryboardBridge.PanelRange range, string composerText)
+    {
+        var session = ChatSession.Current;
+        var owner = selection.Owner;
+        var visit = _boundAttachmentVisit;
+        var gaming = GamingManager.Current;
+        if (XamlRoot is not { } root || !range.Fits(selection.Draft, selection.Board)) return;
+        var fields = new StackPanel { Spacing = 8 };
+        fields.Children.Add(new TextBlock
+        {
+            Text = T("Each panel keeps its exact image description. Enter motion for every scene. Only text will be added.",
+                "Ogni vignetta conserva la descrizione esatta dell’immagine. Inserisci il movimento per ogni scena. Verrà aggiunto solo testo."),
+            TextWrapping = TextWrapping.Wrap
+        });
+        var inputs = Enumerable.Range(range.First, range.Last - range.First + 1).Select(number =>
+        {
+            var title = new TextBox { Header = T($"Scene title for panel {number}", $"Titolo scena per la vignetta {number}"),
+                Text = T($"Panel {number}", $"Vignetta {number}"), MaxLength = 96 };
+            var motion = new TextBox { Header = T($"Motion for panel {number}", $"Movimento per la vignetta {number}"),
+                MaxLength = 1000, TextWrapping = TextWrapping.Wrap };
+            fields.Children.Add(title);
+            fields.Children.Add(new TextBlock { Text = selection.Draft.Panels[number - 1].ImagePrompt ?? string.Empty,
+                TextWrapping = TextWrapping.Wrap });
+            fields.Children.Add(motion);
+            return (Title: title, Motion: motion);
+        }).ToArray();
+        var dialog = new ContentDialog
+        {
+            XamlRoot = root, Title = T("Review new storyboard scenes", "Rivedi le nuove scene dello storyboard"),
+            PrimaryButtonText = T("Add all selected scenes", "Aggiungi tutte le scene selezionate"),
+            CloseButtonText = T("Cancel", "Annulla"), DefaultButton = ContentDialogButton.Close,
+            IsPrimaryButtonEnabled = false, Content = new ScrollViewer { MaxHeight = 460, Content = fields }
+        };
+        AutomationProperties.SetAutomationId(dialog, "Chat_ComicStoryboard_BatchDialog");
+        int retired = 0;
+        bool OwnsReview() => Volatile.Read(ref retired) == 0 && IsLoaded && XamlRoot == root
+            && !gaming.IsActive && OwnsComposerVisit(owner, visit) && !owner.IsIncognito
+            && InputBox.Text == composerText && _pendingAttachments.Count == 0;
+        void Retire()
+        {
+            if (Interlocked.Exchange(ref retired, 1) != 0) return;
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                try { dialog.Hide(); }
+                catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
+            });
+        }
+        void RetireOnUnload(object sender, RoutedEventArgs args) => Retire();
+        void RetireOnGaming(object? sender, EventArgs args) { if (gaming.IsActive) Retire(); }
+
+        ComicStoryboardBridge.BatchAppendReview? shown = null, confirmed = null;
+        void Refresh()
+        {
+            shown = OwnsReview() ? ComicStoryboardBridge.SelectBatchAppend(selection.Draft, selection.Board, range,
+                inputs.Select(pair => (pair.Title.Text, pair.Motion.Text)).ToArray()) : null;
+            dialog.IsPrimaryButtonEnabled = shown is not null;
+        }
+        foreach (var pair in inputs)
+        {
+            pair.Title.TextChanged += (_, _) => Refresh();
+            pair.Motion.TextChanged += (_, _) => Refresh();
+        }
+        dialog.PrimaryButtonClick += (_, args) =>
+        {
+            confirmed = OwnsReview() ? shown : null;
+            if (confirmed is null) args.Cancel = true;
+        };
+
+        Refresh();
+        session.ConversationChanged += Retire;
+        Unloaded += RetireOnUnload;
+        gaming.StateChanged += RetireOnGaming;
+        try
+        {
+            if (!OwnsReview() || await dialog.ShowAsync() != ContentDialogResult.Primary || !OwnsReview()
+                || confirmed is null || !ReferenceEquals(confirmed, shown)) return;
+            if (session.SaveComicStoryboardBatchAppend(selection, confirmed, OwnsReview) && OwnsReview())
+            {
+                ChatDraftCoordinator.Current.ClearDraft(owner.Id);
+                InputBox.Text = string.Empty;
+                SetRoutePreview(null);
+            }
+            else if (OwnsReview())
+                ShowTransientStatus(T("The comic or storyboard changed, or the draft could not be saved. No scene was added.",
+                    "Il fumetto o lo storyboard è cambiato, oppure non è stato possibile salvare la bozza. Non è stata aggiunta alcuna scena."));
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
+        {
+            if (OwnsReview()) ShowTransientStatus(T("Could not review those storyboard scenes.", "Impossibile rivedere queste scene dello storyboard."));
+        }
+        finally
+        {
+            session.ConversationChanged -= Retire;
+            Unloaded -= RetireOnUnload;
+            gaming.StateChanged -= RetireOnGaming;
+        }
+    }
+
 }

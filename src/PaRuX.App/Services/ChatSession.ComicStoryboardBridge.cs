@@ -109,6 +109,82 @@ public sealed partial class ChatSession
         return true;
     }
 
+    internal bool SaveComicStoryboardBatchAppend(ComicStoryboardSelection selection, ComicStoryboardBridge.BatchAppendReview review,
+        Func<bool> stillCurrent)
+    {
+        Conversation owner = selection.Owner;
+        long revision = ConversationRevision;
+        bool Current() => stillCurrent() && ReferenceEquals(owner, Conversation) && ConversationRevision == revision
+            && !owner.IsIncognito && !IsBusy && !_characterIntake && !GamingManager.Current.IsActive && _comicDiscussion is null;
+
+        ChatMessage[] edits;
+        ChatMessage notice;
+        lock (_persistGate)
+        {
+            if (!Current() || !ReferenceEquals(selection.DraftMessage, LatestComicDraft(owner))
+                || CaptureComicDraft(selection.DraftMessage, selection.Comic) is null
+                || selection.DraftMessage.ComicStory is not { } draft
+                || ComicStoryboardBridge.SelectBatchAppend(draft, selection.Board, review.Range,
+                    review.Entries.Select(entry => (entry.Title, entry.Motion)).ToArray()) is not { } actual
+                || !actual.Entries.SequenceEqual(review.Entries)
+                || !ComicStoryboardBridge.MatchesBoard(selection.Board, ReadStoryboard(owner))
+                || !ReferenceEquals(selection.PinEvent, CurrentComicPin(owner))
+                || selection.PinEvent.MessageId != selection.PinEventId
+                || selection.PinEvent.CharacterReferenceIndex != selection.PinIndex) return false;
+
+            var (pin, digest) = ChooseEditSource(owner, null, CharacterImageLimit);
+            if (pin is null || pin.Id != selection.AttachmentId || pin.FileName != selection.Name || pin.LocalPath != selection.Path
+                || pin.MediaType != selection.MediaType || pin.SizeBytes != selection.Size || digest != selection.Digest
+                || !IsManagedCharacterImage(pin) || !ComicStoryboardBridge.ShareCurrentPin(owner, selection.DraftMessage,
+                    selection.PinEvent, selection.Board, selection.AttachmentId, selection.Digest)
+                || AdmitIdleStoryboardChange(owner, selection.Board, pin, digest, HistoryStore.ReadStoryRenderResume(owner))
+                    != StoryboardChangeAdmission.Allowed
+                || HistoryStore.CaptureNamedStoryboardCheckpoint(owner.Id) is not { } checkpoint
+                || !HistoryStore.MatchesNamedStoryboardEditableHistory(owner, checkpoint) || !Current()) return false;
+
+            string[] ids = review.Entries.Select(_ => Guid.NewGuid().ToString("N")).ToArray();
+            edits = review.Entries.Select((entry, i) => new ChatMessage
+            {
+                Role = "user", MessageId = ids[i], Content = entry.Fields,
+                CharacterReferenceAction = StoryScene, CharacterReferenceOwnerId = owner.Id,
+                CharacterStoryScopeId = selection.Board.ScopeId
+            }).ToArray();
+            notice = new ChatMessage
+            {
+                Role = "assistant", CharacterReferenceAction = StorySummary, CharacterReferenceOwnerId = owner.Id,
+                Content = T($"Added panels {review.Range.First} to {review.Range.Last} as storyboard scenes {review.Entries[0].Position} to {review.Entries[^1].Position}. Nothing was rendered.",
+                    $"Aggiunte le vignette dalla {review.Range.First} alla {review.Range.Last} come scene dello storyboard dalla {review.Entries[0].Position} alla {review.Entries[^1].Position}. Non è stato generato nulla.")
+            };
+            owner.Messages.AddRange(edits);
+            owner.Messages.Add(notice);
+            bool saved = false;
+            try
+            {
+                if (Current() && ComicStoryboardBridge.MatchesBoard(
+                    ComicStoryboardBridge.ExpectedAfterBatchAppend(selection.Board, review, ids), ReadStoryboard(owner)))
+                    saved = HistoryStore.SaveComicStoryboardBatchAppend(owner, checkpoint, selection.Board, review, ids);
+            }
+            finally
+            {
+                if (!saved)
+                {
+                    owner.Messages.Remove(notice);
+                    foreach (ChatMessage edit in edits) owner.Messages.Remove(edit);
+                }
+            }
+            if (!saved) return false;
+        }
+
+        ChatMessage? previous = null;
+        foreach (ChatMessage row in edits.Append(notice))
+        {
+            if (!Current()) break;
+            PublishWholeSceneEditRow(new(owner, owner.Id, revision, row, previous));
+            previous = row;
+        }
+        return true;
+    }
+
     internal bool SaveComicStoryboardCopy(ComicStoryboardSelection selection, ComicStoryboardBridge.Review review,
         Func<bool> stillCurrent)
     {

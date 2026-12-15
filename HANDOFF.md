@@ -1,3 +1,5 @@
+- **Windows BIC-13:** Ordinary Chat can review a consecutive panel range from a saved same-character comic with its current admitted pin and append the ordered scenes in one checkpoint. No fixed Story control or rendering. 53 offline checks passed, including four temp SQLite reopen, conflicting-write, trigger-veto and incomplete-suffix cases. Native WinUI and media remain NOT RUN.
+
 - **Windows BIC-10:** The throttled 50,000-file runner now distinguishes missing/invalid evidence, test failure and rejected row-bound metrics using fixed local codes. 51 synthetic receipt checks passed; runner parsed only. Actual Windows and the 50,000-file benchmark remain NOT RUN.
 
 - **Windows BIC-16:** Advanced comparison can take the owner to the exact installed Discover card and focus its manual speed check without executing it. 14 offline checks passed plus C# parsing; native WinUI/Core and hardware timing remain NOT RUN.

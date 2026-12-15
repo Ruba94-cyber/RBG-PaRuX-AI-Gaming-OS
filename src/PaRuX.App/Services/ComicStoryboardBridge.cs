@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.RegularExpressions;
 using PaRuX.Contracts;
 using PaRuX.Models;
 using static PaRuX.Services.ChatCharacterReferencePolicy;
@@ -38,6 +39,77 @@ internal static class ComicStoryboardBridge
             if (ordinal.Length == 2) number = number * 10 + ordinal[1] - '0';
             return number <= ComicStoryDraft.MaximumPanels ? number : 0;
         }
+    }
+
+    internal readonly record struct PanelRange(int First, int Last)
+    {
+        internal bool Fits(ComicStoryDraft draft, Storyboard board) => First >= 1 && Last > First
+            && Last <= ComicStoryDraft.MaximumPanels && draft.Panels is { } panels && Last <= panels.Length
+            && board.Scenes.Count + (Last - First + 1) <= MaximumScenes;
+    }
+
+    internal sealed record BatchAppendReview(PanelRange Range, IReadOnlyList<AppendReview> Entries);
+
+    private static readonly Regex BatchAppendCommand = new(
+        @"\A(?:add comic panels (?<first>[1-9][0-9]?) to (?<last>[1-9][0-9]?) as storyboard scenes|aggiungi le vignette dalla (?<first>[1-9][0-9]?) alla (?<last>[1-9][0-9]?) come scene dello storyboard)\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
+    internal static PanelRange? AppendPanelsFromComposer(string? text)
+    {
+        if (text is null || text.Length > 150 || text.Any(char.IsControl)) return null;
+        string request = text.Trim();
+        if (request.EndsWith('?')) return null;
+        if (request.EndsWith('.')) request = request[..^1];
+        if ((!request.StartsWith("add comic panels ", StringComparison.OrdinalIgnoreCase)
+            || !request.EndsWith(" as storyboard scenes", StringComparison.OrdinalIgnoreCase))
+            && (!request.StartsWith("aggiungi le vignette dalla ", StringComparison.OrdinalIgnoreCase)
+            || !request.EndsWith(" come scene dello storyboard", StringComparison.OrdinalIgnoreCase)))
+            return null;
+        Match match = BatchAppendCommand.Match(request);
+        return match.Success && int.TryParse(match.Groups["first"].Value, out int first)
+            && int.TryParse(match.Groups["last"].Value, out int last) && first < last && last <= ComicStoryDraft.MaximumPanels
+            ? new PanelRange(first, last) : default(PanelRange);
+    }
+
+    internal static BatchAppendReview? SelectBatchAppend(ComicStoryDraft draft, Storyboard board, PanelRange range,
+        IReadOnlyList<(string Title, string Motion)> inputs)
+    {
+        if (!range.Fits(draft, board) || inputs.Count != range.Last - range.First + 1) return null;
+        var reviewed = new List<AppendReview>(inputs.Count);
+        for (int i = 0; i < inputs.Count; i++)
+        {
+            if (SelectAppend(draft, board, range.First + i, inputs[i].Title, inputs[i].Motion) is not { } entry)
+                return null;
+            reviewed.Add(entry with { Position = board.Scenes.Count + i + 1 });
+        }
+        return new(range, reviewed.AsReadOnly());
+    }
+
+    internal static Storyboard ExpectedAfterBatchAppend(Storyboard original, BatchAppendReview review, IReadOnlyList<string> ids) =>
+        original with { Scenes = original.Scenes.Concat(review.Entries.Select((entry, index) =>
+            new Scene(ids[index], ids[index], entry.Title, entry.Panel.ImagePrompt, entry.Motion))).ToArray() };
+
+    internal static bool MatchesBatchSuffix(Conversation candidate, Conversation durable, Storyboard board,
+        BatchAppendReview review, IReadOnlyList<string> ids)
+    {
+        int count = review.Entries.Count;
+        int start = candidate.Messages.Count - count - 1;
+        // SaveCore separately validates the durable prefix and any trailing in-memory notices.
+        if (count is < 2 or > MaximumScenes || ids.Count != count || ids.Distinct(StringComparer.Ordinal).Count() != count
+            || start < durable.Messages.Count || !MatchesBoard(board, ReadStoryboard(durable)))
+            return false;
+        for (int i = 0; i < count; i++)
+        {
+            ChatMessage row = candidate.Messages[start + i];
+            if (!LocalStoryboardRenderArchive.IsCanonicalId(ids[i]) || row.MessageId != ids[i]
+                || row.Role != "user" || row.CharacterReferenceAction != StoryScene
+                || row.CharacterReferenceOwnerId != candidate.Id || row.CharacterStoryScopeId != board.ScopeId
+                || row.Content != review.Entries[i].Fields || row.Attachments is not { Count: 0 })
+                return false;
+        }
+        return candidate.Messages[^1] is { Role: "assistant", CharacterReferenceAction: StorySummary } notice
+            && notice.CharacterReferenceOwnerId == candidate.Id && notice.Attachments is { Count: 0 }
+            && MatchesBoard(ExpectedAfterBatchAppend(board, review, ids), ReadStoryboard(candidate));
     }
 
     internal static AppendReview? SelectAppend(ComicStoryDraft draft, Storyboard board, int panelNumber, string? title, string? motion)
