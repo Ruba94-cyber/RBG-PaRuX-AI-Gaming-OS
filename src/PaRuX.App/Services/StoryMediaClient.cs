@@ -4,7 +4,6 @@ using System.Linq;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
-using System.Security.Cryptography;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -16,7 +15,6 @@ namespace PaRuX.Services;
 internal static class StoryMediaClient
 {
     internal const string RuntimePackageName = StoryEncoderRelease.PackageName;
-    private const long MaximumBytes = 128L * 1024 * 1024;
     private const long MaximumWheelBytes = 64L * 1024 * 1024;
     private static readonly HttpClient Http = PaRuXServerController.CreateControlPlaneClient(TimeSpan.FromMinutes(6));
 
@@ -104,7 +102,7 @@ internal static class StoryMediaClient
         }
 
         long length = response.Content.Headers.ContentLength ?? 0;
-        if (length is < 12 or > MaximumBytes || response.Content.Headers.ContentType?.MediaType != "video/mp4"
+        if (length is < StoryExportBody.MinimumBytes or > StoryExportBody.MaximumBytes || response.Content.Headers.ContentType?.MediaType != "video/mp4"
             || !response.Headers.TryGetValues("X-PaRuX-Story-SHA256", out var digests))
             throw new StoryMediaException("invalid_story_output");
         string[] hashes = digests.Take(2).ToArray();
@@ -121,27 +119,11 @@ internal static class StoryMediaClient
         try
         {
             await using Stream input = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             await using (var output = new FileStream(staging, FileMode.CreateNew, FileAccess.Write, FileShare.None,
                 64 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan))
             {
                 created = true;
-                byte[] buffer = new byte[64 * 1024];
-                await input.ReadExactlyAsync(buffer.AsMemory(0, 12), ct).ConfigureAwait(false);
-                if (!buffer.AsSpan(4, 4).SequenceEqual("ftyp"u8)) throw new StoryMediaException("invalid_story_output");
-                await output.WriteAsync(buffer.AsMemory(0, 12), ct).ConfigureAwait(false);
-                hash.AppendData(buffer.AsSpan(0, 12));
-                long remaining = length - 12;
-                while (remaining > 0)
-                {
-                    int read = await input.ReadAsync(buffer.AsMemory(0, (int)Math.Min(remaining, buffer.Length)), ct).ConfigureAwait(false);
-                    if (read == 0) throw new StoryMediaException("invalid_story_output");
-                    hash.AppendData(buffer.AsSpan(0, read));
-                    await output.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
-                    remaining -= read;
-                }
-                if (await input.ReadAsync(buffer.AsMemory(0, 1), ct).ConfigureAwait(false) != 0
-                    || !CryptographicOperations.FixedTimeEquals(hash.GetHashAndReset(), Convert.FromHexString(digest!)))
+                if (!await StoryExportBody.TryCopyAsync(input, output, length, Convert.FromHexString(digest!), ct).ConfigureAwait(false))
                     throw new StoryMediaException("invalid_story_output");
                 output.Flush(flushToDisk: true);
             }
