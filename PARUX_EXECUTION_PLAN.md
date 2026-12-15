@@ -482,7 +482,7 @@ execution and measures no timing or memory. Keep recordings, references and tran
   The physical acceptance procedure uses the strict option with a receipt-bound version-3 attempt
   ledger, independently expected candidate identifiers, and at least 30 measured seconds per
   selected chain. A declared uncaptured pair or fewer than five qualifying pairs cannot pass.
-  The evaluator cannot attest run order, actual build execution, or detect omitted attempts.
+  The evaluator cannot attest run order, actual build execution, or detect omitted attempts. A separate diagnostic compares whole intervals in the first and last equal elapsed-time thirds of the selected capture chain when both have sufficient evidence. It does not change the acceptance gate or infer thermal cause.
   An opt-in version-3 preparation step fills omitted CSV digests only from intact receipt-matched captures and leaves the draft unchanged. Preparation does not evaluate performance or waive the separate physical check.
   Native matched captures and the actual Windows performance verdict remain NOT RUN.
 - A fixture, unverified parity, unsupported operation or missing native measurement cannot support a

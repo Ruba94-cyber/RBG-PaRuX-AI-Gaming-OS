@@ -93,6 +93,62 @@ class EvaluateGamingFpsTests(unittest.TestCase):
     def prepared_candidate_args(self):
         return ("--expected-source-commit", "a" * 40, "--expected-artifact-sha256", "b" * 64)
 
+    def drift_capture(self, record, pid, segments, *, another_chain=False):
+        rows = [("game.exe", pid, "ABC", interval, "0")
+                for count, interval in segments for _ in range(count)]
+        if another_chain:
+            rows.insert(1, ("game.exe", pid, "D00D", "90000", "0"))
+            rows.append(("game.exe", pid, "D00D", "90000", "0"))
+            record["swap_chain"] = "0xABC"
+        self.capture(record, pid=pid, first="4000", intervals=0, rows=rows)
+
+    def test_capture_drift_exposes_late_loss_even_with_identical_paired_mean_and_gate(self):
+        pair = self.data["pairs"][0]
+        self.drift_capture(pair["baseline"], 101, [(1200, 30)])
+        self.drift_capture(pair["parux"], 102, [(600, 20), (400, 30), (200, 60)], another_chain=True)
+        code, result = self.invoke()
+        self.assertEqual(0, code)
+        self.assertEqual("PASS", result["status"])
+        first = result["pairs"][0]
+        self.assertEqual("0/1", first["loss_percent_exact_ratio"])
+        self.assertEqual(2, first["parux"]["other_chain_rows_excluded"])
+        self.assertEqual(0, first["baseline"]["within_capture_drift"]["late_vs_early_fps_change_percent"])
+        drift = first["parux"]["within_capture_drift"]
+        self.assertEqual("MEASURED", drift["status"])
+        self.assertEqual({"intervals": 600, "covered_ms": 12000.0, "application_present_fps": 50.0}, drift["early"])
+        self.assertEqual(200, drift["late"]["intervals"])
+        self.assertEqual(12000.0, drift["late"]["covered_ms"])
+        self.assertAlmostEqual(50 / 3, drift["late"]["application_present_fps"])
+        self.assertAlmostEqual(-200 / 3, drift["late_vs_early_fps_change_percent"])
+        self.assertIn("not clock, temperature, causality or an acceptance gate", result["within_capture_drift_scope"])
+
+    def test_drift_never_partitions_a_long_stall_into_synthetic_early_or_late_intervals(self):
+        pair = self.data["pairs"][0]
+        segments = [(200, 20), (1, 28000), (200, 20)]
+        self.drift_capture(pair["baseline"], 101, segments)
+        self.drift_capture(pair["parux"], 102, segments)
+        code, result = self.invoke()
+        self.assertEqual(0, code)
+        self.assertEqual("PASS", result["status"])
+        drift = result["pairs"][0]["parux"]["within_capture_drift"]
+        self.assertEqual("INSUFFICIENT WINDOW", drift["status"])
+        self.assertEqual({"intervals": 200, "covered_ms": 4000.0}, drift["early"])
+        self.assertEqual(drift["early"], drift["late"])
+        self.assertNotIn("late_vs_early_fps_change_percent", drift)
+
+    def test_drift_needs_enough_intervals_even_when_elapsed_coverage_is_complete(self):
+        pair = self.data["pairs"][0]
+        segments = [(20, 600), (800, 30)]
+        self.drift_capture(pair["baseline"], 101, segments)
+        self.drift_capture(pair["parux"], 102, segments)
+        code, result = self.invoke()
+        self.assertEqual(0, code)
+        drift = result["pairs"][0]["parux"]["within_capture_drift"]
+        self.assertEqual("INSUFFICIENT WINDOW", drift["status"])
+        self.assertEqual({"intervals": 20, "covered_ms": 12000.0}, drift["early"])
+        self.assertEqual({"intervals": 400, "covered_ms": 12000.0}, drift["late"])
+        self.assertNotIn("late_vs_early_fps_change_percent", drift)
+
     def test_prepare_copies_only_omitted_digests_into_reusable_manifest(self):
         self.declare_attempts()
         known = copy.deepcopy(self.data)

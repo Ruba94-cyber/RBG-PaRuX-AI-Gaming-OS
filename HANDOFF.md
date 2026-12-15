@@ -1,3 +1,8 @@
+## 2026-12-15 - Report diagnostic early-to-late drift within a gaming capture
+
+- This commit compares selected-chain whole intervals at both ends of a capture using equal elapsed-time thirds. It requires sufficient duration coverage and sample count and never splits long intervals into synthetic frames. It does not change the strict paired FPS gate or diagnose temperature, cause or hardware.
+- Linux: 55/55 synthetic CSV and evaluator cases versus 52/55 on the parent, plus offline PowerShell capture contract. Native PresentMon, real games, physical temperature and performance acceptance remain NOT RUN.
+
 ## 2026-12-15 - Require an unambiguous digest for automatic Corporate model fallback
 
 - This commit requires a canonical complete SHA-256 pin before an automatic fallback candidate is opened. Contradictory leaf entries are ineligible; ambiguous governed fields and an over-bound roster fail closed. Explicit/user model selection, the memory planner and launcher are unchanged.

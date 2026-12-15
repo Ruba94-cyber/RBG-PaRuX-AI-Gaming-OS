@@ -50,6 +50,7 @@ Those and other collection conditions are owner declarations, not facts provable
 Schema: https://github.com/GameTechDev/PresentMon/blob/main/README-ConsoleApplication.md
 Only application-present intervals are counted, not displayed or generated-frame FPS.
 P95/P99 present intervals and the longest interval are diagnostic, not part of the FPS gate.
+Early/late capture drift uses the selected chain in recorded CSV order, not an attested clock.
 The numeric loss is a convenience approximation; each pair also reports its exact loss
 ratio (in percent) and how that loss compares with the exclusive limit.
 """
@@ -79,6 +80,7 @@ MAX_ROWS = 300_000
 MAX_COLUMNS = 128
 MIN_INTERVALS = 120
 MIN_DURATION_MS = 30_000
+MIN_DRIFT_INTERVALS_PER_THIRD = 30
 MAX_DURATION_RELATIVE_DELTA = Decimal("0.05")
 LOSS_LIMIT = Decimal("2")
 HEX64 = re.compile(r"[a-fA-F0-9]{64}\Z")
@@ -169,7 +171,37 @@ def capture_path(root, value):
     return resolved
 
 
-def decode_csv(data, application, chosen, minimum_duration_ms=MIN_DURATION_MS):
+def within_capture_drift(samples, elapsed):
+    # Compare equal elapsed-time thirds, not equal row counts. Admit only
+    # whole intervals in each third and do not apportion a long stall over
+    # artificial frames at either boundary. Everything is diagnostic.
+    def measure_edge(intervals):
+        measured = Decimal(0)
+        count = 0
+        for interval in intervals:
+            if 3 * (measured + interval) > elapsed:
+                break
+            measured += interval
+            count += 1
+        return count, measured
+
+    early_count, early_ms = measure_edge(samples)
+    late_count, late_ms = measure_edge(reversed(samples))
+    early = {"intervals": early_count, "covered_ms": float(early_ms)}
+    late = {"intervals": late_count, "covered_ms": float(late_ms)}
+    # 80% of a third = 4/15 of total observed time; no rounded boundary.
+    if (min(early_count, late_count) < MIN_DRIFT_INTERVALS_PER_THIRD
+            or 15 * min(early_ms, late_ms) < 4 * elapsed):
+        return {"status": "INSUFFICIENT WINDOW", "early": early, "late": late}
+    early["application_present_fps"] = float(1000 * early_count / early_ms)
+    late["application_present_fps"] = float(1000 * late_count / late_ms)
+    # Compare exact products before division; all reported rates are approximate.
+    spread = 100 * (late_count * early_ms - early_count * late_ms) / (early_count * late_ms)
+    return {"status": "MEASURED", "early": early, "late": late,
+            "late_vs_early_fps_change_percent": float(spread)}
+
+
+def decode_csv(data, application, chosen, minimum_duration_ms=MIN_DURATION_MS, *, include_drift=True):
     stream = io.TextIOWrapper(io.BytesIO(data), encoding="utf-8-sig", errors="strict", newline="")
     rows = csv.reader(stream, strict=True)
     header = next(rows, [])
@@ -213,6 +245,7 @@ def decode_csv(data, application, chosen, minimum_duration_ms=MIN_DURATION_MS):
         samples.append(interval)
     intervals = len(samples)
     require(intervals >= MIN_INTERVALS and elapsed >= minimum_duration_ms, "selected chain capture is too short")
+    drift = {"within_capture_drift": within_capture_drift(samples, elapsed)} if include_drift else {}
     samples.sort()
 
     def nearest_rank(percentile):
@@ -223,7 +256,7 @@ def decode_csv(data, application, chosen, minimum_duration_ms=MIN_DURATION_MS):
             "selected_chain_rows": selected_rows, "other_chain_rows_excluded": other_chain_rows,
             "application_present_interval_p95_ms": nearest_rank(95),
             "application_present_interval_p99_ms": nearest_rank(99),
-            "application_present_interval_max_ms": samples[-1]}
+            "application_present_interval_max_ms": samples[-1], **drift}
 
 
 def match_receipt(path, capture_digest, capture_size, process_id, expected_tool, expected_duration):
@@ -286,7 +319,8 @@ def identify_capture(root, capture, used_paths, used_hashes, used_files, used_ru
     used_files.add(identity)
     chosen = chain_value(capture["swap_chain"]) if "swap_chain" in capture else None
     metrics = decode_csv(data, context["application"], chosen,
-                         minimum_duration_ms=0 if receipt_context is not None else MIN_DURATION_MS)
+                         minimum_duration_ms=0 if receipt_context is not None else MIN_DURATION_MS,
+                         include_drift=not prepare_manifest)
     result = {"path": capture["path"], "sha256": digest, **metrics}
     if receipt_context is not None:
         result["receipt_sha256"] = match_receipt(path, digest, len(data), metrics["process_id"], *receipt_context)
@@ -469,6 +503,9 @@ def evaluate_exact(manifest, *, expected_source_commit=None, expected_artifact_s
             "chain_diagnostics": "selected rows include the first present, which is not an interval; "
                                  "excluded rows were on other swap chains within the same process, not measured",
             "interval_diagnostics": "nearest-rank p95/p99 and maximum, same application-present chain; not displayed-frame time or an acceptance gate",
+            "within_capture_drift_scope": "first and last elapsed-time thirds in selected CSV chain order; "
+                                          "whole intervals only, at least 30 intervals and 80% coverage in each; "
+                                          "not clock, temperature, causality or an acceptance gate",
             "scope": "provided digest-matched captures only; build identity, provenance and capture conditions are unverified owner declarations",
             "candidate_pin_binding": "MATCHED EXPECTED IDENTIFIERS" if pinned else "NOT SUPPLIED",
             "capture_receipt_binding": "MATCHED SUPPLIED RECEIPTS" if receipt_context else "NOT SUPPLIED",
