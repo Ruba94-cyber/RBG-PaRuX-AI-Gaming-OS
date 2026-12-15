@@ -357,10 +357,15 @@ internal static class MediaSetupPlanner
 
         // Beginner setup requires an automatic Standard choice within the
         // hardware budget; merely installing an opt-in model is not readiness.
+        // An inventory name is not a usable existing choice when the observed
+        // companion plan is for a different checkpoint. Let the current exact
+        // discovery review run instead of blocking later on the old choice.
         MediaEvaluatedVariant? installed = selection.Ranked.Where(v =>
             v.Variant.Lane == "standard" && v.AutomaticCandidate && v.Installed && v.Eligible
             && !MediaCheckpointResolution.IsGguf(v.Variant.FileName)
             && (!requireCurrentDiscovery || (FitsGuidedSetup(v)
+                && (facts.CompanionCheckpointName is null
+                    || MediaSetupFacts.MatchesCheckpoint(facts.CompanionCheckpointName, v.Variant.FileName))
                 && (!v.Variant.IsDiscovered || IsReviewedLocalDiscovery(v, facts)))))
             .OrderByDescending(v => MediaSetupFacts.MatchesCheckpoint(facts.CompanionCheckpointName, v.Variant.FileName))
             .FirstOrDefault();
@@ -371,9 +376,13 @@ internal static class MediaSetupPlanner
         // Guided setup installs the standard lane only: an uncensored variant is never the default a user gets by
         // pressing "Set up"; it stays an explicit choice in Model Hub.
         MediaEvaluatedVariant[] eligible = selection.Ranked.Where(IsGuidedDiscoveryOffer).ToArray();
+        // A present but inactive checkpoint may be reviewed from a current
+        // publisher listing. Keep it Pending: the guided executor must verify
+        // bytes, loader and companions before activating it, like a new file.
         MediaEvaluatedVariant? pick = allowDiscovered
             ? MediaDiscoveryRanking.BestProposed(eligible.Where(v =>
-                MediaDiscoveryCatalogue.IsCurrentOffer(v.Variant, batchObservedUtc)), "standard")
+                MediaDiscoveryCatalogue.IsCurrentOffer(v.Variant, batchObservedUtc)), "standard",
+                allowInstalledForReview: requireCurrentDiscovery)
             : null;
         if (pick is null && batchObservedUtc is { Kind: DateTimeKind.Utc } batch)
         {

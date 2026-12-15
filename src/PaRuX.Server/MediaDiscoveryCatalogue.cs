@@ -85,9 +85,13 @@ internal static class MediaDiscoveryRanking
         return c != 0 ? c : string.CompareOrdinal(a.Variant.Id, b.Variant.Id);
     }
 
-    /// <summary>The best proposal for one capability and lane: discovered, runnable, fitting (not too large, fit known), not installed.</summary>
-    internal static MediaEvaluatedVariant? BestProposed(IEnumerable<MediaEvaluatedVariant> evaluated, string lane) =>
-        evaluated.Where(v => v.Variant.IsDiscovered && v.Variant.Lane == lane && v.AutomaticCandidate && !v.Installed
+    /// <summary>The best proposal for one capability and lane: discovered, runnable and fitting.
+    /// Guided setup may explicitly review a current installed-but-inactive file; other callers
+    /// continue to recommend only files not already installed.</summary>
+    internal static MediaEvaluatedVariant? BestProposed(IEnumerable<MediaEvaluatedVariant> evaluated, string lane,
+        bool allowInstalledForReview = false) =>
+        evaluated.Where(v => v.Variant.IsDiscovered && v.Variant.Lane == lane && v.AutomaticCandidate
+                && (allowInstalledForReview || !v.Installed)
                 && !MediaDiscoveryPolicy.RequiresStandardSuggestionReview(v.Variant)
                 && v.Fit.Class is MediaFitClass.Fits or MediaFitClass.Offload)
             .OrderBy(v => v, Comparer<MediaEvaluatedVariant>.Create(Compare)).FirstOrDefault();

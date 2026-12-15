@@ -178,6 +178,97 @@ public sealed class MediaSetupPlannerTests
     }
 
     [Theory]
+    [InlineData("inactive-old", true)]
+    [InlineData("inactive-current", true)]
+    [InlineData("both-inactive", true)]
+    [InlineData("cached-inactive", false)]
+    [InlineData("no-hash", false)]
+    [InlineData("not-permissive", false)]
+    [InlineData("too-large", false)]
+    public void Guided_discovery_can_review_a_current_executable_offer_after_inactive_inventory(
+        string kind, bool offers)
+    {
+        const string old = "z_image_turbo_bf16.safetensors";
+        const string file = "current-image.safetensors";
+        string[] installed = kind == "inactive-old" ? [old] : kind == "inactive-current" ? [file] : [old, file];
+        MediaSetupFacts facts = Facts(true, true, installed) with
+        {
+            CompanionCheckpointName = "other-active.safetensors",
+            SupportedCompanionCheckpointFamily = "z-image",
+            CompanionInventoryStamp = "other-active-only"
+        };
+        string? sha = kind == "no-hash" ? null : new string('a', 64);
+        MediaCatalogue catalogue = DiscoveredCatalogue(sha, license: kind == "not-permissive" ? "other (review)" : "Apache-2.0",
+            size: kind == "too-large" ? 40 * Gib : 3 * Gib);
+        MediaSetupPlan plan = MediaSetupPlanner.Plan(catalogue, Hw(16, 32), facts, NoSpeed,
+            allowDiscovered: kind != "cached-inactive", discoveryLastSuccessUtc: DiscoveryObserved,
+            requireCurrentDiscovery: true);
+        MediaSetupStep checkpoint = Assert.Single(plan.Steps, s => s.Id == MediaSetupPlanner.CheckpointStepId);
+        Assert.False(plan.Ready);
+        Assert.Null(plan.CompanionInventoryStamp);
+        Assert.Equal(offers ? MediaSetupStepState.Pending : MediaSetupStepState.Blocked, checkpoint.State);
+        Assert.Equal(offers, MediaSetupPlanner.CheckpointOfferToken(plan, "image") is not null);
+        if (offers)
+        {
+            Assert.Equal(file, checkpoint.FileName);
+            Assert.Equal(sha, checkpoint.Sha256);
+            Assert.True(MediaSetupPlanner.IsCurrentGuidedCheckpointOffer(catalogue, DiscoveryObserved, checkpoint, "image"));
+            Assert.Equal(MediaSetupStepState.Pending, Assert.Single(plan.Steps, s => s.Id == "image-companions").State);
+        }
+    }
+
+    [Fact]
+    public void Guided_video_reopens_the_current_inactive_publisher_file_as_pending_exact_review()
+    {
+        const string repo = "publisher/current-video";
+        const string revision = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        const string file = "current-video.safetensors";
+        string sha = new('c', 64);
+        var catalogue = MediaDiscoveryCatalogue.Merge(MediaCatalogue.Shipped, new MediaDiscoveryCatalog
+        {
+            Candidates =
+            [
+                new MediaDiscoveredCandidate
+                {
+                    Key = MediaDiscoveredCandidate.MakeKey(repo, revision, file),
+                    RepoId = repo, Revision = revision, Path = file, FileName = file, Sha256 = sha,
+                    SizeBytes = 3 * Gib, Lane = "standard", License = "Apache-2.0", RegistryFamilyId = "ltx-video",
+                    Capability = "video.generate", ParametersBillion = 2, Precision = "bf16",
+                    LastSeenUtc = DiscoveryObserved
+                }
+            ]
+        }, MediaCompanionRegistry.Shipped);
+        var facts = Facts(true, true, file) with
+        {
+            CompanionCheckpointName = "other-video.safetensors",
+            SupportedCompanionCheckpointFamily = "ltx-video"
+        };
+        var plan = MediaSetupPlanner.Plan(catalogue, Hw(16, 32), facts, NoSpeed, "video",
+            allowDiscovered: true, discoveryLastSuccessUtc: DiscoveryObserved, requireCurrentDiscovery: true);
+        var step = Assert.Single(plan.Steps, s => s.Id == "video-checkpoint");
+        Assert.Equal(MediaSetupStepState.Pending, step.State);
+        Assert.Equal(file, step.FileName);
+        Assert.Equal("ltx-video", step.RegistryFamilyId);
+        Assert.Equal(sha, step.Sha256);
+        Assert.NotNull(MediaSetupPlanner.CheckpointOfferToken(plan, "video"));
+        Assert.True(MediaSetupPlanner.IsCurrentGuidedCheckpointOffer(catalogue, DiscoveryObserved, step, "video"));
+        Assert.False(plan.Ready);
+    }
+
+    [Fact]
+    public void A_matching_active_standard_file_remains_done_and_does_not_request_a_new_offer()
+    {
+        const string old = "z_image_turbo_bf16.safetensors";
+        MediaSetupPlan plan = MediaSetupPlanner.Plan(DiscoveredCatalogue(new string('a', 64)), Hw(16, 32),
+            Facts(true, true, old, "current-image.safetensors"), NoSpeed, allowDiscovered: true,
+            discoveryLastSuccessUtc: DiscoveryObserved, requireCurrentDiscovery: true);
+        MediaSetupStep checkpoint = Assert.Single(plan.Steps, s => s.Id == MediaSetupPlanner.CheckpointStepId);
+        Assert.True(plan.Ready);
+        Assert.Equal(old, checkpoint.FileName);
+        Assert.Null(MediaSetupPlanner.CheckpointOfferToken(plan, "image"));
+    }
+
+    [Theory]
     [InlineData("image")]
     [InlineData("edit")]
     [InlineData("video")]

@@ -1,3 +1,5 @@
+- **Windows BIC-16/BIC-13:** Discovery-first Simple media can recover from an inactive checkpoint match by offering the exact currently eligible publisher file, even if already present. It stays pending and no installer, activation or render is launched. 93 offline planner/ranker/fit cases passed. Live RTX 5080, provider and image/video rendering remain NOT RUN.
+
 - **Windows BIC-07:** Unsigned Android artifact inspection binds DEX, aapt and apksigner observations to one bounded local snapshot and revalidates the original before returning evidence. Seven offline fixtures passed. Actual SDK, APK signing/installation and Android acceptance remain NOT RUN.
 
 - **Windows BIC-05:** The existing loopback Python Ollama client probe enforces invalid-selector responses and scoped owner denial before optional bounded generation. Five inert Python cases passed; pinned wheel absent (NOT RUN), with no sockets, live providers or Windows tests.
