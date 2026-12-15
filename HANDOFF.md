@@ -1,3 +1,8 @@
+## 2026-12-15 - Base the guided GGUF offer on the exact selected files
+
+- This commit keeps Simple setup scoped to the complete fitting GGUF or split set. Every selected part needs its own affirmative public evidence, pin and compatible metadata; an unrelated sibling neither blocks nor lends evidence. The oldest selected observation governs freshness. Consent and authority are unchanged.
+- Linux: 73/73 linked Advisor cases versus 71/73 on the parent. Native Model Hub, live publisher, inference and transfer remain NOT RUN.
+
 ## 2026-12-15 - Choose an exact custom canvas color for a reviewed Chat image copy
 
 - This commit lets ordinary Chat set an opaque `#RRGGBB` background for padding or flattening transparency at the original dimensions. The pixel verification and exact preview must match before a separate PNG is saved; malformed input refuses and the original remains unchanged.

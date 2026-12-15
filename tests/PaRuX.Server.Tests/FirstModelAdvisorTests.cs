@@ -455,6 +455,57 @@ public sealed class FirstModelAdvisorTests
     }
 
     [Theory]
+    [InlineData(true, false, false, true)]
+    [InlineData(true, true, true, true)]
+    [InlineData(false, false, true, false)]
+    [InlineData(true, true, false, false)]
+    public void Guided_setup_requires_public_proof_only_from_all_exact_selected_parts(
+        bool firstVerified, bool split, bool secondVerified, bool offered)
+    {
+        ModelDiscoveryCandidate selected = PublishedRow("fixture/llama-8b", 'a');
+        selected.PublicUngatedVerified = firstVerified;
+        selected.DeclaredSizeBytes = Gb;
+        ModelDiscoveryCandidate unselected = PublishedRow(selected.RepoId, 'a');
+        unselected.Key = new string('b', 64);
+        unselected.RepoFilePath = "llama-8b.Q8_0.gguf";
+        unselected.DeclaredSizeBytes = 100 * Gb;
+        unselected.DeclaredSha256 = new string('b', 64);
+        // Positive split case proves that every selected part is public; the
+        // unrelated bigger quant may remain browseable without access proof.
+        unselected.PublicUngatedVerified = !offered;
+        var rows = new List<ModelDiscoveryCandidate> { selected, unselected };
+        if (split)
+        {
+            selected.RepoFilePath = "Q4_K_M/llama-8b-00001-of-00002.gguf";
+            ModelDiscoveryCandidate secondPart = PublishedRow(selected.RepoId, 'a');
+            secondPart.Key = new string('c', 64);
+            secondPart.RepoFilePath = "Q4_K_M/llama-8b-00002-of-00002.gguf";
+            secondPart.DeclaredSha256 = new string('c', 64);
+            secondPart.PublicUngatedVerified = secondVerified;
+            rows.Add(secondPart);
+        }
+
+        FirstModelAdvice advice = DiscoveryFirstAdvice(false, PublishedCatalog(rows.ToArray()));
+        FirstModelCandidate candidate = Assert.Single(advice.Candidates);
+        Assert.Equal("Q4_K_M", candidate.Model.ChosenQuant);
+        if (!offered)
+        {
+            Assert.Null(advice.RecommendedId);
+            Assert.Null(candidate.Model.ProviderRevision);
+            Assert.Empty(candidate.Model.ProviderFiles);
+            return;
+        }
+
+        Assert.Equal(candidate.Model.Id, advice.RecommendedId);
+        Assert.True(candidate.Model.PublicUngatedVerified);
+        Assert.Equal(selected.LastSeenUtc, candidate.Model.ProviderObservedUtc);
+        Assert.Equal(selected.Revision, candidate.Model.ProviderRevision);
+        Assert.Equal(split ? 2 : 1, candidate.Model.ProviderFiles.Count);
+        Assert.Equal(selected.RepoFilePath, candidate.Model.ProviderFiles[0].Path);
+        Assert.DoesNotContain(candidate.Model.ProviderFiles, part => part.Path == unselected.RepoFilePath);
+    }
+
+    [Theory]
     [InlineData("llama-8b.Q4_K_M.gguf", "mit", false)]
     [InlineData("llama-8b-reranker.Q4_K_M.gguf", "apache-2.0", false)]
     [InlineData("llama-8b.Q4_K_M.gguf", "Apache-2.0 ", true)]

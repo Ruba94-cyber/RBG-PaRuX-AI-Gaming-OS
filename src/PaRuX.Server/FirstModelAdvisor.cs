@@ -309,8 +309,8 @@ public static class FirstModelAdvisor
                 string lane = ModelLaneClassifier.Assign(repoId, disc.RepoFilePath, disc.DeclaredTags).Lane;
                 string shortName = repoId.Split('/').Last().Replace("-GGUF", string.Empty, StringComparison.OrdinalIgnoreCase);
 
-                // Treat the repository recommendation as one claim covering all selected publisher rows.
-                // Neither a fresh unrelated repository nor an older proof can substitute for a row.
+                // Broad details remain advisory until a fitting exact artifact is bound.
+                // A download must derive affirmative evidence from its own selected parts.
                 bool publicUngatedVerified = files.All(file => file is
                 {
                     Provider: "huggingface", PublicUngatedVerified: true, LastSeenUtc.Kind: DateTimeKind.Utc
@@ -464,7 +464,7 @@ public static class FirstModelAdvisor
         model = ChooseQuantForThisPc(model, vram, ram, sharedMemoryPrimary, usableSystemRamOverride,
             out bool floorAdmitted, out RecommendedModelQuantVariant? chosen);
         bool publisherPolicyConflict = false;
-        if (floorAdmitted && chosen != null && discoveryFiles != null && model.PublicUngatedVerified)
+        if (floorAdmitted && chosen != null && discoveryFiles != null)
             BindPublisherArtifact(model, chosen, discoveryFiles, out publisherPolicyConflict);
         double runtimeMemoryFactor = RuntimeMemoryFactorFor(model);
         ModelSuitability suitability = Classify(
@@ -1161,6 +1161,7 @@ public static class FirstModelAdvisor
         var sourceRows = files.ToLookup(file => file.RepoFilePath, StringComparer.Ordinal);
         var advertisedCapabilities = new HashSet<string>(model.CapabilityIds, StringComparer.Ordinal);
         var parts = new List<RecommendedModelPublisherFile>(match.PartCount);
+        DateTime observedUtc = DateTime.MaxValue;
         for (int i = 0; i < match.PartCount; i++)
         {
             string path = match.FilePaths[i];
@@ -1172,7 +1173,9 @@ public static class FirstModelAdvisor
             // Every selected part must support the same policy claim as the proposed model.
             ModelDiscoveryCandidate[] exactRows = sourceRows[path].Take(2).ToArray();
             if (exactRows is not [var file] || file.DeclaredSizeBytes != bytes
-                || ModelDiscoveryIdentity.NormalizeSha256(file.DeclaredSha256) != digest)
+                || ModelDiscoveryIdentity.NormalizeSha256(file.DeclaredSha256) != digest
+                || file is not { Provider: "huggingface", PublicUngatedVerified: true, LastSeenUtc.Kind: DateTimeKind.Utc }
+                || file.LastSeenUtc == default)
                 return;
             if (!string.Equals(file.DeclaredLicense?.Trim(), model.DeclaredLicense?.Trim(), StringComparison.OrdinalIgnoreCase)
                 || !advertisedCapabilities.SetEquals(InferCapabilities(file.RepoFilePath, null, file.RepoId, file.DeclaredTags)))
@@ -1180,9 +1183,12 @@ public static class FirstModelAdvisor
                 publisherPolicyConflict = true;
                 return;
             }
+            if (file.LastSeenUtc < observedUtc) observedUtc = file.LastSeenUtc;
             parts.Add(new RecommendedModelPublisherFile { Path = path, SizeBytes = bytes, Sha256 = digest });
         }
 
+        model.PublicUngatedVerified = true;
+        model.ProviderObservedUtc = observedUtc;
         model.ProviderRevision = revision;
         model.ProviderFiles = parts;
     }
