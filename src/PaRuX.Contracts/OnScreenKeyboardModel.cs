@@ -1,3 +1,6 @@
+using System.Globalization;
+using System.Text;
+
 namespace PaRuX.Contracts;
 
 public enum OnScreenKeyboardLayer { Letters, Symbols }
@@ -30,6 +33,22 @@ public sealed class OnScreenKeyboardModel
     };
 
     private string _text;
+    private bool? _usesSingleUnitElements;
+    private int[]? _elementStarts;
+
+    // Cache only character boundaries of the current text, never another
+    // copy of the value. Ordinary ASCII does not allocate a boundary array.
+    private bool UsesSingleUnitElements => _usesSingleUnitElements ??=
+        Ascii.IsValid(_text) && !_text.Contains("\r\n", StringComparison.Ordinal);
+
+    private int[] ElementStarts => _elementStarts ??= StringInfo.ParseCombiningCharacters(_text);
+
+    private void ReplaceText(string value)
+    {
+        _text = value;
+        _usesSingleUnitElements = null;
+        _elementStarts = null;
+    }
 
     public OnScreenKeyboardModel(string? text, int caret, bool isPassword = false, int maxLength = DefaultMaxLength,
         bool showAccentRow = false)
@@ -38,8 +57,8 @@ public sealed class OnScreenKeyboardModel
         InitialText = _text;
         InitialCaret = Math.Clamp(caret, 0, _text.Length);
         // Keep the host's exact original position for Cancel, but never edit in
-        // the middle of a supplementary Unicode character.
-        Caret = SnapAfterSurrogatePair(InitialCaret);
+        // the middle of a displayed text element.
+        Caret = SnapAfterTextElement(InitialCaret);
         IsPassword = isPassword;
         MaxLength = Math.Max(1, maxLength);
         ShowAccentRow = showAccentRow;
@@ -93,8 +112,9 @@ public sealed class OnScreenKeyboardModel
     public bool Type(string output)
     {
         if (string.IsNullOrEmpty(output) || output.Length > MaxLength - _text.Length || !CanType(output)) return false;
-        _text = _text.Insert(Caret, output);
-        Caret += output.Length;
+        ReplaceText(_text.Insert(Caret, output));
+        // Inserting before an existing combining mark can join the two sides.
+        Caret = SnapAfterTextElement(Caret + output.Length);
         ShiftActive = false;
         return true;
     }
@@ -104,29 +124,38 @@ public sealed class OnScreenKeyboardModel
     public bool Backspace()
     {
         if (Caret == 0) return false;
-        int previous = PreviousScalar(Caret);
-        _text = _text.Remove(previous, Caret - previous);
-        Caret = SnapAfterSurrogatePair(previous);
+        int end = Caret;
+        MoveCaret(-1);
+        ReplaceText(_text.Remove(Caret, end - Caret));
+        Caret = SnapAfterTextElement(Caret);
         return true;
     }
 
-    public void Clear() { _text = string.Empty; Caret = 0; }
+    public void Clear() { ReplaceText(string.Empty); Caret = 0; }
 
     public void MoveCaret(int delta)
     {
-        while (delta < 0 && Caret > 0) { Caret = PreviousScalar(Caret); delta++; }
-        while (delta > 0 && Caret < _text.Length)
+        if (delta == 0) return;
+        if (UsesSingleUnitElements)
         {
-            Caret += char.IsSurrogatePair(_text, Caret) ? 2 : 1;
-            delta--;
+            Caret = (int)Math.Clamp((long)Caret + delta, 0, _text.Length);
+            return;
         }
+        int[] starts = ElementStarts;
+        // The text and caret are kept at an element boundary by construction
+        // and after every edit. The terminal boundary is not in this array.
+        int index = Caret == _text.Length ? starts.Length : Array.BinarySearch(starts, Caret);
+        index = (int)Math.Clamp((long)index + delta, 0, starts.Length);
+        Caret = index == starts.Length ? _text.Length : starts[index];
     }
 
-    private int PreviousScalar(int caret) => caret >= 2 && char.IsSurrogatePair(_text, caret - 2)
-        ? caret - 2 : caret - 1;
-
-    private int SnapAfterSurrogatePair(int caret) =>
-        caret > 0 && caret < _text.Length && char.IsSurrogatePair(_text, caret - 1) ? caret + 1 : caret;
+    private int SnapAfterTextElement(int caret)
+    {
+        if (caret == 0 || caret == _text.Length || UsesSingleUnitElements) return caret;
+        int[] starts = ElementStarts;
+        int index = Array.BinarySearch(starts, caret);
+        return index >= 0 ? caret : ~index == starts.Length ? _text.Length : starts[~index];
+    }
 
     private static bool CanType(string text)
     {

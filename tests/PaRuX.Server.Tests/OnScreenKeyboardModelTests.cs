@@ -73,6 +73,60 @@ public sealed class OnScreenKeyboardModelTests
         Assert.Equal(("A😀B", 2), model.ResultFor(commit: false));
     }
 
+    [Theory]
+    [InlineData("e\u0301")]
+    [InlineData("👩‍💻")]
+    [InlineData("🇮🇹")]
+    [InlineData("👍🏽")]
+    [InlineData("\r\n")]
+    public void Controller_moves_and_erases_one_displayed_text_element(string element)
+    {
+        string original = "A" + element + "B";
+        var m = new OnScreenKeyboardModel(original, original.Length);
+        m.Apply(OnScreenKeyboardModel.ResolvePad(200));
+        Assert.Equal(1 + element.Length, m.Caret);
+        m.Apply(OnScreenKeyboardModel.ResolvePad(200));
+        Assert.Equal(1, m.Caret);
+        m.Apply(OnScreenKeyboardModel.ResolvePad(199));
+        Assert.Equal(1 + element.Length, m.Caret);
+        Assert.True(m.Apply(OnScreenKeyboardModel.ResolvePad(197)));
+        Assert.Equal(("AB", 1), m.ResultFor(true));
+        Assert.Equal((original, original.Length), m.ResultFor(false));
+    }
+
+    [Fact]
+    public void Opening_inside_a_cluster_reviews_its_end_but_cancel_keeps_the_host_position()
+    {
+        const string original = "Ae\u0301B";
+        var m = new OnScreenKeyboardModel(original, 2);
+        Assert.Equal("Ae\u0301|B", m.PreviewWithCaret);
+        Assert.True(m.Type("Z"));
+        Assert.Equal(("Ae\u0301ZB", 4), m.ResultFor(true));
+        Assert.Equal((original, 2), m.ResultFor(false));
+    }
+
+    [Fact]
+    public void Insertion_can_join_the_next_combining_mark_without_leaving_caret_inside_it()
+    {
+        var m = new OnScreenKeyboardModel("\u0301B", 0);
+        Assert.True(m.Type("e"));
+        Assert.Equal(("e\u0301B", 2), m.ResultFor(true));
+        Assert.True(m.Backspace());
+        Assert.Equal(("B", 0), m.ResultFor(true));
+    }
+
+    [Fact]
+    public void Password_mask_and_limit_still_count_utf16_even_when_backspace_removes_a_cluster()
+    {
+        const string cluster = "🇮🇹";
+        var m = new OnScreenKeyboardModel("A", 1, isPassword: true, maxLength: 1 + cluster.Length);
+        Assert.True(m.Type(cluster));
+        Assert.Equal(new string(OnScreenKeyboardModel.MaskChar, 1 + cluster.Length), m.Preview);
+        Assert.False(m.Type("X"));
+        Assert.True(m.Backspace());
+        Assert.Equal(("A", 1), m.ResultFor(true));
+    }
+
     [Fact]
     public void Extreme_moves_clamp_and_do_not_overflow_or_split_an_existing_pair()
     {

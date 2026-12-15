@@ -1,3 +1,8 @@
+## 2026-12-15 - Keep displayed characters intact in the Console keyboard
+
+- The in-app Console keyboard moves and deletes by Unicode text-element boundaries for combined accents, joined or modified emoji, flags and existing CRLF. It keeps the original value and caret for Cancel, avoids boundary arrays on ordinary ASCII, and does not change password masks or the UTF-16 limit. Controller mappings and Playnite behavior are unchanged.
+- Linux: 62/62 direct compiled keyboard model cases versus 54/62 on the previous code. The new cases exercise the exact pad actions, insertion beside a combining mark, original-position restore and the unchanged password bound. Native WinUI and physical-controller testing remain NOT RUN.
+
 ## 2026-12-15 - Recheck unsigned package inputs after the last content read
 
 - After planned content reads, the offline pre-signing inventory now makes one metadata and path pass over every input, including a final check on the plan. An observed late artifact or receipt replacement revokes only the affected lane and removes that input's stale evidence. A changed plan still invalidates the run. The optional second artifact hash remains opt-in and neither mode is an atomic snapshot or proof of signing.
