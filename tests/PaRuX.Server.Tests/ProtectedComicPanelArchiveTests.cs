@@ -371,6 +371,119 @@ public sealed class ProtectedComicPanelArchiveTests : IDisposable
         Assert.Equal(1, Count()); // Retention and old-database restore remain unimplemented; no destructive guess.
     }
 
+    [Theory]
+    [InlineData("accepted")]
+    [InlineData("known-unconfirmed")]
+    [InlineData("unknown-unconfirmed")]
+    [InlineData("different-job")]
+    [InlineData("different-attempt")]
+    [InlineData("different-panel")]
+    [InlineData("terminal")]
+    [InlineData("retires-during-decrypt")]
+    public void Staged_bytes_recover_only_from_a_current_exact_known_job_after_reopen(string condition)
+    {
+        byte[] png = Png();
+        string revision = Id();
+        var scope = new ComicPanelScope(Id(), revision, revision);
+        var draft = new ComicStoryDraft("Railway", "The light returns.", "The same lighthouse.",
+            [new ComicStoryPanel(1, "The light returns.", "Lighthouse on the coast.")]);
+        ComicPanelPlan panel;
+        ComicPanelState state;
+        ProtectedComicPanelAttempt original;
+        var asset = new ComicPanelAsset(Id(), Hash(png), png.Length, "image/png");
+        bool unknown = condition == "unknown-unconfirmed";
+        using (var history = Open(JournalPath))
+        {
+            Execute(history, "CREATE TABLE conversations(id TEXT PRIMARY KEY,document_json TEXT NOT NULL);");
+            ComicPanelJournal.EnsureSchema(history);
+            using var write = history.CreateCommand();
+            write.CommandText = "INSERT INTO conversations(id,document_json) VALUES($id,$doc);";
+            write.Parameters.AddWithValue("$id", scope.ChatId);
+            write.Parameters.AddWithValue("$doc", JsonSerializer.Serialize(new
+            {
+                Id = scope.ChatId, IsIncognito = false,
+                Messages = new[]{new { Role = "assistant", MessageId = revision,
+                    CharacterReferenceAction = "story-comic-draft", CharacterReferenceOwnerId = scope.ChatId, ComicStory = draft }}
+            }));
+            write.ExecuteNonQuery();
+            var initial = ComicPanelJournal.Open(history, scope, draft, null, true)!;
+            panel = initial.Items.Single().Panel;
+            var submit = new ComicPanelState(ComicPanelPhase.Submitting, Id());
+            Assert.True(ComicPanelJournal.Commit(history, scope, draft, null, panel, initial.Items.Single().State, submit));
+            if (unknown)
+            {
+                state = submit with { Phase = ComicPanelPhase.Unconfirmed };
+                Assert.True(ComicPanelJournal.Commit(history, scope, draft, null, panel, submit, state));
+                original = new(scope, initial.DraftSha256, panel.PanelId, state.AttemptId!, Id(), null);
+            }
+            else
+            {
+                var accepted = submit with { Phase = ComicPanelPhase.Accepted, JobId = Id() };
+                Assert.True(ComicPanelJournal.Commit(history, scope, draft, null, panel, submit, accepted));
+                original = Assert.IsType<ProtectedComicPanelAttempt>(
+                    ComicPanelJournal.BindProtectedAttempt(history, scope, draft, null, panel, accepted, recoverKnownJob: false));
+                var key = new ProtectedComicPanelKey(scope, original.DraftSha256, panel.PanelId, original.AttemptId,
+                    original.JobId, null, asset);
+                Assert.True(Archive().TryStage(key, png, () =>
+                    ComicPanelJournal.BindProtectedAttempt(history, scope, draft, null, panel, accepted, recoverKnownJob: false) == original,
+                    default));
+
+                state = accepted;
+                if (condition != "accepted")
+                {
+                    state = state with { Phase = condition == "terminal" ? ComicPanelPhase.Cancelled : ComicPanelPhase.Unconfirmed };
+                    Assert.True(ComicPanelJournal.Commit(history, scope, draft, null, panel, accepted, state));
+                    Assert.Null(ComicPanelJournal.BindProtectedAttempt(history, scope, draft, null, panel, accepted, recoverKnownJob: true));
+                    Assert.Null(ComicPanelJournal.BindProtectedAttempt(history, scope, draft, null, panel, state, recoverKnownJob: false));
+                }
+            }
+        }
+
+        ComicPanelPlan presentedPanel = condition == "different-panel" ? panel with { PanelId = Id() } : panel;
+        ComicPanelState presented = condition switch
+        {
+            "different-job" => state with { JobId = Id() },
+            "different-attempt" => state with { AttemptId = Id() },
+            _ => state
+        };
+        ProtectedComicPanelAttempt? Bind()
+        {
+            using var reopened = Open(JournalPath);
+            return ComicPanelJournal.BindProtectedAttempt(reopened, scope, draft, null, presentedPanel, presented, recoverKnownJob: true);
+        }
+        var attempt = Bind();
+        if (condition is "accepted" or "known-unconfirmed" or "retires-during-decrypt")
+        {
+            Assert.Equal(original, attempt);
+            var archive = Archive((data, entropy) =>
+            {
+                if (condition == "retires-during-decrypt")
+                {
+                    using var reopened = Open(JournalPath);
+                    Assert.True(ComicPanelJournal.Commit(reopened, scope, draft, null, panel, state,
+                        state with { Phase = ComicPanelPhase.Cancelled }));
+                }
+                return FixtureTransform(data, entropy);
+            });
+            using var recovered = archive.Recover(attempt!, () => Bind() == attempt, default);
+            if (condition == "retires-during-decrypt")
+                Assert.Null(recovered);
+            else
+            {
+                Assert.Equal(asset, recovered?.Asset);
+                Assert.Equal(png, recovered?.Payload);
+                using var reopened = Open(JournalPath);
+                Assert.Equal(state, ComicPanelJournal.Open(reopened, scope, draft, null, false)!.Items.Single().State);
+            }
+            Assert.Equal(1, Count());
+        }
+        else
+        {
+            Assert.Null(attempt);
+            Assert.Equal(!unknown, File.Exists(ArchivePath));
+        }
+    }
+
     [Fact]
     public void The_archive_refuses_capacity_without_evicting_recoverable_receipts()
     {
@@ -529,8 +642,12 @@ public sealed class ProtectedComicPanelArchiveTests : IDisposable
         Assert.DoesNotContain("comic-panels-v1", backup);
         Assert.DoesNotContain("ProtectedComicPanelArchive", backup);
         Assert.Contains("ConversationRevision != visit", seam);
-        Assert.Contains("ComicPanelJournal.Open(history, scope, draft, reference, initialize: false)", seam);
-        Assert.Contains("item.Panel == panel && item.State == accepted", seam);
+        Assert.Contains("ComicPanelJournal.BindProtectedAttempt(history, scope, draft, reference, panel, state, recoverKnownJob)", seam);
+        Assert.Contains("panel, state, visit, recoverKnownJob: true, out var current", seam);
+        Assert.Contains("panel, accepted, visit, recoverKnownJob: false, out var current", seam);
+        string journal = File.ReadAllText(Path.Combine(directory, "ComicPanelJournal.cs"));
+        Assert.Contains("Open(connection, scope, draft, reference, initialize: false)", journal);
+        Assert.Contains("item.Panel == panel && item.State == state", journal);
         Assert.Contains("ForCurrentDevice().Recover(attempt", seam);
         Assert.Contains("current == attempt, ct", seam);
         Assert.DoesNotContain("CreateAsync(", seam);

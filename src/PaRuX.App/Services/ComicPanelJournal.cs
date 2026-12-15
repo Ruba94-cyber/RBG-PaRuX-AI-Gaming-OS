@@ -68,6 +68,20 @@ internal static class ComicPanelJournal
         catch (Exception ex) when (ex is SqliteException or JsonException or InvalidOperationException) { return null; }
     }
 
+    /// <summary>Bind only the exact persisted accepted job. Recovery may also inspect an
+    /// Unconfirmed observation of that known job, never an attempt whose acceptance was unknown.</summary>
+    internal static ProtectedComicPanelAttempt? BindProtectedAttempt(SqliteConnection connection,
+        ComicPanelScope scope, ComicStoryDraft draft, ComicPanelReference? reference, ComicPanelPlan panel,
+        ComicPanelState state, bool recoverKnownJob)
+    {
+        if (state.Asset is not null || !Id(state.AttemptId) || !Id(state.JobId)
+            || (state.Phase != ComicPanelPhase.Accepted && !(recoverKnownJob && state.Phase == ComicPanelPhase.Unconfirmed))
+            || Open(connection, scope, draft, reference, initialize: false) is not { } journal
+            || !journal.Items.Any(item => item.Panel == panel && item.State == state))
+            return null;
+        return new(scope, journal.DraftSha256, panel.PanelId, state.AttemptId!, state.JobId!, reference);
+    }
+
     internal static bool Commit(SqliteConnection connection, ComicPanelScope scope, ComicStoryDraft expected,
         ComicPanelReference? reference, ComicPanelPlan panel, ComicPanelState previous, ComicPanelState replacement)
     {

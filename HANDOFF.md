@@ -1,3 +1,8 @@
+## 2026-12-15 - Reopen staged private comic bytes after an ambiguous observation
+
+- Existing private panel recovery accepts the exact saved known attempt/job after its observation becomes Unconfirmed. It recovers only already-protected bytes, preserves the same saved scope through verification, and rejects an unknown job, stale attempt or terminal state. Ordinary staging and direct reads still require Accepted. Nothing dispatches a render, publishes or deletes a panel, or completes its journal.
+- Linux: 73/73 direct checks against two reopened SQLite fixture databases with inert reversible protection, including 65 existing regressions. Reinstating the exact Accepted-only recovery gate passes 71/73. Three changed C# source files parsed without errors. Native DPAPI, actual app history/renderer and atomic transcript publication remain NOT RUN.
+
 ## 2026-12-15 - Track paired Incognito validation without crediting local smoke
 
 - The combined Windows runner reports paired Windows/Android Incognito isolation as independently NOT RUN, even after its selected suites pass. The local guide spells out the bidirectional test with ordinary history as the positive control and both apps restarted, using synthetic prompts and no private transcript in the report. Nothing pairs devices or runs a native test automatically.
