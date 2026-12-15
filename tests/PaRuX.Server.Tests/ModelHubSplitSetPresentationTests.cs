@@ -205,6 +205,8 @@ public sealed class ModelHubSplitSetPresentationTests
     [InlineData("extra-projector", false)]
     [InlineData("changed-license", false)]
     [InlineData("unavailable-license-evidence", false)]
+    [InlineData("wrong-display-name", false)]
+    [InlineData("missing-display-name", false)]
     public void Guided_download_uses_only_the_current_supported_exact_publisher_plan(string scenario, bool admitted)
     {
         var (model, choice, plan, details) = PinnedRecommendationFixture();
@@ -218,6 +220,8 @@ public sealed class ModelHubSplitSetPresentationTests
             case "extra-projector": plan.Projector = new() { FileName = "mmproj.gguf" }; break;
             case "changed-license": details!.License = "apache-2.0"; break;
             case "unavailable-license-evidence": details = null; break;
+            case "wrong-display-name": plan.Parts[0].FileName = "different-part.gguf"; break;
+            case "missing-display-name": plan.Parts[0].FileName = ""; break;
         }
         List<RecommendedModelPublisherFile>? pins =
             ModelHubSplitSetPresentation.PinDiscoveryPlan(model, choice, plan, details);
@@ -275,7 +279,7 @@ public sealed class ModelHubSplitSetPresentationTests
         var plan = new ModelDownloadPlan
         {
             RepoId = repo, SetName = leaf, Revision = revision, Quantization = "Q4_K_M", PartCount = 1,
-            Parts = [new() { Index = 1, RepoFilePath = leaf, SizeBytes = 100, Sha256 = sha }],
+            Parts = [new() { Index = 1, FileName = leaf, RepoFilePath = leaf, SizeBytes = 100, Sha256 = sha }],
             SupportsExpectedPublisherFiles = true
         };
         return (model, choice, plan, new() { RepoId = repo, Revision = revision, License = "mit" });

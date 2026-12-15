@@ -1,3 +1,8 @@
+## 2026-12-15 - Bind guided model consent to exact publisher display filenames
+
+- This commit requires every displayed file label to match the corresponding exact publisher basename at both guided licence review and final queue admission. Ordinary single and split offers, including named subdirectory files, remain eligible when exact. No authority change.
+- Linux: 224/224 linked onboarding, recommendation and split cases, versus 219/224 on the prior code. Actual Windows licence dialog, publisher and downloads remain NOT RUN.
+
 ## 2026-12-15 - Corroborate physical gaming FPS with the selected present timeline
 
 - This commit requires valid ascending selected-chain PresentMon v1 timestamps, correlates each present interval and total elapsed span, and preserves valid dropped-present rows. The minimum window and exclusive gaming loss threshold are unchanged. Diagnostic-only evaluation remains compatible.

@@ -80,14 +80,15 @@ namespace PaRuX.Server.Tests
             {
                 PlanCalls++;
                 ChosenForPlan = choice;
+                string path = choice.FilePaths.SingleOrDefault() ?? string.Empty;
                 var plan = new ModelDownloadPlan
                 {
                     RepoId = repoId, Revision = Rev, SetName = choice.SetName, Quantization = choice.Quantization,
                     Directory = choice.Directory, PartCount = 1, SupportsExpectedPublisherFiles = true,
                     Parts = new List<ModelDownloadPlanFile>
                     {
-                        new() { Index = 1, FileName = choice.SetName + ".gguf", SizeBytes = choice.SizeBytes,
-                            RepoFilePath = choice.FilePaths.SingleOrDefault() ?? string.Empty, Sha256 = Hash }
+                        new() { Index = 1, FileName = path.Length == 0 ? choice.SetName + ".gguf" : path.Split('/')[^1],
+                            SizeBytes = choice.SizeBytes, RepoFilePath = path, Sha256 = Hash }
                     }
                 };
                 AlterPlan?.Invoke(plan);
@@ -266,6 +267,8 @@ namespace PaRuX.Server.Tests
         [InlineData("path")]
         [InlineData("length")]
         [InlineData("hash")]
+        [InlineData("different-display-name")]
+        [InlineData("ambiguous-display-casing")]
         [InlineData("unobserved-projector")]
         public async Task DiscoveryFirst_refuses_any_plan_change_even_after_an_exact_quant_choice(string scenario)
         {
@@ -279,6 +282,8 @@ namespace PaRuX.Server.Tests
                     case "path": plan.Parts[0].RepoFilePath = "other/" + ModelPath; break;
                     case "length": plan.Parts[0].SizeBytes++; break;
                     case "hash": plan.Parts[0].Sha256 = new string('a', 64); break;
+                    case "different-display-name": plan.Parts[0].FileName = "other.gguf"; break;
+                    case "ambiguous-display-casing": plan.Parts[0].FileName = plan.Parts[0].FileName.ToUpperInvariant(); break;
                     case "unobserved-projector":
                         plan.Projector = new() { RepoFilePath = "projector.gguf", SizeBytes = Gb, Sha256 = Hash };
                         break;
@@ -1056,6 +1061,25 @@ namespace PaRuX.Server.Tests
             Assert.False(outcome.DownloadAdmissionUnconfirmed);
             Assert.Equal(0, host.AdmissionCalls);
             Assert.Equal(0, host.AssignCalls);
+        }
+
+        [Fact]
+        public async Task A_part_name_changed_during_final_review_does_not_reach_download_admission()
+        {
+            var host = new FakeHost { VerifiedAlreadyInstalled = true };
+            host.OnFit = (_, _) =>
+            {
+                if (host.FitReadSizes.Count == 2)
+                    host.ReturnedPlan!.Parts[0].FileName = "no-longer-the-reviewed-name.gguf";
+                return Task.FromResult(AutoSetupFit.Fits);
+            };
+            AutoSetupState outcome = await Make(host).RunAsync(CancellationToken.None);
+            Assert.Equal(AutoSetupPhase.NoModelFits, outcome.Phase);
+            Assert.Equal(OnboardingAutoSetupService.DiscoveryPlanChangedMessage, outcome.Message);
+            Assert.Equal(1, host.LicenceCalls);
+            Assert.Equal(0, host.AdmissionCalls);
+            Assert.Equal(0, host.AssignCalls);
+            Assert.False(outcome.DownloadAdmissionUnconfirmed);
         }
 
         [Fact]

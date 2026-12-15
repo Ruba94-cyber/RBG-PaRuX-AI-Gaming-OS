@@ -377,8 +377,12 @@ namespace PaRuX.Services
             && string.Equals(choice.Directory, plan.Directory, StringComparison.Ordinal)
             && plan.Complete && plan.PartCount == choice.PartCount && plan.Parts.Count == choice.PartCount
             && choice.FilePaths.Count == plan.PartCount
-            && plan.Parts.All(part => part != null && part.Index >= 1 && part.Index <= plan.PartCount
-                && string.Equals(part.RepoFilePath, choice.FilePaths[part.Index - 1], StringComparison.Ordinal))
+            && plan.Parts.All(part => part is { RepoFilePath: { Length: > 0 } path } && part.Index >= 1 && part.Index <= plan.PartCount
+                && string.Equals(path, choice.FilePaths[part.Index - 1], StringComparison.Ordinal)
+                // The licence prompt shows this flat local name. It must describe
+                // the same part whose exact publisher path and bytes were reviewed.
+                && part.FileName is { Length: > 0 }
+                && string.Equals(part.FileName, path[(path.LastIndexOf('/') + 1)..], StringComparison.Ordinal))
             && plan.Parts.Select(part => part.Index).Distinct().Count() == plan.PartCount
             // A projector is also transferred by Core; a general-chat model pin cannot authorize an extra file.
             && plan.Projector == null
