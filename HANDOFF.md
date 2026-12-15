@@ -1,3 +1,8 @@
+## 2026-12-15 - Review and select an eligible installed Standard candidate directly for Chat
+
+- This commit lets an owner review file, source, revision and licence and choose an exact eligible installed Standard candidate from its card. The operation retains attested Core, exact inventory and receipt ownership; it does not launch, promote or change AUTO.
+- Linux: 23/23 linked exact eligibility, receipt and source-wiring checks, versus 20/23 on the prior code. Actual Core requests, native WinUI, durable selection and inference remain NOT RUN.
+
 ## 2026-12-15 - Emit a path-free machine-readable release verification receipt
 
 - This commit adds opt-in JSON output for the existing local release verifier with envelope digest, proven MSI information and explicit failure stages. Local paths are not emitted in the receipt. The default text output and existing trust verification remain unchanged.

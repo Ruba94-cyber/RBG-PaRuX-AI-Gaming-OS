@@ -2544,6 +2544,23 @@ namespace PaRuX.Views
                         actions.Children.Add(promote);
                     }
                     card.Children.Add(actions);
+                    if (TryGetShortlistInventoryPeer() is { } adoptionPeer
+                        && GetCandidateManualChatReview(candidate.Key) is { } adoptionReview)
+                    {
+                        var adopt = new Button
+                        {
+                            Content = StartItalian ? "Esamina uso manuale in Chat…" : "Review manual use in Chat…",
+                            MinHeight = 40, HorizontalAlignment = HorizontalAlignment.Left,
+                            IsEnabled = !_discoverUseInFlight && !anyCandidateUtilityComparisonInFlight
+                        };
+                        AutomationProperties.SetAutomationId(adopt, "ModelHub_CandidateUseExactInChat_" + candidate.Key);
+                        adopt.Click += async (_, _) =>
+                        {
+                            if (comparisonScope == _candidateUtilityStateVersion && adopt.IsLoaded)
+                                await UseCandidateInChatAsync(adoptionReview, adoptionPeer, adopt);
+                        };
+                        card.Children.Add(adopt);
+                    }
                     AddPreparedEvidenceReview(card, candidate.Key);
                 }
 
@@ -2939,6 +2956,89 @@ namespace PaRuX.Views
                     && string.Equals(download.FileName, managedFileName, StringComparison.OrdinalIgnoreCase)))
                 return null;
             return ModelDiscoverPolicy.BindShortlistChallenger(matches[0], managedFileName, _managedModels);
+        }
+
+        private GeneralChatCandidateReview? GetCandidateManualChatReview(string key)
+        {
+            if (GetPinnedShortlistChallenger(key) is not { } exact || _discoveryCatalog is not { } catalog
+                || ModelDiscoverPolicy.BindGeneralChatReview(key, exact.LocalFile.FileName,
+                    catalog.Candidates, _managedModels) is not { } stored || stored.File != exact)
+                return null;
+            ModelDiscoveryCandidate? candidate = catalog.Candidates.SingleOrDefault(item => item.Key == key);
+            return candidate is null ? null : CandidateManualChatReview.Eligible(candidate, stored, DateTime.UtcNow);
+        }
+
+        private async Task UseCandidateInChatAsync(GeneralChatCandidateReview reviewed, WorkflowQueueIdentity peer, Button trigger)
+        {
+            long scope = _candidateUtilityStateVersion;
+            object visit = _measuredShortlistVisit.Capture();
+            string? selection = SettingsStore.Current.Data.ChatModelSelection;
+            string key = reviewed.File.CandidateKey;
+            bool OwnsVisit() => IsLoaded && Visibility == Visibility.Visible && _isAdvancedMode
+                && _measuredShortlistVisit.Owns(visit, _activeTab == ModelHubTab.Text);
+            bool IsCurrent() => OwnsVisit() && scope == _candidateUtilityStateVersion
+                && _candidateUtilityCompareInFlight.Count == 0
+                && selection == SettingsStore.Current.Data.ChatModelSelection
+                && TryGetShortlistInventoryPeer() == peer && PaRuXServerController.TryReadReviewedCoreIdentity() == peer
+                && GetCandidateManualChatReview(key) == reviewed;
+
+            void Report(bool uncertain)
+            {
+                if (!OwnsVisit()) return;
+                _status.Text = uncertain
+                    ? T("Could not confirm the Chat selection. Check Chat before trying again.",
+                        "Impossibile confermare la selezione. Controlla la Chat prima di riprovare.")
+                    : T("The exact candidate or current Core changed. Review the file again in Model Hub.",
+                        "Il candidato esatto o il Core attuale è cambiato. Esamina di nuovo il file nel Centro modelli.");
+            }
+
+            if (_discoverUseInFlight || !IsCurrent()) return;
+            _discoverUseInFlight = true;
+            trigger.IsEnabled = false;
+            bool dispatched = false;
+            try
+            {
+                var confirm = new ContentDialog
+                {
+                    Title = T("Use this exact file manually in Chat?", "Usare questo file esatto manualmente in Chat?"),
+                    XamlRoot = XamlRoot,
+                    PrimaryButtonText = T("Use this file in Chat", "Usa questo file in Chat"),
+                    CloseButtonText = T("Cancel", "Annulla"),
+                    DefaultButton = ContentDialogButton.Close,
+                    Content = new TextBlock
+                    {
+                        Text = reviewed.File.LocalFile.FileName + "\n" + reviewed.File.RepoId
+                            + "\n" + T("Revision: ", "Revisione: ") + reviewed.File.Revision
+                            + "\n" + T("Publisher-declared licence: ", "Licenza dichiarata dall'autore: ") + reviewed.DeclaredLicense
+                            + "\n\n" + T("This saves a manual Chat choice. It does not run a model now, verify quality, or change any recommendation. You can return to Auto from Chat.",
+                                "Questa operazione salva una scelta manuale per la Chat. Non avvia il modello, non ne verifica la qualità e non cambia raccomandazioni. Puoi tornare ad Auto dalla Chat."),
+                        TextWrapping = TextWrapping.Wrap
+                    }
+                };
+                if (await confirm.ShowAsync() != ContentDialogResult.Primary) return;
+                if (!IsCurrent()) { Report(uncertain: false); return; }
+
+                dispatched = true;
+                ChatRoutingPreferenceDto result = await ModelRoutingClient.Current.UseReviewedLocalModelAsync(
+                    reviewed.File.LocalFile, peer, CancellationToken.None);
+                if (!IsCurrent() || !CandidateManualChatReview.Confirms(reviewed, result))
+                {
+                    Report(uncertain: true);
+                    return;
+                }
+
+                SettingsStore.Current.Data.ChatModelSelection = result.Selector;
+                SettingsStore.Current.Data.ChatModelRecents = ChatModelPickerPolicy.RecordRecent(
+                    SettingsStore.Current.Data.ChatModelRecents, reviewed.File.LocalFile.FileName);
+                SettingsStore.Current.Save();
+                App.MainWin?.ShowChat();
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException) { Report(uncertain: dispatched); }
+            finally
+            {
+                _discoverUseInFlight = false;
+                if (trigger.IsLoaded && OwnsVisit()) trigger.IsEnabled = true;
+            }
         }
 
         private async Task<DiscoverSpeedTarget[]?> ChooseShortlistAsync(string candidateKey,
