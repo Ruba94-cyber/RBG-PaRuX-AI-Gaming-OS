@@ -187,10 +187,60 @@ public sealed class CandidatePerformanceEventFramingTests
         string captured = WithFinishUsage(Stop, "stop", "{\"prompt_tokens\":52}")
             .Replace("\"prompt_tokens\":43,\"total_tokens\":92", "\"prompt_tokens\":52,\"total_tokens\":101",
                 StringComparison.Ordinal)
-            .Replace("\"cached_tokens\":0", "\"cached_tokens\":9", StringComparison.Ordinal);
+            .Replace("\"cached_tokens\":0", "\"cached_tokens\":9", StringComparison.Ordinal)
+            .Replace("\"cache_n\":0", "\"cache_n\":9", StringComparison.Ordinal);
         var result = Parse(captured);
         Assert.Equal(43, result.PromptTokens);
         Assert.Equal(49, result.GeneratedTokens);
+    }
+
+    [Theory]
+    [InlineData("cache-source-conflict", "usage_timings_disagree")]
+    [InlineData("whole-prompt-underflow", "usage_timings_disagree")]
+    [InlineData("combined-cache-overflow", "usage_timings_disagree")]
+    [InlineData("combined-cache-overflow-total-only", "usage_timings_disagree")]
+    [InlineData("mixed-inline-cache", "usage_timings_disagree")]
+    [InlineData("malformed-native-cache", "stream_invalid")]
+    [InlineData("malformed-usage-cache", "stream_invalid")]
+    [InlineData("malformed-usage-details", "stream_invalid")]
+    [InlineData("native-cache-case-alias", "stream_invalid")]
+    [InlineData("usage-details-case-alias", "stream_invalid")]
+    [InlineData("usage-cache-case-alias", "stream_invalid")]
+    public void Contradictory_prompt_and_cache_counters_cannot_qualify_the_sample(string defect, string failure)
+    {
+        string captured = Capture(Stop);
+        captured = defect switch
+        {
+            "cache-source-conflict" => captured.Replace("\"cache_n\":0", "\"cache_n\":1"),
+            "whole-prompt-underflow" => captured.Replace("\"prompt_n\":43", "\"prompt_n\":44"),
+            "combined-cache-overflow" => captured.Replace("\"cache_n\":0", "\"cache_n\":1")
+                .Replace("\"cached_tokens\":0", "\"cached_tokens\":1"),
+            "combined-cache-overflow-total-only" => captured.Replace("\"prompt_tokens\":43,", "")
+                .Replace("\"cache_n\":0", "\"cache_n\":1").Replace("\"cached_tokens\":0", "\"cached_tokens\":1"),
+            "mixed-inline-cache" => WithFinishUsage(Stop, "stop", "{\"prompt_tokens_details\":{\"cached_tokens\":1}}"),
+            "malformed-native-cache" => captured.Replace("\"cache_n\":0", "\"cache_n\":-1"),
+            "malformed-usage-cache" => captured.Replace("\"cached_tokens\":0", "\"cached_tokens\":null"),
+            "malformed-usage-details" => captured.Replace("{\"cached_tokens\":0}", "false"),
+            "native-cache-case-alias" => captured.Replace("\"cache_n\":0", "\"Cache_N\":0"),
+            "usage-details-case-alias" => captured.Replace("\"prompt_tokens_details\"", "\"PROMPT_TOKENS_DETAILS\""),
+            _ => captured.Replace("\"cached_tokens\":0", "\"Cached_Tokens\":0")
+        };
+        Assert.Equal(failure, PerformanceStreamException.CodeOf(
+            Assert.Throws<InvalidDataException>(() => Parse(captured))));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void One_optional_cache_counter_can_be_omitted_without_claiming_zero(bool omitNativeCounter)
+    {
+        string captured = Capture(Stop)
+            .Replace("\"prompt_tokens\":43,\"total_tokens\":92", "\"prompt_tokens\":52,\"total_tokens\":101");
+        captured = omitNativeCounter
+            ? captured.Replace("\"cache_n\":0,", "").Replace("\"cached_tokens\":0", "\"cached_tokens\":9")
+            : captured.Replace(",\"prompt_tokens_details\":{\"cached_tokens\":0}", "")
+                .Replace("\"cache_n\":0", "\"cache_n\":9");
+        Assert.Equal(43, Parse(captured).PromptTokens);
     }
 
     [Fact]
@@ -412,6 +462,7 @@ public sealed class CandidatePerformanceEventFramingTests
     [InlineData("alias-null-error", "stream_invalid")]
     [InlineData("canonical-error", "stream_provider_error")]
     [InlineData("usage-total", "usage_timings_disagree")]
+    [InlineData("cache-count", "usage_timings_disagree")]
     public async Task Benchmark_response_reader_only_yields_coherent_timing_from_the_same_response(
         string change, string? failure)
     {
@@ -431,6 +482,8 @@ public sealed class CandidatePerformanceEventFramingTests
             captured = "data: {\"error\":{\"message\":\"private fixture\"}}\n\n" + captured;
         else if (change == "usage-total")
             captured = captured.Replace("\"total_tokens\":92", "\"total_tokens\":93", StringComparison.Ordinal);
+        if (change == "cache-count")
+            captured = captured.Replace("\"cache_n\":0", "\"cache_n\":1", StringComparison.Ordinal);
         using var wire = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(captured), writable: false);
         var timer = System.Diagnostics.Stopwatch.StartNew();
         if (failure is null)

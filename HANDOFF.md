@@ -1,3 +1,8 @@
+## 2026-12-15 - Reject contradictory explicit cached and prefill counts in model evidence
+
+- This commit refuses contradictory explicit cache and prefill evidence in new candidate streams and does not invent cache counts when omitted. Compatible native and ordinary recorded fixtures still parse; historical evidence and authority remain unchanged.
+- Linux: 148/148 linked bounded reader and recorded/synthetic SSE tests, versus 136/148 on the prior code. Real runtime, Windows, provider and physical performance remain NOT RUN.
+
 ## 2026-12-15 - Bind optional MSI upgrade review to the intended product version
 
 - This commit adds an optional exact expected MSI ProductVersion for the passive lifecycle checker and collector. Invalid or different declared versions do not earn upgrade credit. Both retain independent clean and Corporate verification; the existing digest/family gates remain.

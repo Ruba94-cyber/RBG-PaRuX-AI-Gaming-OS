@@ -23,14 +23,15 @@ internal sealed class CandidatePerformanceStreamParser
 {
     private static readonly string[] FrameFields = ["error", "model", "choices", "timings", "usage", "system_fingerprint"];
     private static readonly string[] ChoiceFields = ["index", "delta"];
-    private static readonly string[] UsageFields = ["prompt_tokens", "completion_tokens", "total_tokens"];
-    private static readonly string[] TimingFields = ["prompt_n", "prompt_ms", "predicted_n", "predicted_ms"];
+    private static readonly string[] UsageFields = ["prompt_tokens", "completion_tokens", "total_tokens", "prompt_tokens_details"];
+    private static readonly string[] TimingFields = ["prompt_n", "prompt_ms", "predicted_n", "predicted_ms", "cache_n"];
 
     private readonly string _alias;
     private readonly int _maxTokens;
     private string _finishReason = "";
     private int? _observedUsageCompletionTokens;
     private int? _observedUsagePromptTokens, _observedUsageTotalTokens;
+    private int? _observedUsageCachedTokens, _observedTimingCachedTokens;
     private readonly List<string> _data = new();
     private string _eventName = "";
     private string? _completionId;
@@ -109,6 +110,18 @@ internal sealed class CandidatePerformanceStreamParser
             && (_observedUsagePromptTokens is int prompt
                 ? (long)prompt + _generatedTokens != total
                 : _generatedTokens > total))
+            throw UsageDisagrees();
+        // Both optional fields count cache hits for this completion. A missing
+        // value is unknown, not zero. A reported whole prompt may exceed its
+        // timed evaluation, but cannot be smaller than its disjoint measured
+        // and cached portions. Equality is not required for older accounting.
+        if (_observedUsageCachedTokens is int usageCache && _observedTimingCachedTokens is int timingCache
+            && usageCache != timingCache)
+            throw UsageDisagrees();
+        int? wholePrompt = _observedUsagePromptTokens ??
+            (_observedUsageTotalTokens is int observedTotal ? observedTotal - _generatedTokens : null);
+        if (wholePrompt is int whole && (long)_promptTokens
+            + (_observedUsageCachedTokens ?? _observedTimingCachedTokens ?? 0) > whole)
             throw UsageDisagrees();
         return new(_promptTokens, _promptMilliseconds, _generatedTokens, _decodeMilliseconds,
             completionMilliseconds, first, _finishReason);
@@ -245,6 +258,14 @@ internal sealed class CandidatePerformanceStreamParser
             if (HasCaseAlias(usage, UsageFields)) throw AmbiguousMeasurement();
             ObserveUsageCount(usage, "prompt_tokens", 0, ref _observedUsagePromptTokens);
             ObserveUsageCount(usage, "total_tokens", 1, ref _observedUsageTotalTokens);
+            if (usage.TryGetProperty("prompt_tokens_details", out JsonElement details)
+                && details.ValueKind != JsonValueKind.Null)
+            {
+                if (details.ValueKind != JsonValueKind.Object)
+                    throw PerformanceStreamException.Create("stream_invalid", "Invalid local performance prompt usage details.");
+                if (HasCaseAlias(details, "cached_tokens")) throw AmbiguousMeasurement();
+                ObserveUsageCount(details, "cached_tokens", 0, ref _observedUsageCachedTokens);
+            }
             if (ObserveUsageCount(usage, "completion_tokens", 1, ref _observedUsageCompletionTokens))
                 _sawTerminalUsageCompletionTokens |= hasTerminalUsage;
         }
@@ -256,6 +277,7 @@ internal sealed class CandidatePerformanceStreamParser
                 || !PositiveInt(timings, "predicted_n", out int generatedTokens)
                 || !PositiveDouble(timings, "predicted_ms", out double decodeMilliseconds))
                 throw new InvalidDataException("Invalid local performance stream timings.");
+            ObserveUsageCount(timings, "cache_n", 0, ref _observedTimingCachedTokens);
             // Interim timing evidence cannot certify the eventual completion on its own.
             // Accept timing on the finish frame (processed above) or a later message.
             _sawFinishedTiming |= _finished;
