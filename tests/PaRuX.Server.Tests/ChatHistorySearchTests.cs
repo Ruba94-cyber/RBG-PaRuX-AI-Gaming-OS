@@ -106,6 +106,44 @@ public sealed class ChatHistorySearchTests : IDisposable
         Assert.Contains("No earlier chat matched", ChatHistorySearch.Format(Array.Empty<ChatHistoryHit>(), false));
     }
 
+    [Fact]
+    public void Long_saved_chat_recovers_newest_equal_match_without_examining_old_turns()
+    {
+        var messages = new List<(string Role, string Content, string? Locality)>
+        {
+            ("assistant", "Obsolete calibration packet for discontinued hardware", null),
+        };
+        messages.AddRange(Enumerable.Repeat<(string, string, string?)>(("user", "Routine task", null),
+            ChatHistorySearch.MaxMessagesPerConversation - 1));
+        messages.Add(("assistant", "Calibration packet version 2", null));
+        messages.Add(("assistant", "Calibration packet version 3", null));
+        var docs = new[] { Doc("saved", "Workshop notes", Json("workshop", messages.ToArray())) };
+
+        ChatHistoryHit hit = Assert.Single(ChatHistorySearch.Search(docs, Req("calibration packet", "workshop")));
+        Assert.Equal("Calibration packet version 3", hit.Snippet);
+        Assert.Empty(ChatHistorySearch.Search(docs, Req("obsolete discontinued", "workshop")));
+        Assert.Empty(ChatHistorySearch.Search(docs, Req("calibration packet", "another")));
+    }
+
+    [Theory]
+    [InlineData("", true)]
+    [InlineData("\"IsIncognito\":false,", true)]
+    [InlineData("\"IsIncognito\":true,", false)]
+    [InlineData("\"IsIncognito\":null,", false)]
+    [InlineData("\"IsIncognito\":\"false\",", false)]
+    [InlineData("\"isIncognito\":false,", false)]
+    [InlineData("\"IsIncognito\":false,\"ISINCOGNITO\":true,", false)]
+    [InlineData("\"IsIncognito\":false,\"IsIncognito\":false,", false)]
+    public void History_search_only_admits_the_shared_store_retention_shape(string marker, bool retained)
+    {
+        string json = "{" + marker + """
+            "Messages":[{"Role":"assistant","Content":"Unreleased calibration packet"}]}
+            """;
+        var docs = new[] { Doc("sample", "Calibration title", json) };
+
+        Assert.Equal(retained, ChatHistorySearch.Search(docs, Req("calibration")).Count == 1);
+    }
+
     [Theory]
     [InlineData("What did we discuss in our earlier chats about the router?", true)]
     [InlineData("Search my previous conversations for the invoice", true)]

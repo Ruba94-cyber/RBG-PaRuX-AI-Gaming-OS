@@ -1,3 +1,8 @@
+## 2026-12-15 - Recover the most recent relevant turns from long saved chats
+
+- This commit searches the most recent 2,000 stored turns of eligible chats and prefers the newer turn at equal relevance. Private or ambiguous retention markers are refused before ranking; existing project and locality checks remain in force.
+- Linux: 14/14 direct compiled saved-history checks, versus 8/14 on the original parent. Live Desktop/Core retrieval and paired Android/Windows acceptance remain NOT RUN.
+
 ## 2026-12-15 - Use verified selected GPU headroom in Simple model setup
 
 - This commit uses fresh device-bound AMD/Intel Vulkan dedicated free memory for guided model fit, including known zero. Invalid or unavailable observations preserve the provisional fallback; download and AUTO authority are unchanged.

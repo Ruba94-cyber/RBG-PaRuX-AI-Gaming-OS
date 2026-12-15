@@ -19,7 +19,8 @@ public sealed record ChatHistoryHit(string ConversationId, string Title, DateTim
 /// incognito chats and the conversation being answered are never returned; the default scope is the active project
 /// (or the chats that belong to no project when none is active) and only an explicit allProjects widens it; in
 /// Corporate mode messages that did not come from a local engine are skipped; only user and assistant text is
-/// searched (never tool output or attachments); every hit is a bounded snippet with title, date and id.
+/// searched (never tool output or attachments); recent turns are prioritized within the bounded search window.
+/// Every hit is a bounded snippet with title, date and id.
 /// </summary>
 public static class ChatHistorySearch
 {
@@ -60,7 +61,7 @@ public static class ChatHistorySearch
         {
             JsonElement root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object) return null;
-            if (Bool(root, "IsIncognito")) return null;
+            if (!IsRetained(root)) return null;
             string? owner = Str(root, "ProjectId");
             owner = string.IsNullOrWhiteSpace(owner) ? null : owner.Trim();
             if (!request.AllProjects && !string.Equals(owner, project, StringComparison.Ordinal)) return null;
@@ -70,10 +71,12 @@ public static class ChatHistorySearch
             int titleScore = Score(title, terms);
             int bestScore = 0;
             string bestRole = string.Empty, bestText = string.Empty;
-            int seen = 0;
+            // Skip the old prefix without examining its content. Keep the same
+            // scoring budget and let a newer turn win only when scores tie.
+            int skip = Math.Max(0, messages.GetArrayLength() - MaxMessagesPerConversation);
             foreach (JsonElement message in messages.EnumerateArray())
             {
-                if (++seen > MaxMessagesPerConversation) break;
+                if (skip > 0) { skip--; continue; }
                 if (message.ValueKind != JsonValueKind.Object) continue;
                 if (ComicStoryDraft.IsLocalStoryTurn(Str(message, "CharacterReferenceAction"))) continue;
                 string role = (Str(message, "Role") ?? string.Empty).ToLowerInvariant();
@@ -87,7 +90,7 @@ public static class ChatHistorySearch
                 string text = Normalize(Str(message, "Content") ?? string.Empty);
                 if (text.Length == 0) continue;
                 int score = Score(text, terms);
-                if (score > bestScore) { bestScore = score; bestRole = role; bestText = text; }
+                if (score > 0 && score >= bestScore) { bestScore = score; bestRole = role; bestText = text; }
             }
             if (bestScore == 0 && titleScore == 0) return null;
             if (bestScore == 0) { bestText = title; bestRole = "title"; }
@@ -123,6 +126,31 @@ public static class ChatHistorySearch
             sb.Append("- \"").Append(hit.Title).Append("\" | ").Append(hit.UpdatedUtc.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))
               .Append(" | id ").Append(hit.ConversationId).Append(" | ").Append(hit.Role).Append(": ").Append(hit.Snippet).Append('\n');
         return sb.ToString().TrimEnd();
+    }
+
+    // Match shared storage admission even when the local caller already has
+    // document objects (e.g. a legacy snapshot): absent is compatible, only
+    // one canonical false is explicit permission to retain.
+    private static bool IsRetained(JsonElement root)
+    {
+        try
+        {
+            bool seen = false;
+            foreach (JsonProperty property in root.EnumerateObject())
+            {
+                string name = property.Name;
+                if (!string.Equals(name, "IsIncognito", StringComparison.OrdinalIgnoreCase)) continue;
+                if (seen || name != "IsIncognito" || property.Value.ValueKind != JsonValueKind.False)
+                    return false;
+                seen = true;
+            }
+            return true;
+        }
+        catch (InvalidOperationException)
+        {
+            // JSON can validate before a malformed escaped property name is decoded.
+            return false;
+        }
     }
 
     private static bool TryGet(JsonElement element, string name, out JsonElement value)
