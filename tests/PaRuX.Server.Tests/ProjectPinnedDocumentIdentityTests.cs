@@ -144,6 +144,46 @@ UPDATE kn_chunks SET text='Competing retained text.';";
         Assert.DoesNotContain("Competing retained text.", result.PinnedText);
     }
 
+    [Fact]
+    public void Saved_pin_never_supplies_retained_rows_from_a_disabled_or_removed_source()
+    {
+        const string sentinel = "Local fixture indexed content.";
+        using var index = Open();
+        var rag = new RagStore(new EmbeddingService(Path.Combine(_root.FullName, "embedding")),
+            Path.Combine(_root.FullName, "rag"));
+        string source = rag.AddSource(_root.CreateSubdirectory("source").FullName).Id;
+        Seed(source, "source/notes.md", "notes.md", sentinel);
+        Seed("other-source", "other/notes.md", "notes.md", "Unrelated local fixture.");
+        using var knowledge = new KnowledgeJobService(rag,
+            new KnowledgeSettingsStore(Path.Combine(_root.FullName, "settings.json")),
+            index: index, ocr: new UnavailableOcrEngine("fixture"));
+        var docs = new KnowledgePinnedDocumentSource(knowledge);
+        var pin = new PinnedDocumentRef { Name = "notes.md", SourceId = source };
+
+        Assert.Equal(sentinel, docs.Resolve(pin).Text);
+        rag.SetSourceEnabled(source, false);
+        int indexReads = 0;
+        index.ConfigureConnectionForTests = _ => indexReads++;
+        Assert.Null(docs.Resolve(pin).Text);
+        Assert.Equal(0, indexReads);
+
+        rag.SetSourceEnabled(source, true);
+        Assert.Equal(sentinel, docs.Resolve(pin).Text);
+        index.ConfigureConnectionForTests = _ => rag.SetSourceEnabled(source, false);
+        Assert.Null(docs.Resolve(pin).Text); // retired during the exact SQLite read
+        index.ConfigureConnectionForTests = null;
+        rag.RemoveSource(source);
+        Assert.Contains(sentinel, Assert.Single(index.GetPassages(1)).Text);
+
+        var context = ProjectChatContext.Compose(new ProjectDto(), new ProjectChatSettingsDto
+        {
+            PinnedDocuments = [pin]
+        }, docs, DateTimeOffset.UnixEpoch, "en", text => text.Length);
+        Assert.Empty(context.PinnedText);
+        Assert.False(Assert.Single(context.Preview.Pins).Included);
+        Assert.Equal(source, pin.SourceId);
+    }
+
     private KnowledgeIndex Open()
     {
         var index = new KnowledgeIndex(Database);
@@ -181,5 +221,9 @@ INSERT INTO kn_chunks(file_id,ord,text,char_offset) VALUES(last_insert_rowid(),1
         public IReadOnlyList<PinnableDocumentDto> Search(string query) => throw new InvalidOperationException("No search expected.");
     }
 
-    public void Dispose() => _root.Delete(recursive: true);
+    public void Dispose()
+    {
+        SqlitePoolIsolation.ClearDatabasePools(Path.Combine(_root.FullName, "rag", "rag.db"));
+        _root.Delete(recursive: true);
+    }
 }

@@ -1,3 +1,5 @@
+- **Windows BIC-08 test follow-up:** Preserve the concrete TEMP SQLite regression for project-pin lookup across disable, competing registry change, removal and re-enable. The linked targeted run now includes all 11 passing cases on the checked-in test source. Windows/full suite remain NOT RUN.
+
 - **Windows BIC-08:** Project pins respect exact source enablement even if indexed rows survive a disable/removal. Eleven exact linked TEMP SQLite cases passed, including absence of lookup when disabled, source change during read, and a positive re-enable. No actual user files, inference or native Windows executed.
 
 - **Windows BIC-16/4B:** Guided assistant setup now passes the exact detached plan pins to the existing immutable tree and replan checks. Thirty-nine linked planner and exact inert entry-point cases passed. No provider, real download, runtime or native Windows executed.
