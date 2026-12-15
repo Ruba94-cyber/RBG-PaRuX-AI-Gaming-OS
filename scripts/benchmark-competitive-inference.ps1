@@ -623,7 +623,7 @@ function Invoke-StackMatrix([string]$name,[string]$endpoint,[string]$authHeader,
                 $aggregateTps=if($comparable.Count -eq $results.Count -and $batchWatch.Elapsed.TotalSeconds -gt 0){$aggregateTokens/$batchWatch.Elapsed.TotalSeconds}else{$null}
                 $winnerBatchMs = $batchWatch.Elapsed.TotalMilliseconds
                 $winnerBatchRows = @($results | Where-Object {
-                    $_.Success -and $_.VisibleTimingComplete -and $null -ne
+                    $_.Success -and $_.VisibleTimingComplete -and $_.WinnerCompletionTokens -le $MaxOutputTokens -and $null -ne
                         (Get-ObservedVisibleDecodeTps $_.WinnerFirstVisibleMs $_.LastVisibleMs $_.EndToEndMs $_.WinnerCompletionTokens)
                 })
                 $winnerBatchTps = if ($winnerBatchRows.Count -eq $c -and $winnerBatchMs -gt 0) {
@@ -631,7 +631,7 @@ function Invoke-StackMatrix([string]$name,[string]$endpoint,[string]$authHeader,
                 } else { $null }
                 for($i=0;$i -lt $results.Count;$i++){
                     $r=$results[$i]
-                    $winnerDecode=if($r.Success -and $r.VisibleTimingComplete){
+                    $winnerDecode=if($r.Success -and $r.VisibleTimingComplete -and $r.WinnerCompletionTokens -le $MaxOutputTokens){
                         Get-ObservedVisibleDecodeTps $r.WinnerFirstVisibleMs $r.LastVisibleMs $r.EndToEndMs $r.WinnerCompletionTokens
                     }else{$null}
                     # Preserve the old heuristic strictly as a diagnostic, never a winner input.
@@ -646,7 +646,9 @@ function Invoke-StackMatrix([string]$name,[string]$endpoint,[string]$authHeader,
                         stack=$name; endpoint=$endpoint; model=$model; contextTargetTokens=$context;
                         promptCharacters=$prompt.Length; concurrency=$c; run=$run; requestIndex=$i+1;
                         success=[bool]$r.Success; comparable=[bool]$r.Comparable; error=[string]$r.Error;
-                        inconclusiveReason=[string]$r.InconclusiveReason; finishReason=[string]$r.FinishReason;
+                        inconclusiveReason=if ($r.VisibleTimingComplete -and $r.WinnerCompletionTokens -gt $MaxOutputTokens) {
+                            'reported completion usage exceeded the requested output token limit'
+                        } else { [string]$r.InconclusiveReason }; finishReason=[string]$r.FinishReason;
                         reasoningObserved=[bool]$r.ReasoningObserved; reasoningTokens=$r.ReasoningTokens;
                         outputCharacters=$r.OutputCharacters; ttftMs=if($r.TtftMs -gt 0){$r.TtftMs}else{$null};
                         lastVisibleMs=if($r.LastVisibleMs -gt 0){$r.LastVisibleMs}else{$null};
@@ -726,19 +728,19 @@ function Test-PositiveFiniteMetric($value) {
 }
 
 function Test-PairedCellEvidence($left, $right, [int]$runs, [int]$parallel,
-    [string]$leftModel, [string]$rightModel) {
-    if ($runs -le 0 -or $parallel -le 0) { return $false }
+    [string]$leftModel, [string]$rightModel, [int]$outputLimit) {
+    if ($runs -le 0 -or $parallel -le 0 -or $outputLimit -le 1) { return $false }
     $expected = [long]$runs * $parallel
     if ($left.Count -ne $expected -or $right.Count -ne $expected) { return $false }
     $slots = @{}
     foreach ($row in $left) {
-        if (-not (Test-ComparableCellRow $row $runs $parallel $leftModel)) { return $false }
+        if (-not (Test-ComparableCellRow $row $runs $parallel $leftModel $outputLimit)) { return $false }
         $slot = '{0}/{1}' -f $row.run,$row.requestIndex
         if ($slots.ContainsKey($slot)) { return $false }
         $slots.Add($slot, $row)
     }
     foreach ($row in $right) {
-        if (-not (Test-ComparableCellRow $row $runs $parallel $rightModel)) { return $false }
+        if (-not (Test-ComparableCellRow $row $runs $parallel $rightModel $outputLimit)) { return $false }
         $slot = '{0}/{1}' -f $row.run,$row.requestIndex
         if (-not $slots.ContainsKey($slot)) { return $false }
         $matched = $slots[$slot]
@@ -764,7 +766,7 @@ function Test-WinnerBatches($rows) {
     return $true
 }
 
-function Test-ComparableCellRow($row, [int]$runs, [int]$parallel, [string]$expectedModel) {
+function Test-ComparableCellRow($row, [int]$runs, [int]$parallel, [string]$expectedModel, [int]$outputLimit) {
     $observedDecode = Get-ObservedVisibleDecodeTps $row.winnerTtftMs $row.lastVisibleMs $row.endToEndMs $row.winnerCompletionTokens
     return $row.success -and $row.winnerComparable -and $row.winnerFinishReason -ceq 'stop' -and
         $row.responseModelEvidence -ceq 'matched' -and $row.model -ceq $expectedModel -and
@@ -772,6 +774,7 @@ function Test-ComparableCellRow($row, [int]$runs, [int]$parallel, [string]$expec
         $row.run -ge 1 -and $row.run -le $runs -and
         $row.requestIndex -ge 1 -and $row.requestIndex -le $parallel -and
         $row.winnerPromptTokens -gt 0 -and $row.winnerCompletionTokens -gt 1 -and
+        $row.winnerCompletionTokens -le $outputLimit -and
         (Test-PositiveFiniteMetric $row.winnerTtftMs) -and $null -ne $observedDecode -and
         (Test-PositiveFiniteMetric $row.winnerDecodeTps) -and $row.winnerDecodeTps -eq (Round3 $observedDecode) -and
         (Test-PositiveFiniteMetric $row.winnerBatchTps)
@@ -802,7 +805,7 @@ foreach($context in $ContextTargets){
             }
         }
         $p=$stats['PaRuX'];$x=$stats['Competitor']
-        $paired = Test-PairedCellEvidence $samples['PaRuX'] $samples['Competitor'] $RunsPerCell $c $PaRuXModel $CompetitorModel
+        $paired = Test-PairedCellEvidence $samples['PaRuX'] $samples['Competitor'] $RunsPerCell $c $PaRuXModel $CompetitorModel $MaxOutputTokens
         $inconclusive = -not $paired
         $tie = $paired -and $p.p50DecodeTps -eq $x.p50DecodeTps -and
             $p.p50TtftMs -eq $x.p50TtftMs -and $p.meanAggregateTps -eq $x.meanAggregateTps
@@ -834,7 +837,7 @@ $summary=[pscustomobject]@{
         runsPerCell=$RunsPerCell;warmupRuns=$WarmupRuns;
         workload='finite-integer-sequence-v1';referenceSequenceLength=(Get-ReferenceSequenceLength $MaxOutputTokens);
         paRuXAuthHeader=$PaRuXAuthHeader;competitorAuthHeader=$CompetitorAuthHeader;
-        note='Before publication verify same physical GPU/driver and equivalent model weights/quantization/quality. Effective prompt tok/s is client-observed exact prompt usage divided by visible TTFT, not a server-kernel-only timing. Wrong or incomplete visible lists, missing usage, hidden reasoning and finish_reason=length are inconclusive. A win requires every scheduled slot on both stacks, the exact requested API model ID reported in evidence from its response, matching prompted and completed token counts from one exact standard-dispatched usage object on or after a standard stop, and positive finite latency and throughput evidence. Legacy regex rows diagnose the transport only and never award a win. Decode is a client-side proxy using reported completion tokens and a strictly positive first-to-last visible frame interval, not server kernel or per-token timing. An EOF or usage trailer is not a visible frame. A win must be at least as good on all three reported gate metrics and strictly better on at least one. Ties require full comparable evidence and equality on all three; ties, measured losses and inconclusive cells all block the mandatory gate.'
+        note='Before publication verify same physical GPU/driver and equivalent model weights/quantization/quality. Effective prompt tok/s is client-observed exact prompt usage divided by visible TTFT, not a server-kernel-only timing. Wrong or incomplete visible lists, missing usage, hidden reasoning and finish_reason=length are inconclusive. A win requires every scheduled slot on both stacks, the exact requested API model ID reported in evidence from its response, matching prompted and completed token counts within the requested output limit from one exact standard-dispatched usage object on or after a standard stop, and positive finite latency and throughput evidence. Legacy regex rows diagnose the transport only and never award a win. Decode is a client-side proxy using reported completion tokens and a strictly positive first-to-last visible frame interval, not server kernel or per-token timing. An EOF or usage trailer is not a visible frame. A win must be at least as good on all three reported gate metrics and strictly better on at least one. Ties require full comparable evidence and equality on all three; ties, measured losses and inconclusive cells all block the mandatory gate.'
     };
     mandatoryCells=$cells.Count;paRuXWins=@($cells|Where-Object{$_.paRuXWin}).Count;paRuXLosses=$losses.Count;
     tiedCells=$ties.Count;inconclusiveCells=$inconclusive.Count;

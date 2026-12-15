@@ -215,7 +215,7 @@ function Cohort([int]$runs = 2, [int]$parallel = 2) {
 }
 
 $failed = $clockFailures; $passed = $clockChecks
-function Check($case, $all, $wantWin, $wantInconclusive, $RunsPerCell = 2, $parallel = 2, $wantTie = $false) {
+function Check($case, $all, $wantWin, $wantInconclusive, $RunsPerCell = 2, $parallel = 2, $wantTie = $false, $MaxOutputTokens = 512) {
     $ContextTargets = @(8192); $Concurrency = @($parallel)
     $PaRuXModel = 'parux-fixture'; $CompetitorModel = 'competitor-fixture'
     try {
@@ -255,6 +255,8 @@ $rows[0].responseModelEvidence = 'missing'
 Check 'identical numeric values without full model evidence are inconclusive, not tied' $rows $false $true
 
 Check 'complete matched evidence; PaRuX dominates' @(Cohort) $true $false
+Check 'exact cap with a natural stop remains eligible' @(Cohort) $true $false -MaxOutputTokens 100
+Check 'equal over-budget completion usage cannot earn a win' @(Cohort) $false $true -MaxOutputTokens 99
 $rows = @(Cohort); $rows[5].exactVisibleOutput = $false
 Check 'wrong reference answer cannot win with matching reported token counts' $rows $false $true
 $rows = @(Cohort); $rows[5].exactVisibleOutput = 'true'
@@ -338,7 +340,7 @@ $rowStart = $text.IndexOf('                # Keep the independent whole-request 
 $rowEnd = $text.IndexOf("            }`n        }`n    }`n    # `$rows.ToArray()", $rowStart, [StringComparison]::Ordinal)
 if ($rowStart -lt 0 -or $rowEnd -le $rowStart) { throw 'Actual batch-row projection not found.' }
 $project = [scriptblock]::Create($text.Substring($rowStart, $rowEnd - $rowStart))
-function Project-Batch([bool]$secondProof) {
+function Project-Batch([bool]$secondProof, [int]$MaxOutputTokens = 512) {
     $rows = [System.Collections.Generic.List[object]]::new()
     $name = 'PaRuX'; $endpoint = 'redacted fixture'; $model = 'fixture'; $context = 40; $c = 2; $run = 1; $prompt = 'fixture'
     $batchWatch = [pscustomobject]@{ Elapsed = [TimeSpan]::FromSeconds(10) }
@@ -366,7 +368,19 @@ if ($missingProofRows.Count -ne 2 -or $missingProofRows[0].winnerComparable -or 
     $null -ne $missingProofRows[0].winnerBatchTps -or $missingProofRows[0].aggregateBatchTokensPerSecond -ne 10) {
     throw 'One missing standard request proof must withhold the whole winner batch and preserve the legacy batch.'
 }
-$passed += 2
+$capRows = @(Project-Batch $true 3)
+if ($capRows.Count -ne 2 -or -not $capRows[0].winnerComparable -or -not $capRows[1].winnerComparable) {
+    throw 'Usage exactly at the output limit must still qualify with a natural stop.'
+}
+$oversizedRows = @(Project-Batch $true 2)
+if ($oversizedRows.Count -ne 2 -or @($oversizedRows | Where-Object {
+    $_.winnerComparable -or $null -ne $_.winnerBatchTps -or $null -ne $_.winnerDecodeTps -or
+    $_.winnerCompletionTokens -ne 3 -or $_.aggregateBatchTokensPerSecond -ne 10 -or
+    $_.inconclusiveReason -ne 'reported completion usage exceeded the requested output token limit'
+}).Count -ne 0) {
+    throw 'Out-of-budget usage must retain raw diagnostics and withhold all winner metrics.'
+}
+$passed += 4
 
 $fast = Get-ObservedVisibleDecodeTps 10.0 10.5 500.0 3
 if ($fast -ne 4000) { throw 'Sub-millisecond visible intervals must not be floored to synthetic 1 ms.' }

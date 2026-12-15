@@ -1,3 +1,8 @@
+## 2026-12-15 - Reject completion counts above the benchmark's actual output cap
+
+- This commit refuses winner evidence if a provider reports more completion tokens than the request's actual limit. The check covers both per-row and paired comparison. Raw diagnostics remain, and a natural stop with valid usage exactly at the cap can still qualify.
+- Linux PowerShell: 109/109 inert checks. The augmented parent awarded a win on equal impossible over-budget usage, while the existing valid cap boundary remains admitted. No provider, network, model or Windows performance test was executed.
+
 ## 2026-12-15 - Distinguish unchecked steps and navigate all observed workflow issues
 
 - This commit separates the first unconfirmed workflow step from later steps the check did not reach. The existing shortcut cycles through exact observed issues and that first unconfirmed ordinal. It only selects the row; it does not request another read, stop, retry or submit.
