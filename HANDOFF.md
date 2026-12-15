@@ -1,3 +1,8 @@
+## 2026-12-15 - Reconfirm the same TV after an accepted automatic Playnite start
+
+- This commit passively confirms the same active TV and running Core after accepted acknowledgement and before local power, Game Bar, support-app or return-watch side effects. An accepted launcher is not replayed or moved; existing ownership and permission remain unchanged.
+- Linux: 10/10 source-extracted post-acknowledgement and linked identity gate cases with inert ports, versus 4/10 on the prior code. Native Windows, Core/display, TV and Playnite remain NOT RUN.
+
 ## 2026-12-15 - Bind owner recommendation withdrawal to the exact reviewed Core
 
 - This commit asks the Desktop owner to review the exact current or historical candidate file and revision on the same attested Core as the subsequent single request and readback. A changed peer or retired Text visit cannot inherit consent. Historical targets remain unavailable for routing; authority unchanged.

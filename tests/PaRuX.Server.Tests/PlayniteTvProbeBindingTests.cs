@@ -93,7 +93,12 @@ public sealed class PlayniteTvProbeBindingTests
         int lease = followUp.IndexOf("|| !CanDispatchAutomaticTv()))", StringComparison.Ordinal);
         int refusal = followUp.IndexOf("return ConsolePlayniteStartResult.Unavailable;", StringComparison.Ordinal);
         int handoff = followUp.IndexOf("_playniteConsoleHandoffActive = true;", StringComparison.Ordinal);
-        Assert.True(acknowledgement >= 0 && acknowledgement < lease && lease < refusal && refusal < handoff);
+        int read = followUp.IndexOf(".ReadRunningDisplayTopologyAsync(cancellationToken)", StringComparison.Ordinal);
+        int recheck = followUp.IndexOf("if (!CanDispatchAutomaticTv() || !PlayniteTvConnectionGate.Matches(currentTopology, automaticTv))",
+            StringComparison.Ordinal);
+        Assert.True(acknowledgement >= 0 && acknowledgement < lease && lease < refusal
+            && refusal < read && read < recheck && recheck < handoff);
+        Assert.Contains("if (automaticTv != null)", followUp[refusal..read]);
         string guard = followUp[acknowledgement..refusal];
         Assert.Contains("Outcome: \"started\", Mode: PlayniteModes.Console", guard);
     }

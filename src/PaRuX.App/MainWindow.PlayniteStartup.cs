@@ -116,6 +116,16 @@ public sealed partial class MainWindow
                 || result.Value is not { Ok: true, Outcome: "started", Mode: PlayniteModes.Console }
                 || !CanDispatchAutomaticTv()))
                 return ConsolePlayniteStartResult.Unavailable;
+            if (automaticTv != null)
+            {
+                // Topology events are deliberately coalesced while the Core launch
+                // is in flight. Reobserve passively before applying local effects;
+                // the accepted launch itself is never retried, moved, or stopped.
+                var currentTopology = await GamingOrchestratorClient.Current
+                    .ReadRunningDisplayTopologyAsync(cancellationToken);
+                if (!CanDispatchAutomaticTv() || !PlayniteTvConnectionGate.Matches(currentTopology, automaticTv))
+                    return ConsolePlayniteStartResult.Unavailable;
+            }
             // An accepted Core launch may already have committed. A retired
             // manual request cannot start local focus, power or helper changes.
             if (automaticTv == null && !ConsoleVisitAlive())
