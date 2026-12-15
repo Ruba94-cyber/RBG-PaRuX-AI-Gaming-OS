@@ -484,6 +484,50 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
                 && TextStoryboardPlanning.MatchesSuccessor(candidate, review),
                 requireMissingConversation: checkpoint is null);
 
+        internal sealed record TextComicStoryboardBatchCommit(IReadOnlyList<ChatMessage> Rows, DateTime UpdatedUtc);
+
+        // Own the exact staged suffix here instead of allowing the UI to submit
+        // arbitrary scene markers. Return it to the still-current caller only after commit.
+        internal static TextComicStoryboardBatchCommit? SaveTextComicStoryboardBatchAppend(Conversation owner,
+            NamedStoryboardCheckpoint checkpoint, TextComicBatchSelection selection, IReadOnlyList<string> ids, string noticeText)
+        {
+            if (!PaRuX.Contracts.ComicStoryDraft.ValidLine(noticeText, 512) || ids.Count != selection.Review.Entries.Count)
+                return null;
+            string[] sceneIds = ids.ToArray();
+            if (selection.ExpectedScenes(sceneIds) is not { } expected || CloneConversation(owner) is not { } staged
+                || !selection.MatchesPredecessor(staged))
+                return null;
+
+            var rows = new List<ChatMessage>(sceneIds.Length + 1);
+            for (int i = 0; i < sceneIds.Length; i++)
+                rows.Add(new ChatMessage
+                {
+                    MessageId = sceneIds[i], Role = "user", Content = selection.Review.Entries[i].Fields,
+                    CharacterReferenceAction = ChatCharacterReferencePolicy.StoryScene,
+                    CharacterReferenceOwnerId = staged.Id, CharacterStoryScopeId = selection.ScopeId
+                });
+            rows.Add(new ChatMessage
+            {
+                Role = "assistant", Content = noticeText, CharacterReferenceAction = ChatCharacterReferencePolicy.StorySummary,
+                CharacterReferenceOwnerId = staged.Id
+            });
+            staged.Messages.AddRange(rows);
+            bool saved = SaveCore(staged, localCheckpoint: true, checkpoint, (candidate, durable) =>
+                (durable.Branches?.Count ?? 0) <= MaxRetainedBranches
+                && selection.MatchesPredecessor(durable)
+                && MatchesStoryboardEditableHistory(candidate, durable, stagedSuffix: rows.Count)
+                && candidate.Messages.Count == durable.Messages.Count + rows.Count
+                && JsonSerializer.SerializeToUtf8Bytes(candidate.Messages.TakeLast(rows.Count), JsonOpts).AsSpan()
+                    .SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(rows, JsonOpts))
+                && ChatCharacterReferencePolicy.CurrentComicPin(candidate) is null
+                && ChatCharacterReferencePolicy.ReadStoryboard(candidate) is null
+                && ChatCharacterReferencePolicy.ReadTextStoryboard(candidate).Active is { } board
+                && board.ScopeId == selection.ScopeId && board.ReopenedById == selection.ActivationId
+                && board.UndoRemoval is null && board.UndoMove is null && board.UndoPromptEdit is null
+                && board.Scenes.SequenceEqual(expected));
+            return saved ? new(rows.AsReadOnly(), staged.UpdatedUtc) : null;
+        }
+
         internal static bool SaveNamedStoryboardSceneEdit(Conversation conversation, ChatCharacterReferencePolicy.Storyboard reviewed,
             NamedStoryboardCheckpoint checkpoint) => SaveCore(conversation, localCheckpoint: true, checkpoint, (candidate, durable) =>
                 ChatCharacterReferencePolicy.MatchesNamedSceneEditPredecessor(candidate, durable, reviewed));
