@@ -61,6 +61,45 @@ public sealed class RevisionDiffCitationIdentityTests : IDisposable
         Assert.Equal(["spec1.txt, offset 0", "spec2.txt, offset 0"], result.Citations);
     }
 
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public void Repeated_copies_cannot_hide_distinct_scoped_revisions_before_the_candidate_limit(
+        bool oneName, bool mixedDigestCase)
+    {
+        using var index = new KnowledgeIndex(Database);
+        _ = index.HasFts5;
+        long day = DateTime.UnixEpoch.Ticks;
+        string older = new string('A', 64), newer = new string('B', 64);
+        Seed("source-a", "one/spec.txt", "spec.txt", older, "Warranty is 24 months.", day);
+        for (int i = 0; i < 32; i++)
+            Seed("source-a", $"duplicate-{i}/spec.txt", "spec.txt", mixedDigestCase && i % 2 == 0 ? newer.ToLowerInvariant() : newer,
+                "Warranty is 36 months.", day + i + 1);
+        Seed("source-a", "comparison/next.txt", "next.txt", new string('C', 64), "Warranty is 48 months.", day + 100);
+        Seed("source-a", "partial/spec.txt.bak", "spec.txt.bak", new string('D', 64), "Not the named file", day + 110);
+        Seed("outside", "outside/spec.txt", "spec.txt", new string('E', 64), "Not in scope", day + 120);
+        var result = DocumentSkills.RevisionDiff(index, ["source-a"],
+            oneName ? ["spec.txt"] : ["spec.txt", "next.txt"]);
+        if (oneName)
+        {
+            Assert.Equal(DocumentChatKind.Deterministic, result.Kind);
+            Assert.Contains("24 months -> 36 months", result.Text);
+            Assert.Equal(2, result.Citations.Count);
+        }
+        else
+        {
+            Assert.Equal(DocumentChatKind.NotEnoughInformation, result.Kind);
+            Assert.Contains("matches several different documents", result.Text);
+            Assert.Empty(result.Citations);
+        }
+        Assert.DoesNotContain("Not the named file", result.Text);
+        Assert.DoesNotContain("Not in scope", result.Text);
+        Assert.DoesNotContain("outside/", result.Text);
+        // File-picking callers still see the individual same-content copies.
+        Assert.Equal(25, index.FindFiles("spec.txt", ["source-a"]).Count);
+    }
+
     private void Seed(string source, string path, string name, string hash, string text, long ticks)
     {
         using var db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = Database, Pooling = false }.ToString());

@@ -1,3 +1,8 @@
+## 2026-12-15 - Keep duplicate file copies from hiding distinct revisions
+
+- This commit resolves exact-name and hash precedence inside the selected source scope, groups by case-insensitive indexed digest, and only then applies the revision limit. Many copies of one digest cannot hide the previous revision or an ambiguous explicit name. Ordinary file selection still lists the copies.
+- Linux: 14/14 exact command/source and real SQLite cases versus 11/14 on the parent. Native WinUI/Office, complete index ingestion and large-tree latency remain NOT RUN.
+
 ## 2026-12-15 - Keep AMD and Intel VRAM telemetry bound to the selected adapter
 
 - This commit reports DXGI-sourced AMD/Intel free/used VRAM only when it matches the same short-lived exact adapter evidence and refreshed selection. Same-model replacement, ambiguity or expiry no longer presents prior numbers alongside a replacement card. Valid zero remains measurable; missing usage is separate from known capacity. NVIDIA and launch budgets are unchanged.

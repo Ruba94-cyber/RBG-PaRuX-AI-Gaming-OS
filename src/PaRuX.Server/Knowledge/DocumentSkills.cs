@@ -91,7 +91,7 @@ public static class DocumentSkills
         if (args.Count == 1)
         {
             // One name: its two most recent distinct versions.
-            var versions = index.FindFiles(args[0], scope).GroupBy(f => f.Hash).Select(g => g.First()).OrderByDescending(f => f.MtimeTicks).Take(2).ToList();
+            var versions = index.FindRevisionCandidates(args[0], scope, 2);
             if (versions.Count == 0) return NotEnough("No indexed document matches \"" + args[0] + "\" in the selected folders.");
             if (versions.Count == 1) return NotEnough("Only one version of \"" + args[0] + "\" is indexed (" + versions[0].Name + "). Give two names or hashes: /diff <A> | <B>.");
             b = versions[0]; a = versions[1];
@@ -134,11 +134,10 @@ public static class DocumentSkills
 
     private static (IndexedFile? File, string? Error) Resolve(KnowledgeIndex index, IReadOnlyCollection<string> scope, string arg)
     {
-        IReadOnlyList<IndexedFile> found = index.FindFiles(arg, scope);
+        IReadOnlyList<IndexedFile> found = index.FindRevisionCandidates(arg, scope, 5);
         if (found.Count == 0) return (null, "No indexed document matches \"" + arg + "\" in the selected folders.");
-        var distinct = found.GroupBy(f => f.Hash).Select(g => g.First()).ToList();
-        if (distinct.Count == 1) return (distinct[0], null);
-        string options = string.Join("; ", distinct.Take(5).Select(f => f.Name + " (" + f.ShortHash + ")"));
+        if (found.Count == 1) return (found[0], null);
+        string options = string.Join("; ", found.Select(f => f.Name + " (" + f.ShortHash + ")"));
         return (null, "\"" + arg + "\" matches several different documents: " + options + ". Use the full file name or a hash prefix.");
     }
 

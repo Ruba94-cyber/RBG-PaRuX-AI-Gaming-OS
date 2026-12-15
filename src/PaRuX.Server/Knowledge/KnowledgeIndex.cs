@@ -1203,7 +1203,15 @@ VALUES($f,$o,$t,$h,$pg,$sh,$cr,$sl,$co,$e,$ek,$archive_path); SELECT last_insert
     /// Indexed files whose name equals / contains the text, or whose content hash starts with it (6+ hex characters).
     /// Newest first. Used by the chat skills to find two versions of a document by name or hash.
     /// </summary>
-    public IReadOnlyList<IndexedFile> FindFiles(string nameOrHash, IReadOnlyCollection<string>? sourceIds, int limit = 25)
+    public IReadOnlyList<IndexedFile> FindFiles(string nameOrHash, IReadOnlyCollection<string>? sourceIds, int limit = 25) =>
+        FindFiles(nameOrHash, sourceIds, limit, distinctRevisions: false);
+
+    internal IReadOnlyList<IndexedFile> FindRevisionCandidates(
+        string nameOrHash, IReadOnlyCollection<string>? sourceIds, int limit) =>
+        FindFiles(nameOrHash, sourceIds, limit, distinctRevisions: true);
+
+    private IReadOnlyList<IndexedFile> FindFiles(
+        string nameOrHash, IReadOnlyCollection<string>? sourceIds, int limit, bool distinctRevisions)
     {
         string needle = (nameOrHash ?? string.Empty).Trim().Trim('"', '\\');
         var list = new List<IndexedFile>();
@@ -1217,10 +1225,18 @@ VALUES($f,$o,$t,$h,$pg,$sh,$cr,$sl,$co,$e,$ek,$archive_path); SELECT last_insert
             const string exactSql = "f.name=$n COLLATE NOCASE OR ($hex=1 AND f.hash LIKE $h)";
             // Scope and exact-match priority must be applied before LIMIT; excluded
             // sources or newer partial names must not hide an authorized exact revision.
-            cmd.CommandText = "SELECT f.id,f.source_id,f.path,f.name,f.hash,f.mtime_ticks,f.size FROM kn_files f"
-                + " WHERE (" + exactSql + " OR f.name LIKE $like ESCAPE '\\')"
-                + AppendSourceRestriction(cmd, sourceIds, "f")
-                + " ORDER BY CASE WHEN (" + exactSql + ") THEN 0 ELSE 1 END, f.mtime_ticks DESC, f.id DESC LIMIT $limit;";
+            const string columns = "f.id,f.source_id,f.path,f.name,f.hash,f.mtime_ticks,f.size";
+            string matching = " FROM kn_files f WHERE (" + exactSql + " OR f.name LIKE $like ESCAPE '\\')"
+                + AppendSourceRestriction(cmd, sourceIds, "f");
+            string priority = "CASE WHEN (" + exactSql + ") THEN 1 ELSE 0 END";
+            cmd.CommandText = distinctRevisions
+                ? "WITH matches AS (SELECT " + columns + ", " + priority + " AS exact_match" + matching + "), "
+                    + "ranked AS (SELECT *, ROW_NUMBER() OVER (PARTITION BY hash COLLATE NOCASE "
+                    + "ORDER BY exact_match DESC, mtime_ticks DESC, id DESC) AS copy_rank FROM matches) "
+                    + "SELECT id,source_id,path,name,hash,mtime_ticks,size FROM ranked "
+                    + "WHERE copy_rank=1 AND exact_match=(SELECT MAX(exact_match) FROM matches) "
+                    + "ORDER BY mtime_ticks DESC,id DESC LIMIT $limit;"
+                : "SELECT " + columns + matching + " ORDER BY " + priority + " DESC, f.mtime_ticks DESC,f.id DESC LIMIT $limit;";
             cmd.Parameters.AddWithValue("$n", needle);
             cmd.Parameters.AddWithValue("$like", "%" + needle.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_") + "%");
             cmd.Parameters.AddWithValue("$hex", hex ? 1 : 0);
@@ -1232,6 +1248,9 @@ VALUES($f,$o,$t,$h,$pg,$sh,$cr,$sl,$co,$e,$ek,$archive_path); SELECT last_insert
                 list.Add(new IndexedFile(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetInt64(5), r.GetInt64(6)));
             }
         }
+        // Revision resolution already applied exact-match precedence and
+        // distinct content identities inside SQL, before its bounded result cap.
+        if (distinctRevisions) return list;
         // An exact name beats a partial one.
         var exact = list.Where(f => f.Name.Equals(needle, StringComparison.OrdinalIgnoreCase) || (hex && f.Hash.StartsWith(needle, StringComparison.OrdinalIgnoreCase))).ToList();
         return (exact.Count > 0 ? exact : list).ToList();
