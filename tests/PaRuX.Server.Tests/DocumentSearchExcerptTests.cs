@@ -31,6 +31,28 @@ public sealed class DocumentSearchExcerptTests
         Assert.Equal(new string('a', 4095) + "…", preview.Expanded);
     }
 
+    [Theory]
+    [InlineData("consegna del caffè", "CAFFÈ", true)]
+    [InlineData("consegna del caffè", "caffe", false)]
+    [InlineData("budget [9]", "[9]", true)]
+    [InlineData("budget finale", "budget.*", false)]
+    [InlineData("budget finale", "  ", true)]
+    [InlineData("budget … finale", "…", true)]
+    public void Excerpt_filter_matches_only_literal_returned_text(string excerpt, string query, bool expected) =>
+        Assert.Equal(expected, DocumentSearchResultFilter.MatchesExcerpt(DocumentSearchExcerpt.FromReturnedText(excerpt), query));
+
+    [Fact]
+    public void Expanded_preview_is_searchable_but_extra_bytes_and_synthetic_marker_are_not()
+    {
+        var shown = DocumentSearchExcerpt.FromReturnedText(new string('x', 350) + "milestone"
+            + new string('x', 3900) + "hidden end");
+        Assert.DoesNotContain("milestone", shown.Summary);
+        Assert.True(DocumentSearchResultFilter.MatchesExcerpt(shown, "milestone"));
+        Assert.False(DocumentSearchResultFilter.MatchesExcerpt(shown, "hidden end"));
+        Assert.False(DocumentSearchResultFilter.MatchesExcerpt(shown, "…"));
+        Assert.False(DocumentSearchResultFilter.MatchesExcerpt(shown, new string('x', 201)));
+    }
+
     [Fact]
     public void A_retired_or_hidden_result_cannot_expand()
     {

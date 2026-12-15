@@ -49,12 +49,13 @@ namespace PaRuX.Views
             MinWidth = 0, MinHeight = 40, MaxLength = DocumentSearchResultFilter.MaximumLength,
             HorizontalAlignment = HorizontalAlignment.Stretch, Visibility = Visibility.Collapsed
         };
+        private readonly CheckBox _filterByExcerpt = new() { MinHeight = 40, Visibility = Visibility.Collapsed };
         private readonly Button _clearResultFilter = new() { MinHeight = 40, Visibility = Visibility.Collapsed };
         private readonly Button _clearDocumentGroup = new() { MinHeight = 40, Visibility = Visibility.Collapsed };
         private readonly CheckBox _hidePreviousVersions = new() { MinHeight = 40, Visibility = Visibility.Collapsed };
         private string? _selectedDocumentGroup;
         private readonly TextBlock _resultFilterStatus = new() { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
-        private readonly List<(string FileName, string Citation, Border Card, string? Group, Button? RestrictToGroup, bool Previous)> _resultRows = new();
+        private readonly List<(string FileName, string Citation, DocumentSearchExcerpt.Preview Excerpt, Border Card, string? Group, Button? RestrictToGroup, bool Previous)> _resultRows = new();
         private DocumentSearchOpenFeedback.ResultList? _displayedResults;
         private readonly TextBlock _status = new TextBlock { TextWrapping = TextWrapping.Wrap, Opacity = 0.8 };
         private readonly DispatcherTimer _poll = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
@@ -227,9 +228,24 @@ namespace PaRuX.Views
             };
             AutomationProperties.SetAutomationId(chatHint, "DocSearch_ChatHint_Text");
             root.Children.Add(chatHint);
-            string filterLabel = T("Filter returned results by file or citation", "Filtra i risultati per file o citazione");
-            _resultFilter.PlaceholderText = filterLabel;
-            AutomationProperties.SetName(_resultFilter, filterLabel);
+            void UpdateFilterLabel()
+            {
+                string filterLabel = _filterByExcerpt.IsChecked == true
+                    ? T("Filter returned results by excerpt", "Filtra i risultati per estratto")
+                    : T("Filter returned results by file or citation", "Filtra i risultati per file o citazione");
+                _resultFilter.PlaceholderText = filterLabel;
+                AutomationProperties.SetName(_resultFilter, filterLabel);
+            }
+            string excerptFilterLabel = T("Filter only within excerpts", "Filtra solo negli estratti");
+            _filterByExcerpt.Content = new TextBlock { Text = excerptFilterLabel, TextWrapping = TextWrapping.Wrap };
+            AutomationProperties.SetName(_filterByExcerpt, excerptFilterLabel);
+            AutomationProperties.SetAutomationId(_filterByExcerpt, "DocSearch_FilterByExcerpt");
+            AutomationProperties.SetHelpText(_filterByExcerpt, T(
+                "Matches the available excerpt for each returned result, not the whole document. Expand a result to see more of its excerpt.",
+                "Cerca nell’estratto disponibile di ogni risultato, non nell’intero documento. Espandi un risultato per vedere altro dell’estratto."));
+            _filterByExcerpt.Checked += (_, _) => { UpdateFilterLabel(); ApplyReturnedResultFilter(); };
+            _filterByExcerpt.Unchecked += (_, _) => { UpdateFilterLabel(); ApplyReturnedResultFilter(); };
+            UpdateFilterLabel();
             AutomationProperties.SetAutomationId(_resultFilter, "DocSearch_ResultFilter_TextBox");
             AutomationProperties.SetLiveSetting(_resultFilterStatus, AutomationLiveSetting.Polite);
             AutomationProperties.SetAutomationId(_resultFilterStatus, "DocSearch_ResultFilterStatus_Text");
@@ -262,6 +278,7 @@ namespace PaRuX.Views
                 "Nasconde solo i risultati contrassegnati come precedenti. Gli altri risultati sono testo indicizzato, non una verifica del file corrente."));
             _hidePreviousVersions.Checked += (_, _) => ApplyReturnedResultFilter();
             _hidePreviousVersions.Unchecked += (_, _) => ApplyReturnedResultFilter();
+            root.Children.Add(_filterByExcerpt);
             root.Children.Add(_resultFilter);
             root.Children.Add(_clearResultFilter);
             root.Children.Add(_clearDocumentGroup);
@@ -872,6 +889,8 @@ namespace PaRuX.Views
             _hidePreviousVersions.Visibility = Visibility.Collapsed;
             _hidePreviousVersions.IsChecked = false;
             _resultRows.Clear();
+            _filterByExcerpt.Visibility = Visibility.Collapsed;
+            _filterByExcerpt.IsChecked = false;
             _results.Children.Clear();
             _resultFilter.Text = string.Empty;
             _resultFilter.Visibility = Visibility.Collapsed;
@@ -892,7 +911,9 @@ namespace PaRuX.Views
             var visibleGroupCounts = new Dictionary<string, int>(StringComparer.Ordinal);
             foreach (var row in _resultRows)
             {
-                bool matches = DocumentSearchResultFilter.Matches(row.FileName, row.Citation, _resultFilter.Text)
+                bool matches = (_filterByExcerpt.IsChecked == true
+                    ? DocumentSearchResultFilter.MatchesExcerpt(row.Excerpt, _resultFilter.Text)
+                    : DocumentSearchResultFilter.Matches(row.FileName, row.Citation, _resultFilter.Text))
                     && DocumentSearchResultFilter.MatchesDocumentGroup(_selectedDocumentGroup, row.Group)
                     && DocumentSearchResultFilter.MatchesVersion(row.Previous, filteringVersions);
                 if (matches && row.Group is { } group)
@@ -1184,11 +1205,12 @@ namespace PaRuX.Views
                         restrictToGroup = button;
                         item.Children.Add(button);
                     }
-                    _resultRows.Add((hit.FileName, hit.Citation, card, hit.ReturnedDocumentGroup, restrictToGroup,
+                    _resultRows.Add((hit.FileName, hit.Citation, excerpt, card, hit.ReturnedDocumentGroup, restrictToGroup,
                         hit.IsPreviousIndexedVersion));
                     _results.Children.Add(card);
                 }
-                _resultFilter.Visibility = _resultRows.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+                _resultFilter.Visibility = _filterByExcerpt.Visibility = _resultRows.Count > 0
+                    ? Visibility.Visible : Visibility.Collapsed;
                 ApplyReturnedResultFilter();
             }
             catch (OperationCanceledException) when (search.IsCancellationRequested) { }

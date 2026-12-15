@@ -1,3 +1,8 @@
+## 2026-12-15 - Filter only the returned inspectable document excerpts
+
+- This commit adds a local-only filter over the returned inspectable excerpt text. File and citation filtering remains default, grouping still works, and hidden tails or synthesized ellipses cannot match. New searches and retired visits clear the mode.
+- Linux: 43/43 linked helper and source-wiring checks, versus 39/43 on the prior code. Native WinUI, actual Office and live search remain NOT RUN.
+
 ## 2026-12-15 - Allow a distinct reviewed name for a Corporate local model copy
 
 - This commit lets an owner keep two ordinary single GGUFs with the same basename by previewing a distinct numbered library name in the existing local import review. Original and any existing destination remain untouched; split and auxiliary models do not use this option.

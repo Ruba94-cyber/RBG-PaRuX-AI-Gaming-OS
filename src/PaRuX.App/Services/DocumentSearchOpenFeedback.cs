@@ -60,10 +60,15 @@ internal static class DocumentSearchExcerpt
     private const int SummaryLimit = 320;
     private const int FullLimit = 4096;
 
-    internal sealed record Preview(string Summary, string? Expanded);
+    internal sealed record Preview(string Summary, string? Expanded)
+    {
+        // A generated truncation marker is not text returned by Core.
+        internal bool ExpandedWasClipped { get; init; }
+    }
 
     internal static Preview FromReturnedText(string text) =>
-        new(Bound(text, SummaryLimit), text.Length > SummaryLimit ? Bound(text, FullLimit) : null);
+        new(Bound(text, SummaryLimit), text.Length > SummaryLimit ? Bound(text, FullLimit) : null)
+        { ExpandedWasClipped = text.Length > FullLimit };
 
     private static string Bound(string text, int limit)
     {
@@ -123,6 +128,16 @@ internal static class DocumentSearchResultFilter
             && (label.Length <= MaximumCanonicalLabelLength
                 ? CanonicalText(label)?.Contains(normalized, StringComparison.OrdinalIgnoreCase) == true
                 : label.Contains(filter, StringComparison.OrdinalIgnoreCase));
+    }
+
+    internal static bool MatchesExcerpt(DocumentSearchExcerpt.Preview excerpt, string text)
+    {
+        string filter = text.Trim();
+        if (filter.Length == 0) return true;
+        if (filter.Length > MaximumLength || CanonicalText(filter) is not { } normalized) return false;
+        string returned = excerpt.Expanded ?? excerpt.Summary;
+        if (excerpt.ExpandedWasClipped) returned = returned[..^1];
+        return CanonicalText(returned)?.Contains(normalized, StringComparison.OrdinalIgnoreCase) == true;
     }
 
     private static string? CanonicalText(string value)

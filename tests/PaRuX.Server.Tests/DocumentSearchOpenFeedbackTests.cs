@@ -150,6 +150,29 @@ public sealed class DocumentSearchOpenFeedbackTests
     }
 
     [Fact]
+    public void Windows_excerpt_filter_is_opt_in_and_only_uses_the_returned_card_projection()
+    {
+        const string file = "src/PaRuX.App/Views/DocumentSearchView.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName, file))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, file));
+        int retire = view.IndexOf("private void RetireDisplayedResults()", StringComparison.Ordinal);
+        int apply = view.IndexOf("private void ApplyReturnedResultFilter()", retire, StringComparison.Ordinal);
+        int end = view.IndexOf("private void CancelPendingSearch()", apply, StringComparison.Ordinal);
+        string body = view[apply..end];
+        Assert.Contains("_filterByExcerpt.IsChecked = false;", view[retire..apply]);
+        Assert.Contains("_filterByExcerpt.IsChecked == true", body);
+        Assert.Contains("MatchesExcerpt(row.Excerpt, _resultFilter.Text)", body);
+        Assert.Contains("MatchesDocumentGroup(_selectedDocumentGroup, row.Group)", body);
+        Assert.Contains("MatchesVersion(row.Previous, filteringVersions)", body);
+        Assert.Contains("RetirePendingOpen", body);
+        Assert.DoesNotContain("SearchAsync", body);
+        Assert.DoesNotContain("DocumentOpener", body);
+        Assert.Contains("_resultRows.Add((hit.FileName, hit.Citation, excerpt, card", view);
+    }
+
+    [Fact]
     public void Windows_version_filter_is_scoped_to_displayed_hits_and_resets_without_requerying()
     {
         const string file = "src/PaRuX.App/Views/DocumentSearchView.cs";
