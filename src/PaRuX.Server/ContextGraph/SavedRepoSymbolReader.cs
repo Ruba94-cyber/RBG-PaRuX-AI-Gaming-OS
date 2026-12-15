@@ -57,6 +57,15 @@ internal static class SavedRepoSymbolReader
                     ct.ThrowIfCancellationRequested();
                     return string.Equals(name, query, StringComparison.OrdinalIgnoreCase);
                 }, isDeterministic: true);
+            // A file outline follows the original declaration order, not search relevance.
+            // Use the same evidence decoder to rank and display positions; malformed
+            // metadata must not win an early slot through a separate SQL approximation.
+            if (!matchName)
+                connection.CreateFunction<string?, string, int?>("parux_saved_line", (metadata, path) =>
+                {
+                    ct.ThrowIfCancellationRequested();
+                    return metadata is null ? null : ExactLine(metadata, path);
+                }, isDeterministic: true);
             using var command = connection.CreateCommand();
             command.Transaction = transaction;
             string scope;
@@ -82,11 +91,13 @@ internal static class SavedRepoSymbolReader
 
             if (exactFile) command.Parameters.AddWithValue("$requested", exactRelativePath!);
             command.Parameters.AddWithValue("$limit", SavedRepoSymbolSearchPolicy.MaximumResults + 1);
-            command.CommandText = "SELECT name, " + relative
-                + ", CASE WHEN length(metadata_json) <= 65536 THEN metadata_json ELSE NULL END FROM context_entities"
+            const string boundedMetadata = "CASE WHEN length(metadata_json) <= 65536 THEN metadata_json ELSE NULL END";
+            string location = matchName ? boundedMetadata
+                : "parux_saved_line(" + boundedMetadata + ", " + relative + ")";
+            command.CommandText = "SELECT name, " + relative + ", " + location + " AS saved_location FROM context_entities"
                 + " WHERE +entity_type = 'symbol' AND " + scope
                 + " AND parux_saved_name(name) ORDER BY "
-                + (matchName ? "parux_saved_exact_name(name) DESC, " : "")
+                + (matchName ? "parux_saved_exact_name(name) DESC, " : "saved_location ASC NULLS LAST, ")
                 + "name COLLATE NOCASE, source COLLATE BINARY, id COLLATE BINARY LIMIT $limit;";
             using var reader = command.ExecuteReader();
             var results = new List<SavedRepoSymbol>(SavedRepoSymbolSearchPolicy.MaximumResults);
@@ -96,7 +107,9 @@ internal static class SavedRepoSymbolReader
                 if (results.Count == SavedRepoSymbolSearchPolicy.MaximumResults)
                     return new(tag, "indexed", results, true, exactRelativePath) { FileQuery = filterFile ? query : null };
                 string path = reader.GetString(1);
-                results.Add(new(reader.GetString(0), path, reader.IsDBNull(2) ? null : ExactLine(reader.GetString(2), path)));
+                int? line = reader.IsDBNull(2) ? null
+                    : matchName ? ExactLine(reader.GetString(2), path) : reader.GetInt32(2);
+                results.Add(new(reader.GetString(0), path, line));
             }
             return new(tag, "indexed", results, false, exactRelativePath) { FileQuery = filterFile ? query : null };
         }

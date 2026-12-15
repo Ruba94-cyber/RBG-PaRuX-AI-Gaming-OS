@@ -92,7 +92,7 @@ public sealed class SavedRepoSymbolReaderTests : IDisposable
         foreach (var result in new[] { Read("badge"), SavedRepoSymbolReader.Read(Database, Exact, "", default, path) })
         {
             Assert.Equal("indexed", result.Status);
-            Assert.Collection(result.Symbols,
+            Assert.Collection(result.Symbols.OrderBy(row => row.Name, StringComparer.Ordinal),
                 row =>
                 {
                     Assert.Equal(new("BadgeA", path, null), row);
@@ -160,7 +160,8 @@ public sealed class SavedRepoSymbolReaderTests : IDisposable
         Assert.Equal(firstPath + ":4", SavedRepoSymbolSearchPolicy.IndexedLocationForCopy(result, result, result.Symbols[0]));
 
         var outline = SavedRepoSymbolReader.Read(Database, Exact, "", default, firstPath);
-        Assert.Equal($"A00{name}Suffix", outline.Symbols[0].Name);
+        Assert.Equal(new(name, firstPath, 4), outline.Symbols[0]);
+        Assert.Equal($"A00{name}Suffix", outline.Symbols[1].Name);
         Assert.True(outline.Truncated);
         Assert.Equal(before, Hash());
     }
@@ -207,8 +208,8 @@ public sealed class SavedRepoSymbolReaderTests : IDisposable
         string before = Hash();
         var result = SavedRepoSymbolReader.Read(Database, Exact, "", default, path);
         Assert.Equal(path, result.FileScope);
-        Assert.Equal(new[] { "Alpha", "Zulu" }, result.Symbols.Select(row => row.Name));
-        Assert.Equal(new int?[] { 7, 2 }, result.Symbols.Select(row => row.IndexedLine));
+        Assert.Equal(new[] { "Zulu", "Alpha" }, result.Symbols.Select(row => row.Name));
+        Assert.Equal(new int?[] { 2, 7 }, result.Symbols.Select(row => row.IndexedLine));
         Assert.All(result.Symbols, row => Assert.Equal(path, row.RelativePath));
         Assert.True(SavedRepoSymbolSearchPolicy.ConfirmsResult(result, Exact, "", path));
         Assert.False(SavedRepoSymbolSearchPolicy.ConfirmsResult(result, Exact, "Alpha"));
@@ -264,6 +265,34 @@ public sealed class SavedRepoSymbolReaderTests : IDisposable
     }
 
     [Fact]
+    public void File_outline_prefers_verified_declarations_before_the_cap_without_reranking_search()
+    {
+        const string path = "src/workspace.cs";
+        using (var db = CreateSchema())
+        {
+            Add(db, Exact, path, "AOld", """{"relativePath":"src/workspace.cs","line":1,"Line":1}""");
+            Add(db, Exact, path, "ZFirst", Location(path, 2));
+            Add(db, Exact, path, "ZSecond", Location(path, 4));
+            for (int i = 30; i >= 0; i--)
+                Add(db, Exact, path, $"A{i:00}", Location(path, i + 10));
+        }
+
+        string before = Hash();
+        var outline = SavedRepoSymbolReader.Read(Database, Exact, "", default, path);
+        Assert.True(outline.Truncated);
+        Assert.Equal(new SavedRepoSymbol("ZFirst", path, 2), outline.Symbols[0]);
+        Assert.Equal(new SavedRepoSymbol("ZSecond", path, 4), outline.Symbols[1]);
+        Assert.Equal(new SavedRepoSymbol("A22", path, 32), outline.Symbols[^1]);
+        Assert.DoesNotContain(outline.Symbols, row => row.Name == "AOld");
+        var filtered = SavedRepoSymbolReader.Read(Database, Exact, "AOld", default, path, filterFile: true);
+        Assert.Equal(new SavedRepoSymbol("AOld", path, null), Assert.Single(filtered.Symbols));
+        Assert.Equal(before, Hash());
+    }
+
+    private static string Location(string path, int line) =>
+        System.Text.Json.JsonSerializer.Serialize(new { relativePath = path, line });
+
+    [Fact]
     public void Filtered_exact_file_finds_declaration_missed_by_both_bounded_legacy_reads()
     {
         const string path = "src/file[1]%.cs";
@@ -273,7 +302,7 @@ public sealed class SavedRepoSymbolReaderTests : IDisposable
             Add(db, Exact, path, "Anchor", null);
             for (int i = 0; i < 30; i++)
             {
-                Add(db, Exact, path, $"A{i:00}ZüluSuffix", null);
+                Add(db, Exact, path, $"A{i:00}ZüluSuffix", Location(path, i + 10));
                 Add(db, Exact, $"aa{i:00}.cs", "Zülu", null);
             }
             Add(db, Exact, path, "Zülu", """{"relativePath":"src/file[1]%.cs","line":71}""");

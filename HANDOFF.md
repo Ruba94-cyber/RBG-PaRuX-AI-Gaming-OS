@@ -1,3 +1,8 @@
+## 2026-12-15 - Show verified Saved Symbols positions in source order before limiting
+
+- This commit orders the read-only exact-file outline by verified saved lines before limiting to 25 rows. Unknown locations are ordered separately at the end. Exact-file scope and typed filtering/relevance elsewhere remain unchanged; no source file is opened or modified.
+- Linux: 30/30 exact SQLite and xUnit reader cases versus 26/30 on the parent. Native Windows UI, LSP and whole-repository benchmarks remain NOT RUN.
+
 ## 2026-12-15 - Retire streaming display consent when the reviewed screen or mode changes
 
 - This commit clears consent when the chosen streaming TV, resolution, refresh or HDR changes. Immediately before Start, the view rebuilds the observed TV choices and only sends the reviewed display flag. Missing/ambiguous TV choices cannot inherit the old grant. Stop and existing Core display/fallback behavior are unchanged.
