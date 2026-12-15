@@ -1,3 +1,8 @@
+## 2026-12-15 - Keep retrieval scores exact for repeated results and extreme grades
+
+- This commit snapshots the bounded results, preserves rank positions while crediting exact document IDs once, and avoids nonfinite graded scores. Invalid measured quality, timing or memory evidence cannot justify promotion.
+- Linux: 31/31 linked shared scoring, guardrail and cancellation cases, versus 19/31 on the prior code. Actual providers, persisted publication and Windows remain NOT RUN.
+
 ## 2026-12-15 - Fence Playnite Settings readiness to the open section
 
 - This commit isolates read-only Playnite readiness updates to the current Settings visit. Reopening no longer waits for an old visit and obsolete successes or errors cannot mutate the reopened view or trigger inventory. No settings write or launch behavior changes.

@@ -91,6 +91,121 @@ public sealed class RetrievalEvaluationServiceTests
         Assert.Null(decision.ImprovementPercent);
     }
 
+    [Fact]
+    public void Repeated_documents_use_rank_slots_but_can_only_earn_retrieval_credit_once()
+    {
+        var service = new RetrievalEvaluationService();
+        RetrievalEvalCase[] cases = [new("query", "workshop map", new Dictionary<string, int> { ["doc"] = 2 })];
+        var metrics = service.Evaluate("fixture", cases, (_, _) => ["doc", "doc", "doc"], topK: 3);
+        Assert.Equal(1, metrics.RecallAtK, 12);
+        Assert.Equal(1, metrics.NdcgAtK, 12);
+        Assert.Equal(1, metrics.MeanReciprocalRank, 12);
+    }
+
+    [Fact]
+    public void Empty_positions_do_not_advance_a_later_result_or_pull_one_past_top_k()
+    {
+        var service = new RetrievalEvaluationService();
+        RetrievalEvalCase[] cases = [new("query", "workshop map", new Dictionary<string, int> { ["doc"] = 2 })];
+        var ranked = service.Evaluate("fixture", cases, (_, _) => [" ", "doc"], topK: 2);
+        Assert.Equal(.5, ranked.MeanReciprocalRank, 12);
+        Assert.Equal(1 / Math.Log2(3), ranked.NdcgAtK, 12);
+        var beyond = service.Evaluate("fixture", cases, (_, _) => [" ", "doc"], topK: 1);
+        Assert.Equal(0, beyond.RecallAtK);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Provider_buffer_reuse_cannot_replace_a_previous_queries_ranking(bool asyncScoring)
+    {
+        var service = new RetrievalEvaluationService();
+        string[] buffer = new string[1];
+        RetrievalEvalCase[] cases =
+        [
+            new("first", "first query", new Dictionary<string, int> { ["first query"] = 2 }),
+            new("last", "last query", new Dictionary<string, int> { ["last query"] = 2 })
+        ];
+
+        IReadOnlyList<string> Retrieve(string query)
+        {
+            buffer[0] = query;
+            return buffer;
+        }
+        var metrics = asyncScoring
+            ? await service.EvaluateAsync("fixture", cases, (string query, int _, CancellationToken _) =>
+                Task.FromResult(Retrieve(query)), 1, 0, default)
+            : service.Evaluate("fixture", cases, (query, _) => Retrieve(query), 1);
+        Assert.Equal(1, metrics.RecallAtK, 12);
+    }
+
+    [Fact]
+    public void Ground_truth_is_ordinal_and_cannot_be_replaced_while_a_race_is_scored()
+    {
+        var service = new RetrievalEvaluationService();
+        var mutable = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase) { ["Doc"] = 2, [" "] = 10 };
+        RetrievalEvalCase[] cases = [new("query", "workshop map", mutable)];
+        var exact = service.Evaluate("fixture", cases, (_, _) =>
+        {
+            mutable.Remove("Doc");
+            mutable["Substitution"] = 2;
+            return ["Doc"];
+        }, topK: 1);
+        Assert.Equal(1, exact.RecallAtK, 12);
+        Assert.Equal(1, exact.NdcgAtK, 12);
+
+        var wrongCase = service.Evaluate("fixture", cases, (_, _) => ["substitution"], topK: 1);
+        Assert.Equal(0, wrongCase.RecallAtK);
+        Assert.Equal(0, wrongCase.NdcgAtK);
+    }
+
+    [Fact]
+    public void Huge_integer_relevance_grades_still_produce_finite_normalized_serializable_scores()
+    {
+        var service = new RetrievalEvaluationService();
+        RetrievalEvalCase[] cases =
+        [
+            new("query", "workshop map", new Dictionary<string, int>
+                { ["best"] = int.MaxValue, ["next"] = int.MaxValue - 1 })
+        ];
+        var metrics = service.Evaluate("fixture", cases, (_, _) => ["next", "best"], topK: 2);
+        double discount = Math.Log2(3);
+        Assert.Equal((.5 + 1 / discount) / (1 + .5 / discount), metrics.NdcgAtK, 12);
+        Assert.Equal(1, metrics.RecallAtK, 12);
+        Assert.NotEmpty(JsonSerializer.Serialize(metrics));
+    }
+
+    [Theory]
+    [InlineData("recall")]
+    [InlineData("ndcg")]
+    [InlineData("mrr")]
+    [InlineData("latency")]
+    [InlineData("median")]
+    [InlineData("memory")]
+    public void Invalid_external_measurements_cannot_credit_a_candidate_or_be_a_reference(string field)
+    {
+        var service = new RetrievalEvaluationService();
+        var baseline = Metrics("baseline", .7, .7, .7, 25);
+        var valid = Metrics("candidate", .9, .9, .9, 15);
+        var invalid = field switch
+        {
+            "recall" => valid with { RecallAtK = 1.1 },
+            "ndcg" => valid with { NdcgAtK = double.NaN },
+            "mrr" => valid with { MeanReciprocalRank = double.PositiveInfinity },
+            "latency" => valid with { P95LatencyMilliseconds = -1 },
+            "median" => valid with { MedianLatencyMilliseconds = 99 },
+            _ => valid with { EstimatedResidentBytes = -1 }
+        };
+        foreach (var decision in new[] { service.Compare(baseline, invalid), service.Compare(invalid, valid) })
+        {
+            Assert.False(decision.Promote);
+            Assert.Null(decision.ImprovementPercent);
+            Assert.Contains("invalid", decision.Reason, StringComparison.OrdinalIgnoreCase);
+            Assert.NotEmpty(JsonSerializer.Serialize(decision));
+        }
+        Assert.True(service.Compare(baseline, valid).Promote);
+    }
+
     private static RetrievalEvalMetrics Metrics(
         string id, double recall, double ndcg, double mrr, double p95) =>
         new(

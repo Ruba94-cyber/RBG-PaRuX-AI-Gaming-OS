@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.Diagnostics;
 
 namespace PaRuX.Server;
@@ -51,16 +52,16 @@ public sealed class RetrievalEvaluationService
         long estimatedResidentBytes = 0)
     {
         ArgumentNullException.ThrowIfNull(retrieve);
-        Validate(profileId, cases, topK);
-        var observations = new List<(RetrievalEvalCase Case, IReadOnlyList<string> Results, double LatencyMs)>(cases.Count);
-        foreach (RetrievalEvalCase evalCase in cases)
+        var labels = SnapshotCases(profileId, cases, topK);
+        var observations = new List<(RetrievalEvalCase Case, string?[] Results, double LatencyMs)>(labels.Count);
+        foreach (RetrievalEvalCase evalCase in labels)
         {
             Stopwatch timer = Stopwatch.StartNew();
             IReadOnlyList<string> results = retrieve(evalCase.Query, topK) ?? Array.Empty<string>();
             timer.Stop();
-            observations.Add((evalCase, results, timer.Elapsed.TotalMilliseconds));
+            observations.Add((evalCase, CaptureRanking(results, topK), timer.Elapsed.TotalMilliseconds));
         }
-        return Score(profileId, cases, observations, topK, estimatedResidentBytes);
+        return Score(profileId, observations, topK, estimatedResidentBytes);
     }
 
     public Task<RetrievalEvalMetrics> EvaluateAsync(
@@ -95,9 +96,10 @@ public sealed class RetrievalEvaluationService
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(retrieve);
-        Validate(profileId, cases, topK);
-        var observations = new List<(RetrievalEvalCase Case, IReadOnlyList<string> Results, double LatencyMs)>(cases.Count);
-        foreach (RetrievalEvalCase evalCase in cases)
+        cancellationToken.ThrowIfCancellationRequested();
+        var labels = SnapshotCases(profileId, cases, topK);
+        var observations = new List<(RetrievalEvalCase Case, string?[] Results, double LatencyMs)>(labels.Count);
+        foreach (RetrievalEvalCase evalCase in labels)
         {
             cancellationToken.ThrowIfCancellationRequested();
             Stopwatch timer = Stopwatch.StartNew();
@@ -107,9 +109,9 @@ public sealed class RetrievalEvaluationService
             // The final provider result can arrive even after the caller
             // closed the operation. It is not evidence for a cancelled race.
             cancellationToken.ThrowIfCancellationRequested();
-            observations.Add((evalCase, results, timer.Elapsed.TotalMilliseconds));
+            observations.Add((evalCase, CaptureRanking(results, topK), timer.Elapsed.TotalMilliseconds));
         }
-        RetrievalEvalMetrics metrics = Score(profileId, cases, observations, topK, estimatedResidentBytes);
+        RetrievalEvalMetrics metrics = Score(profileId, observations, topK, estimatedResidentBytes);
         cancellationToken.ThrowIfCancellationRequested();
         return metrics;
     }
@@ -124,8 +126,11 @@ public sealed class RetrievalEvaluationService
         RetrievalPromotionOptions? options = null)
     {
         options ??= new RetrievalPromotionOptions();
-        if (baseline.Cases <= 0 || candidate.Cases != baseline.Cases || candidate.TopK != baseline.TopK)
+        if (baseline.Cases <= 0 || baseline.TopK <= 0
+            || candidate.Cases != baseline.Cases || candidate.TopK != baseline.TopK)
             return Reject("Retrieval evidence is not comparable: case count or TopK differs.");
+        if (!HasValidMetrics(baseline) || !HasValidMetrics(candidate))
+            return Reject("Retrieval evidence has invalid quality, latency, or memory measurements.");
 
         if (candidate.RecallAtK + options.MaximumRecallRegression < baseline.RecallAtK)
             return Reject($"Recall@{baseline.TopK} regression exceeds guardrail ({candidate.RecallAtK:0.000} vs {baseline.RecallAtK:0.000}).");
@@ -149,38 +154,58 @@ public sealed class RetrievalEvaluationService
                 : $"Retrieval improvement {improvement:0.0}% is below the {options.MinimumCompositeImprovementPercent:0.0}% threshold.");
     }
 
+    private static bool HasValidMetrics(RetrievalEvalMetrics metrics) =>
+        metrics.RecallAtK is >= 0 and <= 1 && metrics.MeanReciprocalRank is >= 0 and <= 1
+        && metrics.NdcgAtK is >= 0 and <= 1 && metrics.EstimatedResidentBytes >= 0
+        && double.IsFinite(metrics.MedianLatencyMilliseconds) && metrics.MedianLatencyMilliseconds >= 0
+        && double.IsFinite(metrics.P95LatencyMilliseconds)
+        && metrics.P95LatencyMilliseconds >= metrics.MedianLatencyMilliseconds;
+
+    // Observe at most K positions immediately. A provider can reuse its
+    // result buffer; copying after all queries would score its last contents.
+    // Blanks and repeats occupy their original ranks but never earn credit.
+    private static string?[] CaptureRanking(IReadOnlyList<string> results, int topK)
+    {
+        var ranked = new string?[Math.Min(results.Count, topK)];
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        for (int i = 0; i < ranked.Length; i++)
+        {
+            string? id = results[i];
+            if (!string.IsNullOrWhiteSpace(id) && seen.Add(id)) ranked[i] = id;
+        }
+        return ranked;
+    }
+
     private static RetrievalEvalMetrics Score(
         string profileId,
-        IReadOnlyList<RetrievalEvalCase> cases,
-        IReadOnlyList<(RetrievalEvalCase Case, IReadOnlyList<string> Results, double LatencyMs)> observations,
+        IReadOnlyList<(RetrievalEvalCase Case, string?[] Results, double LatencyMs)> observations,
         int topK,
         long estimatedResidentBytes)
     {
         double recallSum = 0;
         double reciprocalSum = 0;
         double ndcgSum = 0;
-        var latencies = new List<double>(cases.Count);
+        var latencies = new List<double>(observations.Count);
 
         foreach (var observation in observations)
         {
             RetrievalEvalCase evalCase = observation.Case;
             latencies.Add(observation.LatencyMs);
-            List<string> ranked = (observation.Results ?? Array.Empty<string>())
-                .Where(id => !string.IsNullOrWhiteSpace(id)).Take(topK).ToList();
+            string?[] ranked = observation.Results;
             HashSet<string> relevant = evalCase.RelevanceByDocumentId
                 .Where(pair => pair.Value > 0)
                 .Select(pair => pair.Key)
                 .ToHashSet(StringComparer.Ordinal);
             if (relevant.Count == 0) continue;
 
-            int hits = ranked.Count(relevant.Contains);
+            int hits = ranked.Count(id => id != null && relevant.Contains(id));
             recallSum += hits / (double)relevant.Count;
-            int firstRelevant = ranked.FindIndex(relevant.Contains);
+            int firstRelevant = Array.FindIndex(ranked, id => id != null && relevant.Contains(id));
             reciprocalSum += firstRelevant >= 0 ? 1d / (firstRelevant + 1) : 0;
             ndcgSum += Ndcg(ranked, evalCase.RelevanceByDocumentId, topK);
         }
 
-        int denominator = cases.Count;
+        int denominator = observations.Count;
         latencies.Sort();
         return new RetrievalEvalMetrics(
             denominator,
@@ -194,7 +219,7 @@ public sealed class RetrievalEvaluationService
             profileId);
     }
 
-    private static void Validate(string profileId, IReadOnlyList<RetrievalEvalCase> cases, int topK)
+    private static IReadOnlyList<RetrievalEvalCase> SnapshotCases(string profileId, IReadOnlyList<RetrievalEvalCase> cases, int topK)
     {
         if (string.IsNullOrWhiteSpace(profileId))
             throw new ArgumentException("Retrieval profile id is required.", nameof(profileId));
@@ -202,16 +227,22 @@ public sealed class RetrievalEvaluationService
             throw new InvalidDataException("Retrieval evaluation requires labeled cases.");
         if (topK <= 0) throw new ArgumentOutOfRangeException(nameof(topK));
         var ids = new HashSet<string>(StringComparer.Ordinal);
+        var snapshot = new List<RetrievalEvalCase>(cases.Count);
         foreach (RetrievalEvalCase evalCase in cases)
         {
             if (string.IsNullOrWhiteSpace(evalCase.Id) || !ids.Add(evalCase.Id))
                 throw new InvalidDataException("Retrieval eval cases require unique non-empty ids.");
             if (string.IsNullOrWhiteSpace(evalCase.Query))
                 throw new InvalidDataException("Retrieval eval case has an empty query: " + evalCase.Id);
-            if (evalCase.RelevanceByDocumentId == null
-                || !evalCase.RelevanceByDocumentId.Any(pair => !string.IsNullOrWhiteSpace(pair.Key) && pair.Value > 0))
+            var labels = new Dictionary<string, int>(StringComparer.Ordinal);
+            if (evalCase.RelevanceByDocumentId != null)
+                foreach (var entry in evalCase.RelevanceByDocumentId)
+                    if (!string.IsNullOrWhiteSpace(entry.Key)) labels.Add(entry.Key, entry.Value);
+            if (!labels.Values.Any(grade => grade > 0))
                 throw new InvalidDataException("Retrieval eval case has no positive external relevance labels: " + evalCase.Id);
+            snapshot.Add(evalCase with { RelevanceByDocumentId = new ReadOnlyDictionary<string, int>(labels) });
         }
+        return snapshot;
     }
 
     private static double Composite(RetrievalEvalMetrics value, RetrievalEvalMetrics baseline)
@@ -227,23 +258,28 @@ public sealed class RetrievalEvaluationService
     }
 
     private static double Ndcg(
-        IReadOnlyList<string> ranked,
+        IReadOnlyList<string?> ranked,
         IReadOnlyDictionary<string, int> relevance,
         int topK)
     {
-        double dcg = 0;
-        for (int i = 0; i < Math.Min(topK, ranked.Count); i++)
-        {
-            int grade = relevance.TryGetValue(ranked[i], out int value) ? Math.Max(0, value) : 0;
-            if (grade <= 0) continue;
-            dcg += (Math.Pow(2, grade) - 1) / Math.Log2(i + 2);
-        }
-
         int[] ideal = relevance.Values.Where(value => value > 0).OrderByDescending(value => value).Take(topK).ToArray();
+        if (ideal.Length == 0) return 0;
+
+        // Divide every gain by 2^maxGrade before computing the ratio. The
+        // shared scale cancels; no finite integer relevance grade overflows.
+        int maximumGrade = ideal[0];
+        double lowTerm = Math.Pow(2, -maximumGrade);
+        double WeightedGain(int grade, int index) =>
+            (Math.Pow(2, grade - maximumGrade) - lowTerm) / Math.Log2(index + 2d);
+
+        double dcg = 0;
+        for (int i = 0; i < ranked.Count; i++)
+            if (ranked[i] is { } id && relevance.TryGetValue(id, out int grade) && grade > 0)
+                dcg += WeightedGain(grade, i);
+
         double idcg = 0;
-        for (int i = 0; i < ideal.Length; i++)
-            idcg += (Math.Pow(2, ideal[i]) - 1) / Math.Log2(i + 2);
-        return idcg <= 0 ? 0 : dcg / idcg;
+        for (int i = 0; i < ideal.Length; i++) idcg += WeightedGain(ideal[i], i);
+        return Math.Clamp(dcg / idcg, 0, 1);
     }
 
     private static double Percentile(IReadOnlyList<double> sorted, double percentile)
