@@ -1688,7 +1688,8 @@ internal static class ChatCharacterReferencePolicy
             ChatMessage message = chat.Messages[i];
             if (message.Role != "user" || !IsOwnedBy(chat, message)) continue;
             if (textOnly && (message.CharacterReferenceAction is not (StoryTextStart or StoryClose or StoryReopen
-                    or StoryScene or StoryEdit or StoryMove)
+                    or StoryScene or StoryEdit or StoryMove or StoryRemove or StoryRestore)
+                || (message.CharacterReferenceAction == StoryRestore && message.Content != "restore")
                 || message.CharacterReferenceOwnerId != chat.Id || message.CharacterReferenceDigest is not null
                 || message.Attachments is not { Count: 0 }
                 || message.CharacterStoryStillParentRevisionId is not null || message.CharacterStoryStillReuseReceipt is not null

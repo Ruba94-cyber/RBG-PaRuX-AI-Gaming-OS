@@ -45,6 +45,50 @@ public sealed class TextStoryboardPlanningTests
         Assert.Null(ReadStoryboard(owner));
     }
 
+    [Theory]
+    [InlineData("Remove scene 2 from the storyboard", "Restore the last removed storyboard scene")]
+    [InlineData("Rimuovi la scena 2 dallo storyboard", "Ripristina l’ultima scena rimossa dallo storyboard")]
+    public void Text_only_remove_and_exact_restore_keep_the_original_revision_and_order(string remove, string restore)
+    {
+        var owner = new Conversation();
+        Apply(owner, new("plan-start", "After the storm"));
+        Apply(owner, new("scene", "Pier|The old pier|Tracking left"));
+        Apply(owner, new("scene", "Light|Lighthouse at dawn|Static"));
+        Apply(owner, new("scene", "Home|Warm window|Pull away"));
+        var before = ReadTextStoryboard(owner).Active!;
+        var removal = Parse(remove, RouteKind.ChatNormal, hasTextStoryboard: true);
+        Assert.Equal(Story, removal.Action);
+        Apply(owner, ParseStoryCommand(removal.Prompt));
+        var removed = ReadTextStoryboard(owner).Active!;
+        Assert.Equal(new[] { before.Scenes[0], before.Scenes[2] }, removed.Scenes);
+        Assert.Equal(before.Scenes[1], removed.UndoRemoval!.Scene);
+        Apply(owner, new("plan-close", ""));
+        Apply(owner, new("plan-reopen", ""));
+        var restoration = Parse(restore, RouteKind.ChatNormal, hasTextStoryboard: true);
+        Assert.Equal(Story, restoration.Action);
+        Apply(owner, ParseStoryCommand(restoration.Prompt));
+        var restored = ReadTextStoryboard(owner).Active!;
+        Assert.Equal(before.Scenes, restored.Scenes);
+        Assert.Equal(before.ScopeId, restored.ScopeId);
+        Assert.Null(restored.UndoRemoval);
+        Assert.Null(ReadStoryboard(owner));
+        Assert.Null(TextStoryboardPlanning.Prepare(owner, new("restore", ""), Id()));
+    }
+
+    [Fact]
+    public void A_new_scene_edit_retires_the_previous_removed_scene_in_a_text_plan()
+    {
+        var owner = new Conversation();
+        Apply(owner, new("plan-start", "Draft"));
+        Apply(owner, new("scene", "First|Still|Move"));
+        Apply(owner, new("scene", "Second|Still|Move"));
+        Assert.Null(TextStoryboardPlanning.Prepare(owner, new("remove", "", 3), Id()));
+        Apply(owner, new("remove", "", 2));
+        Apply(owner, new("edit", "First|New still|Move", 1));
+        Assert.Null(TextStoryboardPlanning.Prepare(owner, new("restore", ""), Id()));
+        Assert.Single(ReadTextStoryboard(owner).Active!.Scenes);
+    }
+
     [Fact]
     public void Pin_added_later_cannot_promote_plan_or_apply_a_media_receipt_to_its_text()
     {

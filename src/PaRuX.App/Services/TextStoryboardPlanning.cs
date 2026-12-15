@@ -21,7 +21,7 @@ internal static class TextStoryboardPlanning
         var (before, closed) = ReadTextStoryboard(owner);
         string content = command.Text;
         string? scope = before?.ScopeId;
-        string? scene = null, parent = null;
+        string? scene = null, parent = null, removalId = null;
         string action;
         switch (command.Operation)
         {
@@ -52,6 +52,17 @@ internal static class TextStoryboardPlanning
                 scene = moving.Id;
                 content = command.Destination.ToString(System.Globalization.CultureInfo.InvariantCulture);
                 break;
+            case "remove" when before is not null && NumberedScene(before, command.Number) is { } removing:
+                action = StoryRemove;
+                scene = removing.Id;
+                content = "remove";
+                break;
+            case "restore" when before is { UndoRemoval: { } removed, Scenes.Count: < MaximumScenes }:
+                action = StoryRestore;
+                scene = removed.Scene.Id;
+                removalId = removed.RemovalId;
+                content = "restore";
+                break;
             default:
                 return null;
         }
@@ -60,7 +71,7 @@ internal static class TextStoryboardPlanning
         {
             MessageId = id, Role = "user", Content = content, CharacterReferenceAction = action,
             CharacterReferenceOwnerId = owner.Id, CharacterStoryScopeId = scope,
-            CharacterStorySceneId = scene, CharacterStoryLifecycleParentId = parent
+            CharacterStorySceneId = scene, CharacterStoryLifecycleParentId = parent, CharacterStoryRemovalId = removalId
         };
         var projected = new Conversation { Id = owner.Id, Messages = owner.Messages.Append(marker).ToList() };
         var (after, closedAfter) = ReadTextStoryboard(projected);
@@ -89,6 +100,7 @@ internal static class TextStoryboardPlanning
             || marker.CharacterStoryScopeId != review.Marker.CharacterStoryScopeId
             || marker.CharacterStorySceneId != review.Marker.CharacterStorySceneId
             || marker.CharacterStoryLifecycleParentId != review.Marker.CharacterStoryLifecycleParentId
+            || marker.CharacterStoryRemovalId != review.Marker.CharacterStoryRemovalId
             || candidate.Messages[^1] is not { Role: "assistant", Attachments.Count: 0, CharacterReferenceAction: StorySummary } notice
             || notice.CharacterReferenceOwnerId != candidate.Id
             || ReadStoryboard(candidate) is not null || PrepareStoryboardReopen(candidate) is not null)
@@ -99,5 +111,6 @@ internal static class TextStoryboardPlanning
 
     private static bool Same(Storyboard? left, Storyboard? right) =>
         left is null ? right is null : right is not null && left.Title == right.Title && left.ScopeId == right.ScopeId
-            && left.ReopenedById == right.ReopenedById && left.Scenes.SequenceEqual(right.Scenes);
+            && left.ReopenedById == right.ReopenedById && left.UndoRemoval == right.UndoRemoval
+            && left.Scenes.SequenceEqual(right.Scenes);
 }

@@ -53,10 +53,10 @@ public sealed partial class ChatSession
             return true;
         }
 
-        if (command.Operation is not (TextStoryStartCommand or TextStoryReopenCommand or "plan-close" or "close" or "scene" or "edit" or "move"))
+        if (command.Operation is not (TextStoryStartCommand or TextStoryReopenCommand or "plan-close" or "close" or "scene" or "edit" or "move" or "remove" or "restore"))
         {
-            RecordStoryNotice(T("This storyboard is text only. Add, edit, move, show or close its scenes. It does not run any media jobs.",
-                "Questo storyboard è testuale. Puoi aggiungere, modificare, spostare, mostrare o chiudere le scene. Non avvia lavori multimediali."),
+            RecordStoryNotice(T("This storyboard is text only. Add, edit, move, remove, restore or show scenes, or close the storyboard. It does not run any media jobs.",
+                "Questo storyboard è testuale. Puoi aggiungere, modificare, spostare, rimuovere, ripristinare o mostrare le scene, oppure chiudere lo storyboard. Non avvia lavori multimediali."),
                 error: true, persist: false);
             return true;
         }
@@ -87,6 +87,10 @@ public sealed partial class ChatSession
                         "Storyboard testuale salvato. Scrivi Aggiungi una scena allo storyboard: <titolo> | <descrizione immagine> | <movimento>. Non serve fissare un riferimento."),
                     "plan-close" or "close" => T("Text-only storyboard closed. Say Reopen the text-only storyboard to continue the saved plan later.",
                         "Storyboard testuale chiuso. Scrivi Riapri lo storyboard testuale per continuare la bozza salvata."),
+                    "remove" => T("Scene removed from the text-only storyboard. Say Restore the last removed storyboard scene to put it back.",
+                        "Scena rimossa dallo storyboard testuale. Scrivi Ripristina l’ultima scena rimossa dallo storyboard per rimetterla al suo posto."),
+                    "restore" => T("The last removed scene was restored to its original position. No media was changed.",
+                        "L’ultima scena rimossa è stata ripristinata nella posizione originale. Nessun file multimediale è stato modificato."),
                     _ => T("Text-only storyboard updated. No media was generated or changed.",
                         "Storyboard testuale aggiornato. Nessun media è stato generato o modificato.")
                 }
