@@ -161,7 +161,7 @@ public sealed partial class MainWindow
         {
             ConsolePlayniteStartResult handoff = await TryStartPlayniteConsoleAsync(explicitRequest: playniteOnly);
             ConsoleStartFollowUp follow = ConsoleModeReadiness.FollowUp(handoff, alwaysConsole: playniteOnly);
-            if (follow == ConsoleStartFollowUp.MinimizePaRuX) { MinimizeForPlayniteConsole(); return; }
+            if (follow == ConsoleStartFollowUp.MinimizePaRuX) { TryMinimizeForPlayniteConsole(); return; }
             if (follow == ConsoleStartFollowUp.StayOpen) return;
             // Playnite was not started: PaRuX simply stays in its normal window (the native Console/TV shell was removed).
             Log.Write("Sign-in Console start: Playnite Fullscreen was not started (" + handoff + "); PaRuX stays in its normal window.");

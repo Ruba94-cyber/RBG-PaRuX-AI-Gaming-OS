@@ -29,7 +29,7 @@ public sealed partial class MainWindow
     {
         long consoleEpoch = Volatile.Read(ref _playniteConsoleEpoch);
         bool IsCurrent() => !App.IsShuttingDown && !_playniteConsoleHandoffActive &&
-            !_playniteDesktopFallbackAtStartup && consoleEpoch == Volatile.Read(ref _playniteConsoleEpoch);
+            !_playniteDesktopFallbackAtStartup && !_playniteAcceptedWithoutDesktopHandoff && consoleEpoch == Volatile.Read(ref _playniteConsoleEpoch);
         bool CanDispatch() => IsCurrent() && !GamingManager.Current.IsActive && !LocalAiController.Current.IsGameActive();
 
         try
@@ -61,6 +61,8 @@ public sealed partial class MainWindow
     // opening a second Playnite instance or re-selecting the Desktop mode.
     private volatile bool _playniteConsoleHandoffActive;
     private volatile bool _playniteDesktopFallbackAtStartup;
+    // Suppresses only the independent optional app-start hook, not future manual visits.
+    private volatile bool _playniteAcceptedWithoutDesktopHandoff;
 
     /// <summary>
     /// Console-first startup: open the already installed Playnite Fullscreen directly.
@@ -122,6 +124,15 @@ public sealed partial class MainWindow
             ConsolePlayniteStartResult outcome = result.Succeeded
                 ? ConsoleModeReadiness.ClassifyStart(result.Value)
                 : ConsolePlayniteStartResult.Unavailable;
+            if (automaticTv == null && !CanDispatchManual())
+            {
+                if (outcome == ConsolePlayniteStartResult.Unavailable) return outcome;
+                // Core retains its existing process tracking and ownership.
+                // No Desktop effects need restoration, so do not start a
+                // return watcher or supplement this accepted result.
+                _playniteAcceptedWithoutDesktopHandoff = true;
+                return ConsolePlayniteStartResult.AcceptedWithoutDesktopHandoff;
+            }
             if (outcome == ConsolePlayniteStartResult.DesktopFallback)
             {
                 // The TV can disconnect between the shell probe and Core's final
@@ -165,10 +176,16 @@ public sealed partial class MainWindow
         finally { _consoleLaunchAdmission.Release(); }
     }
 
-    /// <summary>Hides PaRuX behind Playnite Fullscreen. The AI keeps running; Playnite closing (or a pad action) brings PaRuX back.</summary>
-    internal void MinimizeForPlayniteConsole()
+    private static bool CanChangePlayniteForeground() => !App.IsShuttingDown
+        && !GamingManager.Current.IsActive && !LocalAiController.Current.IsGameActive();
+
+    /// <summary>Hides PaRuX behind Playnite only while the foreground is still safe. The AI keeps running.</summary>
+    internal bool TryMinimizeForPlayniteConsole()
     {
-        if (AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter p) p.Minimize();
+        if (!CanChangePlayniteForeground() || AppWindow.Presenter is not Microsoft.UI.Windowing.OverlappedPresenter p)
+            return false;
+        p.Minimize();
+        return true;
     }
 
     /// <summary>
@@ -183,11 +200,12 @@ public sealed partial class MainWindow
         switch (ConsoleModeReadiness.FollowUp(result, alwaysConsole: true))
         {
             case ConsoleStartFollowUp.MinimizePaRuX:
-                MinimizeForPlayniteConsole();
-                Log.Write("Console mode start: Playnite Fullscreen accepted; PaRuX minimized, AI stays available.");
+                if (TryMinimizeForPlayniteConsole())
+                    Log.Write("Console mode start: Playnite Fullscreen accepted; PaRuX minimized, AI stays available.");
                 break;
             default:
-                Log.Write("Console mode start: Playnite Fullscreen was not started (" + result + "); PaRuX stays open.");
+                if (result != ConsolePlayniteStartResult.AcceptedWithoutDesktopHandoff)
+                    Log.Write("Console mode start: Playnite Fullscreen was not started (" + result + "); PaRuX stays open.");
                 break;
         }
         return true;
@@ -202,8 +220,8 @@ public sealed partial class MainWindow
     {
         ConsolePlayniteStartResult result = await TryStartPlayniteConsoleAsync(explicitRequest: true);
         if (ConsoleModeReadiness.FollowUp(result, alwaysConsole: true) != ConsoleStartFollowUp.MinimizePaRuX)
-            return result == ConsolePlayniteStartResult.DesktopFallback;   // Desktop was started: nothing more to show
-        MinimizeForPlayniteConsole();
+            return result is ConsolePlayniteStartResult.DesktopFallback or ConsolePlayniteStartResult.AcceptedWithoutDesktopHandoff;
+        TryMinimizeForPlayniteConsole();
         return true;
     }
 
@@ -355,7 +373,7 @@ public sealed partial class MainWindow
             try
             {
                 bool ok = await ForegroundWindowHelper.BringProcessWindowForwardAsync("Playnite.FullscreenApp",
-                    () => !App.IsShuttingDown && !GamingManager.Current.IsActive, TimeSpan.FromSeconds(12));
+                    CanChangePlayniteForeground, TimeSpan.FromSeconds(12));
                 Log.Write(ok ? "Playnite Fullscreen raised to the foreground." : "Playnite Fullscreen could not be raised (Windows kept the focus or a game is active).");
             }
             catch (Exception ex) { Log.Write("Playnite Fullscreen raise failed: " + ex.GetType().Name); }

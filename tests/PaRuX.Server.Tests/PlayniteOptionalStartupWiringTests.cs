@@ -38,7 +38,7 @@ public sealed class PlayniteOptionalStartupWiringTests
         Assert.NotNull(root);
         string source = File.ReadAllText(Path.Combine(root.FullName, relative));
         int begin = source.IndexOf("Task<ConsolePlayniteStartResult> TryStartPlayniteConsoleAsync", StringComparison.Ordinal);
-        int end = source.IndexOf("internal void MinimizeForPlayniteConsole", begin, StringComparison.Ordinal);
+        int end = source.IndexOf("finally { _consoleLaunchAdmission.Release(); }", begin, StringComparison.Ordinal);
         string startup = source[begin..end];
         Assert.Contains("!App.IsShuttingDown && !cancellationToken.IsCancellationRequested", startup);
         Assert.Contains("!GamingManager.Current.IsActive", startup);
@@ -47,12 +47,46 @@ public sealed class PlayniteOptionalStartupWiringTests
         int topology = startup.IndexOf("await GamingCoreTopologyProvider.Provider.ReadAsync(cancellationToken)", StringComparison.Ordinal);
         int publish = startup.IndexOf("RefreshTvSettingsFromSnapshot(topology);", StringComparison.Ordinal);
         int launch = startup.IndexOf("await PlayniteClient.Current.LaunchAsync(PlayniteModes.Console, PlayniteDisplayId(), cancellationToken", StringComparison.Ordinal);
-        int stale = startup.IndexOf("if (automaticTv == null && !ConsoleVisitAlive())", StringComparison.Ordinal);
+        int stale = startup.IndexOf("if (automaticTv == null && !CanDispatchManual())", launch, StringComparison.Ordinal);
         int handoff = startup.IndexOf("_playniteConsoleHandoffActive = true;", StringComparison.Ordinal);
         Assert.True(status >= 0 && status < topology && topology < publish && publish < launch && launch < stale && stale < handoff);
         Assert.Contains("if (!CanDispatchManual())", startup[status..topology]);
         Assert.Contains("if (!CanDispatchManual())", startup[topology..publish]);
         Assert.Contains("if (automaticTv == null && !CanDispatchManual())", startup[publish..launch]);
-        Assert.Contains("return ConsolePlayniteStartResult.Unavailable;", startup[stale..handoff]);
+        Assert.Contains("ConsolePlayniteStartResult.AcceptedWithoutDesktopHandoff", startup[stale..handoff]);
+        Assert.Contains("_playniteAcceptedWithoutDesktopHandoff = true;", startup[stale..handoff]);
+        Assert.DoesNotContain("BeginPlayniteReturnWatch", startup[stale..handoff]);
+        Assert.Contains("!_playniteAcceptedWithoutDesktopHandoff && consoleEpoch", source);
+        Assert.Contains("return result is ConsolePlayniteStartResult.DesktopFallback or ConsolePlayniteStartResult.AcceptedWithoutDesktopHandoff;", source);
+    }
+
+    [Fact]
+    public void Foreground_side_effects_do_not_follow_a_direct_console_refusal_over_a_game()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string Read(string name) => File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "MainWindow." + name + ".cs"));
+
+        string startup = Read("PlayniteStartup");
+        int decision = startup.IndexOf("private static bool CanChangePlayniteForeground()", StringComparison.Ordinal);
+        int minimize = startup.IndexOf("internal bool TryMinimizeForPlayniteConsole()", StringComparison.Ordinal);
+        Assert.True(decision >= 0 && minimize > decision);
+        string gate = startup[decision..minimize];
+        Assert.Contains("!App.IsShuttingDown", gate);
+        Assert.Contains("!GamingManager.Current.IsActive", gate);
+        Assert.Contains("!LocalAiController.Current.IsGameActive()", gate);
+        int beforeMinimize = startup.IndexOf("if (!CanChangePlayniteForeground()", minimize, StringComparison.Ordinal);
+        Assert.True(beforeMinimize > minimize && beforeMinimize < startup.IndexOf("p.Minimize();", minimize, StringComparison.Ordinal));
+        Assert.Contains("TryMinimizeForPlayniteConsole();", Read("LogonStartup"));
+        Assert.Contains("if (TryMinimizeForPlayniteConsole())", Read("ConsoleStartup"));
+        Assert.Contains("CanChangePlayniteForeground, TimeSpan.FromSeconds(12)", startup);
+        string mode = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Services", "ConsoleModeReadiness.cs"));
+        Assert.Contains("or ConsolePlayniteStartResult.AcceptedWithoutDesktopHandoff => ConsoleStartFollowUp.StayOpen", mode);
+
+        string launcher = Read("PlayniteLauncher");
+        int direct = launcher.IndexOf("await TryDirectPlayniteConsoleAsync()", StringComparison.Ordinal);
+        int lateGame = launcher.IndexOf("RequiresGamePreflight(action) && !CanChangePlayniteForeground()", direct, StringComparison.Ordinal);
+        Assert.True(direct >= 0 && lateGame > direct && lateGame < launcher.IndexOf("PadBringForward();", direct, StringComparison.Ordinal));
     }
 }

@@ -101,6 +101,9 @@ public sealed partial class MainWindow
             if (action == PlayniteLauncherAction.Console && fromRequest && _plSurface is null && await TryDirectPlayniteConsoleAsync())
                 return;
             if (!BorrowedVisitIsCurrent() || App.IsShuttingDown || CorporateMode.IsActive) return;
+            // Direct Console preflight can refuse after a game starts. Do not
+            // turn that refusal into a foreground launcher on top of the game.
+            if (PlayniteLauncherForegroundPolicy.RequiresGamePreflight(action) && !CanChangePlayniteForeground()) return;
             PadBringForward();
             if (!BorrowedVisitIsCurrent() || App.IsShuttingDown || CorporateMode.IsActive) return;
             if (_plSurface is { } open)

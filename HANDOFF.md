@@ -1,3 +1,8 @@
+## 2026-12-15 - Fence late Gaming changes in manual Playnite Console startup
+
+- After Core replies, the manual Console path rechecks shutdown, cancellation and both Gaming observations before local focus, power, helper and return-watch effects. An accepted but retired request is consumed without falling back or trying a second launch. Core retains its normal ownership, while later explicit requests and the separate selected-TV path keep their existing admission. Final minimize and delayed foreground retries also observe current Gaming.
+- Linux: 14/14 source and TV wiring checks with xUnit assertions (12/14 on the parent), plus 12/12 exact extracted behavior cases with inert ports (8/12 on the parent). Native WinUI, Playnite, controllers, TV and real Gaming remain NOT RUN.
+
 ## 2026-12-15 - Preserve the benchmark length-limit diagnosis
 
 - Run the existing exact length and generation-bound checks before optional total arithmetic. A stream that stops below the requested length was still refused, but its reason briefly became usage disagreement; the established length-limit reason now takes precedence again. Inconsistent totals still cannot certify a sample.

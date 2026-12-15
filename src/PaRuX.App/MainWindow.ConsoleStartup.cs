@@ -52,13 +52,14 @@ public sealed partial class MainWindow
                         ConsoleStartFollowUp follow = ConsoleModeReadiness.FollowUp(handoff, alwaysConsole: false);
                         if (follow == ConsoleStartFollowUp.MinimizePaRuX)
                         {
-                            MinimizeForPlayniteConsole();
-                            Log.Write("Console startup: Playnite Fullscreen accepted; PaRuX remains available for AI.");
+                            if (TryMinimizeForPlayniteConsole())
+                                Log.Write("Console startup: Playnite Fullscreen accepted; PaRuX remains available for AI.");
                             break;
                         }
                         if (follow == ConsoleStartFollowUp.StayOpen)
                         {
-                            Log.Write("Console startup: Playnite started Desktop due to display fallback; no native Console takeover.");
+                            if (handoff == ConsolePlayniteStartResult.DesktopFallback)
+                                Log.Write("Console startup: Playnite started Desktop due to display fallback; no native Console takeover.");
                             break;
                         }
 

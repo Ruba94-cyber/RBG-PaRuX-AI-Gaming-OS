@@ -7,14 +7,14 @@ namespace PaRuX.Services
 {
     public enum ConsoleReadinessState { Ok, Attention, Missing, Skipped }
 
-    public enum ConsolePlayniteStartResult { Unavailable, Fullscreen, DesktopFallback }
+    public enum ConsolePlayniteStartResult { Unavailable, Fullscreen, DesktopFallback, AcceptedWithoutDesktopHandoff }
 
     /// <summary>What PaRuX's own window does after a Console-mode start attempt.</summary>
     public enum ConsoleStartFollowUp
     {
         /// <summary>Playnite Fullscreen owns the screen: minimize PaRuX (the AI keeps running, a pad action or Playnite's exit brings it back).</summary>
         MinimizePaRuX,
-        /// <summary>Leave the PaRuX window as it is (Playnite opened Desktop, or an always-Console start could not start Playnite).</summary>
+        /// <summary>Leave the PaRuX window as it is: a Desktop fallback, a retired accepted handoff, or an unavailable always-Console start.</summary>
         StayOpen,
         /// <summary>Playnite was not started and the TV start preference is on: use the legacy native Console fallback.</summary>
         LegacyConsoleFallback
@@ -42,7 +42,7 @@ namespace PaRuX.Services
         public static ConsoleStartFollowUp FollowUp(ConsolePlayniteStartResult result, bool alwaysConsole) => result switch
         {
             ConsolePlayniteStartResult.Fullscreen => ConsoleStartFollowUp.MinimizePaRuX,
-            ConsolePlayniteStartResult.DesktopFallback => ConsoleStartFollowUp.StayOpen,
+            ConsolePlayniteStartResult.DesktopFallback or ConsolePlayniteStartResult.AcceptedWithoutDesktopHandoff => ConsoleStartFollowUp.StayOpen,
             _ => alwaysConsole ? ConsoleStartFollowUp.StayOpen : ConsoleStartFollowUp.LegacyConsoleFallback
         };
 

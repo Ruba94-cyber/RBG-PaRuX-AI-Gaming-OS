@@ -192,7 +192,7 @@ public sealed class GamesToolsViewContractTests
         string start = Read("src", "PaRuX.App", "MainWindow.PlayniteStartup.cs");
         int handoff = start.IndexOf("internal async Task<ConsolePlayniteStartResult> TryStartPlayniteConsoleAsync", StringComparison.Ordinal);
         Assert.True(handoff > 0);
-        string body = start[handoff..start.IndexOf("internal void MinimizeForPlayniteConsole()", handoff, StringComparison.Ordinal)];
+        string body = start[handoff..start.IndexOf("finally { _consoleLaunchAdmission.Release(); }", handoff, StringComparison.Ordinal)];
         foreach (string hook in new[] { "PlayniteModes.Console", "ApplyConsolePowerProfileAsync()", "ApplyConsoleGameBarBlockAsync()" })
             Assert.Contains(hook, body, StringComparison.Ordinal);
 
