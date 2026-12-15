@@ -1,3 +1,8 @@
+## 2026-12-15 - Discard only the exact saved focused storyboard render selection
+
+- This commit adds exact English and Italian discard for one matching paused focused scene. It rechecks active visit, board and complete saved ticket in one transaction. Other selections, prior media and the ordinary generic behavior remain unchanged; no rendering starts.
+- Linux: 59/59 linked policy/in-memory SQLite and existing media regressions plus 7/7 extracted inert handlers, versus 49 original regressions and 2/7 same handler cases on the prior code. Actual WinUI and native history store integration remain NOT RUN.
+
 ## 2026-12-15 - Keep only the latest Playnite launcher status and streaming observation
 
 - This commit coalesces timer reads and allows explicit Detect or a completed action to supersede the active poll. Late status and streaming observations cannot restore older controls or replace action feedback. TV ticket re-observation does not change owner selection, consent or launch behavior.

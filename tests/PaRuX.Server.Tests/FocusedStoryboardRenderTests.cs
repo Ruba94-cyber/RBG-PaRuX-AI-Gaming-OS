@@ -212,6 +212,95 @@ public sealed class FocusedStoryboardRenderTests
         Assert.DoesNotContain("HistoryStore.Save", block);
     }
 
+    [Theory]
+    [InlineData("Discard the saved storyboard render for scene 2.", "discard-focused-render", 2)]
+    [InlineData("Scarta la generazione salvata per la scena 2 dello storyboard.", "discard-focused-render", 2)]
+    [InlineData("Scarta la generazione salvata per la scena dello storyboard", "invalid", 0)]
+    [InlineData("Discard the saved storyboard render for scene 02", "invalid", 0)]
+    [InlineData("Discard the saved storyboard render for scene 2 and render 3", "invalid", 0)]
+    [InlineData("Discard the saved storyboard render for scene 2?", null, 0)]
+    [InlineData("Discard the saved storyboard render", "discard-resume", 0)]
+    public void Discard_has_an_exact_focused_command_but_does_not_change_the_generic_discard(string text, string? operation, int scene)
+    {
+        var route = Parse(text, RouteKind.ChatNormal);
+        Assert.Equal(operation is null ? null : Story, route.Action);
+        if (operation is not null)
+        {
+            var command = ParseStoryCommand(route.Prompt);
+            Assert.Equal((operation, scene), (command.Operation, command.Number));
+        }
+    }
+
+    [Fact]
+    public void Scene_discard_never_applies_a_stale_another_scene_batch_or_legacy_next_receipt()
+    {
+        var (owner, pin, board) = MakeBoard();
+        var exact = SelectFocusedStoryRenderResume(owner, board, pin, Digest, board.Scenes[1].RevisionId, Limit)!;
+        var durable = JsonSerializer.Deserialize<Conversation>(JsonSerializer.Serialize(owner))!;
+        Assert.True(CanDiscardFocusedStoryRender(owner, durable, board, 2, Limit, exact));
+        Assert.False(CanDiscardFocusedStoryRender(owner, durable, board, 1, Limit, exact));
+        Assert.False(CanDiscardFocusedStoryRender(owner, durable, board, 2, Limit, SelectStoryRenderResume(owner, board, pin, Digest, 3, false, Limit)!));
+        Assert.False(CanDiscardFocusedStoryRender(owner, durable, board, 1, Limit, SelectStoryRenderResume(owner, board, pin, Digest, 1, true, Limit)!));
+        Assert.False(CanDiscardFocusedStoryRender(owner, durable, board, 2, Limit, exact with { AllowedRevisions = [board.Scenes[0].RevisionId] }));
+        durable.Messages.Add(Row(durable, StoryMove, "1", board.ScopeId, board.Scenes[1].Id));
+        Assert.False(CanDiscardFocusedStoryRender(owner, durable, board, 2, Limit, exact));
+        owner.IsIncognito = true;
+        Assert.False(CanDiscardFocusedStoryRender(owner, durable, board, 2, Limit, exact));
+    }
+
+    [Fact]
+    public void Focused_delete_keeps_same_attempt_with_different_receipt_and_never_deletes_the_chat()
+    {
+        var (chat, pin, board) = MakeBoard();
+        var focused = SelectFocusedStoryRenderResume(chat, board, pin, Digest, board.Scenes[1].RevisionId, Limit)!;
+        using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=True");
+        connection.Open();
+        using var seed = connection.CreateCommand();
+        seed.CommandText = "CREATE TABLE conversations(id TEXT PRIMARY KEY); INSERT INTO conversations VALUES ($id);";
+        seed.Parameters.AddWithValue("$id", chat.Id);
+        seed.ExecuteNonQuery();
+        LocalStoryboardRenderArchive.EnsureSchema(connection);
+        Assert.True(LocalStoryboardRenderArchive.Save(connection, chat.Id, focused));
+        using (var transaction = connection.BeginTransaction(deferred: false))
+        {
+            Assert.False(LocalStoryboardRenderArchive.RemoveReviewedFocus(connection, transaction, chat.Id, focused with { BoardSha256 = new string('b', 64) }));
+            Assert.False(LocalStoryboardRenderArchive.RemoveReviewedFocus(connection, transaction, chat.Id, focused with { AllowedRevisions = [board.Scenes[0].RevisionId] }));
+            Assert.True(SameSavedStoryRenderSelection(focused, LocalStoryboardRenderArchive.Read(connection, chat.Id, transaction)));
+            Assert.True(LocalStoryboardRenderArchive.RemoveReviewedFocus(connection, transaction, chat.Id, focused));
+            transaction.Rollback();
+        }
+        Assert.True(SameSavedStoryRenderSelection(focused, LocalStoryboardRenderArchive.Read(connection, chat.Id)));
+        using (var transaction = connection.BeginTransaction(deferred: false))
+        {
+            Assert.True(LocalStoryboardRenderArchive.RemoveReviewedFocus(connection, transaction, chat.Id, focused));
+            transaction.Commit();
+        }
+        Assert.Null(LocalStoryboardRenderArchive.Read(connection, chat.Id));
+        seed.CommandText = "SELECT count(*) FROM conversations WHERE id=$id;";
+        Assert.Equal(1L, seed.ExecuteScalar());
+    }
+
+    [Fact]
+    public void Focused_discard_intersects_same_durable_board_receipt_and_active_visit_before_commit()
+    {
+        const string folder = "src/PaRuX.App/Services";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, folder, "HistoryStore.cs"))) root = root.Parent;
+        Assert.NotNull(root);
+        string history = File.ReadAllText(Path.Combine(root.FullName, folder, "HistoryStore.cs"));
+        string method = history.Split("internal static bool ClearReviewedFocusedStoryRender")[1].Split("public static void Delete")[0];
+        Assert.Contains("BeginTransaction(deferred: false)", method);
+        Assert.Contains("ReadNamedStoryboardCheckpoint(connection, owner.Id, transaction)", method);
+        Assert.Contains("!ownsVisit()) return false;\n                    transaction.Commit()", method);
+        Assert.DoesNotContain("SaveCore(", method);
+        string session = File.ReadAllText(Path.Combine(root.FullName, folder, "ChatSession.cs"));
+        string handler = session.Split("private void DiscardReviewedFocusedStoryboardRender")[1].Split("private void RecordStoryNotice")[0];
+        Assert.Contains("ReadStoryRenderResume(owner, readOnly: true)", handler);
+        Assert.Contains("persist: false", handler);
+        Assert.DoesNotContain("ClearStoryRenderResume(", handler);
+        Assert.DoesNotContain("RenderCharacterStoryAsync", handler);
+    }
+
     private static (Conversation Chat, ChatAttachment Pin, Storyboard Board) MakeBoard()
     {
         var chat = new Conversation();

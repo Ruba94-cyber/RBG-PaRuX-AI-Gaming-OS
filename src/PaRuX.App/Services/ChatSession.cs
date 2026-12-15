@@ -514,6 +514,15 @@ namespace PaRuX.Services
                 return Task.CompletedTask;
             }
             if (character.Action == ChatCharacterReferencePolicy.Story
+                && ChatCharacterReferencePolicy.ParseStoryCommand(character.Prompt).Operation == ChatCharacterReferencePolicy.DiscardFocusedStoryboardResume
+                && (Conversation.IsIncognito || hasAttachments || !string.IsNullOrEmpty(oneShotSkillId)))
+            {
+                if (!Conversation.IsIncognito)
+                    RecordStoryNotice(T("Clear the saved scene selection in its storyboard chat without attachments or a one-time skill.",
+                        "Rimuovi la selezione salvata nella chat dello storyboard, senza allegati o skill per questo invio."), error: true, persist: false);
+                return Task.CompletedTask;
+            }
+            if (character.Action == ChatCharacterReferencePolicy.Story
                 && ChatCharacterReferencePolicy.IsStoryboardPromptComparisonCommand(character.Prompt)
                 && (Conversation.IsIncognito || hasAttachments || !string.IsNullOrEmpty(oneShotSkillId)))
             {
@@ -870,10 +879,10 @@ namespace PaRuX.Services
                                 "Controlla il tentativo precedente prima di riprovare. Non verrà sostituito automaticamente.")
                         });
                         lines.Add(focus.Next == ChatCharacterReferencePolicy.SceneRenderStage.Ambiguous
-                            ? T("Say Discard the saved storyboard render to clear only this selection.",
-                                "Scrivi Scarta la generazione salvata dello storyboard per rimuovere solo questa selezione.")
-                            : T("Say Resume the storyboard render to continue only this scene, or Discard the saved storyboard render to clear the selection.",
-                                "Scrivi Riprendi la generazione dello storyboard per continuare solo questa scena, oppure Scarta la generazione salvata dello storyboard per rimuovere la selezione."));
+                            ? T($"Say Discard the saved storyboard render for scene {focus.Number} to clear only this selection.",
+                                $"Scrivi Scarta la generazione salvata per la scena {focus.Number} dello storyboard per rimuovere solo questa selezione.")
+                            : T($"Say Resume the storyboard render to continue only this scene, or Discard the saved storyboard render for scene {focus.Number}.",
+                                $"Scrivi Riprendi la generazione dello storyboard per continuare solo questa scena, oppure Scarta la generazione salvata per la scena {focus.Number} dello storyboard."));
                     }
                     else if (progress.HasSavedSelection)
                         lines.Add(T("There is a saved render selection for this storyboard. Review Resume or Discard before starting other scene work.",
@@ -933,6 +942,11 @@ namespace PaRuX.Services
                 lines.Add(T("Say Undo the last storyboard prompt edit if you want to restore the previous text.",
                     "Scrivi Annulla l’ultima modifica dei prompt dello storyboard per ripristinare il testo precedente."));
                 RecordStoryNotice(string.Join("\n\n", lines), persist: false);
+                return;
+            }
+            if (command.Operation == ChatCharacterReferencePolicy.DiscardFocusedStoryboardResume)
+            {
+                DiscardReviewedFocusedStoryboardRender(boardOwner, boardVisit, board, command.Number);
                 return;
             }
             if (command.Operation == ChatCharacterReferencePolicy.DiscardStoryboardResume)
@@ -2391,6 +2405,29 @@ namespace PaRuX.Services
                 || !OwnsVisit() || !HistoryStore.MatchesNamedStoryboardEditableHistory(owner, checkpoint))
                 return;
             RecordStoryNotice(string.Join("\n\n", lines), persist: false);
+        }
+
+        private void DiscardReviewedFocusedStoryboardRender(Conversation owner, long visit,
+            ChatCharacterReferencePolicy.Storyboard? board, int number)
+        {
+            bool OwnsVisit() => ReferenceEquals(owner, Conversation) && visit == ConversationRevision
+                && !owner.IsIncognito && !IsBusy && !_characterIntake && !GamingManager.Current.IsActive
+                && !ChatCharacterReferencePolicy.HasActiveStoryJobs(owner);
+            bool removed;
+            lock (_persistGate)
+            {
+                if (!OwnsVisit()) return;
+                var observed = board is null ? null : HistoryStore.ReadStoryRenderResume(owner, readOnly: true);
+                removed = observed is not null && OwnsVisit()
+                    && HistoryStore.ClearReviewedFocusedStoryRender(owner, board!, number, CharacterImageLimit, observed, OwnsVisit);
+            }
+            if (!OwnsVisit()) return;
+            RecordStoryNotice(removed
+                ? T($"Cleared the saved render selection for scene {number} only. The storyboard and media were kept.",
+                    $"Rimossa solo la selezione di generazione salvata per la scena {number}. Lo storyboard e i media sono rimasti invariati.")
+                : T("No selection was cleared. An exact saved render for only that scene could not be confirmed.",
+                    "Nessuna selezione rimossa. Non è stato possibile confermare una generazione salvata per quella sola scena."),
+                error: !removed, persist: false);
         }
 
         private void RecordStoryNotice(string text, bool error = false, bool persist = true)

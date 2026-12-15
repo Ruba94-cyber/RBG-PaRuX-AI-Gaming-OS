@@ -76,10 +76,11 @@ internal static class LocalStoryboardRenderArchive
         return command.ExecuteNonQuery() == 1;
     }
 
-    internal static StoryRenderResumeTicket? Read(SqliteConnection connection, string conversationId)
+    internal static StoryRenderResumeTicket? Read(SqliteConnection connection, string conversationId, SqliteTransaction? transaction = null)
     {
         if (!IsCanonicalId(conversationId)) return null;
         using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = """
             SELECT attempt_id,board_sha256,selected_revisions_json,next_only
             FROM local_story_render_resume WHERE conversation_id=$chat
@@ -114,15 +115,21 @@ internal static class LocalStoryboardRenderArchive
         return command.ExecuteScalar() is string attemptId && IsCanonicalId(attemptId) ? attemptId : null;
     }
 
-    internal static bool RemoveExact(SqliteConnection connection, string conversationId, string attemptId)
+    internal static bool RemoveExact(SqliteConnection connection, string conversationId, string attemptId, SqliteTransaction? transaction = null)
     {
         if (!IsCanonicalId(conversationId) || !IsCanonicalId(attemptId)) return false;
         using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = "DELETE FROM local_story_render_resume WHERE conversation_id=$chat AND attempt_id=$attempt;";
         command.Parameters.AddWithValue("$chat", conversationId);
         command.Parameters.AddWithValue("$attempt", attemptId);
         return command.ExecuteNonQuery() == 1;
     }
+
+    internal static bool RemoveReviewedFocus(SqliteConnection connection, SqliteTransaction transaction, string conversationId,
+        StoryRenderResumeTicket reviewed) =>
+        reviewed.NextOnly && ChatCharacterReferencePolicy.SameSavedStoryRenderSelection(reviewed, Read(connection, conversationId, transaction))
+        && RemoveExact(connection, conversationId, reviewed.AttemptId, transaction);
 
     internal static void DeleteConversation(SqliteConnection connection, SqliteTransaction transaction, string conversationId)
     {

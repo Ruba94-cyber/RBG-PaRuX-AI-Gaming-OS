@@ -988,6 +988,33 @@ ON CONFLICT(id) DO UPDATE SET
             }
         }
 
+        internal static bool ClearReviewedFocusedStoryRender(Conversation owner, ChatCharacterReferencePolicy.Storyboard board,
+            int number, long limit, StoryRenderResumeTicket ticket, Func<bool> ownsVisit)
+        {
+            if (owner.IsIncognito || !LocalStoryboardRenderArchive.IsCanonicalId(owner.Id)
+                || !LocalStoryboardRenderArchive.IsValid(ticket) || !ownsVisit()) return false;
+            try
+            {
+                lock (Gate)
+                {
+                    using var connection = Open();
+                    using var transaction = connection.BeginTransaction(deferred: false);
+                    var durable = ReadNamedStoryboardCheckpoint(connection, owner.Id, transaction)?.Conversation;
+                    if (!ownsVisit() || !ChatCharacterReferencePolicy.CanDiscardFocusedStoryRender(owner, durable, board, number, limit, ticket)
+                        || !ownsVisit() || !LocalStoryboardRenderArchive.RemoveReviewedFocus(connection, transaction, owner.Id, ticket)
+                        || !ownsVisit()) return false;
+                    transaction.Commit();
+                    return true;
+                }
+            }
+            catch (Exception ex) when (ex is SqliteException or JsonException or InvalidOperationException
+                or System.Text.DecoderFallbackException or IOException or UnauthorizedAccessException)
+            {
+                Log.Write("The reviewed focused storyboard selection could not be cleared.");
+                return false;
+            }
+        }
+
         public static void Delete(string id)
         {
             System.Threading.Interlocked.Increment(ref _writeVersion);

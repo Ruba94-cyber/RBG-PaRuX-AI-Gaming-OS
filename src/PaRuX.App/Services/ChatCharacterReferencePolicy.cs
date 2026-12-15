@@ -64,6 +64,7 @@ internal static class ChatCharacterReferencePolicy
     internal const string RenderSelectedScene = "render-scene";
     internal const string ResumeStoryboard = "resume";
     internal const string DiscardStoryboardResume = "discard-resume";
+    internal const string DiscardFocusedStoryboardResume = "discard-focused-render";
     internal const long MaximumBytes = 20L * 1024 * 1024;
 
     private static readonly Regex SameCharacter = new(
@@ -115,6 +116,7 @@ internal static class ChatCharacterReferencePolicy
         if (ParsePinnedVideo(trimmed) is { } motion) return (AnimatePinnedReference, motion);
         // An explicitly addressed scene is never a generic media prompt. The storyboard handler
         // refuses it in an unpinned chat instead of falling back to an unrelated image or video job.
+        if (TryDiscardFocusedRenderFollowUp(trimmed) is { } focusedDiscard) return (Story, focusedDiscard);
         if (TryRenderSelectedSceneFollowUp(trimmed) is { } selectedRender) return (Story, selectedRender);
         if (TryStoryboardMediaFollowUp(trimmed) is { } mediaOperation) return (Story, mediaOperation);
         if (StoryClipPreviewTitle(trimmed) is not null || StoryboardStillComparison.Parse(trimmed) is not null)
@@ -298,6 +300,22 @@ internal static class ChatCharacterReferencePolicy
             return "invalid";
         return TryCanonicalFocusedSceneNumber(value, out int number)
             ? FormattableString.Invariant($"{RenderSelectedScene} {number}") : "invalid";
+    }
+
+    private static string? TryDiscardFocusedRenderFollowUp(string text)
+    {
+        const string en = "Discard the saved storyboard render for scene ";
+        const string it = "Scarta la generazione salvata per la scena ";
+        const string qualifier = " dello storyboard";
+        if (text.EndsWith('?')) return null;
+        bool english = text.StartsWith(en, StringComparison.OrdinalIgnoreCase);
+        if (!english && !text.StartsWith(it, StringComparison.OrdinalIgnoreCase)) return null;
+        if (!IsBoundedLine(text, 100)) return "invalid";
+        if (text.EndsWith('.')) text = text[..^1];
+        if (!english && (text.Length <= it.Length + qualifier.Length || !text.EndsWith(qualifier, StringComparison.OrdinalIgnoreCase))) return "invalid";
+        string value = english ? text[en.Length..] : text[it.Length..^qualifier.Length];
+        return TryCanonicalFocusedSceneNumber(value, out int number)
+            ? FormattableString.Invariant($"{DiscardFocusedStoryboardResume} {number}") : "invalid";
     }
 
     private static bool TryCanonicalFocusedSceneNumber(string value, out int number) =>
@@ -1370,7 +1388,7 @@ internal static class ChatCharacterReferencePolicy
                 && TrySceneNumber(ordinals[0], out int first) && TrySceneNumber(ordinals[1], out int second) && first != second
                 ? new(command, string.Empty, first, second) : new("invalid", string.Empty);
         }
-        if (command == RenderSelectedScene)
+        if (command is RenderSelectedScene or DiscardFocusedStoryboardResume)
             return !input.Any(char.IsControl) && TryCanonicalFocusedSceneNumber(value, out int focus)
                 ? new(command, string.Empty, focus) : new("invalid", string.Empty);
         if (command == ShowStoryboardProgress)
@@ -2508,6 +2526,23 @@ internal static class ChatCharacterReferencePolicy
         LocalStoryboardRenderArchive.IsValid(reviewed) && LocalStoryboardRenderArchive.IsValid(observed)
         && observed!.AttemptId == reviewed.AttemptId && observed.BoardSha256 == reviewed.BoardSha256
         && observed.NextOnly == reviewed.NextOnly && observed.AllowedRevisions.SequenceEqual(reviewed.AllowedRevisions, StringComparer.Ordinal);
+
+    internal static bool CanDiscardFocusedStoryRender(Conversation owner, Conversation? durable, Storyboard board,
+        int number, long limit, StoryRenderResumeTicket ticket)
+    {
+        if (durable is null || !MatchesNamedSceneEditCheckpoint(owner, durable, board)
+            || HasActiveStoryJobs(owner) || HasActiveStoryJobs(durable)
+            || NumberedScene(board, number) is not { } scene) return false;
+        return Matches(owner) && Matches(durable);
+
+        bool Matches(Conversation chat)
+        {
+            var (pin, digest) = ChooseEditSource(chat, null, limit);
+            return pin is not null && digest is not null
+                && TryGetStoryRenderResumeFocus(chat, board, pin, digest, ticket, out string? revision)
+                && revision is not null && revision == scene.RevisionId;
+        }
+    }
 
     // This is a read-only summary, not authority to generate or export. Report only
     // stages present in the exact saved board and still observed in the live chat.
