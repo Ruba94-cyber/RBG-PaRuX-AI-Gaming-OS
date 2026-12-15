@@ -1,3 +1,5 @@
+- **Windows acceptance preflight:** A runtime-only, mismatched or incomplete SDK is no longer conflated with the pinned SDK. Portable PowerShell fixtures passed; actual Windows SDK resolution and native acceptance remain NOT RUN.
+
 - **Windows BIC-03:** Opening Models or changing the saved benchmark target no longer probes the provider. Explicit reachability checks use only the reviewed registration. Nine offline behavioral checks passed, plus C# and XAML syntax checks. Native Core, WinUI, provider contact and benchmark execution remain NOT RUN.
 
 - **Windows BIC-13:** Create Inpaint now compares the exact original and result in a single frame without new file reads or edits; mismatched dimensions retain result-only preview. 17 offline checks passed. Native WinUI, WIC and real inpainting remain NOT RUN.

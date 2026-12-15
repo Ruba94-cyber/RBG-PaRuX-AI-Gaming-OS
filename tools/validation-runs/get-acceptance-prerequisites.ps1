@@ -4,7 +4,8 @@
 .DESCRIPTION
     This is planning evidence, not a test pass. An undetected Playnite installation may use
     a custom path; use -PlayniteFolder for an explicit local folder. GPU adapters and memory do not establish physical, clean-machine,
-    graphics-performance, eGPU, controller, or HDR acceptance.
+    graphics-performance, eGPU, controller, or HDR acceptance. The SDK inventory checks
+    local file metadata only; the acceptance runner still validates actual SDK resolution.
 #>
 [CmdletBinding()]
 param([AllowEmptyString()][string]$PlayniteFolder)
@@ -19,6 +20,7 @@ $record = [ordered]@{
     platform = [Environment]::OSVersion.Platform.ToString()
     windows = $null
     dotnet = $null
+    dotnetSdk = $null
     playnite = $null
     playniteComponents = $null
     gpuClasses = $null
@@ -69,14 +71,14 @@ $record.windows = [ordered]@{
 
 $dotnet = Get-Command dotnet -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
 $record.dotnet = if ($dotnet) { 'DETECTED ON PATH' } else { 'NOT DETECTED ON PATH' }
-function Test-LocallyAvailablePlayniteMetadata([int]$Attributes) {
+function Test-AvailableLocalMetadata([int]$Attributes) {
     # Reparse, Offline, RecallOnOpen and RecallOnDataAccess. Never follow
     # links or ask a storage provider to make deferred content available.
     $unavailable = [IO.FileAttributes]::ReparsePoint -bor [IO.FileAttributes]::Offline -bor 0x00440000
     return ($Attributes -band $unavailable) -eq 0
 }
 
-function Get-PlainLocalPlayniteFolder([string]$Folder) {
+function Get-PlainLocalFolder([string]$Folder) {
     if ([string]::IsNullOrWhiteSpace($Folder) -or $Folder -match '[\x00-\x1f]' -or
         $Folder.StartsWith('\\') -or $Folder.StartsWith('//')) { return $null }
 
@@ -98,7 +100,7 @@ function Get-PlainLocalPlayniteFolder([string]$Folder) {
         }
         while ($ancestors.Count -gt 0) {
             $item = Get-Item -LiteralPath ($ancestors.Pop()) -Force -ErrorAction Stop
-            if (-not $item.PSIsContainer -or -not (Test-LocallyAvailablePlayniteMetadata $item.Attributes)) {
+            if (-not $item.PSIsContainer -or -not (Test-AvailableLocalMetadata $item.Attributes)) {
                 return $null
             }
         }
@@ -106,14 +108,68 @@ function Get-PlainLocalPlayniteFolder([string]$Folder) {
     } catch { return $null }
 }
 
-function Test-PlainPlayniteLeaf([string]$Folder, [string]$Leaf) {
+function Test-PlainLocalLeaf([string]$Folder, [string]$Leaf, [switch]$AllowEmpty) {
     try {
         $item = Get-Item -LiteralPath ([IO.Path]::Combine($Folder, $Leaf)) -Force -ErrorAction Stop
-        if ($item.PSIsContainer -or -not (Test-LocallyAvailablePlayniteMetadata $item.Attributes)) { return $false }
+        if ($item.PSIsContainer -or -not (Test-AvailableLocalMetadata $item.Attributes)) { return $false }
         # A portable marker can be empty. A zero-byte executable cannot
         # establish even local executable presence. No content is opened.
-        return $Leaf -ceq 'portable.dat' -or $item.Length -gt 0
+        return $AllowEmpty -or $item.Length -gt 0
     } catch { return $false }
+}
+
+# The presence of dotnet on PATH does not distinguish SDKs from runtimes.
+# Compare with the repo-pinned stable latestPatch policy without starting the
+# selected executable, reading binaries, or scanning any other installation.
+function Get-SdkRequirement([string]$ManifestFolder) {
+    try {
+        $folder = Get-PlainLocalFolder $ManifestFolder
+        if (-not $folder) { return $null }
+        $manifest = [IO.Path]::Combine($folder, 'global.json')
+        $item = Get-Item -LiteralPath $manifest -Force -ErrorAction Stop
+        if ($item.PSIsContainer -or -not (Test-AvailableLocalMetadata $item.Attributes) -or
+            $item.Length -le 0 -or $item.Length -gt 4096) { return $null }
+        $sdk = (Get-Content -LiteralPath $manifest -Raw -ErrorAction Stop | ConvertFrom-Json).sdk
+        if ($sdk.rollForward -cne 'latestPatch' -or $sdk.version -cnotmatch '^([0-9]{1,2})\.([0-9]{1,2})\.([1-9][0-9]{2})$' -or
+            ($null -ne $sdk.allowPrerelease -and $sdk.allowPrerelease -ne $false) -or
+            $null -ne $sdk.paths -or $null -ne $sdk.errorMessage) { return $null }
+        return [Version]::new([string]$sdk.version)
+    } catch { return $null }
+}
+
+function Observe-LocalSdk([string]$Executable, [Version]$Required) {
+    if (-not $Required) { return 'PIN UNAVAILABLE OR UNSUPPORTED' }
+    if ([string]::IsNullOrEmpty($Executable)) { return 'HOST NOT DETECTED ON PATH' }
+    try {
+        $hostFolder = Get-PlainLocalFolder ([IO.Path]::GetDirectoryName($Executable))
+        if (-not $hostFolder) { return 'HOST NOT OBSERVED LOCALLY' }
+        $hostLeaf = [IO.Path]::GetFileName($Executable)
+        if ($hostLeaf -notin @('dotnet.exe', 'dotnet') -or
+            -not (Test-PlainLocalLeaf $hostFolder $hostLeaf)) { return 'HOST NOT OBSERVED LOCALLY' }
+        $sdkFolder = Get-PlainLocalFolder ([IO.Path]::Combine($hostFolder, 'sdk'))
+        if (-not $sdkFolder) { return 'SDK FOLDER NOT OBSERVED LOCALLY' }
+        $directories = @(Get-ChildItem -LiteralPath $sdkFolder -Directory -Force -ErrorAction Stop | Select-Object -First 257)
+        if ($directories.Count -gt 256) { return 'SDK INVENTORY LIMIT REACHED' }
+        foreach ($candidate in $directories) {
+            if (-not (Test-AvailableLocalMetadata $candidate.Attributes) -or
+                $candidate.Name -cnotmatch '^[0-9]{1,2}\.[0-9]{1,2}\.[1-9][0-9]{2}$') { continue }
+            $version = [Version]::new($candidate.Name)
+            if ($version.Major -ne $Required.Major -or $version.Minor -ne $Required.Minor -or
+                [Math]::Floor($version.Build / 100) -ne [Math]::Floor($Required.Build / 100) -or
+                $version.Build -lt $Required.Build) { continue }
+            $versionFolder = Get-PlainLocalFolder $candidate.FullName
+            if ($versionFolder -and (Test-PlainLocalLeaf $versionFolder 'dotnet.dll') -and
+                (Test-PlainLocalLeaf $versionFolder 'dotnet.runtimeconfig.json')) { return 'COMPATIBLE SDK FILES OBSERVED' }
+        }
+        return 'COMPATIBLE SDK FILES NOT OBSERVED'
+    } catch { return 'SDK INVENTORY UNAVAILABLE' }
+}
+
+$sdkRequirement = Get-SdkRequirement (Join-Path $PSScriptRoot '../..')
+$record.dotnetSdk = [ordered]@{
+    requiredVersion = if ($sdkRequirement) { $sdkRequirement.ToString() } else { $null }
+    observation = Observe-LocalSdk $(if ($dotnet) { $dotnet.Source }) $sdkRequirement
+    resolver = 'NOT RUN'
 }
 
 $record.playniteComponents = [ordered]@{
@@ -127,7 +183,7 @@ $record.playniteComponents = [ordered]@{
 }
 
 if ($playniteFolderSpecified) {
-    $explicitFolder = Get-PlainLocalPlayniteFolder $PlayniteFolder
+    $explicitFolder = Get-PlainLocalFolder $PlayniteFolder
     if ($explicitFolder) {
         $paths = @($explicitFolder)
         $record.playniteComponents.folder = 'OBSERVED LOCAL FOLDER'
@@ -139,7 +195,7 @@ if ($playniteFolderSpecified) {
     $roots = @($env:LOCALAPPDATA, $env:APPDATA, $env:ProgramFiles, ${env:ProgramFiles(x86)}) | Where-Object { $_ }
     $candidates = @($roots | ForEach-Object { [IO.Path]::Combine($_, 'Playnite') })
     $candidates += @($env:PATH -split [IO.Path]::PathSeparator | Where-Object { $_ })
-    $paths = @($candidates | ForEach-Object { Get-PlainLocalPlayniteFolder $_ } | Where-Object { $_ } | Select-Object -Unique)
+    $paths = @($candidates | ForEach-Object { Get-PlainLocalFolder $_ } | Where-Object { $_ } | Select-Object -Unique)
 }
 
 if ($record.playniteComponents.folder -eq 'INVALID OR UNAVAILABLE') {
@@ -151,13 +207,13 @@ if ($record.playniteComponents.folder -eq 'INVALID OR UNAVAILABLE') {
     $dualMode = $false
     $portableFullscreen = $false
     foreach ($path in $paths) {
-        $hasDesktop = Test-PlainPlayniteLeaf $path 'Playnite.DesktopApp.exe'
-        $hasFullscreen = Test-PlainPlayniteLeaf $path 'Playnite.FullscreenApp.exe'
+        $hasDesktop = Test-PlainLocalLeaf $path 'Playnite.DesktopApp.exe'
+        $hasFullscreen = Test-PlainLocalLeaf $path 'Playnite.FullscreenApp.exe'
         $desktop = $desktop -or $hasDesktop
         $fullscreen = $fullscreen -or $hasFullscreen
         $hasPortableMarker = $false
         if ($hasDesktop -or $hasFullscreen -or $playniteFolderSpecified) {
-            $hasPortableMarker = Test-PlainPlayniteLeaf $path 'portable.dat'
+            $hasPortableMarker = Test-PlainLocalLeaf $path 'portable.dat' -AllowEmpty
         }
         $portable = $portable -or $hasPortableMarker
         $dualMode = $dualMode -or ($hasDesktop -and $hasFullscreen)

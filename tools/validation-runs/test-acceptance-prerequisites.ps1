@@ -37,6 +37,12 @@ function Get-CimInstance($ClassName, $ErrorAction) {
         default { throw 'Unexpected inventory request.' }
     }
 }
+function Get-Command {
+    param($Name, $CommandType, $ErrorAction)
+    if ($Name -cne 'dotnet' -or $CommandType -cne 'Application') { throw 'Unexpected command probe.' }
+    $executable = Join-Path $PSScriptRoot 'fake-dotnet/dotnet.exe'
+    if ([IO.File]::Exists($executable)) { return [pscustomobject]@{ Source = $executable } }
+}
 function Get-Item {
     [CmdletBinding()]
     param([string]$LiteralPath, [switch]$Force)
@@ -61,6 +67,9 @@ $env:PROCESSOR_ARCHITEW6432 = 'AMD64'
     $text = Get-Content -LiteralPath $source -Raw
     $text = $text.Replace('$isWindowsHost = [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT',
         $stub + [Environment]::NewLine + '$isWindowsHost = $true')
+    $text = $text.Replace("(Join-Path " + '$PSScriptRoot' + " '../..')", '$PSScriptRoot')
+    [IO.File]::WriteAllText((Join-Path $temp 'global.json'),
+        '{"sdk":{"version":"10.0.302","rollForward":"latestPatch"}}')
     Set-Content -LiteralPath $fixture -Value $text -Encoding UTF8
     function Invoke-Projection {
         $names = 'LOCALAPPDATA', 'APPDATA', 'ProgramFiles', 'ProgramFiles(x86)', 'PATH', 'PROCESSOR_ARCHITEW6432'
@@ -91,6 +100,51 @@ $env:PROCESSOR_ARCHITEW6432 = 'AMD64'
             $fake.playniteComponents.fullscreen -cne 'OBSERVED' -or
             $fake.playniteComponents.portableMarker -cne 'NOT OBSERVED') {
             throw 'Standard Playnite discovery did not distinguish components.'
+        }
+
+        if ($fake.dotnetSdk.requiredVersion -cne '10.0.302' -or
+            $fake.dotnetSdk.observation -cne 'HOST NOT DETECTED ON PATH' -or $fake.dotnetSdk.resolver -cne 'NOT RUN') {
+            throw 'Missing SDK host was not distinguished from test evidence.'
+        }
+        $sdkRoot = [IO.Directory]::CreateDirectory((Join-Path $temp 'fake-dotnet/sdk')).FullName
+        [IO.File]::WriteAllText((Join-Path $temp 'fake-dotnet/dotnet.exe'), 'never execute synthetic host')
+        foreach ($version in @('10.0.301', '10.0.402', '10.0.303-preview')) {
+            $oldSdk = [IO.Directory]::CreateDirectory((Join-Path $sdkRoot $version)).FullName
+            [IO.File]::WriteAllText((Join-Path $oldSdk 'dotnet.dll'), 'synthetic')
+            [IO.File]::WriteAllText((Join-Path $oldSdk 'dotnet.runtimeconfig.json'), 'synthetic')
+        }
+        $partial = [IO.Directory]::CreateDirectory((Join-Path $sdkRoot '10.0.304')).FullName
+        [IO.File]::WriteAllText((Join-Path $partial 'dotnet.dll'), 'synthetic')
+        $wrong = Invoke-Projection | ConvertFrom-Json
+        if ($wrong.dotnet -cne 'DETECTED ON PATH' -or
+            $wrong.dotnetSdk.observation -cne 'COMPATIBLE SDK FILES NOT OBSERVED') {
+            throw 'Runtime-only, wrong-band, preview, or incomplete metadata satisfied the required SDK.'
+        }
+        $sdkConfig = Join-Path $partial 'dotnet.runtimeconfig.json'
+        [IO.File]::WriteAllText($sdkConfig, 'synthetic')
+        $compatible = Invoke-Projection
+        $observed = $compatible | ConvertFrom-Json
+        if ($compatible.Contains($temp) -or $observed.dotnetSdk.observation -cne 'COMPATIBLE SDK FILES OBSERVED' -or
+            $observed.dotnetSdk.resolver -cne 'NOT RUN' -or $observed.nativeTests -cne 'NOT RUN') {
+            throw 'A compatible stable patch was not reported as private metadata only.'
+        }
+        $previousDeferredPath = [Environment]::GetEnvironmentVariable('PARUX_TEST_DEFERRED_PATH')
+        $previousDeferredAttribute = [Environment]::GetEnvironmentVariable('PARUX_TEST_DEFERRED_ATTRIBUTE')
+        try {
+            $env:PARUX_TEST_DEFERRED_PATH = $sdkConfig
+            $env:PARUX_TEST_DEFERRED_ATTRIBUTE = '4194304'
+            $deferredSdk = Invoke-Projection | ConvertFrom-Json
+            if ($deferredSdk.dotnetSdk.observation -cne 'COMPATIBLE SDK FILES NOT OBSERVED') {
+                throw 'Deferred SDK metadata was treated as resident.'
+            }
+        } finally {
+            [Environment]::SetEnvironmentVariable('PARUX_TEST_DEFERRED_PATH', $previousDeferredPath)
+            [Environment]::SetEnvironmentVariable('PARUX_TEST_DEFERRED_ATTRIBUTE', $previousDeferredAttribute)
+        }
+        [IO.File]::WriteAllText((Join-Path $temp 'global.json'),
+            '{"sdk":{"version":"10.0.302","rollForward":"latestMajor"}}')
+        if ((Invoke-Projection | ConvertFrom-Json).dotnetSdk.observation -cne 'PIN UNAVAILABLE OR UNSUPPORTED') {
+            throw 'Unsupported SDK policy was presented as positively understood.'
         }
 
         # Independent installations must never be combined into a dual-mode candidate.

@@ -280,6 +280,8 @@ is authorized. Revisit this scope with the owner only after Windows meets the ap
 
 ## Validation prerequisites
 
+- The read-only `get-acceptance-prerequisites.ps1` report distinguishes a PATH host from local stable SDK files compatible with the pinned `global.json` feature band and patch. It does not execute the selected host; actual SDK resolution and native acceptance remain NOT RUN.
+
 - The Media Gallery source contract verifies localized Preview text through the responsive button helper and checks exact item activation. Native preview remains NOT RUN.
 
 - Test report validation rejects partial, malformed, empty or repeated per-result execution IDs when VSTest supplies them. A report without any such IDs remains legacy evidence with `NOT REPORTED`, not proof of distinct execution identities. This does not change Windows acceptance or report provenance requirements.
