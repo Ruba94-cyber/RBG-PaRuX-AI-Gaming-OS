@@ -1,3 +1,8 @@
+## 2026-12-15 - Select only unambiguous published Music discovery offers
+
+- This commit keeps eligible post-publication rows from hiding the exact current Music offer and refuses tied latest eligible receipts without substituting an older one. The guide still binds the exact review revision, hardware and consent.
+- Linux: 20/20 linked JSON persistence, offer, guide and cutout checks, versus 16/20 on the prior code. Live publisher, download and Windows media generation remain NOT RUN.
+
 ## 2026-12-15 - Bind Windows upgrade evidence to the PaRuX MSI family
 
 - This commit requires the UpgradeCode from the PaRuX package contract and canonical numeric product versions before standalone or collected evidence can credit upgrade. Clean and Corporate lanes remain independent.

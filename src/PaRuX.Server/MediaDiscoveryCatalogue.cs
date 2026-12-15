@@ -247,8 +247,7 @@ internal static class MediaDiscoveryLive
                 }
                 value = new(MediaDiscoveryCatalogue.Merge(MediaCatalogue.Shipped, file, MediaCompanionRegistry.Shipped),
                     (file.LastSuccessUtc, file.LastAttemptUtc, error, status),
-                    file.Candidates.Where(MusicDiscoveryOffer.IsEligible).OrderByDescending(c => c.LastSeenUtc)
-                        .ThenBy(c => c.Key, StringComparer.Ordinal).FirstOrDefault(),
+                    SelectPublishedMusic(file.Candidates, file.LastSuccessUtc),
                     file.ReviewedCutout);
                 // An atomic writer may have replaced the file during the read; never cache the mixed observation.
                 if (stamp != store.Stamp()) return Unavailable("catalogue_changed");
@@ -266,6 +265,31 @@ internal static class MediaDiscoveryLive
 
     private static bool ObservedBy(DateTime seen, DateTime last) =>
         seen.Kind == DateTimeKind.Utc && seen != default && seen <= last;
+
+    private static MediaDiscoveredCandidate? SelectPublishedMusic(
+        IEnumerable<MediaDiscoveredCandidate> candidates, DateTime? published)
+    {
+        if (published is not { Kind: DateTimeKind.Utc } batch || batch == default) return null;
+        MediaDiscoveredCandidate? newest = null;
+        bool ambiguous = false;
+        foreach (MediaDiscoveredCandidate candidate in candidates)
+        {
+            if (!ObservedBy(candidate.LastSeenUtc, batch) || !MusicDiscoveryOffer.IsEligible(candidate)) continue;
+            if (newest is null || candidate.LastSeenUtc > newest.LastSeenUtc)
+            {
+                newest = candidate;
+                ambiguous = false;
+            }
+            else if (candidate.LastSeenUtc == newest.LastSeenUtc)
+            {
+                // Equal observation time does not establish which publisher
+                // revision was reviewed. Never choose by key or fall back to
+                // an earlier receipt if the latest eligible evidence conflicts.
+                ambiguous = true;
+            }
+        }
+        return ambiguous ? null : newest;
+    }
 
     internal static Snapshot ReadEffectiveSnapshot()
     {
