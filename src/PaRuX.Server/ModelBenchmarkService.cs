@@ -240,6 +240,22 @@ public sealed class ModelBenchmarkService : IModelDownloadCompletionHandler
         && model.SizeBytes == summary.SizeBytes && model.LastWriteTimeUtc.Kind == DateTimeKind.Utc
         && model.LastWriteTimeUtc == summary.ObservedModelWriteUtc;
 
+    internal static InstalledModelDecodeEvidence? DescribeInstalledDecodeEvidence(
+        ManagedModelInfo model, ModelBenchmarkSummary summary, DateTime utcNow)
+    {
+        if (model.SplitSet is not null || !MatchesInstalledSpeedObservation(model, summary)
+            || summary.AverageTokensPerSecond is not double rate || !double.IsFinite(rate)
+            || summary is not { Backend: { } backend, HardwareKey: { } key, LastMeasuredUtc: { } recorded,
+                MeasuredGeneratedTokens: int tokens, MeasuredRepetitions: int repetitions })
+            return null;
+
+        string prefix = backend + " | ";
+        if (!key.StartsWith(prefix, StringComparison.Ordinal)) return null;
+        var evidence = new InstalledModelDecodeEvidence(recorded, backend, key[prefix.Length..],
+            tokens, repetitions, summary.CompletedRunCount);
+        return evidence.CanPresent(utcNow, model.LastWriteTimeUtc, summary.LastMeasuredUtc) ? evidence : null;
+    }
+
     internal double? GetAverageTokensPerSecond(string modelPath) => _store.GetSummary(modelPath).Average;
 
     internal static string DescribeUsage(string path)

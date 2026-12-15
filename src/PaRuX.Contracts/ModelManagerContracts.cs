@@ -172,6 +172,11 @@ public sealed class ManagedModelInfo
     public double? LastBenchmarkTokensPerSecond { get; set; }
     public DateTime? LastBenchmarkUtc { get; set; }
 
+    /// <summary>Detailed history for the same installed-file observation, populated only for the desktop owner.
+    /// This is not a present hardware or runtime attestation.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public InstalledModelDecodeEvidence? SavedDecodeEvidence { get; set; }
+
     /// <summary>2026-08-27: the Hugging Face repo this file was downloaded from, when known -
     /// persisted at download-completion time (ModelDownloadService's ".repo-ids.json" sidecar), so
     /// GET /api/v1/models/license?repoId= can be used against an already-installed file even after
@@ -482,6 +487,27 @@ public sealed class ModelBenchmarkRun
     public string? Error { get; set; }
     public DateTime StartedUtc { get; set; }
     public DateTime? CompletedUtc { get; set; }
+}
+
+/// <summary>Scope of an installed model's saved llama-bench decode observation.</summary>
+public sealed record InstalledModelDecodeEvidence(DateTime RecordedUtc, string Backend, string ReportedDevice,
+    int DecodeTokens, int Repetitions, int SampleCount)
+{
+    internal static bool IsReadableLabel(string? value, int limit) =>
+        value is { Length: > 0 } && value.Length <= limit && value == value.Trim()
+        && !string.Equals(value, "unknown", StringComparison.OrdinalIgnoreCase)
+        && !value.Any(ch => ch is '\\' or '/' or ':' or '|' || char.GetUnicodeCategory(ch) is
+            System.Globalization.UnicodeCategory.Control or System.Globalization.UnicodeCategory.Format
+            or System.Globalization.UnicodeCategory.LineSeparator or System.Globalization.UnicodeCategory.ParagraphSeparator
+            or System.Globalization.UnicodeCategory.Surrogate);
+
+    public bool CanPresent(DateTime utcNow, DateTime writeUtc, DateTime? benchmarkUtc) =>
+        utcNow.Kind == DateTimeKind.Utc && writeUtc.Kind == DateTimeKind.Utc
+        && benchmarkUtc is { Kind: DateTimeKind.Utc }
+        && RecordedUtc.Kind == DateTimeKind.Utc && RecordedUtc == benchmarkUtc
+        && RecordedUtc > writeUtc && RecordedUtc <= utcNow
+        && DecodeTokens > 0 && Repetitions > 0 && SampleCount > 0
+        && IsReadableLabel(Backend, 48) && IsReadableLabel(ReportedDevice, 160);
 }
 
 public sealed class ModelBenchmarkSummary

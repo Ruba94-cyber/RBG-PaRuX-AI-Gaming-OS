@@ -3772,18 +3772,22 @@ app.MapGet("/api/v1/models/budget", async (ModelDownloadService models) => Resul
 app.MapGet("/api/v1/models/downloads", (ModelDownloadService models, HttpContext context) =>
     Results.Ok(models.ListForPrincipal(DesktopOwnerRouteExtensions.IsDesktopOwner(context))));
 
-app.MapGet("/api/v1/models/library", (ModelDownloadService models, ModelBenchmarkService benchmarks) =>
+app.MapGet("/api/v1/models/library", (ModelDownloadService models, ModelBenchmarkService benchmarks, HttpContext context) =>
 {
     IReadOnlyList<ManagedModelInfo> library = models.ListManagedModels();
     Dictionary<string, ModelBenchmarkSummary> byPath = benchmarks.ListModels()
         .GroupBy(b => b.ModelPath, StringComparer.OrdinalIgnoreCase)
         .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+    bool owner = DesktopOwnerRouteExtensions.IsDesktopOwner(context);
+    DateTime observedUtc = DateTime.UtcNow;
     foreach (ManagedModelInfo model in library)
     {
         if (!byPath.TryGetValue(model.FilePath, out ModelBenchmarkSummary? summary)
             || !ModelBenchmarkService.MatchesInstalledSpeedObservation(model, summary)) continue;
         model.LastBenchmarkTokensPerSecond = summary.AverageTokensPerSecond;
         model.LastBenchmarkUtc = summary.LastMeasuredUtc;
+        if (owner)
+            model.SavedDecodeEvidence = ModelBenchmarkService.DescribeInstalledDecodeEvidence(model, summary, observedUtc);
     }
     return Results.Ok(library);
 });

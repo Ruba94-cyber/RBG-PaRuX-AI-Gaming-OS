@@ -6191,6 +6191,7 @@ namespace PaRuX.Views
             {
                 ModelHardwareFitEstimate fit = ModelHardwareFitEstimator.Estimate(model.SizeBytes, _hardware);
                 string displayName = string.IsNullOrWhiteSpace(model.Alias) ? model.FileName : model.Alias;
+                string? savedDecodeBadge = ModelHubRowPresentation.InstalledSavedDecodeBadge(model, StartItalian);
                 var card = new StackPanel { Spacing = 7 };
                 card.Children.Add(new TextBlock
                 {
@@ -6200,9 +6201,7 @@ namespace PaRuX.Views
                 card.Children.Add(new TextBlock
                 {
                     Text = FormatBytes(model.SizeBytes) + " · " + ModelFitVerdictWords.Of(fit.Verdict)
-                        + (model.LastBenchmarkTokensPerSecond.HasValue
-                            ? " · " + model.LastBenchmarkTokensPerSecond.Value.ToString("0.0") + T(" tok/s", " tok/s")
-                            : string.Empty),
+                        + (savedDecodeBadge is { } history ? " · " + history : string.Empty),
                     FontSize = 12, Opacity = 0.8, TextWrapping = TextWrapping.Wrap
                 });
                 var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
@@ -6210,6 +6209,9 @@ namespace PaRuX.Views
                 AutomationProperties.SetName(detailButton, T("Details for installed model ", "Dettagli del modello installato ") + model.FileName);
                 detailButton.Click += async (_, _) =>
                 {
+                    if (!_managedModels.Any(row => ReferenceEquals(row, model))
+                        || !_installed.Children.OfType<Border>().Any(border => ReferenceEquals(border.Child, card))) return;
+                    var reviewedDecode = ModelHubRowPresentation.InstalledSavedDecode(model, DateTime.UtcNow, StartItalian);
                     Uri? modelCardUri = null;
                     if (Uri.TryCreate(model.Provenance?.ModelCardUrl, UriKind.Absolute, out Uri? parsed)
                         && string.Equals(parsed.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
@@ -6222,8 +6224,8 @@ namespace PaRuX.Views
                             (T("Quantization", "Quantizzazione"), model.Quantization),
                             (T("Size", "Dimensione"), FormatBytes(model.SizeBytes)),
                             (T("Hardware fit estimate", "Stima di compatibilità hardware"), ModelHubRowPresentation.HardwareFit(fit.Verdict, fit.Summary)),
-                            (T("Measured speed", "Velocità misurata"), model.LastBenchmarkTokensPerSecond.HasValue
-                                ? model.LastBenchmarkTokensPerSecond.Value.ToString("0.0") + " tok/s" : T("Not measured", "Non misurata")),
+                            (T("Saved decode speed", "Velocità di decodifica salvata"), reviewedDecode.Detail),
+                            (T("Recorded test scope", "Ambito del test registrato"), reviewedDecode.Scope),
                             ("Repository", model.RepoId),
                             (T("Provenance and verification", "Provenienza e verifica"), FormatModelProvenance(model.Provenance))
                         }, modelCardUri);

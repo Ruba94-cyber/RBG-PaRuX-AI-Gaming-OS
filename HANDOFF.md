@@ -1,3 +1,8 @@
+## 2026-12-15 - Explain saved decode measurements in installed Model Hub details
+
+- The existing installed inventory can include precise recorded UTC, reported backend and device label, synthetic decode-token count, repetitions and sample count for the matching desktop-owner file. Details distinguish saved history from current Chat, physical GPU, runtime and driver evidence. Old or malformed scope does not become an attestation; a retired card cannot open stale Details. No new read route, benchmark, ranking or authority.
+- Linux: 51/51 direct xUnit cases including 20 new evidence and presentation checks with actual JSON serialization, and 31 existing row and benchmark regressions. Parent wiring failed the new owner/mounted card check. Five production sources and one test parsed without errors. Native WinUI and live inventory remain NOT RUN.
+
 ## 2026-12-15 - Do not silently use retained document text in Workspace pins
 
 - The exact same-source basename, retained-version state and passages now come from one deferred SQLite snapshot. When only a previous indexed version exists, a current workspace pin contributes no generation text or token budget and explains that a rescan is needed. Ordinary search can still return a labeled retained copy, and metadata-only pins are unaffected.
