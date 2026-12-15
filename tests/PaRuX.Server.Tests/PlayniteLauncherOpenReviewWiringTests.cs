@@ -103,4 +103,26 @@ public sealed class PlayniteLauncherOpenReviewWiringTests
         int render = method.IndexOf("Render();", StringComparison.Ordinal);
         Assert.True(read >= 0 && read < failure && failure < observe && observe < render);
     }
+
+    [Fact]
+    public void A_new_launcher_refresh_retires_older_results_and_replaces_its_optional_tv_probe()
+    {
+        const string relative = "src/PaRuX.App/Views/PlayniteLauncherSurface.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        Assert.Contains("_timer.Tick += (_, _) => PollStatus();", view);
+        Assert.Contains("if (!_busy && _refreshesInFlight == 0) _ = RefreshAsync();", view);
+        int start = view.IndexOf("private async Task RefreshAsync()", StringComparison.Ordinal);
+        int end = view.IndexOf("private static PlayniteLauncherTvObservation.Selection CurrentTvSelection()", start, StringComparison.Ordinal);
+        string method = view[start..end];
+        Assert.Contains("revision == _refreshRevision", method);
+        Assert.Contains("if (_tvObservation.AbandonPendingProbe()) _tick = 0;", method);
+        int lastGuard = method.LastIndexOf("if (!IsCurrent()) return;", StringComparison.Ordinal);
+        int status = method.IndexOf("_status = status.Value;", StringComparison.Ordinal);
+        int streaming = method.IndexOf("_streamingState = streamingState;", StringComparison.Ordinal);
+        int publish = method.IndexOf("Render();", StringComparison.Ordinal);
+        Assert.True(lastGuard >= 0 && lastGuard < status && status < streaming && streaming < publish);
+    }
 }

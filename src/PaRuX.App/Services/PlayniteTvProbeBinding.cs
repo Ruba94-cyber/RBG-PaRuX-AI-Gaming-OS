@@ -81,6 +81,13 @@ internal sealed class PlayniteLauncherTvObservation
     internal Ticket? BeginProbe() => _pending is null && _selection is { HasChoice: true } selection
         ? _pending = new(selection) : null;
 
+    internal bool AbandonPendingProbe()
+    {
+        if (_pending is null) return false;
+        _pending = null;
+        return true;
+    }
+
     internal void CompleteProbe(Ticket ticket, Selection live, GamingDisplaySnapshotDto? snapshot)
     {
         UpdateSelection(live);

@@ -56,6 +56,21 @@ public sealed class PlayniteLauncherTvObservationTests
     }
 
     [Fact]
+    public void Superseding_a_refresh_retires_its_tv_ticket_without_losing_the_same_selection()
+    {
+        var observation = new PlayniteLauncherTvObservation();
+        var selection = Selected();
+        observation.UpdateSelection(selection);
+        var older = observation.BeginProbe()!;
+        Assert.True(observation.AbandonPendingProbe());
+        Assert.False(observation.AbandonPendingProbe());
+        var latest = observation.BeginProbe()!;
+        observation.CompleteProbe(latest, selection, Snapshot(Display()));
+        observation.CompleteProbe(older, selection, Snapshot());
+        Assert.Equal("connected", observation.ForSelection(selection));
+    }
+
+    [Fact]
     public void ChangeAndReturnRetiresOldTicketEvenAfterNewerResult()
     {
         var observation = new PlayniteLauncherTvObservation();

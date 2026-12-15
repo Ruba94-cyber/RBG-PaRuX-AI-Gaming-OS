@@ -1,3 +1,8 @@
+## 2026-12-15 - Keep only the latest Playnite launcher status and streaming observation
+
+- This commit coalesces timer reads and allows explicit Detect or a completed action to supersede the active poll. Late status and streaming observations cannot restore older controls or replace action feedback. TV ticket re-observation does not change owner selection, consent or launch behavior.
+- Linux: 7/7 exact extracted UI cases plus 28/28 linked TV observation cases, versus 1/7 and 27/28 on the prior code. Actual Windows Core/TV, WinUI and Playnite remain NOT RUN.
+
 ## 2026-12-15 - Choose a bounded result count for the next document search
 
 - This commit offers explicit 15, 30 or 50 result slots with unchanged default. A change does not dispatch a search; the next explicit search keeps its exact existing query, mode and folder scope. Results do not claim that no other matches exist.

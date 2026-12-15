@@ -64,6 +64,8 @@ namespace PaRuX.Views
         private int _tick;
         private int _focusEpoch;
         private int _settingsSaveRevision;
+        private long _refreshRevision;
+        private int _refreshesInFlight;
         private PlayniteReviewedPreferences? _reviewedPreferences;
         private bool _busy, _applying, _disposed, _settingsOnly;
         private Page _page = Page.Home;
@@ -81,7 +83,7 @@ namespace PaRuX.Views
             _titleBack = titleBack;
             _timer = queue.CreateTimer();
             _timer.Interval = TimeSpan.FromMilliseconds(2500);
-            _timer.Tick += (_, _) => _ = RefreshAsync();
+            _timer.Tick += (_, _) => PollStatus();
             Build();
         }
 
@@ -430,22 +432,31 @@ namespace PaRuX.Views
         }
 
         // ---- status -----------------------------------------------------------------------------------------------------------
+        private void PollStatus()
+        {
+            if (!_busy && _refreshesInFlight == 0) _ = RefreshAsync();
+        }
+
         private async Task RefreshAsync()
         {
             if (_disposed) return;
+            long revision = ++_refreshRevision;
+            bool IsCurrent() => !_disposed && revision == _refreshRevision;
+            _refreshesInFlight++;
+            if (_tvObservation.AbandonPendingProbe()) _tick = 0;
             try
             {
                 var status = await PlayniteClient.Current.GetStatusAsync(_lifetime.Token);
-                if (_disposed) return;
+                if (!IsCurrent()) return;
                 if (!status.Succeeded || status.Value is null)
                 {
                     SetMessage(T("PaRuX could not read the Playnite state: ", "PaRuX non ha potuto leggere lo stato di Playnite: ") + status.Error);
                     return;
                 }
-                _status = status.Value;
                 // Streaming state is read only; a slower read of the TV runs every few ticks so the list stays calm.
                 var s = await PlayniteClient.Current.GetStreamingStatusAsync(_lifetime.Token);
-                _streamingState = s.Succeeded && s.Value.ValueKind == JsonValueKind.Object &&
+                if (!IsCurrent()) return;
+                string streamingState = s.Succeeded && s.Value.ValueKind == JsonValueKind.Object &&
                     (s.Value.TryGetProperty("state", out JsonElement st) || s.Value.TryGetProperty("State", out st)) ? st.GetString() ?? string.Empty : string.Empty;
                 var selection = CurrentTvSelection();
                 bool selectionChanged = _tvObservation.UpdateSelection(selection);
@@ -469,16 +480,21 @@ namespace PaRuX.Views
                         }
                         finally
                         {
-                            if (!_disposed)
+                            if (IsCurrent())
                                 _tvObservation.CompleteProbe(ticket, CurrentTvSelection(), snapshot);
                         }
                     }
                 }
-                if (_disposed) return;
+                if (!IsCurrent()) return;
+                // Commit the bundle together. A late timer or earlier explicit
+                // refresh must not overwrite a newer Detect/action readback.
+                _status = status.Value;
+                _streamingState = streamingState;
                 Render();
             }
             catch (OperationCanceledException) { }
             catch (Exception ex) { Log.Write("Playnite launcher refresh failed: " + ex.GetType().Name); }
+            finally { _refreshesInFlight--; }
         }
 
         private static PlayniteLauncherTvObservation.Selection CurrentTvSelection()
