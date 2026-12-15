@@ -1,3 +1,8 @@
+## 2026-12-15 - Append retained text without rewriting the opaque conversation
+
+- This commit adds an internal transaction that can append a bounded text pair to the exact observed retained content without accepting a client replacement document or changing opaque fields or media references. Changed, missing, ambiguous or private documents refuse. The legacy full write is unchanged and a content hash is not an immutable row-incarnation identity. No route or Android call is enabled.
+- Linux: 13/13 real SQLite append cases, 23/23 existing privacy/rename regressions, and the old Kotlin DTO/UI reproduction confirms why typed full saves can lose desktop fields. Ordinary paired continuation through the app and native PC/Android acceptance remain NOT RUN.
+
 ## 2026-12-15 - Compare exact unsigned rebuild bytes before signing
 
 - This commit adds `--compare-rebuild` to the read-only pre-signing inventory. It rechecks two supplied same-commit plans and their receipts, refuses reused physical files, and separates exact per-distribution byte matches from mismatches or blocks. It does not certify independent build origin, package formats, signatures or native readiness.
