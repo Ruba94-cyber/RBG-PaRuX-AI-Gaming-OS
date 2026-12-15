@@ -1,3 +1,8 @@
+## 2026-12-15 - Explain individual release readiness blockers
+
+- The offline dashboard's opt-in `--explain` view lists exact failed, blocked and unexecuted check IDs, excluding passed and out-of-scope checks and omitting their evidence references. Missing scope, candidate, eligible checks and critical coverage appear separately. Default fields, percentages, exit codes and release decisions are unchanged.
+- Linux: 33/33 dashboard checks, including a CLI regression and structural-status check absent on the parent (31/33). This reads evidence only; real candidate packaging, signing and Windows acceptance remain NOT RUN.
+
 ## 2026-12-15 - Recenter the local GLB camera without changing the model
 
 - Center view is available in the existing local GLB viewer. It clears only camera pan, keeping zoom, yaw, tilt, direction, comparison state and the reviewed model or save authority unchanged. A retired or detached preview and an active pointer drag cannot apply it. No model or file is written.

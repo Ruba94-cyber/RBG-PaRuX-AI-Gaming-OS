@@ -16,6 +16,7 @@ GATES = (
     "ux", "security", "performance", "packaging", "documentation", "repository",
 )
 STATES = {"PASS", "FAIL", "NOT RUN", "BLOCKED", "NOT APPLICABLE"}
+OPEN_STATES = ("FAIL", "BLOCKED", "NOT RUN")
 SHA = re.compile(r"[0-9a-f]{40}")
 SHA256 = re.compile(r"[0-9a-f]{64}")
 MINIMUM_CRITICAL_BRANCH_PERCENT = 90
@@ -329,7 +330,7 @@ def reviewed_scope(catalog):
     return result
 
 
-def evaluate(ledger, catalog=None, coverage_bytes=None, coverage_scope=None):
+def evaluate(ledger, catalog=None, coverage_bytes=None, coverage_scope=None, *, explain=False):
     if not isinstance(ledger, dict):
         raise ValueError("evidence ledger must be an object")
     candidate = ledger.get("candidateCommit")
@@ -345,6 +346,7 @@ def evaluate(ledger, catalog=None, coverage_bytes=None, coverage_scope=None):
         raise ValueError("frozen ledger requires a separately reviewed scope catalog")
     scope = reviewed_scope(catalog) if frozen else None
     totals = {gate: Counter() for gate in GATES}
+    open_checks = {gate: {state: [] for state in OPEN_STATES} for gate in GATES} if explain else None
     ids = set()
     for check in checks:
         if not isinstance(check, dict):
@@ -368,6 +370,8 @@ def evaluate(ledger, catalog=None, coverage_bytes=None, coverage_scope=None):
             if scope.get(key) != (gate, exclusion):
                 raise ValueError(f"check does not match reviewed scope: {key!r}")
         totals[gate][status] += 1
+        if open_checks is not None and status in OPEN_STATES:
+            open_checks[gate][status].append(key)
     if scope is not None and ids != set(scope):
         raise ValueError("evidence ledger omits checks from the reviewed scope")
 
@@ -399,7 +403,7 @@ def evaluate(ledger, catalog=None, coverage_bytes=None, coverage_scope=None):
     # Equal weighting makes the denominator auditable and prevents a large
     # passing test group from outweighing an unmet native or packaging gate.
     readiness = percentage(len(gates) - len(unverified), len(gates)) if frozen and candidate is not None else None
-    return {
+    dashboard = {
         "candidateCommit": candidate,
         "scopeFrozen": frozen,
         "releaseReadiness": "VERIFIED — READY FOR SIGNING" if ready else "NOT READY",
@@ -409,6 +413,27 @@ def evaluate(ledger, catalog=None, coverage_bytes=None, coverage_scope=None):
         "linuxDiagnostics": linux_diagnostics(ledger.get("linuxDiagnostics")),
         "gates": gates,
     }
+
+    if open_checks is not None:
+        # Keep the reviewed check identifiers, not evidence references or exclusions.
+        # An empty list under a gate does not imply completion: structural reasons
+        # and the numerical coverage requirement are tracked separately.
+        dashboard["readinessDetails"] = {
+            "globalBlockers": ([] if frozen else ["SCOPE_NOT_FROZEN"])
+                              + ([] if candidate is not None else ["CANDIDATE_COMMIT_NOT_SET"]),
+            "unverifiedGates": {
+                gate: {
+                    "pendingChecks": {state: sorted(open_checks[gate][state]) for state in OPEN_STATES},
+                    "gateBlockers": (
+                        ([] if gates[gate]["eligible"] else ["NO_ELIGIBLE_CHECKS"])
+                        + (["CRITICAL_BRANCH_COVERAGE_" + coverage["status"].replace(" ", "_")]
+                           if gate == "mandatory_tests" and coverage["status"] != "PASS" else [])
+                    ),
+                }
+                for gate in unverified
+            },
+        }
+    return dashboard
 
 
 def main():
@@ -421,6 +446,8 @@ def main():
     parser.add_argument("--critical-coverage-scope-sha256", help="Approved SHA-256 of exact coverage scope bytes")
     parser.add_argument("--throttled-summary", type=Path,
                         help="Managed Windows diagnostic JSON; never grants release credit")
+    parser.add_argument("--explain", action="store_true",
+                        help="Include exact pending check IDs by gate and structural blockers")
     args = parser.parse_args()
     try:
         if (args.scope_catalog is None) != (args.scope_sha256 is None):
@@ -441,7 +468,7 @@ def main():
             raise ValueError("reviewed critical coverage scope SHA-256 must be 64 lower-case hexadecimal digits")
         coverage_scope = (read_ledger(args.critical_coverage_scope, args.critical_coverage_scope_sha256)
                           if args.critical_coverage_scope is not None else None)
-        dashboard = evaluate(ledger, catalog, coverage_bytes, coverage_scope)
+        dashboard = evaluate(ledger, catalog, coverage_bytes, coverage_scope, explain=args.explain)
         if args.throttled_summary is not None:
             dashboard["windowsThrottledDiagnostic"] = throttled_diagnostic(
                 read_ledger(args.throttled_summary), dashboard["candidateCommit"])

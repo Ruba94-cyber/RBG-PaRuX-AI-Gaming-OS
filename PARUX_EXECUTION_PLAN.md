@@ -485,6 +485,8 @@ execution and measures no timing or memory. Keep recordings, references and tran
 
 Stop at the first failing gate; fix the root cause with a regression test and start again on the new commit.
 
+Use `tools/release-readiness-dashboard.py --explain` with the candidate ledger to list the exact failed, blocked and unexecuted check IDs by gate. It separates missing scope or candidate, empty gates and missing, blocked or failing critical branch evidence without granting release credit.
+
 1. One clean commit on `main`, version consistent in `Directory.Build.props` and the Android Gradle file.
 2. Gates on that commit: full server xUnit + AppContainer smoke; full FlaUI suite on a fresh Debug app; critical branch
    coverage ≥ 90 % on the unchanged perimeter; static, license, dependency and IT/EN audits; SBOM; Android tests, lint

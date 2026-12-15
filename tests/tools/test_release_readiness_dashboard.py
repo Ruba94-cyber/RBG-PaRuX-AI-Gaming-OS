@@ -63,7 +63,7 @@ def evaluate(ledger):
 
 class ReadinessDashboardTests(unittest.TestCase):
     def run_ledger_cli(self, content, catalog=None, expected_hash=None, coverage=coverage_fixture(),
-                       include_branch_scope=True, branch_scope_hash=None):
+                       include_branch_scope=True, branch_scope_hash=None, extra_args=()):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "ledger.json"
             path.write_text(content, encoding="utf-8")
@@ -84,7 +84,7 @@ class ReadinessDashboardTests(unittest.TestCase):
                     branch.write_bytes(scope_bytes)
                     command.extend(["--critical-coverage-scope", str(branch), "--critical-coverage-scope-sha256",
                                     branch_scope_hash or hashlib.sha256(scope_bytes).hexdigest()])
-            return subprocess.run(command, capture_output=True, text=True, check=False)
+            return subprocess.run([*command, *extra_args], capture_output=True, text=True, check=False)
 
     def throttled_example(self):
         time = "2026-12-09T08:13:14.1234567Z"
@@ -146,6 +146,55 @@ class ReadinessDashboardTests(unittest.TestCase):
                     report["batches"][-1].update(passed=1, skipped=0, total=1)
                 with self.assertRaises(ValueError):
                     TOOL["throttled_diagnostic"](report, SHA)
+
+    def test_explain_cli_lists_pending_ids_without_evidence_and_preserves_every_default_field(self):
+        ledger = complete()
+        original = next(row for row in ledger["checks"] if row["gate"] == "gaming")
+        original.update(status="FAIL", id="gpu-loss", evidence="private evidence path marker")
+        ledger["checks"].extend([
+            {"id": "tv-cold", "gate": "gaming", "status": "NOT RUN"},
+            {"id": "controller", "gate": "gaming", "status": "NOT RUN"},
+            {"id": "tv-recovery", "gate": "gaming", "status": "BLOCKED"},
+            {"id": "out-of-scope-game", "gate": "gaming", "status": "NOT APPLICABLE",
+             "reason": "unrelated scope"},
+        ])
+        catalog = scope_for_fixture(ledger)
+        normal = self.run_ledger_cli(json.dumps(ledger), catalog)
+        explained = self.run_ledger_cli(json.dumps(ledger), catalog, extra_args=("--explain",))
+        self.assertEqual((1, 1), (normal.returncode, explained.returncode), explained.stderr)
+        output = json.loads(explained.stdout)
+        details = output.pop("readinessDetails")
+        self.assertEqual(json.loads(normal.stdout), output)
+        self.assertEqual([], details["globalBlockers"])
+        self.assertEqual({"gaming": {
+            "pendingChecks": {"FAIL": ["gpu-loss"], "BLOCKED": ["tv-recovery"],
+                              "NOT RUN": ["controller", "tv-cold"]},
+            "gateBlockers": [],
+        }}, details["unverifiedGates"])
+        self.assertNotIn("private evidence path marker", explained.stdout)
+        self.assertNotIn("out-of-scope-game", explained.stdout)
+
+    def test_explain_lists_structural_barriers_separately_from_test_results(self):
+        ledger = {"scopeFrozen": False, "candidateCommit": None, "checks": []}
+        details = evaluate_raw(ledger, explain=True)["readinessDetails"]
+        self.assertEqual(["SCOPE_NOT_FROZEN", "CANDIDATE_COMMIT_NOT_SET"], details["globalBlockers"])
+        self.assertEqual({"FAIL": [], "BLOCKED": [], "NOT RUN": []},
+                         details["unverifiedGates"]["mandatory_tests"]["pendingChecks"])
+        self.assertEqual(["NO_ELIGIBLE_CHECKS", "CRITICAL_BRANCH_COVERAGE_NOT_RUN"],
+                         details["unverifiedGates"]["mandatory_tests"]["gateBlockers"])
+
+        ledger = complete()
+        blocked = evaluate_raw(ledger, scope_for_fixture(ledger), explain=True)
+        self.assertEqual(["CRITICAL_BRANCH_COVERAGE_BLOCKED"],
+                         blocked["readinessDetails"]["unverifiedGates"]["mandatory_tests"]["gateBlockers"])
+        self.assertEqual(100.0, blocked["gates"]["mandatory_tests"]["completionPercent"])
+        self.assertFalse(blocked["gates"]["mandatory_tests"]["verified"])
+
+        failed_report = coverage_fixture(8, 10)
+        ledger["criticalBranchCoverage"].update(covered=8, reportSha256=hashlib.sha256(failed_report).hexdigest())
+        failed = evaluate_raw(ledger, scope_for_fixture(ledger), failed_report, branch_scope(), explain=True)
+        self.assertEqual(["CRITICAL_BRANCH_COVERAGE_FAIL"],
+                         failed["readinessDetails"]["unverifiedGates"]["mandatory_tests"]["gateBlockers"])
 
     def test_frozen_ledger_cannot_certify_itself_without_catalog(self):
         result = self.run_ledger_cli(json.dumps(complete()))
