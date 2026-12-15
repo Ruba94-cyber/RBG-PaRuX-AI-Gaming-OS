@@ -3024,6 +3024,8 @@ namespace PaRuX.Views
             var checkStep = new Button { Content = T("Check selected step", "Controlla il passaggio selezionato") };
             var checkRun = new Button { Content = T("Check all queued steps", "Controlla tutti i passaggi accodati") };
             var recordedRunStatus = new TextBlock { TextWrapping = TextWrapping.Wrap };
+            var selectNeedsReview = new Button { IsEnabled = false, Visibility = Visibility.Collapsed };
+            AutomationProperties.SetAutomationId(selectNeedsReview, "Workflows_ConfirmedRun_SelectStepNeedingReview");
             AutomationProperties.SetAutomationId(checkRun, "Workflows_ConfirmedRun_CheckAllSteps");
             AutomationProperties.SetAutomationId(recordedRunStatus, "Workflows_ConfirmedRun_AllStepStatuses");
             AutomationProperties.SetLiveSetting(recordedRunStatus, AutomationLiveSetting.Polite);
@@ -3040,6 +3042,7 @@ namespace PaRuX.Views
             stepCheckPanel.Children.Add(recordedStepStatus);
             stepCheckPanel.Children.Add(checkRun);
             stepCheckPanel.Children.Add(recordedRunStatus);
+            stepCheckPanel.Children.Add(selectNeedsReview);
             content.Children.Add(stepCheckPanel);
             var scroll = new ScrollViewer
             {
@@ -3080,6 +3083,7 @@ namespace PaRuX.Views
             }
             string? legacyInput = null;
             bool checkingStep = false;
+            int? reviewOrdinal = null;
             bool reviewHidden = false;
             long stepSelectionVersion = 0;
             bool OwnsReview() => !closed && !reviewHidden && !reviewToken.IsCancellationRequested && IsLoaded
@@ -3096,7 +3100,7 @@ namespace PaRuX.Views
                 if (!OwnsReview() || !confirmed || checkingStep || session is null || submitted is null || stepToCheck.SelectedIndex < 0)
                     return;
                 checkingStep = true;
-                checkStep.IsEnabled = checkRun.IsEnabled = false;
+                checkStep.IsEnabled = checkRun.IsEnabled = selectNeedsReview.IsEnabled = false;
                 int index = stepToCheck.SelectedIndex;
                 long selection = stepSelectionVersion;
                 recordedStepStatus.Text = T("Checking recorded step status…", "Controllo dello stato registrato…");
@@ -3112,7 +3116,11 @@ namespace PaRuX.Views
                 finally
                 {
                     checkingStep = false;
-                    if (OwnsReview()) checkStep.IsEnabled = checkRun.IsEnabled = true;
+                    if (OwnsReview())
+                    {
+                        checkStep.IsEnabled = checkRun.IsEnabled = true;
+                        selectNeedsReview.IsEnabled = reviewOrdinal.HasValue;
+                    }
                 }
             };
             string? StatusCaption(string? observed) => observed switch
@@ -3127,12 +3135,32 @@ namespace PaRuX.Views
                 AgentTaskStatus.Cancelled => T("Cancelled", "Annullato"),
                 _ => null
             };
+            void SetReviewOrdinal(int? index)
+            {
+                reviewOrdinal = index;
+                selectNeedsReview.Content = index is { } ordinal
+                    ? T($"Select step {ordinal + 1} from this check", $"Seleziona il passaggio {ordinal + 1} da questo controllo")
+                    : string.Empty;
+                selectNeedsReview.IsEnabled = index.HasValue;
+                selectNeedsReview.Visibility = index.HasValue ? Visibility.Visible : Visibility.Collapsed;
+            }
+            selectNeedsReview.Click += (_, _) =>
+            {
+                if (!OwnsReview() || !confirmed || checkingStep || submitted is null
+                    || reviewOrdinal is not { } index || index < 0 || index >= stepToCheck.Items.Count)
+                    return;
+                // This only selects the exact recorded ordinal. A new status read
+                // still requires an explicit click on Check selected step.
+                stepToCheck.SelectedIndex = index;
+                checkStep.Focus(FocusState.Programmatic);
+            };
             checkRun.Click += async (_, _) =>
             {
                 if (!OwnsReview() || !confirmed || checkingStep || session is null || submitted is null) return;
                 checkingStep = true;
                 checkStep.IsEnabled = checkRun.IsEnabled = false;
                 recordedStepStatus.Text = string.Empty;
+                SetReviewOrdinal(null);
                 recordedRunStatus.Text = T("Checking queued steps…", "Controllo dei passaggi accodati…");
                 try
                 {
@@ -3155,6 +3183,8 @@ namespace PaRuX.Views
                         lines.Add(T($"Step {index + 1}: {caption}", $"Passaggio {index + 1}: {caption}"));
                     }
                     recordedRunStatus.Text = string.Join("\n", lines);
+                    if (states.Count == stepCount)
+                        SetReviewOrdinal(WorkflowQueueSession.FirstStepNeedingReview(states));
                 }
                 finally
                 {
@@ -3247,6 +3277,7 @@ namespace PaRuX.Views
                 closed = true;
                 retirePreview();
                 recordedStepStatus.Text = recordedRunStatus.Text = string.Empty;
+                SetReviewOrdinal(null);
                 lifetime.Cancel();
             }
             dialog.Closing += (_, _) => RetireReview();

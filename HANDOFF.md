@@ -1,3 +1,8 @@
+## 2026-12-15 - Select the first unresolved step from a workflow status check
+
+- This commit adds a shortcut to the first blocked, failed, cancelled or unconfirmed step in the exact confirmed-run review. It selects and focuses the existing check control, but does not check again, stop, retry or submit. An invalid, retired or partial-identity observation cannot provide the shortcut.
+- Linux: 31/31 linked session/check/wiring cases versus 23/31 on the parent, plus 8/8 tests compiling the exact scoped handler with inert controls. Native WinUI or Core dispatch remain NOT RUN.
+
 ## 2026-12-15 - Edit only a named storyboard scene's image description
 
 - This commit lets ordinary Chat replace one exact saved scene's still description by quoted title. It preserves the title, movement, scene identity, prior revisions, media files and undo. Duplicate names require disambiguation. No media is generated or overwritten; the new revision needs its own media.

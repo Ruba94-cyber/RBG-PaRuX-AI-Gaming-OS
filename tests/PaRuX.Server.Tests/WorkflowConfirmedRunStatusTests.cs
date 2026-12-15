@@ -131,6 +131,79 @@ public sealed class WorkflowConfirmedRunStatusTests
         Assert.Equal(2, reads);
     }
 
+    [Theory]
+    [InlineData(AgentTaskStatus.Blocked, 1)]
+    [InlineData(AgentTaskStatus.Failed, 1)]
+    [InlineData(AgentTaskStatus.Cancelled, 1)]
+    [InlineData(null, 1)]
+    [InlineData(AgentTaskStatus.Completed, null)]
+    [InlineData(AgentTaskStatus.Waiting, null)]
+    [InlineData(AgentTaskStatus.Running, null)]
+    public async Task Selection_uses_the_first_problem_in_the_recorded_summary_without_reading_or_sending(
+        string? middleStatus, int? expected)
+    {
+        var peer = Peer();
+        var attempt = Attempt();
+        var receipt = Receipt(attempt);
+        int reads = 0, sends = 0;
+        var states = new[] { AgentTaskStatus.Completed, middleStatus, AgentTaskStatus.Running };
+        var session = new WorkflowQueueSession(peer, () => peer,
+            (_, _, _, _) => { sends++; return Task.FromResult<WorkflowQueueSession.Receipt?>(receipt); },
+            (_, id, _) =>
+            {
+                reads++;
+                int index = receipt.CreatedTaskIds!.IndexOf(id);
+                return Task.FromResult<WorkflowQueueSession.StepStatus?>(new(id, states[index]!));
+            });
+        Assert.True(await session.SendAsync(attempt, false, default));
+        var review = await Read(session, attempt);
+        Assert.NotNull(review);
+
+        var choose = typeof(WorkflowQueueSession).GetMethod("FirstStepNeedingReview", BindingFlags.Static | BindingFlags.NonPublic);
+        Assert.NotNull(choose);
+        Assert.Equal(expected, (int?)choose.Invoke(null, [review]));
+        Assert.Equal(middleStatus is null ? 2 : 3, reads);
+        Assert.Equal(1, sends);
+
+        // A later explicit status check still targets the originally confirmed
+        // task for the selected ordinal, not the most recently created task.
+        if (expected is { } selected)
+        {
+            int before = reads;
+            Assert.Equal(middleStatus, await session.CheckStepAsync(attempt, selected, default));
+            Assert.Equal(before + 1, reads);
+            Assert.Equal(1, sends);
+        }
+    }
+
+    [Fact]
+    public void Selection_action_requires_the_current_review_and_never_reads_or_resubmits()
+    {
+        const string relative = "src/PaRuX.App/Views/WorkflowWorkspaceView.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string source = File.ReadAllText(Path.Combine(root.FullName, relative));
+        const string method = "private async Task RunAsync(WorkflowDto workflow, RetainedRunReview? reopened)";
+        int start = source.IndexOf(method, StringComparison.Ordinal);
+        int end = source.IndexOf("private async Task DeleteLeafAsync", StringComparison.Ordinal);
+        Assert.True(start >= 0 && end > start);
+        string view = source[start..end];
+        string marker = "selectNeedsReview.Click +=";
+        Assert.DoesNotContain(marker, source[..start]);
+        Assert.DoesNotContain("SetReviewOrdinal", source[..start]);
+        Assert.Contains("void SetReviewOrdinal(int? index)", view);
+        Assert.Contains(marker, view);
+        string action = view.Split(marker)[1].Split("checkRun.Click +=")[0];
+        Assert.Contains("!OwnsReview() || !confirmed || checkingStep || submitted is null", action);
+        Assert.Contains("stepToCheck.SelectedIndex = index;", action);
+        Assert.Contains("checkStep.Focus(FocusState.Programmatic);", action);
+        Assert.DoesNotContain("CheckStepAsync(", action);
+        Assert.DoesNotContain("SendAsync(", action);
+        Assert.Contains("SetReviewOrdinal(WorkflowQueueSession.FirstStepNeedingReview(states));", view);
+        Assert.Contains("SetReviewOrdinal(null);\n                lifetime.Cancel();", view);
+    }
+
     [Fact]
     public void The_existing_run_review_exposes_the_summary_only_after_exact_receipt_and_retires_it()
     {
