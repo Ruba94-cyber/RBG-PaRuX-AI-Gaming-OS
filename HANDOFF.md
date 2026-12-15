@@ -1,3 +1,8 @@
+## 2026-12-15 - Use the exact reviewed source for the Create inpaint canvas
+
+- This commit keeps gallery and picker source changes coherent with the exact current mask canvas. Cancelling leaves the previous selection; a replaced source or retired visit cannot submit a stale mask. Source bytes and old originals are never changed.
+- Linux: 16/16 linked snapshot, exact extracted canvas and inert request flow cases. Native WinUI, WIC, ComfyUI and real inpaint remain NOT RUN.
+
 ## 2026-12-15 - Refresh installed models explicitly in Simple Chat without restarting
 
 - This commit adds a read-only refresh of installed models in the existing Simple Chat menu through an already running attested Core. A restored exact model can appear without restart; missing, invalid, stale or aliased inventory cannot replace a saved pin or silently transfer authority to Auto.

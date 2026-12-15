@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Runtime.InteropServices.WindowsRuntime;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -8,6 +9,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media.Imaging;
 using PaRuX.Services;
+using PaRuX.Contracts;
 using Windows.Storage.Streams;
 
 namespace PaRuX.Views
@@ -107,35 +109,89 @@ namespace PaRuX.Views
             if (InpaintMode) RefreshInpaintCoverage();
         }
 
-        /// <summary>Loads the chosen source into the canvas and starts a fresh mask with the same proportions.</summary>
-        private async Task LoadInpaintSourceAsync()
+        private long _editVisit;
+        private long _editSelection;
+        private long _editPickerRequest;
+        private InpaintSourceSnapshot? _inpaintReviewedSource;
+
+        private bool OwnsEditVisit(long visit) => _editVisit == visit && _createLoaded && Visibility == Visibility.Visible
+            && _selectedMode == "Edit" && !GamingManager.Current.IsActive && !LocalAiController.Current.IsGameActive();
+
+        private bool OwnsInpaintSnapshot(InpaintSourceSnapshot snapshot, long visit) =>
+            OwnsEditVisit(visit) && InpaintMode && ReferenceEquals(_inpaintReviewedSource, snapshot)
+            && snapshot.Selection == _editSelection && snapshot.Path == _editSourcePath;
+
+        private async Task ChooseEditSourceAsync()
         {
+            long visit = _editVisit;
+            if (!OwnsEditVisit(visit) || _operations.IsBusy) return;
+            long request = ++_editPickerRequest;
+            string? picked = await PickFileAsync([".png", ".jpg", ".jpeg", ".webp"]);
+            if (string.IsNullOrWhiteSpace(picked) || _editPickerRequest != request || !OwnsEditVisit(visit) || _operations.IsBusy)
+                return;
+            await SelectEditSourceAsync(picked);
+        }
+
+        private async Task UseHandedOffEditSourceAsync(string path)
+        {
+            if (_operations.IsBusy || !_createLoaded || Visibility != Visibility.Visible
+                || GamingManager.Current.IsActive || LocalAiController.Current.IsGameActive()) return;
+            SelectMode("Edit");
+            if (OwnsEditVisit(_editVisit)) await SelectEditSourceAsync(path);
+        }
+
+        /// <summary>All source handoffs retire the old mask before an asynchronous read.</summary>
+        private async Task SelectEditSourceAsync(string path)
+        {
+            long visit = _editVisit;
+            long selection = ++_editSelection;
+            ++_editPickerRequest;
+            _editSourcePath = path;
+            _editSourceLabel.Text = Path.GetFileName(path);
+            _inpaintReviewedSource = null;
+            _inpaintDrawing = false;
+            _inpaintLast = null;
             _inpaintMask = null;
+            _inpaintOverlay = null;
             _inpaintCanvas.Visibility = Visibility.Collapsed;
             _inpaintSourceImage.Source = null;
             _inpaintOverlayImage.Source = null;
-            if (string.IsNullOrEmpty(_editSourcePath)) { RefreshInpaintCoverage(); return; }
+            _inpaintResultImage.Source = null;
+            _inpaintResultStrip.Visibility = Visibility.Collapsed;
+            RefreshInpaintCoverage();
+
+            bool Current() => OwnsEditVisit(visit) && _editSelection == selection && _editSourcePath == path;
             try
             {
-                Windows.Storage.StorageFile file = await Windows.Storage.StorageFile.GetFileFromPathAsync(_editSourcePath);
-                using IRandomAccessStream stream = await file.OpenAsync(Windows.Storage.FileAccessMode.Read);
+                byte[] bytes = await VideoStartImageUpload.ReadPickedFileAsync(path, CancellationToken.None);
+                if (!Current()) return;
+                var reviewed = InpaintSourceSnapshot.Capture(path, selection, bytes);
+                if (reviewed is null) throw new InvalidDataException("Unsupported image header.");
+                using var memory = new MemoryStream(bytes, writable: false);
+                using IRandomAccessStream stream = memory.AsRandomAccessStream();
                 var bitmap = new BitmapImage();
                 await bitmap.SetSourceAsync(stream);
+                if (!Current()) return;
                 int width = bitmap.PixelWidth, height = bitmap.PixelHeight;
-                _inpaintMask = InpaintMaskModel.ForSource(width, height);
+                if (width != reviewed.Width || height != reviewed.Height)
+                    throw new InvalidDataException("The decoded mask source does not match its reviewed size.");
+                var mask = InpaintMaskModel.ForSource(width, height);
+                var overlay = new WriteableBitmap(mask.Width, mask.Height);
                 double scale = InpaintDisplayMax / Math.Max(width, height);
                 _inpaintCanvas.Width = Math.Max(64, width * scale);
                 _inpaintCanvas.Height = Math.Max(64, height * scale);
                 _inpaintSourceImage.Source = bitmap;
-                _inpaintOverlay = new WriteableBitmap(_inpaintMask.Width, _inpaintMask.Height);
-                _inpaintOverlayImage.Source = _inpaintOverlay;
+                _inpaintOverlayImage.Source = overlay;
+                _inpaintMask = mask;
+                _inpaintOverlay = overlay;
+                _inpaintReviewedSource = reviewed;
                 _inpaintCanvas.Visibility = Visibility.Visible;
                 RefreshInpaintOverlay();
             }
-            catch (Exception ex)
+            catch (Exception)
             {
-                _inpaintMask = null;
-                _inpaintCoverage.Text = T("This file could not be opened for masking: ", "Impossibile aprire questo file per la mascheratura: ") + ex.Message;
+                if (Current()) _inpaintCoverage.Text = T("This source could not be reviewed for masking. Choose a supported local image up to 25 MiB.",
+                    "Non è stato possibile verificare questa immagine per la mascheratura. Scegli un’immagine locale supportata fino a 25 MiB.");
             }
         }
 
@@ -222,20 +278,23 @@ namespace PaRuX.Views
         }
 
         /// <summary>Shows the finished image in the result strip under the canvas.</summary>
-        private async Task ShowInpaintResultAsync(string path)
+        private async Task ShowInpaintResultAsync(string path, Func<bool> stillCurrent)
         {
+            if (!stillCurrent()) return;
             try
             {
                 Windows.Storage.StorageFile file = await Windows.Storage.StorageFile.GetFileFromPathAsync(path);
                 using IRandomAccessStream stream = await file.OpenAsync(Windows.Storage.FileAccessMode.Read);
                 var bitmap = new BitmapImage();
                 await bitmap.SetSourceAsync(stream);
+                if (!stillCurrent()) return;
                 _inpaintResultImage.Source = bitmap;
                 _inpaintResultCaption.Text = CreateInpaintPresenter.ResultCaption(path);
                 _inpaintResultStrip.Visibility = Visibility.Visible;
             }
             catch (Exception ex)
             {
+                if (!stillCurrent()) return;
                 _inpaintResultCaption.Text = T("The result was saved but could not be previewed: ", "Il risultato è stato salvato ma non è stato possibile mostrarne l'anteprima: ") + ex.Message;
                 _inpaintResultStrip.Visibility = Visibility.Visible;
             }

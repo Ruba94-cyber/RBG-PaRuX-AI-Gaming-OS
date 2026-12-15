@@ -133,6 +133,7 @@ namespace PaRuX.Views
                 ++_videoStartPickerRequest;
                 ++_videoInputVisit;
                 ++_sttVisit;
+                ++_editVisit;
                 ObserveModelInventory();
                 GamingManager.Current.StateChanged -= OnCreateGamingStateChanged;
                 ReleaseInlineAudioPreview();
@@ -163,6 +164,7 @@ namespace PaRuX.Views
                 ++_videoStartPickerRequest;
                 ++_videoInputVisit;
                 ++_sttVisit;
+                ++_editVisit;
                 ReleaseInlineAudioPreview();
             }
             ObserveModelInventory();
@@ -239,12 +241,10 @@ namespace PaRuX.Views
             speech.Children.Add(Section("TEXT TO SPEECH", BuildTtsPanel()));
             speech.Children.Add(Section("SPEECH TO TEXT", BuildSttPanel()));
             var gallery = new MediaGalleryView();
-            gallery.ItemReusedAsEditSource += (_, item) =>
+            gallery.ItemReusedAsEditSource += async (_, item) =>
             {
                 if (item.FilePath is not { Length: > 0 } filePath) return;
-                _editSourcePath = filePath;
-                _editSourceLabel.Text = filePath;
-                SelectMode("Edit");
+                await UseHandedOffEditSourceAsync(filePath);
             };
             // Status, progress and results sit above the tabs so a tall mode panel (LoRA stack, inpaint editor) never scrolls them off screen.
             body.Children.Add(statusBlock);
@@ -563,12 +563,7 @@ namespace PaRuX.Views
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(_editModeDescription, "Create_EditMode_Description_Text");
             panel.Children.Add(_editModeDescription);
             var choose = new Button { Content = T("Choose source image…", "Scegli l'immagine di origine…") };
-            choose.Click += async (_, _) =>
-            {
-                _editSourcePath = await PickFileAsync(new[] { ".png", ".jpg", ".jpeg", ".webp" });
-                _editSourceLabel.Text = _editSourcePath ?? T("No source image selected", "Nessuna immagine di origine selezionata");
-                await LoadInpaintSourceAsync();
-            };
+            choose.Click += async (_, _) => await ChooseEditSourceAsync();
             panel.Children.Add(choose);
             panel.Children.Add(_editSourceLabel);
             BuildInpaintControls(panel);
@@ -805,6 +800,7 @@ namespace PaRuX.Views
         {
             CreateOperationTicket? ticket = null;
             Func<bool>? continuePickedVideo = null;
+            Func<bool>? continueInpaint = null;
             try
             {
                 var request = new MediaJobRequest { Type = type, Seed = -1 };
@@ -889,9 +885,34 @@ namespace PaRuX.Views
                 else if (type is "edit" or "img2img" or "inpaint")
                 {
                     string source = _editSourcePath ?? throw new InvalidOperationException("Choose a source image first.");
-                    if (type == "inpaint") ApplyInpaintRequest(request);
+                    if (type == "inpaint")
+                    {
+                        var snapshot = _inpaintReviewedSource;
+                        if (snapshot is null || !OwnsInpaintSnapshot(snapshot, _editVisit))
+                            throw new InvalidOperationException(T("Load and review the current source image before masking it.",
+                                "Carica e controlla l’immagine di origine corrente prima di mascherarla."));
+                        long visit = _editVisit;
+                        continueInpaint = () => OwnsInpaintSnapshot(snapshot, visit);
+                        ApplyInpaintRequest(request);
+                    }
                     request.Prompt = RequireText(_editPrompt.Text, type == "inpaint" ? "Describe what should appear in the painted area." : "Describe the image edit first.");
-                    byte[] input = await File.ReadAllBytesAsync(source);
+                    if (type == "inpaint")
+                    {
+                        ticket = BeginOperation(T("Verifying the masked source…", "Verifica dell’immagine mascherata…"));
+                        if (ticket is null) return;
+                    }
+                    byte[] input = type == "inpaint"
+                        ? await VideoStartImageUpload.ReadPickedFileAsync(source, ticket!.Token)
+                        : await File.ReadAllBytesAsync(source);
+                    if (type == "inpaint")
+                    {
+                        ticket!.Token.ThrowIfCancellationRequested();
+                        if (continueInpaint?.Invoke() != true) { FinishOperation(ticket); return; }
+                        if (!InpaintSourceSnapshot.Matches(_inpaintReviewedSource!, input))
+                            throw new InvalidOperationException(T("The image changed after masking. Choose it again and paint a new mask.",
+                                "L’immagine è cambiata dopo la mascheratura. Sceglila di nuovo e ridisegna la maschera."));
+                        _status.Text = T("Repainting masked area…", "Ridipintura dell'area mascherata…");
+                    }
                     request.SourceImageBase64 = Convert.ToBase64String(input);
                     if (type == "img2img") request.Strength = Math.Clamp(_editStrength.Value, 0.05, 1);
                 }
@@ -914,15 +935,22 @@ namespace PaRuX.Views
                 var jobClock = System.Diagnostics.Stopwatch.StartNew();
                 var progress = new Progress<MediaJobStatus>(job =>
                 {
+                    if (continueInpaint?.Invoke() == false) return;
                     _progress.Value = Math.Clamp(job.ProgressPercent, 0, 100);
                     _status.Text = LongJobProgressPresenter.Line(job.Stage, job.ProgressPercent, job.EtaSeconds, jobClock.Elapsed, PaRuX.Services.UiText.IsItalian);
                 });
-                var (asset, jobProvenance) = await RunWithCompanionConsentAsync(request, type, progress, ticket.Token, continuePickedVideo);
+                var (asset, jobProvenance) = await RunWithCompanionConsentAsync(request, type, progress, ticket.Token, continueInpaint ?? continuePickedVideo);
+                // Keep the existing collection of finished local jobs, even if the canvas retired.
                 string path = await SaveMediaAssetAsync(asset, type, ticket.Token);
+                if (continueInpaint?.Invoke() == false) { FinishOperation(ticket); return; }
                 _lastOutput.Text = T("Output: ", "Output: ") + path;
                 ShowResult(path);
                 _status.Text = T("Generation completed locally and registered in Artifact Workspace.", "Generazione completata in locale e registrata nell'area di lavoro degli artefatti.");
-                if (type == "inpaint") await ShowInpaintResultAsync(path);
+                if (continueInpaint is not null)
+                {
+                    await ShowInpaintResultAsync(path, continueInpaint);
+                    if (!continueInpaint()) { FinishOperation(ticket); return; }
+                }
                 bool modelRecorded = type != "video" || jobProvenance?.VideoCheckpointsObserved == true;
                 string modelName = modelRecorded && !string.IsNullOrWhiteSpace(jobProvenance?.ModelFileName) ? jobProvenance!.ModelFileName!
                     : T("Not recorded", "Non registrato");
@@ -953,11 +981,11 @@ namespace PaRuX.Views
             }
             catch (OperationCanceledException)
             {
-                FinishOperation(ticket, continuePickedVideo?.Invoke() == false ? null
+                FinishOperation(ticket, (continueInpaint ?? continuePickedVideo)?.Invoke() == false ? null
                     : T("Generation cancelled.", "Generazione annullata."));
             }
-            catch (MediaDependencyJobException ex) { FinishOperation(ticket, WorkspaceErrorExplainer.StatusLine(T("Generation failed: ", "Generazione non riuscita: "), ex.Message, PaRuX.Services.UiText.IsItalian)); }
-            catch (Exception ex) { FinishOperation(ticket, WorkspaceErrorExplainer.StatusLine(T("Generation failed: ", "Generazione non riuscita: "), ex.Message, PaRuX.Services.UiText.IsItalian)); }
+            catch (MediaDependencyJobException ex) { FinishOperation(ticket, continueInpaint?.Invoke() == false ? null : WorkspaceErrorExplainer.StatusLine(T("Generation failed: ", "Generazione non riuscita: "), ex.Message, PaRuX.Services.UiText.IsItalian)); }
+            catch (Exception ex) { FinishOperation(ticket, continueInpaint?.Invoke() == false ? null : WorkspaceErrorExplainer.StatusLine(T("Generation failed: ", "Generazione non riuscita: "), ex.Message, PaRuX.Services.UiText.IsItalian)); }
         }
 
         private async Task<(MediaAsset Asset, MediaJobProvenance? Provenance)> RunWithCompanionConsentAsync(

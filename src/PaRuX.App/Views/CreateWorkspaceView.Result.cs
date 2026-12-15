@@ -95,12 +95,10 @@ namespace PaRuX.Views
             panel.Children.Add(_resultVideoPreviewButton);
             _resultActions.Children.Add(ResultButton("Open", "Create_Result_Open_Button", (_, _) => LaunchResult(false)));
             _resultActions.Children.Add(ResultButton("Show in folder", "Create_Result_Folder_Button", (_, _) => LaunchResult(true)));
-            _imageOnlyResultButtons.Add(ResultButton("Edit this image", "Create_Result_Edit_Button", (_, _) =>
+            _imageOnlyResultButtons.Add(ResultButton("Edit this image", "Create_Result_Edit_Button", async (_, _) =>
             {
-                if (_resultPath == null || !IsImageFile(_resultPath)) return;
-                _editSourcePath = _resultPath;
-                _editSourceLabel.Text = _resultPath;
-                _status.Text = T("Result set as the source image in IMAGE EDIT below.", "Risultato impostato come immagine di origine in MODIFICA IMMAGINE qui sotto.");
+                if (_resultPath is not { } path || !IsImageFile(path)) return;
+                await UseHandedOffEditSourceAsync(path);
             }));
             _imageOnlyResultButtons.Add(ResultButton("Remove background", "Create_Result_RemoveBackground_Button", async (_, _) =>
             {
@@ -353,6 +351,7 @@ namespace PaRuX.Views
             // A start-image preflight must not resume on returning from Gaming.
             ++_videoInputVisit;
             ++_sttVisit;
+            ++_editVisit;
             bool hadAudio = _resultAudio.Visibility == Visibility.Visible;
             ReleaseInlineAudioPreview();
             ReleaseInlineVideoPreview();
