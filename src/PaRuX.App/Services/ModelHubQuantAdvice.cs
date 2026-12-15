@@ -24,8 +24,13 @@ namespace PaRuX.Services
 
         public sealed record Advice(int? PreferredIndex, string Text, QuantDecision Decision);
 
-        public static QuantBudget BudgetFor(RuntimeManagerHardwareStatus? hardware)
+        public static QuantBudget BudgetFor(RuntimeManagerHardwareStatus? hardware) =>
+            BudgetFor(hardware, DateTime.UtcNow, out _);
+
+        private static QuantBudget BudgetFor(RuntimeManagerHardwareStatus? hardware, DateTime nowUtc,
+            out RuntimeDedicatedVramHeadroom? selectedHeadroom)
         {
+            selectedHeadroom = null;
             if (hardware == null) return new QuantBudget(0, 0, DefaultReserveBytes);
 
             RuntimeAcceleratorProfile? profile = hardware.AcceleratorProfile;
@@ -39,9 +44,21 @@ namespace PaRuX.Services
                 if (profile.AcceleratorEligible && !profile.SharedMemoryPrimary)
                 {
                     long capacity = Math.Max(0, profile.DedicatedVideoMemoryBytes);
-                    long measuredFree = hardware.VramFreeMib is >= 0
-                        ? Math.Min(capacity, (long)hardware.VramFreeMib.Value * MiB)
-                        : (long)(capacity * AssumedFreeVramFraction);
+                    bool requiresBoundSample = profile.Vendor is "amd" or "intel";
+                    if (requiresBoundSample && hardware is
+                        { GpuInventoryAvailable: true, GpuInventorySource: "dxgi", GpuInventoryError: null }
+                        && profile is { InventorySource: "dxgi", Backend: "text-vulkan", DedicatedHeadroom: { } sample }
+                        && capacity > 0 && sample.RemainingBudgetBytes >= 0 && sample.RemainingBudgetBytes <= capacity
+                        && sample.StatusCheckedUtc.Kind == DateTimeKind.Utc && nowUtc.Kind == DateTimeKind.Utc
+                        && sample.StatusCheckedUtc <= nowUtc && nowUtc - sample.StatusCheckedUtc <= TimeSpan.FromSeconds(30))
+                        selectedHeadroom = sample;
+
+                    // A legacy top-level sample may describe a different adapter than the
+                    // re-resolved AMD/Intel Vulkan selection. Only use its bound profile sample.
+                    long measuredFree = selectedHeadroom?.RemainingBudgetBytes
+                        ?? (!requiresBoundSample && hardware.VramFreeMib is >= 0
+                            ? Math.Min(capacity, (long)hardware.VramFreeMib.Value * MiB)
+                            : (long)(capacity * AssumedFreeVramFraction));
                     gpuFree = Math.Clamp(measuredFree, 0, capacity);
                 }
                 // UMA: dedicated GPU budget must be zero because the shared
@@ -136,9 +153,9 @@ namespace PaRuX.Services
                 return new Advice(null, italian ? none.ReasonIt : none.ReasonEn, none);
             }
 
-            QuantBudget budget = BudgetFor(hardware);
+            QuantBudget budget = BudgetFor(hardware, DateTime.UtcNow, out RuntimeDedicatedVramHeadroom? headroom);
             if (pinnedId == null && budget.GpuFreeBytes <= 0 && budget.RamFreeBytes <= 0
-                && ObservedAvailableRam(hardware) is null)
+                && headroom is null && ObservedAvailableRam(hardware) is null)
             {
                 // Distinguish "hardware unknown" from "this model is too large".
                 // A missing Core probe must never look like a measured failure.
@@ -180,6 +197,21 @@ namespace PaRuX.Services
                 reason += italian
                     ? " La stima include tutti i file del set GGUF. L’effettivo uso della memoria non è stato misurato."
                     : " The estimate includes every file in the GGUF set. Actual memory use has not been measured.";
+            }
+            if (headroom is { } sample)
+            {
+                string checkedAt = sample.StatusCheckedUtc.ToString("yyyy-MM-dd HH:mm:ss 'UTC'",
+                    System.Globalization.CultureInfo.InvariantCulture);
+                reason += italian
+                    ? $" Stima basata sul margine di VRAM dedicata dell’adattatore selezionato al controllo delle {checkedAt}; non è una prova di avvio."
+                    : $" Estimate uses the selected adapter's dedicated VRAM headroom at the {checkedAt} check; it does not prove a successful launch.";
+            }
+            else if (hardware.AcceleratorProfile is { AcceleratorEligible: true, SharedMemoryPrimary: false,
+                Vendor: "amd" or "intel", DedicatedVideoMemoryBytes: > 0 })
+            {
+                reason += italian
+                    ? " Margine VRAM attuale non confermato; la stima usa la capacità dell’adattatore, non una misura."
+                    : " Current VRAM headroom is unconfirmed; this uses a capacity estimate, not a measurement.";
             }
             string prefix = decision.Status == QuantDecisionStatus.Selected
                 ? (italian ? "Consigliato per questo PC: " : "Recommended for this PC: ")

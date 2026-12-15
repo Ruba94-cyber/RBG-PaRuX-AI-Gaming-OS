@@ -1,3 +1,8 @@
+## 2026-12-15 - Size the GGUF review against the selected AMD or Intel adapter
+
+- GGUF variant review uses the exact byte headroom, including zero, of the fresh selected AMD/Intel Vulkan adapter. When that observation cannot be attributed, the review labels its capacity fallback instead of passing off a legacy scalar as measured headroom. It makes no new request or change to downloads, manual selection or AUTO authority.
+- Linux: 68/68 directly compiled xUnit advice and split-set cases versus 55/68 on the parent. Native Model Hub, live Core with AMD or Intel hardware, and inference remain NOT RUN.
+
 ## 2026-12-15 - Prepare a version-3 gaming capture manifest without retyping digests
 
 - The opt-in preparation mode takes a version-3 draft and independently expected candidate identifiers. It fills only absent CSV digests from original receipt-matched bytes, preserves explicit conditions and uncaptured attempts, and emits a separate manifest without modifying inputs or emitting an FPS result. A mismatched supplied digest cannot be replaced. The separate physical evaluation and exclusive 2% gate are unchanged.

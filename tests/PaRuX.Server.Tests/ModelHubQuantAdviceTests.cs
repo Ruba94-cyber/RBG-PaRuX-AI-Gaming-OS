@@ -122,6 +122,84 @@ public sealed class ModelHubQuantAdviceTests
         Assert.Equal(100L * 1024 * 1024, ModelHubQuantAdvice.BudgetFor(hw).GpuFreeBytes);
     }
 
+    [Theory]
+    [InlineData("amd", 0L)]
+    [InlineData("intel", 1234567L)]
+    [InlineData("intel", 8 * Gib)]
+    public void Gguf_review_sizes_against_exact_selected_vulkan_headroom(string vendor, long headroom)
+    {
+        var hw = VulkanHw(vendor, headroom, System.DateTime.UtcNow);
+        hw.RamAvailableBytes = 0;
+        var options = Options();
+
+        Assert.Equal(headroom, ModelHubQuantAdvice.BudgetFor(hw).GpuFreeBytes);
+        var en = ModelHubQuantAdvice.Build(options, hw, QuantTask.Technical, italian: false);
+        var it = ModelHubQuantAdvice.Build(options, hw, QuantTask.Technical, italian: true);
+        Assert.Contains("selected adapter's dedicated VRAM headroom", en.Text);
+        Assert.Contains("margine di VRAM dedicata dell’adattatore selezionato", it.Text);
+        Assert.DoesNotContain("capacity estimate", en.Text);
+        if (headroom == 0)
+        {
+            Assert.Null(en.PreferredIndex);
+            Assert.Equal(QuantDecisionStatus.NothingFitsAtFloor, en.Decision.Status);
+            var manual = ModelHubQuantAdvice.Build(options, hw, QuantTask.Technical, italian: false,
+                pinnedSetName: "m-Q5_K_M");
+            Assert.Equal(QuantDecisionStatus.UserChoice, manual.Decision.Status);
+            Assert.True(manual.Decision.ExceedsBudget);
+        }
+    }
+
+    [Theory]
+    [InlineData("old")]
+    [InlineData("future")]
+    [InlineData("local")]
+    [InlineData("too-large")]
+    [InlineData("negative")]
+    [InlineData("inventory")]
+    [InlineData("profile")]
+    [InlineData("backend")]
+    [InlineData("error")]
+    [InlineData("missing")]
+    public void Gguf_review_does_not_borrow_legacy_free_vram_when_vulkan_evidence_is_unbound(string variant)
+    {
+        var now = System.DateTime.UtcNow;
+        var hw = VulkanHw("amd", variant switch { "too-large" => 9 * Gib, "negative" => -1, _ => 0 },
+            variant switch
+            {
+                "old" => now.AddMinutes(-2),
+                "future" => now.AddMinutes(2),
+                "local" => System.DateTime.SpecifyKind(now, System.DateTimeKind.Local),
+                _ => now
+            });
+        if (variant == "inventory") hw.GpuInventorySource = "legacy";
+        if (variant == "profile") hw.AcceleratorProfile!.InventorySource = "legacy";
+        if (variant == "backend") hw.AcceleratorProfile!.Backend = "text-cpu";
+        if (variant == "error") hw.GpuInventoryError = "unavailable";
+        if (variant == "missing") hw.AcceleratorProfile!.DedicatedHeadroom = null;
+
+        var advice = ModelHubQuantAdvice.Build(Options(), hw, QuantTask.Technical, italian: false);
+
+        Assert.Equal((long)(8 * Gib * ModelHubQuantAdvice.AssumedFreeVramFraction),
+            ModelHubQuantAdvice.BudgetFor(hw).GpuFreeBytes);
+        Assert.Contains("Current VRAM headroom is unconfirmed", advice.Text);
+        Assert.DoesNotContain("dedicated VRAM headroom at the", advice.Text);
+    }
+
+    private static RuntimeManagerHardwareStatus VulkanHw(string vendor, long headroom, System.DateTime when)
+    {
+        // The unbound scalar can be from a different adapter or status observation.
+        RuntimeManagerHardwareStatus hw = Hw(16 * 1024, 12 * 1024, 32);
+        hw.GpuInventoryAvailable = true;
+        hw.GpuInventorySource = "dxgi";
+        hw.AcceleratorProfile = new RuntimeAcceleratorProfile
+        {
+            GpuPresent = true, AcceleratorEligible = true, Backend = "text-vulkan", Vendor = vendor,
+            InventorySource = "dxgi", DedicatedVideoMemoryBytes = 8 * Gib,
+            DedicatedHeadroom = new RuntimeDedicatedVramHeadroom(headroom, when)
+        };
+        return hw;
+    }
+
     [Fact]
     public void Missing_hardware_memory_does_not_claim_a_model_will_not_fit()
     {
