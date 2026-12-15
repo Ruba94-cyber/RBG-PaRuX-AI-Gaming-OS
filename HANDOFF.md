@@ -1,3 +1,8 @@
+## 2026-12-15 - Keep confirmed model promotion on the reviewed Core
+
+- This commit keeps pair comparison, eligibility, explicit reviewed promotion and strict status reconciliation on the same attested Core and mounted file. Checks repeat after consent and before presenting a current result. The request never starts or replays on a replacement; an uncertain result stays unconfirmed. Server CAS, AUTO, rollback and withdrawal are unchanged.
+- Linux: 3/3 linked source contracts versus 0/3 on the parent and 8/8 extracted exact client transport tests with inert handlers and no sockets. Independent final review found no scoped blocker. Native WinUI, peer attestation and actual promotion remain NOT RUN.
+
 ## 2026-12-15 - Report diagnostic early-to-late drift within a gaming capture
 
 - This commit compares selected-chain whole intervals at both ends of a capture using equal elapsed-time thirds. It requires sufficient duration coverage and sample count and never splits long intervals into synthetic frames. It does not change the strict paired FPS gate or diagnose temperature, cause or hardware.
