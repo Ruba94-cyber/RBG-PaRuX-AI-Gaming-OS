@@ -153,5 +153,12 @@ try {
     Remove-Item -LiteralPath $placeholderFile
     ('x' * 65537) | Set-Content -LiteralPath $file -Encoding UTF8
     Check-Rejected { Read-Fixture } 'oversized summary'
+    $inventoryText = '{"scope":"prerequisite inventory only","nativeTests":"NOT RUN","fixture":"è"}'
+    $inventoryEvidence = New-PaRuXCorporatePrerequisiteEvidence $inventoryText
+    $inventoryPath = Join-Path $base 'prerequisites.json'
+    [IO.File]::WriteAllBytes($inventoryPath, $inventoryEvidence.bytes)
+    Check (([IO.File]::ReadAllText($inventoryPath) -ceq $inventoryText)) 'prerequisite receipt retains exact UTF-8 contents'
+    Check (((Get-FileHash -LiteralPath $inventoryPath).Hash.ToLowerInvariant() -ceq $inventoryEvidence.sha256)) 'prerequisite receipt binds written bytes'
+    Check-Rejected { New-PaRuXCorporatePrerequisiteEvidence ('x' * 65537) } 'oversized prerequisite inventory rejected'
     Write-Host "PASS: $count Corporate package planner/receipt assertions."
 } finally { Remove-Item -LiteralPath $base -Recurse -Force }

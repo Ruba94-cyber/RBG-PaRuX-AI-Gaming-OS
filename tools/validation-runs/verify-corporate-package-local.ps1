@@ -116,6 +116,17 @@ function Assert-PaRuXCorporateRawSummary([byte[]]$Utf8, [string[]]$SummaryKeys,
     } finally { $reader.Dispose() }
 }
 
+function New-PaRuXCorporatePrerequisiteEvidence([string]$Json) {
+    $bytes = [Text.UTF8Encoding]::new($false, $true).GetBytes($Json)
+    if ($bytes.Length -eq 0 -or $bytes.Length -gt 65536) {
+        throw 'The prerequisite inventory is outside the 64 KiB diagnostic bound.'
+    }
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        return @{ bytes = $bytes; sha256 = [BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-', '').ToLowerInvariant() }
+    } finally { $sha.Dispose() }
+}
+
 function Read-PaRuXCorporateLaneReceipt([string]$Directory, [string]$Sha, [string]$Commit,
     [DateTime]$StartedUtc, [DateTime]$FinishedUtc, [bool]$Windows) {
     $folder = Get-PaRuXPlainCorporatePath $Directory $true $Windows
@@ -216,7 +227,7 @@ $inventory = Get-PaRuXPlainCorporatePath (Join-Path $PSScriptRoot 'get-acceptanc
 $receipt = [ordered]@{
     schemaVersion = 1; scope = 'strict Windows Corporate synthetic package only'; status = 'BLOCKED'
     hostAttestation = 'OPERATOR ATTESTED DISPOSABLE HOST; CLEANLINESS NOT INDEPENDENTLY VERIFIED'
-    prereqFile = $null
+    prereqFile = $null; prereqSha256 = $null
     expectedZipSha256 = $ExpectedZipSha256; expectedSourceCommit = $ExpectedSourceCommit
     byteIdentity = 'NOT RUN'; corporate = $null
     otherLanes = @{ msi = 'NOT RUN'; windowsDevelopment = 'NOT RUN'; physicalGaming = 'NOT RUN'; android = 'NOT RUN'; signing = 'NOT RUN' }
@@ -229,8 +240,10 @@ try {
     if ($prereqs.scope -cne 'prerequisite inventory only' -or $prereqs.nativeTests -cne 'NOT RUN') {
         throw 'The Windows prerequisite inventory did not produce its expected diagnostic record.'
     }
-    $inventoryJson | Set-Content -LiteralPath (Join-Path $run.FullName 'prerequisites.json') -Encoding UTF8
+    $prereqEvidence = New-PaRuXCorporatePrerequisiteEvidence $inventoryJson
+    [IO.File]::WriteAllBytes((Join-Path $run.FullName 'prerequisites.json'), $prereqEvidence.bytes)
     $receipt.prereqFile = 'prerequisites.json'
+    $receipt.prereqSha256 = $prereqEvidence.sha256
     # Hold a read-only sharing lease across the independent check and the harness run.
     # The existing harness repeats hash/manifest verification on its own held stream.
     $lease = [IO.File]::Open($zip.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)

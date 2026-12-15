@@ -23,6 +23,7 @@ CORPORATE_WRAPPER_SCOPE = "strict Windows Corporate synthetic package only"
 # The native wrapper accepts at most this many exact summary bytes before
 # issuing a receipt (verify-corporate-package-local.ps1, Read-PaRuXCorporateLaneReceipt).
 CORPORATE_WRAPPER_MAX_SUMMARY_BYTES = 64 * 1024
+CORPORATE_PREREQUISITE_MAX_BYTES = 64 * 1024
 # Its raw JSON-to-XML reader quota counts the document root and each
 # nested JSON value, including scalars, as one element level.
 CORPORATE_WRAPPER_MAX_SUMMARY_LEVELS = 32
@@ -35,7 +36,7 @@ CORPORATE_STAGES = (
 CORPORATE_SUMMARY_FIELDS = ("schemaVersion", "runId", "scope", "status", "acceptanceFailureCount", "package", "stages")
 CORPORATE_PACKAGE_FIELDS = ("bindingStatus", "exactArtifactVerified", "sha256", "manifestSourceCommit", "memberHashesVerified")
 CORPORATE_WRAPPER_FIELDS = (
-    "schemaVersion", "scope", "status", "byteIdentity", "failure", "prereqFile",
+    "schemaVersion", "scope", "status", "byteIdentity", "failure", "prereqFile", "prereqSha256",
     "expectedZipSha256", "expectedSourceCommit", "corporate",
 )
 CORPORATE_WRAPPER_SUMMARY_FIELDS = ("runId", "summaryFile", "summarySha256", "stages")
@@ -182,11 +183,30 @@ def corporate_wrapper_matches(wrapper, report, summary_digest, candidate_zip, re
             and all(stages.get(key) == "PASS" for key in CORPORATE_STAGES))
 
 
+def corporate_prerequisites_match(wrapper, report, digest, size):
+    """Check receipt bytes and the expected diagnostic declaration, not the host."""
+    keys = ("schemaVersion", "scope", "platform", "nativeTests", "windows")
+    windows = report.get("windows")
+    return (size <= CORPORATE_PREREQUISITE_MAX_BYTES
+            and wrapper.get("prereqSha256") == digest
+            and not has_evidence_case_alias(report, keys)
+            and type(report.get("schemaVersion")) is int and report["schemaVersion"] == 2
+            and report.get("scope") == "prerequisite inventory only"
+            and report.get("platform") == "Win32NT"
+            and report.get("nativeTests") == "NOT RUN"
+            and isinstance(windows, dict)
+            and not has_evidence_case_alias(windows, ("architecture", "nativeAmd64Runner"))
+            and windows.get("architecture") == "AMD64"
+            and windows.get("nativeAmd64Runner") == "OBSERVED NATIVE AMD64")
+
+
 def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previous=None, cutoff=None,
             corporate_wrapper_name=None, msi_cutoff=None, *, rehash_candidate_artifacts=False, msi_baseline=None,
-            repair_name=None, repair_lane=None, candidate_product_version=None):
+            repair_name=None, repair_lane=None, candidate_product_version=None, corporate_prerequisites_name=None):
     if (repair_name is None) != (repair_lane is None) or repair_lane not in (None, "clean", "upgrade"):
         raise ValueError("specify both the MSI repair observation and the clean or upgrade lifecycle lane")
+    if corporate_prerequisites_name is not None and (corporate_name is None or corporate_wrapper_name is None):
+        raise ValueError("Corporate prerequisite inventory requires its summary and wrapper receipt")
     MSI["require_product_version"](candidate_product_version)
     previous = MSI["resolve_previous_identity"](previous, msi_baseline)
     inventory, witness = INVENTORY["_inventory_with_observations"](plan)
@@ -209,6 +229,7 @@ def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previ
     # two ordinary read observations below.
     for name, lane_key in ((clean_name, "msiClean"), (upgrade_name, "msiUpgrade"),
                            (corporate_name, corporate_lane), (corporate_wrapper_name, corporate_lane),
+                           (corporate_prerequisites_name, corporate_lane),
                            (repair_name, repair_key)):
         if not isinstance(name, str) or not name.isascii():
             continue
@@ -217,9 +238,9 @@ def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previ
             reused_claims.update(declared_claims | {lane_key})
         declared_claims.add(lane_key)
 
-    def read_report(name, lane_key, *, is_wrapper=False):
+    def read_report(name, lane_key, *, is_wrapper=False, is_prerequisite=False, limit=INVENTORY["MAX_JSON"]):
         selected = INVENTORY["relative_file"](root, name, ".json")
-        size, digest, stamp, raw = INVENTORY["measure"](selected, INVENTORY["MAX_JSON"], collect=True)
+        size, digest, stamp, raw = INVENTORY["measure"](selected, limit, collect=True)
         path_key, identity = name.casefold(), stamp[:2]
         path_claims = claims_by_path.setdefault(path_key, set())
         identity_claims = claims_by_id.setdefault(identity, set())
@@ -233,7 +254,7 @@ def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previ
         result = INVENTORY["decode_json"](raw)
         if not isinstance(result, dict):
             raise ValueError("report is not a JSON object")
-        observations.append((name, stamp, digest, lane_key, is_wrapper))
+        observations.append((name, stamp, digest, lane_key, is_wrapper, is_prerequisite))
         return result, digest, size
 
     def evaluate(name, lane_key, binding, check, blocker):
@@ -264,10 +285,10 @@ def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previ
         else check_msi(report, True, digest, size)),
         "candidate MSI bytes and producer receipt did not match")
     wrapper_receipt = "NOT SUPPLIED" if corporate_wrapper_name is None else "NOT MATCHED"
-    wrapper_sha256 = None
+    wrapper_sha256 = prerequisite_sha256 = None
 
     def check_corporate(report, digest, size):
-        nonlocal wrapper_receipt, wrapper_sha256
+        nonlocal wrapper_receipt, wrapper_sha256, prerequisite_sha256
         revision = inventory["sourceCommit"]
         result = validate_corporate(report, corporate_zip, revision, cutoff)
         if result["status"] != "PASS":
@@ -290,6 +311,18 @@ def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previ
             if not corporate_wrapper_matches(wrapper, report, digest, corporate_zip, revision):
                 return lane("FAIL", ["Corporate wrapper does not match the candidate and exact summary"],
                             result["timestampEvidence"])
+            if corporate_prerequisites_name is not None:
+                try:
+                    prereqs, prereq_digest, prereq_size = read_report(
+                        corporate_prerequisites_name, corporate_lane, is_wrapper=True, is_prerequisite=True,
+                        limit=CORPORATE_PREREQUISITE_MAX_BYTES)
+                except (OSError, ValueError, RuntimeError):
+                    return lane("FAIL", ["Corporate prerequisite inventory is missing, unreadable, reused, or malformed"],
+                                result["timestampEvidence"])
+                if not corporate_prerequisites_match(wrapper, prereqs, prereq_digest, prereq_size):
+                    return lane("FAIL", ["Corporate prerequisite inventory does not match the receipt and Windows diagnostic declaration"],
+                                result["timestampEvidence"])
+                prerequisite_sha256 = prereq_digest
             wrapper_receipt = "MATCHED SUPPLIED RECEIPT"
             wrapper_sha256 = measured_wrapper_digest
         return result
@@ -367,11 +400,11 @@ def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previ
         except (OSError, ValueError, RuntimeError):
             return False
 
-    def report_changed(lane_key, is_wrapper):
+    def report_changed(lane_key, is_wrapper, is_prerequisite):
         nonlocal wrapper_receipt, wrapper_sha256
         current_lane = lanes[lane_key]
         current_lane["status"] = "FAIL"
-        reason = ("wrapper" if is_wrapper else "report") + " changed before collection completed"
+        reason = ("prerequisite inventory" if is_prerequisite else "wrapper" if is_wrapper else "report") + " changed before collection completed"
         if reason not in current_lane["reasons"]:
             current_lane["reasons"].append(reason)
         if not is_wrapper:
@@ -384,11 +417,11 @@ def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previ
     # Recheck bounded report bytes, not just timestamps that may stay unchanged.
     # These are new observations, not an atomic report snapshot.
     stable_reports = []
-    for name, stamp, digest, lane_key, is_wrapper in observations:
+    for name, stamp, digest, lane_key, is_wrapper, is_prerequisite in observations:
         if observe_report(name, stamp, digest):
-            stable_reports.append((name, stamp, lane_key, is_wrapper))
+            stable_reports.append((name, stamp, lane_key, is_wrapper, is_prerequisite))
         else:
-            report_changed(lane_key, is_wrapper)
+            report_changed(lane_key, is_wrapper, is_prerequisite)
 
     # Keep the initial inventory observation through the last report read. A
     # receipt or artifact drift invalidates only lanes that relied on it, while
@@ -409,9 +442,9 @@ def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previ
     # The inventory's final reads can outlive an earlier report path. A last
     # metadata sweep detects replacement or observed edits during those reads,
     # without repeatedly hashing all reports or pretending to hold a snapshot.
-    for name, stamp, lane_key, is_wrapper in stable_reports:
+    for name, stamp, lane_key, is_wrapper, is_prerequisite in stable_reports:
         if not observe_report(name, stamp):
-            report_changed(lane_key, is_wrapper)
+            report_changed(lane_key, is_wrapper, is_prerequisite)
 
     # The repair observation is a sidecar of its exact lifecycle run, not a
     # replacement for a valid lifecycle summary or an independent native run.
@@ -423,6 +456,8 @@ def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previ
             repair["timestampEvidence"] = "NOT AVAILABLE"
         if repair["status"] != "PASS":
             repair.pop("lifecycleReportSha256", None)
+    if corporate["status"] != "PASS":
+        prerequisite_sha256 = None
     statuses = {result["status"] for result in lanes.values()}
     return {
         "schemaVersion": 1,
@@ -432,6 +467,9 @@ def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previ
             else "NOT RUN" if rehash_candidate_artifacts else "METADATA ONLY",
         "corporateWrapperReceipt": wrapper_receipt,
         "corporateWrapperSha256": wrapper_sha256,
+        "corporatePrerequisiteInventoryReceipt": "NOT SUPPLIED" if corporate_prerequisites_name is None
+            else "MATCHED SUPPLIED BYTES" if prerequisite_sha256 is not None else "NOT MATCHED",
+        "corporatePrerequisiteInventorySha256": prerequisite_sha256,
         "collectionStatus": "REPORTS MATCHED" if statuses == {"PASS"} else
             "INCONSISTENT" if "FAIL" in statuses else "BLOCKED",
         "lanes": lanes,
@@ -456,6 +494,7 @@ def main():
     parser.add_argument("--msi-repair-report", help="optional repair sidecar relative to the candidate plan")
     parser.add_argument("--msi-repair-lane", choices=("clean", "upgrade"), help="exact lifecycle summary that produced the repair sidecar")
     parser.add_argument("--corporate", help="Corporate synthetic run summary relative to candidate plan")
+    parser.add_argument("--corporate-prerequisites", help="optional exact Windows prerequisite diagnostic JSON relative to the candidate plan")
     parser.add_argument("--corporate-lane-receipt", help="optional Windows wrapper receipt relative to the candidate plan; its summary checksum must match")
     parser.add_argument("--previous-msi-sha256", help="trusted previously accepted MSI manifest digest")
     parser.add_argument("--previous-msi-size-bytes", type=int)
@@ -468,6 +507,8 @@ def main():
     parser.add_argument("--rehash-candidate-artifacts", action="store_true",
                         help="reread exact Windows candidate bytes for supplied lanes (slower, not atomic)")
     args = parser.parse_args()
+    if args.corporate_prerequisites is not None and (args.corporate is None or args.corporate_lane_receipt is None):
+        parser.error("--corporate-prerequisites requires --corporate and --corporate-lane-receipt")
     if (args.msi_repair_report is None) != (args.msi_repair_lane is None):
         parser.error("--msi-repair-report and --msi-repair-lane must be supplied together")
     previous = None
@@ -496,7 +537,8 @@ def main():
                          args.corporate_lane_receipt, msi_cutoff,
                          rehash_candidate_artifacts=args.rehash_candidate_artifacts, msi_baseline=args.msi_baseline,
                          repair_name=args.msi_repair_report, repair_lane=args.msi_repair_lane,
-                         candidate_product_version=args.candidate_msi_product_version)
+                         candidate_product_version=args.candidate_msi_product_version,
+                         corporate_prerequisites_name=args.corporate_prerequisites)
     except (OSError, ValueError, RuntimeError):
         print(json.dumps({"schemaVersion": 1, "collectionStatus": "BLOCKED",
                           "reason": "candidate plan is missing, unreadable, or invalid"}))

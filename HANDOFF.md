@@ -1,3 +1,8 @@
+## 2026-12-15 - Bind optional Corporate prerequisite observations to their exact receipt bytes
+
+- This commit binds the optional prerequisite report to the exact associated byte digest and validates its expected observation shape. Legacy diagnostic reports remain compatible when the optional evidence is not required. Host authenticity and native execution are not inferred.
+- Linux: 64/64 synthetic Python collector checks and the linked PowerShell package-local fixture suite pass. Real Windows, Corporate startup and signing remain NOT RUN.
+
 ## 2026-12-15 - Use one exact saved Gallery image as a Video start image
 
 - This commit lets an owner use a supported saved Gallery image directly as the Video starting image. It keeps the existing prompt and settings, keeps generation explicit and refuses a replaced image before the bounded read/dispatch path.

@@ -67,6 +67,8 @@ class WindowsPackageEvidenceTests(unittest.TestCase):
         if baseline:
             arguments.extend(["--previous-msi-sha256", self.previous["sha256"],
                               "--previous-msi-size-bytes", str(self.previous["sizeBytes"])])
+        if "prerequisites" in changes:
+            arguments.extend(["--corporate-prerequisites", changes["prerequisites"]])
         if "wrapper" in changes:
             arguments.extend(["--corporate-lane-receipt", changes["wrapper"]])
         if "cutoff" in changes:
@@ -364,6 +366,41 @@ class WindowsPackageEvidenceTests(unittest.TestCase):
             self.assertNotIn(name, json.dumps(result))
         self.assertEqual(hashlib.sha256((self.root / "wrapper.json").read_bytes()).hexdigest(),
                          result["corporateWrapperSha256"])
+
+    def test_optional_prerequisites_require_exact_bytes_and_diagnostic_scope(self):
+        base = {"schemaVersion": 2, "scope": "prerequisite inventory only", "platform": "Win32NT",
+                "nativeTests": "NOT RUN", "windows": {"architecture": "AMD64",
+                    "nativeAmd64Runner": "OBSERVED NATIVE AMD64"}, "diagnostic": "must-not-echo"}
+        for label, change, bind, expect in (
+            ("match", {}, True, "PASS"),
+            ("later bytes", {}, False, "FAIL"),
+            ("block rather than pass", {"nativeTests": "BLOCKED"}, True, "FAIL"),
+            ("scope alias", {"Scope": "other"}, True, "FAIL"),
+            ("other architecture", {"windows": base["windows"] | {"architecture": "ARM64"}}, True, "FAIL"),
+            ("unattested x64", {"windows": base["windows"] | {"nativeAmd64Runner": "NOT VERIFIED"}}, True, "FAIL"),
+            ("too large", {"padding": "x" * 65536}, True, "FAIL"),
+        ):
+            with self.subTest(label=label):
+                self.emit("prerequisites.json", base | change)
+                digest = hashlib.sha256((self.root / "prerequisites.json").read_bytes()).hexdigest()
+                self.emit("wrapper.json", self.wrapper_receipt() | {"prereqSha256": digest if bind else "e" * 64})
+                code, report = self.run_collector(wrapper="wrapper.json", prerequisites="prerequisites.json")
+                self.assertEqual(0 if expect == "PASS" else 1, code)
+                self.assertEqual(expect, report["lanes"]["corporateSyntheticPackage"]["status"])
+                self.assertEqual("PASS", report["lanes"]["msiClean"]["status"])
+                self.assertEqual("PASS", report["lanes"]["msiUpgrade"]["status"])
+                self.assertEqual(digest if expect == "PASS" else None, report["corporatePrerequisiteInventorySha256"])
+                self.assertEqual("NOT VERIFIED", report["outsideScope"]["cleanOfflineCorporateHost"])
+
+    def test_old_wrapper_cannot_prove_optional_prerequisite_bytes(self):
+        self.emit("wrapper.json", self.wrapper_receipt())
+        self.emit("prerequisites.json", {"schemaVersion": 2})
+        code, report = self.run_collector(wrapper="wrapper.json", prerequisites="prerequisites.json")
+        self.assertEqual(1, code)
+        self.assertEqual("NOT MATCHED", report["corporatePrerequisiteInventoryReceipt"])
+        code, report = self.run_collector(wrapper="wrapper.json")
+        self.assertEqual(0, code)
+        self.assertEqual("NOT SUPPLIED", report["corporatePrerequisiteInventoryReceipt"])
 
     def test_observed_report_and_wrapper_drift_revokes_only_the_affected_lane(self):
         for target in ("clean.json", "wrapper.json"):

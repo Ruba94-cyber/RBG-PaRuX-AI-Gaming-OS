@@ -75,9 +75,14 @@ When collecting a run produced by
 `--corporate-lane-receipt reports/corporate-package-lane.json`. The collector
 then requires the wrapper to identify the same ZIP, source commit, run, stage
 results and SHA-256 of the unmodified summary supplied through `--corporate`.
-It also requires the exact `prerequisites.json` declaration emitted by the
-strict wrapper. This checks the declaration only: the collector does not read
-or verify the inventory contents or attest the machine.
+The wrapper declares `prerequisites.json`. To check the exact bytes of
+the diagnostic inventory as well, pass
+`--corporate-prerequisites reports/prerequisites.json` with both the
+summary and wrapper flags. The updated wrapper binds the bytes by SHA-256;
+the collector also checks the declared native Windows runner and
+`NOT RUN` diagnostic scope. Older wrappers without the digest still work
+without the optional flag. No result attests the host or marks prerequisite
+inventory as a native test pass.
 Copy the summary as bytes instead of reformatting its JSON. A supplied receipt
 that fails verification blocks a pass; omitting the optional flag is recorded
 as `NOT SUPPLIED` and makes no wrapper-consistency claim.
