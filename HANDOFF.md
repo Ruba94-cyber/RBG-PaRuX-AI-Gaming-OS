@@ -1,3 +1,5 @@
+- **Windows BIC-13:** Chat image transform copies verify exact decoded BGRA pixels and alpha before publication, not just dimensions. Fifty-two offline cases passed; transparency conversion, same-size mismatches and late scope retirement were checked. Native WIC, WinUI and actual attachment saving remain NOT RUN.
+
 - **Windows validation:** Unified local preflight now refuses separate supported owner pilot flags before invoking native or child work, without exposing values. Seven inert redaction/preservation cases plus guard order passed. No restore, full suite, network or actual owner pilot ran; native remains NOT RUN.
 
 - **Windows BIC-16:** Existing exact General Chat pair review can request a read-only incumbent and complete-proof digest. Witness unavailability is separate from NoWinner. Twenty-two offline linked proof tests plus six source checks passed; no actual endpoint/runtime or write/promotion. Core consumption of the reviewed witness and native proof remain open.

@@ -179,13 +179,18 @@ public sealed partial class ChatView
             ContentDialogResult choice = await scope.ShowAsync(dialog);
             if (choice != ContentDialogResult.Primary || review.Accepted is not { } accepted || !StillReviewed()) return;
 
-            var result = await Task.Run(() => ChatImageQuarterTurn.CopyBgra(original, width, height, accepted, ct), ct);
+            var result = await Task.Run(() =>
+            {
+                var transformed = ChatImageQuarterTurn.CopyBgra(original, width, height, accepted, ct);
+                ChatImageQuarterTurn.PrepareStraightPngPixels(transformed.Pixels, ct);
+                return transformed;
+            }, ct);
             if (!StillReviewed()) return;
             using var output = new MemoryStream();
             using (var outputStream = output.AsRandomAccessStream())
             {
                 var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, outputStream);
-                encoder.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied,
+                encoder.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Straight,
                     (uint)result.Width, (uint)result.Height, 96, 96, result.Pixels);
                 await encoder.FlushAsync();
                 if (!StillReviewed()) return;
@@ -194,6 +199,13 @@ public sealed partial class ChatView
                 if (savedCopy.DecoderInformation.CodecId != BitmapDecoder.PngDecoderId
                     || savedCopy.OrientedPixelWidth != (uint)result.Width || savedCopy.OrientedPixelHeight != (uint)result.Height)
                     throw new InvalidDataException("The generated image copy did not match its reviewed dimensions.");
+                if (!StillReviewed()) return;
+                var readback = await savedCopy.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Straight,
+                    new BitmapTransform(), ExifOrientationMode.IgnoreExifOrientation, ColorManagementMode.DoNotColorManage);
+                if (!StillReviewed()) return;
+                byte[] savedPixels = readback.DetachPixelData();
+                if (!await Task.Run(() => ChatImageQuarterTurn.MatchesStraightPngReadback(result.Pixels, savedPixels, ct), ct))
+                    throw new InvalidDataException("The generated image copy did not match its reviewed pixels.");
             }
             if (!StillReviewed()) return;
             bool geometryChanged = !accepted.HasIdenticalGeometry;

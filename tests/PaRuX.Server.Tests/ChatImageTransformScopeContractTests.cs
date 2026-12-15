@@ -28,6 +28,18 @@ public sealed class ChatImageTransformScopeContractTests
     }
 
     [Fact]
+    public void Rotation_verifies_straight_png_pixels_before_attachment_publication()
+    {
+        string source = ReadSource("src", "PaRuX.App", "Views", "ChatView.ImageRotation.cs");
+        int convert = source.IndexOf("PrepareStraightPngPixels(transformed.Pixels, ct)", StringComparison.Ordinal);
+        int encode = source.IndexOf("encoder.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Straight,", StringComparison.Ordinal);
+        int decode = source.IndexOf("savedCopy.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Straight,", StringComparison.Ordinal);
+        int verify = source.IndexOf("MatchesStraightPngReadback(result.Pixels, savedPixels, ct)", StringComparison.Ordinal);
+        int publish = source.IndexOf("session.SaveTransformedImageCopyAsync", StringComparison.Ordinal);
+        Assert.True(convert >= 0 && convert < encode && encode < decode && decode < verify && verify < publish);
+    }
+
+    [Fact]
     public void Cancelled_image_save_cannot_publish_or_retain_its_owned_uncommitted_copy()
     {
         string source = ReadSource("src", "PaRuX.App", "Services", "ChatSession.ImageCrop.cs");

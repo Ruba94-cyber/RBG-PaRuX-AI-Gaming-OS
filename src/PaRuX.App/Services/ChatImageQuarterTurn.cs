@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
 
@@ -153,6 +154,42 @@ internal static class ChatImageQuarterTurn
         }
         ct.ThrowIfCancellationRequested();
         return (rotated, destinationWidth, destinationHeight);
+    }
+
+    /// <summary>Canonical straight-alpha representation for lossless PNG readback
+    /// of the reviewed premultiplied transform. Transparent RGB is always zero.</summary>
+    internal static void PrepareStraightPngPixels(Span<byte> pixels, CancellationToken ct)
+    {
+        if (pixels.Length == 0 || pixels.Length % 4 != 0)
+            throw new ArgumentException("Expected complete BGRA pixels.");
+        for (int i = 0; i < pixels.Length; i += 4)
+        {
+            if ((i & 0x3fff) == 0) ct.ThrowIfCancellationRequested();
+            int alpha = pixels[i + 3];
+            for (int channel = i; channel < i + 3; channel++)
+            {
+                int premultiplied = pixels[channel];
+                if (premultiplied > alpha)
+                    throw new InvalidDataException("Expected premultiplied BGRA pixels.");
+                pixels[channel] = alpha == 0 ? (byte)0
+                    : (byte)((premultiplied * 255 + alpha / 2) / alpha);
+            }
+        }
+        ct.ThrowIfCancellationRequested();
+    }
+
+    internal static bool MatchesStraightPngReadback(byte[] expected, byte[] observed, CancellationToken ct)
+    {
+        if (expected.Length == 0 || expected.Length != observed.Length || expected.Length % 4 != 0) return false;
+        for (int offset = 0; offset < expected.Length;)
+        {
+            ct.ThrowIfCancellationRequested();
+            int length = Math.Min(expected.Length - offset, 16 * 1024);
+            if (!expected.AsSpan(offset, length).SequenceEqual(observed.AsSpan(offset, length))) return false;
+            offset += length;
+        }
+        ct.ThrowIfCancellationRequested();
+        return true;
     }
 
     private static byte[] CreateMidtoneTable(int percent, CancellationToken ct)
