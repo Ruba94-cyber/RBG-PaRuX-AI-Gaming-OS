@@ -584,6 +584,25 @@ namespace PaRuX.Views
             text.Children.Add(numberLegend);
             text.Children.Add(clearFilter);
             text.Children.Add(filterStatus);
+            var oneBlock = new CheckBox
+            {
+                Content = new TextBlock { Text = GameUi.T("Review one matching block at a time", "Rivedi un blocco corrispondente alla volta"),
+                    TextWrapping = TextWrapping.Wrap }
+            };
+            var previousBlock = new Button { Content = GameUi.T("Previous block", "Blocco precedente") };
+            var nextBlock = new Button { Content = GameUi.T("Next block", "Blocco successivo") };
+            var blockPosition = new TextBlock { TextWrapping = TextWrapping.Wrap };
+            var blockNavigation = new StackPanel { Spacing = 6, Visibility = Visibility.Collapsed };
+            blockNavigation.Children.Add(blockPosition);
+            blockNavigation.Children.Add(previousBlock);
+            blockNavigation.Children.Add(nextBlock);
+            AutomationProperties.SetAutomationId(oneBlock, "Chat_CodingTask_FindingDiffOneBlock");
+            AutomationProperties.SetAutomationId(previousBlock, "Chat_CodingTask_FindingDiffPreviousBlock");
+            AutomationProperties.SetAutomationId(nextBlock, "Chat_CodingTask_FindingDiffNextBlock");
+            AutomationProperties.SetAutomationId(blockPosition, "Chat_CodingTask_FindingDiffBlockPosition");
+            AutomationProperties.SetLiveSetting(blockPosition, AutomationLiveSetting.Polite);
+            text.Children.Add(oneBlock);
+            text.Children.Add(blockNavigation);
             var diffBlocks = new StackPanel { Spacing = 8 };
             var filterScroll = new ScrollViewer
             {
@@ -631,10 +650,39 @@ namespace PaRuX.Views
                 // The admitted snapshot formats each hunk in the same order.
                 rows.Add((hunk, block, finding.CoversReportedLines(repeated.Hunks[i])));
             }
+            var matchingRows = Enumerable.Range(0, rows.Count).ToList();
+            int? selectedBlock = null;
+            void RenderFindingDiffSelection(int direction)
+            {
+                if (!isCurrent()) return;
+                bool oneAtATime = oneBlock.IsChecked == true;
+                var selection = oneAtATime
+                    ? CodingHunkReviewPlanner.SelectSnapshotBlock(matchingRows, selectedBlock, direction) : null;
+                selectedBlock = selection?.OriginalIndex;
+                blockNavigation.Visibility = oneAtATime ? Visibility.Visible : Visibility.Collapsed;
+                previousBlock.IsEnabled = selection is { MatchPosition: > 1 };
+                nextBlock.IsEnabled = selection is { } current && current.MatchPosition < current.MatchCount;
+                blockPosition.Text = selection is { } chosen
+                    ? GameUi.T($"Match {chosen.MatchPosition} of {chosen.MatchCount} · snapshot block {chosen.OriginalIndex + 1} of {rows.Count}",
+                        $"Corrispondenza {chosen.MatchPosition} di {chosen.MatchCount} · blocco {chosen.OriginalIndex + 1} di {rows.Count} nell’istantanea")
+                    : oneAtATime ? GameUi.T("No matching block in this snapshot.", "Nessun blocco corrispondente nell’istantanea.") : string.Empty;
+                int match = 0;
+                for (int i = 0; i < rows.Count; i++)
+                {
+                    bool matches = match < matchingRows.Count && matchingRows[match] == i;
+                    if (matches) match++;
+                    rows[i].Block.Visibility = matches && (!oneAtATime || selectedBlock == i) ? Visibility.Visible : Visibility.Collapsed;
+                }
+                diffScroll.ChangeView(null, 0, null, true);
+            }
+            oneBlock.Checked += (_, _) => RenderFindingDiffSelection(0);
+            oneBlock.Unchecked += (_, _) => RenderFindingDiffSelection(0);
+            previousBlock.Click += (_, _) => RenderFindingDiffSelection(-1);
+            nextBlock.Click += (_, _) => RenderFindingDiffSelection(1);
             void ApplyFindingDiffFilters()
             {
                 if (!isCurrent()) return;
-                int visibleCount = 0;
+                matchingRows.Clear();
                 bool onlyReportedLines = lineFilter.IsChecked == true;
                 var side = sideFilter.SelectedIndex switch
                 {
@@ -646,22 +694,21 @@ namespace PaRuX.Views
                 string query = filter.Text;
                 for (int i = 0; i < rows.Count; i++)
                 {
-                    var (hunk, block, coversReportedLines) = rows[i];
+                    var (hunk, _, coversReportedLines) = rows[i];
                     bool visible = (!onlyReportedLines || coversReportedLines)
                         && (literal ? CodingHunkReviewPlanner.MatchesLiteralChangedText(repeated.Hunks[i], query, side)
                             : CodingHunkReviewPlanner.MatchesChangedText(hunk, filter.Text, side));
-                    block.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
-                    if (visible) visibleCount++;
+                    if (visible) matchingRows.Add(i);
                 }
-                diffScroll.ChangeView(null, 0, null, true);
+                RenderFindingDiffSelection(0);
                 clearFilter.IsEnabled = onlyReportedLines || literal || query.Length != 0
                     || side != CodingHunkReviewPlanner.ChangedSide.Both;
                 filterStatus.Visibility = clearFilter.IsEnabled ? Visibility.Visible : Visibility.Collapsed;
-                filterStatus.Text = visibleCount == 0
+                filterStatus.Text = matchingRows.Count == 0
                     ? GameUi.T("No blocks in this snapshot match the selected filters. Clear the filters to see all blocks.",
                         "Nessun blocco nell’istantanea corrisponde ai filtri selezionati. Azzera i filtri per vedere tutti i blocchi.")
-                    : GameUi.T($"Showing {visibleCount} of {rows.Count} blocks in the verified snapshot.",
-                        $"Mostrati {visibleCount} blocchi su {rows.Count} nell’istantanea verificata.");
+                    : GameUi.T($"{matchingRows.Count} of {rows.Count} blocks in the verified snapshot match the filters.",
+                        $"{matchingRows.Count} blocchi su {rows.Count} nell’istantanea verificata corrispondono ai filtri.");
             }
             void ToggleContext()
             {

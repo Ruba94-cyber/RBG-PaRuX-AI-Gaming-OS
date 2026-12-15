@@ -327,6 +327,20 @@ namespace PaRuX.Services
 
         public sealed record PickerHunkText(string Header, string Body);
 
+        internal readonly record struct SnapshotBlock(int OriginalIndex, int MatchPosition, int MatchCount);
+
+        // Navigation is confined to the already-filtered snapshot. A retired
+        // selected index restarts at the first current match, never a hidden row.
+        internal static SnapshotBlock? SelectSnapshotBlock(IReadOnlyList<int> matches, int? selected, int direction)
+        {
+            if (matches.Count == 0) return null;
+            int current = -1;
+            for (int i = 0; i < matches.Count; i++)
+                if (matches[i] == selected) { current = i; break; }
+            int next = current < 0 ? 0 : Math.Clamp(current + Math.Sign(direction), 0, matches.Count - 1);
+            return new SnapshotBlock(matches[next], next + 1, matches.Count);
+        }
+
         /// <summary>Count only actual changed lines in the complete admitted, display-only snapshot.</summary>
         internal static (int Added, int Removed) CountSnapshotChanges(IReadOnlyList<PickerHunkText> hunks)
         {

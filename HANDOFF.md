@@ -1,3 +1,8 @@
+## 2026-12-15 - Review one matching published diff block at a time
+
+- Published findings offer optional one-block review inside the existing read-only diff, with keyboard-reachable previous and next controls. The shown position lists both the current filter and the original snapshot ordinal. Filters constrain the navigation, and returning to the default list preserves existing filtering and display settings. No new Git or Core reads, file changes or Apply authority are added.
+- Linux: 137/137 exact-source xUnit checks versus 129/137 on the parent; four source syntax checks passed. Native WinUI, live Git integration and applying a change in a real workspace remain NOT RUN.
+
 ## 2026-12-15 - Review all confirmed workflow steps without resubmitting
 
 - Confirmed recoverable Run Review can read all queued step statuses sequentially. The same original Core, exact submitted attempt and receipt IDs are required throughout. Unavailable or mismatched observation stops the pass and leaves later rows unconfirmed. The deadline covers the batch, a retired review clears output, and no goal, task result or mutation is added.

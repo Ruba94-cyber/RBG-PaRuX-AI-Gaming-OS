@@ -5,6 +5,29 @@ namespace PaRuX.Server.Tests;
 
 public sealed class CodingHunkReviewPlannerTests
 {
+    [Theory]
+    [InlineData(null, 0, 0, 1)]
+    [InlineData(0, -1, 0, 1)]
+    [InlineData(0, 1, 3, 2)]
+    [InlineData(3, 0, 3, 2)]
+    [InlineData(3, int.MaxValue, 8, 3)]
+    [InlineData(8, 1, 8, 3)]
+    [InlineData(7, -1, 0, 1)]
+    public void One_block_navigation_only_visits_original_indexes_in_active_filter_order(
+        int? current, int direction, int expectedIndex, int expectedPosition)
+    {
+        var navigate = typeof(CodingHunkReviewPlanner).GetMethod("SelectSnapshotBlock",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+        Assert.NotNull(navigate);
+        object? selection = navigate.Invoke(null, new object?[] { new[] { 0, 3, 8 }, current, direction });
+        Assert.NotNull(selection);
+        Type type = selection.GetType();
+        Assert.Equal(expectedIndex, type.GetProperty("OriginalIndex")!.GetValue(selection));
+        Assert.Equal(expectedPosition, type.GetProperty("MatchPosition")!.GetValue(selection));
+        Assert.Equal(3, type.GetProperty("MatchCount")!.GetValue(selection));
+        Assert.Null(navigate.Invoke(null, new object?[] { Array.Empty<int>(), current, direction }));
+    }
+
     private const string Diff =
         "diff --git a/src/demo.cs b/src/demo.cs\n" +
         "--- a/src/demo.cs\n+++ b/src/demo.cs\n" +
