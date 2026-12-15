@@ -67,6 +67,59 @@ public sealed class RagEvaluationCorpusSnapshotTests : IDisposable
         Assert.False(evidence.Truncated);
     }
 
+    [Fact]
+    public void Corpus_receipt_tracks_indexed_text_order_and_coverage_without_binding_local_paths()
+    {
+        var rag = NewStore();
+        SeedDocument("doc", "old-machine/local.txt", "enabled", "fixture-sha");
+        for (int i = 1; i <= 17; i++)
+            SeedChunk("doc", $"chunk-{i:D2}", i, $"Indexed passage {i} \u00e8\n\t");
+
+        RagEvaluationCorpus full = rag.GetEvaluationCorpus(17);
+        string receipt = full.ComputeReceipt();
+        Assert.Matches("^rag-corpus-v1:[A-F0-9]{64}$", receipt);
+        Assert.Equal(receipt, rag.GetEvaluationCorpus(18).ComputeReceipt());
+        Assert.NotEqual(receipt, rag.GetEvaluationCorpus(16).ComputeReceipt());
+
+        Execute("UPDATE rag_documents SET file_path='new-machine/local.txt';");
+        Assert.Equal(receipt, rag.GetEvaluationCorpus(17).ComputeReceipt());
+        Execute("UPDATE rag_chunks SET chunk_index = 20 WHERE id='chunk-01';");
+        Assert.NotEqual(receipt, rag.GetEvaluationCorpus(17).ComputeReceipt());
+        Execute("UPDATE rag_chunks SET chunk_index = 1 WHERE id='chunk-01';");
+        Assert.Equal(receipt, rag.GetEvaluationCorpus(17).ComputeReceipt());
+
+        Execute("UPDATE rag_chunks SET content=$replacement WHERE id='chunk-01';",
+            ("$replacement", "Specific indexed revision"));
+        Assert.NotEqual(receipt, rag.GetEvaluationCorpus(17).ComputeReceipt());
+        Assert.Equal(receipt, full.ComputeReceipt());
+    }
+
+    [Fact]
+    public void Cancelled_corpus_snapshot_and_receipt_never_return_a_partial_witness()
+    {
+        var rag = NewStore();
+        SeedDocument("doc", "notes.txt", "enabled", "fixture-sha");
+        SeedChunk("doc", "one", 0, "Synthetic entry");
+        using var stop = new CancellationTokenSource();
+        Assert.ThrowsAny<OperationCanceledException>(() =>
+            rag.GetEvaluationCorpus(afterCountForTests: stop.Cancel, cancellationToken: stop.Token));
+        Assert.ThrowsAny<OperationCanceledException>(() => rag.GetEvaluationCorpus(cancellationToken: stop.Token));
+
+        RagEvaluationCorpus later = rag.GetEvaluationCorpus();
+        Assert.Single(later.Chunks);
+        Assert.ThrowsAny<OperationCanceledException>(() => later.ComputeReceipt(stop.Token));
+        Assert.Matches("^rag-corpus-v1:[A-F0-9]{64}$", later.ComputeReceipt());
+    }
+
+    [Fact]
+    public void Receipt_frames_each_field_so_the_same_joined_bytes_cannot_mask_different_rows()
+    {
+        var first = new RagEvaluationCorpus([new("a", "bc", "", "section")], 1, false);
+        var second = new RagEvaluationCorpus([new("ca", "b", "", "section")], 1, false);
+        Assert.NotEqual(first.ComputeReceipt(), second.ComputeReceipt());
+        Assert.NotEqual(first.ComputeReceipt(), (first with { TotalEnabledChunks = 2, Truncated = true }).ComputeReceipt());
+    }
+
     [Theory]
     [InlineData("swap-enabled")]
     [InlineData("content")]

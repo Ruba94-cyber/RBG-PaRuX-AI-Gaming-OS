@@ -52,6 +52,7 @@ public sealed class RagEmbeddingProviderEvalResult
     public int CorpusChunks { get; set; }
     public int CorpusDocuments { get; set; }
     public bool CorpusTruncated { get; set; }
+    public string CorpusReceipt { get; set; } = string.Empty;
     public int EnabledChunksAtPromotionCheck { get; set; }
     public int CandidateCoveredChunks { get; set; }
     public RetrievalEvalMetrics Baseline { get; set; } = null!;
@@ -90,6 +91,7 @@ public sealed class RagRerankerProviderEvalResult
     public int CorpusChunks { get; set; }
     public int CorpusDocuments { get; set; }
     public bool CorpusTruncated { get; set; }
+    public string CorpusReceipt { get; set; } = string.Empty;
     public int CandidatePoolChunks { get; set; }
     public int RequestedPairs { get; set; }
     public int UsableScores { get; set; }

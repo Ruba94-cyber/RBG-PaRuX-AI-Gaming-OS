@@ -1,3 +1,7 @@
+using System.Buffers.Binary;
+using System.Security.Cryptography;
+using System.Text;
+
 namespace PaRuX.Server;
 
 public sealed record RagEvaluationChunk(
@@ -19,17 +23,57 @@ public sealed record RagEvaluationDocument(
 public sealed record RagEvaluationCorpus(
     IReadOnlyList<RagEvaluationChunk> Chunks,
     int TotalEnabledChunks,
-    bool Truncated);
+    bool Truncated)
+{
+    /// <summary>Versioned digest of the indexed comparison inputs, not of the source files.
+    /// Paths and unrelated settings are excluded; truncated results attest only the returned prefix.</summary>
+    public string ComputeReceipt(CancellationToken cancellationToken = default)
+    {
+        const string version = "rag-corpus-v1";
+        cancellationToken.ThrowIfCancellationRequested();
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        AppendText(version);
+        AppendNumber(TotalEnabledChunks);
+        AppendNumber(Chunks.Count);
+        AppendNumber(Truncated ? 1 : 0);
+        foreach (var chunk in Chunks)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            AppendText(chunk.DocumentId);
+            AppendText(chunk.ChunkId);
+            AppendText(chunk.Content);
+        }
+        cancellationToken.ThrowIfCancellationRequested();
+        return version + ":" + Convert.ToHexString(hash.GetHashAndReset());
+
+        void AppendNumber(int value)
+        {
+            Span<byte> data = stackalloc byte[sizeof(int)];
+            BinaryPrimitives.WriteInt32LittleEndian(data, value);
+            hash.AppendData(data);
+        }
+
+        void AppendText(string value)
+        {
+            byte[] data = Encoding.UTF8.GetBytes(value);
+            AppendNumber(data.Length);
+            hash.AppendData(data);
+        }
+    }
+}
 
 public sealed partial class RagStore
 {
-    internal RagEvaluationCorpus GetEvaluationCorpus(int maximumChunks = 25_000, Action? afterCountForTests = null)
+    internal RagEvaluationCorpus GetEvaluationCorpus(int maximumChunks = 25_000, Action? afterCountForTests = null,
+        CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         maximumChunks = Math.Clamp(maximumChunks, 16, 50_000);
         var result = new List<RagEvaluationChunk>(maximumChunks);
         int total;
         lock (Gate)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             using Microsoft.Data.Sqlite.SqliteConnection connection = Open();
             // The count and bounded rows must describe the same SQLite view.
             // Gate only serializes this Core; another WAL writer may commit
@@ -48,10 +92,12 @@ WHERE s.enabled = 1 AND {ReadableDocumentSql};";
             }
 
             afterCountForTests?.Invoke();
+            cancellationToken.ThrowIfCancellationRequested();
             using var command = CreateEvaluationRowsCommand(connection, snapshot, maximumChunks);
             using Microsoft.Data.Sqlite.SqliteDataReader reader = command.ExecuteReader();
             while (reader.Read())
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 result.Add(new RagEvaluationChunk(
                     reader.GetString(0),
                     reader.GetString(1),
@@ -59,6 +105,7 @@ WHERE s.enabled = 1 AND {ReadableDocumentSql};";
                     reader.GetString(3)));
             }
         }
+        cancellationToken.ThrowIfCancellationRequested();
         return new RagEvaluationCorpus(result, total, total > result.Count);
     }
 

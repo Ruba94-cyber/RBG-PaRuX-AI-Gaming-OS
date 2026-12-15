@@ -69,7 +69,8 @@ public sealed class RetrievalRerankerProviderEvalOrchestrator
         ManagedModelInfo model = FindManagedCandidate(request, catalogCandidate);
         await ValidateCandidateCapacityAsync(model, cancellationToken).ConfigureAwait(false);
 
-        RagEvaluationCorpus corpus = _rag.GetEvaluationCorpus(request.MaxCorpusChunks);
+        RagEvaluationCorpus corpus = _rag.GetEvaluationCorpus(request.MaxCorpusChunks, cancellationToken: cancellationToken);
+        string corpusReceipt = corpus.ComputeReceipt(cancellationToken);
         if (corpus.Chunks.Count < 16)
             throw new InvalidDataException("At least 16 enabled RAG chunks are required for a reranker evaluation.");
         List<RetrievalEvalCase> cases = RetrievalEmbeddingProviderEvalOrchestrator.ValidateCases(request.Cases, corpus);
@@ -166,6 +167,7 @@ public sealed class RetrievalRerankerProviderEvalOrchestrator
             CorpusChunks = corpus.Chunks.Count,
             CorpusDocuments = distinctDocuments,
             CorpusTruncated = corpus.Truncated,
+            CorpusReceipt = corpusReceipt,
             CandidatePoolChunks = candidatePoolChunks,
             RequestedPairs = candidateEvaluation.RequestedPairs,
             UsableScores = candidateEvaluation.UsableScores,

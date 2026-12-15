@@ -1,3 +1,8 @@
+## 2026-12-15 - Record the exact indexed corpus in local retrieval comparisons
+
+- This commit adds a shared versioned SHA-256 corpus identity to the existing Desktop-owner evaluation reports. It covers ordered indexed IDs and text, returned coverage, and truncation without putting source paths or content in the digest field. The preview route and promotion policy remain unchanged.
+- Linux: 7/7 direct compiled SQLite corpus checks, versus 4/7 on the prior code. Full owner route, real candidate providers and Windows remain NOT RUN.
+
 ## 2026-12-15 - Keep rejected dialog focus recovery on Close
 
 - This commit keeps Console controller recovery scoped to the still-enabled Close button if a dialog rejects its chosen focus target. Generic popup focus remains available for non-dialog overlays only.

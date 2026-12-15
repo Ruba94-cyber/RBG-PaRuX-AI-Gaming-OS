@@ -56,7 +56,8 @@ public sealed class RetrievalEmbeddingProviderEvalOrchestrator
         ManagedModelInfo model = FindManagedCandidate(request, catalogCandidate);
         await ValidateCandidateCapacityAsync(model, cancellationToken).ConfigureAwait(false);
 
-        RagEvaluationCorpus corpus = _rag.GetEvaluationCorpus(request.MaxCorpusChunks);
+        RagEvaluationCorpus corpus = _rag.GetEvaluationCorpus(request.MaxCorpusChunks, cancellationToken: cancellationToken);
+        string corpusReceipt = corpus.ComputeReceipt(cancellationToken);
         if (corpus.Chunks.Count < 16)
             throw new InvalidDataException("At least 16 enabled RAG chunks are required for a provider evaluation.");
         List<RetrievalEvalCase> cases = ValidateCases(request.Cases, corpus);
@@ -182,6 +183,7 @@ public sealed class RetrievalEmbeddingProviderEvalOrchestrator
             CorpusChunks = corpus.Chunks.Count,
             CorpusDocuments = corpus.Chunks.Select(chunk => chunk.DocumentId).Distinct(StringComparer.Ordinal).Count(),
             CorpusTruncated = corpus.Truncated,
+            CorpusReceipt = corpusReceipt,
             EnabledChunksAtPromotionCheck = enabledChunks,
             CandidateCoveredChunks = coveredChunks,
             Baseline = baselineEvaluation.Metrics,
