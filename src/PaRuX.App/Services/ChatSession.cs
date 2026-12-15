@@ -526,6 +526,14 @@ namespace PaRuX.Services
                     "Rivedi l’intervallo nella chat salvata dello storyboard, senza allegati o skill per questo invio."), error: true);
                 return Task.CompletedTask;
             }
+            if (character.Action == ChatCharacterReferencePolicy.Story
+                && ChatCharacterReferencePolicy.IsStoryboardProgressCommand(character.Prompt)
+                && (Conversation.IsIncognito || hasAttachments || !string.IsNullOrEmpty(oneShotSkillId)))
+            {
+                RecordStoryNotice(T("Review storyboard progress in its saved chat, without attachments or a one-time skill.",
+                    "Rivedi l’avanzamento nella chat salvata dello storyboard, senza allegati o skill per questo invio."), error: true, persist: false);
+                return Task.CompletedTask;
+            }
             const string narrationGain = "narration-gain";
             bool explicitNarrationGain = character.Action == ChatCharacterReferencePolicy.Story
                 && character.Prompt.StartsWith(narrationGain, StringComparison.OrdinalIgnoreCase)
@@ -784,6 +792,53 @@ namespace PaRuX.Services
             long boardVisit = ConversationRevision;
             Conversation boardOwner = Conversation;
             var board = ChatCharacterReferencePolicy.ReadStoryboard(boardOwner);
+            if (command.Operation == ChatCharacterReferencePolicy.ShowStoryboardProgress)
+            {
+                if (boardOwner.IsIncognito || !ReferenceEquals(boardOwner, Conversation) || boardVisit != ConversationRevision) return;
+                var persisted = board is null ? null : HistoryStore.Load(boardOwner.Id);
+                var resume = persisted is null ? null : HistoryStore.ReadStoryRenderResume(boardOwner);
+                if (!ReferenceEquals(boardOwner, Conversation) || boardVisit != ConversationRevision) return;
+                if (board is null || persisted is null
+                    || ChatCharacterReferencePolicy.ReadSavedStoryboardProgress(boardOwner, persisted, board, CharacterImageLimit, resume) is not { } progress)
+                {
+                    RecordStoryNotice(T("The current storyboard progress does not match an exact saved board. No progress was shown.",
+                        "L’avanzamento corrente non corrisponde a uno storyboard salvato verificabile. Nessun avanzamento mostrato."),
+                        error: true, persist: false);
+                    return;
+                }
+
+                var lines = new List<string>
+                {
+                    board.Title,
+                    T($"Saved storyboard progress: {progress.SceneCount} scenes.",
+                        $"Avanzamento dello storyboard salvato: {progress.SceneCount} scene."),
+                    T("Based on saved records. No media or receipts were verified and no render was started.",
+                        "Basato sui dati salvati. Nessun media o ricevuta verificati e nessuna generazione avviata.")
+                };
+                if (progress.Busy)
+                    lines.Add(T("A storyboard job is active. Check progress again when it has settled.",
+                        "C’è un lavoro attivo sullo storyboard. Ricontrolla l’avanzamento quando sarà terminato."));
+                else if (progress.SceneCount == 0)
+                    lines.Add(T("No scenes yet.", "Non ci sono ancora scene."));
+                else
+                {
+                    if (progress.HasSavedSelection)
+                        lines.Add(T("There is a saved render selection for this storyboard. Review Resume or Discard before starting other scene work.",
+                            "C’è una selezione di generazione salvata per questo storyboard. Valuta Riprendi o Scarta prima di avviare altre scene."));
+                    AddGroup(progress.NeedsStill, "Still to create", "Immagine da creare");
+                    AddGroup(progress.NeedsClip, "Recorded still to animate", "Immagine registrata da animare");
+                    AddGroup(progress.VerifyClip, "Recorded clip and receipt to check", "Clip registrata e ricevuta da controllare");
+                    AddGroup(progress.ReviewAttempt, "Previous attempt to review before retrying",
+                        "Tentativo precedente da controllare prima di riprovare");
+                }
+                RecordStoryNotice(string.Join("\n", lines), persist: false);
+                return;
+
+                void AddGroup(IReadOnlyList<int> ordinals, string en, string it)
+                {
+                    if (ordinals.Count > 0) lines.Add($"{T(en, it)} ({ordinals.Count}): {string.Join(", ", ordinals)}.");
+                }
+            }
             if (command.Operation == ChatCharacterReferencePolicy.ComparePromptEdit)
             {
                 if (!ReferenceEquals(boardOwner, Conversation) || boardVisit != ConversationRevision) return;
@@ -2198,8 +2253,8 @@ namespace PaRuX.Services
             "Questo storyboard ha una generazione interrotta salvata. Riprendi la generazione dello storyboard oppure scrivi Scarta la generazione salvata dello storyboard prima di proseguire.");
 
         private static string StoryHelp() => StoryHelpBase() + "\n\n" + T(
-            "Say Duplicate storyboard scene 2 before scene 4 to insert only the title and prompts before that scene.",
-            "Scrivi Duplica la scena 2 dello storyboard prima della scena 4 per inserire solo il titolo e le descrizioni prima di quella scena.");
+            "Say Duplicate storyboard scene 2 before scene 4 to insert only the title and prompts before that scene. Say Show storyboard progress for a saved overview by next step.",
+            "Scrivi Duplica la scena 2 dello storyboard prima della scena 4 per inserire solo il titolo e le descrizioni prima di quella scena. Scrivi Mostra l’avanzamento dello storyboard per vedere un riepilogo salvato per prossimo passaggio.");
 
         private static string StoryHelpBase() => T(
             "After pinning your character, use /character story new <title>, /character story scene <title> | <still prompt> | <movement>, /character story show, /character story image N, and /character story video N. Use /character story render for up to three missing scenes, or say Render the next storyboard scene for just one. Say Render all storyboard scenes to finish the current board in one interactive run without assembling a movie. After an interruption or restart, say Resume the storyboard render in the same saved chat to continue only the previously selected scenes. Say Discard the saved storyboard render to clear only the saved selection. Say Check storyboard scene N to verify just one local clip and its Core receipt, or run /character story check to verify the ordered clips or /character story assemble to export a silent MP4. Use /character story narration N to attach a local WAV, or Narrate storyboard scene N: <text> for the offline voice. Add with voice if_sara before the colon to use that installed preset. Say Replace narration for storyboard scene N: <text> to keep the current track until its replacement is saved. Say Copy narration from storyboard scene 1 to scene 2 to reuse a verified track in a scene with no narration. Say Keep the first 1.5 seconds of narration for storyboard scene N to trim it without changing the old WAV or video. Say Keep narration from 0.5 to 2 seconds for storyboard scene N to retain only that interval. Say Silence narration from 0.5 to 2 seconds for storyboard scene N to mute only that interval without changing its duration. Say Reduce narration for storyboard scene N to 60% to lower the current local WAV without changing its duration. Say Restore narration for storyboard scene N to reattach the most recently detached verified WAV for the same scene revision. Use /character story assemble-narrated to export with the attached tracks, or say Export the storyboard with narration except scene 2 to omit only that track without detaching it. Use /character story edit N with the same three scene fields or /character story move N M to change its position, or /character story remove N to remove it without deleting files. Say Restore the last removed storyboard scene before the next scene edit to undo the removal. In normal Chat, say Start a character storyboard: <title> to create a board when none is active. Then use Add storyboard scene: <title> | <still prompt> | <movement>, or say “Move storyboard scene 2 to position 1.” Say Insert before storyboard scene 2: followed by the same three fields to add a scene at that position. Say Swap storyboard scenes 1 and 3 to exchange only those positions. Say Undo the last storyboard move before making another scene change. Use Edit storyboard scene 1: or Edit storyboard scene named “The pier”: followed by the same three fields to revise a scene. Say Change storyboard scene N motion: <prompt> or Change storyboard scene N still: <prompt> to replace one prompt. Say Copy motion from storyboard scene 1 to scene 2 to reuse only its movement, or Copy still prompt from storyboard scene 1 to scene 2 to reuse the image description without copying the image. Say Copy visual direction from storyboard scene 1 to scene 2 to copy both prompts in one edit without copying media. Say Compare the last storyboard prompt edit to review only what changed, or Undo the last storyboard prompt edit to restore the previous text as a new revision before another storyboard change. Say Show storyboard scene N to read just that scene, Show storyboard scenes 2 to 4 to review an exact range, Show storyboard scene named “The pier” to find one by title, or Show storyboard checklist to see the next steps without starting a render. Say Generate the image for storyboard scene 1, then Animate storyboard scene 1, or Export the storyboard without narration. Say Rename storyboard scene N: <title> to change only the scene title, or Duplicate storyboard scene N to copy its title and prompts without copying media. Say Rename the character storyboard: <title> to change its title without changing its scenes. Say Close the character storyboard to end the active board without deleting its files. Say Reopen the character storyboard to reopen it before starting another.",

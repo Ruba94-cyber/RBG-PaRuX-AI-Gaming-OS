@@ -132,6 +132,7 @@ internal static class ChatCharacterReferencePolicy
         if (TryNamedStoryboardSceneFollowUp(trimmed) is { } namedInspection) return (Story, namedInspection);
         if (TryStoryboardSceneRangeFollowUp(trimmed) is { } inspection) return (Story, inspection);
         if (IsStoryboardChecklistFollowUp(trimmed)) return (Story, "checklist");
+        if (IsStoryboardProgressFollowUp(trimmed)) return (Story, ShowStoryboardProgress);
         if (hasPin && TryExplicitStoryFollowUp(trimmed) is { } operation) return (Story, operation);
 
         if (ordinaryRoute == RouteKind.Video && SameCharacter.IsMatch(trimmed)) return (Video, trimmed);
@@ -744,6 +745,21 @@ internal static class ChatCharacterReferencePolicy
             ? FormattableString.Invariant($"show-scenes {first} {last}") : "show-scenes";
     }
 
+    internal const string ShowStoryboardProgress = "progress";
+
+    internal static bool IsStoryboardProgressCommand(string command) =>
+        command.StartsWith(ShowStoryboardProgress, StringComparison.OrdinalIgnoreCase)
+        && (command.Length == ShowStoryboardProgress.Length || char.IsWhiteSpace(command[ShowStoryboardProgress.Length]));
+
+    private static bool IsStoryboardProgressFollowUp(string text)
+    {
+        if (!IsBoundedLine(text, 96)) return false;
+        if (text[^1] is '.' or '?') text = text[..^1].TrimEnd();
+        return text.Equals("show storyboard progress", StringComparison.OrdinalIgnoreCase)
+            || text.Equals("mostra l’avanzamento dello storyboard", StringComparison.OrdinalIgnoreCase)
+            || text.Equals("mostra l'avanzamento dello storyboard", StringComparison.OrdinalIgnoreCase);
+    }
+
     private static bool IsStoryboardChecklistFollowUp(string text)
     {
         if (text.Length > 96) return false;
@@ -1227,6 +1243,8 @@ internal static class ChatCharacterReferencePolicy
         if (fields.Length == 0) return new("show", string.Empty);
         string command = fields[0].ToLowerInvariant();
         string value = fields.Length == 2 ? fields[1].Trim() : string.Empty;
+        if (command == ShowStoryboardProgress)
+            return value.Length == 0 && !input.Any(char.IsControl) ? new(command, string.Empty) : new("invalid", string.Empty);
         if ((command is "show" or "close" or "reopen" or "checklist" or "check" or "assemble" or "assemble-narrated" or "runtime"
             or "render" or RenderWholeBoard or RenderNextScene or ResumeStoryboard or DiscardStoryboardResume or "restore" or "undo-move" or "undo-prompt-edit" or ComparePromptEdit) && value.Length == 0)
             return new(command, string.Empty);
@@ -2251,6 +2269,48 @@ internal static class ChatCharacterReferencePolicy
         if (!MatchesRenderStoryboard(chat, board) || board.Scenes.Count > MaximumScenes) return null;
         return board.Scenes.Select((scene, index) =>
             new SceneChecklistItem(index + 1, scene.Title, NextSceneRenderStage(chat, board, scene, imageLimit))).ToArray();
+    }
+
+    internal sealed record StoryboardProgress(int SceneCount, bool Busy, bool HasSavedSelection, IReadOnlyList<int> NeedsStill,
+        IReadOnlyList<int> NeedsClip, IReadOnlyList<int> VerifyClip, IReadOnlyList<int> ReviewAttempt);
+
+    // This is a read-only summary, not authority to generate or export. Report only
+    // stages present in the exact saved board and still observed in the live chat.
+    internal static StoryboardProgress? ReadSavedStoryboardProgress(
+        Conversation owner, Conversation persisted, Storyboard board, long imageLimit, StoryRenderResumeTicket? resume = null)
+    {
+        if (owner.IsIncognito || persisted.IsIncognito || owner.Id != persisted.Id
+            || LastPin(owner) is not { MessageId: { } pinId } pin
+            || LastPin(persisted) is not { } savedPin
+            || !LocalStoryboardRenderArchive.IsCanonicalId(pinId)
+            || savedPin.MessageId != pinId || savedPin.CharacterReferenceDigest != pin.CharacterReferenceDigest
+            || ReadStoryboard(owner) is not { } current || ReadStoryboard(persisted) is not { } saved
+            || !SameVisibleBoard(current) || !SameVisibleBoard(saved)) return null;
+
+        if (HasActiveStoryJobs(owner) || HasActiveStoryJobs(persisted))
+            return new(board.Scenes.Count, true, false, [], [], [], []);
+
+        if (ReadStoryboardChecklist(persisted, saved, imageLimit) is not { } items
+            || ReadStoryboardChecklist(owner, current, imageLimit) is not { } live
+            || !items.SequenceEqual(live)) return null;
+
+        bool hasSavedSelection = false;
+        if (resume is not null)
+        {
+            var (reference, digest) = ChooseEditSource(owner, null, imageLimit);
+            var (savedReference, savedDigest) = ChooseEditSource(persisted, null, imageLimit);
+            hasSavedSelection = reference is not null && savedReference is not null && digest is not null && savedDigest is not null
+                && MatchesStoryRenderResume(owner, current, reference, digest, resume)
+                && MatchesStoryRenderResume(persisted, saved, savedReference, savedDigest, resume);
+        }
+        return new(items.Count, false, hasSavedSelection, Ordinals(SceneRenderStage.Image), Ordinals(SceneRenderStage.Video),
+            Ordinals(SceneRenderStage.Verify), Ordinals(SceneRenderStage.Ambiguous));
+
+        bool SameVisibleBoard(Storyboard candidate) => candidate.ScopeId == board.ScopeId
+            && candidate.ReopenedById == board.ReopenedById && candidate.Title == board.Title
+            && candidate.Scenes.SequenceEqual(board.Scenes);
+        IReadOnlyList<int> Ordinals(SceneRenderStage stage) =>
+            items.Where(item => item.Next == stage).Select(item => item.Number).ToArray();
     }
 
     internal enum RecordedSceneMedia { Missing, Recorded, Unconfirmed, Running, Failed, Cancelled }

@@ -962,6 +962,123 @@ public sealed class ChatCharacterReferencePolicyTests : IDisposable
     }
 
     [Theory]
+    [InlineData("Show storyboard progress.")]
+    [InlineData("Show storyboard progress?")]
+    [InlineData("Mostra l’avanzamento dello storyboard")]
+    [InlineData("Mostra l'avanzamento dello storyboard?")]
+    [InlineData("/character story progress")]
+    public void Storyboard_progress_is_an_exact_local_read_without_a_pin(string phrase)
+    {
+        foreach (bool hasPin in new[] { false, true })
+        {
+            var route = ChatCharacterReferencePolicy.Parse(phrase, RouteKind.ChatNormal, hasPin);
+            Assert.Equal(ChatCharacterReferencePolicy.Story, route.Action);
+            Assert.Equal("progress", ChatCharacterReferencePolicy.ParseStoryCommand(route.Prompt).Operation);
+        }
+        Assert.Null(ChatCharacterReferencePolicy.Parse("Show storyboard progress and then render it", RouteKind.ChatNormal, true).Action);
+        Assert.Equal("invalid", ChatCharacterReferencePolicy.ParseStoryCommand("progress and render").Operation);
+        Assert.Equal("invalid", ChatCharacterReferencePolicy.ParseStoryCommand("progress\t").Operation);
+    }
+
+    [Fact]
+    public void Saved_storyboard_progress_groups_the_exact_current_scene_numbers_without_reading_media()
+    {
+        var chat = new Conversation();
+        string digest = new('A', 64);
+        ChatAttachment pin = CreateImage();
+        var pinEvent = Action(chat, ChatCharacterReferencePolicy.Pin, pin, digest);
+        ConversationBranching.EnsureMessageId(pinEvent);
+        chat.Messages.Add(pinEvent);
+        var start = AddStoryRecord(chat, ChatCharacterReferencePolicy.StoryStart, "Local film");
+        AddStoryRecord(chat, ChatCharacterReferencePolicy.StoryScene, "First | Dawn | Run");
+        var second = AddStoryRecord(chat, ChatCharacterReferencePolicy.StoryScene, "Second | Water | Row");
+        var third = AddStoryRecord(chat, ChatCharacterReferencePolicy.StoryScene, "Third | Boat | Zoom");
+        var fourth = AddStoryRecord(chat, ChatCharacterReferencePolicy.StoryScene, "Fourth | Coast | Orbit");
+        ChatAttachment ready = CreateImage(), clipStart = CreateImage();
+        AddStoryRender(chat, pin, digest, second.MessageId!, ready, "fixture-still-2");
+        chat.Messages[^1].CharacterStoryScopeId = chat.Messages[^2].CharacterStoryScopeId = start.MessageId;
+        AddStoryRender(chat, pin, digest, third.MessageId!, clipStart, "fixture-still-3");
+        chat.Messages[^1].CharacterStoryScopeId = chat.Messages[^2].CharacterStoryScopeId = start.MessageId;
+        var clip = AddStoryClip(chat, third.MessageId!, clipStart, digest, suffix: 3);
+        chat.Messages[^2].CharacterStoryScopeId = clip.Reply.CharacterStoryScopeId = start.MessageId;
+        var unresolved = Action(chat, ChatCharacterReferencePolicy.Edit, pin, digest);
+        unresolved.CharacterStoryScopeId = start.MessageId;
+        unresolved.CharacterStorySceneId = fourth.MessageId;
+        chat.Messages.Add(unresolved);
+        var board = Assert.IsType<ChatCharacterReferencePolicy.Storyboard>(ChatCharacterReferencePolicy.ReadStoryboard(chat));
+        string json = System.Text.Json.JsonSerializer.Serialize(chat);
+        var saved = Assert.IsType<Conversation>(System.Text.Json.JsonSerializer.Deserialize<Conversation>(json));
+
+        File.Delete(ready.LocalPath);
+        File.Delete(clipStart.LocalPath);
+        File.Delete(clip.Clip.LocalPath);
+        var progress = Assert.IsType<ChatCharacterReferencePolicy.StoryboardProgress>(
+            ChatCharacterReferencePolicy.ReadSavedStoryboardProgress(chat, saved, board, Limit));
+        Assert.False(progress.Busy);
+        Assert.False(progress.HasSavedSelection);
+        Assert.Equal(4, progress.SceneCount);
+        Assert.Equal([1], progress.NeedsStill);
+        Assert.Equal([2], progress.NeedsClip);
+        Assert.Equal([3], progress.VerifyClip);
+        Assert.Equal([4], progress.ReviewAttempt);
+        Assert.Equal(json, System.Text.Json.JsonSerializer.Serialize(chat));
+
+        var exactSelection = Assert.IsType<StoryRenderResumeTicket>(
+            ChatCharacterReferencePolicy.SelectStoryRenderResume(chat, board, pin, digest, 1, true, Limit));
+        Assert.True(ChatCharacterReferencePolicy.ReadSavedStoryboardProgress(chat, saved, board, Limit, exactSelection)!.HasSavedSelection);
+        var wrongSelection = exactSelection with { BoardSha256 = new string('b', 64) };
+        Assert.False(ChatCharacterReferencePolicy.ReadSavedStoryboardProgress(chat, saved, board, Limit, wrongSelection)!.HasSavedSelection);
+
+        Assert.Null(ChatCharacterReferencePolicy.ReadSavedStoryboardProgress(chat, saved, board with { Title = "Stale" }, Limit));
+        Assert.Null(ChatCharacterReferencePolicy.ReadSavedStoryboardProgress(chat, saved, board with { Scenes = board.Scenes.Reverse().ToArray() }, Limit));
+        Assert.Null(ChatCharacterReferencePolicy.ReadSavedStoryboardProgress(chat, new Conversation(), board, Limit));
+        var savedPin = saved.Messages[0];
+        string? pinId = savedPin.MessageId;
+        savedPin.MessageId = Guid.NewGuid().ToString("N");
+        Assert.Null(ChatCharacterReferencePolicy.ReadSavedStoryboardProgress(chat, saved, board, Limit));
+        savedPin.MessageId = pinId;
+
+        // A newly recorded local attempt differs from the saved checklist, so the
+        // old result no longer suggests making another copy of that still.
+        saved.Messages.RemoveAt(saved.Messages.Count - 1);
+        Assert.Null(ChatCharacterReferencePolicy.ReadSavedStoryboardProgress(chat, saved, board, Limit));
+        clip.Reply.MediaJobState = ChatMediaJobReconciler.Running;
+        var busy = Assert.IsType<ChatCharacterReferencePolicy.StoryboardProgress>(
+            ChatCharacterReferencePolicy.ReadSavedStoryboardProgress(chat, saved, board, Limit));
+        Assert.True(busy.Busy);
+        Assert.Empty(busy.NeedsStill);
+        Assert.Empty(busy.NeedsClip);
+        Assert.Empty(busy.VerifyClip);
+        Assert.Empty(busy.ReviewAttempt);
+    }
+
+    [Fact]
+    public void Story_progress_dispatch_stays_in_the_exact_saved_chat_and_never_renders()
+    {
+        const string relative = "src/PaRuX.App/Services/ChatSession.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int begin = view.IndexOf("if (command.Operation == ChatCharacterReferencePolicy.ShowStoryboardProgress)", StringComparison.Ordinal);
+        Assert.True(begin >= 0);
+        int end = view.IndexOf("if (command.Operation == ChatCharacterReferencePolicy.ComparePromptEdit)", begin, StringComparison.Ordinal);
+        Assert.True(end > begin);
+        string read = view[begin..end];
+        Assert.Contains("IsStoryboardProgressCommand(character.Prompt)", view);
+        Assert.Contains("Conversation.IsIncognito || hasAttachments || !string.IsNullOrEmpty(oneShotSkillId)", view);
+        Assert.Contains("HistoryStore.Load(boardOwner.Id)", read);
+        Assert.Contains("HistoryStore.ReadStoryRenderResume(boardOwner)", read);
+        Assert.Contains("progress.HasSavedSelection", read);
+        Assert.Contains("boardVisit != ConversationRevision", read);
+        Assert.Contains("No media or receipts were verified and no render was started.", read);
+        Assert.Contains("persist: false", read);
+        Assert.DoesNotContain("await ", read);
+        Assert.DoesNotContain("HistoryStore.Save", read);
+        Assert.DoesNotContain("RenderAsync", read);
+    }
+
+    [Theory]
     [InlineData("Show storyboard checklist.")]
     [InlineData("Mostra la checklist dello storyboard")]
     [InlineData("/character story checklist")]

@@ -1,3 +1,8 @@
+## 2026-12-15 - Show saved storyboard progress in normal Chat
+
+- An exact English or Italian progress request in the originating ordinary Chat reads the matching live and saved board/pin and groups scenes by next step. It distinguishes missing stills, recorded stills, recorded clips to verify and attempts requiring review. An active job suppresses the groups; an exact retained render selection gets a separate Resume/Discard reminder. No fixed Story control, model, receipt verification, render or immediate history write was added.
+- Linux: 50/50 direct source-linked parser, serialized chat projection, checklist and entry wiring tests. The parent passed 43/49 comparable checks; one candidate-only projection test has no parent API. Four additional cases exercised the exact extracted command branch with inert history and UI adapters. Testing used temporary fixture data, including missing media files; native WinUI, opened SQLite history and a real renderer remain NOT RUN.
+
 ## 2026-12-15 - Fence late Gaming changes in manual Playnite Console startup
 
 - After Core replies, the manual Console path rechecks shutdown, cancellation and both Gaming observations before local focus, power, helper and return-watch effects. An accepted but retired request is consumed without falling back or trying a second launch. Core retains its normal ownership, while later explicit requests and the separate selected-TV path keep their existing admission. Final minimize and delayed foreground retries also observe current Gaming.
