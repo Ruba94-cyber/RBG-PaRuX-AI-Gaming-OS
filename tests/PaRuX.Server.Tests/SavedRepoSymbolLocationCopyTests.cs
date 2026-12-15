@@ -6,6 +6,55 @@ namespace PaRuX.Server.Tests;
 public sealed class SavedRepoSymbolLocationCopyTests
 {
     [Fact]
+    public void Outline_uses_exact_selected_row_even_with_an_identical_symbol_in_another_file()
+    {
+        const string key = "fixture";
+        var first = new SavedRepoSymbol("Run", "src/First Worker.cs", 19);
+        var second = new SavedRepoSymbol("Run", "src/Second Worker.cs", null);
+        var result = new SavedRepoSymbolSearchResult(SavedRepoSymbolSearchPolicy.ScopeTag(key), "indexed", [first, second], false);
+
+        Assert.Equal("src/Second Worker.cs", SavedRepoSymbolSearchPolicy.OutlinePathForMatch(result, result, second, key, "Run"));
+        Assert.Equal("src/First Worker.cs", SavedRepoSymbolSearchPolicy.OutlinePathForMatch(result, result, first, key, "Run"));
+        Assert.Null(SavedRepoSymbolSearchPolicy.OutlinePathForMatch(result, result, second with { }, key, "Run"));
+        Assert.Null(SavedRepoSymbolSearchPolicy.OutlinePathForMatch(result with { }, result, second, key, "Run"));
+        Assert.Null(SavedRepoSymbolSearchPolicy.OutlinePathForMatch(result, result, second, "different", "Run"));
+        Assert.Null(SavedRepoSymbolSearchPolicy.OutlinePathForMatch(result, result, second, key, "NotRun"));
+    }
+
+    [Fact]
+    public void Outline_action_refuses_foreign_or_nonrepository_projection()
+    {
+        const string key = "fixture";
+        var row = new SavedRepoSymbol("Run", "src/Worker.cs", 19);
+        var outline = new SavedRepoSymbolSearchResult(SavedRepoSymbolSearchPolicy.ScopeTag(key), "indexed", [row], false,
+            "src/Worker.cs");
+        Assert.Null(SavedRepoSymbolSearchPolicy.OutlinePathForMatch(outline, outline, row, key, "Run"));
+        var badPath = row with { RelativePath = "src/../Other/Worker.cs" };
+        var malformed = outline with { FileScope = null, Symbols = [badPath] };
+        Assert.Null(SavedRepoSymbolSearchPolicy.OutlinePathForMatch(malformed, malformed, badPath, key, "Run"));
+    }
+
+    [Fact]
+    public void Row_outline_reuses_the_exact_saved_file_read_and_refuses_retired_controls()
+    {
+        const string file = "src/PaRuX.App/Views/ChatView.SavedRepoSymbols.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, file))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, file));
+        int start = view.IndexOf("rowOutline.Click +=", StringComparison.Ordinal);
+        Assert.True(start >= 0);
+        string action = view[start..view.IndexOf("row.Children.Add(rowOutline);", start, StringComparison.Ordinal)];
+        Assert.Contains("!IsCurrent() || currentRead is not null", action);
+        Assert.Contains("!results.Children.Contains(row)", action);
+        Assert.Contains("NormalizeQuery(input.Text) != matchedQuery", action);
+        Assert.Contains("OutlinePathForMatch(visibleResult, response, symbol, key, matchedQuery)", action);
+        Assert.Contains("await ReadSavedAsync(\"\", selectedPath);", action);
+        Assert.DoesNotContain("exactFiles.SelectedItem", action);
+        Assert.DoesNotContain("File.Open", action);
+    }
+
+    [Fact]
     public void Copies_exact_relative_path_and_positive_saved_line_only()
     {
         var row = new SavedRepoSymbol("Prüfen", "src/file name.cs", 27);

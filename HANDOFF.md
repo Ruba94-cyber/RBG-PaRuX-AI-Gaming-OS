@@ -1,3 +1,8 @@
+## 2026-12-15 - Open the exact saved file outline from a repository symbol result
+
+- This commit adds a contextual saved-outline action for the exact displayed repository symbol result. It refuses a retired query, repository or view. The existing read-only saved declaration outline opens without opening project source or running a new index.
+- Linux: 26/26 linked policy and source-wiring checks, versus 24/26 on the prior code. Actual WinUI, Core, LSP and native 50,000-file acceptance remain NOT RUN.
+
 ## 2026-12-15 - Discard only the exact saved focused storyboard render selection
 
 - This commit adds exact English and Italian discard for one matching paused focused scene. It rechecks active visit, board and complete saved ticket in one transaction. Other selections, prior media and the ordinary generic behavior remain unchanged; no rendering starts.

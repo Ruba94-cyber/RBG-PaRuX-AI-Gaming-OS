@@ -84,6 +84,17 @@ public static class SavedRepoSymbolSearchPolicy
         return row.RelativePath + ":" + row.IndexedLine.Value.ToString(CultureInfo.InvariantCulture);
     }
 
+    /// <summary>Resolve an outline only from the exact displayed repository match. A line is not required.</summary>
+    public static string? OutlinePathForMatch(SavedRepoSymbolSearchResult? active, SavedRepoSymbolSearchResult captured,
+        SavedRepoSymbol row, string key, string query)
+    {
+        if (!ReferenceEquals(active, captured) || captured.Status != "indexed" || captured.FileScope is not null
+            || !ConfirmsResult(captured, key, query)
+            || !captured.Symbols.Any(symbol => ReferenceEquals(symbol, row)))
+            return null;
+        return row.RelativePath;
+    }
+
     /// <summary>Reissue a previously reviewed match list with a new display identity, without contacting Core.</summary>
     public static SavedRepoSymbolSearchResult? RestoreMatchList(SavedRepoSymbolSearchResult? captured,
         string key, string query, string? selectedFile) =>

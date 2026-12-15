@@ -444,6 +444,28 @@ public sealed partial class ChatView
                         };
                         row.Children.Add(copy);
                     }
+                    if (exactPath is null && SavedRepoSymbolSearchPolicy.NormalizeQuery(input.Text) is { } matchedQuery
+                        && SavedRepoSymbolSearchPolicy.OutlinePathForMatch(visibleResult, response, symbol, key, matchedQuery) is { } matchedPath)
+                    {
+                        string outlineLabel = T("Outline this saved file", "Mostra le dichiarazioni di questo file");
+                        var rowOutline = new Button { Content = outlineLabel };
+                        AutomationProperties.SetAutomationId(rowOutline, "Chat_SavedRepoSymbol_MatchOutline");
+                        AutomationProperties.SetName(rowOutline, outlineLabel + ": " + matchedPath);
+                        AutomationProperties.SetHelpText(rowOutline, T(
+                            "Reads the exact file’s saved declarations without opening the source file.",
+                            "Legge le dichiarazioni salvate del file esatto senza aprire il sorgente."));
+                        rowOutline.Click += async (_, _) =>
+                        {
+                            if (!IsCurrent() || currentRead is not null || !results.Children.Contains(row)
+                                || !row.Children.Contains(rowOutline)
+                                || SavedRepoSymbolSearchPolicy.NormalizeQuery(input.Text) != matchedQuery
+                                || SavedRepoSymbolSearchPolicy.OutlinePathForMatch(visibleResult, response, symbol, key, matchedQuery)
+                                    is not { } selectedPath)
+                                return;
+                            await ReadSavedAsync("", selectedPath);
+                        };
+                        row.Children.Add(rowOutline);
+                    }
                     results.Children.Add(row);
                 }
             }
