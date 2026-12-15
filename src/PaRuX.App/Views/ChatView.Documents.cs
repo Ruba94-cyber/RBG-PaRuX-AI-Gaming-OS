@@ -174,6 +174,8 @@ namespace PaRuX.Views
                 DT("Summarize only the retrieved passages relevant to this topic. Cite each key point, explain missing coverage, and do not claim to have read every file. Topic: ",
                    "Riassumi solo i passaggi recuperati pertinenti a questo argomento. Cita ogni punto, indica le parti non coperte e non affermare di aver letto tutti i file. Argomento: ")));
             panel.Children.Add(SkillButton(DT("Compare two versions", "Confronta due versioni"), "Chat_Documents_Skill_Diff", "/diff  |  ", caret: "/diff ".Length));
+            panel.Children.Add(SkillButton(DT("List indexed sections", "Elenca le sezioni indicizzate"),
+                "Chat_Documents_Skill_Outline", "/outline "));
             panel.Children.Add(SkillButton(DT("Check for contradictions", "Cerca contraddizioni"), "Chat_Documents_Skill_Contradictions", "/contradictions "));
             flyout.Content = panel;
         }

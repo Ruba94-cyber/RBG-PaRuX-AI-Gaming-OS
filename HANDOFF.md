@@ -1,3 +1,8 @@
+## 2026-12-15 - Show a selected document's visible indexed outline in Chat
+
+- This commit adds deterministic `/outline` and `/indice` commands for one exact file in the selected document scope. It displays up to 40 distinct indexed headings, sheets, slides or pages, labels a previous retained copy, and excludes archive-member coordinates. It does not expose paths, read body text into a prompt, invoke Office or auto-send.
+- Linux: 19/19 exact SQLite command/position and regression checks including production extractors with synthetic DOCX and XLSX. The parent passed 14 older regressions but did not recognize the commands. Native Documents UI, transport and actual Office/PDF execution remain NOT RUN.
+
 ## 2026-12-15 - Require the exact finite reference answer in the competitive benchmark
 
 - This commit asks both providers for the same finite ordered reference rather than telling them to continue until the output limit. It compares visible chunks incrementally and records only whether the reference matched for winner evidence. Truncated or wrong outputs cannot qualify despite matching counters. Cohorts, natural-stop requirements and thresholds are unchanged.

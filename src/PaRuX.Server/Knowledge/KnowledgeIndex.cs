@@ -1256,6 +1256,71 @@ VALUES($f,$o,$t,$h,$pg,$sh,$cr,$sl,$co,$e,$ek,$archive_path); SELECT last_insert
         return (exact.Count > 0 ? exact : list).ToList();
     }
 
+    internal sealed record IndexedOutlineRead(IReadOnlyList<string> Landmarks, bool Truncated, bool PreviousIndexedVersion);
+
+    internal IndexedOutlineRead? ReadIndexedOutline(IndexedFile expected, int limit)
+    {
+        if (limit is < 1 or > 100) return null;
+        EnsureSchema();
+        lock (_gate)
+        {
+            using SqliteConnection connection = Open();
+            using SqliteTransaction snapshot = connection.BeginTransaction(deferred: true);
+            using SqliteCommand identity = connection.CreateCommand();
+            identity.Transaction = snapshot;
+            identity.CommandText = "SELECT source_id,path,name,hash,mtime_ticks,size,previous_indexed_version "
+                + "FROM kn_files WHERE id=$f;";
+            identity.Parameters.AddWithValue("$f", expected.Id);
+            bool previous;
+            using (SqliteDataReader row = identity.ExecuteReader())
+            {
+                if (!row.Read() || expected != new IndexedFile(expected.Id, row.GetString(0), row.GetString(1),
+                    row.GetString(2), row.GetString(3), row.GetInt64(4), row.GetInt64(5))) return null;
+                previous = row.GetInt64(6) != 0;
+            }
+
+            // Work from coordinates only, never materializing document text. Archive
+            // members can reuse page/slide numbers and are outside this first outline.
+            using SqliteCommand read = connection.CreateCommand();
+            read.Transaction = snapshot;
+            read.CommandText = """
+                WITH coords AS (
+                  SELECT k.ord,
+                    CASE WHEN k.sheet IS NOT NULL AND length(trim(k.sheet))>0 THEN 'Sheet'
+                         WHEN k.slide > 0 THEN 'Slide'
+                         WHEN k.page > 0 THEN 'Page'
+                         WHEN length(trim(k.heading))>0 THEN 'Section' END AS kind,
+                    CASE WHEN k.sheet IS NOT NULL AND length(trim(k.sheet))>0 THEN k.sheet
+                         WHEN k.slide > 0 THEN CAST(k.slide AS TEXT)
+                         WHEN k.page > 0 THEN CAST(k.page AS TEXT)
+                         ELSE k.heading END AS label
+                  FROM kn_chunks k JOIN kn_searchable_files f ON f.id=k.file_id
+                  WHERE f.id=$f AND f.tier IN ('Structured','Text') AND k.ord>0
+                    AND (k.archive_member_path IS NULL OR k.archive_member_path='')
+                )
+                SELECT kind,substr(label,1,160),length(label)>160 FROM coords
+                WHERE kind IS NOT NULL AND length(trim(label))>0
+                GROUP BY kind,label COLLATE BINARY ORDER BY MIN(ord),kind,label COLLATE BINARY LIMIT $limit;
+                """;
+            read.Parameters.AddWithValue("$f", expected.Id);
+            read.Parameters.AddWithValue("$limit", limit + 1);
+            using SqliteDataReader coordinates = read.ExecuteReader();
+            var landmarks = new List<string>(limit);
+            int observed = 0;
+            while (coordinates.Read())
+            {
+                if (observed++ == limit) return new(landmarks, Truncated: true, previous);
+                string oneLine = string.Concat(coordinates.GetString(1).Select(c => char.IsControl(c) ||
+                    char.GetUnicodeCategory(c) is System.Globalization.UnicodeCategory.Format
+                        or System.Globalization.UnicodeCategory.LineSeparator
+                        or System.Globalization.UnicodeCategory.ParagraphSeparator ? ' ' : c)).Trim();
+                if (oneLine.Length > 0) landmarks.Add(coordinates.GetString(0) + ": " + oneLine
+                    + (coordinates.GetInt64(2) != 0 ? "…" : string.Empty));
+            }
+            return new(landmarks, Truncated: false, previous);
+        }
+    }
+
     /// <summary>Cheap SQLite count for large-document workflows. Use before any
     /// operation that would otherwise materialize the whole 30k-page manual.</summary>
     public int PassageChunkCount(long fileId)

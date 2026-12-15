@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 
 namespace PaRuX.Server.Knowledge;
 
-public enum DocumentSkillKind { RevisionDiff, Contradictions }
+public enum DocumentSkillKind { RevisionDiff, Contradictions, IndexedOutline }
 
 /// <summary>A document skill the person asked for in the classic Chat (a slash command or a quick action in the Documents flyout).</summary>
 public sealed record DocumentSkillInvocation(DocumentSkillKind Kind, IReadOnlyList<string> Arguments, bool Explain);
@@ -20,13 +20,15 @@ public static class DocumentSkills
     public const string Usage =
         "Document skills (they read only the selected folders):\n"
         + "- /diff <document A> | <document B>  - compare two versions of a document, found by file name or hash. With a single name, the two most recent versions of that name are compared.\n"
+        + "- /outline <file name or hash>  - list indexed headings, sheets, slides or pages without a model.\n"
         + "- /contradictions [topic]  - look for passages that give different numbers, units or identifier values for the same thing.\n"
         + "Add --explain to let the local model explain the findings.";
 
+    private static readonly string[] OutlineCommands = { "/outline", "/indice" };
     private static readonly string[] DiffCommands = { "/diff", "/compare", "/confronta", "/revisione" };
     private static readonly string[] ContradictionCommands = { "/contradictions", "/contradiction", "/contraddizioni", "/conflicts", "/conflitti" };
 
-    /// <summary>Recognises "/diff A | B", "/contradictions topic" and their Italian forms. Returns null for ordinary questions.</summary>
+    /// <summary>Recognises explicit document commands and their Italian aliases. Returns null for ordinary questions.</summary>
     public static DocumentSkillInvocation? TryParse(string? message)
     {
         if (string.IsNullOrWhiteSpace(message)) return null;
@@ -35,9 +37,12 @@ public static class DocumentSkills
         int space = text.IndexOfAny(new[] { ' ', '\t', '\r', '\n' });
         string command = (space < 0 ? text : text[..space]).ToLowerInvariant();
         string rest = space < 0 ? string.Empty : text[(space + 1)..].Trim();
+        if (OutlineCommands.Contains(command))
+            return new(DocumentSkillKind.IndexedOutline,
+                rest.Length == 0 ? [] : [rest.Trim('"')], Explain: false);
+
         bool explain = Regex.IsMatch(rest, @"(^|\s)--explain(\s|$)", RegexOptions.IgnoreCase);
         if (explain) rest = Regex.Replace(rest, @"(^|\s)--explain(?=\s|$)", " ", RegexOptions.IgnoreCase).Trim();
-
         if (DiffCommands.Contains(command))
         {
             string[] parts = Regex.Split(rest, @"\s*(?:\||\s->\s|\svs\.?\s|\scon\s)\s*", RegexOptions.IgnoreCase)
@@ -59,10 +64,13 @@ public static class DocumentSkills
         if (scope.Count == 0) return NotEnough("No indexed folder is selected.");
         try
         {
-            DocumentChatPlan plan = skill.Kind == DocumentSkillKind.RevisionDiff
-                ? RevisionDiff(service.Index, scope, skill.Arguments)
-                : Contradictions(service.Index, scope, skill.Arguments.FirstOrDefault());
-            return skill.Explain ? WithExplanation(skill, plan) : plan;
+            DocumentChatPlan plan = skill.Kind switch
+            {
+                DocumentSkillKind.RevisionDiff => RevisionDiff(service.Index, scope, skill.Arguments),
+                DocumentSkillKind.IndexedOutline => IndexedOutline(service.Index, scope, skill.Arguments),
+                _ => Contradictions(service.Index, scope, skill.Arguments.FirstOrDefault())
+            };
+            return skill.Explain && skill.Kind != DocumentSkillKind.IndexedOutline ? WithExplanation(skill, plan) : plan;
         }
         catch (Exception ex) { return NotEnough("The skill could not read the index (" + ex.GetType().Name + ")."); }
     }
@@ -139,6 +147,51 @@ public static class DocumentSkills
         if (found.Count == 1) return (found[0], null);
         string options = string.Join("; ", found.Select(f => f.Name + " (" + f.ShortHash + ")"));
         return (null, "\"" + arg + "\" matches several different documents: " + options + ". Use the full file name or a hash prefix.");
+    }
+
+    internal static DocumentChatPlan IndexedOutline(KnowledgeIndex index, IReadOnlyCollection<string> scope,
+        IReadOnlyList<string> args)
+    {
+        if (args.Count != 1 || string.IsNullOrWhiteSpace(args[0]))
+            return new(DocumentChatKind.Deterministic, "Use /outline <file name or hash> in Document Chat.", [], []);
+        var (file, error) = Resolve(index, scope, args[0]);
+        if (file is null) return NotEnough(error!);
+
+        const int displayLimit = 40;
+        var outline = index.ReadIndexedOutline(file, displayLimit);
+        if (outline is null)
+            return NotEnough("The indexed revision changed while preparing the outline. Retry /outline.");
+        if (outline.Landmarks.Count == 0)
+            return NotEnough("No supported outline positions were indexed for " + OutlineLiteral(Label(file)) + ".");
+
+        var text = new StringBuilder("Indexed outline for ").Append(OutlineLiteral(Label(file))).AppendLine(".")
+            .AppendLine("Distinct positions in indexed order; blank or unindexed sections are not listed.");
+        if (outline.PreviousIndexedVersion)
+            text.AppendLine("Previous indexed version: these positions may differ from the current file.");
+        foreach (string landmark in outline.Landmarks)
+            text.Append("- ").AppendLine(OutlineLiteral(landmark));
+        if (outline.Truncated) text.AppendLine("Showing the first 40 indexed positions only.");
+        // Locations are text, not a clickable Office or filesystem action.
+        return new(DocumentChatKind.Deterministic, text.ToString().TrimEnd(), [], []);
+    }
+
+    private static string OutlineLiteral(string value)
+    {
+        // Indexed labels are content, not links, HTML, images or markdown
+        // controls. Keep the outline itself a plain list even for such names.
+        var result = new StringBuilder(value.Length);
+        foreach (char character in value)
+        {
+            if (char.IsControl(character) || char.GetUnicodeCategory(character) is
+                UnicodeCategory.Format or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator)
+            {
+                result.Append(' ');
+                continue;
+            }
+            if (character is '\\' or '[' or ']' or '!' or '<' or '>' or '`' or '*' or '_') result.Append('\\');
+            result.Append(character);
+        }
+        return result.ToString();
     }
 
     private static string Label(IndexedFile f) => f.Name + " (" + f.ShortHash + ", modified " + new DateTime(f.MtimeTicks, DateTimeKind.Utc).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + ")";
