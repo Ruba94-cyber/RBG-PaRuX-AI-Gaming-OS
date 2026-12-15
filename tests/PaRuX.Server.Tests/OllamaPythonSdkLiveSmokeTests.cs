@@ -44,8 +44,8 @@ public sealed class OllamaPythonSdkLiveSmokeTests(ITestOutputHelper output)
         Assert.True(Path.IsPathFullyQualified(wheel) && File.Exists(wheel));
         string probe = FindTrackedTool("tools/validation-runs/verify-ollama-python-client.py");
         await ExerciseExternalProbeAsync(python, address => ["-I", "-B", probe, "--host", address, "--wheel", wheel, "--live-chat"],
-            "ollama==0.6.5", ["list_models", "running_models", "show_completion_model", "buffered_chat",
-                "streamed_generate", "client_closes_active_stream"], output);
+            "ollama==0.6.5", ["list_models", "running_models", "show_completion_model", "whitespace_model", "unknown_model",
+                "owner_scope_rejected", "buffered_chat", "streamed_generate", "client_closes_active_stream"], output);
     }
 
     internal static string FindTrackedTool(string relativePath)
@@ -96,8 +96,8 @@ public sealed class OllamaPythonSdkLiveSmokeTests(ITestOutputHelper output)
                 || authorization.Length != expected.Length
                 || !CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(authorization), expected))
             { context.Response.StatusCode = StatusCodes.Status401Unauthorized; return; }
-            // This isolated surface has no owner routes. The JavaScript probe
-            // also exercises that refusal; it is not production gateway authentication.
+            // This isolated surface has no owner routes. Both SDK probes
+            // observe the fixture's denial, not production gateway authentication.
             if (context.Request.Path.Value == "/api/v1/conversations")
             { context.Response.StatusCode = StatusCodes.Status403Forbidden; return; }
             await next();

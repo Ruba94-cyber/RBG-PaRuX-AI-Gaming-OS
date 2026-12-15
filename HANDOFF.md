@@ -1,3 +1,5 @@
+- **Windows BIC-05:** The existing loopback Python Ollama client probe enforces invalid-selector responses and scoped owner denial before optional bounded generation. Five inert Python cases passed; pinned wheel absent (NOT RUN), with no sockets, live providers or Windows tests.
+
 - **Windows BIC-16:** A saturated measured ledger no longer exposes an apparently unique speed at its oldest timestamp if a tied attempt may have been evicted. 255 offline projection/linked checks and two exact service paths with temporary production JSON stores passed; actual inference, hardware timing and AUTO remain NOT RUN.
 
 - **Windows BIC-06:** Document Search preserves focus when a keyboard page change would otherwise disable the active direction. 70 offline checks and eight extracted pager scenarios passed; native WinUI, Narrator and DPI remain NOT RUN.

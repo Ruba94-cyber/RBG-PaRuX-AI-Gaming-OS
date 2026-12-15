@@ -86,7 +86,7 @@ def verify_parux_identity(identity_client) -> None:
         raise ValueError("The target has not identified the PaRuX compatibility surface.")
 
 
-def exercise(client, model: str, live: bool) -> list[dict]:
+def exercise(client, identity_client, model: str, live: bool) -> list[dict]:
     cases: list[dict] = []
 
     def step(name, work):
@@ -110,6 +110,24 @@ def exercise(client, model: str, live: bool) -> list[dict]:
     def verify_show():
         if "completion" not in (client.show(model).capabilities or []):
             raise ValueError("Model does not advertise completion")
+
+    def verify_rejected_selector(selector, expected_status):
+        try:
+            client.show(selector)
+        except Exception as failure:
+            # The Ollama SDK surfaces HTTP failures as ResponseError with its
+            # status_code; a parser, timeout or transport failure is not proof.
+            observed = getattr(failure, "status_code", None)
+            if type(observed) is int and observed == expected_status:
+                return
+        raise ValueError("Model selector did not receive the expected rejection")
+
+    def verify_owner_scope():
+        # Same scoped key and numeric loopback already admitted by identity.
+        # Never read an owner response body, even if the scope unexpectedly leaks.
+        with identity_client.stream("GET", "/api/v1/conversations") as response:
+            if response.status_code not in (401, 403):
+                raise ValueError("Provider key was not denied at the owner boundary")
 
     def verify_text_completion(output):
         # The small token cap may legitimately finish with length. Older
@@ -163,6 +181,9 @@ def exercise(client, model: str, live: bool) -> list[dict]:
     step("list_models", verify_list)
     step("running_models", verify_processes)
     step("show_completion_model", verify_show)
+    step("whitespace_model", lambda: verify_rejected_selector(" ", 400))
+    step("unknown_model", lambda: verify_rejected_selector("parux-test-absent-model", 404))
+    step("owner_scope_rejected", verify_owner_scope)
     if live and all(case["status"] == "PASS" for case in cases):
         step("buffered_chat", verify_buffered)
         step("streamed_generate", verify_streamed)
@@ -178,7 +199,7 @@ def main() -> int:
     parser.add_argument("--wheel", type=Path, required=True, help=f"Path to the exact upstream {WHEEL}.")
     parser.add_argument("--host", type=literal_loopback, required=True, help="PaRuX loopback HTTP address and port.")
     parser.add_argument("--model", default="parux-main", choices=("parux-main",))
-    parser.add_argument("--live-chat", action="store_true", help="Run two small synthetic local inference requests.")
+    parser.add_argument("--live-chat", action="store_true", help="Run three bounded synthetic local inference requests.")
     args = parser.parse_args()
     token = os.environ.get(TOKEN_VARIABLE, "")
     if not re.fullmatch(r"parux-sk-[A-Za-z0-9_-]{43}", token):
@@ -192,8 +213,8 @@ def main() -> int:
             with httpx.Client(base_url=args.host, follow_redirects=False, trust_env=False, timeout=10.0,
                               headers=headers) as identity_client:
                 verify_parux_identity(identity_client)
-            client = client_type(host=args.host, follow_redirects=False, trust_env=False, timeout=20.0, headers=headers)
-            cases = exercise(client, args.model, args.live_chat)
+                client = client_type(host=args.host, follow_redirects=False, trust_env=False, timeout=20.0, headers=headers)
+                cases = exercise(client, identity_client, args.model, args.live_chat)
     except Exception as failure:
         print(json.dumps({"status": "BLOCKED", "reason": type(failure).__name__[:64]}))
         return 2

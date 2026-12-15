@@ -15,6 +15,20 @@ _spec.loader.exec_module(_probe)
 wheel = None
 
 
+class RejectedSelector(Exception):
+    def __init__(self, status_code):
+        self.status_code = status_code
+
+
+def scope_client(status=403, stream=None):
+    def handler(request):
+        if request.method != "GET" or request.url.path != "/api/v1/conversations":
+            raise AssertionError("Unexpected owner boundary request")
+        return httpx.Response(status, stream=stream) if stream is not None else httpx.Response(status)
+    return httpx.Client(base_url="http://127.0.0.1:8001", trust_env=False, follow_redirects=False,
+                        transport=httpx.MockTransport(handler))
+
+
 class SdkProbeTests(unittest.TestCase):
     def test_numeric_loopback_only(self):
         for value in ("http://127.0.0.1:8001", "http://[::1]:8001"):
@@ -59,6 +73,10 @@ class SdkProbeTests(unittest.TestCase):
                 ps = list
 
                 def show(self, model):
+                    if model == " ":
+                        raise RejectedSelector(400)
+                    if model == "parux-test-absent-model":
+                        raise RejectedSelector(404)
                     return Record(capabilities=["completion"])
 
                 def chat(self, **args):
@@ -67,7 +85,8 @@ class SdkProbeTests(unittest.TestCase):
                 def generate(self, **args):
                     return reply()
 
-            results = _probe.exercise(Client(), "parux-main", live=True)
+            with scope_client() as identity:
+                results = _probe.exercise(Client(), identity, "parux-main", live=True)
             return [case["status"] for case in results if case["check"] in ("buffered_chat", "streamed_generate")]
 
         for reason in (None, "stop", "length"):
@@ -78,10 +97,50 @@ class SdkProbeTests(unittest.TestCase):
                 self.assertEqual(["FAIL", "FAIL"], run(reason))
         self.assertEqual(["FAIL", "FAIL"], run(None, done=False))
 
+    def test_python_probe_enforces_scope_and_invalid_selectors_before_any_live_generation(self):
+        from types import SimpleNamespace as Record
+
+        class PrivateBody(httpx.SyncByteStream):
+            read = False
+            closed = False
+            def __iter__(self):
+                self.read = True
+                raise AssertionError("Owner body must never be read")
+            def close(self):
+                self.closed = True
+
+        class Client:
+            def list(self):
+                return Record(models=[])
+            ps = list
+            def show(self, model):
+                if model == " ":
+                    raise RejectedSelector(400)
+                if model == "parux-test-absent-model":
+                    raise RejectedSelector(404)
+                return Record(capabilities=["completion"])
+            def chat(self, **args):
+                raise AssertionError("Failed authority preflight must not send a prompt")
+
+        body = PrivateBody()
+        with scope_client(200, body) as identity:
+            cases = _probe.exercise(Client(), identity, "parux-main", live=True)
+        self.assertEqual({"whitespace_model": "PASS", "unknown_model": "PASS", "owner_scope_rejected": "FAIL",
+                          "buffered_chat": "BLOCKED", "streamed_generate": "BLOCKED",
+                          "client_closes_active_stream": "BLOCKED"},
+                         {row["check"]: row["status"] for row in cases[3:]})
+        self.assertTrue(body.closed)
+        self.assertFalse(body.read)
+
+        with scope_client(401) as identity:
+            cases = _probe.exercise(Client(), identity, "parux-main", live=False)
+        self.assertEqual(["PASS"] * 6 + ["NOT RUN"] * 3, [case["status"] for case in cases])
+
     def test_upstream_sdk_consumes_buffered_and_streamed_wire_shapes(self):
         if wheel is None:
             self.skipTest("Pass the SHA-verified upstream wheel via --wheel.")
-        expected = ["GET /api/tags", "GET /api/ps", "POST /api/show", "POST /api/chat",
+        expected = ["GET /api/tags", "GET /api/ps", "POST /api/show", "POST /api/show", "POST /api/show",
+                    "GET /api/v1/conversations", "POST /api/chat",
                     "POST /api/generate", "POST /api/generate"]
         stamp = "2000-01-01T00:00:00Z"
 
@@ -110,8 +169,15 @@ class SdkProbeTests(unittest.TestCase):
                 case "/api/tags" | "/api/ps":
                     return httpx.Response(200, json={"models": [{"name": "parux-main", "model": "parux-main"}]})
                 case "/api/show":
-                    self.assertEqual({"model":"parux-main"}, json.loads(request.content))
+                    selector = json.loads(request.content)["model"]
+                    if selector == " ":
+                        return httpx.Response(400, json={"error": "invalid"})
+                    if selector == "parux-test-absent-model":
+                        return httpx.Response(404, json={"error": "unknown"})
+                    self.assertEqual("parux-main", selector)
                     return httpx.Response(200, json={"model_info": {}, "capabilities": ["completion"]})
+                case "/api/v1/conversations":
+                    return httpx.Response(403, json={"error": "scope denied"})
                 case "/api/chat":
                     body = json.loads(request.content)
                     self.assertFalse(body["stream"])
@@ -133,26 +199,28 @@ class SdkProbeTests(unittest.TestCase):
                                           headers={"Content-Type": "application/x-ndjson"})
             raise AssertionError("Unexpected SDK request")
 
-        with _probe.load_pinned_client(wheel) as client_type:
+        with (_probe.load_pinned_client(wheel) as client_type,
+              httpx.Client(base_url="http://127.0.0.1:1234", trust_env=False, follow_redirects=False,
+                           transport=httpx.MockTransport(reply)) as identity):
             client = client_type(host="http://127.0.0.1:1234", trust_env=False, follow_redirects=False,
                                  transport=httpx.MockTransport(reply))
-            cases = _probe.exercise(client, "parux-main", live=True)
+            cases = _probe.exercise(client, identity, "parux-main", live=True)
             self.assertEqual(expected, seen)
-            self.assertEqual(["PASS"] * 6, [case["status"] for case in cases])
+            self.assertEqual(["PASS"] * 9, [case["status"] for case in cases])
             self.assertTrue(tracked.closed)
             self.assertFalse(tracked.read_past_first_chunk)
 
             done_reason = "error"
-            cases = _probe.exercise(client, "parux-main", live=True)
-            self.assertEqual(["PASS", "PASS", "PASS", "FAIL", "FAIL", "PASS"],
+            cases = _probe.exercise(client, identity, "parux-main", live=True)
+            self.assertEqual(["PASS"] * 6 + ["FAIL", "FAIL", "PASS"],
                              [case["status"] for case in cases])
 
             done_reason = "length"
-            cases = _probe.exercise(client, "parux-main", live=True)
-            self.assertEqual(["PASS"] * 6, [case["status"] for case in cases])
+            cases = _probe.exercise(client, identity, "parux-main", live=True)
+            self.assertEqual(["PASS"] * 9, [case["status"] for case in cases])
 
             tracked = TrackedResponse(early_end=True)
-            cases = _probe.exercise(client, "parux-main", live=True)
+            cases = _probe.exercise(client, identity, "parux-main", live=True)
             self.assertEqual("client_closes_active_stream", cases[-1]["check"])
             self.assertEqual("FAIL", cases[-1]["status"])
             self.assertTrue(tracked.closed)
