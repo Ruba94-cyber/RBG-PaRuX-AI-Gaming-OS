@@ -1,3 +1,8 @@
+## 2026-12-15 - Keep controller receipts bound to the current Playnite root
+
+- The tracker publishes the controller receipt only when the latest snapshot still shows the owned Playnite root generation inside the selected installation. Missing, unreadable, reused or relocated roots withhold the receipt without ending Gaming or replacing an existing mapping. The same receipt resumes when exact evidence returns. TV and startup behavior are unchanged.
+- Linux: 114/114 exact-source Playnite tracker and service xUnit checks with inert OS adapters versus 110/114 on the parent. Native Windows, real Playnite and a physical controller remain NOT RUN.
+
 ## 2026-12-15 - Swap captions without moving comic panels
 
 - A saved comic in Normal Chat accepts a literal caption-only swap by two exact current panel ordinals in English or Italian. The existing immutable checkpoint and chat ownership rules apply. This keeps the panel order, visual prompts and story unchanged and does not start rendering or add a fixed Story button.

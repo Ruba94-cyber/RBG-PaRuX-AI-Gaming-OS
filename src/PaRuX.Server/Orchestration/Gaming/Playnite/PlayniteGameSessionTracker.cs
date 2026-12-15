@@ -265,7 +265,14 @@ internal sealed class PlayniteGameSessionTracker
         TrackedProcess? controllerCandidate = null;
         // The fixed-point scan stops at the tracking cap, so later rows cannot
         // prove a unique controller candidate even if all tracked rows were readable.
-        if (_active && _tracked.Count < MaxTracked && !unresolvedOwnedControllerWindow && ownedPlaynite is { } owner)
+        // Tracked children can outlive their Playnite parent. That preserves Gaming,
+        // but historical ancestry alone cannot establish that the exact owned root
+        // is still observable in the selected installation for controller authority.
+        if (_active && _tracked.Count < MaxTracked && !unresolvedOwnedControllerWindow &&
+            ownedPlaynite is { } owner && roots.TryGetValue(owner.Pid, out DateTime observedRootStart) &&
+            observedRootStart == owner.StartUtc && installFolder is not null &&
+            Detail(owner.Pid)?.Path is { Length: > 0 } observedRootPath &&
+            PlayniteLocator.IsInFolder(observedRootPath, installFolder))
         {
             // A second plausible window is ambiguity, not permission to guess a game.
             foreach (TrackedProcess process in game)

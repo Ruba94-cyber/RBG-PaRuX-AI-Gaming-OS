@@ -133,8 +133,13 @@ public sealed class PlayniteSessionServiceTests : IDisposable
         }
     }
 
-    [Fact]
-    public async Task Controller_receipt_uses_owned_live_game_and_ends_only_on_complete_exit_evidence()
+    [Theory]
+    [InlineData("intact")]
+    [InlineData("missing")]
+    [InlineData("unreadable")]
+    [InlineData("reused")]
+    [InlineData("outside")]
+    public async Task Controller_receipt_uses_owned_live_game_and_ends_only_on_complete_exit_evidence(string rootDrift)
     {
         string playnite = Path.Combine(_dir, "Playnite.FullscreenApp.exe");
         string game = Path.Combine(_dir, "NativeGame.exe");
@@ -163,6 +168,32 @@ public sealed class PlayniteSessionServiceTests : IDisposable
         var receipt = Assert.IsType<ManualGamePadSessionReceipt>(service.GetControllerSession());
         Assert.Equal(game, Assert.Single(pad.Registered));
         Assert.Equal(receipt, service.GetControllerSession());
+
+        // The owner handle can still look live when the process snapshot
+        // cannot attest its generation and installation. Do not lose Gaming
+        // or the ledger, and resume the exact receipt when evidence returns.
+        if (rootDrift != "intact")
+        {
+            switch (rootDrift)
+            {
+                case "missing": source.Remove(root.Id); break;
+                case "unreadable": source.UnreadablePid = root.Id; break;
+                case "reused": source.Add(root.Id, 1, "Playnite.FullscreenApp.exe", 13, path: playnite); break;
+                case "outside":
+                    source.Add(root.Id, 1, "Playnite.FullscreenApp.exe", 0,
+                        path: Path.Combine(Path.GetTempPath(), "fixture-other-playnite", "Playnite.FullscreenApp.exe"));
+                    break;
+            }
+            await service.TickAsync(default);
+            Assert.Null(service.GetControllerSession());
+            Assert.True(service.GameRunning);
+            Assert.Equal(ManualGamePadSessionStates.Active, pad.Ledger.Get(receipt.Identity)?.State);
+            Assert.Single(pad.Registered);
+            source.UnreadablePid = null;
+            source.Add(root.Id, 1, "Playnite.FullscreenApp.exe", 0, path: playnite);
+            await service.TickAsync(default);
+            Assert.Equal(receipt, service.GetControllerSession());
+        }
 
         // A contradictory path with the same numeric PID and start stamp
         // is not a trusted mapping readback or proof of the old game exiting.
