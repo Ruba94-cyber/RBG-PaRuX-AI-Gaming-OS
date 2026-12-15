@@ -1,3 +1,5 @@
+- **Windows BIC-16:** Added an internal structural validator for future exact all-shard open/readiness evidence. Twenty-nine inert cases passed. A supported backend or independent authorized Windows observer is still required; no collector, tracing, process startup, route or activation was added or used.
+
 - **Windows BIC-13:** Ordinary Chat's existing panel-range command also works for an exact unpinned comic and active text-only storyboard, with a single editable review and durable all-or-none save. Exact wiring and real TEMP SQLite/session checks passed, including missing motion, dismissal, retired chat, replay and veto. A transient unsaved tail must be saved/reopened first; it is not silently persisted. No WinUI, model or rendering executed.
 
 - **Windows BIC-16:** Internal managed split admission can SHA-check every exact shard under bounded simultaneous read leases. Nineteen offline temp-file and provenance cases passed. Generic resident activation remains unwired pending native Windows proof of compatible hold-through-shard-open and release after readiness; no backend, model or transfer ran.
