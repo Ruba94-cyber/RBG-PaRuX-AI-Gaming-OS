@@ -1,3 +1,8 @@
+## 2026-12-15 - Swap captions without moving comic panels
+
+- A saved comic in Normal Chat accepts a literal caption-only swap by two exact current panel ordinals in English or Italian. The existing immutable checkpoint and chat ownership rules apply. This keeps the panel order, visual prompts and story unchanged and does not start rendering or add a fixed Story button.
+- Linux: 51/51 directly compiled parser and draft xUnit cases, seven new and 44 copy/move/swap regressions. Native WinUI, saved-history restart and rendering remain NOT RUN.
+
 ## 2026-12-15 - Size the GGUF review against the selected AMD or Intel adapter
 
 - GGUF variant review uses the exact byte headroom, including zero, of the fresh selected AMD/Intel Vulkan adapter. When that observation cannot be attributed, the review labels its capacity fallback instead of passing off a legacy scalar as measured headroom. It makes no new request or change to downloads, manual selection or AUTO authority.
