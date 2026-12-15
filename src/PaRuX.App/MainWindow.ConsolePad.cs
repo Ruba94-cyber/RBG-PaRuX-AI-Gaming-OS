@@ -191,6 +191,10 @@ public sealed partial class MainWindow
                 _ => null
             };
             if (target != null && target.Focus(FocusState.Programmatic)) return true;
+            // A dialog that rejected focus must not fall through to an arbitrary
+            // first control (which can be the confirmation button). Try only Close.
+            return close != null && !ReferenceEquals(target, close)
+                && OwnsInteractiveFocus(close, child) && close.Focus(FocusState.Programmatic);
         }
         return FocusManager.FindFirstFocusableElement(child) is Control first &&
             OwnsInteractiveFocus(first, child) && first.Focus(FocusState.Programmatic);

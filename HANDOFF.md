@@ -1,3 +1,8 @@
+## 2026-12-15 - Keep rejected dialog focus recovery on Close
+
+- This commit keeps Console controller recovery scoped to the still-enabled Close button if a dialog rejects its chosen focus target. Generic popup focus remains available for non-dialog overlays only.
+- Linux: 14/14 extracted and source-wiring checks, versus 9/14 on the prior code. Physical controller, native WinUI and actual Playnite remain NOT RUN.
+
 ## 2026-12-15 - Verify complete MP4 framing before recovered video receipts
 
 - This commit verifies the exact recovered MP4 framing before producing an inline or a large path-only result. The large path-only case reads bounded headers rather than allocating the payload. This is not a codec or playback claim.

@@ -72,6 +72,20 @@ public sealed class ConsolePadFocusScopeWiringTests
         Assert.True(accept >= 0 && owner > accept && index > owner && select > index);
     }
 
+    [Fact]
+    public void Dialog_rescue_that_fails_to_focus_its_target_never_reaches_generic_popup_focus()
+    {
+        string overlays = Read("MainWindow.ConsolePad.cs");
+        int rescue = overlays.IndexOf("private bool RescueOverlayFocus", StringComparison.Ordinal);
+        Assert.True(rescue >= 0);
+        string body = overlays[rescue..];
+        int declared = body.IndexOf("target.Focus(FocusState.Programmatic)", StringComparison.Ordinal);
+        int safeFallback = body.IndexOf("return close != null && !ReferenceEquals(target, close)", StringComparison.Ordinal);
+        int generic = body.IndexOf("return FocusManager.FindFirstFocusableElement(child)", StringComparison.Ordinal);
+        Assert.True(declared >= 0 && safeFallback > declared && generic > safeFallback);
+        Assert.Contains("OwnsInteractiveFocus(close, child) && close.Focus(FocusState.Programmatic);", body[safeFallback..generic]);
+    }
+
     private static string Read(string name)
     {
         string path = Path.Combine("src", "PaRuX.App", name);
