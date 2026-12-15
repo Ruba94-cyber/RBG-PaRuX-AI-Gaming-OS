@@ -1,3 +1,8 @@
+## 2026-12-15 - Require a coherent declared timeline for the DPI evidence matrix
+
+- This commit checks separate timezone-qualified declared run intervals and the case timestamps they cover for the 100%, 125% and 150% reports. Incomplete legacy evidence remains inspectable with a non-success exit. Reported chronology does not establish that the PC used a given scale or ran an exact build.
+- Linux PowerShell: 63 synthetic cases versus 51/63 on the parent, plus shared TRX and runner architecture contracts. Real Windows DPI and FlaUI remain NOT RUN.
+
 ## 2026-12-15 - Rename paired conversations without overwriting their contents
 
 - This commit routes Android's rename through a title-only update on the exact retained conversation. It preserves current content, nested fields and references, including desktop-only story metadata. It cannot create or rename an Incognito, missing, malformed or ambiguous row. Unsupported/uncertain Core outcomes produce refresh guidance without a full-document fallback.

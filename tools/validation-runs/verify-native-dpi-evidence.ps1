@@ -34,6 +34,19 @@ function Read-DpiEvidenceGuid([string]$Text) {
     return $id
 }
 
+# TRX producer wall-clock times are consistently interpreted by their
+# explicit offset, never the timezone of the machine reading the report.
+function Read-DpiEvidenceTime([string]$Text) {
+    $time = [DateTimeOffset]::MinValue
+    if ($Text -cnotmatch '\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,7})?(?:Z|[+-][0-9]{2}:[0-9]{2})\z' -or
+        $Text.EndsWith('-00:00', [StringComparison]::Ordinal) -or
+        -not [DateTimeOffset]::TryParse($Text, [Globalization.CultureInfo]::InvariantCulture,
+            [Globalization.DateTimeStyles]::None, [ref]$time)) {
+        throw 'Missing or invalid timezone-qualified native DPI timestamp.'
+    }
+    return $time
+}
+
 function Read-ScaleDpiEvidence([string]$Path, [int]$Scale, [int]$ExpectedDpi,
     [Collections.Generic.HashSet[Guid]]$SeenRuns,
     [Collections.Generic.HashSet[Guid]]$SeenExecutions) {
@@ -87,6 +100,31 @@ function Read-ScaleDpiEvidence([string]$Path, [int]$Scale, [int]$ExpectedDpi,
         throw 'Missing, invalid or reused native DPI test run identity.'
     }
     $records = $doc.SelectNodes('/trx:TestRun/trx:Results/trx:UnitTestResult[@outcome="Passed"]', $ns)
+    $times = $run.SelectNodes('trx:Times', $ns)
+    if ($times.Count -gt 1) { throw 'Duplicate native DPI run times.' }
+    $declaredStart = $null
+    $declaredFinish = $null
+    if ($times.Count -eq 1) {
+        # VSTest writes creation/queuing when it creates the report; those
+        # fields need not precede the actual recorded start of the run.
+        $declaredStart = Read-DpiEvidenceTime ($times[0].GetAttribute('start'))
+        $declaredFinish = Read-DpiEvidenceTime ($times[0].GetAttribute('finish'))
+        if ($declaredStart -ge $declaredFinish) { throw 'Invalid native DPI run interval.' }
+    }
+    foreach ($row in $records) {
+        if ($null -eq $declaredStart) {
+            if ($row.HasAttribute('startTime') -or $row.HasAttribute('endTime')) {
+                throw 'Partial native DPI timing evidence.'
+            }
+            continue
+        }
+        $caseStart = Read-DpiEvidenceTime ($row.GetAttribute('startTime'))
+        $caseFinish = Read-DpiEvidenceTime ($row.GetAttribute('endTime'))
+        if ($caseStart -lt $declaredStart -or $caseStart -gt $caseFinish -or $caseFinish -gt $declaredFinish) {
+            throw 'Native DPI case timing falls outside its run interval.'
+        }
+    }
+
     # VSTest writes a declared method and an execution entry independently
     # of the result's display name. Require a consistent join in this snapshot.
     $matrixClass = 'PaRuX.UITests.Tests.NavigationLayoutReachabilityTests'
@@ -210,7 +248,11 @@ function Read-ScaleDpiEvidence([string]$Path, [int]$Scale, [int]$ExpectedDpi,
     }
 
     if ($seen.Count -ne $numberOfCases) { throw 'Native DPI case inventory is incomplete.' }
-    [pscustomobject]@{ scalePercent = $Scale; observedDpi = $ExpectedDpi; cases = $seen.Count; trxSha256 = $digest }
+    [pscustomobject]@{
+        scalePercent = $Scale; observedDpi = $ExpectedDpi; cases = $seen.Count; trxSha256 = $digest
+        runStartedUtc = if ($null -ne $declaredStart) { $declaredStart.UtcDateTime.ToString('o', [Globalization.CultureInfo]::InvariantCulture) } else { $null }
+        runFinishedUtc = if ($null -ne $declaredFinish) { $declaredFinish.UtcDateTime.ToString('o', [Globalization.CultureInfo]::InvariantCulture) } else { $null }
+    }
 }
 
 try {
@@ -221,14 +263,30 @@ try {
         Read-ScaleDpiEvidence -Path $Scale125Trx -Scale 125 -ExpectedDpi 120 -SeenRuns $seenRuns -SeenExecutions $seenExecutions
         Read-ScaleDpiEvidence -Path $Scale150Trx -Scale 150 -ExpectedDpi 144 -SeenRuns $seenRuns -SeenExecutions $seenExecutions
     )
+    $dated = @($records | Where-Object { $null -ne $_.runStartedUtc } | Sort-Object -Property runStartedUtc)
+    if ($dated.Count -ne 0 -and $dated.Count -ne $records.Count) {
+        throw 'The native DPI matrix mixes dated and undated runs.'
+    }
+    for ($i = 1; $i -lt $dated.Count; $i++) {
+        # Normalized UTC round-trip strings all have the same ordering as
+        # their instants. Scale order is intentionally not prescribed.
+        if ([string]::CompareOrdinal($dated[$i].runStartedUtc, $dated[$i - 1].runFinishedUtc) -lt 0) {
+            throw 'Native DPI scale runs overlap.'
+        }
+    }
     [ordered]@{
         schemaVersion = 1
-        status = 'EVIDENCE_COMPLETE'
+        status = if ($dated.Count -eq 0) { 'INCOMPLETE_TIMELINE' } else { 'EVIDENCE_COMPLETE' }
         scope = 'BIC-06 operator-recorded navigation tests only'
         nativeExecutionIndependentlyAttested = $false
         artifactSourceIndependentlyAttested = $false
+        recordedTimeline = if ($dated.Count -eq 0) { 'NOT REPORTED' } else { 'DISJOINT DECLARED WINDOWS' }
         scales = $records
     } | ConvertTo-Json -Depth 4
+    # Keep an explicit diagnostic for old undated reports without letting
+    # callers that inspect only the exit code treat it as acceptance evidence.
+    if ($dated.Count -eq 0) { exit 2 }
+    exit 0
 } catch {
     throw 'The BIC-06 evidence is incomplete or inconsistent; no DPI matrix result was issued.'
 }

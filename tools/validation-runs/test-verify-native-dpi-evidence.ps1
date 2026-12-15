@@ -17,7 +17,29 @@ $cases = @(
 $testIds = @(1..8 | ForEach-Object { [Guid]::NewGuid().ToString('D') })
 function New-Fixture([string]$Name, [int]$Dpi, [string]$Defect = '', [string]$RunId = ([Guid]::NewGuid().ToString('D')),
     [string]$FirstExecutionId = ([Guid]::NewGuid().ToString('D')), [switch]$UpperCaseExecutionIds,
-    [switch]$ParameterizedDefinitions, [switch]$ShareFirstMethodDefinition) {
+    [switch]$ParameterizedDefinitions, [switch]$ShareFirstMethodDefinition, [switch]$Undated, [string]$TimeFault = '') {
+    # Date scales out of order and include an explicit non-UTC producer offset.
+    $start = switch ($Dpi) {
+        96 { '2026-02-01T10:12:00Z' }
+        120 { '2026-02-01T11:16:00+01:00' }
+        144 { '2026-02-01T10:10:00Z' }
+    }
+    if ($TimeFault -eq 'overlap') { $start = '2026-02-01T10:12:20Z' }
+    $startTime = [DateTimeOffset]::Parse($start, [Globalization.CultureInfo]::InvariantCulture)
+    $finish = $startTime.AddMinutes(1).ToString('o', [Globalization.CultureInfo]::InvariantCulture)
+    $rowStart = $startTime.AddSeconds(5).ToString('o', [Globalization.CultureInfo]::InvariantCulture)
+    $rowEnd = $startTime.AddSeconds(6).ToString('o', [Globalization.CultureInfo]::InvariantCulture)
+    if ($TimeFault -eq 'run-inverted') { $finish = $startTime.AddTicks(-1).ToString('o') }
+    if ($TimeFault -eq 'run-imaginary-offset') { $start = $start.Replace('+01:00', '-00:00') }
+    if ($TimeFault -eq 'run-unqualified') { $start = $start.Replace('+01:00', '') }
+    if ($TimeFault -eq 'case-outside') { $rowEnd = $startTime.AddMinutes(2).ToString('o') }
+    if ($TimeFault -eq 'case-inverted') { $rowEnd = $startTime.AddSeconds(2).ToString('o') }
+    $runTimes = '<Times creation="' + $finish + '" queuing="' + $finish + '" start="' + $start + '" finish="' + $finish + '"/>'
+    if ($TimeFault -eq 'duplicate-run-times') { $runTimes += $runTimes }
+    if ($Undated -or $TimeFault -eq 'rows-only') { $runTimes = '' }
+    $resultTimes = ' startTime="' + $rowStart + '" endTime="' + $rowEnd + '"'
+    if ($TimeFault -eq 'case-missing') { $resultTimes = ' startTime="' + $rowStart + '"' }
+    if ($Undated) { $resultTimes = '' }
     $rows = [Collections.Generic.List[string]]::new()
     $definitions = [Collections.Generic.List[string]]::new()
     $entries = [Collections.Generic.List[string]]::new()
@@ -113,7 +135,7 @@ function New-Fixture([string]$Name, [int]$Dpi, [string]$Defect = '', [string]$Ru
                 }
             }
             $executionAttribute = if ($null -ne $executionId) { ' executionId="' + $executionId + '"' } else { '' }
-            $rows.Add('<UnitTestResult' + $executionAttribute + ' testId="' + $resultTestId + '" testName="' +
+            $rows.Add('<UnitTestResult' + $executionAttribute + $resultTimes + ' testId="' + $resultTestId + '" testName="' +
                 $test + '" outcome="Passed"><Output><StdOut>' + $body + '</StdOut>' + $diagnostics +
                 '</Output>' + $otherOutput + $innerResults + '</UnitTestResult>')
             if ($emitDefinition) {
@@ -136,7 +158,7 @@ function New-Fixture([string]$Name, [int]$Dpi, [string]$Defect = '', [string]$Ru
         'missing-test-entries' { $entryXml = '' }
         'duplicate-entry-section' { $entryXml += '<TestEntries/>' }
     }
-    $xml = '<TestRun' + $idAttribute + ' xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010"><Results>' + ($rows -join '') +
+    $xml = '<TestRun' + $idAttribute + ' xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">' + $runTimes + '<Results>' + ($rows -join '') +
         '</Results>' + $definitionXml + $entryXml +
         '<ResultSummary outcome="Completed"><Counters total="8" executed="8" passed="8" failed="0" error="0" timeout="0" aborted="0" inconclusive="0" notExecuted="0"/></ResultSummary></TestRun>'
     [IO.File]::WriteAllText($path, $xml)
@@ -148,6 +170,7 @@ try {
     $a = New-Fixture '100.trx' 96 -RunId $runId -FirstExecutionId $firstExecutionId
     $b = New-Fixture '125.trx' 120 -UpperCaseExecutionIds
     $c = New-Fixture '150.trx' 144
+    $LASTEXITCODE = -1
     $proof = (& $checker $a $b $c) | ConvertFrom-Json
     if ($proof.status -cne 'EVIDENCE_COMPLETE' -or $proof.nativeExecutionIndependentlyAttested -or
         $proof.artifactSourceIndependentlyAttested -or $proof.scales.Count -ne 3 -or
@@ -158,6 +181,33 @@ try {
     }
     $failures = [Collections.Generic.List[string]]::new()
     $checked = 1
+    if ($LASTEXITCODE -ne 0 -or $proof.recordedTimeline -cne 'DISJOINT DECLARED WINDOWS' -or
+        ([DateTimeOffset]$proof.scales[1].runStartedUtc).ToUniversalTime() -ne [DateTimeOffset]'2026-02-01T10:16:00Z' -or
+        ([DateTimeOffset]$proof.scales[2].runFinishedUtc).ToUniversalTime() -ne [DateTimeOffset]'2026-02-01T10:11:00Z') {
+        $failures.Add('utc-disjoint-windows')
+    }
+    $undated100 = New-Fixture 'undated-100.trx' 96 -Undated
+    $undated125 = New-Fixture 'undated-125.trx' 120 -Undated
+    $undated150 = New-Fixture 'undated-150.trx' 144 -Undated
+    $LASTEXITCODE = -1
+    $legacy = (& $checker $undated100 $undated125 $undated150) | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 2 -or $legacy.status -cne 'INCOMPLETE_TIMELINE' -or $legacy.recordedTimeline -cne 'NOT REPORTED' -or
+        @($legacy.scales | Where-Object { $null -ne $_.runStartedUtc -or $null -ne $_.runFinishedUtc }).Count -ne 0) {
+        $failures.Add('undated-diagnostic-should-not-pass')
+    }
+    $checked++
+    $refused = $false
+    try { $null = & $checker $a $undated125 $c } catch { $refused = $true }
+    if (-not $refused) { $failures.Add('mixed-dated-and-undated') }
+    $checked++
+    foreach ($fault in @('overlap', 'run-inverted', 'run-imaginary-offset', 'run-unqualified',
+        'case-outside', 'case-inverted', 'case-missing', 'duplicate-run-times', 'rows-only')) {
+        $timing = New-Fixture "$fault.trx" 120 -TimeFault $fault
+        $refused = $false
+        try { $null = & $checker $a $timing $c } catch { $refused = $true }
+        if (-not $refused) { $failures.Add($fault) }
+        $checked++
+    }
     $parameterized = New-Fixture 'parameterized.trx' 120 -ParameterizedDefinitions
     $sharedMethod = New-Fixture 'shared-method-id.trx' 120 -ShareFirstMethodDefinition
     $unrelatedOutput = New-Fixture 'unrelated-output.trx' 120 'unrelated-output'
