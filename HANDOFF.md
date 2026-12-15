@@ -1,3 +1,8 @@
+## 2026-12-15 - Keep local storyboard notices out of token coverage
+
+- The local Chat usage report omits exact storyboard notices that carry no token evidence. They no longer replace the latest completed model reply or dilute coverage. Explicitly reported usage, unmarked legacy replies without usage and normal partial/failed/interrupted handling are unchanged. No accounting, provider or transmission defaults changed.
+- Linux: 38/38 direct formatter, usage-parser, conversation projection and source-contract checks versus 36/38 on the prior presenter. Native WinUI and live provider or MCP usage remain NOT RUN.
+
 ## 2026-12-15 - Add coarse keyboard nudges to Chat image crop
 
 - In the existing Chat image crop preview, the focused move control uses arrows for one source pixel and Shift+arrows for ten. The selected rectangle clamps to the source bounds without resizing and respects the existing pointer, exact-visit and Gaming admission. No implicit save, original edit or file export was added.

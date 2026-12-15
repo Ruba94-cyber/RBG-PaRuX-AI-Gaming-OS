@@ -253,6 +253,57 @@ public sealed class ChatTokenUsageTests
             ChatUsageReportPresenter.Build(new Conversation(), italian: true));
     }
 
+    [Fact]
+    public void Local_storyboard_notices_do_not_replace_latest_reply_or_reduce_coverage()
+    {
+        var chat = new Conversation
+        {
+            Messages =
+            [
+                new ChatMessage { Role = "assistant", Usage = new() { PromptTokens = 38, CompletionTokens = 9 } },
+                new ChatMessage
+                {
+                    Role = "assistant", CharacterReferenceAction = "story-summary", Content = "Saved storyboard progress."
+                }
+            ]
+        };
+        string english = ChatUsageReportPresenter.Build(chat, italian: false);
+        Assert.StartsWith("Last completed reply: 38 in · 9 out\n", english, StringComparison.Ordinal);
+        Assert.Contains("over 1 replies with data", english, StringComparison.Ordinal);
+        Assert.StartsWith("Ultima risposta completata: 38 in ingresso · 9 in uscita\n",
+            ChatUsageReportPresenter.Build(chat, italian: true), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Storyboard_only_chat_has_no_completed_provider_reply()
+    {
+        var chat = new Conversation
+        {
+            Messages = [new ChatMessage { Role = "assistant", CharacterReferenceAction = "story-summary" }]
+        };
+        Assert.Equal("No completed replies in this chat.", ChatUsageReportPresenter.Build(chat, italian: false));
+    }
+
+    [Fact]
+    public void Present_token_evidence_on_a_marked_row_and_unmarked_legacy_replies_remain_visible()
+    {
+        var chat = new Conversation
+        {
+            Messages =
+            [
+                new ChatMessage
+                {
+                    Role = "assistant", CharacterReferenceAction = "story-summary",
+                    Usage = new() { PromptTokens = 14, CompletionTokens = 6 }
+                },
+                new ChatMessage { Role = "assistant", Content = "Unmarked legacy text." }
+            ]
+        };
+        string report = ChatUsageReportPresenter.Build(chat, italian: false);
+        Assert.StartsWith("Last completed reply: no data reported by the server\n", report, StringComparison.Ordinal);
+        Assert.Contains("14 tokens in (1/2 replies), 6 out (1/2 replies)", report, StringComparison.Ordinal);
+    }
+
 }
 
 /// <summary>Pins the real wiring (server asks for usage, client parses and stores it, /usage is local, indicator is Advanced-only).</summary>
