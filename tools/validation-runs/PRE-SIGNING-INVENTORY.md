@@ -27,12 +27,13 @@ three-distribution inventory. If multiple distributions claim the same path,
 physical input, or artifact bytes, every observed affected distribution loses
 receipt credit, including the first one read. Unrelated receipts keep their own
 result. Reports go to stdout; the script never edits inputs.
-After the final input read it rechecks the resolved paths, large-artifact
-metadata, and the bounded candidate plan and producer receipt bytes. An
-observed change blocks matching for the affected artifact or receipt; a
-changed plan makes the run invalid. Large artifacts are not hashed a second
-time, and these observations are not an atomic snapshot. Keep the directory
-quiescent and remeasure before signing if anything may have changed.
+After rehashing the bounded candidate plan and producer receipts, the helper
+makes a final pass over resolved paths and metadata for every input, including
+the plan. An observed change blocks matching for the affected artifact or
+receipt; a changed plan makes the run invalid. Large artifacts are hashed a
+second time only with `--rehash-artifacts`. Neither mode is an atomic snapshot:
+keep the directory quiescent and remeasure before signing if anything may have
+changed.
 
 The Android receipt can be the existing local
 [`inspect-unsigned-android-apk.py`](inspect-unsigned-android-apk.py) output. For

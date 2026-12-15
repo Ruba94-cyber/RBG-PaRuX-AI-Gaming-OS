@@ -1,3 +1,8 @@
+## 2026-12-15 - Recheck unsigned package inputs after the last content read
+
+- After planned content reads, the offline pre-signing inventory now makes one metadata and path pass over every input, including a final check on the plan. An observed late artifact or receipt replacement revokes only the affected lane and removes that input's stale evidence. A changed plan still invalidates the run. The optional second artifact hash remains opt-in and neither mode is an atomic snapshot or proof of signing.
+- Linux: 18/18 inventory tests and 55/55 package evidence collector regressions. Both replacement variants in the new inventory case falsely matched on the previous code. No package build, installer execution, signature or native Windows acceptance was run.
+
 ## 2026-12-15 - Keep frame-copy availability aligned with the reviewed MP4 playhead
 
 - Save frame copy follows the playhead when no explicit time is entered. EOF, an invalid decoder state or a changed reviewed duration cannot submit. Typed frame time remains independent. The coalesced playback affordance refresh reuses attachment ownership already observed in that callback, writes enable state only when changed, and the final Save path still rechecks the exact attachment and visit.

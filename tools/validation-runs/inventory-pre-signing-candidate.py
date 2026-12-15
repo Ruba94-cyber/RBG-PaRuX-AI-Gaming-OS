@@ -159,30 +159,48 @@ def _reobserve_inventory(witness, distributions, *, stage="collection", rehash_s
     bytes again. No witness fields are returned publicly.
     """
     changed = {}
-    # Finish bounded receipt reads before the last large-artifact stat observations.
-    for observation in sorted(witness.inputs, key=lambda item: not item.is_receipt):
-        if observation.kind not in distributions:
-            continue
+    observations = [item for item in witness.inputs if item.kind in distributions]
+
+    def observe(observation, rehash):
         try:
             path = relative_file(witness.canonical_plan.parent, observation.name, observation.suffix)
-            unchanged = _same_regular_file(path, observation.stamp)
-            rehash = rehash_small_inputs if observation.is_receipt else rehash_artifacts
-            if unchanged and rehash:
+            if not _same_regular_file(path, observation.stamp):
+                return False
+            if rehash:
                 _, digest, stamp, _ = measure(path, MAX_JSON if observation.is_receipt else MAX_ARTIFACT)
-                unchanged = stamp == observation.stamp and digest == observation.digest
+                return stamp == observation.stamp and digest == observation.digest
+            return True
         except (OSError, ValueError, RuntimeError):
-            unchanged = False
-        if not unchanged:
-            changed.setdefault(observation.kind, []).append(
-                "candidate producer receipt" if observation.is_receipt else "candidate artifact")
+            return False
+
+    def mark_changed(observation):
+        reasons = changed.setdefault(observation.kind, [])
+        reason = "candidate producer receipt" if observation.is_receipt else "candidate artifact"
+        if reason not in reasons:
+            reasons.append(reason)
+
+    # Rehash only the requested inputs, then finish the plan observation before
+    # the final metadata sweep. Reads performed later in the round can otherwise
+    # leave previously checked producer receipts or artifacts looking current.
+    for observation in sorted(observations, key=lambda item: not item.is_receipt):
+        rehash = rehash_small_inputs if observation.is_receipt else rehash_artifacts
+        if rehash and not observe(observation, rehash=True):
+            mark_changed(observation)
 
     require(_same_plan_path(witness.requested_plan, witness.canonical_plan, witness.plan_stamp),
             f"input plan changed before {stage} completed")
     if rehash_small_inputs:
         _, digest, stamp, _ = measure(witness.canonical_plan, MAX_JSON)
-        require(stamp == witness.plan_stamp and digest == witness.plan_digest
-                and _same_plan_path(witness.requested_plan, witness.canonical_plan, witness.plan_stamp),
+        require(stamp == witness.plan_stamp and digest == witness.plan_digest,
                 f"input plan changed before {stage} completed")
+
+    # This sweep checks only metadata and path identity; no later rehash can
+    # hide an observable change to an earlier input. It is not atomic.
+    for observation in sorted(observations, key=lambda item: not item.is_receipt):
+        if not observe(observation, rehash=False):
+            mark_changed(observation)
+    require(_same_plan_path(witness.requested_plan, witness.canonical_plan, witness.plan_stamp),
+            f"input plan changed before {stage} completed")
     return changed
 
 
