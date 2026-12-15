@@ -1329,7 +1329,7 @@ internal static class ChatCharacterReferencePolicy
         if (board == null || scopeId != board.ScopeId) return default;
         Scene? scene = board.Scenes.FirstOrDefault(item => item.RevisionId == revisionId);
         if (scene == null) return default;
-        var selection = ResolveStoryboardStill(chat, board, scene, limit);
+        var selection = ResolveLiveStoryboardStill(chat, board, scene, limit);
         return (selection.Still, selection.Digest);
     }
 
@@ -1337,9 +1337,7 @@ internal static class ChatCharacterReferencePolicy
         string? scopeId, ChatAttachment source, string? digest)
     {
         var (still, proof) = ChooseActiveStoryboardStill(chat, limit, revisionId, scopeId);
-        return still != null && still.Id == source.Id && still.LocalPath == source.LocalPath
-            && still.MediaJobId == source.MediaJobId && still.SizeBytes == source.SizeBytes
-            && IsDigest(digest) && string.Equals(proof, digest, StringComparison.OrdinalIgnoreCase);
+        return SameStoryboardImage(still, source) && IsDigest(digest) && string.Equals(proof, digest, StringComparison.OrdinalIgnoreCase);
     }
 
     internal static StoryStillReuseReceipt? MakeStillReuseReceipt(ChatAttachment? still, string? digest) =>
@@ -1354,7 +1352,49 @@ internal static class ChatCharacterReferencePolicy
         anchor != null && LocalStoryboardRenderArchive.IsCanonicalId(anchor.AttachmentId)
         && LocalStoryboardRenderArchive.IsCanonicalId(anchor.MediaJobId) && IsDigest(anchor.Sha256) && IsDigest(anchor.PathSha256);
 
-    private static StillSelection ResolveStoryboardStill(Conversation chat, Storyboard board, Scene scene, long limit)
+    private static bool SameStoryboardImage(ChatAttachment? first, ChatAttachment? second) =>
+        first is not null && second is not null && first.Id == second.Id && first.LocalPath == second.LocalPath
+        && first.FileName == second.FileName && first.MediaType == second.MediaType && first.MediaJobId == second.MediaJobId
+        && first.SizeBytes == second.SizeBytes;
+
+    private static StillSelection ResolveLiveStoryboardStill(Conversation chat, Storyboard board, Scene scene, long limit)
+    {
+        if (chat.IsIncognito || !LocalStoryboardRenderArchive.IsCanonicalId(board.ScopeId))
+            return new(null, null, true);
+        if (scene.StillLineage is not null) return ResolveStoryboardStill(chat, board, scene, limit, exactLiveReference: true);
+
+        int latest = chat.Messages.FindLastIndex(row => IsOwnedBy(chat, row)
+            && row.CharacterStorySceneId == scene.RevisionId && row.CharacterReferenceAction is Edit or Render);
+        if (latest < 0) return default;
+        if (latest == 0 || chat.Messages[latest].CharacterStoryScopeId != board.ScopeId)
+            return new(null, null, true);
+        var (still, digest) = ChooseVideoStill(chat, limit, scene.RevisionId, board.ScopeId, out var render);
+        if (render is null || !ReferenceEquals(chat.Messages[latest], render))
+            return new(null, null, true);
+
+        ChatMessage request = chat.Messages[latest - 1];
+        var (pin, _) = ChooseEditSource(chat, null, limit);
+        return request.Attachments is { Count: 1 } && SameStoryboardImage(request.Attachments[0], pin)
+            && string.Equals(request.Content, scene.Still, StringComparison.Ordinal)
+            ? new(still, digest, true) : new(null, null, true);
+    }
+
+    private static ChatMessage? ResolveLiveStoryboardClip(Conversation chat, Storyboard board, Scene scene,
+        ChatAttachment still, string? digest, out bool observedAttempt)
+    {
+        int latest = chat.Messages.FindLastIndex(row => IsOwnedBy(chat, row)
+            && row.CharacterStorySceneId == scene.RevisionId && row.CharacterReferenceAction is Video or VideoRender);
+        observedAttempt = latest >= 0;
+        if (latest < 1) return null;
+        ChatMessage? render = FindSceneClip(chat, scene.RevisionId, still, digest, board.ScopeId);
+        if (render is null || !ReferenceEquals(chat.Messages[latest], render)) return null;
+        ChatMessage request = chat.Messages[latest - 1];
+        return request.Attachments is { Count: 1 } && SameStoryboardImage(request.Attachments[0], still)
+            && string.Equals(request.Content, scene.Motion, StringComparison.Ordinal) ? render : null;
+    }
+
+    private static StillSelection ResolveStoryboardStill(Conversation chat, Storyboard board, Scene scene, long limit,
+        bool exactLiveReference = false)
     {
         if (scene.StillLineage is null)
         {
@@ -1412,6 +1452,7 @@ internal static class ChatCharacterReferencePolicy
                 || !string.Equals(request.CharacterReferenceDigest, pin.CharacterReferenceDigest, StringComparison.OrdinalIgnoreCase)
                 || request.Attachments is not { Count: 1 } || request.Attachments[0].Id != pinnedImage.Id
                 || request.Attachments[0].LocalPath != pinnedImage.LocalPath
+                || (exactLiveReference && !SameStoryboardImage(request.Attachments[0], pinnedImage))
                 || !string.Equals(request.Content, scene.Still, StringComparison.Ordinal)
                 || attempt.Role != "assistant" || attempt.IsError || attempt.IsStreaming || attempt.MediaJobKind != "edit"
                 || attempt.MediaJobState != ChatMediaJobReconciler.Completed || string.IsNullOrEmpty(attempt.MediaJobId)
@@ -2591,24 +2632,18 @@ internal static class ChatCharacterReferencePolicy
         if (!MatchesRenderStoryboard(chat, board) || !board.Scenes.Contains(scene))
             return SceneRenderStage.Ambiguous;
         if (HasActiveStoryJobs(chat)) return SceneRenderStage.Busy;
-        bool SameScene(ChatMessage message) => IsOwnedBy(chat, message)
-            && message.CharacterStoryScopeId == board.ScopeId && message.CharacterStorySceneId == scene.RevisionId;
         // A request alone, cancelled or locally failed can still have reached Core.
         // Never start a replacement automatically unless there was no prior attempt.
-        var stillSelection = ResolveStoryboardStill(chat, board, scene, imageLimit);
-        var (still, digest, observed) = stillSelection;
+        var (still, digest, observed) = ResolveLiveStoryboardStill(chat, board, scene, imageLimit);
         if (still == null)
-            return observed ? SceneRenderStage.Ambiguous : SceneRenderStage.Image;
-        if (scene.StillLineage is null && chat.Messages.LastOrDefault(message =>
-            SameScene(message) && (message.CharacterReferenceAction is Render or Edit))
-            is not { CharacterReferenceAction: Render, MediaJobState: ChatMediaJobReconciler.Completed })
-            return SceneRenderStage.Ambiguous;
-        ChatMessage? priorVideo = System.Linq.Enumerable.LastOrDefault(chat.Messages, message =>
-            SameScene(message) && (message.CharacterReferenceAction is Video or VideoRender));
-        ChatMessage? currentClip = FindSceneClip(chat, scene.RevisionId, still, digest, scene.StillLineage is null ? null : board.ScopeId);
-        if (ReferenceEquals(priorVideo, currentClip) && currentClip?.MediaJobState == ChatMediaJobReconciler.Completed)
+            return observed || chat.Messages.Any(row => IsOwnedBy(chat, row)
+                && row.CharacterStorySceneId == scene.RevisionId && row.CharacterReferenceAction is Video or VideoRender)
+                ? SceneRenderStage.Ambiguous : SceneRenderStage.Image;
+        ChatMessage? currentClip = ResolveLiveStoryboardClip(chat, board, scene, still, digest, out bool priorVideo);
+        if (currentClip is { MediaJobState: ChatMediaJobReconciler.Completed, IsError: false, IsStreaming: false }
+            && ExactVideoAttachment(currentClip) is not null)
             return SceneRenderStage.Verify; // Verify preserved exact bytes and Core receipt, never submit a new clip.
-        return priorVideo is null ? SceneRenderStage.Video : SceneRenderStage.Ambiguous;
+        return priorVideo ? SceneRenderStage.Ambiguous : SceneRenderStage.Video;
     }
 
     internal sealed record SceneChecklistItem(int Number, string Title, SceneRenderStage Next);
@@ -2823,7 +2858,8 @@ internal static class ChatCharacterReferencePolicy
     internal const long MaximumStoryClipBytes = 256L * 1024 * 1024;
 
     internal static async Task<StoryClipManifest> BuildClipManifestAsync(Conversation chat, long imageLimit,
-        string managedVideoRoot, CancellationToken ct, string? revisionId = null, StorySceneRange? exportRange = null)
+        string managedVideoRoot, CancellationToken ct, string? revisionId = null, StorySceneRange? exportRange = null,
+        bool exactLiveHandoff = false)
     {
         var board = ReadStoryboard(chat);
         if (board == null || board.Scenes.Count == 0) throw new StoryClipCheckException("empty", 0);
@@ -2840,7 +2876,8 @@ internal static class ChatCharacterReferencePolicy
             ct.ThrowIfCancellationRequested();
             Scene scene = board.Scenes[i];
             if (revisionId != null && scene.RevisionId != revisionId) continue;
-            var (receipt, clip) = ReadRecordedSceneClip(chat, board, imageLimit, scene, i + 1);
+            var (receipt, clip) = ReadRecordedSceneClip(chat, board, imageLimit, scene, i + 1,
+                exactLiveHandoff: exactLiveHandoff);
             if (!IsManagedSource(clip, managedVideoRoot, managedVideoRoot))
                 throw new StoryClipCheckException("path", i + 1);
             string expectedExtension = receipt.MediaType == "video/mp4" ? ".mp4" : ".webm";
@@ -2874,11 +2911,15 @@ internal static class ChatCharacterReferencePolicy
     }
 
     private static (SceneClipReceipt Receipt, ChatAttachment Attachment) ReadRecordedSceneClip(
-        Conversation chat, Storyboard board, long imageLimit, Scene scene, int order, bool requireScope = false)
+        Conversation chat, Storyboard board, long imageLimit, Scene scene, int order, bool requireScope = false,
+        bool exactLiveHandoff = false)
     {
-        var (still, stillDigest, _) = ResolveStoryboardStill(chat, board, scene, imageLimit);
-        ChatMessage? render = FindSceneClip(chat, scene.RevisionId, still, stillDigest,
-            requireScope || scene.StillLineage is not null ? board.ScopeId : null);
+        var (still, stillDigest, _) = exactLiveHandoff
+            ? ResolveLiveStoryboardStill(chat, board, scene, imageLimit) : ResolveStoryboardStill(chat, board, scene, imageLimit);
+        ChatMessage? render = exactLiveHandoff
+            ? (still is null ? null : ResolveLiveStoryboardClip(chat, board, scene, still, stillDigest, out _))
+            : FindSceneClip(chat, scene.RevisionId, still, stillDigest,
+                requireScope || scene.StillLineage is not null ? board.ScopeId : null);
         if (render == null || render.IsError || render.IsStreaming || render.MediaJobKind != "video"
             || render.MediaChainVideoPending || render.MediaJobState != ChatMediaJobReconciler.Completed
             || !Guid.TryParseExact(render.MediaJobId, "N", out _) || !IsDigest(render.CharacterReferenceDigest))

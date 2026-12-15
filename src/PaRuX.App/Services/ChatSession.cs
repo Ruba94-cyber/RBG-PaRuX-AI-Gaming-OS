@@ -1903,7 +1903,7 @@ namespace PaRuX.Services
                     }
 
                     var manifest = await ChatCharacterReferencePolicy.BuildClipManifestAsync(owner, CharacterImageLimit,
-                        AppPaths.GeneratedVideosDir, ct, scene.RevisionId);
+                        AppPaths.GeneratedVideosDir, ct, scene.RevisionId, exactLiveHandoff: true);
                     CheckScope();
                     var clip = manifest.Clips.Single();
                     var expected = new PaRuX.Contracts.StoryClipCheckItem(clip.JobId, clip.RevisionId, clip.StartImageSha256, clip.Sha256);

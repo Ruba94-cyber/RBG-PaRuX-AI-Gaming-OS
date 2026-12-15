@@ -1881,10 +1881,12 @@ public sealed class ChatCharacterReferencePolicyTests : IDisposable
 
         ChatAttachment still = CreateImage();
         AddStoryRender(chat, pin, digest, first, still, "pier");
+        chat.Messages[^2].Content = scene.Still;
         chat.Messages[^2].CharacterStoryScopeId = chat.Messages[^1].CharacterStoryScopeId = board.ScopeId;
         Assert.Equal(ChatCharacterReferencePolicy.SceneRenderStage.Video,
             ChatCharacterReferencePolicy.NextSceneRenderStage(chat, board, scene, Limit));
         var clip = AddStoryClip(chat, first, still, digest, suffix: 1);
+        chat.Messages[^2].Content = scene.Motion;
         chat.Messages[^2].CharacterStoryScopeId = clip.Reply.CharacterStoryScopeId = board.ScopeId;
         Assert.Equal(ChatCharacterReferencePolicy.SceneRenderStage.Verify,
             ChatCharacterReferencePolicy.NextSceneRenderStage(chat, board, scene, Limit));
