@@ -1,3 +1,8 @@
+## 2026-12-15 - Require the reviewed Windows alias in the Playnite hot-plug check
+
+- This commit makes the existing passive hot-plug watcher honor the optional reviewed Windows alias. It must be absent in baseline, not the companion removal alias, and match the only new display before fullscreen placement evidence. Unqualified startup or controller scenarios are unchanged. Display alias is not physical TV identity.
+- Linux PowerShell: 93 fixture checks versus 81 older parent checks; the augmented parent failed at mismatching alias rejection. Native Windows, real TV, controller and Playnite placement remain NOT RUN.
+
 ## 2026-12-15 - Select the first unresolved step from a workflow status check
 
 - This commit adds a shortcut to the first blocked, failed, cancelled or unconfirmed step in the exact confirmed-run review. It selects and focuses the existing check control, but does not check again, stop, retry or submit. An invalid, retired or partial-identity observation cannot provide the shortcut.

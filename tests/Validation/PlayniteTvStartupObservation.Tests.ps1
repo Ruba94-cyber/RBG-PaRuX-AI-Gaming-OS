@@ -139,7 +139,38 @@ Assert-Result 'Late companion removal cannot qualify' (Update-PlayniteTvHotPlugT
 $topology = New-PlayniteTvHotPlugTopology
 Assert-Result 'Other removed monitors are ambiguous' (Update-PlayniteTvHotPlugTopology $topology @($target) @($wrong) $companion 1) 'target-display-observation-ambiguous'
 Assert-Result 'Extra TV additions are ambiguous' (Update-PlayniteTvHotPlugTopology $topology @($target,$wrong) @($companion) $companion 1) 'target-display-observation-ambiguous'
+$topology = New-PlayniteTvHotPlugTopology
+Assert-Result 'A different single added display cannot satisfy explicitly reviewed TV HotPlug' (
+    Update-PlayniteTvHotPlugTopology $topology @($wrong) @() '' 1 $target) 'unexpected-hotplug-display-alias'
+Assert-Result 'The wrong addition never arms placement' $topology.target $null
+Assert-Result 'The reviewed alias can arrive after no topology change' (
+    Update-PlayniteTvHotPlugTopology $topology @($target.ToLowerInvariant()) @() '' 2 $target) $null
+Assert-Result 'The expected HotPlug display is observed using Windows alias equality' ($topology.target -ieq $target) $true
+Assert-Result 'A replacement alias after expected placement remains ambiguous' (
+    Update-PlayniteTvHotPlugTopology $topology @($wrong) @() '' 3 $target) 'target-display-observation-ambiguous'
+
+$topology = New-PlayniteTvHotPlugTopology
+Assert-Result 'The optional companion still may depart first with a reviewed target' (
+    Update-PlayniteTvHotPlugTopology $topology @() @($companion) $companion 1 $target) $null
+Assert-Result 'Asserting a companion does not allow an unreviewed new alias' (
+    Update-PlayniteTvHotPlugTopology $topology @($wrong) @($companion) $companion 2 $target) 'unexpected-hotplug-display-alias'
+Assert-Result 'HotPlug cannot arm while the reviewed target alias is already present' (
+    Get-PlayniteHotPlugTargetBaselineIssue @($companion, $target.ToLowerInvariant()) $target $companion) 'reviewed-hotplug-display-alias-already-active'
+Assert-Result 'HotPlug cannot review the same alias for addition and removal' (
+    Get-PlayniteHotPlugTargetBaselineIssue @($companion) $target $target.ToLowerInvariant()) 'reviewed-hotplug-addition-and-removal-alias-must-differ'
+Assert-Result 'A disconnected reviewed alias does not invalidate a stable baseline' (
+    Get-PlayniteHotPlugTargetBaselineIssue @($companion) $target $companion) $null
+
 $source = $observerAst.Extent.Text
+Assert-Result 'Native HotPlug binds the reviewed alias before arming and forwards it into the exact topology policy' (
+    $source.IndexOf('Get-PlayniteHotPlugTargetBaselineIssue $monitors $expectedHotPlugDisplay', [StringComparison]::Ordinal) -gt 0 -and
+    $source.IndexOf('Get-PlayniteHotPlugTargetBaselineIssue $monitors $expectedHotPlugDisplay', [StringComparison]::Ordinal) -lt
+        $source.IndexOf('ARMED. Connect', [StringComparison]::Ordinal) -and
+    $source.Contains('Update-PlayniteTvHotPlugTopology $topology $added $removed $ExpectedRemovedDisplay $elapsed $expectedHotPlugDisplay')) $true
+Assert-Result 'A distinct HotPlug report marks evidence as alias-only and refuses a missing target at deadline' (
+    $source.Contains("reviewed-display-alias-hotplug-observation") -and
+    $source.Contains("windows-display-alias-only-not-physical-identity") -and
+    $source.Contains("reviewed-hotplug-display-alias-not-observed")) $true
 Assert-Result 'Expected companion removal uses the same exact Windows alias constraint' (
     $source.Contains('$ExpectedRemovedDisplay -notmatch ' + "'" + $aliasPattern + "'")) $true
 Assert-Result 'HotPlug requires the original PaRuX instance throughout observation' (

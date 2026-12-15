@@ -59,6 +59,16 @@ if ($Scenario -eq 'HotPlug' -and $expectsRemoval) {
     $report.expectedRemovalObserved = $false
 }
 
+# For HotPlug the same target argument denotes the reviewed alias that is
+# expected to appear after connection, rather than a baseline-connected display.
+$expectsHotPlugTarget = $Scenario -eq 'HotPlug' -and $PSBoundParameters.ContainsKey('StartupDisplayDevice')
+if ($expectsHotPlugTarget) {
+    $report.schema = 3
+    $report.scenario = 'reviewed-display-alias-hotplug-observation'
+    $report.reviewedTargetAliasObserved = $false
+    $report.targetIdentityScope = 'windows-display-alias-only-not-physical-identity'
+}
+
 function Complete-Observation([string]$Status, [string]$Reason, [int]$ExitCode) {
     $report.status = $Status
     $report.reason = $Reason
@@ -69,7 +79,8 @@ function Complete-Observation([string]$Status, [string]$Reason, [int]$ExitCode) 
 if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT -or -not [Environment]::UserInteractive) {
     Complete-Observation 'NOT RUN' 'native-windows-interactive-session-required' 2
 }
-if ($Scenario -ne 'HotPlug' -and $StartupDisplayDevice -notmatch '^\\\\\.\\DISPLAY[1-9][0-9]{0,2}$') {
+if (($Scenario -ne 'HotPlug' -or $expectsHotPlugTarget) -and $StartupDisplayDevice -notmatch '^\\\\\.\\DISPLAY[1-9][0-9]{0,2}$') {
+    if ($expectsHotPlugTarget) { Complete-Observation 'NOT RUN' 'exact-expected-hotplug-display-alias-required' 2 }
     Complete-Observation 'NOT RUN' 'exact-active-windows-display-alias-required' 2
 }
 if ($expectsRemoval -and ($Scenario -ne 'HotPlug' -or
@@ -326,6 +337,9 @@ public static class ParuxPlayniteTvObservation
     }
     $paruxIdentity = Get-ObservedProcessIdentity $baselinePaRuX[0]
     $monitors = @([ParuxPlayniteTvObservation]::ActiveMonitors())
+    $expectedHotPlugDisplay = if ($expectsHotPlugTarget) { $StartupDisplayDevice } else { '' }
+    $targetBaselineFailure = Get-PlayniteHotPlugTargetBaselineIssue $monitors $expectedHotPlugDisplay $ExpectedRemovedDisplay
+    if ($targetBaselineFailure) { Complete-Observation 'NOT RUN' $targetBaselineFailure 2 }
     if ($expectsRemoval -and $ExpectedRemovedDisplay -notin $monitors) {
         Complete-Observation 'NOT RUN' 'expected-removal-display-not-in-baseline' 2
     }
@@ -362,10 +376,11 @@ public static class ParuxPlayniteTvObservation
         }
         $elapsed = $clock.Elapsed.TotalSeconds
         if ($elapsed -ge $TimeoutSeconds) { break }
-        $topologyFailure = Update-PlayniteTvHotPlugTopology $topology $added $removed $ExpectedRemovedDisplay $elapsed
+        $topologyFailure = Update-PlayniteTvHotPlugTopology $topology $added $removed $ExpectedRemovedDisplay $elapsed $expectedHotPlugDisplay
         if ($topologyFailure) { Complete-Observation 'NOT RUN' $topologyFailure 2 }
         $tv = $topology.target
         $report.newMonitorObserved = $null -ne $tv
+        if ($expectsHotPlugTarget) { $report.reviewedTargetAliasObserved = $null -ne $tv -and $tv -ieq $expectedHotPlugDisplay }
         if ($expectsRemoval) { $report.expectedRemovalObserved = $topology.expectedRemovalObserved }
         if ($processes.Count -gt 0 -and $null -eq $tv) {
             Complete-Observation 'NOT RUN' 'playnite-appeared-before-new-monitor-observation' 2
@@ -397,6 +412,9 @@ public static class ParuxPlayniteTvObservation
         }
     }
 
+    if ($expectsHotPlugTarget -and -not $report.reviewedTargetAliasObserved) {
+        Complete-Observation 'NOT RUN' 'reviewed-hotplug-display-alias-not-observed' 2
+    }
     if (-not $report.newMonitorObserved) { Complete-Observation 'NOT RUN' 'no-new-monitor-was-observed' 2 }
     if ($expectsRemoval -and -not $topology.expectedRemovalObserved) {
         Complete-Observation 'NOT RUN' 'reviewed-companion-removal-not-observed' 2

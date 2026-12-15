@@ -102,13 +102,27 @@ function New-PlayniteTvHotPlugTopology {
     @{ target = $null; expectedRemovalObserved = $false; transitionSince = $null }
 }
 
+function Get-PlayniteHotPlugTargetBaselineIssue {
+    param([string[]]$Active, [string]$ExpectedAddedDisplay, [string]$ExpectedRemovedDisplay)
+    if (-not $ExpectedAddedDisplay) { return }
+    if ($ExpectedAddedDisplay -ieq $ExpectedRemovedDisplay) {
+        return 'reviewed-hotplug-addition-and-removal-alias-must-differ'
+    }
+    if ($ExpectedAddedDisplay -in $Active) {
+        return 'reviewed-hotplug-display-alias-already-active'
+    }
+}
+
 function Update-PlayniteTvHotPlugTopology {
-    param([hashtable]$State, [string[]]$Added, [string[]]$Removed, [string]$ExpectedRemovedDisplay, [double]$Seconds)
+    param([hashtable]$State, [string[]]$Added, [string[]]$Removed, [string]$ExpectedRemovedDisplay, [double]$Seconds, [string]$ExpectedAddedDisplay)
     if ($Added.Count -gt 1 -or $Removed.Count -gt 1 -or
         ($Removed.Count -eq 1 -and $Removed[0] -ine $ExpectedRemovedDisplay) -or
         ($State.expectedRemovalObserved -and $Removed.Count -eq 0) -or
         ($null -ne $State.target -and ($Added.Count -ne 1 -or $Added[0] -ine $State.target))) {
         return 'target-display-observation-ambiguous'
+    }
+    if ($ExpectedAddedDisplay -and $Added.Count -eq 1 -and $Added[0] -ine $ExpectedAddedDisplay) {
+        return 'unexpected-hotplug-display-alias'
     }
     if ($ExpectedRemovedDisplay -and -not ($State.expectedRemovalObserved -and $null -ne $State.target)) {
         if ($null -eq $State.transitionSince -and ($Added.Count -eq 1 -or $Removed.Count -eq 1)) {
