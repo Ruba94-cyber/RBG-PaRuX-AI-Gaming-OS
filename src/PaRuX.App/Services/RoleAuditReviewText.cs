@@ -268,17 +268,24 @@ internal sealed class AuditVerifiedPageFilter
 
     // Stable, redacted plain-text rows for an explicit local copy. Do not copy
     // an empty filter or present an unspecified/local clock as an observed UTC time.
-    internal string? BuildRedactedCopy(AuditHistoryCategory? category, string? entryNumber = null)
+    internal string? BuildRedactedCopy(AuditHistoryCategory? category, string? entryNumber = null, string? utcDay = null)
     {
-        var visible = RowsFor(category, entryNumber);
+        var visible = RowsFor(category, entryNumber, utcDay);
         if (visible.Count == 0 || visible.Any(row => !ActivityLogReviewWindow.HasObservedUtcTimestamp(row.TimestampUtc))) return null;
         return string.Join("\n", visible.Select(row =>
             FormattableString.Invariant($"#{row.Sequence} · {FormatObservedUtc(row.TimestampUtc)} · {row.Category}")));
     }
 
-    internal IReadOnlyList<AuditVerifiedHistoryRow> RowsFor(AuditHistoryCategory? category, string? entryNumber = null)
+    internal IReadOnlyList<AuditVerifiedHistoryRow> RowsFor(AuditHistoryCategory? category, string? entryNumber = null, string? utcDay = null)
     {
         var rows = category is { } selected ? _rows.Where(row => row.Category == selected).ToArray() : _rows;
+        if (!string.IsNullOrEmpty(utcDay))
+        {
+            if (utcDay.Length != 10 || !DateOnly.TryParseExact(utcDay, "yyyy-MM-dd", CultureInfo.InvariantCulture,
+                DateTimeStyles.None, out DateOnly day)) return [];
+            rows = rows.Where(row => ActivityLogReviewWindow.HasObservedUtcTimestamp(row.TimestampUtc)
+                && DateOnly.FromDateTime(row.TimestampUtc) == day).ToArray();
+        }
         if (string.IsNullOrEmpty(entryNumber)) return rows;
 
         // Entry numbers are the exact invariant labels shown in this verified

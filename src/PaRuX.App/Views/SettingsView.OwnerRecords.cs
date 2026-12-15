@@ -764,6 +764,14 @@ namespace PaRuX.Views
                 "Enter the exact number shown after #. Clear to show all entries in the selected category.",
                 "Inserisci il numero esatto mostrato dopo #. Cancella il campo per vedere tutte le voci della categoria selezionata."));
             panel.Children.Add(entryNumber);
+            string utcDayLabel = T("UTC day on this page (YYYY-MM-DD)", "Giorno UTC in questa pagina (AAAA-MM-GG)");
+            var utcDay = new TextBox { Header = utcDayLabel, MaxLength = 32 };
+            AutomationProperties.SetName(utcDay, utcDayLabel);
+            AutomationProperties.SetAutomationId(utcDay, "Settings_AuditLog_Earlier_UtcDay");
+            AutomationProperties.SetHelpText(utcDay, T(
+                "Shows only entries with an observed UTC time on this date. Clear to show all dates in the selected category.",
+                "Mostra solo le voci con un’ora UTC osservata in questa data. Cancella il campo per vedere tutte le date nella categoria selezionata."));
+            panel.Children.Add(utcDay);
 
             var count = Line(string.Empty, 0.8);
             AutomationProperties.SetLiveSetting(count, AutomationLiveSetting.Polite);
@@ -776,7 +784,7 @@ namespace PaRuX.Views
                 int index = filter.SelectedIndex;
                 if (!OwnsAuditVisit(visit) || !panel.Children.Contains(filter) || index < 0 || index > categories.Count) return;
                 _auditEarlierCategory = index == 0 ? null : categories[index - 1];
-                var visible = page.RowsFor(_auditEarlierCategory, entryNumber.Text);
+                var visible = page.RowsFor(_auditEarlierCategory, entryNumber.Text, utcDay.Text);
                 count.Text = T($"Showing {visible.Count} of {page.Count} verified entries on this page.",
                     $"Mostrate {visible.Count} di {page.Count} voci verificate in questa pagina.");
                 rows.Children.Clear();
@@ -796,15 +804,16 @@ namespace PaRuX.Views
             panel.Children.Add(copyStatus);
 
             entryNumber.TextChanged += (_, _) => RefreshRowsAndCopy();
+            utcDay.TextChanged += (_, _) => RefreshRowsAndCopy();
             filter.SelectionChanged += (_, _) => RefreshRowsAndCopy();
             copy.Click += (_, _) =>
             {
                 if (!OwnsAuditVisit(visit) || !panel.IsLoaded || !ReferenceEquals(panel, _auditEarlierPanel)
                     || _auditEarlierSection is not { IsLoaded: true, Visibility: Visibility.Visible }
                     || !panel.Children.Contains(copy) || !panel.Children.Contains(filter)
-                    || !panel.Children.Contains(entryNumber) || !copy.IsEnabled
+                    || !panel.Children.Contains(entryNumber) || !panel.Children.Contains(utcDay) || !copy.IsEnabled
                     || filter.SelectedIndex < 0 || filter.SelectedIndex > categories.Count
-                    || page.BuildRedactedCopy(_auditEarlierCategory, entryNumber.Text) is not { } text) return;
+                    || page.BuildRedactedCopy(_auditEarlierCategory, entryNumber.Text, utcDay.Text) is not { } text) return;
                 bool copied;
                 try
                 {
@@ -827,11 +836,12 @@ namespace PaRuX.Views
 
             void RefreshRowsAndCopy()
             {
-                if (!OwnsAuditVisit(visit) || !panel.Children.Contains(copy) || !panel.Children.Contains(entryNumber)) return;
+                if (!OwnsAuditVisit(visit) || !panel.Children.Contains(copy) || !panel.Children.Contains(entryNumber)
+                    || !panel.Children.Contains(utcDay)) return;
                 ShowRows();
                 copyStatus.Text = string.Empty;
                 copy.IsEnabled = filter.SelectedIndex >= 0 && filter.SelectedIndex <= categories.Count
-                    && page.BuildRedactedCopy(_auditEarlierCategory, entryNumber.Text) is not null;
+                    && page.BuildRedactedCopy(_auditEarlierCategory, entryNumber.Text, utcDay.Text) is not null;
             }
 
             RefreshRowsAndCopy();

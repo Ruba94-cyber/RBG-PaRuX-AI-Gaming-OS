@@ -129,7 +129,7 @@ public sealed class CorporateAuditCategorySummaryTests
         Assert.Contains("page.CategoriesIncluding(_auditEarlierCategory)", handler);
         Assert.Contains("filter.SelectedIndex = filter.Items.Count - 1;", handler);
         Assert.Contains("_auditEarlierCategory = index == 0 ? null : categories[index - 1];", handler);
-        Assert.Contains("page.RowsFor(_auditEarlierCategory, entryNumber.Text)", handler);
+        Assert.Contains("page.RowsFor(_auditEarlierCategory, entryNumber.Text, utcDay.Text)", handler);
         string reset = view[view.IndexOf("private void ResetEarlierAudit(", StringComparison.Ordinal)
             ..view.IndexOf("private string AuditCategoryLabel(", StringComparison.Ordinal)];
         Assert.Contains("_auditEarlierCategory = null;", reset);
@@ -251,6 +251,32 @@ public sealed class CorporateAuditCategorySummaryTests
             reviewed.BuildRedactedCopy(AuditHistoryCategory.Backup, input));
     }
 
+    [Theory]
+    [InlineData("1970-01-01", true)]
+    [InlineData("1970-01-02", false)]
+    [InlineData("1970-01-1", false)]
+    [InlineData("1970-02-30", false)]
+    [InlineData("1970-01-01 ", false)]
+    [InlineData("01/01/1970", false)]
+    public void Earlier_day_review_intersects_number_and_category_without_guessing_utc(string day, bool matched)
+    {
+        var cursor = AuditHistoryCursor.FromLatest(Snapshot(104))!;
+        var page = Page(cursor, AuditHistoryCategory.Access);
+        var rows = page.Rows.ToArray();
+        rows[0] = rows[0] with { TimestampUtc = DateTime.SpecifyKind(DateTime.UnixEpoch, DateTimeKind.Unspecified) };
+        rows[1] = rows[1] with { Category = AuditHistoryCategory.Backup };
+        rows[2] = rows[2] with { TimestampUtc = DateTime.UnixEpoch.AddDays(1) };
+        var reviewed = AuditVerifiedPageFilter.Capture(cursor, page with { Rows = rows })!;
+
+        Assert.Equal(matched ? new[] { 3 } : Array.Empty<int>(),
+            reviewed.RowsFor(AuditHistoryCategory.Backup, "#3", day).Select(row => row.Sequence));
+        Assert.Equal(matched ? "#3 · 1970-01-01T00:00:00.0000000Z · Backup" : null,
+            reviewed.BuildRedactedCopy(AuditHistoryCategory.Backup, "#3", day));
+        Assert.Empty(reviewed.RowsFor(null, "#4", day));
+        Assert.Equal(4, reviewed.RowsFor(null, "", "").Count);
+        Assert.Equal(new[] { 2 }, reviewed.RowsFor(null, "", "1970-01-02").Select(row => row.Sequence));
+    }
+
     [Fact]
     public void Earlier_page_timestamp_matches_the_copy_and_does_not_infer_a_timezone()
     {
@@ -336,7 +362,7 @@ public sealed class CorporateAuditCategorySummaryTests
         string copy = view[from..to];
         Assert.Contains("!panel.Children.Contains(copy)", copy);
         Assert.Contains("!ReferenceEquals(panel, _auditEarlierPanel)", copy);
-        Assert.Contains("page.BuildRedactedCopy(_auditEarlierCategory, entryNumber.Text)", copy);
+        Assert.Contains("page.BuildRedactedCopy(_auditEarlierCategory, entryNumber.Text, utcDay.Text)", copy);
         Assert.Contains("copy.Click +=", copy);
         Assert.Contains("IsAllowedInHistory = false", copy);
         Assert.Contains("IsRoamable = false", copy);

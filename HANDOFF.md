@@ -1,3 +1,8 @@
+## 2026-12-15 - Filter the current reviewed Corporate audit page by exact UTC day
+
+- This commit filters the current earlier audit page by an explicit UTC calendar day together with existing category and entry number. Invalid input does not broaden results, unknown clocks are excluded only when a date is active, and redacted copy uses the same exact subset.
+- Linux: 44/44 linked audited snapshot and source contract tests, versus 38/44 on the prior code. Native Windows UI, real Core and clipboard effects remain NOT RUN.
+
 ## 2026-12-15 - Match all requested terms inside one returned document excerpt
 
 - This commit adds an optional all-terms mode for a single returned inspectable excerpt, with canonical Unicode literal matching and no ordering requirement. Phrase and file/citation behavior remain available. It does not query or read files.
