@@ -1,3 +1,8 @@
+## 2026-12-15 - Find a line in the verified read-only coding diff
+
+- This commit adds a contextual before/after line locator to the verified read-only published-finding diff. It respects current filters and selects only a unique matching block. An absent, invalid or ambiguous line does not select. The action does not read Git again, change a file or affect Apply.
+- Linux: 158/158 compiled xUnit and wiring checks, including 21 new cases; the parent view linked to the new helper passed 157/158 and failed the new wiring check. Native WinUI, Git and Apply remain NOT RUN.
+
 ## 2026-12-15 - Verify the reviewed Wan 14B expert roles before submission
 
 - This commit verifies the shipped text-only two-expert graph at the existing live and resume submission guard. Expert order, companion names, graph links and ports, batch, seed and sampler hand-off must preserve the reviewed template and clip. Existing matched scalar tuning remains possible; unreviewed alternate filenames are not substituted. No new renderer, download, I2V or S2V route was enabled.

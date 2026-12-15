@@ -341,6 +341,34 @@ namespace PaRuX.Services
             return new SnapshotBlock(matches[next], next + 1, matches.Count);
         }
 
+        internal static bool TryParseSnapshotLine(string input, out int line) =>
+            int.TryParse(input, NumberStyles.None, CultureInfo.InvariantCulture, out line) && line > 0
+            && input.AsSpan().IndexOfAnyExceptInRange('0', '9') < 0;
+
+        /// <summary>Returns a single matching block for a one-based line on the chosen snapshot side.
+        /// A zero-count range is an insertion/deletion anchor, not a row on that side.</summary>
+        internal static SnapshotBlock? LocateSnapshotLine(IReadOnlyList<CodingReviewHunk> snapshot,
+            IReadOnlyList<int> matches, int line, bool oldSide)
+        {
+            if (line <= 0) return null;
+            SnapshotBlock? found = null;
+            int previousIndex = -1;
+            for (int i = 0; i < matches.Count; i++)
+            {
+                int index = matches[i];
+                if (index <= previousIndex || index >= snapshot.Count) return null;
+                previousIndex = index;
+                CodingReviewHunk hunk = snapshot[index];
+                int start = oldSide ? hunk.OldStart : hunk.NewStart;
+                int count = oldSide ? hunk.OldCount : hunk.NewCount;
+                if (!IsRepresentableHunkRange(start, count)) return null;
+                if (count == 0 || line < start || line >= (long)start + count) continue;
+                if (found is not null) return null;
+                found = new SnapshotBlock(index, i + 1, matches.Count);
+            }
+            return found;
+        }
+
         /// <summary>Count only actual changed lines in the complete admitted, display-only snapshot.</summary>
         internal static (int Added, int Removed) CountSnapshotChanges(IReadOnlyList<PickerHunkText> hunks)
         {

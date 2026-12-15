@@ -603,6 +603,30 @@ namespace PaRuX.Views
             AutomationProperties.SetLiveSetting(blockPosition, AutomationLiveSetting.Polite);
             text.Children.Add(oneBlock);
             text.Children.Add(blockNavigation);
+            var locateSide = new ComboBox { Header = GameUi.T("Snapshot side", "Lato dell’istantanea") };
+            locateSide.Items.Add(GameUi.T("After the changes", "Dopo le modifiche"));
+            locateSide.Items.Add(GameUi.T("Before the changes", "Prima delle modifiche"));
+            locateSide.SelectedIndex = 0;
+            var locateLine = new TextBox
+            {
+                Header = GameUi.T("Line number in the snapshot", "Numero di riga nell’istantanea"),
+                Text = finding.StartLine.ToString(System.Globalization.CultureInfo.InvariantCulture), MaxLength = 16
+            };
+            var locateBlock = new Button { Content = GameUi.T("Show matching block", "Mostra il blocco corrispondente") };
+            var locateStatus = new TextBlock { TextWrapping = TextWrapping.Wrap };
+            AutomationProperties.SetAutomationId(locateSide, "Chat_CodingTask_FindingDiffLocateSide");
+            AutomationProperties.SetAutomationId(locateLine, "Chat_CodingTask_FindingDiffLocateLine");
+            AutomationProperties.SetAutomationId(locateBlock, "Chat_CodingTask_FindingDiffLocateBlock");
+            AutomationProperties.SetAutomationId(locateStatus, "Chat_CodingTask_FindingDiffLocateStatus");
+            AutomationProperties.SetLiveSetting(locateStatus, AutomationLiveSetting.Polite);
+            AutomationProperties.SetHelpText(locateBlock, GameUi.T(
+                "Finds a block among the current filters, including its unchanged lines. It does not open the current file.",
+                "Trova un blocco tra i filtri correnti, comprese le righe invariate. Non apre il file corrente."));
+            text.Children.Add(new Expander
+            {
+                Header = GameUi.T("Find a snapshot line", "Trova una riga nell’istantanea"),
+                Content = new StackPanel { Spacing = 6, Children = { locateSide, locateLine, locateBlock, locateStatus } }
+            });
             var diffBlocks = new StackPanel { Spacing = 8 };
             var filterScroll = new ScrollViewer
             {
@@ -656,6 +680,7 @@ namespace PaRuX.Views
             {
                 if (!isCurrent()) return;
                 bool oneAtATime = oneBlock.IsChecked == true;
+                if (!oneAtATime || direction != 0) locateStatus.Text = string.Empty;
                 var selection = oneAtATime
                     ? CodingHunkReviewPlanner.SelectSnapshotBlock(matchingRows, selectedBlock, direction) : null;
                 selectedBlock = selection?.OriginalIndex;
@@ -679,9 +704,38 @@ namespace PaRuX.Views
             oneBlock.Unchecked += (_, _) => RenderFindingDiffSelection(0);
             previousBlock.Click += (_, _) => RenderFindingDiffSelection(-1);
             nextBlock.Click += (_, _) => RenderFindingDiffSelection(1);
+            locateLine.TextChanged += (_, _) => locateStatus.Text = string.Empty;
+            locateSide.SelectionChanged += (_, _) => locateStatus.Text = string.Empty;
+            locateBlock.Click += (_, _) =>
+            {
+                if (!isCurrent()) return;
+                if (!CodingHunkReviewPlanner.TryParseSnapshotLine(locateLine.Text, out int line)
+                    || locateSide.SelectedIndex is not (0 or 1))
+                {
+                    locateStatus.Text = GameUi.T("Choose a side and enter a positive whole line number.",
+                        "Scegli un lato e inserisci un numero di riga intero positivo.");
+                    return;
+                }
+                if (CodingHunkReviewPlanner.LocateSnapshotLine(repeated.Hunks, matchingRows, line,
+                        oldSide: locateSide.SelectedIndex == 1) is not { } found)
+                {
+                    locateStatus.Text = GameUi.T("No unique matching block contains that line on this side.",
+                        "Nessun blocco univoco corrispondente contiene quella riga su questo lato.");
+                    return;
+                }
+                selectedBlock = found.OriginalIndex;
+                if (oneBlock.IsChecked == true) RenderFindingDiffSelection(0);
+                else oneBlock.IsChecked = true;
+                locateStatus.Text = GameUi.T($"Line {line} is in snapshot block {found.OriginalIndex + 1}.",
+                    $"La riga {line} è nel blocco {found.OriginalIndex + 1} dell’istantanea.")
+                    + (compactView.IsChecked == true
+                        ? GameUi.T(" Show unchanged context if the line itself is hidden.", "Mostra il contesto invariato se la riga è nascosta.")
+                        : string.Empty);
+            };
             void ApplyFindingDiffFilters()
             {
                 if (!isCurrent()) return;
+                locateStatus.Text = string.Empty;
                 matchingRows.Clear();
                 bool onlyReportedLines = lineFilter.IsChecked == true;
                 var side = sideFilter.SelectedIndex switch
