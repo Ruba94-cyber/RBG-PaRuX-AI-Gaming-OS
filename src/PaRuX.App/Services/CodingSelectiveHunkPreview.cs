@@ -4,6 +4,8 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
+using PaRuX.Contracts;
 using PaRuX.Models;
 
 namespace PaRuX.Services
@@ -23,6 +25,26 @@ namespace PaRuX.Services
             && string.Equals(message.CodeTaskId, taskId, StringComparison.Ordinal)
             && active.Messages.Exists(item => ReferenceEquals(item, message))
             && Volatile.Read(ref _invalidated) == 0;
+    }
+
+    internal static class CodingEditorReviewHandoff
+    {
+        internal enum Outcome { Retired, Unavailable, Opened }
+
+        internal static string? ExactWorktree(string taskId, AgentDesktopWorktreeDto? receipt) =>
+            receipt is { WorktreePath: { } path } && !string.IsNullOrWhiteSpace(path)
+            && string.Equals(taskId, receipt.TaskId, StringComparison.Ordinal) ? path : null;
+
+        internal static async Task<Outcome> OpenAsync(string taskId, Func<bool> isCurrent,
+            Func<string, Task<string?>> readWorktree, Func<string, bool> exists, Func<string, bool> open)
+        {
+            if (!isCurrent()) return Outcome.Retired;
+            string? path = await readWorktree(taskId);
+            if (!isCurrent()) return Outcome.Retired;
+            bool available = !string.IsNullOrWhiteSpace(path) && exists(path);
+            if (!isCurrent()) return Outcome.Retired;
+            return available && path is not null && open(path) ? Outcome.Opened : Outcome.Unavailable;
+        }
     }
 
     /// <summary>

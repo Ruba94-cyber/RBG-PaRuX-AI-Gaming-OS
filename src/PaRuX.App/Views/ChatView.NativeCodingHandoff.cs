@@ -696,14 +696,7 @@ namespace PaRuX.Views
                 };
                 AutomationProperties.SetAutomationId(
                     reviewUnverified, "parux-coding-review-unverified");
-                reviewUnverified.Click += async (_, _) =>
-                {
-                    string? reviewRoot = await ResolveTaskWorktreeAsync(message.CodeTaskId!);
-                    if (string.IsNullOrWhiteSpace(reviewRoot)
-                        || !Directory.Exists(reviewRoot)
-                        || !StartConfiguredVsCode(reviewRoot))
-                        ShowTransientStatus(T("Could not open the worktree for review.", "Impossibile aprire il worktree per la revisione."));
-                };
+                reviewUnverified.Click += async (_, _) => await OpenCodingReviewInEditorAsync(message, reviewUnverified);
                 panel.Children.Add(reviewUnverified);
             }
             if (string.Equals(statusStr, AgentTaskStatus.Completed, StringComparison.OrdinalIgnoreCase)
@@ -859,15 +852,7 @@ namespace PaRuX.Views
                     Content = T("Review in VS Code", "Rivedi in VS Code"),
                     Padding = new Thickness(12, 6, 12, 6)
                 }, "Chat_CodingTask_ReviewInVsCode_Button");
-                vsCodeButton.Click += async (_, _) =>
-                {
-                    string? worktree = await ResolveTaskWorktreeAsync(message.CodeTaskId!);
-                    if (!string.IsNullOrWhiteSpace(worktree) && Directory.Exists(worktree))
-                    {
-                        if (!StartConfiguredVsCode(worktree))
-                            ShowTransientStatus(T("Unable to launch VS Code.", "Impossibile avviare VS Code."));
-                    }
-                };
+                vsCodeButton.Click += async (_, _) => await OpenCodingReviewInEditorAsync(message, vsCodeButton);
                 AutomationProperties.SetAutomationId(vsCodeButton, "parux-coding-review-vscode");
                 buttonRow.Children.Add(vsCodeButton);
 
@@ -893,14 +878,7 @@ namespace PaRuX.Views
                     Content = T("Open in VS Code", "Apri in VS Code"),
                     Padding = new Thickness(12, 4, 12, 4)
                 };
-                vsCodeLive.Click += async (_, _) =>
-                {
-                    string? worktree = await ResolveTaskWorktreeAsync(message.CodeTaskId!);
-                    if (!string.IsNullOrWhiteSpace(worktree) && Directory.Exists(worktree))
-                        StartConfiguredVsCode(worktree);
-                    else
-                        ShowTransientStatus(T("Worktree not ready yet.", "Worktree non ancora pronto."));
-                };
+                vsCodeLive.Click += async (_, _) => await OpenCodingReviewInEditorAsync(message, vsCodeLive);
                 AutomationProperties.SetAutomationId(vsCodeLive, "parux-coding-live-vscode");
                 runButtons.Children.Add(vsCodeLive);
 
@@ -2075,6 +2053,43 @@ namespace PaRuX.Views
             return await dialog.ShowAsync() == ContentDialogResult.Primary;
         }
 
+        private async Task OpenCodingReviewInEditorAsync(ChatMessage message, Button origin)
+        {
+            ChatSession session = ChatSession.Current;
+            XamlRoot? CurrentAnchor() => IsLoaded && origin.IsLoaded
+                && Visibility == Visibility.Visible && origin.Visibility == Visibility.Visible
+                && ReferenceEquals(XamlRoot, origin.XamlRoot) ? origin.XamlRoot : null;
+            if (!origin.IsEnabled || message.CodeTaskId is not { Length: > 0 } taskId
+                || CurrentAnchor() is not XamlRoot anchor) return;
+            var owner = new CodingSelectiveHunkReviewOwnership(session.Conversation, message, taskId, anchor);
+            bool IsCurrent() => owner.Matches(session.Conversation, CurrentAnchor());
+            void OnAnchorUnloaded(object sender, RoutedEventArgs args) => owner.Invalidate();
+            void Unavailable() => ShowTransientStatus(T("Could not open the worktree for review.",
+                "Impossibile aprire il worktree per la revisione."));
+
+            session.ConversationChanged += owner.Invalidate;
+            origin.Unloaded += OnAnchorUnloaded;
+            Unloaded += OnAnchorUnloaded;
+            origin.IsEnabled = false;
+            try
+            {
+                var result = await CodingEditorReviewHandoff.OpenAsync(taskId, IsCurrent,
+                    ResolveTaskWorktreeAsync, Directory.Exists, StartConfiguredVsCode);
+                if (result == CodingEditorReviewHandoff.Outcome.Unavailable && IsCurrent()) Unavailable();
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                if (IsCurrent()) Unavailable();
+            }
+            finally
+            {
+                session.ConversationChanged -= owner.Invalidate;
+                origin.Unloaded -= OnAnchorUnloaded;
+                Unloaded -= OnAnchorUnloaded;
+                if (IsCurrent()) origin.IsEnabled = true;
+            }
+        }
+
         private static async Task<string?> ResolveTaskWorktreeAsync(string taskId)
         {
 #if DEBUG
@@ -2084,7 +2099,7 @@ namespace PaRuX.Views
 
             AgentDesktopWorktreeDto desktop = await AgentOrchestratorClient.Current
                 .GetDesktopWorktreeAsync(taskId, CancellationToken.None);
-            return desktop.WorktreePath;
+            return CodingEditorReviewHandoff.ExactWorktree(taskId, desktop);
         }
 
 #if DEBUG
