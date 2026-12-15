@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
@@ -48,6 +49,8 @@ namespace PaRuX.Views
         private ToggleSwitch _yield = null!, _onlyTv = null!, _return = null!, _startup = null!;
         private ComboBox _startMode = null!, _fallback = null!;
         private TextBlock _shortcutPreview = null!;
+        private TextBlock _controllerObservation = null!;
+        private bool _controllerObservationBusy;
         private CheckBox[] _shortcutBoxes = Array.Empty<CheckBox>();
         private CheckBox _desktopBox = null!, _jumpBox = null!;
         private Button _shortcutsApply = null!, _shortcutsRemove = null!;
@@ -100,6 +103,7 @@ namespace PaRuX.Views
             SettingsStore.Current.Changed -= OnTvSettingsChanged;
             _timer.Stop();
             _lifetime.Cancel();
+            _controllerObservation.Text = string.Empty;
         }
 
         /// <summary>Back from Settings or Shortcuts to the main buttons. False when already on the main page (the dialog may close).</summary>
@@ -273,8 +277,29 @@ namespace PaRuX.Views
             _yield = Toggle("AiYield", T("Free the graphics card and stop PaRuX AI while a Playnite game runs", "Libera la scheda video e ferma l'IA di PaRuX mentre un gioco di Playnite è in corso"));
             _settingsPage.Children.Add(Note(T("Which screen is your TV, and what the controller buttons do, are chosen in PaRuX Settings > Gaming > Console / TV and Controller buttons.",
                                               "Quale schermo è la tua TV, e cosa fanno i pulsanti del controller, si sceglie in Impostazioni PaRuX > Gaming > Console / TV e Pulsanti del controller.")));
+            var checkControllers = Plain("CheckXInput", T("Check XInput controllers", "Verifica controller XInput"), CheckXInputAsync);
+            _settingsPage.Children.Add(checkControllers);
+            _controllerObservation = Note(string.Empty);
+            AutomationProperties.SetAutomationId(_controllerObservation, Id + "_XInputObservation_Text");
+            AutomationProperties.SetLiveSetting(_controllerObservation, AutomationLiveSetting.Polite);
+            _settingsPage.Children.Add(_controllerObservation);
             _shortcutsEntry = Plain("Shortcuts", T("Shortcuts and taskbar menu (optional)...", "Collegamenti e menu della barra (facoltativo)..."), () => { Show(Page.Shortcuts); return Task.CompletedTask; });
             _settingsPage.Children.Add(_shortcutsEntry);
+        }
+
+        private async Task CheckXInputAsync()
+        {
+            if (_disposed || _page != Page.Settings || _controllerObservationBusy) return;
+            _controllerObservationBusy = true;
+            int visit = _focusEpoch;
+            _controllerObservation.Text = T("Checking XInput slots…", "Verifica degli slot XInput…");
+            try
+            {
+                string text = await Task.Run(() => ConsoleRawPadNavigator.ObserveXInputSlots(T));
+                if (!_disposed && _page == Page.Settings && visit == _focusEpoch)
+                    _controllerObservation.Text = text;
+            }
+            finally { _controllerObservationBusy = false; }
         }
 
         private ToggleSwitch Toggle(string id, string header)
@@ -322,6 +347,8 @@ namespace PaRuX.Views
         private void Show(Page page)
         {
             if (_disposed) return;
+            if (_page == Page.Settings && page != Page.Settings)
+                _controllerObservation.Text = string.Empty;
             var anchor = PlayniteLauncherFocusPolicy.ForTransition(_page, page);
             _page = page;
             _focusEpoch++;

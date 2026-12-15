@@ -1,3 +1,8 @@
+## 2026-12-15 - Check XInput slots from the existing Playnite launcher
+
+- This commit lets an operator explicitly check the existing Windows XInput slots from optional launcher Settings. The one-time off-thread check reports only slot presence or uncertainty, not buttons, device IDs or Playnite input. There is no polling, game launch, device or settings write. Leaving the view retires the displayed result.
+- Linux: 7/7 direct/extracted inert diagnostics versus 6/7 on the parent, and 56/56 Playnite TV/focus regressions. WinUI, actual XInput devices and Playnite remain NOT RUN.
+
 ## 2026-12-15 - Explain Portable launcher refusals without requesting elevation
 
 - This commit distinguishes missing files from access and I/O failures. Recognized native startup refusals have standard-user recovery guidance without exposing raw exception text or asking for elevation. When the child was started but its exit is unknown, the launcher advises checking whether it remains open before retrying.
