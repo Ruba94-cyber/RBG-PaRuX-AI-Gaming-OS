@@ -109,6 +109,7 @@ namespace PaRuX.Views
                 ++_videoStartPickerRequest;
                 ++_videoInputVisit;
             }
+            if (_selectedMode == "Gallery" && selected != "Gallery") ++_galleryVideoStartVisit;
             if (_selectedMode == "Edit" && selected != "Edit") ++_editVisit;
             if (_selectedMode == "Speech" && selected != "Speech") ++_sttVisit;
             foreach (KeyValuePair<string, UIElement> pair in _modePanels)

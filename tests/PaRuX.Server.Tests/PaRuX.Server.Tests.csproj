@@ -128,6 +128,7 @@
     <Compile Include="..\..\src\PaRuX.App\Services\MediaPhrasing.cs" Link="Routing\MediaPhrasing.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\MicrophoneChooser.cs" Link="Voice\MicrophoneChooser.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\CutoutPhrasing.cs" Link="Routing\CutoutPhrasing.cs" />
+    <Compile Include="..\..\src\PaRuX.App\Services\MediaGalleryVideoStart.cs" Link="Media\MediaGalleryVideoStart.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\CutoutSourceFile.cs" Link="Media\CutoutSourceFile.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\ChatMediaJobReconciler.cs" Link="Chat\ChatMediaJobReconciler.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\MediaJobReceiptPolicy.cs" Link="Chat\MediaJobReceiptPolicy.cs" />

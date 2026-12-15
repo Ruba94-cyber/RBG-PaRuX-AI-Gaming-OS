@@ -58,6 +58,8 @@ namespace PaRuX.Views
         private CancellationTokenSource? _thumbnailCts;
         private readonly List<(MediaGalleryItem Item, Border Host, UIElement Placeholder)> _visibleVideoThumbnails = new();
 
+        private long _videoHandoffCards;
+        internal event Action<MediaGalleryItem, Func<bool>>? ItemReusedAsVideoStart;
         public event EventHandler<MediaGalleryItem>? ItemReusedAsEditSource;
         public event EventHandler<MediaGalleryItem>? ItemDeleted;
 
@@ -71,6 +73,7 @@ namespace PaRuX.Views
             };
             Unloaded += (_, _) =>
             {
+                ++_videoHandoffCards;
                 GamingManager.Current.StateChanged -= OnThumbnailGamingStateChanged;
                 _refreshCts?.Cancel();
                 _thumbnailCts?.Cancel();
@@ -359,6 +362,7 @@ namespace PaRuX.Views
             _nextPage.IsEnabled = page.PageIndex + 1 < page.PageCount;
             _pageStatus.Visibility = page.TotalMatches == 0 ? Visibility.Collapsed : Visibility.Visible;
 
+            ++_videoHandoffCards;
             _cardsPanel.Children.Clear();
             _emptyState.Visibility = page.TotalMatches == 0 ? Visibility.Visible : Visibility.Collapsed;
 
@@ -678,6 +682,20 @@ namespace PaRuX.Views
                     ItemReusedAsEditSource?.Invoke(this, item);
             };
             actions.Children.Add(reuseBtn);
+
+            if (ItemReusedAsVideoStart is not null && MediaGalleryVideoStart.CanOffer(item))
+            {
+                long cardVisit = _videoHandoffCards;
+                var videoStart = GalleryActionButton(T("Use as video start image", "Usa come immagine iniziale del video"));
+                AutomationProperties.SetAutomationId(videoStart, $"MediaGallery_ReuseVideoStart_{item.Id}");
+                videoStart.Click += (_, _) =>
+                {
+                    bool OwnsCard() => IsLoaded && cardVisit == _videoHandoffCards
+                        && _allItems.Any(candidate => ReferenceEquals(candidate, item));
+                    if (OwnsCard()) ItemReusedAsVideoStart?.Invoke(item, OwnsCard);
+                };
+                actions.Children.Add(videoStart);
+            }
 
             var deleteBtn = GalleryActionButton(T("Delete", "Elimina"));
             deleteBtn.IsEnabled = CanPermanentlyDelete(item);

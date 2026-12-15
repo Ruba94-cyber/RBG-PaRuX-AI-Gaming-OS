@@ -241,6 +241,7 @@ namespace PaRuX.Views
             speech.Children.Add(Section("TEXT TO SPEECH", BuildTtsPanel()));
             speech.Children.Add(Section("SPEECH TO TEXT", BuildSttPanel()));
             var gallery = new MediaGalleryView();
+            gallery.ItemReusedAsVideoStart += async (item, ownsCard) => await UseGalleryVideoStartAsync(item, ownsCard);
             gallery.ItemReusedAsEditSource += async (_, item) =>
             {
                 if (item.FilePath is not { Length: > 0 } filePath) return;
@@ -498,6 +499,7 @@ namespace PaRuX.Views
         {
             long selection = ++_videoStartImageRevision;
             _videoStartImagePath = path;
+            _stagedGalleryVideoStart = null;
             _videoStartImageHeader = null;
             _videoStartCheck.Text = string.Empty;
             if (string.IsNullOrEmpty(path))
@@ -792,6 +794,9 @@ namespace PaRuX.Views
             return panel;
         }
 
+        private static string GalleryStartChanged() => T("The Gallery image changed. Return to Gallery and choose it again before generating.",
+            "L’immagine della Galleria è cambiata. Torna in Galleria e selezionala di nuovo prima di generare.");
+
         private bool IsCurrentPickedVideoInput(long visit, long selection, bool requiresStartImage) =>
             _createLoaded && Visibility == Visibility.Visible && _selectedMode == "Video" && !GamingManager.Current.IsActive
             && !LocalAiController.Current.IsGameActive()
@@ -806,6 +811,7 @@ namespace PaRuX.Views
             {
                 var request = new MediaJobRequest { Type = type, Seed = -1 };
                 string? selectedStartImage = type == "video" ? _videoStartImagePath : null;
+                var galleryStart = type == "video" ? _stagedGalleryVideoStart : null;
                 long selectedStartImageRevision = _videoStartImageRevision;
                 long videoVisit = _videoInputVisit;
                 bool requiresVideoReference = type == "video" && _videoTemplateRequiresStartImage;
@@ -853,9 +859,15 @@ namespace PaRuX.Views
                         {
                             ticket.Token.ThrowIfCancellationRequested();
                             if (!OwnsPickedVideoReference()) { FinishOperation(ticket); return; }
+                            if (galleryStart is not null && (galleryStart.Path != selectedStartImage
+                                || MediaGalleryVideoStart.ObserveLocalPath(galleryStart.Item) != selectedStartImage))
+                                throw new InvalidOperationException(GalleryStartChanged());
+                            if (!OwnsPickedVideoReference()) { FinishOperation(ticket); return; }
                             reviewedVideoReference = await VideoStartImageUpload.ReadPickedFileAsync(selectedStartImage!, ticket.Token);
                             ticket.Token.ThrowIfCancellationRequested();
                             if (!OwnsPickedVideoReference()) { FinishOperation(ticket); return; }
+                            if (galleryStart is not null && !galleryStart.Matches(reviewedVideoReference))
+                                throw new InvalidOperationException(GalleryStartChanged());
                             _ = VideoStartImageHeader.Inspect(reviewedVideoReference);
                         }
                         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)

@@ -1,3 +1,8 @@
+## 2026-12-15 - Use one exact saved Gallery image as a Video start image
+
+- This commit lets an owner use a supported saved Gallery image directly as the Video starting image. It keeps the existing prompt and settings, keeps generation explicit and refuses a replaced image before the bounded read/dispatch path.
+- Linux: linked validation and inert Gallery and Video handler fixtures pass. Native WinUI, actual decoding and Video generation remain NOT RUN.
+
 ## 2026-12-15 - Review a display-only alias for an exact installed GGUF
 
 - This commit adds exact Advanced display alias review for one installed single GGUF, checking the same filename, size, write stamp and prior alias. Only validated display metadata is written; original bytes, filename and routing remain unchanged. No general filesystem race claim.
