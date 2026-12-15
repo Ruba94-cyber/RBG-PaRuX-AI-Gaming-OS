@@ -143,6 +143,19 @@ namespace PaRuX.Services
                         || passed + failed > attempts || checks > attempts)))
                     return null;
 
+                if (ready)
+                {
+                    int? observedSteps = null;
+                    if (receipt.TryGetProperty("stepsTaken", out _))
+                    {
+                        if (!TryInt(receipt, "stepsTaken", 0, ComputerUseActionDeliveryPolicy.MaximumActionOrdinals,
+                            out int steps)) return null;
+                        observedSteps = steps;
+                    }
+                    if (!ComputerUseActionDeliveryPolicy.HasConsistentReadySummary(attempts, observedSteps,
+                        passed, checks, guiTest, finalReadback)) return null;
+                }
+
                 uint? deliveryMask = null;
                 if (receipt.TryGetProperty("actionDeliveryOrdinalMask", out JsonElement ordinals))
                 {

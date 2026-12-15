@@ -1,3 +1,8 @@
+## 2026-12-15 - Reject internally inconsistent Computer Use ready receipts
+
+- This commit withholds receipts that claim readiness with inconsistent action counts or GUI readback scope. It aligns the signing, verification and presentation layers with Core even when newer ordinal evidence is absent. If supplied, steps must be consistent. Honest non-ready and legacy unsigned summaries remain readable.
+- Linux: 164/164 exact Core, generated ECDSA fixture and presenter checks versus 159/164 on the parent. Native CNG, WinUI and independent operating-system effect validation remain NOT RUN. No action or permission changed.
+
 ## 2026-12-15 - Find a line in the verified read-only coding diff
 
 - This commit adds a contextual before/after line locator to the verified read-only published-finding diff. It respects current filters and selects only a unique matching block. An absent, invalid or ambiguous line does not select. The action does not read Git again, change a file or affect Apply.

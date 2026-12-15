@@ -157,6 +157,43 @@ public sealed class ComputerUseRunAttestationTests
     }
 
     [Theory]
+    [InlineData(0, 0, 0, 0, false, false)]
+    [InlineData(2, 1, 0, 0, false, false)]
+    [InlineData(1, 1, 2, 0, false, false)]
+    [InlineData(1, 1, 0, 2, false, false)]
+    [InlineData(1, 1, 0, 1, true, false)]
+    [InlineData(1, 1, 0, 0, false, true)]
+    public void Ordinary_ready_summary_without_ordinals_must_still_match_its_scope_and_counters(
+        int attempts, int steps, int assertions, int checks, bool readback, bool allowed)
+    {
+        using ECDsa signer = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var receipt = new ComputerUseGuiRunReceipt
+        {
+            SchemaVersion = 1, Outcome = "ready_for_independent_verifier", ReasonCode = "handoff_only",
+            Assurance = "executor-reported-not-independently-attested",
+            GoalReported = true, ReadyForIndependentVerifier = true,
+            ActionsAttempted = attempts, StepsTaken = steps, UiAssertionsPassed = assertions,
+            FinalReadbackChecks = checks, FinalControlReadbackVerified = readback
+        };
+        bool signed = ComputerUseRunAttestation.Sign(signer, TaskId, RunId, Stamp, receipt) is not null;
+        long seconds = Stamp.ToUnixTimeSeconds();
+        string canonical = JsonSerializer.Serialize(receipt, Wire);
+        byte[] payload = System.Text.Encoding.UTF8.GetBytes(string.Concat(
+            "PaRuX.ComputerUse.WorkerOutcome.v1\n", TaskId, "\n", RunId.ToString("N"), "\n",
+            seconds.ToString(System.Globalization.CultureInfo.InvariantCulture), "\n", canonical));
+        string fixture = JsonSerializer.Serialize(new
+        {
+            guiRunReceipt = receipt,
+            guiRunAttestation = new ComputerUseReceiptAttestation(1, RunId.ToString("N"), seconds,
+                Convert.ToBase64String(signer.SignData(payload, HashAlgorithmName.SHA256)))
+        }, Wire);
+
+        Assert.Equal(allowed, signed);
+        Assert.Equal(allowed, ComputerUseRunAttestation.Verify(signer, TaskId, fixture, Stamp, out _, RunId));
+        Assert.Equal(allowed, ComputerUseGuiReceiptPresenter.BuildLine("computer-use", fixture) is not null);
+    }
+
+    [Theory]
     [InlineData(4, 2, true)]
     [InlineData(2, 4, true)]
     [InlineData(2, 2, false)]
