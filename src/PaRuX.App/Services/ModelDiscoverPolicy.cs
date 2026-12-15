@@ -657,6 +657,7 @@ public static class ModelDiscoverPolicy
                 label += " " + name;
             string margin = row.UnmetLatencyMargin switch
             {
+                null when row.MeetsPolicyMargin => Text(", configured comparison margin met", ", margine di confronto configurato raggiunto"),
                 "first_token" => Text(", time-to-first-token margin not met", ", margine al primo token non raggiunto"),
                 "completion" => Text(", response-completion margin not met", ", margine a risposta completata non raggiunto"),
                 "both" => Text(", neither latency margin met", ", nessuno dei due margini di latenza raggiunto"),

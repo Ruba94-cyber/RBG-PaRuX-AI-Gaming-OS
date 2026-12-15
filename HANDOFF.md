@@ -1,3 +1,8 @@
+## 2026-12-15 - Label challengers that meet the comparison margin
+
+- In the validated Model Hub shortlist, each exact challenger that met the configured comparison margin is labelled in English and Italian. When more than one meets policy, NoWinner is preserved, rather than suggesting promotion. The active reference and existing latency explanations remain distinct. No thresholds, ranking, activation or AUTO authority change.
+- Linux: 31/31 directly compiled shortlist and canonical evidence checks versus 30/31 on the parent. Native WinUI, inference and same-PC benchmarks remain NOT RUN.
+
 ## 2026-12-15 - Review saved workflow dependency levels before running
 
 - The saved Run Review offers a local dependency summary grouped by structural level and identifies steps without downstream consumers. Malformed edges fail closed. No goals or input are displayed by this action, no work is queued, and parallel scheduling and timings are not inferred.

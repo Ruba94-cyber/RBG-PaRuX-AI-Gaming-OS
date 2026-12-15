@@ -421,6 +421,11 @@ public sealed class ModelDiscoverPolicyTests
         Assert.StartsWith("No winner.", noWinner);
         Assert.Contains("second.gguf: 12 tok/s", noWinner);
         Assert.Contains("More than one challenger", noWinner);
+        Assert.Contains("first.gguf: 15 tok/s (2026-12-08 11:57:00Z, configured comparison margin met)", noWinner);
+        Assert.Contains("second.gguf: 12 tok/s (2026-12-08 11:57:00Z, configured comparison margin met)", noWinner);
+        Assert.Contains("Active model: 10 tok/s (2026-12-08 11:57:00Z)", noWinner);
+        Assert.Contains("margine di confronto configurato raggiunto",
+            ModelDiscoverPolicy.MeasuredShortlistText(ambiguous, selected, now, true));
     }
 
     [Fact]
