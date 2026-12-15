@@ -10,7 +10,7 @@ namespace PaRuX.Views;
 
 public sealed partial class SettingsView
 {
-    private void BindActiveCorporateRoleControls(ComboBox choice, Button? pinBlock, PairedDeviceInfo device,
+    private void BindActiveCorporateRoleControls(ComboBox choice, Button apply, Button? pinBlock, PairedDeviceInfo device,
         PrincipalRolePolicyStatus policy, PrincipalRoleEntry? saved, Func<bool> isCurrentRow,
         Action<bool>? fenceExplanation)
     {
@@ -21,6 +21,7 @@ public sealed partial class SettingsView
         {
             active?.Cancel();
             choice.IsEnabled = false;
+            apply.IsEnabled = false;
             if (pinBlock != null) pinBlock.IsEnabled = false;
         }
         _retireDeviceExplanations.Add(Retire);
@@ -38,6 +39,7 @@ public sealed partial class SettingsView
             using var lifetime = new CancellationTokenSource();
             active = lifetime;
             choice.IsEnabled = false;
+            apply.IsEnabled = false;
             if (pinBlock != null) pinBlock.IsEnabled = false;
             fenceExplanation?.Invoke(true);
             bool Owns() => !lifetime.IsCancellationRequested && view == _rolesExplanationGeneration &&
@@ -71,10 +73,16 @@ public sealed partial class SettingsView
 
         if (pinBlock != null)
             pinBlock.Click += async (_, _) => await EditAsync(PrincipalRoles.Blocked, pin: true, origin: pinBlock);
-        choice.SelectionChanged += async (_, _) =>
+        bool CanApply(string role) => active is null && choice.IsEnabled && choice.IsLoaded
+            && isCurrentRow() && CorporateActiveDeviceRoleEdit.TryCreate(device, policy, saved, role) is not null;
+
+        // Arrow navigation and selection are a local draft, even if they select an allow-grant.
+        choice.SelectionChanged += (_, _) =>
+            apply.IsEnabled = choice.SelectedItem is ComboBoxItem { Tag: string role } && CanApply(role);
+        apply.Click += async (_, _) =>
         {
-            if (choice.SelectedItem is ComboBoxItem { Tag: string role })
-                await EditAsync(role, pin: false, origin: choice);
+            if (choice.SelectedItem is ComboBoxItem { Tag: string role } && CanApply(role))
+                await EditAsync(role, pin: false, origin: apply);
         };
     }
 

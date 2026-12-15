@@ -279,7 +279,16 @@ namespace PaRuX.Views
                         controls.Children.Add(blockButton);
                     }
                     if (policy.Corporate)
-                        BindActiveCorporateRoleControls(choice, pinBlock, device, policy, savedRole, IsCurrent, fenceExplanation);
+                    {
+                        var apply = new Button { Content = T("Apply selected role", "Applica il ruolo selezionato"), IsEnabled = false };
+                        AutomationProperties.SetAutomationId(apply, "Settings_Roles_Apply_" + device.Id);
+                        AutomationProperties.SetName(apply, T("Apply selected role for ", "Applica il ruolo selezionato per ") + device.Name);
+                        AutomationProperties.SetHelpText(choice,
+                            T("Selecting a role does not save it. Use Apply selected role to confirm.",
+                                "La selezione non salva il ruolo. Usa Applica il ruolo selezionato per confermare."));
+                        controls.Children.Insert(1, apply);
+                        BindActiveCorporateRoleControls(choice, apply, pinBlock, device, policy, savedRole, IsCurrent, fenceExplanation);
+                    }
                     else
                         choice.SelectionChanged += async (_, _) =>
                         {

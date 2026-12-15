@@ -1,3 +1,8 @@
+## 2026-12-15 - Confirm Corporate roles with a per-device Apply action
+
+- Choosing a Corporate role in an active paired-device row only makes a local draft. Apply selected role performs the existing conditional owner edit. Returning to the original role disables Apply, and a retired row cannot dispatch. Configured Standard behavior, the explicit Keep blocked action, and Core authority and readback remain unchanged.
+- Linux: 49/49 directly compiled checks versus 48/49 on the parent, and 8/8 exact extracted binder checks with inert controls/transport versus 3/8. Native WinUI, live Core writes and physical pairing remain NOT RUN.
+
 ## 2026-12-15 - Use dedicated GPU capacity for media fit
 
 - Media fit uses the same shared-memory topology rule as the rest of the GPU inventory. Firmware UMA reservations no longer count as separate dedicated capacity in addition to the host RAM budget. Genuine dedicated adapters and the separate NVIDIA-only CUDA bootstrap rule are unchanged.
