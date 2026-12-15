@@ -1,3 +1,8 @@
+## 2026-12-15 - Navigate shared C# conversion targets by owner
+
+- This commit adds exact file-local conversion locations for otherwise shared target spellings, including conversion kind and the physical token line. Same-owner and case-insensitive collisions are omitted, existing rows keep their positions, and C# projection epoch 33 enables incremental refresh. This is lexical navigation, not overload or compiler binding across files.
+- Linux: 42/42 direct Roslyn/xUnit cases versus 40/42 on the parent. The exact SQLite Saved Symbols reader passed 1/1 versus 0/1 on the parent. Project-wide migration, native LSP and WinUI, and the 50,000-file benchmark remain NOT RUN.
+
 ## 2026-12-15 - Bind queued benchmarks to the reviewed GGUF inputs
 
 - This commit observes the selected ordinary file or complete split roster before queueing, opens the exact members with read sharing before the native runner, and rechecks the input and cancellation before storing throughput. Queued work holds no file handles. Observed metadata is not cryptographic file identity, and a process result does not attest a physical adapter or driver. No automatic promotion or extra hashing.

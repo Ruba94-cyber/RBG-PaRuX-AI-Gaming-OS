@@ -34,6 +34,7 @@ public static class CSharpDeclarationIndex
         bool operatorsOverflow = false;
         List<EnumMemberDeclarationSyntax>? enumMembers = null;
         List<ConversionOperatorDeclarationSyntax>? conversions = null;
+        bool conversionsOverflow = false;
         List<(SyntaxToken Record, SyntaxToken Parameter)>? recordParameters = null;
         List<MethodDeclarationSyntax>? localFunctionOwners = null;
         List<(MethodDeclarationSyntax Method, BlockSyntax Body, string Name, string Label)>? nestedLocalRoots = null;
@@ -99,6 +100,7 @@ public static class CSharpDeclarationIndex
             if (declaration is ConversionOperatorDeclarationSyntax conversion)
             {
                 if ((conversions?.Count ?? 0) < MaxDeclarations) (conversions ??= new()).Add(conversion);
+                else conversionsOverflow = true;
                 continue;
             }
 
@@ -608,8 +610,57 @@ public static class CSharpDeclarationIndex
             AddNamedAccessorLocalLocations(ordinaryEvents, events: true);
         if (result.Count < MaxDeclarations && uniqueOperatorBodies is not null)
             AddOperatorLocalLocations(uniqueOperatorBodies);
+        if (result.Count < MaxDeclarations && !conversionsOverflow && conversions is not null)
+            AddQualifiedConversions(conversions);
         cancellationToken.ThrowIfCancellationRequested();
         return result;
+
+        void AddQualifiedConversions(List<ConversionOperatorDeclarationSyntax> declarations)
+        {
+            const string separator = " -> ";
+            const int maximumNameLength = 256;
+            var locations = new List<(SyntaxToken Token, string Name, string Label, string Bare)>();
+            // Saved Symbols compares text case-insensitively. Never introduce
+            // two navigable aliases its exact-match list cannot distinguish.
+            var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            var bareCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            foreach (ConversionOperatorDeclarationSyntax conversion in declarations)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                SyntaxToken token = conversion.Type.GetFirstToken();
+                if (conversion.Parent is not TypeDeclarationSyntax owner || token.RawKind == 0 || token.IsMissing
+                    || conversion.ImplicitOrExplicitKeyword.IsMissing
+                    || conversion.ParameterList.OpenParenToken.IsMissing || conversion.ParameterList.CloseParenToken.IsMissing
+                    || conversion.ParameterList.Parameters.Count != 1
+                    || conversion.Type.Span.Length > MaxSignatureCharacters) continue;
+
+                string prefix = conversion.ImplicitOrExplicitKeyword.ValueText + " operator "
+                    + (conversion.CheckedKeyword.RawKind == 0 ? "" : "checked ");
+                SyntaxToken[] target = conversion.Type.DescendantTokens().ToArray();
+                string targetName = string.Join(' ', target.Select(t => t.ValueText));
+                string targetLabel = string.Join(' ', target.Select(t => t.Text));
+                string bare = prefix + targetName;
+                bareCounts[bare] = bareCounts.GetValueOrDefault(bare) + 1;
+                int remaining = maximumNameLength - prefix.Length - separator.Length - Math.Max(targetName.Length, targetLabel.Length);
+                if (remaining <= 0 || !TryReadPrimaryOwner(owner, remaining, out var type))
+                    return; // A spelling beyond the bound cannot establish a unique normalized alias.
+
+                string name = prefix + type.Name + separator + targetName;
+                string label = prefix + type.Label + separator + targetLabel;
+                counts[name] = counts.GetValueOrDefault(name) + 1;
+                if (conversion.ExplicitInterfaceSpecifier is null)
+                    locations.Add((token, name, label, bare));
+            }
+
+            // Preserve all older declarations. Type spellings are lexical,
+            // not inferred bindings; same-owner target overloads are omitted.
+            foreach (var (token, name, label, bare) in locations)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (result.Count == MaxDeclarations) break;
+                if (bareCounts[bare] > 1 && counts[name] == 1) Add(token, label, name);
+            }
+        }
 
         void AddQualifiedOperators()
         {
