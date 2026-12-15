@@ -440,6 +440,24 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
             }
         }
 
+        internal static SqliteConnection OpenHistoryInspection()
+        {
+            var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+            {
+                DataSource = AppPaths.DatabaseFile, Mode = SqliteOpenMode.ReadOnly, Pooling = false, DefaultTimeout = 1
+            }.ToString());
+            try
+            {
+                connection.Open();
+                return connection;
+            }
+            catch
+            {
+                connection.Dispose();
+                throw;
+            }
+        }
+
         internal static NamedStoryboardCheckpoint? CaptureNamedStoryboardCheckpoint(string id, bool readOnly = false)
         {
             try
@@ -447,14 +465,7 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
                 lock (Gate)
                 {
                     // Inspection must not initialize, migrate, back up, or recover the history database.
-                    using var connection = readOnly
-                        ? new SqliteConnection(new SqliteConnectionStringBuilder
-                        {
-                            DataSource = AppPaths.DatabaseFile, Mode = SqliteOpenMode.ReadOnly,
-                            Pooling = false, DefaultTimeout = 1
-                        }.ToString())
-                        : Open();
-                    if (readOnly) connection.Open();
+                    using var connection = readOnly ? OpenHistoryInspection() : Open();
                     return ReadNamedStoryboardCheckpoint(connection, id, transaction: null);
                 }
             }

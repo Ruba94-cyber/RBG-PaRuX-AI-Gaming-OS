@@ -1,3 +1,8 @@
+## 2026-12-15 - Verify one adopted comic receipt from the exact saved Chat
+
+- This commit adds an internal boolean-only verification against the exact saved ordinary Chat journal, current visit, ordered panel and known private adoption. Ordinary history is opened in read-only mode; the private archive retains its existing retention checks. Decrypted bytes are disposed before returning. No attachment identity, transcript update, UI, render or export is activated.
+- Linux: 92/92 filesystem SQLite and inert-protection cases (11 new, 81 parent regressions). Independent review found no scoped blocker. Native DPAPI, Windows HistoryStore and presentation remain NOT RUN.
+
 ## 2026-12-15 - Explain why current media models do not fit Simple setup
 
 - This commit distinguishes excess estimated memory, excessive offload and unknown detected fit only when all current, otherwise admissible Standard image or video offers agree. Stale, mixed and unsupported evidence cannot certify a hardware diagnosis. Valid exact publisher and workflow offers are unchanged. No download or authority change.

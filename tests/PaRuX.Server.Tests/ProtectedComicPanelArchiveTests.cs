@@ -649,6 +649,96 @@ public sealed class ProtectedComicPanelArchiveTests : IDisposable
         return Convert.ToInt32(command.ExecuteScalar());
     }
 
+    [Theory]
+    [InlineData("accepted", true, true)]
+    [InlineData("known unconfirmed", true, true)]
+    [InlineData("not adopted", false, true)]
+    [InlineData("another panel", false, false)]
+    [InlineData("no journal", false, false)]
+    [InlineData("private history", false, false)]
+    [InlineData("wrong marker", false, false)]
+    [InlineData("lost visit", false, false)]
+    [InlineData("terminal", false, false)]
+    [InlineData("retires during decrypt", false, true)]
+    public void Read_only_history_proves_the_exact_adopted_panel_without_altering_history_or_returning_bytes(
+        string scenario, bool verified, bool opensArchive)
+    {
+        byte[] png = Png();
+        string revision = Id();
+        var scope = new ComicPanelScope(Id(), revision, revision);
+        var draft = new ComicStoryDraft("Railway", "The light returns.", "The same lighthouse.",
+            [new(1, "The light returns.", "Lighthouse on the coast."), new(2, "All clear.", "Ship reaches port.")]);
+        ComicPanelItem first = null!;
+        void Persist(SqliteConnection writer, string marker, bool incognito = false)
+        {
+            using var command = writer.CreateCommand();
+            command.CommandText = "INSERT OR REPLACE INTO conversations(id,document_json) VALUES($id,$doc);";
+            command.Parameters.AddWithValue("$id", scope.ChatId);
+            command.Parameters.AddWithValue("$doc", JsonSerializer.Serialize(new
+            {
+                Id = scope.ChatId, IsIncognito = incognito,
+                Messages = new[]{new { Role = "assistant", MessageId = marker,
+                    CharacterReferenceAction = "story-comic-draft", CharacterReferenceOwnerId = scope.ChatId, ComicStory = draft }}
+            }));
+            command.ExecuteNonQuery();
+        }
+        using (var history = Open(JournalPath))
+        {
+            Execute(history, "CREATE TABLE conversations(id TEXT PRIMARY KEY,document_json TEXT NOT NULL);");
+            Persist(history, revision);
+            if (scenario != "no journal")
+            {
+                ComicPanelJournal.EnsureSchema(history);
+                var snapshot = ComicPanelJournal.Open(history, scope, draft, null, true)!;
+                first = snapshot.Items[0];
+                var submit = new ComicPanelState(ComicPanelPhase.Submitting, Id());
+                var accepted = submit with { Phase = ComicPanelPhase.Accepted, JobId = Id() };
+                Assert.True(ComicPanelJournal.Commit(history, scope, draft, null, first.Panel, first.State, submit));
+                Assert.True(ComicPanelJournal.Commit(history, scope, draft, null, first.Panel, submit, accepted));
+                var key = new ProtectedComicPanelKey(scope, snapshot.DraftSha256, first.Panel.PanelId,
+                    accepted.AttemptId!, accepted.JobId!, null, new(Id(), Hash(png), png.Length, "image/png"));
+                Assert.True(Archive().TryStage(key, png, () => true, default));
+                if (scenario != "not adopted")
+                    Assert.True(Archive().TryAdoptPrivate(ProtectedComicPanelAttempt.From(key), () => true, default));
+                if (scenario is "known unconfirmed" or "terminal")
+                {
+                    var next = accepted with { Phase = scenario == "terminal" ? ComicPanelPhase.Cancelled : ComicPanelPhase.Unconfirmed };
+                    Assert.True(ComicPanelJournal.Commit(history, scope, draft, null, first.Panel, accepted, next));
+                }
+                if (scenario == "private history") Persist(history, revision, incognito: true);
+                if (scenario == "wrong marker") Persist(history, Id());
+            }
+        }
+
+        string before = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(JournalPath)));
+        byte[]? lastPixels = null;
+        int reads = 0, archiveOpens = 0;
+        var archive = Archive((data, entropy) =>
+        {
+            byte[] decoded = FixtureTransform(data, entropy);
+            if (++reads == 2)
+            {
+                lastPixels = decoded;
+                if (scenario == "retires during decrypt")
+                {
+                    using var writer = Open(JournalPath);
+                    Persist(writer, Id());
+                }
+            }
+            return decoded;
+        });
+        using (var history = Open(JournalPath, write: false))
+        {
+            Assert.Equal(verified, ComicPanelJournal.VerifyAdoptedPrivate(history, scope, draft, null,
+                scenario == "another panel" ? 2 : 1, () => { archiveOpens++; return archive; },
+                () => scenario != "lost visit", default));
+        }
+        Assert.Equal(opensArchive ? 1 : 0, archiveOpens);
+        if (lastPixels is not null) Assert.All(lastPixels, pixel => Assert.Equal(0, pixel));
+        string after = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(JournalPath)));
+        Assert.Equal(scenario != "retires during decrypt", before == after);
+    }
+
     [Fact]
     public void The_archive_refuses_capacity_without_evicting_recoverable_receipts()
     {
@@ -817,6 +907,39 @@ public sealed class ProtectedComicPanelArchiveTests : IDisposable
         Assert.Contains("current == attempt, ct", seam);
         Assert.DoesNotContain("CreateAsync(", seam);
         Assert.DoesNotContain("RunAsync(", seam);
+    }
+
+    [Fact]
+    public void The_production_diagnostic_uses_only_read_only_history_and_returns_no_attachment()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string directory = Path.Combine(root.FullName, "src", "PaRuX.App", "Services");
+        string session = File.ReadAllText(Path.Combine(directory, "ChatSession.ComicPanelJournal.cs"));
+        int a = session.IndexOf("internal bool VerifyAdoptedComicPanel", StringComparison.Ordinal);
+        Assert.True(a >= 0);
+        int b = session.IndexOf("// Dormant deletion prerequisite.", a, StringComparison.Ordinal);
+        Assert.True(b > a);
+        var diagnostic = session[a..b];
+        Assert.Contains("!ReferenceEquals(owner, Conversation)", diagnostic);
+        Assert.Contains("owner.IsIncognito", diagnostic);
+        Assert.Contains("ReferenceEquals(pin, ChatCharacterReferencePolicy.CurrentComicPin(owner))", diagnostic);
+        Assert.Contains("visit == ConversationRevision", diagnostic);
+        Assert.Contains("HistoryStore.OpenHistoryInspection()", diagnostic);
+        Assert.Contains("ComicPanelJournal.VerifyAdoptedPrivate", diagnostic);
+        Assert.DoesNotContain("AttachmentId", diagnostic);
+        Assert.DoesNotContain("CreateAsync", diagnostic);
+        Assert.DoesNotContain("Commit(", diagnostic);
+        string history = File.ReadAllText(Path.Combine(directory, "HistoryStore.cs"));
+        int open = history.IndexOf("internal static SqliteConnection OpenHistoryInspection()", StringComparison.Ordinal);
+        Assert.True(open >= 0);
+        int next = history.IndexOf("internal static NamedStoryboardCheckpoint?", open, StringComparison.Ordinal);
+        Assert.True(next > open);
+        var readonlyOpen = history[open..next];
+        Assert.Contains("Mode = SqliteOpenMode.ReadOnly", readonlyOpen);
+        Assert.DoesNotContain("EnsureSchema", readonlyOpen);
+        Assert.DoesNotContain("CreateDailyBackup", readonlyOpen);
     }
 
     private int Count()

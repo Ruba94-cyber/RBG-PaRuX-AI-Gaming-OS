@@ -46,7 +46,7 @@ internal static class ComicPanelJournal
     {
         try
         {
-            using SqliteTransaction tx = connection.BeginTransaction();
+            using SqliteTransaction tx = connection.BeginTransaction(deferred: !initialize);
             if (!ReadDraft(connection, tx, scope, expected, reference, out string digest)) return null;
             byte[]? bytes = ReadJournal(connection, tx, scope);
             if (bytes is not null) return Validate(bytes, scope, digest, expected, reference);
@@ -80,6 +80,27 @@ internal static class ComicPanelJournal
             || !journal.Items.Any(item => item.Panel == panel && item.State == state))
             return null;
         return new(scope, journal.DraftSha256, panel.PanelId, state.AttemptId!, state.JobId!, reference);
+    }
+
+    /// <summary>One positive, read-only HistoryStore observation for an exact ordered panel.
+    /// No pixel data, asset identity or remote job identity escape this check.</summary>
+    internal static bool VerifyAdoptedPrivate(SqliteConnection history, ComicPanelScope scope,
+        ComicStoryDraft draft, ComicPanelReference? reference, int panelNumber,
+        Func<ProtectedComicPanelArchive> archive, Func<bool> ownsVisit, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (panelNumber < 1 || panelNumber > ComicStoryDraft.MaximumPanels || !ownsVisit()
+            || Open(history, scope, draft, reference, initialize: false) is not { } journal
+            || panelNumber > journal.Items.Length)
+            return false;
+
+        ComicPanelItem exact = journal.Items[panelNumber - 1];
+        ProtectedComicPanelAttempt? ObserveAttempt() => ownsVisit() ? BindProtectedAttempt(history, scope, draft,
+            reference, exact.Panel, exact.State, recoverKnownJob: true) : null;
+        if (ObserveAttempt() is not { } attempt || attempt.DraftSha256 != journal.DraftSha256 || !ownsVisit()) return false;
+        ct.ThrowIfCancellationRequested();
+        using var recovery = archive().RecoverAdoptedPrivate(attempt, () => ObserveAttempt() == attempt && ownsVisit(), ct);
+        return recovery is not null && ObserveAttempt() == attempt && ownsVisit() && !ct.IsCancellationRequested;
     }
 
     internal static bool Commit(SqliteConnection connection, ComicPanelScope scope, ComicStoryDraft expected,

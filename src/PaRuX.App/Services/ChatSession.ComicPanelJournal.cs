@@ -84,6 +84,54 @@ public sealed partial class ChatSession
         }
     }
 
+    // Local diagnostic seam. A positive means the exact private receipt was backed
+    // by verified data during the observation, not that it can be published or that
+    // the two SQLite stores share a transaction. No attachment identity is returned.
+    internal bool VerifyAdoptedComicPanel(Conversation owner, ChatMessage marker, int panelNumber, long visit,
+        CancellationToken ct)
+    {
+        lock (_persistGate)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (owner.IsIncognito || marker.IsStreaming || marker.IsError || marker.ComicStory is not { } draft
+                || panelNumber < 1 || panelNumber > ComicStoryDraft.MaximumPanels
+                || visit != ConversationRevision || !ReferenceEquals(owner, Conversation)
+                || GamingManager.Current.IsActive || IsBusy || _characterIntake)
+                return false;
+
+            var pin = ChatCharacterReferencePolicy.CurrentComicPin(owner);
+            var (attachment, digest) = ChatCharacterReferencePolicy.ChooseEditSource(owner, null, CharacterImageLimit);
+            ComicPanelReference? reference = null;
+            if (pin is not null)
+            {
+                if (attachment is null || !LocalStoryboardRenderArchive.IsCanonicalId(attachment.Id)
+                    || !ChatCharacterReferencePolicy.IsDigest(digest)) return false;
+                reference = new(owner.Id, attachment.Id, digest!.ToLowerInvariant());
+            }
+            if (!TryBindLiveComicPanelJournal(owner, marker, draft, reference, out var scope)) return false;
+
+            bool OwnsVisit() => !ct.IsCancellationRequested && visit == ConversationRevision
+                && ReferenceEquals(owner, Conversation) && !owner.IsIncognito
+                && !GamingManager.Current.IsActive && !IsBusy && !_characterIntake
+                && !marker.IsStreaming && !marker.IsError
+                && ReferenceEquals(pin, ChatCharacterReferencePolicy.CurrentComicPin(owner))
+                && TryBindLiveComicPanelJournal(owner, marker, draft, reference, out var live) && live == scope;
+
+            try
+            {
+                if (!OwnsVisit()) return false;
+                using var history = HistoryStore.OpenHistoryInspection();
+                return ComicPanelJournal.VerifyAdoptedPrivate(history, scope, draft, reference, panelNumber,
+                    ProtectedComicPanelArchive.ForCurrentDevice, OwnsVisit, ct);
+            }
+            catch (Exception ex) when (ex is SqliteException or System.IO.IOException
+                or UnauthorizedAccessException or InvalidOperationException)
+            {
+                return false;
+            }
+        }
+    }
+
     // Dormant deletion prerequisite. A future delete coordinator must supply
     // acknowledgement of the exact user-requested deletion; absence alone is not consent.
     // This does not retry, alter or coordinate the normal history/sync operation.
