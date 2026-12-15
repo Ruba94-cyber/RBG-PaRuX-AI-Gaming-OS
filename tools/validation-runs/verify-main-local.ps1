@@ -92,7 +92,7 @@ function Invoke-VerifiedSuite([string]$Name, [string]$Key, [string]$FileName, [s
     if ($proof.status -ne 'PASS' -or ($RequireAllExecuted -and $proof.notExecuted -ne 0)) {
         throw "$Name did not produce passing TRX evidence for the requested runs."
     }
-    $results.suites[$Key].status = 'PASS'
+    $results.suites[$Key].status = if ($proof.notExecuted -gt 0) { 'PASS_WITH_SKIPS' } else { 'PASS' }
 }
 
 function Assert-DiscoveredTests([string]$Stage, [string[]]$Required, [string]$Listing) {
@@ -273,7 +273,8 @@ try {
         Assert-PaRuXCandidateSource -RepoRoot $root -ExpectedCommit $ExactSourceCommit
         $results.exactSourceVerified = $true
     }
-    $results.status = if ($FullSuite -and $results.suites['serverFull'].status -eq 'PASS_WITH_SKIPS') { 'PASS_WITH_SKIPS' } else { 'PASS' }
+    $results.status = if ($results.suites['focused'].status -eq 'PASS_WITH_SKIPS' -or
+        ($FullSuite -and $results.suites['serverFull'].status -eq 'PASS_WITH_SKIPS')) { 'PASS_WITH_SKIPS' } else { 'PASS' }
     Write-Host "[PaRuX local validation] Requested builds/tests completed: $($results.status). Results: $ResultsDirectory" -ForegroundColor Green
     Write-Host '[PaRuX local validation] NOT COVERED: physical gamepad, actual Playnite/game processes, HDR/eGPU and package signing.'
     Write-Host '[PaRuX local validation] Gaming Return to AI native acceptance: NOT RUN. See GAMING-RETURN-TO-AI-ACCEPTANCE.md.'
