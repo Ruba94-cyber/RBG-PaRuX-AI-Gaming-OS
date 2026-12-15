@@ -1,3 +1,8 @@
+## 2026-12-15 - Present only coherent historical measured shortlist evidence
+
+- This commit withholds conflicting ranked and recovery receipts, missing failed-margin explanations and byte-identical challenger aliases. A valid comparison labels its historical reference without asserting it is still active; quality refusals have specific English and Italian messages. Authority and routing are unchanged.
+- Linux: 213/213 direct compiled Discover policy checks, versus 194/213 on the same fixtures at the prior code. Native WinUI, actual routing and measured comparison on the reference PC remain NOT RUN.
+
 ## 2026-12-15 - Record the exact indexed corpus in local retrieval comparisons
 
 - This commit adds a shared versioned SHA-256 corpus identity to the existing Desktop-owner evaluation reports. It covers ordered indexed IDs and text, returned coverage, and truncation without putting source paths or content in the digest field. The preview route and promotion policy remain unchanged.

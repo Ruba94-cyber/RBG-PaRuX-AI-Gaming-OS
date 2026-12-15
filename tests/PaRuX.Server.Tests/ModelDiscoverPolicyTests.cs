@@ -16,6 +16,10 @@ public sealed class ModelDiscoverPolicyTests
     [InlineData("shortlist_decode_measurement_unavailable", true, "margini di latenza sono stati raggiunti")]
     [InlineData("completion_latency_censored", true, "raggiunto il limite del test")]
     [InlineData("candidate_does_not_meet_reference_margin", true, "configurati non sono stati raggiunti")]
+    [InlineData("quality_below_reliability_floor", false, "fell below the required reliability threshold")]
+    [InlineData("quality_below_reliability_floor", true, "non ha raggiunto la soglia di affidabilità richiesta")]
+    [InlineData("candidate_quality_below_incumbent", false, "less reliable than the comparison reference")]
+    [InlineData("candidate_quality_below_incumbent", true, "meno affidabile del modello di riferimento")]
     public void No_winner_distinguishes_capped_answers_failed_margins_and_unavailable_decode(
         string reason, bool italian, string expected)
     {
@@ -280,7 +284,7 @@ public sealed class ModelDiscoverPolicyTests
         string text = ModelDiscoverPolicy.MeasuredShortlistText(result, selected, now, false);
         Assert.Contains("Eligible for human review only", text);
         Assert.Contains("Historical decode measurements", text);
-        Assert.Contains("Active model: 10 tok/s", text);
+        Assert.Contains("Comparison reference: 10 tok/s", text);
         Assert.Contains("12.5 tok/s", text);
         Assert.Contains("11:57:00Z", text);
         Assert.Contains("12,5 tok/s", ModelDiscoverPolicy.MeasuredShortlistText(result, selected, now, true));
@@ -297,6 +301,8 @@ public sealed class ModelDiscoverPolicyTests
             result with { Items = [a with { MeasuredUtc = now }, b] },
             result with { Items = [a with { DecodeTokensPerSecond = double.PositiveInfinity }, b] },
             result with { ReviewCandidateKey = incumbent },
+            result with { EvidenceRecovery = new("incumbent", "fresh_quality_runs") },
+            result with { EvidenceRecoveryChallengerKey = challenger },
             result with { WorkloadVersion = -1 }
         })
         {
@@ -304,6 +310,52 @@ public sealed class ModelDiscoverPolicyTests
             Assert.StartsWith("No winner.", refused);
             Assert.DoesNotContain("tok/s", refused);
         }
+    }
+
+    [Theory]
+    [InlineData("recovery-action")]
+    [InlineData("recovery-target")]
+    [InlineData("no-margin-explanation")]
+    [InlineData("same-bytes")]
+    public void Ranked_observations_require_a_coherent_receipt(string contradiction)
+    {
+        string first = new('a', 64), second = new('b', 64), reference = new('c', 64);
+        var now = new DateTimeOffset(2026, 12, 11, 12, 0, 0, TimeSpan.Zero);
+        CandidateUtilityComparisonRequest[] request =
+        [
+            new(first, "first.gguf") { ReviewedPublisherSha256 = new('1', 64), ReviewedPublisherSizeBytes = 50 },
+            new(second, "second.gguf") { ReviewedPublisherSha256 = new('2', 64), ReviewedPublisherSizeBytes = 50 }
+        ];
+        CandidateMeasuredShortlistRow firstRow = new(first, false, 20, now.AddMinutes(-2), true)
+        { ReviewedPublisherPin = CandidateUtilityReviewedPublisherPin.FromRequest(request[0]) };
+        CandidateMeasuredShortlistRow secondRow = new(second, false, 15, now.AddMinutes(-2), false)
+        { ReviewedPublisherPin = CandidateUtilityReviewedPublisherPin.FromRequest(request[1]), UnmetLatencyMargin = "completion" };
+        CandidateMeasuredShortlistRow referenceRow = new(reference, true, 10, now.AddMinutes(-2), false);
+        var reply = new CandidateMeasuredShortlistRead("ReviewOnly", "one_meets_policy_for_review",
+            [firstRow, secondRow, referenceRow], now.AddSeconds(-3),
+            CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadId,
+            CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadVersion, first);
+        Assert.Contains("20 tok/s", ModelDiscoverPolicy.MeasuredShortlistText(reply, request, now, false));
+        switch (contradiction)
+        {
+            case "recovery-action":
+                reply = reply with { EvidenceRecovery = new("incumbent", "fresh_quality_runs") };
+                break;
+            case "recovery-target":
+                reply = reply with { EvidenceRecoveryChallengerKey = first };
+                break;
+            case "no-margin-explanation":
+                reply = reply with { Items = [firstRow, secondRow with { UnmetLatencyMargin = null }, referenceRow] };
+                break;
+            case "same-bytes":
+                request[1] = request[1] with { ReviewedPublisherSha256 = request[0].ReviewedPublisherSha256 };
+                reply = reply with { Items = [firstRow, secondRow with { ReviewedPublisherPin = firstRow.ReviewedPublisherPin }, referenceRow] };
+                break;
+        }
+        string result = ModelDiscoverPolicy.MeasuredShortlistText(reply, request, now, false);
+        Assert.StartsWith("No winner.", result);
+        Assert.DoesNotContain("tok/s", result);
+        Assert.DoesNotContain("human review only", result);
     }
 
     [Theory]
@@ -329,6 +381,9 @@ public sealed class ModelDiscoverPolicyTests
         string unknown = ModelDiscoverPolicy.MeasuredShortlistText(result with { ReasonCode = "<unexpected>" }, key, now, italian);
         Assert.Equal(noWinner + " " + genericRefusal + " " + noChange, unknown);
         Assert.DoesNotContain("<unexpected>", unknown);
+        string contradictory = ModelDiscoverPolicy.MeasuredShortlistText(result with { VerifiedUtc = now },
+            key, now, italian);
+        Assert.Equal(unknown, contradictory);
     }
 
     [Theory]
@@ -360,7 +415,7 @@ public sealed class ModelDiscoverPolicyTests
 
         string text = ModelDiscoverPolicy.MeasuredShortlistText(receipt, [request], observed, italian);
         Assert.Contains("chosen.gguf: " + challengerText + " tok/s", text);
-        Assert.Contains((italian ? "Modello attivo" : "Active model") + ": " + incumbentText + " tok/s", text);
+        Assert.Contains((italian ? "Modello di riferimento" : "Comparison reference") + ": " + incumbentText + " tok/s", text);
         Assert.Contains(tie ? "The measured speeds are equal."
             : italian ? "Idoneo solo alla revisione umana." : "Eligible for human review only.", text);
         Assert.Contains("11:57:00Z", text);
@@ -390,7 +445,7 @@ public sealed class ModelDiscoverPolicyTests
         string text = ModelDiscoverPolicy.MeasuredShortlistText(review, selected, now, false);
         Assert.Contains("first.gguf: 15 tok/s", text);
         Assert.Contains("second.gguf: 12 tok/s", text);
-        Assert.Contains("Active model: 10 tok/s", text);
+        Assert.Contains("Comparison reference: 10 tok/s", text);
         Assert.Contains("second.gguf: 12 tok/s (2026-12-08 11:57:00Z, response-completion margin not met)", text);
         Assert.Contains("margine a risposta completata non raggiunto",
             ModelDiscoverPolicy.MeasuredShortlistText(review, selected, now, true));
@@ -405,6 +460,7 @@ public sealed class ModelDiscoverPolicyTests
             review with { Items = [first, second with { MeetsPolicyMargin = true, UnmetLatencyMargin = null }, current] },
             review with { Items = [first with { UnmetLatencyMargin = "first_token" }, second, current] },
             review with { Items = [first, second with { UnmetLatencyMargin = "unknown" }, current] },
+            review with { Items = [first, second with { UnmetLatencyMargin = null }, current] },
             review with { Items = [first, second, current with { UnmetLatencyMargin = "both" }] },
             review with { Items = [first, second with { DecodeTokensPerSecond = 15 }, current] },
             review with { ReviewCandidateKey = b }
@@ -415,6 +471,9 @@ public sealed class ModelDiscoverPolicyTests
             [selected[0], selected[1] with { ManagedFileName = "FIRST.gguf" }], now, false));
         Assert.DoesNotContain("tok/s", ModelDiscoverPolicy.MeasuredShortlistText(review,
             [selected[0], selected[0]], now, false));
+        Assert.DoesNotContain("tok/s", ModelDiscoverPolicy.MeasuredShortlistText(review with
+            { Items = [first, second with { ReviewedPublisherPin = first.ReviewedPublisherPin }, current] },
+            [selected[0], selected[1] with { ReviewedPublisherSha256 = selected[0].ReviewedPublisherSha256 }], now, false));
         var ambiguous = review with { Disposition = "NoWinner", ReasonCode = "multiple_policy_qualified",
             ReviewCandidateKey = null, Items = [first, second with { MeetsPolicyMargin = true, UnmetLatencyMargin = null }, current] };
         string noWinner = ModelDiscoverPolicy.MeasuredShortlistText(ambiguous, selected, now, false);
@@ -423,20 +482,19 @@ public sealed class ModelDiscoverPolicyTests
         Assert.Contains("More than one challenger", noWinner);
         Assert.Contains("first.gguf: 15 tok/s (2026-12-08 11:57:00Z, configured comparison margin met)", noWinner);
         Assert.Contains("second.gguf: 12 tok/s (2026-12-08 11:57:00Z, configured comparison margin met)", noWinner);
-        Assert.Contains("Active model: 10 tok/s (2026-12-08 11:57:00Z)", noWinner);
+        Assert.Contains("Comparison reference: 10 tok/s (2026-12-08 11:57:00Z)", noWinner);
         Assert.Contains("margine di confronto configurato raggiunto",
             ModelDiscoverPolicy.MeasuredShortlistText(ambiguous, selected, now, true));
     }
 
     [Theory]
-    [InlineData("incumbent", false, "The active model recorded the highest generation speed")]
-    [InlineData("incumbent", true, "Il modello attivo ha registrato la velocità di generazione più alta")]
+    [InlineData("incumbent", false, "The reference model recorded the highest generation speed")]
+    [InlineData("incumbent", true, "Il modello di riferimento ha registrato la velocità di generazione più alta")]
     [InlineData("latency", false, "The fastest challenger did not meet the configured latency margins")]
     [InlineData("latency", true, "Il candidato più veloce non ha rispettato i margini di latenza configurati")]
     [InlineData("partial-tie", false, "The fastest recorded speeds are tied")]
     [InlineData("partial-tie", true, "Le velocità registrate più alte sono a pari merito")]
     [InlineData("all-tied", false, "The measured speeds are equal")]
-    [InlineData("legacy", false, "The measurements do not identify a unique faster challenger")]
     public void Shortlist_explains_the_verified_no_winner_cohort_without_granting_review(
         string outcome, bool italian, string explanation)
     {
@@ -450,7 +508,7 @@ public sealed class ModelDiscoverPolicyTests
         CandidateMeasuredShortlistRow first = new(a, false, 16, now.AddMinutes(-3), false)
         {
             ReviewedPublisherPin = CandidateUtilityReviewedPublisherPin.FromRequest(selected[0]),
-            UnmetLatencyMargin = outcome == "latency" ? "first_token" : null
+            UnmetLatencyMargin = "first_token"
         };
         CandidateMeasuredShortlistRow second = new(b, false, outcome is "partial-tie" or "all-tied" ? 16 : 14,
             now.AddMinutes(-3), true)

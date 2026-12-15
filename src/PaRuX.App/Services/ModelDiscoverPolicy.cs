@@ -514,6 +514,10 @@ public static class ModelDiscoverPolicy
                 " Il Core locale che ha fornito l’inventario esaminato è cambiato. Aggiorna il Centro modelli prima di riprovare."),
             "quality_insufficient_runs" => Text(" The comparison lacks enough matching quality runs.",
                 " Il confronto non dispone di abbastanza prove di qualità comparabili."),
+            "quality_below_reliability_floor" => Text(" At least one model fell below the required reliability threshold.",
+                " Almeno un modello non ha raggiunto la soglia di affidabilità richiesta."),
+            "candidate_quality_below_incumbent" => Text(" A challenger was less reliable than the comparison reference.",
+                " Un candidato si è dimostrato meno affidabile del modello di riferimento."),
             "performance_evidence_incomplete_or_incomparable" => Text(" The comparison lacks a complete comparable performance result.",
                 " Il confronto non dispone di un risultato prestazionale completo e comparabile."),
             "shortlist_decode_measurement_unavailable" => Text(" The latency margins were met, but a comparable generation speed could not be verified.",
@@ -560,6 +564,8 @@ public static class ModelDiscoverPolicy
             return noWinner + unavailable + noChange;
         if (response.Disposition == "NoWinner" && response.Items is { Count: 0 } && response.ReviewCandidateKey is null)
         {
+            if (response.VerifiedUtc is not null || response.WorkloadId is not null || response.WorkloadVersion is not null)
+                return noWinner + unavailable + noChange;
             CandidateUtilityComparisonRequest? affected = challengers.SingleOrDefault(item =>
                 item.CandidateKey == response.EvidenceRecoveryChallengerKey);
             bool appropriateSide = response.EvidenceRecovery?.Side == "incumbent"
@@ -578,6 +584,7 @@ public static class ModelDiscoverPolicy
         }
         if (response.Disposition is not ("NoWinner" or "ReviewOnly") || response.Items is not { } rows
             || rows.Count != challengers.Count + 1
+            || response.EvidenceRecovery is not null || response.EvidenceRecoveryChallengerKey is not null
             || response.WorkloadId != CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadId
             || response.WorkloadVersion != CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadVersion
             || response.VerifiedUtc is not { } verified || verified <= DateTimeOffset.UnixEpoch || verified > now
@@ -596,8 +603,10 @@ public static class ModelDiscoverPolicy
             || rows.Any(row => !row.Reference && (!byKey.TryGetValue(row.CandidateKey, out var selected)
                 || CandidateUtilityReviewedPublisherPin.FromRequest(selected) is not { } expected
                 || row.ReviewedPublisherPin != expected
-                || row.UnmetLatencyMargin is not null && (row.MeetsPolicyMargin
-                    || row.UnmetLatencyMargin is not ("first_token" or "completion" or "both")))))
+                || (row.MeetsPolicyMargin ? row.UnmetLatencyMargin is not null
+                    : row.UnmetLatencyMargin is not ("first_token" or "completion" or "both"))))
+            || rows.Where(row => !row.Reference).Select(row => row.ReviewedPublisherPin!.Sha256)
+                .Distinct(StringComparer.Ordinal).Count() != challengers.Count)
             return noWinner + unavailable + noChange;
         bool reviewable = response.Disposition == "ReviewOnly";
         bool uniqueLeader = rows[0].DecodeTokensPerSecond > rows[1].DecodeTokensPerSecond;
@@ -618,8 +627,8 @@ public static class ModelDiscoverPolicy
                 Text(" The fastest recorded speeds are tied.",
                     " Le velocità registrate più alte sono a pari merito."),
             "no_unique_policy_qualified_leader" when rows[0].Reference =>
-                Text(" The active model recorded the highest generation speed in this comparison.",
-                    " Il modello attivo ha registrato la velocità di generazione più alta in questo confronto."),
+                Text(" The reference model recorded the highest generation speed in this comparison.",
+                    " Il modello di riferimento ha registrato la velocità di generazione più alta in questo confronto."),
             "no_unique_policy_qualified_leader" when rows[0].UnmetLatencyMargin is not null =>
                 Text(" The fastest challenger did not meet the configured latency margins.",
                     " Il candidato più veloce non ha rispettato i margini di latenza configurati."),
@@ -642,7 +651,7 @@ public static class ModelDiscoverPolicy
 
         string Entry(CandidateMeasuredShortlistRow row)
         {
-            string label = row.Reference ? Text("Active model", "Modello attivo")
+            string label = row.Reference ? Text("Comparison reference", "Modello di riferimento")
                 : Text("Installed challenger", "Candidato installato");
             if (!row.Reference && byKey[row.CandidateKey].ManagedFileName is { Length: > 0 } name)
                 label += " " + name;
