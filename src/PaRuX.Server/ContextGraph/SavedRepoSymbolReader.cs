@@ -57,10 +57,9 @@ internal static class SavedRepoSymbolReader
                     ct.ThrowIfCancellationRequested();
                     return string.Equals(name, query, StringComparison.OrdinalIgnoreCase);
                 }, isDeterministic: true);
-            // A file outline follows the original declaration order, not search relevance.
-            // Use the same evidence decoder to rank and display positions; malformed
-            // metadata must not win an early slot through a separate SQL approximation.
-            if (!matchName)
+            // Exact-file views use decoded locations before applying their cap.
+            // Different records can describe the same navigation destination.
+            if (exactFile)
                 connection.CreateFunction<string?, string, int?>("parux_saved_line", (metadata, path) =>
                 {
                     ct.ThrowIfCancellationRequested();
@@ -92,13 +91,24 @@ internal static class SavedRepoSymbolReader
             if (exactFile) command.Parameters.AddWithValue("$requested", exactRelativePath!);
             command.Parameters.AddWithValue("$limit", SavedRepoSymbolSearchPolicy.MaximumResults + 1);
             const string boundedMetadata = "CASE WHEN length(metadata_json) <= 65536 THEN metadata_json ELSE NULL END";
-            string location = matchName ? boundedMetadata
-                : "parux_saved_line(" + boundedMetadata + ", " + relative + ")";
-            command.CommandText = "SELECT name, " + relative + ", " + location + " AS saved_location FROM context_entities"
-                + " WHERE +entity_type = 'symbol' AND " + scope
-                + " AND parux_saved_name(name) ORDER BY "
-                + (matchName ? "parux_saved_exact_name(name) DESC, " : "saved_location ASC NULLS LAST, ")
-                + "name COLLATE NOCASE, source COLLATE BINARY, id COLLATE BINARY LIMIT $limit;";
+            string where = " WHERE +entity_type = 'symbol' AND " + scope + " AND parux_saved_name(name)";
+            if (exactFile)
+            {
+                // Deduplicate display destinations, not stored entities. Distinct
+                // lines and case-sensitive spellings remain independent. The
+                // repository-wide query keeps its existing indexed scan and rank.
+                command.CommandText = "SELECT DISTINCT name COLLATE BINARY AS saved_name, " + relative
+                    + ", parux_saved_line(" + boundedMetadata + ", " + relative + ") AS saved_location"
+                    + " FROM context_entities" + where + " ORDER BY "
+                    + (matchName ? "parux_saved_exact_name(saved_name) DESC, " : "")
+                    + "saved_location ASC NULLS LAST, saved_name COLLATE NOCASE, saved_name COLLATE BINARY LIMIT $limit;";
+            }
+            else
+            {
+                command.CommandText = "SELECT name, " + relative + ", " + boundedMetadata + " FROM context_entities"
+                    + where + " ORDER BY parux_saved_exact_name(name) DESC,"
+                    + "name COLLATE NOCASE, source COLLATE BINARY, id COLLATE BINARY LIMIT $limit;";
+            }
             using var reader = command.ExecuteReader();
             var results = new List<SavedRepoSymbol>(SavedRepoSymbolSearchPolicy.MaximumResults);
             while (reader.Read())
@@ -108,7 +118,7 @@ internal static class SavedRepoSymbolReader
                     return new(tag, "indexed", results, true, exactRelativePath) { FileQuery = filterFile ? query : null };
                 string path = reader.GetString(1);
                 int? line = reader.IsDBNull(2) ? null
-                    : matchName ? ExactLine(reader.GetString(2), path) : reader.GetInt32(2);
+                    : exactFile ? reader.GetInt32(2) : ExactLine(reader.GetString(2), path);
                 results.Add(new(reader.GetString(0), path, line));
             }
             return new(tag, "indexed", results, false, exactRelativePath) { FileQuery = filterFile ? query : null };

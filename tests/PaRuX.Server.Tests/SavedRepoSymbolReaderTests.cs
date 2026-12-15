@@ -289,6 +289,60 @@ public sealed class SavedRepoSymbolReaderTests : IDisposable
         Assert.Equal(before, Hash());
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Repeated_destinations_cannot_hide_distinct_overloads_in_the_exact_file(bool filter)
+    {
+        const string path = "src/codec.go";
+        using (var db = CreateSchema())
+        {
+            for (int i = 0; i < 40; i++)
+                Add(db, Exact, path, "Codec.Read", Location(path, 4));
+            Add(db, Exact, path, "Codec.read", Location(path, 4));
+            Add(db, Exact, path, "Codec.Read", Location(path, 17));
+            Add(db, Exact, path, "Codec.ReadFallback", Location(path, 25));
+            Add(db, Exact, path, "Codec.ReadFallback", """{"relativePath":"src/other.go","line":25}""");
+            Add(db, Exact, path, "Codec.ReadFallback", null);
+            Add(db, Exact, "src/other.go", "Codec.ReadElsewhere", Location("src/other.go", 4));
+        }
+
+        string before = Hash();
+        string query = filter ? "Codec.Read" : "";
+        var result = SavedRepoSymbolReader.Read(Database, Exact, query, default, path, filter);
+        Assert.True(SavedRepoSymbolSearchPolicy.ConfirmsResult(result, Exact, query, path, filter));
+        Assert.False(result.Truncated);
+        Assert.Equal(new SavedRepoSymbol[]
+        {
+            new("Codec.Read", path, 4),
+            new("Codec.read", path, 4),
+            new("Codec.Read", path, 17),
+            new("Codec.ReadFallback", path, 25),
+            new("Codec.ReadFallback", path, null)
+        }, result.Symbols);
+        Assert.True(Read("Codec.Read").Truncated);
+        Assert.Equal(before, Hash());
+    }
+
+    [Fact]
+    public void File_filter_keeps_navigable_exact_names_before_unknown_exact_matches()
+    {
+        const string path = "src/codec.go";
+        using (var db = CreateSchema())
+        {
+            Add(db, Exact, path, "Codec.Read", null, id: "00000000000000000000000000000001");
+            Add(db, Exact, path, "Codec.Read", Location(path, 17), id: "00000000000000000000000000000002");
+            Add(db, Exact, path, "Codec.ReadLater", Location(path, 2));
+        }
+        var result = SavedRepoSymbolReader.Read(Database, Exact, "Codec.Read", default, path, filterFile: true);
+        Assert.Equal(new SavedRepoSymbol[]
+        {
+            new("Codec.Read", path, 17),
+            new("Codec.Read", path, null),
+            new("Codec.ReadLater", path, 2)
+        }, result.Symbols);
+    }
+
     private static string Location(string path, int line) =>
         System.Text.Json.JsonSerializer.Serialize(new { relativePath = path, line });
 
@@ -375,11 +429,11 @@ public sealed class SavedRepoSymbolReaderTests : IDisposable
         return db;
     }
 
-    private static void Add(SqliteConnection db, string root, string file, string name, string? metadata, string type = "symbol")
+    private static void Add(SqliteConnection db, string root, string file, string name, string? metadata, string type = "symbol", string? id = null)
     {
         using var cmd = db.CreateCommand();
         cmd.CommandText = "INSERT INTO context_entities VALUES ($id,$type,$name,$metadata,$source);";
-        cmd.Parameters.AddWithValue("$id", Guid.NewGuid().ToString("N"));
+        cmd.Parameters.AddWithValue("$id", id ?? Guid.NewGuid().ToString("N"));
         cmd.Parameters.AddWithValue("$type", type);
         cmd.Parameters.AddWithValue("$name", name);
         cmd.Parameters.AddWithValue("$metadata", (object?)metadata ?? DBNull.Value);

@@ -1,3 +1,8 @@
+## 2026-12-15 - Count unique exact-file Saved Symbols destinations before the cap
+
+- This commit keeps one entry per identical displayed destination before the exact-file result cap, preserving distinct overloads and case-distinct names. Verified exact locations remain ahead of unresolved same-name rows. The SQLite graph and repository search remain read-only and unchanged.
+- Linux: 33/33 linked temporary SQLite and exact scope cases, versus 30/33 on the prior code. Actual Windows UI, LSP and 50,000-file acceptance remain NOT RUN.
+
 ## 2026-12-15 - Copy storyboard visual direction between exact named scenes
 
 - This commit accepts explicit bilingual commands between two uniquely named quoted scenes. It checks the current and saved predecessor before changing only the destination revision's visual prompts. Titles, source media and ordinary numbered copying remain unchanged. No generation starts.
