@@ -2977,6 +2977,11 @@ namespace PaRuX.Views
                     Content = T("Review dependency order", "Verifica l’ordine delle dipendenze")
                 };
                 AutomationProperties.SetAutomationId(dependenciesOverview, "Workflows_RunDependencyOrder_Button");
+                var inputChain = new Button
+                {
+                    Content = T("Review selected step’s input chain", "Verifica la catena di input del passaggio selezionato")
+                };
+                AutomationProperties.SetAutomationId(inputChain, "Workflows_RunInputChain_Button");
                 var review = new TextBox
                 {
                     Visibility = Visibility.Collapsed, IsReadOnly = true, AcceptsReturn = true, MaxHeight = 210,
@@ -3002,6 +3007,14 @@ namespace PaRuX.Views
                 {
                     if (!ownsPreview()) return;
                     review.Text = WorkflowStepEditor.ReviewRunDependencyOrder(workflow, UiText.IsItalian);
+                    review.Visibility = Visibility.Visible;
+                };
+                inputChain.Click += (_, _) =>
+                {
+                    if (!ownsPreview()) return;
+                    review.Text = WorkflowStepEditor.ReviewRunInputChain(workflow, choose.SelectedIndex, UiText.IsItalian)
+                        ?? T("The selected step’s input chain cannot be verified from the saved workflow.",
+                            "Impossibile verificare la catena di input del passaggio dal workflow salvato.");
                     review.Visibility = Visibility.Visible;
                 };
                 preview.Click += (_, _) =>
@@ -3042,6 +3055,7 @@ namespace PaRuX.Views
                 previewControls.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { choose, preview } });
                 previewControls.Children.Add(overview);
                 previewControls.Children.Add(dependenciesOverview);
+                previewControls.Children.Add(inputChain);
                 previewControls.Children.Add(review);
                 content.Children.Add(previewControls);
             }

@@ -491,6 +491,56 @@ internal static class WorkflowStepEditor
         return string.Join("\n", lines);
     }
 
+    // Show the transitive closure for one saved step, not a partial execution plan.
+    // Walk backward because every admitted dependency refers to an earlier position.
+    internal static string? ReviewRunInputChain(WorkflowDto workflow, int index, bool italian)
+    {
+        if (workflow.Steps is not { Count: > 0 and <= MaximumSteps } steps || index < 0 || index >= steps.Count)
+            return null;
+        for (int i = 0; i < steps.Count; i++)
+            if (steps[i] is not { } row || !ValidRunDependencies(row.DependsOnStepIndexes, i))
+                return null;
+
+        Span<bool> required = stackalloc bool[steps.Count];
+        required.Clear();
+        required[index] = true;
+        for (int i = index; i >= 0; i--)
+        {
+            if (!required[i]) continue;
+            foreach (int predecessor in steps[i].DependsOnStepIndexes)
+                required[predecessor] = true;
+        }
+
+        int[] direct = steps[index].DependsOnStepIndexes.Distinct().ToArray();
+        var indirect = new List<int>();
+        for (int i = 0; i < index; i++)
+            if (required[i] && Array.IndexOf(direct, i) < 0) indirect.Add(i);
+
+        string T(string en, string it) => italian ? it : en;
+        string Ordinals(IEnumerable<int> indices) => string.Join(", ", indices.Select(i => i + 1));
+        var lines = new List<string>
+        {
+            T($"Saved input chain for Step {index + 1}", $"Catena degli input salvati per il passaggio {index + 1}"),
+            T("Direct inputs (saved order): ", "Input diretti (ordine salvato): ")
+                + (direct.Length == 0 ? T("None", "Nessuno") : Ordinals(direct)),
+            T("Indirect prerequisites (saved order): ", "Prerequisiti indiretti (ordine salvato): ")
+                + (indirect.Count == 0 ? T("None", "Nessuno") : Ordinals(indirect))
+        };
+        if (direct.Length != 0)
+        {
+            lines.Add(T("Input connections in this chain:", "Collegamenti degli input in questa catena:"));
+            for (int i = 0; i <= index; i++)
+            {
+                if (!required[i] || steps[i].DependsOnStepIndexes.Count == 0) continue;
+                lines.Add(T($"Step {i + 1} receives: ", $"Il passaggio {i + 1} riceve: ")
+                    + Ordinals(steps[i].DependsOnStepIndexes.Distinct()));
+            }
+        }
+        lines.Add(T("This is not a partial run: Queue still submits the whole saved workflow.",
+            "Non è un’esecuzione parziale: Accoda invia comunque l’intero workflow salvato."));
+        return string.Join("\n", lines);
+    }
+
     private static string? ReviewRunInputIssue(WorkflowDto workflow, string? runInput, bool italian, out int? stepsUsingInput,
         Span<int> stepSubstitutions)
     {

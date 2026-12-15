@@ -1,3 +1,8 @@
+## 2026-12-15 - Review the exact input chain of a selected workflow step
+
+- This commit adds a read-only selected-step Input Chain with the saved direct order, unique indirect prerequisites and exact connections. It reads no goal, role or input values, does not queue a partial run and does not change run authority.
+- Linux: 47/47 linked topology, preflight and source-wiring checks, versus 43/47 on the prior code. Actual WinUI, Core and queue acceptance remain NOT RUN.
+
 ## 2026-12-15 - Do not credit empty or deferred Playnite prerequisites
 
 - This commit checks local directory and leaf metadata, rejects empty executables, and keeps ordinary empty portable markers admissible. It does not open executable bytes, launch Playnite or claim package authenticity.
