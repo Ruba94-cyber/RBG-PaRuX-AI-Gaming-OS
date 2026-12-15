@@ -41,6 +41,8 @@ namespace PaRuX.Views
         private readonly DispatcherTimer _folderFilterDelay =
             new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(280) };
         private int _folderPageIndex;
+        private int _folderPageCount;
+        private (Button Button, XamlRoot Root, long Visit, string Filter, int RequestedPage)? _folderPagerFocus;
         private readonly TextBox _query = new TextBox { MinWidth = 0, MinHeight = 44, HorizontalAlignment = HorizontalAlignment.Stretch };
         private readonly ComboBox _mode = new ComboBox { MinWidth = 0, MinHeight = 44, HorizontalAlignment = HorizontalAlignment.Stretch };
         private readonly ComboBox _resultLimit = new() { MinWidth = 0, MinHeight = 40, HorizontalAlignment = HorizontalAlignment.Stretch };
@@ -144,6 +146,7 @@ namespace PaRuX.Views
             AutomationProperties.SetName(_folderFilter, T("Filter folders", "Filtra cartelle"));
             _folderFilter.TextChanged += (_, _) =>
             {
+                _folderPagerFocus = null;
                 _folderPageIndex = 0;
                 _folderFilterDelay.Stop();
                 if (_shown) _folderFilterDelay.Start();
@@ -156,16 +159,8 @@ namespace PaRuX.Views
             AutomationProperties.SetAutomationId(_previousFolderPage, "DocSearch_PrevFolderPage_Button");
             AutomationProperties.SetAutomationId(_nextFolderPage, "DocSearch_NextFolderPage_Button");
             AutomationProperties.SetAutomationId(_folderPageText, "DocSearch_FolderPage_Text");
-            _previousFolderPage.Click += async (_, _) =>
-            {
-                _folderPageIndex--;
-                await RefreshFoldersAsync(false, retryIfBusy: true);
-            };
-            _nextFolderPage.Click += async (_, _) =>
-            {
-                _folderPageIndex++;
-                await RefreshFoldersAsync(false, retryIfBusy: true);
-            };
+            _previousFolderPage.Click += async (_, _) => await NavigateFolderPageAsync(_previousFolderPage, -1);
+            _nextFolderPage.Click += async (_, _) => await NavigateFolderPageAsync(_nextFolderPage, 1);
             pager.Children.Add(_previousFolderPage);
             pager.Children.Add(_folderPageText);
             pager.Children.Add(_nextFolderPage);
@@ -344,6 +339,48 @@ namespace PaRuX.Views
                 target.StartBringIntoView();
         }
 
+        private async Task NavigateFolderPageAsync(Button outgoing, int direction)
+        {
+            if (!_shown || !IsLoaded || Visibility != Visibility.Visible || XamlRoot is not { } root
+                || !outgoing.IsLoaded || !outgoing.IsEnabled || !ReferenceEquals(outgoing.XamlRoot, root)) return;
+            int requested = _folderPageIndex + direction;
+            if (requested < 0 || requested >= _folderPageCount) return;
+            _folderPagerFocus = outgoing.FocusState == FocusState.Keyboard
+                && ReferenceEquals(FocusManager.GetFocusedElement(root), outgoing)
+                ? (outgoing, root, _folderVisit, _folderFilter.Text, requested) : null;
+            _folderPageIndex = requested;
+            await RefreshFoldersAsync(false, retryIfBusy: true);
+        }
+
+        private void ApplyFolderPager(DocumentSourcePage page)
+        {
+            bool previousEnabled = page.PageIndex > 0;
+            bool nextEnabled = page.PageIndex + 1 < page.PageCount;
+            var request = _folderPagerFocus;
+            _folderPagerFocus = null;
+            if (request is { } anchor && _shown && IsLoaded && Visibility == Visibility.Visible
+                && anchor.Visit == _folderVisit && anchor.Filter == _folderFilter.Text
+                && anchor.RequestedPage == page.PageIndex && ReferenceEquals(XamlRoot, anchor.Root)
+                && ReferenceEquals(anchor.Button.XamlRoot, anchor.Root) && anchor.Button.IsLoaded
+                && anchor.Button.FocusState == FocusState.Keyboard
+                && ReferenceEquals(FocusManager.GetFocusedElement(anchor.Root), anchor.Button))
+            {
+                Button? reverse = ReferenceEquals(anchor.Button, _nextFolderPage) && !nextEnabled && previousEnabled
+                    ? _previousFolderPage
+                    : ReferenceEquals(anchor.Button, _previousFolderPage) && !previousEnabled && nextEnabled
+                        ? _nextFolderPage : null;
+                if (reverse is { IsLoaded: true, Visibility: Visibility.Visible }
+                    && ReferenceEquals(reverse.XamlRoot, anchor.Root))
+                {
+                    // Enable and transfer keyboard focus before disabling the outgoing button.
+                    reverse.IsEnabled = true;
+                    reverse.Focus(FocusState.Keyboard);
+                }
+            }
+            _previousFolderPage.IsEnabled = previousEnabled;
+            _nextFolderPage.IsEnabled = nextEnabled;
+        }
+
         public async void OnShown()
         {
             _shown = true;
@@ -357,6 +394,7 @@ namespace PaRuX.Views
         {
             _shown = false;
             _folderVisit++;
+            _folderPagerFocus = null;
             foreach (FolderRowUi row in _rows.Values)
             {
                 if (row.ResumePending is null) continue;
@@ -408,8 +446,8 @@ namespace PaRuX.Views
                 _folderPageIndex = page.PageIndex;
                 _folderPageText.Text = page.TotalMatches.ToString("N0") + T(" folders · page ", " cartelle · pagina ")
                     + (page.PageIndex + 1) + "/" + page.PageCount;
-                _previousFolderPage.IsEnabled = page.PageIndex > 0;
-                _nextFolderPage.IsEnabled = page.PageIndex + 1 < page.PageCount;
+                _folderPageCount = page.PageCount;
+                ApplyFolderPager(page);
                 // Status is queried only for visible sources, and then only
                 // for running jobs until the next explicit refresh.
                 var pending = page.Visible.Where(source => reload

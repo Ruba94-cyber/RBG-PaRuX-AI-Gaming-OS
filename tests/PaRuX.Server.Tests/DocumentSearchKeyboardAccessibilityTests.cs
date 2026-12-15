@@ -33,6 +33,28 @@ public sealed class DocumentSearchKeyboardAccessibilityTests
         Assert.DoesNotContain("CancelSearch(", body);
     }
 
+    [Fact]
+    public void Explicit_paging_can_rescue_the_focused_outgoing_button_but_passive_refresh_cannot()
+    {
+        string view = ReadView();
+        int begin = view.IndexOf("private async Task NavigateFolderPageAsync", StringComparison.Ordinal);
+        Assert.True(begin >= 0);
+        int middle = view.IndexOf("private void ApplyFolderPager", begin, StringComparison.Ordinal);
+        int end = view.IndexOf("public async void OnShown", middle, StringComparison.Ordinal);
+        string request = view[begin..middle];
+        InOrder(request, "outgoing.FocusState == FocusState.Keyboard",
+            "ReferenceEquals(FocusManager.GetFocusedElement(root), outgoing)",
+            "_folderPageIndex = requested", "RefreshFoldersAsync(false, retryIfBusy: true)");
+        string apply = view[middle..end];
+        InOrder(apply, "_folderPagerFocus = null", "anchor.Visit == _folderVisit", "anchor.Filter == _folderFilter.Text",
+            "anchor.RequestedPage == page.PageIndex", "ReferenceEquals(XamlRoot, anchor.Root)",
+            "ReferenceEquals(FocusManager.GetFocusedElement(anchor.Root), anchor.Button)",
+            "reverse.IsEnabled = true", "reverse.Focus(FocusState.Keyboard)",
+            "_previousFolderPage.IsEnabled = previousEnabled", "_nextFolderPage.IsEnabled = nextEnabled");
+        Assert.DoesNotContain("SearchAsync(", apply);
+        Assert.DoesNotContain("RefreshFoldersAsync(", apply);
+    }
+
     private static void InOrder(string content, params string[] snippets)
     {
         int position = 0;
