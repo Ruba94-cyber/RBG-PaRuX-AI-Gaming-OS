@@ -165,23 +165,63 @@ namespace PaRuX.Views
                 long selectedBytes = reviewed.SizeBytes;
                 string managedDirectory = Path.Combine(PaRuXDataRoot.Path, "models");
 
+                var copy = new TextBox
+                {
+                    Header = it ? "Numero copia facoltativo (2–999)" : "Optional copy number (2–999)",
+                    PlaceholderText = it ? "Vuoto: mantieni il nome originale" : "Blank: keep the original name"
+                };
+                var destination = new TextBlock { TextWrapping = TextWrapping.Wrap };
+                var details = new StackPanel { Spacing = 10 };
+                details.Children.Add(new TextBlock
+                {
+                    Text = (it
+                        ? "PaRuX copierà il modello nella propria libreria portatile. Occorrono "
+                        : "PaRuX will copy this model into its portable library. It needs ")
+                        + Math.Ceiling(selectedBytes / (1024d * 1024)) + " MiB"
+                        + (it ? " aggiuntivi. Se il nome è già in uso, scegli un numero copia diverso. Nessun file viene sovrascritto."
+                              : " of additional space. If the filename is already in use, choose a different copy number. No files are overwritten."),
+                    TextWrapping = TextWrapping.Wrap
+                });
+                details.Children.Add(copy);
+                details.Children.Add(destination);
                 var confirm = new ContentDialog
                 {
                     XamlRoot = origin,
                     Title = it ? "Importare " + selectedName + "?" : "Import " + selectedName + "?",
-                    Content = (it
-                        ? "PaRuX copierà il modello nella propria libreria portatile. Occorrono "
-                        : "PaRuX will copy this model into its portable library. It needs ")
-                        + Math.Ceiling(selectedBytes / (1024d * 1024)) + " MiB"
-                        + (it ? " aggiuntivi. Il file originale non viene modificato."
-                              : " of additional space. The original file is not changed."),
+                    Content = details,
                     PrimaryButtonText = it ? "Importa e usa per Chat" : "Import and use for Chat",
                     SecondaryButtonText = it ? "Importa soltanto" : "Import only",
                     CloseButtonText = it ? "Annulla" : "Cancel",
                     DefaultButton = ContentDialogButton.Close
                 };
+                string? reviewedLibraryName = null;
+                void ReviewLibraryName()
+                {
+                    reviewedLibraryName = CorporateLocalImportEvidence.ChooseLibraryName(reviewed, copy.Text);
+                    destination.Text = reviewedLibraryName is { } name
+                        ? (it ? "Nome nella libreria: " : "Library filename: ") + name
+                        : (it ? "Nome copia non valido per questo file. Lascia il numero vuoto o scegli un altro file."
+                              : "This file cannot use that copy name. Leave the number blank or choose another file.");
+                    confirm.IsPrimaryButtonEnabled = confirm.IsSecondaryButtonEnabled = reviewedLibraryName != null;
+                }
+                copy.TextChanged += (_, _) => ReviewLibraryName();
+                ReviewLibraryName();
+                string? acceptedLibraryName = null;
+                // Capture exactly the last presented filename when a commit button
+                // wins; no later edit or obsolete review can substitute it.
+                confirm.PrimaryButtonClick += (_, args) =>
+                {
+                    if (!IsCurrent() || reviewedLibraryName is null) { args.Cancel = true; return; }
+                    acceptedLibraryName = reviewedLibraryName;
+                };
+                confirm.SecondaryButtonClick += (_, args) =>
+                {
+                    if (!IsCurrent() || reviewedLibraryName is null) { args.Cancel = true; return; }
+                    acceptedLibraryName = reviewedLibraryName;
+                };
                 ContentDialogResult action = await confirm.ShowAsync();
-                if (action is not (ContentDialogResult.Primary or ContentDialogResult.Secondary) || !IsCurrent()) return;
+                if (action is not (ContentDialogResult.Primary or ContentDialogResult.Secondary) || !IsCurrent()
+                    || acceptedLibraryName is not { } exactLibraryName) return;
                 // This is a cheap point-in-time comparison, not a content hash
                 // or a lease held through the Core's independent copy.
                 if (CorporateLocalImportEvidence.ObserveSource(reviewed.FullPath) != reviewed)
@@ -194,11 +234,11 @@ namespace PaRuX.Views
 
                 status.Text = it ? "Importazione in corso…" : "Importing model…";
                 ManagedModelInfo imported = await ModelDownloadClient.Current.ImportManagedModelAsync(
-                    new ImportManagedModelRequest { SourcePath = reviewed.FullPath }, CancellationToken.None);
+                    new ImportManagedModelRequest { SourcePath = reviewed.FullPath, FileName = exactLibraryName }, CancellationToken.None);
                 // An admitted copy may finish after navigation. Do not remove it or
                 // send the distinct Chat assignment from a retired review.
                 if (!IsCurrent()) return;
-                if (CorporateLocalImportEvidence.MatchImport(selectedName, selectedBytes, managedDirectory, imported)
+                if (CorporateLocalImportEvidence.MatchImport(exactLibraryName, selectedBytes, managedDirectory, imported)
                     is not { } exact)
                 {
                     status.Text = it

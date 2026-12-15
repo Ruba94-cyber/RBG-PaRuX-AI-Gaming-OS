@@ -1,3 +1,8 @@
+## 2026-12-15 - Allow a distinct reviewed name for a Corporate local model copy
+
+- This commit lets an owner keep two ordinary single GGUFs with the same basename by previewing a distinct numbered library name in the existing local import review. Original and any existing destination remain untouched; split and auxiliary models do not use this option.
+- Linux: 59/59 linked import evidence, path and UI/source checks, versus 41/59 on the prior code. Actual Core import, WinUI and managed Windows remain NOT RUN.
+
 ## 2026-12-15 - Navigate exact named Go struct field declarations
 
 - This commit adds exact owner-qualified field declaration locations for named Go structs, including grouped or generic fields. It omits ambiguous and embedded entries, preserves earlier navigation and updates only the Go projection epoch.

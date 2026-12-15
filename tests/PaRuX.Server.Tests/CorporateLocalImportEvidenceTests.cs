@@ -246,6 +246,81 @@ public sealed class CorporateLocalImportEvidenceTests
             beforeHeader < coreHeader && coreHeader < beforeCopy && beforeCopy < copy);
     }
 
+    [Theory]
+    [InlineData("", "selected-fixture.gguf")]
+    [InlineData("2", "local-copy-2-selected-fixture.gguf")]
+    [InlineData("999", "local-copy-999-selected-fixture.gguf")]
+    [InlineData("1", null)]
+    [InlineData("0", null)]
+    [InlineData("02", null)]
+    [InlineData("1000", null)]
+    [InlineData(" 2", null)]
+    [InlineData("2 ", null)]
+    [InlineData("٢", null)]
+    [InlineData("2/3", null)]
+    public void A_copy_number_deterministically_names_a_separate_destination(string number, string? expected)
+    {
+        Assert.Equal(expected, CorporateLocalImportEvidence.ChooseLibraryName(
+            new(ExactPath, Name, Bytes, DateTime.UtcNow), number));
+    }
+
+    [Theory]
+    [InlineData("sibling-00001-of-00002.gguf")]
+    [InlineData("base-MTP.gguf")]
+    [InlineData("Qwen3.5-4B-Q4_K_M.gguf")]
+    [InlineData("Qwen3.5-4B-Uncensored-Q4_K_M.gguf")]
+    [InlineData("base:mmproj.gguf")]
+    public void Copy_naming_cannot_disguise_split_auxiliary_or_reserved_model_names(string original)
+    {
+        var observed = new CorporateLocalImportEvidence.SourceObservation(Path.Combine(Root, original), original, Bytes, DateTime.UtcNow);
+        Assert.Null(CorporateLocalImportEvidence.ChooseLibraryName(observed, "2"));
+    }
+
+    [Fact]
+    public void Separate_copy_preserves_case_quantization_and_lane_marker()
+    {
+        const string original = "Test-Uncensored-Q4_K_M.GGUF";
+        var observed = new CorporateLocalImportEvidence.SourceObservation(Path.Combine(Root, original), original, Bytes, DateTime.UtcNow);
+        Assert.Equal("local-copy-2-" + original, CorporateLocalImportEvidence.ChooseLibraryName(observed, "2"));
+        var tooLong = observed with { FileName = new string('a', 235) + ".gguf" };
+        Assert.Null(CorporateLocalImportEvidence.ChooseLibraryName(tooLong, "2"));
+    }
+
+    [Fact]
+    public void A_separate_copy_never_assigns_the_original_existing_path()
+    {
+        var observed = new CorporateLocalImportEvidence.SourceObservation(ExactPath, Name, Bytes, DateTime.UtcNow);
+        string copy = Assert.IsType<string>(CorporateLocalImportEvidence.ChooseLibraryName(observed, "2"));
+        Assert.Null(CorporateLocalImportEvidence.MatchImport(copy, Bytes, Root, Import()));
+        var reply = Import();
+        reply.FilePath = Path.Combine(Root, copy);
+        reply.FileName = copy;
+        var imported = Assert.IsType<CorporateLocalImportEvidence.ImportedFile>(
+            CorporateLocalImportEvidence.MatchImport(copy, Bytes, Root, reply));
+        Assert.Equal(CorporateLocalImportEvidence.ChatAssignment.Unconfirmed,
+            CorporateLocalImportEvidence.CheckChatAssignment(imported, Role()));
+    }
+
+    [Fact]
+    public void The_picker_copies_only_the_previewed_explicit_number_and_never_requests_an_overwrite()
+    {
+        static string Read(string relative)
+        {
+            DirectoryInfo? root = new(AppContext.BaseDirectory);
+            while (root != null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+            Assert.NotNull(root);
+            return File.ReadAllText(Path.Combine(root.FullName, relative));
+        }
+        string ui = Read("src/PaRuX.App/Views/ModelHubView.Corporate.cs");
+        Assert.Contains("ChooseLibraryName(reviewed, copy.Text)", ui);
+        Assert.Contains("acceptedLibraryName = reviewedLibraryName", ui);
+        Assert.Contains("SourcePath = reviewed.FullPath, FileName = exactLibraryName", ui);
+        Assert.Contains("MatchImport(exactLibraryName, selectedBytes, managedDirectory, imported)", ui);
+        string core = Read("src/PaRuX.Server/ModelDownloadService.cs");
+        Assert.Contains("File.Move(staging, destination);", core);
+        Assert.DoesNotContain("File.Move(staging, destination, overwrite: true)", core);
+    }
+
     private static ManagedModelInfo Import() => new() { FileName = Name, SizeBytes = Bytes, FilePath = ExactPath };
     private static CorporateLocalImportEvidence.ImportedFile Accepted() => new(Name, ExactPath);
     private static ModelRoleStatus Role() => new()

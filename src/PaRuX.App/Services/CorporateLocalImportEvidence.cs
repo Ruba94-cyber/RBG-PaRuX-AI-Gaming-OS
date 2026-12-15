@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using PaRuX.Contracts;
+using PaRuX.Intelligence;
 
 namespace PaRuX.Services;
 
@@ -30,6 +31,28 @@ internal static class CorporateLocalImportEvidence
         {
             return null;
         }
+    }
+
+    // A numeric prefix preserves the original GGUF name (including case,
+    // quantization and lane markers) without allowing arbitrary relabeling.
+    internal static string? ChooseLibraryName(SourceObservation source, string copyNumber)
+    {
+        string original = source.FileName;
+        if (!CorporateModelImportPolicy.IsAcceptableModel(original, source.SizeBytes)
+            || original != original.Trim()
+            || original.Any(c => c is '/' or '\\' or ':' or '<' or '>' or '"' or '|' or '?' or '*' || char.IsControl(c)))
+            return null;
+        if (copyNumber.Length == 0) return original;
+
+        if (copyNumber.Length > 3 || copyNumber[0] == '0' || copyNumber.Any(c => c is < '0' or > '9')
+            || copyNumber == "1"
+            || CorporateModelImportPolicy.IsFallbackOnlyModelPath(original)
+            || GgufFileNaming.TryParseSplitPart(original, out _)
+            || GgufFileNaming.IsAuxiliaryHead(source.FullPath))
+            return null;
+
+        string separate = "local-copy-" + copyNumber + "-" + original;
+        return CorporateModelImportPolicy.IsAcceptableModel(separate, source.SizeBytes) ? separate : null;
     }
 
     internal static ImportedFile? MatchImport(string selectedName, long selectedBytes,
