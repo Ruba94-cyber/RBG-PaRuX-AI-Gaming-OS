@@ -26,7 +26,8 @@ internal static class LocalGlbPreviewPanel
         string automationPrefix) => CreateInteractive(scene, translate, automationPrefix).Panel;
 
     internal static PreviewControl CreateInteractive(PrintableStlViewport scene, Func<string, string, string> translate,
-        string automationPrefix, PrintableStlViewport? comparisonOriginal = null, Camera? initialCamera = null)
+        string automationPrefix, PrintableStlViewport? comparisonOriginal = null, Camera? initialCamera = null,
+        Func<bool>? ownsPreview = null)
     {
         const int width = 420, height = 288;
         Camera start = initialCamera ?? Camera.Default;
@@ -59,6 +60,16 @@ internal static class LocalGlbPreviewPanel
         var result = new StackPanel { Spacing = 8, MaxWidth = width };
         result.Children.Add(viewport);
         result.Children.Add(buttons);
+        var center = new Button
+        {
+            Content = new TextBlock { Text = translate("Center view", "Centra vista"), TextWrapping = TextWrapping.Wrap }
+        };
+        AutomationProperties.SetAutomationId(center, automationPrefix + "_CenterView");
+        AutomationProperties.SetName(center, translate("Center view", "Centra vista"));
+        AutomationProperties.SetHelpText(center, translate(
+            "Reset only the camera’s pan. Keep the zoom, angle, and model unchanged.",
+            "Azzera solo lo spostamento della vista. Mantieni zoom, angolo e modello invariati."));
+        result.Children.Add(center);
         result.Children.Add(view);
         bool pending = false, applyingCamera = false;
         uint? pointer = null;
@@ -114,6 +125,13 @@ internal static class LocalGlbPreviewPanel
             Invalidate();
         };
         reset.Click += (_, _) => ApplyCamera(Camera.Default);
+        center.Click += (_, _) =>
+        {
+            if (!result.IsLoaded || result.Parent == null || ownsPreview?.Invoke() == false
+                || pointer.HasValue || pan == Vector2.Zero) return;
+            pan = Vector2.Zero;
+            Invalidate();
+        };
         move.PreviewKeyDown += (_, e) =>
         {
             if (move.IsChecked != true || !LocalMeshPanKeys.TryDelta(e.Key, out Vector2 delta)) return;

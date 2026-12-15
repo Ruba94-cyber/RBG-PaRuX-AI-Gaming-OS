@@ -110,7 +110,7 @@ public sealed partial class ChatView
         if (!StillHere()) return;
 
         var viewportHolder = new StackPanel();
-        var originalPreview = LocalGlbPreviewPanel.CreateInteractive(original, T, "Chat_GLB_Local");
+        var originalPreview = LocalGlbPreviewPanel.CreateInteractive(original, T, "Chat_GLB_Local", ownsPreview: StillHere);
         var originalPanel = originalPreview.Panel;
         var activePreview = originalPreview;
         viewportHolder.Children.Add(originalPanel);
@@ -310,7 +310,7 @@ public sealed partial class ChatView
                     // Use the view the user has now, even if they moved it
                     // while the independent model transform was being checked.
                     var nextPreview = LocalGlbPreviewPanel.CreateInteractive(scene, T, "Chat_GLB_Local",
-                        comparisonOriginal: original, initialCamera: activePreview.ReadCamera());
+                        comparisonOriginal: original, initialCamera: activePreview.ReadCamera(), ownsPreview: StillHere);
                     viewportHolder.Children.Clear();
                     viewportHolder.Children.Add(nextPreview.Panel);
                     activePreview = nextPreview;

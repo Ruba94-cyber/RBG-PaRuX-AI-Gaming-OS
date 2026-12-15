@@ -1,3 +1,8 @@
+## 2026-12-15 - Recenter the local GLB camera without changing the model
+
+- Center view is available in the existing local GLB viewer. It clears only camera pan, keeping zoom, yaw, tilt, direction, comparison state and the reviewed model or save authority unchanged. A retired or detached preview and an active pointer drag cannot apply it. No model or file is written.
+- Linux: 12/12 selected GLB parser, projection, renderer and source-wiring checks versus 11/12 on the previous view, plus 7/7 exact extracted click checks with inert controls versus 5/7. Native WinUI and actual GLB interaction remain NOT RUN.
+
 ## 2026-12-15 - Explain the swap-chain evidence behind FPS comparisons
 
 - The offline FPS report distinguishes an explicitly selected chain from the only observed chain. It reports included rows separately from excluded other-chain rows in the selected process, and explains that the initial present is not an interval. An invalid single capture identifies the baseline or PaRuX side without exposing paths. Pair-level validity, FPS math and the strict under-2-percent threshold are unchanged.
