@@ -207,20 +207,30 @@ namespace PaRuX.Views
                 TextWrapping = TextWrapping.Wrap, Opacity = 0.82
             });
             root.Children.Add(_summary);
-            root.Children.Add(_rows);
-
-            var footer = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
-            if (!CorporateMode.IsActive) footer.Children.Add(_applyAll);
             if (!CorporateMode.IsActive)
             {
-                footer.Children.Add(new TextBlock { Text = RoleProfilePresenter.AdvancedLabel(it), VerticalAlignment = VerticalAlignment.Center });
-                footer.Children.Add(_advanced);
+                // Place the disclosure before the choices it opens so Tab moves
+                // into the role rows instead of leaving the panel.
+                _advanced.Header = new TextBlock { Text = RoleProfilePresenter.AdvancedLabel(it), TextWrapping = TextWrapping.Wrap };
+                root.Children.Add(_advanced);
             }
-            root.Children.Add(footer);
+            root.Children.Add(_rows);
+            if (!CorporateMode.IsActive) root.Children.Add(_applyAll);
             root.Children.Add(_status);
             Content = root;
 
             Loaded += async (_, _) => await RefreshAsync();
+        }
+
+        internal bool TryFocusManualChoice()
+        {
+            if (_chatAssignmentOnly || CorporateMode.IsActive || !IsLoaded || Visibility != Visibility.Visible
+                || XamlRoot is not { } root || !_advanced.IsLoaded || !_advanced.IsEnabled
+                || _advanced.Visibility != Visibility.Visible || !ReferenceEquals(_advanced.XamlRoot, root))
+                return false;
+            if (!_advanced.Focus(FocusState.Programmatic)) return false;
+            _advanced.StartBringIntoView();
+            return true;
         }
 
         /// <summary>Re-reads installed models, hardware and role assignments, then redraws. Safe to call repeatedly.</summary>

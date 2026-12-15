@@ -615,8 +615,12 @@ namespace PaRuX.Views
                         ShowHubTab(id == "chat" ? ModelHubTab.Text : ModelHubTab.Media);
                         break;
                     case StartActionKind.ChooseInstalledChatModel:
-                        // Navigation only. Model role writes remain behind the panel's own user actions.
-                        _roleProfilePanel?.StartBringIntoView();
+                        // Navigation only. Move keyboard focus with the visual position; do not
+                        // toggle manual choices or enter a model selection that can apply a role.
+                        if (OwnsStartNavigation(button) && _roleProfilePanel is { } profiles)
+                        {
+                            if (!profiles.TryFocusManualChoice()) profiles.StartBringIntoView();
+                        }
                         break;
                     case StartActionKind.OpenRuntimeSettings:
                         // The chat engine is installed from the Runtime Manager, not from the general Settings page.
@@ -630,6 +634,16 @@ namespace PaRuX.Views
                     + CustomCheckpointPresenter.ExtractServerError(ex.Message);
                 button.IsEnabled = true;
             }
+        }
+
+        private bool OwnsStartNavigation(Button source)
+        {
+            if (_activeTab != ModelHubTab.Start || !IsLoaded || Visibility != Visibility.Visible
+                || XamlRoot is not { } root || !source.IsLoaded || !ReferenceEquals(source.XamlRoot, root))
+                return false;
+            for (DependencyObject? element = source; element is not null; element = VisualTreeHelper.GetParent(element))
+                if (ReferenceEquals(element, _startCards)) return true;
+            return false;
         }
 
         private void RetireStartEngineReview()

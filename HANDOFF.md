@@ -1,3 +1,8 @@
+## 2026-12-15 - Focus manual model choice from Model Hub Start
+
+- This commit brings the existing manual-choice disclosure into view and moves focus from the currently mounted Start card. The disclosure precedes the role choices in tab order. It does not toggle a setting, choose a model, write a role or fetch anything; Corporate and onboarding remain unchanged.
+- Linux: 18/18 exact extracted and source checks versus 16/18 with parent views. One existing path-format test behaved identically on parent and candidate under Linux backslash semantics and is outside this count. Native WinUI, assistive technologies and DPI remain NOT RUN.
+
 ## 2026-12-15 - Audit workspace Chat settings saves without content
 
 - This commit adds the fixed Documents event for owner workspace Chat settings saves. It records an HTTP outcome rather than settings, identifiers, body text or an applied-effect receipt. Reads and unauthenticated requests are unchanged; older verified history shows only the category.
