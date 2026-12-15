@@ -1,3 +1,8 @@
+## 2026-12-15 - Shift both video selection marks by an exact offset
+
+- This commit lets ordinary Chat review shift both endpoints of a local MP4 selection by the same signed offset. The exact length stays unchanged and out-of-range moves are refused. Existing Undo and explicit copy review still apply. The action does not seek, export or touch the original.
+- Linux: 199/199 directly compiled xUnit cases including 181 legacy cases passing on the exact parent, plus 7/7 extracted handler checks with inert WinUI/decoder ports. Native WinUI, playback and export remain NOT RUN.
+
 ## 2026-12-15 - Navigate shared C# conversion targets by owner
 
 - This commit adds exact file-local conversion locations for otherwise shared target spellings, including conversion kind and the physical token line. Same-owner and case-insensitive collisions are omitted, existing rows keep their positions, and C# projection epoch 33 enables incremental refresh. This is lexical navigation, not overload or compiler binding across files.

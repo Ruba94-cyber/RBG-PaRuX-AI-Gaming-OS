@@ -382,6 +382,19 @@ public sealed partial class ChatView
             AutomationProperties.SetHelpText(moveSelectionEnd, T(
                 "Move both marks together so the selection ends at the current position. Clip length stays the same.",
                 "Sposta insieme inizio e fine così la selezione termina alla posizione corrente. La durata non cambia."));
+            var shiftSeconds = new TextBox
+            {
+                Header = T("Move selection by (seconds)", "Sposta la selezione di (secondi)"),
+                PlaceholderText = T("For example, -0.250 or +1.5", "Per esempio, -0,250 o +1,5"),
+                IsEnabled = false
+            };
+            AutomationProperties.SetAutomationId(shiftSeconds, "Chat_VideoRange_ShiftSeconds");
+            AutomationProperties.SetHelpText(shiftSeconds, T("Use up to three decimals. Negative moves earlier, positive moves later.",
+                "Usa fino a tre decimali. Il segno meno anticipa, il segno più posticipa."));
+            var shiftSelection = VideoReviewButton(T("Move both marks", "Sposta entrambi i marcatori"));
+            AutomationProperties.SetAutomationId(shiftSelection, "Chat_VideoRange_ShiftSelection");
+            AutomationProperties.SetHelpText(shiftSelection, T("Move the whole selection only if it fits. Duration stays the same and no copy is saved.",
+                "Sposta l’intera selezione solo se rientra nel video. La durata non cambia e non viene salvata alcuna copia."));
             var frameField = new TextBox
             {
                 Header = T("Frame position (seconds, optional)", "Posizione del fotogramma (secondi, facoltativa)"),
@@ -435,6 +448,8 @@ public sealed partial class ChatView
             content.Children.Add(applyLengthToStart);
             content.Children.Add(moveSelection);
             content.Children.Add(moveSelectionEnd);
+            content.Children.Add(shiftSeconds);
+            content.Children.Add(shiftSelection);
             content.Children.Add(removeAudio);
             content.Children.Add(frameField);
             content.Children.Add(markFrame);
@@ -559,6 +574,30 @@ public sealed partial class ChatView
                 if (!PrepareCalculatedRange(moved)) return;
                 SetRangeMarks(moved);
             }
+
+            shiftSeconds.TextChanged += (_, _) => RefreshShiftButton();
+            shiftSelection.Click += (_, _) =>
+            {
+                if (!shiftSelection.IsEnabled || ReadShiftProposal() is not { } shifted
+                    || !PrepareCalculatedRange(shifted)) return;
+                SetRangeMarks(shifted);
+            };
+
+            ChatVideoRange? ReadShiftProposal()
+            {
+                if (!shiftSeconds.IsEnabled || !OwnsSeekControls()) return null;
+                try
+                {
+                    if (!OwnsCalculatedMarks()) return null;
+                    return ChatVideoRangePolicy.ShiftSelection(duration, ReadRange(), shiftSeconds.Text);
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
+                {
+                    return null;
+                }
+            }
+
+            void RefreshShiftButton() => shiftSelection.IsEnabled = ReadShiftProposal().HasValue;
 
             bool OwnsCalculatedMarks() => !closed && !release && StillInChat()
                 && startField.IsEnabled && endField.IsEnabled && player.PlaybackSession.NaturalDuration == duration;
@@ -692,7 +731,9 @@ public sealed partial class ChatView
                 bool supported = ChatVideoRangePolicy.SupportsDuration(duration);
                 first.IsEnabled = last.IsEnabled = startField.IsEnabled = endField.IsEnabled = clipLength.IsEnabled = supported;
                 wholeVideo.IsEnabled = supported && StillInChat() && !GamingManager.Current.IsActive;
+                shiftSeconds.IsEnabled = supported;
                 RefreshLengthButton();
+                RefreshShiftButton();
                 frameField.IsEnabled = markFrame.IsEnabled = supported;
                 keptMarks.Refresh();
                 RefreshFrameButton();
@@ -717,6 +758,7 @@ public sealed partial class ChatView
                 seekStart.IsEnabled = seekEnd.IsEnabled = seekMiddle.IsEnabled = previewFrame.IsEnabled = centerSelection.IsEnabled = false;
                 removeAudio.IsEnabled = frameField.IsEnabled = markFrame.IsEnabled = wholeVideo.IsEnabled = false;
                 clipLength.IsEnabled = applyLength.IsEnabled = applyLengthToStart.IsEnabled = moveSelection.IsEnabled = moveSelectionEnd.IsEnabled = false;
+                shiftSeconds.IsEnabled = shiftSelection.IsEnabled = false;
                 dialog.IsPrimaryButtonEnabled = dialog.IsSecondaryButtonEnabled = false;
                 status.Text = T("This video could not be decoded locally.", "Non è stato possibile decodificare questo video in locale.");
             });
@@ -921,6 +963,7 @@ public sealed partial class ChatView
                 if (settingMarks || closed || release || GamingManager.Current.IsActive || !StillInChat()) return;
                 RefreshSeekButtons();
                 RefreshLengthButton();
+                RefreshShiftButton();
                 refreshKeptMarks?.Invoke();
                 RefreshCalculatedUndo();
                 if (playing.HasValue)
@@ -954,6 +997,7 @@ public sealed partial class ChatView
                 seekStart.IsEnabled = seekEnd.IsEnabled = seekMiddle.IsEnabled = previewFrame.IsEnabled = centerSelection.IsEnabled = false;
                 removeAudio.IsEnabled = frameField.IsEnabled = markFrame.IsEnabled = wholeVideo.IsEnabled = false;
                 clipLength.IsEnabled = applyLength.IsEnabled = applyLengthToStart.IsEnabled = moveSelection.IsEnabled = moveSelectionEnd.IsEnabled = false;
+                shiftSeconds.IsEnabled = shiftSelection.IsEnabled = false;
                 dialog.IsPrimaryButtonEnabled = dialog.IsSecondaryButtonEnabled = false;
                 if (!closed)
                     status.Text = T("Video preview stopped. Reopen it to continue.",

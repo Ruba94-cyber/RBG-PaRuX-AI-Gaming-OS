@@ -298,6 +298,21 @@ internal static class ChatVideoRangePolicy
         return Resolve(duration, end - range.Length, end);
     }
 
+    internal static ChatVideoRange? ShiftSelection(TimeSpan duration, ChatVideoRange? selected, string? seconds)
+    {
+        if (selected is not { } range || Resolve(duration, range.Start, range.End) is null
+            || range.Start.Ticks % TimeSpan.TicksPerMillisecond != 0
+            || range.End.Ticks % TimeSpan.TicksPerMillisecond != 0
+            || seconds is null || seconds.Length is < 1 or > 9) return null;
+        bool negative = seconds[0] == '-';
+        string magnitude = seconds[0] is '-' or '+' ? seconds[1..] : seconds;
+        if (ParseMark(magnitude) is not { } shift || shift == TimeSpan.Zero) return null;
+        if (negative) shift = -shift;
+        // ParseMark bounds shifts to two hours. Both marks move by the exact
+        // same interval; never clip or silently clamp a move at either edge.
+        return Resolve(duration, range.Start + shift, range.End + shift);
+    }
+
     internal static ChatVideoRange? CenterSelectionOnFrameMark(TimeSpan duration, ChatVideoRange? selected,
         string? mark)
     {
