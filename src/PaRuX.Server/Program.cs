@@ -1275,6 +1275,23 @@ app.MapGet("/api/v1/ai/backends/external", async (ExternalTextProviderService pr
     return Results.Ok(await provider.GetStatusAsync(ct));
 });
 
+// Settings reads registration without contact, and tests reachability only for its exact reviewed target.
+app.MapGet("/api/v1/ai/backends/external/registration", (ExternalTextProviderService provider, HttpContext context) =>
+{
+    if (!IsLoopback(context) || context.Items["PaRuXOwner"] as string != "desktop")
+        return Results.StatusCode(StatusCodes.Status403Forbidden);
+    return Results.Ok(provider.ReadBenchmarkTargetRegistration());
+});
+
+app.MapPost("/api/v1/ai/backends/external/reachability", async (
+    SetExternalTextProviderRequest expected, ExternalTextProviderService provider, HttpContext context, CancellationToken ct) =>
+{
+    if (!IsLoopback(context) || context.Items["PaRuXOwner"] as string != "desktop")
+        return Results.StatusCode(StatusCodes.Status403Forbidden);
+    ExternalTextProviderStatus? status = await provider.ProbeReviewedBenchmarkTargetAsync(expected, ct);
+    return status is null ? Results.StatusCode(StatusCodes.Status409Conflict) : Results.Ok(status);
+});
+
 // Mutating AI-backend routes are desktop-owned, like /api/v1/apikeys: a LAN device, a browser session or an
 // API key must not repoint a provider, change the remote-egress opt-in or spend a stored credential.
 app.MapPost("/api/v1/ai/backends/external", (SetExternalTextProviderRequest request, ExternalTextProviderService provider, HttpContext context) =>

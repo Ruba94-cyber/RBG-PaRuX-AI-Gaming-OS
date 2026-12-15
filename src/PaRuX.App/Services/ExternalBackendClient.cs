@@ -17,8 +17,12 @@ namespace PaRuX.Services
         public Task<List<DetectedTextBackend>> DetectAsync(CancellationToken ct) =>
             SendAsync<List<DetectedTextBackend>>(HttpMethod.Get, "/api/v1/ai/backends/detect", null, ct);
 
-        public Task<ExternalTextProviderStatus> GetStatusAsync(CancellationToken ct) =>
-            SendAsync<ExternalTextProviderStatus>(HttpMethod.Get, "/api/v1/ai/backends/external", null, ct);
+        public Task<ExternalTextProviderStatus> GetRegistrationAsync(CancellationToken ct) =>
+            SendAsync<ExternalTextProviderStatus>(HttpMethod.Get, "/api/v1/ai/backends/external/registration", null, ct);
+
+        public Task<ExternalTextProviderStatus> ProbeReviewedTargetAsync(string name, string endpoint, CancellationToken ct) =>
+            SendAsync<ExternalTextProviderStatus>(HttpMethod.Post, "/api/v1/ai/backends/external/reachability",
+                new SetExternalTextProviderRequest { ProviderName = name, Endpoint = endpoint }, ct);
 
         public Task SetAsync(string providerName, string endpoint, CancellationToken ct) =>
             SendNoContentAsync(HttpMethod.Post, "/api/v1/ai/backends/external",

@@ -94,6 +94,7 @@ namespace PaRuX.Views
             {
                 _backupRestoreViewRevision++;
                 _consoleCurrentMonitorRevision++;
+                RetireBenchmarkTargetDisplay();
                 UnsubscribeFromTvConnectionObservation();
                 ResetVoicePreview();
                 _sttVerification?.Cancel();
@@ -338,7 +339,11 @@ namespace PaRuX.Views
             if (_selectedSettingsCategory == "Media Generation" && category != "Media Generation") ResetVoicePreview();
             if (_selectedSettingsCategory == "Gaming & AI Sharing" && category != _selectedSettingsCategory)
                 _consoleCurrentMonitorRevision++;
-            if (_selectedSettingsCategory != category) _benchmarkReviewVisit++;
+            if (_selectedSettingsCategory != category)
+            {
+                _benchmarkReviewVisit++;
+                RetireBenchmarkTargetDisplay();
+            }
             _selectedSettingsCategory = category;
 
             if (SettingsCompactCategoryPicker != null)
@@ -1585,28 +1590,87 @@ namespace PaRuX.Views
             }
         }
 
+        private ExternalTextProviderStatus? _displayedBenchmarkTarget;
+        private long _benchmarkTargetDisplayRevision;
+        private CancellationTokenSource? _benchmarkReachabilityCheck;
+
+        private void RetireBenchmarkTargetDisplay()
+        {
+            _benchmarkTargetDisplayRevision++;
+            _displayedBenchmarkTarget = null;
+            _benchmarkReachabilityCheck?.Cancel();
+            if (CheckBenchmarkTargetButton != null) CheckBenchmarkTargetButton.Visibility = Visibility.Collapsed;
+        }
+
         private async Task RefreshExternalBackendAsync()
         {
-            if (ExternalBackendStatusText == null) return;
+            if (ExternalBackendStatusText == null || !CanReviewModelBenchmarks()) return;
+            RetireBenchmarkTargetDisplay();
+            long revision = _benchmarkTargetDisplayRevision;
+            bool IsCurrent() => CanReviewModelBenchmarks() && revision == _benchmarkTargetDisplayRevision;
             try
             {
-                ExternalTextProviderStatus status = await ExternalBackendClient.Current.GetStatusAsync(CancellationToken.None);
-                if (status.Configured)
-                {
-                    ExternalBackendStatusText.Text = T($"Using {status.ProviderName} at {status.Endpoint}", $"Uso di {status.ProviderName} su {status.Endpoint}")
-                        + (status.Reachable ? T(" - reachable.", " - raggiungibile.") : T(" - not reachable right now.", " - al momento non raggiungibile."));
-                    if (ClearExternalBackendButton != null) ClearExternalBackendButton.Visibility = Visibility.Visible;
-                }
-                else
-                {
-                    ExternalBackendStatusText.Text = T("Using PaRuX's own local model.", "Uso del modello locale di PaRuX.");
-                    if (ClearExternalBackendButton != null) ClearExternalBackendButton.Visibility = Visibility.Collapsed;
-                }
+                ExternalTextProviderStatus status = await ExternalBackendClient.Current.GetRegistrationAsync(CancellationToken.None);
+                if (!IsCurrent()) return;
+                _displayedBenchmarkTarget = status;
+                if (ClearExternalBackendButton != null)
+                    ClearExternalBackendButton.Visibility = status.Configured ? Visibility.Visible : Visibility.Collapsed;
+                if (CheckBenchmarkTargetButton != null)
+                    CheckBenchmarkTargetButton.Visibility = status.Configured && !string.IsNullOrWhiteSpace(status.Endpoint)
+                        && !string.IsNullOrWhiteSpace(status.ProviderName) ? Visibility.Visible : Visibility.Collapsed;
+                ExternalBackendStatusText.Text = status.Configured
+                    ? T($"Saved benchmark target: {status.ProviderName} at {status.Endpoint}. Reachability not checked.",
+                        $"Destinazione benchmark salvata: {status.ProviderName} su {status.Endpoint}. Raggiungibilità non verificata.")
+                    : T("No benchmark target selected. PaRuX remains the managed runtime.",
+                        "Nessuna destinazione benchmark selezionata. PaRuX resta il runtime gestito.");
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OutOfMemoryException)
             {
-                Log.Write("RefreshExternalBackendAsync failed: " + ex.Message);
-                ExternalBackendStatusText.Text = T("Couldn't load backend status: ", "Impossibile caricare lo stato del backend: ") + ex.Message;
+                if (!IsCurrent()) return;
+                if (ClearExternalBackendButton != null) ClearExternalBackendButton.Visibility = Visibility.Collapsed;
+                ExternalBackendStatusText.Text = T("Could not read the saved benchmark target.",
+                    "Impossibile leggere la destinazione benchmark salvata.");
+            }
+        }
+
+        private async void CheckBenchmarkTarget_Click(object sender, RoutedEventArgs e)
+        {
+            if (!CanReviewModelBenchmarks() || _benchmarkReachabilityCheck is not null
+                || _displayedBenchmarkTarget is not { Configured: true, ProviderName: { Length: > 0 } name,
+                    Endpoint: { Length: > 0 } endpoint } displayed) return;
+
+            long revision = _benchmarkTargetDisplayRevision;
+            using var check = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            _benchmarkReachabilityCheck = check;
+            bool OwnsResult() => CanReviewModelBenchmarks() && revision == _benchmarkTargetDisplayRevision
+                && ReferenceEquals(displayed, _displayedBenchmarkTarget);
+            CheckBenchmarkTargetButton.IsEnabled = false;
+            ExternalBackendStatusText.Text = T("Checking the saved benchmark target. Chat routing is unchanged.",
+                "Verifica della destinazione benchmark salvata. L’instradamento della Chat non cambia.");
+            try
+            {
+                ExternalTextProviderStatus result = await ExternalBackendClient.Current.ProbeReviewedTargetAsync(name, endpoint, check.Token);
+                if (!OwnsResult() || check.IsCancellationRequested) return;
+                ExternalBackendStatusText.Text = result.Configured && result.ProviderName == name && result.Endpoint == endpoint
+                    && result.IsRemote == displayed.IsRemote
+                    ? (result.Reachable
+                        ? T($"Benchmark target {name} responded to the reachability check.",
+                            $"La destinazione benchmark {name} ha risposto alla verifica di raggiungibilità.")
+                        : T($"Benchmark target {name} did not respond successfully. No benchmark ran.",
+                            $"La destinazione benchmark {name} non ha risposto correttamente. Nessun benchmark è stato eseguito."))
+                    : T("The saved target changed. Refresh Models before checking again.",
+                        "La destinazione salvata è cambiata. Aggiorna Modelli prima di riprovare.");
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                if (OwnsResult())
+                    ExternalBackendStatusText.Text = T("Could not confirm reachability of the reviewed target. No benchmark ran.",
+                        "Impossibile confermare la raggiungibilità della destinazione esaminata. Nessun benchmark è stato eseguito.");
+            }
+            finally
+            {
+                _benchmarkReachabilityCheck = null;
+                CheckBenchmarkTargetButton.IsEnabled = true;
             }
         }
 
@@ -1674,6 +1738,7 @@ namespace PaRuX.Views
 
         private async Task SetExternalBackendAsync(string name, string endpoint)
         {
+            RetireBenchmarkTargetDisplay();
             try
             {
                 await ExternalBackendClient.Current.SetAsync(name, endpoint, CancellationToken.None);
@@ -1682,12 +1747,13 @@ namespace PaRuX.Views
             catch (Exception ex)
             {
                 Log.Write("SetExternalBackendAsync failed: " + ex.Message);
-                if (ExternalBackendStatusText != null) ExternalBackendStatusText.Text = T("Couldn't set that backend: ", "Impossibile impostare quel backend: ") + ex.Message;
+                if (ExternalBackendStatusText != null) ExternalBackendStatusText.Text = T("Could not save the benchmark target.", "Impossibile salvare la destinazione benchmark.");
             }
         }
 
         private async void ClearExternalBackend_Click(object sender, RoutedEventArgs e)
         {
+            RetireBenchmarkTargetDisplay();
             try
             {
                 await ExternalBackendClient.Current.ClearAsync(CancellationToken.None);
@@ -1696,7 +1762,7 @@ namespace PaRuX.Views
             catch (Exception ex)
             {
                 Log.Write("ClearExternalBackend_Click failed: " + ex.Message);
-                if (ExternalBackendStatusText != null) ExternalBackendStatusText.Text = T("Couldn't clear that backend: ", "Impossibile rimuovere quel backend: ") + ex.Message;
+                if (ExternalBackendStatusText != null) ExternalBackendStatusText.Text = T("Could not clear the benchmark target.", "Impossibile cancellare la destinazione benchmark.");
             }
         }
 

@@ -1,3 +1,5 @@
+- **Windows BIC-03:** Opening Models or changing the saved benchmark target no longer probes the provider. Explicit reachability checks use only the reviewed registration. Nine offline behavioral checks passed, plus C# and XAML syntax checks. Native Core, WinUI, provider contact and benchmark execution remain NOT RUN.
+
 - **Windows BIC-13:** Create Inpaint now compares the exact original and result in a single frame without new file reads or edits; mismatched dimensions retain result-only preview. 17 offline checks passed. Native WinUI, WIC and real inpainting remain NOT RUN.
 
 - **Windows UAI-07:** Direct Chat reviews now reconcile signed dispatch counts and ordinals against the exact receipt attached to the currently owned reply. 125 offline checks passed, including synthetic ECDSA and detached-reply cases. Native WinUI/CNG and actual OS effects remain NOT RUN.

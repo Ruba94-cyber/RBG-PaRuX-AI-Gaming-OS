@@ -427,7 +427,8 @@
                             TextWrapping="Wrap"
                             Style="{StaticResource PaRuXCaptionTextStyle}" />
                         <TextBlock x:Name="ExternalBackendStatusText" TextWrapping="Wrap" Margin="0,10,0,0" Style="{StaticResource PaRuXBodyStrongTextStyle}" />
-                        <Button x:Name="ClearExternalBackendButton" Content="Use PaRuX's own local model" loc:Loc.ItContent="Usa il modello locale di PaRuX" Margin="0,6,0,0" Click="ClearExternalBackend_Click" Visibility="Collapsed" />
+                        <Button x:Name="CheckBenchmarkTargetButton" Content="Check target reachability" loc:Loc.ItContent="Verifica raggiungibilità destinazione" Margin="0,6,0,0" Click="CheckBenchmarkTarget_Click" Visibility="Collapsed" />
+                        <Button x:Name="ClearExternalBackendButton" Content="Clear benchmark target" loc:Loc.ItContent="Cancella la destinazione del benchmark" Margin="0,6,0,0" Click="ClearExternalBackend_Click" Visibility="Collapsed" />
 
                         <Border Style="{StaticResource PaRuXDividerStyle}" Margin="0,12,0,12" />
 

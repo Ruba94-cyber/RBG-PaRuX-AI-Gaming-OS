@@ -69,20 +69,30 @@ public sealed class ExternalTextProviderService
     /// its historical name so existing desktop builds can migrate without a wire break.</summary>
     public async Task<ExternalTextProviderStatus> GetStatusAsync(CancellationToken ct)
     {
+        ExternalTextProviderStatus status = ReadBenchmarkTargetRegistration();
+        if (status.Configured)
+            status.Reachable = await ProbeAsync(status.Endpoint!, ct).ConfigureAwait(false);
+        return status;
+    }
+
+    // Reading the registry never probes or uses a credential.
+    internal ExternalTextProviderStatus ReadBenchmarkTargetRegistration()
+    {
         Config? config = TryReadConfig();
         if (config == null || string.IsNullOrWhiteSpace(config.Endpoint))
             return new ExternalTextProviderStatus { Configured = false };
-
-        bool reachable = await ProbeAsync(config.Endpoint, ct).ConfigureAwait(false);
         return new ExternalTextProviderStatus
         {
             Configured = true,
             ProviderName = string.IsNullOrWhiteSpace(config.ProviderName) ? "competitor" : config.ProviderName,
             Endpoint = config.Endpoint,
-            Reachable = reachable,
             IsRemote = IsRemoteEndpoint(config.Endpoint)
         };
     }
+
+    internal Task<ExternalTextProviderStatus?> ProbeReviewedBenchmarkTargetAsync(
+        SetExternalTextProviderRequest expected, CancellationToken ct) =>
+        BenchmarkTargetReachability.CheckAsync(expected, ReadBenchmarkTargetRegistration, ProbeAsync, ct);
 
     /// <summary>Backward-compatible setter for the benchmark target registry. It does NOT alter the
     /// PaRuX runtime.</summary>

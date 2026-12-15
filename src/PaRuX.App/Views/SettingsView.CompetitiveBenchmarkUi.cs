@@ -1,4 +1,3 @@
-using System;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
@@ -8,7 +7,6 @@ namespace PaRuX.Views
     public sealed partial class SettingsView
     {
         private bool _competitiveBenchmarkUiApplied;
-        private bool _rewritingCompetitorStatus;
 
         /// <summary>
         /// The original XAML card predates PaRuX-owned inference and called these endpoints an
@@ -52,8 +50,6 @@ namespace PaRuX.Views
                     if (child is Button button) button.Content = T("Set target", "Imposta la destinazione");
             }
 
-            ExternalBackendStatusText.RegisterPropertyChangedCallback(TextBlock.TextProperty, (_, _) =>
-                RewriteCompetitorStatusText());
             if (DetectedBackendsList != null)
                 DetectedBackendsList.LayoutUpdated += (_, _) => RelabelDetectedCompetitorButtons();
 
@@ -81,44 +77,7 @@ namespace PaRuX.Views
                 OpenCodeCommandBox.IsEnabled = false;
             }
 
-            RewriteCompetitorStatusText();
             RelabelDetectedCompetitorButtons();
-        }
-
-        private void RewriteCompetitorStatusText()
-        {
-            if (_rewritingCompetitorStatus || ExternalBackendStatusText == null) return;
-            string current = ExternalBackendStatusText.Text ?? string.Empty;
-            string rewritten = current;
-
-            if (string.Equals(current, "Using PaRuX's own local model.", StringComparison.Ordinal))
-            {
-                rewritten = "No competitor target selected. PaRuX remains the active managed runtime.";
-            }
-            else if (current.StartsWith("Using ", StringComparison.Ordinal))
-            {
-                rewritten = "Benchmark target: " + current.Substring("Using ".Length);
-            }
-            else if (current.StartsWith("Couldn't load backend status:", StringComparison.Ordinal))
-            {
-                rewritten = "Couldn't load benchmark-target status:" + current.Substring("Couldn't load backend status:".Length);
-            }
-            else if (current.StartsWith("Couldn't set that backend:", StringComparison.Ordinal))
-            {
-                rewritten = "Couldn't set that benchmark target:" + current.Substring("Couldn't set that backend:".Length);
-            }
-            else if (current.StartsWith("Couldn't clear that backend:", StringComparison.Ordinal))
-            {
-                rewritten = "Couldn't clear the benchmark target:" + current.Substring("Couldn't clear that backend:".Length);
-            }
-
-            if (string.Equals(rewritten, current, StringComparison.Ordinal)) return;
-            try
-            {
-                _rewritingCompetitorStatus = true;
-                ExternalBackendStatusText.Text = rewritten;
-            }
-            finally { _rewritingCompetitorStatus = false; }
         }
 
         private void RelabelDetectedCompetitorButtons()
