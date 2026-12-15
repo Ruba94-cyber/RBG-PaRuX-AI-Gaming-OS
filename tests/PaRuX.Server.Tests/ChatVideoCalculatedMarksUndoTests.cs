@@ -37,7 +37,7 @@ public sealed class ChatVideoCalculatedMarksUndoTests
         int a = view.IndexOf("bool OwnsCalculatedMarks()", StringComparison.Ordinal);
         int b = view.IndexOf("void SetRangeMarks(", a, StringComparison.Ordinal);
         string flow = view[a..b];
-        Assert.Contains("!closed && !release && StillInChat()", flow);
+        Assert.Contains("OwnsSeekControls() && startField.IsEnabled && endField.IsEnabled", flow);
         Assert.Contains("player.PlaybackSession.NaturalDuration == duration", flow);
         Assert.Contains("calculatedUndo?.Restore(duration, startField.Text, endField.Text)", flow);
         Assert.Contains("SetRangeFields(previous.Start, previous.End)", flow);

@@ -570,20 +570,21 @@ public sealed partial class ChatView
             moveSelectionEnd.Click += (_, _) => AlignSelectionToPlayhead(true);
             void AlignSelectionToPlayhead(bool alignEnd)
             {
-                if (closed || release || !(alignEnd ? moveSelectionEnd : moveSelection).IsEnabled
-                    || GamingManager.Current.IsActive || !StillInChat()) return;
+                var action = alignEnd ? moveSelectionEnd : moveSelection;
+                TimeSpan reviewedDuration = duration;
                 var selected = ReadRange();
-                TimeSpan playhead = player.PlaybackSession.Position;
+                bool Current() => OwnsSeekControls() && action.IsEnabled && duration == reviewedDuration && ReadRange() == selected;
+                if (selected is null || ReadReviewedPlayhead(reviewedDuration, Current) is not { } playhead) return;
                 var proposal = alignEnd
-                    ? ChatVideoRangePolicy.MoveSelectionEndToPlayhead(duration, selected, playhead)
-                    : ChatVideoRangePolicy.MoveSelectionToPlayhead(duration, selected, playhead);
+                    ? ChatVideoRangePolicy.MoveSelectionEndToPlayhead(reviewedDuration, selected, playhead)
+                    : ChatVideoRangePolicy.MoveSelectionToPlayhead(reviewedDuration, selected, playhead);
                 if (proposal is not { } moved)
                 {
                     status.Text = T("The full selection does not fit here. Both marks are unchanged.",
                         "La selezione intera non entra da qui. Inizio e fine sono invariati.");
                     return;
                 }
-                if (!PrepareCalculatedRange(moved)) return;
+                if (!Current() || !PrepareCalculatedRange(moved) || !Current()) return;
                 SetRangeMarks(moved);
             }
 
@@ -611,8 +612,16 @@ public sealed partial class ChatView
 
             void RefreshShiftButton() => shiftSelection.IsEnabled = ReadShiftProposal().HasValue;
 
-            bool OwnsCalculatedMarks() => !closed && !release && StillInChat()
-                && startField.IsEnabled && endField.IsEnabled && player.PlaybackSession.NaturalDuration == duration;
+            bool OwnsCalculatedMarks()
+            {
+                bool Current() => OwnsSeekControls() && startField.IsEnabled && endField.IsEnabled;
+                if (!Current()) return false;
+                try { return player.PlaybackSession.NaturalDuration == duration && Current(); }
+                catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
+                {
+                    return false;
+                }
+            }
 
             bool PrepareCalculatedRange(ChatVideoRange range) => PrepareCalculatedMarks(
                 ChatVideoRangePolicy.FormatMark(range.Start), ChatVideoRangePolicy.FormatMark(range.End));
@@ -675,16 +684,18 @@ public sealed partial class ChatView
             markFrame.Click += (_, _) => MarkCurrentFrame();
             void MarkCurrentFrame()
             {
-                if (closed || release || !markFrame.IsEnabled || !frameField.IsEnabled
-                    || GamingManager.Current.IsActive || !StillInChat()
-                    || player.PlaybackSession.NaturalDuration != duration) return;
-                if (ChatVideoRangePolicy.FrameMarkAtPlayhead(duration, player.PlaybackSession.Position) is not { } mark)
+                TimeSpan reviewedDuration = duration;
+                string previous = frameField.Text;
+                bool Current() => OwnsSeekControls() && markFrame.IsEnabled && frameField.IsEnabled
+                    && duration == reviewedDuration && frameField.Text == previous;
+                if (ReadReviewedPlayhead(reviewedDuration, Current) is not { } playhead) return;
+                if (ChatVideoRangePolicy.FrameMarkAtPlayhead(reviewedDuration, playhead) is not { } mark)
                 {
                     status.Text = T("Choose a position before the end. The frame mark is unchanged.",
                         "Scegli una posizione prima della fine. Il marcatore del fotogramma non cambia.");
                     return;
                 }
-                frameField.Text = mark;
+                if (Current()) frameField.Text = mark;
             }
 
             previewFrame.Click += (_, _) =>
@@ -898,11 +909,44 @@ public sealed partial class ChatView
                 && ReferenceEquals(owner, session.Conversation) && !GamingManager.Current.IsActive
                 && !owner.IsIncognito && !session.IsBusy;
 
+            TimeSpan? ReadReviewedPlayhead(TimeSpan reviewedDuration, Func<bool> current)
+            {
+                if (!current()) return null;
+                try
+                {
+                    var playback = player.PlaybackSession;
+                    return ChatVideoRangePolicy.CaptureReviewedPlayhead(reviewedDuration, current,
+                        () => playback.NaturalDuration, () => playback.Position);
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
+                {
+                    return null;
+                }
+            }
+
             void Mark(bool start)
             {
-                if (release || GamingManager.Current.IsActive || !StillInChat()) return;
-                var field = start ? startField : endField;
-                field.Text = ChatVideoRangePolicy.FormatMark(player.PlaybackSession.Position);
+                TimeSpan reviewedDuration = duration;
+                string previousStart = startField.Text, previousEnd = endField.Text;
+                bool Current() => OwnsSeekControls() && (start ? first : last).IsEnabled
+                    && startField.IsEnabled && endField.IsEnabled && duration == reviewedDuration
+                    && startField.Text == previousStart && endField.Text == previousEnd;
+                if (ReadReviewedPlayhead(reviewedDuration, Current) is not { } playhead) return;
+                if (ChatVideoRangePolicy.ClipMarkAtPlayhead(reviewedDuration, playhead, start,
+                    start ? previousEnd : previousStart) is not { } mark)
+                {
+                    status.Text = T("That position would not form a valid clip. Both marks are unchanged.",
+                        "Quel punto non formerebbe una clip valida. Inizio e fine sono invariati.");
+                    return;
+                }
+                string nextStart = start ? mark : previousStart, nextEnd = start ? previousEnd : mark;
+                if (!Current() || ChatVideoRangePolicy.ParseMark(start ? previousStart : previousEnd)
+                    == ChatVideoRangePolicy.ParseMark(mark)) return;
+                // Retain the exact earlier text (including a local decimal
+                // separator) if this replaces a valid reviewed selection.
+                calculatedUndo = ChatVideoCalculatedMarksUndo.Capture(reviewedDuration,
+                    previousStart, previousEnd, nextStart, nextEnd);
+                SetRangeFields(nextStart, nextEnd);
             }
 
             bool CanSetLength() => !closed && !release && !GamingManager.Current.IsActive && StillInChat()

@@ -131,6 +131,43 @@ internal static class ChatVideoRangePolicy
         SupportsDuration(duration) && playhead >= TimeSpan.Zero && playhead < duration
             ? FormatMark(playhead) : null;
 
+    // The result is a single position observed inside the current decoder's
+    // exact duration and ownership bracket, not inferred from old UI fields.
+    internal static TimeSpan? CaptureReviewedPlayhead(TimeSpan duration, Func<bool> isCurrent,
+        Func<TimeSpan> readDuration, Func<TimeSpan> readPosition)
+    {
+        try
+        {
+            if (!SupportsDuration(duration) || !isCurrent() || readDuration() != duration || !isCurrent())
+                return null;
+            TimeSpan position = readPosition();
+            return position >= TimeSpan.Zero && position <= duration && isCurrent()
+                && readDuration() == duration && isCurrent() ? position : null;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
+        {
+            return null;
+        }
+    }
+
+    // Clip boundaries use the visible millisecond precision. A single
+    // initial mark is allowed only where a minimum-length range can fit.
+    internal static string? ClipMarkAtPlayhead(TimeSpan duration, TimeSpan playhead, bool start, string? opposite)
+    {
+        if (!SupportsDuration(duration) || playhead < TimeSpan.Zero || playhead > duration) return null;
+        string mark = FormatMark(playhead);
+        TimeSpan? position = ParseMark(mark);
+        if (position is null) return null;
+        if (string.IsNullOrWhiteSpace(opposite))
+        {
+            var possible = start ? Resolve(duration, position, ResolveWholeTimeline(duration)?.End)
+                : Resolve(duration, TimeSpan.Zero, position);
+            return possible is null ? null : mark;
+        }
+        return (start ? ResolveEdits(duration, mark, opposite) : ResolveEdits(duration, opposite, mark)) is not null
+            ? mark : null;
+    }
+
     private static bool ReviewedTimelineMatches(TimeSpan reviewed, TimeSpan actual) =>
         SupportsDuration(reviewed) && SupportsDuration(actual)
         && Math.Abs((actual - reviewed).Ticks) <= TimeSpan.TicksPerMillisecond * 150;

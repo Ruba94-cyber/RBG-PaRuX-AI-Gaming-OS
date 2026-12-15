@@ -43,8 +43,10 @@ public sealed class ChatVideoPlayheadFrameMarkTests
         int start = source.IndexOf("void MarkCurrentFrame()", StringComparison.Ordinal);
         Assert.True(start >= 0);
         string mark = source[start..source.IndexOf("previewFrame.Click", start, StringComparison.Ordinal)];
-        Assert.Contains("!StillInChat()", mark);
-        Assert.Contains("player.PlaybackSession.NaturalDuration != duration", mark);
+        Assert.Contains("OwnsSeekControls()", mark);
+        Assert.Contains("frameField.Text == previous", mark);
+        Assert.Contains("ReadReviewedPlayhead(reviewedDuration, Current)", mark);
+        Assert.Contains("() => playback.NaturalDuration, () => playback.Position", source);
         Assert.Contains("frameField.Text = mark;", mark);
         Assert.DoesNotContain("SetRange", mark);
         Assert.DoesNotContain("SeekToPosition", mark);

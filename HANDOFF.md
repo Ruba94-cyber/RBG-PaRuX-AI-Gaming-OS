@@ -1,3 +1,8 @@
+## 2026-12-15 - Keep reviewed video marks when the playhead cannot be verified
+
+- This commit keeps valid marks unchanged when the current review, decoder duration or playhead cannot be verified. Valid manual replacement uses existing Undo, and a semantic no-op preserves the existing text. No export or source-file changes.
+- Linux: 204/204 linked video policy/source checks plus 11/11 extracted inert UI handler cases, versus 182/182 original policy regressions and 3/11 on the same handler fixtures on the prior code. Native WinUI, decoder and export remain NOT RUN.
+
 ## 2026-12-15 - Keep retrieval scores exact for repeated results and extreme grades
 
 - This commit snapshots the bounded results, preserves rank positions while crediting exact document IDs once, and avoids nonfinite graded scores. Invalid measured quality, timing or memory evidence cannot justify promotion.
