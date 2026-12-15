@@ -716,6 +716,8 @@
                         GotFocus="InputBox_GotFocus"
                         LostFocus="InputBox_LostFocus"
                         PreviewKeyDown="InputBox_PreviewKeyDown"
+                        CopyingToClipboard="InputBox_CopyingToClipboard"
+                        CuttingToClipboard="InputBox_CuttingToClipboard"
                         TextChanged="InputBox_TextChanged" />
 
                     <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="{StaticResource PaRuXSpaceXS}" VerticalAlignment="Bottom">

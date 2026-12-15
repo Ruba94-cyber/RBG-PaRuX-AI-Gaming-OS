@@ -42,9 +42,45 @@ public sealed class ChatExplicitCopyPrivacyTests
             copy.LastIndexOf("Clipboard.SetContent(", StringComparison.Ordinal));
     }
 
-    private static string ReadView()
+    [Fact]
+    public void Composer_intercepts_both_pre_clipboard_events_without_altering_paste_or_text()
     {
-        const string relative = "src/PaRuX.App/Views/ChatView.xaml.cs";
+        string view = ReadView();
+        string marks = ReadView(".xaml");
+        string input = Member(marks, "x:Name=\"InputBox\"", "TextChanged=\"InputBox_TextChanged\"");
+        InOrder(input, "PreviewKeyDown=\"InputBox_PreviewKeyDown\"", "CopyingToClipboard=\"InputBox_CopyingToClipboard\"",
+            "CuttingToClipboard=\"InputBox_CuttingToClipboard\"");
+        Assert.DoesNotContain("Paste=", input);
+        Assert.DoesNotContain("IsReadOnly=", input);
+
+        string copy = Member(view, "private void InputBox_CopyingToClipboard(", "private void InputBox_TextChanged(");
+        InOrder(copy, "TextControlCopyingToClipboardEventArgs e", "ReferenceEquals(sender, InputBox) && ComposerClipboardMustStayLocal()",
+            "e.Handled = true;", "TextControlCuttingToClipboardEventArgs e",
+            "ReferenceEquals(sender, InputBox) && ComposerClipboardMustStayLocal()", "e.Handled = true;",
+            "_composerDraftWasPrivate || _composerOwner?.IsIncognito == true || ChatSession.Current.Conversation.IsIncognito;");
+        Assert.DoesNotContain("Clipboard.SetContent", copy);
+        Assert.DoesNotContain("Clipboard.Clear", copy);
+        Assert.DoesNotContain("InputBox.Text =", copy);
+    }
+
+    [Fact]
+    public void Private_composer_latch_outlives_the_previous_text_and_its_undo_stack()
+    {
+        string view = ReadView();
+        string change = Member(view, "private void OnConversationChanged()", "private void OnMessageAdded(");
+        InOrder(change, "bool replacePrivateEditorState = _composerDraftWasPrivate || _composerOwner?.IsIncognito == true || current.IsIncognito;",
+            "_composerDraftWasPrivate = replacePrivateEditorState;", "_composerOwner = current;", "if (changedVisit && InputBox != null)",
+            "InputBox.Text = draft;", "if (replacePrivateEditorState)", "InputBox.ClearUndoRedoHistory();",
+            "_composerDraftWasPrivate = current.IsIncognito;");
+        Assert.Contains("_composerDraftWasPrivate = _composerOwner.IsIncognito;", view);
+
+        string text = Member(view, "private void InputBox_TextChanged(", "private void InputBox_GotFocus(");
+        InOrder(text, "!current.IsIncognito", "ChatDraftCoordinator.Current.SaveDraft(current.Id, InputBox.Text);");
+    }
+
+    private static string ReadView(string suffix = ".xaml.cs")
+    {
+        string relative = "src/PaRuX.App/Views/ChatView" + suffix;
         DirectoryInfo? root = new(AppContext.BaseDirectory);
         while (root != null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
         Assert.NotNull(root);

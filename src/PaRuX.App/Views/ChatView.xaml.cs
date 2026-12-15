@@ -95,6 +95,8 @@ namespace PaRuX.Views
         // True once a render-timer start has been queued for the current streaming burst; guarded by _dirtyGate.
         private bool _flushScheduled;
         private Conversation? _composerOwner;
+        // Kept until the old editor value and its Undo stack have both been replaced.
+        private bool _composerDraftWasPrivate;
         private sealed record ComposerAttachmentVisit(Conversation Owner);
         // Observed immediately when Chat changes, not when the Dispatcher later
         // catches up. Returning to the same Conversation object starts a new visit.
@@ -117,6 +119,7 @@ namespace PaRuX.Views
         {
             InitializeComponent();
             _composerOwner = ChatSession.Current.Conversation;
+            _composerDraftWasPrivate = _composerOwner.IsIncognito;
             _observedAttachmentVisit = _boundAttachmentVisit = new ComposerAttachmentVisit(_composerOwner);
             InitDocumentsButton();
             InitCodingTemplates();
@@ -489,15 +492,23 @@ namespace PaRuX.Views
                 {
                     _voiceConversation?.Stop();
                 }
+                bool replacePrivateEditorState = _composerDraftWasPrivate || _composerOwner?.IsIncognito == true || current.IsIncognito;
+                _composerDraftWasPrivate = replacePrivateEditorState;
                 _composerOwner = current;
                 _boundAttachmentVisit = visit;
                 string? currentId = current.Id;
                 RefreshDocumentScopeForConversation(currentId);
                 string draft = current.IsIncognito ? string.Empty : ChatDraftCoordinator.Current.GetDraft(currentId);
-                if (changedVisit && InputBox != null && InputBox.Text != draft)
+                if (changedVisit && InputBox != null)
                 {
-                    InputBox.Text = draft;
-                    InputBox.SelectionStart = draft.Length;
+                    if (InputBox.Text != draft)
+                    {
+                        InputBox.Text = draft;
+                        InputBox.SelectionStart = draft.Length;
+                    }
+                    if (replacePrivateEditorState)
+                        InputBox.ClearUndoRedoHistory();
+                    _composerDraftWasPrivate = current.IsIncognito;
                 }
                 if (_boundedChatRenderingInitialized)
                     RebuildMessagesWindowed(resetBudget: true, preserveViewport: false, owner: current);
@@ -3568,6 +3579,23 @@ namespace PaRuX.Views
             e.Handled = true;
             Send();
         }
+
+        private void InputBox_CopyingToClipboard(TextBox sender, TextControlCopyingToClipboardEventArgs e)
+        {
+            if (ReferenceEquals(sender, InputBox) && ComposerClipboardMustStayLocal())
+                e.Handled = true;
+        }
+
+        private void InputBox_CuttingToClipboard(TextBox sender, TextControlCuttingToClipboardEventArgs e)
+        {
+            if (ReferenceEquals(sender, InputBox) && ComposerClipboardMustStayLocal())
+                e.Handled = true;
+        }
+
+        // Handle the control's pre-operation events rather than specific keys:
+        // the native clipboard commands also run from the selection/context menu.
+        private bool ComposerClipboardMustStayLocal() =>
+            _composerDraftWasPrivate || _composerOwner?.IsIncognito == true || ChatSession.Current.Conversation.IsIncognito;
 
         private void InputBox_TextChanged(object sender, TextChangedEventArgs e)
         {

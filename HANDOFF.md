@@ -1,3 +1,8 @@
+## 2026-12-15 - Prevent native clipboard writes from the Incognito composer
+
+- The Windows TextBox uses its pre-copy and pre-cut events to block the default clipboard operation for the exact private composer, including during a visit transition. The guard stays in place through draft replacement and the editor's undo/redo cleanup. No global clipboard write, ordinary paste/typing change, or change to explicit no-history/no-roaming message Copy was added. This does not cover operating-system clipboard policy or other text selection surfaces.
+- Linux: 5/5 exact source and XAML contracts versus 3/5 on the previous code. The exact extracted handlers and editor transition also passed five inert-control scenarios covering Copy, Cut, reentrant transition, Undo retirement and ordinary navigation. Native WinUI, clipboard and paired-device acceptance remain NOT RUN.
+
 ## 2026-12-15 - Keep a lighter pinned checkpoint in media discovery
 
 - At a new publisher inspection, one smaller hash-pinned checkpoint can enter the first four inspection positions when that window would otherwise hold only larger pinned files. The first three keep their original order and the six-file/four-candidate limits are unchanged. Real header, supported workflow, license, managed setup and per-PC fit checks still apply; previously cached observations are not re-attested.
