@@ -40,7 +40,7 @@ public sealed class HuggingFaceManagedModelUpdateSourceTests : IDisposable
         byte[] bytes = Encoding.UTF8.GetBytes("same model bytes");
         ManagedModelInfo model = WriteModel("model-Q4_K_M.gguf", bytes);
         string sha = Sha(bytes);
-        var http = Client(Json(RevisionC, model.FileName, sha));
+        var http = Client(Json(RevisionC, model.FileName, sha, bytes.Length));
         var revisions = new ManagedModelRevisionStore(Path.Combine(_root, "revisions.json"));
         var source = new HuggingFaceManagedModelUpdateSource(model, revisions, http, _internet);
 
@@ -71,6 +71,47 @@ public sealed class HuggingFaceManagedModelUpdateSourceTests : IDisposable
         Assert.Equal(RevisionB, result.AvailableVersion);
         Assert.Equal(upstreamSha, result.ExpectedSha256);
         Assert.Contains("/resolve/" + RevisionB + "/", result.SourceUri, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(12, 12, false, true)]
+    [InlineData(12, null, false, true)]
+    [InlineData(null, 12, false, true)]
+    [InlineData(null, null, false, true)]
+    [InlineData(12, 13, false, false)]
+    [InlineData(0, 12, false, false)]
+    [InlineData(12, -1, false, false)]
+    [InlineData(12, 12, true, false)]
+    [InlineData(9, 9, true, true)]
+    public async Task Selected_publisher_sizes_must_be_consistent_before_recording_an_observation(
+        int? fileSize, int? lfsSize, bool sameDigest, bool expectedValid)
+    {
+        byte[] bytes = Encoding.UTF8.GetBytes("installed");
+        ManagedModelInfo model = WriteModel("model.gguf", bytes);
+        string digest = sameDigest ? Sha(bytes) : Sha(Encoding.UTF8.GetBytes("updated file"));
+        string json = System.Text.Json.JsonSerializer.Serialize(new
+        {
+            sha = RevisionB,
+            siblings = new[]
+            {
+                new { rfilename = model.FileName, size = fileSize, lfs = new { size = lfsSize, sha256 = digest } }
+            }
+        });
+        var revisions = new ManagedModelRevisionStore(Path.Combine(_root, "revisions.json"));
+        using var http = Client(json);
+        var source = new HuggingFaceManagedModelUpdateSource(model, revisions, http, _internet);
+
+        if (expectedValid)
+        {
+            Assert.Equal(!sameDigest, (await source.CheckAsync(CancellationToken.None)).UpdateAvailable);
+            Assert.NotNull(revisions.Find(model.FileName, model.RepoId!));
+        }
+        else
+        {
+            var error = await Assert.ThrowsAsync<InvalidDataException>(() => source.CheckAsync(CancellationToken.None));
+            Assert.Contains("size", error.Message);
+            Assert.Null(revisions.Find(model.FileName, model.RepoId!));
+        }
     }
 
     [Fact]
@@ -315,7 +356,7 @@ public sealed class HuggingFaceManagedModelUpdateSourceTests : IDisposable
         var offers = new ManagedAiUpdateStore(Path.Combine(_root, "updates.json"));
         string knownSha = new('a', 64);
         string nextSha = new('b', 64);
-        using var installedHttp = Client(Json(RevisionE, "reviewed/model.gguf", Sha(File.ReadAllBytes(model.FilePath))));
+        using var installedHttp = Client(Json(RevisionE, "reviewed/model.gguf", Sha(File.ReadAllBytes(model.FilePath)), checked((int)new FileInfo(model.FilePath).Length)));
         var installed = new HuggingFaceManagedModelUpdateSource(model, revisions, installedHttp, _internet);
         Assert.False((await installed.CheckAsync(CancellationToken.None)).UpdateAvailable);
         Assert.Equal(RevisionE, revisions.Find(model.FileName, model.RepoId!)!.RepoRevision);
@@ -503,9 +544,9 @@ public sealed class HuggingFaceManagedModelUpdateSourceTests : IDisposable
 
     private static HttpClient Client(string json) => new(new FakeHandler(json)) { Timeout = TimeSpan.FromSeconds(5) };
 
-    private static string Json(string revision, string fileName, string sha) =>
+    private static string Json(string revision, string fileName, string sha, int size = 123) =>
         "{\"sha\":\"" + revision + "\",\"siblings\":[{\"rfilename\":\"" + fileName
-        + "\",\"size\":123,\"lfs\":{\"sha256\":\"" + sha + "\",\"size\":123}}]}";
+        + "\",\"size\":" + size + ",\"lfs\":{\"sha256\":\"" + sha + "\",\"size\":" + size + "}}]}";
 
     private static string Sha(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
 

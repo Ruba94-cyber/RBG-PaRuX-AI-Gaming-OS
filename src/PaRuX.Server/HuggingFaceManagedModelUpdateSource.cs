@@ -97,6 +97,7 @@ public sealed class HuggingFaceManagedModelUpdateSource : IManagedAiUpdateSource
         string revision = ModelRevisionIdentity.Normalize(snapshot.Revision)
             ?? throw new InvalidDataException("The selected publisher file has no immutable repository revision; update status remains unverified.");
         SnapshotFile upstream = sameBasename[0];
+        long? upstreamSize = ReconcilePublisherSize(upstream);
         string? upstreamDigest = ReconcileLfsSha256(upstream.Lfs);
         if (string.IsNullOrWhiteSpace(upstreamDigest))
             return NoUpdate("Hugging Face did not expose an LFS SHA-256 for this variant; update status remains unverified.");
@@ -117,6 +118,8 @@ public sealed class HuggingFaceManagedModelUpdateSource : IManagedAiUpdateSource
 
         string upstreamSha = upstreamDigest;
         bool currentArtifact = string.Equals(localSha, upstreamSha, StringComparison.OrdinalIgnoreCase);
+        if (currentArtifact && upstreamSize is { } declared && file.Length != declared)
+            throw new InvalidDataException("The selected publisher size contradicts the local artifact with the same SHA-256; update status remains unverified.");
         cancellationToken.ThrowIfCancellationRequested();
         ManagedModelRevisionRecord stored = admission.Start(() => _revisions.Save(new ManagedModelRevisionRecord
         {
@@ -175,6 +178,7 @@ public sealed class HuggingFaceManagedModelUpdateSource : IManagedAiUpdateSource
         var files = (info.Siblings ?? new())
             .Select(sibling => new SnapshotFile(
                 sibling.RFilename,
+                sibling.Size,
                 sibling.Lfs))
             .ToList();
         return new Snapshot(info.Sha, files);
@@ -207,6 +211,16 @@ public sealed class HuggingFaceManagedModelUpdateSource : IManagedAiUpdateSource
         return ModelDiscoveryIdentity.IsSafeRepoFilePath(path) ? path : null;
     }
 
+    private static long? ReconcilePublisherSize(SnapshotFile file)
+    {
+        long? artifact = file.Size;
+        long? lfs = file.Lfs?.Size;
+        if (artifact is <= 0 || lfs is <= 0
+            || (artifact.HasValue && lfs.HasValue && artifact.Value != lfs.Value))
+            throw new InvalidDataException("The selected publisher file has contradictory or invalid sizes; update status remains unverified.");
+        return artifact ?? lfs;
+    }
+
     private static string? ReconcileLfsSha256(HfLfs? lfs)
     {
         if (lfs is null) return null;
@@ -236,7 +250,7 @@ public sealed class HuggingFaceManagedModelUpdateSource : IManagedAiUpdateSource
     }
 
     private sealed record Snapshot(string? Revision, List<SnapshotFile> Files);
-    private sealed record SnapshotFile(string Path, HfLfs? Lfs);
+    private sealed record SnapshotFile(string Path, long? Size, HfLfs? Lfs);
 
     private sealed class HfInfo
     {

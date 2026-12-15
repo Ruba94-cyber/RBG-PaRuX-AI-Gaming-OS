@@ -1,3 +1,5 @@
+- **Windows BIC-16:** Managed update review checks publisher sibling and LFS size consistency and does not record contradictory same-SHA observations. Seventeen exact linked cases passed against inert HTTP transport and synthetic files. No provider, transfer, model or Windows ran.
+
 - **Windows BIC-13:** Chat image rotation/mirror/tone review now samples the same output mapping as its separate copy. Forty-eight offline synthetic BGRA cases passed, including six regressions versus the prior projection. No WinUI/WIC/media runtime or native save ran.
 
 - **Windows BIC-11:** Tokenizer pilot does not write optional measurement evidence before the final tool budget assertion. One inert xUnit regression passed, including fail/no-record and exact boundary/pass cases. No runtime, tool or endpoint accessed; native pilot remains NOT RUN.
