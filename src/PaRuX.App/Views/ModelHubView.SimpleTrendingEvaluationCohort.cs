@@ -1,0 +1,250 @@
+using System;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using PaRuX.Services;
+
+namespace PaRuX.Views;
+
+public sealed partial class ModelHubView
+{
+    private SimpleTrendingEvaluationCohort? _simpleCohort;
+    private Button? _simpleCohortSetup, _simpleCohortNext, _simpleCohortCheck, _simpleCohortCompare, _simpleCohortLeave;
+
+    private StackPanel BuildSimpleCohortControls()
+    {
+        var panel = new StackPanel { Spacing = 4 };
+        Button Add(string en, string it, string id, Func<Button, Task> action)
+        {
+            var button = new Button { Content = T(en, it), MinHeight = 40 };
+            AutomationProperties.SetAutomationId(button, "ModelHub_Start_Cohort_" + id);
+            button.Click += async (_, _) => await action(button);
+            panel.Children.Add(button);
+            return button;
+        }
+
+        _simpleCohortSetup = Add("Set up a local Chat comparison batch…", "Prepara un gruppo di confronto Chat locale…",
+            "Setup", SetUpSimpleCohortAsync);
+        _simpleCohortNext = Add("Review next evaluation…", "Esamina la prossima valutazione…", "Next",
+            button => UseSimpleCohortAsync(button, "next"));
+        _simpleCohortCheck = Add("Check current evaluation", "Controlla la valutazione in corso", "Check",
+            button => UseSimpleCohortAsync(button, "check"));
+        _simpleCohortCompare = Add("Compare saved batch measurements…", "Confronta le misure salvate del gruppo…", "Compare",
+            button => UseSimpleCohortAsync(button, "compare"));
+        _simpleCohortLeave = Add("Leave batch review", "Lascia il gruppo", "Leave", _ =>
+        {
+            if (_simpleCohort is not null)
+            {
+                RetireSimpleCohort();
+                var operation = _simpleEvaluationOperation;
+                _simpleEvaluationOperation = null;
+                operation?.Cancel();
+                if (_simpleTrendingResult is { } result)
+                    result.Text = T("Batch review closed. Any accepted Core evaluation was not cancelled.",
+                        "Gruppo chiuso. Le eventuali valutazioni accettate da Core non sono state annullate.");
+            }
+            return Task.CompletedTask;
+        });
+        RenderSimpleCohort();
+        return panel;
+    }
+
+    private void RetireSimpleCohort()
+    {
+        _simpleCohort = null;
+        RenderSimpleCohort();
+    }
+
+    private void RenderSimpleCohort()
+    {
+        static void Show(Button? button, bool shown)
+        { if (button is not null) button.Visibility = shown ? Visibility.Visible : Visibility.Collapsed; }
+        Show(_simpleCohortSetup, _simpleCohort is null);
+        Show(_simpleCohortNext, _simpleCohort?.Next is not null);
+        Show(_simpleCohortCheck, _simpleCohort?.Waiting == true);
+        Show(_simpleCohortCompare, _simpleCohort?.CanCompare == true);
+        Show(_simpleCohortLeave, _simpleCohort is not null);
+    }
+
+    private async Task SetUpSimpleCohortAsync(Button source)
+    {
+        if (_simpleEvaluationOperation is not null || _simpleTrendingOperation is not null || _simpleCohort is not null
+            || _recommendationTransitionInFlight || _simpleTrendingResult is not { } result || XamlRoot is not { } root
+            || !OwnsSimpleEvaluation(source, root)) return;
+
+        if (_simpleEvaluationUnconfirmed)
+        {
+            result.Text = DescribeSimpleCohortResult("start_unconfirmed");
+            return;
+        }
+        if (_refreshBusy || _catalogStale || TryGetShortlistInventoryPeer() is not { } peer
+            || PaRuXServerController.TryReadReviewedCoreIdentity() != peer
+            || SimpleTrendingReview.Capture(_discoveryCatalog, DateTime.UtcNow, peer, GetCandidateManualChatReview) is not { } offered)
+        {
+            result.Text = T("No current installed Standard batch is available from Trending.",
+                "Nessun gruppo Standard installato disponibile dalle Tendenze correnti.");
+            return;
+        }
+
+        using var operation = new CancellationTokenSource();
+        _simpleEvaluationOperation = operation;
+        var generation = _refreshGeneration;
+        bool CanShow() => ReferenceEquals(operation, _simpleEvaluationOperation) && OwnsSimpleEvaluation(source, root);
+        try
+        {
+            var content = new StackPanel { Spacing = 6 };
+            content.Children.Add(new TextBlock
+            {
+                TextWrapping = TextWrapping.Wrap,
+                Text = T("Choose one or two exact files. One evaluation per model is a first pass, not qualification. General Chat requires at least five separate fresh-process runs per exact configuration. You must confirm each run separately.",
+                    "Scegli uno o due file esatti. Una prova per modello è solo un primo passaggio, non la qualificazione. La Chat generale richiede almeno cinque prove su processi nuovi per configurazione esatta. Confermerai ogni prova separatamente.")
+            });
+            var boxes = offered.Labels.Select(label => new CheckBox { Content = label }).ToArray();
+            foreach (var box in boxes) content.Children.Add(box);
+            var dialog = new ContentDialog
+            {
+                XamlRoot = root, Title = T("Choose the local comparison batch", "Scegli il gruppo di confronto locale"),
+                Content = content, PrimaryButtonText = T("Review this batch", "Esamina questo gruppo"),
+                CloseButtonText = T("Cancel", "Annulla"), IsPrimaryButtonEnabled = false,
+                DefaultButton = ContentDialogButton.Close
+            };
+            foreach (var box in boxes)
+            {
+                box.Checked += (_, _) => dialog.IsPrimaryButtonEnabled = true;
+                box.Unchecked += (_, _) => dialog.IsPrimaryButtonEnabled = boxes.Any(row => row.IsChecked == true);
+            }
+            AutomationProperties.SetAutomationId(dialog, "ModelHub_Start_CohortSelection");
+            if (await dialog.ShowAsync() != ContentDialogResult.Primary || !CanShow()) return;
+            int[] selected = Enumerable.Range(0, boxes.Length).Where(i => boxes[i].IsChecked == true).ToArray();
+            if (offered.Select(selected) is not { } batch || generation != _refreshGeneration || _refreshBusy || _catalogStale
+                || TryGetShortlistInventoryPeer() != peer || PaRuXServerController.TryReadReviewedCoreIdentity() != peer
+                || !batch.Matches(_discoveryCatalog, DateTime.UtcNow, GetCandidateManualChatReview))
+            { result.Text = DescribeSimpleCohortResult("not_sent"); return; }
+
+            PublishSimpleEvaluationComparison(null);
+            _simpleCohort = new(batch);
+            result.Text = T("Batch ready; no evaluation started. Review the next exact file to start one run.",
+                "Gruppo pronto; nessuna valutazione avviata. Esamina il prossimo file esatto per avviare una prova.");
+            RenderSimpleCohort();
+        }
+        catch (Exception)
+        {
+            if (CanShow()) result.Text = DescribeSimpleCohortResult("not_sent");
+        }
+        finally
+        {
+            if (ReferenceEquals(operation, _simpleEvaluationOperation)) _simpleEvaluationOperation = null;
+        }
+    }
+
+    private async Task UseSimpleCohortAsync(Button source, string action)
+    {
+        if (_simpleEvaluationOperation is not null || _simpleTrendingOperation is not null || _simpleCohort is not { } batch
+            || _recommendationTransitionInFlight || _simpleTrendingResult is not { } result || XamlRoot is not { } root
+            || !OwnsSimpleEvaluation(source, root)) return;
+        using var operation = new CancellationTokenSource();
+        _simpleEvaluationOperation = operation;
+        int generation = _refreshGeneration;
+        bool CanShow() => ReferenceEquals(operation, _simpleEvaluationOperation)
+            && ReferenceEquals(batch, _simpleCohort) && OwnsSimpleEvaluation(source, root);
+        bool Owns() => CanShow() && !_refreshBusy && !_catalogStale && generation == _refreshGeneration
+            && !_recommendationTransitionInFlight && TryGetShortlistInventoryPeer() == batch.Review.Peer
+            && batch.Review.Matches(_discoveryCatalog, DateTime.UtcNow, GetCandidateManualChatReview);
+        var ports = new SimpleTrendingEvaluationCohort.Ports(PaRuXServerController.TryReadReviewedCoreIdentity,
+            CheckEvaluationOnlyCapabilityAsync, (peer, key, request, ct) =>
+            {
+                _simpleEvaluationUnconfirmed = true;
+                return StartReviewedSimpleEvaluationAsync(peer, key, request, ct);
+            }, ReadSimpleEvaluationStatusAsync,
+            (peer, requests, ct) => ModelDownloadClient.Current.ReadMeasuredShortlistAsync(requests, peer, ct, trending: true),
+            () => DateTime.UtcNow);
+        try
+        {
+            string message;
+            if (action == "next" && batch.Next is { } next)
+            {
+                var file = next.File;
+                if (!Owns() || _simpleEvaluationUnconfirmed) { result.Text = DescribeSimpleCohortResult("not_sent"); return; }
+                if (!await ConfirmSimpleCohortAsync(root, "Run one evaluation?", "Avviare una valutazione?",
+                    file.RepoId + " · " + file.LocalFile.FileName + "\n" + file.Revision + "\nSHA-256: " + file.Sha256 + "\n\n"
+                    + T("One 30-task local General Chat run. Connect external power and leave Gaming Mode. No download, promotion, or routing change.",
+                        "Una prova Chat generale locale di 30 attività. Collega l’alimentazione ed esci dalla modalità Gaming. Nessun download, promozione o modifica dell’instradamento."),
+                    "Run once", "Esegui una volta")) return;
+
+                string status = await batch.StartNextAsync(next, true, ports, Owns, operation.Token);
+                if (!batch.UnknownStart) _simpleEvaluationUnconfirmed = false;
+                message = DescribeSimpleCohortResult(status);
+            }
+            else if (action == "check")
+            {
+                string observed = await batch.CheckAsync(ports, Owns, operation.Token);
+                message = DescribeSimpleCohortResult(observed);
+            }
+            else if (action == "compare" && batch.CanCompare)
+            {
+                if (!await ConfirmSimpleCohortAsync(root, "Compare these exact files?", "Confrontare questi file esatti?",
+                    string.Join("\n", batch.Review.Labels) + "\n\n" + T("Compare saved measurements against the verified active reference. One completed run per file is not a qualification or a recommendation.",
+                        "Confronta le misure salvate con il riferimento attivo verificato. Una prova completata per file non è una qualificazione o una raccomandazione."),
+                    "Compare", "Confronta")) return;
+
+                message = await batch.ReadMeasurementsAsync(true, ports, Owns, StartItalian, operation.Token)
+                    ?? DescribeSimpleCohortResult("comparison_unavailable");
+            }
+            else return;
+            if (CanShow()) result.Text = message;
+        }
+        catch (Exception)
+        {
+            if (CanShow()) result.Text = DescribeSimpleCohortResult("status_unavailable");
+        }
+        finally
+        {
+            if (ReferenceEquals(operation, _simpleEvaluationOperation)) _simpleEvaluationOperation = null;
+            RenderSimpleCohort();
+        }
+    }
+
+    private static async Task<bool> ConfirmSimpleCohortAsync(XamlRoot root, string title, string itTitle,
+        string detail, string action, string itAction)
+    {
+        var dialog = new ContentDialog
+        {
+            XamlRoot = root, Title = T(title, itTitle),
+            Content = new TextBlock { Text = detail, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true },
+            PrimaryButtonText = T(action, itAction), CloseButtonText = T("Cancel", "Annulla"),
+            DefaultButton = ContentDialogButton.Close
+        };
+        return await dialog.ShowAsync() == ContentDialogResult.Primary;
+    }
+
+    private static string DescribeSimpleCohortResult(string result) => result switch
+    {
+        "accepted" => T("Core accepted this one evaluation. Check it here; no other run was requested.",
+            "Core ha accettato questa sola valutazione. Controllala qui; nessun’altra prova richiesta."),
+        "running" => T("This evaluation is still active. No next run was requested.", "La valutazione è ancora attiva. Nessuna prova successiva richiesta."),
+        "next_ready" => T("This evaluation completed. Review the next file; it will not start by itself.",
+            "Questa valutazione è completata. Esamina il prossimo file; non partirà da solo."),
+        "batch_complete" => T("One run completed per selected file. You can now request a comparison of saved measurements; this is not qualification.",
+            "Una prova completata per file selezionato. Ora puoi chiedere un confronto delle misure salvate; non è una qualificazione."),
+        "batch_incomplete" => T("This batch is incomplete. No next run or comparison was requested.",
+            "Il gruppo è incompleto. Nessuna prova successiva o confronto richiesti."),
+        "start_unconfirmed" => T("Start unconfirmed; a run could be active. No retry or next run. Check Advanced history.",
+            "Avvio non confermato; una prova potrebbe essere attiva. Nessun nuovo tentativo o prova successiva. Controlla la cronologia in Avanzata."),
+        "status_unavailable" or "previous_unverified" => T("The exact evaluation status is unavailable. No next run was requested.",
+            "Lo stato della valutazione esatta non è disponibile. Nessuna prova successiva richiesta."),
+        "comparison_unavailable" => T("The exact batch comparison is unavailable; no winner was inferred.",
+            "Il confronto esatto del gruppo non è disponibile; nessun vincitore dedotto."),
+        "candidate_evaluation_on_battery" or "candidate_evaluation_power_unknown" or "candidate_license_evidence_missing"
+            or "candidate_license_metadata_changed" or "candidate_license_review_required"
+            or "candidate_evaluation_reviewed_pin_changed" or "candidate_provenance_unavailable"
+                => CandidateEvaluationStartRejectionMessage(result),
+        "AI paused by Gaming — Return to AI." => T("Gaming Mode is active. No run started.", "La modalità Gaming è attiva. Nessuna prova avviata."),
+        "evaluation_busy" => T("Another evaluation is active. No run started.", "Un’altra valutazione è attiva. Nessuna prova avviata."),
+        "evaluation_only_not_supported" => T("The same Core did not confirm evaluation-only support. No run requested.",
+            "Lo stesso Core non ha confermato il supporto per la sola valutazione. Nessuna prova richiesta."),
+        _ => T("The exact batch review changed. No new run was requested.", "La verifica esatta del gruppo è cambiata. Nessuna nuova prova richiesta.")
+    };
+}

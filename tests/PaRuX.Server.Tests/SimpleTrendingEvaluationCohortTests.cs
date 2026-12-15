@@ -1,0 +1,215 @@
+using PaRuX.Contracts;
+using PaRuX.Services;
+using Xunit;
+
+namespace PaRuX.Server.Tests;
+
+public sealed class SimpleTrendingEvaluationCohortTests
+{
+    private static readonly DateTime Now = new(2026, 6, 20, 10, 0, 0, DateTimeKind.Utc);
+    private static readonly WorkflowQueueIdentity Peer = new(new Uri("http://localhost:7132"),
+        "fixture", 7, 8, 9, "fixture", "fixture");
+
+    private sealed class Fixture
+    {
+        internal readonly SimpleTrendingEvaluationCohort Batch;
+        internal readonly List<StartCandidateEvaluationJobRequest> Starts = [];
+        internal readonly Dictionary<string, CandidateEvaluationJobStatus> Jobs = new();
+        internal bool Owned = true, CancelledStart, ReplacePrevious;
+        internal WorkflowQueueIdentity? Observed = Peer;
+        internal string? Protocol = StartCandidateEvaluationJobRequest.EvaluationOnlyProtocol;
+        internal string? Refusal;
+        internal IReadOnlyList<CandidateUtilityComparisonRequest>? Compared;
+        internal int Checks, CompareCount;
+
+        internal Fixture(params int[] selected)
+        {
+            var catalog = new ModelDiscoveryCatalog { LastSuccessUtc = Now, LastBroadSuccessUtc = Now };
+            var rows = new Dictionary<string, GeneralChatCandidateReview>();
+            foreach (char suffix in new[] { 'a', 'b' })
+            {
+                string key = new(suffix, 64);
+                string file = suffix + ".gguf", repo = "fixture/" + suffix;
+                catalog.Candidates.Add(new()
+                {
+                    Key = key, RepoId = repo, Revision = new('f', 40), RepoFilePath = file, PinnedUrl = "fixture",
+                    DeclaredSha256 = key, DeclaredSizeBytes = 1024, DeclaredLicense = "apache-2.0",
+                    PublicUngatedVerified = true, LastSeenUtc = Now, DiscoveryCohorts = ["trending"]
+                });
+                rows[key] = new(new(key, new(file, "fixture/" + file, 1024, Now),
+                    repo, new('f', 40), file, "fixture", key), Now, "apache-2.0", ModelLicenseMetadataStatus.Declared,
+                    "apache-2.0", Now, false, false, null);
+            }
+            var offered = Assert.IsType<SimpleTrendingReview>(
+                SimpleTrendingReview.Capture(catalog, Now, Peer, rows.GetValueOrDefault));
+            Batch = new(Assert.IsType<SimpleTrendingReview>(offered.Select(selected)));
+        }
+
+        internal SimpleTrendingEvaluationCohort.Ports Ports => new(() => Observed,
+            (_, _) => Task.FromResult<SimpleCandidateEvaluation.Capability?>(Protocol is null ? null : new(Protocol)),
+            (peer, key, request, _) =>
+            {
+                Assert.Equal(Peer, peer);
+                Assert.True(request.EvaluationOnly);
+                Assert.Equal(key, request.ReviewedPublisherSha256);
+                Assert.Equal(CandidateEvaluationScope.GeneralChatQualityProfileId, request.QualityProfileId);
+                Starts.Add(request);
+                if (CancelledStart) throw new InvalidOperationException("inert start uncertainty");
+                if (Refusal is not null) return Task.FromResult(new SimpleCandidateEvaluation.StartReply(null, Refusal));
+                var id = new string((char)('a' + Starts.Count), 32);
+                Jobs.Add(id, new()
+                {
+                    JobId = id, CandidateKey = key, QualityProfileId = CandidateEvaluationScope.GeneralChatQualityProfileId,
+                    QualityProfileVersion = CandidateEvaluationScope.GeneralChatQualityProfileVersion,
+                    QualitySuiteId = CandidateEvaluationScope.GeneralChatSuiteId,
+                    QualitySuiteVersion = CandidateEvaluationScope.GeneralChatSuiteVersion,
+                    Capability = CandidateEvaluationScope.GeneralChatCapability,
+                    Status = "Running", StartedUtc = Now
+                });
+                return Task.FromResult(new SimpleCandidateEvaluation.StartReply(id));
+            },
+            (receipt, _) =>
+            {
+                Checks++;
+                var status = Jobs[receipt.JobId];
+                if (ReplacePrevious) status.JobId = new('8', 32);
+                return Task.FromResult(status);
+            },
+            (peer, requests, _) =>
+            {
+                CompareCount++;
+                Assert.Equal(Peer, peer);
+                Compared = requests;
+                return Task.FromResult(new CandidateMeasuredShortlistRead("NoWinner", "quality_insufficient_runs",
+                    [], null, null, null, null));
+            }, () => Now.AddMinutes(1));
+
+        internal void Terminal(string status)
+        {
+            var job = Jobs.Values.Last();
+            job.Status = status;
+            job.CompletedUtc = Now.AddSeconds(50);
+        }
+
+        internal Task<string> Start(bool confirmed = true) =>
+            Batch.StartNextAsync(Assert.IsType<GeneralChatCandidateReview>(Batch.Next), confirmed, Ports, () => Owned, default);
+        internal Task<string> Check() => Batch.CheckAsync(Ports, () => Owned, default);
+        internal Task<string?> Compare(bool confirmed = true) =>
+            Batch.ReadMeasurementsAsync(confirmed, Ports, () => Owned, false, default);
+    }
+
+    [Fact]
+    public async Task TwoFilesRequireTwoConsentsAndExactSerialCompletionBeforeOneReadOnlyComparison()
+    {
+        var f = new Fixture(0, 1);
+        var first = f.Batch.Next!;
+        Assert.Equal("not_sent", await f.Start(false));
+        Assert.Empty(f.Starts);
+        Assert.Equal("accepted", await f.Start());
+        Assert.Null(f.Batch.Next);
+        Assert.Equal("not_sent", await f.Batch.StartNextAsync(first, true, f.Ports, () => f.Owned, default));
+        Assert.Equal("running", await f.Check());
+        Assert.Single(f.Starts);
+        Assert.Null(await f.Compare());
+
+        f.Terminal("Completed");
+        Assert.Equal("next_ready", await f.Check());
+        Assert.Single(f.Starts);
+        Assert.Equal("not_sent", await f.Start(false));
+        Assert.Single(f.Starts);
+        Assert.Equal("accepted", await f.Start());
+        Assert.Equal(new[] { "a.gguf", "b.gguf" }, f.Starts.Select(r => r.ManagedFileName));
+        f.Terminal("Completed");
+        Assert.Equal("batch_complete", await f.Check());
+        Assert.Null(await f.Compare(false));
+        Assert.Equal(0, f.CompareCount);
+        Assert.Contains("No winner", await f.Compare());
+        Assert.Equal(new[] { "a.gguf", "b.gguf" }, f.Compared!.Select(r => r.ManagedFileName));
+        Assert.Null(await f.Compare());
+        Assert.Equal(1, f.CompareCount);
+    }
+
+    [Fact]
+    public async Task OneSelectedFileDoesNotAccidentallyRunItsUnselectedNeighbour()
+    {
+        var f = new Fixture(1);
+        Assert.Equal("accepted", await f.Start());
+        f.Terminal("Completed");
+        Assert.Equal("batch_complete", await f.Check());
+        Assert.Equal("b.gguf", Assert.Single(f.Starts).ManagedFileName);
+        Assert.Contains("No winner", await f.Compare());
+        Assert.Equal("b.gguf", Assert.Single(f.Compared!).ManagedFileName);
+    }
+
+    [Theory]
+    [InlineData("Cancelled")]
+    [InlineData("Failed")]
+    [InlineData("Unavailable")]
+    public async Task AnIncompleteFirstRunNeverStartsSecondOrCompares(string terminal)
+    {
+        var f = new Fixture(0, 1);
+        var first = f.Batch.Next!;
+        Assert.Equal("accepted", await f.Start());
+        f.Terminal(terminal);
+        Assert.Equal("batch_incomplete", await f.Check());
+        Assert.Equal("not_sent", await f.Batch.StartNextAsync(first, true, f.Ports, () => f.Owned, default));
+        Assert.Null(await f.Compare());
+        Assert.Single(f.Starts);
+    }
+
+    [Theory]
+    [InlineData("replacement")]
+    [InlineData("replacement-core")]
+    [InlineData("retired")]
+    public async Task ExactPriorReceiptRecheckIsRequiredForTheSecondRun(string change)
+    {
+        var f = new Fixture(0, 1);
+        Assert.Equal("accepted", await f.Start());
+        f.Terminal("Completed");
+        Assert.Equal("next_ready", await f.Check());
+        if (change == "replacement") f.ReplacePrevious = true;
+        if (change == "replacement-core") f.Observed = Peer with { ProcessId = 17 };
+        if (change == "retired") f.Owned = false;
+        Assert.Equal(change == "replacement" ? "previous_unverified" : "not_sent", await f.Start());
+        Assert.Single(f.Starts);
+    }
+
+    [Theory]
+    [InlineData("unknown", "start_unconfirmed", 1)]
+    [InlineData("no-capability", "evaluation_only_not_supported", 0)]
+    [InlineData("battery", "candidate_evaluation_on_battery", 1)]
+    [InlineData("gaming", "AI paused by Gaming — Return to AI.", 1)]
+    public async Task NoSecondOrComparisonWhenInitialStartIsUnconfirmedOrRefused(string mode, string expected, int starts)
+    {
+        var f = new Fixture(0, 1);
+        if (mode == "unknown") f.CancelledStart = true;
+        if (mode == "no-capability") f.Protocol = null;
+        if (mode == "battery") f.Refusal = "candidate_evaluation_on_battery";
+        if (mode == "gaming") f.Refusal = "AI paused by Gaming — Return to AI.";
+        var first = f.Batch.Next!;
+        Assert.Equal(expected, await f.Start());
+        Assert.Equal(starts, f.Starts.Count);
+        Assert.Equal("status_unavailable", await f.Check());
+        Assert.Null(await f.Compare());
+        if (mode == "unknown")
+        {
+            Assert.True(f.Batch.UnknownStart);
+            Assert.Equal("not_sent", await f.Batch.StartNextAsync(first, true, f.Ports, () => f.Owned, default));
+            Assert.Single(f.Starts);
+        }
+    }
+
+    [Fact]
+    public async Task ReplacedCompletionPreventsReadOnlyComparisonOfCompletedBatch()
+    {
+        var f = new Fixture(0);
+        Assert.Equal("accepted", await f.Start());
+        f.Terminal("Completed");
+        Assert.Equal("batch_complete", await f.Check());
+        f.ReplacePrevious = true;
+        Assert.Null(await f.Compare());
+        Assert.Null(await f.Compare());
+        Assert.Equal(0, f.CompareCount);
+        Assert.Single(f.Starts);
+    }
+}

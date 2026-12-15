@@ -1,3 +1,5 @@
+- **Windows BIC-16:** Simple can run a first-pass frozen one/two-file Standard Trending cohort serially with an exact confirmation per job, then compare the same files read-only. Thirteen new inert workflow cases plus six source checks passed, alongside 232 prior cases and parse checks. No actual Core/WinUI or inference ran; a one-pass cohort cannot establish the required repeated native qualification or promote.
+
 - **Windows BIC-07:** MSI download preparation reauthenticates the reviewed envelope and all shown metadata against the existing trust anchor before local file or network preparation. Thirty-four in-memory verifier checks passed, two new, plus source-order proof. No actual update, install, signature or Windows run.
 
 - **Windows validation:** Unified runner surfaces admitted focused-suite skips as `PASS_WITH_SKIPS`, even when no full suite ran. Six inert production-status fixtures passed. Strict stages and native acceptance remain unchanged; no Windows test or process was launched.

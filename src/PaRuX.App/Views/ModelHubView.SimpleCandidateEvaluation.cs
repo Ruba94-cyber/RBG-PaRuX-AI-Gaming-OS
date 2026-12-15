@@ -48,6 +48,7 @@ public sealed partial class ModelHubView
         };
         panel.Children.Add(_simpleEvaluationCompare);
         panel.Children.Add(BuildSimpleManualAdoptionButton());
+        panel.Children.Add(BuildSimpleCohortControls());
         return panel;
     }
 
@@ -62,6 +63,7 @@ public sealed partial class ModelHubView
 
     private void RetireSimpleEvaluation()
     {
+        RetireSimpleCohort();
         PublishSimpleEvaluationComparison(null);
         var operation = _simpleEvaluationOperation;
         _simpleEvaluationOperation = null;
@@ -78,6 +80,11 @@ public sealed partial class ModelHubView
         if (_simpleEvaluationOperation is not null || _simpleTrendingOperation is not null
             || XamlRoot is not { } root || _simpleTrendingResult is not { } result || !OwnsSimpleEvaluation(source, root))
             return;
+        if (_simpleCohort is not null)
+        {
+            result.Text = T("Finish or leave the current comparison batch first.", "Completa o lascia prima il gruppo di confronto.");
+            return;
+        }
         if (_simpleEvaluationUnconfirmed)
         {
             result.Text = T("The previous start is unconfirmed. Check evaluation history in Advanced before starting another run.",
@@ -153,9 +160,7 @@ public sealed partial class ModelHubView
             result.Text = T("Waiting for Core to confirm the start…", "In attesa che Core confermi l’avvio…");
             var outcome = await assessment.StartAsync(true, Current, PaRuXServerController.TryReadReviewedCoreIdentity,
                 CheckEvaluationOnlyCapabilityAsync,
-                (core, key, request, ct) => MediaCheckpointsClient.SendReviewedAsync<SimpleCandidateEvaluation.StartReply>(core,
-                    "/api/v1/models/discovery/" + Uri.EscapeDataString(key) + "/evaluation-jobs",
-                    request, ct, readConflict: true, maximumResponseBytes: 4096, timeout: TimeSpan.FromSeconds(15)),
+                StartReviewedSimpleEvaluationAsync,
                 operation.Token);
             if (outcome?.Accepted is { } accepted)
             {
@@ -192,6 +197,12 @@ public sealed partial class ModelHubView
         }
     }
 
+    private static Task<SimpleCandidateEvaluation.StartReply> StartReviewedSimpleEvaluationAsync(
+        WorkflowQueueIdentity core, string key, StartCandidateEvaluationJobRequest request, CancellationToken ct) =>
+        MediaCheckpointsClient.SendReviewedAsync<SimpleCandidateEvaluation.StartReply>(core,
+            "/api/v1/models/discovery/" + Uri.EscapeDataString(key) + "/evaluation-jobs", request, ct,
+            readConflict: true, maximumResponseBytes: 4096, timeout: TimeSpan.FromSeconds(15));
+
     private static async Task<SimpleCandidateEvaluation.Capability?> CheckEvaluationOnlyCapabilityAsync(
         WorkflowQueueIdentity peer, CancellationToken ct)
     {
@@ -217,7 +228,7 @@ public sealed partial class ModelHubView
     private async Task CheckSimpleEvaluationAsync()
     {
         if (_simpleEvaluationOperation is not null || _simpleTrendingOperation is not null
-            || _simpleEvaluationCheck is not { } source || _simpleEvaluationReceipt is not { } receipt
+            || _simpleCohort is not null || _simpleEvaluationCheck is not { } source || _simpleEvaluationReceipt is not { } receipt
             || XamlRoot is not { } root || _simpleTrendingResult is not { } result || !OwnsSimpleEvaluation(source, root))
             return;
         string unavailable = T("The accepted evaluation’s status could not be verified on its original Core.",

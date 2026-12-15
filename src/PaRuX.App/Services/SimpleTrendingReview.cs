@@ -24,6 +24,14 @@ internal sealed class SimpleTrendingReview
         _rows = rows;
     }
 
+    internal SimpleTrendingReview? Select(IReadOnlyList<int> indices)
+    {
+        if (indices.Count is < 1 or > 2 || indices.Distinct().Count() != indices.Count
+            || indices.Any(index => index < 0 || index >= _rows.Length))
+            return null;
+        return new(ObservedUtc, Peer, indices.Select(index => _rows[index]).ToArray());
+    }
+
     internal static DateTime? CurrentObservation(ModelDiscoveryCatalog? catalog, DateTime nowUtc)
     {
         // Simple accepts only the explicit broad-observation stamp. An exact lookup
