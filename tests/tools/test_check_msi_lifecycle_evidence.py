@@ -159,7 +159,7 @@ class CheckMsiLifecycleEvidenceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.evaluate()
 
-    def run_cli(self, clean, upgrade, *, baseline=None, mixed=False, repair=None, repair_lane=None):
+    def run_cli(self, clean, upgrade, *, baseline=None, mixed=False, repair=None, repair_lane=None, product_version=None):
         arguments = [sys.executable, str(SCRIPT), "--clean-report", str(clean), "--upgrade-report", str(upgrade),
                      "--current-sha256", self.current["sha256"], "--current-size-bytes", str(self.current["sizeBytes"])]
         if baseline is not None:
@@ -171,6 +171,8 @@ class CheckMsiLifecycleEvidenceTests(unittest.TestCase):
             arguments.extend(["--repair-report", str(repair)])
         if repair_lane is not None:
             arguments.extend(["--repair-lane", repair_lane])
+        if product_version is not None:
+            arguments.extend(["--candidate-msi-product-version", product_version])
         return subprocess.run(arguments, capture_output=True, text=True, check=False)
 
     def test_historical_baseline_requires_its_exact_declared_image_and_previous_product_version(self):
@@ -197,6 +199,24 @@ class CheckMsiLifecycleEvidenceTests(unittest.TestCase):
                     self.assertEqual("v4.10.0", payload["requestedPreviousMsiBaseline"])
                     self.assertNotIn(str(upgrade), result.stdout)
             self.assertEqual(2, self.run_cli(clean, upgrade, baseline="v4.10.0", mixed=True).returncode)
+
+    def test_cli_binds_upgrade_candidate_product_version_to_release_intent(self):
+        with tempfile.TemporaryDirectory() as root:
+            clean = Path(root) / "clean.json"
+            upgrade = Path(root) / "upgrade.json"
+            clean.write_text(json.dumps(self.clean), encoding="utf-8")
+            upgrade.write_text(json.dumps(self.upgrade), encoding="utf-8")
+            for version, code in (("4.10.1", 0), ("4.10.2", 1), ("4.10.01", 2)):
+                with self.subTest(version=version):
+                    result = self.run_cli(clean, upgrade, product_version=version)
+                    self.assertEqual(code, result.returncode, result.stderr)
+                    if code == 2:
+                        self.assertIn("expected candidate ProductVersion must be canonical", result.stderr)
+                        continue
+                    report = json.loads(result.stdout)
+                    self.assertEqual(version, report["requestedCandidateMsiProductVersion"])
+                    if code:
+                        self.assertIn("upgrade: declared candidate ProductVersion differs from the requested version", report["failures"])
 
     def test_bom_report_accepted_by_cli(self):
         with tempfile.TemporaryDirectory() as root:

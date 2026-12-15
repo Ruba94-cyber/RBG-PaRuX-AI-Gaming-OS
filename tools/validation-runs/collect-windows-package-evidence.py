@@ -53,7 +53,7 @@ def checked_input(artifact):
     return None
 
 
-def validate_msi(report, current, previous, is_upgrade, not_before=None, baseline=None):
+def validate_msi(report, current, previous, is_upgrade, not_before=None, baseline=None, candidate_product_version=None):
     schema = report.get("evidenceVersion")
     if type(schema) is not int or schema != MSI["EVIDENCE_VERSION"]:
         return lane("FAIL", ["unsupported MSI evidence schema"])
@@ -68,6 +68,8 @@ def validate_msi(report, current, previous, is_upgrade, not_before=None, baselin
         return lane("FAIL", ["clean MSI lane must explicitly have no previous input"])
     if not MSI["valid_upgrade_pair"](report, is_upgrade, baseline):
         return lane("FAIL", ["MSI upgrade pair declaration is missing or inconsistent"])
+    if is_upgrade and not MSI["matches_candidate_product_version"](report, candidate_product_version):
+        return lane("FAIL", ["declared candidate ProductVersion differs from the requested version"])
     specific = MSI["UPGRADE_GATES"] if is_upgrade else MSI["CLEAN_GATES"]
     problems = [f"{key} must report {status}" for key, status in (MSI["COMMON_GATES"] | specific).items()
                 if report.get(key) != status]
@@ -182,9 +184,10 @@ def corporate_wrapper_matches(wrapper, report, summary_digest, candidate_zip, re
 
 def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previous=None, cutoff=None,
             corporate_wrapper_name=None, msi_cutoff=None, *, rehash_candidate_artifacts=False, msi_baseline=None,
-            repair_name=None, repair_lane=None):
+            repair_name=None, repair_lane=None, candidate_product_version=None):
     if (repair_name is None) != (repair_lane is None) or repair_lane not in (None, "clean", "upgrade"):
         raise ValueError("specify both the MSI repair observation and the clean or upgrade lifecycle lane")
+    MSI["require_product_version"](candidate_product_version)
     previous = MSI["resolve_previous_identity"](previous, msi_baseline)
     inventory, witness = INVENTORY["_inventory_with_observations"](plan)
     root = witness.canonical_plan.parent
@@ -245,7 +248,7 @@ def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previ
             return lane("FAIL", ["report is missing, unreadable, reused, or malformed"])
 
     def check_msi(report, is_upgrade, digest, size):
-        result = validate_msi(report, current, previous, is_upgrade, msi_cutoff, msi_baseline)
+        result = validate_msi(report, current, previous, is_upgrade, msi_cutoff, msi_baseline, candidate_product_version)
         if result["status"] == "PASS":
             # A PASS already proves the exact run-ID format.
             key = "msiUpgrade" if is_upgrade else "msiClean"
@@ -441,7 +444,8 @@ def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previ
             "physicalGamingAndAndroidAcceptance": "NOT EVALUATED",
             "releaseReadiness": "NOT EVALUATED",
         },
-    } | ({"requestedPreviousMsiBaseline": msi_baseline} if msi_baseline is not None else {})
+    } | ({"requestedCandidateMsiProductVersion": candidate_product_version}
+         if candidate_product_version is not None else {}) | ({"requestedPreviousMsiBaseline": msi_baseline} if msi_baseline is not None else {})
 
 
 def main():
@@ -458,6 +462,8 @@ def main():
     parser.add_argument("--msi-baseline", choices=MSI["NAMED_BASELINES"],
                         help="select the exact published image for a named historical migration")
     parser.add_argument("--corporate-not-before-utc", help="optional cutoff: YYYY-MM-DDTHH:MM:SSZ")
+    parser.add_argument("--candidate-msi-product-version",
+                        help="require the declared upgrade candidate ProductVersion to match the intended release")
     parser.add_argument("--msi-not-before-utc", help="optional cutoff for both MSI lanes: YYYY-MM-DDTHH:MM:SSZ")
     parser.add_argument("--rehash-candidate-artifacts", action="store_true",
                         help="reread exact Windows candidate bytes for supplied lanes (slower, not atomic)")
@@ -482,10 +488,15 @@ def main():
     except ValueError:
         parser.error("invalid MSI UTC cutoff; use YYYY-MM-DDTHH:MM:SSZ")
     try:
+        MSI["require_product_version"](args.candidate_msi_product_version)
+    except ValueError as error:
+        parser.error(str(error))
+    try:
         result = collect(args.candidate_plan, args.msi_clean, args.msi_upgrade, args.corporate, previous, cutoff,
                          args.corporate_lane_receipt, msi_cutoff,
                          rehash_candidate_artifacts=args.rehash_candidate_artifacts, msi_baseline=args.msi_baseline,
-                         repair_name=args.msi_repair_report, repair_lane=args.msi_repair_lane)
+                         repair_name=args.msi_repair_report, repair_lane=args.msi_repair_lane,
+                         candidate_product_version=args.candidate_msi_product_version)
     except (OSError, ValueError, RuntimeError):
         print(json.dumps({"schemaVersion": 1, "collectionStatus": "BLOCKED",
                           "reason": "candidate plan is missing, unreadable, or invalid"}))

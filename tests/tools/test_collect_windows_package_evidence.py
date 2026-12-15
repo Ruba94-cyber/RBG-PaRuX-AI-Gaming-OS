@@ -77,6 +77,8 @@ class WindowsPackageEvidenceTests(unittest.TestCase):
             arguments.extend(["--msi-repair-report", changes["repair"]])
         if "repair_lane" in changes:
             arguments.extend(["--msi-repair-lane", changes["repair_lane"]])
+        if "product_version" in changes:
+            arguments.extend(["--candidate-msi-product-version", changes["product_version"]])
         if changes.get("rehash_candidate_artifacts"):
             arguments.append("--rehash-candidate-artifacts")
         result = subprocess.run(arguments, capture_output=True, check=False, text=True, timeout=10)
@@ -93,6 +95,16 @@ class WindowsPackageEvidenceTests(unittest.TestCase):
         self.assertEqual("DECLARED; NO CUTOFF REQUESTED", report["lanes"]["msiClean"]["timestampEvidence"])
         self.assertEqual("NOT VERIFIED", report["outsideScope"]["cleanOfflineCorporateHost"])
         self.assertEqual("NOT EVALUATED", report["outsideScope"]["releaseReadiness"])
+
+    def test_candidate_product_version_mismatch_affects_upgrade_lane_only(self):
+        for version, code in (("4.10.1", 0), ("4.10.2", 1)):
+            with self.subTest(version=version):
+                actual, report = self.run_collector(product_version=version)
+                self.assertEqual(code, actual)
+                self.assertEqual(version, report["requestedCandidateMsiProductVersion"])
+                self.assertEqual("PASS", report["lanes"]["msiClean"]["status"])
+                self.assertEqual("PASS", report["lanes"]["corporateSyntheticPackage"]["status"])
+                self.assertEqual("FAIL" if code else "PASS", report["lanes"]["msiUpgrade"]["status"])
 
     def test_collector_does_not_credit_the_wrong_upgrade_family_or_noncanonical_version(self):
         for changes in (

@@ -119,6 +119,17 @@ def valid_upgrade_pair(report, is_upgrade, baseline=None):
             and (baseline is None or pair.get("previousProductVersion") == NAMED_BASELINES[baseline][0]))
 
 
+def require_product_version(value):
+    if value is not None and _product_version(value) is None:
+        raise ValueError("expected candidate ProductVersion must be canonical major.minor.patch (255.255.65535 maximum)")
+    return value
+
+
+def matches_candidate_product_version(report, expected):
+    pair = report.get("upgradePair")
+    return expected is None or (isinstance(pair, dict) and pair.get("currentProductVersion") == expected)
+
+
 def parse_utc_stamp(value):
     if not isinstance(value, str) or UTC_STAMP.fullmatch(value) is None:
         raise ValueError("use a UTC timestamp in YYYY-MM-DDTHH:MM:SSZ form")
@@ -144,7 +155,8 @@ def run_time_evidence(report, not_before=None, *, now=None):
     return match[2], "DECLARED; MEETS CUTOFF" if not_before is not None else "DECLARED; NO CUTOFF REQUESTED", None
 
 
-def evaluate(current, previous, clean, upgrade, not_before=None, *, baseline=None):
+def evaluate(current, previous, clean, upgrade, not_before=None, *, baseline=None, candidate_product_version=None):
+    require_product_version(candidate_product_version)
     previous = resolve_previous_identity(previous, baseline)
     if not valid_identity(current) or not valid_identity(previous):
         raise ValueError("Both expected MSI inputs need a positive integer size and a lower-case SHA-256.")
@@ -173,6 +185,8 @@ def evaluate(current, previous, clean, upgrade, not_before=None, *, baseline=Non
                 failures.append(f"{label}: {key} must report {expected}")
         if not valid_upgrade_pair(report, label == "upgrade", baseline):
             failures.append(f"{label}: MSI upgrade pair declaration is missing or inconsistent")
+        elif label == "upgrade" and not matches_candidate_product_version(report, candidate_product_version):
+            failures.append("upgrade: declared candidate ProductVersion differs from the requested version")
         if not matches_identity(report.get("currentInput"), current):
             failures.append(f"{label}: tested candidate MSI bytes do not match")
         if "previousInput" not in report:
@@ -188,7 +202,8 @@ def evaluate(current, previous, clean, upgrade, not_before=None, *, baseline=Non
         "scope": "MSI lifecycle evidence only",
         "status": "FAIL" if failures else "PASS",
         "failures": failures,
-    } | ({"requestedPreviousMsiBaseline": baseline} if baseline is not None else {})
+    } | ({"requestedCandidateMsiProductVersion": candidate_product_version}
+         if candidate_product_version is not None else {}) | ({"requestedPreviousMsiBaseline": baseline} if baseline is not None else {})
 
 
 def repair_observation_failures(report, current, expected_run, expected_summary):
@@ -212,7 +227,7 @@ def repair_observation_failures(report, current, expected_run, expected_summary)
 
 
 def evaluate_report_files(current, previous, clean_path, upgrade_path, not_before=None, *, baseline=None,
-                          repair_path=None, repair_lane=None):
+                          repair_path=None, repair_lane=None, candidate_product_version=None):
     """Read and recheck bounded lane evidence; this is not an atomic snapshot."""
     # Use the package collector's bounds and strict UTF-8/BOM JSON decoder.
     reader = runpy.run_path(str(Path(__file__).with_name("inventory-pre-signing-candidate.py")))
@@ -239,7 +254,7 @@ def evaluate_report_files(current, previous, clean_path, upgrade_path, not_befor
         identities[label] = {"sizeBytes": size, "sha256": digest}
 
     result = evaluate(current, previous, reports["clean"], reports["upgrade"],
-                      not_before=not_before, baseline=baseline)
+                      not_before=not_before, baseline=baseline, candidate_product_version=candidate_product_version)
     repair_drift = False
     for label, path, digest, stamp in observations:
         try:
@@ -281,6 +296,8 @@ def main():
                         help="select the exact published image for a named historical migration")
     parser.add_argument("--clean-report", type=Path, required=True)
     parser.add_argument("--upgrade-report", type=Path, required=True)
+    parser.add_argument("--candidate-msi-product-version",
+                        help="require the declared upgrade candidate ProductVersion to match the intended release")
     parser.add_argument("--msi-not-before-utc", help="optional cutoff: YYYY-MM-DDTHH:MM:SSZ")
     parser.add_argument("--repair-report", type=Path, help="optionally check the separate repair observation")
     parser.add_argument("--repair-lane", choices=("clean", "upgrade"),
@@ -298,6 +315,7 @@ def main():
         cutoff = parse_utc_stamp(args.msi_not_before_utc) if args.msi_not_before_utc is not None else None
         result = evaluate_report_files(current, previous, args.clean_report, args.upgrade_report, cutoff,
                                        baseline=args.msi_baseline, repair_path=args.repair_report,
+                                       candidate_product_version=args.candidate_msi_product_version,
                                        repair_lane=args.repair_lane)
     except (OSError, ValueError, RuntimeError) as error:
         parser.error(str(error))

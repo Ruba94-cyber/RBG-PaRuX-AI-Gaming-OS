@@ -92,6 +92,13 @@ Add the same flag to the standalone MSI checker when using it. These are
 declared times, not proof of clock accuracy or separate native hosts. No
 file name or filesystem modification time substitutes for a run receipt.
 
+To check that the upgrade report names the intended candidate version, add
+`--candidate-msi-product-version MAJOR.MINOR.PATCH` to either offline tool.
+Use the canonical Windows Installer ProductVersion from the release plan,
+without a leading `v`. This option checks the report's declared upgrade
+candidate version in addition to the byte identity. It does not inspect an
+MSI database, change the clean or Corporate evidence, or start an installer.
+
 ### Optional missing-CLI repair observation
 
 On an already authorized disposable Windows run, the optional

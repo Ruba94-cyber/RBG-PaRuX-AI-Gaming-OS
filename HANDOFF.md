@@ -1,3 +1,8 @@
+## 2026-12-15 - Bind optional MSI upgrade review to the intended product version
+
+- This commit adds an optional exact expected MSI ProductVersion for the passive lifecycle checker and collector. Invalid or different declared versions do not earn upgrade credit. Both retain independent clean and Corporate verification; the existing digest/family gates remain.
+- Linux: 101/101 linked synthetic checker and collector tests, versus 99/101 on the prior code. Actual MSI file authenticity, native install/upgrade and signing remain NOT RUN.
+
 ## 2026-12-15 - Append a draft workflow follow-up with one exact predecessor
 
 - This commit adds a blank follow-up at the end of the current draft with one direct input from the selected exact card. It focuses the missing goal, preserves earlier step positions and dependencies, and copies neither role, goal nor ancestor inputs. Saving and running require the existing actions.
