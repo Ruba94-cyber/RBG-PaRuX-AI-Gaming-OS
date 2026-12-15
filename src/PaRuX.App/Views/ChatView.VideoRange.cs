@@ -717,17 +717,46 @@ public sealed partial class ChatView
                     Interlocked.Exchange(ref updatePending, 0);
                     if (closed || release) return;
                     if (GamingManager.Current.IsActive || !StillInChat()) { Release(); return; }
-                    if (playing is { } range && range.HasEnded(player.PlaybackSession.Position))
-                    {
-                        playing = null;
-                        player.Pause();
-                        player.PlaybackSession.Position = range.End;
-                    }
+                    ObserveBoundedPlayback();
                     // With no typed frame time, Save follows the current playhead.
                     // Refresh only in this already coalesced, visit-owned callback.
                     RefreshFrameButtonAtOwnedPlayhead();
                 })) Interlocked.Exchange(ref updatePending, 0);
             };
+            void ObserveBoundedPlayback()
+            {
+                if (playing is not { } range) return;
+                TimeSpan reviewedDuration = duration;
+                bool OwnsRange() => OriginallySelected() && CanSeekReviewedTimeline()
+                    && duration == reviewedDuration && ReadRange() == range;
+                bool attemptedPause = false;
+                try
+                {
+                    var playback = player.PlaybackSession;
+                    bool sameDuration = playback.NaturalDuration == reviewedDuration;
+                    if (sameDuration && !range.HasEnded(playback.Position)) return;
+                    bool ownsRange = sameDuration && OwnsRange();
+                    playing = null;
+                    attemptedPause = true;
+                    player.Pause();
+                    // Pause can retire the visit or change the decoder timeline.
+                    if (ownsRange && OwnsRange() && playing is null)
+                        playback.Position = range.End;
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
+                {
+                    playing = null;
+                    if (!attemptedPause && !closed && !release)
+                    {
+                        try { player.Pause(); }
+                        catch (Exception pauseError) when (pauseError is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
+                    }
+                    if (OriginallySelected() && OwnsSeekControls())
+                        status.Text = T("The video could not stop at the selection end. Your marks were kept.",
+                            "Impossibile fermare il video alla fine della selezione. I marcatori sono rimasti invariati.");
+                }
+            }
+
             void RetirePreview()
             {
                 void ReleaseOwnedPreview()

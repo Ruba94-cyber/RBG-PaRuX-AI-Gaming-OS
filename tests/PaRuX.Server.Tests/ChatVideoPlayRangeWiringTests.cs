@@ -50,4 +50,31 @@ public sealed class ChatVideoPlayRangeWiringTests
         Assert.DoesNotContain("IsSecondaryButtonEnabled", seek);
     }
 
+    [Fact]
+    public void Ending_a_bounded_range_pauses_and_rechecks_before_seeking_without_changing_review()
+    {
+        const string relative = "src/PaRuX.App/Views/ChatView.VideoRange.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        const string hook = "ObserveBoundedPlayback();";
+        Assert.Contains(hook, view);
+        string handler = view.Split("void ObserveBoundedPlayback()", StringSplitOptions.None)[1]
+            .Split("void RetirePreview()", StringSplitOptions.None)[0];
+        Assert.Contains("OriginallySelected() && CanSeekReviewedTimeline()", handler);
+        Assert.Contains("duration == reviewedDuration && ReadRange() == range", handler);
+        Assert.Contains("bool sameDuration = playback.NaturalDuration == reviewedDuration;", handler);
+        Assert.Contains("sameDuration && !range.HasEnded(playback.Position)", handler);
+        Assert.Contains("bool ownsRange = sameDuration && OwnsRange();", handler);
+        int pause = handler.IndexOf("player.Pause();", StringComparison.Ordinal);
+        int recheck = handler.IndexOf("ownsRange && OwnsRange() && playing is null", StringComparison.Ordinal);
+        int seek = handler.IndexOf("playback.Position = range.End;", StringComparison.Ordinal);
+        Assert.True(pause >= 0 && recheck > pause && seek > recheck);
+        Assert.Contains("catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)", handler);
+        Assert.DoesNotContain("SetRangeMarks", handler);
+        Assert.DoesNotContain("IsPrimaryButtonEnabled", handler);
+        Assert.DoesNotContain("IsSecondaryButtonEnabled", handler);
+    }
+
 }

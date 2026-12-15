@@ -1,3 +1,8 @@
+## 2026-12-15 - Recheck exact MP4 selection when playback reaches its end
+
+- The coalesced selection-playback callback stops the tracked range and only snaps to its reviewed end after checking the exact active preview, decoder duration and range before and after Pause. A retired or changed review cannot seek to its prior end. Expected native player errors leave marks, files and save controls unchanged.
+- Linux: 180/180 directly compiled and source-wiring checks versus 179/180 on the parent, plus 9/9 exact extracted callback cases with an inert player versus 2/9. Native WinUI, the decoder and real export remain NOT RUN.
+
 ## 2026-12-15 - Confirm Corporate roles with a per-device Apply action
 
 - Choosing a Corporate role in an active paired-device row only makes a local draft. Apply selected role performs the existing conditional owner edit. Returning to the original role disables Apply, and a retired row cannot dispatch. Configured Standard behavior, the explicit Keep blocked action, and Core authority and readback remain unchanged.
