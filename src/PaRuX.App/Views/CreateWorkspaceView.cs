@@ -105,6 +105,8 @@ namespace PaRuX.Views
         private readonly TextBlock _sttSourceLabel = new TextBlock { Text = T("No audio file selected", "Nessun file audio selezionato"), TextWrapping = TextWrapping.Wrap, Opacity = 0.7 };
         private readonly TextBox _transcription = new TextBox { IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 90, PlaceholderText = T("Transcription appears here", "La trascrizione appare qui") };
         private string? _sttSourcePath;
+        private LocalTranscriptionUpload.ReviewedOutput? _sttReviewedOutput;
+        private long _createModeVisit;
         private long _sttVisit;
         private long _sttPickerRequest;
         private long _sttSelection;
@@ -1333,7 +1335,13 @@ namespace PaRuX.Views
                 || _sttPickerRequest != request || _operations.IsBusy)
                 return;
 
+            SetTranscriptionSource(selected, reviewedOutput: null);
+        }
+
+        private void SetTranscriptionSource(string selected, LocalTranscriptionUpload.ReviewedOutput? reviewedOutput)
+        {
             _sttSourcePath = selected;
+            _sttReviewedOutput = reviewedOutput;
             ++_sttSelection;
             _sttSourceLabel.Text = Path.GetFileName(selected);
             _transcription.Text = string.Empty;
@@ -1345,6 +1353,7 @@ namespace PaRuX.Views
             if (!IsCurrentTranscriptionVisit(visit)) return;
             long selection = _sttSelection;
             string source = _sttSourcePath ?? string.Empty;
+            var reviewedOutput = _sttReviewedOutput;
             if (source.Length == 0) { _status.Text = T("Choose an audio file first.", "Scegli prima un file audio."); return; }
             CreateOperationTicket? ticket = BeginOperation(T("Transcribing locally…", "Trascrizione in locale…"));
             if (ticket == null) return;
@@ -1353,9 +1362,19 @@ namespace PaRuX.Views
             string? outcome = null;
             try
             {
+                if (reviewedOutput is not null && !TryAdmitLocalAudioResult(source, out _))
+                {
+                    outcome = TranscriptionOutputChanged();
+                    return;
+                }
                 byte[] bytes = await LocalTranscriptionUpload.ReadAsync(source, ticket.Token);
                 ticket.Token.ThrowIfCancellationRequested();
                 if (!OwnsResult()) return;
+                if (reviewedOutput is not null && !reviewedOutput.Matches(bytes))
+                {
+                    outcome = TranscriptionOutputChanged();
+                    return;
+                }
 
                 var audio = Convert.ToBase64String(bytes);
                 ticket.Token.ThrowIfCancellationRequested();

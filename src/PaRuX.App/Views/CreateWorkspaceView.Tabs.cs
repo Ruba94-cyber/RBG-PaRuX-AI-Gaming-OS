@@ -118,6 +118,7 @@ namespace PaRuX.Views
             if (_selectedMode == "Speech" && selected != "Speech") ++_sttVisit;
             foreach (KeyValuePair<string, UIElement> pair in _modePanels)
                 pair.Value.Visibility = pair.Key == selected ? Visibility.Visible : Visibility.Collapsed;
+            if (_selectedMode != selected) ++_createModeVisit;
             _selectedMode = selected;
             if (selected is not null && _modeInputTargets.TryGetValue(selected, out var input))
             {

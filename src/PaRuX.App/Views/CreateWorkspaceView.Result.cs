@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Threading;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -51,6 +52,12 @@ namespace PaRuX.Views
             Content = T("Use as video start image", "Usa come immagine iniziale del video"),
             Visibility = Visibility.Collapsed
         };
+        private readonly Button _useResultAsTranscriptionSource = new()
+        {
+            Content = T("Use as transcription source", "Usa come origine della trascrizione"),
+            Visibility = Visibility.Collapsed
+        };
+        private long _resultVersion;
         private readonly System.Collections.Generic.List<Button> _imageOnlyResultButtons = new();
         private string? _resultPath;
 
@@ -103,6 +110,9 @@ namespace PaRuX.Views
             AutomationProperties.SetName(_resultAudioPreviewButton, T("Preview generated audio locally", "Ascolta l’anteprima locale dell’audio generato"));
             _resultAudioPreviewButton.Click += (_, _) => OpenInlineAudioPreview();
             panel.Children.Add(_resultAudioPreviewButton);
+            AutomationProperties.SetAutomationId(_useResultAsTranscriptionSource, "Create_Result_TranscriptionSource_Button");
+            _useResultAsTranscriptionSource.Click += UseResultAsTranscriptionSource_Click;
+            panel.Children.Add(_useResultAsTranscriptionSource);
             AutomationProperties.SetAutomationId(_resultVideo, "Create_Result_VideoPreview");
             AutomationProperties.SetName(_resultVideo, T("Generated local video preview", "Anteprima locale del video generato"));
             panel.Children.Add(_resultVideo);
@@ -138,6 +148,58 @@ namespace PaRuX.Views
             panel.Children.Add(_resultActions);
             return panel;
         }
+
+        private async void UseResultAsTranscriptionSource_Click(object sender, RoutedEventArgs _)
+        {
+            if (!ReferenceEquals(sender, _useResultAsTranscriptionSource)) return;
+            await StageResultForTranscriptionAsync();
+        }
+
+        private async System.Threading.Tasks.Task StageResultForTranscriptionAsync()
+        {
+            bool Available() => _createLoaded && Visibility == Visibility.Visible && !_operations.IsBusy
+                && !GamingManager.Current.IsActive && !LocalAiController.Current.IsGameActive()
+                && _useResultAsTranscriptionSource.Visibility == Visibility.Visible;
+            if (!Available() || _resultPath is not { } source
+                || ChatAudioAttachmentPolicy.MediaTypeFor(Path.GetExtension(source)) is null) return;
+
+            long request = ++_sttPickerRequest;
+            long resultVersion = _resultVersion, visit = _sttVisit, modeVisit = _createModeVisit;
+            bool Current(long expectedModeVisit) => Available()
+                && _resultVersion == resultVersion && _sttVisit == visit && _sttPickerRequest == request
+                && _createModeVisit == expectedModeVisit && string.Equals(_resultPath, source, StringComparison.Ordinal);
+
+            LocalTranscriptionUpload.ReviewedOutput review;
+            try
+            {
+                if (!TryAdmitLocalAudioResult(source, out _))
+                {
+                    if (Current(modeVisit)) _status.Text = TranscriptionOutputChanged();
+                    return;
+                }
+                byte[] bytes = await LocalTranscriptionUpload.ReadAsync(source, CancellationToken.None);
+                if (!Current(modeVisit)) return;
+                review = new(bytes);
+            }
+            catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException
+                or ArgumentException or NotSupportedException or System.Security.SecurityException)
+            {
+                if (Current(modeVisit)) _status.Text = TranscriptionOutputChanged();
+                return;
+            }
+
+            long expectedModeVisit = _selectedMode == "Speech" ? modeVisit : unchecked(modeVisit + 1);
+            SelectMode("Speech");
+            if (_selectedMode != "Speech" || !Current(expectedModeVisit)) return;
+            // Selection only. The owner must still explicitly choose Transcribe.
+            SetTranscriptionSource(source, review);
+            _status.Text = T("Audio is ready. Select Transcribe to start locally.",
+                "L’audio è pronto. Seleziona Trascrivi per avviare la trascrizione in locale.");
+        }
+
+        private static string TranscriptionOutputChanged() => T(
+            "This audio output is unavailable or has changed. Select the output again before transcribing.",
+            "Questo risultato audio non è disponibile o è cambiato. Selezionalo di nuovo prima di trascriverlo.");
 
         private async void UseResultAsVideoStart_Click(object sender, RoutedEventArgs _)
         {
@@ -211,11 +273,14 @@ namespace PaRuX.Views
             RetireCutoutPreviewBackdrop();
             ReleaseInlineAudioPreview();
             ReleaseInlineVideoPreview();
+            ++_resultVersion;
             _resultPath = path;
             _resultActions.Visibility = Visibility.Visible;
             _resultVideoPreviewButton.Visibility = IsVideoFile(path)
                 ? Visibility.Visible : Visibility.Collapsed;
             _resultAudioPreviewButton.Visibility = IsAudioFile(path) ? Visibility.Visible : Visibility.Collapsed;
+            _useResultAsTranscriptionSource.Visibility = ChatAudioAttachmentPolicy.MediaTypeFor(Path.GetExtension(path)) is not null
+                ? Visibility.Visible : Visibility.Collapsed;
             foreach (Button b in _imageOnlyResultButtons) b.Visibility = IsImageFile(path) ? Visibility.Visible : Visibility.Collapsed;
             _useResultAsVideoStart.Visibility = VideoStartImageUpload.IsSupportedGeneratedFileName(path)
                 ? Visibility.Visible : Visibility.Collapsed;

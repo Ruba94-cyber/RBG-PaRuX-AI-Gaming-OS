@@ -1,3 +1,8 @@
+## 2026-12-15 - Use one exact Create audio result as the local transcription input
+
+- This commit can stage an eligible finished local audio result directly for Speech to Text. It does not start transcription; explicit Run validates the selected bounded digest again. A stale result, mode or visit leaves the prior selection intact.
+- Linux: 13/13 linked fixture checks versus 10/13 on the prior code, plus 7/7 exact extracted inert handlers. Native WinUI, file behavior and actual speech runtime remain NOT RUN.
+
 ## 2026-12-15 - Keep verified speed visible through exact local Discover filtering
 
 - This commit retains completed visible speed during a local search/filter/reveal only for the same exact file and existing attested Core and publisher evidence. Hidden, pending or replaced evidence cannot return with a card. No additional benchmark or transfer starts.
