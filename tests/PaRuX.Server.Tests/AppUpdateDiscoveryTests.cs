@@ -210,6 +210,27 @@ public sealed class AppUpdateDiscoveryTests
         Assert.Equal("invalid-installed-version", release.DiscoveryState);
     }
 
+    [Theory]
+    [InlineData("https://github.com/Ruba94-cyber/RBG-PaRuX-AI-Gaming-OS/releases/tag/v4.10.0", true)]
+    [InlineData("https://github.com/Ruba94-cyber/PaRuX-AI-Gaming-OS/releases/tag/v4.10.0", true)]
+    [InlineData("http://github.com/Ruba94-cyber/RBG-PaRuX-AI-Gaming-OS/releases/tag/v4.10.0", false)]
+    [InlineData("https://github.com/Ruba94-cyber/RBG-PaRuX-AI-Gaming-OS/releases/tag/v4.10.0?next=1", false)]
+    [InlineData("https://github.com/Ruba94-cyber/RBG-PaRuX-AI-Gaming-OS/releases/tag/v4.10.1", false)]
+    [InlineData("https://github.com:443/Ruba94-cyber/RBG-PaRuX-AI-Gaming-OS/releases/tag/v4.10.0", false)]
+    [InlineData("https://updates.invalid/Ruba94-cyber/RBG-PaRuX-AI-Gaming-OS/releases/tag/v4.10.0", false)]
+    [InlineData(null, false)]
+    public async Task Informational_link_needs_the_exact_official_observed_tag(string? link, bool accepted)
+    {
+        AppReleaseStatus release = await Check((_, _) => Respond(HttpStatusCode.OK, System.Text.Json.JsonSerializer.Serialize(new
+        {
+            tag_name = "v4.10.0", html_url = link, draft = false, prerelease = false
+        })));
+        Assert.True(release.CheckSucceeded);
+        Assert.True(release.UpdateAvailable);
+        Assert.False(release.SecureInstallerReady);
+        Assert.Equal(accepted ? link : null, release.ReleaseUrl);
+    }
+
     [Fact]
     public async Task Verified_current_release_is_the_only_success_without_update()
     {

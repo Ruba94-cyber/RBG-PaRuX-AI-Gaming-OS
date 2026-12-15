@@ -1,3 +1,8 @@
+## 2026-12-15 - Keep verified release availability when the installer envelope fails
+
+- This commit retains verified stable release metadata when signed-envelope retrieval fails or is late. The envelope read receives a separate 20-second cancellation budget and late responses cannot create installer readiness. A review link is shown only when it exactly matches the official release tag. No installer is offered without complete verification.
+- Linux: 77/77 update discovery, envelope and asset checks against fixture HTTP endpoints and inert transport; 64/69 comparable parent checks, with five link-restriction regressions failing. Live GitHub/CDN, signature, MSI and native Update Manager remain NOT RUN.
+
 ## 2026-12-15 - Keep media discovery evidence tied to a valid observation
 
 - This commit keeps the prior catalogue and schedule when feed timing is invalid or cancellation is observed before saving. Live searches do not publish new evidence across an invalid clock; complete in-memory search reuse is now limited to the same Internet permission period. No change to publisher hosts, ranking, download or consent.

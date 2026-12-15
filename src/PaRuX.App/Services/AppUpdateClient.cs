@@ -37,6 +37,9 @@ namespace PaRuX.Services
         private const string LegacyAssetApi = "https://api.github.com/repos/" + LegacyRepository + "/releases/assets/";
         private const string CurrentBrowserDownloads = "https://github.com/" + CurrentRepository + "/releases/download/v";
         private const string LegacyBrowserDownloads = "https://github.com/" + LegacyRepository + "/releases/download/v";
+        private const string CurrentReleasePages = "https://github.com/" + CurrentRepository + "/releases/tag/";
+        private const string LegacyReleasePages = "https://github.com/" + LegacyRepository + "/releases/tag/";
+        private static readonly TimeSpan EnvelopeReadTimeout = TimeSpan.FromSeconds(20);
 
         public static AppUpdateClient Current { get; } = new AppUpdateClient();
         private static readonly HttpClient ApiHttp = CreateApiClient();
@@ -109,7 +112,7 @@ namespace PaRuX.Services
                     CurrentVersion = current,
                     LatestVersion = latest,
                     ReleaseName = string.IsNullOrWhiteSpace(release.Name) ? release.TagName : release.Name,
-                    ReleaseUrl = release.HtmlUrl,
+                    ReleaseUrl = OfficialReleasePage(release.HtmlUrl, release.TagName),
                     PublishedUtc = release.PublishedAt,
                     CheckSucceeded = true,
                     DiscoveryState = "verified-release",
@@ -159,33 +162,9 @@ namespace PaRuX.Services
                     return status;
                 }
 
-                string envelopeJson = await DownloadSmallTextAsync(
-                    CurrentBrowserDownloads + latest + "/" + envelope.Name, envelope.ApiUrl,
-                    SignedAppUpdateVerifier.MaximumEnvelopeBytes, githubToken, ct).ConfigureAwait(false);
-                SignedAppUpdateVerification verification = SignedAppUpdateVerifier.Verify(
-                    envelopeJson, ReleaseTrustAnchor.PublicKeyPem);
-                if (!verification.Valid || verification.Manifest == null)
-                {
-                    status.SecureInstallerMessage = "Signed MSI manifest rejected: " + verification.Message;
-                    return status;
-                }
-
-                SignedAppUpdateManifest manifest = verification.Manifest;
-                if (!MatchesSignedInstallerAsset(latest, manifest, msi))
-                {
-                    status.SecureInstallerMessage =
-                        "Signed MSI manifest does not match the GitHub Release asset metadata.";
-                    return status;
-                }
-
-                status.SecureInstallerReady = true;
-                status.SecureInstallerMessage =
-                    "Signed MSI manifest, exact source commit and package metadata verified. Download/install remains an explicit action and is re-verified after elevation.";
-                status.SourceCommit = manifest.SourceCommit;
-                status.SignedManifest = manifest;
-                status.SignedEnvelopeJson = envelopeJson;
-                status.InstallerAssetName = msi.Name;
-                status.InstallerAssetApiUrl = msi.ApiUrl;
+                await ObserveSignedEnvelopeAsync(status, latest, msi, ReleaseTrustAnchor.PublicKeyPem,
+                    envelopeCt => DownloadSmallTextAsync(CurrentBrowserDownloads + latest + "/" + envelope.Name, envelope.ApiUrl,
+                        SignedAppUpdateVerifier.MaximumEnvelopeBytes, githubToken, envelopeCt), ct).ConfigureAwait(false);
                 return status;
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
@@ -226,6 +205,71 @@ namespace PaRuX.Services
                 };
             }
         }
+
+        // A verified publication and a verified installer are independent observations.
+        // An unavailable or slow envelope must neither erase the published release nor
+        // leave a partial installer, source commit, or handoff receipt eligible.
+        internal static async Task ObserveSignedEnvelopeAsync(AppReleaseStatus status, string latest,
+            ReleaseAsset msi, string trustedKey, Func<CancellationToken, Task<string>> readEnvelope,
+            CancellationToken ct, TimeSpan? readTimeout = null)
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(readTimeout ?? EnvelopeReadTimeout);
+            string envelopeJson;
+            try
+            {
+                ct.ThrowIfCancellationRequested();
+                envelopeJson = await readEnvelope(timeout.Token).ConfigureAwait(false);
+                // Reject a late completion even if a transport did not honor cancellation.
+                timeout.Token.ThrowIfCancellationRequested();
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (OperationCanceledException)
+            {
+                status.SecureInstallerMessage = UiText.Pick(
+                    "The published release was found, but the signed installer envelope did not arrive in time. No installer is offered. Check again to retry.",
+                    "Il rilascio pubblicato è stato trovato, ma la busta firmata dell’installer non è arrivata in tempo. Nessun installer è disponibile. Controlla di nuovo per riprovare.");
+                return;
+            }
+            catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException)
+            {
+                ct.ThrowIfCancellationRequested();
+                status.SecureInstallerMessage = UiText.Pick(
+                    "The published release was found, but the signed installer envelope could not be read. No installer is offered. Check again to retry.",
+                    "Il rilascio pubblicato è stato trovato, ma non è stato possibile leggere la busta firmata dell’installer. Nessun installer è disponibile. Controlla di nuovo per riprovare.");
+                return;
+            }
+
+            SignedAppUpdateVerification verification = SignedAppUpdateVerifier.Verify(envelopeJson, trustedKey);
+            ct.ThrowIfCancellationRequested();
+            if (!verification.Valid || verification.Manifest == null)
+            {
+                status.SecureInstallerMessage = "Signed MSI manifest rejected: " + verification.Message;
+                return;
+            }
+
+            SignedAppUpdateManifest manifest = verification.Manifest;
+            if (!MatchesSignedInstallerAsset(latest, manifest, msi))
+            {
+                status.SecureInstallerMessage =
+                    "Signed MSI manifest does not match the GitHub Release asset metadata.";
+                return;
+            }
+
+            status.SecureInstallerMessage =
+                "Signed MSI manifest, exact source commit and package metadata verified. Download/install remains an explicit action and is re-verified after elevation.";
+            status.SourceCommit = manifest.SourceCommit;
+            status.SignedManifest = manifest;
+            status.SignedEnvelopeJson = envelopeJson;
+            status.InstallerAssetName = msi.Name;
+            status.InstallerAssetApiUrl = msi.ApiUrl;
+            status.SecureInstallerReady = true;
+        }
+
+        private static string? OfficialReleasePage(string? suppliedUrl, string exactTag) =>
+            string.Equals(suppliedUrl, CurrentReleasePages + exactTag, StringComparison.Ordinal)
+                || string.Equals(suppliedUrl, LegacyReleasePages + exactTag, StringComparison.Ordinal)
+                ? suppliedUrl : null;
 
         public async Task<string> DownloadVerifiedMsiAsync(
             AppReleaseStatus release,
