@@ -9,7 +9,21 @@ function Assert-PaRuXCandidateSource {
     if ($LASTEXITCODE -ne 0 -or $head.Count -ne 1 -or $head[0] -cne $ExpectedCommit) {
         throw "Unsigned candidate source does not match the requested exact Git HEAD."
     }
-    $dirty = @(& git -C $RepoRoot status --porcelain=v1 --untracked-files=all --ignore-submodules=none 2>$null)
+    # Index masks can hide different source bytes from an otherwise clean
+    # porcelain status. A sparse/assumed checkout is not an exact-source
+    # candidate, even if the masked files happen to contain expected bytes.
+    $tracked = @(& git -C $RepoRoot -c core.fsmonitor=false ls-files -v --cached -- 2>$null)
+    if ($LASTEXITCODE -ne 0) {
+        throw "Unsigned candidate mode could not review tracked index flags."
+    }
+    foreach ($entry in $tracked) {
+        # git ls-files -v emits S for skip-worktree and lower-case tags for
+        # assume-unchanged. Do not expose source paths in failure output.
+        if ($entry -cmatch '\A(?:S|[a-z]) ') {
+            throw "Unsigned candidate mode refuses assumed-unchanged or skipped tracked files."
+        }
+    }
+    $dirty = @(& git -C $RepoRoot -c core.fsmonitor=false status --porcelain=v1 --untracked-files=all --ignore-submodules=none 2>$null)
     if ($LASTEXITCODE -ne 0 -or $dirty.Count -ne 0) {
         throw "Unsigned candidate mode requires a clean tracked and untracked source tree."
     }

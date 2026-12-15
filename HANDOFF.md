@@ -1,3 +1,8 @@
+## 2026-12-15 - Reject masked Git paths in unsigned Windows candidate preflight
+
+- This commit refuses assume-unchanged and skip-worktree tracked paths before the shared exact-source preflight and does not rely on an optional filesystem monitor. No path is printed and no build, install or signing is performed.
+- Linux: four real temporary Git mask checks pass, plus existing clean/dirty trees, script AST validation and inert receipt/no-overwrite regressions. Native candidate generation, installer and signing remain NOT RUN.
+
 ## 2026-12-15 - Open only exact unique VS Code review finding locations
 
 - This commit refuses ambiguous sibling workspace matches and out-of-range review coordinates instead of pointing at unrelated lines. Other valid findings still import, with an aggregate warning that exposes no paths. Apply and disposition behavior remain unchanged.

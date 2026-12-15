@@ -63,6 +63,34 @@ try {
     Remove-Item -LiteralPath $untracked
     Assert-PaRuXCandidateSource -RepoRoot $gitRepo -ExpectedCommit $commit
 
+    $unexpectedPasses = @()
+    foreach ($mask in @('assume-unchanged', 'skip-worktree')) {
+        & git -C $gitRepo update-index "--$mask" -- source.txt
+        if ($LASTEXITCODE -ne 0) { throw 'Fixture could not mask its tracked file.' }
+        try {
+            foreach ($changed in @($false, $true)) {
+                if ($changed) { [IO.File]::AppendAllText($tracked, 'hidden change') }
+                if (@(& git -C $gitRepo status --porcelain=v1).Count -ne 0 -or $LASTEXITCODE -ne 0) {
+                    throw 'Fixture no longer demonstrates a clean-looking masked path.'
+                }
+                try { Assert-PaRuXCandidateSource -RepoRoot $gitRepo -ExpectedCommit $commit }
+                catch {
+                    if ($_.Exception.Message -notlike '*refuses assumed-unchanged or skipped tracked files*') { throw }
+                    continue
+                }
+                $unexpectedPasses += "$mask/$changed"
+            }
+        } finally {
+            & git -C $gitRepo update-index "--no-$mask" -- source.txt
+            if ($LASTEXITCODE -ne 0) { throw 'Fixture could not clear its tracked mask.' }
+            [IO.File]::WriteAllText($tracked, 'fixture commit')
+        }
+        Assert-PaRuXCandidateSource -RepoRoot $gitRepo -ExpectedCommit $commit
+    }
+    if ($unexpectedPasses.Count -ne 0) {
+        throw ('Masked source fixtures incorrectly passed: ' + ($unexpectedPasses -join ', '))
+    }
+
     foreach ($kind in ('windows-msi', 'corporate-portable')) {
         $extension = if ($kind -eq 'windows-msi') { '.msi' } else { '.zip' }
         $file = Join-Path $fixture ('inert-test' + $extension)
@@ -91,7 +119,7 @@ try {
         Write-PaRuXPreSigningReceipt -Kind 'windows-msi' -ArtifactPath $file -SourceCommit $commit -ExpectedHash $hash
     } '*expected distribution*'
     if (@(Get-ChildItem -LiteralPath $fixture -File -Filter '*.tmp').Count -ne 0) { throw 'Temporary receipt residue.' }
-    Write-Host 'PASS: five PowerShell ASTs, exact validation wiring, clean and dirty Git fixtures, receipt metadata and no-overwrite behavior.'
+    Write-Host 'PASS: five PowerShell ASTs, exact validation wiring, clean, dirty and four masked Git fixtures, receipt metadata and no-overwrite behavior.'
 } finally {
     if (Test-Path -LiteralPath $fixture) { Remove-Item -LiteralPath $fixture -Recurse -Force }
 }
