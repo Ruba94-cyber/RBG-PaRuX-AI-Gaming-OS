@@ -137,11 +137,16 @@ public sealed partial class ChatView
             AutomationProperties.SetHelpText(backToOutline, T("Shows the previous outline for this exact file without a new search.",
                 "Mostra le dichiarazioni precedenti di questo stesso file senza una nuova ricerca."));
             panel.Children.Add(backToOutline);
+            bool outlineByLine = false;
+            var orderOutline = new Button { Visibility = Visibility.Collapsed };
+            AutomationProperties.SetAutomationId(orderOutline, "Chat_SavedRepoSymbol_OutlineOrder");
+            panel.Children.Add(orderOutline);
             panel.Children.Add(results);
 
             void RetireMatches()
             {
                 visibleResult = null;
+                orderOutline.Visibility = Visibility.Collapsed;
                 copyFeedback.Text = "";
                 matchedPaths = [];
                 exactFiles.ItemsSource = null;
@@ -357,7 +362,18 @@ public sealed partial class ChatView
                 }
             }
 
-            void PublishResult(SavedRepoSymbolSearchResult response, string? exactPath, string? selectedFile = null, bool filterFile = false)
+            orderOutline.Click += (_, _) =>
+            {
+                if (!IsCurrent() || currentRead is not null || orderOutline.Visibility != Visibility.Visible
+                    || visibleResult is not { } current
+                    || SavedRepoSymbolSearchPolicy.OutlineInIndexedLineOrder(visibleResult, current, key, activeFile)
+                        is not { } ordered)
+                    return;
+                PublishResult(current with { }, activeFile, orderedOutline: outlineByLine ? null : ordered);
+            };
+
+            void PublishResult(SavedRepoSymbolSearchResult response, string? exactPath, string? selectedFile = null, bool filterFile = false,
+                IReadOnlyList<SavedRepoSymbol>? orderedOutline = null)
             {
                 results.Children.Clear();
                 if (exactPath is not null)
@@ -399,7 +415,20 @@ public sealed partial class ChatView
                     }
                 }
                 visibleResult = response;
-                foreach (var symbol in response.Symbols)
+                outlineByLine = orderedOutline is not null;
+                orderOutline.Visibility = exactPath is not null && !filterFile && response.Status == "indexed"
+                    && response.Symbols.Count > 1 && response.Symbols.Any(symbol => symbol.IndexedLine is not null)
+                    ? Visibility.Visible : Visibility.Collapsed;
+                orderOutline.Content = outlineByLine ? T("Use saved name order", "Usa l’ordine per nome salvato")
+                    : T("Order by indexed line", "Ordina per riga indicizzata");
+                if (outlineByLine)
+                    status.Text = T("Returned declarations ordered by indexed line; unknown lines are last. The file was not opened.",
+                        "Dichiarazioni restituite ordinate per riga indicizzata; le righe sconosciute sono in fondo. Il file non è stato aperto.")
+                        + (response.Truncated
+                            ? "\n" + T("This is only the returned subset. Use Find in this saved file for other declarations.",
+                                "È solo il sottoinsieme restituito. Usa Cerca in questo file salvato per le altre dichiarazioni.")
+                            : "");
+                foreach (var symbol in orderedOutline ?? response.Symbols)
                 {
                     string location = symbol.RelativePath + (symbol.IndexedLine is int line
                         ? T($" · indexed line {line}", $" · riga indicizzata {line}") : "");

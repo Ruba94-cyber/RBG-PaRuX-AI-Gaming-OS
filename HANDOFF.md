@@ -1,3 +1,8 @@
+## 2026-12-15 - Let a saved file outline switch between name and indexed line order
+
+- This commit adds an explicit ordering choice over the existing visible audited file outline only. Unknown positions sort last, ties remain stable and truncated results stay labeled as a subset. No source, index or Core lookup is added.
+- Linux: 43/43 linked policy and exact source checks, versus 40/43 on the prior code. Native WinUI, Core/LSP and the 50,000-file benchmark remain NOT RUN.
+
 ## 2026-12-15 - Keep distinct installed GGUF variants visible in Discover
 
 - This commit keeps separate exact installed files reachable within Discover, even if their title, repository and quantization match. It suppresses aliases and keeps searching to visible filenames rather than underlying local paths. Existing per-file actions and permissions are unchanged.

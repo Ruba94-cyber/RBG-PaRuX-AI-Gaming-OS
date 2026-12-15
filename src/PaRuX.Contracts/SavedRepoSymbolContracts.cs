@@ -107,6 +107,19 @@ public static class SavedRepoSymbolSearchPolicy
         captured is { Status: "indexed" } && IsSafeRelativePath(exactRelativePath)
         && ConfirmsResult(captured, key, "", exactRelativePath) ? captured with { } : null;
 
+    /// <summary>Order only the returned declarations of the exact active outline; unknown lines come last.</summary>
+    public static IReadOnlyList<SavedRepoSymbol>? OutlineInIndexedLineOrder(SavedRepoSymbolSearchResult? active,
+        SavedRepoSymbolSearchResult captured, string key, string? relativePath)
+    {
+        if (!ReferenceEquals(active, captured) || captured.Status != "indexed"
+            || !IsSafeRelativePath(relativePath) || !ConfirmsResult(captured, key, "", relativePath))
+            return null;
+
+        // OrderBy is stable: declarations at the same line, including unknown
+        // lines, retain their order from the returned outline.
+        return captured.Symbols.OrderBy(symbol => symbol.IndexedLine ?? int.MaxValue).ToArray();
+    }
+
     /// <summary>An outline uses exactly an empty query, so older Core rejects it without a repository search.</summary>
     public static bool IsExactFileOutline(string? query, string? relativePath) =>
         query == "" && IsSafeRelativePath(relativePath);
