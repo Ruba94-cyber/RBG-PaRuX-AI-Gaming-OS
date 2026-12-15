@@ -52,8 +52,9 @@ $results = [ordered]@{
     # Smoke checks workspace execution and synthetic environment scrubbing, not sockets or resident media.
     appContainerEgressNative = 'NOT RUN'
     privateResidentMediaIsolationNative = 'NOT RUN'
+    pairedIncognitoIsolationNative = 'NOT RUN' # Requires both physical clients; never credited by a local suite.
     notCovered = @('physical controller', 'real Playnite/game', 'HDR/eGPU', 'Gaming Return to AI native acceptance', 'native installer lifecycle',
-        'Corporate clean PC', 'Android physical device', 'native DPI matrix', 'AppContainer egress', 'private resident media isolation', 'signing')
+        'Corporate clean PC', 'Android physical device', 'paired Windows/Android Incognito isolation', 'native DPI matrix', 'AppContainer egress', 'private resident media isolation', 'signing')
 }
 
 $serverTests = Join-Path $root 'tests\PaRuX.Server.Tests\PaRuX.Server.Tests.csproj'
@@ -272,6 +273,7 @@ try {
     Write-Host '[PaRuX local validation] Gaming Return to AI native acceptance: NOT RUN. See GAMING-RETURN-TO-AI-ACCEPTANCE.md.'
     Write-Host '[PaRuX local validation] Native DPI matrix: NOT RUN. See verify-native-dpi-evidence.ps1.'
     Write-Host '[PaRuX local validation] AppContainer egress and private resident media isolation: NOT RUN. Workspace smoke does not prove either boundary.'
+    Write-Host '[PaRuX local validation] Paired Windows/Android Incognito isolation: NOT RUN. Local suites do not test both physical clients.'
 } catch {
     $results.status = 'FAIL'
     throw

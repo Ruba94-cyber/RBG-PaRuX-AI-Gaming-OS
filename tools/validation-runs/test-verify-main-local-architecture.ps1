@@ -117,6 +117,33 @@ if (-not $wrapper.Contains('AppContainer egress and private resident media isola
 Write-Host 'AppContainer egress and resident media isolation are not certified by the workspace smoke.'
 
 
+function Assert-UnrunPairedIncognitoLane([System.Management.Automation.Language.Ast]$Ast, [string]$Source) {
+    $entries = @($Ast.FindAll({
+        param($node)
+        $node -is [System.Management.Automation.Language.HashtableAst]
+    }, $true) | ForEach-Object { $_.KeyValuePairs } |
+        Where-Object { $_.Item1.Extent.Text -ceq 'pairedIncognitoIsolationNative' })
+    if ($entries.Count -ne 1 -or $entries[0].Item2.Extent.Text -cne "'NOT RUN'" -or
+        [regex]::Matches($Source, '\bpairedIncognitoIsolationNative\b', 'IgnoreCase').Count -ne 1 -or
+        -not $Source.Contains("'paired Windows/Android Incognito isolation'") -or
+        -not $Source.Contains('Paired Windows/Android Incognito isolation: NOT RUN. Local suites do not test both physical clients.')) {
+        throw 'Combined validation must never certify paired Windows/Android Incognito isolation.'
+    }
+}
+Assert-UnrunPairedIncognitoLane $uiAst $wrapper
+foreach ($mutant in @(
+    $wrapper.Replace("pairedIncognitoIsolationNative = 'NOT RUN'", "pairedIncognitoIsolationNative = 'PASS'"),
+    ($wrapper + "`n" + '$results.pairedIncognitoIsolationNative = $results.status'),
+    $wrapper.Replace("'paired Windows/Android Incognito isolation'", "'Android device'")
+)) {
+    $mutantAst = [System.Management.Automation.Language.Parser]::ParseInput($mutant, [ref]$null, [ref]$null)
+    $accepted = $true
+    try { Assert-UnrunPairedIncognitoLane $mutantAst $mutant }
+    catch { $accepted = $false }
+    if ($accepted) { throw 'A report could silently overstate or omit paired Incognito acceptance.' }
+}
+Write-Host 'Paired Windows/Android Incognito is NOT RUN; false success, reassignment and missing coverage rejected.'
+
 $amd64 = 0x8664
 $arm64 = 0xaa64
 $x86 = 0x014c

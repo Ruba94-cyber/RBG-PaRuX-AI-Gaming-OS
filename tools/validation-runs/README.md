@@ -53,6 +53,28 @@ Windows-only Facts, without skips or substitute results, not just discovery. Phy
 acceptance, installer lifecycle, Android device checks, and signing are not
 covered by this runner. Keep raw TRX reports private.
 
+### Verify Incognito on the paired Windows PC and Android device
+
+This is a separate physical acceptance check. The combined runner always
+reports `pairedIncognitoIsolationNative: "NOT RUN"`; local smoke, endpoint
+tests and emulator results cannot update this field. Use the same reviewed
+builds, an authorized pair and synthetic prompts only. Keep notes local and
+record only outcomes, exact build identifiers and any missing steps.
+
+1. Enable the ordinary history-sharing mode and verify an ordinary synthetic
+   conversation appears on the other client. Test both directions before using
+   absence as evidence; an inactive sync path cannot prove isolation.
+2. On the phone, send a distinct synthetic prompt in Incognito. Leave or close
+   the private conversation, refresh ordinary Windows history and verify it is
+   absent. Repeat with a different prompt starting on Windows and check Android.
+3. Restart both apps, re-establish the same authorized pairing if needed and
+   refresh ordinary history. Verify both private prompts remain absent on the
+   other client and ordinary conversations still sync.
+4. Record any visible cross-device private history as `FAIL`. If ordinary
+   sync is unavailable, pairing is unconfirmed or any step was not exercised,
+   record `BLOCKED` or `NOT RUN`, not a pass. Do not copy private message
+   text, pairing codes, endpoints, screenshots or raw history into the report.
+
 ### Assess one packet-observation summary offline
 
 `prepare-packet-capture.ps1` remains preparation only. After an authorized

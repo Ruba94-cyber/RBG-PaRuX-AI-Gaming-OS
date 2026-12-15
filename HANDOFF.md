@@ -1,3 +1,8 @@
+## 2026-12-15 - Track paired Incognito validation without crediting local smoke
+
+- The combined Windows runner reports paired Windows/Android Incognito isolation as independently NOT RUN, even after its selected suites pass. The local guide spells out the bidirectional test with ordinary history as the positive control and both apps restarted, using synthetic prompts and no private transcript in the report. Nothing pairs devices or runs a native test automatically.
+- Linux: the portable architecture contract passed. Its three negative source fixtures reject a fabricated pass, later reassignment and missing coverage disclosure. The 36 closed UI smoke Fact identities were checked as source, not executed. Native paired acceptance remains NOT RUN.
+
 ## 2026-12-15 - Use comparable saved decode evidence for the owner Fast role action
 
 - Explicit owner assignment considers saved llama-bench rates only among fitting Standard models, for the current sole compatible observed adapter label, the recorded 128-token and three-repeat workload, and the same ordinary installed file observations. Ambiguous hybrid hardware and incomplete history use the smallest fitting Standard file without claiming speed. The result labels historical decode, not current Chat performance, driver or physical GPU identity. Default Fast eligibility stays Standard in maintenance; maintenance does not gain access to this new evidence input. Manual overrides, explicit alternate roles and AUTO authority are unchanged.
