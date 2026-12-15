@@ -1,3 +1,8 @@
+## 2026-12-15 - Require exact decode samples before saving llama-bench throughput
+
+- This commit saves new throughput only from one canonical row for the requested model path and 128-token decode-only workload. Three reported timings and rates must agree with the reported average. Contradictory schema, path, repetitions or workload refuse without exposing the selected path. Older rows are not recertified; reported GPU labels are not adapter evidence.
+- Linux: 18/18 exact extracted native output parser tests versus 1/18 on the previous reader. Native llama-bench and reference PC GPU measurements remain NOT RUN.
+
 ## 2026-12-15 - Fit a reviewed GLB copy to a tenth of a millimetre
 
 - This commit admits one fractional digit, with a decimal point or comma, in ordinary Chat's existing proportional GLB fit. For a fractional target, the saved indexed geometry must match within 0.05 mm, or the copy is refused. Rotation, optional ground placement, whole-mm behavior and separate reviewed-copy flow remain intact. The original is unchanged.

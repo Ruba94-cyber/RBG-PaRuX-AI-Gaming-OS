@@ -88,19 +88,7 @@ public sealed class LlamaBenchRunner : IModelBenchmarkRunner
             if (benchmark.ExitCode != 0)
                 throw new InvalidOperationException("llama-bench failed: " + Trim(stderr));
 
-            using JsonDocument document = JsonDocument.Parse(stdout);
-            JsonElement measurement = document.RootElement.EnumerateArray()
-                .FirstOrDefault(e => e.TryGetProperty("n_gen", out JsonElement n) && n.GetInt32() > 0);
-            if (measurement.ValueKind != JsonValueKind.Object
-                || !measurement.TryGetProperty("avg_ts", out JsonElement throughput)
-                || !throughput.TryGetDouble(out double tokensPerSecond)
-                || !double.IsFinite(tokensPerSecond) || tokensPerSecond <= 0)
-                throw new InvalidDataException("llama-bench returned no valid generation throughput (avg_ts).");
-
-            int generatedTokens = measurement.GetProperty("n_gen").GetInt32();
-            string backend = measurement.TryGetProperty("backends", out JsonElement b) ? b.GetString() ?? "unknown" : "unknown";
-            string hardware = measurement.TryGetProperty("gpu_info", out JsonElement g) ? g.GetString() ?? "unknown" : "unknown";
-            return new ModelBenchmarkMeasurement(tokensPerSecond, generatedTokens, DecodeWorkloadRepetitions, backend, backend + " | " + hardware);
+            return ReadDecodeMeasurement(stdout, modelPath);
         }
         finally
         {
@@ -109,6 +97,94 @@ public sealed class LlamaBenchRunner : IModelBenchmarkRunner
                 try { await _process.RestoreTextProfileAsync(CancellationToken.None); } catch { }
             }
         }
+    }
+
+    /// <summary>Validate the one decode-only row and the repetitions actually returned
+    /// by the native tool. Device labels remain reports, not a physical adapter proof.</summary>
+    internal static ModelBenchmarkMeasurement ReadDecodeMeasurement(string stdout, string expectedModelPath)
+    {
+        const string failure = "llama-bench did not return one consistent measurement for the selected file and decode workload. No throughput was saved.";
+        if (stdout.Length > 256 * 1024) throw new InvalidDataException(failure);
+        try
+        {
+            using JsonDocument document = JsonDocument.Parse(stdout, new JsonDocumentOptions { MaxDepth = 8 });
+            JsonElement root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Array || root.GetArrayLength() != 1
+                || root[0].ValueKind != JsonValueKind.Object)
+                throw new InvalidDataException(failure);
+            JsonElement row = root[0];
+            var fields = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (JsonProperty property in row.EnumerateObject())
+                if (!fields.Add(property.Name)) throw new InvalidDataException(failure);
+
+            if (!TryReadString(row, "model_filename", 4096, out string? model)
+                || !Path.IsPathFullyQualified(model) || !Path.IsPathFullyQualified(expectedModelPath)
+                || !string.Equals(Path.GetFullPath(model), Path.GetFullPath(expectedModelPath),
+                    OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)
+                || !ReadInt(row, "n_prompt", 0) || !ReadInt(row, "n_gen", DecodeWorkloadTokens)
+                || (fields.Contains("n_depth") && !ReadInt(row, "n_depth", 0))
+                || !ReadSamples(row, "samples_ns", out JsonElement durations)
+                || !ReadSamples(row, "samples_ts", out JsonElement rates)
+                || !row.TryGetProperty("avg_ts", out JsonElement average) || !ReadPositiveRate(average, out double throughput))
+                throw new InvalidDataException(failure);
+
+            double mean = 0;
+            for (int i = 0; i < durations.GetArrayLength(); i++)
+            {
+                JsonElement duration = durations[i];
+                if (duration.ValueKind != JsonValueKind.Number || !duration.TryGetUInt64(out ulong nanoseconds) || nanoseconds == 0
+                    || !ReadPositiveRate(rates[i], out double rate))
+                    throw new InvalidDataException(failure);
+                double expectedRate = 1e9 * DecodeWorkloadTokens / nanoseconds;
+                if (!MatchesPrintedRate(rate, expectedRate)) throw new InvalidDataException(failure);
+                mean += expectedRate / durations.GetArrayLength();
+            }
+            if (!MatchesPrintedRate(throughput, mean)) throw new InvalidDataException(failure);
+
+            string backend = ReadLabel(row, fields, "backends");
+            string hardware = ReadLabel(row, fields, "gpu_info");
+            return new ModelBenchmarkMeasurement(throughput, DecodeWorkloadTokens,
+                durations.GetArrayLength(), backend, backend + " | " + hardware);
+        }
+        catch (Exception ex) when (ex is JsonException or ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            throw new InvalidDataException(failure);
+        }
+
+        string ReadLabel(JsonElement row, HashSet<string> fields, string name)
+        {
+            if (!fields.Contains(name)) return "unknown";
+            if (!TryReadString(row, name, 240, out string? value, allowEmpty: true))
+                throw new InvalidDataException(failure);
+            return string.IsNullOrWhiteSpace(value) ? "unknown" : value;
+        }
+
+        static bool TryReadString(JsonElement row, string name, int maximum,
+            [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out string? value, bool allowEmpty = false)
+        {
+            value = row.TryGetProperty(name, out JsonElement element) && element.ValueKind == JsonValueKind.String
+                ? element.GetString() : null;
+            return value is not null && value.Length <= maximum && (allowEmpty || value.Length > 0) && !value.Any(char.IsControl);
+        }
+
+        static bool ReadInt(JsonElement row, string name, int expected) =>
+            row.TryGetProperty(name, out JsonElement element) && element.ValueKind == JsonValueKind.Number
+            && element.TryGetInt32(out int value) && value == expected;
+
+        static bool ReadSamples(JsonElement row, string name, out JsonElement value) =>
+            row.TryGetProperty(name, out value) && value.ValueKind == JsonValueKind.Array
+            && value.GetArrayLength() == DecodeWorkloadRepetitions;
+
+        static bool ReadPositiveRate(JsonElement value, out double rate)
+        {
+            rate = 0;
+            return value.ValueKind == JsonValueKind.Number && value.TryGetDouble(out rate) && double.IsFinite(rate) && rate > 0;
+        }
+
+        // Samples are printed at limited significant-digit precision by llama-bench.
+        // This is a framing consistency check, not an adapter or model-byte attestation.
+        static bool MatchesPrintedRate(double actual, double expected) =>
+            Math.Abs(actual - expected) <= Math.Max(0.000001, expected * 0.00001);
     }
 
     /// <summary>
