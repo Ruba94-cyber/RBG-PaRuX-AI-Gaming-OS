@@ -67,6 +67,42 @@ public sealed class PortableLauncherTests : IDisposable
         Assert.Single(messages);
     }
 
+    [Theory]
+    [InlineData(5, "Access was denied", "file permissions and application policy")]
+    [InlineData(740, "PaRuX Portable does not request it", "approved Portable package")]
+    [InlineData(577, "signature or application-control policy", "Ask IT")]
+    [InlineData(1260, "signature or application-control policy", "Ask IT")]
+    [InlineData(3, "path was not available at launch", "app folder")]
+    [InlineData(193, "invalid, or incompatible", "Windows x64 Portable ZIP")]
+    [InlineData(12345, "folder remains accessible", "report the error to IT")]
+    [InlineData(null, "folder remains accessible", "report the error to IT")]
+    public void Start_refusal_preserves_the_error_code_and_gives_a_safe_recovery(int? code, string reason, string nextStep)
+    {
+        string message = LauncherCore.StartFailureMessage(code);
+
+        Assert.Contains(reason, message, StringComparison.Ordinal);
+        Assert.Contains(nextStep, message, StringComparison.Ordinal);
+        if (code.HasValue) Assert.Contains($"(Windows error {code})", message, StringComparison.Ordinal);
+        else Assert.DoesNotContain("Windows error", message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_existing_invalid_executable_reports_start_failure_without_echoing_its_absolute_path()
+    {
+        string app = Path.Combine(_package, "app");
+        Directory.CreateDirectory(app);
+        string executable = Path.Combine(app, "PaRuX.exe");
+        File.WriteAllText(executable, "Inert invalid executable format fixture.");
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(executable, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        var messages = new List<string>();
+
+        Assert.Equal(LauncherCore.ExitStartFailed, LauncherCore.Run(_package, [], messages.Add, useJob: false));
+        string message = Assert.Single(messages);
+        Assert.Contains("Windows could not start PaRuX.", message, StringComparison.Ordinal);
+        Assert.DoesNotContain(_package, message, StringComparison.Ordinal);
+    }
+
     [WindowsLauncherTheory]
     [InlineData(0)]
     [InlineData(7)]

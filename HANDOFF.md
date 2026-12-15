@@ -1,3 +1,8 @@
+## 2026-12-15 - Explain Portable launcher refusals without requesting elevation
+
+- This commit distinguishes missing files from access and I/O failures. Recognized native startup refusals have standard-user recovery guidance without exposing raw exception text or asking for elevation. When the child was started but its exit is unknown, the launcher advises checking whether it remains open before retrying.
+- Linux: 14/14 focused launch, inert invalid executable and manifest checks versus 5/14 on the parent. Seven Windows-only test cases and a physical managed-PC run remain NOT RUN. No package installed or policy changed.
+
 ## 2026-12-15 - Adopt an exact protected comic panel inside its private archive
 
 - This commit adds a device-private SQLite adoption marker bound to exact protected bytes, descriptor, attempt and expiry. Refused changes roll back the marker; reopening does not extend retention. Existing expiry and chat deletion also retire the marker. It does not complete the transcript journal, activate the renderer or publish attachments.

@@ -37,10 +37,27 @@ internal static class LauncherCore
     internal static int Run(string launcherDirectory, IReadOnlyList<string> arguments, Action<string> reportError, bool useJob = true)
     {
         LaunchPlan plan = Plan(launcherDirectory, arguments);
-        if (!File.Exists(plan.AppExecutable))
+        try
+        {
+            // File.Exists collapses access denied and I/O errors into "missing". Keep
+            // those failures distinguishable before advising a standard user to re-extract.
+            if ((File.GetAttributes(plan.AppExecutable) & FileAttributes.Directory) != 0)
+                throw new FileNotFoundException();
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {
             reportError(MissingAppMessage(plan.AppExecutable));
             return ExitAppMissing;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            reportError(StartFailureMessage(5));
+            return ExitStartFailed;
+        }
+        catch (IOException)
+        {
+            reportError(StartFailureMessage(null));
+            return ExitStartFailed;
         }
 
         var info = new ProcessStartInfo(plan.AppExecutable)
@@ -51,23 +68,69 @@ internal static class LauncherCore
         foreach (string argument in plan.Arguments) info.ArgumentList.Add(argument);
 
         using var job = useJob ? KillOnCloseJob.TryCreate() : null;
+        Process? started;
         try
         {
-            using Process? child = Process.Start(info);
-            if (child == null)
-            {
-                reportError("Windows could not start PaRuX (" + plan.AppExecutable + ").");
-                return ExitStartFailed;
-            }
+            started = Process.Start(info);
+        }
+        catch (Win32Exception error)
+        {
+            reportError(StartFailureMessage(error.NativeErrorCode));
+            return ExitStartFailed;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            reportError(StartFailureMessage(5));
+            return ExitStartFailed;
+        }
+        catch (Exception error) when (error is InvalidOperationException or IOException)
+        {
+            reportError(StartFailureMessage(null));
+            return ExitStartFailed;
+        }
+        if (started == null)
+        {
+            reportError(StartFailureMessage(null));
+            return ExitStartFailed;
+        }
+
+        using Process child = started;
+        try
+        {
             // A failed assignment (the launcher itself runs inside a restrictive job) must not stop the app.
             job?.TryAssign(child);
             child.WaitForExit();
             return child.ExitCode;
         }
-        catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or IOException)
+        catch (Exception error) when (error is Win32Exception or InvalidOperationException or IOException)
         {
-            reportError("Windows could not start PaRuX (" + plan.AppExecutable + "): " + ex.Message);
+            reportError("PaRuX was started, but the launcher could not confirm how it ended. " +
+                "Check whether PaRuX is already running before trying again.");
             return ExitStartFailed;
         }
+    }
+
+    // Classify only documented native start codes. Do not copy exception messages
+    // (they can contain local paths) or suggest elevation/bypassing managed controls.
+    internal static string StartFailureMessage(int? code)
+    {
+        string recovery = code switch
+        {
+            5 => "Access was denied. Check that your account can read and run files in the extracted folder. " +
+                "On a managed PC, ask IT to check file permissions and application policy.",
+            740 => "Windows requires elevation for the application it found. PaRuX Portable does not request it. " +
+                "Ask IT to verify the approved Portable package and its launch policy.",
+            577 or 1260 => "Windows rejected the application because of signature or application-control policy. " +
+                "Ask IT to verify the approved package and policy.",
+            2 or 3 => "A required application path was not available at launch. Check the complete ZIP was extracted " +
+                "and the app folder is still beside the launcher.",
+            126 or 193 or 216 => "The application or a required component was missing, invalid, or incompatible. " +
+                "Check that the complete Windows x64 Portable ZIP matches this PC.",
+            _ => "Check that the complete ZIP is extracted and the folder remains accessible. " +
+                "On a managed PC, report the error to IT before retrying.",
+        };
+        return "Windows could not start PaRuX." +
+            (code is int native ? " (Windows error " + native.ToString(System.Globalization.CultureInfo.InvariantCulture) + ")" : "") +
+            "\r\n\r\n" + recovery;
     }
 }
