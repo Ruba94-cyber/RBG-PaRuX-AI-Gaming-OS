@@ -396,7 +396,7 @@ internal static class RuntimeGpuMemoryBudget
 
         TimeSpan age = nowUtc - selected.SampledUtc;
         if (age < TimeSpan.Zero || age > CachedGpuPerformanceTelemetrySnapshotProvider.MaximumSampleAge
-            || selected.BudgetBytes <= 0 || selected.CurrentUsageBytes < 0 || selected.DedicatedBytes <= 0
+            || selected.BudgetBytes < 0 || selected.CurrentUsageBytes < 0 || selected.DedicatedBytes <= 0
             || selected.SystemDedicatedUsageBytes is not long systemUsage || systemUsage < 0)
             return null; // no trusted system-wide usage: never report per-process-only headroom
 
@@ -408,6 +408,9 @@ internal static class RuntimeGpuMemoryBudget
         // Only the system-wide counter can be shown as whole-adapter usage.
         if (systemUsage >= selected.CurrentUsageBytes)
             usedBytes = systemUsage;
+        // A zero/unavailable budget is not measured exhaustion. It prevents
+        // admission even when the independently scoped PDH usage is credible.
+        if (selected.BudgetBytes == 0) return null;
         long used = Math.Max(systemUsage, selected.CurrentUsageBytes);
         long headroom = Math.Min(selected.BudgetBytes, selected.DedicatedBytes) - used;
         return Math.Clamp(headroom, 0, hardware.DedicatedVideoMemoryBytes);

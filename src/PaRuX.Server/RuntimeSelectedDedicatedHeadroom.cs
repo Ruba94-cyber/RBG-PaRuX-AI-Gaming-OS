@@ -3,9 +3,17 @@ using PaRuX.Contracts;
 namespace PaRuX.Server;
 
 /// <summary>Process-local custody for the already validated status sample. No adapter identifier is serialized.</summary>
-internal sealed record RuntimeSelectedDedicatedHeadroom(RuntimeHardwareProfile Sampled, long RemainingBudgetBytes, DateTime StatusCheckedUtc)
+internal sealed record RuntimeSelectedDedicatedHeadroom(RuntimeHardwareProfile Sampled, long? RemainingBudgetBytes, DateTime StatusCheckedUtc)
 {
+    internal long? SystemDedicatedUsageBytes { get; init; }
+
     internal static RuntimeDedicatedVramHeadroom? Bind(RuntimeSelectedDedicatedHeadroom? sample,
+        RuntimeHardwareProfile selected, GpuInventoryStatus inventory, DateTime nowUtc) =>
+        sample?.RemainingBudgetBytes is long bytes && bytes >= 0 && bytes <= selected.DedicatedVideoMemoryBytes
+            && BindsSelectedAdapter(sample, selected, inventory, nowUtc)
+            ? new(bytes, sample.StatusCheckedUtc) : null;
+
+    private static bool BindsSelectedAdapter(RuntimeSelectedDedicatedHeadroom? sample,
         RuntimeHardwareProfile selected, GpuInventoryStatus inventory, DateTime nowUtc)
     {
         if (sample is null || inventory is not { Available: true, Source: "dxgi", Error: null }
@@ -15,20 +23,17 @@ internal sealed record RuntimeSelectedDedicatedHeadroom(RuntimeHardwareProfile S
             || sample.Sampled.SelectedDxgiDeviceId != selected.SelectedDxgiDeviceId
             || sample.Sampled.DedicatedVideoMemoryBytes != selected.DedicatedVideoMemoryBytes
             || !SameName(sample.Sampled.AdapterName, selected.AdapterName)
-            || sample.RemainingBudgetBytes < 0 || sample.RemainingBudgetBytes > selected.DedicatedVideoMemoryBytes
             || sample.StatusCheckedUtc.Kind != DateTimeKind.Utc || nowUtc.Kind != DateTimeKind.Utc
             || sample.StatusCheckedUtc > nowUtc
             || nowUtc - sample.StatusCheckedUtc > CachedGpuPerformanceTelemetrySnapshotProvider.MaximumSampleAge)
-            return null;
+            return false;
 
         var rows = inventory.Adapters.Where(row => row.DxgiLuid == selected.SelectedDxgiLuid).Take(2).ToArray();
         uint vendor = selected.Vendor == "amd" ? 0x1002u : 0x8086u;
         return rows is [var row] && !row.IsSoftware && !GpuMemoryTopology.IsSharedMemoryPrimary(row)
             && row.VendorId == vendor && row.DeviceId == selected.SelectedDxgiDeviceId
             && row.DedicatedVideoMemoryBytes == selected.DedicatedVideoMemoryBytes
-            && SameName(row.Name, selected.AdapterName)
-            ? new(sample.RemainingBudgetBytes, sample.StatusCheckedUtc)
-            : null;
+            && SameName(row.Name, selected.AdapterName);
     }
 
     internal sealed record StatusMetrics(RuntimeDedicatedVramHeadroom? DedicatedHeadroom,
@@ -37,19 +42,39 @@ internal sealed record RuntimeSelectedDedicatedHeadroom(RuntimeHardwareProfile S
     internal static StatusMetrics BindStatus(RuntimeSelectedDedicatedHeadroom? sample, RuntimeHardwareProfile selected,
         GpuInventoryStatus inventory, DateTime nowUtc, int? freeMib, RuntimeDedicatedVramUsage? usage)
     {
-        RuntimeDedicatedVramHeadroom? headroom = Bind(sample, selected, inventory, nowUtc);
         bool hasDxgiMetrics = sample is not null || usage?.Source == "windows-system-dedicated-usage";
         if (!hasDxgiMetrics) return new(null, freeMib, usage); // Independent NVIDIA/legacy path.
 
-        // Do not display root AMD/Intel telemetry from a prior inventory
-        // beside an unrelated newly selected adapter. Keep measured zero.
-        if (headroom is null) return new(null, null, null);
+        if (!BindsSelectedAdapter(sample, selected, inventory, nowUtc) || sample is null)
+            return new(null, null, null);
+
         const long mib = 1024L * 1024;
-        int verifiedFree = (int)Math.Min(int.MaxValue, headroom.RemainingBudgetBytes / mib);
+        static int ToMib(long bytes) => (int)Math.Min(int.MaxValue, bytes / mib);
+        long? remaining = sample.RemainingBudgetBytes;
+        if (remaining < 0 || remaining > selected.DedicatedVideoMemoryBytes)
+            return new(null, null, null);
+
+        int? verifiedFree = remaining is long free ? ToMib(free) : null;
         if (freeMib != verifiedFree) return new(null, null, null);
+        RuntimeDedicatedVramHeadroom? headroom = remaining is long bytes ? new(bytes, sample.StatusCheckedUtc) : null;
         RuntimeDedicatedVramUsage? verifiedUsage = usage is { Source: "windows-system-dedicated-usage", UsedMib: >= 0 }
-            && usage.UsedMib <= selected.DedicatedVideoMemoryBytes / mib ? usage : null;
+            && sample.SystemDedicatedUsageBytes is long system && system >= 0
+            && system <= selected.DedicatedVideoMemoryBytes && usage.UsedMib == ToMib(system) ? usage : null;
         return new(headroom, verifiedFree, verifiedUsage);
+    }
+
+    internal static RuntimeTextLoadReport? BindNestedUsage(RuntimeTextLoadReport? report, StatusMetrics status)
+    {
+        // GetStatus builds this report for the current request. Its legacy
+        // nested usage must not resurrect the earlier inventory's Windows sample.
+        if (report?.VramUsedSource == "windows-system-dedicated-usage")
+        {
+            RuntimeDedicatedVramUsage? admitted = status.Usage is { Source: "windows-system-dedicated-usage" } usage
+                ? usage : null;
+            report.VramUsedMib = admitted?.UsedMib;
+            report.VramUsedSource = admitted?.Source;
+        }
+        return report;
     }
 
     private static bool CanBind(RuntimeHardwareProfile profile) =>

@@ -1,3 +1,5 @@
+- **Windows BIC-04:** Exact AMD/Intel dedicated usage remains visible when budget/headroom is unknown; admission and NVIDIA are unchanged. Rebound nested usage cannot display stale data for a different GPU. 82 offline checks passed; one native DXGI case excluded (NOT RUN). Actual AMD/Intel, shared-memory controls and eGPU acceptance remain NOT RUN.
+
 - **Windows UAI-06:** Offline developer browser refuses missing app-lifetime job or failed assignment before creating a control connection. Five inert policy/source checks passed; no browser, process or network run. Job objects govern lifetime only. Native cleanup and OS-level egress isolation remain NOT RUN.
 
 - **Windows BIC-13:** The generalist Chat can create and refine a saved text-only storyboard without a pinned reference, or reopen it later. No persistent Story button and no automatic media binding. 110 focused offline checks passed, including real temporary SQLite checkpoint/reopen/conflict cases and the linked Chat lifecycle. Native WinUI and media remain NOT RUN.

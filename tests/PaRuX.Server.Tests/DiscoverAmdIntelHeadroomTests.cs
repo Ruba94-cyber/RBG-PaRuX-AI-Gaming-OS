@@ -129,10 +129,12 @@ public sealed class DiscoverAmdIntelHeadroomTests
         string endpoint = Source("src", "PaRuX.Server", "RuntimeHardwareEndpointExtensions.cs");
         string view = Source("src", "PaRuX.App", "Views", "ModelHubView.Discover.cs");
         Assert.Contains("sample => headroom = sample", manager);
-        Assert.Contains("observeHeadroom?.Invoke(new(hardware, free, statusCheckedUtc))", manager);
+        Assert.Contains("(freeBytes is not null || usedBytes is not null)", manager);
+        Assert.Contains("observeHeadroom?.Invoke(new(hardware, freeBytes, statusCheckedUtc) { SystemDedicatedUsageBytes = usedBytes })", manager);
         Assert.Contains("await runtimeManager.GetStatusForHardwareEndpointAsync(cancellationToken)", endpoint);
         Assert.Contains("RuntimeSelectedDedicatedHeadroom.BindStatus(measuredHeadroom, accelerator, gpu,", endpoint);
         Assert.Contains("DedicatedHeadroom = dedicated.DedicatedHeadroom", endpoint);
+        Assert.Contains("TextLoad = RuntimeSelectedDedicatedHeadroom.BindNestedUsage(shaped.TextLoad, dedicated)", endpoint);
         Assert.Contains("ObservedDedicatedFit = ModelDiscoverPolicy.ObserveDedicatedTextFit", view);
         Assert.Contains("ModelDiscoverPolicy.DescribeCard(e, job, _discoverInternetOn, disk, it)", view);
         Assert.Contains("ModelDiscoverPolicy.BrowseFitLabel(entry, StartItalian, nowUtc)", view);

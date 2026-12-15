@@ -85,8 +85,8 @@ public sealed class RuntimeManagerService
         DateTime statusCheckedUtc = DateTime.UtcNow;
         long? freeBytes = RuntimeGpuMemoryBudget.TryResolveAvailableDedicatedGpuBytes(
             hardware, snapshot, statusCheckedUtc, out long? usedBytes);
-        if (freeBytes is long free && hardware.Vendor is "amd" or "intel")
-            observeHeadroom?.Invoke(new(hardware, free, statusCheckedUtc));
+        if ((freeBytes is not null || usedBytes is not null) && hardware.Vendor is ("amd" or "intel"))
+            observeHeadroom?.Invoke(new(hardware, freeBytes, statusCheckedUtc) { SystemDedicatedUsageBytes = usedBytes });
         string? usedSource = usedBytes is null ? null : hardware.Vendor.ToLowerInvariant() switch
         {
             "nvidia" => "nvidia-device-telemetry",

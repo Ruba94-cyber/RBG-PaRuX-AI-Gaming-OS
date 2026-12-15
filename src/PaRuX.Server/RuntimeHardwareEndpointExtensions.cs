@@ -124,7 +124,7 @@ public static class RuntimeHardwareEndpointExtensions
                 CorporateMemoryFallbackNoticeIt = shaped.CorporateMemoryFallbackNoticeIt,
                 CorporateMemoryBusyNotice = shaped.CorporateMemoryBusyNotice,
                 CorporateMemoryBusyNoticeIt = shaped.CorporateMemoryBusyNoticeIt,
-                TextLoad = shaped.TextLoad,
+                TextLoad = RuntimeSelectedDedicatedHeadroom.BindNestedUsage(shaped.TextLoad, dedicated),
                 GpuAdapters = gpu.Adapters,
                 GpuDedicatedVideoMemoryTotalBytes = gpu.TotalDedicatedVideoMemoryBytes,
                 GpuDedicatedSystemMemoryTotalBytes = gpu.TotalDedicatedSystemMemoryBytes,

@@ -192,6 +192,22 @@ public sealed class DxgiAdapterMemoryBudgetTests
         Assert.Equal(12 * Gib, used);
     }
 
+    [Theory]
+    [InlineData("amd", 0x1002u, 0, 0, 0)]
+    [InlineData("intel", 0x8086u, 0, 3, 1)]
+    [InlineData("amd", 0x1002u, -1, 3, 1)]
+    [InlineData("intel", 0x8086u, 0, 1, 3)]
+    public void Exact_PDH_usage_does_not_need_a_positive_DXGI_budget_to_be_reported(
+        string vendor, uint vendorId, int budgetGiB, int systemGiB, int processGiB)
+    {
+        var snapshot = Snap(Sample(vendorId, budget: budgetGiB * Gib, usage: processGiB * Gib,
+            system: systemGiB * Gib));
+        var hardware = Amd(vendor: vendor);
+        Assert.Null(RuntimeGpuMemoryBudget.TryResolveAvailableDedicatedGpuBytes(hardware, snapshot, Now, out long? used));
+        Assert.Equal(0L, Free(hardware, snapshot));
+        Assert.Equal(budgetGiB == 0 && systemGiB >= processGiB ? systemGiB * Gib : (long?)null, used);
+    }
+
     [Fact]
     public void Unknown_stale_ambiguous_or_mismatched_samples_fail_closed()
     {

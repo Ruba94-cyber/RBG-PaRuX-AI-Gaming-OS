@@ -45,7 +45,8 @@ public sealed class RuntimeDedicatedStatusBindingTests
         RuntimeDedicatedVramUsage? rootUsage = scenario == "no-usage" ? null
             : new(scenario == "implausible-usage" ? 25000 : zero ? 0 : 1024, "windows-system-dedicated-usage");
         RuntimeSelectedDedicatedHeadroom? witness = scenario == "missing-witness" ? null
-            : new(profile, zero ? 0 : 4 * GiB, scenario == "expired" ? Now.AddSeconds(-3) : Now);
+            : new RuntimeSelectedDedicatedHeadroom(profile, zero ? 0 : 4 * GiB, scenario == "expired" ? Now.AddSeconds(-3) : Now)
+            { SystemDedicatedUsageBytes = rootUsage is null ? null : zero ? 0 : GiB };
 
         var metrics = RuntimeSelectedDedicatedHeadroom.BindStatus(witness, chosen, inventory, Now, rootFree, rootUsage);
         if (scenario is "same" or "no-usage" or "implausible-usage" or "measured-zero")
@@ -85,7 +86,7 @@ public sealed class RuntimeDedicatedStatusBindingTests
             { SelectedDxgiLuid = 11, SelectedDxgiDeviceId = 123 };
         var inventory = new GpuInventoryStatus { Available = true, Source = "dxgi", Adapters = [row] };
         var usage = new RuntimeDedicatedVramUsage(1024, "windows-system-dedicated-usage");
-        var observation = new RuntimeSelectedDedicatedHeadroom(profile, 2 * GiB, Now);
+        var observation = new RuntimeSelectedDedicatedHeadroom(profile, 2 * GiB, Now) { SystemDedicatedUsageBytes = GiB };
 
         Assert.Equal(shared, GpuMemoryTopology.IsSharedMemoryPrimary(row));
         var metrics = RuntimeSelectedDedicatedHeadroom.BindStatus(observation, profile, inventory, Now, 2048, usage);
@@ -93,6 +94,59 @@ public sealed class RuntimeDedicatedStatusBindingTests
         Assert.Equal(shared ? (int?)null : 2048, metrics.FreeMib);
         Assert.Equal(shared ? null : usage, metrics.Usage);
         Assert.Equal(4 * GiB, row.DedicatedVideoMemoryBytes); // Raw DXGI inventory is unchanged.
+    }
+
+    [Theory]
+    [InlineData("amd", 0x1002u, "valid", true)]
+    [InlineData("intel", 0x8086u, "zero-usage", true)]
+    [InlineData("amd", 0x1002u, "different-adapter", false)]
+    [InlineData("intel", 0x8086u, "duplicate-adapter", false)]
+    [InlineData("amd", 0x1002u, "unknown-usage", false)]
+    [InlineData("intel", 0x8086u, "changed-usage", false)]
+    [InlineData("amd", 0x1002u, "stale", false)]
+    public void Status_can_carry_verified_usage_without_implying_free_headroom(
+        string vendor, uint vendorId, string situation, bool exposesUsage)
+    {
+        var adapter = new GpuAdapterStatus
+        {
+            DxgiLuid = 11, DeviceId = 77, VendorId = vendorId, Name = "Fixture Discrete", DedicatedVideoMemoryBytes = 16 * GiB
+        };
+        var selected = new RuntimeHardwareProfile(true, true, "text-vulkan", vendor, adapter.Name,
+            adapter.DedicatedVideoMemoryBytes, 0, 32 * GiB, false, "dxgi")
+            { SelectedDxgiLuid = 11, SelectedDxgiDeviceId = 77 };
+        var inventory = new GpuInventoryStatus
+        { Available = true, Source = "dxgi", Adapters = situation == "duplicate-adapter" ? [adapter, adapter] : [adapter] };
+        var witness = new RuntimeSelectedDedicatedHeadroom(
+            situation == "different-adapter" ? selected with { SelectedDxgiLuid = 12 } : selected,
+            null, situation == "stale" ? Now.AddSeconds(-3) : Now)
+        {
+            SystemDedicatedUsageBytes = situation switch { "zero-usage" => 0, "unknown-usage" => null, _ => 3 * GiB }
+        };
+        var statusUsage = new RuntimeDedicatedVramUsage(situation switch
+        { "zero-usage" => 0, "changed-usage" => 1024, _ => 3072 }, "windows-system-dedicated-usage");
+
+        Assert.Null(RuntimeSelectedDedicatedHeadroom.Bind(witness, selected, inventory, Now));
+        var status = RuntimeSelectedDedicatedHeadroom.BindStatus(witness, selected, inventory, Now, null, statusUsage);
+        Assert.Null(status.FreeMib);
+        Assert.Null(status.DedicatedHeadroom);
+        Assert.Equal(exposesUsage ? statusUsage : null, status.Usage);
+    }
+
+    [Theory]
+    [InlineData("windows-system-dedicated-usage", true, 0)]
+    [InlineData("windows-system-dedicated-usage", false, null)]
+    [InlineData("nvidia-device-telemetry", false, 4096)]
+    public void Nested_legacy_usage_cannot_revive_a_retired_Windows_sample(
+        string originalSource, bool admitted, int? expectedMib)
+    {
+        var old = new RuntimeTextLoadReport
+        { VramUsedMib = 4096, VramUsedSource = originalSource, TotalModelLayers = 30 };
+        RuntimeDedicatedVramUsage? usage = admitted ? new(0, originalSource) : null;
+        var shaped = RuntimeSelectedDedicatedHeadroom.BindNestedUsage(old, new(null, null, usage));
+        Assert.Same(old, shaped);
+        Assert.Equal(expectedMib, shaped!.VramUsedMib);
+        Assert.Equal(expectedMib is not null ? originalSource : null, shaped.VramUsedSource);
+        Assert.Equal(30, shaped.TotalModelLayers);
     }
 
     [Fact]
