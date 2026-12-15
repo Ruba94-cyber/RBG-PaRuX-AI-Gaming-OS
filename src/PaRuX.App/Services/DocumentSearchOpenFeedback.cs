@@ -1,4 +1,5 @@
 using System;
+using System.Text;
 using System.Threading.Tasks;
 
 namespace PaRuX.Services;
@@ -78,6 +79,7 @@ internal static class DocumentSearchExcerpt
 internal static class DocumentSearchResultFilter
 {
     internal const int MaximumLength = 200;
+    private const int MaximumCanonicalLabelLength = 4096;
 
     internal static string? ParseReturnedDocumentGroup(string? token) =>
         token is { Length: 32 } && Guid.TryParseExact(token, "N", out Guid parsed) && parsed != Guid.Empty
@@ -94,8 +96,20 @@ internal static class DocumentSearchResultFilter
     internal static bool Matches(string? fileName, string? citation, string text)
     {
         string filter = text.Trim();
-        return filter.Length == 0 || filter.Length <= MaximumLength
-            && (fileName?.Contains(filter, StringComparison.OrdinalIgnoreCase) == true
-                || citation?.Contains(filter, StringComparison.OrdinalIgnoreCase) == true);
+        if (filter.Length == 0) return true;
+        if (filter.Length > MaximumLength || CanonicalText(filter) is not { } normalized) return false;
+        return Contains(fileName) || Contains(citation);
+
+        bool Contains(string? label) => label != null
+            && (label.Length <= MaximumCanonicalLabelLength
+                ? CanonicalText(label)?.Contains(normalized, StringComparison.OrdinalIgnoreCase) == true
+                : label.Contains(filter, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static string? CanonicalText(string value)
+    {
+        if (Ascii.IsValid(value)) return value;
+        try { return value.Normalize(NormalizationForm.FormC); }
+        catch (ArgumentException) { return null; }
     }
 }

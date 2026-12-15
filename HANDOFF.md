@@ -1,3 +1,8 @@
+## 2026-12-15 - Match canonical Unicode in returned document filters
+
+- The local filter on already returned filenames and citation labels now recognizes canonically equivalent Unicode, such as a composed accented letter and its decomposed spelling. It keeps case-insensitive ordinal matching without dropping accents or expanding ligatures. Only bounded label/filter comparisons change; displayed text, source identity, excerpts, indexing and search requests remain unchanged.
+- Linux: 30/30 exact linked filtering and feedback/preview tests versus 26/30 on the previous source. Includes positive accent-equivalence and negative accent, ligature and malformed-text cases. Native Windows and real documents remain NOT RUN.
+
 ## 2026-12-15 - Keep displayed characters intact in the Console keyboard
 
 - The in-app Console keyboard moves and deletes by Unicode text-element boundaries for combined accents, joined or modified emoji, flags and existing CRLF. It keeps the original value and caret for Cancel, avoids boundary arrays on ordinary ASCII, and does not change password masks or the UTF-16 limit. Controller mappings and Playnite behavior are unchanged.

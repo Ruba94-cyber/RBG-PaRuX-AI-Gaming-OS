@@ -6,6 +6,25 @@ namespace PaRuX.Server.Tests;
 public sealed class DocumentSearchOpenFeedbackTests
 {
     [Theory]
+    [InlineData("Caffè.pdf", "CAFFE\u0300", true)]
+    [InlineData("Caffe\u0300.pdf", "CAFFÈ", true)]
+    [InlineData("Caffe\u0300.pdf", "CAFFE", false)]
+    [InlineData("Caffè.pdf", "CAFFE", false)]
+    [InlineData("Ofﬁce file.pdf", "office", false)]
+    public void Returned_file_filter_matches_only_canonical_forms(string file, string filter, bool expected) =>
+        Assert.Equal(expected, DocumentSearchResultFilter.Matches(file, "page 1", filter));
+
+    [Fact]
+    public void Canonical_citation_filter_keeps_fields_independent_and_refuses_malformed_unicode()
+    {
+        string malformed = new string(['x', (char)0xd800]);
+        Assert.True(DocumentSearchResultFilter.Matches(malformed, "Entrée — p. 5", "  e\u0301e — p. 5 "));
+        Assert.False(DocumentSearchResultFilter.Matches("Entrée", "p. 5", malformed));
+        Assert.False(DocumentSearchResultFilter.Matches("Entrée", "p. 5", "Entrée p. 5"));
+        Assert.False(DocumentSearchResultFilter.Matches("Report.pdf", "Caffe\u0300", "Caffe"));
+    }
+
+    [Theory]
     [InlineData("  REPaIr  ", true, true, false)]
     [InlineData("Sheet 2", false, true, false)]
     [InlineData("report.pdf", false, false, true)]
