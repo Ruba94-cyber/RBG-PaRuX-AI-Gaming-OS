@@ -550,6 +550,42 @@ class EvaluateGamingFpsTests(unittest.TestCase):
         role["swap_chain"] = "0xDEF"
         self.assert_invalid("too short")
 
+    def test_chain_diagnostics_explain_explicit_selection_without_crediting_excluded_rows(self):
+        pair = self.data["pairs"][0]
+        self.capture(pair["parux"], rows=[
+            ("game.exe", 777, "0xDEF", "4000", 0), ("game.exe", 777, "0x987", "4000", 0)
+        ])
+        pair["parux"]["swap_chain"] = "0XABC"
+        code, result = self.invoke()
+        self.assertEqual(0, code)
+        matches = result["pairs"][0]
+        self.assertEqual("ONLY OBSERVED CHAIN", matches["baseline"]["chain_selection"])
+        self.assertEqual(0, matches["baseline"]["other_chain_rows_excluded"])
+        self.assertEqual("EXPLICIT", matches["parux"]["chain_selection"])
+        self.assertEqual(2, matches["parux"]["other_chain_rows_excluded"])
+        self.assertEqual(1001, matches["parux"]["selected_chain_rows"])
+        self.assertEqual(1000, matches["parux"]["intervals"])
+        self.assertEqual(0, matches["loss_percent"])
+        self.assertIn("not an interval", result["chain_diagnostics"])
+        self.assertIn("not measured", result["chain_diagnostics"])
+
+    def test_invalid_capture_names_the_pair_side_without_exposing_capture_path(self):
+        for side in ("baseline", "parux"):
+            with self.subTest(side=side):
+                record = self.data["pairs"][0][side]
+                valid = record["sha256"]
+                record["sha256"] = "0" * 64
+                try:
+                    code, result = self.invoke()
+                    self.assertEqual(2, code)
+                    self.assertEqual("INVALID", result["status"])
+                    self.assertIn("pair-0: capture SHA-256 mismatch", result["error"])
+                    self.assertTrue(result["error"].endswith(f" (capture: {side})"))
+                    self.assertNotIn(record["path"], result["error"])
+                    self.assertNotIn("pairs", result)
+                finally:
+                    record["sha256"] = valid
+
     def test_selected_swap_chain_does_not_hide_a_second_process(self):
         role = self.data["pairs"][0]["parux"]
         self.capture(role, rows=[("game.exe", 778, "0xDEF", "32", 0)])

@@ -1,3 +1,8 @@
+## 2026-12-15 - Explain the swap-chain evidence behind FPS comparisons
+
+- The offline FPS report distinguishes an explicitly selected chain from the only observed chain. It reports included rows separately from excluded other-chain rows in the selected process, and explains that the initial present is not an interval. An invalid single capture identifies the baseline or PaRuX side without exposing paths. Pair-level validity, FPS math and the strict under-2-percent threshold are unchanged.
+- Linux: 45/45 FPS evaluator fixtures versus 43/45 on the previous evaluator. Native PresentMon, physical gameplay, GPU measurement and Playnite remain NOT RUN.
+
 ## 2026-12-15 - Recheck Windows report paths after package inventory
 
 - The offline collector keeps the existing bounded report digest pass and then checks each still-matching report path again after final inventory reads. If a replacement or metadata change is observed, only the affected acceptance lane loses its stale proof; wrapper-only drift also revokes the wrapper receipt. This does not attest report authenticity or hold an atomic snapshot.

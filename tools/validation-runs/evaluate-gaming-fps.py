@@ -178,6 +178,7 @@ def decode_csv(data, application, chosen, minimum_duration_ms=MIN_DURATION_MS):
     pid = None
     chain = chosen
     selected_rows = 0
+    other_chain_rows = 0
     elapsed = Decimal(0)
     samples = []
     for index, row in enumerate(rows, 1):
@@ -193,6 +194,7 @@ def decode_csv(data, application, chosen, minimum_duration_ms=MIN_DURATION_MS):
             chain = observed_chain
         if observed_chain != chain:
             require(chosen is not None, "multiple swap chains; select the game chain explicitly")
+            other_chain_rows += 1
             continue
         selected_rows += 1
         value = row[mi]
@@ -214,6 +216,8 @@ def decode_csv(data, application, chosen, minimum_duration_ms=MIN_DURATION_MS):
         return samples[(intervals * percentile + 99) // 100 - 1]
 
     return {"process_id": pid, "swap_chain": hex(chain), "intervals": intervals, "duration_ms": elapsed,
+            "chain_selection": "EXPLICIT" if chosen is not None else "ONLY OBSERVED CHAIN",
+            "selected_chain_rows": selected_rows, "other_chain_rows_excluded": other_chain_rows,
             "application_present_interval_p95_ms": nearest_rank(95),
             "application_present_interval_p99_ms": nearest_rank(99),
             "application_present_interval_max_ms": samples[-1]}
@@ -386,8 +390,8 @@ def evaluate_exact(manifest, *, expected_source_commit=None, expected_artifact_s
                 "invalid or duplicate pair ID")
         used_ids.add(name.casefold())
         captures = []
-        try:
-            for role in ("baseline", "parux"):
+        for role in ("baseline", "parux"):
+            try:
                 capture = pair[role]
                 metrics = identify_capture(source.parent, capture, used_paths, used_hashes, used_files,
                                            used_run_ids, receipt_context,
@@ -396,9 +400,9 @@ def evaluate_exact(manifest, *, expected_source_commit=None, expected_artifact_s
                     context = capture["context"]
                 require(capture["context"] == context, "declared capture context does not match the experiment")
                 captures.append(metrics)
-        except (ValueError, OSError, UnicodeError, csv.Error, RuntimeError) as error:
-            reason = str(error) if isinstance(error, InvalidEvidence) else "capture unreadable or malformed"
-            raise InvalidEvidence(f"{name}: {reason}") from error
+            except (ValueError, OSError, UnicodeError, csv.Error, RuntimeError) as error:
+                reason = str(error) if isinstance(error, InvalidEvidence) else "capture unreadable or malformed"
+                raise InvalidEvidence(f"{name}: {reason} (capture: {role})") from error
         base, parux = captures
         elapsed_base, elapsed_parux = base["duration_ms"], parux["duration_ms"]
         require(abs(elapsed_base - elapsed_parux) <= max(elapsed_base, elapsed_parux) * MAX_DURATION_RELATIVE_DELTA,
@@ -444,6 +448,8 @@ def evaluate_exact(manifest, *, expected_source_commit=None, expected_artifact_s
             **({"minimum_measured_window_seconds": MIN_DURATION_MS // 1000} if require_measured_window else {}),
             "loss_limit_percent_exclusive": 2, "metric": "application-present FPS (not displayed FPS)",
             "loss_reporting": "numeric loss and spread are approximate; each exact loss ratio is in percent, and the comparison is to the exclusive limit",
+            "chain_diagnostics": "selected rows include the first present, which is not an interval; "
+                                 "excluded rows were on other swap chains within the same process, not measured",
             "interval_diagnostics": "nearest-rank p95/p99 and maximum, same application-present chain; not displayed-frame time or an acceptance gate",
             "scope": "provided digest-matched captures only; build identity, provenance and capture conditions are unverified owner declarations",
             "candidate_pin_binding": "MATCHED EXPECTED IDENTIFIERS" if pinned else "NOT SUPPLIED",
