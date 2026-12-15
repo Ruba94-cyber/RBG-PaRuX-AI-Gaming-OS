@@ -100,6 +100,10 @@ public sealed record CandidateUtilityPolicyConfigurationRequest(
 /// <summary>Manual request to compare stored evidence for one exact managed Candidate.</summary>
 public sealed record CandidateUtilityComparisonRequest(string CandidateKey, string ManagedFileName)
 {
+    /// <summary>Optional full proof read for one explicit positive pair review. Never promotion authority.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IncludeRecommendationProofWitness { get; init; }
+
     // Required for a pair or measured shortlist. Not used by the single-model speed reader.
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? ReviewedPublisherSha256 { get; init; }
@@ -128,9 +132,22 @@ public sealed record CandidateUtilityComparisonResponse(
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public CandidateUtilityReviewedPublisherPin? ReviewedPublisherPin { get; init; }
 
+    /// <summary>Separate from the pair disposition: available, unavailable, busy, or not_applicable;
+    /// absent when an explicit proof read was not reached. Only available may accompany a witness.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? RecommendationProofStatus { get; init; }
+
+    /// <summary>Present only when the same fully verified incumbent and challenger still match this read.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public CandidatePairRecommendationProofWitness? RecommendationProofWitness { get; init; }
+
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public CandidateComparisonEvidenceRecovery? EvidenceRecovery { get; init; }
 }
+
+/// <summary>Read-only identity of the exact incumbent and complete server proof. Not a token or consent.</summary>
+public sealed record CandidatePairRecommendationProofWitness(string ProofSha256, string ReferenceCandidateKey,
+    string ReferenceManagedFileName, string ReferenceRevision, CandidateUtilityReviewedPublisherPin ReferencePublisherPin);
 
 /// <summary>Which existing comparison side lacks comparable evidence. Never a measurement or authorization.</summary>
 public sealed record CandidateComparisonEvidenceRecovery(string Side, string Need);

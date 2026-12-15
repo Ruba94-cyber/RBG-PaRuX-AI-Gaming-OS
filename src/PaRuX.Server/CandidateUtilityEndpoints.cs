@@ -122,6 +122,8 @@ internal static class CandidateUtilityEndpoints
             CancellationToken cancellationToken) =>
         {
             if (!IsDesktopLoopbackOwner(context)) return Results.StatusCode(StatusCodes.Status403Forbidden);
+            context.Response.Headers.CacheControl = "no-store";
+            if (request.IncludeRecommendationProofWitness && process.GamingActive) return GamingConflict();
             CandidateUtilityPolicySnapshot policySnapshot;
             try { policySnapshot = policies.Load(); }
             catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
@@ -162,14 +164,17 @@ internal static class CandidateUtilityEndpoints
                     return Results.Ok(NoWinner("comparison_launch_not_comparable", policy.Capability));
             }
 
+            CandidateProofIdentity? expectedChallenger = request.IncludeRecommendationProofWitness
+                && evidence.TryCaptureProvenanceSnapshot(request.CandidateKey, request.ManagedFileName) is { } snapshot
+                ? CandidateProofIdentity.From(snapshot) : null;
+            var activeSource = new ActiveTextModelIdentitySource(process, runtime);
             CandidateUtilityComparisonResult result = await evidence.CompareCandidateToActiveReferenceCandidateAsync(
                 policy,
                 request.CandidateKey,
                 request.ManagedFileName,
                 quality.Environment,
                 performance.Environment,
-                new ActiveTextModelIdentitySource(process, runtime),
-                cancellationToken, expectedDecodeReferencePath: incumbentPath,
+                activeSource, cancellationToken, expectedDecodeReferencePath: incumbentPath,
                 expectedDecodeReference: expectedDecodeReference,
                 reviewedPublisherPin: reviewedPublisherPin).ConfigureAwait(false);
             CandidateUtilityPolicySnapshot currentPolicy;
@@ -189,7 +194,29 @@ internal static class CandidateUtilityEndpoints
                 return Results.Ok(NoWinner("comparison_reviewed_pin_changed", policy.Capability));
 
             bool policyMarginMet = result.Disposition == CandidateUtilityComparisonDisposition.CandidateMeetsReferenceMargin;
-            return Results.Ok(new CandidateUtilityComparisonResponse(
+            CandidatePairRecommendationProofWitness? witness = null;
+            bool proofReadBusy = false;
+            if (request.IncludeRecommendationProofWitness && policyMarginMet
+                && profile.Capability == CandidateEvaluationScope.GeneralChatCapability
+                && !process.GamingActive && expectedChallenger is not null
+                && result.VerifiedActiveReference is { } expectedReference
+                && context.RequestServices.GetService<IRecommendationProofSource>() is { } proofSource)
+            {
+                proofReadBusy = !speedReadGate.Wait(0, cancellationToken);
+                if (!proofReadBusy)
+                {
+                    try
+                    {
+                        witness = await CandidatePairProofWitnessRead.ReadAsync(request, reviewedPublisherPin, expectedChallenger,
+                            expectedReference, CandidateUtilityProofDigest.Policy(policy), CandidateProofEnvironment.From(quality.Environment),
+                            CandidateProofEnvironment.From(performance.Environment), proofSource, activeSource, incumbentPath!,
+                            () => !process.GamingActive, cancellationToken).ConfigureAwait(false);
+                    }
+                    finally { speedReadGate.Release(); }
+                }
+            }
+
+            var response = new CandidateUtilityComparisonResponse(
                 result.Disposition.ToString(),
                 result.ReasonCode,
                 policy.Capability,
@@ -206,7 +233,9 @@ internal static class CandidateUtilityEndpoints
             {
                 ReviewedPublisherPin = reviewedPublisherPin,
                 EvidenceRecovery = result.EvidenceRecovery
-            });
+            };
+            return Results.Ok(CandidatePairProofWitnessRead.Attach(response, request.IncludeRecommendationProofWitness,
+                witness, proofReadBusy));
         });
     }
 

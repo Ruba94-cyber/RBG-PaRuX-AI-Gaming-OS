@@ -720,7 +720,13 @@ internal sealed partial class CandidateEvidenceService
         if (reviewedPublisherPin is not null
             && !IsReviewedComparisonPublisherPinCurrent(candidateKey, candidateManagedFileName, reviewedPublisherPin))
             return NoUtilityWinner("comparison_reviewed_pin_changed");
-        return result with { DecodeSpeed = ReadCurrentComparisonDecodeSpeed(result, cancellationToken) };
+        return result with
+        {
+            DecodeSpeed = ReadCurrentComparisonDecodeSpeed(result, cancellationToken),
+            VerifiedActiveReference = includeDecodeSpeed
+                && result.Disposition == CandidateUtilityComparisonDisposition.CandidateMeetsReferenceMargin
+                ? CandidateProofIdentity.From(active) : null
+        };
     }
 
     /// <summary>One read-only metadata and ledger observation after the caller's last asynchronous fence.

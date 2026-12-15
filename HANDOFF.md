@@ -1,3 +1,5 @@
+- **Windows BIC-16:** Existing exact General Chat pair review can request a read-only incumbent and complete-proof digest. Witness unavailability is separate from NoWinner. Twenty-two offline linked proof tests plus six source checks passed; no actual endpoint/runtime or write/promotion. Core consumption of the reviewed witness and native proof remain open.
+
 - **Windows BIC-13:** Chat can review a color-only copy of an exact unshared opaque factor-only GLB material. Six new encoded-copy tests plus 93 linked regressions passed. The original, unchanged materials, geometry and BIN are preserved; shared and textured material edits are refused. Native preview and attachment save remain NOT RUN.
 
 - **Windows BIC-06:** 100/125/150% evidence requires matching observed desktop executable and assembly digests across all cases/runs. Seventy synthetic PowerShell checks passed. The file claims are not source signing or runtime attestation; actual native Windows/FlaUI remain NOT RUN.

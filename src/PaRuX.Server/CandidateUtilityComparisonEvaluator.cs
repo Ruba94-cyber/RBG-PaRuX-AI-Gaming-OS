@@ -16,6 +16,7 @@ internal sealed record CandidateUtilityComparisonResult(
     CandidateDecodeSpeedComparison? DecodeSpeed = null)
 {
     internal CandidateDecodeLedgerWitness? DecodeSpeedLedger { get; init; }
+    internal CandidateProofIdentity? VerifiedActiveReference { get; init; }
     internal CandidateComparisonEvidenceRecovery? EvidenceRecovery { get; init; }
 }
 
