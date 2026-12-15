@@ -1,3 +1,8 @@
+## 2026-12-15 - Jump directly to a numbered block in the reviewed coding diff
+
+- This commit can jump directly to the exact original block number within the admitted visible diff subset. Filtered-out, malformed or ambiguous references refuse without changing the current selection. No additional Git, source or Apply action is invoked.
+- Linux: 145/145 linked planner, viewport and source checks, versus 141/145 on the prior code. Native WinUI, real Git and Apply remain NOT RUN.
+
 ## 2026-12-15 - Reject a replaced GGUF before explicit first-use Chat assignment
 
 - This commit freezes the picker observation and checks exact size, timestamp and ordinary-file metadata on the held local path through existing Standard Apply. A changed file must be reviewed again; existing split behavior does not attest every shard.

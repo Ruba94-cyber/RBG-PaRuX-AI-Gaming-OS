@@ -345,6 +345,23 @@ namespace PaRuX.Services
             int.TryParse(input, NumberStyles.None, CultureInfo.InvariantCulture, out line) && line > 0
             && input.AsSpan().IndexOfAnyExceptInRange('0', '9') < 0;
 
+        // Use the original ordinal displayed on the snapshot, not the position
+        // within the filtered list. Never jump to a hidden or ambiguous block.
+        internal static SnapshotBlock? LocateSnapshotBlockNumber(IReadOnlyList<int> matches, int count, string input)
+        {
+            if (!TryParseSnapshotLine(input, out int number) || number > count) return null;
+            int previous = -1;
+            SnapshotBlock? found = null;
+            for (int i = 0; i < matches.Count; i++)
+            {
+                int index = matches[i];
+                if (index <= previous || index >= count) return null;
+                previous = index;
+                if (index == number - 1) found = new SnapshotBlock(index, i + 1, matches.Count);
+            }
+            return found;
+        }
+
         /// <summary>Returns a single matching block for a one-based line on the chosen snapshot side.
         /// A zero-count range is an insertion/deletion anchor, not a row on that side.</summary>
         internal static SnapshotBlock? LocateSnapshotLine(IReadOnlyList<CodingReviewHunk> snapshot,

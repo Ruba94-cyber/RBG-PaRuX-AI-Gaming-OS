@@ -596,6 +596,22 @@ namespace PaRuX.Views
             blockNavigation.Children.Add(blockPosition);
             blockNavigation.Children.Add(previousBlock);
             blockNavigation.Children.Add(nextBlock);
+            var snapshotBlockNumber = new TextBox
+            {
+                Header = GameUi.T("Original snapshot block number", "Numero originale del blocco nell’istantanea"),
+                MaxLength = 16
+            };
+            var jumpToBlock = new Button { Content = GameUi.T("Go to matching block", "Vai al blocco corrispondente") };
+            var jumpStatus = new TextBlock { TextWrapping = TextWrapping.Wrap };
+            AutomationProperties.SetAutomationId(snapshotBlockNumber, "Chat_CodingTask_FindingDiffBlockNumber");
+            AutomationProperties.SetAutomationId(jumpToBlock, "Chat_CodingTask_FindingDiffJumpBlock");
+            AutomationProperties.SetHelpText(jumpToBlock, GameUi.T(
+                "Uses the snapshot block number, not its position among matches. Only a block matching the current filters can be shown.",
+                "Usa il numero del blocco nell’istantanea, non la posizione tra le corrispondenze. Si può mostrare solo un blocco compatibile con i filtri correnti."));
+            AutomationProperties.SetLiveSetting(jumpStatus, AutomationLiveSetting.Polite);
+            blockNavigation.Children.Add(snapshotBlockNumber);
+            blockNavigation.Children.Add(jumpToBlock);
+            blockNavigation.Children.Add(jumpStatus);
             AutomationProperties.SetAutomationId(oneBlock, "Chat_CodingTask_FindingDiffOneBlock");
             AutomationProperties.SetAutomationId(previousBlock, "Chat_CodingTask_FindingDiffPreviousBlock");
             AutomationProperties.SetAutomationId(nextBlock, "Chat_CodingTask_FindingDiffNextBlock");
@@ -694,6 +710,8 @@ namespace PaRuX.Views
             {
                 if (!isCurrent()) return;
                 bool oneAtATime = oneBlock.IsChecked == true;
+                jumpStatus.Text = string.Empty;
+                jumpToBlock.IsEnabled = oneAtATime && matchingRows.Count > 0;
                 if (!oneAtATime || direction != 0) ClearLocatedLine();
                 var selection = oneAtATime
                     ? CodingHunkReviewPlanner.SelectSnapshotBlock(matchingRows, selectedBlock, direction) : null;
@@ -718,6 +736,21 @@ namespace PaRuX.Views
             oneBlock.Unchecked += (_, _) => RenderFindingDiffSelection(0);
             previousBlock.Click += (_, _) => RenderFindingDiffSelection(-1);
             nextBlock.Click += (_, _) => RenderFindingDiffSelection(1);
+            snapshotBlockNumber.TextChanged += (_, _) => jumpStatus.Text = string.Empty;
+            jumpToBlock.Click += (_, _) =>
+            {
+                if (!isCurrent() || oneBlock.IsChecked != true || !jumpToBlock.IsEnabled) return;
+                if (CodingHunkReviewPlanner.LocateSnapshotBlockNumber(matchingRows, rows.Count,
+                    snapshotBlockNumber.Text) is not { } found)
+                {
+                    jumpStatus.Text = GameUi.T("Enter a snapshot block number that matches the current filters.",
+                        "Inserisci il numero di un blocco dell’istantanea che corrisponda ai filtri correnti.");
+                    return;
+                }
+                ClearLocatedLine();
+                selectedBlock = found.OriginalIndex;
+                RenderFindingDiffSelection(0);
+            };
             locateLine.TextChanged += (_, _) => ClearLocatedLine();
             locateSide.SelectionChanged += (_, _) => ClearLocatedLine();
             locateBlock.Click += (_, _) =>

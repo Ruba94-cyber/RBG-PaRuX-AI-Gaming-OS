@@ -18,6 +18,29 @@ public sealed class CodingFindingDiffViewportTests
         Assert.True(CodingFindingDiffViewport.SnapshotWeight > CodingFindingDiffViewport.ControlsWeight);
     }
 
+    [Theory]
+    [InlineData("1", 0, 1)]
+    [InlineData("4", 3, 2)]
+    [InlineData("7", 6, 3)]
+    [InlineData("2", -1, -1)]
+    [InlineData("99", -1, -1)]
+    [InlineData(" 4", -1, -1)]
+    [InlineData("٤", -1, -1)]
+    public void Direct_jump_uses_original_block_number_and_respects_filtered_snapshot(string number, int index, int position)
+    {
+        var block = CodingHunkReviewPlanner.LocateSnapshotBlockNumber([0, 3, 6], 8, number);
+        if (index < 0) { Assert.Null(block); return; }
+        Assert.Equal(new CodingHunkReviewPlanner.SnapshotBlock(index, position, 3), block);
+    }
+
+    [Fact]
+    public void Direct_jump_rejects_corrupt_snapshot_index_even_after_a_match()
+    {
+        Assert.Null(CodingHunkReviewPlanner.LocateSnapshotBlockNumber([0, 3, 3], 8, "1"));
+        Assert.Null(CodingHunkReviewPlanner.LocateSnapshotBlockNumber([0, 8], 8, "1"));
+        Assert.Null(CodingHunkReviewPlanner.LocateSnapshotBlockNumber([-1, 0], 8, "1"));
+    }
+
     [Fact]
     public void Read_only_review_wires_two_named_keyboard_scroll_regions_before_rendering_verified_hunks()
     {
@@ -51,5 +74,12 @@ public sealed class CodingFindingDiffViewportTests
         Assert.Contains("HorizontalScrollBarVisibility = ScrollBarVisibility.Auto", snapshot);
         Assert.Contains("finding.ReadOnlyPreview(first, repeated, verified, finalFingerprint)", view[method..start]);
         Assert.Contains("Content = reviewedContent", view[end..]);
+        int jumpStart = view.IndexOf("jumpToBlock.Click +=", end, StringComparison.Ordinal);
+        Assert.True(jumpStart >= 0);
+        string jump = view[jumpStart..view.IndexOf("locateLine.TextChanged", jumpStart, StringComparison.Ordinal)];
+        Assert.Contains("!isCurrent() || oneBlock.IsChecked != true", jump);
+        Assert.Contains("LocateSnapshotBlockNumber(matchingRows, rows.Count", jump);
+        Assert.Contains("selectedBlock = found.OriginalIndex;", jump);
+        Assert.DoesNotContain("await", jump);
     }
 }
