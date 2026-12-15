@@ -1,3 +1,5 @@
+- **Windows BIC-16:** The first-use offline picker will not assign a split model while only its entry file can be verified; Model Hub remains the whole-set review path. Eighteen offline file/wiring checks passed; native Windows path semantics and generic activation-time split verification remain open.
+
 - **Windows BIC-13:** Grouped dataset preparation can write the exact reviewed partition bytes to private fixed staging members and validate complete order/counts and SHA-256. Three new synthetic temp-file writer cases and 19 linked planner cases passed. No native bundle publication, UI export, model or training ran.
 
 - **Windows BIC-16:** A transient Simple cohort evidence failure can be rechecked once by the owner without rerunning evaluations. Four new exact inert cases passed along with 245 linked cases and parsing; no actual transport, model or native action. Windows/RTX acceptance must separately cover first pass, repeated candidate/incumbent qualification and proof-bound manual adoption.

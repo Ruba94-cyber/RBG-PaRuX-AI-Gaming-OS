@@ -1,15 +1,21 @@
 using System;
 using System.IO;
+using PaRuX.Intelligence;
 
 namespace PaRuX.Services;
 
-/// <summary>The existing inventory observation of the one GGUF opened by Chat assignment.
-/// For split models the size is an aggregate, so only the entry shard's timestamp is known.</summary>
+/// <summary>Exact local single-file observation for the onboarding fallback. A bundled or user-imported
+/// single file is an explicit local choice; this is not publisher integrity verification.</summary>
 internal sealed record OnboardingChatAssignmentFile(string Path, long InventoryBytes, DateTime WriteUtc, bool IsSplit)
 {
+    internal static bool IsUnreviewableSplit(string fileNameOrPath, bool inventorySaysSplit) =>
+        inventorySaysSplit || GgufFileNaming.TryParseSplitPart(fileNameOrPath, out _);
+
     internal FileStream? TryOpen()
     {
-        if (InventoryBytes <= 0 || WriteUtc == default || WriteUtc.Kind != DateTimeKind.Utc)
+        // The picker has no exact identities or leases for sibling shards. Never treat an
+        // entry shard as a standalone fallback, including on older/incomplete inventory DTOs.
+        if (IsUnreviewableSplit(Path, IsSplit) || InventoryBytes <= 0 || WriteUtc == default || WriteUtc.Kind != DateTimeKind.Utc)
             return null;
 
         FileStream? lease = null;
@@ -17,7 +23,7 @@ internal sealed record OnboardingChatAssignmentFile(string Path, long InventoryB
         {
             lease = new FileStream(Path, FileMode.Open, FileAccess.Read, FileShare.Read);
             Span<byte> header = stackalloc byte[4];
-            if (lease.Length <= 0 || (IsSplit ? lease.Length >= InventoryBytes : lease.Length != InventoryBytes)
+            if (lease.Length != InventoryBytes
                 || File.GetLastWriteTimeUtc(lease.SafeFileHandle) != WriteUtc
                 || lease.Read(header) != header.Length || !header.SequenceEqual("GGUF"u8))
                 return null;

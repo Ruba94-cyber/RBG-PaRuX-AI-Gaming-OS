@@ -75,7 +75,9 @@ public sealed class ChatAssignmentPickerSourceTests
         Assert.Contains("new OnboardingChatAssignmentFile(m.FilePath, m.SizeBytes, m.LastWriteTimeUtc", source, StringComparison.Ordinal);
         Assert.Contains("ReferenceEquals(choice, selection)", source, StringComparison.Ordinal);
         Assert.Contains("CorporateModelImportPolicy.IsAcceptableModel(model.FileName, model.SizeBytes)", source, StringComparison.Ordinal);
-        Assert.Contains("model.SplitSet is { Complete: false }", source, StringComparison.Ordinal);
+        Assert.Contains("OnboardingChatAssignmentFile.IsUnreviewableSplit(model.FileName, model.SplitSet is not null)",
+            source, StringComparison.Ordinal);
+        Assert.Contains("Split models require whole-set review in Model Hub", source, StringComparison.Ordinal);
         Assert.Contains("FileAttributes.ReparsePoint", source, StringComparison.Ordinal);
         Assert.Contains("FileAttributes.Offline", source, StringComparison.Ordinal);
 

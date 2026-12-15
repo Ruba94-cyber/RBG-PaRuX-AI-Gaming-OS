@@ -89,7 +89,12 @@ namespace PaRuX.Views
             Unloaded += (_, _) => Interlocked.Increment(ref _generation);
             card.Children.Add(combo);
             card.Children.Add(apply);
-            if (choices.Length == 0)
+            bool containsSplit = installedChatModels.Any(model =>
+                OnboardingChatAssignmentFile.IsUnreviewableSplit(model.FileName, model.SplitSet is not null));
+            if (containsSplit)
+                _status.Text = it ? "I modelli in più parti richiedono la verifica dell’intero set nel Centro modelli. Qui sono disponibili solo i modelli a file singolo."
+                    : "Split models require whole-set review in Model Hub. Only single-file models are available here.";
+            else if (choices.Length == 0)
                 _status.Text = it ? "Non ci sono modelli locali idonei da scegliere." : "No eligible local models are available to choose.";
             card.Children.Add(_status);
             Content = card;
@@ -97,7 +102,7 @@ namespace PaRuX.Views
 
         private static bool IsChatPickerModel(ManagedModelInfo model)
         {
-            if (model.SplitSet is { Complete: false }
+            if (OnboardingChatAssignmentFile.IsUnreviewableSplit(model.FileName, model.SplitSet is not null)
                 || !CorporateModelImportPolicy.IsAcceptableModel(model.FileName, model.SizeBytes))
                 return false;
             string path = model.FilePath;
@@ -150,8 +155,8 @@ namespace PaRuX.Views
                 return;
             }
 
-            // Hold the observed GGUF entry open for read through the existing owner request.
-            // This denies ordinary writes/deletes on Windows; it does not verify a split set's other parts.
+            // Hold the observed single GGUF open through the existing owner request.
+            // Windows sharing denies ordinary writes/deletes while this lease is held.
             using FileStream? lease = choice.File.TryOpen();
             if (lease is null)
             {
