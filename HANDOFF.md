@@ -1,3 +1,5 @@
+- **Windows media:** Verify files and status polling preserve the exact selected checkpoint if it cannot be observed instead of clearing it and verifying a default. Sixteen focused exact resolver/reader and source cases passed; the added full-suite fixture and native Windows/ComfyUI remain NOT RUN. This does not attest main publisher bytes.
+
 - **Windows BIC-08 test follow-up:** Preserve the concrete TEMP SQLite regression for project-pin lookup across disable, competing registry change, removal and re-enable. The linked targeted run now includes all 11 passing cases on the checked-in test source. Windows/full suite remain NOT RUN.
 
 - **Windows BIC-08:** Project pins respect exact source enablement even if indexed rows survive a disable/removal. Eleven exact linked TEMP SQLite cases passed, including absence of lookup when disabled, source change during read, and a positive re-enable. No actual user files, inference or native Windows executed.

@@ -48,6 +48,14 @@ internal static class MediaCheckpointResolution
     /// status and the next job both fall back to the template default and say so.</summary>
     public static MediaCheckpointEffective Resolve(string type) => WithFamily(type, ApplyCapabilityMode(type, ResolveBase(type), forJob: false));
 
+    // Verification observes the current selection; temporary loss must not
+    // erase it or let a different checkpoint satisfy the same action.
+    internal static MediaCheckpointEffective ObserveForVerification(string type)
+    {
+        MediaCheckpointEffective baseline = ResolveBase(type, preserveMissingOverride: true, out bool missing);
+        return missing ? baseline : WithFamily(type, ApplyCapabilityMode(type, baseline, forJob: false));
+    }
+
     /// <summary>Resolve for a job about to run: records the routing trace and throws a typed refusal when a Forced
     /// checkpoint cannot be used (no substitution).</summary>
     public static MediaCheckpointEffective ResolveForJob(string type)
@@ -244,7 +252,9 @@ internal static class MediaCheckpointResolution
         return baseline with { Routing = decision };
     }
 
-    private static MediaCheckpointEffective ResolveBase(string type)
+    private static MediaCheckpointEffective ResolveBase(string type) => ResolveBase(type, preserveMissingOverride: false, out _);
+
+    private static MediaCheckpointEffective ResolveBase(string type, bool preserveMissingOverride, out bool missing)
     {
         string template = TemplatePathFor(type);
         string templateFile = Path.GetFileName(template);
@@ -252,7 +262,8 @@ internal static class MediaCheckpointResolution
 
         string? overrideFile = LocalAiPaths.GetMediaCheckpointOverride(type);
         string? cleared = null;
-        if (overrideFile != null && !File.Exists(LocalAiPaths.MainModelPath(overrideFile)))
+        missing = overrideFile != null && !File.Exists(LocalAiPaths.MainModelPath(overrideFile));
+        if (missing && !preserveMissingOverride)
         {
             LocalAiPaths.ClearMediaCheckpointOverride(type);
             cleared = overrideFile;

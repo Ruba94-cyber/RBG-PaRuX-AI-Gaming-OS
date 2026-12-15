@@ -5,9 +5,10 @@ namespace PaRuX.Server;
 /// <summary>Companion plan for the checkpoint the next job of a media type will load. Read-only.</summary>
 internal static class MediaCompanionPlanReader
 {
-    internal static MediaCompanionPlan Build(string type)
+    internal static MediaCompanionPlan Build(string type, bool observeOnly = false)
     {
-        MediaCheckpointEffective effective = MediaCheckpointResolution.Resolve(type);
+        MediaCheckpointEffective effective = observeOnly
+            ? MediaCheckpointResolution.ObserveForVerification(type) : MediaCheckpointResolution.Resolve(type);
         string fileName = effective.File;
         string checkpointPath = LocalAiPaths.MainModelPath(fileName);
         MediaFamilyDetection detection = File.Exists(checkpointPath)

@@ -85,6 +85,31 @@ public sealed class MediaCheckpointGateTests : IDisposable
     }
 
     [Fact]
+    public void Verification_observes_missing_override_without_clearing_it_or_using_the_default()
+    {
+        const string file = "zimage_custom.safetensors";
+        string model = Path.Combine(LocalAiPaths.DiffusionModelsPath, file);
+        WriteHeader(model, ZImageNames);
+        WriteHeader(Path.Combine(LocalAiPaths.DiffusionModelsPath, "z_image_turbo_nvfp4.safetensors"), ZImageNames);
+        LocalAiPaths.SetMediaCheckpointOverride("image", file);
+        string preferences = Path.Combine(PaRuXDataRoot.Path, "media-checkpoint-overrides.json");
+        byte[] before = File.ReadAllBytes(preferences);
+        File.Delete(model);
+
+        var missing = MediaCompanionPlanReader.Build("image", observeOnly: true);
+        Assert.Equal(file, missing.MainFileName);
+        Assert.NotEqual("supported", missing.Support);
+        Assert.Equal(file, LocalAiPaths.GetMediaCheckpointOverride("image"));
+        Assert.Equal(before, File.ReadAllBytes(preferences));
+
+        WriteHeader(model, ZImageNames);
+        var recovered = MediaCompanionPlanReader.Build("image", observeOnly: true);
+        Assert.Equal(file, recovered.MainFileName);
+        Assert.Equal("supported", recovered.Support);
+        Assert.Equal(before, File.ReadAllBytes(preferences));
+    }
+
+    [Fact]
     public void A_wrong_family_override_is_refused_and_nothing_is_saved()
     {
         string file = "flux2_for_image.safetensors";

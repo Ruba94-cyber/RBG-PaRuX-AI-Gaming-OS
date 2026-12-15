@@ -88,7 +88,7 @@ public sealed class MediaSetupService
             speech.GetStatusAsync(CancellationToken.None).GetAwaiter().GetResult());
     }
 
-    private MediaSetupPlan PlanFor(string type, bool freshSpeech = false, bool discover = false, CancellationToken ct = default)
+    private MediaSetupPlan PlanFor(string type, bool freshSpeech = false, bool discover = false, CancellationToken ct = default, bool observeOnly = false)
     {
         if (PlanOverride is { } planOverride) return planOverride(type, freshSpeech);
         if (type == "3d")
@@ -122,12 +122,12 @@ public sealed class MediaSetupService
                     snapshot.Status.LastSuccess is { } observed && observed <= DateTime.UtcNow ? observed : null, usable),
                 checkpoint, stamp);
         }
-        if (type != "speech") return CurrentPlan(type, discover, _internet.GetEnabled);
+        if (type != "speech") return CurrentPlan(type, discover, _internet.GetEnabled, observeOnly);
         SpeechEngineStatus engine = ReadSpeechStatus(freshSpeech);
         return MediaSetupPlanner.PlanSpeech(engine.SttInstalled, engine.TtsInstalled);
     }
 
-    internal static MediaSetupFacts ReadFacts(string type = "image")
+    internal static MediaSetupFacts ReadFacts(string type = "image", bool observeOnly = false)
     {
         bool comfy = File.Exists(LocalAiPaths.ComfyMain) && File.Exists(LocalAiPaths.ComfyPython);
         bool assistant = LocalAiPaths.IsStandardMediaAssistantInstalled;
@@ -141,7 +141,7 @@ public sealed class MediaSetupService
         {
             try
             {
-                MediaCompanionPlan plan = MediaCompanionPlanReader.Build(type);
+                MediaCompanionPlan plan = MediaCompanionPlanReader.Build(type, observeOnly);
                 companionCheckpoint = plan.MainFileName;
                 supportedCompanionCheckpointFamily = plan.Support == "supported" ? plan.FamilyId : null;
                 missingCompanions = MediaSetupFacts.CompanionBytes(plan);
@@ -184,7 +184,7 @@ public sealed class MediaSetupService
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
     }
 
-    internal static MediaSetupPlan CurrentPlan(string type = "image", bool discover = false, Func<bool>? internetEnabled = null)
+    internal static MediaSetupPlan CurrentPlan(string type = "image", bool discover = false, Func<bool>? internetEnabled = null, bool observeOnly = false)
     {
         var (hw, _, _) = MediaCatalogueLive.DetectHardware();
         MediaCatalogue catalogue = MediaCatalogue.Shipped;
@@ -200,7 +200,7 @@ public sealed class MediaSetupService
                 usable = !GamingHardOffWatch.MarkerActive() && MediaDiscoveryLive.IsDiscoveryUsable(snapshot.Status, internetEnabled: internetEnabled);
             }
         }
-        MediaSetupFacts facts = ReadFacts(type);
+        MediaSetupFacts facts = ReadFacts(type, observeOnly);
         return MediaSetupPlanner.Plan(catalogue, hw, facts,
             MediaCatalogueLive.NoVerifiedJobTiming, type, usable, lastSuccess, requireCurrentDiscovery: discover);
     }
@@ -222,7 +222,7 @@ public sealed class MediaSetupService
         type = NormalizeType(type);
         DateTime observedAtUtc = type == "music" && MusicStatusObservationClock is { } observe
             ? observe() : DateTime.UtcNow;
-        MediaSetupPlan plan = PlanFor(type, discover: discover);
+        MediaSetupPlan plan = PlanFor(type, discover: discover, observeOnly: true);
         bool canImportDepth = type == "3d" && _threed is not null && !GamingHardOffWatch.MarkerActive()
             && LocalDepthPackStorage.CanImportAtManagedLocation();
         lock (_gate)
@@ -338,7 +338,7 @@ public sealed class MediaSetupService
         LocalAiPaths.GuidedMediaOverrideSnapshot? prior =
             !verifyOnly && type is ("image" or "edit" or "video") && StepOverride is null
                 ? LocalAiPaths.ReadGuidedMediaOverride(type) : null;
-        MediaSetupPlan? current = discover || verifyOnly ? PlanFor(type, discover: discoverSetup) : null;
+        MediaSetupPlan? current = discover || verifyOnly ? PlanFor(type, discover: discoverSetup, observeOnly: verifyOnly) : null;
         var request = new SetupRequest(type, discoverSetup, checkpointOffer, verifyOnly, epoch,
             verifyOnly && type == "music" ? current?.CompanionInventoryStamp : null,
             supportsComfy ? currentEpoch : CancellationToken.None, prior);
@@ -467,7 +467,7 @@ public sealed class MediaSetupService
         MediaCompanionActivationLease? heldCompanions = null;
         try
         {
-            MediaSetupPlan plan = PlanFor(type, freshSpeech: true, discover: request.Discover, ct: ct);
+            MediaSetupPlan plan = PlanFor(type, freshSpeech: true, discover: request.Discover, ct: ct, observeOnly: request.VerifyOnly);
             if (request.VerifyOnly && (!CanVerifyOnly(plan, type) || (type == "music"
                 && !string.Equals(request.VerificationStamp, plan.CompanionInventoryStamp, StringComparison.Ordinal))))
             {
@@ -546,7 +546,7 @@ public sealed class MediaSetupService
                     }
                     else if (step.Id == companionsStepId)
                         (verifiedCheckpoint, verifiedStamp, heldCompanions) = await FetchCompanionsAsync(step, type, verifyOnly,
-                            CheckpointName(plan, type), prepared, stepTimeout.Token);
+                            CheckpointName(plan, type), prepared, stepTimeout.Token, observeOnly: request.VerifyOnly);
                     ct.ThrowIfCancellationRequested();
                     if (requiresInternet) RequireCurrentInternetEpoch(request, step.Id);
                 }
@@ -563,7 +563,7 @@ public sealed class MediaSetupService
                 }
             }
 
-            MediaSetupPlan after = PlanFor(type, freshSpeech: true, discover: request.Discover, ct: ct);
+            MediaSetupPlan after = PlanFor(type, freshSpeech: true, discover: request.Discover, ct: ct, observeOnly: request.VerifyOnly);
             ct.ThrowIfCancellationRequested();
             if (acquisition is not null) RequireCurrentInternetEpoch(request, acquisition.Id);
             if (prepared is not null)
@@ -992,11 +992,11 @@ public sealed class MediaSetupService
     }
 
     private async Task<(string Checkpoint, string? Stamp, MediaCompanionActivationLease? Lease)> FetchCompanionsAsync(MediaSetupStep step, string type, bool verifyOnly,
-        string? expectedCheckpoint, PreparedGuidedCheckpoint? prepared, CancellationToken ct)
+        string? expectedCheckpoint, PreparedGuidedCheckpoint? prepared, CancellationToken ct, bool observeOnly)
     {
         string modelsRoot = Path.Combine(LocalAiPaths.ComfyApp, "models");
         var fetcher = new MediaCompanionFetcher(_downloads, modelsRoot);
-        MediaCompanionPlan plan = prepared is null ? MediaCompanionPlanReader.Build(type) : ReadGuidedCompanionPlan(prepared, type);
+        MediaCompanionPlan plan = prepared is null ? MediaCompanionPlanReader.Build(type, observeOnly) : ReadGuidedCompanionPlan(prepared, type);
         if (!MediaSetupFacts.MatchesCheckpoint(plan.MainFileName, expectedCheckpoint))
             throw new MediaSetupException(step.Id, "The active checkpoint changed. Review setup again; no companion download was started.");
         if (plan.Support != "supported")
@@ -1031,7 +1031,7 @@ public sealed class MediaSetupService
 
         // Existing companions can change while another file downloads. Take a
         // new inventory baseline and recheck all pinned local bytes after transfer.
-        MediaCompanionPlan installed = prepared is null ? MediaCompanionPlanReader.Build(type) : ReadGuidedCompanionPlan(prepared, type);
+        MediaCompanionPlan installed = prepared is null ? MediaCompanionPlanReader.Build(type, observeOnly) : ReadGuidedCompanionPlan(prepared, type);
         Update(step.Id, "Verifying: " + step.Title, 0, 0);
         return await VerifyCompanionPassAsync(step, fetcher, installed, plan.MainFileName, prepared is not null ? modelsRoot : null, ct);
     }
