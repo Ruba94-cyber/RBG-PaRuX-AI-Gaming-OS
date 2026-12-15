@@ -71,28 +71,39 @@ internal readonly record struct LocalGlbOffset(int X, int Y, int Z)
 
 internal enum LocalGlbTargetAxis { Longest, X, Y, Z }
 
-/// <summary>Requested indexed world-axis extent after rotation, expressed in whole millimetres.</summary>
-internal readonly record struct LocalGlbTargetSize(int Millimetres, LocalGlbTargetAxis Axis = LocalGlbTargetAxis.Longest)
+/// <summary>Requested indexed world-axis extent after rotation, in fixed-point millimetres.</summary>
+internal readonly record struct LocalGlbTargetSize(int Millimetres, LocalGlbTargetAxis Axis = LocalGlbTargetAxis.Longest,
+    int FractionTenths = 0)
 {
     internal const int MaximumMillimetres = 1_000_000;
-    // GLB node transforms use floats. Refuse a result when the saved bytes cannot reproduce
-    // the requested whole millimetre to within one quarter millimetre.
+    // Keep the accepted error for existing whole-mm targets. Fractional targets
+    // must fit within half of one 0.1 mm input step, or no copy is offered.
     internal const double ToleranceMetres = 0.00025d;
     internal bool IsSupported => Millimetres is >= 1 and <= MaximumMillimetres
+        && FractionTenths is >= 0 and <= 9 && (Millimetres < MaximumMillimetres || FractionTenths == 0)
         && Axis is LocalGlbTargetAxis.Longest or LocalGlbTargetAxis.X or LocalGlbTargetAxis.Y or LocalGlbTargetAxis.Z;
-    internal double Metres => Millimetres / 1000d;
+    internal decimal TargetMillimetres => Millimetres + FractionTenths / 10m;
+    internal double Metres => (Millimetres * 10 + FractionTenths) / 10000d;
+    internal double VerificationToleranceMetres => FractionTenths == 0 ? ToleranceMetres : 0.00005d;
 
     internal static bool TryParse(string text, out LocalGlbTargetSize target)
     {
         target = default;
-        if (text.Length is < 1 or > 7 || text[0] == '0') return false;
-        int value = 0;
-        foreach (char c in text)
+        if (text.Length is < 1 or > 9 || text[0] == '0') return false;
+        int value = 0, fraction = 0;
+        int i = 0;
+        for (; i < text.Length && char.IsAsciiDigit(text[i]); i++)
         {
-            if (!char.IsAsciiDigit(c)) return false;
-            value = value * 10 + c - '0';
+            if (i == 7) return false;
+            value = value * 10 + text[i] - '0';
         }
-        var parsed = new LocalGlbTargetSize(value);
+        if (i == 0) return false;
+        if (i < text.Length)
+        {
+            if (text.Length != i + 2 || text[i] is not ('.' or ',') || !char.IsAsciiDigit(text[i + 1])) return false;
+            fraction = text[i + 1] - '0';
+        }
+        var parsed = new LocalGlbTargetSize(value, FractionTenths: fraction);
         if (!parsed.IsSupported) return false;
         target = parsed;
         return true;
@@ -287,19 +298,19 @@ internal static class LocalGlbOrientation
             throw Invalid();
         if (targetSize is { } verified)
         {
-            double tolerance = LocalGlbTargetSize.ToleranceMetres;
+            double tolerance = verified.VerificationToleranceMetres;
             if (Math.Abs(MeasureExtent((afterMin, afterMax), verified.Axis) - verified.Metres) > tolerance
-                || !ExtentMatches(rotatedBounds.Min.X, rotatedBounds.Max.X, afterMin.X, afterMax.X)
-                || !ExtentMatches(rotatedBounds.Min.Y, rotatedBounds.Max.Y, afterMin.Y, afterMax.Y)
-                || !ExtentMatches(rotatedBounds.Min.Z, rotatedBounds.Max.Z, afterMin.Z, afterMax.Z))
+                || !ExtentMatches(rotatedBounds.Min.X, rotatedBounds.Max.X, afterMin.X, afterMax.X, tolerance)
+                || !ExtentMatches(rotatedBounds.Min.Y, rotatedBounds.Max.Y, afterMin.Y, afterMax.Y, tolerance)
+                || !ExtentMatches(rotatedBounds.Min.Z, rotatedBounds.Max.Z, afterMin.Z, afterMax.Z, tolerance))
                 throw Invalid();
         }
         placement = new(beforeMin, beforeMax, afterMin, afterMax);
         return output;
 
         Vector3 AroundPivot(Vector3 from) => Vector3.Transform((from - pivot) * scale, rotation) + pivot;
-        bool ExtentMatches(float min, float max, float savedMin, float savedMax) =>
-            Math.Abs(((double)max - min) * scale.X - ((double)savedMax - savedMin)) <= LocalGlbTargetSize.ToleranceMetres;
+        bool ExtentMatches(float min, float max, float savedMin, float savedMax, double tolerance) =>
+            Math.Abs(((double)max - min) * scale.X - ((double)savedMax - savedMin)) <= tolerance;
     }
 
     private static (Vector3 Min, Vector3 Max) IndexedBounds(GlbMeshData mesh, CancellationToken ct,

@@ -389,21 +389,61 @@ public sealed class GlbTargetSizeTests
     }
 
     [Theory]
-    [InlineData("1", 1)]
-    [InlineData("57", 57)]
-    [InlineData("1000000", 1_000_000)]
-    [InlineData("0", 0)]
-    [InlineData("-57", 0)]
-    [InlineData("057", 0)]
-    [InlineData("5.7", 0)]
-    [InlineData("57mm", 0)]
-    [InlineData(" 57", 0)]
-    [InlineData("５７", 0)]
-    [InlineData("1000001", 0)]
-    public void Exact_size_accepts_whole_ascii_millimetres_only(string text, int expected)
+    [InlineData("1", 1, 0)]
+    [InlineData("57", 57, 0)]
+    [InlineData("1000000", 1_000_000, 0)]
+    [InlineData("1000000.0", 1_000_000, 0)]
+    [InlineData("5.7", 5, 7)]
+    [InlineData("57,4", 57, 4)]
+    [InlineData("0", 0, 0)]
+    [InlineData("0.4", 0, 0)]
+    [InlineData("-57", 0, 0)]
+    [InlineData("057", 0, 0)]
+    [InlineData("5.70", 0, 0)]
+    [InlineData("5,", 0, 0)]
+    [InlineData("57mm", 0, 0)]
+    [InlineData(" 57", 0, 0)]
+    [InlineData("５７", 0, 0)]
+    [InlineData("1000000.1", 0, 0)]
+    [InlineData("1000001", 0, 0)]
+    public void Exact_size_supports_at_most_one_decimal_and_no_implicit_rounding(string text, int expected, int tenths)
     {
         Assert.Equal(expected != 0, LocalGlbTargetSize.TryParse(text, out var parsed));
         Assert.Equal(expected, parsed.Millimetres);
+        Assert.Equal(tenths, parsed.FractionTenths);
+        if (expected != 0)
+        {
+            Assert.Equal(expected + tenths / 10m, parsed.TargetMillimetres);
+            Assert.Equal(tenths == 0 ? 0.00025d : 0.00005d, parsed.VerificationToleranceMetres);
+        }
+    }
+
+    [Theory]
+    [InlineData("57.4", 0, 0)]
+    [InlineData("57,4", 2, 90)]
+    public void Fractional_target_is_verified_on_the_encoded_visible_axis(string text, int axisValue, int roll)
+    {
+        byte[] source = CableLabelBlank(false), untouched = source.ToArray();
+        Assert.True(LocalGlbTargetSize.TryParse(text, out var size));
+        var axis = (LocalGlbTargetAxis)axisValue;
+        var target = size with { Axis = axis };
+        byte[] result = Transform(source, target, out var placement, roll: roll);
+        var extent = placement.AfterMax - placement.AfterMin;
+        double verified = axis == LocalGlbTargetAxis.Y
+            ? (double)placement.AfterMax.Y - placement.AfterMin.Y
+            : Math.Max((double)extent.X, Math.Max((double)extent.Y, extent.Z));
+        Assert.InRange(verified * 1000, 57.35, 57.45);
+        Assert.Equal(Binary(source), Binary(result));
+        Assert.Equal(untouched, source);
+    }
+
+    [Fact]
+    public void Fractional_target_precision_does_not_invent_an_off_origin_fit()
+    {
+        byte[] source = CableLabelBlank(false, farFromOrigin: true), snapshot = source.ToArray();
+        Assert.True(LocalGlbTargetSize.TryParse("57.4", out var size));
+        Assert.Throws<InvalidDataException>(() => Transform(source, size, out _));
+        Assert.Equal(snapshot, source);
     }
 
     private static byte[] Transform(byte[] input, LocalGlbTargetSize target, out LocalGlbPlacement placement,

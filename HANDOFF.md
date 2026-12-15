@@ -1,3 +1,8 @@
+## 2026-12-15 - Fit a reviewed GLB copy to a tenth of a millimetre
+
+- This commit admits one fractional digit, with a decimal point or comma, in ordinary Chat's existing proportional GLB fit. For a fractional target, the saved indexed geometry must match within 0.05 mm, or the copy is refused. Rotation, optional ground placement, whole-mm behavior and separate reviewed-copy flow remain intact. The original is unchanged.
+- Linux: 97/97 direct compiled GLB geometry and binding cases including 88 exact-parent regressions. Real WinUI, copy save, viewer, slicer and printing remain NOT RUN.
+
 ## 2026-12-15 - Reject internally inconsistent Computer Use ready receipts
 
 - This commit withholds receipts that claim readiness with inconsistent action counts or GUI readback scope. It aligns the signing, verification and presentation layers with Core even when newer ordinal evidence is absent. If supplied, steps must be consistent. Honest non-ready and legacy unsigned summaries remain readable.

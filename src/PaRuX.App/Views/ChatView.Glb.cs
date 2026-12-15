@@ -167,13 +167,13 @@ public sealed partial class ChatView
             var targetMm = new TextBox
             {
                 Header = T("Target dimension (mm)", "Dimensione desiderata (mm)"),
-                PlaceholderText = T("For example, 75", "Per esempio, 75"),
-                MaxLength = 7, Visibility = Visibility.Collapsed
+                PlaceholderText = T("For example, 75 or 75.4", "Per esempio, 75 o 75,4"),
+                MaxLength = 32, Visibility = Visibility.Collapsed
             };
             AutomationProperties.SetAutomationId(targetMm, "Chat_GLB_TargetSize_Millimetres");
             AutomationProperties.SetHelpText(targetMm, T(
-                "Enter a whole number from 1 to 1000000. Proportional resize is limited to 25%–400% and cannot be combined with separate axes. Ground placement can be applied after resizing.",
-                "Inserisci un numero intero da 1 a 1000000. La scala proporzionale è limitata al 25%–400% e non si può combinare con assi separati. Puoi appoggiare il modello a terra dopo il ridimensionamento."));
+                "Enter 1 to 1000000 mm with at most one decimal using a dot or comma. Proportional resize is limited to 25%–400% and cannot be combined with separate axes. Ground placement can be applied after resizing.",
+                "Inserisci da 1 a 1000000 mm con al massimo un decimale separato da punto o virgola. La scala proporzionale è limitata al 25%–400% e non si può combinare con assi separati. Puoi appoggiare il modello a terra dopo il ridimensionamento."));
             var separateAxes = new CheckBox { Content = T("Scale X, Y and Z separately before rotation",
                 "Ridimensiona X, Y e Z separatamente prima della rotazione") };
             AutomationProperties.SetAutomationId(separateAxes, "Chat_GLB_IndependentScale");
@@ -340,8 +340,11 @@ public sealed partial class ChatView
                         string dimension = reviewedTarget.Axis == LocalGlbTargetAxis.Longest
                             ? T("Longest dimension", "Dimensione maggiore")
                             : T($"{reviewedTarget.Axis} dimension", $"Dimensione {reviewedTarget.Axis}");
-                        status.Text += T($"{dimension} verified within 0.25 mm of {reviewedTarget.Millimetres} mm.",
-                            $"{dimension} verificata entro 0,25 mm da {reviewedTarget.Millimetres} mm.") + "\n";
+                        string requested = reviewedTarget.TargetMillimetres.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
+                        string tolerance = (reviewedTarget.VerificationToleranceMetres * 1000).ToString("0.##",
+                            System.Globalization.CultureInfo.InvariantCulture);
+                        status.Text += T($"{dimension} verified within {tolerance} mm of {requested} mm.",
+                            $"{dimension} verificata entro {tolerance.Replace('.', ',')} mm da {requested.Replace('.', ',')} mm.") + "\n";
                     }
                     if (groundRequested)
                         status.Text += T("Ground placement was verified on the visible geometry before the requested offsets.",
@@ -551,8 +554,8 @@ public sealed partial class ChatView
                     ? T("Enter a valid offset for all three axes before previewing.",
                         "Inserisci uno spostamento valido per tutti e tre gli assi prima di visualizzare l’anteprima.")
                     : !TryTarget(out _)
-                        ? T("Use a whole millimetre size from 1 to 1000000, without separate axes or ground placement.",
-                            "Usa una dimensione intera da 1 a 1000000 mm, senza assi separati o appoggio a terra.")
+                        ? T("Use a size from 1 to 1000000 mm, with at most one decimal and without separate axes.",
+                            "Usa una dimensione da 1 a 1000000 mm, con al massimo un decimale e senza assi separati.")
                     : HasChanges()
                         ? T("Preview the model change before saving.", "Visualizza la modifica del modello prima di salvare.")
                         : T("The original is unchanged.", "L’originale non è stato modificato.");
