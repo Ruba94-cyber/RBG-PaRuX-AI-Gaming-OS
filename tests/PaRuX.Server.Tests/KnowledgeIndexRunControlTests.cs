@@ -86,6 +86,53 @@ public sealed class KnowledgeIndexRunControlTests
         Assert.Contains("KnowledgeIndexRunControl.ShouldPoll(item.Status.State, item.Status.ControlRevision", source);
     }
 
+    [Theory]
+    [InlineData("paused", true, 1, true)]
+    [InlineData("paused", true, 10_001, false)]
+    [InlineData("paused", false, 1, false)]
+    [InlineData("running", true, 1, false)]
+    [InlineData("done", true, 1, false)]
+    public void Resume_observation_polls_only_the_still_paused_exact_run_within_its_budget(
+        string state, bool same, long now, bool expected)
+    {
+        Assert.Equal(expected, KnowledgeIndexRunControl.ShouldPollForResume(state, Current,
+            same ? Current : Replaced, now, KnowledgeIndexRunControl.ResumeObservationMilliseconds));
+        Assert.False(KnowledgeIndexRunControl.ShouldPollForResume(state, null, Current, now, 10_000));
+        Assert.False(KnowledgeIndexRunControl.ShouldPollForResume(state, Guid.Empty, Guid.Empty, now, 10_000));
+    }
+
+    [Fact]
+    public void Desktop_pause_resume_has_no_source_only_fallback_and_requires_same_view_observation_for_acknowledgement()
+    {
+        string server = Source("src/PaRuX.Server/Knowledge/KnowledgeService.cs");
+        string client = Source("src/PaRuX.App/Services/KnowledgeClient.cs");
+        foreach (string action in new[] { "pause", "resume" })
+        {
+            string route = "app.MapPost(\"/api/v1/knowledge/sources/{id}/" + action + "-run\"";
+            int start = server.IndexOf(route, StringComparison.Ordinal);
+            Assert.True(start >= 0);
+            int end = server.IndexOf(".RequireDesktopOwner();", start, StringComparison.Ordinal);
+            string verb = char.ToUpperInvariant(action[0]) + action[1..];
+            Assert.Contains("Guid revision", server[start..end]);
+            Assert.Contains($"svc.{verb}Run(id, revision)", server[start..end]);
+            Assert.Contains($"/{action}-run?revision=", client);
+            Assert.Contains($"ControlFolderJob(id, job => job.Control.{verb}(), revision, refuseStopping: true)", server);
+        }
+
+        string view = Source("src/PaRuX.App/Views/DocumentSearchView.cs");
+        Assert.DoesNotContain("KnowledgeClient.Current.PauseAsync(id", view);
+        Assert.DoesNotContain("KnowledgeClient.Current.ResumeAsync(id", view);
+        int begin = view.IndexOf("async Task SetPauseAsync", StringComparison.Ordinal);
+        int request = view.IndexOf("await KnowledgeClient.Current.SetRunPausedAsync", begin, StringComparison.Ordinal);
+        int pending = view.IndexOf("row.ResumePending = (revision", request, StringComparison.Ordinal);
+        Assert.Contains("visit == _folderVisit", view[begin..request]);
+        Assert.Contains("row.ActionEpoch == actionEpoch", view[begin..request]);
+        Assert.Contains("row.ActionRevision == revision", view[begin..request]);
+        Assert.Contains("ReferenceEquals(row, current)", view[begin..request]);
+        Assert.Contains("if (!IsCurrent()) return;", view[request..pending]);
+        Assert.Contains("ShouldPollForResume(item.Status.State, item.Status.ControlRevision", view);
+    }
+
     private static string Source(string relative)
     {
         for (DirectoryInfo? directory = new(AppContext.BaseDirectory); directory != null; directory = directory.Parent)

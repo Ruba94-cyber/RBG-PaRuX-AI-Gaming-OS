@@ -1,3 +1,8 @@
+## 2026-12-15 - Bind owner document-index pause and resume to the observed run
+
+- This commit routes Desktop owner Pause and Resume to the exact observed indexing run. A stale, stopping or replaced run cannot control its replacement. A bounded Resume observation does not report a restart until the status changes; legacy route behavior is unchanged.
+- Linux: 23/23 linked contract, source-wiring and exact method checks with inert jobs, versus 19/23 on the prior code. Full worker regression, real WinUI/Core transport and native acceptance remain NOT RUN.
+
 ## 2026-12-15 - Guard storyboard direction copying against newer saved turns
 
 - This commit keeps the exact source and target scene identities and avoids replacing newer durable conversation turns when copying the two prompts. Refused or stale saves do not report success or publish render tasks.

@@ -499,12 +499,19 @@ public sealed partial class KnowledgeJobService : IDisposable
     public bool Cancel(string id) => ControlFolderJob(id, job => job.RequestStop());
     internal bool CancelRun(string id, Guid revision) => ControlFolderJob(id, job => job.RequestStop(), revision);
 
-    private bool ControlFolderJob(string id, Action<FolderJob> control, Guid? expectedRevision = null)
+    internal bool PauseRun(string id, Guid revision) =>
+        ControlFolderJob(id, job => job.Control.Pause(), revision, refuseStopping: true);
+    internal bool ResumeRun(string id, Guid revision) =>
+        ControlFolderJob(id, job => job.Control.Resume(), revision, refuseStopping: true);
+
+    private bool ControlFolderJob(string id, Action<FolderJob> control, Guid? expectedRevision = null,
+        bool refuseStopping = false)
     {
         lock (_folderJobGate)
         {
             if (_disposed || !_jobs.TryGetValue(id, out FolderJob? job) || job.Finishing
-                || !KnowledgeIndexRunControl.MatchesCurrent(expectedRevision, job.Revision)) return false;
+                || !KnowledgeIndexRunControl.MatchesCurrent(expectedRevision, job.Revision)
+                || (refuseStopping && job.Cts.IsCancellationRequested)) return false;
             control(job);
             return true;
         }
@@ -875,6 +882,14 @@ public static class KnowledgeEndpoints
         // older Core that would ignore unknown parameters on the legacy route.
         app.MapPost("/api/v1/knowledge/sources/{id}/cancel-run", (string id, Guid revision, KnowledgeJobService svc) =>
             svc.CancelRun(id, revision) ? Results.NoContent()
+                : Results.Conflict(new { error = "That indexing run changed or ended. Refresh before trying again." }))
+            .RequireDesktopOwner();
+        app.MapPost("/api/v1/knowledge/sources/{id}/pause-run", (string id, Guid revision, KnowledgeJobService svc) =>
+            svc.PauseRun(id, revision) ? Results.NoContent()
+                : Results.Conflict(new { error = "That indexing run changed or ended. Refresh before trying again." }))
+            .RequireDesktopOwner();
+        app.MapPost("/api/v1/knowledge/sources/{id}/resume-run", (string id, Guid revision, KnowledgeJobService svc) =>
+            svc.ResumeRun(id, revision) ? Results.NoContent()
                 : Results.Conflict(new { error = "That indexing run changed or ended. Refresh before trying again." }))
             .RequireDesktopOwner();
         app.MapGet("/api/v1/knowledge/sources/{id}/status",

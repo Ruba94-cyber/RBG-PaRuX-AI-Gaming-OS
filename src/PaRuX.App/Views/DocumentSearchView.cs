@@ -72,6 +72,7 @@ namespace PaRuX.Views
         private readonly DocumentSearchOpenFeedback _openFeedback = new();
         private bool _hasSearchFeedback;
         private bool _shown;
+        private long _folderVisit;
         private Action? _retireFolderRemoval;
         private Action? _recheckFolderRemoval;
 
@@ -85,7 +86,9 @@ namespace PaRuX.Views
             public Button Search = null!;
             public string ActionState = string.Empty;
             public Guid? ActionRevision;
+            public long ActionEpoch;
             public Guid? StopPendingRevision;
+            public (Guid Revision, long Deadline)? ResumePending;
         }
 
         public DocumentSearchView()
@@ -294,6 +297,14 @@ namespace PaRuX.Views
         public void OnHidden()
         {
             _shown = false;
+            _folderVisit++;
+            foreach (FolderRowUi row in _rows.Values)
+            {
+                if (row.ResumePending is null) continue;
+                row.ResumePending = null;
+                row.ControlStatus.Visibility = Visibility.Collapsed;
+                row.ControlStatus.Text = string.Empty;
+            }
             _retireFolderRemoval?.Invoke();
             _poll.Stop();
             _folderFilterDelay.Stop();
@@ -401,8 +412,13 @@ namespace PaRuX.Views
                     // change. Preserve those controls and their keyboard focus.
                     if (rowsChanged || reload || freshIds.Contains(item.Source.Id))
                         UpdateFolderRow(_rows[item.Source.Id], item.Source, item.Status);
+                    FolderRowUi row = _rows[item.Source.Id];
                     running |= KnowledgeIndexRunControl.ShouldPoll(item.Status.State, item.Status.ControlRevision,
-                        _rows[item.Source.Id].StopPendingRevision);
+                        row.StopPendingRevision);
+                    if (row.ResumePending is { } resume
+                        && KnowledgeIndexRunControl.ShouldPollForResume(item.Status.State, item.Status.ControlRevision,
+                            resume.Revision, Environment.TickCount64, resume.Deadline))
+                        running = true;
                 }
                 if (running && _shown) _poll.Start(); else _poll.Stop();
             }
@@ -484,12 +500,28 @@ namespace PaRuX.Views
                 row.Progress.Value = Math.Min(st.CurrentPage!.Value, st.TotalPages.Value);
             }
 
+            if (row.ResumePending is { } resume && !KnowledgeIndexRunControl.ShouldPollForResume(
+                    st.State, st.ControlRevision, resume.Revision, Environment.TickCount64, resume.Deadline))
+            {
+                row.ResumePending = null;
+                if (st.State == "paused" && st.ControlRevision == resume.Revision)
+                    row.ControlStatus.Text = T("Indexing is still paused. The resume request did not confirm a restart.",
+                        "L’indicizzazione è ancora in pausa. La richiesta di ripresa non ha confermato il riavvio.");
+                else
+                {
+                    row.ControlStatus.Visibility = Visibility.Collapsed;
+                    row.ControlStatus.Text = string.Empty;
+                }
+            }
+
             // Avoid destroying/recreating focused buttons on each polling tick.
             if (row.ActionState == st.State && row.ActionRevision == st.ControlRevision) return;
             row.ActionState = st.State;
+            row.ActionEpoch++;
             if (row.ActionRevision != st.ControlRevision)
             {
                 row.StopPendingRevision = null;
+                row.ResumePending = null;
                 row.ControlStatus.Visibility = Visibility.Collapsed;
                 row.ControlStatus.Text = string.Empty;
             }
@@ -513,13 +545,53 @@ namespace PaRuX.Views
                 };
                 return button;
             }
-            if (st.State == "running")
-                row.Actions.Children.Add(B(T("Pause", "Pausa"), "DocSearch_Pause", () => KnowledgeClient.Current.PauseAsync(id, CancellationToken.None)));
-            else if (st.State == "paused")
-                row.Actions.Children.Add(B(T("Resume", "Riprendi"), "DocSearch_Resume", () => KnowledgeClient.Current.ResumeAsync(id, CancellationToken.None)));
+            if (st.State is "running" or "paused")
+            {
+                if (KnowledgeIndexRunControl.CanShowStop(st.State, st.ControlRevision) && st.ControlRevision is Guid bound)
+                {
+                    bool pause = st.State == "running";
+                    row.Actions.Children.Add(B(pause ? T("Pause", "Pausa") : T("Resume", "Riprendi"),
+                        pause ? "DocSearch_Pause" : "DocSearch_Resume", () => SetPauseAsync(bound, pause)));
+                }
+            }
             else
                 row.Actions.Children.Add(B(st.Files == 0 ? T("Index now", "Indicizza ora") : T("Update", "Aggiorna"), "DocSearch_Index",
                     () => KnowledgeClient.Current.StartAsync(id, CancellationToken.None)));
+
+            async Task SetPauseAsync(Guid revision, bool pause)
+            {
+                long visit = _folderVisit, actionEpoch = row.ActionEpoch;
+                bool IsCurrent() => _shown && visit == _folderVisit && IsLoaded && Visibility == Visibility.Visible
+                    && row.Container.IsLoaded && row.Container.Visibility == Visibility.Visible
+                    && row.ActionEpoch == actionEpoch && row.ActionState == (pause ? "running" : "paused")
+                    && row.ActionRevision == revision
+                    && row.StopPendingRevision != revision
+                    && _rows.TryGetValue(id, out FolderRowUi? current) && ReferenceEquals(row, current);
+                if (!IsCurrent()) return;
+                row.ControlStatus.Visibility = Visibility.Collapsed;
+                row.ControlStatus.Text = string.Empty;
+                try
+                {
+                    await KnowledgeClient.Current.SetRunPausedAsync(id, revision, pause, CancellationToken.None);
+                    if (!IsCurrent()) return;
+                    if (!pause)
+                    {
+                        row.ResumePending = (revision, Environment.TickCount64 + KnowledgeIndexRunControl.ResumeObservationMilliseconds);
+                        row.ControlStatus.Text = T("Resume requested. Waiting for indexing to restart.",
+                            "Ripresa richiesta. In attesa che l’indicizzazione riparta.");
+                        row.ControlStatus.Visibility = Visibility.Visible;
+                    }
+                    // A running row already polls until it reports its pause.
+                }
+                catch (Exception)
+                {
+                    if (!IsCurrent()) return;
+                    row.ResumePending = null;
+                    row.ControlStatus.Text = T("Cannot confirm this request. Refresh the folder status before retrying.",
+                        "Impossibile confermare la richiesta. Aggiorna lo stato della cartella prima di riprovare.");
+                    row.ControlStatus.Visibility = Visibility.Visible;
+                }
+            }
 
             if (KnowledgeIndexRunControl.CanShowStop(st.State, st.ControlRevision) && st.ControlRevision is Guid revision)
                 row.Actions.Children.Add(B(T("Stop", "Ferma"), "DocSearch_Cancel", async () =>
@@ -532,6 +604,7 @@ namespace PaRuX.Views
                         await KnowledgeClient.Current.CancelRunAsync(id, revision, CancellationToken.None);
                         if (!IsCurrent()) return;
                         row.StopPendingRevision = revision;
+                        row.ResumePending = null;
                         row.ControlStatus.Text = T("Stop requested. Waiting for the folder status to confirm indexing has ended.",
                             "Interruzione richiesta. In attesa che lo stato della cartella confermi la fine dell'indicizzazione.");
                     }

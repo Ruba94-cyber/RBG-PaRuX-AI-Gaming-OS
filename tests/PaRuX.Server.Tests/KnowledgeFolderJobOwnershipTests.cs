@@ -56,6 +56,33 @@ public sealed class KnowledgeFolderJobOwnershipTests : IDisposable
     }
 
     [Fact]
+    public async Task Exact_pause_and_resume_never_control_a_replacement_run_for_the_same_folder()
+    {
+        using Rig rig = CreateRig();
+        int gaming = 1;
+        rig.Service.GamingActive = () => Volatile.Read(ref gaming) == 1;
+        Assert.True(rig.Service.Start(rig.SourceId));
+        await WaitForState(rig, "paused");
+        Guid old = Assert.IsType<Guid>(rig.Service.Status(rig.SourceId)?.ControlRevision);
+        Assert.True(rig.Service.CancelRun(rig.SourceId, old));
+        await WaitForState(rig, "cancelled");
+
+        Assert.True(rig.Service.Start(rig.SourceId));
+        await WaitForState(rig, "paused");
+        Guid current = Assert.IsType<Guid>(rig.Service.Status(rig.SourceId)?.ControlRevision);
+        Assert.NotEqual(old, current);
+        Assert.False(rig.Service.PauseRun(rig.SourceId, old));
+        Assert.False(rig.Service.ResumeRun(rig.SourceId, old));
+        Assert.False(rig.Service.PauseRun(rig.SourceId, Guid.Empty));
+        Assert.False(rig.Service.ResumeRun(rig.SourceId, Guid.Empty));
+        Assert.True(rig.Service.PauseRun(rig.SourceId, current));
+        Assert.True(rig.Service.ResumeRun(rig.SourceId, current));
+        Volatile.Write(ref gaming, 0);
+        await WaitForState(rig, "done");
+        Assert.Equal(2, rig.Index.Stats(rig.SourceId).files);
+    }
+
+    [Fact]
     public async Task Dispose_cancels_owned_work_without_waiting_for_an_inflight_provider()
     {
         using Rig rig = CreateRig();

@@ -126,6 +126,14 @@ namespace PaRuX.Services
                 + "/cancel-run?revision=" + revision.ToString("D"), ct);
         }
 
+        public Task SetRunPausedAsync(string id, Guid revision, bool pause, CancellationToken ct)
+        {
+            if (revision == Guid.Empty) throw new ArgumentException("An exact indexing run is required.", nameof(revision));
+            string action = pause ? "/pause-run?revision=" : "/resume-run?revision=";
+            return SendAsync(HttpMethod.Post, "/api/v1/knowledge/sources/" + Uri.EscapeDataString(id)
+                + action + revision.ToString("D"), ct);
+        }
+
         public async Task<KnowledgeSourceStatus> StatusAsync(string id, CancellationToken ct)
         {
             JsonElement e = await SendAsync(HttpMethod.Get, "/api/v1/knowledge/sources/" + Uri.EscapeDataString(id) + "/status", ct).ConfigureAwait(false);
