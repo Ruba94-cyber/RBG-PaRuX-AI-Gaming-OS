@@ -52,6 +52,31 @@ public sealed class PlayniteLauncherControllerObservationTests
         Assert.Equal("XInput controller availability could not be verified.", text);
     }
 
+    [Theory]
+    [InlineData(0, true, "No Windows raw controllers matched")]
+    [InlineData(0, false, "raw controller availability could not be verified")]
+    [InlineData(2, false, "inventory check was incomplete")]
+    [InlineData(1, true, "Windows raw controllers detected for PaRuX: 1.")]
+    [InlineData(16, false, "Windows raw controllers detected for PaRuX: 16.")]
+    [InlineData(17, true, "raw controller availability could not be verified")]
+    public void Independent_windows_inventories_do_not_infer_absent_xinput_means_no_controller(
+        int count, bool complete, string expected)
+    {
+        var describe = typeof(PlayniteLauncherControllerObservation)
+            .GetMethod("DescribeBoth", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+        Assert.NotNull(describe);
+        int reads = 0;
+        Func<int, uint> xinput = _ => 1167u;
+        Func<(int, bool)> raw = () => { reads++; return (count, complete); };
+        string actual = Assert.IsType<string>(describe.Invoke(null, [xinput, raw, (Func<string, string, string>)En]));
+        Assert.Contains("No XInput controllers were detected.", actual);
+        Assert.Contains(expected, actual);
+        Assert.Contains("inventories can include the same device", actual);
+        Assert.Contains("Button bindings and Playnite input were not tested.", actual);
+        Assert.DoesNotContain("Other controller types", actual);
+        Assert.Equal(1, reads);
+    }
+
     [Fact]
     public void Launcher_checks_only_from_its_existing_settings_and_clears_a_retired_observation()
     {
@@ -60,17 +85,21 @@ public sealed class PlayniteLauncherControllerObservationTests
         Assert.True(show >= 0);
         string action = launcher[show..launcher.IndexOf("private ToggleSwitch Toggle(", show, StringComparison.Ordinal)];
         Assert.Contains("!_disposed && _page == Page.Settings && visit == _focusEpoch", action);
-        Assert.Contains("Task.Run(() => ConsoleRawPadNavigator.ObserveXInputSlots(T))", action);
+        Assert.Contains("Task.Run(() => ConsoleRawPadNavigator.ObserveControllerConnections(T))", action);
         Assert.Contains("_controllerObservationBusy", action);
         Assert.DoesNotContain("PlayniteClient", action);
         Assert.DoesNotContain("SettingsStore", action);
-        Assert.Contains("Plain(\"CheckXInput\", T(\"Check XInput controllers\", \"Verifica controller XInput\"), CheckXInputAsync)", launcher);
+        Assert.Contains("Plain(\"CheckXInput\", T(\"Check controller connections\", \"Verifica controller collegati\"), CheckXInputAsync)", launcher);
         Assert.Contains("if (_page == Page.Settings && page != Page.Settings)\n                _controllerObservation.Text = string.Empty;", launcher);
         string navigator = Read("Services", "ConsoleRawPadNavigator.cs");
-        int begin = navigator.IndexOf("internal static string ObserveXInputSlots(", StringComparison.Ordinal);
+        int begin = navigator.IndexOf("internal static string ObserveControllerConnections(", StringComparison.Ordinal);
         Assert.True(begin >= 0);
         string probe = navigator[begin..navigator.IndexOf("private static bool TryReadXInput(", begin, StringComparison.Ordinal)];
-        Assert.Contains("OperatingSystem.IsWindows() ? slot => XInputGetState((uint)slot, out _) : null", probe);
+        Assert.Contains("slot => XInputGetState((uint)slot, out _)", probe);
+        Assert.Contains("WindowsRawGamepadSource.ReadSetupInventory()", probe);
+        Assert.Contains("return (inventory.Devices.Count, inventory.Complete);", probe);
+        Assert.DoesNotContain(".Id", probe);
+        Assert.DoesNotContain(".Name", probe);
         Assert.DoesNotContain("Dispatch(", probe);
     }
 

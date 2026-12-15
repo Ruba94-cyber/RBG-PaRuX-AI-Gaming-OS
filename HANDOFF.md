@@ -1,3 +1,8 @@
+## 2026-12-15 - Distinguish XInput and raw controller observations in Playnite settings
+
+- This commit extends the existing explicit check with a distinct filtered Windows raw controller count and completeness status. It never sums it with XInput or exposes names or device IDs. Nothing is launched, remapped or injected, and this does not verify Playnite input.
+- Linux: 13/13 direct and inert visit checks versus 6/13 on the parent. Native WinRT/XInput, actual controllers and Playnite remain NOT RUN.
+
 ## 2026-12-15 - Collect MSI repair evidence only with its exact lifecycle run
 
 - This commit adds optional repair evidence to the offline collector. It verifies the repair sidecar against the exact MSI and matching verified clean or upgrade report, and revokes repair credit if that report later drifts. Repair evidence does not stand in for the parent lifecycle run. Legacy output is unchanged when no repair is supplied.

@@ -277,7 +277,7 @@ namespace PaRuX.Views
             _yield = Toggle("AiYield", T("Free the graphics card and stop PaRuX AI while a Playnite game runs", "Libera la scheda video e ferma l'IA di PaRuX mentre un gioco di Playnite è in corso"));
             _settingsPage.Children.Add(Note(T("Which screen is your TV, and what the controller buttons do, are chosen in PaRuX Settings > Gaming > Console / TV and Controller buttons.",
                                               "Quale schermo è la tua TV, e cosa fanno i pulsanti del controller, si sceglie in Impostazioni PaRuX > Gaming > Console / TV e Pulsanti del controller.")));
-            var checkControllers = Plain("CheckXInput", T("Check XInput controllers", "Verifica controller XInput"), CheckXInputAsync);
+            var checkControllers = Plain("CheckXInput", T("Check controller connections", "Verifica controller collegati"), CheckXInputAsync);
             _settingsPage.Children.Add(checkControllers);
             _controllerObservation = Note(string.Empty);
             AutomationProperties.SetAutomationId(_controllerObservation, Id + "_XInputObservation_Text");
@@ -292,10 +292,10 @@ namespace PaRuX.Views
             if (_disposed || _page != Page.Settings || _controllerObservationBusy) return;
             _controllerObservationBusy = true;
             int visit = _focusEpoch;
-            _controllerObservation.Text = T("Checking XInput slots…", "Verifica degli slot XInput…");
+            _controllerObservation.Text = T("Checking Windows controller inventories…", "Verifica degli inventari dei controller Windows…");
             try
             {
-                string text = await Task.Run(() => ConsoleRawPadNavigator.ObserveXInputSlots(T));
+                string text = await Task.Run(() => ConsoleRawPadNavigator.ObserveControllerConnections(T));
                 if (!_disposed && _page == Page.Settings && visit == _focusEpoch)
                     _controllerObservation.Text = text;
             }

@@ -345,9 +345,17 @@ public sealed class ConsoleRawPadNavigator : IDisposable
 
     // A user-triggered diagnostic samples only native return codes; it does not
     // use navigation edge state or interpret/dispatch the sampled button values.
-    internal static string ObserveXInputSlots(Func<string, string, string> t) =>
-        PlayniteLauncherControllerObservation.Describe(
-            OperatingSystem.IsWindows() ? slot => XInputGetState((uint)slot, out _) : null, t);
+    internal static string ObserveControllerConnections(Func<string, string, string> t)
+    {
+        if (!OperatingSystem.IsWindows())
+            return PlayniteLauncherControllerObservation.DescribeBoth(null, null, t);
+        return PlayniteLauncherControllerObservation.DescribeBoth(slot => XInputGetState((uint)slot, out _),
+            () =>
+            {
+                var inventory = WindowsRawGamepadSource.ReadSetupInventory();
+                return (inventory.Devices.Count, inventory.Complete);
+            }, t);
+    }
 
     private static bool TryReadXInput(int slot, out Xbox360Report report)
     {
