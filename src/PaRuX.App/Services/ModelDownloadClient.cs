@@ -294,7 +294,7 @@ namespace PaRuX.Services
             DateTimeOffset requestedUtc = DateTimeOffset.UtcNow;
             CandidateUtilityComparisonResponse response = await ReadReviewedRecommendationAsync<CandidateUtilityComparisonResponse>(
                 reviewedCore, HttpMethod.Post, "/api/v1/models/candidate-utility/compare", request, ct,
-                TimeSpan.FromSeconds(35)).ConfigureAwait(false);
+                TimeSpan.FromSeconds(35), request.IncludeRecommendationProofWitness ? FullPairWireJson : null).ConfigureAwait(false);
             return ModelDiscoverPolicy.BindPairVerificationToRead(response, requestedUtc, DateTimeOffset.UtcNow);
         }
 
@@ -304,7 +304,8 @@ namespace PaRuX.Services
                 "/api/v1/models/candidate-recommendation/status", null, ct, TimeSpan.FromSeconds(5));
 
         private static async Task<T> ReadReviewedRecommendationAsync<T>(WorkflowQueueIdentity reviewedCore,
-            HttpMethod method, string route, object? body, CancellationToken ct, TimeSpan timeout) where T : class
+            HttpMethod method, string route, object? body, CancellationToken ct, TimeSpan timeout,
+            JsonSerializerOptions? responseWire = null) where T : class
         {
             RequireReviewedRecommendationCore(reviewedCore, ct);
             using HttpClient client = CreateRecommendationPeerClient(reviewedCore, timeout);
@@ -315,7 +316,7 @@ namespace PaRuX.Services
             if (!response.IsSuccessStatusCode)
                 throw new LocalAiException("Core did not confirm the requested review.");
             T? value = await response.Content.ReadFromJsonAsync<T>(
-                method == HttpMethod.Get ? RecommendationWireJson : null, ct).ConfigureAwait(false);
+                responseWire ?? (method == HttpMethod.Get ? RecommendationWireJson : null), ct).ConfigureAwait(false);
             RequireReviewedRecommendationCore(reviewedCore, ct);
             return value ?? throw new LocalAiException("Core returned no recommendation review receipt.");
         }
@@ -366,6 +367,13 @@ namespace PaRuX.Services
         private static readonly JsonSerializerOptions RecommendationWireJson = new(JsonSerializerDefaults.Web)
         { AllowDuplicateProperties = false, PropertyNameCaseInsensitive = false, RespectRequiredConstructorParameters = true };
 
+        private static readonly JsonSerializerOptions FullPairWireJson = new(RecommendationWireJson)
+        {
+            NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.Strict,
+            UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow,
+            MaxDepth = 8
+        };
+
         public Task<CandidateRecommendationStatusResponse> GetCandidateRecommendationStatusAsync(CancellationToken ct) =>
             SendAsync<CandidateRecommendationStatusResponse>(HttpMethod.Get,
                 "/api/v1/models/candidate-recommendation/status", null, ct);
@@ -376,6 +384,30 @@ namespace PaRuX.Services
             PromoteCandidateRecommendationRequest request, WorkflowQueueIdentity reviewedCore, CancellationToken ct) =>
             SendRecommendationTransitionAsync("/api/v1/models/candidate-recommendation/promote", request, ct, reviewedCore);
 
+        internal async Task<string?> ReadReviewedProofPromotionCapabilityAsync(
+            WorkflowQueueIdentity reviewedCore, CancellationToken ct)
+        {
+            ArgumentNullException.ThrowIfNull(reviewedCore);
+            try
+            {
+                var capability = await ReadReviewedRecommendationAsync<ReviewedProofPromotionCapability>(reviewedCore,
+                    HttpMethod.Get, ReviewedProofPromotionRequest.CapabilityRoute, null, ct, TimeSpan.FromSeconds(5))
+                    .ConfigureAwait(false);
+                return capability.Protocol;
+            }
+            catch (LocalAiException) { return null; } // A legacy or unverified Core cannot open this action.
+        }
+
+        private sealed record ReviewedProofPromotionCapability(string? Protocol);
+
+        internal Task<CandidateRecommendationTransitionResponse> PromoteReviewedProofAsync(ReviewedProofPromotionRequest request,
+            WorkflowQueueIdentity reviewedCore, CancellationToken ct)
+        {
+            ArgumentNullException.ThrowIfNull(reviewedCore);
+            return SendRecommendationTransitionAsync(ReviewedProofPromotionRequest.PromoteRoute, request, ct,
+                reviewedCore, reviewedTimeout: TimeSpan.FromMinutes(2));
+        }
+
         internal Task<CandidateRecommendationTransitionResponse> RollbackCandidateRecommendationAsync(
             RollbackCandidateRecommendationRequest request, WorkflowQueueIdentity reviewedCore, CancellationToken ct) =>
             SendRecommendationTransitionAsync("/api/v1/models/candidate-recommendation/rollback", request, ct, reviewedCore);
@@ -385,7 +417,8 @@ namespace PaRuX.Services
             SendRecommendationTransitionAsync("/api/v1/models/candidate-recommendation/withdraw", request, ct, reviewedCore);
 
         private static async Task<CandidateRecommendationTransitionResponse> SendRecommendationTransitionAsync(
-            string path, object body, CancellationToken ct, WorkflowQueueIdentity? reviewedCore = null)
+            string path, object body, CancellationToken ct, WorkflowQueueIdentity? reviewedCore = null,
+            TimeSpan? reviewedTimeout = null)
         {
             // Reviewed transitions do not run the reconnect/start helper.
             // A reread before dispatch plus a connection-bound OS peer check
@@ -395,7 +428,9 @@ namespace PaRuX.Services
                 server = await PaRuXServerController.Current.EnsureRunningAsync(null, ct).ConfigureAwait(false);
             else
                 RequireReviewedRecommendationCore(reviewedCore, ct);
-            using HttpClient? reviewedClient = reviewedCore is null ? null : CreateRecommendationPeerClient(reviewedCore, TimeSpan.FromSeconds(30));
+            using HttpClient? reviewedClient = reviewedCore is null ? null
+                : reviewedTimeout is { } timeout ? CreateRecommendationPeerClient(reviewedCore, timeout)
+                : CreateRecommendationPeerClient(reviewedCore, TimeSpan.FromSeconds(30));
             Uri target = reviewedCore is null ? new Uri(server!.Endpoint.TrimEnd('/') + path) : new Uri(reviewedCore.Endpoint, path);
             using var request = new HttpRequestMessage(HttpMethod.Post, target) { Content = JsonContent.Create(body) };
             request.Headers.Add("X-PaRuX-Token", reviewedCore?.OwnerToken ?? server!.Token);

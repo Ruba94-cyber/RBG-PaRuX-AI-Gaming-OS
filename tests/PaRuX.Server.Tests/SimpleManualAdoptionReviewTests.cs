@@ -1,0 +1,182 @@
+using PaRuX.Contracts;
+using PaRuX.Services;
+using Xunit;
+
+namespace PaRuX.Server.Tests;
+
+public sealed class SimpleManualAdoptionReviewTests
+{
+    private static readonly DateTimeOffset Clock = new(2026, 6, 20, 10, 0, 0, TimeSpan.Zero);
+    private static readonly WorkflowQueueIdentity Peer = new(new Uri("http://localhost:7144"), "fixture", 9, 2, 6, "fake", "fake");
+    private static readonly string Candidate = new('a', 64);
+    private static readonly string Digest = new('b', 64);
+    private static readonly string Revision = new('c', 40);
+    private static readonly string Job = new('d', 32);
+    private static readonly CandidatePairRecommendationProofWitness Witness = new(new string('e', 64),
+        new string('f', 64), "incumbent.gguf", new string('1', 40), new(new string('2', 64), 512));
+    private static readonly GeneralChatCandidateReview File = new(
+        new(Candidate, new("candidate.gguf", "fixture/candidate.gguf", 1024, Clock.UtcDateTime),
+            "fixture/candidate", Revision, "candidate.gguf", "fixture", Digest),
+        Clock.UtcDateTime, "apache-2.0", ModelLicenseMetadataStatus.Declared, "apache-2.0",
+        Clock.UtcDateTime, false, false, null);
+    private static readonly SimpleCandidateEvaluation.Receipt Receipt = new(Job, Candidate, Peer) { ReviewedCandidate = File };
+    private static readonly SimpleEvaluationComparison Completed = new(Receipt, File, Clock.AddMinutes(-5).UtcDateTime,
+        Clock.AddMinutes(-1).UtcDateTime);
+
+    private static CandidateEvaluationJobStatus JobStatus() => new()
+    {
+        CandidateKey = Candidate, JobId = Job, Status = "Completed",
+        StartedUtc = Completed.StartedUtc, CompletedUtc = Completed.CompletedUtc,
+        Capability = CandidateEvaluationScope.GeneralChatCapability,
+        QualityProfileId = CandidateEvaluationScope.GeneralChatQualityProfileId,
+        QualityProfileVersion = CandidateEvaluationScope.GeneralChatQualityProfileVersion,
+        QualitySuiteId = CandidateEvaluationScope.GeneralChatSuiteId,
+        QualitySuiteVersion = CandidateEvaluationScope.GeneralChatSuiteVersion
+    };
+
+    private static CandidateRecommendationStatusResponse Ready() => new(19, "None", null, null, null, null,
+        false, false, null, null, false, true, false);
+
+    private static CandidateUtilityComparisonResponse Pair() => new("CandidateMeetsReferenceMargin",
+        "candidate_meets_reference_margin", CandidateEvaluationScope.GeneralChatCapability,
+        true, false, false, false, "configured_policy_margin_met_requires_human_review", null,
+        new("HigherCandidateMeasuredThroughput", 50, 42, Clock.AddMinutes(-8), Clock.AddMinutes(-9), Clock))
+    {
+        ReviewedPublisherPin = new(Digest, 1024), RecommendationProofStatus = "available", RecommendationProofWitness = Witness
+    };
+
+    private sealed class Fixture
+    {
+        internal WorkflowQueueIdentity? Observed = Peer;
+        internal string? Protocol = ReviewedProofPromotionRequest.ProtocolV1;
+        internal CandidateEvaluationJobStatus Status = JobStatus();
+        internal CandidateRecommendationStatusResponse Recommendation = Ready();
+        internal CandidateUtilityComparisonResponse Comparison = Pair();
+        internal DateTimeOffset Now = Clock;
+        internal int PairReads, Sends;
+        internal bool Owns = true;
+        internal Action? DuringRead, DuringSend;
+        internal bool Unknown;
+
+        internal SimpleManualAdoptionReview.Ports Ports => new(() => Observed,
+            (peer, _) => { Assert.Equal(Peer, peer); return Task.FromResult(Protocol); },
+            (peer, receipt, _) => { Assert.Equal(Peer, peer); Assert.Equal(Receipt, receipt); return Task.FromResult(Status); },
+            (peer, _) => { Assert.Equal(Peer, peer); return Task.FromResult(Recommendation); },
+            (peer, request, _) =>
+            {
+                Assert.Equal(Peer, peer);
+                Assert.True(request.IncludeRecommendationProofWitness);
+                Assert.Equal(Candidate, request.CandidateKey);
+                Assert.Equal("candidate.gguf", request.ManagedFileName);
+                Assert.Equal(Digest, request.ReviewedPublisherSha256);
+                Assert.Equal(1024L, request.ReviewedPublisherSizeBytes);
+                PairReads++;
+                DuringRead?.Invoke();
+                return Task.FromResult(Comparison);
+            },
+            (peer, body, _) =>
+            {
+                Sends++;
+                Assert.Equal(Peer, peer);
+                Assert.Equal(new ReviewedProofPromotionRequest(ReviewedProofPromotionRequest.ProtocolV1, true, 19,
+                    Candidate, "candidate.gguf", new(Revision, Digest, 1024), Witness), body);
+                DuringSend?.Invoke();
+                if (Unknown) throw new InvalidOperationException("inert uncertain transport");
+                return Task.FromResult(new CandidateRecommendationTransitionResponse("Committed", "committed", "fixture", 21, null));
+            }, () => Now);
+    }
+
+    [Theory]
+    [InlineData("no-capability", "unsupported", 0)]
+    [InlineData("no-job", "review_changed", 0)]
+    [InlineData("other-core", "review_changed", 0)]
+    [InlineData("retired", "unavailable", 1)]
+    [InlineData("no-winner", "no_winner", 1)]
+    [InlineData("comparison-unavailable", "unavailable", 1)]
+    [InlineData("not-a-proof", "unavailable", 1)]
+    [InlineData("no-speed", "unavailable", 1)]
+    [InlineData("wrong-publisher", "unavailable", 1)]
+    [InlineData("wrong-purpose", "unavailable", 1)]
+    [InlineData("unauthorized-reply", "unavailable", 1)]
+    public async Task NoReviewOrDispatchFromUnqualifiedOrRetiredPreparation(string mode, string expected, int reads)
+    {
+        var f = new Fixture();
+        switch (mode)
+        {
+            case "no-capability": f.Protocol = null; break;
+            case "no-job": f.Status.JobId = "replacement"; break;
+            case "other-core": f.Observed = Peer with { ProcessId = 77 }; break;
+            case "retired": f.DuringRead = () => f.Owns = false; break;
+            case "no-winner": f.Comparison = Pair() with { Disposition = "NoWinner",
+                ReasonCode = "candidate_does_not_meet_reference_margin" }; break;
+            case "comparison-unavailable": f.Comparison = Pair() with { Disposition = "NoWinner",
+                ReasonCode = "policy_not_configured" }; break;
+            case "not-a-proof": f.Comparison = Pair() with { RecommendationProofStatus = "unavailable" }; break;
+            case "no-speed": f.Comparison = Pair() with { DecodeSpeed = null }; break;
+            case "wrong-publisher": f.Comparison = Pair() with { ReviewedPublisherPin = new(new string('3', 64), 1024) }; break;
+            case "wrong-purpose": f.Comparison = Pair() with { Capability = CandidateEvaluationScope.ChatInstructionFollowingCapability }; break;
+            case "unauthorized-reply": f.Comparison = Pair() with { RoutingChanged = true }; break;
+        }
+        var flow = new SimpleManualAdoptionReview(Completed);
+        var preparation = await flow.PrepareAsync(f.Ports, () => f.Owns, default);
+        Assert.Null(preparation.Match);
+        Assert.Equal(expected, preparation.Reason);
+        Assert.Equal(reads, f.PairReads);
+        Assert.Equal(0, f.Sends);
+    }
+
+    [Theory]
+    [InlineData("cancel")]
+    [InlineData("reference")]
+    [InlineData("digest")]
+    [InlineData("generation")]
+    [InlineData("peer")]
+    [InlineData("expired")]
+    [InlineData("retired")]
+    public async Task ConfirmationDoesNotCarryForwardAfterTheExactReviewedInputsChange(string change)
+    {
+        var f = new Fixture();
+        var flow = new SimpleManualAdoptionReview(Completed);
+        var review = Assert.IsType<SimpleManualAdoptionReview.Review>(
+            (await flow.PrepareAsync(f.Ports, () => f.Owns, default)).Match);
+        switch (change)
+        {
+            case "reference": f.Comparison = Pair() with { RecommendationProofWitness = Witness with { ReferenceManagedFileName = "other.gguf" } }; break;
+            case "digest": f.Comparison = Pair() with { RecommendationProofWitness = Witness with { ProofSha256 = new('4', 64) } }; break;
+            case "generation": f.Recommendation = Ready() with { Generation = 20 }; break;
+            case "peer": f.Observed = Peer with { ProcessId = 57 }; break;
+            case "expired": f.Now = Clock.AddMinutes(3); break;
+            case "retired": f.DuringRead = () => f.Owns = false; break;
+        }
+        var outcome = await flow.ConfirmAsync(review, change != "cancel", f.Ports, () => f.Owns, default);
+        Assert.Equal("not_sent", outcome.State);
+        Assert.Equal(0, f.Sends);
+    }
+
+    [Theory]
+    [InlineData("exact", "committed")]
+    [InlineData("wrong-observed-incumbent", "unknown")]
+    [InlineData("uncertain-response", "unknown")]
+    [InlineData("retired-during-send", "unknown")]
+    public async Task OneConfirmedRequestAndNoRetryEvenWhenEvidenceAfterDispatchIsUncertain(string mode, string expected)
+    {
+        var f = new Fixture();
+        var flow = new SimpleManualAdoptionReview(Completed);
+        var review = Assert.IsType<SimpleManualAdoptionReview.Review>(
+            (await flow.PrepareAsync(f.Ports, () => f.Owns, default)).Match);
+        f.Unknown = mode == "uncertain-response";
+        f.DuringSend = () =>
+        {
+            if (mode == "retired-during-send") f.Owns = false;
+            f.Recommendation = Ready() with { Generation = 21, State = "Active",
+                ActiveCandidateKey = mode == "wrong-observed-incumbent" ? new string('7', 64) : Candidate,
+                ActiveManagedFileName = "candidate.gguf", ActiveRevision = Revision };
+        };
+        // A new pair verification time may attest identical historical evidence.
+        f.Now = Clock.AddSeconds(5);
+        f.Comparison = Pair() with { DecodeSpeed = Pair().DecodeSpeed! with { VerifiedUtc = f.Now } };
+        Assert.Equal(expected, (await flow.ConfirmAsync(review, true, f.Ports, () => f.Owns, default)).State);
+        Assert.Equal("not_sent", (await flow.ConfirmAsync(review, true, f.Ports, () => f.Owns, default)).State);
+        Assert.Equal(1, f.Sends);
+    }
+}

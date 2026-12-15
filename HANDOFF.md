@@ -1,3 +1,5 @@
+- **Windows BIC-16:** Simple now offers separately confirmed manual adoption for one exact positive measured General Chat pair through the dedicated supported reviewed-proof route. Twenty-two additional inert workflow cases plus five wire checks passed, alongside 232 prior linked cases and syntax checks. Native WinUI/inference/model replacement/promotion remain NOT RUN, and full cohort orchestration remains open.
+
 - **Windows BIC-08:** Local RAG reindex reuses failed-directory ancestry for canonical paths, preserving legacy fallback. Eight synthetic cases plus one distinct exact temporary SQLite prune fixture checked the same IDs and retained chunks. In the affected 4,096-check synthetic workload allocations changed from about 201.7 MB to 1.8 MB. Windows/Office/real corpus acceptance remains NOT RUN.
 
 - **Windows BIC-13:** Late Create TTS results and errors cannot overwrite current Speech status or the last output after cancellation or view retirement. Six exact extracted/inert handler cases plus one source check passed. Native WinUI, audio and actual cancellation remain NOT RUN.

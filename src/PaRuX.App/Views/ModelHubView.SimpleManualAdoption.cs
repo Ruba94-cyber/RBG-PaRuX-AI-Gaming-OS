@@ -1,0 +1,142 @@
+using System;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using PaRuX.Services;
+
+namespace PaRuX.Views;
+
+public sealed partial class ModelHubView
+{
+    private Button? _simpleManualAdoption;
+    private bool _simpleAdoptionUnknown;
+
+    private Button BuildSimpleManualAdoptionButton()
+    {
+        var button = new Button
+        {
+            Content = T("Review Chat recommendation…", "Esamina la raccomandazione Chat…"),
+            Visibility = Visibility.Collapsed,
+            MinHeight = 40
+        };
+        AutomationProperties.SetAutomationId(button, "ModelHub_Start_ReviewManualRecommendation");
+        button.Click += async (_, _) => await ReviewSimpleManualAdoptionAsync(button);
+        return _simpleManualAdoption = button;
+    }
+
+    private async Task ReviewSimpleManualAdoptionAsync(Button source)
+    {
+        if (_simpleEvaluationOperation is not null || _simpleTrendingOperation is not null
+            || _recommendationTransitionInFlight || _simpleEvaluationComparison is not { } completed
+            || XamlRoot is not { } root || _simpleTrendingResult is not { } result || !OwnsSimpleEvaluation(source, root))
+            return;
+
+        string unknown = T("Outcome not confirmed. Nothing will retry. Check the recommendation in Advanced before taking another action.",
+            "Esito non confermato. Nessun nuovo tentativo automatico. Controlla la raccomandazione in Avanzata prima di procedere.");
+        if (_simpleAdoptionUnknown) { result.Text = unknown; return; }
+
+        using var operation = new CancellationTokenSource();
+        _simpleEvaluationOperation = operation;
+        int visit = _refreshGeneration;
+        bool ownsDispatch = false;
+        bool CanShow() => ReferenceEquals(operation, _simpleEvaluationOperation) && OwnsSimpleEvaluation(source, root);
+        bool Current() => CanShow() && !_refreshBusy && !_catalogStale && visit == _refreshGeneration
+            && (!_recommendationTransitionInFlight || ownsDispatch)
+            && ReferenceEquals(completed, _simpleEvaluationComparison) && completed.Receipt == _simpleEvaluationReceipt
+            && TryGetShortlistInventoryPeer() == completed.Receipt.Peer
+            && SimpleTrendingReview.CaptureEvaluatedFile(_discoveryCatalog, DateTime.UtcNow, completed.Receipt.Peer,
+                completed.File, GetCandidateManualChatReview) is not null;
+
+        var client = ModelDownloadClient.Current;
+        var ports = new SimpleManualAdoptionReview.Ports(PaRuXServerController.TryReadReviewedCoreIdentity,
+            client.ReadReviewedProofPromotionCapabilityAsync, (_, receipt, ct) => ReadSimpleEvaluationStatusAsync(receipt, ct),
+            client.ReadReviewedCandidateRecommendationStatusAsync,
+            (peer, request, ct) => client.CompareCandidateUtilityAsync(request, peer, ct),
+            async (peer, request, ct) =>
+            {
+                ownsDispatch = true;
+                _recommendationTransitionInFlight = true;
+                _simpleAdoptionUnknown = true; // Set before dispatch, including if the page is retired in flight.
+                try { return await client.PromoteReviewedProofAsync(request, peer, ct); }
+                finally { _recommendationTransitionInFlight = false; }
+            }, () => DateTimeOffset.UtcNow);
+        var workflow = new SimpleManualAdoptionReview(completed);
+        try
+        {
+            result.Text = T("Checking the exact candidate against the active reference…",
+                "Controllo del candidato esatto rispetto al modello di riferimento attivo…");
+            var prepared = await workflow.PrepareAsync(ports, Current, operation.Token);
+            if (!CanShow()) return;
+            if (prepared.Match is not { } review)
+            {
+                result.Text = DescribeSimpleAdoptionGate(prepared.Reason);
+                return;
+            }
+
+            var target = completed.File.File;
+            string? speed = ModelDiscoverPolicy.VerifiedPairSpeedText(review.Speed, DateTimeOffset.UtcNow, StartItalian);
+            if (speed is null || !Current()) { result.Text = DescribeSimpleAdoptionGate("review_changed"); return; }
+            var models = new TextBlock
+            {
+                TextWrapping = TextWrapping.Wrap,
+                IsTextSelectionEnabled = true,
+                Text = T("Candidate: ", "Candidato: ") + target.RepoId + " · " + target.LocalFile.FileName
+                    + "\n" + T("Revision: ", "Revisione: ") + target.Revision + "\nSHA-256: " + target.Sha256
+                    + "\n\n" + T("Current reference: ", "Riferimento attuale: ") + review.Witness.ReferenceManagedFileName
+                    + "\n" + T("Revision: ", "Revisione: ") + review.Witness.ReferenceRevision
+                    + "\nSHA-256: " + review.Witness.ReferencePublisherPin.Sha256 + "\n\n" + speed + "\n\n"
+                    + T("The complete General Chat comparison met the configured margins. Confirming can replace the running model and set the Standard/Balanced Chat recommendation. It does not enable automatic promotion or modify your manual choices.",
+                        "Il confronto completo Chat generale ha raggiunto i margini configurati. La conferma può sostituire il modello in esecuzione e impostare la raccomandazione Chat Standard/Bilanciata. Non abilita la promozione automatica e non modifica le tue scelte manuali.")
+            };
+            var dialog = new ContentDialog
+            {
+                XamlRoot = root, Title = T("Make this exact model recommended for Chat?", "Consigliare questo modello esatto per la chat?"),
+                Content = new ScrollViewer { Content = models, MaxHeight = 420 },
+                PrimaryButtonText = T("Make recommended", "Rendi consigliato"),
+                CloseButtonText = T("Not now", "Non ora"), DefaultButton = ContentDialogButton.Close
+            };
+            AutomationProperties.SetAutomationId(dialog, "ModelHub_Start_ConfirmManualRecommendation");
+            if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+            {
+                if (CanShow()) result.Text = T("No recommendation requested.", "Nessuna raccomandazione richiesta.");
+                return;
+            }
+            if (!CanShow()) return;
+            result.Text = T("Rechecking the exact comparison before requesting the change…",
+                "Nuova verifica del confronto esatto prima di richiedere la modifica…");
+            var outcome = await workflow.ConfirmAsync(review, true, ports, Current, operation.Token);
+            if (outcome.State is "committed" or "refused") _simpleAdoptionUnknown = false;
+            if (CanShow()) result.Text = outcome.State switch
+            {
+                "committed" => T("The exact model is now recommended for Standard/Balanced Chat.",
+                    "Il modello esatto è ora consigliato per la chat Standard/Bilanciata."),
+                "refused" => T("Core refused the change. No model was promoted by this request.",
+                    "Core ha rifiutato la modifica. Questa richiesta non ha promosso alcun modello."),
+                "not_sent" => DescribeSimpleAdoptionGate(outcome.Reason),
+                _ => unknown
+            };
+        }
+        catch (Exception)
+        {
+            if (CanShow()) result.Text = _simpleAdoptionUnknown ? unknown : DescribeSimpleAdoptionGate("unavailable");
+        }
+        finally
+        {
+            if (ReferenceEquals(operation, _simpleEvaluationOperation)) _simpleEvaluationOperation = null;
+        }
+    }
+
+    private static string DescribeSimpleAdoptionGate(string? reason) => reason switch
+    {
+        "no_winner" => T("The comparison found no eligible winner. No recommendation requested.",
+            "Il confronto non ha trovato un vincitore idoneo. Nessuna raccomandazione richiesta."),
+        "unsupported" => T("The reviewed Core did not confirm the dedicated recommendation capability. Nothing was requested.",
+            "Il Core esaminato non ha confermato la funzione dedicata di raccomandazione. Nessuna richiesta inviata."),
+        "review_changed" or "review_expired" => T("The exact review changed or expired. Nothing was requested.",
+            "La verifica esatta è cambiata o è scaduta. Nessuna richiesta inviata."),
+        _ => T("A complete verified recommendation proof and paired measurements are unavailable. Nothing was requested.",
+            "La prova completa verificata e le misure comparabili non sono disponibili. Nessuna richiesta inviata.")
+    };
+}

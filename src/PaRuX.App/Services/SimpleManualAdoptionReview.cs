@@ -1,0 +1,133 @@
+using System;
+using System.Threading;
+using System.Threading.Tasks;
+using PaRuX.Contracts;
+
+namespace PaRuX.Services;
+
+/// <summary>The completed job locates a file; only a current positive whole-proof pair opens owner consent.</summary>
+internal sealed class SimpleManualAdoptionReview(SimpleEvaluationComparison completed)
+{
+    internal sealed record Review(CandidateRecommendationStatusResponse State,
+        CandidatePairRecommendationProofWitness Witness, CandidateDecodeSpeedComparison Speed);
+    internal sealed record PrepareResult(Review? Match, string Reason);
+    internal sealed record Outcome(string State, string? Reason = null);
+    internal sealed record Ports(
+        Func<WorkflowQueueIdentity?> Observe,
+        Func<WorkflowQueueIdentity, CancellationToken, Task<string?>> Capability,
+        Func<WorkflowQueueIdentity, SimpleCandidateEvaluation.Receipt, CancellationToken, Task<CandidateEvaluationJobStatus>> ReadJob,
+        Func<WorkflowQueueIdentity, CancellationToken, Task<CandidateRecommendationStatusResponse>> ReadRecommendation,
+        Func<WorkflowQueueIdentity, CandidateUtilityComparisonRequest, CancellationToken, Task<CandidateUtilityComparisonResponse>> ReadPair,
+        Func<WorkflowQueueIdentity, ReviewedProofPromotionRequest, CancellationToken, Task<CandidateRecommendationTransitionResponse>> Send,
+        Func<DateTimeOffset> Now);
+
+    private int _confirmed;
+    private WorkflowQueueIdentity Peer => completed.Receipt.Peer;
+    private DiscoverSpeedTarget File => completed.File.File;
+    private bool Owns(Ports ports, Func<bool> stillCurrent, CancellationToken ct) =>
+        !ct.IsCancellationRequested && stillCurrent() && ports.Observe() == Peer;
+
+    internal async Task<PrepareResult> PrepareAsync(Ports ports, Func<bool> stillCurrent, CancellationToken ct)
+    {
+        bool Current() => Owns(ports, stillCurrent, ct);
+        if (!Current() || !new CandidateEvaluationReviewedPublisherPin(File.Revision, File.Sha256,
+            File.LocalFile.SizeBytes).IsValid()) return new(null, "review_changed");
+        string? protocol = await ports.Capability(Peer, ct);
+        if (!Current()) return new(null, "review_changed");
+        if (protocol != ReviewedProofPromotionRequest.ProtocolV1) return new(null, "unsupported");
+        var job = await CandidateUtilityReadFence.ReadAsync(token => ports.ReadJob(Peer, completed.Receipt, token), ct, Current);
+        if (SimpleEvaluationComparison.Capture(completed.Receipt, job, ports.Now().UtcDateTime) != completed)
+            return new(null, "review_changed");
+        var state = await CandidateUtilityReadFence.ReadAsync(token => ports.ReadRecommendation(Peer, token), ct, Current);
+        if (!Ready(state)) return new(null, "unavailable");
+        var request = new CandidateUtilityComparisonRequest(File.CandidateKey, File.LocalFile.FileName)
+        {
+            IncludeRecommendationProofWitness = true, ReviewedPublisherSha256 = File.Sha256,
+            ReviewedPublisherSizeBytes = File.LocalFile.SizeBytes
+        };
+        var pair = await CandidateUtilityReadFence.ReadAsync(token => ports.ReadPair(Peer, request, token), ct, Current);
+        if (pair is null || !pair.RequiresHumanReview || pair.IsRecommendation || pair.PromotionPerformed || pair.RoutingChanged
+            || pair.Capability != CandidateEvaluationScope.GeneralChatCapability)
+            return new(null, "unavailable");
+        if (pair.Disposition == "NoWinner")
+            return new(null, pair.ReasonCode is "candidate_does_not_meet_reference_margin" or "candidate_quality_below_incumbent"
+                or "quality_below_reliability_floor" ? "no_winner" : "unavailable");
+        if (pair is not { Disposition: "CandidateMeetsReferenceMargin", ReasonCode: "candidate_meets_reference_margin",
+                Interpretation: "configured_policy_margin_met_requires_human_review", ManualPinReason: null,
+                RecommendationProofStatus: "available", RecommendationProofWitness: { } witness, DecodeSpeed: { } speed }
+            || pair.ReviewedPublisherPin != CandidateUtilityReviewedPublisherPin.FromRequest(request)
+            || !ValidWitness(witness) || speed.VerifiedUtc.Offset != TimeSpan.Zero
+            || speed.CandidateRecordedUtc.Offset != TimeSpan.Zero || speed.ReferenceRecordedUtc.Offset != TimeSpan.Zero
+            || ModelDiscoverPolicy.VerifiedPairSpeedText(speed, ports.Now(), false) is null)
+            return new(null, "unavailable");
+
+        var current = await CandidateUtilityReadFence.ReadAsync(token => ports.ReadRecommendation(Peer, token), ct, Current);
+        if (current != state) return new(null, "review_changed");
+        return new(new(state!, witness, speed), "review_ready");
+    }
+
+    internal async Task<Outcome> ConfirmAsync(Review displayed, bool confirmed, Ports ports,
+        Func<bool> stillCurrent, CancellationToken ct)
+    {
+        if (!confirmed || !Owns(ports, stillCurrent, ct) || Interlocked.Exchange(ref _confirmed, 1) != 0)
+            return new("not_sent", "review_changed");
+        // Repeat the exact read after consent. An equivalent new verification time is fine;
+        // neither changed numerical evidence nor a replacement whole proof may inherit consent.
+        var confirmedAt = ports.Now();
+        if (displayed.Speed.VerifiedUtc > confirmedAt || confirmedAt - displayed.Speed.VerifiedUtc > TimeSpan.FromMinutes(2))
+            return new("not_sent", "review_expired");
+        var current = await PrepareAsync(ports, stillCurrent, ct);
+        if (current.Match is not { } now || now.State != displayed.State || now.Witness != displayed.Witness
+            || (now.Speed with { VerifiedUtc = displayed.Speed.VerifiedUtc }) != displayed.Speed
+            || !Owns(ports, stillCurrent, ct))
+            return new("not_sent", current.Match is null ? current.Reason : "review_changed");
+
+        var request = new ReviewedProofPromotionRequest(ReviewedProofPromotionRequest.ProtocolV1, true,
+            displayed.State.Generation, File.CandidateKey, File.LocalFile.FileName,
+            new(File.Revision, File.Sha256, File.LocalFile.SizeBytes), displayed.Witness);
+        CandidateRecommendationTransitionResponse receipt;
+        try { receipt = await ports.Send(Peer, request, ct); }
+        catch (Exception) { return new("unknown"); }
+        if (!Owns(ports, stillCurrent, ct)) return new("unknown");
+        if (receipt is { Outcome: "Committed", ReasonCode: "committed", RuntimeRestored: null }
+            && receipt.Generation == displayed.State.Generation + 2)
+        {
+            try
+            {
+                var observed = await CandidateUtilityReadFence.ReadAsync(token => ports.ReadRecommendation(Peer, token),
+                    ct, () => Owns(ports, stillCurrent, ct));
+                if (observed is { State: "Active" } && observed.Generation == receipt.Generation
+                    && observed.ActiveCandidateKey == File.CandidateKey && observed.ActiveManagedFileName == File.LocalFile.FileName
+                    && observed.ActiveRevision == File.Revision)
+                    return new("committed");
+            }
+            catch (Exception) { }
+            return new("unknown");
+        }
+        if (receipt is { Outcome: "Refused", RuntimeRestored: null }
+            && receipt.Generation == displayed.State.Generation && receipt.ReasonCode is
+                "promotion_reviewed_proof_changed" or "promotion_reviewed_proof_unavailable"
+                or "transition_in_progress" or "pending_unreconciled" or "gaming_active" or "server_stopping"
+                or "manual_pin_scoped" or "stale_generation")
+            return new("refused", receipt.ReasonCode);
+        return new("unknown");
+    }
+
+    private static bool Ready(CandidateRecommendationStatusResponse? state) => state is
+        { CanPromote: true, GamingActive: false, ManualPinReason: null, State: "None" or "Active" or "Historical" }
+        && state.Generation >= 0 && state.Generation <= long.MaxValue - 2;
+
+    private bool ValidWitness(CandidatePairRecommendationProofWitness witness) =>
+        CandidateUtilityReviewedPublisherPin.IsCanonical(witness.ProofSha256, 1)
+        && CandidateUtilityReviewedPublisherPin.IsCanonical(witness.ReferenceCandidateKey, 1)
+        && witness.ReferenceCandidateKey != File.CandidateKey
+        && witness.ReferencePublisherPin is { } reference && reference.IsValid() && reference.Sha256 != File.Sha256
+        && ModelRevisionIdentity.Normalize(witness.ReferenceRevision) == witness.ReferenceRevision
+        && witness.ReferenceRevision is { Length: 40 or 64 }
+        && !string.Equals(witness.ReferenceManagedFileName, File.LocalFile.FileName, StringComparison.OrdinalIgnoreCase)
+        && witness.ReferenceManagedFileName is { Length: > 5 and <= 240 } name
+        && name.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase) && name.Trim() == name
+        && !System.Linq.Enumerable.Any(name, c => char.IsControl(c) || char.IsSurrogate(c)
+            || char.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.Format
+            || c is '/' or '\\' or ':' or '<' or '>' or '"' or '|' or '?' or '*');
+}
