@@ -87,9 +87,15 @@ public sealed class TextStoryboardDiscussionContextTests
     }
 
     [Fact]
-    public void Preparatory_context_is_not_wired_to_existing_ordinary_chat_or_storyboard_commands()
+    public void Only_the_exact_discussion_shape_is_intercepted_before_ordinary_chat()
     {
-        Assert.DoesNotContain("TextStoryboardDiscussionContext", Source("ChatSession.cs"));
+        string chat = Source("ChatSession.cs");
+        int send = chat.IndexOf("public Task SendAsync(string text,", StringComparison.Ordinal);
+        int exact = chat.IndexOf("TextStoryboardDiscussionContext.Parse(text) is { } storyboardDiscussion", send, StringComparison.Ordinal);
+        int routing = chat.IndexOf("RouterService.Classify(text)", send, StringComparison.Ordinal);
+        Assert.True(send >= 0 && exact > send && routing > exact);
+        Assert.Contains("return DiscussTextStoryboardSceneAsync(storyboardDiscussion, hasAttachments || !string.IsNullOrEmpty(oneShotSkillId));",
+            chat[exact..routing]);
         Assert.DoesNotContain("TextStoryboardDiscussionContext", Source("ChatSession.TextStoryboard.cs"));
         string preparation = Source("TextStoryboardDiscussionContext.cs");
         Assert.DoesNotContain("RunTurnAsync", preparation);

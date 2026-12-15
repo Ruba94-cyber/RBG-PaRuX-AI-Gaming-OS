@@ -456,6 +456,9 @@ namespace PaRuX.Services
             bool hasAttachments = attachments != null && attachments.Count > 0;
             if (string.IsNullOrWhiteSpace(text) && !hasAttachments) return Task.CompletedTask;
 
+            if (TextStoryboardDiscussionContext.Parse(text) is { } storyboardDiscussion)
+                return DiscussTextStoryboardSceneAsync(storyboardDiscussion, hasAttachments || !string.IsNullOrEmpty(oneShotSkillId));
+
             // The visual composer owns this local-only file review. Other paths
             // must not reinterpret its exact command as a provider prompt.
             if (StoryboardStillComparison.Parse(text) is not null

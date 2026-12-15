@@ -1,3 +1,5 @@
+- **Windows BIC-13:** Ordinary Chat now supports an explicit question about an exact saved text-only storyboard scene via the reviewed already running local Standard path. 131 projection checks, five wire checks and actual TEMP SQLite/linked inert session scenarios passed, including cancellation, changed scope/revision, wrong Core and no fallback. No native model inference, runtime/media or Windows UI was exercised.
+
 - **Windows BIC-13:** Core has a distinct owner-only local Standard text-storyboard discussion endpoint with exact read-only identity/digest exchange. Eighteen inert exact handler/request cases passed, with no actual server, runtime, network or native testing. Desktop must still bind and verify the exact saved scene before invoking it.
 
 - **Windows BIC-11:** Unified diagnostics reject inherited inputs for four known separate tokenizer pilot settings, including private fixture credentials and numeric measurement output. Eleven inert redaction/preservation cases passed; no endpoints, keys or runtimes opened. Native exact tokenizer comparison remains NOT RUN.
