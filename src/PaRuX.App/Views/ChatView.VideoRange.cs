@@ -205,15 +205,26 @@ public sealed partial class ChatView
             await ShowChatVideoRangeAsync(owner, attachment.LocalPath, attachment, visit);
     }
 
-    private async Task PreviewRecordedStoryboardClipAsync(Conversation owner, int number)
+    private async Task PreviewRecordedStoryboardClipAsync(Conversation owner, int number, string? title = null)
     {
         using var visit = CaptureVideoReviewVisit(owner);
         if (visit is null || !visit.IsCurrent) return;
         var session = ChatSession.Current;
         long imageLimit = ChatSession.CharacterImageLimit;
-        var selected = ChatCharacterReferencePolicy.CaptureStoryClipPreview(owner, number, imageLimit);
+        int[] matches = [];
+        ChatCharacterReferencePolicy.StoryClipPreview? Capture() => title is null
+            ? ChatCharacterReferencePolicy.CaptureStoryClipPreview(owner, number, imageLimit)
+            : ChatCharacterReferencePolicy.CaptureNamedStoryClipPreview(owner, title, imageLimit, out matches);
+        var selected = Capture();
         if (selected is null)
         {
+            if (title is not null && matches.Length > 1)
+            {
+                string numbers = string.Join(", ", matches);
+                ShowTransientStatus(T($"More than one scene matches that title ({numbers}). Preview the clip by scene number.",
+                    $"Più scene corrispondono a quel titolo ({numbers}). Apri l’anteprima indicando il numero della scena."));
+                return;
+            }
             ShowTransientStatus(T("No recorded local MP4 matches that current storyboard scene.",
                 "Nessun MP4 locale registrato corrisponde alla scena corrente dello storyboard."));
             return;
@@ -221,7 +232,7 @@ public sealed partial class ChatView
 
         bool StillSelected()
         {
-            try { return selected == ChatCharacterReferencePolicy.CaptureStoryClipPreview(owner, number, imageLimit); }
+            try { return selected == Capture(); }
             catch (Exception ex) when (ex is InvalidOperationException or ArgumentOutOfRangeException) { return false; }
         }
         void StoryChanged(ChatMessage changed)

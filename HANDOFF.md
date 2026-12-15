@@ -1,3 +1,8 @@
+## 2026-12-15 - Preview a saved storyboard clip by its scene title
+
+- Normal Chat accepts a full quoted current scene title to review its recorded local clip. Canonically equivalent titles are supported, and scenes with ambiguous titles require their current ordinal. The view rechecks the exact story, scene and clip receipt while open. It adds no fixed Story control, export, rendering or model dispatch.
+- Linux: 33/33 direct xUnit and wiring checks including exact local fixture bytes. The parent passed 24/25 comparable checks and did not expose the new preview API. Native WinUI, physical decoder and end-to-end video review remain NOT RUN.
+
 ## 2026-12-15 - Show the date of each saved model offer
 
 - The saved model offer card displays the offered artifact's recorded discovery time in UTC, not an asserted last online check. Missing, ambiguous, malformed, offset-free, non-UTC or future dates appear unavailable without blocking a separately valid publisher pin. No change to ordering, network or installation.

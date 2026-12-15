@@ -3697,6 +3697,19 @@ namespace PaRuX.Views
                     "Apre una revisione locale della vignetta selezionata. L’invio non salva né genera nulla."));
                 return;
             }
+            if (ChatCharacterReferencePolicy.StoryClipPreviewTitle(text) is { } title)
+            {
+                bool local = title.Length > 0 && !ChatSession.Current.Conversation.IsIncognito
+                    && _pendingAttachments.Count == 0;
+                SetRoutePreview(local ? T("Storyboard clip preview · local", "Anteprima clip storyboard · locale")
+                    : T("Clip preview unavailable", "Anteprima clip non disponibile"));
+                ToolTipService.SetToolTip(RoutePill, local
+                    ? T("Reviews a recorded local clip. No model or render starts.",
+                        "Apre una clip locale registrata. Non avvia modelli o generazioni.")
+                    : T("Use a quoted title in the saved storyboard chat without new attachments.",
+                        "Usa un titolo tra virgolette nella chat dello storyboard salvato, senza nuovi allegati."));
+                return;
+            }
             if (ComicStoryChat.ComparePreviousPanelNumber(text) is { } comicPanel)
             {
                 bool canOpenLocalReview = comicPanel > 0 && !ChatSession.Current.Conversation.IsIncognito
@@ -3819,6 +3832,23 @@ namespace PaRuX.Views
                 else
                     ShowTransientStatus(T("That panel needs the current saved comic and a storyboard with room on the same pinned character.",
                         "Per usare quella vignetta servono il fumetto salvato corrente e uno storyboard con spazio per lo stesso personaggio fissato."));
+                return;
+            }
+            if (ChatCharacterReferencePolicy.StoryClipPreviewTitle(slash.stripped) is { } previewTitle)
+            {
+                if (owner.IsIncognito || _pendingAttachments.Count != 0 || slash.skillId is not null)
+                    ShowTransientStatus(T("Preview the clip in its saved storyboard chat without new attachments or a one-time skill.",
+                        "Apri l’anteprima nella chat dello storyboard salvato, senza nuovi allegati o competenze temporanee."));
+                else if (previewTitle.Length == 0)
+                    ShowTransientStatus(T("Use the full storyboard scene title in quotes.",
+                        "Scrivi tra virgolette il titolo completo della scena dello storyboard."));
+                else
+                {
+                    ChatDraftCoordinator.Current.ClearDraft(owner.Id);
+                    InputBox.Text = string.Empty;
+                    SetRoutePreview(null);
+                    _ = PreviewRecordedStoryboardClipAsync(owner, 0, previewTitle);
+                }
                 return;
             }
             if (!owner.IsIncognito && TryStartStoryNarrationPicker(text)) return;

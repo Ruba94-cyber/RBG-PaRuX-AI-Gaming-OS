@@ -115,6 +115,7 @@ internal static class ChatCharacterReferencePolicy
         // An explicitly addressed scene is never a generic media prompt. The storyboard handler
         // refuses it in an unpinned chat instead of falling back to an unrelated image or video job.
         if (TryStoryboardMediaFollowUp(trimmed) is { } mediaOperation) return (Story, mediaOperation);
+        if (StoryClipPreviewTitle(trimmed) is not null) return (Story, "invalid"); // Desktop preview only; never model dispatch.
         if (TryStoryboardNarrationFollowUp(trimmed) is { } narration) return (Story, narration);
         if (TryNarrationCopyFollowUp(trimmed) is { } copyNarration) return (Story, copyNarration);
         if (TryScenePromptCopyFollowUp(trimmed) is { } copyPrompt) return (Story, copyPrompt);
@@ -2550,14 +2551,46 @@ internal static class ChatCharacterReferencePolicy
             out int number) ? number : null;
     }
 
+    // Null means ordinary conversation; empty means an explicit but invalid
+    // local preview request, which must not fall through to inference.
+    internal static string? StoryClipPreviewTitle(string text)
+    {
+        text = text.Trim();
+        int prefix = PrefixLength(text, "preview the clip for storyboard scene named",
+            "mostra l’anteprima della clip della scena intitolata");
+        if (prefix == 0) prefix = PrefixLength(text, "preview the clip for storyboard scene named",
+            "mostra l'anteprima della clip della scena intitolata");
+        if (prefix == 0 || text.Length <= prefix || !char.IsWhiteSpace(text[prefix])
+            || text.EndsWith('?')) return null;
+        ReadOnlySpan<char> tail = text.AsSpan(prefix).TrimStart();
+        if (tail.IsEmpty || tail[0] is not ('"' or '“' or '«')) return null;
+        if (tail[^1] is '.' or '!') tail = tail[..^1];
+        return IsBoundedLine(text, 160) && TryReadQuotedSceneTitle(tail, out string title) ? title : string.Empty;
+    }
+
+    internal static StoryClipPreview? CaptureNamedStoryClipPreview(Conversation chat, string title,
+        long imageLimit, out int[] matches)
+    {
+        matches = [];
+        if (chat.IsIncognito || string.IsNullOrEmpty(chat.Id) || ReadStoryboard(chat) is not { } board
+            || !LocalStoryboardRenderArchive.IsCanonicalId(board.ScopeId)) return null;
+        matches = NamedSceneOrdinals(board, title);
+        return matches is [var number] ? CaptureStoryClipPreview(chat, board, number, imageLimit) : null;
+    }
+
     internal sealed record StoryClipPreview(string OwnerId, string Scope, string? Activation, SceneClipReceipt Receipt,
         ChatAttachment Attachment, string AttachmentId, string AttachmentPath, string AttachmentName);
 
     internal static StoryClipPreview? CaptureStoryClipPreview(Conversation chat, int number, long imageLimit)
     {
-        if (chat.IsIncognito || string.IsNullOrEmpty(chat.Id) || ReadStoryboard(chat) is not { } board
-            || !LocalStoryboardRenderArchive.IsCanonicalId(board.ScopeId) || NumberedScene(board, number) is not { } scene)
-            return null;
+        return chat.IsIncognito || string.IsNullOrEmpty(chat.Id) || ReadStoryboard(chat) is not { } board
+            || !LocalStoryboardRenderArchive.IsCanonicalId(board.ScopeId)
+            ? null : CaptureStoryClipPreview(chat, board, number, imageLimit);
+    }
+
+    private static StoryClipPreview? CaptureStoryClipPreview(Conversation chat, Storyboard board, int number, long imageLimit)
+    {
+        if (NumberedScene(board, number) is not { } scene) return null;
         try
         {
             var (receipt, clip) = ReadRecordedSceneClip(chat, board, imageLimit, scene, number, requireScope: true);

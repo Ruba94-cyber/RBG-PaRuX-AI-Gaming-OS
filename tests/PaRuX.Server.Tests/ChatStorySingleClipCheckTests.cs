@@ -115,6 +115,71 @@ public sealed class ChatStorySingleClipCheckTests
         Assert.Null(ChatCharacterReferencePolicy.CaptureStoryClipPreview(story.Chat, 2, Limit));
     }
 
+    [Theory]
+    [InlineData("Preview the clip for storyboard scene named \"Second\".", "Second", true)]
+    [InlineData("Mostra l’anteprima della clip della scena intitolata «Caffe\u0300»!", "Caffe\u0300", true)]
+    [InlineData("Mostra l'anteprima della clip della scena intitolata “Il molo”", "Il molo", true)]
+    [InlineData("Preview the clip for storyboard scene named \"Second", "", true)]
+    [InlineData("Preview the clip for storyboard scene named \"Second\" and publish it", "", true)]
+    [InlineData("Could you preview the clip for storyboard scene named \"Second\"?", null, false)]
+    [InlineData("Preview the clip for storyboard scene named \"Second\"?", null, false)]
+    public void Named_preview_recognizes_exact_local_intent_without_sending_it_to_a_model(
+        string text, string? title, bool local)
+    {
+        Assert.Equal(title, ChatCharacterReferencePolicy.StoryClipPreviewTitle(text));
+        var parsed = ChatCharacterReferencePolicy.Parse(text, RouteKind.ChatNormal);
+        Assert.Equal(local ? ChatCharacterReferencePolicy.Story : null, parsed.Action);
+    }
+
+    [Fact]
+    public void Named_preview_matches_exact_current_clip_and_refuses_ambiguous_or_foreign_titles()
+    {
+        using var root = new Fixture();
+        var story = Build(root);
+        byte[] source = [0, 0, 0, 16, 102, 116, 121, 112, 105, 115, 111, 109, 0, 0, 0, 0,
+            0, 0, 0, 8, 102, 114, 101, 101];
+        File.WriteAllBytes(story.Clip.LocalPath, source);
+        story.Clip.SizeBytes = source.Length;
+        story.Chat.Messages[^1].CharacterReferenceDigest = Convert.ToHexString(SHA256.HashData(source));
+        var selected = Assert.IsType<ChatCharacterReferencePolicy.StoryClipPreview>(
+            ChatCharacterReferencePolicy.CaptureNamedStoryClipPreview(story.Chat, "SECOND", Limit, out var matches));
+        Assert.Equal([2], matches);
+        Assert.Same(story.Clip, selected.Attachment);
+        Assert.Equal(story.Board.Scenes[1].RevisionId, selected.Receipt.RevisionId);
+        Assert.Null(ChatCharacterReferencePolicy.CaptureNamedStoryClipPreview(story.Chat, "First", Limit, out matches));
+        Assert.Equal([1], matches);
+        Assert.Null(ChatCharacterReferencePolicy.CaptureNamedStoryClipPreview(ConversationBranching.Duplicate(story.Chat),
+            "Second", Limit, out _));
+
+        Add(story.Chat, ChatCharacterReferencePolicy.StoryScene, "SECOND | Noon | Run", story.Board.ScopeId);
+        Assert.Null(ChatCharacterReferencePolicy.CaptureNamedStoryClipPreview(story.Chat, "Second", Limit, out matches));
+        Assert.Equal([2, 3], matches);
+        // Existing ordinal fallback can still resolve the original exact clip.
+        Assert.Equal(selected, ChatCharacterReferencePolicy.CaptureStoryClipPreview(story.Chat, 2, Limit));
+    }
+
+    [Fact]
+    public void Composer_intercepts_named_preview_before_send_and_rechecks_original_review()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, "src/PaRuX.App/Views/ChatView.xaml.cs"));
+        const string hook = "StoryClipPreviewTitle(slash.stripped) is { } previewTitle";
+        int start = view.IndexOf(hook, StringComparison.Ordinal);
+        int end = view.IndexOf("TryStartStoryNarrationPicker(text)", start < 0 ? 0 : start, StringComparison.Ordinal);
+        Assert.True(start >= 0 && end > start);
+        string command = view[start..end];
+        Assert.Contains("owner.IsIncognito || _pendingAttachments.Count != 0 || slash.skillId is not null", command);
+        Assert.Contains("PreviewRecordedStoryboardClipAsync(owner, 0, previewTitle)", command);
+        Assert.Contains("return;", command);
+        Assert.DoesNotContain("SendAsync", command);
+        string range = File.ReadAllText(Path.Combine(root.FullName, "src/PaRuX.App/Views/ChatView.VideoRange.cs"));
+        Assert.Contains("CaptureNamedStoryClipPreview(owner, title, imageLimit, out matches)", range);
+        Assert.Contains("try { return selected == Capture(); }", range);
+        Assert.Contains("MatchesOpenStoryClipAsync(checkedSource", range);
+    }
+
     private static (Conversation Chat, ChatCharacterReferencePolicy.Storyboard Board, ChatAttachment Clip) Build(Fixture root)
     {
         var chat = new Conversation();
