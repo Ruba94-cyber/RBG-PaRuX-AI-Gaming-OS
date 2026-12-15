@@ -267,13 +267,34 @@ internal static class ChatImageCanvasFit
     internal static Layout? Plan(int width, int height, int ratioWidth, int ratioHeight,
         Background background = Background.Transparent, Placement placement = Placement.Center)
     {
-        if (!SupportsSize(width, height) || !IsBackground(background) || !Enum.IsDefined(placement)
-            || (ratioWidth, ratioHeight) is not ((1, 1) or (16, 9) or (9, 16)))
+        if (!SupportsSize(width, height) || (ratioWidth, ratioHeight) is not ((1, 1) or (16, 9) or (9, 16)))
             return null;
         int scale = Math.Max((width + ratioWidth - 1) / ratioWidth, (height + ratioHeight - 1) / ratioHeight);
-        int columns = scale * ratioWidth, rows = scale * ratioHeight;
-        if ((background == Background.Transparent && columns == width && rows == height) || !SupportsSize(columns, rows))
-            return null;
+        return PlanExact(width, height, scale * ratioWidth, scale * ratioHeight, background, placement);
+    }
+
+    internal static Layout? PlanExact(int width, int height, string columns, string rows,
+        Background background, Placement placement)
+    {
+        return TryPixels(columns, out int targetWidth) && TryPixels(rows, out int targetHeight)
+            ? PlanExact(width, height, targetWidth, targetHeight, background, placement) : null;
+
+        static bool TryPixels(string raw, out int pixels)
+        {
+            pixels = 0;
+            string value = raw.Trim();
+            return value is { Length: > 0 and <= 4 } && value.All(char.IsAsciiDigit)
+                && int.TryParse(value, System.Globalization.NumberStyles.None,
+                    System.Globalization.CultureInfo.InvariantCulture, out pixels);
+        }
+    }
+
+    private static Layout? PlanExact(int width, int height, int columns, int rows,
+        Background background, Placement placement)
+    {
+        if (!SupportsSize(width, height) || !SupportsSize(columns, rows) || columns < width || rows < height
+            || !IsBackground(background) || !Enum.IsDefined(placement)
+            || (background == Background.Transparent && columns == width && rows == height)) return null;
         int extraWidth = columns - width, extraHeight = rows - height;
         var (left, top) = placement switch
         {
@@ -394,10 +415,8 @@ internal static class ChatImageCanvasFit
         CancellationToken ct)
     {
         ValidateSource(source, width, height, ct);
-        if (!IsBackground(background) || (PlanAtOriginalSize(width, height, background) != layout
-            && !Enum.GetValues<Placement>().Any(placement => Plan(width, height, 1, 1, background, placement) == layout
-                || Plan(width, height, 16, 9, background, placement) == layout
-                || Plan(width, height, 9, 16, background, placement) == layout)))
+        if (!IsBackground(background) || !Enum.GetValues<Placement>().Any(placement =>
+            PlanExact(width, height, layout.Width, layout.Height, background, placement) == layout))
             throw new InvalidDataException("The reviewed image does not fit the bounded canvas.");
     }
 }

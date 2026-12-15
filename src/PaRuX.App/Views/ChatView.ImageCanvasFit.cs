@@ -58,9 +58,25 @@ public sealed partial class ChatView
             bool hasTransparency = await Task.Run(() => ChatImageCanvasFit.HasTransparency(sourcePixels, width, height, ct), ct);
             if (!scope.IsCurrent()) return;
 
-            var ratio = new ComboBox { Header = T("Canvas proportions", "Proporzioni della tela") };
-            foreach (string label in new[] { "1:1", "16:9", "9:16", T("Original image dimensions", "Dimensioni originali") })
+            var ratio = new ComboBox { Header = T("Canvas size", "Dimensioni della tela") };
+            foreach (string label in new[] { "1:1", "16:9", "9:16", T("Original image dimensions", "Dimensioni originali"),
+                T("Custom pixel dimensions", "Dimensioni personalizzate in pixel") })
                 ratio.Items.Add(label);
+            var customWidth = new TextBox
+            {
+                Header = T("Canvas width (px)", "Larghezza tela (px)"), MaxLength = 12,
+                Text = width.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            };
+            var customHeight = new TextBox
+            {
+                Header = T("Canvas height (px)", "Altezza tela (px)"), MaxLength = 12,
+                Text = height.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            };
+            AutomationProperties.SetAutomationId(customWidth, "Chat_ImageFitCanvas_ExactWidth");
+            AutomationProperties.SetAutomationId(customHeight, "Chat_ImageFitCanvas_ExactHeight");
+            var exactSize = new StackPanel { Spacing = 6, Visibility = Visibility.Collapsed };
+            exactSize.Children.Add(customWidth);
+            exactSize.Children.Add(customHeight);
             var placement = new ComboBox { Header = T("Image placement", "Posizione dell’immagine") };
             foreach (string label in new[] { T("Center", "Centro"), T("Top", "In alto"), T("Bottom", "In basso"),
                 T("Left", "A sinistra"), T("Right", "A destra") })
@@ -84,6 +100,7 @@ public sealed partial class ChatView
             AutomationProperties.SetAutomationId(background, "Chat_ImageFitCanvas_Background");
             var body = new StackPanel { Spacing = 8, MaxWidth = 440 };
             body.Children.Add(ratio);
+            body.Children.Add(exactSize);
             body.Children.Add(placement);
             body.Children.Add(background);
             body.Children.Add(canvasPreview);
@@ -124,6 +141,7 @@ public sealed partial class ChatView
                     1 => ChatImageCanvasFit.Plan(width, height, 16, 9, paint, align),
                     2 => ChatImageCanvasFit.Plan(width, height, 9, 16, paint, align),
                     3 => ChatImageCanvasFit.PlanAtOriginalSize(width, height, paint),
+                    4 => ChatImageCanvasFit.PlanExact(width, height, customWidth.Text, customHeight.Text, paint, align),
                     _ => null
                 };
                 return layout is { } plan && ((plan.Width, plan.Height) != (width, height) || hasTransparency)
@@ -143,8 +161,11 @@ public sealed partial class ChatView
                 if (!scope.IsCurrent()) return;
                 if (CurrentChoice() is not { } choice)
                 {
-                    details.Text = T("This selection would not change the image, or the canvas exceeds the local size limit.",
-                        "Questa scelta non modifica l’immagine, oppure la tela supera il limite consentito.");
+                    details.Text = ratio.SelectedIndex == 4
+                        ? T("Enter whole pixel dimensions that contain the image and fit the local size limit. An unchanged transparent canvas cannot be saved.",
+                            "Inserisci dimensioni intere in pixel che contengano l’immagine e rispettino il limite locale. Una tela trasparente invariata non può essere salvata.")
+                        : T("This selection would not change the image, or the canvas exceeds the local size limit.",
+                            "Questa scelta non modifica l’immagine, oppure la tela supera il limite consentito.");
                     return;
                 }
 
@@ -171,7 +192,13 @@ public sealed partial class ChatView
             }
 
             bool StillReviewed() => !ct.IsCancellationRequested && scope.IsCurrent() && review.CanUse(CurrentChoice());
-            ratio.SelectionChanged += (_, _) => RefreshPreview();
+            ratio.SelectionChanged += (_, _) =>
+            {
+                exactSize.Visibility = ratio.SelectedIndex == 4 ? Visibility.Visible : Visibility.Collapsed;
+                RefreshPreview();
+            };
+            customWidth.TextChanged += (_, _) => { if (ratio.SelectedIndex == 4) RefreshPreview(); };
+            customHeight.TextChanged += (_, _) => { if (ratio.SelectedIndex == 4) RefreshPreview(); };
             background.SelectionChanged += (_, _) => RefreshPreview();
             placement.SelectionChanged += (_, _) => RefreshPreview();
             dialog.PrimaryButtonClick += (_, args) =>

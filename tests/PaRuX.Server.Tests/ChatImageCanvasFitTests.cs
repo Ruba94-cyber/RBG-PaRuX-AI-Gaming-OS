@@ -14,6 +14,73 @@ public sealed class ChatImageCanvasFitTests
         Assert.Equal(new ChatImageCanvasFit.Layout(outputWidth, outputHeight, left, top),
             ChatImageCanvasFit.Plan(width, height, rx, ry));
 
+    [Theory]
+    [InlineData("Center", 1, 2)]
+    [InlineData("Top", 1, 0)]
+    [InlineData("Bottom", 1, 5)]
+    [InlineData("Left", 0, 2)]
+    [InlineData("Right", 2, 2)]
+    public void Exact_canvas_dimensions_pad_without_resizing_and_honor_placement(
+        string placement, int x, int y)
+    {
+        const int width = 3, height = 2;
+        byte[] source = Enumerable.Range(1, width * height * 4).Select(value => (byte)value).ToArray();
+        byte[] unchanged = source.ToArray();
+        var plan = Assert.IsType<ChatImageCanvasFit.Layout>(ChatImageCanvasFit.PlanExact(width, height, " 5 ", "7",
+            ChatImageCanvasFit.Background.Transparent, Enum.Parse<ChatImageCanvasFit.Placement>(placement)));
+        Assert.Equal(new ChatImageCanvasFit.Layout(5, 7, x, y), plan);
+        byte[] output = ChatImageCanvasFit.CopyBgra(source, width, height, plan, default);
+        Assert.Equal(5 * 7 * 4, output.Length);
+        for (int row = 0; row < 7; row++)
+        for (int column = 0; column < 5; column++)
+        {
+            int sx = column - x, sy = row - y;
+            byte[] expected = (uint)sx < width && (uint)sy < height
+                ? unchanged.AsSpan((sy * width + sx) * 4, 4).ToArray() : [0, 0, 0, 0];
+            Assert.Equal(expected, output.AsSpan((row * 5 + column) * 4, 4).ToArray());
+        }
+        Assert.Equal(unchanged, source);
+    }
+
+    [Theory]
+    [InlineData("", "5")]
+    [InlineData("5", "")]
+    [InlineData("-5", "5")]
+    [InlineData("5.0", "5")]
+    [InlineData("５０", "5")]
+    [InlineData("2", "5")]
+    [InlineData("5", "1")]
+    [InlineData("3", "2")]
+    [InlineData("8193", "2")]
+    [InlineData("4000", "4000")]
+    public void Exact_canvas_refuses_incomplete_smaller_unchanged_or_out_of_budget_input(string columns, string rows) =>
+        Assert.Null(ChatImageCanvasFit.PlanExact(3, 2, columns, rows, ChatImageCanvasFit.Background.Transparent,
+            ChatImageCanvasFit.Placement.Center));
+
+    [Fact]
+    public void Reviewed_exact_canvas_pixels_can_blend_opaque_margins_and_retire_on_dimension_change()
+    {
+        var canvas = ChatImageCanvasFit.PlanExact(1, 1, "3", "2", ChatImageCanvasFit.Background.Black,
+            ChatImageCanvasFit.Placement.Right)!.Value;
+        var other = ChatImageCanvasFit.PlanExact(1, 1, "4", "2", ChatImageCanvasFit.Background.Black,
+            ChatImageCanvasFit.Placement.Right)!.Value;
+        byte[] source = [100, 200, 50, 128];
+        byte[] output = ChatImageCanvasFit.CopyBgra(source, 1, 1, canvas, default, ChatImageCanvasFit.Background.Black);
+        Assert.Equal(new byte[] { 0, 0, 0, 255, 0, 0, 0, 255, 50, 100, 25, 255, 0, 0, 0, 255,
+            0, 0, 0, 255, 0, 0, 0, 255 }, output);
+        var preview = ChatImageCanvasFit.Preview(source, 1, 1, canvas, default, ChatImageCanvasFit.Background.Black);
+        Assert.Equal((3, 2), (preview.Width, preview.Height));
+        Assert.Equal(output, preview.Pixels);
+        var review = new ChatImageCanvasFit.Review();
+        var choice = new ChatImageCanvasFit.Choice(canvas, ChatImageCanvasFit.Background.Black);
+        var changed = new ChatImageCanvasFit.Choice(other, ChatImageCanvasFit.Background.Black);
+        review.MarkPreviewed(choice);
+        Assert.False(review.TryConfirm(changed));
+        Assert.True(review.TryConfirm(choice));
+        Assert.True(review.RetirePreview());
+        Assert.False(review.CanUse(choice));
+    }
+
     [Fact]
     public void Every_source_pixel_and_alpha_is_preserved_while_the_padding_is_exactly_transparent()
     {
@@ -63,7 +130,7 @@ public sealed class ChatImageCanvasFitTests
         Assert.Null(ChatImageCanvasFit.Plan(0, 1, 1, 1));
         var safe = ChatImageCanvasFit.Plan(2, 1, 1, 1)!.Value;
         Assert.Throws<InvalidDataException>(() => ChatImageCanvasFit.CopyBgra(new byte[7], 2, 1, safe, default));
-        Assert.Throws<InvalidDataException>(() => ChatImageCanvasFit.CopyBgra(new byte[8], 2, 1, new(4, 4, 1, 1), default));
+        Assert.Throws<InvalidDataException>(() => ChatImageCanvasFit.CopyBgra(new byte[8], 2, 1, new(4, 4, 1, 2), default));
         Assert.Throws<OperationCanceledException>(() => ChatImageCanvasFit.CopyBgra(new byte[8], 2, 1, safe, new(true)));
     }
 
@@ -79,6 +146,9 @@ public sealed class ChatImageCanvasFitTests
         Assert.Contains("FileMode.Open, FileAccess.Read, FileShare.Read", view);
         Assert.Contains("await scope.ShowAsync(dialog) != ContentDialogResult.Primary", view);
         Assert.Contains("savedPixels.AsSpan().SequenceEqual(outputPixels)", view);
+        Assert.Contains("PlanExact(width, height, customWidth.Text, customHeight.Text, paint, align)", view);
+        Assert.Contains("customWidth.TextChanged += (_, _) => { if (ratio.SelectedIndex == 4) RefreshPreview(); };", view);
+        Assert.Contains("customHeight.TextChanged += (_, _) => { if (ratio.SelectedIndex == 4) RefreshPreview(); };", view);
         Assert.Contains("session.SavePaddedImageCopyAsync(owner, source, selectedPath", view);
         Assert.DoesNotContain("Generate", view);
         Assert.DoesNotContain("File.Write", view);

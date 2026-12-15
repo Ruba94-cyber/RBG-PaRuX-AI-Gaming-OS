@@ -1,3 +1,8 @@
+## 2026-12-15 - Add exact pixel dimensions to the local image canvas
+
+- The normal Chat canvas dialog accepts bounded exact pixel width and height, alongside the existing aspect presets. It keeps the original pixels at the chosen center or edge, refuses canvases smaller than the source, and saves only a separate PNG after the existing exact preview and readback checks. Transparent, white and black padding remain available. Unchanged transparent requests still do not save.
+- Linux: 78/78 direct pixel, geometry and source-wiring checks, including exact dimensions and pixels at all five placements, alpha blending, invalid and oversized inputs, and stale preview rejection. The two changed production sources parsed with no syntax errors. Native WinUI, WIC PNG export and live Chat attachment save remain NOT RUN.
+
 ## 2026-12-14 - Keep candidate history when the prepared ledger base changes
 
 - Before a normal append or retention-marker replacement, compare the bounded opened ledger byte-for-byte with the prepared base. Changed content, a new file, a missing prior file and an unsafe path do not overwrite current history. The held model lease and production model/Gaming/cancellation checks still fence publication after the read. This is not an atomic compare-and-swap against external editors and cannot reconstruct lost observations. No recommendation authority changes.
