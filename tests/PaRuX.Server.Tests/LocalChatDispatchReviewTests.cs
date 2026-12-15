@@ -87,9 +87,45 @@ public sealed class LocalChatDispatchReviewTests
         Assert.Equal("Action signatures unverified.", ComputerUseGuiReceiptPresenter.BuildVerifiedDispatchReview(verified, false));
     }
 
-    private static (Conversation, ChatMessage) Fixture() =>
-        (new Conversation { Id = Guid.NewGuid().ToString("N") },
-            new ChatMessage { MessageId = Guid.NewGuid().ToString("N"), Role = "assistant", Content = "private synthetic reply" });
+    [Fact]
+    public void A_removed_or_value_equivalent_replaced_reply_cannot_keep_a_dispatch_review()
+    {
+        var (owner, reply) = Fixture();
+        using ECDsa signer = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        reply.LocalComputerUseReceipt = Signed(owner, reply, signer, DateTimeOffset.UtcNow);
+        var review = Assert.IsType<ChatComputerUseReceipt.DispatchReview>(
+            ChatComputerUseReceipt.CaptureDispatchReview(owner, reply));
+        owner.Messages.Clear();
+        owner.Messages.Add(new ChatMessage { MessageId = reply.MessageId, Role = reply.Role, Content = reply.Content,
+            LocalComputerUseReceipt = reply.LocalComputerUseReceipt });
+        Assert.False(review.Matches(owner, reply));
+        Assert.Null(ChatComputerUseReceipt.CaptureDispatchReview(owner, reply));
+    }
+
+    [Theory]
+    [InlineData(1, 0u)]
+    [InlineData(2, 1u)]
+    [InlineData(1, 2u)]
+    public void A_mismatched_aggregate_from_the_verifier_cannot_display_verified_ordinals(int attempted, uint mask)
+    {
+        var (owner, reply) = Fixture();
+        using ECDsa signer = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        reply.LocalComputerUseReceipt = Signed(owner, reply, signer, DateTimeOffset.UtcNow);
+        var review = Assert.IsType<ChatComputerUseReceipt.DispatchReview>(
+            ChatComputerUseReceipt.CaptureDispatchReview(owner, reply));
+        var inconsistent = review.Verify((_, _, _) => new(attempted, mask));
+        Assert.Null(inconsistent);
+        Assert.Equal("Action signatures unverified.",
+            ComputerUseGuiReceiptPresenter.BuildVerifiedDispatchReview(inconsistent, false));
+    }
+
+    private static (Conversation, ChatMessage) Fixture()
+    {
+        var owner = new Conversation { Id = Guid.NewGuid().ToString("N") };
+        var reply = new ChatMessage { MessageId = Guid.NewGuid().ToString("N"), Role = "assistant", Content = "private synthetic reply" };
+        owner.Messages.Add(reply);
+        return (owner, reply);
+    }
 
     private static LocalChatComputerUseOutcome Signed(Conversation owner, ChatMessage reply, ECDsa signer, DateTimeOffset now)
     {

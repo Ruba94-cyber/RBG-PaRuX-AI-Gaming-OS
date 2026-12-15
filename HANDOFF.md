@@ -1,3 +1,5 @@
+- **Windows UAI-07:** Direct Chat reviews now reconcile signed dispatch counts and ordinals against the exact receipt attached to the currently owned reply. 125 offline checks passed, including synthetic ECDSA and detached-reply cases. Native WinUI/CNG and actual OS effects remain NOT RUN.
+
 ## 2026-12-15 - Check the exact recorded narration of one storyboard scene
 
 - This commit supports checking the exact recorded WAV for one current scene from ordinary Chat, reporting the verified local digest/format and measured frame duration. No media is opened for playback or sent to a renderer, and this cannot attest video or synchronization.

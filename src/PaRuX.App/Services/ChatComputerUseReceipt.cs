@@ -119,22 +119,29 @@ internal static class ChatComputerUseReceipt
         private readonly string _content = reply.Content;
 
         internal bool Matches(Conversation current, ChatMessage displayed) =>
-            ReferenceEquals(owner, current) && !current.IsIncognito && current.Id == _ownerId
+            ReferenceEquals(owner, current) && OwnsDisplayedReceipt(current, displayed) && current.Id == _ownerId
             && ReferenceEquals(reply, displayed) && displayed.MessageId == _messageId
-            && displayed.Role == "assistant" && !displayed.IsStreaming && displayed.Content == _content
+            && displayed.Content == _content
             && ReferenceEquals(displayed.LocalComputerUseReceipt, outcome);
 
         internal ComputerUseRunAttestation.VerifiedActionDispatches? Verify() =>
             Verify(WindowsComputerUseReceiptKey.TryVerifyActionDispatches);
 
         internal ComputerUseRunAttestation.VerifiedActionDispatches? Verify(
-            Func<string, Guid, string, ComputerUseRunAttestation.VerifiedActionDispatches?> verify) =>
-            verify(scope, outcome.AttemptId, outcome.ResultJson);
+            Func<string, Guid, string, ComputerUseRunAttestation.VerifiedActionDispatches?> verify)
+        {
+            string bytes = outcome.ResultJson;
+            var checkedSet = verify(scope, outcome.AttemptId, bytes);
+            // The cryptographic verifier's result must still reconcile with the
+            // exact bounded display projection, just as in Command Center.
+            return checkedSet is { } set && ComputerUseGuiReceiptPresenter.MatchesDispatchSummary(bytes, set)
+                ? set : null;
+        }
     }
 
     internal static DispatchReview? CaptureDispatchReview(Conversation owner, ChatMessage reply)
     {
-        if (owner.IsIncognito || reply.IsStreaming || reply.Role != "assistant"
+        if (!OwnsDisplayedReceipt(owner, reply)
             || reply.LocalComputerUseReceipt is not { AttemptId: var attempt, ResultJson: { Length: > 0 and <= LocalChatComputerUseArchive.MaximumResultChars } json } outcome
             || attempt == Guid.Empty || BoundCompletedReplyId(owner.Id, reply.MessageId, reply.Content) is not { } scope
             || ComputerUseGuiReceiptPresenter.BuildLine("computer-use", json) is null)
