@@ -1,3 +1,8 @@
+## 2026-12-15 - Explain the verified reason for no model shortlist winner
+
+- This commit distinguishes the faster active model, an explicitly missed latency margin, and an exact tie confined to the leading recorded speeds. It uses only the admitted rows. Contradictory receipts do not show speed evidence or a diagnosis; selection and AUTO stay unchanged.
+- Linux: 16/16 exact extracted Desktop method and canonical xUnit cases versus 10/16 on the parent. Native Model Hub layout and real model measurements remain NOT RUN.
+
 ## 2026-12-15 - Reopen the exact workflow run receipt without submitting again
 
 - This commit keeps one recoverable receipt for the visible workflow workspace and reopens it without submission controls. Confirmation is historical; a live receipt/status check is bound to the exact original Core and attempt. Nothing is persisted, and hide/unload retires the local review ticket.

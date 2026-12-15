@@ -428,6 +428,60 @@ public sealed class ModelDiscoverPolicyTests
             ModelDiscoverPolicy.MeasuredShortlistText(ambiguous, selected, now, true));
     }
 
+    [Theory]
+    [InlineData("incumbent", false, "The active model recorded the highest generation speed")]
+    [InlineData("incumbent", true, "Il modello attivo ha registrato la velocità di generazione più alta")]
+    [InlineData("latency", false, "The fastest challenger did not meet the configured latency margins")]
+    [InlineData("latency", true, "Il candidato più veloce non ha rispettato i margini di latenza configurati")]
+    [InlineData("partial-tie", false, "The fastest recorded speeds are tied")]
+    [InlineData("partial-tie", true, "Le velocità registrate più alte sono a pari merito")]
+    [InlineData("all-tied", false, "The measured speeds are equal")]
+    [InlineData("legacy", false, "The measurements do not identify a unique faster challenger")]
+    public void Shortlist_explains_the_verified_no_winner_cohort_without_granting_review(
+        string outcome, bool italian, string explanation)
+    {
+        string a = new('a', 64), b = new('b', 64), incumbent = new('c', 64);
+        CandidateUtilityComparisonRequest[] selected =
+        [
+            new(a, "first.gguf") { ReviewedPublisherSha256 = new('1', 64), ReviewedPublisherSizeBytes = 20 },
+            new(b, "second.gguf") { ReviewedPublisherSha256 = new('2', 64), ReviewedPublisherSizeBytes = 20 }
+        ];
+        var now = new DateTimeOffset(2026, 12, 8, 12, 0, 0, TimeSpan.Zero);
+        CandidateMeasuredShortlistRow first = new(a, false, 16, now.AddMinutes(-3), false)
+        {
+            ReviewedPublisherPin = CandidateUtilityReviewedPublisherPin.FromRequest(selected[0]),
+            UnmetLatencyMargin = outcome == "latency" ? "first_token" : null
+        };
+        CandidateMeasuredShortlistRow second = new(b, false, outcome is "partial-tie" or "all-tied" ? 16 : 14,
+            now.AddMinutes(-3), true)
+        { ReviewedPublisherPin = CandidateUtilityReviewedPublisherPin.FromRequest(selected[1]) };
+        CandidateMeasuredShortlistRow current = new(incumbent, true,
+            outcome == "incumbent" ? 18 : outcome == "all-tied" ? 16 : 12, now.AddMinutes(-3), false);
+        string reason = outcome is "partial-tie" or "all-tied" ? "measured_throughput_tied"
+            : "no_unique_policy_qualified_leader";
+        var receipt = new CandidateMeasuredShortlistRead("NoWinner", reason,
+            outcome == "incumbent" ? [current, first, second] : [first, second, current],
+            now.AddMinutes(-1), CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadId,
+            CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadVersion, null);
+
+        string shown = ModelDiscoverPolicy.MeasuredShortlistText(receipt, selected, now, italian);
+        Assert.StartsWith(italian ? "Nessun vincitore." : "No winner.", shown);
+        Assert.Contains(explanation, shown);
+        Assert.Contains("tok/s", shown);
+        Assert.Contains(italian ? "Nessuna attivazione" : "No activation", shown);
+
+        var wrong = receipt with
+        {
+            Items = receipt.Items!.Select(row => row.CandidateKey == a
+                ? row with { ReviewedPublisherPin = null } : row).ToArray()
+        };
+        string refused = ModelDiscoverPolicy.MeasuredShortlistText(wrong, selected, now, italian);
+        Assert.DoesNotContain(explanation, refused);
+        Assert.DoesNotContain("tok/s", refused);
+        Assert.DoesNotContain("tok/s", ModelDiscoverPolicy.MeasuredShortlistText(
+            receipt with { ReviewCandidateKey = a }, selected, now, italian));
+    }
+
     [Fact]
     public void Shortlist_binding_refuses_old_or_ambiguous_installed_provenance()
     {

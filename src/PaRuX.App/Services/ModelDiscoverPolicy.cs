@@ -635,6 +635,22 @@ public static class ModelDiscoverPolicy
             || response.ReviewCandidateKey != (hasReviewLeader ? rows[0].CandidateKey : null))
             return noWinner + unavailable + noChange;
 
+        // Interpret only the already verified ordered rows. Empty or contradictory
+        // receipts must never acquire a diagnosis from a row that was not admitted.
+        string measuredReason = expectedReason switch
+        {
+            "measured_throughput_tied" when rows[^1].DecodeTokensPerSecond < rows[0].DecodeTokensPerSecond =>
+                Text(" The fastest recorded speeds are tied.",
+                    " Le velocità registrate più alte sono a pari merito."),
+            "no_unique_policy_qualified_leader" when rows[0].Reference =>
+                Text(" The active model recorded the highest generation speed in this comparison.",
+                    " Il modello attivo ha registrato la velocità di generazione più alta in questo confronto."),
+            "no_unique_policy_qualified_leader" when rows[0].UnmetLatencyMargin is not null =>
+                Text(" The fastest challenger did not meet the configured latency margins.",
+                    " Il candidato più veloce non ha rispettato i margini di latenza configurati."),
+            _ => reason
+        };
+
         CultureInfo rateCulture = italian ? CultureInfo.GetCultureInfo("it-IT") : CultureInfo.InvariantCulture;
         string CompactRate(double rate) => rate.ToString("0.##", rateCulture);
         string DisplayRate(CandidateMeasuredShortlistRow row)
@@ -666,7 +682,7 @@ public static class ModelDiscoverPolicy
             return label + ": " + DisplayRate(row)
                 + " tok/s (" + row.MeasuredUtc.ToUniversalTime().ToString("u", CultureInfo.InvariantCulture) + margin + ")";
         }
-        return (reviewable ? Text("Eligible for human review only.", "Idoneo solo alla revisione umana.") : noWinner + reason)
+        return (reviewable ? Text("Eligible for human review only.", "Idoneo solo alla revisione umana.") : noWinner + measuredReason)
             + Text(" Historical decode measurements", " Misure storiche della velocità di generazione")
             + " (" + verified.ToUniversalTime().ToString("u", CultureInfo.InvariantCulture) + "): "
             + string.Join("; ", rows.Select(Entry)) + "." + noChange;
