@@ -154,10 +154,11 @@ public sealed class ModelBenchmarkService : IModelDownloadCompletionHandler
     public ModelBenchmarkRun Start(ModelBenchmarkRequest request, bool automatic = false)
     {
         string path = ValidateModelPath(request.ModelPath);
+        ModelBenchmarkInput input = ModelBenchmarkInput.Capture(path);
         ModelBenchmarkRun run = _store.Create(path, request.Label, automatic);
         var cancellation = new CancellationTokenSource();
         _active[run.Id] = cancellation;
-        _ = Task.Run(() => ExecuteAsync(run.Id, path, cancellation));
+        _ = Task.Run(() => ExecuteAsync(run.Id, path, input, cancellation));
         return run;
     }
 
@@ -281,15 +282,18 @@ public sealed class ModelBenchmarkService : IModelDownloadCompletionHandler
         catch { return string.Equals(left, right, StringComparison.OrdinalIgnoreCase); }
     }
 
-    private async Task ExecuteAsync(string id, string path, CancellationTokenSource cancellation)
+    private async Task ExecuteAsync(string id, string path, ModelBenchmarkInput input, CancellationTokenSource cancellation)
     {
         try
         {
             await _queue.WaitAsync(cancellation.Token);
             try
             {
+                using ModelBenchmarkInput.Lease lease = input.OpenLease(cancellation.Token);
                 _store.MarkRunning(id, "Running native llama-bench (128 generated tokens × 3)…");
+                cancellation.Token.ThrowIfCancellationRequested();
                 ModelBenchmarkMeasurement result = await _runner.RunAsync(path, cancellation.Token);
+                lease.RequireCurrent(cancellation.Token);
                 _store.Complete(id, result.TokensPerSecond, result.GeneratedTokens,
                     result.Repetitions, result.Backend, result.HardwareKey);
             }

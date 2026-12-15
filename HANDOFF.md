@@ -1,3 +1,8 @@
+## 2026-12-15 - Bind queued benchmarks to the reviewed GGUF inputs
+
+- This commit observes the selected ordinary file or complete split roster before queueing, opens the exact members with read sharing before the native runner, and rechecks the input and cancellation before storing throughput. Queued work holds no file handles. Observed metadata is not cryptographic file identity, and a process result does not attest a physical adapter or driver. No automatic promotion or extra hashing.
+- Linux: 24/24 real SQLite and file tests with an inert benchmark runner, versus 19/24 on the exact parent. Native Windows read sharing, actual llama-bench, GPU selection and measured throughput remain NOT RUN.
+
 ## 2026-12-15 - Reject unattended sessions before Windows UI smoke preparation
 
 - This commit refuses optional FlaUI smoke before build/evidence setup when Windows PowerShell is noninteractive or the signal is not verified. Non-UI validation remains available. The read-only prerequisite report records the session signal, not foreground/unlocked desktop acceptance.
