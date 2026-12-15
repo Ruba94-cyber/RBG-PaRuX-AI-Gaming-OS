@@ -69,12 +69,15 @@ public sealed class LayeredPortableDataRootTests : IDisposable
     {
         string app = Dir("pkg", "app");
         Marker(app, CorporateMode.MarkerFileName);
-        // A file squatting on the name makes CreateDirectory fail for any user.
-        File.WriteAllText(Path.Combine(_root, "pkg", "PaRuXData"), "not a directory");
+        // A non-directory workspace is unavailable, rather than a missing folder to create over.
+        string blocked = Path.Combine(_root, "pkg", "PaRuXData");
+        File.WriteAllText(blocked, "not a directory");
 
-        var ex = Assert.Throws<CorporateDataRootUnavailableException>(
+        var ex = Assert.Throws<CorporateStorageLocationRefusedException>(
             () => PaRuXDataRoot.ResolveDefaultLocation(Dir("pkg", "app", "PaRuX.Server"), null, null));
-        Assert.Equal(Path.Combine(_root, "pkg", "PaRuXData"), ex.Folder);
+        Assert.Contains("could not verify a local PaRuXData", ex.Message);
+        Assert.DoesNotContain(_root, ex.Message);
+        Assert.Equal("not a directory", File.ReadAllText(blocked));
     }
 
     [Theory]
@@ -151,6 +154,93 @@ public sealed class LayeredPortableDataRootTests : IDisposable
         Marker(corporate, CorporateMode.MarkerFileName);
         Assert.Equal(Path.Combine(corporate, "PaRuXData"), PaRuXDataRoot.FindPortableDataRoot(Dir("legacy-corporate", "PaRuX.Server")));
         Assert.True(CorporateMode.Evaluate(null, Dir("legacy-corporate", "PaRuX.Server")));
+    }
+
+    [Theory]
+    [InlineData((int)FileAttributes.ReparsePoint)]
+    [InlineData((int)FileAttributes.Offline)]
+    [InlineData(0x00040000)]
+    [InlineData(0x00400000)]
+    public void An_unavailable_candidate_cannot_be_bypassed_by_an_ordinary_sibling(int attributes)
+    {
+        string app = Dir("pkg", "app");
+        string nested = Path.Combine(app, "PaRuXData");
+        string canonical = Dir("pkg", "PaRuXData");
+        var observed = new List<string>();
+        var refusal = Assert.Throws<CorporateStorageLocationRefusedException>(() =>
+            PaRuXDataRoot.ChooseExistingCorporateDataFolder([nested, canonical], path =>
+            {
+                observed.Add(path);
+                return path == nested ? FileAttributes.Directory | (FileAttributes)attributes : FileAttributes.Directory;
+            }));
+        Assert.DoesNotContain(_root, refusal.Message);
+        Assert.Contains(nested, observed);
+        Assert.DoesNotContain(canonical, observed);
+    }
+
+    [Fact]
+    public void Unknown_or_denied_parent_is_not_a_missing_folder_and_its_child_is_not_probed()
+    {
+        string app = Dir("pkg", "app");
+        string nested = Path.Combine(app, "PaRuXData");
+        string canonical = Dir("pkg", "PaRuXData");
+        var observed = new List<string>();
+        var refusal = Assert.Throws<CorporateStorageLocationRefusedException>(() =>
+            PaRuXDataRoot.ChooseExistingCorporateDataFolder([nested, canonical], path =>
+            {
+                observed.Add(path);
+                if (path == app) throw new UnauthorizedAccessException("synthetic private diagnostic");
+                return FileAttributes.Directory;
+            }));
+        Assert.DoesNotContain("synthetic private diagnostic", refusal.Message);
+        Assert.DoesNotContain(nested, observed);
+        Assert.DoesNotContain(canonical, observed);
+    }
+
+    [Fact]
+    public void A_blocking_nested_file_cannot_silently_switch_to_the_root_workspace_or_the_profile()
+    {
+        string app = Dir("pkg", "app");
+        string canonical = Dir("pkg", "PaRuXData");
+        string profile = Dir("independent-profile");
+        string blocked = Path.Combine(app, "PaRuXData");
+        Marker(app, CorporateMode.MarkerFileName);
+        File.WriteAllText(blocked, "not a directory");
+
+        Assert.Throws<CorporateStorageLocationRefusedException>(() =>
+            PaRuXDataRoot.ResolveDefaultLocation(app, profile));
+        Assert.Throws<CorporateStorageLocationRefusedException>(() => PaRuXDataRoot.FindCorporatePortableDataRoot(app));
+        Assert.Empty(Directory.GetFileSystemEntries(canonical));
+        Assert.Empty(Directory.GetFileSystemEntries(profile));
+        Assert.Equal("not a directory", File.ReadAllText(blocked));
+    }
+
+    [UnixSymlinkFact]
+    public void A_redirected_PaRuXData_target_is_never_chosen_or_replaced()
+    {
+        string app = Dir("pkg", "app");
+        string target = Dir("outside-package");
+        string linked = Path.Combine(app, "PaRuXData");
+        string canonical = Path.Combine(_root, "pkg", "PaRuXData");
+        Marker(app, CorporateMode.MarkerFileName);
+        Marker(target, "target-owned-file");
+        Directory.CreateSymbolicLink(linked, target);
+
+        Assert.Throws<CorporateStorageLocationRefusedException>(() =>
+            PaRuXDataRoot.FindPortableDataRoot(app));
+        Assert.Throws<CorporateStorageLocationRefusedException>(() =>
+            PaRuXDataRoot.FindCorporatePortableDataRoot(app));
+        Assert.Equal(target, new DirectoryInfo(linked).LinkTarget);
+        Assert.Equal("marker", File.ReadAllText(Path.Combine(target, "target-owned-file")));
+        Assert.False(Directory.Exists(canonical));
+    }
+
+    private sealed class UnixSymlinkFactAttribute : FactAttribute
+    {
+        public UnixSymlinkFactAttribute()
+        {
+            if (OperatingSystem.IsWindows()) Skip = "Native Windows junction and ACL verification needs an authorized test PC.";
+        }
     }
 
     [Theory]

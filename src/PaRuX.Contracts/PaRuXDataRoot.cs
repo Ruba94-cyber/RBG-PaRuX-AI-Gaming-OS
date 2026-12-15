@@ -206,6 +206,10 @@ public static class PaRuXDataRoot
                 string corporateData = candidates[^1];
                 try { System.IO.Directory.CreateDirectory(corporateData); }
                 catch (Exception ex) { throw new CorporateDataRootUnavailableException(corporateData, ex); }
+                // A failed post-create observation is not permission to load
+                // settings from another workspace or to retry on a host profile.
+                if (ObserveCorporateDataFolder(corporateData) != DirectoryObservation.Ordinary)
+                    throw CorporateDataObservationFailure();
                 return corporateData;
             }
 
@@ -272,12 +276,16 @@ public static class PaRuXDataRoot
     private static string? FindCorporateMarkerDirectory(IEnumerable<string> roots) =>
         roots.FirstOrDefault(root => System.IO.File.Exists(System.IO.Path.Combine(root, CorporateMode.MarkerFileName)));
 
-    private static string? ChooseExistingCorporateDataFolder(IEnumerable<string> candidates)
+    internal static string? ChooseExistingCorporateDataFolder(IEnumerable<string> candidates,
+        Func<string, FileAttributes>? readAttributes = null)
     {
         string? found = null;
         foreach (string data in candidates)
         {
-            if (!System.IO.Directory.Exists(data)) continue;
+            DirectoryObservation observed = ObserveCorporateDataFolder(data, readAttributes);
+            if (observed == DirectoryObservation.Missing) continue;
+            if (observed != DirectoryObservation.Ordinary) throw CorporateDataObservationFailure();
+
             // Do not open an arbitrary workspace, combine data, or switch to
             // the host profile when two positive package locations disagree.
             if (found is not null)
@@ -288,6 +296,27 @@ public static class PaRuXDataRoot
         }
         return found;
     }
+
+    private static DirectoryObservation ObserveCorporateDataFolder(string data,
+        Func<string, FileAttributes>? readAttributes = null)
+    {
+        try
+        {
+            return CorporatePackagePathObservation.InspectDirectoryChain(data, readAttributes);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+            or System.Security.SecurityException or NotSupportedException or ArgumentException)
+        {
+            // Access denied or uncertain media are not proof that the folder
+            // is missing. Do not copy location/exception text into diagnostics.
+            throw CorporateDataObservationFailure();
+        }
+    }
+
+    private static CorporateStorageLocationRefusedException CorporateDataObservationFailure() =>
+        new("PaRuX could not verify a local PaRuXData folder for this Corporate package. " +
+            "It did not choose a different workspace. Check the complete package was extracted into a " +
+            "local folder writable by your account, with no redirects or online-only folders.");
 
 }
 

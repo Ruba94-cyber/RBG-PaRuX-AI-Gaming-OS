@@ -42,15 +42,15 @@ public sealed class CorporateDataRootCreationTests
     }
 
     [Fact]
-    public void Corporate_refuses_instead_of_falling_back_to_the_user_profile_when_creation_fails()
+    public void Corporate_refuses_instead_of_falling_back_when_the_path_is_a_file()
     {
         string root = NewRoot();
         try
         {
             File.WriteAllText(Path.Combine(root, CorporateMode.MarkerFileName), "");
-            // A file squatting on the name makes CreateDirectory fail on any machine, admin or not.
+            // A non-directory is refused before attempting a write, regardless of privileges.
             File.WriteAllText(Path.Combine(root, "PaRuXData"), "not a directory");
-            var ex = Assert.Throws<CorporateDataRootUnavailableException>(
+            var ex = Assert.Throws<CorporateStorageLocationRefusedException>(
                 () => PaRuXDataRoot.ResolveDefaultLocation(root, null, null));
             Assert.Contains("PaRuXData", ex.Message, StringComparison.Ordinal);
         }

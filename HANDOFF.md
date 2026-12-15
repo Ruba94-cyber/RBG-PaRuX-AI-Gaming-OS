@@ -1,3 +1,8 @@
+## 2026-12-15 - Refuse unavailable Corporate Portable workspace paths
+
+- This commit shares ancestor-first metadata observation between Corporate Portable startup and its read-only probe. Only a confirmed missing candidate permits search or creation. Redirected, recalled/offline, blocking or unreadable paths refuse without workspace migration or silent profile fallback. This observation is not a filesystem handle lease.
+- Linux: 30/30 exact resolver fixture checks with a real synthetic redirect and blocking sibling; exact parent passed 21/25 comparable cases and reproduced both unwanted outcomes. Windows managed ACLs, real no-admin startup and writable-device behavior remain NOT RUN.
+
 ## 2026-12-15 - Rename an exact storyboard scene by its saved title
 
 - This commit lets ordinary Chat rename one uniquely titled saved scene. It preserves current prompts, scene identity, revision and existing media links. Duplicate names need an ordinal. There is no fallback sync, inference or rendering; it uses the existing title-only edit semantics.
