@@ -19,6 +19,51 @@ namespace PaRuX.Services
         NoTarget
     }
 
+    internal enum DictationDeliveryBlock { None, Cancelled, Disabled, Gaming, TargetChanged, InputIncomplete }
+
+    internal sealed record DictationDelivery(DictationDeliveryBlock Block, bool AnyInputAccepted);
+
+    // Every indicator callback carries both the command that owns it and its
+    // place within that command. Evaluate the ticket on the UI dispatcher.
+    internal sealed class DictationIndicatorFence
+    {
+        internal readonly record struct Ticket(long Attempt, long Revision);
+        private readonly object _gate = new();
+        private long _attempt;
+        private long _revision;
+        private bool _disposed;
+
+        internal long CurrentAttempt
+        {
+            get { lock (_gate) return _disposed ? 0 : _attempt; }
+        }
+
+        internal long Begin()
+        {
+            lock (_gate) return _disposed ? 0 : ++_attempt;
+        }
+
+        internal bool IsCurrent(long attempt) =>
+            attempt != 0 && attempt == CurrentAttempt;
+
+        internal Ticket? TryIssue(long attempt)
+        {
+            lock (_gate)
+                return !_disposed && attempt != 0 && attempt == _attempt
+                    ? new Ticket(attempt, ++_revision) : null;
+        }
+
+        internal bool IsCurrent(Ticket ticket)
+        {
+            lock (_gate) return !_disposed && ticket.Attempt != 0 && ticket.Attempt == _attempt && ticket.Revision == _revision;
+        }
+
+        internal void Retire()
+        {
+            lock (_gate) _disposed = true;
+        }
+    }
+
     /// <summary>
     /// The rules of system-wide dictation, with no Windows API in them so they can be tested: when it may start, how the transcript is
     /// cleaned before it is typed, and when typing is refused because the target changed. Typing sends only characters of the transcript
@@ -83,6 +128,35 @@ namespace PaRuX.Services
         /// <summary>Typing happens only while the window that was in front when the person started is still in front.</summary>
         public static bool TargetStillActive(long capturedWindow, long currentForegroundWindow) =>
             capturedWindow != 0 && capturedWindow == currentForegroundWindow;
+
+        internal static DictationDeliveryBlock CheckDelivery(bool cancelled, bool enabled, bool gaming,
+            long originalWindow, uint originalProcess, long foregroundWindow, uint foregroundProcess)
+        {
+            if (cancelled) return DictationDeliveryBlock.Cancelled;
+            if (!enabled) return DictationDeliveryBlock.Disabled;
+            if (gaming) return DictationDeliveryBlock.Gaming;
+            return TargetStillActive(originalWindow, foregroundWindow)
+                && originalProcess != 0 && originalProcess == foregroundProcess
+                ? DictationDeliveryBlock.None : DictationDeliveryBlock.TargetChanged;
+        }
+
+        // SendInput is not atomic with the foreground check or with the rest of
+        // a transcript. Recheck each bounded batch and stop on partial acceptance.
+        internal static DictationDelivery Deliver(string text, Func<DictationDeliveryBlock> check, Func<string, uint> send)
+        {
+            bool anyAccepted = false;
+            foreach (string batch in Batches(text))
+            {
+                DictationDeliveryBlock block = check();
+                if (block != DictationDeliveryBlock.None) return new(block, anyAccepted);
+
+                uint sent = send(batch);
+                anyAccepted |= sent > 0;
+                if (sent != (uint)(batch.Length * 2))
+                    return new(DictationDeliveryBlock.InputIncomplete, anyAccepted);
+            }
+            return new(DictationDeliveryBlock.None, anyAccepted);
+        }
 
         public static string Describe(DictationRefusal refusal) => refusal switch
         {

@@ -16,8 +16,8 @@ namespace PaRuX.Services
     /// Opt-in dictation outside the chat box. One registered key combination toggles it (press to start, press again or use Cancel on the
     /// indicator to stop); there is no keyboard hook and no key state is read. While recording a small always-on-top indicator is visible
     /// and never takes focus. The speech is transcribed by the local engine; the text is typed into the window that was in front when you
-    /// started, as Unicode characters only (no shortcuts), and only if that window is still in front. If it is not, nothing is typed and
-    /// the indicator says so. Refused during Gaming Mode and while PaRuX itself is in front.
+    /// started, as Unicode characters only (no shortcuts). If the target changes, no further batch is sent and the indicator reports the interruption.
+    /// Refused during Gaming Mode and while PaRuX itself is in front.
     /// </summary>
     public sealed class SystemDictationService : IDisposable
     {
@@ -26,11 +26,13 @@ namespace PaRuX.Services
 
         private readonly HotkeyService _hotkey = new HotkeyService(DictationHotkeyId);
         private readonly VoiceRecordingSession _session = new VoiceRecordingSession();
-        private readonly object _gate = new object();
+        private bool _starting;
+        private readonly DictationIndicatorFence _presentation = new();
         private MicrophoneRecorder? _recorder;
         private CancellationTokenSource? _cts;
         private IntPtr _ownWindow;
         private IntPtr _target;
+        private uint _targetProcess;
         private DictationIndicator? _indicator;
         private Microsoft.UI.Dispatching.DispatcherQueue? _ui;
         private Timer? _limit;
@@ -53,7 +55,12 @@ namespace PaRuX.Services
         public bool Apply()
         {
             AppSettings s = SettingsStore.Current.Data;
-            if (!s.SystemDictationEnabled) { _hotkey.Unregister(); return true; }
+            if (!s.SystemDictationEnabled)
+            {
+                _hotkey.Unregister();
+                _ = CancelAsync();
+                return true;
+            }
             return _hotkey.Register(s.SystemDictationHotkey);
         }
 
@@ -64,151 +71,232 @@ namespace PaRuX.Services
 
         private async Task ToggleAsync()
         {
-            if (_session.Phase == VoiceRecordingPhase.Recording) { await StopAndInsertAsync(); return; }
+            if (_starting || _session.Phase == VoiceRecordingPhase.Transcribing) return;
+            if (_session.Phase == VoiceRecordingPhase.Recording)
+            {
+                await StopAndInsertAsync(_presentation.CurrentAttempt);
+                return;
+            }
+            long attempt = _presentation.Begin();
+            if (attempt == 0) return;
             AppSettings s = SettingsStore.Current.Data;
             IntPtr fg = GetForegroundWindow();
+            uint targetProcess = ForegroundProcess(fg);
             DictationRefusal refusal = SystemDictationPolicy.CanStart(s.SystemDictationEnabled, GamingActive(),
-                fg == _ownWindow || IsOwnProcess(fg), _session.Phase != VoiceRecordingPhase.Idle, fg != IntPtr.Zero);
-            if (refusal != DictationRefusal.None) { Notice(SystemDictationPolicy.Describe(refusal), 5); return; }
+                fg == _ownWindow || targetProcess == (uint)Environment.ProcessId,
+                _session.Phase != VoiceRecordingPhase.Idle, fg != IntPtr.Zero && targetProcess != 0);
+            if (refusal != DictationRefusal.None) { Notice(attempt, SystemDictationPolicy.Describe(refusal), 5); return; }
             if (!_session.TryStart(DateTime.UtcNow)) return;
             _target = fg;
-            _cts = new CancellationTokenSource();
+            _targetProcess = targetProcess;
+            var owner = new CancellationTokenSource();
+            _cts = owner;
+            _starting = true;
+            var recorder = new MicrophoneRecorder();
+            bool adopted = false;
             try
             {
-                _recorder = new MicrophoneRecorder();
-                await _recorder.StartAsync();
+                await recorder.StartAsync();
+                if (!_presentation.IsCurrent(attempt) || !ReferenceEquals(_cts, owner) || owner.IsCancellationRequested) return;
+                _recorder = recorder;
+                adopted = true;
+                ShowIndicator(attempt, UiText.Pick("Listening… press the shortcut again to type", "In ascolto… premi di nuovo la scorciatoia per scrivere"), cancelable: true);
+                _limit?.Dispose();
+                _limit = new Timer(_ => _ui?.TryEnqueue(() =>
+                {
+                    if (_presentation.IsCurrent(attempt) && ReferenceEquals(_cts, owner) && !owner.IsCancellationRequested
+                        && _session.Phase == VoiceRecordingPhase.Recording) _ = StopAndInsertAsync(attempt);
+                }), null, SystemDictationPolicy.MaxRecording, Timeout.InfiniteTimeSpan);
             }
             catch (VoiceCaptureException ex)
             {
-                _session.Cancel();
-                _recorder?.Dispose(); _recorder = null;
-                Notice(ex.Message, 6);
-                return;
+                if (ReferenceEquals(_cts, owner) && !owner.IsCancellationRequested) Notice(attempt, ex.Message, 6);
             }
-            ShowIndicator(UiText.Pick("Listening… press the shortcut again to type", "In ascolto… premi di nuovo la scorciatoia per scrivere"), cancelable: true);
-            _limit?.Dispose();
-            _limit = new Timer(_ => _ui?.TryEnqueue(() => { if (_session.Phase == VoiceRecordingPhase.Recording) _ = StopAndInsertAsync(); }),
-                null, SystemDictationPolicy.MaxRecording, Timeout.InfiniteTimeSpan);
+            finally
+            {
+                if (!adopted)
+                {
+                    if (ReferenceEquals(_cts, owner))
+                    {
+                        _session.Cancel();
+                        _cts = null;
+                        owner.Dispose();
+                    }
+                    await recorder.CancelAsync();
+                }
+                _starting = false;
+            }
         }
 
-        private async Task StopAndInsertAsync()
+        private async Task StopAndInsertAsync(long attempt)
         {
+            if (!_presentation.IsCurrent(attempt)) return;
             _limit?.Dispose(); _limit = null;
             if (_session.Stop(DateTime.UtcNow) != VoiceStopOutcome.Accepted)
             {
                 await DiscardRecorderAsync();
-                Notice(UiText.Pick("Too short, nothing was typed.", "Troppo breve, non è stato scritto nulla."), 3);
+                Notice(attempt, UiText.Pick("Too short, nothing was typed.", "Troppo breve, non è stato scritto nulla."), 3);
                 return;
             }
-            ShowIndicator(UiText.Pick("Transcribing locally…", "Trascrizione in locale…"), cancelable: true);
-            string text = string.Empty;
-            string? failure = null;
+            ShowIndicator(attempt, UiText.Pick("Transcribing locally…", "Trascrizione in locale…"), cancelable: true);
+            CancellationTokenSource? owner = _cts;
+            IntPtr target = _target;
+            uint targetProcess = _targetProcess;
+            MicrophoneRecorder? recorder = _recorder;
+            _recorder = null;
             try
             {
-                byte[] wav = _recorder == null ? Array.Empty<byte>() : await _recorder.StopAsync();
-                _recorder = null;
-                var ct = _cts?.Token ?? CancellationToken.None;
+                if (owner is null || recorder is null)
+                {
+                    NoticeDeliveryBlock(attempt, new(DictationDeliveryBlock.Cancelled, false));
+                    return;
+                }
+                byte[] wav = await recorder.StopAsync();
+                CancellationToken ct = owner.Token;
+                ct.ThrowIfCancellationRequested();
+                DictationDeliveryBlock readiness = CheckTarget();
+                if (readiness != DictationDeliveryBlock.None)
+                {
+                    NoticeDeliveryBlock(attempt, new(readiness, false));
+                    return;
+                }
                 var response = await SpeechClient.Current.TranscribeAsync(Convert.ToBase64String(wav), "dictation.wav", ct);
-                text = SystemDictationPolicy.PrepareText(response.Text, SettingsStore.Current.Data.DictationRemoveFillers);
+                // A cancelled or superseded local request can still return text.
+                ct.ThrowIfCancellationRequested();
+                string text = SystemDictationPolicy.PrepareText(response.Text, SettingsStore.Current.Data.DictationRemoveFillers);
+                if (text.Length == 0)
+                {
+                    Notice(attempt, UiText.Pick("Nothing was heard, nothing was typed.", "Non si è sentito nulla, non è stato scritto nulla."), 4);
+                    return;
+                }
+
+                DictationDelivery delivery = SystemDictationPolicy.Deliver(text, CheckTarget, TypeBatch);
+                if (delivery.Block == DictationDeliveryBlock.None) HideIndicator(attempt);
+                else NoticeDeliveryBlock(attempt, delivery);
+
+                DictationDeliveryBlock CheckTarget()
+                {
+                    IntPtr current = GetForegroundWindow();
+                    uint currentProcess = ForegroundProcess(current);
+                    if (current != GetForegroundWindow()) current = IntPtr.Zero;
+                    return SystemDictationPolicy.CheckDelivery(ct.IsCancellationRequested || !ReferenceEquals(_cts, owner)
+                            || !_presentation.IsCurrent(attempt),
+                        SettingsStore.Current.Data.SystemDictationEnabled, GamingActive(), target.ToInt64(), targetProcess,
+                        current.ToInt64(), currentProcess);
+                }
             }
-            catch (OperationCanceledException) { failure = UiText.Pick("Cancelled, nothing was typed.", "Annullato, non è stato scritto nulla."); }
+            catch (OperationCanceledException) { NoticeDeliveryBlock(attempt, new(DictationDeliveryBlock.Cancelled, false)); }
             catch (Exception ex)
             {
                 Log.Write("SystemDictation transcription failed: " + ex.GetType().Name);
-                failure = UiText.Pick("Speech recognition did not answer, nothing was typed: ", "Il riconoscimento vocale non ha risposto, non è stato scritto nulla: ") + ex.Message;
+                Notice(attempt, UiText.Pick("Local speech recognition could not complete.", "Il riconoscimento vocale locale non è riuscito a completare l’operazione."), 6);
             }
-            finally { _session.Finish(); _cts?.Dispose(); _cts = null; }
-
-            if (failure != null) { Notice(failure, 6); return; }
-            if (text.Length == 0) { Notice(UiText.Pick("Nothing was heard, nothing was typed.", "Non si è sentito nulla, non è stato scritto nulla."), 4); return; }
-            if (GamingActive()) { Notice(SystemDictationPolicy.Describe(DictationRefusal.Gaming), 5); return; }
-            if (!SystemDictationPolicy.TargetStillActive(_target.ToInt64(), GetForegroundWindow().ToInt64()))
+            finally
             {
-                Notice(UiText.Pick("The active window changed, so nothing was typed. Switch back and dictate again.", "La finestra attiva è cambiata, quindi non è stato scritto nulla. Torna alla finestra e detta di nuovo."), 7);
-                return;
+                _session.Finish();
+                if (ReferenceEquals(_cts, owner)) { _cts = null; owner?.Dispose(); }
             }
-            int sent = TypeText(text);
-            if (sent == 0) Notice(UiText.Pick("Windows did not accept the typed text (the target may run with higher rights).", "Windows non ha accettato il testo (la finestra potrebbe avere privilegi più alti)."), 7);
-            else HideIndicator();
+        }
+
+        private void NoticeDeliveryBlock(long attempt, DictationDelivery delivery)
+        {
+            string reason = delivery.Block switch
+            {
+                DictationDeliveryBlock.Cancelled => UiText.Pick("Dictation cancelled.", "Dettatura annullata."),
+                DictationDeliveryBlock.Disabled => SystemDictationPolicy.Describe(DictationRefusal.Disabled),
+                DictationDeliveryBlock.Gaming => SystemDictationPolicy.Describe(DictationRefusal.Gaming),
+                DictationDeliveryBlock.TargetChanged => UiText.Pick("The original window is no longer detected in front.", "La finestra originale non risulta più in primo piano."),
+                _ => UiText.Pick("Windows did not accept the complete input.", "Windows non ha accettato tutto l’input.")
+            };
+            Notice(attempt, reason + (delivery.AnyInputAccepted
+                ? UiText.Pick(" Windows accepted some input before the interruption. Check the target window.", "Windows ha accettato parte dell’input prima dell’interruzione. Controlla la finestra di destinazione.")
+                : UiText.Pick(" Nothing was typed.", "Non è stato scritto nulla.")), 7);
         }
 
         private async Task DiscardRecorderAsync()
         {
-            try { if (_recorder != null) await _recorder.CancelAsync(); } catch (Exception) { }
+            MicrophoneRecorder? recorder = _recorder;
+            CancellationTokenSource? owner = _cts;
             _recorder = null;
-            _cts?.Dispose(); _cts = null;
+            _cts = null;
+            owner?.Dispose();
+            try { if (recorder != null) await recorder.CancelAsync(); } catch (Exception) { }
         }
 
         /// <summary>Cancel from the indicator: discards the recording or the transcription, types nothing.</summary>
         private async Task CancelAsync()
         {
+            long attempt = _presentation.CurrentAttempt;
+            if (attempt == 0) return;
             _limit?.Dispose(); _limit = null;
             _cts?.Cancel();
             if (_session.Phase == VoiceRecordingPhase.Recording) { _session.Cancel(); await DiscardRecorderAsync(); }
-            HideIndicator();
+            HideIndicator(attempt);
         }
 
         // ------------------------------------------------------------------ input (characters only)
 
-        private static int TypeText(string text)
+        private static uint TypeBatch(string batch)
         {
-            int total = 0;
-            foreach (string batch in SystemDictationPolicy.Batches(text))
+            var inputs = new INPUT[batch.Length * 2];
+            int n = 0;
+            foreach (char c in batch)
             {
-                var inputs = new INPUT[batch.Length * 2];
-                int n = 0;
-                foreach (char c in batch)
-                {
-                    inputs[n++] = Key(c, KEYEVENTF_UNICODE);
-                    inputs[n++] = Key(c, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP);
-                }
-                uint done = SendInput((uint)n, inputs, Marshal.SizeOf<INPUT>());
-                if (done == 0) return total;
-                total += (int)done;
+                inputs[n++] = Key(c, KEYEVENTF_UNICODE);
+                inputs[n++] = Key(c, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP);
             }
-            return total;
+            return SendInput((uint)n, inputs, Marshal.SizeOf<INPUT>());
         }
 
         private static INPUT Key(char c, uint flags) => new INPUT { type = 1, U = new InputUnion { ki = new KEYBDINPUT { wVk = 0, wScan = c, dwFlags = flags } } };
 
-        private static bool IsOwnProcess(IntPtr hwnd)
+        private static uint ForegroundProcess(IntPtr hwnd)
         {
-            if (hwnd == IntPtr.Zero) return false;
-            GetWindowThreadProcessId(hwnd, out uint pid);
-            return pid == (uint)Environment.ProcessId;
+            if (hwnd == IntPtr.Zero || GetWindowThreadProcessId(hwnd, out uint pid) == 0) return 0;
+            return pid;
         }
 
         // ------------------------------------------------------------------ indicator
 
-        private void Notice(string message, int seconds)
+        private void Notice(long attempt, string message, int seconds)
         {
-            ShowIndicator(message, cancelable: false);
+            if (ShowIndicator(attempt, message, cancelable: false) is not { } ticket) return;
             _ = Task.Delay(TimeSpan.FromSeconds(seconds)).ContinueWith(_ => _ui?.TryEnqueue(() =>
             {
-                if (_session.Phase == VoiceRecordingPhase.Idle) HideIndicator();
+                if (_session.Phase == VoiceRecordingPhase.Idle && _presentation.IsCurrent(ticket))
+                    HideIndicator(attempt);
             }));
         }
 
-        private void ShowIndicator(string message, bool cancelable)
+        private DictationIndicatorFence.Ticket? ShowIndicator(long attempt, string message, bool cancelable)
         {
+            if (_presentation.TryIssue(attempt) is not { } ticket) return null;
             void Do()
             {
+                if (!_presentation.IsCurrent(ticket)) return;
                 _indicator ??= new DictationIndicator(() => _ = CancelAsync());
                 _indicator.Show(message, cancelable);
             }
             if (_ui == null || _ui.HasThreadAccess) Do(); else _ui.TryEnqueue(Do);
+            return ticket;
         }
 
-        private void HideIndicator()
+        private void HideIndicator(long attempt)
         {
-            void Do() => _indicator?.Hide();
+            if (_presentation.TryIssue(attempt) is not { } ticket) return;
+            void Do()
+            {
+                if (_presentation.IsCurrent(ticket)) _indicator?.Hide();
+            }
             if (_ui == null || _ui.HasThreadAccess) Do(); else _ui.TryEnqueue(Do);
         }
 
         public void Dispose()
         {
-            _limit?.Dispose();
+            _presentation.Retire();
+            _limit?.Dispose(); _limit = null;
             _cts?.Cancel();
+            if (_session.Cancel()) _ = DiscardRecorderAsync();
             _hotkey.Dispose();
             _indicator?.Close();
         }

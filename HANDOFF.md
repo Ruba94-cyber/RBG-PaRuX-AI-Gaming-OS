@@ -1,3 +1,8 @@
+## 2026-12-15 - Keep local dictation output and indicator bound to the current attempt
+
+- This commit fences local dictation cleanup, late speech and queued indicator changes to the exact attempt. Disable and Dispose request cancellation of the old recorder. The original top-level window and process, permissions and Gaming scope are checked before local speech and each existing input batch. Partial acceptance stops without claiming insertion in the focused field.
+- Linux: 32/32 exact policy, inert callback and source binding checks, including original regression cases. Independent review rechecked the revised generation fences. Native microphone shutdown, WinUI, foreground/field transitions and actual input remain NOT RUN. The operating system does not make the checks and input atomic.
+
 ## 2026-12-15 - Require a coherent declared timeline for the DPI evidence matrix
 
 - This commit checks separate timezone-qualified declared run intervals and the case timestamps they cover for the 100%, 125% and 150% reports. Incomplete legacy evidence remains inspectable with a non-success exit. Reported chronology does not establish that the PC used a given scale or ran an exact build.
