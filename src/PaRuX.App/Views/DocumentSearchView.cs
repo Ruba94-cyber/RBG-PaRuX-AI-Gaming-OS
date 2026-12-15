@@ -13,6 +13,7 @@ using Microsoft.UI.Xaml.Input;
 using PaRuX.Contracts;
 using PaRuX.Services;
 using Windows.Storage.Pickers;
+using Windows.ApplicationModel.DataTransfer;
 
 namespace PaRuX.Views
 {
@@ -927,6 +928,48 @@ namespace PaRuX.Views
             return DocumentOpener.OpenReviewedCorporateOriginal(reviewed, UiText.IsItalian);
         }
 
+        private void AddCitationCopyAction(StackPanel item, string displayedCitation, bool previous, Func<bool> canUseRow)
+        {
+            if (DocumentSearchCitationCopy.ReadDisplayedLabel(displayedCitation, previous, UiText.IsItalian) is not { } text) return;
+            var copy = new Button { Content = T("Copy citation", "Copia citazione"), HorizontalAlignment = HorizontalAlignment.Left };
+            AutomationProperties.SetAutomationId(copy, "DocSearch_CopyCitation_Button");
+            AutomationProperties.SetHelpText(copy, T(
+                "Copies only this citation to the Windows clipboard with history and roaming disabled for this copy. Other apps can still read it.",
+                "Copia solo questa citazione negli appunti di Windows con cronologia e sincronizzazione disattivate per questa copia. Le altre app possono comunque leggerla."));
+            var status = new TextBlock { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed, FontSize = 12 };
+            AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
+            copy.Click += (_, _) =>
+            {
+                if (XamlRoot is not { } root) return;
+                bool OwnsCopy() => canUseRow() && IsLoaded && item.IsLoaded && item.Children.Contains(copy)
+                    && ReferenceEquals(XamlRoot, root) && ReferenceEquals(item.XamlRoot, root);
+                if (!OwnsCopy()) return;
+
+                bool copied;
+                try
+                {
+                    var package = new DataPackage();
+                    package.SetText(text);
+                    if (!OwnsCopy()) return;
+                    copied = Clipboard.SetContentWithOptions(package, new ClipboardContentOptions
+                    {
+                        IsAllowedInHistory = false,
+                        IsRoamable = false
+                    });
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
+                {
+                    copied = false;
+                }
+                if (!OwnsCopy()) return;
+                status.Text = copied ? T("Citation copied.", "Citazione copiata.")
+                    : T("Could not copy the citation.", "Impossibile copiare la citazione.");
+                status.Visibility = Visibility.Visible;
+            };
+            item.Children.Add(copy);
+            item.Children.Add(status);
+        }
+
         private void AddOpenAction(StackPanel item, KnowledgeHitView hit, DocumentSearchOpenFeedback.ResultList displayed, Func<bool> canUseRow)
         {
             bool previous = hit.IsPreviousIndexedVersion;
@@ -1040,6 +1083,7 @@ namespace PaRuX.Views
                         };
                         item.Children.Add(toggleExcerpt);
                     }
+                    AddCitationCopyAction(item, hit.Citation, hit.IsPreviousIndexedVersion, CanUseRow);
                     AddOpenAction(item, hit, displayed, CanUseRow);
                     Button? restrictToGroup = null;
                     if (hit.ReturnedDocumentGroup is { } group)

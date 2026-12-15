@@ -6,6 +6,51 @@ namespace PaRuX.Server.Tests;
 public sealed class DocumentSearchOpenFeedbackTests
 {
     [Theory]
+    [InlineData(false, false, "Report.pdf, page 7")]
+    [InlineData(true, false, "Report.pdf, page 7\nPrevious indexed version.")]
+    [InlineData(true, true, "Report.pdf, page 7\nVersione indicizzata precedente.")]
+    public void Copied_citation_preserves_its_displayed_label_and_previous_version_warning(bool previous, bool italian, string expected) =>
+        Assert.Equal(expected, DocumentSearchCitationCopy.ReadDisplayedLabel("Report.pdf, page 7", previous, italian));
+
+    [Fact]
+    public void Citation_copy_rejects_empty_multiline_malformed_or_oversized_labels_without_rewriting_them()
+    {
+        Assert.Null(DocumentSearchCitationCopy.ReadDisplayedLabel(null, false, false));
+        Assert.Null(DocumentSearchCitationCopy.ReadDisplayedLabel(" ", false, false));
+        Assert.Null(DocumentSearchCitationCopy.ReadDisplayedLabel("p. 7\nother label", true, false));
+        Assert.Null(DocumentSearchCitationCopy.ReadDisplayedLabel("p. 7\u2028other label", false, false));
+        Assert.Null(DocumentSearchCitationCopy.ReadDisplayedLabel(new string((char)0xd800, 1), false, false));
+        Assert.Null(DocumentSearchCitationCopy.ReadDisplayedLabel(new string('x', 513), false, false));
+        Assert.Equal(new string('x', 512), DocumentSearchCitationCopy.ReadDisplayedLabel(new string('x', 512), false, false));
+        const string displayed = "Caffe\u0300 🌿.pdf, p. 7";
+        Assert.Equal(displayed, DocumentSearchCitationCopy.ReadDisplayedLabel(displayed, false, false));
+    }
+
+    [Fact]
+    public void Citation_copy_uses_its_visible_result_and_never_opens_searches_or_copies_other_metadata()
+    {
+        const string relative = "src/PaRuX.App/Views/DocumentSearchView.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int begin = view.IndexOf("private void AddCitationCopyAction(", StringComparison.Ordinal);
+        Assert.True(begin >= 0);
+        string action = view[begin..view.IndexOf("private void AddOpenAction(", begin, StringComparison.Ordinal)];
+        Assert.Contains("canUseRow() && IsLoaded && item.IsLoaded && item.Children.Contains(copy)", action);
+        Assert.Contains("ReferenceEquals(XamlRoot, root) && ReferenceEquals(item.XamlRoot, root)", action);
+        Assert.Contains("package.SetText(text);", action);
+        Assert.Contains("if (!OwnsCopy()) return;\n                    copied = Clipboard.SetContentWithOptions(", action.Replace("\r\n", "\n"));
+        Assert.Contains("IsAllowedInHistory = false", action);
+        Assert.Contains("IsRoamable = false", action);
+        Assert.DoesNotContain("Clipboard.SetContent(", action);
+        Assert.DoesNotContain("FilePath", action);
+        Assert.DoesNotContain("SearchAsync", action);
+        Assert.DoesNotContain("DocumentOpener", action);
+        Assert.Contains("AddCitationCopyAction(item, hit.Citation, hit.IsPreviousIndexedVersion, CanUseRow);", view);
+    }
+
+    [Theory]
     [InlineData("Caffè.pdf", "CAFFE\u0300", true)]
     [InlineData("Caffe\u0300.pdf", "CAFFÈ", true)]
     [InlineData("Caffe\u0300.pdf", "CAFFE", false)]

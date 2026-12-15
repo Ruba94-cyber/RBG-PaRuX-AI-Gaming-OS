@@ -75,6 +75,25 @@ internal static class DocumentSearchExcerpt
 }
 
 
+/// <summary>Prepares only the citation label already shown on one result card.</summary>
+internal static class DocumentSearchCitationCopy
+{
+    internal const int MaximumLength = 512;
+
+    internal static string? ReadDisplayedLabel(string? citation, bool previous, bool italian)
+    {
+        if (citation is not { Length: > 0 and <= MaximumLength } || string.IsNullOrWhiteSpace(citation)) return null;
+        for (int i = 0; i < citation.Length; i++)
+        {
+            char current = citation[i];
+            if (char.IsControl(current) || current is '\u2028' or '\u2029' || char.IsLowSurrogate(current)) return null;
+            if (char.IsHighSurrogate(current) && (++i == citation.Length || !char.IsLowSurrogate(citation[i]))) return null;
+        }
+        // Keep the exact returned label and mark retained citations without exporting any other metadata.
+        return !previous ? citation : citation + "\n" + (italian ? "Versione indicizzata precedente." : "Previous indexed version.");
+    }
+}
+
 /// <summary>Local filtering only of the displayed result metadata, never paths, excerpts or the index.</summary>
 internal static class DocumentSearchResultFilter
 {

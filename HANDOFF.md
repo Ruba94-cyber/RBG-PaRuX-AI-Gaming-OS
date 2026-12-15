@@ -1,3 +1,8 @@
+## 2026-12-15 - Copy only the displayed document citation
+
+- The current Document Search result can copy its bounded displayed citation without adding the excerpt or internal source path. A retained indexed version carries an explicit warning. The action rechecks the exact displayed row and UI root before using the Windows clipboard with history and roaming disabled; a refusal does not fall back to ordinary Copy. It never opens a file or starts a search.
+- Linux: 35/35 direct citation, document display and source-wiring checks versus 34/35 with the previous view, plus five exact handler checks with inert controls covering a retired row, wrong root and clipboard refusal. Native WinUI, clipboard and live documents remain NOT RUN.
+
 ## 2026-12-15 - Show only recorded activity in paired-device settings
 
 - Both owner pairing and Corporate Device Access describe the same historical activity evidence in the selected UI language. A usable UTC date is displayed in local time; missing, contradictory and future observations do not produce a date. An initial last-seen value equal to pairing time does not imply a subsequent connection. No online status, role, expiry or pairing behavior changed.
