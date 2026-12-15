@@ -1,3 +1,8 @@
+## 2026-12-15 - Check only an explicitly selected storyboard clip range in Chat
+
+- This commit checks saved exact local clip sizes and SHA-256 for an explicit contiguous storyboard range, preserving displayed indices even with unfinished neighbors. It does not ask Core to start, verify its job receipts or assemble a video.
+- Linux: 76/76 linked synthetic-file, scope and receipt-custody cases, versus 65/76 on the exact prior code. Native WinUI and actual media remain NOT RUN.
+
 ## 2026-12-15 - Filter the current reviewed Corporate audit page by exact UTC day
 
 - This commit filters the current earlier audit page by an explicit UTC calendar day together with existing category and entry number. Invalid input does not broaden results, unknown clocks are excluded only when a date is active, and redacted copy uses the same exact subset.

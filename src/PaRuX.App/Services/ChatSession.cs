@@ -540,6 +540,16 @@ namespace PaRuX.Services
                 return Task.CompletedTask;
             }
             if (character.Action == ChatCharacterReferencePolicy.Story
+                && ChatCharacterReferencePolicy.ParseStoryCommand(character.Prompt).Operation == ChatCharacterReferencePolicy.CheckStoryboardRange
+                && (Conversation.IsIncognito || hasAttachments || !string.IsNullOrEmpty(oneShotSkillId)))
+            {
+                if (!Conversation.IsIncognito)
+                    RecordStoryNotice(T("Check the selected clip files in their saved storyboard chat, without attachments or a one-time skill.",
+                        "Verifica i file delle clip selezionate nella chat salvata dello storyboard, senza allegati o skill per questo invio."),
+                        error: true, persist: false);
+                return Task.CompletedTask;
+            }
+            if (character.Action == ChatCharacterReferencePolicy.Story
                 && ChatCharacterReferencePolicy.IsStoryboardSceneRangeCommand(character.Prompt)
                 && (Conversation.IsIncognito || hasAttachments || !string.IsNullOrEmpty(oneShotSkillId)))
             {
@@ -1285,6 +1295,13 @@ namespace PaRuX.Services
                 await CheckCharacterStoryAsync(assemble: false, narrated: false, sceneNumber: command.Number);
                 return;
             }
+            if (command.Operation == ChatCharacterReferencePolicy.CheckStoryboardRange)
+            {
+                if (boardOwner.IsIncognito || !ReferenceEquals(boardOwner, Conversation) || boardVisit != ConversationRevision) return;
+                await CheckCharacterStoryAsync(assemble: false, narrated: false,
+                    exportRange: new ChatCharacterReferencePolicy.StorySceneRange(command.Number, command.Destination));
+                return;
+            }
             if (command.Operation == "assemble-narrated-range")
             {
                 await CheckCharacterStoryAsync(assemble: true, narrated: true,
@@ -2004,7 +2021,7 @@ namespace PaRuX.Services
                 if (assemble) RequireStoryOperation();
                 if (exportRange is { } interval)
                 {
-                    if (!assemble || sceneNumber != 0 || omittedNarrationScene != 0
+                    if ((!assemble && narrated) || sceneNumber != 0 || omittedNarrationScene != 0
                         || reviewedBoard is null || !interval.Fits(reviewedBoard.Scenes.Count))
                         throw new StoryMediaException("invalid_story_scene_range");
                     if (GamingManager.Current.IsActive) throw new StoryMediaException("gaming_active");
@@ -2035,7 +2052,9 @@ namespace PaRuX.Services
                     {
                         RequireStoryOperation();
                         bool matches = exportRange is null
+                            ? (exportRange is null
                             ? ChatCharacterReferencePolicy.MatchesStoryExportSelection(owner, reviewedBoard, manifest, CharacterImageLimit)
+                            : ChatCharacterReferencePolicy.MatchesStoryExportSelection(owner, reviewedBoard, manifest, CharacterImageLimit, exportRange))
                             : ChatCharacterReferencePolicy.MatchesStoryExportSelection(owner, reviewedBoard, manifest, CharacterImageLimit, exportRange);
                         if (!matches) throw new StoryMediaException("story_export_selection_changed");
                         if (reviewedNarration is not null
@@ -2121,7 +2140,9 @@ namespace PaRuX.Services
                 {
                     CheckReportLifetime();
                     bool matches = reviewedBoard is not null && (reviewedScene is null
-                        ? ChatCharacterReferencePolicy.MatchesStoryExportSelection(owner, reviewedBoard, manifest, CharacterImageLimit)
+                        ? (exportRange is null
+                            ? ChatCharacterReferencePolicy.MatchesStoryExportSelection(owner, reviewedBoard, manifest, CharacterImageLimit)
+                            : ChatCharacterReferencePolicy.MatchesStoryExportSelection(owner, reviewedBoard, manifest, CharacterImageLimit, exportRange))
                         : ChatCharacterReferencePolicy.MatchesSingleStoryClipSelection(
                             owner, reviewedBoard, sceneNumber, manifest, CharacterImageLimit));
                     if (!matches) throw new StoryMediaException("story_check_selection_changed");
@@ -2158,6 +2179,9 @@ namespace PaRuX.Services
                     Content = coreReceiptVerified
                         ? T($"Scene {sceneNumber}: the local clip and its Core receipt match. No other scene was checked and no film was assembled.",
                             $"Scena {sceneNumber}: la clip locale e la ricevuta del Core corrispondono. Nessun’altra scena è stata controllata e nessun film è stato montato.")
+                        : exportRange is { } checkedRange
+                            ? T($"Checked only the local clips for scenes {checkedRange.First} to {checkedRange.Last} against their saved size and SHA-256. Core receipts were not checked and no film was assembled.",
+                                $"Verificate solo le clip locali delle scene dalla {checkedRange.First} alla {checkedRange.Last} rispetto alle dimensioni e allo SHA-256 salvati. Le ricevute del Core non sono state controllate e nessun film è stato montato.")
                         : T($"Checked {manifest.Clips.Count} clip file(s) against their saved size and SHA-256. Core receipts were not checked and no film was assembled.",
                             $"Verificati {manifest.Clips.Count} file di clip rispetto alle dimensioni e allo SHA-256 salvati. Le ricevute del Core non sono state controllate e nessun film è stato montato."),
                     Attachments = [new ChatAttachment { LocalPath = path, FileName = "story-clip-check.json",

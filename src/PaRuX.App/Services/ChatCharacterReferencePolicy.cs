@@ -120,6 +120,7 @@ internal static class ChatCharacterReferencePolicy
         if (TryDiscardFocusedRenderFollowUp(trimmed) is { } focusedDiscard) return (Story, focusedDiscard);
         if (TryRenderNamedSceneFollowUp(trimmed) is { } namedRender) return (Story, namedRender);
         if (TryRenderSelectedSceneFollowUp(trimmed) is { } selectedRender) return (Story, selectedRender);
+        if (TryStoryboardRangeCheckFollowUp(trimmed) is { } rangeCheck) return (Story, rangeCheck);
         if (TryStoryboardMediaFollowUp(trimmed) is { } mediaOperation) return (Story, mediaOperation);
         if (StoryClipPreviewTitle(trimmed) is not null || StoryboardStillComparison.Parse(trimmed) is not null)
             return (Story, "invalid"); // Desktop visual review only; never model dispatch.
@@ -275,6 +276,25 @@ internal static class ChatCharacterReferencePolicy
     private static readonly Regex SilentRangeExportFollowUp = new(
         @"\A(?:export storyboard scenes (?<first>-?[0-9]{1,10}) to (?<last>-?[0-9]{1,10}) without audio|esporta le scene dalla (?<first>-?[0-9]{1,10}) alla (?<last>-?[0-9]{1,10}) dello storyboard senza audio)\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static readonly Regex CheckRangeFollowUp = new(
+        @"\A(?:check storyboard scenes (?<first>[1-9][0-9]?) to (?<last>[1-9][0-9]?)|controlla le scene dalla (?<first>[1-9][0-9]?) alla (?<last>[1-9][0-9]?) dello storyboard)\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
+    internal const string CheckStoryboardRange = "check-scenes";
+
+    private static string? TryStoryboardRangeCheckFollowUp(string text)
+    {
+        int prefix = PrefixLength(text, "check storyboard scenes", "controlla le scene dalla");
+        if (prefix == 0 || (text.Length > prefix && text[prefix] != '.' && !char.IsWhiteSpace(text[prefix]))
+            || text.EndsWith('?')) return null;
+        if (!IsBoundedLine(text, 96)) return CheckStoryboardRange;
+        if (text.EndsWith('.')) text = text[..^1].TrimEnd();
+        Match range = CheckRangeFollowUp.Match(text);
+        return range.Success && TrySceneNumber(range.Groups["first"].Value, out int first)
+            && TrySceneNumber(range.Groups["last"].Value, out int last) && first < last
+            ? FormattableString.Invariant($"{CheckStoryboardRange} {first} {last}") : CheckStoryboardRange;
+    }
 
     private static readonly Regex NarratedRangeExportFollowUp = new(
         @"\A(?:export storyboard scenes (?<first>-?[0-9]{1,10}) to (?<last>-?[0-9]{1,10}) with narration|esporta le scene dalla (?<first>-?[0-9]{1,10}) alla (?<last>-?[0-9]{1,10}) dello storyboard con narrazione)\z",
@@ -1450,11 +1470,13 @@ internal static class ChatCharacterReferencePolicy
                 return new(command, string.Empty, source, other);
             return new("invalid", string.Empty);
         }
-        if (command is "assemble-range" or "assemble-narrated-range")
+        if (command is "assemble-range" or "assemble-narrated-range" or CheckStoryboardRange)
         {
             string[] exact = value.Split(' ');
             return !input.Any(char.IsControl) && exact.Length == 2 && TrySceneNumber(exact[0], out int first)
                 && TrySceneNumber(exact[1], out int last) && first < last
+                && (command != CheckStoryboardRange
+                    || (TryCanonicalFocusedSceneNumber(exact[0], out _) && TryCanonicalFocusedSceneNumber(exact[1], out _)))
                 ? new(command, string.Empty, first, last) : new("invalid", string.Empty);
         }
         if (command == "narration-gain")

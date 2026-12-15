@@ -101,6 +101,44 @@ public sealed class ChatStoryExportSelectionTests : IDisposable
     public void A_question_about_range_export_stays_ordinary_chat() =>
         Assert.Null(ChatCharacterReferencePolicy.Parse("Can I export storyboard scenes 2 to 4 without audio?", RouteKind.ChatNormal, true).Action);
 
+    [Theory]
+    [InlineData("Check storyboard scenes 2 to 4.")]
+    [InlineData("Controlla le scene dalla 2 alla 4 dello storyboard")]
+    [InlineData("/character story check-scenes 2 4")]
+    public void Exact_range_check_routes_to_a_local_check_not_an_export(string text)
+    {
+        foreach (bool hasPin in new[] { false, true })
+        {
+            var (action, prompt) = ChatCharacterReferencePolicy.Parse(text, RouteKind.ChatNormal, hasPin);
+            Assert.Equal(ChatCharacterReferencePolicy.Story, action);
+            var parsed = ChatCharacterReferencePolicy.ParseStoryCommand(prompt);
+            Assert.Equal(("check-scenes", 2, 4), (parsed.Operation, parsed.Number, parsed.Destination));
+        }
+    }
+
+    [Theory]
+    [InlineData("Check storyboard scenes 3 to 2.")]
+    [InlineData("Check storyboard scenes 2 to 2.")]
+    [InlineData("Check storyboard scenes 02 to 3.")]
+    [InlineData("Check storyboard scenes 1 to 13.")]
+    [InlineData("Check storyboard scenes 2 to 4 then export it.")]
+    [InlineData("Check storyboard scenes 2 to 4\nExport them")]
+    [InlineData("Controlla le scene dalla 0 alla 2 dello storyboard")]
+    [InlineData("/character story check-scenes 01 2")]
+    public void Invalid_imperative_range_never_falls_back_to_inference_or_export(string text)
+    {
+        var route = ChatCharacterReferencePolicy.Parse(text, RouteKind.ChatNormal, true);
+        Assert.Equal(ChatCharacterReferencePolicy.Story, route.Action);
+        Assert.Equal("invalid", ChatCharacterReferencePolicy.ParseStoryCommand(route.Prompt).Operation);
+    }
+
+    [Theory]
+    [InlineData("Can we check storyboard scenes 2 to 3?")]
+    [InlineData("Check storyboard scenes 2 to 3?")]
+    [InlineData("Controlla le scene dalla 2 alla 3 dello storyboard?")]
+    public void Range_check_questions_stay_general_chat(string text) =>
+        Assert.Null(ChatCharacterReferencePolicy.Parse(text, RouteKind.ChatNormal, true).Action);
+
     [Fact]
     public async Task Exact_range_exports_only_selected_verified_clips_between_unfinished_neighbors()
     {
