@@ -858,7 +858,8 @@ public static class ModelDiscoverPolicy
             || e.RepoId.Contains(w, StringComparison.OrdinalIgnoreCase)
             || e.Quant.Contains(w, StringComparison.OrdinalIgnoreCase)
             || e.Params.Contains(w, StringComparison.OrdinalIgnoreCase)
-            || e.Description.Contains(w, StringComparison.OrdinalIgnoreCase))).ToList();
+            || e.Description.Contains(w, StringComparison.OrdinalIgnoreCase)
+            || e.Installed && e.LocalFile?.FileName.Contains(w, StringComparison.OrdinalIgnoreCase) == true)).ToList();
     }
 
     public static IReadOnlyList<DiscoverGroup> Group(IEnumerable<DiscoverEntry>? entries, DiscoverTask? only = null)
@@ -867,10 +868,10 @@ public static class ModelDiscoverPolicy
             .GroupBy(e => string.IsNullOrWhiteSpace(e.RepoId) && string.IsNullOrWhiteSpace(e.Quant)
                 ? "id|" + e.Id
                 : (e.RepoId + "|" + e.Quant).ToLowerInvariant())
-            .Select(g => g.OrderBy(e => e.Installed ? 0 : 1).ThenBy(e => e.Curated ? 0 : 1).First())
+            .SelectMany(Representatives)
             .ToList();
-        // Preserve the same representative/action identity for duplicate
-        // repository variants. Reorder only the cards already chosen for browsing.
+        // Reorder only the cards already selected for browsing. Local files
+        // retain their individual action identities even at the same repo/quant.
         ranked = RankByFit(ranked, e => e.ObservedDedicatedFit?.Fit ?? e.Fit);
         var groups = new List<DiscoverGroup>();
         foreach (DiscoverTask task in TaskOrder)
@@ -880,6 +881,14 @@ public static class ModelDiscoverPolicy
             if (inGroup.Count > 0) groups.Add(new DiscoverGroup(task, inGroup));
         }
         return groups;
+
+        static IEnumerable<DiscoverEntry> Representatives(IEnumerable<DiscoverEntry> group)
+        {
+            DiscoverEntry[] installed = group.Where(e => e.Installed && e.LocalFile is not null)
+                .DistinctBy(e => e.LocalFile!.FileName, StringComparer.OrdinalIgnoreCase).ToArray();
+            if (installed.Length > 0) return installed;
+            return [group.OrderBy(e => e.Installed ? 0 : 1).ThenBy(e => e.Curated ? 0 : 1).First()];
+        }
     }
 
     /// <summary>

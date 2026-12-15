@@ -1,3 +1,8 @@
+## 2026-12-15 - Keep distinct installed GGUF variants visible in Discover
+
+- This commit keeps separate exact installed files reachable within Discover, even if their title, repository and quantization match. It suppresses aliases and keeps searching to visible filenames rather than underlying local paths. Existing per-file actions and permissions are unchanged.
+- Linux: 225/225 linked Discover policy and presentation cases, versus 223/225 on the prior code. Native WinUI, actual local inference and model comparisons remain NOT RUN.
+
 ## 2026-12-15 - Undo and redo complete mask edits on the current inpaint source
 
 - This commit adds bounded source-specific mask history for completed strokes, erase, invert and clear. Undo and Redo stay scoped to the exact selected source; no-op and retired pointers cannot overwrite another mask. It neither modifies original bytes nor sends a model request.
