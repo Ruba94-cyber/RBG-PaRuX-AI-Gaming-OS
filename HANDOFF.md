@@ -1,3 +1,8 @@
+## 2026-12-15 - Rename an exact storyboard scene by its saved title
+
+- This commit lets ordinary Chat rename one uniquely titled saved scene. It preserves current prompts, scene identity, revision and existing media links. Duplicate names need an ordinal. There is no fallback sync, inference or rendering; it uses the existing title-only edit semantics.
+- Linux: 104/104 direct compiled checks and source contracts versus 94/94 exact-parent regressions. WinUI, actual saved conversation writes/reopen and rendering remain NOT RUN.
+
 ## 2026-12-15 - Base the guided GGUF offer on the exact selected files
 
 - This commit keeps Simple setup scoped to the complete fitting GGUF or split set. Every selected part needs its own affirmative public evidence, pin and compatible metadata; an unrelated sibling neither blocks nor lends evidence. The oldest selected observation governs freshness. Consent and authority are unchanged.

@@ -653,10 +653,11 @@ internal static class ChatCharacterReferencePolicy
 
     internal const string NamedSceneEdit = "edit-named";
     internal const string NamedSceneStillEdit = "edit-named-still";
+    internal const string NamedSceneTitleEdit = "rename-named-scene";
 
     internal static bool IsNamedStoryboardSceneEditCommand(string command)
     {
-        return IsOperation(NamedSceneEdit) || IsOperation(NamedSceneStillEdit);
+        return IsOperation(NamedSceneEdit) || IsOperation(NamedSceneStillEdit) || IsOperation(NamedSceneTitleEdit);
 
         bool IsOperation(string operation) =>
             command.StartsWith(operation, StringComparison.OrdinalIgnoreCase)
@@ -670,18 +671,21 @@ internal static class ChatCharacterReferencePolicy
             "cambia la descrizione dell’immagine della scena dello storyboard intitolata");
         if (stillPrefix == 0) stillPrefix = PrefixLength(text, englishStill,
             "cambia la descrizione dell'immagine della scena dello storyboard intitolata");
-        int prefix = stillPrefix != 0 ? stillPrefix
+        int titlePrefix = stillPrefix == 0 ? PrefixLength(text, "rename storyboard scene named",
+            "rinomina la scena dello storyboard intitolata") : 0;
+        int prefix = stillPrefix != 0 ? stillPrefix : titlePrefix != 0 ? titlePrefix
             : PrefixLength(text, "edit storyboard scene named", "modifica la scena dello storyboard intitolata");
         if (prefix == 0 || text.Length <= prefix || !char.IsWhiteSpace(text[prefix])) return null;
         ReadOnlySpan<char> tail = text.AsSpan(prefix).TrimStart();
         if (tail.IsEmpty || MatchingSceneQuote(tail[0]) == default) return null;
-        string operation = stillPrefix != 0 ? NamedSceneStillEdit : NamedSceneEdit;
-        return IsBoundedLine(text, stillPrefix != 0 ? 1200 : 2400) ? operation + " " + tail.ToString() : operation;
+        string operation = stillPrefix != 0 ? NamedSceneStillEdit : titlePrefix != 0 ? NamedSceneTitleEdit : NamedSceneEdit;
+        int limit = operation == NamedSceneTitleEdit ? 256 : operation == NamedSceneStillEdit ? 1200 : 2400;
+        return IsBoundedLine(text, limit) ? operation + " " + tail.ToString() : operation;
     }
 
     private static char MatchingSceneQuote(char first) => first switch { '"' => '"', '“' => '”', '«' => '»', _ => default };
 
-    private static StoryCommand ParseNamedStoryboardSceneEdit(string value, bool stillOnly)
+    private static StoryCommand ParseNamedStoryboardSceneEdit(string value, string operation)
     {
         if (value.Length < 4) return new("invalid", string.Empty);
         char closing = MatchingSceneQuote(value[0]);
@@ -692,9 +696,12 @@ internal static class ChatCharacterReferencePolicy
         ReadOnlySpan<char> rest = value.AsSpan(close + 1).TrimStart(' ');
         if (rest.IsEmpty || rest[0] != ':') return new("invalid", string.Empty);
         string fields = rest[1..].Trim().ToString();
-        if (stillOnly)
+        if (operation == NamedSceneStillEdit)
             return IsScenePrompt(fields) && !fields.Contains('|')
                 ? new(NamedSceneStillEdit, fields, TargetTitle: title) : new("invalid", string.Empty);
+        if (operation == NamedSceneTitleEdit)
+            return IsSceneTitle(fields) && !fields.Contains('|')
+                ? new(NamedSceneTitleEdit, fields, TargetTitle: title) : new("invalid", string.Empty);
         return ParseScene("pending", fields) is not null
             ? new(NamedSceneEdit, fields, TargetTitle: title) : new("invalid", string.Empty);
     }
@@ -1384,9 +1391,8 @@ internal static class ChatCharacterReferencePolicy
                 return new(command, narration[1].Trim(), scene);
             return new("invalid", string.Empty);
         }
-        if (command is NamedSceneEdit or NamedSceneStillEdit)
-            return input.Any(char.IsControl) ? new("invalid", string.Empty)
-                : ParseNamedStoryboardSceneEdit(value, stillOnly: command == NamedSceneStillEdit);
+        if (command is NamedSceneEdit or NamedSceneStillEdit or NamedSceneTitleEdit)
+            return input.Any(char.IsControl) ? new("invalid", string.Empty) : ParseNamedStoryboardSceneEdit(value, command);
         if (command == NamedSceneInspection)
             return !input.Any(char.IsControl) && TryReadQuotedSceneTitle(value.AsSpan(), out string namedTitle)
                 ? new(command, namedTitle) : new("invalid", string.Empty);
@@ -2064,6 +2070,14 @@ internal static class ChatCharacterReferencePolicy
         Add(StoryPromptField.Still, edit.Previous.Still, edit.Edited.Still);
         Add(StoryPromptField.Motion, edit.Previous.Motion, edit.Edited.Motion);
         return changes.Count == 0 ? null : new(edit.Index + 1, edit.Edited.Title, changes.AsReadOnly());
+    }
+
+    internal static StoryCommand? BindNamedStoryboardTitleEdit(Storyboard board, StoryCommand command, int number)
+    {
+        if (command.Operation != NamedSceneTitleEdit || command.TargetTitle is not { } title
+            || NamedSceneOrdinals(board, title) is not [int exact] || number != exact
+            || !IsSceneTitle(command.Text) || command.Text.Contains('|')) return null;
+        return command with { Operation = "rename-scene", Number = number };
     }
 
     internal static StoryCommand? BindNamedStoryboardStillEdit(Storyboard board, StoryCommand command, int number)

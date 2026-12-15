@@ -219,8 +219,9 @@ public sealed partial class ChatSession
         string? text = null;
         bool error = true;
         bool namedStillEdit = command.Operation == NamedSceneStillEdit;
-        bool namedEdit = command.Operation == NamedSceneEdit || namedStillEdit;
-        bool titleOnly = command.Operation == "rename-scene", notifySharedSave = false;
+        bool namedTitleEdit = command.Operation == NamedSceneTitleEdit;
+        bool namedEdit = command.Operation == NamedSceneEdit || namedStillEdit || namedTitleEdit;
+        bool titleOnly = command.Operation == "rename-scene" || namedTitleEdit, notifySharedSave = false;
         string? ownerId = null;
         lock (_persistGate)
         {
@@ -248,6 +249,14 @@ public sealed partial class ChatSession
                     else
                         text = T("The exact scene still prompt could not be changed. Nothing was changed.",
                             "Impossibile modificare la descrizione dell’immagine di quella scena. Nessuna modifica effettuata.");
+                }
+                else if (namedTitleEdit)
+                {
+                    if (BindNamedStoryboardTitleEdit(board, command, matches[0]) is { } bound)
+                        command = bound;
+                    else
+                        text = T("The exact scene could not be renamed. Nothing was changed.",
+                            "Impossibile rinominare quella scena. Nessuna modifica effettuata.");
                 }
                 else
                     command = command with { Operation = "edit", Number = matches[0] };
@@ -323,9 +332,9 @@ public sealed partial class ChatSession
                             {
                                 notice = MakeNotice(success, false);
                                 owner.Messages.Add(notice);
-                                // Title-only edits previously used ordinary Persist. Preserve
-                                // its sync eligibility; whole-scene edits stay local checkpoints.
-                                bool localCheckpoint = !titleOnly
+                                // Numbered title-only edits retain their ordinary sync eligibility.
+                                // Named changes use the existing exact local checkpoint comparison.
+                                bool localCheckpoint = namedEdit || !titleOnly
                                     || owner.Messages.Any(message => message.IsStreaming && message.TextGenerationId != null);
                                 saved = namedEdit
                                     ? HistoryStore.SaveNamedStoryboardSceneEdit(owner, board, checkpoint!)

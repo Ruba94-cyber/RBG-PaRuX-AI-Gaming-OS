@@ -180,6 +180,97 @@ public sealed class ChatStoryboardWholeSceneEditTests
         Assert.Contains("command.Operation is ChatCharacterReferencePolicy.NamedSceneEdit or ChatCharacterReferencePolicy.NamedSceneStillEdit", session);
     }
 
+    [Theory]
+    [InlineData("Rename storyboard scene named \"Porch: dusk\": Lantern lit", "Porch: dusk")]
+    [InlineData("Rinomina la scena dello storyboard intitolata «L’alba 🌅»: Lantern lit", "L’alba 🌅")]
+    [InlineData("/character story rename-named-scene “Porch”: Lantern lit", "Porch")]
+    public void Named_title_change_is_local_and_carries_only_the_exact_target_title_and_replacement(string input, string target)
+    {
+        foreach (bool hasPin in new[] { false, true })
+        {
+            var (action, local) = Parse(input, RouteKind.ChatNormal, hasPin);
+            Assert.Equal(Story, action);
+            Assert.True(IsNamedStoryboardSceneEditCommand(local));
+            Assert.Equal(new StoryCommand(NamedSceneTitleEdit, "Lantern lit", TargetTitle: target),
+                ParseStoryCommand(local));
+        }
+    }
+
+    [Theory]
+    [InlineData("Rename storyboard scene named \"Porch: Dawn")]
+    [InlineData("Rename storyboard scene named \"Porch\" and \"Roof\": Lantern lit")]
+    [InlineData("Rename storyboard scene named \"Porch\": Lantern lit | Dawn | Pan")]
+    [InlineData("Rename storyboard scene named \"Porch\": ")]
+    public void Malformed_named_title_change_stays_local_without_granting_edit_authority(string input)
+    {
+        var (action, local) = Parse(input, RouteKind.ChatNormal, false);
+        Assert.Equal(Story, action);
+        Assert.True(IsNamedStoryboardSceneEditCommand(local));
+        Assert.Equal("invalid", ParseStoryCommand(local).Operation);
+    }
+
+    [Fact]
+    public void Exact_named_title_change_preserves_scene_and_media_revision_without_producing_a_prompt_edit()
+    {
+        var chat = Fixture();
+        var board = ReadStoryboard(chat)!;
+        var (pin, digest) = ChooseEditSource(chat, null, 1024);
+        var command = new StoryCommand(NamedSceneTitleEdit, "Lantern lit", TargetTitle: "pOrCh");
+        Assert.Null(BindNamedStoryboardTitleEdit(board, command, 2));
+        var numbered = Assert.IsType<StoryCommand>(BindNamedStoryboardTitleEdit(board, command, 1));
+        Assert.Equal("rename-scene", numbered.Operation);
+        var (admission, fields) = PrepareSceneTitleChange(chat, board, numbered.Number, numbered.Text, pin, digest, null);
+        Assert.Equal(SceneDuplicateAdmission.Allowed, admission);
+        Assert.Equal("Lantern lit|Dawn|Pan", fields);
+        var first = board.Scenes[0];
+        var marker = Add(chat, StoryEdit, fields!, board.ScopeId);
+        marker.CharacterStorySceneId = first.Id;
+        var updated = ReadStoryboard(chat)!;
+        Assert.Equal(first with { Title = "Lantern lit" }, updated.Scenes[0]);
+        Assert.Equal(board.Scenes[1], updated.Scenes[1]);
+        Assert.Null(CompareCurrentStoryPromptEdit(chat, updated)); // Same title-only policy as ordinal rename.
+        Assert.Equal(1, Assert.Single(NamedSceneOrdinals(updated, "Lantern lit")));
+        Assert.Empty(NamedSceneOrdinals(updated, "Porch"));
+        Assert.Equal("Porch | Dawn | Pan", chat.Messages[2].Content);
+    }
+
+    [Fact]
+    public void Named_title_change_refuses_canonical_aliases_and_preserves_known_render_resume_guard()
+    {
+        var chat = Fixture();
+        chat.Messages[2].Content = "Caffè | Dawn | Pan";
+        var board = ReadStoryboard(chat)!;
+        var edit = new StoryCommand(NamedSceneTitleEdit, "Night", TargetTitle: "CAFFE\u0300");
+        var bound = Assert.IsType<StoryCommand>(BindNamedStoryboardTitleEdit(board, edit, 1));
+        var ambiguous = board with { Scenes = [board.Scenes[0], board.Scenes[1] with { Title = "CAFFE\u0300" }] };
+        Assert.Null(BindNamedStoryboardTitleEdit(ambiguous, edit, 1));
+        Assert.Null(BindNamedStoryboardTitleEdit(board, edit with { TargetTitle = "Caffe" }, 1));
+        var (pin, digest) = ChooseEditSource(chat, null, 1024);
+        var resume = Assert.IsType<StoryRenderResumeTicket>(SelectStoryRenderResume(chat, board, pin!, digest!, 1, true, 1024));
+        Assert.Equal(SceneDuplicateAdmission.HasResume, PrepareSceneTitleChange(chat, board, bound.Number, bound.Text, pin, digest, resume).Admission);
+    }
+
+    [Fact]
+    public void Named_title_change_reuses_the_existing_durable_comparison_and_never_uses_ordinary_sync_fallback()
+    {
+        const string relative = "src/PaRuX.App/Services/ChatSession.StoryWholeSceneEdit.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string source = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int commit = source.IndexOf("private void CommitWholeStoryboardSceneEdit", StringComparison.Ordinal);
+        int named = source.IndexOf("bool namedEdit = command.Operation == NamedSceneEdit || namedStillEdit || namedTitleEdit;", commit, StringComparison.Ordinal);
+        int bind = source.IndexOf("BindNamedStoryboardTitleEdit(board, command, matches[0])", named, StringComparison.Ordinal);
+        int save = source.IndexOf("HistoryStore.SaveNamedStoryboardSceneEdit(owner, board, checkpoint!)", bind, StringComparison.Ordinal);
+        Assert.True(commit >= 0 && named > commit && bind > named && save > bind);
+        Assert.Contains("MatchesNamedStoryboardEditableHistory(owner, checkpoint)", source[named..bind]);
+        Assert.Contains("bool localCheckpoint = namedEdit || !titleOnly", source[bind..save]);
+        Assert.Contains("current with { Title = proposed.Title }", source[bind..save]);
+        string session = File.ReadAllText(Path.Combine(root.FullName, "src/PaRuX.App/Services/ChatSession.cs"));
+        Assert.Contains("IsNamedStoryboardSceneEditCommand(character.Prompt)", session);
+        Assert.Contains("or ChatCharacterReferencePolicy.NamedSceneTitleEdit", session);
+    }
+
     [Fact]
     public void Named_edit_needs_same_full_checkpoint_and_reference_identity()
     {
