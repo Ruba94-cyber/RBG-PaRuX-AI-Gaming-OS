@@ -33,6 +33,7 @@ public interface ILlamaPerformanceProbe
 /// </summary>
 public sealed class LlamaPerformanceProbe : ILlamaPerformanceProbe
 {
+    private const int DecodeTokens = 128;
     private readonly LocalAiProcessManager _process;
 
     public LlamaPerformanceProbe(LocalAiProcessManager process) => _process = process;
@@ -70,7 +71,7 @@ public sealed class LlamaPerformanceProbe : ILlamaPerformanceProbe
         {
             "-m", modelPath,
             "-p", promptTokens.ToString(),
-            "-n", "128",
+            "-n", DecodeTokens.ToString(),
             "-r", repetitions.ToString(),
             "-b", profile.BatchSize.ToString(),
             "-ub", profile.UBatchSize.ToString(),
@@ -114,48 +115,110 @@ public sealed class LlamaPerformanceProbe : ILlamaPerformanceProbe
         if (process.ExitCode != 0)
             throw new InvalidOperationException("llama-bench candidate failed: " + Trim(stderr));
 
-        using JsonDocument document = JsonDocument.Parse(stdout);
-        if (document.RootElement.ValueKind != JsonValueKind.Array)
-            throw new InvalidDataException("llama-bench did not return its expected JSON array.");
-
-        JsonElement prompt = default;
-        JsonElement decode = default;
-        foreach (JsonElement row in document.RootElement.EnumerateArray())
-        {
-            int nPrompt = row.TryGetProperty("n_prompt", out JsonElement p) && p.TryGetInt32(out int pv) ? pv : 0;
-            int nGen = row.TryGetProperty("n_gen", out JsonElement g) && g.TryGetInt32(out int gv) ? gv : 0;
-            if (nPrompt > 0 && nGen == 0) prompt = row;
-            if (nGen > 0 && nPrompt == 0) decode = row;
-        }
-
-        double promptTps = ReadThroughput(prompt, "prompt processing");
-        double decodeTps = ReadThroughput(decode, "token generation");
-        string backend = ReadString(decode, "backends") ?? ReadString(prompt, "backends") ?? "unknown";
-        string gpu = ReadString(decode, "gpu_info") ?? ReadString(prompt, "gpu_info") ?? "unknown";
-        int gpuLayers = ReadInt(decode, "n_gpu_layers") ?? ReadInt(prompt, "n_gpu_layers") ?? -1;
         string runtimeTag = LocalAiPaths.GetActiveRuntimeBuildTag(hasCuda ? "text-cuda" : "text-vulkan")
             ?? LocalAiPaths.DefaultRuntimeBuildTag(hasCuda ? "text-cuda" : "text-vulkan");
-        return new LlamaPerformanceProbeMeasurement(
-            promptTps, decodeTps, backend, backend + " | " + gpu + " | runtime=" + runtimeTag, gpuLayers);
+        return ReadMeasurement(stdout, modelPath, promptTokens, repetitions, runtimeTag);
     }
 
-    private static double ReadThroughput(JsonElement row, string label)
+    /// <summary>
+    /// Accept only the two independent native workloads requested for this trial. The native
+    /// labels are reported facts, not proof of device identity or resident model bytes.
+    /// </summary>
+    internal static LlamaPerformanceProbeMeasurement ReadMeasurement(
+        string stdout, string expectedPath, int promptTokens, int repetitions, string runtimeTag)
     {
-        if (row.ValueKind != JsonValueKind.Object
-            || !row.TryGetProperty("avg_ts", out JsonElement value)
-            || !value.TryGetDouble(out double throughput)
-            || !double.IsFinite(throughput) || throughput <= 0)
-            throw new InvalidDataException("llama-bench returned no valid " + label + " throughput.");
-        return throughput;
+        const string failure = "llama-bench returned inconsistent prompt/decode evidence for the selected trial.";
+        if (stdout.Length > 256 * 1024 || promptTokens <= 0 || repetitions is < 1 or > 2
+            || !Path.IsPathFullyQualified(expectedPath))
+            throw new InvalidDataException(failure);
+
+        try
+        {
+            using JsonDocument document = JsonDocument.Parse(stdout, new JsonDocumentOptions { MaxDepth = 8 });
+            JsonElement root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Array || root.GetArrayLength() != 2)
+                throw new InvalidDataException(failure);
+
+            (double Rate, string Backend, string Gpu, int Layers)? prompt = null, decode = null;
+            foreach (JsonElement row in root.EnumerateArray())
+            {
+                if (row.ValueKind != JsonValueKind.Object)
+                    throw new InvalidDataException(failure);
+                var fields = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (JsonProperty property in row.EnumerateObject())
+                    if (!fields.Add(property.Name)) throw new InvalidDataException(failure);
+
+                string model = ReadString(row, "model_filename", 4096);
+                if (!Path.IsPathFullyQualified(model) || !string.Equals(
+                        Path.GetFullPath(model), Path.GetFullPath(expectedPath),
+                        OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)
+                    || fields.Contains("n_depth") && ReadInt(row, "n_depth") != 0)
+                    throw new InvalidDataException(failure);
+
+                int nPrompt = ReadInt(row, "n_prompt");
+                int nDecode = ReadInt(row, "n_gen");
+                bool isPrompt = nPrompt == promptTokens && nDecode == 0;
+                bool isDecode = nPrompt == 0 && nDecode == DecodeTokens;
+                if ((!isPrompt && !isDecode) || (isPrompt && prompt.HasValue) || (isDecode && decode.HasValue))
+                    throw new InvalidDataException(failure);
+
+                int tokens = isPrompt ? nPrompt : nDecode;
+                JsonElement durations = ReadSamples(row, "samples_ns");
+                JsonElement rates = ReadSamples(row, "samples_ts");
+                double mean = 0;
+                for (int i = 0; i < repetitions; i++)
+                {
+                    if (durations[i].ValueKind != JsonValueKind.Number
+                        || !durations[i].TryGetUInt64(out ulong nanoseconds) || nanoseconds == 0)
+                        throw new InvalidDataException(failure);
+                    double calculated = 1e9 * tokens / nanoseconds;
+                    if (!MatchesRate(Rate(rates[i]), calculated)) throw new InvalidDataException(failure);
+                    mean += calculated / repetitions;
+                }
+
+                if (!row.TryGetProperty("avg_ts", out JsonElement average) || !MatchesRate(Rate(average), mean))
+                    throw new InvalidDataException(failure);
+                var observed = (Rate(average), Label("backends"), Label("gpu_info"),
+                    fields.Contains("n_gpu_layers") ? ReadInt(row, "n_gpu_layers") : -1);
+                if (isPrompt) prompt = observed; else decode = observed;
+
+                string Label(string name) => fields.Contains(name) ? ReadString(row, name, 240) : "";
+            }
+
+            if (prompt is not { } pp || decode is not { } tg
+                || pp.Backend != tg.Backend || pp.Gpu != tg.Gpu || pp.Layers != tg.Layers)
+                throw new InvalidDataException(failure);
+            string backend = string.IsNullOrWhiteSpace(tg.Backend) ? "unknown" : tg.Backend;
+            string gpu = string.IsNullOrWhiteSpace(tg.Gpu) ? "unknown" : tg.Gpu;
+            return new LlamaPerformanceProbeMeasurement(
+                pp.Rate, tg.Rate, backend, backend + " | " + gpu + " | runtime=" + runtimeTag, tg.Layers);
+        }
+        catch (Exception ex) when (ex is JsonException or ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            throw new InvalidDataException(failure);
+        }
+
+        static string ReadString(JsonElement row, string name, int maximum) =>
+            row.TryGetProperty(name, out JsonElement element) && element.ValueKind == JsonValueKind.String
+            && element.GetString() is { } value && value.Length <= maximum && !value.Any(char.IsControl)
+                ? value : throw new InvalidDataException(failure);
+
+        static int ReadInt(JsonElement row, string name) =>
+            row.TryGetProperty(name, out JsonElement element) && element.ValueKind == JsonValueKind.Number
+            && element.TryGetInt32(out int value) ? value : throw new InvalidDataException(failure);
+
+        JsonElement ReadSamples(JsonElement row, string name) =>
+            row.TryGetProperty(name, out JsonElement element) && element.ValueKind == JsonValueKind.Array
+            && element.GetArrayLength() == repetitions ? element : throw new InvalidDataException(failure);
+
+        static double Rate(JsonElement element) =>
+            element.ValueKind == JsonValueKind.Number && element.TryGetDouble(out double value)
+            && double.IsFinite(value) && value > 0 ? value : throw new InvalidDataException(failure);
+
+        // Native llama-bench prints floating-point fields at limited precision.
+        static bool MatchesRate(double observed, double calculated) =>
+            Math.Abs(observed - calculated) <= Math.Max(0.000001, calculated * 0.00001);
     }
-
-    private static string? ReadString(JsonElement row, string property) =>
-        row.ValueKind == JsonValueKind.Object && row.TryGetProperty(property, out JsonElement value)
-            ? value.GetString() : null;
-
-    private static int? ReadInt(JsonElement row, string property) =>
-        row.ValueKind == JsonValueKind.Object && row.TryGetProperty(property, out JsonElement value)
-            && value.TryGetInt32(out int result) ? result : null;
 
     private static string Trim(string value)
     {

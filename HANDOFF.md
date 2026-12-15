@@ -1,3 +1,8 @@
+## 2026-12-15 - Require a complete prompt and decode pair in quick autotuning
+
+- This commit admits only the requested prompt and decode rows for the same selected file in a quick autotuning trial. Native sample timings and rates must agree with the reported means, and contradictory backend, GPU and layer labels refuse both rows. It changes no launch action or profile setting and does not attest physical device identity or resident weights.
+- Linux: 21/21 exact extracted native parser cases versus 4/21 on the parent. Actual llama-bench, native Windows and profile effect remain NOT RUN.
+
 ## 2026-12-15 - Resize an MP4 review selection around its existing midpoint
 
 - This commit lets ordinary Chat MP4 review keep the current selection center while choosing an exact duration. The midpoint can round by at most half a millisecond to represent both marks. Invalid and out-of-bounds requests do not change the marks. There is no seek, export or file edit, and the previous selection remains available via the existing Undo.
