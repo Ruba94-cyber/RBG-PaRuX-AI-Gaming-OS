@@ -20,7 +20,7 @@ public sealed partial class ChatSession
         }
 
         if (!Current()) return;
-        if (incompatibleInput || _comicDiscussion is not null || command.Operation != "direction-copy")
+        if (incompatibleInput || _comicDiscussion is not null || command.Operation is not ("direction-copy" or NamedDirectionCopy))
         {
             Notice(T(
                 "In the saved storyboard chat, say “Copy visual direction from storyboard scene 1 to scene 2” without attachments or a skill. Exit comic discussion first.",
@@ -36,6 +36,17 @@ public sealed partial class ChatSession
             Notice(T("Open the saved storyboard with its local character reference first. Nothing was changed.",
                 "Apri prima lo storyboard salvato con il suo riferimento locale. Nessuna modifica effettuata."), error: true);
             return;
+        }
+        StoryCommand? named = command.Operation == NamedDirectionCopy ? command : null;
+        if (named is not null)
+        {
+            if (BindNamedDirectionCopy(board, named) is not { } exact)
+            {
+                Notice(T("Each title must identify one different saved scene. If titles repeat, use the scene numbers. Nothing was changed.",
+                    "Ogni titolo deve identificare una scena salvata diversa. Se i titoli si ripetono, usa i numeri delle scene. Nessuna modifica effettuata."), error: true);
+                return;
+            }
+            command = exact;
         }
         var (admission, fields) = PrepareSceneDirectionCopy(owner, board, command, pin, digest,
             HistoryStore.ReadStoryRenderResume(owner));
@@ -83,6 +94,7 @@ public sealed partial class ChatSession
                 || livePin is null || livePin.Id != pin.Id || livePin.LocalPath != pin.LocalPath
                 || livePin.FileName != pin.FileName || livePin.MediaType != pin.MediaType || livePin.SizeBytes != pin.SizeBytes
                 || liveDigest != digest || !IsManagedCharacterImage(livePin)
+                || (named is not null && (ReadStoryboard(owner) is not { } liveBoard || BindNamedDirectionCopy(liveBoard, named) != command))
                 || liveAdmission != SceneDuplicateAdmission.Allowed || liveFields != fields)
                 return;
 

@@ -1,3 +1,8 @@
+## 2026-12-15 - Copy storyboard visual direction between exact named scenes
+
+- This commit accepts explicit bilingual commands between two uniquely named quoted scenes. It checks the current and saved predecessor before changing only the destination revision's visual prompts. Titles, source media and ordinary numbered copying remain unchanged. No generation starts.
+- Linux: 21/21 direct cases and 7/7 exact extracted inert handler cases, versus 14 original regressions and 4/7 same handler cases on the prior code. Native WinUI, actual SQLite write integration and rendering remain NOT RUN.
+
 ## 2026-12-15 - Reconfirm the same TV after an accepted automatic Playnite start
 
 - This commit passively confirms the same active TV and running Core after accepted acknowledgement and before local power, Game Bar, support-app or return-watch side effects. An accepted launcher is not replayed or moved; existing ownership and permission remain unchanged.

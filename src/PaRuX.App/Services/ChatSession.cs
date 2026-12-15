@@ -1374,6 +1374,9 @@ namespace PaRuX.Services
                     lines.Add(T("To export just two or more consecutive finished scenes, say: Export storyboard scenes 1 to 2 without audio.",
                         "Per esportare solo due o più scene consecutive già pronte, scrivi: Esporta le scene dalla 1 alla 2 dello storyboard senza audio."));
                 if (board.Scenes.Count >= 2)
+                    lines.Add(T("To copy both prompts between unique titles, say: Copy visual direction from storyboard scene named “Arrival” to scene named “Departure”.",
+                        "Per copiare entrambi i prompt tra titoli univoci, scrivi: Copia la regia visiva dalla scena dello storyboard intitolata «Arrivo» alla scena intitolata «Partenza»."));
+                if (board.Scenes.Count >= 2)
                     lines.Add(T("When two scenes have recorded stills, compare them with: Compare storyboard stills 1 and 2.",
                         "Quando due scene hanno immagini registrate, confrontale con: Confronta le immagini delle scene 1 e 2 dello storyboard."));
                 if (board.Scenes.Count > 0)

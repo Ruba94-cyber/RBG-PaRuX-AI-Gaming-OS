@@ -85,6 +85,60 @@ public sealed class StoryDirectionCopyTests
         Assert.Contains("durable.Identity != checkpoint.Identity", source);
     }
 
+    [Theory]
+    [InlineData("Copy visual direction from storyboard scene named “Source” to scene named “Destination”.")]
+    [InlineData("Copia la regia visiva dalla scena dello storyboard intitolata «Source» alla scena intitolata «Destination».")]
+    public void Exact_names_bind_to_current_positions_and_keep_the_destination_title(string text)
+    {
+        var (owner, _, image) = Board("fixture.png");
+        var original = ReadStoryboard(owner)!;
+        Add(owner, StoryScene, "Third | Other still | Tilt", original.ScopeId);
+        Add(owner, StoryMove, "3", original.ScopeId, original.Scenes[0].Id);
+        var current = ReadStoryboard(owner)!;
+        Assert.Equal("Source", current.Scenes[^1].Title);
+        var named = Assert.IsType<StoryCommand>(TrySceneDirectionCopyFollowUp(text));
+        Assert.Equal("direction-copy-named", named.Operation);
+        Assert.Equal(Story, Parse(text, RouteKind.ChatNormal).Action);
+        var bound = Assert.IsType<StoryCommand>(BindNamedDirectionCopy(current, named));
+        Assert.Equal(new StoryCommand("direction-copy", string.Empty, 3, 1), bound);
+        Assert.Equal((SceneDuplicateAdmission.Allowed, "Destination | Luma wears a blue scarf | Pan left"),
+            PrepareSceneDirectionCopy(owner, current, bound, image, Digest, null));
+    }
+
+    [Fact]
+    public void Canonical_accents_match_but_never_pick_an_ambiguous_title_or_the_same_scene()
+    {
+        var (owner, _, _) = Board("fixture.png");
+        string scope = ReadStoryboard(owner)!.ScopeId!;
+        Add(owner, StoryScene, "Caffè | Cup | Tilt", scope);
+        var exact = new StoryCommand("direction-copy-named", "caffe\u0300", TargetTitle: "Destination");
+        Assert.Equal(3, BindNamedDirectionCopy(ReadStoryboard(owner)!, exact)?.Number);
+        Assert.Null(BindNamedDirectionCopy(ReadStoryboard(owner)!, exact with { TargetTitle = "Caffè" }));
+        Assert.Null(BindNamedDirectionCopy(ReadStoryboard(owner)!, exact with { TargetTitle = "Destinatio" }));
+        Add(owner, StoryScene, "CAFFE\u0300 | Cup | Pan", scope);
+        Assert.Null(BindNamedDirectionCopy(ReadStoryboard(owner)!, exact));
+    }
+
+    [Theory]
+    [InlineData("Copy visual direction from storyboard scene named Source to scene named Destination")]
+    [InlineData("Copy visual direction from storyboard scene named “Source” to scene named “Destination” and render")]
+    [InlineData("Copia la regia visiva dalla scena dello storyboard intitolata «Source» alla scena intitolata «Destination")]
+    public void Malformed_named_imperative_stays_local_without_becoming_a_copy(string text)
+    {
+        Assert.Equal("invalid", TrySceneDirectionCopyFollowUp(text)?.Operation);
+        Assert.Equal(Story, Parse(text, RouteKind.ChatNormal).Action);
+    }
+
+    [Fact]
+    public void Named_questions_remain_plain_chat_and_named_writes_use_the_existing_guard()
+    {
+        Assert.Null(TrySceneDirectionCopyFollowUp("Copy visual direction from storyboard scene named “Source” to scene named “Destination”?"));
+        string source = ReadSource("ChatSession.StoryDirection.cs");
+        Assert.Contains("BindNamedDirectionCopy(board, named)", source);
+        Assert.Contains("BindNamedDirectionCopy(liveBoard, named) != command", source);
+        Assert.Contains("HistoryStore.SaveStoryboardDirectionCopy(owner, checkpoint, board, expected, fields)", source);
+    }
+
     private static string ReadSource(string file)
     {
         for (DirectoryInfo? root = new(AppContext.BaseDirectory); root is not null; root = root.Parent)

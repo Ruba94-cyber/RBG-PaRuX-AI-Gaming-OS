@@ -121,6 +121,8 @@ internal static class ChatCharacterReferencePolicy
             return (Story, "invalid"); // Desktop visual review only; never model dispatch.
         if (TryStoryboardNarrationFollowUp(trimmed) is { } narration) return (Story, narration);
         if (TryNarrationCopyFollowUp(trimmed) is { } copyNarration) return (Story, copyNarration);
+        if (TrySceneDirectionCopyFollowUp(trimmed) is not null)
+            return (Story, "invalid"); // The guarded direction handler consumes this before general dispatch.
         if (TryScenePromptCopyFollowUp(trimmed) is { } copyPrompt) return (Story, copyPrompt);
         if (TryNarrationGainFollowUp(trimmed) is { } gainNarration) return (Story, gainNarration);
         if (TryNarrationTrimFollowUp(trimmed) is { } trimNarration) return (Story, trimNarration);
@@ -360,8 +362,41 @@ internal static class ChatCharacterReferencePolicy
         @"\A(?:copy visual direction from storyboard scene (?<from>[1-9][0-9]?) to scene (?<to>[1-9][0-9]?)|copia la regia visiva dalla scena (?<from>[1-9][0-9]?) alla scena (?<to>[1-9][0-9]?) dello storyboard)\.?\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
+    internal const string NamedDirectionCopy = "direction-copy-named";
+
+    private static StoryCommand? TryNamedDirectionCopy(string text)
+    {
+        const string english = "copy visual direction from storyboard scene named ";
+        const string italian = "copia la regia visiva dalla scena dello storyboard intitolata ";
+        bool en = text.StartsWith(english, StringComparison.OrdinalIgnoreCase);
+        if (text.EndsWith('?') || !en && !text.StartsWith(italian, StringComparison.OrdinalIgnoreCase))
+            return null;
+        var invalid = new StoryCommand("invalid", string.Empty);
+        if (!IsBoundedLine(text, 320)) return invalid;
+        ReadOnlySpan<char> rest = text.AsSpan(en ? english.Length : italian.Length);
+        if (rest.IsEmpty) return invalid;
+        char end = MatchingSceneQuote(rest[0]);
+        if (end == default) return invalid;
+        int close = rest[1..].IndexOf(end) + 1;
+        string separator = en ? " to scene named " : " alla scena intitolata ";
+        if (close < 2 || !TryReadQuotedSceneTitle(rest[..(close + 1)], out string source)
+            || !rest[(close + 1)..].StartsWith(separator, StringComparison.OrdinalIgnoreCase)) return invalid;
+        var tail = rest[(close + 1 + separator.Length)..];
+        if (!tail.IsEmpty && tail[^1] == '.') tail = tail[..^1];
+        return TryReadQuotedSceneTitle(tail, out string target)
+            ? new(NamedDirectionCopy, source, TargetTitle: target) : invalid;
+    }
+
+    internal static StoryCommand? BindNamedDirectionCopy(Storyboard board, StoryCommand command) =>
+        command.Operation == NamedDirectionCopy && command.TargetTitle is { } title
+        && NamedSceneOrdinals(board, command.Text) is [int source]
+        && NamedSceneOrdinals(board, title) is [int target] && source != target
+            ? new("direction-copy", string.Empty, source, target) : null;
+
     internal static StoryCommand? TrySceneDirectionCopyFollowUp(string text)
     {
+        if (TryNamedDirectionCopy(text) is { } named) return named;
+        if (text.EndsWith('?')) return null;
         const string english = "copy visual direction from storyboard scene";
         const string italian = "copia la regia visiva dalla scena";
         if (!text.Equals(english, StringComparison.OrdinalIgnoreCase) && !text.StartsWith(english + " ", StringComparison.OrdinalIgnoreCase)
