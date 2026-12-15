@@ -1,3 +1,8 @@
+## 2026-12-15 - Publish multi-clip assembly only with complete MP4 framing
+
+- This commit requires bounded top-level MP4 framing in the private multi-clip assembly before final publication. Empty, truncated, wrong-container and changing-size files cannot become completed output. Single-clip paths and existing failure cleanup are unchanged. This is container framing, not frame, track or audio validation.
+- Linux: 21/21 real-file, existing manifest and wiring cases versus 6/21 for the parent equivalent direct move. FFmpeg, native rendering, decoding and audio remain NOT RUN.
+
 ## 2026-12-15 - Measure the surface and closed-shell geometry in STL preview
 
 - This commit adds total full-triangle area and the magnitude of signed geometric volume for one verified closed shell. Open, unverified or multi-shell shapes omit volume. The exact saved file remains unchanged, and the measurements are not filament, solid-intersection or printability proof.

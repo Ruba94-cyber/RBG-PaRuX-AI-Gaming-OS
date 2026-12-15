@@ -1239,7 +1239,7 @@ public sealed class ComfyWorkflowRunner
             string videoOutDir = Path.Combine(MediaOutputRoot, "LocalAI_videos");
             Directory.CreateDirectory(videoOutDir);
             string finalPath = Path.Combine(videoOutDir, "PaRuX_" + Guid.NewGuid().ToString("N") + ".mp4");
-            File.Move(resultPath, finalPath);
+            await VideoConcatFile.PublishCompletedMp4Async(resultPath, finalPath, ct).ConfigureAwait(false);
             return finalPath;
         }
         finally
