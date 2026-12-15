@@ -221,16 +221,20 @@ public static class ChatRoutingPreferenceStore
     {
         if (!ModelDownloadProvenanceManifestStore.IsSafeFileName(review.FileName)
             || !review.FileName.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase)
-            || GgufFileNaming.IsProjector(review.FileName)
+            || GgufFileNaming.IsProjector(review.FileName) || GgufFileNaming.IsAuxiliaryHead(review.FileName)
             || GgufFileNaming.TryParseSplitPart(review.FileName, out _)
             || review.SizeBytes <= 0 || review.LastWriteUtc.Kind != DateTimeKind.Utc
             || review.LastWriteUtc <= DateTime.UnixEpoch)
             throw new InvalidDataException("A single reviewed managed GGUF with its size and UTC write time is required.");
 
+        ct.ThrowIfCancellationRequested();
+        string directory = Path.GetFullPath(modelsDirectory ?? ModelDownloadService.ModelsDirectory);
+        if (!IsOrdinaryReviewedModelsDirectory(directory)) throw new ReviewedLocalChatModelChangedException();
+
         using ManualSelectionGate.WriteLease writeLease = ManualSelectionGate.AcquireWrite(root, ct);
         lock (Gate)
         {
-            using FileStream held = OpenMatchingReviewedFile(review, modelsDirectory, ct);
+            using FileStream held = OpenMatchingReviewedFile(review, directory, ct);
             ct.ThrowIfCancellationRequested();
             Preference updated = SetUnsafe(new SetChatRoutingPreferenceRequest
             {
@@ -238,7 +242,7 @@ public static class ChatRoutingPreferenceStore
                 ManualModelFileName = review.FileName
             }, root, modelsDirectory, LoadUnsafe(root));
             _reviewedLocalSelection = new(Path.GetFullPath(root ?? DefaultRoot),
-                Path.GetFullPath(modelsDirectory ?? ModelDownloadService.ModelsDirectory), review);
+                directory, review);
             return ToDto(updated);
         }
     }
@@ -260,14 +264,12 @@ public static class ChatRoutingPreferenceStore
             try
             {
                 ct.ThrowIfCancellationRequested();
-                const FileAttributes unsupportedDirectory = FileAttributes.ReparsePoint | FileAttributes.Offline
-                    | (FileAttributes)0x40000 | (FileAttributes)0x400000;
-                if ((File.GetAttributes(observed.Directory) & unsupportedDirectory) == 0
+                if (IsOrdinaryReviewedModelsDirectory(observed.Directory)
                     && ReadReviewedSidecar(root) is { } recorded && MatchesReviewedModel(recorded, observed)
                     && RoutingBackupMirror.TryReadPreference(root, out string? selector, out _)
                     && selector == "parux-manual:" + observed.Review.FileName)
                 {
-                    using FileStream held = OpenMatchingReviewedFile(observed.Review, modelsDirectory, ct);
+                    using FileStream held = OpenMatchingReviewedFile(observed.Review, observed.Directory, ct);
                     ct.ThrowIfCancellationRequested();
                     return observed;
                 }
@@ -313,15 +315,29 @@ public static class ChatRoutingPreferenceStore
     private static bool MatchesReviewedModel(Preference choice, ReviewedLocalSelection observed) =>
         choice.Mode == RouteMode.Manual && choice.ManualModelFileName == observed.Review.FileName;
 
-    private static FileStream OpenMatchingReviewedFile(ReviewedLocalChatModel review, string? modelsDirectory,
+    private static bool IsOrdinaryReviewedModelsDirectory(string directory)
+    {
+        try
+        {
+            return CorporatePackagePathObservation.InspectDirectoryChain(directory) == DirectoryObservation.Ordinary;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    private static FileStream OpenMatchingReviewedFile(ReviewedLocalChatModel review, string directory,
         CancellationToken ct)
     {
-        const FileAttributes notLocal = FileAttributes.Directory | FileAttributes.ReparsePoint | FileAttributes.Offline
-            | (FileAttributes)0x40000 | (FileAttributes)0x400000;
-        string directory = modelsDirectory ?? ModelDownloadService.ModelsDirectory;
+        const FileAttributes notLocal = FileAttributes.Directory | CorporatePackagePathObservation.UnavailableLocalPath;
         FileStream? stream = null;
         try
         {
+            // Refuse known redirected or deferred ancestors before querying
+            // their children. This preflight is not a handle lease for ancestors.
+            ct.ThrowIfCancellationRequested();
+            if (!IsOrdinaryReviewedModelsDirectory(directory)) throw new ReviewedLocalChatModelChangedException();
             // Search ignores case to detect competing aliases; the one accepted
             // leaf still has to carry exactly the spelling shown on the card.
             var options = new EnumerationOptions
@@ -344,7 +360,7 @@ public static class ChatRoutingPreferenceStore
             if (!MatchesMetadata()) throw new ReviewedLocalChatModelChangedException();
             ct.ThrowIfCancellationRequested();
             stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-            if (stream.Length != review.SizeBytes || !MatchesMetadata())
+            if (stream.Length != review.SizeBytes || !IsOrdinaryReviewedModelsDirectory(directory) || !MatchesMetadata())
                 throw new ReviewedLocalChatModelChangedException();
             FileStream held = stream;
             stream = null;

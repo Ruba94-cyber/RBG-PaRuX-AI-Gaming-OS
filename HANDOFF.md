@@ -1,3 +1,8 @@
+## 2026-12-15 - Require a local admissible model library for reviewed Use in Chat
+
+- This commit refuses unavailable local model-library paths and known GGUF auxiliary heads in the reviewed ordinary Chat selection. Later observed ancestor relocation retires the in-process witness. It neither claims a path-race-proof lease nor changes other manual selection routes.
+- Linux: 31/31 linked exact managed store and real temporary filesystem cases, versus 26/31 on the prior code. Native Windows, browser/provider, runtime launch and transfer remain NOT RUN.
+
 ## 2026-12-15 - Review the exact input chain of a selected workflow step
 
 - This commit adds a read-only selected-step Input Chain with the saved direct order, unique indirect prerequisites and exact connections. It reads no goal, role or input values, does not queue a partial run and does not change run authority.

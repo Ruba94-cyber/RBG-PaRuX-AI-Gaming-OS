@@ -241,16 +241,46 @@ public sealed class ChatRoutingPreferenceStoreTests : IDisposable
         Assert.Null(ChatRoutingPreferenceStore.ObserveReviewedLocalSelection(_root, _models));
     }
 
-    [Fact]
-    public void Linked_library_retains_ordinary_review_but_cannot_supply_a_selection_witness()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Redirected_library_or_ancestor_cannot_replace_the_reviewed_manual_choice(bool aboveLibrary)
     {
-        if (!OperatingSystem.IsLinux()) return;
-        var file = WriteFixture("known.gguf");
+        if (!OperatingSystem.IsLinux()) return; // Native reparse/provider acceptance is separate.
+        SaveIncumbent();
+        string destination = aboveLibrary ? Path.Combine(_models, "nested") : _models;
+        Directory.CreateDirectory(destination);
+        var file = new FileInfo(Path.Combine(destination, "known.gguf"));
+        File.WriteAllText(file.FullName, "fixture");
         string link = Path.Combine(_root, "library-link");
         Directory.CreateSymbolicLink(link, _models);
+        string offered = aboveLibrary ? Path.Combine(link, "nested") : link;
         var review = new ReviewedLocalChatModel(file.Name, file.Length, file.LastWriteTimeUtc);
-        Assert.Equal(RouteMode.Manual, ChatRoutingPreferenceStore.SetReviewedLocalModel(review, _root, link).Mode);
-        Assert.Null(ChatRoutingPreferenceStore.ObserveReviewedLocalSelection(_root, link));
+
+        Assert.Throws<ReviewedLocalChatModelChangedException>(() =>
+            ChatRoutingPreferenceStore.SetReviewedLocalModel(review, _root, offered));
+        Assert.Equal("parux-manual:incumbent.gguf", ChatRoutingPreferenceStore.GetDto(_root).Selector);
+        Assert.Null(ChatRoutingPreferenceStore.ObserveReviewedLocalSelection(_root, offered));
+    }
+
+    [Fact]
+    public void Selection_witness_expires_if_a_library_ancestor_becomes_redirected()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        string former = Path.Combine(_models, "ordinary");
+        string nested = Path.Combine(former, "nested");
+        Directory.CreateDirectory(nested);
+        var file = new FileInfo(Path.Combine(nested, "known.gguf"));
+        File.WriteAllText(file.FullName, "fixture");
+        var review = new ReviewedLocalChatModel(file.Name, file.Length, file.LastWriteTimeUtc);
+        ChatRoutingPreferenceStore.SetReviewedLocalModel(review, _root, nested);
+        Assert.NotNull(ChatRoutingPreferenceStore.ObserveReviewedLocalSelection(_root, nested));
+
+        string moved = Path.Combine(_models, "relocated");
+        Directory.Move(former, moved);
+        Directory.CreateSymbolicLink(former, moved);
+        Assert.Null(ChatRoutingPreferenceStore.ObserveReviewedLocalSelection(_root, nested));
+        Assert.Equal("parux-manual:known.gguf", ChatRoutingPreferenceStore.GetDto(_root).Selector);
     }
 
     [Theory]
@@ -283,13 +313,15 @@ public sealed class ChatRoutingPreferenceStoreTests : IDisposable
     [Theory]
     [InlineData("reviewed-00001-of-00002.gguf")]
     [InlineData("mmproj-fixture.gguf")]
+    [InlineData("model-draft-Q4_K_M.gguf")]
+    [InlineData("mtp-qwen-Q4_K_M.gguf")]
     [InlineData("../reviewed.gguf")]
     public void Reviewed_single_file_route_does_not_accept_other_file_kinds_or_paths(string name)
     {
         SaveIncumbent();
-        if (!name.Contains('/')) WriteFixture(name);
+        FileInfo? file = !name.Contains('/') ? WriteFixture(name) : null;
         Assert.Throws<InvalidDataException>(() => ChatRoutingPreferenceStore.SetReviewedLocalModel(
-            new(name, 7, DateTime.UtcNow), _root, _models));
+            new(name, file?.Length ?? 7, file?.LastWriteTimeUtc ?? DateTime.UtcNow), _root, _models));
         Assert.Equal("parux-manual:incumbent.gguf", ChatRoutingPreferenceStore.GetDto(_root).Selector);
     }
 
