@@ -48,9 +48,14 @@ internal static class WordCurrentText
         }
     }
 
-    private static bool Excluded(OpenXmlElement node) => IsWordNamespace(node.NamespaceUri)
-        && (node.LocalName is "del" or "delText" or "delInstrText" or "moveFrom"
-            || (node.LocalName == "r" && HasDirectHiddenText(node)));
+    private static bool Excluded(OpenXmlElement node) =>
+        // The extractor does not negotiate Word compatibility features. Do
+        // not combine a Choice and its fallback as if both were visible text.
+        (node.LocalName == "AlternateContent"
+            && node.NamespaceUri == "http://schemas.openxmlformats.org/markup-compatibility/2006")
+        || (IsWordNamespace(node.NamespaceUri)
+            && (node.LocalName is "del" or "delText" or "delInstrText" or "moveFrom"
+                || (node.LocalName == "r" && HasDirectHiddenText(node))));
 
     private static bool HasDirectHiddenText(OpenXmlElement run)
     {

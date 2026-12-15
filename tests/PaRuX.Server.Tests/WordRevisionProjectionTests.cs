@@ -39,11 +39,17 @@ public sealed class WordRevisionProjectionTests : IDisposable
         Assert.DoesNotContain("visibleinpastonly", text);
         Assert.Contains("visiblefalse", text);
         Assert.Contains("visibleafterpropertychange", text);
+        Assert.Contains("beforealternateafteralternate", text);
+        Assert.Contains("unrelatednamespace", text);
+        Assert.DoesNotContain("choiceonly", text);
+        Assert.DoesNotContain("fallbackonly", text);
+        Assert.DoesNotContain("cellalternate", text);
     }
 
     [Theory]
     [InlineData("docx")]
     [InlineData("docx-current-revisions-v1")]
+    [InlineData("docx-directly-visible-runs-v2")]
     public async Task Structured_word_cache_withholds_old_revisions_until_explicit_successful_rescan(string earlierExtractor)
     {
         string sourceFolder = Directory.CreateDirectory(Path.Combine(_root, "source")).FullName;
@@ -65,7 +71,7 @@ public sealed class WordRevisionProjectionTests : IDisposable
                 DROP VIEW kn_searchable_files;
                 CREATE VIEW kn_searchable_files AS SELECT * FROM kn_files;
                 UPDATE kn_files SET extractor=$extractor WHERE id=$id;
-                UPDATE kn_chunks SET text='deletedword movedaway explicitlyhidden currentbody' WHERE file_id=$id;
+                UPDATE kn_chunks SET text='deletedword movedaway explicitlyhidden currentbody choiceonly' WHERE file_id=$id;
                 INSERT INTO kn_fts(kn_fts) VALUES('rebuild');
                 INSERT INTO kn_tri(kn_tri) VALUES('rebuild');
                 """;
@@ -77,6 +83,7 @@ public sealed class WordRevisionProjectionTests : IDisposable
         using var upgraded = new KnowledgeIndex(dbPath);
         Assert.Empty(upgraded.GetPassages(oldId));
         Assert.Empty(upgraded.Search("deletedword", KnowledgeSearchMode.Exact, sourceIds: ["fixture"]));
+        Assert.Empty(upgraded.Search("choiceonly", KnowledgeSearchMode.Exact, sourceIds: ["fixture"]));
         Assert.NotEmpty(upgraded.Search("orchardneighbor", KnowledgeSearchMode.Lexical, sourceIds: ["fixture"]));
         Assert.Equal(oldId, Assert.Single(upgraded.FindFiles("sample.DOCX", ["fixture"])).Id);
         using (var cancelled = new CancellationTokenSource())
@@ -99,8 +106,9 @@ public sealed class WordRevisionProjectionTests : IDisposable
         Assert.Equal(1, (await upgraded.IndexFolderAsync("fixture", sourceFolder)).Indexed);
         var refreshed = Assert.Single(upgraded.FindFiles("sample.DOCX", ["fixture"]));
         Assert.Equal(path, refreshed.Path);
-        Assert.Equal("docx-directly-visible-runs-v2", Select(db, "SELECT extractor FROM kn_files WHERE id=$id;", refreshed.Id));
+        Assert.Equal("docx-unresolved-alternates-omitted-v3", Select(db, "SELECT extractor FROM kn_files WHERE id=$id;", refreshed.Id));
         Assert.Empty(upgraded.Search("deletedword", KnowledgeSearchMode.Exact, sourceIds: ["fixture"]));
+        Assert.Empty(upgraded.Search("choiceonly", KnowledgeSearchMode.Exact, sourceIds: ["fixture"]));
         Assert.Empty(upgraded.Search("explicitlyhidden", KnowledgeSearchMode.Exact, sourceIds: ["fixture"]));
         Assert.Contains(upgraded.GetPassages(refreshed.Id),
             p => p.Position.Heading == "Current heading" && p.Text.Contains("movedhere", StringComparison.Ordinal));
@@ -110,6 +118,7 @@ public sealed class WordRevisionProjectionTests : IDisposable
     [Theory]
     [InlineData("")]
     [InlineData("docx-current-revisions-v1:")]
+    [InlineData("docx-directly-visible-runs-v2:")]
     public async Task Classic_word_cache_excludes_old_revisions_from_retrieval_and_evaluation_until_rescan(string earlierPrefix)
     {
         string source = Directory.CreateDirectory(Path.Combine(_root, "source")).FullName;
@@ -129,7 +138,7 @@ public sealed class WordRevisionProjectionTests : IDisposable
         {
             command.CommandText = """
                 UPDATE rag_documents SET checksum=$hash WHERE file_path=$path;
-                UPDATE rag_chunks SET content='deletedword movedaway explicitlyhidden currentbody' WHERE document_id=
+                UPDATE rag_chunks SET content='deletedword movedaway explicitlyhidden currentbody choiceonly' WHERE document_id=
                     (SELECT id FROM rag_documents WHERE file_path=$path);
                 """;
             command.Parameters.AddWithValue("$hash", earlierPrefix + originalHash);
@@ -139,14 +148,16 @@ public sealed class WordRevisionProjectionTests : IDisposable
 
         var upgraded = NewStore();
         Assert.Empty(upgraded.Retrieve("deletedword"));
+        Assert.Empty(upgraded.Retrieve("choiceonly"));
         Assert.DoesNotContain(upgraded.GetEvaluationCorpus().Chunks, chunk => chunk.FilePath == path);
         Assert.DoesNotContain(upgraded.GetEvaluationDocuments(), document => document.FilePath == path);
         Assert.Contains(upgraded.Retrieve("orchardneighbor"), hit => hit.FilePath == neighbor);
         Assert.Equal(earlierPrefix + originalHash, Select(db, "SELECT checksum FROM rag_documents WHERE file_path=$id;", path));
         await upgraded.IndexSourceAsync(sourceId, source, null, default);
-        Assert.Equal("docx-directly-visible-runs-v2:" + originalHash,
+        Assert.Equal("docx-unresolved-alternates-omitted-v3:" + originalHash,
             Select(db, "SELECT checksum FROM rag_documents WHERE file_path=$id;", path));
         Assert.Empty(upgraded.Retrieve("deletedword"));
+        Assert.Empty(upgraded.Retrieve("choiceonly"));
         Assert.Empty(upgraded.Retrieve("explicitlyhidden"));
         Assert.Contains(upgraded.Retrieve("movedhere"), hit => hit.FilePath == path);
         Assert.Equal(original, File.ReadAllBytes(path));
@@ -157,7 +168,8 @@ public sealed class WordRevisionProjectionTests : IDisposable
         using var document = WordprocessingDocument.Create(path, DocumentFormat.OpenXml.WordprocessingDocumentType.Document);
         var main = document.AddMainDocumentPart();
         using var source = new MemoryStream(Encoding.UTF8.GetBytes("""
-            <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+            <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:x="urn:inert-fixture">
               <w:body>
                 <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Current heading</w:t></w:r></w:p>
                 <w:p>
@@ -172,8 +184,15 @@ public sealed class WordRevisionProjectionTests : IDisposable
                   <w:r><w:rPr><w:rPrChange w:id="7" w:author="Fixture"><w:rPr><w:vanish/></w:rPr></w:rPrChange></w:rPr><w:t> visibleafterpropertychange </w:t></w:r>
                   <w:ins w:id="8" w:author="Fixture"><w:r><w:rPr><w:vanish w:val="on"/></w:rPr><w:t> visibleinpastonly </w:t></w:r></w:ins>
                 </w:p>
+                <w:p><w:r><w:t>beforealternate</w:t></w:r><mc:AlternateContent>
+                  <mc:Choice Requires="x"><w:r><w:t>choiceonly</w:t></w:r></mc:Choice>
+                  <mc:Fallback><w:r><w:t>fallbackonly</w:t></w:r></mc:Fallback>
+                </mc:AlternateContent><w:r><w:t>afteralternate</w:t></w:r>
+                <x:AlternateContent><w:r><w:t>unrelatednamespace</w:t></w:r></x:AlternateContent></w:p>
                 <w:tbl><w:tr>
-                  <w:tc><w:p><w:r><w:t>currentcell</w:t></w:r><w:del w:id="5" w:author="Fixture"><w:r><w:delText>tabledeleted</w:delText></w:r></w:del></w:p></w:tc>
+                  <w:tc><w:p><w:r><w:t>currentcell</w:t></w:r><mc:AlternateContent>
+                    <mc:Choice Requires="x"><w:r><w:t>cellalternate</w:t></w:r></mc:Choice>
+                  </mc:AlternateContent><w:del w:id="5" w:author="Fixture"><w:r><w:delText>tabledeleted</w:delText></w:r></w:del></w:p></w:tc>
                   <w:tc><w:p><w:r><w:t>secondcell</w:t></w:r></w:p></w:tc>
                 </w:tr></w:tbl>
               </w:body>

@@ -307,7 +307,8 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
         + PriorEmlExtractor + "', '" + PriorMsgExtractor + "', '"
         + EmailExtractor.PriorAttachmentName + "', '" + MsgExtractor.PriorAttachmentName + "'";
 
-    private const string PriorWordExtractorsSql = "'" + WordExtractor.PriorName + "', '" + WordExtractor.RevisionsOnlyName + "'";
+    private const string PriorWordExtractorsSql = "'" + WordExtractor.PriorName + "', '" + WordExtractor.RevisionsOnlyName
+        + "', '" + WordExtractor.DirectRunVisibilityName + "'";
     private const string PriorWorkbookExtractorsSql =
         "'" + OpenXmlSpreadsheetExtractor.PriorName + "', '" + OpenXmlSpreadsheetExtractor.SheetVisibilityOnlyName
         + "', '" + OpenXmlSpreadsheetExtractor.AnchoredCellsName + "'";
@@ -316,7 +317,8 @@ CREATE VIRTUAL TABLE IF NOT EXISTS kn_tri USING fts5(text, content='kn_chunks', 
         ? ArchiveExtractor.CurrentName : extractor switch
     {
         PriorPresentationExtractor => "pptx-visible-slides-v2",
-        WordExtractor.PriorName or WordExtractor.RevisionsOnlyName => WordExtractor.CurrentName,
+        WordExtractor.PriorName or WordExtractor.RevisionsOnlyName
+            or WordExtractor.DirectRunVisibilityName => WordExtractor.CurrentName,
         OpenXmlSpreadsheetExtractor.PriorName or OpenXmlSpreadsheetExtractor.SheetVisibilityOnlyName
             or OpenXmlSpreadsheetExtractor.AnchoredCellsName => OpenXmlSpreadsheetExtractor.CurrentName,
         LegacyPptExtractor.PriorName => LegacyPptExtractor.CurrentName,

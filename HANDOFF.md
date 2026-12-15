@@ -1,3 +1,8 @@
+## 2026-12-15 - Omit unresolved Word compatibility branches from local retrieval
+
+- Standalone DOCX readers no longer interpret both branches of unresolved Word markup-compatibility alternatives as visible content. The shared exact-namespace projection preserves ordinary paragraphs, tables, adjacent text and unrelated namespaces. Both earlier standalone cached projections are withheld until a successful rescan. Original documents and archived Word handling are unchanged.
+- Linux: 2/2 real synthetic OpenXML package cases versus 0/2 on the parent, plus 4/4 exact SQL, cache-prefix and refresh-wiring checks in SQLite versus 1/4. The full in-app indexing, Office and native Windows acceptance remain NOT RUN.
+
 ## 2026-12-15 - Review one matching published diff block at a time
 
 - Published findings offer optional one-block review inside the existing read-only diff, with keyboard-reachable previous and next controls. The shown position lists both the current filter and the original snapshot ordinal. Filters constrain the navigation, and returning to the default list preserves existing filtering and display settings. No new Git or Core reads, file changes or Apply authority are added.
