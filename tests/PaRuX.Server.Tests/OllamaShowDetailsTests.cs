@@ -22,4 +22,23 @@ public sealed class OllamaShowDetailsTests
         Assert.Equal(string.Empty, json.GetProperty("parameter_size").GetString());
         Assert.Equal(3, json.EnumerateObject().Count());
     }
+
+    [Theory]
+    [InlineData("candidate.GGUF", "gguf")]
+    [InlineData("candidate.gguf.disabled", null)]
+    [InlineData(null, null)]
+    public void Tags_reports_only_a_known_configured_container_without_exposing_a_filename(
+        string? configuredPath, string? expectedFormat)
+    {
+        var entry = new LocalApiServerService.LocalApiModel(
+            "parux-fixture", "model", 0, "parux", configuredPath) { ModelPath = configuredPath };
+        JsonElement row = JsonSerializer.SerializeToElement(
+            OllamaCompatibilityEndpoints.BuildTags([entry])).GetProperty("models")[0];
+
+        Assert.Equal("parux-fixture", row.GetProperty("model").GetString());
+        var details = row.GetProperty("details");
+        Assert.Equal(expectedFormat, details.TryGetProperty("format", out var format) ? format.GetString() : null);
+        Assert.Equal(new[] { "name", "model", "details" }, row.EnumerateObject().Select(property => property.Name));
+        Assert.DoesNotContain("candidate", row.GetRawText(), StringComparison.OrdinalIgnoreCase);
+    }
 }

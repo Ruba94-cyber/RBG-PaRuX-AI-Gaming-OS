@@ -102,8 +102,26 @@ public sealed class OllamaCompatibilityIntegrationTests : IClassFixture<ApiSecur
             Assert.False(model.TryGetProperty("modified_at", out _));
             Assert.False(model.TryGetProperty("digest", out _));
             Assert.False(model.TryGetProperty("size", out _));
-            Assert.False(model.GetProperty("details").TryGetProperty("format", out _));
+            Assert.Equal("parux", model.GetProperty("details").GetProperty("family").GetString());
         });
+    }
+
+    [Fact]
+    public async Task Tags_and_show_agree_on_the_local_embedding_container_over_http()
+    {
+        using HttpClient client = CreateAuthenticatedClient(_factory);
+        using var list = await client.GetAsync("/api/tags");
+        using var show = await client.PostAsync("/api/show",
+            JsonBody(JsonSerializer.Serialize(new { model = LocalApiEmbeddingsService.ModelId })));
+        Assert.Equal(HttpStatusCode.OK, list.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, show.StatusCode);
+        using var tags = JsonDocument.Parse(await list.Content.ReadAsStringAsync());
+        using var detail = JsonDocument.Parse(await show.Content.ReadAsStringAsync());
+        var embedding = Assert.Single(tags.RootElement.GetProperty("models").EnumerateArray(),
+            model => model.GetProperty("name").GetString() == LocalApiEmbeddingsService.ModelId);
+        Assert.Equal("onnx", embedding.GetProperty("details").GetProperty("format").GetString());
+        Assert.Equal(detail.RootElement.GetProperty("details").GetProperty("format").GetString(),
+            embedding.GetProperty("details").GetProperty("format").GetString());
     }
 
     [Fact]

@@ -15,7 +15,6 @@ namespace PaRuX.Server;
 /// </summary>
 public static class OllamaCompatibilityEndpoints
 {
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private const int CompatibilitySchemaVersion = 1;
     private const int MaximumImagesPerMessage = 4;
     private const int MaximumImageBase64Characters = 16 * 1024 * 1024;
@@ -36,12 +35,7 @@ public static class OllamaCompatibilityEndpoints
         app.MapGet("/api/parux/capabilities", () => Results.Ok(BuildCapabilityContract()));
 
         app.MapGet("/api/tags", (LocalApiServerService localApi) =>
-        {
-            object models = localApi.ListModels() is { } listing
-                ? BuildTags(listing)
-                : new { models = Array.Empty<object>() };
-            return Results.Ok(models);
-        });
+            Results.Ok(BuildTags(localApi.ListCatalogModels())));
 
         app.MapPost("/api/show", async (HttpRequest request, HttpResponse httpResponse, LocalApiServerService localApi, CancellationToken ct) =>
         {
@@ -1373,29 +1367,20 @@ public static class OllamaCompatibilityEndpoints
         return metadata;
     }
 
-    private static object BuildTags(object listing)
-    {
-        string serialized = JsonSerializer.Serialize(listing, JsonOptions);
-        using JsonDocument document = JsonDocument.Parse(serialized);
-        var models = new List<object>();
-        if (document.RootElement.TryGetProperty("data", out JsonElement data)
-            && data.ValueKind == JsonValueKind.Array)
+    internal static object BuildTags(IReadOnlyList<LocalApiServerService.LocalApiModel> catalog) =>
+        new
         {
-            foreach (JsonElement entry in data.EnumerateArray())
+            models = catalog.Select(entry =>
             {
-                string id = entry.TryGetProperty("id", out JsonElement idElement)
-                    ? idElement.GetString() ?? string.Empty : string.Empty;
-                if (id.Length == 0) continue;
-                models.Add(new
-                {
-                    name = id,
-                    model = id,
-                    details = new { family = "parux" }
-                });
-            }
-        }
-        return new { models };
-    }
+                var route = OllamaShowDetails.ForConfiguredRoute(entry.ModelPath,
+                    string.Equals(entry.id, LocalApiEmbeddingsService.ModelId, StringComparison.Ordinal));
+                // Match /api/show for configured containers, without exposing the physical
+                // filename or implying that an alias resolves to installed bytes.
+                var details = new Dictionary<string, string> { ["family"] = route.Family };
+                if (route.Format.Length > 0) details["format"] = route.Format;
+                return new { name = entry.id, model = entry.id, details };
+            }).ToArray()
+        };
 
     private static string ParuxVersion() =>
         typeof(OllamaCompatibilityEndpoints).Assembly.GetName().Version?.ToString(3) ?? "1.0.0";

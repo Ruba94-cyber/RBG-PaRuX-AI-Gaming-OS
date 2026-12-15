@@ -179,7 +179,9 @@ public sealed class LocalApiServerService
         return data;
     }
 
-    public object ListModels() => new { @object = "list", data = BuildModelCatalog() };
+    public object ListModels() => new { @object = "list", data = ListCatalogModels() };
+
+    internal IReadOnlyList<LocalApiModel> ListCatalogModels() => BuildModelCatalog();
 
     /// <summary>
     /// OpenAI's single-model retrieve route. Official OpenAI SDKs call it to validate a configured

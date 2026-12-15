@@ -1,3 +1,8 @@
+## 2026-12-15 - Report known configured model formats in Ollama tags
+
+- This commit adds the known configured GGUF or built-in ONNX embedding format to native `/api/tags` consistently with `/api/show`. Unknown formats stay absent. It reads no model files and exposes no filepath, physical bytes, install state or runtime liveness.
+- Linux: 6/6 in-process ASP.NET checks of the exact route/projector versus 4/6 on the parent and 9/9 tracked detail cases. External SDKs, actual model runtime and Windows remain NOT RUN.
+
 ## 2026-12-15 - Keep confirmed model promotion on the reviewed Core
 
 - This commit keeps pair comparison, eligibility, explicit reviewed promotion and strict status reconciliation on the same attested Core and mounted file. Checks repeat after consent and before presenting a current result. The request never starts or replays on a replacement; an uncertain result stays unconfirmed. Server CAS, AUTO, rollback and withdrawal are unchanged.
