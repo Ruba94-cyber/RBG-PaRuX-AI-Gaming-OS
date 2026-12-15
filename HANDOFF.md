@@ -1,3 +1,5 @@
+- **Windows BIC-13:** Internal read-only storyboard discussion preparation validates an exact saved text scene, board revision and still-current owner using temporary SQLite. Twenty-three additional projection/wiring checks and the SQLite fixture passed, alongside 108 prior cases. No public command interception, model routing, write or native execution.
+
 - **Windows BIC-16:** Added an internal structural validator for future exact all-shard open/readiness evidence. Twenty-nine inert cases passed. A supported backend or independent authorized Windows observer is still required; no collector, tracing, process startup, route or activation was added or used.
 
 - **Windows BIC-13:** Ordinary Chat's existing panel-range command also works for an exact unpinned comic and active text-only storyboard, with a single editable review and durable all-or-none save. Exact wiring and real TEMP SQLite/session checks passed, including missing motion, dismissal, retired chat, replay and veto. A transient unsaved tail must be saved/reopened first; it is not silently persisted. No WinUI, model or rendering executed.
