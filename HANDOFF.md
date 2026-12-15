@@ -1,3 +1,8 @@
+## 2026-12-15 - Guard storyboard direction copying against newer saved turns
+
+- This commit keeps the exact source and target scene identities and avoids replacing newer durable conversation turns when copying the two prompts. Refused or stale saves do not report success or publish render tasks.
+- Linux: 18/18 linked command, source-wiring and inert-store behavioral cases, versus 12/18 on the prior code. Native WinUI, actual SQLite write integration and rendering remain NOT RUN.
+
 ## 2026-12-15 - Correlate Ollama tool transcript results by their exact explicit ID
 
 - This commit matches supplied result IDs to the exact preceding assistant call, supports out-of-order same-name results and rejects invalid or reused IDs without falling back. When no ID was provided, the legacy first unused call by name is preserved. No tool is executed by translation.

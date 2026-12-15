@@ -44,6 +44,57 @@ public sealed class StoryDirectionCopyTests
             PrepareSceneDirectionCopy(owner, ReadStoryboard(owner)!, cmd with { Destination = 3 }, image, Digest, null).Admission);
     }
 
+    [Fact]
+    public void Direction_copy_matches_durable_history_before_staging_and_publishes_only_after_guarded_save()
+    {
+        string source = ReadSource("ChatSession.StoryDirection.cs");
+        int captured = source.IndexOf("CaptureNamedStoryboardCheckpoint(ownerId, readOnly: true)", StringComparison.Ordinal);
+        int matched = source.IndexOf("MatchesNamedStoryboardEditableHistory(owner, checkpoint)", StringComparison.Ordinal);
+        int staged = source.IndexOf("owner.Messages.Add(edit);", StringComparison.Ordinal);
+        int saved = source.IndexOf("HistoryStore.SaveStoryboardDirectionCopy(owner, checkpoint, board, expected, fields)", StringComparison.Ordinal);
+        int eventIndex = source.IndexOf("MessageAdded?.Invoke(edit)", StringComparison.Ordinal);
+        Assert.True(captured >= 0 && captured < matched && matched < staged && staged < saved && saved < eventIndex);
+        Assert.Contains("ConversationRevision == revision", source);
+        Assert.Contains("owner.Messages.Remove(notice); owner.Messages.Remove(edit);", source);
+        Assert.DoesNotContain("HistoryStore.Save(owner", source);
+    }
+
+    [Fact]
+    public void Copy_failures_are_local_notices_not_unconditional_history_writes()
+    {
+        string source = ReadSource("ChatSession.StoryDirection.cs");
+        Assert.Contains("if (Current()) RecordStoryNotice(text, error, persist: false);", source);
+        Assert.Contains("The open chat no longer matches the saved storyboard.", source);
+        Assert.Contains("The direction copy could not be saved. Nothing was changed.", source);
+    }
+
+    [Fact]
+    public void Direction_checkpoint_reserves_the_same_sqlite_row_and_checks_only_the_exact_staged_suffix()
+    {
+        string source = ReadSource("HistoryStore.cs");
+        int start = source.IndexOf("internal static bool SaveStoryboardDirectionCopy(", StringComparison.Ordinal);
+        int end = source.IndexOf("internal static bool SaveStoryboardReopen(", StringComparison.Ordinal);
+        Assert.True(start >= 0 && end > start);
+        string save = source[start..end];
+        Assert.Contains("SaveCore(conversation, localCheckpoint: true, checkpoint", save);
+        Assert.Contains("MatchesStoryboardEditableHistory(candidate, durable, stagedSuffix: 2)", save);
+        Assert.Contains("MatchesNamedSceneEditPredecessor(candidate, durable, reviewed)", save);
+        Assert.Contains("edit.MessageId == expected.RevisionId && edit.Content == fields", save);
+        Assert.Contains("projected.Scenes.SequenceEqual", save);
+        Assert.Contains("connection.BeginTransaction(deferred: false)", source);
+        Assert.Contains("durable.Identity != checkpoint.Identity", source);
+    }
+
+    private static string ReadSource(string file)
+    {
+        for (DirectoryInfo? root = new(AppContext.BaseDirectory); root is not null; root = root.Parent)
+        {
+            string source = Path.Combine(root.FullName, "src", "PaRuX.App", "Services", file);
+            if (File.Exists(source)) return File.ReadAllText(source);
+        }
+        throw new FileNotFoundException(file);
+    }
+
     private static readonly string Digest = new('a', 64);
     private static (Conversation Owner, ChatMessage Pin, ChatAttachment Image) Board(string path)
     {

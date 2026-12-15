@@ -480,6 +480,23 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated
             NamedStoryboardCheckpoint checkpoint) => SaveCore(conversation, localCheckpoint: true, checkpoint, (candidate, durable) =>
                 ChatCharacterReferencePolicy.MatchesNamedSceneEditPredecessor(candidate, durable, reviewed));
 
+        internal static bool SaveStoryboardDirectionCopy(Conversation conversation, NamedStoryboardCheckpoint checkpoint,
+            ChatCharacterReferencePolicy.Storyboard reviewed, ChatCharacterReferencePolicy.Scene expected, string fields) =>
+            SaveCore(conversation, localCheckpoint: true, checkpoint, (candidate, durable) =>
+                MatchesStoryboardEditableHistory(candidate, durable, stagedSuffix: 2)
+                && ChatCharacterReferencePolicy.MatchesNamedSceneEditPredecessor(candidate, durable, reviewed)
+                && candidate.Messages is { Count: >= 2 } messages
+                && messages[^2] is { Role: "user" } edit && edit.MessageId == expected.RevisionId && edit.Content == fields
+                && edit.CharacterReferenceAction == ChatCharacterReferencePolicy.StoryEdit
+                && edit.CharacterReferenceOwnerId == candidate.Id && edit.CharacterStorySceneId == expected.Id
+                && edit.CharacterStoryScopeId == reviewed.ScopeId
+                && messages[^1] is { Role: "assistant", CharacterReferenceAction: ChatCharacterReferencePolicy.StorySummary } notice
+                && notice.CharacterReferenceOwnerId == candidate.Id
+                && ChatCharacterReferencePolicy.ReadStoryboard(candidate) is { } projected
+                && projected.Title == reviewed.Title && projected.ScopeId == reviewed.ScopeId
+                && projected.ReopenedById == reviewed.ReopenedById
+                && projected.Scenes.SequenceEqual(reviewed.Scenes.Select(scene => scene.Id == expected.Id ? expected : scene)));
+
         // Reopen appends only its exact lifecycle marker and success notice to the reviewed predecessor.
         internal static bool SaveStoryboardReopen(Conversation conversation, bool localCheckpoint,
             NamedStoryboardCheckpoint checkpoint, ChatCharacterReferencePolicy.ClosedStoryboard closed, string markerId) =>
