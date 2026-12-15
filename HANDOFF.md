@@ -1,3 +1,5 @@
+- **Windows BIC-13:** Grouped dataset preparation can write the exact reviewed partition bytes to private fixed staging members and validate complete order/counts and SHA-256. Three new synthetic temp-file writer cases and 19 linked planner cases passed. No native bundle publication, UI export, model or training ran.
+
 - **Windows BIC-16:** A transient Simple cohort evidence failure can be rechecked once by the owner without rerunning evaluations. Four new exact inert cases passed along with 245 linked cases and parsing; no actual transport, model or native action. Windows/RTX acceptance must separately cover first pass, repeated candidate/incumbent qualification and proof-bound manual adoption.
 
 - **Windows BIC-13:** Text-only story scenes can be removed and precisely restored even after a saved close/reopen. Three new focused behavior cases plus actual temporary SQLite validation of ordered restore, conflicting write and later-edit refusal passed, alongside 105 prior linked checks. No WinUI or rendering was run.
