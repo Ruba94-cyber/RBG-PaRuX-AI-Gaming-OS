@@ -118,9 +118,10 @@ public sealed partial class ChatView
         viewportHolder.Children.Add(originalPanel);
         var content = new StackPanel { Spacing = 8 };
         content.Children.Add(viewportHolder);
+        ComboBox? partChoice = null;
         if (parts.Length != 0)
         {
-            var partChoice = new ComboBox { Header = T("Inspect an original part (read only)", "Esamina una parte originale (sola lettura)") };
+            partChoice = new ComboBox { Header = T("Inspect an original part (read only)", "Esamina una parte originale (sola lettura)") };
             AutomationProperties.SetAutomationId(partChoice, "Chat_GLB_OriginalPart");
             for (int i = 0; i < parts.Length; i++)
                 partChoice.Items.Add(T($"Part {i + 1}", $"Parte {i + 1}"));
@@ -149,7 +150,7 @@ public sealed partial class ChatView
         {
             XamlRoot = root, Title = T("Inspect GLB", "Esamina GLB"),
             Content = new ScrollViewer { Content = content, MaxHeight = 520 },
-            PrimaryButtonText = editAvailable ? T("Save transformed copy", "Salva copia modificata") : "",
+            PrimaryButtonText = editAvailable ? T("Save reviewed copy", "Salva copia verificata") : "",
             IsPrimaryButtonEnabled = false, CloseButtonText = T("Done", "Fine"),
             DefaultButton = ContentDialogButton.Close
         };
@@ -165,6 +166,22 @@ public sealed partial class ChatView
         bool closed = false, busy = false;
         if (editAvailable)
         {
+            var colorChoice = new ComboBox { Header = T("New base color for the inspected part", "Nuovo colore base per la parte selezionata"),
+                Visibility = Visibility.Collapsed };
+            colorChoice.Items.Add(T("Red", "Rosso"));
+            colorChoice.Items.Add(T("Green", "Verde"));
+            colorChoice.Items.Add(T("Blue", "Blu"));
+            AutomationProperties.SetAutomationId(colorChoice, "Chat_GLB_OriginalPart_NewColor");
+            var colorReview = new Button { Content = T("Review color-only copy", "Verifica copia con solo il nuovo colore"),
+                Visibility = Visibility.Collapsed, IsEnabled = false };
+            var colorHelp = new TextBlock { TextWrapping = TextWrapping.Wrap };
+            AutomationProperties.SetAutomationId(colorReview, "Chat_GLB_OriginalPart_ReviewColor");
+            if (partChoice is not null)
+            {
+                content.Children.Add(colorChoice);
+                content.Children.Add(colorReview);
+                content.Children.Add(colorHelp);
+            }
             var yaw = new Slider { Header = T("Model yaw (degrees)", "Rotazione modello (gradi)"), Minimum = -180, Maximum = 180, StepFrequency = 5 };
             var pitch = new Slider { Header = T("Model rotation around X (degrees)", "Rotazione modello attorno a X (gradi)"),
                 Minimum = -LocalGlbOrientation.MaximumAngleDegrees, Maximum = LocalGlbOrientation.MaximumAngleDegrees, StepFrequency = 5 };
@@ -316,6 +333,7 @@ public sealed partial class ChatView
                 bool useBoundsPivot = UsesBoundsPivot();
                 bool centerXZRequested = CentersXZ();
                 if (!TryOffset(out LocalGlbOffset offset) || !TryTarget(out LocalGlbTargetSize? target) || !HasChanges()) return;
+                Invalidate();
                 long requestedReview = reviewVersion;
                 GlbEditDraft requestedDraft = CaptureDraft();
                 bool InputsStillMatch() =>
@@ -404,6 +422,80 @@ public sealed partial class ChatView
                     }
                 }
             };
+            GlbPreviewPart? SelectedColorPart()
+            {
+                if (partChoice is null || (uint)partChoice.SelectedIndex >= (uint)parts.Length) return null;
+                var part = parts[partChoice.SelectedIndex];
+                if (part.NodeIndex is null || part.MaterialIndex is not int material) return null;
+                int uses = 0;
+                foreach (var item in parts)
+                    if (item.MaterialIndex == material) uses++;
+                return uses == 1 ? part : null;
+            }
+
+            void UpdateColorControls()
+            {
+                bool eligible = SelectedColorPart() is not null;
+                colorChoice.Visibility = colorReview.Visibility = eligible ? Visibility.Visible : Visibility.Collapsed;
+                colorReview.IsEnabled = eligible && !busy && LocalGlbMaterialCopy.Color.TryPreset(colorChoice.SelectedIndex, out _);
+            }
+
+            void ColorInputsChanged()
+            {
+                if (closed || !StillHere()) return;
+                Invalidate();
+                UpdateColorControls();
+            }
+
+            if (partChoice is not null) partChoice.SelectionChanged += (_, _) => ColorInputsChanged();
+            colorChoice.SelectionChanged += (_, _) => ColorInputsChanged();
+            colorReview.Click += async (_, _) =>
+            {
+                if (closed || busy || !StillHere() || !session.CanSaveGlbCopy(owner)
+                    || SelectedColorPart() is not { } part
+                    || !LocalGlbMaterialCopy.Color.TryPreset(colorChoice.SelectedIndex, out var color)) return;
+                Invalidate();
+                long requestedReview = reviewVersion;
+                bool InputsMatch() => requestedReview == reviewVersion && SelectedColorPart() == part
+                    && LocalGlbMaterialCopy.Color.TryPreset(colorChoice.SelectedIndex, out var current) && current == color;
+                busy = true;
+                SetEditControlsEnabled(false);
+                review.IsEnabled = false;
+                UpdateColorControls();
+                try
+                {
+                    var candidate = await Task.Run(() => LocalGlbMaterialCopy.Review(source, part, color, editToken), editToken);
+                    if (closed || !StillHere() || !InputsMatch() || !session.CanSaveGlbCopy(owner)) return;
+                    var next = LocalGlbPreviewPanel.CreateInteractive(candidate.View, T, "Chat_GLB_Local",
+                        comparisonOriginal: original, initialCamera: activePreview.ReadCamera(), ownsPreview: StillHere);
+                    viewportHolder.Children.Clear();
+                    viewportHolder.Children.Add(next.Panel);
+                    activePreview = next;
+                    revised = candidate.Bytes;
+                    matchesReview = InputsMatch;
+                    dialog.IsPrimaryButtonEnabled = true;
+                    colorHelp.Text = T($"Material index {part.MaterialIndex}, linear RGBA: {candidate.Original} → {color}. Geometry changes are not included. Wire colors are accents, not a textured render.",
+                        $"Indice materiale {part.MaterialIndex}, RGBA lineare: {candidate.Original} → {color}. Nessuna modifica alla geometria. I colori dei contorni sono indicativi, non una resa con texture.");
+                }
+                catch (OperationCanceledException) when (editToken.IsCancellationRequested) { }
+                catch (Exception ex) when (GlbError(ex))
+                {
+                    if (!closed && StillHere() && InputsMatch())
+                        colorHelp.Text = T("The selected material is shared, unsupported, or unchanged. No copy was prepared.",
+                            "Il materiale selezionato è condiviso, non supportato o invariato. Nessuna copia preparata.");
+                }
+                finally
+                {
+                    busy = false;
+                    if (!closed && StillHere())
+                    {
+                        SetEditControlsEnabled(true);
+                        review.IsEnabled = HasChanges();
+                        UpdateColorControls();
+                    }
+                }
+            };
+
             string ScaleLabel(int percent) => UsesBoundsPivot()
                 ? T($"Model scale from bounds center: {percent}%", $"Scala del modello dal centro dell’ingombro: {percent}%")
                 : T($"Model scale from origin: {percent}%", $"Scala del modello dall’origine: {percent}%");
@@ -481,6 +573,10 @@ public sealed partial class ChatView
 
             void SetEditControlsEnabled(bool enabled)
             {
+                if (partChoice is not null) partChoice.IsEnabled = enabled;
+                colorChoice.IsEnabled = enabled;
+                colorReview.IsEnabled = enabled && SelectedColorPart() is not null
+                    && LocalGlbMaterialCopy.Color.TryPreset(colorChoice.SelectedIndex, out _);
                 resetModel.IsEnabled = enabled && HasPendingModelEdits();
                 restoreDraft.IsEnabled = enabled && CanRestoreDraft();
                 keepGroundXZ.IsEnabled = enabled && ground.IsChecked == true;
@@ -564,6 +660,7 @@ public sealed partial class ChatView
             {
                 if (resettingModel) return;
                 reviewVersion++;
+                colorHelp.Text = "";
                 if (revised != null)
                 {
                     originalPreview.ApplyCamera(activePreview.ReadCamera());

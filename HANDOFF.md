@@ -1,3 +1,5 @@
+- **Windows BIC-13:** Chat can review a color-only copy of an exact unshared opaque factor-only GLB material. Six new encoded-copy tests plus 93 linked regressions passed. The original, unchanged materials, geometry and BIN are preserved; shared and textured material edits are refused. Native preview and attachment save remain NOT RUN.
+
 - **Windows BIC-06:** 100/125/150% evidence requires matching observed desktop executable and assembly digests across all cases/runs. Seventy synthetic PowerShell checks passed. The file claims are not source signing or runtime attestation; actual native Windows/FlaUI remain NOT RUN.
 
 - **Windows BIC-13:** Ordinary Chat GLB preview can inspect the exact original part and declared shared material indices. Six new encoded-GLB checks and 93 linked regressions passed, with unchanged geometry/source. This is read-only inspection, not recoloring or texture rendering. Native WinUI remains NOT RUN.
