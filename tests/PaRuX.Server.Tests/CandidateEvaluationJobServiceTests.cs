@@ -915,6 +915,15 @@ public sealed class CandidateEvaluationJobServiceTests : IDisposable
         Assert.Equal(expected, CandidateEvaluationJobService.ShouldNotifyCompleted(status, capability));
 
     [Fact]
+    public void A_completed_evaluation_only_general_chat_job_does_not_reach_the_promotion_hook()
+    {
+        Assert.True(CandidateEvaluationJobService.ShouldNotifyCompleted("Completed",
+            CandidateGeneralChatQualitySuite.Capability));
+        Assert.False(CandidateEvaluationJobService.ShouldNotifyCompleted("Completed",
+            CandidateGeneralChatQualitySuite.Capability, evaluationOnly: true));
+    }
+
+    [Fact]
     public async Task A_failed_general_chat_evaluation_never_invokes_the_promotion_hook()
     {
         var quality = new ProfiledFakeQuality(async (_, _, ct) =>

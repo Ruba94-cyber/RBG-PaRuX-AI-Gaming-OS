@@ -15,6 +15,7 @@ internal sealed class SimpleTrendingReview
     internal DateTime ObservedUtc { get; }
     internal WorkflowQueueIdentity Peer { get; }
     internal IEnumerable<string> Labels => _rows.Select(row => row.File.RepoId + " · " + row.File.LocalFile.FileName);
+    internal GeneralChatCandidateReview? ReviewedAt(int index) => index >= 0 && index < _rows.Length ? _rows[index] : null;
 
     private SimpleTrendingReview(DateTime observed, WorkflowQueueIdentity peer, GeneralChatCandidateReview[] rows)
     {

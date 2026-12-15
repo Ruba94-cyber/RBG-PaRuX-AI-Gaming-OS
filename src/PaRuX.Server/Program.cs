@@ -3543,6 +3543,13 @@ app.MapPost("/api/v1/models/discovery/{key}/downloads", async (
     }
 }).WithMetadata(new RequestSizeLimitAttribute(1024));
 
+app.MapGet("/api/v1/models/evaluation-jobs/evaluation-only-capability", (HttpContext context) =>
+{
+    if (!IsLoopback(context) || context.Items["PaRuXOwner"] as string != "desktop")
+        return Results.StatusCode(StatusCodes.Status403Forbidden);
+    return Results.Ok(new { protocol = StartCandidateEvaluationJobRequest.EvaluationOnlyProtocol });
+});
+
 app.MapPost("/api/v1/models/discovery/{key}/evaluation-jobs", (
     string key, StartCandidateEvaluationJobRequest request, CandidateEvaluationJobService jobs,
     LocalRuntimeService runtime, HttpContext context) =>
@@ -3561,7 +3568,7 @@ app.MapPost("/api/v1/models/discovery/{key}/evaluation-jobs", (
     try
     {
         CandidateEvaluationStartResult result = jobs.TryStart(key, request.ManagedFileName,
-            context.RequestAborted, request.QualityProfileId, reviewedPublisherPin);
+            context.RequestAborted, request.QualityProfileId, reviewedPublisherPin, request.EvaluationOnly);
         return result.Outcome switch
         {
             "Accepted" => Results.Accepted("/api/v1/models/evaluation-jobs/" + result.JobId,

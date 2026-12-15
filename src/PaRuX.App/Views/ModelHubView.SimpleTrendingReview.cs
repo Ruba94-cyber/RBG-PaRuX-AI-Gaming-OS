@@ -26,6 +26,7 @@ public sealed partial class ModelHubView
         AutomationProperties.SetAutomationId(button, "ModelHub_Start_CompareSavedTrending");
         button.Click += async (_, _) => await ReviewSimpleTrendingAsync(button);
         panel.Children.Add(button);
+        panel.Children.Add(BuildSimpleEvaluationButton());
         _simpleTrendingResult = new TextBlock { TextWrapping = TextWrapping.Wrap };
         panel.Children.Add(_simpleTrendingResult);
         return _simpleTrendingPanel = panel;
@@ -37,11 +38,12 @@ public sealed partial class ModelHubView
         _simpleTrendingOperation = null;
         running?.Cancel();
         if (_simpleTrendingResult is not null) _simpleTrendingResult.Text = string.Empty;
+        RetireSimpleEvaluation();
     }
 
     private async Task ReviewSimpleTrendingAsync(Button source)
     {
-        if (_simpleTrendingOperation is not null || XamlRoot is not { } root || _simpleTrendingResult is not { } result)
+        if (_simpleEvaluationOperation is not null || _simpleTrendingOperation is not null || XamlRoot is not { } root || _simpleTrendingResult is not { } result)
             return;
         bool OwnsStart() => !_isAdvancedMode && !CorporateMode.IsActive && _activeTab == ModelHubTab.Start
             && IsLoaded && Visibility == Visibility.Visible && source.IsLoaded && ReferenceEquals(root, XamlRoot)

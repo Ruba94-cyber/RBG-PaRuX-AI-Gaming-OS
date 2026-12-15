@@ -1,0 +1,157 @@
+using PaRuX.Contracts;
+using PaRuX.Services;
+using Xunit;
+
+namespace PaRuX.Server.Tests;
+
+public sealed class SimpleCandidateEvaluationTests
+{
+    private static readonly WorkflowQueueIdentity Peer = new(new Uri("http://localhost:1234"),
+        "fixture", 5, 6, 7, "fixture", "fixture");
+    private static readonly string CandidateKey = new('a', 64);
+    private static readonly string Sha = new('b', 64);
+    private static readonly string Revision = new('c', 40);
+    private static readonly string Job = new('d', 32);
+    private static readonly DateTime Now = new(2026, 6, 20, 10, 0, 0, DateTimeKind.Utc);
+
+    private static GeneralChatCandidateReview Candidate(string? sha = null) => new(
+        new(CandidateKey, new("model.gguf", "private fixture", 128, Now), "fixture/model", Revision,
+            "model.gguf", "https://fixture.invalid", sha ?? Sha), Now, "apache-2.0", "declared",
+        "apache-2.0", Now, false, false, null);
+
+    private static Task<SimpleCandidateEvaluation.Capability?> Supported(WorkflowQueueIdentity peer, CancellationToken ct) =>
+        Task.FromResult<SimpleCandidateEvaluation.Capability?>(new(StartCandidateEvaluationJobRequest.EvaluationOnlyProtocol));
+
+    [Fact]
+    public async Task ConfirmedRunSendsExactGeneralChatPurposeAndPinOnce()
+    {
+        var operation = new SimpleCandidateEvaluation(Candidate(), Peer);
+        int calls = 0;
+        Task<SimpleCandidateEvaluation.StartReply> Send(WorkflowQueueIdentity peer, string candidate,
+            StartCandidateEvaluationJobRequest request, CancellationToken _)
+        {
+            calls++;
+            Assert.Equal(Peer, peer);
+            Assert.Equal(CandidateKey, candidate);
+            Assert.Equal("model.gguf", request.ManagedFileName);
+            Assert.Equal(CandidateEvaluationScope.GeneralChatQualityProfileId, request.QualityProfileId);
+            Assert.True(request.EvaluationOnly);
+            Assert.True(request.TryResolveReviewedPublisherPin(out var pin));
+            Assert.True(pin!.Matches(Revision, Sha, 128));
+            return Task.FromResult(new SimpleCandidateEvaluation.StartReply(Job));
+        }
+        var reply = await operation.StartAsync(true, () => true, () => Peer, Supported, Send, default);
+        Assert.Equal(new SimpleCandidateEvaluation.Receipt(Job, CandidateKey, Peer), reply!.Accepted);
+        Assert.Null(await operation.StartAsync(true, () => true, () => Peer, Supported, Send, default));
+        Assert.Equal(1, calls);
+    }
+
+    [Fact]
+    public void ExplicitEvaluationOnlyFlagIsOnWireAndNotAcceptedForOtherPurposes()
+    {
+        var options = new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web);
+        var normal = new StartCandidateEvaluationJobRequest { ManagedFileName = "model.gguf" };
+        Assert.DoesNotContain("evaluationOnly", System.Text.Json.JsonSerializer.Serialize(normal, options));
+        normal.EvaluationOnly = true;
+        Assert.Contains("\"evaluationOnly\":true", System.Text.Json.JsonSerializer.Serialize(normal, options));
+        Assert.False(normal.TryResolveReviewedPublisherPin(out _));
+        var accepted = System.Text.Json.JsonSerializer.Deserialize<SimpleCandidateEvaluation.StartReply>(
+            "{\"jobId\":\"" + Job + "\"}", options);
+        var conflict = System.Text.Json.JsonSerializer.Deserialize<SimpleCandidateEvaluation.StartReply>(
+            "{\"error\":\"evaluation_busy\"}", options);
+        Assert.Equal(Job, accepted!.JobId);
+        Assert.Equal("evaluation_busy", conflict!.Error);
+    }
+
+    [Theory]
+    [InlineData("cancel")]
+    [InlineData("stale")]
+    [InlineData("peer")]
+    [InlineData("pin")]
+    [InlineData("token")]
+    public async Task NoDispatchWithoutAllReviewGates(string mode)
+    {
+        var operation = new SimpleCandidateEvaluation(Candidate(mode == "pin" ? "unknown" : Sha), Peer);
+        Assert.Null(await operation.StartAsync(mode != "cancel", () => mode != "stale",
+            () => mode == "peer" ? Peer with { ProcessId = 11 } : Peer, Supported,
+            (_, _, _, _) => throw new InvalidOperationException("unexpected dispatch"),
+            new CancellationToken(mode == "token")));
+    }
+
+    [Theory]
+    [InlineData("candidate_evaluation_on_battery", true)]
+    [InlineData("candidate_evaluation_power_unknown", true)]
+    [InlineData("AI paused by Gaming — Return to AI.", true)]
+    [InlineData("evaluation_busy", true)]
+    [InlineData("candidate_evaluation_reviewed_pin_changed", true)]
+    [InlineData("unrecognized_error", false)]
+    [InlineData(null, false)]
+    public async Task CoreRefusalsNeverBecomeJobReceipts(string? error, bool known)
+    {
+        var operation = new SimpleCandidateEvaluation(Candidate(), Peer);
+        var reply = await operation.StartAsync(true, () => true, () => Peer, Supported,
+            (_, _, _, _) => Task.FromResult(new SimpleCandidateEvaluation.StartReply("bad-id", error)), default);
+        Assert.NotNull(reply);
+        Assert.Null(reply.Accepted);
+        Assert.Equal(known ? error : null, reply.KnownRefusal);
+    }
+
+    [Fact]
+    public async Task OldCoreAcceptanceCannotBindAReplacementProcess()
+    {
+        var operation = new SimpleCandidateEvaluation(Candidate(), Peer);
+        var current = Peer;
+        var reply = await operation.StartAsync(true, () => true, () => current, Supported, (_, _, _, _) =>
+        {
+            current = Peer with { ProcessId = 11 };
+            return Task.FromResult(new SimpleCandidateEvaluation.StartReply(Job));
+        }, default);
+        Assert.NotNull(reply);
+        Assert.Null(reply.Accepted);
+        Assert.Null(reply.KnownRefusal);
+    }
+
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("wrong-version")]
+    [InlineData("changed-peer")]
+    [InlineData("changed-review")]
+    public async Task CapabilityMustBePositiveAndFromThePeerStillOwnedAtDispatch(string mode)
+    {
+        var run = new SimpleCandidateEvaluation(Candidate(), Peer);
+        var current = Peer;
+        bool owns = true;
+        string reason = mode is "missing" or "wrong-version" ? "evaluation_only_not_supported" : "review_changed_before_dispatch";
+        var result = await run.StartAsync(true, () => owns, () => current, (reviewed, _) =>
+        {
+            Assert.Equal(Peer, reviewed);
+            if (mode == "changed-peer") current = Peer with { ProcessId = 104 };
+            if (mode == "changed-review") owns = false;
+            return Task.FromResult<SimpleCandidateEvaluation.Capability?>(mode switch
+            {
+                "missing" => null,
+                "wrong-version" => new("future"),
+                _ => new(StartCandidateEvaluationJobRequest.EvaluationOnlyProtocol)
+            });
+        }, (_, _, _, _) => throw new InvalidOperationException("unexpected POST"), default);
+        Assert.Equal(reason, result?.KnownRefusal);
+        Assert.Null(result?.Accepted);
+    }
+
+    [Theory]
+    [InlineData("exact", true)]
+    [InlineData("candidate", false)]
+    [InlineData("job", false)]
+    [InlineData("profile", false)]
+    public void StatusMustDescribeExactAcceptedPurposeAndJob(string mode, bool expected)
+    {
+        var receipt = new SimpleCandidateEvaluation.Receipt(Job, CandidateKey, Peer);
+        Assert.Equal(expected, receipt.Matches(new()
+        {
+            JobId = mode == "job" ? "different" : Job,
+            CandidateKey = mode == "candidate" ? "another" : CandidateKey,
+            QualityProfileId = mode == "profile" ? CandidateEvaluationScope.ChatInstructionFollowingQualityProfileId
+                : CandidateEvaluationScope.GeneralChatQualityProfileId
+        }));
+    }
+}

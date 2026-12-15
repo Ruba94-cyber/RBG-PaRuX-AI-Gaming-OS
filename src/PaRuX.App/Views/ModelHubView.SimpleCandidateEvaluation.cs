@@ -1,0 +1,216 @@
+using System;
+using System.Linq;
+using System.Net.Http;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using PaRuX.Contracts;
+using PaRuX.Services;
+
+namespace PaRuX.Views;
+
+public sealed partial class ModelHubView
+{
+    private CancellationTokenSource? _simpleEvaluationOperation;
+    private SimpleCandidateEvaluation.Receipt? _simpleEvaluationReceipt;
+    private Button? _simpleEvaluationCheck;
+    private bool _simpleEvaluationUnconfirmed;
+
+    private StackPanel BuildSimpleEvaluationButton()
+    {
+        var panel = new StackPanel { Spacing = 4 };
+        var start = new Button { Content = T("Evaluate one installed model…", "Valuta un modello installato…"), MinHeight = 40 };
+        AutomationProperties.SetAutomationId(start, "ModelHub_Start_EvaluateStandard");
+        start.Click += async (_, _) => await ReviewSimpleEvaluationAsync(start);
+        panel.Children.Add(start);
+        _simpleEvaluationCheck = new Button
+        {
+            Content = T("Check this evaluation", "Controlla questa valutazione"),
+            Visibility = Visibility.Collapsed, MinHeight = 40
+        };
+        AutomationProperties.SetAutomationId(_simpleEvaluationCheck, "ModelHub_Start_CheckEvaluation");
+        _simpleEvaluationCheck.Click += async (_, _) => await CheckSimpleEvaluationAsync();
+        panel.Children.Add(_simpleEvaluationCheck);
+        return panel;
+    }
+
+    private void RetireSimpleEvaluation()
+    {
+        var operation = _simpleEvaluationOperation;
+        _simpleEvaluationOperation = null;
+        operation?.Cancel();
+    }
+
+    private bool OwnsSimpleEvaluation(Button source, XamlRoot root) =>
+        !_isAdvancedMode && !CorporateMode.IsActive && _activeTab == ModelHubTab.Start
+        && IsLoaded && Visibility == Visibility.Visible && source.IsLoaded
+        && ReferenceEquals(XamlRoot, root) && ReferenceEquals(source.XamlRoot, root);
+
+    private async Task ReviewSimpleEvaluationAsync(Button source)
+    {
+        if (_simpleEvaluationOperation is not null || _simpleTrendingOperation is not null
+            || XamlRoot is not { } root || _simpleTrendingResult is not { } result || !OwnsSimpleEvaluation(source, root))
+            return;
+        if (_simpleEvaluationUnconfirmed)
+        {
+            result.Text = T("The previous start is unconfirmed. Check evaluation history in Advanced before starting another run.",
+                "L’avvio precedente non è confermato. Controlla la cronologia in Avanzata prima di avviare un’altra prova.");
+            return;
+        }
+
+        if (_refreshBusy || _catalogStale || TryGetShortlistInventoryPeer() is not { } peer
+            || PaRuXServerController.TryReadReviewedCoreIdentity() != peer)
+        {
+            result.Text = T("Evaluation unavailable. Refresh Model Hub with the same local Core running.",
+                "Valutazione non disponibile. Aggiorna il Centro modelli con lo stesso Core locale in esecuzione.");
+            return;
+        }
+
+        int generation = _refreshGeneration;
+        var cohort = SimpleTrendingReview.Capture(_discoveryCatalog, DateTime.UtcNow, peer, GetCandidateManualChatReview);
+        if (cohort is null)
+        {
+            result.Text = T("No current installed Standard candidate from Trending.", "Nessun candidato Standard installato dalle Tendenze correnti.");
+            return;
+        }
+
+        using var operation = new CancellationTokenSource();
+        _simpleEvaluationOperation = operation;
+        bool Owns() => OwnsSimpleEvaluation(source, root) && ReferenceEquals(operation, _simpleEvaluationOperation);
+        bool Current() => Owns() && !_refreshBusy && !_catalogStale && generation == _refreshGeneration
+            && !_candidateEvaluationStartInFlight && _candidateUtilityCompareInFlight.Count == 0
+            && TryGetShortlistInventoryPeer() == peer && PaRuXServerController.TryReadReviewedCoreIdentity() == peer
+            && cohort.Matches(_discoveryCatalog, DateTime.UtcNow, GetCandidateManualChatReview);
+        try
+        {
+            var chooser = new ComboBox { ItemsSource = cohort.Labels.ToArray(), MaxDropDownHeight = 220 };
+            AutomationProperties.SetName(chooser, T("Choose a model to evaluate", "Scegli un modello da valutare"));
+            var details = new TextBlock { TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
+            var content = new StackPanel { Spacing = 8 };
+            content.Children.Add(new TextBlock
+            {
+                Text = T("Run one bounded General Chat assessment (30 text tasks). This starts one local runtime and uses power and memory. Connect AC power and leave Gaming Mode. It does not download, install, recommend, promote or change routing.",
+                    "Esegui una sola valutazione Chat generale (30 prove testuali). Avvia un runtime locale e usa energia e memoria. Collega l’alimentazione ed esci dalla modalità Gaming. Non scarica, installa, consiglia, promuove o cambia l’instradamento."),
+                TextWrapping = TextWrapping.Wrap
+            });
+            content.Children.Add(chooser);
+            content.Children.Add(details);
+            var dialog = new ContentDialog
+            {
+                XamlRoot = root, Title = T("Review one General Chat evaluation", "Esamina una valutazione Chat generale"),
+                Content = content, PrimaryButtonText = T("Run once", "Esegui una volta"),
+                CloseButtonText = T("Cancel", "Annulla"), DefaultButton = ContentDialogButton.Close,
+                IsPrimaryButtonEnabled = false
+            };
+            AutomationProperties.SetAutomationId(dialog, "ModelHub_Start_EvaluateStandardReview");
+            GeneralChatCandidateReview? shown = null;
+            chooser.SelectionChanged += (_, _) =>
+            {
+                shown = cohort.ReviewedAt(chooser.SelectedIndex);
+                dialog.IsPrimaryButtonEnabled = shown is not null;
+                details.Text = shown is null ? string.Empty
+                    : T("Publisher revision: ", "Revisione del publisher: ") + shown.File.Revision
+                        + "\nSHA-256: " + shown.File.Sha256;
+            };
+            if (await dialog.ShowAsync() != ContentDialogResult.Primary || shown is null || !Owns()) return;
+            if (!Current())
+            {
+                result.Text = T("The review changed. No evaluation was requested.",
+                    "La verifica è cambiata. Nessuna valutazione richiesta.");
+                return;
+            }
+
+            var assessment = new SimpleCandidateEvaluation(shown, peer);
+            _simpleEvaluationUnconfirmed = true;
+            result.Text = T("Waiting for Core to confirm the start…", "In attesa che Core confermi l’avvio…");
+            var outcome = await assessment.StartAsync(true, Current, PaRuXServerController.TryReadReviewedCoreIdentity,
+                CheckEvaluationOnlyCapabilityAsync,
+                (core, key, request, ct) => MediaCheckpointsClient.SendReviewedAsync<SimpleCandidateEvaluation.StartReply>(core,
+                    "/api/v1/models/discovery/" + Uri.EscapeDataString(key) + "/evaluation-jobs",
+                    request, ct, readConflict: true, maximumResponseBytes: 4096, timeout: TimeSpan.FromSeconds(15)),
+                operation.Token);
+            if (outcome?.Accepted is { } accepted)
+            {
+                _simpleEvaluationUnconfirmed = false;
+                _simpleEvaluationReceipt = accepted;
+                if (_simpleEvaluationCheck is not null) _simpleEvaluationCheck.Visibility = Visibility.Visible;
+                if (Owns()) result.Text = T("Core accepted the evaluation. Check its status here; use Advanced to cancel it.",
+                    "Core ha accettato la valutazione. Controlla qui lo stato; per annullarla usa Avanzata.");
+            }
+            else if (outcome?.KnownRefusal is { } refusal)
+            {
+                _simpleEvaluationUnconfirmed = false;
+                if (Owns()) result.Text = refusal switch
+                {
+                    "AI paused by Gaming — Return to AI." => T("No run started: Gaming Mode is active.", "Nessuna prova avviata: modalità Gaming attiva."),
+                    "evaluation_only_not_supported" => T("No run requested: this Core did not confirm evaluation-only support.",
+                        "Nessuna prova richiesta: questo Core non ha confermato il supporto per la sola valutazione."),
+                    "review_changed_before_dispatch" => T("The review changed. No evaluation was requested.",
+                        "La verifica è cambiata. Nessuna valutazione richiesta."),
+                    "evaluation_busy" => T("No run started: another evaluation is active.", "Nessuna prova avviata: un’altra è in corso."),
+                    _ => CandidateEvaluationStartRejectionMessage(refusal)
+                };
+            }
+            else if (Owns()) result.Text = UnconfirmedSimpleEvaluation();
+        }
+        catch (Exception)
+        {
+            if (Owns()) result.Text = _simpleEvaluationUnconfirmed ? UnconfirmedSimpleEvaluation()
+                : T("Could not open the evaluation review.", "Impossibile aprire la verifica della valutazione.");
+        }
+        finally
+        {
+            if (ReferenceEquals(operation, _simpleEvaluationOperation)) _simpleEvaluationOperation = null;
+        }
+    }
+
+    private static async Task<SimpleCandidateEvaluation.Capability?> CheckEvaluationOnlyCapabilityAsync(
+        WorkflowQueueIdentity peer, CancellationToken ct)
+    {
+        try
+        {
+            return await MediaCheckpointsClient.SendReviewedAsync<SimpleCandidateEvaluation.Capability>(peer,
+                "/api/v1/models/evaluation-jobs/evaluation-only-capability", null, ct, method: HttpMethod.Get,
+                maximumResponseBytes: 1024, timeout: TimeSpan.FromSeconds(5));
+        }
+        catch (Exception) { return null; } // No activation request can follow an unverified capability.
+    }
+
+    private static string UnconfirmedSimpleEvaluation() =>
+        T("Core did not confirm the start. A run may be active; nothing will be retried automatically.",
+            "Core non ha confermato l’avvio. Una prova potrebbe essere in corso; nessun nuovo tentativo automatico.");
+
+    private async Task CheckSimpleEvaluationAsync()
+    {
+        if (_simpleEvaluationOperation is not null || _simpleTrendingOperation is not null
+            || _simpleEvaluationCheck is not { } source || _simpleEvaluationReceipt is not { } receipt
+            || XamlRoot is not { } root || _simpleTrendingResult is not { } result || !OwnsSimpleEvaluation(source, root))
+            return;
+        string unavailable = T("The accepted evaluation’s status could not be verified on its original Core.",
+            "Impossibile verificare lo stato della valutazione accettata sul Core di origine.");
+        using var operation = new CancellationTokenSource();
+        _simpleEvaluationOperation = operation;
+        bool CanShow() => ReferenceEquals(operation, _simpleEvaluationOperation) && OwnsSimpleEvaluation(source, root);
+        bool SameCore() => CanShow() && receipt == _simpleEvaluationReceipt
+            && PaRuXServerController.TryReadReviewedCoreIdentity() == receipt.Peer;
+        try
+        {
+            if (!SameCore()) { result.Text = unavailable; return; }
+            var status = await CandidateUtilityReadFence.ReadAsync(ct =>
+                MediaCheckpointsClient.SendReviewedAsync<CandidateEvaluationJobStatus>(receipt.Peer,
+                    "/api/v1/models/evaluation-jobs/" + receipt.JobId, null, ct, method: HttpMethod.Get,
+                    maximumResponseBytes: 16384, timeout: TimeSpan.FromSeconds(10)), operation.Token, SameCore);
+            if (CanShow()) result.Text = receipt.Matches(status) ? FormatCandidateJobStatus(status) : unavailable;
+        }
+        catch (Exception)
+        {
+            if (CanShow()) result.Text = unavailable;
+        }
+        finally
+        {
+            if (ReferenceEquals(operation, _simpleEvaluationOperation)) _simpleEvaluationOperation = null;
+        }
+    }
+}

@@ -5,6 +5,8 @@ namespace PaRuX.Contracts;
 
 public sealed class StartCandidateEvaluationJobRequest
 {
+    public const string EvaluationOnlyProtocol = "parux.candidate-evaluation-only.v1";
+
     public string ManagedFileName { get; set; } = string.Empty;
     /// <summary>Exact built-in quality profile; omission preserves the legacy smoke evaluation.</summary>
     public string? QualityProfileId { get; set; }
@@ -17,11 +19,15 @@ public sealed class StartCandidateEvaluationJobRequest
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? ReviewedPublisherRevision { get; set; }
 
+    /// <summary>Measure only; this job must not invoke the automatic recommendation hook.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool EvaluationOnly { get; set; }
+
     public bool TryResolveReviewedPublisherPin(out CandidateEvaluationReviewedPublisherPin? pin)
     {
         pin = null;
         if (QualityProfileId != CandidateEvaluationScope.GeneralChatQualityProfileId)
-            return ReviewedPublisherSha256 is null && ReviewedPublisherSizeBytes is null && ReviewedPublisherRevision is null;
+            return !EvaluationOnly && ReviewedPublisherSha256 is null && ReviewedPublisherSizeBytes is null && ReviewedPublisherRevision is null;
         if (ReviewedPublisherSha256 is not { } digest || ReviewedPublisherSizeBytes is not long size
             || ReviewedPublisherRevision is not { } revision)
             return false;

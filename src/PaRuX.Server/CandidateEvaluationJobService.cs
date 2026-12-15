@@ -47,6 +47,7 @@ internal sealed class CandidateEvaluationJobService : IHostedService, IDisposabl
         internal int? QualityPassCount;
         internal int? QualityExpectedCount;
         internal CandidateEvaluationReviewedPublisherPin? ReviewedPublisherPin;
+        internal bool EvaluationOnly { get; init; }
         internal string? PerformanceStatus;
         internal int? Repetitions;
         internal long? GeneratedTokenCount;
@@ -145,7 +146,7 @@ internal sealed class CandidateEvaluationJobService : IHostedService, IDisposabl
 
     internal CandidateEvaluationStartResult TryStart(string candidateKey, string managedFileName,
         CancellationToken requestCancellation, string? qualityProfileId = null,
-        CandidateEvaluationReviewedPublisherPin? reviewedPublisherPin = null)
+        CandidateEvaluationReviewedPublisherPin? reviewedPublisherPin = null, bool evaluationOnly = false)
     {
         requestCancellation.ThrowIfCancellationRequested();
         if (_isGamingActive?.Invoke() == true) return new("GamingActive", null);
@@ -154,7 +155,7 @@ internal sealed class CandidateEvaluationJobService : IHostedService, IDisposabl
                 out CandidateEvaluationProfileDefinition profile))
             return new("Invalid", null);
         bool needsReviewedPin = qualityProfileId == CandidateEvaluationScope.GeneralChatQualityProfileId;
-        if (needsReviewedPin ? reviewedPublisherPin?.IsValid() != true : reviewedPublisherPin is not null)
+        if (needsReviewedPin ? reviewedPublisherPin?.IsValid() != true : evaluationOnly || reviewedPublisherPin is not null)
             return new("Invalid", null);
         if (!ModelDiscoveryIdentity.IsSafeKey(candidateKey)
             || !ModelDownloadProvenanceManifestStore.IsSafeFileName(managedFileName))
@@ -190,7 +191,7 @@ internal sealed class CandidateEvaluationJobService : IHostedService, IDisposabl
                 Id = Guid.NewGuid().ToString("N"), CandidateKey = candidateKey,
                 ManagedFileName = managedFileName, Cancellation = cancellation, StartedUtc = _utcNow(),
                 Capability = profile.Capability,
-                ReviewedPublisherPin = reviewedPublisherPin,
+                ReviewedPublisherPin = reviewedPublisherPin, EvaluationOnly = evaluationOnly,
                 QualitySuiteId = profile.QualitySuiteId,
                 QualitySuiteVersion = profile.QualitySuiteVersion,
                 QualityProfileId = profile.QualityProfileId,
@@ -492,13 +493,13 @@ internal sealed class CandidateEvaluationJobService : IHostedService, IDisposabl
     }
 
     /// <summary>Only a fully completed evaluation of the scope that can be recommended (general chat) may reach the
-    /// policy-driven promotion hook; cancelled, failed and other-scope runs never do.</summary>
-    internal static bool ShouldNotifyCompleted(string status, string? capability) =>
-        status == "Completed" && capability == CandidateGeneralChatQualitySuite.Capability;
+    /// policy-driven promotion hook; evaluation-only, cancelled and other-scope runs never do.</summary>
+    internal static bool ShouldNotifyCompleted(string status, string? capability, bool evaluationOnly = false) =>
+        !evaluationOnly && status == "Completed" && capability == CandidateGeneralChatQualitySuite.Capability;
 
     private void NotifyCompleted(Job job, string status)
     {
-        if (_onCompleted is null || !ShouldNotifyCompleted(status, job.Capability) ||
+        if (_onCompleted is null || !ShouldNotifyCompleted(status, job.Capability, job.EvaluationOnly) ||
             _stopping.IsCancellationRequested || _isGamingActive?.Invoke() == true) return;
         string key = job.CandidateKey, file = job.ManagedFileName;
         // Off the job task: stopping the service must not wait for a policy-driven model switch, which has its own

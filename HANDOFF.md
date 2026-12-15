@@ -1,3 +1,5 @@
+- **Windows BIC-16:** Simple permits one explicitly chosen current installed Standard Trending General Chat evaluation through positively attested evaluation-only Core. No automatic retry or promotion callback for that job. 23 additional focused cases plus six route checks and four completion-gate checks passed, alongside the 232 prior linked cases and syntax checks. No actual Core, provider, inference or Windows run. Cohort-wide orchestration and Simple promotion remain open.
+
 - **Windows BIC-10:** Roslyn Saved Symbols covers exact unambiguous C# conversion-operator local declarations. Sixteen offline Roslyn/SQLite checks and one additional managed epoch test passed, including retained IDs/links and a subsequent no-op. No workspace source was executed. Native LSP and the 50,000-file Windows benchmark remain NOT RUN.
 
 - **Windows BIC-13:** Fresh and continued supported LTX/Wan image-to-video graphs require the exact reviewed clip intent and silent reference contract before submission. 94 offline graph and source checks passed. Codecs, native rendering, actual reference motion, production S2V and resident video remain NOT RUN.
