@@ -1,3 +1,8 @@
+## 2026-12-15 - Keep MCP usage bound to canonical round evidence
+
+- The accounting-only MCP identity fence rejects case aliases of consumed frame and selected-choice evidence, including aliases accompanied by a canonical field. A subsequent valid frame cannot recertify that round. Unrelated extensions and legacy omission remain compatible. Response and tool processing are untouched.
+- Linux: 11/11 directly compiled identity-fence xUnit checks versus 1/11 on the parent. Native providers, live MCP and Windows remain NOT RUN.
+
 ## 2026-12-15 - Review publisher file details on exact media catalogue cards
 
 - A collapsed media-card panel shows an exact safe publisher file, immutable revision, SHA-256 and listing byte size where known. It does not expose a URL, query parameters or arbitrary diagnostics, certify installed bytes, or contact the publisher. Existing download consent cannot survive retirement of the exact card, visit, search or lane.

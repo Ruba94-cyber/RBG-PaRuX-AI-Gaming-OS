@@ -1026,7 +1026,8 @@ internal sealed class McpUsageIdentityFence
 {
     internal readonly record struct Observation(bool HasChoice, bool Associated, bool Invalid, string? Id, string? Model = null);
 
-    private static readonly string[] ModelEvidenceFields = ["model"];
+    private static readonly string[] FrameEvidenceFields = ["id", "model", "choices", "usage", "timings"];
+    private static readonly string[] ChoiceEvidenceFields = ["index", "delta", "finish_reason"];
     private string? _id;
     private string? _observedModel;
     private bool _sawIdless;
@@ -1039,6 +1040,11 @@ internal sealed class McpUsageIdentityFence
     {
         try
         {
+            // Alias-only evidence is not omission. A contradictory second
+            // identity, selection, or accounting snapshot cannot qualify a round.
+            if (frame.Any(property => ExternalChatTokenUsage.IsCaseAlias(property.Key, FrameEvidenceFields)))
+                return new(false, false, true, null);
+
             bool choiceFrame = false;
             bool choiceEvidence = false;
             if (frame.TryGetPropertyValue("choices", out JsonNode? choices))
@@ -1047,6 +1053,7 @@ internal sealed class McpUsageIdentityFence
                 if (rows.Count == 1)
                 {
                     if (rows[0] is not JsonObject choice
+                        || choice.Any(property => ExternalChatTokenUsage.IsCaseAlias(property.Key, ChoiceEvidenceFields))
                         || choice.TryGetPropertyValue("index", out JsonNode? index)
                         && (index is not JsonValue number || !number.TryGetValue(out int exact) || exact != 0))
                         return new(false, false, true, null);
@@ -1066,8 +1073,6 @@ internal sealed class McpUsageIdentityFence
 
             // Some providers omit the optional model label or resolve the request's
             // alias to a canonical label. Only observed response labels must agree.
-            if (frame.Any(property => ExternalChatTokenUsage.IsCaseAlias(property.Key, ModelEvidenceFields)))
-                return new(false, false, true, null);
             string? model = null;
             if (frame.TryGetPropertyValue("model", out JsonNode? modelProperty)
                 && (modelProperty is not JsonValue literalModel || !literalModel.TryGetValue(out model)
