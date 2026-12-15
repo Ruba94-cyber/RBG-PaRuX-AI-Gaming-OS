@@ -50,6 +50,7 @@ public sealed class CorporateSmallModelFallbackTests : IDisposable
         return path;
     }
 
+    private static readonly string FixturePin = new('A', 64);
     private static readonly Func<string, bool> Usable = _ => true;
     private static readonly Func<string, string?, CancellationToken, Task<bool>> NoHash = (_, _, _) => Task.FromResult(true);
 
@@ -58,11 +59,11 @@ public sealed class CorporateSmallModelFallbackTests : IDisposable
     [Fact]
     public void Manifest_lists_the_alternate_model_with_its_pinned_hash()
     {
-        string manifest = Manifest("{\"alternateModelIncluded\":true,\"alternateModel\":\"Qwen3-0.6B-Q8_0.gguf\",\"alternateModelSha256\":\"AB12\"}");
+        string manifest = Manifest("{\"alternateModelIncluded\":true,\"alternateModel\":\"Qwen3-0.6B-Q8_0.gguf\",\"alternateModelSha256\":\"" + FixturePin + "\"}");
         var models = CorporateSmallModelFallback.ReadManifestModels(manifest);
         var one = Assert.Single(models);
         Assert.Equal("Qwen3-0.6B-Q8_0.gguf", one.FileName);
-        Assert.Equal("AB12", one.Sha256);
+        Assert.Equal(FixturePin, one.Sha256);
     }
 
     [Fact]
@@ -81,10 +82,85 @@ public sealed class CorporateSmallModelFallbackTests : IDisposable
     [Fact]
     public void Manifest_array_can_list_a_second_small_model()
     {
-        string manifest = Manifest("{\"alternateModelIncluded\":true,\"alternateModel\":\"Qwen3-0.6B-Q8_0.gguf\","
-            + "\"alternateModels\":[{\"name\":\"Qwen3-1.7B-Q4_K_M.gguf\"},{\"name\":\"Qwen3-0.6B-Q8_0.gguf\"}]}");
+        string manifest = Manifest(System.Text.Json.JsonSerializer.Serialize(new
+        {
+            alternateModelIncluded = true,
+            alternateModel = "Qwen3-0.6B-Q8_0.gguf",
+            alternateModelSha256 = FixturePin,
+            alternateModels = new[]
+            {
+                new { name = "Qwen3-1.7B-Q4_K_M.gguf", sha256 = FixturePin },
+                new { name = "Qwen3-0.6B-Q8_0.gguf", sha256 = FixturePin.ToLowerInvariant() }
+            }
+        }));
         Assert.Equal(new[] { "Qwen3-0.6B-Q8_0.gguf", "Qwen3-1.7B-Q4_K_M.gguf" },
             CorporateSmallModelFallback.ReadManifestModels(manifest).Select(m => m.FileName));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("AB12")]
+    [InlineData("GGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGG")]
+    public async Task Unpinned_or_malformed_alternates_are_refused_before_any_file_probe(string? pin)
+    {
+        string starter = Gguf("Starter.gguf", 400);
+        string alt = Gguf("Alternate.gguf", 80);
+        string manifest = Manifest(System.Text.Json.JsonSerializer.Serialize(new
+        {
+            alternateModelIncluded = true, alternateModel = "Alternate.gguf", alternateModelSha256 = pin
+        }));
+        Assert.Empty(CorporateSmallModelFallback.ReadManifestModels(manifest));
+        Assert.False(await CorporateSmallModelFallback.VerifyAgainstManifestAsync(
+            alt, pin, CancellationToken.None, _ => throw new InvalidOperationException("Must not open")));
+        int probes = 0;
+        var synthetic = new[] { new CorporateSmallModelFallback.AdmittedModel("Alternate.gguf", pin) };
+        Assert.Empty(await CorporateSmallModelFallback.AdmittedAlternatesAsync(starter, _models, synthetic,
+            _ => { probes++; return true; }, NoHash, CancellationToken.None));
+        Assert.Equal(0, probes);
+    }
+
+    [Fact]
+    public void Conflicting_records_disqualify_only_the_ambiguous_leaf()
+    {
+        string manifest = Manifest(System.Text.Json.JsonSerializer.Serialize(new
+        {
+            alternateModelIncluded = true,
+            alternateModel = "Small.gguf",
+            alternateModelSha256 = FixturePin,
+            alternateModels = new[]
+            {
+                new { name = "SMALL.gguf", sha256 = new string('B', 64) },
+                new { name = "Other.gguf", sha256 = FixturePin },
+                new { name = "Small.gguf", sha256 = FixturePin }
+            }
+        }));
+        Assert.Equal("Other.gguf", Assert.Single(CorporateSmallModelFallback.ReadManifestModels(manifest)).FileName);
+    }
+
+    [Theory]
+    [InlineData("alternateModelSha256")]
+    [InlineData("AlternateModelSha256")]
+    public void Top_level_duplicate_or_alias_cannot_select_a_pin(string alias)
+    {
+        string manifest = Manifest("{\"alternateModelIncluded\":true,\"alternateModel\":\"Small.gguf\","
+            + "\"alternateModelSha256\":\"" + FixturePin + "\",\"" + alias + "\":\"" + FixturePin + "\"}");
+        Assert.Empty(CorporateSmallModelFallback.ReadManifestModels(manifest));
+    }
+
+    [Fact]
+    public void Roster_over_the_bound_does_not_ignore_a_conflicting_last_entry()
+    {
+        var roster = Enumerable.Range(0, 9).Select(i => new
+        {
+            name = i == 8 ? "Small.gguf" : $"Other-{i}.gguf", sha256 = new string('B', 64)
+        });
+        string manifest = Manifest(System.Text.Json.JsonSerializer.Serialize(new
+        {
+            alternateModelIncluded = true, alternateModel = "Small.gguf",
+            alternateModelSha256 = FixturePin, alternateModels = roster
+        }));
+        Assert.Empty(CorporateSmallModelFallback.ReadManifestModels(manifest));
     }
 
     [Fact]
@@ -106,11 +182,11 @@ public sealed class CorporateSmallModelFallbackTests : IDisposable
         Gguf("Qwen3-8B-Q4_K_M.gguf", 800);          // in the manifest but larger than the default
         var manifest = new[]
         {
-            new CorporateSmallModelFallback.AdmittedModel("Qwen3-0.6B-Q8_0.gguf", null),
-            new CorporateSmallModelFallback.AdmittedModel("Qwen3-1.7B-Q4_K_M.gguf", null),
-            new CorporateSmallModelFallback.AdmittedModel("Qwen3-8B-Q4_K_M.gguf", null),
-            new CorporateSmallModelFallback.AdmittedModel("Qwen3-4B-Q4_K_M.gguf", null),
-            new CorporateSmallModelFallback.AdmittedModel("Not-installed.gguf", null)
+            new CorporateSmallModelFallback.AdmittedModel("Qwen3-0.6B-Q8_0.gguf", FixturePin),
+            new CorporateSmallModelFallback.AdmittedModel("Qwen3-1.7B-Q4_K_M.gguf", FixturePin),
+            new CorporateSmallModelFallback.AdmittedModel("Qwen3-8B-Q4_K_M.gguf", FixturePin),
+            new CorporateSmallModelFallback.AdmittedModel("Qwen3-4B-Q4_K_M.gguf", FixturePin),
+            new CorporateSmallModelFallback.AdmittedModel("Not-installed.gguf", FixturePin)
         };
 
         IReadOnlyList<string> alternates = await CorporateSmallModelFallback.AdmittedAlternatesAsync(def, _models, manifest, Usable, NoHash, CancellationToken.None);
@@ -224,8 +300,8 @@ public sealed class CorporateSmallModelFallbackTests : IDisposable
         Gguf("Later.gguf", 100);
         var manifest = new[]
         {
-            new CorporateSmallModelFallback.AdmittedModel("First.gguf", null),
-            new CorporateSmallModelFallback.AdmittedModel("Later.gguf", null),
+            new CorporateSmallModelFallback.AdmittedModel("First.gguf", FixturePin),
+            new CorporateSmallModelFallback.AdmittedModel("Later.gguf", FixturePin),
         };
         using var stopped = new CancellationTokenSource();
         int headers = 0, hashes = 0;

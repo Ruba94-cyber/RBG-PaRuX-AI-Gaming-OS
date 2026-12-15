@@ -1,3 +1,8 @@
+## 2026-12-15 - Require an unambiguous digest for automatic Corporate model fallback
+
+- This commit requires a canonical complete SHA-256 pin before an automatic fallback candidate is opened. Contradictory leaf entries are ineligible; ambiguous governed fields and an over-bound roster fail closed. Explicit/user model selection, the memory planner and launcher are unchanged.
+- Linux: 43/43 direct production manifest, filesystem/hash and planner cases versus 35/43 on the parent. Native clean/managed Windows, real low-memory launch, exact post-hash file identity and publisher signature are not certified.
+
 ## 2026-12-15 - Bind private panel adoption to the exact saved Chat attempt
 
 - This commit adds a dormant ordinary saved-Chat facade for one exact staged private receipt. It rechecks the read-only saved journal and current chat, ordered panel, reference, visit and known job throughout the existing private adoption. It returns only a boolean; no pixels, expiry extension, journal completion, renderer or transcript/backup authority is enabled.

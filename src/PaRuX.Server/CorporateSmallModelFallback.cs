@@ -22,8 +22,8 @@ internal sealed record CorporateFallbackNotice(string DefaultModelPath, string U
 /// Automatic fallback of the Corporate default model (Qwen3-4B) to a smaller GGUF that ships in the same package.
 /// Rules, all enforced here or by the callers' wiring:
 ///  - only when no model was explicitly requested (a named model, a saved Chat assignment, a manual lock is never replaced);
-///  - only models listed in the package manifest (docs/MANIFEST.json) that are installed, intact (SHA-256 when the manifest
-///    pins one), strictly smaller than the default, and admitted by the SAME memory planner as any other launch;
+///  - only models listed in the package manifest (docs/MANIFEST.json) that are installed, intact (required SHA-256 pin),
+///    strictly smaller than the default, and admitted by the SAME memory planner as any other launch;
 ///  - at most <see cref="MaxAttempts"/> candidates, largest first, no loop, cancellation honoured;
 ///  - the saved settings are never touched; the choice is remembered until free RAM grows significantly, so a running
 ///    fallback is not stopped and reloaded on every request.
@@ -68,7 +68,7 @@ internal static class CorporateSmallModelFallback
         return null;
     }
 
-    /// <summary>The small models the package declares: <c>alternateModel</c>(+Sha256) and an optional <c>alternateModels</c> array.</summary>
+    /// <summary>Unambiguously SHA-256-pinned alternates in the bounded package roster.</summary>
     internal static IReadOnlyList<AdmittedModel> ReadManifestModels(string? manifestPath, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
@@ -83,7 +83,9 @@ internal static class CorporateSmallModelFallback
             ct.ThrowIfCancellationRequested();
             using JsonDocument doc = JsonDocument.Parse(text.TrimStart('﻿'));
             JsonElement root = doc.RootElement;
-            if (root.ValueKind != JsonValueKind.Object) return result;
+            if (!HasCanonicalFields(root, "alternateModelIncluded", "alternateModel",
+                "alternateModelSha256", "alternateModels")) return result;
+            var conflicts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             static string? Str(JsonElement e, string name) =>
                 e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out JsonElement v) && v.ValueKind == JsonValueKind.String
@@ -94,22 +96,63 @@ internal static class CorporateSmallModelFallback
                     || !name.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase)
                     || name.Contains("mmproj", StringComparison.OrdinalIgnoreCase)
                     || name.Contains("projector", StringComparison.OrdinalIgnoreCase)) return;
-                if (result.Any(m => string.Equals(m.FileName, name, StringComparison.OrdinalIgnoreCase))) return;
-                result.Add(new AdmittedModel(name, string.IsNullOrWhiteSpace(sha) ? null : sha.Trim()));
+                string? pin = sha?.Trim();
+                int existing = result.FindIndex(m => string.Equals(m.FileName, name, StringComparison.OrdinalIgnoreCase));
+                if (existing >= 0)
+                {
+                    if (!string.Equals(result[existing].Sha256, pin, StringComparison.OrdinalIgnoreCase))
+                    {
+                        conflicts.Add(name);
+                        result.RemoveAt(existing);
+                    }
+                    return;
+                }
+                if (!IsSha256(pin))
+                {
+                    conflicts.Add(name);
+                    return;
+                }
+                if (!conflicts.Contains(name)) result.Add(new AdmittedModel(name, pin));
             }
 
             bool single = root.TryGetProperty("alternateModelIncluded", out JsonElement inc) && inc.ValueKind == JsonValueKind.True;
             if (single) Add(Str(root, "alternateModel"), Str(root, "alternateModelSha256"));
-            if (root.TryGetProperty("alternateModels", out JsonElement many) && many.ValueKind == JsonValueKind.Array)
-                foreach (JsonElement item in many.EnumerateArray().Take(8))
+            if (root.TryGetProperty("alternateModels", out JsonElement many))
+            {
+                if (many.ValueKind != JsonValueKind.Array || many.GetArrayLength() > 8)
+                    return [];
+                foreach (JsonElement item in many.EnumerateArray())
                 {
                     ct.ThrowIfCancellationRequested();
+                    if (!HasCanonicalFields(item, "name", "sha256"))
+                    {
+                        // This entry cannot name an accepted model unambiguously.
+                        // Refuse the bounded roster rather than hiding a conflicting pin.
+                        result.Clear();
+                        return result;
+                    }
                     Add(Str(item, "name"), Str(item, "sha256"));
                 }
+            }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or ArgumentException) { }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or ArgumentException
+            or InvalidOperationException) { result.Clear(); }
         ct.ThrowIfCancellationRequested();
         return result;
+    }
+
+    private static bool IsSha256(string? pin) => pin is { Length: 64 } && pin.All(Uri.IsHexDigit);
+
+    private static bool HasCanonicalFields(JsonElement obj, params string[] governed)
+    {
+        if (obj.ValueKind != JsonValueKind.Object) return false;
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (JsonProperty property in obj.EnumerateObject())
+        {
+            string? known = governed.FirstOrDefault(name => string.Equals(name, property.Name, StringComparison.OrdinalIgnoreCase));
+            if (known != null && (!property.NameEquals(known) || !seen.Add(known))) return false;
+        }
+        return true;
     }
 
     // ---- candidates ---------------------------------------------------------------------------------------------------
@@ -139,6 +182,7 @@ internal static class CorporateSmallModelFallback
         foreach (AdmittedModel m in manifest)
         {
             ct.ThrowIfCancellationRequested();
+            if (!IsSha256(m.Sha256)) continue; // Do not open an unpinned candidate, even for its header.
             try
             {
                 string path = Path.GetFullPath(Path.Combine(modelsDirectory, m.FileName));
@@ -171,7 +215,7 @@ internal static class CorporateSmallModelFallback
     private static readonly Dictionary<string, (long Length, DateTime Stamp, string Sha)> HashCache = new(StringComparer.OrdinalIgnoreCase);
     internal const int HashChunkSize = 128 * 1024;
 
-    /// <summary>SHA-256 of an installed alternate against the manifest pin (cached per file length and write time). No pin = accepted by name.</summary>
+    /// <summary>SHA-256 of an installed alternate against the manifest pin (cached per file length and write time). A missing or malformed pin is refused.</summary>
     internal static Task<bool> VerifyAgainstManifestAsync(string path, string? expectedSha256, CancellationToken ct) =>
         VerifyAgainstManifestAsync(path, expectedSha256, ct, static path =>
             new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, bufferSize: 1,
@@ -182,7 +226,7 @@ internal static class CorporateSmallModelFallback
         string path, string? expectedSha256, CancellationToken ct, Func<string, Stream> openRead)
     {
         ct.ThrowIfCancellationRequested();
-        if (string.IsNullOrWhiteSpace(expectedSha256)) return true;
+        if (!IsSha256(expectedSha256)) return false;
         try
         {
             var info = new FileInfo(path);
