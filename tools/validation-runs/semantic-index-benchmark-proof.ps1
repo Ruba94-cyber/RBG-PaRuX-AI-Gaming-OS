@@ -38,6 +38,7 @@ function Read-PaRuXSemanticBenchmarkMetrics {
         'files' = '\A(?<files>[0-9]+) cohort=(?<cohort>[a-z0-9-]+) languages=(?<languages>[a-z,]+) generationMs=(?<generationMs>[0-9]+)\z'
         'initialIndexMs' = '\A(?<initialIndexMs>[0-9]+) indexed=(?<indexed>[0-9]+)\z'
         'verifiedChurnSymbols' = '\A(?<verifiedChurnSymbols>[0-9]+)\z'
+        'verifiedAddedFiles' = '\A(?<verifiedAddedFiles>[0-9]+) verifiedRemovedFiles=(?<verifiedRemovedFiles>[0-9]+)\z'
         'incrementalSyncMs' = '\A(?<incrementalSyncMs>[0-9]+) added=(?<added>[0-9]+) removed=(?<removed>[0-9]+) changed=(?<changed>[0-9]+)\z'
         'noopSyncMs' = '\A(?<noopSyncMs>[0-9]+) changed=(?<noopChanged>[0-9]+)\z'
         'precision@5' = '\A(?<hitsAt5>[0-9]+)/(?<plants>[0-9]+) precision@1=(?<hitsAt1>[0-9]+)/(?<plantsAt1>[0-9]+) searchTotalMs=(?<searchTotalMs>[0-9]+)\z'
@@ -75,6 +76,7 @@ function Read-PaRuXSemanticBenchmarkMetrics {
     }
     if ($metrics.cohort -cne $Spec.Name -or $metrics.languages -cne $Spec.Languages -or
         $metrics.verifiedChurnSymbols -ne $Spec.Languages.Split(',').Count -or
+        $metrics.verifiedAddedFiles -ne 50 -or $metrics.verifiedRemovedFiles -ne 50 -or
         $metrics.files -ne 50000 -or $metrics.indexed -ne 50000 -or $metrics.added -ne 50 -or
         $metrics.removed -ne 50 -or $metrics.changed -ne 500 -or $metrics.noopChanged -ne 0 -or
         $metrics.plants -ne 25 -or $metrics.plantsAt1 -ne $metrics.plants -or

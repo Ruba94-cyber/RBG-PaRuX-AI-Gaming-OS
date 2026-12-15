@@ -107,7 +107,7 @@ public sealed class SemanticIndexBenchmarkChurnTests
             string database = Path.Combine(temp.FullName, "index.db");
             string key = SavedRepoSymbolSearchPolicy.RepositoryKey(temp.FullName)!;
             string scope = SavedRepoSymbolSearchPolicy.ScopeTag(key);
-            var probe = new SemanticIndexBenchmarkChurn.SymbolProbe(7, "file.cs", "Mod000007", "Alt000007", 2);
+            var probe = new SemanticIndexBenchmarkChurn.SymbolProbe(7, "file.go", "Mod000007", "Alt000007", 3);
             using var db = new SqliteConnection(new SqliteConnectionStringBuilder
             {
                 DataSource = database, Pooling = false
@@ -135,17 +135,98 @@ public sealed class SemanticIndexBenchmarkChurnTests
                     probe.RelativePath, filterFile: true));
 
             Insert("older", probe.Before, probe.Line);
+            Insert("old-alias", probe.Before + ".Version", 5);
             Assert.True(Observe(false));
             Assert.False(Observe(true));
             Insert("newer", probe.After, probe.Line);
+            Insert("new-alias", probe.After + ".Version", 5);
             Assert.False(Observe(true)); // A renamed symbol must retire its predecessor, not only add a row.
             write.CommandText = "DELETE FROM context_entities WHERE id='older';";
             write.ExecuteNonQuery();
+            Assert.False(Observe(true)); // Retiring only the old type can leave a stale alias.
+            write.CommandText = "DELETE FROM context_entities WHERE id='old-alias';";
+            write.ExecuteNonQuery();
             Assert.True(Observe(true));
-            Insert("another", probe.After, 3);
+            Insert("another", probe.After, 4);
             Assert.False(Observe(true)); // Ambiguous or wrong locations are not benchmark evidence.
         }
         finally { temp.Delete(recursive: true); }
+    }
+
+    [Fact]
+    public void File_membership_requires_an_exact_saved_declaration_or_a_confirmed_absent_file()
+    {
+        DirectoryInfo temp = Directory.CreateTempSubdirectory("parux-semantic-membership-");
+        try
+        {
+            string database = Path.Combine(temp.FullName, "index.db");
+            string key = SavedRepoSymbolSearchPolicy.RepositoryKey(temp.FullName)!;
+            string scope = SavedRepoSymbolSearchPolicy.ScopeTag(key);
+            var probe = SemanticIndexBenchmarkChurn.MembershipProbe(7, "go/file.go");
+            using var db = new SqliteConnection(new SqliteConnectionStringBuilder
+            {
+                DataSource = database, Pooling = false
+            }.ConnectionString);
+            db.Open();
+            using var command = db.CreateCommand();
+            command.CommandText = "CREATE TABLE context_entities(id TEXT,name TEXT,source TEXT,entity_type TEXT,metadata_json TEXT);";
+            command.ExecuteNonQuery();
+
+            void Insert(string id, string name, string type, int line)
+            {
+                using var insert = db.CreateCommand();
+                insert.CommandText = "INSERT INTO context_entities VALUES($id,$name,$source,$type,$metadata);";
+                insert.Parameters.AddWithValue("$id", id);
+                insert.Parameters.AddWithValue("$name", name);
+                insert.Parameters.AddWithValue("$source", "repo-index:" + key + "::" + probe.RelativePath);
+                insert.Parameters.AddWithValue("$type", type);
+                insert.Parameters.AddWithValue("$metadata", System.Text.Json.JsonSerializer.Serialize(new
+                    { relativePath = probe.RelativePath, line }));
+                insert.ExecuteNonQuery();
+            }
+
+            bool Matches(bool indexed) => SemanticIndexBenchmarkChurn.MatchesFileMembership(probe, scope, indexed,
+                SavedRepoSymbolReader.Read(database, key, probe.Name, default, probe.RelativePath, filterFile: true));
+            Assert.True(Matches(false));
+            Assert.False(Matches(true));
+            Insert("file", "file.go", "file", 3);
+            Assert.False(Matches(false)); // A surviving file row is not proof of deletion.
+            Assert.False(Matches(true));  // A file row alone is not proof of declaration indexing.
+            Insert("alias", probe.Name + ".Version", "symbol", 5);
+            Assert.False(Matches(true));
+            Insert("type", probe.Name, "symbol", 3);
+            Assert.True(Matches(true));
+            Insert("duplicate", probe.Name, "symbol", 4);
+            Assert.False(Matches(true));
+            command.CommandText = "DELETE FROM context_entities;";
+            command.ExecuteNonQuery();
+            Assert.True(Matches(false));
+        }
+        finally { temp.Delete(recursive: true); }
+    }
+
+    [Fact]
+    public void The_opt_in_run_requires_persisted_membership_outside_all_three_measurement_windows()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string source = File.ReadAllText(Path.Combine(root.FullName, "tests", "PaRuX.Server.Tests",
+            "SemanticIndexV2MultiLanguage50kBenchmark.cs"));
+        int first = source.IndexOf("SemanticRepositorySyncResult initial", StringComparison.Ordinal);
+        int incremental = source.IndexOf("SemanticRepositorySyncResult incremental", StringComparison.Ordinal);
+        int noop = source.IndexOf("SemanticRepositorySyncResult noop", StringComparison.Ordinal);
+        int end = source.IndexOf("int hitsAtK", StringComparison.Ordinal);
+        foreach (var (begin, next, edited) in new[] { (first, incremental, false), (incremental, noop, true), (noop, end, true) })
+        {
+            string lane = source[begin..next];
+            int proof = lane.IndexOf($"AssertFileMembership(edited: {(edited ? "true" : "false")})", StringComparison.Ordinal);
+            int stopped = lane.IndexOf("clock.Stop();", StringComparison.Ordinal);
+            Assert.True(stopped >= 0 && proof > stopped);
+            int restarted = lane.IndexOf("clock.Restart();", StringComparison.Ordinal);
+            Assert.True(restarted < 0 || proof < restarted);
+        }
+        Assert.Contains("BENCH50K verifiedAddedFiles=", source);
     }
 
     [Fact]

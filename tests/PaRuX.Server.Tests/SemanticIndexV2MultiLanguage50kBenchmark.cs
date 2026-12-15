@@ -72,6 +72,22 @@ public sealed class SemanticIndexV2MultiLanguage50kBenchmark
                         name => SavedRepoSymbolReader.Read(symbolDatabase, repoKey, name, CancellationToken.None,
                             probe.RelativePath, filterFile: true)), "Exact saved symbol churn did not converge.");
             }
+            var removedFiles = Enumerable.Range(0, 50).Select(offset => FileCount - 1 - offset * 3)
+                .Select(index => SemanticIndexBenchmarkChurn.MembershipProbe(index, RelativePath(index, extensions))).ToArray();
+            var addedFiles = Enumerable.Range(0, 50)
+                .Select(offset => SemanticIndexBenchmarkChurn.MembershipProbe(FileCount + offset,
+                    "added/Added" + offset.ToString("D4") + extensions[offset % extensions.Length])).ToArray();
+            void AssertFileMembership(bool edited)
+            {
+                foreach (var probe in removedFiles.Concat(addedFiles))
+                {
+                    bool expectedIndexed = probe.Index >= FileCount ? edited : !edited;
+                    var receipt = SavedRepoSymbolReader.Read(symbolDatabase, repoKey, probe.Name,
+                        CancellationToken.None, probe.RelativePath, filterFile: true);
+                    Assert.True(SemanticIndexBenchmarkChurn.MatchesFileMembership(probe, scopeTag, expectedIndexed, receipt),
+                        $"Saved membership of the synthetic file {probe.RelativePath} did not converge.");
+                }
+            }
             Stopwatch generation = Stopwatch.StartNew();
             for (int index = 0; index < FileCount; index++)
             {
@@ -116,6 +132,7 @@ public sealed class SemanticIndexV2MultiLanguage50kBenchmark
             Assert.True(initial.FullRebuild);
             Assert.Equal(FileCount, initial.IndexedFiles);
             AssertSymbolRefresh(edited: false);
+            AssertFileMembership(edited: false);
 
             for (int edit = 1; edit <= edits; edit++)
             {
@@ -126,10 +143,10 @@ public sealed class SemanticIndexV2MultiLanguage50kBenchmark
                         PlantedSymbolFor(index), normalizedPythonPlant: usePython,
                         renameChurnType: changedProbeIndexes.Contains(index)));
             }
-            for (int index = 0; index < 50; index++)
-                File.Delete(Path.Combine(repoDir, RelativePath(FileCount - 1 - index * 3, extensions)));
-            for (int index = 0; index < 50; index++)
-                WriteFile(repoDir, "added/Added" + index.ToString("D4") + extensions[index % extensions.Length], FileCount + index, 1, null);
+            foreach (var probe in removedFiles)
+                File.Delete(Path.Combine(repoDir, probe.RelativePath));
+            foreach (var probe in addedFiles)
+                WriteFile(repoDir, probe.RelativePath, probe.Index, 1, null);
 
             clock.Restart();
             SemanticRepositorySyncResult incremental = service.Sync(new SemanticIndexSyncRequest
@@ -144,6 +161,7 @@ public sealed class SemanticIndexV2MultiLanguage50kBenchmark
             Assert.Equal(50, incremental.AddedFiles);
             Assert.Equal(50, incremental.RemovedFiles);
             AssertSymbolRefresh(edited: true);
+            AssertFileMembership(edited: true);
 
             clock.Restart();
             SemanticRepositorySyncResult noop = service.Sync(new SemanticIndexSyncRequest
@@ -157,6 +175,7 @@ public sealed class SemanticIndexV2MultiLanguage50kBenchmark
             Assert.Equal(0, noop.RemovedFiles);
             Assert.Equal(0, noop.ChangedFiles);
             AssertSymbolRefresh(edited: true);
+            AssertFileMembership(edited: true);
 
             int hitsAtK = 0, hitsAt1 = 0;
             Stopwatch search = Stopwatch.StartNew();
@@ -217,6 +236,7 @@ public sealed class SemanticIndexV2MultiLanguage50kBenchmark
             _output.WriteLine($"BENCH50K files={FileCount} cohort={cohort} languages={string.Join(",", extensions.Select(e => e[1..]))} generationMs={generation.ElapsedMilliseconds}");
             _output.WriteLine($"BENCH50K initialIndexMs={initialMs} indexed={initial.IndexedFiles}");
             _output.WriteLine($"BENCH50K verifiedChurnSymbols={symbolProbes.Count}");
+            _output.WriteLine($"BENCH50K verifiedAddedFiles={addedFiles.Length} verifiedRemovedFiles={removedFiles.Length}");
             _output.WriteLine($"BENCH50K incrementalSyncMs={incrementalMs} added={incremental.AddedFiles} removed={incremental.RemovedFiles} changed={incremental.ChangedFiles}");
             _output.WriteLine($"BENCH50K noopSyncMs={noopMs} changed={noop.ChangedFiles}");
             _output.WriteLine($"BENCH50K precision@{TopK}={hitsAtK}/{planted.Count} precision@1={hitsAt1}/{planted.Count} searchTotalMs={search.ElapsedMilliseconds}");

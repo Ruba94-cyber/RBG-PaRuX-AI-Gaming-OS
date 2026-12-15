@@ -13,6 +13,7 @@ function MetricsText($Spec) {
         "BENCH50K files=50000 cohort=$($Spec.Name) languages=$($Spec.Languages) generationMs=1300",
         'BENCH50K initialIndexMs=5810 indexed=50000',
         "BENCH50K verifiedChurnSymbols=$($Spec.Languages.Split(',').Count)",
+        'BENCH50K verifiedAddedFiles=50 verifiedRemovedFiles=50',
         'BENCH50K incrementalSyncMs=1240 added=50 removed=50 changed=500',
         'BENCH50K noopSyncMs=700 changed=0',
         'BENCH50K precision@5=25/25 precision@1=19/25 searchTotalMs=600',
@@ -54,6 +55,7 @@ try {
         $proof = Read-PaRuXSemanticBenchmarkProof -Path $trx -Spec $spec
         Check ($null -ne $proof -and $proof.Total -eq 1 -and $proof.Skipped -eq 0 -and
             $proof.Metrics.cohort -ceq $spec.Name -and $proof.Metrics.hitsAt1 -eq 19 -and
+            $proof.Metrics.verifiedAddedFiles -eq 50 -and $proof.Metrics.verifiedRemovedFiles -eq 50 -and
             $proof.Metrics.verifiedChurnSymbols -eq $spec.Languages.Split(',').Count -and
             $proof.Digest -ceq (Get-FileHash -LiteralPath $trx -Algorithm SHA256).Hash) "exact $cohort receipt"
     }
@@ -76,6 +78,10 @@ try {
         @{ Label = 'old receipt without exact churn symbols'; Xml = TestXml $spec.Method (($text -split '\r?\n' |
             Where-Object { $_ -cnotlike '*verifiedChurnSymbols*' }) -join "`n") },
         @{ Label = 'wrong churn count'; Xml = TestXml $spec.Method ($text.Replace('verifiedChurnSymbols=6', 'verifiedChurnSymbols=5')) },
+        @{ Label = 'old receipt without membership verification'; Xml = TestXml $spec.Method (($text -split '\r?\n' |
+            Where-Object { $_ -cnotlike '*verifiedAddedFiles*' }) -join "`n") },
+        @{ Label = 'incorrect added membership count'; Xml = TestXml $spec.Method ($text.Replace('verifiedAddedFiles=50', 'verifiedAddedFiles=49')) },
+        @{ Label = 'incorrect removed membership count'; Xml = TestXml $spec.Method ($text.Replace('verifiedRemovedFiles=50', 'verifiedRemovedFiles=49')) },
         @{ Label = 'wrong cohort'; Xml = TestXml $spec.Method ($text.Replace('js-ast-mixed-v1', 'legacy-mixed-v1')) },
         @{ Label = 'wrong corpus count'; Xml = TestXml $spec.Method ($text.Replace('indexed=50000', 'indexed=50001')) },
         @{ Label = 'wrong no-op counter'; Xml = TestXml $spec.Method ($text.Replace('noopSyncMs=700 changed=0', 'noopSyncMs=700 changed=1')) },

@@ -1,3 +1,8 @@
+## 2026-12-15 - Verify persisted file churn in the mixed-language 50k benchmark
+
+- This commit verifies persisted membership for the existing 50 additions and removals outside timings, still requiring old names and aliases to retire. A distinct Go method alias cannot invalidate the unique correctly located type. The exact proof requires both observed totals.
+- Linux: 9/9 linked SQLite and benchmark fixture cases, versus 6/9 on the prior code, plus 41/41 synthetic PowerShell proof checks. Actual Windows 50,000-file cohort, live syntax worker and native LSP remain NOT RUN.
+
 ## 2026-12-15 - Verify storyboard export framing before concatenation and delivery
 
 - This commit rejects incomplete normalized clips and incomplete final retained storyboard output before concatenation or producing a delivery receipt. Validation reads the exact retained file and attests framing only, not codec or character continuity.

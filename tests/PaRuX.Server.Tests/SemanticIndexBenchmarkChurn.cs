@@ -32,15 +32,8 @@ internal static class SemanticIndexBenchmarkChurn
             string file = relativePath(index).Replace('\\', '/');
             string extension = Path.GetExtension(file);
             if (!seen.Add(extension)) continue;
-            int line = extension switch
-            {
-                ".cs" or ".java" => 2,
-                ".go" => 3,
-                ".py" or ".ts" or ".js" => 1,
-                _ => throw new InvalidDataException("A benchmark churn language has no exact declaration probe.")
-            };
-            string number = index.ToString("D6", System.Globalization.CultureInfo.InvariantCulture);
-            probes.Add(new(index, file, "Mod" + number, "Alt" + number, line));
+            FileMembershipProbe declaration = MembershipProbe(index, file);
+            probes.Add(new(index, file, declaration.Name, "Alt" + declaration.Name[3..], declaration.Line));
         }
         if (probes.Count != languageCount)
             throw new InvalidDataException("The prepared churn does not cover every benchmark language.");
@@ -58,9 +51,44 @@ internal static class SemanticIndexBenchmarkChurn
         var found = exactFileSearch(present);
         var retired = exactFileSearch(absent);
         return Exact(found, present) && Exact(retired, absent)
-            && found.Symbols.Count == 1
-            && found.Symbols[0] == new SavedRepoSymbol(present, probe.RelativePath, probe.Line)
-            && retired.Symbols.Count == 0;
+            && HasOneExactDeclaration(found, present, probe.RelativePath, probe.Line)
+            && retired.Symbols.Count == 0; // Old qualified aliases must retire too.
+    }
+
+    internal sealed record FileMembershipProbe(int Index, string RelativePath, string Name, int Line);
+
+    internal static FileMembershipProbe MembershipProbe(int index, string file)
+    {
+        string normalized = file.Replace('\\', '/');
+        int line = Path.GetExtension(normalized) switch
+        {
+            ".cs" or ".java" => 2,
+            ".go" => 3,
+            ".py" or ".ts" or ".js" => 1,
+            _ => throw new InvalidDataException("A benchmark churn language has no exact declaration probe.")
+        };
+        return new(index, normalized,
+            "Mod" + index.ToString("D6", System.Globalization.CultureInfo.InvariantCulture), line);
+    }
+
+    internal static bool MatchesFileMembership(FileMembershipProbe probe, string scopeTag, bool indexed,
+        SavedRepoSymbolSearchResult result)
+    {
+        if (result.ScopeTag != scopeTag || result.Truncated || result.FileScope != probe.RelativePath
+            || result.FileQuery != probe.Name) return false;
+        return indexed
+            ? result.Status == "indexed" && HasOneExactDeclaration(result, probe.Name, probe.RelativePath, probe.Line)
+            : result.Status == "not_indexed" && result.Symbols.Count == 0;
+    }
+
+    private static bool HasOneExactDeclaration(SavedRepoSymbolSearchResult result, string name, string path, int line)
+    {
+        // A typed saved-symbol lookup also returns substring matches (e.g. the
+        // Go receiver alias Mod000007.Version). Those aren't duplicate type
+        // declarations and cannot replace the one exact name and position.
+        if (result.Symbols.Any(row => row.RelativePath != path)) return false;
+        var exact = result.Symbols.Where(row => string.Equals(row.Name, name, StringComparison.Ordinal)).ToArray();
+        return exact is [var declaration] && declaration == new SavedRepoSymbol(name, path, line);
     }
 
     internal static void RecordInitialEpoch(string path) => ApplyEpoch(path, InitialWriteUtc);
