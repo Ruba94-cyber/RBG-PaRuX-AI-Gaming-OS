@@ -64,7 +64,7 @@ internal sealed record DiscoverObservedDedicatedFit(DiscoverFit Fit, long Remain
 
 internal sealed class DiscoverDedicatedFitLifetime(DateTime checkedUtc, DateTime firstPresentationUtc)
 {
-    internal static readonly TimeSpan MaximumAge = TimeSpan.FromSeconds(30);
+    internal static readonly TimeSpan MaximumAge = ModelHardwareFitEstimator.DedicatedStatusMaximumAge;
     private bool _retired;
 
     internal bool IsCurrent(DateTime nowUtc, TimeSpan elapsedSinceFirstPresentation)
@@ -284,40 +284,15 @@ public static class ModelDiscoverPolicy
     internal static DiscoverObservedDedicatedFit? ObserveDedicatedTextFit(long modelBytes,
         RuntimeManagerHardwareStatus? hardware, DateTime nowUtc)
     {
-        if (modelBytes <= 0 || hardware is not { GpuInventoryAvailable: true, GpuInventorySource: "dxgi", GpuInventoryError: null }
-            || hardware.AcceleratorProfile is not
-            { AcceleratorEligible: true, SharedMemoryPrimary: false, Vendor: "amd" or "intel",
-                InventorySource: "dxgi", DedicatedVideoMemoryBytes: > 0, DedicatedHeadroom: { } sample } profile
-            || sample.RemainingBudgetBytes < 0 || sample.RemainingBudgetBytes > profile.DedicatedVideoMemoryBytes
-            || !CurrentDedicatedStatusCheck(sample.StatusCheckedUtc, nowUtc))
-            return null;
-
-        // Only one adapter was measured. Do not mix its available bytes with the
-        // physical capacities of other devices or present this as launch admission.
-        var budget = new RuntimeManagerHardwareStatus
-        {
-            RamAvailableBytes = hardware.RamAvailableBytes,
-            RamTotalBytes = hardware.RamTotalBytes,
-            AcceleratorProfile = new RuntimeAcceleratorProfile
-            {
-                GpuPresent = profile.GpuPresent,
-                AcceleratorEligible = true,
-                AdapterName = profile.AdapterName,
-                Vendor = profile.Vendor,
-                DedicatedVideoMemoryBytes = sample.RemainingBudgetBytes,
-                UsableSystemRamBytes = profile.UsableSystemRamBytes
-            }
-        };
-        return new(FitFromEstimate(ModelHardwareFitEstimator.Estimate(modelBytes, budget)),
-            sample.RemainingBudgetBytes, sample.StatusCheckedUtc);
+        ModelHardwareFitEstimate? fit = ModelHardwareFitEstimator.EstimateWithObservedDedicatedBudget(
+            modelBytes, hardware, nowUtc, out RuntimeDedicatedVramHeadroom? sample);
+        return fit is not null && sample is not null
+            ? new(FitFromEstimate(fit), sample.RemainingBudgetBytes, sample.StatusCheckedUtc)
+            : null;
     }
 
-    private static bool CurrentDedicatedStatusCheck(DateTime checkedUtc, DateTime nowUtc) =>
-        checkedUtc.Kind == DateTimeKind.Utc && nowUtc.Kind == DateTimeKind.Utc
-        && nowUtc >= checkedUtc && nowUtc - checkedUtc <= DiscoverDedicatedFitLifetime.MaximumAge;
-
     internal static DiscoverObservedDedicatedFit? CurrentObservedDedicatedFit(DiscoverEntry entry, DateTime nowUtc) =>
-        entry.ObservedDedicatedFit is { } sample && CurrentDedicatedStatusCheck(sample.StatusCheckedUtc, nowUtc)
+        entry.ObservedDedicatedFit is { } sample && ModelHardwareFitEstimator.IsCurrentDedicatedStatusCheck(sample.StatusCheckedUtc, nowUtc)
             ? sample : null;
 
     internal static string BrowseFitLabel(DiscoverEntry entry, bool italian, DateTime nowUtc)

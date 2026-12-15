@@ -152,7 +152,7 @@ public sealed class DiscoverAmdIntelHeadroomTests
         GpuInventoryAvailable = true, GpuInventorySource = "dxgi",
         RamTotalBytes = 32 * GiB, RamAvailableBytes = 0,
         AcceleratorProfile = new() { GpuPresent = true, AcceleratorEligible = true,
-            InventorySource = "dxgi", Vendor = "amd", DedicatedVideoMemoryBytes = 16 * GiB,
+            InventorySource = "dxgi", Backend = "text-vulkan", Vendor = "amd", DedicatedVideoMemoryBytes = 16 * GiB,
             DedicatedHeadroom = free }
     };
 

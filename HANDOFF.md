@@ -1,3 +1,8 @@
+## 2026-12-15 - Use verified selected GPU headroom in Simple model setup
+
+- This commit uses fresh device-bound AMD/Intel Vulkan dedicated free memory for guided model fit, including known zero. Invalid or unavailable observations preserve the provisional fallback; download and AUTO authority are unchanged.
+- Linux: 80/80 direct compiled onboarding estimator and Discover checks. Windows WinUI, real GPU telemetry and actual model launch remain NOT RUN.
+
 ## 2026-12-15 - Adjust midtones in the reviewed Chat image copy
 
 - This commit adds bounded local midtone correction in the existing contextual image editor. It preserves black, white and alpha, and uses the existing exact preview, reset and separate-copy review. It never edits the original.

@@ -127,7 +127,10 @@ namespace PaRuX.Services
         /// requires a current, coherent RAM observation before considering any exact file.
         /// Physical capacity does not certify a later model load.
         /// </summary>
-        internal static ModelFitVerdict EstimateForOnboarding(long modelFileBytes, RuntimeManagerHardwareStatus? hardware)
+        internal static ModelFitVerdict EstimateForOnboarding(long modelFileBytes, RuntimeManagerHardwareStatus? hardware) =>
+            EstimateForOnboarding(modelFileBytes, hardware, DateTime.UtcNow);
+
+        internal static ModelFitVerdict EstimateForOnboarding(long modelFileBytes, RuntimeManagerHardwareStatus? hardware, DateTime nowUtc)
         {
             if (hardware is not { AcceleratorProfile: not null } || hardware.GamingActive
                 || hardware.GamingShutdownPending || hardware.RamAvailableBytes is not long available
@@ -136,7 +139,8 @@ namespace PaRuX.Services
             if (available == 0)
                 return ModelFitVerdict.Big;
 
-            ModelHardwareFitEstimate fit = Estimate(modelFileBytes, hardware);
+            ModelHardwareFitEstimate fit = EstimateWithObservedDedicatedBudget(modelFileBytes, hardware, nowUtc, out _)
+                ?? Estimate(modelFileBytes, hardware);
             if (fit.RequiresExplicitMultiGpuSplit)
                 return ModelFitVerdict.Big;
 
@@ -146,6 +150,44 @@ namespace PaRuX.Services
                 ? ModelFitVerdict.Tight
                 : fit.Verdict;
         }
+
+        internal static readonly TimeSpan DedicatedStatusMaximumAge = TimeSpan.FromSeconds(30);
+
+        internal static ModelHardwareFitEstimate? EstimateWithObservedDedicatedBudget(long modelFileBytes,
+            RuntimeManagerHardwareStatus? hardware, DateTime nowUtc, out RuntimeDedicatedVramHeadroom? observation)
+        {
+            observation = null;
+            if (modelFileBytes <= 0 || hardware is not
+                { GpuInventoryAvailable: true, GpuInventorySource: "dxgi", GpuInventoryError: null,
+                    AcceleratorProfile: { AcceleratorEligible: true, SharedMemoryPrimary: false, Vendor: "amd" or "intel",
+                        InventorySource: "dxgi", Backend: "text-vulkan", DedicatedVideoMemoryBytes: > 0,
+                        DedicatedHeadroom: { } sample } profile }
+                || sample.RemainingBudgetBytes < 0 || sample.RemainingBudgetBytes > profile.DedicatedVideoMemoryBytes
+                || !IsCurrentDedicatedStatusCheck(sample.StatusCheckedUtc, nowUtc))
+                return null;
+
+            // This one positive observation says nothing about other cards' current headroom.
+            // Even an observed zero is a real budget, distinct from unavailable telemetry.
+            observation = sample;
+            return Estimate(modelFileBytes, new RuntimeManagerHardwareStatus
+            {
+                RamAvailableBytes = hardware.RamAvailableBytes,
+                RamTotalBytes = hardware.RamTotalBytes,
+                AcceleratorProfile = new RuntimeAcceleratorProfile
+                {
+                    GpuPresent = profile.GpuPresent,
+                    AcceleratorEligible = true,
+                    AdapterName = profile.AdapterName,
+                    Vendor = profile.Vendor,
+                    DedicatedVideoMemoryBytes = sample.RemainingBudgetBytes,
+                    UsableSystemRamBytes = profile.UsableSystemRamBytes
+                }
+            });
+        }
+
+        internal static bool IsCurrentDedicatedStatusCheck(DateTime checkedUtc, DateTime nowUtc) =>
+            checkedUtc.Kind == DateTimeKind.Utc && nowUtc.Kind == DateTimeKind.Utc
+            && nowUtc >= checkedUtc && nowUtc - checkedUtc <= DedicatedStatusMaximumAge;
 
         /// <summary>
         /// Same estimate, but with the KV cache computed from the model's own declared attention

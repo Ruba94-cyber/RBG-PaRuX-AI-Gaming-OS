@@ -1,3 +1,4 @@
+using System;
 using PaRuX.Contracts;
 using PaRuX.Services;
 using Xunit;
@@ -62,6 +63,64 @@ public sealed class ModelHardwareFitEstimatorTests
         }
 
         Assert.Equal(expected, ModelHardwareFitEstimator.EstimateForOnboarding(4 * GiB, hardware));
+    }
+
+    [Theory]
+    [InlineData("amd-zero", ModelFitVerdict.Big)]
+    [InlineData("intel-pressured", ModelFitVerdict.Big)]
+    [InlineData("ram-offload", ModelFitVerdict.Tight)]
+    [InlineData("enough", ModelFitVerdict.Fits)]
+    [InlineData("at-freshness-boundary", ModelFitVerdict.Big)]
+    [InlineData("expired", ModelFitVerdict.Fits)]
+    [InlineData("future", ModelFitVerdict.Fits)]
+    [InlineData("unspecified-zone", ModelFitVerdict.Fits)]
+    [InlineData("invalid-budget", ModelFitVerdict.Fits)]
+    [InlineData("negative-budget", ModelFitVerdict.Fits)]
+    [InlineData("unbound-source", ModelFitVerdict.Fits)]
+    [InlineData("other-backend", ModelFitVerdict.Fits)]
+    [InlineData("no-inventory", ModelFitVerdict.Fits)]
+    public void Onboarding_honours_only_fresh_selected_vulkan_dedicated_headroom(string scenario, ModelFitVerdict expected)
+    {
+        var now = new DateTime(2026, 12, 11, 10, 0, 0, DateTimeKind.Utc);
+        RuntimeManagerHardwareStatus hardware = Hardware(32, 16, 16);
+        hardware.GpuInventorySource = "dxgi";
+        hardware.RamAvailableBytes = (scenario == "ram-offload" ? 4 : 1) * GiB;
+        hardware.VramFreeMib = 16 * 1024; // A top-level reading is not the bound Vulkan budget.
+        var profile = new RuntimeAcceleratorProfile
+        {
+            GpuPresent = true, AcceleratorEligible = true, InventorySource = "dxgi", Backend = "text-vulkan",
+            Vendor = scenario == "intel-pressured" ? "intel" : "amd", DedicatedVideoMemoryBytes = 16 * GiB,
+            UsableSystemRamBytes = 24 * GiB
+        };
+        hardware.AcceleratorProfile = profile;
+        uint vendorId = profile.Vendor == "intel" ? 0x8086u : 0x1002u;
+        hardware.GpuAdapters.ForEach(adapter => adapter.VendorId = vendorId);
+        profile.AdapterName = hardware.GpuAdapters[0].Name;
+        long remaining = scenario switch
+        {
+            "intel-pressured" => GiB,
+            "ram-offload" => 2 * GiB,
+            "enough" => 8 * GiB,
+            "invalid-budget" => 17 * GiB,
+            "negative-budget" => -1,
+            _ => 0
+        };
+        var observed = scenario switch
+        {
+            "at-freshness-boundary" => now.AddSeconds(-30),
+            "expired" => now.AddSeconds(-31),
+            "future" => now.AddTicks(1),
+            "unspecified-zone" => DateTime.SpecifyKind(now, DateTimeKind.Unspecified),
+            _ => now
+        };
+        if (scenario == "unbound-source") profile.InventorySource = "unavailable";
+        if (scenario == "other-backend") profile.Backend = "text-cuda";
+        if (scenario == "no-inventory") hardware.GpuInventoryAvailable = false;
+        profile.DedicatedHeadroom = new(remaining, observed);
+
+        Assert.Equal(expected, ModelHardwareFitEstimator.EstimateForOnboarding(4 * GiB, hardware, now));
+        Assert.Equal(ModelFitVerdict.Fits, ModelHardwareFitEstimator.Estimate(4 * GiB, hardware).Verdict);
+        Assert.Equal(16 * GiB, hardware.AcceleratorProfile.DedicatedVideoMemoryBytes);
     }
 
     [Theory]
