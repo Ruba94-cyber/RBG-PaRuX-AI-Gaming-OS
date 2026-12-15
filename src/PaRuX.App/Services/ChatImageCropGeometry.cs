@@ -46,6 +46,14 @@ internal static class ChatImageCropGeometry
         return MovePixels(width, height, area, dx, dy);
     }
 
+    internal static ChatImageCropBounds? NudgePixels(int width, int height, ChatImageCropBounds area,
+        int dx, int dy, bool coarse)
+    {
+        if (dx is < -1 or > 1 || dy is < -1 or > 1 || (dx == 0) == (dy == 0)) return null;
+        int step = coarse ? 10 : 1;
+        return MovePixels(width, height, area, dx * step, dy * step);
+    }
+
     internal static ChatImageCropBounds? MovePixels(int width, int height, ChatImageCropBounds area, int dx, int dy)
     {
         if (!IsInside(width, height, area)) return null;

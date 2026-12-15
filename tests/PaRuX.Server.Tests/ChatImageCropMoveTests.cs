@@ -41,4 +41,47 @@ public sealed class ChatImageCropMoveTests
             ChatImageCropGeometry.MovePixels(4, 4, area.Value, int.MaxValue, int.MinValue));
         Assert.Null(ChatImageCropGeometry.MovePixels(4, 4, new(3, 0, 2, 2), -1, 0));
     }
+    [Theory]
+    [InlineData(1, 0, false, 9, 8)]
+    [InlineData(1, 0, true, 18, 8)]
+    [InlineData(-1, 0, true, 0, 8)]
+    [InlineData(0, -1, false, 8, 7)]
+    [InlineData(0, 1, true, 8, 11)]
+    public void Keyboard_nudge_preserves_the_crop_size_and_clamps_the_exact_source_pixel_step(
+        int dx, int dy, bool coarse, int x, int y)
+    {
+        var crop = new ChatImageCropBounds(8, 8, 10, 9);
+        Assert.Equal(new ChatImageCropBounds(x, y, 10, 9),
+            ChatImageCropGeometry.NudgePixels(30, 20, crop, dx, dy, coarse));
+    }
+
+    [Fact]
+    public void Keyboard_nudge_does_not_invent_a_direction_or_a_new_invalid_crop()
+    {
+        var crop = new ChatImageCropBounds(8, 8, 10, 9);
+        Assert.Null(ChatImageCropGeometry.NudgePixels(30, 20, crop, 1, -1, true));
+        Assert.Null(ChatImageCropGeometry.NudgePixels(30, 20, crop, 0, 0, false));
+        Assert.Null(ChatImageCropGeometry.NudgePixels(30, 20, crop, int.MaxValue, 0, true));
+        Assert.Null(ChatImageCropGeometry.NudgePixels(12, 12, crop, 0, -1, false));
+    }
+
+    [Fact]
+    public void Shift_arrows_go_through_the_existing_owned_crop_interaction_and_no_save()
+    {
+        const string relative = "src/PaRuX.App/Views/ChatView.ImageCrop.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        int begin = view.IndexOf("moveSelection.PreviewKeyDown +=", StringComparison.Ordinal);
+        int end = view.IndexOf("oval.Checked +=", begin, StringComparison.Ordinal);
+        string interaction = view[begin..end];
+        Assert.Contains("e.Handled || moveSelection.IsChecked != true || pointerId.HasValue", interaction);
+        Assert.Contains("!CanMoveSelection()) return;", interaction);
+        Assert.Contains("GetKeyStateForCurrentThread(Windows.System.VirtualKey.Shift)", interaction);
+        Assert.Contains("SetFields(ChatImageCropGeometry.NudgePixels(width, height, current, dx, dy, coarse));", interaction);
+        Assert.Contains("Select(ReadFields());", interaction);
+        Assert.DoesNotContain("Save", interaction);
+        Assert.DoesNotContain("await ", interaction);
+    }
 }

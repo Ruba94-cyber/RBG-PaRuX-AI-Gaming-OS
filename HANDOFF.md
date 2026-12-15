@@ -1,3 +1,8 @@
+## 2026-12-15 - Add coarse keyboard nudges to Chat image crop
+
+- In the existing Chat image crop preview, the focused move control uses arrows for one source pixel and Shift+arrows for ten. The selected rectangle clamps to the source bounds without resizing and respects the existing pointer, exact-visit and Gaming admission. No implicit save, original edit or file export was added.
+- Linux: 40/40 direct linked crop and source checks, plus 9/9 exact extracted keyboard cases with inert controls versus 5/9 on the previous handler. Native WinUI keyboard, WIC and saving to Chat remain NOT RUN.
+
 ## 2026-12-15 - Show which workflow steps actually use run input
 
 - Before queuing, the existing Run dialog can review input across every saved step. It counts only the exact substitutions that the shared expansion would make, labels blank or unused input, and reports the first invalid saved step instead of showing partial results. The overview does not repeat the input or goals, leaves the single-step expanded preview available and does not change queue authority. Changing the input or leaving/submitting the review retires the displayed text.

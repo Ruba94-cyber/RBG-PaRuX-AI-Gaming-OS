@@ -119,8 +119,8 @@ public sealed partial class ChatView
             var moveSelection = new CheckBox { Content = T("Move the selected area", "Sposta l’area selezionata"), IsEnabled = false };
             AutomationProperties.SetAutomationId(moveSelection, "Chat_ImageCrop_MoveSelection");
             AutomationProperties.SetHelpText(moveSelection,
-                T("Outside Gaming Mode, check this to drag the crop without resizing it, or use the arrow keys here to move it by one source pixel.",
-                    "Fuori dalla modalità Gaming, attiva questa opzione per trascinare il ritaglio senza ridimensionarlo, oppure usa qui le frecce per spostarlo di un pixel originale."));
+                T("Outside Gaming Mode, check this to drag the crop without resizing it, or use the arrow keys to move it by one source pixel. Hold Shift to move by ten.",
+                    "Fuori dalla modalità Gaming, attiva questa opzione per trascinare il ritaglio senza ridimensionarlo, oppure usa le frecce per spostarlo di un pixel originale. Tieni premuto Maiusc per spostarlo di dieci."));
             var info = new TextBlock
             {
                 Text = opaqueCover
@@ -255,7 +255,7 @@ public sealed partial class ChatView
             moveSelection.Unchecked += (_, _) => Select(selected);
             moveSelection.PreviewKeyDown += (_, e) =>
             {
-                if (moveSelection.IsChecked != true || pointerId.HasValue || selected is not { } current
+                if (e.Handled || moveSelection.IsChecked != true || pointerId.HasValue || selected is not { } current
                     || !CanMoveSelection()) return;
                 (int dx, int dy) = e.Key switch
                 {
@@ -264,7 +264,10 @@ public sealed partial class ChatView
                     _ => (0, 0)
                 };
                 if (dx == 0 && dy == 0) return;
-                SetFields(ChatImageCropGeometry.MovePixels(width, height, current, dx, dy));
+                var shift = Microsoft.UI.Input.InputKeyboardSource
+                    .GetKeyStateForCurrentThread(Windows.System.VirtualKey.Shift);
+                bool coarse = (shift & Windows.UI.Core.CoreVirtualKeyStates.Down) != 0;
+                SetFields(ChatImageCropGeometry.NudgePixels(width, height, current, dx, dy, coarse));
                 Select(ReadFields());
                 e.Handled = true;
             };
