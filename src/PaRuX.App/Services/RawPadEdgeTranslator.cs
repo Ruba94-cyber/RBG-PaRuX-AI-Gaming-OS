@@ -47,7 +47,8 @@ public sealed class RawPadEdgeTranslator
     private ushort _heldButtons;
     private bool _leftTrigger, _rightTrigger;
     private ConsoleNavigationAction _moveDir, _scrollDir;
-    private long _moveNext, _scrollNext, _moveSince, _scrollSince;
+    private long _moveNext, _scrollNext;
+    private long? _moveSince, _scrollSince;
 
     /// <summary>Forget all held state (disconnect, device change, suspension). The next frame becomes a new baseline.</summary>
     public void Reset()
@@ -56,7 +57,7 @@ public sealed class RawPadEdgeTranslator
         _heldButtons = 0;
         _leftTrigger = _rightTrigger = false;
         _moveDir = _scrollDir = ConsoleNavigationAction.None;
-        _moveSince = _scrollSince = 0;
+        _moveSince = _scrollSince = null;
     }
 
     public IReadOnlyList<RawPadNavigationEvent> Feed(in Xbox360Report frame, long nowMs, bool interactionBusy, bool overlayOpen = false)
@@ -74,8 +75,8 @@ public sealed class RawPadEdgeTranslator
             _primed = true;
             _heldButtons = frame.Buttons;
             _leftTrigger = lt; _rightTrigger = rt;
-            _moveDir = move; _moveNext = nowMs + InitialRepeatMs;
-            _scrollDir = scroll; _scrollNext = nowMs + InitialRepeatMs;
+            _moveDir = move;
+            _scrollDir = scroll;
             return events;
         }
 
@@ -114,9 +115,9 @@ public sealed class RawPadEdgeTranslator
     }
 
     private static void Repeat(List<RawPadNavigationEvent> events, ConsoleNavigationAction now, ref ConsoleNavigationAction current,
-        ref long next, ref long since, long nowMs, bool busy, bool overlayOpen)
+        ref long next, ref long? since, long nowMs, bool busy, bool overlayOpen)
     {
-        if (now == ConsoleNavigationAction.None) { current = now; since = 0; return; }
+        if (now == ConsoleNavigationAction.None) { current = now; since = null; return; }
         if (now != current)
         {
             current = now;
@@ -124,9 +125,9 @@ public sealed class RawPadEdgeTranslator
             next = nowMs + InitialRepeatMs;
             Emit(events, now, false, busy, overlayOpen);
         }
-        else if (nowMs - since > MaxHeldRepeatMs)
+        else if (since is not long pressedAt || nowMs - pressedAt > MaxHeldRepeatMs)
         {
-            return;   // held "forever": stuck input, stop repeating until released
+            return;   // A baseline hold or stick past the repeat cap needs a new edge.
         }
         else if (nowMs >= next)
         {

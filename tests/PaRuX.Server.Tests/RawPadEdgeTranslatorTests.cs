@@ -79,6 +79,27 @@ public sealed class RawPadEdgeTranslatorTests
     }
 
     [Fact]
+    public void Launcher_foreground_is_required_before_raw_sampling_or_dispatch()
+    {
+        const string relative = "src/PaRuX.App/Services/ConsoleRawPadNavigator.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string sampler = File.ReadAllText(Path.Combine(root.FullName, relative));
+        string window = File.ReadAllText(Path.Combine(root.FullName, "src/PaRuX.App/MainWindow.PadNavigation.cs"));
+        int poll = sampler.IndexOf("internal void Poll()", StringComparison.Ordinal);
+        int foreground = sampler.IndexOf("if (!OwnsForeground())", poll, StringComparison.Ordinal);
+        int xinput = sampler.IndexOf("if (!PollXInputSlots(", poll, StringComparison.Ordinal);
+        Assert.True(poll >= 0 && foreground > poll && xinput > foreground);
+        Assert.Contains("SuspendObservation();", sampler[foreground..xinput]);
+        Assert.Contains("&& !SafeGameActive() && OwnsForeground()", sampler);
+        Assert.Contains("LauncherIsForeground = IsConsoleLauncherForeground;", window);
+        Assert.Contains("window != 0 && window == GetForegroundWindow()", window);
+        Assert.Contains("WindowActivationState.Deactivated", window);
+        Assert.Contains("_consoleRawPad?.SuspendObservation();", window);
+    }
+
+    [Fact]
     public void Raw_console_uses_the_same_normalized_sleep_sentinel_as_other_pad_navigation()
     {
         const string relative = "src/PaRuX.App/Services/ConsoleRawPadNavigator.cs";
@@ -284,6 +305,24 @@ public sealed class RawPadEdgeTranslatorTests
         Assert.Empty(t.Feed(R(Xbox360Report.B), 32, false));
         t.Feed(R(), 48, false);
         Assert.Equal(new[] { ConsoleNavigationAction.Exit }, Actions(t.Feed(R(Xbox360Report.B), 64, false)));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Directions_held_at_a_fresh_baseline_never_auto_repeat_even_near_boot(bool rightStick)
+    {
+        var translator = new RawPadEdgeTranslator();
+        var held = rightStick ? R(ry: 30000) : R(Xbox360Report.DpadDown);
+        var expected = rightStick ? ConsoleNavigationAction.ScrollUp : ConsoleNavigationAction.Down;
+
+        Assert.Empty(translator.Feed(held, 0, false));
+        Assert.Empty(translator.Feed(held, 400, false));
+        Assert.Empty(translator.Feed(held, 1000, false));
+        Assert.Empty(translator.Feed(held, 4000, false));
+        Assert.Empty(translator.Feed(R(), 4016, false));
+        Assert.Equal(expected, Assert.Single(translator.Feed(held, 4032, false)).Action);
+        Assert.Equal(expected, Assert.Single(translator.Feed(held, 4432, false)).Action);
     }
 
     [Fact]

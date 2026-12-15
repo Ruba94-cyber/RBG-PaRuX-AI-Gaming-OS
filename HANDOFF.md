@@ -1,3 +1,8 @@
+## 2026-12-15 - Do not dispatch launcher controller actions in the background
+
+- This commit pauses launcher navigation when its window is not the foreground owner and rebaselines on return so a previously held direction does not become an action. Existing global owner-configured shortcuts remain unchanged.
+- Linux: 38/38 exact translator, source contract and inert navigator checks, versus 29/38 on the prior code. Native Win32 activation, XInput, physical controller and Playnite remain NOT RUN.
+
 ## 2026-12-15 - Verify complete local speech PCM before returning an attempt
 
 - This commit checks the exact returned local speech file for bounded PCM16 framing, consistent payload, and worker-duration corroboration. Reported duration comes from the actual samples. Invalid output cannot silently fall back to another attempt.

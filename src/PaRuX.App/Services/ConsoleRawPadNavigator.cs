@@ -118,6 +118,23 @@ public sealed class ConsoleRawPadNavigator : IDisposable
         _xinputScanTicks = 0;
     }
 
+    /// <summary>Foreground ownership is supplied by the exact launcher window.</summary>
+    public Func<bool>? LauncherIsForeground { private get; set; }
+
+    private bool OwnsForeground()
+    {
+        try { return LauncherIsForeground?.Invoke() ?? false; }
+        catch (Exception) { return false; }
+    }
+
+    /// <summary>End any observed hold before a different desktop surface can consume the pad.</summary>
+    public void SuspendObservation()
+    {
+        ResetXInput();
+        Release();
+        _ticksToScan = 0;
+    }
+
     public void Stop()
     {
         ResetXInput();
@@ -175,6 +192,11 @@ public sealed class ConsoleRawPadNavigator : IDisposable
     internal void Poll()
     {
         DispatcherQueueTimer? visit = _timer;
+        if (!OwnsForeground())
+        {
+            SuspendObservation();
+            return;
+        }
         if (SafeGameActive())
         {
             if (!_suspendedLogged) { Log.Write("ConsoleRawPad: suspended, a game or Gaming mode is active."); _suspendedLogged = true; }
@@ -306,6 +328,7 @@ public sealed class ConsoleRawPadNavigator : IDisposable
         {
             if (!ReferenceEquals(visit, _timer) || _winUiKeysSeen) return false;
             if (!_xinputConnected[slot] && !probe) continue;
+            if (!OwnsForeground()) return false;
             if (!TryReadXInput(slot, out Xbox360Report report))
             {
                 if (_xinputConnected[slot])
@@ -328,7 +351,7 @@ public sealed class ConsoleRawPadNavigator : IDisposable
     }
 
     private bool OwnsPoll(DispatcherQueueTimer? visit) =>
-        ReferenceEquals(visit, _timer) && !_winUiKeysSeen && !SafeGameActive();
+        ReferenceEquals(visit, _timer) && !_winUiKeysSeen && !SafeGameActive() && OwnsForeground();
 
     private bool DispatchOwned(DispatcherQueueTimer? visit, IReadOnlyList<RawPadNavigationEvent> events)
     {

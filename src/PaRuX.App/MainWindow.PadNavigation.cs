@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Input;
 using PaRuX.Contracts;
 using PaRuX.Services;
+using WinRT.Interop;
 
 namespace PaRuX;
 
@@ -98,6 +99,9 @@ public sealed partial class MainWindow
                 _consoleRawPad.PadKeyRaised += HandleRawConsoleKeyboardKey;
             }
             _consoleRawPad.OverlayOpen = () => ConsoleOverlayOpen;
+            _consoleRawPad.LauncherIsForeground = IsConsoleLauncherForeground;
+            Activated -= OnConsoleLauncherActivationChanged;
+            Activated += OnConsoleLauncherActivationChanged;
             _consoleRawPad.Start(DispatcherQueue, () => GameLibraryBusy);
         }
         catch (Exception ex)
@@ -106,8 +110,22 @@ public sealed partial class MainWindow
         }
     }
 
+    private bool IsConsoleLauncherForeground()
+    {
+        if (!ConsolePadInputActive || _plDialog is not { IsLoaded: true }) return false;
+        nint window = WindowNative.GetWindowHandle(this);
+        return window != 0 && window == GetForegroundWindow();
+    }
+
+    private void OnConsoleLauncherActivationChanged(object sender, WindowActivatedEventArgs args)
+    {
+        if (args.WindowActivationState == WindowActivationState.Deactivated)
+            _consoleRawPad?.SuspendObservation();
+    }
+
     private void StopConsoleRawPad()
     {
+        Activated -= OnConsoleLauncherActivationChanged;
         try { _consoleRawPad?.Stop(); }
         catch (Exception ex) { Log.Write("Console raw-pad navigation stop failed: " + ex.GetType().Name); }
     }
