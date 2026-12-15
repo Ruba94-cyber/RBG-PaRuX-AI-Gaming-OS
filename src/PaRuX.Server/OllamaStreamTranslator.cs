@@ -34,6 +34,7 @@ internal sealed class OllamaStreamTranslator : Stream
     private bool _doneReasonConflict;
     private OllamaReportedTokenUsage _usage;
     private string? _usageCompletionId;
+    private string? _usageProviderModel;
     private bool _missingUsageId;
     private bool _usageIdentityConflict;
     internal const int MaximumEventDataCharacters = BoundedSseLineReader.MaximumLineCharacters;
@@ -229,6 +230,16 @@ internal sealed class OllamaStreamTranslator : Stream
             else if (_usageCompletionId is null) _usageCompletionId = piece.Id;
             else if (!string.Equals(_usageCompletionId, piece.Id, StringComparison.Ordinal))
                 _usageIdentityConflict = true;
+
+            // The upstream model can be canonicalized and is optional, but
+            // contradictory observed models cannot attest one native reply.
+            if (piece.ProviderModelInvalid) _usageIdentityConflict = true;
+            else if (piece.ProviderModel is { } model)
+            {
+                if (_usageProviderModel is null) _usageProviderModel = model;
+                else if (!string.Equals(_usageProviderModel, model, StringComparison.Ordinal))
+                    _usageIdentityConflict = true;
+            }
         }
         _usage = _usage.Merge(piece.Usage);
         _doneReasonConflict |= piece.DoneReasonInvalid;
@@ -406,9 +417,10 @@ internal sealed class OllamaStreamTranslator : Stream
                 && !doneReasonInvalid && !choiceObserved && !usage.HasEvidence && logprobs is not { Count: > 0 })
                 return null;
 
-            var (id, idInvalid) = ReadCompletionId(root);
+            var (id, idInvalid) = ReadOptionalResponseIdentity(root, "id");
+            var (providerModel, providerModelInvalid) = ReadOptionalResponseIdentity(root, "model");
             return new StreamEvent(content, thinking, doneReason, usage, logprobs, doneReasonInvalid,
-                choiceObserved, id, idInvalid);
+                choiceObserved, id, idInvalid, providerModel, providerModelInvalid);
         }
         catch (JsonException) when (includeLogprobs) { throw new IOException(OllamaLogprobs.Unavailable); }
         catch (JsonException) { return null; }
@@ -478,27 +490,28 @@ internal sealed class OllamaStreamTranslator : Stream
             ? (value, false) : (null, true);
     }
 
-    private static (string? Value, bool Invalid) ReadCompletionId(JsonElement root)
+    private static (string? Value, bool Invalid) ReadOptionalResponseIdentity(JsonElement root, string canonical)
     {
-        JsonElement id = default;
+        JsonElement evidence = default;
         foreach (JsonProperty property in root.EnumerateObject())
         {
             string name = property.Name;
-            if (!string.Equals(name, "id", StringComparison.OrdinalIgnoreCase)) continue;
-            if (name != "id" || id.ValueKind != JsonValueKind.Undefined) return (null, true);
-            id = property.Value;
+            if (!string.Equals(name, canonical, StringComparison.OrdinalIgnoreCase)) continue;
+            if (name != canonical || evidence.ValueKind != JsonValueKind.Undefined) return (null, true);
+            evidence = property.Value;
         }
-        if (id.ValueKind == JsonValueKind.Undefined) return default;
-        if (id.ValueKind != JsonValueKind.String) return (null, true);
+        if (evidence.ValueKind == JsonValueKind.Undefined) return default;
+        if (evidence.ValueKind != JsonValueKind.String) return (null, true);
         string? value;
-        try { value = id.GetString(); }
+        try { value = evidence.GetString(); }
         catch (InvalidOperationException) { return (null, true); }
         return value is { Length: > 0 and <= 256 } && !value.Any(c => char.IsWhiteSpace(c) || char.IsControl(c))
             ? (value, false) : (null, true);
     }
 
     internal sealed record StreamEvent(string? Content, string? Thinking, string? DoneReason, OllamaReportedTokenUsage Usage,
-        JsonArray? Logprobs, bool DoneReasonInvalid = false, bool ChoiceObserved = false, string? Id = null, bool IdInvalid = false);
+        JsonArray? Logprobs, bool DoneReasonInvalid = false, bool ChoiceObserved = false, string? Id = null, bool IdInvalid = false,
+        string? ProviderModel = null, bool ProviderModelInvalid = false);
 }
 
 /// <summary>Validated OpenAI chat content token probabilities, never inferred from answer text.</summary>

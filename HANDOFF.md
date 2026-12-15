@@ -1,3 +1,9 @@
+## 2026-12-15 - Keep reported Ollama stream counts bound to one observed model
+
+- Native Chat and Generate withhold exact usage if an upstream choice or usage report supplies conflicting, aliased or malformed model identity. A later matching frame cannot restore certainty. Existing content, finish reason, request alias, consistent provider-canonicalized model names and legacy omission remain compatible.
+- Linux: 146/146 exact-source SSE, buffered translation and usage/tool xUnit cases versus 137/146 on the parent. Native Windows, real inference and third-party clients remain NOT RUN.
+- Evidence clarification for the previous comic routing slice: its nine syntax-checked files were eight production files and one test file, not nine production files.
+
 ## 2026-12-15 - Review recorded text routing of the exact saved comic draft
 
 - A contextual English/Italian Chat request shows the current saved comic text routing and its exact previous draft when that history link can be proven. Absent evidence stays unavailable; unsaved drafts, ordinary turns or retired conversations cannot supply a substitute receipt. The review does not start inference, render anything or certify panel image or video routing. No fixed Story control is added.
