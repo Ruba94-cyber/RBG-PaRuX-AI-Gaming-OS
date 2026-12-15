@@ -10,6 +10,63 @@ public sealed class AuditLogServiceTests : IDisposable
     private string FilePath => Path.Combine(_dir, "audit-log.jsonl");
     public void Dispose() { try { Directory.Delete(_dir, true); } catch { } }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void Redirected_ancestor_never_presents_or_appends_a_verified_audit(bool withExistingEvidence, bool append)
+    {
+        // Creating a Windows directory symlink requires Developer Mode or
+        // elevation on some test hosts. The portable fixture exercises the
+        // real file API on Linux without altering any system configuration.
+        if (!OperatingSystem.IsLinux()) return;
+        string destination = Path.Combine(_dir, "ordinary");
+        string actualParent = Path.Combine(destination, "nested");
+        Directory.CreateDirectory(actualParent);
+        string actualLog = Path.Combine(actualParent, "audit-log.jsonl");
+        if (withExistingEvidence)
+            new AuditLogService(actualLog).Append("fixture", "original");
+        byte[]? logBefore = withExistingEvidence ? File.ReadAllBytes(actualLog) : null;
+        byte[]? headBefore = withExistingEvidence ? File.ReadAllBytes(actualLog + ".head") : null;
+        string redirected = Path.Combine(_dir, "redirected");
+        Directory.CreateSymbolicLink(redirected, destination);
+
+        var service = new AuditLogService(Path.Combine(redirected, "nested", "audit-log.jsonl"));
+        if (append) Assert.Throws<IOException>(() => service.Append("fixture", "new"));
+        else
+        {
+            AuditReviewedSnapshot snapshot = service.ReviewRecent();
+            Assert.False(snapshot.Verification.Intact);
+            Assert.False(snapshot.Verification.Checkpointed);
+            Assert.Empty(snapshot.Recent);
+        }
+        if (withExistingEvidence)
+        {
+            Assert.Equal(logBefore, File.ReadAllBytes(actualLog));
+            Assert.Equal(headBefore, File.ReadAllBytes(actualLog + ".head"));
+        }
+        else
+        {
+            Assert.False(File.Exists(actualLog));
+            Assert.False(File.Exists(actualLog + ".head"));
+        }
+    }
+
+    [Fact]
+    public void Empty_ordinary_nested_directory_remains_initializable()
+    {
+        string path = Path.Combine(_dir, "ordinary", "nested", "audit-log.jsonl");
+        var service = new AuditLogService(path);
+        Assert.True(service.Verify().Intact);
+        Assert.False(service.Verify().Checkpointed);
+        AuditEntry added = service.Append("fixture", "new");
+        AuditReviewedSnapshot snapshot = service.ReviewRecent();
+        Assert.True(snapshot.Verification.Intact);
+        Assert.True(snapshot.Verification.Checkpointed);
+        Assert.Equal(added.Hash, Assert.Single(snapshot.Recent).Hash);
+    }
+
     [Fact]
     public void Bounded_rows_keep_exact_limit_and_recover_after_oversized_row()
     {

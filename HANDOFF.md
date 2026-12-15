@@ -1,3 +1,8 @@
+## 2026-12-15 - Require ordinary local paths before opening the Corporate audit log
+
+- This commit checks local directory metadata before probing audit files, refuses unavailable or redirected locations, and leaves original log and checkpoint bytes intact on refusal. Ordinary local initialization remains supported; metadata observation is not a handle-level identity lease.
+- Linux: 64/64 linked audit regression and local filesystem checks. Native Windows ACL, actual cloud placeholders and handle-level path isolation remain NOT RUN.
+
 ## 2026-12-15 - Select only unambiguous published Music discovery offers
 
 - This commit keeps eligible post-publication rows from hiding the exact current Music offer and refuses tied latest eligible receipts without substituting an older one. The guide still binds the exact review revision, hardware and consent.

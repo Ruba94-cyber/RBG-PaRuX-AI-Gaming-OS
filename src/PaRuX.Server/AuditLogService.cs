@@ -70,10 +70,12 @@ public sealed class AuditLogService
             };
             entry.Hash = ComputeHash(entry); // legacy wire hash remains compatible
             string row = JsonSerializer.Serialize(entry, Json) + "\n";
-            Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
+            string directory = Path.GetDirectoryName(_path)!;
+            ObserveLocalDirectory(directory);
+            Directory.CreateDirectory(directory);
             if (!ExistsSafe(_path))
             {
-                using (File.Create(_path)) { }
+                using var created = new FileStream(_path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
             }
             if (!LocalFileProtection.RestrictToCurrentUser(_path))
                 throw new IOException("Could not protect audit log.");
@@ -113,13 +115,24 @@ public sealed class AuditLogService
         return entry;
     }
 
+    private static DirectoryObservation ObserveLocalDirectory(string path)
+    {
+        // Inspect ancestors before the leaf, without traversing an observed
+        // redirect or opening a deferred cloud placeholder. This is metadata
+        // preflight, not an identity lease against an external path replacement.
+        DirectoryObservation observation = CorporatePackagePathObservation.InspectDirectoryChain(path);
+        return observation != DirectoryObservation.Unconfirmed
+            ? observation : throw new IOException("The audit directory is not an ordinary local directory.");
+    }
+
     private static bool ExistsSafe(string path)
     {
+        if (ObserveLocalDirectory(Path.GetDirectoryName(path)!) == DirectoryObservation.Missing) return false;
         try
         {
             var attrs = File.GetAttributes(path);
-            if ((attrs & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
-                throw new IOException("Invalid audit file.");
+            if ((attrs & (FileAttributes.Directory | CorporatePackagePathObservation.UnavailableLocalPath)) != 0)
+                throw new IOException("The audit file is not an ordinary local file.");
             return true;
         }
         catch (FileNotFoundException) { return false; }
@@ -443,9 +456,9 @@ public sealed class AuditLogService
     private IEnumerable<AuditEntry?> ReadEntries()
     {
         if (!ExistsSafe(_path)) yield break;
-        if (new FileInfo(_path).Length > MaximumLogBytes) throw new IOException("Audit log exceeds the supported size.");
         using var stream = new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.Read,
             bufferSize: 4096, FileOptions.SequentialScan);
+        if (stream.Length > MaximumLogBytes) throw new IOException("Audit log exceeds the supported size.");
         Encoding encoding = ReadAuditEncoding(stream, out int preambleLength);
         stream.Position = preambleLength;
         // StreamReader's built-in BOM switching uses its own encoding instances,
