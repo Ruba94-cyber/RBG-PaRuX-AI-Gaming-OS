@@ -496,7 +496,7 @@ public static class FirstModelAdvisor
         if (publisherPolicyConflict)
         {
             rank = 0;
-            reason += " The selected publisher file has inconsistent licence or capability information; review it manually.";
+            reason += " The selected publisher file set has inconsistent licence, capability or architecture information; review it manually.";
         }
 
         var candidate = new FirstModelCandidate
@@ -1142,6 +1142,9 @@ public static class FirstModelAdvisor
         IReadOnlyList<ModelDiscoveryCandidate> files, out bool publisherPolicyConflict)
     {
         publisherPolicyConflict = false;
+        // A sibling's runtime architecture cannot certify or disqualify the
+        // selected artifact. Rebuild this advisory field from its own rows.
+        model.Architecture = null;
         // The fit variant records the set name, but does not identify a directory. Never infer one
         // from ordering or size if several publisher choices share that quantisation and set name.
         ModelQuantChoice[] matches = ModelDownloadPlanner.BuildQuantChoices(ToListing(files))
@@ -1162,6 +1165,7 @@ public static class FirstModelAdvisor
         var advertisedCapabilities = new HashSet<string>(model.CapabilityIds, StringComparer.Ordinal);
         var parts = new List<RecommendedModelPublisherFile>(match.PartCount);
         DateTime observedUtc = DateTime.MaxValue;
+        string? selectedArchitecture = null;
         for (int i = 0; i < match.PartCount; i++)
         {
             string path = match.FilePaths[i];
@@ -1183,10 +1187,21 @@ public static class FirstModelAdvisor
                 publisherPolicyConflict = true;
                 return;
             }
+            string? architecture = string.IsNullOrWhiteSpace(file.DeclaredArchitecture)
+                ? null : file.DeclaredArchitecture.Trim().ToLowerInvariant();
+            if (i == 0) selectedArchitecture = architecture;
+            else if (!string.Equals(selectedArchitecture, architecture, StringComparison.Ordinal))
+            {
+                // All absent remains an unknown advisory hint. A partially
+                // stated or contradictory split must not get a guessed runtime.
+                publisherPolicyConflict = true;
+                return;
+            }
             if (file.LastSeenUtc < observedUtc) observedUtc = file.LastSeenUtc;
             parts.Add(new RecommendedModelPublisherFile { Path = path, SizeBytes = bytes, Sha256 = digest });
         }
 
+        model.Architecture = selectedArchitecture;
         model.PublicUngatedVerified = true;
         model.ProviderObservedUtc = observedUtc;
         model.ProviderRevision = revision;

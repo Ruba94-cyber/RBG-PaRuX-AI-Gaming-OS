@@ -1,3 +1,8 @@
+## 2026-12-15 - Use the selected GGUF architecture for guided runtime compatibility
+
+- This commit evaluates the exact selected GGUF variant or split rather than borrowing a separate repository file's architecture. Contradictory or partly missing split claims cannot produce a guided offer.
+- Linux: 81/81 linked advisor and publisher fixtures, versus 74/81 on the exact prior code. Actual hardware, Windows, provider downloads or runtime launch remain NOT RUN.
+
 ## 2026-12-15 - Require exact Unicode identifier boundaries for document code citations
 
 - This commit treats attached supplementary letters and digits, combining marks, joiners and identifier hyphens as part of the surrounding code. Genuine punctuation remains usable; ambiguous or clipped boundaries cannot certify an exact citation.

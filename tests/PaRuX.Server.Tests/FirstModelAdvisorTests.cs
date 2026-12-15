@@ -545,6 +545,57 @@ public sealed class FirstModelAdvisorTests
         }
     }
 
+    [Theory]
+    [InlineData("llama", "flint", true)]
+    [InlineData("flint", "llama", false)]
+    [InlineData(null, "flint", true)]
+    public void Guided_runtime_fit_describes_the_selected_file_not_its_larger_sibling(
+        string? chosenArchitecture, string siblingArchitecture, bool recommended)
+    {
+        ModelDiscoveryCandidate selected = PublishedRow("fixture/llama-8b", 'a');
+        selected.DeclaredArchitecture = chosenArchitecture;
+        ModelDiscoveryCandidate larger = PublishedRow(selected.RepoId, 'a');
+        larger.Key = new string('b', 64);
+        larger.RepoFilePath = "llama-8b.Q8_0.gguf";
+        larger.DeclaredSizeBytes = 100 * Gb;
+        larger.DeclaredSha256 = new string('b', 64);
+        larger.DeclaredArchitecture = siblingArchitecture;
+
+        FirstModelAdvice advice = DiscoveryFirstAdvice(false, PublishedCatalog(larger, selected));
+        FirstModelCandidate candidate = Assert.Single(advice.Candidates);
+        Assert.Equal("Q4_K_M", candidate.Model.ChosenQuant);
+        Assert.Equal(chosenArchitecture, candidate.Model.Architecture);
+        Assert.Equal(selected.RepoFilePath, Assert.Single(candidate.Model.ProviderFiles).Path);
+        Assert.Equal(recommended ? candidate.Model.Id : null, advice.RecommendedId);
+        Assert.Equal(recommended ? null : "NeedsUserAction", candidate.RuntimeRequirementState);
+    }
+
+    [Theory]
+    [InlineData("LLAMA", "llama ", true, "llama")]
+    [InlineData(null, null, true, null)]
+    [InlineData("llama", "flint", false, null)]
+    [InlineData("llama", null, false, null)]
+    [InlineData(null, "llama", false, null)]
+    public void Guided_split_requires_consistent_architecture_evidence_in_the_exact_parts(
+        string? firstArchitecture, string? secondArchitecture, bool recommended, string? presented)
+    {
+        ModelDiscoveryCandidate part1 = PublishedRow("fixture/llama-8b", 'a');
+        part1.RepoFilePath = "Q4_K_M/llama-8b-00001-of-00002.gguf";
+        part1.DeclaredArchitecture = firstArchitecture;
+        ModelDiscoveryCandidate part2 = PublishedRow(part1.RepoId, 'a');
+        part2.Key = new string('b', 64);
+        part2.RepoFilePath = "Q4_K_M/llama-8b-00002-of-00002.gguf";
+        part2.DeclaredSha256 = new string('b', 64);
+        part2.DeclaredArchitecture = secondArchitecture;
+
+        FirstModelAdvice advice = DiscoveryFirstAdvice(false, PublishedCatalog(part1, part2));
+        FirstModelCandidate candidate = Assert.Single(advice.Candidates);
+        Assert.Equal(presented, candidate.Model.Architecture);
+        Assert.Equal(recommended ? candidate.Model.Id : null, advice.RecommendedId);
+        Assert.Equal(recommended ? 2 : 0, candidate.Model.ProviderFiles.Count);
+        if (!recommended) Assert.Contains("architecture information", candidate.Reason);
+    }
+
     [Fact]
     public void A_split_starter_cannot_inherit_its_license_for_a_disputed_part()
     {
