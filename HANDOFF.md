@@ -1,3 +1,8 @@
+## 2026-12-15 - Accept the standard empty Ollama format without changing JSON modes
+
+- This commit treats an explicitly empty Ollama format as unset in Chat and Generate. JSON and schema modes remain distinct; unsupported nonempty values and whitespace do not fall back.
+- Linux: 114/114 exact translation and regression cases, versus 112/114 on the prior code. No provider, listener, native SDK or inference was run.
+
 ## 2026-12-15 - Render only the explicitly selected storyboard scene in Chat
 
 - This commit adds exact English and Italian ordinary Chat command forms for a selected current scene. Existing local still, video and receipt paths remain fenced; focused interruption resumes only the exact revision without touching earlier scenes. Older sequential and saved legacy resume remain supported.

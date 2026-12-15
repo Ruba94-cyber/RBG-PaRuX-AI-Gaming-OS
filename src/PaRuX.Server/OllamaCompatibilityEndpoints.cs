@@ -985,6 +985,9 @@ public static class OllamaCompatibilityEndpoints
         if (format == null) return;
         if (format is JsonValue value && value.TryGetValue(out string? text))
         {
+            // Ollama treats an explicit empty format as unset. Preserve plain
+            // completion when an SDK serializes that default instead of omitting it.
+            if (text is "") return;
             if (!string.Equals(text, "json", StringComparison.OrdinalIgnoreCase))
                 throw Unsupported("format '" + text + "'", "use 'json' or a JSON Schema object");
             request["response_format"] = new JsonObject { ["type"] = "json_object" };
