@@ -1,3 +1,5 @@
+- **Windows BIC-11:** Unified diagnostics reject inherited inputs for four known separate tokenizer pilot settings, including private fixture credentials and numeric measurement output. Eleven inert redaction/preservation cases passed; no endpoints, keys or runtimes opened. Native exact tokenizer comparison remains NOT RUN.
+
 - **Windows BIC-13:** Internal read-only storyboard discussion preparation validates an exact saved text scene, board revision and still-current owner using temporary SQLite. Twenty-three additional projection/wiring checks and the SQLite fixture passed, alongside 108 prior cases. No public command interception, model routing, write or native execution.
 
 - **Windows BIC-16:** Added an internal structural validator for future exact all-shard open/readiness evidence. Twenty-nine inert cases passed. A supported backend or independent authorized Windows observer is still required; no collector, tracing, process startup, route or activation was added or used.

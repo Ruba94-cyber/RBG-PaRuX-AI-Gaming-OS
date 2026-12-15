@@ -281,6 +281,8 @@ is authorized. Revisit this scope with the owner only after Windows meets the ap
 
 ## Validation prerequisites
 
+- Separate tokenizer pilot endpoint/port, private fixture-key file and optional measurement-log inputs are rejected by unified preflight before test work. This does not execute or certify native tokenizer evidence; run those opt-in pilots separately.
+
 - The unified Windows result distinguishes `PASS_WITH_SKIPS` when focused or full diagnostics contain admitted skips. Strict AppContainer/UI gates still reject skips, and separate native owner checks are not inferred from that status.
 
 - The unified Windows verifier rejects enumerated separate owner-pilot environment inputs before restore, file output, native checks or child startup. It reports names only, does not alter the calling environment, and leaves standalone owner pilots intact. This is not a network-isolation guarantee; configured restore feeds still apply.

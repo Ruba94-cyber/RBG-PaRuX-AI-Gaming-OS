@@ -19,7 +19,8 @@ if ($guard.Count -ne 1 -or $boundary.Count -lt 3 -or
 
 $fake = 'must-not-appear'
 $cases = @('PARUX_LIVE_HF_SMOKE', 'PARUX_PLAYNITE_REAL', 'PARUX_PLAYNITE_LIBRARY',
-    'PARUX_COMFY_REAL_ROOT', 'PARUX_REAL_INSTALLER', 'PARUX_REAL_GOAL_HOSTS', 'PARUX_UAI04_REAL_CHAT')
+    'PARUX_COMFY_REAL_ROOT', 'PARUX_REAL_INSTALLER', 'PARUX_REAL_GOAL_HOSTS', 'PARUX_UAI04_REAL_CHAT',
+    'PARUX_BIC11_LLAMA_ENDPOINT', 'PARUX_BIC11_LOG', 'PARUX_LLAMA_SMOKE_PORT', 'PARUX_LLAMA_SMOKE_KEY_FILE')
 foreach ($key in $cases) {
     $prior = [Environment]::GetEnvironmentVariable($key, 'Process')
     try {
@@ -34,4 +35,4 @@ foreach ($key in $cases) {
         [Environment]::SetEnvironmentVariable($key, $prior, 'Process')
     }
 }
-'PASS: unified guard order and seven redacted, unmodified owner pilot inputs.'
+'PASS: unified guard order and eleven redacted, unmodified owner pilot inputs.'
