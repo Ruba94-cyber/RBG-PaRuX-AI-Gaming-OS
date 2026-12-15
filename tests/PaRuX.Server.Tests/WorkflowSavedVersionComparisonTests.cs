@@ -199,6 +199,45 @@ public sealed class WorkflowSavedVersionComparisonTests
     }
 
     [Fact]
+    public void Historical_version_can_compare_with_any_proved_ancestor_and_reveals_only_the_selected_pair()
+    {
+        var first = Snapshot(Prior, null, 1);
+        var second = Snapshot(Next, Prior, 2);
+        var third = Snapshot(new string('c', 32), Next, 3);
+        var fourth = Snapshot(new string('d', 32), third.Id, 4);
+        first.Steps[0].Goal = "Original saved wording";
+        second.Steps[0].Goal = "Intermediate saved wording";
+        third.Steps[0].Goal = "Later saved wording";
+        WorkflowDto[] history = [fourth, second, third, first];
+
+        Assert.Equal(new[] { second, first }, WorkflowStepEditor.ComparablePreviousVersions(history, third));
+        Assert.Empty(WorkflowStepEditor.RestorablePreviousVersions(history, third)); // Not the editable head.
+        Assert.Contains("Step 1: goal", WorkflowStepEditor.CompareSavedAncestorVersions(history, third, first, false));
+        string detail = Assert.IsType<string>(
+            WorkflowStepEditor.CompareSavedAncestorVersions(history, third, first, false, showValues: true));
+        Assert.Contains("Original saved wording", detail);
+        Assert.Contains("Later saved wording", detail);
+        Assert.DoesNotContain("Intermediate saved wording", detail);
+        Assert.Null(WorkflowStepEditor.CompareSavedVersions(third, first, false)); // No lineage proof in the direct-pair API.
+    }
+
+    [Fact]
+    public void Missing_branching_aliased_or_replaced_ancestry_never_supplies_an_earlier_comparison()
+    {
+        var first = Snapshot(Prior, null, 1);
+        var second = Snapshot(Next, Prior, 2);
+        var third = Snapshot(new string('c', 32), Next, 3);
+        var alternate = Snapshot(new string('d', 32), Prior, 2);
+        var caseAlias = Snapshot(first.Id.ToUpperInvariant(), null, 1);
+        Assert.Null(WorkflowStepEditor.CompareSavedAncestorVersions([third, first], third, first, false));
+        Assert.Null(WorkflowStepEditor.CompareSavedAncestorVersions([third, second, first, alternate], third, first, false));
+        Assert.Null(WorkflowStepEditor.CompareSavedAncestorVersions([third, second, first, caseAlias], third, first, false));
+        Assert.Null(WorkflowStepEditor.CompareSavedAncestorVersions([third, second, first], third,
+            Snapshot(Prior, null, 1), false)); // Equivalent-looking detached DTO.
+        Assert.Equal(new[] { second }, WorkflowStepEditor.ComparablePreviousVersions([third, second, first, alternate], third));
+    }
+
+    [Fact]
     public void Value_reveal_is_explicit_read_only_and_rechecks_the_current_version_pair()
     {
         const string relative = "src/PaRuX.App/Views/WorkflowWorkspaceView.cs";
@@ -217,6 +256,13 @@ public sealed class WorkflowSavedVersionComparisonTests
         Assert.Contains("if (!ReviewIsCurrent()) { RetireReview(); return; }", handler);
         Assert.Contains("showValues: true", handler);
         Assert.Contains("reveal.Unchecked +=", handler);
+        int selection = handler.IndexOf("SelectionChangedEventHandler earlierChanged", StringComparison.Ordinal);
+        Assert.True(selection >= 0);
+        int reset = handler.IndexOf("reveal.IsChecked = false", selection, StringComparison.Ordinal);
+        int nextSummary = handler.IndexOf("CompareSelected()", selection, StringComparison.Ordinal);
+        Assert.True(reset > selection && nextSummary > reset);
+        Assert.Contains("CompareSavedAncestorVersions(_snapshot, workflow, selected", handler);
+        Assert.Contains("earlier.SelectionChanged -= earlierChanged;", handler);
         Assert.Contains("if (Visibility != Visibility.Visible) RetireReview();", handler);
         Assert.Contains("details.Text = string.Empty;", handler);
         Assert.Contains("dialog.Hide();", handler);

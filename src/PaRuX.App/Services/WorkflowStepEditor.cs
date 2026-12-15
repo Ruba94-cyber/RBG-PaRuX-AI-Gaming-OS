@@ -144,13 +144,25 @@ internal static class WorkflowStepEditor
     // Versions do not have stable step IDs. Compare by saved position rather
     // than guessing whether an item was edited, inserted or moved.
     internal static string? CompareSavedVersions(WorkflowDto newer, WorkflowDto previous, bool italian,
-        bool showValues = false)
+        bool showValues = false) =>
+        Guid.TryParseExact(newer.Id, "N", out var nextId) && nextId != Guid.Empty
+        && Guid.TryParseExact(previous.Id, "N", out var priorId) && priorId != Guid.Empty && nextId != priorId
+        && string.Equals(newer.PreviousVersionId, previous.Id, StringComparison.Ordinal)
+        && previous.VersionNumber is >= 1 and < int.MaxValue && newer.VersionNumber == previous.VersionNumber + 1
+            ? CompareVerifiedVersions(newer, previous, italian, showValues) : null;
+
+    internal static IReadOnlyList<WorkflowDto> ComparablePreviousVersions(IReadOnlyList<WorkflowDto> snapshot,
+        WorkflowDto newer) => FindPreviousVersions(snapshot, newer, requireHead: false)
+            .OrderByDescending(v => v.VersionNumber).ToArray();
+
+    internal static string? CompareSavedAncestorVersions(IReadOnlyList<WorkflowDto> snapshot, WorkflowDto newer,
+        WorkflowDto previous, bool italian, bool showValues = false) =>
+        FindPreviousVersions(snapshot, newer, requireHead: false).Contains(previous)
+            ? CompareVerifiedVersions(newer, previous, italian, showValues) : null;
+
+    private static string? CompareVerifiedVersions(WorkflowDto newer, WorkflowDto previous, bool italian, bool showValues)
     {
-        if (!Guid.TryParseExact(newer.Id, "N", out var nextId) || nextId == Guid.Empty
-            || !Guid.TryParseExact(previous.Id, "N", out var priorId) || priorId == Guid.Empty || nextId == priorId
-            || !string.Equals(newer.PreviousVersionId, previous.Id, StringComparison.Ordinal)
-            || previous.VersionNumber is < 1 or int.MaxValue || newer.VersionNumber != previous.VersionNumber + 1
-            || newer.Steps is not { } after || previous.Steps is not { } before
+        if (newer.Steps is not { } after || previous.Steps is not { } before
             || !HasBoundedSavedSteps(before) || !HasBoundedSavedSteps(after))
             return null;
 
@@ -323,10 +335,14 @@ internal static class WorkflowStepEditor
     // Use exact snapshot objects and verify every edge from that head; do not guess
     // across a missing version, another family, or a branched snapshot.
     internal static IReadOnlySet<WorkflowDto> RestorablePreviousVersions(IReadOnlyList<WorkflowDto> snapshot,
-        WorkflowDto head)
+        WorkflowDto head) => FindPreviousVersions(snapshot, head, requireHead: true);
+
+    private static IReadOnlySet<WorkflowDto> FindPreviousVersions(IReadOnlyList<WorkflowDto> snapshot,
+        WorkflowDto head, bool requireHead)
     {
         var restorable = new HashSet<WorkflowDto>(ReferenceEqualityComparer.Instance);
-        if (!ValidIdentity(head) || head.VersionNumber is <= 1 or int.MaxValue) return restorable;
+        if (!ValidIdentity(head) || head.VersionNumber <= 1 || (requireHead && head.VersionNumber == int.MaxValue))
+            return restorable;
 
         var rows = new Dictionary<string, WorkflowDto?>(StringComparer.OrdinalIgnoreCase);
         var successors = new Dictionary<string, WorkflowDto?>(StringComparer.OrdinalIgnoreCase);
@@ -338,7 +354,7 @@ internal static class WorkflowStepEditor
                 successors[parent] = null;
         }
         if (!rows.TryGetValue(head.Id, out var recordedHead) || !ReferenceEquals(recordedHead, head)
-            || successors.ContainsKey(head.Id))
+            || (requireHead && successors.ContainsKey(head.Id)))
             return restorable;
 
         var child = head;

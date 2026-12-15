@@ -1401,7 +1401,7 @@ namespace PaRuX.Views
             actions.Children.Add(inspect);
             if (previous != null)
             {
-                var compare = VersionActionButton(T("Compare with previous…", "Confronta con precedente…"));
+                var compare = VersionActionButton(T("Compare versions…", "Confronta versioni…"));
                 AutomationProperties.SetAutomationId(compare, "Workflows_ComparePreviousVersion_Button");
                 compare.Click += async (_, _) =>
                 {
@@ -1413,7 +1413,18 @@ namespace PaRuX.Views
                         && _snapshot.Any(v => ReferenceEquals(v, previous));
                     if (_retireVersionComparison != null || !ReviewIsCurrent()) return;
                     bool italian = T("en", "it") == "it";
-                    string? diff = WorkflowStepEditor.CompareSavedVersions(workflow, previous, italian);
+                    var choices = WorkflowStepEditor.ComparablePreviousVersions(_snapshot, workflow);
+                    var earlier = new ComboBox { Header = T("Earlier saved version", "Versione precedente salvata") };
+                    AutomationProperties.SetAutomationId(earlier, "Workflows_VersionComparison_EarlierVersion");
+                    foreach (WorkflowDto option in choices) earlier.Items.Add("v" + option.VersionNumber);
+                    earlier.SelectedIndex = choices.Count > 0 ? 0 : -1;
+                    earlier.Visibility = choices.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+                    WorkflowDto? SelectedEarlier() => earlier.SelectedIndex >= 0 && earlier.SelectedIndex < choices.Count
+                        ? choices[earlier.SelectedIndex] : null;
+                    string? CompareSelected(bool showValues = false) => SelectedEarlier() is { } selected
+                        ? WorkflowStepEditor.CompareSavedAncestorVersions(_snapshot, workflow, selected, italian, showValues)
+                        : null;
+                    string? diff = CompareSelected();
                     string unavailable = T("The saved versions could not be compared safely.",
                         "Impossibile confrontare in sicurezza le versioni salvate.");
                     var details = new TextBlock
@@ -1428,6 +1439,7 @@ namespace PaRuX.Views
                     };
                     AutomationProperties.SetAutomationId(reveal, "Workflows_VersionComparison_RevealValues");
                     var body = new StackPanel { Spacing = 8 };
+                    body.Children.Add(earlier);
                     body.Children.Add(reveal);
                     body.Children.Add(new ScrollViewer
                     {
@@ -1435,7 +1447,9 @@ namespace PaRuX.Views
                     });
                     var dialog = new ContentDialog
                     {
-                        Title = "v" + previous.VersionNumber + " → v" + workflow.VersionNumber,
+                        Title = SelectedEarlier() is { } initial
+                            ? "v" + initial.VersionNumber + " → v" + workflow.VersionNumber
+                            : T("Compare saved versions", "Confronta versioni salvate"),
                         XamlRoot = root, Content = body, CloseButtonText = T("Close", "Chiudi")
                     };
 
@@ -1446,25 +1460,38 @@ namespace PaRuX.Views
                         retired = true;
                         details.Text = string.Empty;
                         reveal.IsEnabled = false;
+                        earlier.IsEnabled = false;
                         if (showing) dialog.Hide();
                     }
                     RoutedEventHandler unloaded = (_, _) => RetireReview();
                     RoutedEventHandler revealChecked = (_, _) =>
                     {
                         if (!ReviewIsCurrent()) { RetireReview(); return; }
-                        details.Text = WorkflowStepEditor.CompareSavedVersions(workflow, previous, italian, showValues: true)
-                            ?? unavailable;
+                        details.Text = CompareSelected(showValues: true) ?? unavailable;
                     };
                     RoutedEventHandler revealUnchecked = (_, _) =>
                     {
                         if (!ReviewIsCurrent()) { RetireReview(); return; }
-                        details.Text = diff ?? unavailable;
+                        details.Text = CompareSelected() ?? unavailable;
+                    };
+                    SelectionChangedEventHandler earlierChanged = (_, _) =>
+                    {
+                        if (!ReviewIsCurrent()) { RetireReview(); return; }
+                        details.Text = string.Empty;
+                        reveal.IsChecked = false; // Revealing one pair never opts into revealing the next.
+                        string? summary = CompareSelected();
+                        reveal.IsEnabled = summary != null;
+                        details.Text = summary ?? unavailable;
+                        dialog.Title = SelectedEarlier() is { } selected
+                            ? "v" + selected.VersionNumber + " → v" + workflow.VersionNumber
+                            : T("Compare saved versions", "Confronta versioni salvate");
                     };
                     _retireVersionComparison = RetireReview;
                     Unloaded += unloaded;
                     compare.Unloaded += unloaded;
                     reveal.Checked += revealChecked;
                     reveal.Unchecked += revealUnchecked;
+                    earlier.SelectionChanged += earlierChanged;
                     long visibilityCallback = RegisterPropertyChangedCallback(VisibilityProperty, (_, _) =>
                     {
                         if (Visibility != Visibility.Visible) RetireReview();
@@ -1483,6 +1510,7 @@ namespace PaRuX.Views
                         compare.Unloaded -= unloaded;
                         reveal.Checked -= revealChecked;
                         reveal.Unchecked -= revealUnchecked;
+                        earlier.SelectionChanged -= earlierChanged;
                         UnregisterPropertyChangedCallback(VisibilityProperty, visibilityCallback);
                         if (_retireVersionComparison == RetireReview) _retireVersionComparison = null;
                     }

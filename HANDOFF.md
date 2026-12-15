@@ -1,3 +1,8 @@
+## 2026-12-15 - Compare saved workflow versions across exact witnessed ancestry
+
+- This commit adds read-only cumulative comparison against an earlier version from one exact saved lineage. Failed ancestry resolution does not guess. Changing the reviewed baseline retires prior reveal; Restore, run and save behavior are unchanged.
+- Linux: 41/41 linked comparison, restore guard, inspection and source-wiring checks, versus 38/41 on the prior code. Full store, actual WinUI and Core acceptance remain NOT RUN.
+
 ## 2026-12-15 - Measure explicit off-center openings in the existing STL inspector
 
 - This commit enables explicit X/Y-offset opening measurement in the existing verified-file inspector; the same part can have distinct measured openings. Empty offsets keep the centered check, invalid positions do not guess, and the original bytes are unchanged.
