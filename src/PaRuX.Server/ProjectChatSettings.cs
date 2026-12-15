@@ -125,8 +125,9 @@ public sealed class KnowledgePinnedDocumentSource : IPinnedDocumentSource
     {
         try
         {
-            var passages = index.ReadPinnedPassages(pin.SourceId, pin.Name, out bool ambiguous);
-            if (passages is null) return new PinCandidate(pin.Name, null, false) { Ambiguous = ambiguous };
+            var passages = index.ReadPinnedPassages(pin.SourceId, pin.Name, out bool ambiguous, out bool previous);
+            if (passages is null)
+                return new PinCandidate(pin.Name, null, false) { Ambiguous = ambiguous, PreviousIndexedVersion = previous };
             var text = new StringBuilder();
             foreach (IndexedPassage passage in passages)
             {

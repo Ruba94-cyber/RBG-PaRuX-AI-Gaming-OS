@@ -5,6 +5,7 @@ namespace PaRuX.Intelligence;
 public sealed record PinCandidate(string Name, string? Text, bool Found)
 {
     public bool Ambiguous { get; init; }
+    public bool PreviousIndexedVersion { get; init; }
 }
 
 public sealed record PinnedDocumentPlan(string Name, bool Included, bool Truncated, int Tokens, string Text, string? Problem);
@@ -38,10 +39,11 @@ public static class DocumentPinPolicy
         bool exceeds = pins.Count > MaxPins;
         foreach (PinCandidate pin in pins.Take(MaxPins))
         {
-            if (pin.Ambiguous || !pin.Found || string.IsNullOrWhiteSpace(pin.Text))
+            if (pin.Ambiguous || pin.PreviousIndexedVersion || !pin.Found || string.IsNullOrWhiteSpace(pin.Text))
             {
                 docs.Add(new PinnedDocumentPlan(pin.Name, false, false, 0, string.Empty,
-                    pin.Ambiguous ? "ambiguous_name" : pin.Found ? "empty" : "not_found"));
+                    pin.Ambiguous ? "ambiguous_name" : pin.PreviousIndexedVersion ? "previous_indexed_version"
+                        : pin.Found ? "empty" : "not_found"));
                 continue;
             }
             int remaining = budget - used;
@@ -98,6 +100,9 @@ public static class DocumentPinPolicy
                 case "ambiguous_name": notes.Add(italian
                     ? d.Name + " escluso: più documenti indicizzati hanno questo nome nella fonte scelta"
                     : d.Name + " left out: more than one indexed document in the selected source has that name"); break;
+                case "previous_indexed_version": notes.Add(italian
+                    ? d.Name + " escluso: è rimasta solo la versione indicizzata precedente; ripeti la scansione della fonte"
+                    : d.Name + " left out: only the previous indexed version is available; rescan the source"); break;
                 case "empty": notes.Add(italian ? d.Name + " vuoto" : d.Name + " is empty"); break;
             }
         }

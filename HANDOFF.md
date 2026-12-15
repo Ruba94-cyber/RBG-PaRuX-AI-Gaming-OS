@@ -1,3 +1,8 @@
+## 2026-12-15 - Do not silently use retained document text in Workspace pins
+
+- The exact same-source basename, retained-version state and passages now come from one deferred SQLite snapshot. When only a previous indexed version exists, a current workspace pin contributes no generation text or token budget and explains that a rescan is needed. Ordinary search can still return a labeled retained copy, and metadata-only pins are unaffected.
+- Linux: 10/10 exact SQLite, context composition and EN/IT formatting tests versus 7/10 on the parent. Native WinUI, actual Chat and the automatic index refresh remain NOT RUN.
+
 ## 2026-12-15 - Reopen staged private comic bytes after an ambiguous observation
 
 - Existing private panel recovery accepts the exact saved known attempt/job after its observation becomes Unconfirmed. It recovers only already-protected bytes, preserves the same saved scope through verification, and rejects an unknown job, stale attempt or terminal state. Ordinary staging and direct reads still require Accepted. Nothing dispatches a render, publishes or deletes a panel, or completes its journal.

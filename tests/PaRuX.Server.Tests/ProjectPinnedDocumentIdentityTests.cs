@@ -91,6 +91,59 @@ public sealed class ProjectPinnedDocumentIdentityTests : IDisposable
         Assert.Contains("più documenti indicizzati", DocumentPinPolicy.FormatWarning(plan, true));
     }
 
+    [Theory]
+    [InlineData("en", "previous indexed version")]
+    [InlineData("it", "versione indicizzata precedente")]
+    public void Retained_text_never_enters_workspace_context_and_the_preview_explains_the_rescan(string language, string note)
+    {
+        const string sentinel = "Obsolete fixture warranty is 7 months.";
+        using var index = Open();
+        Seed("source-a", "prior/spec.md", "spec.md", sentinel, previous: true);
+        Seed("source-b", "neighbor/spec.md", "spec.md", "Other scope is not a fallback");
+        Assert.Contains(sentinel, Assert.Single(index.GetPassages(1)).Text);
+
+        int opens = 0;
+        index.ConfigureConnectionForTests = _ => opens++;
+        var result = Compose(index, "spec.md", "source-a", language);
+        Assert.Empty(result.PinnedText);
+        var pin = Assert.Single(result.Preview.Pins);
+        Assert.False(pin.Included);
+        Assert.Equal("previous_indexed_version", pin.Problem);
+        Assert.Equal(0, result.Preview.PinUsedTokens);
+        Assert.Equal(1, opens);
+        Assert.Contains("previous indexed version", result.Preview.PinWarning);
+        var localized = new DocumentPinPlan(
+            [new PinnedDocumentPlan(pin.Name, pin.Included, pin.Truncated, pin.Tokens, "", pin.Problem)],
+            result.Preview.PinBudgetTokens, result.Preview.PinUsedTokens, result.Preview.PinExceedsBudget, result.Preview.PinTokensEstimated);
+        Assert.Contains(note, DocumentPinPolicy.FormatWarning(localized, language == "it"));
+        Assert.DoesNotContain(sentinel, result.Preview.PinWarning);
+        Assert.DoesNotContain("prior/", result.Preview.PinWarning);
+    }
+
+    [Fact]
+    public void Current_pin_admission_and_passage_read_share_one_connection_and_never_switch_versions()
+    {
+        using var index = Open();
+        Seed("source-a", "notes.md", "notes.md", "Expected exact current text.");
+        int opens = 0;
+        index.ConfigureConnectionForTests = _ =>
+        {
+            if (++opens != 2) return;
+            using var competing = new SqliteConnection(new SqliteConnectionStringBuilder
+                { DataSource = Database, Pooling = false }.ToString());
+            competing.Open();
+            using var update = competing.CreateCommand();
+            update.CommandText = @"UPDATE kn_files SET previous_indexed_version=1;
+UPDATE kn_chunks SET text='Competing retained text.';";
+            update.ExecuteNonQuery();
+        };
+
+        var result = Compose(index, "notes.md", "source-a");
+        Assert.Equal(1, opens);
+        Assert.Contains("Expected exact current text.", result.PinnedText);
+        Assert.DoesNotContain("Competing retained text.", result.PinnedText);
+    }
+
     private KnowledgeIndex Open()
     {
         var index = new KnowledgeIndex(Database);
@@ -98,13 +151,13 @@ public sealed class ProjectPinnedDocumentIdentityTests : IDisposable
         return index;
     }
 
-    private void Seed(string source, string path, string name, string text, string? extractor = null)
+    private void Seed(string source, string path, string name, string text, string? extractor = null, bool previous = false)
     {
         using var db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = Database, Pooling = false }.ToString());
         db.Open();
         using var sql = db.CreateCommand();
-        sql.CommandText = @"INSERT INTO kn_files(source_id,path,name,size,mtime_ticks,hash,tier,extractor,indexed_utc)
-VALUES ($source,$path,$name,100,100,$hash,'full',$extractor,'2020-01-01T00:00:00Z');
+        sql.CommandText = @"INSERT INTO kn_files(source_id,path,name,size,mtime_ticks,hash,tier,extractor,indexed_utc,previous_indexed_version)
+VALUES ($source,$path,$name,100,100,$hash,'full',$extractor,'2020-01-01T00:00:00Z',$previous);
 INSERT INTO kn_chunks(file_id,ord,text,char_offset) VALUES(last_insert_rowid(),1,$text,0);";
         sql.Parameters.AddWithValue("$source", source);
         sql.Parameters.AddWithValue("$path", path);
@@ -112,14 +165,15 @@ INSERT INTO kn_chunks(file_id,ord,text,char_offset) VALUES(last_insert_rowid(),1
         sql.Parameters.AddWithValue("$hash", new string('A', 64));
         sql.Parameters.AddWithValue("$text", text);
         sql.Parameters.AddWithValue("$extractor", (object?)extractor ?? DBNull.Value);
+        sql.Parameters.AddWithValue("$previous", previous ? 1 : 0);
         sql.ExecuteNonQuery();
     }
 
-    private static ProjectChatContext.Result Compose(KnowledgeIndex index, string name, string scope) =>
+    private static ProjectChatContext.Result Compose(KnowledgeIndex index, string name, string scope, string language = "en") =>
         ProjectChatContext.Compose(new ProjectDto { Goal = "Local fixture project" }, new ProjectChatSettingsDto
         {
             PinnedDocuments = [new() { Name = name, SourceId = scope }]
-        }, new Docs(index), DateTimeOffset.UnixEpoch, "en", text => text.Length);
+        }, new Docs(index), DateTimeOffset.UnixEpoch, language, text => text.Length);
 
     private sealed class Docs(KnowledgeIndex index) : IPinnedDocumentSource
     {
