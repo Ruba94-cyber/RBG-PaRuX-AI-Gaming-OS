@@ -198,7 +198,8 @@ public sealed class BackupService
                     BackupSqliteFileTo(ClientHistoryDbPath, conversationsTemp);
                 else
                     _conversations.BackupDatabaseTo(conversationsTemp);
-                manifest.Contents.ConversationCount = CountRows(conversationsTemp, "conversations");
+                manifest.Contents.ConversationCount = PrepareConversationArchive(conversationsTemp,
+                    privateRollbackSnapshot: unsnapshottable is not null, ct);
                 manifest.Contents.ConversationsIncluded = true;
             });
 
@@ -1105,6 +1106,14 @@ public sealed class BackupService
         {
             throw new InvalidDataException($"{label} in this backup is not a valid, readable database: {ex.Message}");
         }
+    }
+
+    internal static int PrepareConversationArchive(string stagedPath, bool privateRollbackSnapshot, CancellationToken ct)
+    {
+        // Only user-facing exports can travel to another device. Keep
+        // private pre-restore safety snapshots exact for local rollback.
+        if (!privateRollbackSnapshot) ConversationBackupPrivacy.FilterStagedExport(stagedPath, ct);
+        return CountRows(stagedPath, "conversations");
     }
 
     private static int CountRows(string sqliteFilePath, string table)

@@ -1,3 +1,8 @@
+## 2026-12-15 - Export only retained conversations in portable backups
+
+- This commit rebuilds the staged history member of a portable backup with known schema, exact retained rows and child references whose case-exact parent is retained. The source schema, old SQLite pages and sidecars do not travel. Unsupported layouts refuse export. The live store and its separate local rollback snapshot are unchanged.
+- Linux: 8/8 real SQLite and ZIP cases, versus 1/8 for the raw-copy baseline. Covered a WAL source copied with the existing backup API, an escaped staging filename, potentially revealing source DDL, ordinary retained rows and their references, and a reopened export. Actual Windows backup/restore and paired Incognito acceptance remain NOT RUN.
+
 ## 2026-12-15 - Allow the VRAM watcher to arm after a verified explicit media start
 
 - This commit describes a successful explicit Media Start with no pending job using a scoped transition in the existing idle observation. The watcher can bracket the same valid observation on both sides of the baseline sample. A change, ambiguous receipt or job acknowledgement refuses the baseline. It adds no GPU, scheduler, process or launch action and does not attest memory release.

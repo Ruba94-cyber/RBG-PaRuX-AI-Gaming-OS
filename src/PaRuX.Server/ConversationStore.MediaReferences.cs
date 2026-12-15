@@ -11,7 +11,7 @@ public sealed partial class ConversationStore
     // Media history is independent of the opaque JSON document: old clients can still
     // replace that document without erasing the paired client's references. The existing
     // conversation SQLite backup includes both tables. This stores identifiers only.
-    private const string ConversationMediaSchema = @"
+    internal const string ConversationMediaSchema = @"
 CREATE TABLE IF NOT EXISTS conversation_media_refs (
     sequence INTEGER PRIMARY KEY,
     conversation_id TEXT NOT NULL,

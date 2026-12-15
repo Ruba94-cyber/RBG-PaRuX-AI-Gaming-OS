@@ -68,7 +68,7 @@ CREATE INDEX IF NOT EXISTS ix_conversations_updated ON conversations(updated_utc
     // Old Android documents omit this field. Canonical false is the only explicit
     // value that may join shared history. Never expose legacy private rows just
     // because earlier releases accepted them unconditionally.
-    private static string IsRetainedSql(string document) => $"""
+    internal static string IsRetainedSql(string document) => $"""
         CASE
         WHEN json_valid({document}) <> 1 THEN 0
         WHEN json_type({document}) <> 'object' THEN 0
