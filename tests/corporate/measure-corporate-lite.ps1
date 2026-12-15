@@ -217,7 +217,64 @@ function Assert-CorporateBoundInventory([IO.Compression.ZipArchive]$Archive, $Ma
     } finally { $hasher.Dispose() }
 }
 
-function Read-CorporateBoundManifest([IO.Stream]$PackageStream, [string]$ZipSha256, [string]$SourceCommit, $Identity) {
+function Assert-CorporateOfflineStartupInventory([IO.Compression.ZipArchive]$Archive, $Manifest) {
+    foreach ($flag in @('modelIncluded', 'embeddingIncluded', 'rerankerIncluded')) {
+        if ($Manifest.$flag -isnot [bool] -or -not $Manifest.$flag) {
+            throw 'Strict Corporate acceptance requires the bundled chat, embedding and reranker assets.'
+        }
+    }
+    $prefix = 'PaRuX-Corporate-Lite/'
+    foreach ($relative in @('PaRuXData/settings.json', 'PaRuXData/ai-runtimes/embeddings/model.onnx',
+        'PaRuXData/ai-runtimes/embeddings/vocab.txt', 'PaRuXData/ai-runtimes/embeddings/tokenizer_config.json',
+        'PaRuXData/ai-runtimes/embeddings/config.json', 'PaRuXData/ai-runtimes/reranker/model.onnx',
+        'PaRuXData/ai-runtimes/reranker/vocab.txt')) {
+        $entry = $Archive.GetEntry($prefix + $relative)
+        if ($null -eq $entry -or $entry.Length -le 0) {
+            throw 'Strict Corporate acceptance lacks a nonempty settings or retrieval startup file.'
+        }
+    }
+    $cpu = @($Archive.Entries | Where-Object {
+        $_.FullName -cmatch '^PaRuX-Corporate-Lite/PaRuXData/LocalAI/runtime/llama\.cpp-[^/]+-cpu/llama-server\.exe$'
+    } | Select-Object -First 2)
+    if ($cpu.Count -ne 1 -or $cpu[0].Length -lt 4096) {
+        throw 'Strict Corporate acceptance requires one bundled CPU runtime executable.'
+    }
+
+    # The release producer writes a bounded UTF-8 marker. Resolve exactly
+    # one existing top-level package member, never a fallback model or a path.
+    $modelRoot = $prefix + 'PaRuXData/models/'
+    $entry = $Archive.GetEntry($modelRoot + '.corporate-default-model')
+    if ($null -eq $entry -or $entry.Length -lt 1 -or $entry.Length -gt 4096) {
+        throw 'Strict Corporate acceptance requires a bounded bundled model marker.'
+    }
+    $buffer = [byte[]]::new([int]$entry.Length)
+    $reader = $entry.Open()
+    try {
+        for ($offset = 0; $offset -lt $buffer.Length; $offset += $read) {
+            $read = $reader.Read($buffer, $offset, $buffer.Length - $offset)
+            if ($read -le 0) { throw 'Strict Corporate model marker ended early.' }
+        }
+        if ($reader.ReadByte() -ne -1) { throw 'Strict Corporate model marker size did not match.' }
+    } finally { $reader.Dispose() }
+    try { $model = [Text.UTF8Encoding]::new($false, $true).GetString($buffer).TrimStart([char]0xfeff).Trim() }
+    catch { throw 'Strict Corporate model marker is not valid UTF-8.' }
+    if ($model -cnotmatch '(?i)\A[^/\\:\x00-\x1f\x7f]{1,250}\.gguf\z') {
+        throw 'Strict Corporate model marker must name a bundled GGUF leaf.'
+    }
+    $candidate = $Archive.GetEntry($modelRoot + $model)
+    if ($null -eq $candidate -or $candidate.Length -lt 65536) {
+        throw 'Strict Corporate model marker does not identify a complete candidate member.'
+    }
+    $modelStream = $candidate.Open()
+    try {
+        foreach ($value in @(71, 71, 85, 70)) {
+            if ($modelStream.ReadByte() -ne $value) { throw 'Strict Corporate pinned candidate does not have a GGUF header.' }
+        }
+    } finally { $modelStream.Dispose() }
+}
+
+function Read-CorporateBoundManifest([IO.Stream]$PackageStream, [string]$ZipSha256, [string]$SourceCommit, $Identity,
+    [switch]$RequireOfflineStartup) {
     # Never extract or even interpret archive entries before matching the caller's expected bytes.
     $Identity.bindingStatus = 'FAIL'
     $Identity.memberHashesVerified = $false
@@ -264,6 +321,7 @@ function Read-CorporateBoundManifest([IO.Stream]$PackageStream, [string]$ZipSha2
         $Identity.sourceCommit = $manifest.sourceCommit
         if ($Identity.sourceCommit -ine $SourceCommit) { throw 'Corporate ZIP source commit does not match the expected candidate.' }
         Assert-CorporateBoundInventory $archive $manifest
+        if ($RequireOfflineStartup) { Assert-CorporateOfflineStartupInventory $archive $manifest }
         $Identity.memberHashesVerified = $true
         $Identity.bindingStatus = 'PASS'
         return $manifest
@@ -1123,7 +1181,7 @@ try {
     $packageStream = [IO.File]::Open((Resolve-Path -LiteralPath $ZipPath).Path, [IO.FileMode]::Open,
         [IO.FileAccess]::Read, [IO.FileShare]::Read)
     if ($bindingRequested) {
-        $bundleManifest = Read-CorporateBoundManifest $packageStream $ExpectedZipSha256 $ExpectedSourceCommit $packageIdentity
+        $bundleManifest = Read-CorporateBoundManifest $packageStream $ExpectedZipSha256 $ExpectedSourceCommit $packageIdentity -RequireOfflineStartup:$EnforceAcceptance
     } else {
         $packageIdentity.sha256 = (Get-FileHash -InputStream $packageStream -Algorithm SHA256).Hash.ToLowerInvariant()
     }

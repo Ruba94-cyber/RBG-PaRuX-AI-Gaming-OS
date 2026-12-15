@@ -13,6 +13,13 @@ foreach ($name in @('Test-CorporateBindingRequested', 'Assert-CorporateBoundInve
     . ([scriptblock]::Create($function.Extent.Text))
 }
 
+$startupHelper = $ast.Find({
+    param($node)
+    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+        $node.Name -ceq 'Assert-CorporateOfflineStartupInventory'
+}, $true)
+if ($null -ne $startupHelper) { . ([scriptblock]::Create($startupHelper.Extent.Text)) }
+
 $checked = 0
 function Assert-Refused([scriptblock]$Operation, [string]$Expected) {
     $failure = $null
@@ -229,9 +236,81 @@ try {
     $checked++
 } finally { $zip.Dispose() }
 
+# Strict startup prerequisites are verified in the same held ZIP, without
+# native launch, extraction, fixtures from a real model, or private data.
+$marker = 'PaRuXData/models/.corporate-default-model'
+$gguf = 'PaRuXData/models/synthetic.gguf'
+$cpu = 'PaRuXData/LocalAI/runtime/llama.cpp-fixture-cpu/llama-server.exe'
+$retrieval = @('PaRuXData/settings.json', 'PaRuXData/ai-runtimes/embeddings/model.onnx',
+    'PaRuXData/ai-runtimes/embeddings/vocab.txt', 'PaRuXData/ai-runtimes/embeddings/tokenizer_config.json',
+    'PaRuXData/ai-runtimes/embeddings/config.json', 'PaRuXData/ai-runtimes/reranker/model.onnx',
+    'PaRuXData/ai-runtimes/reranker/vocab.txt')
+$ggufPayload = [byte[]]::new(65536)
+[Text.Encoding]::ASCII.GetBytes('GGUF').CopyTo($ggufPayload, 0)
+$strictPaths = $requiredPaths + $retrieval + @($marker, $gguf, $cpu)
+$defects = @()
+foreach ($case in @('valid', 'missing-settings', 'empty-onnx', 'missing-reranker',
+    'missing-cpu', 'short-cpu', 'multiple-cpu', 'missing-marker', 'invalid-utf8-marker',
+    'marker-path', 'missing-pinned-member', 'case-aliased-pinned-member', 'short-model', 'wrong-gguf-header', 'string-flag')) {
+    $paths = $strictPaths
+    $utf8 = [Text.UTF8Encoding]::new($true)
+    $payloads = @{
+        $marker = [byte[]]($utf8.GetPreamble() + $utf8.GetBytes("synthetic.gguf`r`n"))
+        $gguf = $ggufPayload
+        $cpu = [byte[]]::new(4096)
+    }
+    switch ($case) {
+        'missing-settings' { $paths = @($paths | Where-Object { $_ -cne $retrieval[0] }) }
+        'empty-onnx' { $payloads[$retrieval[1]] = [byte[]]::new(0) }
+        'missing-reranker' { $paths = @($paths | Where-Object { $_ -cne $retrieval[-2] }) }
+        'missing-cpu' { $paths = @($paths | Where-Object { $_ -cne $cpu }) }
+        'short-cpu' { $payloads[$cpu] = [byte[]]::new(4095) }
+        'multiple-cpu' { $paths += 'PaRuXData/LocalAI/runtime/llama.cpp-other-cpu/llama-server.exe' }
+        'missing-marker' { $paths = @($paths | Where-Object { $_ -cne $marker }) }
+        'invalid-utf8-marker' { $payloads[$marker] = [byte[]]@(255, 0) }
+        'marker-path' { $payloads[$marker] = $utf8.GetBytes('../synthetic.gguf') }
+        'missing-pinned-member' { $payloads[$marker] = $utf8.GetBytes('missing.gguf') }
+        'case-aliased-pinned-member' { $payloads[$marker] = $utf8.GetBytes('SYNTHETIC.gguf') }
+        'short-model' { $payloads[$gguf] = [Text.Encoding]::ASCII.GetBytes('GGUF') }
+        'wrong-gguf-header' { $payloads[$gguf] = [byte[]]::new(65536) }
+    }
+    $metadata = New-InertManifest $source $paths
+    $metadata.modelIncluded = $true
+    $metadata.embeddingIncluded = $true
+    $metadata.rerankerIncluded = if ($case -ceq 'string-flag') { 'true' } else { $true }
+    foreach ($row in $metadata.files) {
+        if (-not $payloads.ContainsKey($row.path)) { continue }
+        $bytes = $payloads[$row.path]
+        $row.size = $bytes.Length
+        $row.sha256 = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
+    }
+    $zip = New-InertZip ($metadata | ConvertTo-Json -Depth 4 -Compress) -Paths $paths -Payloads $payloads
+    try {
+        $sha = (Get-FileHash -InputStream $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+        $diagnostic = @{}
+        $null = Read-CorporateBoundManifest $zip $sha $source $diagnostic
+        if ($diagnostic.bindingStatus -cne 'PASS') { throw 'Identity-only verification was changed.' }
+        $identity = @{}
+        try {
+            $null = Read-CorporateBoundManifest $zip $sha $source $identity -RequireOfflineStartup
+            if ($case -cne 'valid') { $defects += $case }
+            elseif ($identity.bindingStatus -cne 'PASS' -or -not $identity.memberHashesVerified) {
+                throw 'Valid strict package inventory did not bind.'
+            }
+        } catch {
+            if ($case -ceq 'valid' -or $_.Exception.Message -cnotlike 'Strict Corporate *' -or
+                $identity.bindingStatus -cne 'FAIL' -or $identity.memberHashesVerified) { throw }
+        }
+        if ($zip.Position -ne 0) { throw 'Checking startup members left the archive stream displaced.' }
+        $checked++
+    } finally { $zip.Dispose() }
+}
+if ($defects.Count) { throw ('Strict startup fixture cases were incorrectly accepted: ' + ($defects -join ', ')) }
+
 # The production entry point is not invoked here: it requires the Windows acceptance environment.
 $code = $ast.Extent.Text
-if ($code.IndexOf('$bundleManifest = Read-CorporateBoundManifest $packageStream') -lt 0 -or
+if (-not $code.Contains('-RequireOfflineStartup:$EnforceAcceptance') -or
+    $code.IndexOf('$bundleManifest = Read-CorporateBoundManifest $packageStream') -lt 0 -or
     $code.IndexOf('$bundleManifest = Read-CorporateBoundManifest $packageStream') -ge
     $code.IndexOf('Expand-CorporateHeldPackage $packageStream $extract') -or
     $code.IndexOf('Expand-CorporateHeldPackage $packageStream $extract') -ge

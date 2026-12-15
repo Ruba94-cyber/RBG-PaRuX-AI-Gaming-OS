@@ -1,3 +1,8 @@
+## 2026-12-15 - Verify Corporate Portable startup members before native acceptance extraction
+
+- This commit checks actual required nonempty startup members and the exact bounded default GGUF marker before extracting the same held ZIP in strict acceptance. Generic hash-only diagnostics remain compatible. The prerequisite does not imply launch, inference or signing.
+- Linux: 48/48 inert held ZIP and PowerShell cases, including 14 new refusals. Native clean or managed Windows startup, offline inference and signing remain NOT RUN.
+
 ## 2026-12-15 - Require a local admissible model library for reviewed Use in Chat
 
 - This commit refuses unavailable local model-library paths and known GGUF auxiliary heads in the reviewed ordinary Chat selection. Later observed ancestor relocation retires the in-process witness. It neither claims a path-race-proof lease nor changes other manual selection routes.
