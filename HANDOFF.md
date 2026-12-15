@@ -1,3 +1,8 @@
+## 2026-12-15 - Navigate Go methods by receiver in Saved Symbols
+
+- This commit enables `Decoder.Read` and `Encoder.Read` navigation to exact physical method-token lines in supported Go receiver declarations. Comments, strings and nested code are outside the projection; case ambiguity refuses a qualified alias. Old rows remain, and a Go-only declaration witness enables incremental refresh without invoking external tools.
+- Linux: 4/4 exact parser and real SQLite Saved Symbols checks versus 1/4 on the parent, plus exact witness and reset SQL checks. Full service migration, Go LSP and binding, Windows and 50,000-file acceptance remain NOT RUN.
+
 ## 2026-12-15 - Distinguish a partial model feed refresh from a complete catalogue
 
 - This commit reports which broad feed queries could not be used, separately from candidate-cap overflow. Valid empty feeds do not count as unavailable, and a nonempty malformed feed cannot count as success with no valid repository. Observed offers, existing eligibility and AUTO authority are unchanged.

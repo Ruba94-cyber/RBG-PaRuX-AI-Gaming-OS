@@ -1,0 +1,142 @@
+using Microsoft.Data.Sqlite;
+using PaRuX.Contracts;
+using PaRuX.Server.ContextGraph;
+using Xunit;
+
+namespace PaRuX.Server.Tests;
+
+public sealed class GoReceiverNavigationTests
+{
+    [Fact]
+    public void Qualifies_exact_physical_declarations_without_losing_existing_names()
+    {
+        var declarations = RepoIndexService.ExtractSymbols("codec.go",
+        [
+            "package fixture",
+            "type Decoder[T any] struct{}",
+            "func (d *Decoder[T]) Read() {}",
+            "func (Encoder) Read() {}",
+            "func (",
+            "    p Pair[A, B],",
+            ") Decode() {}",
+            "func Read() {}"
+        ]);
+        Assert.Contains(declarations, row => row.Name == "Read" && row.LineNumber == 3);
+        Assert.Contains(declarations, row => row.Name == "Read" && row.LineNumber == 8);
+        Assert.Equal(new[]
+        {
+            ("Decoder.Read", "receiver method Decoder.Read", 3),
+            ("Encoder.Read", "receiver method Encoder.Read", 4),
+            ("Pair.Decode", "receiver method Pair.Decode", 7)
+        }, declarations.Where(row => row.Signature.StartsWith("receiver method ", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void Comments_strings_nested_code_and_case_collisions_do_not_claim_receiver_locations()
+    {
+        var declarations = RepoIndexService.ExtractSymbols("codec.go",
+        [
+            "package fixture",
+            "/* old docs:",
+            "func (Phantom) Run() {}",
+            "*/",
+            "const raw = `",
+            "func (Ghost) Run() {}",
+            "`",
+            "func (Codec) Read() {}",
+            "func (codec) read() {}",
+            "func (Live) Run() {",
+            "    nested := func(x Live) { _ = x }",
+            "    _ = nested",
+            "}",
+            "var anonymous = func(x Live) func() { return nil }",
+            "func (Live) // a newline here introduces an implicit semicolon",
+            "Wrong() {}",
+            "func (Qualified.Part) Bad() {}"
+        ]);
+        Assert.Equal(("Live.Run", "receiver method Live.Run", 10), Assert.Single(declarations,
+            row => row.Signature.StartsWith("receiver method ", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void Canceled_or_incomplete_scans_never_supply_new_locations()
+    {
+        Assert.ThrowsAny<OperationCanceledException>(() =>
+            RepoIndexService.ExtractSymbols("c.go", ["func (C) F() {}"], new CancellationToken(canceled: true)));
+        Assert.DoesNotContain(RepoIndexService.ExtractSymbols("c.go", ["func (C) F() {}", "/* incomplete"]),
+            row => row.Name == "C.F");
+        Assert.DoesNotContain(RepoIndexService.ExtractSymbols("c.go", ["func (C) F() {"]),
+            row => row.Name == "C.F");
+    }
+
+    [Fact]
+    public void Unchanged_go_epoch_refresh_appends_exact_saved_navigation_and_keeps_old_ids()
+    {
+        using var sandbox = new TemporaryStore();
+        string repo = sandbox.Repo, state = sandbox.State;
+        const string relative = "codec.go";
+        string text = "package fixture\ntype Codec struct{}\nfunc (Codec) Read() {}\n";
+        File.WriteAllText(Path.Combine(repo, relative), text);
+        File.WriteAllText(Path.Combine(repo, "other.cs"), "class Retained {}");
+        var graph = new ContextGraphStore(state);
+        var index = new RepoIndexService(graph) { GitHistoryEvidenceProviderForTest = _ =>
+            new Dictionary<string, (int CommitCount, long LastCommitUnix)>() };
+        var service = new SemanticIndexV2Service(state, index);
+        service.Register(new RegisterSemanticRepositoryRequest { Alias = "fixture", RepositoryRoot = repo });
+        var request = new SemanticIndexSyncRequest { Aliases = ["fixture"], VerifyAllHashes = true };
+        service.Sync(request);
+        service.Sync(request);
+        string bare = Assert.Single(graph.ListEntities("symbol"), item => item.Name == "Read").Id;
+        string file = Assert.Single(graph.ListEntities("file"), item => item.Name == relative).Id;
+        string other = Assert.Single(graph.ListEntities("symbol"), item => item.Name == "Retained").Id;
+        var note = graph.CreateEntity(new CreateContextEntityRequest
+            { EntityType = "note", Name = "Reviewed fixture", Source = "owner" });
+        var link = graph.CreateRelation(new CreateContextRelationRequest
+            { FromEntityId = note.Id, ToEntityId = bare, RelationType = "USES", Source = "owner" });
+        if (graph.ListEntities("symbol").SingleOrDefault(item => item.Name == "Codec.Read") is { } projected)
+            Assert.True(graph.DeleteEntity(projected.Id));
+
+        using (var sql = new SqliteConnection(new SqliteConnectionStringBuilder
+            { DataSource = Path.Combine(state, "semantic-index-v2.db"), Pooling = false }.ToString()))
+        {
+            sql.Open();
+            using var command = sql.CreateCommand();
+            command.CommandText = "DELETE FROM semantic_go_projection WHERE alias='fixture';";
+            Assert.Equal(1, command.ExecuteNonQuery());
+        }
+
+        var observed = new List<string>();
+        index.AfterFileProjectedForTest = observed.Add;
+        var reopened = new SemanticIndexV2Service(state, index);
+        var result = Assert.Single(reopened.Sync(request).Repositories);
+        Assert.False(result.FullRebuild);
+        Assert.Equal(0, result.ChangedFiles);
+        Assert.Equal(new[] { relative }, observed);
+        Assert.Equal(bare, Assert.Single(graph.ListEntities("symbol"), item => item.Name == "Read").Id);
+        Assert.Equal(file, Assert.Single(graph.ListEntities("file"), item => item.Name == relative).Id);
+        Assert.Equal(other, Assert.Single(graph.ListEntities("symbol"), item => item.Name == "Retained").Id);
+        Assert.Contains(graph.GetNeighborhood(note.Id)!.OutgoingRelations, relation => relation.Id == link.Id);
+        var response = SavedRepoSymbolReader.Read(Path.Combine(state, "context-graph.db"),
+            SavedRepoSymbolSearchPolicy.RepositoryKey(repo)!, "Codec.Read", default, relative, filterFile: true);
+        Assert.Equal(new SavedRepoSymbol("Codec.Read", relative, 3), Assert.Single(response.Symbols));
+
+        observed.Clear();
+        reopened.Sync(request);
+        Assert.Empty(observed);
+        Assert.Equal(text, File.ReadAllText(Path.Combine(repo, relative)));
+    }
+
+    private sealed class TemporaryStore : IDisposable
+    {
+        private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("parux-go-symbol-");
+        public string Repo => _root.CreateSubdirectory("repo").FullName;
+        public string State => _root.CreateSubdirectory("state").FullName;
+
+        public void Dispose()
+        {
+            SqlitePoolIsolation.ClearDatabasePools(Path.Combine(State, "context-graph.db"));
+            SqlitePoolIsolation.ClearDatabasePools(Path.Combine(State, "semantic-index-v2.db"));
+            _root.Delete(recursive: true);
+        }
+    }
+}

@@ -1750,7 +1750,10 @@ public sealed class RepoIndexService
         if (JavaScriptDeclarationIndex.SupportsExtension(extension)
             && JavaScriptDeclarationIndex.TryRead(extension, lines, cancellationToken, jsSyntax) is { } jsDeclarations)
             return jsDeclarations;
-        return ExtractTextualSymbols(extension, lines, cancellationToken);
+        var textual = ExtractTextualSymbols(extension, lines, cancellationToken);
+        if (extension == ".go")
+            textual.AddRange(GoReceiverDeclarationIndex.Read(lines, cancellationToken));
+        return textual;
     }
 
     private static List<(string Name, string Signature, int LineNumber)> ExtractTextualSymbols(

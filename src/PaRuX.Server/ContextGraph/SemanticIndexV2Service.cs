@@ -56,6 +56,7 @@ public sealed partial class SemanticIndexV2Service
     internal const int FullRebuildMinimumFiles = 200;
     // Increment independently whenever a language's declarations can change without a source-byte change.
     private const int CSharpProjectionEpoch = 33;
+    private const int GoProjectionEpoch = 1;
     private const int JavaScriptProjectionEpoch = 9;
     private const int JavaScriptTopologyEpoch = 5;
     // Bump when the pinned optional compiler or its declaration projection changes.
@@ -65,6 +66,7 @@ public sealed partial class SemanticIndexV2Service
     private const int JvmImportTopologyEpoch = 2;
     private const int PythonProjectionEpoch = 2;
     private const string CSharpProjectionTable = "semantic_csharp_projection";
+    private const string GoProjectionTable = "semantic_go_projection";
     private const string JavaScriptProjectionTable = "semantic_javascript_projection";
     private const string JavaScriptTopologyTable = "semantic_javascript_topology";
     private const string TypeScriptProjectionTable = "semantic_typescript_projection";
@@ -114,7 +116,7 @@ public sealed partial class SemanticIndexV2Service
         lock (Gate)
         {
             if (_initialized && SqliteSchemaGuard.HasAllTables(connection, "semantic_repositories", "semantic_files",
-                "semantic_pending", CSharpProjectionTable, JavaScriptProjectionTable, JavaScriptTopologyTable,
+                "semantic_pending", CSharpProjectionTable, GoProjectionTable, JavaScriptProjectionTable, JavaScriptTopologyTable,
                 TypeScriptProjectionTable, TypeScriptTopologyTable, PythonTopologyTable, PythonProjectionTable, JvmImportTopologyTable)) return;
             using SqliteCommand command = connection.CreateCommand();
             command.CommandText = @"
@@ -136,6 +138,12 @@ CREATE TABLE IF NOT EXISTS semantic_files (
 );
 CREATE INDEX IF NOT EXISTS ix_semantic_files_alias ON semantic_files(alias);
 CREATE TABLE IF NOT EXISTS semantic_csharp_projection (
+    alias TEXT PRIMARY KEY COLLATE NOCASE,
+    repository_root TEXT NOT NULL,
+    synced_utc TEXT NOT NULL,
+    epoch INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS semantic_go_projection (
     alias TEXT PRIMARY KEY COLLATE NOCASE,
     repository_root TEXT NOT NULL,
     synced_utc TEXT NOT NULL,
@@ -270,7 +278,7 @@ CREATE TABLE IF NOT EXISTS semantic_pending (
             {
                 _index.RemoveRepositoryIndex(existing.RepositoryRoot);
                 using SqliteCommand clear = connection.CreateCommand();
-                clear.CommandText = "DELETE FROM semantic_files WHERE alias=$alias; DELETE FROM semantic_pending WHERE alias=$alias; DELETE FROM semantic_csharp_projection WHERE alias=$alias; DELETE FROM semantic_javascript_projection WHERE alias=$alias; DELETE FROM semantic_javascript_topology WHERE alias=$alias; DELETE FROM semantic_typescript_projection WHERE alias=$alias; DELETE FROM semantic_python_topology WHERE alias=$alias; DELETE FROM semantic_python_projection WHERE alias=$alias;";
+                clear.CommandText = "DELETE FROM semantic_files WHERE alias=$alias; DELETE FROM semantic_pending WHERE alias=$alias; DELETE FROM semantic_csharp_projection WHERE alias=$alias; DELETE FROM semantic_go_projection WHERE alias=$alias; DELETE FROM semantic_javascript_projection WHERE alias=$alias; DELETE FROM semantic_javascript_topology WHERE alias=$alias; DELETE FROM semantic_typescript_projection WHERE alias=$alias; DELETE FROM semantic_python_topology WHERE alias=$alias; DELETE FROM semantic_python_projection WHERE alias=$alias;";
                 clear.Parameters.AddWithValue("$alias", alias);
                 clear.ExecuteNonQuery();
             }
@@ -309,7 +317,7 @@ ON CONFLICT(alias) DO UPDATE SET
             using (SqliteCommand files = connection.CreateCommand())
             {
                 files.Transaction = transaction;
-                files.CommandText = "DELETE FROM semantic_files WHERE alias=$alias; DELETE FROM semantic_pending WHERE alias=$alias; DELETE FROM semantic_csharp_projection WHERE alias=$alias; DELETE FROM semantic_javascript_projection WHERE alias=$alias; DELETE FROM semantic_javascript_topology WHERE alias=$alias; DELETE FROM semantic_typescript_projection WHERE alias=$alias; DELETE FROM semantic_python_topology WHERE alias=$alias; DELETE FROM semantic_python_projection WHERE alias=$alias;";
+                files.CommandText = "DELETE FROM semantic_files WHERE alias=$alias; DELETE FROM semantic_pending WHERE alias=$alias; DELETE FROM semantic_csharp_projection WHERE alias=$alias; DELETE FROM semantic_go_projection WHERE alias=$alias; DELETE FROM semantic_javascript_projection WHERE alias=$alias; DELETE FROM semantic_javascript_topology WHERE alias=$alias; DELETE FROM semantic_typescript_projection WHERE alias=$alias; DELETE FROM semantic_python_topology WHERE alias=$alias; DELETE FROM semantic_python_projection WHERE alias=$alias;";
                 files.Parameters.AddWithValue("$alias", normalized);
                 files.ExecuteNonQuery();
             }
@@ -414,7 +422,7 @@ ON CONFLICT(alias) DO UPDATE SET
         string root = NormalizeRoot(repository.RepositoryRoot);
         Dictionary<string, FileFingerprint> previous;
         HashSet<string> pending;
-        bool hasCompletedSync, csharpProjectionCurrent, javaScriptProjectionCurrent, typeScriptProjectionCurrent;
+        bool hasCompletedSync, csharpProjectionCurrent, goProjectionCurrent, javaScriptProjectionCurrent, typeScriptProjectionCurrent;
         bool pythonTopologyCurrent, pythonProjectionCurrent, javaScriptTopologyCurrent, typeScriptTopologyCurrent, jvmImportTopologyCurrent;
         bool mayHavePython = MayHavePython;
         bool mayHaveTypeScript = MayHaveTypeScript;
@@ -435,6 +443,8 @@ ON CONFLICT(alias) DO UPDATE SET
             hasCompletedSync = lastSync is not null;
             csharpProjectionCurrent = HasCurrentDeclarationProjection(connection, repository.Alias, root, lastSync,
                 CSharpProjectionTable, CSharpProjectionEpoch);
+            goProjectionCurrent = HasCurrentDeclarationProjection(connection, repository.Alias, root, lastSync,
+                GoProjectionTable, GoProjectionEpoch);
             javaScriptProjectionCurrent = HasCurrentDeclarationProjection(connection, repository.Alias, root, lastSync,
                 JavaScriptProjectionTable, JavaScriptProjectionEpoch);
             javaScriptTopologyCurrent = HasCurrentDeclarationProjection(connection, repository.Alias, root, lastSync,
@@ -461,6 +471,7 @@ ON CONFLICT(alias) DO UPDATE SET
             JavaScriptDeclarationIndex.SupportsStaticRelativeImports(Path.GetExtension(path).ToLowerInvariant());
         bool NeedsProjectionRefresh(string path) =>
             (!csharpProjectionCurrent && IsCSharp(path))
+            || (!goProjectionCurrent && string.Equals(Path.GetExtension(path), ".go", StringComparison.OrdinalIgnoreCase))
             || (!javaScriptProjectionCurrent && JavaScriptDeclarationIndex.SupportsExtension(Path.GetExtension(path).ToLowerInvariant()))
             || (mayHaveTypeScript && !typeScriptProjectionCurrent && IsTypeScript(path))
             || (mayHavePython && !pythonProjectionCurrent && IsPython(path));
@@ -547,7 +558,7 @@ ON CONFLICT(alias) DO UPDATE SET
         string? ExpectedHash(string path) => current.TryGetValue(path, out var fingerprint) ? fingerprint.Sha256 : null;
         // Interrupted append-only work is itself idempotent and does not enter
         // the replacement journal; an absent epoch witness retries it safely.
-        bool refreshAnyDeclarations = !csharpProjectionCurrent || !javaScriptProjectionCurrent
+        bool refreshAnyDeclarations = !csharpProjectionCurrent || !goProjectionCurrent || !javaScriptProjectionCurrent
             || (mayHaveTypeScript && !typeScriptProjectionCurrent)
             || (mayHavePython && !pythonProjectionCurrent);
         string[] declarationRefresh = refreshAnyDeclarations ? current
@@ -799,6 +810,7 @@ ON CONFLICT(alias,relative_path) DO UPDATE SET
             if (!full)
             {
                 WriteDeclarationWitness(CSharpProjectionTable, CSharpProjectionEpoch);
+                WriteDeclarationWitness(GoProjectionTable, GoProjectionEpoch);
                 WriteDeclarationWitness(JavaScriptProjectionTable, JavaScriptProjectionEpoch);
                 WriteDeclarationWitness(JavaScriptTopologyTable, JavaScriptTopologyEpoch);
             }
