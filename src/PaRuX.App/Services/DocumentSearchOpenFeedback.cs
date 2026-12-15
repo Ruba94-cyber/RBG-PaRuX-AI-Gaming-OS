@@ -130,14 +130,20 @@ internal static class DocumentSearchResultFilter
                 : label.Contains(filter, StringComparison.OrdinalIgnoreCase));
     }
 
-    internal static bool MatchesExcerpt(DocumentSearchExcerpt.Preview excerpt, string text)
+    internal static bool MatchesExcerpt(DocumentSearchExcerpt.Preview excerpt, string text, bool allTerms = false)
     {
         string filter = text.Trim();
         if (filter.Length == 0) return true;
         if (filter.Length > MaximumLength || CanonicalText(filter) is not { } normalized) return false;
         string returned = excerpt.Expanded ?? excerpt.Summary;
         if (excerpt.ExpandedWasClipped) returned = returned[..^1];
-        return CanonicalText(returned)?.Contains(normalized, StringComparison.OrdinalIgnoreCase) == true;
+        if (CanonicalText(returned) is not { } available) return false;
+        if (!allTerms) return available.Contains(normalized, StringComparison.OrdinalIgnoreCase);
+
+        // Split only on whitespace. Punctuation remains literal; no provider
+        // syntax, stemming, scoring, or access beyond this returned excerpt.
+        return normalized.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
+            .All(term => available.Contains(term, StringComparison.OrdinalIgnoreCase));
     }
 
     private static string? CanonicalText(string value)

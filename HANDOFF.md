@@ -1,3 +1,8 @@
+## 2026-12-15 - Match all requested terms inside one returned document excerpt
+
+- This commit adds an optional all-terms mode for a single returned inspectable excerpt, with canonical Unicode literal matching and no ordering requirement. Phrase and file/citation behavior remain available. It does not query or read files.
+- Linux: 65/65 direct linked excerpt and view policy tests, versus 62/65 on the prior code. Native WinUI, live RAG and document reading remain NOT RUN.
+
 ## 2026-12-15 - Use one exact Create audio result as the local transcription input
 
 - This commit can stage an eligible finished local audio result directly for Speech to Text. It does not start transcription; explicit Run validates the selected bounded digest again. A stale result, mode or visit leaves the prior selection intact.

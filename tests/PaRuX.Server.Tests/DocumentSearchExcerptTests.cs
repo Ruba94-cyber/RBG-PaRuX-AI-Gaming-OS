@@ -5,6 +5,29 @@ namespace PaRuX.Server.Tests;
 
 public sealed class DocumentSearchExcerptTests
 {
+    [Theory]
+    [InlineData("switch operating at a safe café", "cafe\u0301 switch", true)]
+    [InlineData("switch operating at a safe café", "cafe\u0301\tswitch", true)]
+    [InlineData("switch operating at a safe café", "switch boiler", false)]
+    [InlineData("safe café and filter", "cafe filter", false)]
+    [InlineData("switch 2 and filter", "switch-2 filter", false)]
+    [InlineData("both terms", "   ", true)]
+    public void Every_term_must_match_in_the_same_returned_excerpt(string excerpt, string query, bool expected)
+    {
+        Assert.Equal(expected, DocumentSearchResultFilter.MatchesExcerpt(
+            DocumentSearchExcerpt.FromReturnedText(excerpt), query, allTerms: true));
+    }
+
+    [Fact]
+    public void All_terms_does_not_change_phrase_mode_or_allow_clipped_words()
+    {
+        var separated = DocumentSearchExcerpt.FromReturnedText("valve is open after the pump");
+        Assert.False(DocumentSearchResultFilter.MatchesExcerpt(separated, "pump valve"));
+        Assert.True(DocumentSearchResultFilter.MatchesExcerpt(separated, "pump valve", allTerms: true));
+        var clipped = DocumentSearchExcerpt.FromReturnedText("valve " + new string('x', 5000) + " pump");
+        Assert.False(DocumentSearchResultFilter.MatchesExcerpt(clipped, "valve pump", allTerms: true));
+    }
+
     [Fact]
     public void A_short_excerpt_needs_no_expansion()
     {

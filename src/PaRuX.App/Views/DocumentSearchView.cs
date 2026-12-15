@@ -55,6 +55,7 @@ namespace PaRuX.Views
             HorizontalAlignment = HorizontalAlignment.Stretch, Visibility = Visibility.Collapsed
         };
         private readonly CheckBox _filterByExcerpt = new() { MinHeight = 40, Visibility = Visibility.Collapsed };
+        private readonly CheckBox _matchAllExcerptTerms = new() { MinHeight = 40, Visibility = Visibility.Collapsed };
         private readonly Button _clearResultFilter = new() { MinHeight = 40, Visibility = Visibility.Collapsed };
         private readonly Button _clearDocumentGroup = new() { MinHeight = 40, Visibility = Visibility.Collapsed };
         private readonly CheckBox _hidePreviousVersions = new() { MinHeight = 40, Visibility = Visibility.Collapsed };
@@ -260,6 +261,15 @@ namespace PaRuX.Views
             AutomationProperties.SetHelpText(_filterByExcerpt, T(
                 "Matches the available excerpt for each returned result, not the whole document. Expand a result to see more of its excerpt.",
                 "Cerca nell’estratto disponibile di ogni risultato, non nell’intero documento. Espandi un risultato per vedere altro dell’estratto."));
+            string allTermsLabel = T("Require every word in the excerpt", "Richiedi tutte le parole nell’estratto");
+            _matchAllExcerptTerms.Content = new TextBlock { Text = allTermsLabel, TextWrapping = TextWrapping.Wrap };
+            AutomationProperties.SetName(_matchAllExcerptTerms, allTermsLabel);
+            AutomationProperties.SetAutomationId(_matchAllExcerptTerms, "DocSearch_MatchAllExcerptTerms");
+            AutomationProperties.SetHelpText(_matchAllExcerptTerms, T(
+                "Every space-separated term must appear in the same returned excerpt, in any order. With this off, the whole phrase is matched.",
+                "Ogni termine separato da spazi deve comparire nello stesso estratto restituito, in qualsiasi ordine. Con l’opzione disattivata, si cerca la frase intera."));
+            _matchAllExcerptTerms.Checked += (_, _) => ApplyReturnedResultFilter();
+            _matchAllExcerptTerms.Unchecked += (_, _) => ApplyReturnedResultFilter();
             _filterByExcerpt.Checked += (_, _) => { UpdateFilterLabel(); ApplyReturnedResultFilter(); };
             _filterByExcerpt.Unchecked += (_, _) => { UpdateFilterLabel(); ApplyReturnedResultFilter(); };
             UpdateFilterLabel();
@@ -296,6 +306,7 @@ namespace PaRuX.Views
             _hidePreviousVersions.Checked += (_, _) => ApplyReturnedResultFilter();
             _hidePreviousVersions.Unchecked += (_, _) => ApplyReturnedResultFilter();
             root.Children.Add(_filterByExcerpt);
+            root.Children.Add(_matchAllExcerptTerms);
             root.Children.Add(_resultFilter);
             root.Children.Add(_clearResultFilter);
             root.Children.Add(_clearDocumentGroup);
@@ -925,6 +936,8 @@ namespace PaRuX.Views
             _resultRows.Clear();
             _filterByExcerpt.Visibility = Visibility.Collapsed;
             _filterByExcerpt.IsChecked = false;
+            _matchAllExcerptTerms.Visibility = Visibility.Collapsed;
+            _matchAllExcerptTerms.IsChecked = false;
             _results.Children.Clear();
             _resultFilter.Text = string.Empty;
             _resultFilter.Visibility = Visibility.Collapsed;
@@ -937,6 +950,9 @@ namespace PaRuX.Views
         {
             if (!_shown || _displayedResults is not { } displayed || !_openFeedback.IsDisplayed(displayed)
                 || _resultRows.Count == 0) return;
+            bool filterExcerpts = _filterByExcerpt.IsChecked == true;
+            _matchAllExcerptTerms.Visibility = filterExcerpts ? Visibility.Visible : Visibility.Collapsed;
+            bool matchAllExcerptTerms = filterExcerpts && _matchAllExcerptTerms.IsChecked == true;
             bool canFilterVersions = _resultRows.Any(row => row.Previous);
             _hidePreviousVersions.Visibility = canFilterVersions ? Visibility.Visible : Visibility.Collapsed;
             bool filteringVersions = canFilterVersions && _hidePreviousVersions.IsChecked == true;
@@ -945,8 +961,8 @@ namespace PaRuX.Views
             var visibleGroupCounts = new Dictionary<string, int>(StringComparer.Ordinal);
             foreach (var row in _resultRows)
             {
-                bool matches = (_filterByExcerpt.IsChecked == true
-                    ? DocumentSearchResultFilter.MatchesExcerpt(row.Excerpt, _resultFilter.Text)
+                bool matches = (filterExcerpts
+                    ? DocumentSearchResultFilter.MatchesExcerpt(row.Excerpt, _resultFilter.Text, matchAllExcerptTerms)
                     : DocumentSearchResultFilter.Matches(row.FileName, row.Citation, _resultFilter.Text))
                     && DocumentSearchResultFilter.MatchesDocumentGroup(_selectedDocumentGroup, row.Group)
                     && DocumentSearchResultFilter.MatchesVersion(row.Previous, filteringVersions);
