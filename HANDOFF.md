@@ -1,3 +1,8 @@
+## 2026-12-15 - Review a display-only alias for an exact installed GGUF
+
+- This commit adds exact Advanced display alias review for one installed single GGUF, checking the same filename, size, write stamp and prior alias. Only validated display metadata is written; original bytes, filename and routing remain unchanged. No general filesystem race claim.
+- Linux: 18/18 linked validation, real temporary sidecar and source-wiring checks, versus 10/18 on the prior code. Actual Core HTTP, Windows path behavior and WinUI remain NOT RUN.
+
 ## 2026-12-15 - Keep partially learned controller mappings inside their guided draft
 
 - This commit keeps explicit profile load/save and unrelated preset operations away from the partly learned controller draft. They can resume when the guided session finishes or stops. The wizard's accepted preset and global behavior remain unchanged.

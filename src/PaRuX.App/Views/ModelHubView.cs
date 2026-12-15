@@ -6502,6 +6502,15 @@ namespace PaRuX.Views
                         }, modelCardUri);
                 };
                 actions.Children.Add(detailButton);
+                if (model.SplitSet is null && model.SizeBytes > 0 && model.LastWriteTimeUtc.Kind == DateTimeKind.Utc
+                    && _isAdvancedMode && TryGetShortlistInventoryPeer() is { } aliasPeer)
+                {
+                    var alias = new Button { Content = T("Edit display alias…", "Modifica alias…") };
+                    AutomationProperties.SetName(alias, T("Edit display alias for ", "Modifica alias per ") + model.FileName);
+                    AutomationProperties.SetAutomationId(alias, "ModelHub_Installed_EditDisplayAlias");
+                    alias.Click += async (_, _) => await EditInstalledAliasAsync(model, card, aliasPeer, alias);
+                    actions.Children.Add(alias);
+                }
                 var deleteButton = new Button { Content = T("Delete", "Elimina") };
                 AutomationProperties.SetName(deleteButton, T("Delete model ", "Elimina il modello ") + model.FileName);
                 string capturedFile = model.FileName;
@@ -6524,6 +6533,103 @@ namespace PaRuX.Views
             }
             if (models.Count == 0)
                 _installed.Children.Add(new TextBlock { Text = T("No PaRuX-managed GGUF model is installed yet.", "Nessun modello GGUF gestito da PaRuX è ancora installato.") });
+        }
+
+        private bool _installedAliasReviewOpen;
+
+        private async Task EditInstalledAliasAsync(ManagedModelInfo model, StackPanel card, WorkflowQueueIdentity peer, Button trigger)
+        {
+            long scope = _candidateUtilityStateVersion;
+            object visit = _measuredShortlistVisit.Capture();
+            string? oldAlias = model.Alias;
+            var binding = new DiscoverLocalFile(model.FileName, model.FilePath, model.SizeBytes, model.LastWriteTimeUtc);
+            bool OwnsVisit() => IsLoaded && Visibility == Visibility.Visible && _isAdvancedMode
+                && _measuredShortlistVisit.Owns(visit, _activeTab == ModelHubTab.Text);
+            bool IsCurrent() => OwnsVisit() && scope == _candidateUtilityStateVersion
+                && trigger.IsLoaded && ReferenceEquals(trigger.XamlRoot, XamlRoot)
+                && _installed.Children.OfType<Border>().Any(row => ReferenceEquals(row.Child, card))
+                && TryGetShortlistInventoryPeer() == peer && PaRuXServerController.TryReadReviewedCoreIdentity() == peer
+                && ReferenceEquals(ModelDiscoverPolicy.ResolveBoundInstalledFile(binding, _managedModels), model)
+                && model.Alias == oldAlias;
+
+            if (_installedAliasReviewOpen || !IsCurrent()) return;
+            _installedAliasReviewOpen = true;
+            trigger.IsEnabled = false;
+            try
+            {
+                var input = new TextBox
+                {
+                    Header = T("New display alias (64 characters maximum)", "Nuovo alias da mostrare (massimo 64 caratteri)"),
+                    Text = oldAlias ?? string.Empty
+                };
+                AutomationProperties.SetAutomationId(input, "ModelHub_Installed_DisplayAlias_TextBox");
+                var validation = new TextBlock { TextWrapping = TextWrapping.Wrap };
+                AutomationProperties.SetLiveSetting(validation, AutomationLiveSetting.Polite);
+                var confirm = new ContentDialog
+                {
+                    Title = T("Edit display alias", "Modifica alias"),
+                    XamlRoot = XamlRoot,
+                    DefaultButton = ContentDialogButton.Close,
+                    PrimaryButtonText = T("Save alias", "Salva alias"),
+                    CloseButtonText = T("Cancel", "Annulla"),
+                    Content = new StackPanel
+                    {
+                        Spacing = 8,
+                        Children = {
+                            new TextBlock { Text = binding.FileName, TextWrapping = TextWrapping.Wrap },
+                            new TextBlock { Text = T(
+                                "Leave blank to remove the alias. The model filename, settings and routing stay unchanged.",
+                                "Lascia vuoto per rimuovere l'alias. Il nome del file, le impostazioni e l'instradamento non cambiano."),
+                                TextWrapping = TextWrapping.Wrap },
+                            input, validation
+                        }
+                    }
+                };
+                void Validate()
+                {
+                    bool valid = ManagedModelAliasText.TryNormalize(input.Text, out string? proposed);
+                    confirm.IsPrimaryButtonEnabled = valid && proposed != oldAlias;
+                    validation.Text = valid ? string.Empty : T(
+                        "Enter a single-line alias of no more than 64 characters.",
+                        "Inserisci un alias su una sola riga, al massimo 64 caratteri.");
+                }
+                input.TextChanged += (_, _) => Validate();
+                Validate();
+                ManagedModelAliasReview? accepted = null;
+                confirm.PrimaryButtonClick += (_, args) =>
+                {
+                    if (!IsCurrent() || !ManagedModelAliasText.TryNormalize(input.Text, out string? proposed)
+                        || proposed == oldAlias) { args.Cancel = true; return; }
+                    accepted = new(binding.FileName, binding.SizeBytes, binding.LastWriteTimeUtc, oldAlias, proposed);
+                };
+                if (await confirm.ShowAsync() != ContentDialogResult.Primary || accepted is not { } review) return;
+                if (!IsCurrent())
+                {
+                    if (OwnsVisit()) _status.Text = T("The installed model changed. Review it again.",
+                        "Il modello installato è cambiato. Esaminalo di nuovo.");
+                    return;
+                }
+
+                ManagedModelAliasReceipt receipt = await ModelDownloadClient.Current.SetReviewedAliasAsync(
+                    review, peer, CancellationToken.None);
+                if (!IsCurrent()) return;
+                if (!ManagedModelAliasText.Confirms(review, receipt))
+                    throw new InvalidDataException("Core did not confirm the reviewed alias.");
+                model.Alias = receipt.Alias;
+                RenderInstalled(_managedModels);
+                _status.Text = receipt.Alias is null ? T("Display alias removed.", "Alias rimosso.")
+                    : T("Display alias saved.", "Alias salvato.");
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                if (IsCurrent()) _status.Text = T("Could not confirm the alias. Refresh the model library before retrying.",
+                    "Impossibile confermare l'alias. Aggiorna la libreria prima di riprovare.");
+            }
+            finally
+            {
+                _installedAliasReviewOpen = false;
+                if (trigger.IsLoaded && OwnsVisit()) trigger.IsEnabled = true;
+            }
         }
 
         private void SetBusy(bool value, string message)

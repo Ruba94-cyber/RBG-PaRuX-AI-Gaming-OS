@@ -712,6 +712,12 @@ public sealed partial class ModelDownloadService : PaRuX.Server.Orchestration.Ga
     private static bool IsCurrentFileIdentity(FileInfo info, ModelDownloadProvenance provenance) =>
         info.Length == provenance.SizeBytes && info.LastWriteTimeUtc == provenance.FileLastWriteUtc;
 
+    internal ManagedModelAliasReceipt SetReviewedAlias(ManagedModelAliasReview review, CancellationToken ct)
+    {
+        lock (RepoMetadataLock)
+            return ReviewedManagedAliasStore.Apply(ModelsDirectory, review, ct);
+    }
+
     public ManagedModelInfo SetAlias(string fileName, string? alias)
     {
         string path = ResolveManagedModelPath(fileName);

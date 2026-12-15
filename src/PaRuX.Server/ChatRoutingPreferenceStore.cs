@@ -327,7 +327,7 @@ public static class ChatRoutingPreferenceStore
         }
     }
 
-    private static FileStream OpenMatchingReviewedFile(ReviewedLocalChatModel review, string directory,
+    internal static FileStream OpenMatchingReviewedFile(ReviewedLocalChatModel review, string directory,
         CancellationToken ct)
     {
         const FileAttributes notLocal = FileAttributes.Directory | CorporatePackagePathObservation.UnavailableLocalPath;

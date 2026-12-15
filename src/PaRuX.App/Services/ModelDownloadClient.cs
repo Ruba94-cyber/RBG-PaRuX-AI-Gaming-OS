@@ -588,6 +588,16 @@ namespace PaRuX.Services
         public Task<ManagedModelInfo> ImportExternalModelAsync(ExternalModelImportRequest request, CancellationToken ct) =>
             SendAsync<ManagedModelInfo>(HttpMethod.Post, "/api/v1/models/library/import-external", request, ct);
 
+        internal Task<ManagedModelAliasReceipt> SetReviewedAliasAsync(
+            ManagedModelAliasReview review, WorkflowQueueIdentity peer, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (PaRuXServerController.TryReadReviewedCoreIdentity() != peer)
+                throw new LocalAiException("The reviewed model-library Core changed.");
+            return MediaCheckpointsClient.SendReviewedAsync<ManagedModelAliasReceipt>(peer,
+                "/api/v1/models/library/reviewed-alias", review, ct, maximumResponseBytes: 4096, timeout: TimeSpan.FromSeconds(5));
+        }
+
         public Task<ManagedModelInfo> SetAliasAsync(string fileName, string alias, CancellationToken ct) =>
             SendAsync<ManagedModelInfo>(HttpMethod.Post, "/api/v1/models/library/" + Uri.EscapeDataString(fileName) + "/alias",
                 new SetManagedModelAliasRequest { Alias = alias }, ct);

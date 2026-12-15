@@ -3822,6 +3822,16 @@ app.MapPost("/api/v1/models/library/import", (ImportManagedModelRequest request,
     catch (InvalidOperationException ex) { return Results.Conflict(new { error = ex.Message }); }
 }).RequireDesktopOwner();
 
+app.MapPost("/api/v1/models/library/reviewed-alias", (ManagedModelAliasReview request, ModelDownloadService models, CancellationToken ct) =>
+{
+    try { return Results.Ok(models.SetReviewedAlias(request, ct)); }
+    catch (ReviewedLocalChatModelChangedException) { return Results.Conflict(new { error = "reviewed_alias_changed" }); }
+    catch (Exception ex) when (ex is InvalidDataException or System.Text.Json.JsonException)
+    { return Results.BadRequest(new { error = "reviewed_alias_invalid" }); }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+    { return Results.Conflict(new { error = "reviewed_alias_unavailable" }); }
+}).RequireDesktopOwner();
+
 app.MapPost("/api/v1/models/library/{fileName}/alias", (string fileName, SetManagedModelAliasRequest request, ModelDownloadService models) =>
 {
     try { return Results.Ok(models.SetAlias(fileName, request.Alias)); }
