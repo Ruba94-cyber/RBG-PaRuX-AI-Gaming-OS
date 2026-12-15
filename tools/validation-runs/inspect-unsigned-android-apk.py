@@ -6,7 +6,9 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
+import tempfile
 import zipfile
 
 
@@ -96,6 +98,73 @@ def run(arguments):
     )
 
 
+def apk_stamp(metadata):
+    if (not stat.S_ISREG(metadata.st_mode) or not 0 < metadata.st_size <= MAX_APK
+            or getattr(metadata, "st_file_attributes", 0) & 0x00441400):
+        # Reparse, offline and recall attributes: do not hydrate a deferred input.
+        raise ValueError("expected a bounded ordinary local APK")
+    return (metadata.st_dev, metadata.st_ino, metadata.st_size, metadata.st_mtime_ns, metadata.st_ctime_ns)
+
+
+def copy_exact_apk(apk, snapshot):
+    before = apk_stamp(apk.lstat())
+    with apk.open("rb") as source, snapshot.open("xb") as target:
+        if apk_stamp(os.fstat(source.fileno())) != before:
+            raise ValueError("APK changed while opening")
+        remaining = before[2]
+        while remaining:
+            block = source.read(min(remaining, CHUNK))
+            if not block:
+                raise ValueError("APK became shorter during inspection")
+            remaining -= len(block)
+            target.write(block)
+        if source.read(1) or apk_stamp(os.fstat(source.fileno())) != before:
+            raise ValueError("APK changed while copying")
+    if apk_stamp(apk.lstat()) != before:
+        raise ValueError("APK changed while copying")
+    return before
+
+
+def verify_same_apk(apk, expected_stamp, digest):
+    if apk_stamp(apk.lstat()) != expected_stamp:
+        raise ValueError("APK changed during inspection; discard this run")
+    with apk.open("rb") as stream:
+        if (apk_stamp(os.fstat(stream.fileno())) != expected_stamp
+                or sha256_stream(stream, expected_stamp[2]) != digest
+                or apk_stamp(os.fstat(stream.fileno())) != expected_stamp):
+            raise ValueError("APK changed during inspection; discard this run")
+    if apk_stamp(apk.lstat()) != expected_stamp:
+        raise ValueError("APK changed during inspection; discard this run")
+
+
+def inspect(apk, source_commit, build_tools, java, package, *, invoke):
+    if not SOURCE_SHA.fullmatch(source_commit):
+        raise ValueError("expected source commit must be 40 lower-case Git hex characters")
+    # Do not give either SDK check the mutable candidate pathname. DEX, package,
+    # signature and SHA-256 observations all refer to this one private copy.
+    with tempfile.TemporaryDirectory(prefix="parux-apk-inspection-") as directory:
+        snapshot = Path(directory) / "candidate.apk"
+        original_stamp = copy_exact_apk(apk, snapshot)
+        snapshot_stamp = apk_stamp(snapshot.lstat())
+        report = read_artifact(snapshot, source_commit)
+        aapt = build_tools / ("aapt.exe" if os.name == "nt" else "aapt")
+        signer = build_tools / "lib" / "apksigner.jar"
+        badging = invoke([str(aapt.resolve()), "dump", "badging", str(snapshot)])
+        if badging.returncode != 0:
+            raise ValueError("the Android SDK could not parse the APK manifest")
+        report.update(parse_badging(badging.stdout, package))
+        if apk_stamp(snapshot.lstat()) != snapshot_stamp:
+            raise ValueError("APK changed during inspection; discard this run")
+        signature = invoke([java, "-jar", str(signer.resolve()), "verify", str(snapshot)])
+        verify_unsigned(signature.returncode, signature.stdout + signature.stderr)
+        verify_same_apk(snapshot, snapshot_stamp, report["sha256"])
+        verify_same_apk(apk, original_stamp, report["sha256"])
+        if apk_stamp(snapshot.lstat()) != snapshot_stamp:
+            raise ValueError("APK changed during inspection; discard this run")
+    report.update(apk=apk.name, scope="unsigned technical APK only", signature="unsigned", pairedDeviceAcceptance="NOT RUN")
+    return report
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("apk", type=Path)
@@ -105,22 +174,11 @@ def main():
     parser.add_argument("--package", default="com.parux.android")
     args = parser.parse_args()
     try:
-        report = read_artifact(args.apk, args.source_commit)
-        apk = str(args.apk.resolve())
-        aapt = args.build_tools / ("aapt.exe" if os.name == "nt" else "aapt")
-        signer = args.build_tools / "lib" / "apksigner.jar"
-        badging = run([str(aapt.resolve()), "dump", "badging", apk])
-        if badging.returncode != 0:
-            raise ValueError("the Android SDK could not parse the APK manifest")
-        report.update(parse_badging(badging.stdout, args.package))
-        signature = run([args.java, "-jar", str(signer.resolve()), "verify", apk])
-        verify_unsigned(signature.returncode, signature.stdout + signature.stderr)
-        with args.apk.open("rb") as after:
-            if os.fstat(after.fileno()).st_size != report["sizeBytes"] or sha256_stream(after, report["sizeBytes"]) != report["sha256"]:
-                raise ValueError("APK changed during inspection; discard this run")
-        report.update(scope="unsigned technical APK only", signature="unsigned", pairedDeviceAcceptance="NOT RUN")
-    except (OSError, ValueError, RuntimeError, zipfile.BadZipFile, subprocess.SubprocessError) as error:
+        report = inspect(args.apk, args.source_commit, args.build_tools, args.java, args.package, invoke=run)
+    except ValueError as error:
         parser.error(str(error))
+    except (OSError, RuntimeError, zipfile.BadZipFile, subprocess.SubprocessError):
+        parser.error("the local APK or Android SDK inspection was unavailable")
     print(json.dumps(report, indent=2))
     return 0
 
