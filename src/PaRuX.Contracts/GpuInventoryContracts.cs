@@ -34,6 +34,16 @@ internal static class GpuMemoryTopology
         @"\bRadeon(?:\s*\((?:TM|R)\)|\s*[™®])?\s+(?:Graphics\s+)?(?:(?:6[0-9]{2}|7[0-9]{2}|8[0-9]{2})M|8[0-9]{2}S)\b",
         System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
+    // Limit these witnesses to explicit integrated driver labels. Iris Xe MAX
+    // and Arc may identify discrete devices and are not matched by this rule.
+    private static readonly System.Text.RegularExpressions.Regex KnownIntelIntegratedName = new(
+        @"\AIntel(?:\s*\(R\)|\s*[®])?\s+(?:(?:UHD|HD) Graphics(?: [0-9]{3,4})?|Iris(?:\s*\(R\)|\s*[®])?\s+Xe(?: Graphics)?)\z",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    private static bool IsKnownIntelIntegrated(GpuAdapterStatus adapter) =>
+        !adapter.IsSoftware && adapter.VendorId == 0x8086 && !string.IsNullOrWhiteSpace(adapter.Name)
+        && KnownIntelIntegratedName.IsMatch(adapter.Name.Trim());
+
     internal static bool IsKnownAmdIntegrated(GpuAdapterStatus adapter) =>
         !adapter.IsSoftware && adapter.VendorId == 0x1002 && !string.IsNullOrWhiteSpace(adapter.Name)
         && KnownAmdIntegratedName.IsMatch(adapter.Name);
@@ -43,7 +53,7 @@ internal static class GpuMemoryTopology
         // Firmware can reserve more than the small-UMA heuristic for these
         // explicitly recognized integrated labels. Keep the raw DXGI numbers
         // for inspection, not as an independent accelerator memory pool.
-        if (IsKnownAmdIntegrated(adapter)) return true;
+        if (IsKnownAmdIntegrated(adapter) || IsKnownIntelIntegrated(adapter)) return true;
 
         long dedicated = Math.Max(0, adapter.DedicatedVideoMemoryBytes);
         long shared = Math.Max(0, adapter.SharedSystemMemoryBytes);

@@ -1,3 +1,8 @@
+## 2026-12-15 - Do not treat reserved Intel integrated memory as independent VRAM
+
+- This commit excludes firmware-reserved bytes from dedicated runtime headroom on explicitly identified Intel UHD, HD and Iris Xe integrated adapters. Raw inventory, ambiguous generic Arc and discrete Iris Xe MAX or Arc retain prior behavior.
+- Linux: 22/22 linked production topology and headroom binding checks, versus 17/22 on the prior code. Native Windows DXGI/Vulkan data and actual GPU/eGPU acceptance remain NOT RUN.
+
 ## 2026-12-15 - Require ordinary local paths before opening the Corporate audit log
 
 - This commit checks local directory metadata before probing audit files, refuses unavailable or redirected locations, and leaves original log and checkpoint bytes intact on refusal. Ordinary local initialization remains supported; metadata observation is not a handle-level identity lease.

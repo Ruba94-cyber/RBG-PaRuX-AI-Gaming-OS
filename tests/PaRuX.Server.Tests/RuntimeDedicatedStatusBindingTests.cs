@@ -62,6 +62,39 @@ public sealed class RuntimeDedicatedStatusBindingTests
         }
     }
 
+    [Theory]
+    [InlineData("Intel(R) UHD Graphics", 0x8086u, true)]
+    [InlineData("Intel UHD Graphics 770", 0x8086u, true)]
+    [InlineData("Intel(R) HD Graphics 620", 0x8086u, true)]
+    [InlineData(" Intel(R) Iris(R) Xe Graphics ", 0x8086u, true)]
+    [InlineData("Intel® Iris® Xe", 0x8086u, true)]
+    [InlineData("Intel(R) Iris(R) Xe MAX Graphics", 0x8086u, false)]
+    [InlineData("Intel(R) Arc(TM) A770 Graphics", 0x8086u, false)]
+    [InlineData("Intel(R) Arc(TM) Graphics", 0x8086u, false)]
+    [InlineData("Intel(R) UHD Graphics", 0x1002u, false)]
+    public void Intel_integrated_labels_do_not_attest_a_separate_VRAM_pool_even_above_the_reserved_UMA_ceiling(
+        string name, uint vendorId, bool shared)
+    {
+        var row = new GpuAdapterStatus
+        {
+            VendorId = vendorId, DeviceId = 123, Name = name, DedicatedVideoMemoryBytes = 4 * GiB,
+            SharedSystemMemoryBytes = 12 * GiB, DxgiLuid = 11
+        };
+        var profile = new RuntimeHardwareProfile(true, true, "text-vulkan",
+            vendorId == 0x8086u ? "intel" : "amd", name, 4 * GiB, 0, 32 * GiB, false, "dxgi")
+            { SelectedDxgiLuid = 11, SelectedDxgiDeviceId = 123 };
+        var inventory = new GpuInventoryStatus { Available = true, Source = "dxgi", Adapters = [row] };
+        var usage = new RuntimeDedicatedVramUsage(1024, "windows-system-dedicated-usage");
+        var observation = new RuntimeSelectedDedicatedHeadroom(profile, 2 * GiB, Now);
+
+        Assert.Equal(shared, GpuMemoryTopology.IsSharedMemoryPrimary(row));
+        var metrics = RuntimeSelectedDedicatedHeadroom.BindStatus(observation, profile, inventory, Now, 2048, usage);
+        Assert.Equal(shared, metrics.DedicatedHeadroom is null);
+        Assert.Equal(shared ? (int?)null : 2048, metrics.FreeMib);
+        Assert.Equal(shared ? null : usage, metrics.Usage);
+        Assert.Equal(4 * GiB, row.DedicatedVideoMemoryBytes); // Raw DXGI inventory is unchanged.
+    }
+
     [Fact]
     public void Independent_nvidia_telemetry_keeps_its_existing_wire_values()
     {
