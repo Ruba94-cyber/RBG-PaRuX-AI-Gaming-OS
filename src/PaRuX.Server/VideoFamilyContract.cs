@@ -167,6 +167,48 @@ internal sealed record VideoFamilyContract(
             || !Matches<int>(graph, Length, clip.FrameCount)
             || !Matches<double>(graph, Fps, NativeFps > 0 ? NativeFps : clip.Fps))
             throw new InvalidDataException("The final video workflow did not match the planned clip size or timing. No clip was submitted.");
+        if (FamilyId == VideoFamilyContracts.Wan14B.FamilyId && !HasReviewedWanExpertRoles(graph, clip))
+            throw new InvalidDataException("The final Wan 14B workflow did not preserve the reviewed high-noise and low-noise expert roles. No clip was submitted. Select the reviewed text-to-video pair or restore its workflow template.");
+    }
+
+    // Only the shipped two-expert workflow is approved in this lane. Compare
+    // loader literals, all graph edges and the sampler hand-off against the
+    // embedded template after applying the planned clip. Do not equate this
+    // with an on-disk weight hash, native execution or VRAM acceptance.
+    private bool HasReviewedWanExpertRoles(JsonObject graph, VideoClipSettings clip)
+    {
+        if (clip.StartImageName is not null || ConfigAssets.ReadEmbedded("wan-video-14b-api.json") is not { } json
+            || JsonNode.Parse(json) is not JsonObject expectedRequest || expectedRequest["prompt"] is not JsonObject expected
+            || graph.Count != expected.Count)
+            return false;
+        ApplyClip(expectedRequest, clip);
+        foreach (var (id, value) in expected)
+        {
+            if (value is not JsonObject node || node["inputs"] is not JsonObject inputs
+                || graph[id] is not JsonObject actual || actual["inputs"] is not JsonObject actualInputs
+                || actualInputs.Count != inputs.Count || !JsonNode.DeepEquals(node["class_type"], actual["class_type"]))
+                return false;
+            foreach (var (field, source) in inputs)
+            {
+                if (!actualInputs.TryGetPropertyValue(field, out JsonNode? actualValue)) return false;
+                // Human-tuned scalar prompt, sampler and encoding values
+                // remain possible when they do not change the expert roles.
+                bool tuned = (id is "4" or "5") && field == "text"
+                    || (id is "8" or "14") && field is ("cfg" or "sampler_name" or "scheduler")
+                    || id == "11" && field is ("format" or "codec");
+                if (tuned)
+                {
+                    if (actualValue is not JsonValue scalar || (field == "cfg"
+                            ? !scalar.TryGetValue<double>(out double cfg) || !double.IsFinite(cfg)
+                            : !scalar.TryGetValue<string>(out string? _)))
+                        return false;
+                }
+                else if (!JsonNode.DeepEquals(source, actualValue)) return false;
+            }
+        }
+        // Both samplers use one set of tuning values for a coherent hand-off.
+        return new[] { "cfg", "sampler_name", "scheduler" }.All(field =>
+            JsonNode.DeepEquals(graph["8"]!["inputs"]![field], graph["14"]!["inputs"]![field]));
     }
 
     private static bool Matches<T>(JsonObject graph, IReadOnlyList<VideoNodeInput> targets, T expected)

@@ -51,6 +51,64 @@ public sealed class VideoClipSubmissionClockTests
         Assert.Throws<InvalidDataException>(() => contract.RequireSubmittedClipClock(request, clip));
     }
 
+    [Theory]
+    [InlineData("swap")]
+    [InlineData("repeat-high")]
+    [InlineData("unreviewed-low")]
+    [InlineData("unreviewed-encoder")]
+    [InlineData("other-vae")]
+    [InlineData("high-bypassed")]
+    [InlineData("low-bypassed")]
+    [InlineData("wrong-port")]
+    [InlineData("other-loader")]
+    [InlineData("new-edge")]
+    [InlineData("wrong-split")]
+    [InlineData("extra-batch")]
+    [InlineData("weight-dtype")]
+    [InlineData("different-tuning")]
+    public void Two_expert_submission_refuses_unreviewed_roles_and_runtime_shape(string mutation)
+    {
+        var contract = VideoFamilyContracts.Wan14B;
+        var (request, clip) = Configure(contract, "wan-video-14b-api.json", null);
+        JsonObject graph = request["prompt"]!.AsObject();
+        JsonObject Inputs(string node) => graph[node]!["inputs"]!.AsObject();
+        switch (mutation)
+        {
+            case "swap":
+                (string? high, string? low) = ((string?)Inputs("1")["unet_name"], (string?)Inputs("12")["unet_name"]);
+                Inputs("1")["unet_name"] = low;
+                Inputs("12")["unet_name"] = high;
+                break;
+            case "repeat-high": Inputs("12")["unet_name"] = Inputs("1")["unet_name"]!.DeepClone(); break;
+            case "unreviewed-low": Inputs("12")["unet_name"] = "other_low_noise.safetensors"; break;
+            case "unreviewed-encoder": Inputs("2")["clip_name"] = "other_encoder.safetensors"; break;
+            case "other-vae": Inputs("3")["vae_name"] = "wan2.2_vae.safetensors"; break;
+            case "high-bypassed": Inputs("14")["latent_image"] = new JsonArray("6", 0); break;
+            case "low-bypassed": Inputs("9")["samples"] = new JsonArray("8", 0); break;
+            case "wrong-port": Inputs("14")["latent_image"] = new JsonArray("8", 1); break;
+            case "other-loader": graph["12"]!["class_type"] = "UnetLoaderGGUF"; break;
+            case "new-edge": Inputs("8")["cfg"] = new JsonArray("7", 0); Inputs("14")["cfg"] = new JsonArray("7", 0); break;
+            case "wrong-split": Inputs("14")["start_at_step"] = clip.Steps / 2 + 1; break;
+            case "extra-batch": Inputs("6")["batch_size"] = 2; break;
+            case "weight-dtype": Inputs("1")["weight_dtype"] = "fp8_e4m3fn"; break;
+            case "different-tuning": Inputs("14")["cfg"] = 4.0; break;
+        }
+        var error = Assert.Throws<InvalidDataException>(() => contract.RequireSubmittedClipClock(request, clip));
+        Assert.Contains("expert roles", error.Message);
+        Assert.Contains("No clip was submitted", error.Message);
+    }
+
+    [Fact]
+    public void Two_expert_submission_keeps_reviewed_roles_with_matching_scalar_tuning()
+    {
+        var contract = VideoFamilyContracts.Wan14B;
+        var (request, clip) = Configure(contract, "wan-video-14b-api.json", null);
+        request["prompt"]!["5"]!["inputs"]!["text"] = "updated negative prompt";
+        request["prompt"]!["8"]!["inputs"]!["cfg"] = 4.0;
+        request["prompt"]!["14"]!["inputs"]!["cfg"] = 4.0;
+        contract.RequireSubmittedClipClock(request, clip);
+    }
+
     [Fact]
     public void The_fixed_rate_family_rejects_the_original_requested_rate()
     {

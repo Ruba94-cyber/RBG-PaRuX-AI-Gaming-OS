@@ -1,3 +1,8 @@
+## 2026-12-15 - Verify the reviewed Wan 14B expert roles before submission
+
+- This commit verifies the shipped text-only two-expert graph at the existing live and resume submission guard. Expert order, companion names, graph links and ports, batch, seed and sampler hand-off must preserve the reviewed template and clip. Existing matched scalar tuning remains possible; unreviewed alternate filenames are not substituted. No new renderer, download, I2V or S2V route was enabled.
+- Linux: 32/32 exact graph contract tests versus 18/32 on the parent. Weight hashes, native launch/render, higher dimensions and VRAM remain NOT RUN.
+
 ## 2026-12-15 - Verify one adopted comic receipt from the exact saved Chat
 
 - This commit adds an internal boolean-only verification against the exact saved ordinary Chat journal, current visit, ordered panel and known private adoption. Ordinary history is opened in read-only mode; the private archive retains its existing retention checks. Decrypted bytes are disposed before returning. No attachment identity, transcript update, UI, render or export is activated.
