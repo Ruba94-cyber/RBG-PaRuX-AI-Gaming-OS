@@ -12,9 +12,10 @@ import runpy
 
 
 SHA256 = re.compile(r"[0-9a-f]{64}")
-UPGRADE_CODE = re.compile(r"\{[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\}")
-PRODUCT_VERSION = re.compile(r"[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,5}")
-EMPTY_UPGRADE_CODE = "{00000000-0000-0000-0000-000000000000}"
+PRODUCT_VERSION = re.compile(r"(?:0|[1-9][0-9]{0,2})\.(?:0|[1-9][0-9]{0,2})\.(?:0|[1-9][0-9]{0,4})")
+# Product family for installer/PaRuX.Setup/Package.wxs. A self-reported
+# pair must agree with the PaRuX package, not just declare some matching GUID.
+PARUX_UPGRADE_CODE = "{f69dacac-90ba-435d-9990-872ace68b543}"
 EVIDENCE_VERSION = 5
 REPAIR_OBSERVATION_VERSION = 2
 UTC_STAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
@@ -113,8 +114,7 @@ def valid_upgrade_pair(report, is_upgrade, baseline=None):
     family = pair.get("upgradeCode")
     current = _product_version(pair.get("currentProductVersion"))
     previous = _product_version(pair.get("previousProductVersion"))
-    return (isinstance(family, str) and UPGRADE_CODE.fullmatch(family) is not None
-            and family != EMPTY_UPGRADE_CODE and current is not None
+    return (family == PARUX_UPGRADE_CODE and current is not None
             and previous is not None and current > previous
             and (baseline is None or pair.get("previousProductVersion") == NAMED_BASELINES[baseline][0]))
 

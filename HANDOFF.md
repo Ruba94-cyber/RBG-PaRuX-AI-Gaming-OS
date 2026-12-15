@@ -1,3 +1,8 @@
+## 2026-12-15 - Bind Windows upgrade evidence to the PaRuX MSI family
+
+- This commit requires the UpgradeCode from the PaRuX package contract and canonical numeric product versions before standalone or collected evidence can credit upgrade. Clean and Corporate lanes remain independent.
+- Linux: 124/124 synthetic checker, collector and inventory tests, versus 121/124 on the prior code. No package was installed, inspected or signed. Native lifecycle remains NOT RUN.
+
 ## 2026-12-15 - Show when unchanged workflow inputs point to edited predecessors
 
 - This commit indicates saved input ordinals that remain identical while a direct predecessor's name, goal or role changed. The diagnostic is bounded, does not expose those values, and does not infer a stable step identity or submit work.

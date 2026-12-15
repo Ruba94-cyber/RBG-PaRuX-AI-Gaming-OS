@@ -94,6 +94,19 @@ class WindowsPackageEvidenceTests(unittest.TestCase):
         self.assertEqual("NOT VERIFIED", report["outsideScope"]["cleanOfflineCorporateHost"])
         self.assertEqual("NOT EVALUATED", report["outsideScope"]["releaseReadiness"])
 
+    def test_collector_does_not_credit_the_wrong_upgrade_family_or_noncanonical_version(self):
+        for changes in (
+            {"upgradeCode": "{f69dacac-90ba-435d-9990-872ace68b544}"},
+            {"currentProductVersion": "4.10.01"},
+        ):
+            with self.subTest(changes=changes):
+                self.emit("upgrade.json", self.upgrade | {"upgradePair": self.upgrade["upgradePair"] | changes})
+                code, report = self.run_collector()
+                self.assertEqual(1, code)
+                self.assertEqual("FAIL", report["lanes"]["msiUpgrade"]["status"])
+                self.assertEqual("PASS", report["lanes"]["msiClean"]["status"])
+                self.assertEqual("PASS", report["lanes"]["corporateSyntheticPackage"]["status"])
+
     def repair_fixture(self, parent_name, body):
         raw = (self.root / parent_name).read_bytes()
         return {

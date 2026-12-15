@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 from unittest.mock import patch
 
 
@@ -88,6 +89,25 @@ class CheckMsiLifecycleEvidenceTests(unittest.TestCase):
             with self.subTest(invalid=invalid):
                 self.upgrade["upgradePair"] = invalid
                 self.assertEqual(self.evaluate()["status"], "FAIL")
+
+    def test_checker_family_matches_the_wix_installer_contract(self):
+        package = SCRIPT.parents[2] / "installer/PaRuX.Setup/Package.wxs"
+        expected = ET.parse(package).getroot().find(".//{*}Package").attrib["UpgradeCode"]
+        self.assertEqual(expected.lower(), getattr(CHECKER, "PARUX_UPGRADE_CODE", None))
+
+    def test_standalone_refuses_another_family_or_noncanonical_versions(self):
+        declared = self.upgrade["upgradePair"]
+        for changes in (
+            {"upgradeCode": "{f69dacac-90ba-435d-9990-872ace68b544}"},
+            {"currentProductVersion": "4.10.01"},
+            {"currentProductVersion": "04.10.1"},
+            {"previousProductVersion": "4.010.0"},
+        ):
+            with self.subTest(changes=changes):
+                upgrade = self.upgrade | {"upgradePair": declared | changes}
+                result = CHECKER.evaluate(self.current, self.previous, self.clean, upgrade)
+                self.assertEqual("FAIL", result["status"])
+                self.assertIn("upgrade: MSI upgrade pair declaration is missing or inconsistent", result["failures"])
 
     def test_clean_report_cannot_carry_upgrade_metadata(self):
         self.clean["upgradePair"] = self.upgrade.get("upgradePair", {"unexpected": True})
