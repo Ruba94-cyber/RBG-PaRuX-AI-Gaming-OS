@@ -756,6 +756,14 @@ namespace PaRuX.Views
                     filter.SelectedIndex = filter.Items.Count - 1;
             }
             panel.Children.Add(filter);
+            string entryLabel = T("Find entry number on this page", "Trova numero voce in questa pagina");
+            var entryNumber = new TextBox { Header = entryLabel, MaxLength = 64 };
+            AutomationProperties.SetName(entryNumber, entryLabel);
+            AutomationProperties.SetAutomationId(entryNumber, "Settings_AuditLog_Earlier_EntryNumber");
+            AutomationProperties.SetHelpText(entryNumber, T(
+                "Enter the exact number shown after #. Clear to show all entries in the selected category.",
+                "Inserisci il numero esatto mostrato dopo #. Cancella il campo per vedere tutte le voci della categoria selezionata."));
+            panel.Children.Add(entryNumber);
 
             var count = Line(string.Empty, 0.8);
             AutomationProperties.SetLiveSetting(count, AutomationLiveSetting.Polite);
@@ -768,7 +776,7 @@ namespace PaRuX.Views
                 int index = filter.SelectedIndex;
                 if (!OwnsAuditVisit(visit) || !panel.Children.Contains(filter) || index < 0 || index > categories.Count) return;
                 _auditEarlierCategory = index == 0 ? null : categories[index - 1];
-                var visible = page.RowsFor(_auditEarlierCategory);
+                var visible = page.RowsFor(_auditEarlierCategory, entryNumber.Text);
                 count.Text = T($"Showing {visible.Count} of {page.Count} verified entries on this page.",
                     $"Mostrate {visible.Count} di {page.Count} voci verificate in questa pagina.");
                 rows.Children.Clear();
@@ -787,14 +795,16 @@ namespace PaRuX.Views
             panel.Children.Add(copy);
             panel.Children.Add(copyStatus);
 
+            entryNumber.TextChanged += (_, _) => RefreshRowsAndCopy();
             filter.SelectionChanged += (_, _) => RefreshRowsAndCopy();
             copy.Click += (_, _) =>
             {
                 if (!OwnsAuditVisit(visit) || !panel.IsLoaded || !ReferenceEquals(panel, _auditEarlierPanel)
                     || _auditEarlierSection is not { IsLoaded: true, Visibility: Visibility.Visible }
-                    || !panel.Children.Contains(copy) || !panel.Children.Contains(filter) || !copy.IsEnabled
+                    || !panel.Children.Contains(copy) || !panel.Children.Contains(filter)
+                    || !panel.Children.Contains(entryNumber) || !copy.IsEnabled
                     || filter.SelectedIndex < 0 || filter.SelectedIndex > categories.Count
-                    || page.BuildRedactedCopy(_auditEarlierCategory) is not { } text) return;
+                    || page.BuildRedactedCopy(_auditEarlierCategory, entryNumber.Text) is not { } text) return;
                 bool copied;
                 try
                 {
@@ -817,11 +827,11 @@ namespace PaRuX.Views
 
             void RefreshRowsAndCopy()
             {
-                if (!OwnsAuditVisit(visit) || !panel.Children.Contains(copy)) return;
+                if (!OwnsAuditVisit(visit) || !panel.Children.Contains(copy) || !panel.Children.Contains(entryNumber)) return;
                 ShowRows();
                 copyStatus.Text = string.Empty;
                 copy.IsEnabled = filter.SelectedIndex >= 0 && filter.SelectedIndex <= categories.Count
-                    && page.BuildRedactedCopy(_auditEarlierCategory) is not null;
+                    && page.BuildRedactedCopy(_auditEarlierCategory, entryNumber.Text) is not null;
             }
 
             RefreshRowsAndCopy();

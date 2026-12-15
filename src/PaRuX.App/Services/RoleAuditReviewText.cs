@@ -268,14 +268,28 @@ internal sealed class AuditVerifiedPageFilter
 
     // Stable, redacted plain-text rows for an explicit local copy. Do not copy
     // an empty filter or present an unspecified/local clock as an observed UTC time.
-    internal string? BuildRedactedCopy(AuditHistoryCategory? category)
+    internal string? BuildRedactedCopy(AuditHistoryCategory? category, string? entryNumber = null)
     {
-        var visible = RowsFor(category);
+        var visible = RowsFor(category, entryNumber);
         if (visible.Count == 0 || visible.Any(row => !ActivityLogReviewWindow.HasObservedUtcTimestamp(row.TimestampUtc))) return null;
         return string.Join("\n", visible.Select(row =>
             FormattableString.Invariant($"#{row.Sequence} · {FormatObservedUtc(row.TimestampUtc)} · {row.Category}")));
     }
 
-    internal IReadOnlyList<AuditVerifiedHistoryRow> RowsFor(AuditHistoryCategory? category) =>
-        category is { } selected ? _rows.Where(row => row.Category == selected).ToArray() : _rows;
+    internal IReadOnlyList<AuditVerifiedHistoryRow> RowsFor(AuditHistoryCategory? category, string? entryNumber = null)
+    {
+        var rows = category is { } selected ? _rows.Where(row => row.Category == selected).ToArray() : _rows;
+        if (string.IsNullOrEmpty(entryNumber)) return rows;
+
+        // Entry numbers are the exact invariant labels shown in this verified
+        // page. Invalid or out-of-page selections never show/copy other rows.
+        ReadOnlySpan<char> sequenceText = entryNumber.AsSpan();
+        if (sequenceText[0] == '#') sequenceText = sequenceText[1..];
+        if (sequenceText is not { Length: > 0 and <= 10 } || sequenceText[0] == '0') return [];
+        foreach (char c in sequenceText)
+            if (c is < '0' or > '9') return [];
+        return int.TryParse(sequenceText, System.Globalization.NumberStyles.None,
+            System.Globalization.CultureInfo.InvariantCulture, out int number)
+            ? rows.Where(row => row.Sequence == number).ToArray() : [];
+    }
 }

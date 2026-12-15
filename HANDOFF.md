@@ -1,3 +1,8 @@
+## 2026-12-15 - Find one exact redacted entry on the reviewed Corporate audit page
+
+- This commit supports exact numbered lookup in an already reviewed page, preserving its category and any redaction. An invalid or missing number yields no copy, and changing pages clears the lookup. No new audit, network or clipboard-sharing scope is used.
+- Linux: 38/38 linked audit helper and source-wiring checks, versus 27/38 on the prior code. Native Windows clipboard, accounts and real Corporate data remain NOT RUN.
+
 ## 2026-12-15 - Use the exact reviewed source for the Create inpaint canvas
 
 - This commit keeps gallery and picker source changes coherent with the exact current mask canvas. Cancelling leaves the previous selection; a replaced source or retired visit cannot submit a stale mask. Source bytes and old originals are never changed.

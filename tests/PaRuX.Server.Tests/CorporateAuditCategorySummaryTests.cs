@@ -129,7 +129,7 @@ public sealed class CorporateAuditCategorySummaryTests
         Assert.Contains("page.CategoriesIncluding(_auditEarlierCategory)", handler);
         Assert.Contains("filter.SelectedIndex = filter.Items.Count - 1;", handler);
         Assert.Contains("_auditEarlierCategory = index == 0 ? null : categories[index - 1];", handler);
-        Assert.Contains("page.RowsFor(_auditEarlierCategory)", handler);
+        Assert.Contains("page.RowsFor(_auditEarlierCategory, entryNumber.Text)", handler);
         string reset = view[view.IndexOf("private void ResetEarlierAudit(", StringComparison.Ordinal)
             ..view.IndexOf("private string AuditCategoryLabel(", StringComparison.Ordinal)];
         Assert.Contains("_auditEarlierCategory = null;", reset);
@@ -224,6 +224,33 @@ public sealed class CorporateAuditCategorySummaryTests
         Assert.NotNull(projection.BuildRedactedCopy(AuditHistoryCategory.Access));
     }
 
+    [Theory]
+    [InlineData("3", true)]
+    [InlineData("#3", true)]
+    [InlineData("#30", false)]
+    [InlineData("03", false)]
+    [InlineData("3 ", false)]
+    [InlineData("+3", false)]
+    [InlineData("٣", false)]
+    [InlineData("#", false)]
+    [InlineData("2147483648", false)]
+    public void Earlier_entry_lookup_and_copy_share_the_exact_displayed_page_and_category(string input, bool matched)
+    {
+        var cursor = AuditHistoryCursor.FromLatest(Snapshot(104))!;
+        var page = Page(cursor, AuditHistoryCategory.Access);
+        var rows = page.Rows.ToArray();
+        rows[1] = rows[1] with { Category = AuditHistoryCategory.Backup };
+        var reviewed = AuditVerifiedPageFilter.Capture(cursor, page with { Rows = rows })!;
+
+        Assert.Equal(4, reviewed.RowsFor(null, "").Count);
+        Assert.Empty(reviewed.RowsFor(AuditHistoryCategory.Access, input));
+        Assert.Null(reviewed.BuildRedactedCopy(AuditHistoryCategory.Access, input));
+        Assert.Equal(matched ? new[] { 3 } : Array.Empty<int>(),
+            reviewed.RowsFor(AuditHistoryCategory.Backup, input).Select(row => row.Sequence));
+        Assert.Equal(matched ? "#3 · 1970-01-01T00:00:00.0000000Z · Backup" : null,
+            reviewed.BuildRedactedCopy(AuditHistoryCategory.Backup, input));
+    }
+
     [Fact]
     public void Earlier_page_timestamp_matches_the_copy_and_does_not_infer_a_timezone()
     {
@@ -309,7 +336,7 @@ public sealed class CorporateAuditCategorySummaryTests
         string copy = view[from..to];
         Assert.Contains("!panel.Children.Contains(copy)", copy);
         Assert.Contains("!ReferenceEquals(panel, _auditEarlierPanel)", copy);
-        Assert.Contains("page.BuildRedactedCopy(_auditEarlierCategory)", copy);
+        Assert.Contains("page.BuildRedactedCopy(_auditEarlierCategory, entryNumber.Text)", copy);
         Assert.Contains("copy.Click +=", copy);
         Assert.Contains("IsAllowedInHistory = false", copy);
         Assert.Contains("IsRoamable = false", copy);
