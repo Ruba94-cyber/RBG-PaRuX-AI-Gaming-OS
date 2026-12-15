@@ -1,3 +1,8 @@
+## 2026-12-15 - Show the date of each saved model offer
+
+- The saved model offer card displays the offered artifact's recorded discovery time in UTC, not an asserted last online check. Missing, ambiguous, malformed, offset-free, non-UTC or future dates appear unavailable without blocking a separately valid publisher pin. No change to ordering, network or installation.
+- Linux: 26/26 direct xUnit checks including the exact Core DTO serialization and eight distinct date fixtures. The three touched sources parse without errors. Native WinUI and a real Core session remain NOT RUN.
+
 ## 2026-12-15 - Reject contradictory TRX execution identities
 
 - The shared TRX reader refuses a passing summary when supplied execution IDs are missing on some rows, malformed, zero, or repeated, including a pass and skip sharing an ID. Different theory executions can legitimately use the same display label. Legacy reports without execution IDs remain readable and explicitly report that those identities were not supplied. This is report validation, not run authenticity or native acceptance.

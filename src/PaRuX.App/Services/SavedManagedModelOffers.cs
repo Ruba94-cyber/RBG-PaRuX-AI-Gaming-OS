@@ -7,7 +7,10 @@ using PaRuX.Intelligence;
 
 namespace PaRuX.Services;
 
-internal sealed record SavedManagedModelOffer(string FileName, string Repository, string Revision, string Sha256);
+internal sealed record SavedManagedModelOffer(string FileName, string Repository, string Revision, string Sha256)
+{
+    internal DateTimeOffset? DiscoveredUtc { get; init; }
+}
 
 /// <summary>Read-only projection of saved update offers. Does not confer transport, install or activation authority.</summary>
 internal static class SavedManagedModelOffers
@@ -17,8 +20,9 @@ internal static class SavedManagedModelOffers
     private const int AvailableState = 0;
 
     internal static IReadOnlyList<SavedManagedModelOffer> Select(
-        IEnumerable<JsonElement> rows, IReadOnlyList<ManagedModelInfo> inventory)
+        IEnumerable<JsonElement> rows, IReadOnlyList<ManagedModelInfo> inventory, DateTimeOffset? nowUtc = null)
     {
+        DateTimeOffset now = nowUtc ?? DateTimeOffset.UtcNow;
         var identified = new List<SavedManagedModelOffer>();
         foreach (JsonElement row in rows)
         {
@@ -53,12 +57,31 @@ internal static class SavedManagedModelOffers
                 + string.Join("/", segments.Select(Uri.EscapeDataString));
             if (ReadString(fields, "sourceUri") != expectedUrl) continue;
 
-            identified.Add(new(leaf, repo, revision, digest));
+            identified.Add(new(leaf, repo, revision, digest)
+            {
+                DiscoveredUtc = ReadDiscoveryDate(row, now)
+            });
         }
         // Never show a choice for a duplicate file identity, even when the displayed text agrees.
         return identified.GroupBy(offer => offer.FileName, StringComparer.OrdinalIgnoreCase)
             .Where(group => group.Count() == 1).Select(group => group.Single())
             .Take(MaximumVisible + 1).ToArray();
+    }
+
+    private static DateTimeOffset? ReadDiscoveryDate(JsonElement row, DateTimeOffset now)
+    {
+        if (!ReadFields(row, "discoveredUtc", out var fields)) return null;
+        var date = fields.GetValueOrDefault("discoveredUtc");
+        // This is the saved offer inception, not last online availability.
+        // UTC must be positively declared; never interpret an offset-free
+        // timestamp in the current Windows time zone.
+        if (date.ValueKind != JsonValueKind.String
+            || date.GetString() is not { Length: >= 20 and <= 33 } stamp
+            || !stamp.EndsWith("Z", StringComparison.Ordinal)
+            || !date.TryGetDateTimeOffset(out var observed)
+            || observed <= DateTimeOffset.UnixEpoch || observed > now)
+            return null;
+        return observed;
     }
 
     private static bool IsCanonicalDigest(string hash) => hash.Length == 64

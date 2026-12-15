@@ -727,8 +727,14 @@ namespace PaRuX.Views
                         : T("Saved offers only. Availability was not rechecked. Nothing will download or install.",
                             "Solo proposte salvate. La disponibilità non è stata ricontrollata. Nulla verrà scaricato o installato."));
                     foreach (var offer in offers.Take(SavedManagedModelOffers.MaximumVisible))
-                        AddLine(offer.FileName + " · " + offer.Repository + "\n"
+                    {
+                        string savedDate = offer.DiscoveredUtc is { } discovered
+                            ? T("Offer first saved: ", "Proposta salvata la prima volta: ")
+                              + discovered.UtcDateTime.ToString("u", System.Globalization.CultureInfo.InvariantCulture)
+                            : T("Offer date unavailable.", "Data della proposta non disponibile.");
+                        AddLine(offer.FileName + " · " + offer.Repository + "\n" + savedDate + "\n"
                             + T("Publisher revision: ", "Revisione del publisher: ") + offer.Revision + "\nSHA-256: " + offer.Sha256);
+                    }
                     if (offers.Count > SavedManagedModelOffers.MaximumVisible)
                         AddLine(T("Only the first 20 matching offers are shown.", "Sono mostrate solo le prime 20 proposte corrispondenti."));
                 }

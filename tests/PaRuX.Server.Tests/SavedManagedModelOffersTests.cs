@@ -45,12 +45,31 @@ public sealed class SavedManagedModelOffersTests
             Asset = new(ManagedAiAssetKind.Model, "owner/repo", "Cosmetic alias", "model.gguf"),
             State = ManagedAiUpdateState.Available,
             AvailableVersion = Revision, SourceRevision = Revision, SourceUri = Source,
-            ExpectedSha256 = Hash
+            ExpectedSha256 = Hash, DiscoveredUtc = new DateTime(2026, 12, 12, 17, 18, 19, DateTimeKind.Utc)
         };
         var body = JsonSerializer.SerializeToElement(record, new JsonSerializerOptions(JsonSerializerDefaults.Web));
         var item = Assert.Single(SavedManagedModelOffers.Select([body], [Installed()]));
         Assert.Equal("model.gguf", item.FileName);
         Assert.Equal(Hash, item.Sha256);
+        Assert.Equal(new DateTimeOffset(2026, 12, 12, 17, 18, 19, TimeSpan.Zero), item.DiscoveredUtc);
+
+    }
+
+    [Theory]
+    [InlineData("""{"discoveredUtc":"2026-12-12T17:18:19Z"}""", true)]
+    [InlineData("""{"discoveredUtc":"2026-12-12T17:18:19"}""", false)]
+    [InlineData("""{"discoveredUtc":"2026-12-12T18:18:19+01:00"}""", false)]
+    [InlineData("""{"discoveredUtc":"2026-12-15T17:18:19Z"}""", false)]
+    [InlineData("""{"discoveredUtc":"1970-01-01T00:00:00Z"}""", false)]
+    [InlineData("""{"DiscoveredUtc":"2026-12-12T17:18:19Z"}""", false)]
+    [InlineData("""{"discoveredUtc":"2026-12-12T17:18:19Z","DiscoveredUtc":null}""", false)]
+    [InlineData("""{"discoveredUtc":123}""", false)]
+    public void Readable_saved_offer_does_not_invent_an_age(string fields, bool known)
+    {
+        var item = Assert.Single(SavedManagedModelOffers.Select(
+            [Parse(Row[..^1] + "," + fields[1..])], [Installed()],
+            nowUtc: new DateTimeOffset(2026, 12, 14, 0, 0, 0, TimeSpan.Zero)));
+        Assert.Equal(known, item.DiscoveredUtc.HasValue);
     }
 
     [Theory]
