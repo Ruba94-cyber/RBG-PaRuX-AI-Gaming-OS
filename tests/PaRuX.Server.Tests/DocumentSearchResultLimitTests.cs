@@ -34,7 +34,7 @@ public sealed class DocumentSearchResultLimitTests
         Assert.Contains("_resultLimit.SelectionChanged += (_, _) => InvalidateEditedSearch();", view);
         string search = view[view.IndexOf("private async Task SearchAsync()", StringComparison.Ordinal)..];
         Assert.Contains("DocumentSearchResultLimit.Resolve(_resultLimit.SelectedIndex)", search);
-        Assert.Contains("string? sourceId = _selectedSearchSource?.Id;", search);
+        Assert.Contains("string? sourceId = scope?.Id;", search);
         Assert.Contains("SearchAsync(q, mode, requested, search.Token, sourceId)", search);
         Assert.Contains("!ReferenceEquals(_activeSearch, search)", search);
         Assert.Contains("hits.Take(requested)", search);

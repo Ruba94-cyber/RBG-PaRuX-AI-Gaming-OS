@@ -68,12 +68,12 @@ namespace PaRuX.Views
         private List<RagSourceDto> _sources = new List<RagSourceDto>();
         private readonly Dictionary<string, FolderRowUi> _rows = new Dictionary<string, FolderRowUi>();
         private readonly Dictionary<string, KnowledgeSourceStatus> _statusCache = new Dictionary<string, KnowledgeSourceStatus>();
-        private readonly List<string> _rowOrder = new List<string>();
+        private readonly List<DocumentSearchSourceIdentity> _rowOrder = new();
         private bool _refreshingFolders;
         private bool _folderRefreshRequestedByAction;
         private readonly TextBlock _searchScope = new() { TextWrapping = TextWrapping.Wrap, Opacity = 0.8 };
         private readonly Button _clearSearchScope = new() { MinHeight = 40, Visibility = Visibility.Collapsed };
-        private (string Id, string Path)? _selectedSearchSource;
+        private DocumentSearchSourceIdentity? _selectedSearchSource;
         private CancellationTokenSource? _activeSearch;
         private readonly ContentControl _searchStop = new() { Visibility = Visibility.Collapsed };
         private readonly DocumentSearchOpenFeedback _openFeedback = new();
@@ -401,13 +401,8 @@ namespace PaRuX.Views
                 // page builds no more than 40 folder controls. The full
                 // registry stays searchable by name/path and disabled sources
                 // remain reachable for management.
-                if (_selectedSearchSource is { } selected && !_sources.Any(x => x.Id == selected.Id && x.Enabled))
-                {
-                    CancelSearch();
-                    _hasSearchFeedback = false;
-                    _status.Text = T("The selected folder is no longer available. Choose another folder or explicitly search all.",
-                        "La cartella scelta non è più disponibile. Scegline un’altra o estendi esplicitamente la ricerca.");
-                }
+                if (_selectedSearchSource is { } selected && !selected.IsAvailable(_sources))
+                    ShowUnavailableSearchScope();
                 DocumentSourcePage page = DocumentSourcePicker.Filter(
                     _sources, _folderFilter.Text, _folderPageIndex, includeDisabled: true);
                 _folderPageIndex = page.PageIndex;
@@ -435,7 +430,10 @@ namespace PaRuX.Views
                     _statusCache[item.Source.Id] = item.Status;
                 var states = page.Visible.Where(source => _statusCache.ContainsKey(source.Id))
                     .Select(source => (Source: source, Status: _statusCache[source.Id])).ToArray();
-                string[] newOrder = states.Select(item => item.Source.Id).ToArray();
+                // Rebuild a row if its ID is reused for another path or registration.
+                // Its click handler must never carry the older displayed identity.
+                DocumentSearchSourceIdentity[] newOrder = states.Select(item =>
+                    DocumentSearchSourceIdentity.Capture(item.Source)).ToArray();
                 bool rowsChanged = !_rowOrder.SequenceEqual(newOrder);
                 if (rowsChanged)
                 {
@@ -447,7 +445,7 @@ namespace PaRuX.Views
                     {
                         FolderRowUi row = FolderRow(item.Source);
                         _rows.Add(item.Source.Id, row);
-                        _rowOrder.Add(item.Source.Id);
+                        _rowOrder.Add(DocumentSearchSourceIdentity.Capture(item.Source));
                         _folders.Children.Add(row.Container);
                     }
                 }
@@ -522,7 +520,13 @@ namespace PaRuX.Views
             panel.Children.Add(row.ControlStatus);
             row.Search = new Button { Content = T("Search this folder", "Cerca in questa cartella"), MinHeight = 40 };
             AutomationProperties.SetAutomationId(row.Search, "DocSearch_SelectScope_" + source.Id);
-            row.Search.Click += (_, _) => SetSearchScope((source.Id, source.FolderPath));
+            DocumentSearchSourceIdentity identity = DocumentSearchSourceIdentity.Capture(source);
+            row.Search.Click += (_, _) =>
+            {
+                if (!_shown || !row.Search.IsEnabled || !_rows.TryGetValue(identity.Id, out var activeRow)
+                    || !ReferenceEquals(activeRow, row) || !identity.IsAvailable(_sources)) return;
+                SetSearchScope(identity);
+            };
             panel.Children.Add(row.Search);
             row.Container = new Border { Padding = new Thickness(12), CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1), Child = panel };
             return row;
@@ -907,7 +911,15 @@ namespace PaRuX.Views
                 : T("Search again to see results for the current inputs.", "Cerca di nuovo per vedere i risultati con i criteri attuali.");
         }
 
-        private void SetSearchScope((string Id, string Path)? selected)
+        private void ShowUnavailableSearchScope()
+        {
+            CancelSearch();
+            _hasSearchFeedback = false;
+            _status.Text = T("The selected folder is no longer available. Choose another folder or explicitly search all.",
+                "La cartella scelta non è più disponibile. Scegline un’altra o estendi esplicitamente la ricerca.");
+        }
+
+        private void SetSearchScope(DocumentSearchSourceIdentity? selected)
         {
             _selectedSearchSource = selected;
             CancelSearch();
@@ -1233,11 +1245,17 @@ namespace PaRuX.Views
             string q = _query.Text.Trim();
             if (!_shown || q.Length == 0 || _activeSearch is not null
                 || DocumentSearchResultLimit.Resolve(_resultLimit.SelectedIndex) is not int requested) return;
+            DocumentSearchSourceIdentity? scope = _selectedSearchSource;
+            if (scope is not null && !scope.IsAvailable(_sources))
+            {
+                ShowUnavailableSearchScope();
+                return;
+            }
             using var search = new CancellationTokenSource();
             _activeSearch = search;
             OfferSearchStop(search);
             _hasSearchFeedback = true;
-            string? sourceId = _selectedSearchSource?.Id;
+            string? sourceId = scope?.Id;
             RetireDisplayedResults();
             _status.Text = T("Searching…", "Ricerca…");
             try
@@ -1245,6 +1263,11 @@ namespace PaRuX.Views
                 string mode = (_mode.SelectedItem as ComboBoxItem)?.Tag as string ?? "Auto";
                 List<KnowledgeHitView> hits = await KnowledgeClient.Current.SearchAsync(q, mode, requested, search.Token, sourceId);
                 if (!ReferenceEquals(_activeSearch, search)) return;
+                if (scope is not null && !scope.IsAvailable(_sources))
+                {
+                    ShowUnavailableSearchScope();
+                    return;
+                }
                 int displayedCount = Math.Min(hits.Count, requested);
                 _status.Text = displayedCount == 0
                     ? sourceId != null

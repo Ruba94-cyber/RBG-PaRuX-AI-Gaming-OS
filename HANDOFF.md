@@ -1,3 +1,8 @@
+## 2026-12-15 - Bind scoped document search to the exact observed source identity
+
+- This commit binds a selected source to its exact current registered folder identity. A removed, changed or ambiguous observation cannot submit or publish a stale scoped search, and does not widen it to all folders.
+- Linux: 67/67 linked exact scope and source cases, versus 65/67 on the prior code. Actual Core, WinUI and user document search remain NOT RUN.
+
 ## 2026-12-15 - Save the exact current Create transcript as local UTF-8 text
 
 - This commit adds explicit transcript export with a local-folder picker, exact UTF-8 text and exclusive staging/publication. A changed transcript or retired visit cannot save, and an existing file is never overwritten. No auto-save or model action.

@@ -214,3 +214,24 @@ internal sealed class DocumentSearchExcerptComparison
 
     internal void Clear() => (_first, _second) = (null, null);
 }
+
+/// <summary>The exact folder identity displayed to the owner. Never infer all-sources from a missing identity.</summary>
+internal sealed record DocumentSearchSourceIdentity(string Id, string Path, DateTime AddedUtc)
+{
+    internal static DocumentSearchSourceIdentity Capture(PaRuX.Contracts.RagSourceDto source) =>
+        new(source.Id, source.FolderPath, source.AddedUtc);
+
+    internal bool IsAvailable(IEnumerable<PaRuX.Contracts.RagSourceDto> observed)
+    {
+        if (string.IsNullOrWhiteSpace(Id) || string.IsNullOrWhiteSpace(Path)) return false;
+        bool match = false;
+        foreach (var source in observed)
+        {
+            if (!string.Equals(source.Id, Id, StringComparison.Ordinal)) continue;
+            if (match || !source.Enabled || !string.Equals(source.FolderPath, Path, StringComparison.Ordinal)
+                || source.AddedUtc != AddedUtc) return false;
+            match = true;
+        }
+        return match;
+    }
+}
