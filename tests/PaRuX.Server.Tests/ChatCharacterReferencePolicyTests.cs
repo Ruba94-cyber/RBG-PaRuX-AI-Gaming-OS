@@ -1068,7 +1068,7 @@ public sealed class ChatCharacterReferencePolicyTests : IDisposable
         Assert.Contains("IsStoryboardProgressCommand(character.Prompt)", view);
         Assert.Contains("Conversation.IsIncognito || hasAttachments || !string.IsNullOrEmpty(oneShotSkillId)", view);
         Assert.Contains("HistoryStore.Load(boardOwner.Id)", read);
-        Assert.Contains("HistoryStore.ReadStoryRenderResume(boardOwner)", read);
+        Assert.Contains("HistoryStore.ReadStoryRenderResume(boardOwner, readOnly: true)", read);
         Assert.Contains("progress.HasSavedSelection", read);
         Assert.Contains("boardVisit != ConversationRevision", read);
         Assert.Contains("No media or receipts were verified and no render was started.", read);

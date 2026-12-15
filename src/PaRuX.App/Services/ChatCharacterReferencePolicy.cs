@@ -2462,8 +2462,16 @@ internal static class ChatCharacterReferencePolicy
             new SceneChecklistItem(index + 1, scene.Title, NextSceneRenderStage(chat, board, scene, imageLimit))).ToArray();
     }
 
+    internal sealed record FocusedStoryboardProgress(int Number, SceneRenderStage Next);
+
     internal sealed record StoryboardProgress(int SceneCount, bool Busy, bool HasSavedSelection, IReadOnlyList<int> NeedsStill,
-        IReadOnlyList<int> NeedsClip, IReadOnlyList<int> VerifyClip, IReadOnlyList<int> ReviewAttempt);
+        IReadOnlyList<int> NeedsClip, IReadOnlyList<int> VerifyClip, IReadOnlyList<int> ReviewAttempt,
+        FocusedStoryboardProgress? FocusedResume = null);
+
+    internal static bool SameSavedStoryRenderSelection(StoryRenderResumeTicket reviewed, StoryRenderResumeTicket? observed) =>
+        LocalStoryboardRenderArchive.IsValid(reviewed) && LocalStoryboardRenderArchive.IsValid(observed)
+        && observed!.AttemptId == reviewed.AttemptId && observed.BoardSha256 == reviewed.BoardSha256
+        && observed.NextOnly == reviewed.NextOnly && observed.AllowedRevisions.SequenceEqual(reviewed.AllowedRevisions, StringComparer.Ordinal);
 
     // This is a read-only summary, not authority to generate or export. Report only
     // stages present in the exact saved board and still observed in the live chat.
@@ -2486,16 +2494,23 @@ internal static class ChatCharacterReferencePolicy
             || !items.SequenceEqual(live)) return null;
 
         bool hasSavedSelection = false;
+        FocusedStoryboardProgress? focused = null;
         if (resume is not null)
         {
             var (reference, digest) = ChooseEditSource(owner, null, imageLimit);
             var (savedReference, savedDigest) = ChooseEditSource(persisted, null, imageLimit);
-            hasSavedSelection = reference is not null && savedReference is not null && digest is not null && savedDigest is not null
-                && MatchesStoryRenderResume(owner, current, reference, digest, resume)
-                && MatchesStoryRenderResume(persisted, saved, savedReference, savedDigest, resume);
+            if (reference is not null && savedReference is not null && digest is not null && savedDigest is not null
+                && TryGetStoryRenderResumeFocus(owner, current, reference, digest, resume, out var activeFocus)
+                && TryGetStoryRenderResumeFocus(persisted, saved, savedReference, savedDigest, resume, out var durableFocus)
+                && activeFocus == durableFocus)
+            {
+                hasSavedSelection = true;
+                if (activeFocus is not null && StoryRenderTargets(current, activeFocus) is [var exact])
+                    focused = new(exact.Number, items[exact.Number - 1].Next);
+            }
         }
         return new(items.Count, false, hasSavedSelection, Ordinals(SceneRenderStage.Image), Ordinals(SceneRenderStage.Video),
-            Ordinals(SceneRenderStage.Verify), Ordinals(SceneRenderStage.Ambiguous));
+            Ordinals(SceneRenderStage.Verify), Ordinals(SceneRenderStage.Ambiguous), focused);
 
         bool SameVisibleBoard(Storyboard candidate) => candidate.ScopeId == board.ScopeId
             && candidate.ReopenedById == board.ReopenedById && candidate.Title == board.Title

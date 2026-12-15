@@ -820,7 +820,7 @@ namespace PaRuX.Services
             {
                 if (boardOwner.IsIncognito || !ReferenceEquals(boardOwner, Conversation) || boardVisit != ConversationRevision) return;
                 var persisted = board is null ? null : HistoryStore.Load(boardOwner.Id);
-                var resume = persisted is null ? null : HistoryStore.ReadStoryRenderResume(boardOwner);
+                var resume = persisted is null ? null : HistoryStore.ReadStoryRenderResume(boardOwner, readOnly: true);
                 if (!ReferenceEquals(boardOwner, Conversation) || boardVisit != ConversationRevision) return;
                 if (board is null || persisted is null
                     || ChatCharacterReferencePolicy.ReadSavedStoryboardProgress(boardOwner, persisted, board, CharacterImageLimit, resume) is not { } progress)
@@ -830,6 +830,13 @@ namespace PaRuX.Services
                         error: true, persist: false);
                     return;
                 }
+
+                // A later change to the private receipt may preserve the visible
+                // board. Withhold its target rather than suggesting stale work.
+                if (resume is not null && progress.HasSavedSelection
+                    && !ChatCharacterReferencePolicy.SameSavedStoryRenderSelection(resume, HistoryStore.ReadStoryRenderResume(boardOwner, readOnly: true)))
+                    progress = progress with { HasSavedSelection = false, FocusedResume = null };
+                if (!ReferenceEquals(boardOwner, Conversation) || boardVisit != ConversationRevision || boardOwner.IsIncognito) return;
 
                 var lines = new List<string>
                 {
@@ -846,7 +853,28 @@ namespace PaRuX.Services
                     lines.Add(T("No scenes yet.", "Non ci sono ancora scene."));
                 else
                 {
-                    if (progress.HasSavedSelection)
+                    if (progress.FocusedResume is { } focus)
+                    {
+                        lines.Add(T($"Saved render: only scene {focus.Number}.",
+                            $"Generazione salvata: solo la scena {focus.Number}."));
+                        lines.Add(focus.Next switch
+                        {
+                            ChatCharacterReferencePolicy.SceneRenderStage.Image => T("Saved history: the image is still needed.",
+                                "Cronologia salvata: manca ancora l’immagine."),
+                            ChatCharacterReferencePolicy.SceneRenderStage.Video => T("Saved history: check the recorded still before animating it.",
+                                "Cronologia salvata: controlla l’immagine registrata prima di animarla."),
+                            ChatCharacterReferencePolicy.SceneRenderStage.Verify => T("Saved history: the recorded clip still needs its receipt checked.",
+                                "Cronologia salvata: resta da verificare la ricevuta della clip registrata."),
+                            _ => T("Review the previous attempt before retrying. It will not be replaced automatically.",
+                                "Controlla il tentativo precedente prima di riprovare. Non verrà sostituito automaticamente.")
+                        });
+                        lines.Add(focus.Next == ChatCharacterReferencePolicy.SceneRenderStage.Ambiguous
+                            ? T("Say Discard the saved storyboard render to clear only this selection.",
+                                "Scrivi Scarta la generazione salvata dello storyboard per rimuovere solo questa selezione.")
+                            : T("Say Resume the storyboard render to continue only this scene, or Discard the saved storyboard render to clear the selection.",
+                                "Scrivi Riprendi la generazione dello storyboard per continuare solo questa scena, oppure Scarta la generazione salvata dello storyboard per rimuovere la selezione."));
+                    }
+                    else if (progress.HasSavedSelection)
                         lines.Add(T("There is a saved render selection for this storyboard. Review Resume or Discard before starting other scene work.",
                             "C’è una selezione di generazione salvata per questo storyboard. Valuta Riprendi o Scarta prima di avviare altre scene."));
                     AddGroup(progress.NeedsStill, "Still to create", "Immagine da creare");

@@ -914,14 +914,14 @@ ON CONFLICT(id) DO UPDATE SET
             }
         }
 
-        internal static StoryRenderResumeTicket? ReadStoryRenderResume(Conversation conversation)
+        internal static StoryRenderResumeTicket? ReadStoryRenderResume(Conversation conversation, bool readOnly = false)
         {
             if (conversation.IsIncognito || !LocalStoryboardRenderArchive.IsCanonicalId(conversation.Id)) return null;
             try
             {
                 lock (Gate)
                 {
-                    using SqliteConnection connection = Open();
+                    using SqliteConnection connection = readOnly ? OpenHistoryInspection() : Open();
                     return LocalStoryboardRenderArchive.Read(connection, conversation.Id);
                 }
             }

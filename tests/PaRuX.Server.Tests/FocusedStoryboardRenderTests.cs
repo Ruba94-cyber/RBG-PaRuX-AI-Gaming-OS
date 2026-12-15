@@ -135,6 +135,83 @@ public sealed class FocusedStoryboardRenderTests
         Assert.True(target >= 0 && target < saved && saved < loop && loop < submit && submit < verify && verify < cleanup);
     }
 
+    [Fact]
+    public void Progress_exposes_only_the_exact_focused_ordinal_and_saved_stage_not_pin_or_receipt_details()
+    {
+        var (chat, pin, board) = MakeBoard();
+        string second = board.Scenes[1].RevisionId;
+        var ticket = Assert.IsType<StoryRenderResumeTicket>(SelectFocusedStoryRenderResume(chat, board, pin, Digest, second, Limit));
+        string original = JsonSerializer.Serialize(chat);
+        var saved = JsonSerializer.Deserialize<Conversation>(original)!;
+        var progress = Assert.IsType<StoryboardProgress>(ReadSavedStoryboardProgress(chat, saved, board, Limit, ticket));
+        Assert.True(progress.HasSavedSelection);
+        Assert.Equal(new FocusedStoryboardProgress(2, SceneRenderStage.Image), progress.FocusedResume);
+        Assert.Equal([1, 2, 3], progress.NeedsStill);
+        string report = JsonSerializer.Serialize(progress);
+        Assert.DoesNotContain(ticket.AttemptId, report);
+        Assert.DoesNotContain(second, report);
+        Assert.DoesNotContain(pin.LocalPath, report);
+        Assert.Equal(original, JsonSerializer.Serialize(chat));
+
+        var earlier = Assert.IsType<StoryRenderResumeTicket>(SelectStoryRenderResume(chat, board, pin, Digest, 1, true, Limit));
+        var sequential = Assert.IsType<StoryboardProgress>(ReadSavedStoryboardProgress(chat, saved, board, Limit, earlier));
+        Assert.True(sequential.HasSavedSelection);
+        Assert.Null(sequential.FocusedResume);
+        var stale = ticket with { AllowedRevisions = [board.Scenes[0].RevisionId] };
+        var refused = Assert.IsType<StoryboardProgress>(ReadSavedStoryboardProgress(chat, saved, board, Limit, stale));
+        Assert.False(refused.HasSavedSelection);
+        Assert.Null(refused.FocusedResume);
+    }
+
+    [Fact]
+    public void Focused_progress_reports_an_unconfirmed_attempt_as_review_not_ready_to_resume()
+    {
+        var (chat, pin, board) = MakeBoard();
+        string second = board.Scenes[1].RevisionId;
+        var ticket = Assert.IsType<StoryRenderResumeTicket>(SelectFocusedStoryRenderResume(chat, board, pin, Digest, second, Limit));
+        chat.Messages.Add(Row(chat, Edit, "Earlier image request without a recorded outcome", board.ScopeId, second));
+        var saved = JsonSerializer.Deserialize<Conversation>(JsonSerializer.Serialize(chat))!;
+        var projected = Assert.IsType<StoryboardProgress>(ReadSavedStoryboardProgress(chat, saved, board, Limit, ticket));
+        Assert.Equal(new FocusedStoryboardProgress(2, SceneRenderStage.Ambiguous), projected.FocusedResume);
+        Assert.Equal([2], projected.ReviewAttempt);
+        saved.Messages.RemoveAt(saved.Messages.Count - 1);
+        Assert.Null(ReadSavedStoryboardProgress(chat, saved, board, Limit, ticket));
+    }
+
+    [Fact]
+    public void Receipt_reread_requires_exact_semantics_and_order_not_same_array_instance()
+    {
+        var (chat, pin, board) = MakeBoard();
+        var ticket = Assert.IsType<StoryRenderResumeTicket>(SelectStoryRenderResume(chat, board, pin, Digest, 2, false, Limit));
+        Assert.True(SameSavedStoryRenderSelection(ticket, ticket with { AllowedRevisions = ticket.AllowedRevisions.ToArray() }));
+        Assert.False(SameSavedStoryRenderSelection(ticket, null));
+        Assert.False(SameSavedStoryRenderSelection(ticket, ticket with { AllowedRevisions = ticket.AllowedRevisions.Reverse().ToArray() }));
+        Assert.False(SameSavedStoryRenderSelection(ticket, ticket with { AttemptId = Guid.NewGuid().ToString("N") }));
+        Assert.False(SameSavedStoryRenderSelection(ticket, ticket with { BoardSha256 = new string('b', 64) }));
+        Assert.False(SameSavedStoryRenderSelection(ticket, ticket with { NextOnly = true }));
+    }
+
+    [Fact]
+    public void Ordinary_progress_uses_only_exact_focused_receipt_and_never_starts_media_work()
+    {
+        const string file = "src/PaRuX.App/Services/ChatSession.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, file))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, file));
+        int start = view.IndexOf("if (command.Operation == ChatCharacterReferencePolicy.ShowStoryboardProgress)", StringComparison.Ordinal);
+        int stop = view.IndexOf("if (command.Operation == ChatCharacterReferencePolicy.ComparePromptEdit)", start, StringComparison.Ordinal);
+        string block = view[start..stop];
+        Assert.Contains("SameSavedStoryRenderSelection(resume, HistoryStore.ReadStoryRenderResume(boardOwner, readOnly: true))", block);
+        Assert.Contains("with { HasSavedSelection = false, FocusedResume = null }", block);
+        Assert.Contains("Saved render: only scene {focus.Number}.", block);
+        Assert.Contains("focus.Next == ChatCharacterReferencePolicy.SceneRenderStage.Ambiguous", block);
+        Assert.Contains("persist: false", block);
+        Assert.DoesNotContain("await ", block);
+        Assert.DoesNotContain("RenderCharacterStoryAsync", block);
+        Assert.DoesNotContain("HistoryStore.Save", block);
+    }
+
     private static (Conversation Chat, ChatAttachment Pin, Storyboard Board) MakeBoard()
     {
         var chat = new Conversation();

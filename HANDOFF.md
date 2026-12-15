@@ -1,3 +1,8 @@
+## 2026-12-15 - Show the exact interrupted storyboard scene and saved next stage
+
+- This commit displays the exact focused scene and saved next step in ordinary Chat progress, with Resume or Discard guidance only when the observed state permits it. It does not dispatch, expose media paths or change legacy ordered progress.
+- Linux: 20/20 linked focused and temporary SQLite checks, 91/91 classic storyboard regressions and 8/8 extracted Chat handler cases versus 2/8 on the same handler fixtures on the prior code. Native WinUI, media and cross-process acceptance remain NOT RUN.
+
 ## 2026-12-15 - Bind guided transfer progress to the exact reviewed publisher part
 
 - This commit reports active progress only for the exact admitted publisher part and bounded transferred-byte count. A foreign or impossible interim receipt cannot advance setup or assignment; a full byte count still awaits verified completion.
