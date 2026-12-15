@@ -554,9 +554,43 @@ public sealed class HuggingFaceManagedModelUpdateSourceTests : IDisposable
         var update = new ManagedAiUpdateRecord
         {
             Asset = new(ManagedAiAssetKind.Model, "owner/repo", "Model", VariantId: "model.gguf"),
-            SourceRevision = revision
+            SourceRevision = revision,
+            ExpectedSha256 = new string('a', 64)
         };
         Uri uri = new(HuggingFaceManagedModelUpdateSource.BuildResolveUrl("owner/repo", urlRevision, "model.gguf"));
+        if (accepted)
+            ManagedModelUpdateInstallJobService.ValidateRecordedPublisherSource(update, uri, null);
+        else
+            Assert.Throws<InvalidDataException>(() =>
+                ManagedModelUpdateInstallJobService.ValidateRecordedPublisherSource(update, uri, null));
+    }
+
+    [Theory]
+    [InlineData("model.gguf", true, true)]
+    [InlineData("reviewed/model.gguf", true, true)]
+    [InlineData("nested/My%20Models/model.gguf", true, true)]
+    [InlineData("nested/%E2%9C%93/model.gguf", true, true)]
+    [InlineData("model.gguf", false, false)]
+    [InlineData("nested//model.gguf", true, false)]
+    [InlineData("nested/./model.gguf", true, false)]
+    [InlineData("nested/../model.gguf", true, false)]
+    [InlineData("nested%2Fmodel.gguf", true, false)]
+    [InlineData("nested%5Cmodel.gguf", true, false)]
+    [InlineData("nested/%6Dodel.gguf", true, false)]
+    [InlineData("nested/model.gguf?download=true", true, false)]
+    [InlineData("nested/model.gguf#artifact", true, false)]
+    [InlineData("nested/other.gguf", true, false)]
+    public void Legacy_saved_offer_requires_canonical_object_url_and_publisher_sha(
+        string path, bool hasDigest, bool accepted)
+    {
+        var update = new ManagedAiUpdateRecord
+        {
+            Asset = new(ManagedAiAssetKind.Model, "owner/repo", "Model", VariantId: "model.gguf"),
+            SourceRevision = RevisionA,
+            ExpectedSha256 = hasDigest ? new string('a', 64) : "invalid"
+        };
+        var uri = new Uri("https://huggingface.co/owner/repo/resolve/" + RevisionA + "/" + path);
+
         if (accepted)
             ManagedModelUpdateInstallJobService.ValidateRecordedPublisherSource(update, uri, null);
         else

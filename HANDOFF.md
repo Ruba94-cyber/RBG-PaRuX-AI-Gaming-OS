@@ -1,3 +1,5 @@
+- **Windows BIC-16:** Legacy saved model update admission refuses noncanonical immutable-object URLs or missing digest before staging. Twenty-five linked inert admission cases passed. No provider, transfer, installation or native Windows invoked.
+
 - **Windows BIC-07:** Candidate collector rejects prerequisite bytes that match the digest but cannot be represented by the Corporate wrapper. Sixty-four synthetic Python and 84 PowerShell fixture assertions passed. Actual package, native Windows/PS5.1 and signing were not run.
 
 - **Windows BIC-16:** Managed update review rejects noncanonical publisher object paths before any revision/offer evidence. Twenty-two focused linked inert-provider cases passed. No actual provider, transfer, model or Windows ran.

@@ -411,7 +411,19 @@ public sealed class ManagedModelUpdateInstallJobService : IDisposable
         if (!source.AbsolutePath.StartsWith(revisionPrefix, StringComparison.Ordinal))
             throw new InvalidDataException("The model update URL does not match the saved publisher revision. Check again before staging.");
         if (string.IsNullOrWhiteSpace(provenance?.RepoFilePath))
-            return; // Old installs have only the existing repository+basename boundary.
+        {
+            // Old installs retain only repository + basename, but the saved
+            // offer must still name one exact publisher object and digest.
+            string repoPath = Uri.UnescapeDataString(source.AbsolutePath[revisionPrefix.Length..]);
+            if (!VerifiedDownload.IsValidSha256(update.ExpectedSha256)
+                || !ModelDiscoveryIdentity.IsSafeRepoId(update.Asset.AssetId)
+                || !ModelDiscoveryIdentity.IsSafeRepoFilePath(repoPath)
+                || !string.Equals(repoPath[(repoPath.LastIndexOf('/') + 1)..], update.Asset.VariantId, StringComparison.Ordinal)
+                || !string.Equals(source.OriginalString,
+                    ModelDiscoveryIdentity.PinnedUrl(update.Asset.AssetId, revision, repoPath), StringComparison.Ordinal))
+                throw new InvalidDataException("The saved model update lacks an exact publisher URL or digest. Check again before staging.");
+            return;
+        }
         if (!string.Equals(provenance.RepoId, update.Asset.AssetId, StringComparison.Ordinal)
             || !ModelDiscoveryIdentity.IsSafeRepoFilePath(provenance.RepoFilePath))
             throw new InvalidDataException("The update does not match the installed publisher identity.");
