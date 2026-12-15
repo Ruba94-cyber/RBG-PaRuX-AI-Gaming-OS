@@ -1,3 +1,8 @@
+## 2026-12-15 - Keep a lighter pinned checkpoint in media discovery
+
+- At a new publisher inspection, one smaller hash-pinned checkpoint can enter the first four inspection positions when that window would otherwise hold only larger pinned files. The first three keep their original order and the six-file/four-candidate limits are unchanged. Real header, supported workflow, license, managed setup and per-PC fit checks still apply; previously cached observations are not re-attested.
+- Linux: 75/75 discovery policy, service, pagination, admission and clock checks with xUnit assertions and offline publisher fixtures, versus 71/75 against the previous selector. The clock fixture now records the reviewed pipeline when exercising time-based reuse; an older fixture missing pipeline evidence is independently refused. Native online discovery, RTX 5080 setup and image/video rendering remain NOT RUN.
+
 ## 2026-12-15 - Show saved storyboard progress in normal Chat
 
 - An exact English or Italian progress request in the originating ordinary Chat reads the matching live and saved board/pin and groups scenes by next step. It distinguishes missing stills, recorded stills, recorded clips to verify and attempts requiring review. An active job suppresses the groups; an exact retained render selection gets a separate Resume/Discard reminder. No fixed Story control, model, receipt verification, render or immediate history write was added.

@@ -36,9 +36,10 @@ public sealed class MediaDiscoveryRefreshClockTests
     }
 
     [Theory]
-    [InlineData(60, 1)]
-    [InlineData(-60, 0)]
-    public async Task Future_inspection_is_not_reused_as_current_evidence(int offset, int inspections)
+    [InlineData(60, true, 1)]
+    [InlineData(-60, true, 0)]
+    [InlineData(-60, false, 1)]
+    public async Task Only_a_currently_matching_past_inspection_can_be_reused(int offset, bool hasPipeline, int inspections)
     {
         using var rig = new Rig(-60, null, null);
         rig.Provider.OfferRepo = true;
@@ -47,6 +48,8 @@ public sealed class MediaDiscoveryRefreshClockTests
         {
             RepoId = "fixture/image",
             Revision = EmptyProvider.Revision,
+            PipelineTag = hasPipeline ? "text-to-image" : null,
+            PublisherDeclaredPipeline = hasPipeline,
             InspectedUtc = Now.AddMinutes(offset),
             Outcome = "rejected:no_safetensors_file"
         });
@@ -102,7 +105,10 @@ public sealed class MediaDiscoveryRefreshClockTests
             Calls++;
             return Task.FromResult(new MediaSearchPage(false, null,
                 OfferRepo && query.PipelineTag == "text-to-image"
-                    ? [new MediaRepoSummary { Id = "fixture/image", Sha = Revision, License = "mit", Gated = "false" }]
+                    ? [new MediaRepoSummary
+                    {
+                        Id = "fixture/image", Sha = Revision, License = "mit", Gated = "false", PipelineTag = "text-to-image"
+                    }]
                     : []));
         }
         public Task<IReadOnlyList<MediaRepoFile>> ListFilesAsync(string repoId, string revision, CancellationToken ct)

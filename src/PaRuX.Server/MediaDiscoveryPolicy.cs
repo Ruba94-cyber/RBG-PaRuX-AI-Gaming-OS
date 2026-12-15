@@ -116,8 +116,24 @@ internal static class MediaDiscoveryPolicy
         // A missing publisher hash keeps a result observation-only. Do not spend
         // all bounded header/candidate slots on those files before inspecting a
         // checkpoint that could pass the existing verified-download checks.
-        return usable.OrderByDescending(f => ModelDiscoveryIdentity.NormalizeSha256(f.Sha256) is not null)
+        var selected = usable.OrderByDescending(HasPublisherHash)
             .ThenByDescending(f => f.SizeBytes).Take(MaxFilesPerRepo).ToList();
+        // The inspector stops after four viable files. Keep one smaller
+        // pinned option inside that window instead of filling it entirely with
+        // large variants. Size is only a diversity hint; the header, family,
+        // license and per-PC fit gates still decide what can actually be used.
+        int lightSlot = MaxCandidatesPerRepo - 1;
+        if (usable.Count > MaxCandidatesPerRepo && HasPublisherHash(selected[lightSlot])
+            && usable.Where(HasPublisherHash).MinBy(f => f.SizeBytes) is { } lighter
+            && lighter.SizeBytes < selected[lightSlot].SizeBytes)
+        {
+            selected.Remove(lighter);
+            selected.Insert(lightSlot, lighter);
+            if (selected.Count > MaxFilesPerRepo) selected.RemoveAt(MaxFilesPerRepo);
+        }
+        return selected;
+
+        static bool HasPublisherHash(MediaRepoFile f) => ModelDiscoveryIdentity.NormalizeSha256(f.Sha256) is not null;
     }
 
     /// <summary>Capabilities a Hugging Face pipeline tag implies, in priority order.</summary>

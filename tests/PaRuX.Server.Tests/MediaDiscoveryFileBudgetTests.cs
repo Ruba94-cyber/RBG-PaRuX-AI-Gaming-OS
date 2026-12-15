@@ -23,14 +23,46 @@ public sealed class MediaDiscoveryFileBudgetTests
         Assert.Equal(8 * Gib, selected[^1].SizeBytes);
     }
 
+    [Theory]
+    [InlineData(2)]
+    [InlineData(9)]
+    public void A_smaller_pinned_variant_keeps_a_place_in_the_candidate_budget(int smallGib)
+    {
+        var smallest = new MediaRepoFile(PinnedPath, smallGib * Gib, Sha);
+        var files = Enumerable.Range(10, 7).Select(size => new MediaRepoFile(
+                $"z-image-{size}-fp16.safetensors", size * Gib, VariantSha(size)))
+            .Append(smallest).Append(new("z-image-unverified-fp8.safetensors", Gib, null));
+        var picked = MediaDiscoveryPolicy.SelectCheckpointFiles(files, out string? refusal);
+        Assert.Null(refusal);
+        Assert.Equal(MediaDiscoveryPolicy.MaxFilesPerRepo, picked.Count);
+        Assert.Equal(new[] { 16 * Gib, 15 * Gib, 14 * Gib, smallGib * Gib },
+            picked.Take(MediaDiscoveryPolicy.MaxCandidatesPerRepo).Select(file => file.SizeBytes));
+        Assert.Single(picked, f => f == smallest);
+        Assert.DoesNotContain(picked, f => f.Sha256 is null);
+    }
+
     [Fact]
-    public async Task Live_discovery_preserves_reviewed_identity_when_a_repository_exceeds_its_file_budget()
+    public void Moving_a_selected_lighter_variant_does_not_duplicate_it_or_add_an_inspection()
+    {
+        var files = Enumerable.Range(6, 6).Select(size => new MediaRepoFile(
+            $"z-image-{size}-fp16.safetensors", size * Gib, VariantSha(size))).ToArray();
+        var picked = MediaDiscoveryPolicy.SelectCheckpointFiles(files, out _);
+        Assert.Equal(new[] { 11 * Gib, 10 * Gib, 9 * Gib, 6 * Gib, 8 * Gib, 7 * Gib },
+            picked.Select(file => file.SizeBytes));
+        Assert.Equal(files.Length, picked.Distinct().Count());
+    }
+
+    [Theory]
+    [InlineData(false, 0)]
+    [InlineData(true, 3)]
+    public async Task Live_discovery_preserves_reviewed_identity_when_a_repository_exceeds_its_file_budget(
+        bool allPinned, int inspectedAt)
     {
         string root = Path.Combine(Path.GetTempPath(), "media-file-budget-" + Guid.NewGuid().ToString("N"));
         using var network = ModelNetworkPolicy.OverrideForTests(false);
         var internet = new InternetSettingsService(Path.Combine(root, "internet"));
         internet.SetEnabled(true);
-        var provider = new Provider();
+        var provider = new Provider(allPinned);
         var service = new MediaDiscoveryService(provider, new MediaDiscoveryStore(root),
             MediaCompanionRegistry.Shipped, internetSettings: internet);
         try
@@ -43,14 +75,16 @@ public sealed class MediaDiscoveryFileBudgetTests
             Assert.Equal("image.generate", candidate.Capability);
             Assert.Equal("standard", candidate.Lane);
             Assert.Equal("apache-2.0", candidate.License);
-            Assert.Equal(PinnedPath, provider.Inspected[0]);
+            Assert.Equal(PinnedPath, provider.Inspected[inspectedAt]);
             Assert.Equal(MediaDiscoveryPolicy.MaxCandidatesPerRepo, provider.Inspected.Count);
-            Assert.Contains(result.Candidates, c => c.Sha256 is null); // observation-only rows still surface
+            Assert.Equal(!allPinned, result.Candidates.Any(c => c.Sha256 is null)); // observation-only rows still surface
         }
         finally { Directory.Delete(root, recursive: true); }
     }
 
-    private sealed class Provider : IMediaDiscoveryProvider
+    private static string VariantSha(int i) => i.ToString("x64", System.Globalization.CultureInfo.InvariantCulture);
+
+    private sealed class Provider(bool allPinned) : IMediaDiscoveryProvider
     {
         public List<string> Inspected { get; } = [];
 
@@ -63,7 +97,8 @@ public sealed class MediaDiscoveryFileBudgetTests
 
         public Task<IReadOnlyList<MediaRepoFile>> ListFilesAsync(string repoId, string revision, CancellationToken ct) =>
             Task.FromResult<IReadOnlyList<MediaRepoFile>>(Enumerable.Range(1, 8)
-                .Select(i => new MediaRepoFile($"z-image-observation-{i}-bf16.safetensors", (long)(4 + i) * Gib, null))
+                .Select(i => new MediaRepoFile($"z-image-observation-{i}-bf16.safetensors", (long)(4 + i) * Gib,
+                    allPinned ? VariantSha(i) : null))
                 .Append(new(PinnedPath, 2 * Gib, Sha)).ToArray());
 
         public Task<string?> GetModelCardAsync(string repoId, string revision, CancellationToken ct) =>
