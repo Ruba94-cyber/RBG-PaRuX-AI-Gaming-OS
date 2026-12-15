@@ -26,7 +26,7 @@ function Assert-PaRuXNativeWindowsAmd64 {
 '@ | Set-Content -LiteralPath $guardFixture -Encoding UTF8
 $playnite = Join-Path $temp 'Playnite'
 New-Item -ItemType Directory -Path $playnite | Out-Null
-New-Item -ItemType File -Path (Join-Path $playnite 'Playnite.FullscreenApp.exe') | Out-Null
+[IO.File]::WriteAllText((Join-Path $playnite 'Playnite.FullscreenApp.exe'), 'inert')
 try {
     $stub = @'
 function Get-CimInstance($ClassName, $ErrorAction) {
@@ -36,6 +36,20 @@ function Get-CimInstance($ClassName, $ErrorAction) {
         'Win32_VideoController' { [pscustomobject]@{ Name = 'NVIDIA private-test-model' }; [pscustomobject]@{ Name = 'Intel GPU' } }
         default { throw 'Unexpected inventory request.' }
     }
+}
+function Get-Item {
+    [CmdletBinding()]
+    param([string]$LiteralPath, [switch]$Force)
+    $item = Microsoft.PowerShell.Management\Get-Item @PSBoundParameters
+    if ($item.FullName -ceq $env:PARUX_TEST_DEFERRED_PATH) {
+        return [pscustomobject]@{
+            FullName = $item.FullName
+            PSIsContainer = $item.PSIsContainer
+            Attributes = ([int]$item.Attributes) -bor ([int]$env:PARUX_TEST_DEFERRED_ATTRIBUTE)
+            Length = $item.Length
+        }
+    }
+    return $item
 }
 $env:LOCALAPPDATA = $PSScriptRoot
 $env:APPDATA = Join-Path $PSScriptRoot 'roaming'
@@ -99,6 +113,48 @@ $env:PROCESSOR_ARCHITEW6432 = 'AMD64'
             $combined.playniteComponents.fullscreenAndPortableMarkerInSameFolder -cne 'OBSERVED' -or
             $combined.nativeTests -cne 'NOT RUN') {
             throw 'Same-folder observations were missing, disclosed a path, or overstated prerequisites.'
+        }
+
+        $inconsistent = @()
+        $placeholders = [IO.Directory]::CreateDirectory((Join-Path $temp 'private-test-placeholders')).FullName
+        $emptyExe = Join-Path $placeholders 'Playnite.FullscreenApp.exe'
+        [IO.File]::WriteAllText($emptyExe, '')
+        [IO.File]::WriteAllText((Join-Path $placeholders 'portable.dat'), '')
+        $zero = Invoke-Projection -PlayniteFolder $placeholders | ConvertFrom-Json
+        if ($zero.playnite -cne 'NOT DETECTED IN EXPLICIT FOLDER' -or
+            $zero.playniteComponents.fullscreen -cne 'NOT OBSERVED' -or
+            $zero.playniteComponents.portableMarker -cne 'OBSERVED' -or
+            $zero.playniteComponents.fullscreenAndPortableMarkerInSameFolder -cne 'NOT OBSERVED') {
+            $inconsistent += 'zero-byte-executable'
+        }
+        [IO.File]::WriteAllText($emptyExe, 'inert')
+        $savedPath = [Environment]::GetEnvironmentVariable('PARUX_TEST_DEFERRED_PATH')
+        $savedAttr = [Environment]::GetEnvironmentVariable('PARUX_TEST_DEFERRED_ATTRIBUTE')
+        try {
+            foreach ($deferred in @(0x1000, 0x40000, 0x400000)) {
+                $env:PARUX_TEST_DEFERRED_ATTRIBUTE = "$deferred"
+                $env:PARUX_TEST_DEFERRED_PATH = $emptyExe
+                $leaf = Invoke-Projection -PlayniteFolder $placeholders | ConvertFrom-Json
+                if ($leaf.playniteComponents.folder -cne 'OBSERVED LOCAL FOLDER' -or
+                    $leaf.playniteComponents.fullscreen -cne 'NOT OBSERVED' -or
+                    $leaf.playniteComponents.portableMarker -cne 'OBSERVED') {
+                    $inconsistent += "deferred-leaf-$deferred"
+                }
+                $env:PARUX_TEST_DEFERRED_PATH = $placeholders
+                $directoryJson = Invoke-Projection -PlayniteFolder $placeholders
+                $directory = $directoryJson | ConvertFrom-Json
+                if ($directoryJson -match 'private-test-' -or
+                    $directory.playniteComponents.folder -cne 'INVALID OR UNAVAILABLE' -or
+                    $directory.playniteComponents.fullscreen -cne 'NOT CHECKED') {
+                    $inconsistent += "deferred-directory-$deferred"
+                }
+            }
+        } finally {
+            [Environment]::SetEnvironmentVariable('PARUX_TEST_DEFERRED_PATH', $savedPath)
+            [Environment]::SetEnvironmentVariable('PARUX_TEST_DEFERRED_ATTRIBUTE', $savedAttr)
+        }
+        if ($inconsistent.Count -ne 0) {
+            throw ('Invalid Playnite readiness observations accepted: ' + ($inconsistent -join ', '))
         }
 
         $custom = Join-Path $temp 'private-test-[portable]'

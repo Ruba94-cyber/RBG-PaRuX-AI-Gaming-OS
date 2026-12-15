@@ -1,3 +1,8 @@
+## 2026-12-15 - Do not credit empty or deferred Playnite prerequisites
+
+- This commit checks local directory and leaf metadata, rejects empty executables, and keeps ordinary empty portable markers admissible. It does not open executable bytes, launch Playnite or claim package authenticity.
+- Linux: full inert prerequisite fixture suite passes, including seven new empty/deferred metadata cases not refused by the prior code. Actual cloud recall, native WinUI/vendor replay and physical Playnite validation remain NOT RUN.
+
 ## 2026-12-15 - Publish VS Code review diagnostics only from the current refresh
 
 - This commit ensures outdated async refreshes cannot republish retired diagnostics. A saved finding follows its exact moved anchor, but an ambiguous or replaced line cannot be selected. Existing disposition and Apply behavior remain unchanged.

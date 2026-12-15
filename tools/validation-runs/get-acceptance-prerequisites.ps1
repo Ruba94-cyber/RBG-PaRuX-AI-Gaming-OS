@@ -69,6 +69,13 @@ $record.windows = [ordered]@{
 
 $dotnet = Get-Command dotnet -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
 $record.dotnet = if ($dotnet) { 'DETECTED ON PATH' } else { 'NOT DETECTED ON PATH' }
+function Test-LocallyAvailablePlayniteMetadata([int]$Attributes) {
+    # Reparse, Offline, RecallOnOpen and RecallOnDataAccess. Never follow
+    # links or ask a storage provider to make deferred content available.
+    $unavailable = [IO.FileAttributes]::ReparsePoint -bor [IO.FileAttributes]::Offline -bor 0x00440000
+    return ($Attributes -band $unavailable) -eq 0
+}
+
 function Get-PlainLocalPlayniteFolder([string]$Folder) {
     if ([string]::IsNullOrWhiteSpace($Folder) -or $Folder -match '[\x00-\x1f]' -or
         $Folder.StartsWith('\\') -or $Folder.StartsWith('//')) { return $null }
@@ -91,7 +98,7 @@ function Get-PlainLocalPlayniteFolder([string]$Folder) {
         }
         while ($ancestors.Count -gt 0) {
             $item = Get-Item -LiteralPath ($ancestors.Pop()) -Force -ErrorAction Stop
-            if (-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            if (-not $item.PSIsContainer -or -not (Test-LocallyAvailablePlayniteMetadata $item.Attributes)) {
                 return $null
             }
         }
@@ -102,7 +109,10 @@ function Get-PlainLocalPlayniteFolder([string]$Folder) {
 function Test-PlainPlayniteLeaf([string]$Folder, [string]$Leaf) {
     try {
         $item = Get-Item -LiteralPath ([IO.Path]::Combine($Folder, $Leaf)) -Force -ErrorAction Stop
-        return (-not $item.PSIsContainer -and -not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint))
+        if ($item.PSIsContainer -or -not (Test-LocallyAvailablePlayniteMetadata $item.Attributes)) { return $false }
+        # A portable marker can be empty. A zero-byte executable cannot
+        # establish even local executable presence. No content is opened.
+        return $Leaf -ceq 'portable.dat' -or $item.Length -gt 0
     } catch { return $false }
 }
 
