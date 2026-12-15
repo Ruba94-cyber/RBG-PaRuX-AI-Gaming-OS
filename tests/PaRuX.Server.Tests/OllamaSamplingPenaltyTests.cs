@@ -56,7 +56,8 @@ public sealed class OllamaSamplingPenaltyTests
         Assert.Contains("presence_penalty", options);
         Assert.Contains("top_k", options);
         Assert.Contains("min_p", options);
-        Assert.DoesNotContain("repeat_penalty", options);
+        Assert.Contains("repeat_penalty", options);
+        Assert.DoesNotContain("repeat_last_n", options);
         Assert.DoesNotContain("num_ctx", options);
         Assert.False(capability.GetProperty("chat").GetProperty("keep_alive").GetBoolean());
     }
@@ -228,6 +229,48 @@ public sealed class OllamaSamplingPenaltyTests
         using var request = JsonDocument.Parse(OllamaCompatibilityEndpoints.ToOpenAiRequest(
             Body(options, generate), "local-model", generate));
         Assert.False(request.RootElement.TryGetProperty("min_p", out _));
+    }
+
+    [Theory]
+    [InlineData(false, 0.01)]
+    [InlineData(true, 100.0)]
+    [InlineData(true, 1.0)]
+    [InlineData(false, 1.15)]
+    [InlineData(false, 0.9)]
+    public void Native_repetition_penalty_preserves_the_explicit_factor_and_other_penalties(bool generate, double factor)
+    {
+        string body = Body(JsonSerializer.Serialize(new { repeat_penalty = factor, frequency_penalty = 0.6 }), generate);
+        using var request = JsonDocument.Parse(OllamaCompatibilityEndpoints.ToOpenAiRequest(body, "local-model", generate));
+        Assert.Equal(factor, request.RootElement.GetProperty("repeat_penalty").GetDouble());
+        Assert.Equal(0.6, request.RootElement.GetProperty("frequency_penalty").GetDouble());
+        Assert.False(request.RootElement.TryGetProperty("repeat_last_n", out _));
+    }
+
+    [Theory]
+    [InlineData(false, "0")]
+    [InlineData(true, "-1")]
+    [InlineData(false, "0.001")]
+    [InlineData(true, "101")]
+    [InlineData(false, "1e400")]
+    [InlineData(true, "\"1.1\"")]
+    [InlineData(false, "false")]
+    [InlineData(true, "[]")]
+    public void Native_repetition_penalty_rejects_non_numeric_or_unbounded_factors(bool generate, string factor)
+    {
+        string body = Body($$"""{"repeat_penalty":{{factor}}}""", generate);
+        var error = Assert.ThrowsAny<Exception>(() =>
+            OllamaCompatibilityEndpoints.ToOpenAiRequest(body, "local-model", generate));
+        Assert.Equal("options.repeat_penalty must be a finite number from 0.01 to 100", error.Message);
+    }
+
+    [Theory]
+    [InlineData(false, "{}")]
+    [InlineData(true, """{"repeat_penalty":null}""")]
+    public void Missing_or_null_repetition_penalty_keeps_the_managed_sampler_default(bool generate, string options)
+    {
+        using var request = JsonDocument.Parse(OllamaCompatibilityEndpoints.ToOpenAiRequest(
+            Body(options, generate), "local-model", generate));
+        Assert.False(request.RootElement.TryGetProperty("repeat_penalty", out _));
     }
 
     private static string Body(string options, bool generate) => generate

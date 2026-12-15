@@ -20,7 +20,8 @@ public static class OllamaCompatibilityEndpoints
     private const int MaximumImagesPerMessage = 4;
     private const int MaximumImageBase64Characters = 16 * 1024 * 1024;
     private static readonly IReadOnlyList<string> SupportedSamplingOptions = Array.AsReadOnly(
-        new[] { "temperature", "top_p", "top_k", "min_p", "seed", "stop", "num_predict", "frequency_penalty", "presence_penalty" });
+        new[] { "temperature", "top_p", "top_k", "min_p", "seed", "stop", "num_predict", "frequency_penalty",
+            "presence_penalty", "repeat_penalty" });
 
     public static void MapOllamaCompatibilityEndpoints(this WebApplication app)
     {
@@ -1042,6 +1043,16 @@ public static class OllamaCompatibilityEndpoints
         }
         CopyPenalty(options, request, "frequency_penalty");
         CopyPenalty(options, request, "presence_penalty");
+        // The managed llama-server exposes the same multiplicative sampler
+        // option. Keep a bounded positive range because logits may be multiplied
+        // or divided by this factor. One explicitly disables the penalty.
+        if (options["repeat_penalty"] is JsonNode repeatNode)
+        {
+            if (repeatNode is not JsonValue repeatValue || !repeatValue.TryGetValue(out double factor)
+                || !double.IsFinite(factor) || factor is < 0.01 or > 100)
+                throw new OllamaCompatibilityException("options.repeat_penalty must be a finite number from 0.01 to 100");
+            request["repeat_penalty"] = factor;
+        }
         // Ollama and llama-server both use -1 for a random seed. Keep it
         // explicit instead of relying on the provider's configured seed default.
         if (options["seed"] is JsonNode seedNode)

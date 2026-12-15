@@ -1,3 +1,9 @@
+## 2026-12-15 - Accept bounded Ollama repetition penalties
+
+- The native Chat and Generate adapter now advertises and forwards an explicit finite repetition factor from 0.01 to 100. A factor of 1 is neutral. Omitted or null values preserve the managed supplier default; presence and frequency penalties remain independent. Other request, sampler-window and residency rules are unchanged.
+- The wire option is defined by the [Ollama Options API](https://github.com/ollama/ollama/blob/main/api/types.go) and [llama-server sampler](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md); the supported numeric range is PaRuX policy.
+- Linux: 91/91 directly compiled Ollama request translation and capability checks, versus 77/91 on the parent. Native SDKs, a live runtime and Windows remain NOT RUN.
+
 ## 2026-12-15 - Recheck exact MP4 selection when playback reaches its end
 
 - The coalesced selection-playback callback stops the tracked range and only snaps to its reviewed end after checking the exact active preview, decoder duration and range before and after Pause. A retired or changed review cannot seek to its prior end. Expected native player errors leave marks, files and save controls unchanged.
