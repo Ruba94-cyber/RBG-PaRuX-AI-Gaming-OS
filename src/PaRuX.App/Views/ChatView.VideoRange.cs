@@ -723,6 +723,9 @@ public sealed partial class ChatView
                         player.Pause();
                         player.PlaybackSession.Position = range.End;
                     }
+                    // With no typed frame time, Save follows the current playhead.
+                    // Refresh only in this already coalesced, visit-owned callback.
+                    RefreshFrameButtonAtOwnedPlayhead();
                 })) Interlocked.Exchange(ref updatePending, 0);
             };
             void RetirePreview()
@@ -758,13 +761,47 @@ public sealed partial class ChatView
                 && !GamingManager.Current.IsActive && StillInChat() && CanSaveCopy())
                 await ExportChatVideoFrameAsync(owner, attachment, selectedPath, file, frame, visit, StillInChat);
 
-            ChatVideoFrameRequest? CaptureFrameRequest() => ChatVideoRangePolicy.ResolveFrameAtMark(duration,
-                player.PlaybackSession.Position, frameField.Text, player.PlaybackSession.NaturalVideoWidth,
-                player.PlaybackSession.NaturalVideoHeight);
+            ChatVideoFrameRequest? CaptureFrameRequest()
+            {
+                if (!OwnsSeekControls() || !frameField.IsEnabled) return null;
+                var request = ReadFrameRequestFromDecoder();
+                return OwnsSeekControls() ? request : null;
+            }
+
+            ChatVideoFrameRequest? ReadFrameRequestFromDecoder()
+            {
+                TimeSpan reviewedDuration = duration;
+                try
+                {
+                    var playback = player.PlaybackSession;
+                    if (playback.NaturalDuration != reviewedDuration) return null;
+                    var request = ChatVideoRangePolicy.ResolveFrameAtMark(reviewedDuration,
+                        playback.Position, frameField.Text, playback.NaturalVideoWidth, playback.NaturalVideoHeight);
+                    return duration == reviewedDuration && playback.NaturalDuration == reviewedDuration ? request : null;
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
+                {
+                    return null;
+                }
+            }
 
             void RefreshFrameButton() =>
                 dialog.IsSecondaryButtonEnabled = canExportSource && frameField.IsEnabled
-                    && CanSaveCopy() && CaptureFrameRequest() is not null;
+                    && OwnsSeekControls() && CanSaveCopy() && CaptureFrameRequest() is not null;
+
+            // The position dispatcher already checked exact attachment ownership.
+            // Avoid repeating a full history lookup just to update this affordance.
+            void RefreshFrameButtonAtOwnedPlayhead()
+            {
+                bool enabled = canExportSource && frameField.IsEnabled && MaySaveAtOwnedPlayhead()
+                    && ReadFrameRequestFromDecoder() is not null && MaySaveAtOwnedPlayhead();
+                if (dialog.IsSecondaryButtonEnabled != enabled)
+                    dialog.IsSecondaryButtonEnabled = enabled;
+            }
+
+            bool MaySaveAtOwnedPlayhead() => !closed && !release && visit.IsCurrent
+                && ReferenceEquals(owner, session.Conversation) && !GamingManager.Current.IsActive
+                && !owner.IsIncognito && !session.IsBusy;
 
             void Mark(bool start)
             {

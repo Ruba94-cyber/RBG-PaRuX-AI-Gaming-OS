@@ -32,7 +32,7 @@ public sealed class ChatVideoReviewReachabilityTests
         Assert.NotNull(root);
         string view = File.ReadAllText(Path.Combine(root.FullName, relative));
         string opening = view.Split("player.MediaOpened +=")[1].Split("player.MediaFailed +=")[0];
-        Assert.Contains("frameField.IsEnabled = supported;", opening);
+        Assert.Contains("frameField.IsEnabled = markFrame.IsEnabled = supported;", opening);
         string seek = view.Split("void RefreshSeekButtons()")[1].Split("void SeekToPosition(")[0];
         Assert.Contains("previewFrame.IsEnabled = canSeek && frameField.IsEnabled", seek);
         Assert.Contains("ResolveFramePreviewPosition(duration, frameField.Text).HasValue", seek);
@@ -41,6 +41,36 @@ public sealed class ChatVideoReviewReachabilityTests
         string submit = view.Split("dialog.SecondaryButtonClick +=")[1].Split("ContentDialogResult choice;")[0];
         Assert.Contains("!canExportSource", submit);
         Assert.Contains("canExportSource && choice == ContentDialogResult.Secondary", view);
+    }
+
+    [Fact]
+    public void Blank_frame_save_follows_the_coalesced_current_playhead_and_both_save_paths_check_the_timeline()
+    {
+        const string relative = "src/PaRuX.App/Views/ChatView.VideoRange.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative)))
+            root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        string position = view.Split("player.PlaybackSession.PositionChanged +=")[1].Split("void RetirePreview()")[0];
+        Assert.Contains("Interlocked.Exchange(ref updatePending, 1)", position);
+        Assert.Contains("!StillInChat()) { Release(); return; }", position);
+        Assert.True(position.IndexOf("!StillInChat()) { Release(); return; }", StringComparison.Ordinal)
+            < position.IndexOf("RefreshFrameButtonAtOwnedPlayhead();", StringComparison.Ordinal));
+        Assert.Contains("RefreshFrameButtonAtOwnedPlayhead();", position);
+        string fastRefresh = view.Split("void RefreshFrameButtonAtOwnedPlayhead()")[1].Split("void Mark(")[0];
+        Assert.Contains("if (dialog.IsSecondaryButtonEnabled != enabled)", fastRefresh);
+        Assert.Contains("!owner.IsIncognito && !session.IsBusy", fastRefresh);
+        Assert.DoesNotContain("CanSaveCopy()", fastRefresh);
+        Assert.DoesNotContain("OwnsSeekControls()", fastRefresh);
+        Assert.DoesNotContain("StillInChat()", fastRefresh);
+
+        string capture = view.Split("ChatVideoFrameRequest? CaptureFrameRequest()")[1].Split("void RefreshFrameButton()")[0];
+        Assert.Contains("!OwnsSeekControls() || !frameField.IsEnabled", capture);
+        Assert.Contains("playback.NaturalDuration != reviewedDuration", capture);
+        Assert.Contains("playback.NaturalDuration == reviewedDuration ? request : null", capture);
+        Assert.Contains("playback.Position, frameField.Text", capture);
+        Assert.Contains("frameToSave = CaptureFrameRequest();", view);
     }
 
     [Fact]

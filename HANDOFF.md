@@ -1,3 +1,8 @@
+## 2026-12-15 - Keep frame-copy availability aligned with the reviewed MP4 playhead
+
+- Save frame copy follows the playhead when no explicit time is entered. EOF, an invalid decoder state or a changed reviewed duration cannot submit. Typed frame time remains independent. The coalesced playback affordance refresh reuses attachment ownership already observed in that callback, writes enable state only when changed, and the final Save path still rechecks the exact attachment and visit.
+- Linux: 110/110 linked and extracted checks, including 7/7 exact coalesced position/capture behavior checks versus 3/7 on the previous source. Playback adapter fixtures are inert; native Windows, decoding and actual export remain NOT RUN.
+
 ## 2026-12-15 - Enable keyboard search in Saved Symbols
 
 - Enter and the existing search button share one guarded read for each Saved Symbols scope. The repository input stays bound to its reviewed repository; the file input cannot turn into a repository-wide search. Repeated, handled or retired events and in-flight reads do not submit a second request. No index, endpoint or file-write behavior changes.
