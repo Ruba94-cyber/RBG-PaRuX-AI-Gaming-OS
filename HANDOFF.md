@@ -1,3 +1,8 @@
+## 2026-12-15 - Compare exact unsigned rebuild bytes before signing
+
+- This commit adds `--compare-rebuild` to the read-only pre-signing inventory. It rechecks two supplied same-commit plans and their receipts, refuses reused physical files, and separates exact per-distribution byte matches from mismatches or blocks. It does not certify independent build origin, package formats, signatures or native readiness.
+- Linux: 25/25 Python fixture cases versus 18/25 on the parent, plus 56/56 Windows package collector fixture regressions. Real Windows build, signing, launch and installation remain NOT RUN.
+
 ## 2026-12-15 - Keep local dictation output and indicator bound to the current attempt
 
 - This commit fences local dictation cleanup, late speech and queued indicator changes to the exact attempt. Disable and Dispose request cancellation of the old recorder. The original top-level window and process, permissions and Gaming scope are checked before local speech and each existing input batch. Partial acceptance stops without claiming insertion in the focused field.

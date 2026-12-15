@@ -2,6 +2,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -64,6 +65,136 @@ class PreSigningInventoryTests(unittest.TestCase):
         self.assertEqual("NOT VERIFIED", result["nativeAcceptance"])
         self.plan["artifacts"] = dict(reversed(list(self.artifacts.items())))
         self.assertEqual(output, self.invoke()[2])
+
+    def rebuild_fixture(self):
+        other = self.root / "rebuild"
+        other.mkdir()
+        shutil.copytree(self.root / "artifacts", other / "artifacts")
+        shutil.copytree(self.root / "receipts", other / "receipts")
+        self.plan_path.write_text(json.dumps(self.plan), encoding="utf-8")
+        (other / "plan.json").write_text(json.dumps(self.plan), encoding="utf-8")
+        return other
+
+    def compare_cli(self, other_plan, *options):
+        run = subprocess.run([sys.executable, "-B", str(SCRIPT), str(self.plan_path),
+                              "--compare-rebuild", str(other_plan), *options],
+                             capture_output=True, text=True, timeout=10)
+        self.assertEqual("", run.stderr)
+        return run.returncode, json.loads(run.stdout), run.stdout
+
+    def test_compare_matches_exact_bytes_not_build_origin_or_native_acceptance(self):
+        other = self.rebuild_fixture()
+        code, result, raw = self.compare_cli(other / "plan.json", "--rehash-artifacts")
+        self.assertEqual(0, code)
+        self.assertEqual("MATCHED BYTES", result["comparisonStatus"])
+        self.assertEqual("CONTENT HASH", result["artifactRecheck"])
+        self.assertEqual(REVISION, result["sourceCommit"])
+        self.assertEqual(["MATCHING BYTES"] * 3, [row["comparison"] for row in result["artifacts"]])
+        self.assertTrue(all(row["candidate"] == row["rebuild"] for row in result["artifacts"]))
+        self.assertNotIn(str(self.root), raw)
+        for field in ("independentBuildOrigin", "signatures", "nativeAcceptance", "artifactFormats", "releaseReadiness"):
+            self.assertEqual("NOT VERIFIED", result[field])
+
+    def test_compare_detects_real_byte_difference_even_with_matching_rebuild_receipt(self):
+        other = self.rebuild_fixture()
+        kind = "windows-msi"
+        artifact = other / self.artifacts[kind]["path"]
+        body = artifact.read_bytes()
+        body = bytes([body[0] ^ 1]) + body[1:]
+        artifact.write_bytes(body)
+        receipt_path = other / self.artifacts[kind]["receipt"]
+        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+        receipt["sha256"] = hashlib.sha256(body).hexdigest()
+        receipt_path.write_text(json.dumps(receipt), encoding="utf-8")
+        code, report, _ = self.compare_cli(other / "plan.json")
+        self.assertEqual(1, code)
+        self.assertEqual("MISMATCHED BYTES", report["comparisonStatus"])
+        first, *others = report["artifacts"]
+        self.assertEqual("DIFFERENT BYTES", first["comparison"])
+        self.assertEqual(first["candidate"]["sizeBytes"], first["rebuild"]["sizeBytes"])
+        self.assertNotEqual(first["candidate"]["sha256"], first["rebuild"]["sha256"])
+        self.assertTrue(all(entry["comparison"] == "MATCHING BYTES" for entry in others))
+
+    def test_compare_blocks_shared_physical_artifact_and_receipt_lanes(self):
+        other = self.rebuild_fixture()
+        for kind, field in (("windows-msi", "path"), ("corporate-portable", "receipt")):
+            name = self.artifacts[kind][field]
+            member = other / name
+            member.unlink()
+            try:
+                os.link(self.root / name, member)
+            except OSError:
+                self.skipTest("hard links unavailable in test filesystem")
+        code, report, _ = self.compare_cli(other / "plan.json")
+        self.assertEqual(1, code)
+        self.assertEqual("BLOCKED", report["comparisonStatus"])
+        for entry in report["artifacts"][:2]:
+            self.assertEqual("NOT COMPARED", entry["comparison"])
+            self.assertIn("candidate and rebuild reuse a physical input file", entry["blockers"])
+        self.assertEqual("MATCHING BYTES", report["artifacts"][2]["comparison"])
+
+    def test_compare_refuses_reusing_the_same_plan(self):
+        self.rebuild_fixture()
+        code, report, _ = self.compare_cli(self.plan_path)
+        self.assertEqual(2, code)
+        self.assertEqual("INVALID", report["comparisonStatus"])
+        self.assertIn("physically distinct plan", report["error"])
+
+    def test_compare_refuses_different_claimed_revisions_even_with_equal_bytes(self):
+        other = self.rebuild_fixture()
+        revision = "b" * 40
+        second_plan = other / "plan.json"
+        second_plan.write_text(json.dumps({**self.plan, "sourceCommit": revision}), encoding="utf-8")
+        for entry in self.artifacts.values():
+            path = other / entry["receipt"]
+            receipt = json.loads(path.read_text(encoding="utf-8"))
+            receipt["sourceCommit"] = revision
+            path.write_text(json.dumps(receipt), encoding="utf-8")
+        code, result, _ = self.compare_cli(second_plan)
+        self.assertEqual(1, code)
+        self.assertIsNone(result["sourceCommit"])
+        self.assertTrue(all(row["comparison"] == "NOT COMPARED" and
+                            row["blockers"] == ["declared source commits do not match"] for row in result["artifacts"]))
+
+    def test_compare_does_not_promote_a_lane_with_a_missing_receipt(self):
+        other = self.rebuild_fixture()
+        (other / self.artifacts["android-apk"]["receipt"]).unlink()
+        code, result, _ = self.compare_cli(other / "plan.json")
+        self.assertEqual(1, code)
+        self.assertEqual("BLOCKED", result["comparisonStatus"])
+        self.assertEqual(["MATCHING BYTES", "MATCHING BYTES", "NOT COMPARED"],
+                         [row["comparison"] for row in result["artifacts"]])
+        self.assertIn("rebuild inventory did not match its supplied receipt", result["artifacts"][2]["blockers"])
+
+    def test_compare_rechecks_first_artifact_after_final_second_plan_content_read(self):
+        other = self.rebuild_fixture()
+        spec = importlib.util.spec_from_file_location("pre_signing_inventory", SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        measure = module.measure
+        second_plan = other / "plan.json"
+        artifact = self.root / self.artifacts["windows-msi"]["path"]
+        count = 0
+
+        def change_during_second_plan_read(path, *args, **kwargs):
+            nonlocal count
+            result = measure(path, *args, **kwargs)
+            if path == second_plan:
+                count += 1
+                if count == 2:
+                    replacement = artifact.with_suffix(".replacement")
+                    old = artifact.read_bytes()
+                    replacement.write_bytes(old[:-1] + bytes([old[-1] ^ 1]))
+                    replacement.replace(artifact)
+            return result
+
+        with patch.object(module, "measure", side_effect=change_during_second_plan_read):
+            result = module.compare_rebuilds(self.plan_path, second_plan, rehash_artifacts=True)
+        self.assertEqual(2, count)
+        self.assertEqual("BLOCKED", result["comparisonStatus"])
+        self.assertEqual("NOT COMPARED", result["artifacts"][0]["comparison"])
+        self.assertIn("candidate input changed before comparison completed", result["artifacts"][0]["blockers"])
+        self.assertTrue(all(row["comparison"] == "MATCHING BYTES" for row in result["artifacts"][1:]))
 
     def inventory_with_late_replacement(self, target, *, same_size_and_timestamps=False, rehash_artifacts=False):
         self.plan_path.write_text(json.dumps(self.plan), encoding="utf-8")

@@ -5,6 +5,8 @@ Run with an input plan JSON path. Files are relative to the plan's directory. Wr
 stdout only. Exit 0 means matching supplied receipt tuples, 1 means inventory blocked, and 2
 means the plan was invalid. This checks neither artifact format nor the truth of producer claims.
 Use --rehash-artifacts for a full second read before handoff; even that is not an atomic snapshot.
+Use --compare-rebuild with a second plan to check matching bytes from distinct local inputs
+claiming the same source commit; it does not prove that the inputs came from independent builds.
 """
 from __future__ import annotations
 
@@ -323,20 +325,91 @@ def _inventory_with_observations(plan_path, *, rehash_small_inputs=False, rehash
     return report, witness
 
 
+def compare_rebuilds(candidate_plan, rebuild_plan, *, rehash_artifacts=False):
+    """Compare two valid input inventories without running either build or a package."""
+    candidate, first = _inventory_with_observations(candidate_plan)
+    rebuild, second = _inventory_with_observations(rebuild_plan)
+    require(first.canonical_plan != second.canonical_plan and first.plan_stamp[:2] != second.plan_stamp[:2],
+            "rebuild comparison requires two physically distinct plan files")
+
+    # Read each bounded plan/receipt again after both initial inventories. Do
+    # a final cheap sweep on both sides after the last content read so no
+    # observable late replacement of an earlier candidate enters the result.
+    drift_first = _reobserve_inventory(first, KINDS, stage="rebuild comparison", rehash_artifacts=rehash_artifacts)
+    drift_second = _reobserve_inventory(second, KINDS, stage="rebuild comparison", rehash_artifacts=rehash_artifacts)
+    drift_first.update(_reobserve_inventory(first, KINDS, stage="rebuild comparison", rehash_small_inputs=False))
+    drift_second.update(_reobserve_inventory(second, KINDS, stage="rebuild comparison", rehash_small_inputs=False))
+
+    def input_identities(witness):
+        # None is the enclosing plan, not a distribution.
+        seen = {witness.plan_stamp[:2]: {None}}
+        for observation in witness.inputs:
+            seen.setdefault(observation.stamp[:2], set()).add(observation.kind)
+        return seen
+
+    first_ids, second_ids = input_identities(first), input_identities(second)
+    reused = set()
+    for identity in first_ids.keys() & second_ids.keys():
+        owners = first_ids[identity] | second_ids[identity]
+        if None in owners:
+            reused.update(KINDS)
+        else:
+            reused.update(owners)
+
+    same_revision = candidate["sourceCommit"] == rebuild["sourceCommit"]
+    entries = []
+    for left, right in zip(candidate["artifacts"], rebuild["artifacts"]):
+        kind = left["distribution"]
+        record = {"distribution": kind, "comparison": "NOT COMPARED", "blockers": []}
+        entries.append(record)
+        blockers = record["blockers"]
+        if not same_revision:
+            blockers.append("declared source commits do not match")
+        if kind in reused:
+            blockers.append("candidate and rebuild reuse a physical input file")
+        for label, item, drift in (("candidate", left, drift_first), ("rebuild", right, drift_second)):
+            if item["receiptBinding"] != "MATCHED SUPPLIED RECEIPT" or item["blockers"]:
+                blockers.append(label + " inventory did not match its supplied receipt")
+            if kind in drift:
+                blockers.append(label + " input changed before comparison completed")
+        if blockers:
+            continue
+        equal = (left["sizeBytes"], left["sha256"]) == (right["sizeBytes"], right["sha256"])
+        record.update(comparison="MATCHING BYTES" if equal else "DIFFERENT BYTES",
+                      candidate={"sizeBytes": left["sizeBytes"], "sha256": left["sha256"]},
+                      rebuild={"sizeBytes": right["sizeBytes"], "sha256": right["sha256"]})
+
+    states = {entry["comparison"] for entry in entries}
+    overall = ("BLOCKED" if "NOT COMPARED" in states else
+               "MISMATCHED BYTES" if "DIFFERENT BYTES" in states else "MATCHED BYTES")
+    return {"schemaVersion": 1, "sourceCommit": candidate["sourceCommit"] if same_revision else None,
+            "comparisonStatus": overall,
+            "scope": "exact lengths and SHA-256 from supplied local inputs and receipts; not an atomic snapshot",
+            "artifactRecheck": "CONTENT HASH" if rehash_artifacts else "METADATA ONLY",
+            "independentBuildOrigin": UNVERIFIED, "signatures": UNVERIFIED, "artifactFormats": UNVERIFIED,
+            "nativeAcceptance": UNVERIFIED, "releaseReadiness": UNVERIFIED, "artifacts": entries}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("plan", type=Path)
+    parser.add_argument("--compare-rebuild", type=Path,
+                        help="compare a second supplied candidate plan without building or signing")
     parser.add_argument("--rehash-artifacts", action="store_true",
                         help="read candidate artifact bytes again at the end (slower, not atomic)")
     args = parser.parse_args()
     try:
-        report = inventory(args.plan, rehash_artifacts=args.rehash_artifacts)
+        report = (compare_rebuilds(args.plan, args.compare_rebuild, rehash_artifacts=args.rehash_artifacts)
+                  if args.compare_rebuild is not None else inventory(args.plan, rehash_artifacts=args.rehash_artifacts))
     except (OSError, ValueError, RuntimeError) as error:
-        print(json.dumps({"inventoryStatus": "INVALID", "error": str(error) if isinstance(error, InvalidInput)
+        key = "comparisonStatus" if args.compare_rebuild is not None else "inventoryStatus"
+        print(json.dumps({key: "INVALID", "error": str(error) if isinstance(error, InvalidInput)
                           else "plan missing, unreadable or malformed"}, sort_keys=True))
         return 2
     print(json.dumps(report, indent=2, sort_keys=True))
-    return 0 if report["inventoryStatus"] == "RECEIPTS MATCHED" else 1
+    expected = ("comparisonStatus", "MATCHED BYTES") if args.compare_rebuild is not None else (
+        "inventoryStatus", "RECEIPTS MATCHED")
+    return 0 if report[expected[0]] == expected[1] else 1
 
 
 if __name__ == "__main__":
