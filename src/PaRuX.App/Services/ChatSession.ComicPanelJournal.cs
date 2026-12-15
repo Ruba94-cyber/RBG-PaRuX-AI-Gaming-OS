@@ -84,6 +84,39 @@ public sealed partial class ChatSession
         }
     }
 
+    // Dormant production seam: an owner-reviewed, already-staged receipt can be
+    // adopted privately without completing a panel or enrolling any transcript attachment.
+    private bool TryAdoptStagedComicPanel(Conversation owner, ChatMessage marker, ComicStoryDraft draft,
+        ComicPanelReference? reference, ComicPanelPlan panel, ComicPanelState state,
+        ProtectedComicPanelAttempt expected, long visit, CancellationToken ct)
+    {
+        lock (_persistGate)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (expected is null || owner.IsIncognito || !ReferenceEquals(owner, Conversation)) return false;
+            var pin = ChatCharacterReferencePolicy.CurrentComicPin(owner);
+            bool OwnsVisit() => !ct.IsCancellationRequested && visit == ConversationRevision
+                && ReferenceEquals(owner, Conversation) && !owner.IsIncognito
+                && !GamingManager.Current.IsActive && !IsBusy && !_characterIntake
+                && !marker.IsStreaming && !marker.IsError
+                && ReferenceEquals(pin, ChatCharacterReferencePolicy.CurrentComicPin(owner))
+                && TryBindLiveComicPanelJournal(owner, marker, draft, reference, out var scope)
+                && scope == expected.Scope;
+            if (!OwnsVisit()) return false;
+            try
+            {
+                using var history = HistoryStore.OpenHistoryInspection();
+                return ComicPanelJournal.TryAdoptStagedPrivate(history, expected.Scope, draft, reference, panel, state,
+                    expected, ProtectedComicPanelArchive.ForCurrentDevice, OwnsVisit, ct);
+            }
+            catch (Exception ex) when (ex is SqliteException or System.IO.IOException
+                or UnauthorizedAccessException or InvalidOperationException)
+            {
+                return false;
+            }
+        }
+    }
+
     // Local diagnostic seam. A positive means the exact private receipt was backed
     // by verified data during the observation, not that it can be published or that
     // the two SQLite stores share a transaction. No attachment identity is returned.

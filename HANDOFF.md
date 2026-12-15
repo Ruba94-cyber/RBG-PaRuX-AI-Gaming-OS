@@ -1,3 +1,8 @@
+## 2026-12-15 - Bind private panel adoption to the exact saved Chat attempt
+
+- This commit adds a dormant ordinary saved-Chat facade for one exact staged private receipt. It rechecks the read-only saved journal and current chat, ordered panel, reference, visit and known job throughout the existing private adoption. It returns only a boolean; no pixels, expiry extension, journal completion, renderer or transcript/backup authority is enabled.
+- Linux: 100/100 direct compiled real temporary history/archive SQLite and inert-protection cases (eight new, 92 exact-parent regressions). Windows DPAPI, actual renderer/continuity, visible publication and cross-store deletion coordination remain NOT RUN or open.
+
 ## 2026-12-15 - Keep exact saved workflow research evidence visible after a newer claim
 
 - This commit lets the existing review show a previous run's exact persisted collection and only its matching admitted local draft when a different claim is active. The view labels it historical and cannot inherit the new claim's status, cause, Stop or other actions. The patch adds no reads, research, system commands or publication.

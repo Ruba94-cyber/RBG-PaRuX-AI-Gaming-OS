@@ -103,6 +103,21 @@ internal static class ComicPanelJournal
         return recovery is not null && ObserveAttempt() == attempt && ownsVisit() && !ct.IsCancellationRequested;
     }
 
+    /// <summary>Adopts one already-staged private receipt for the caller's exact saved attempt.
+    /// History is read-only. This does not complete the journal or expose the attachment.</summary>
+    internal static bool TryAdoptStagedPrivate(SqliteConnection history, ComicPanelScope scope,
+        ComicStoryDraft draft, ComicPanelReference? reference, ComicPanelPlan panel, ComicPanelState state,
+        ProtectedComicPanelAttempt expected, Func<ProtectedComicPanelArchive> archive, Func<bool> ownsVisit,
+        CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (expected is null) return false;
+        bool OwnsAttempt() => !ct.IsCancellationRequested && ownsVisit()
+            && BindProtectedAttempt(history, scope, draft, reference, panel, state, recoverKnownJob: true) == expected
+            && ownsVisit();
+        return OwnsAttempt() && archive().TryAdoptPrivate(expected, OwnsAttempt, ct) && OwnsAttempt();
+    }
+
     internal static bool Commit(SqliteConnection connection, ComicPanelScope scope, ComicStoryDraft expected,
         ComicPanelReference? reference, ComicPanelPlan panel, ComicPanelState previous, ComicPanelState replacement)
     {
