@@ -1,3 +1,5 @@
+- **Windows BIC-10:** Incremental JVM review reuses a change-set leaf lookup. For a synthetic allocation-heavy cohort with 4,096 exact returned referrers, managed allocations were approximately 53.5 MB before and 3.1 MB after. The same eight actual SQLite JVM topology regressions passed before and after. No JVM code execution, native throughput claim, LSP or Windows 50,000-file run.
+
 - **Windows BIC-13:** Silent and narrated storyboard exports validate the first MP4 box before streaming into the bounded reviewed copy. Eleven new transport cases and 90 linked prior checks passed with in-memory streams only; no native codec, playback, HTTP or real export ran.
 
 - **Windows BIC-16:** A separate versioned desktop-owned local manual recommendation endpoint accepts only an explicit confirmation with the complete matching proof, then the existing proof-bound transaction rechecks it. Twenty-eight exact inert ASP.NET handler cases and five route checks passed; no actual listener, state mutation, model process or Windows ran. Simple still has no promotion control.

@@ -1099,24 +1099,26 @@ public sealed class RepoIndexService
 
     private void AddImportReferrerPaths(HashSet<string> destination, string root, string scope, IEnumerable<string> changedPaths)
     {
-        string[] targets = changedPaths
+        HashSet<string> targets = changedPaths
             .Where(path => !string.IsNullOrWhiteSpace(path))
             .Select(path => path.Replace('\\', '/').Trim('/'))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToArray();
-        if (targets.Length == 0) return;
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (targets.Count == 0) return;
 
+        // Build the leaf set only for a JVM referrer. A large change set can
+        // share it across every Java/Kotlin row without repeatedly walking paths.
+        HashSet<string>? targetFileNames = null;
         foreach (ContextGraphStore.TopologyImportReferrer reference in
                  _graph.FindTopologyImportReferrers(scope, BuildImportPathTokens(targets)))
         {
             if (!reference.Source.StartsWith(scope, StringComparison.Ordinal)) continue;
             string importerPath = reference.Source[scope.Length..].Replace('\\', '/');
-            if (ImportSpecTargetsAnyPath(root, scope, importerPath, reference.ImportSpec, targets))
+            if (ImportSpecTargetsAnyPath(root, scope, importerPath, reference.ImportSpec, targets, ref targetFileNames))
                 destination.Add(importerPath);
         }
     }
 
-    private bool ImportSpecTargetsAnyPath(string root, string scope, string sourcePath, string spec, IReadOnlyCollection<string> targetPaths)
+    private bool ImportSpecTargetsAnyPath(string root, string scope, string sourcePath, string spec, HashSet<string> targetPaths, ref HashSet<string>? targetFileNames)
     {
         string sourceExtension = Path.GetExtension(sourcePath).ToLowerInvariant();
         if (sourceExtension is ".java" or ".kt")
@@ -1126,7 +1128,8 @@ public sealed class RepoIndexService
             string leaf = spec[(spec.LastIndexOf('.') + 1)..];
             if (leaf.Length == 0 || leaf == "*") return false;
             string fileName = leaf + sourceExtension;
-            return targetPaths.Any(path => Path.GetFileName(path).Equals(fileName, StringComparison.OrdinalIgnoreCase));
+            targetFileNames ??= targetPaths.Select(path => Path.GetFileName(path)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            return targetFileNames.Contains(fileName);
         }
 
         var candidates = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -1143,7 +1146,7 @@ public sealed class RepoIndexService
         foreach (string path in existingPaths) RecordIndexedFilePathLoadedForTest(path);
         var existingSet = existingPaths.ToHashSet(StringComparer.OrdinalIgnoreCase);
         return ResolveImportSpecs(root, sourcePath, new[] { spec }, existingSet)
-            .Any(path => targetPaths.Contains(path, StringComparer.OrdinalIgnoreCase));
+            .Any(targetPaths.Contains);
     }
 
     private void RecordIndexedFilePathLoadedForTest(string relativePath)
