@@ -30,13 +30,14 @@ public sealed partial class ChatView
         if (XamlRoot is not { } root || GamingManager.Current.IsActive) return;
         ChatSession session = ChatSession.Current;
         Conversation owner = session.Conversation;
+        if (owner.IsIncognito) return;
         string? selectedPath = sourceCard?.LocalPath;
         var gaming = GamingManager.Current;
         var dispatcher = DispatcherQueue;
         using var lifetime = new CancellationTokenSource();
         CancellationToken ct = lifetime.Token;
         ContentDialog? showing = null;
-        bool StillHere() => !ct.IsCancellationRequested && ReferenceEquals(XamlRoot, root) && !gaming.IsActive
+        bool StillHere() => !owner.IsIncognito && !ct.IsCancellationRequested && ReferenceEquals(XamlRoot, root) && !gaming.IsActive
             && ReferenceEquals(owner, session.Conversation)
             && (sourceCard == null || session.CanEditChatMedia(owner, sourceCard, selectedPath));
         void Invalidate()

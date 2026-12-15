@@ -1,3 +1,8 @@
+## 2026-12-15 - Keep local media pickers outside private Chat
+
+- The Windows composer hides GLB and MP4 review controls in Incognito. Both entry points independently reject a private conversation before constructing a Windows file picker, and retain the original retirement checks for delayed selection or preview work. This matches the text-only private mode without changing ordinary preview or storage/sync behavior.
+- Linux: 181/181 directly compiled video policy and review checks, including the new cross-entry-point contract (5/6 in the comparable parent visit subset). Three production C# files parsed without errors; the XAML was well-formed. Native WinUI/Windows file pickers and paired Android privacy acceptance remain NOT RUN.
+
 ## 2026-12-15 - Find exact local function declarations inside ordinary C# operators
 
 - Saved Symbols distinguishes operator-local declarations by qualified owner, token, arity and checked kind, addresses their physical source lines, and omits unresolved or duplicate names. New rows append after existing declarations, and the C# projection epoch marks existing indexes for incremental refresh.

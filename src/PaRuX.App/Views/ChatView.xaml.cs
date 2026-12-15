@@ -121,6 +121,7 @@ namespace PaRuX.Views
             _composerOwner = ChatSession.Current.Conversation;
             _composerDraftWasPrivate = _composerOwner.IsIncognito;
             _observedAttachmentVisit = _boundAttachmentVisit = new ComposerAttachmentVisit(_composerOwner);
+            RefreshLocalMediaTools(_composerOwner);
             InitDocumentsButton();
             InitCodingTemplates();
             InitFileDrop();
@@ -496,6 +497,7 @@ namespace PaRuX.Views
                 _composerDraftWasPrivate = replacePrivateEditorState;
                 _composerOwner = current;
                 _boundAttachmentVisit = visit;
+                RefreshLocalMediaTools(current);
                 string? currentId = current.Id;
                 RefreshDocumentScopeForConversation(currentId);
                 string draft = current.IsIncognito ? string.Empty : ChatDraftCoordinator.Current.GetDraft(currentId);
@@ -2576,6 +2578,13 @@ namespace PaRuX.Views
             && ReferenceEquals(_boundAttachmentVisit, visit)
             && ReferenceEquals(Volatile.Read(ref _observedAttachmentVisit), visit)
             && ReferenceEquals(ChatSession.Current.Conversation, owner);
+
+        private void RefreshLocalMediaTools(Conversation owner)
+        {
+            Visibility visibility = owner.IsIncognito ? Visibility.Collapsed : Visibility.Visible;
+            InspectLocalGlbButton.Visibility = visibility;
+            ReviewLocalMp4Button.Visibility = visibility;
+        }
 
         private bool CanAttachToComposer(Conversation owner, ComposerAttachmentVisit? visit) =>
             !owner.IsIncognito && OwnsComposerVisit(owner, visit) && !ChatSession.Current.IsBusy;

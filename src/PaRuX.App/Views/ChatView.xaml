@@ -556,6 +556,8 @@
                             <FontIcon Glyph="&#xE723;" FontSize="15" />
                         </Button>
                         <Button
+                            x:Name="InspectLocalGlbButton"
+                            Visibility="Collapsed"
                             AutomationProperties.AutomationId="Chat_InspectGlb_Button"
                             AutomationProperties.Name="Inspect local GLB"
                             loc:Loc.ItName="Esamina GLB locale"
@@ -571,6 +573,8 @@
                             <FontIcon Glyph="&#xE7B8;" FontSize="15" />
                         </Button>
                         <Button
+                            x:Name="ReviewLocalMp4Button"
+                            Visibility="Collapsed"
                             AutomationProperties.AutomationId="Chat_InspectMp4_Button"
                             AutomationProperties.Name="Review local video"
                             loc:Loc.ItName="Controlla video locale"

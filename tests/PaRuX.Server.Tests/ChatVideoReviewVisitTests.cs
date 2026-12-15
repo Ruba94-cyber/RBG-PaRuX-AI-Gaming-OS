@@ -81,6 +81,42 @@ public sealed class ChatVideoReviewVisitTests
         Assert.Contains("canExportSource && choice == ContentDialogResult.Secondary && file is not null", open);
     }
 
+    [Fact]
+    public void Private_chat_hides_local_media_tools_and_refuses_both_system_pickers_before_open()
+    {
+        const string main = "src/PaRuX.App/Views/ChatView.xaml.cs";
+        DirectoryInfo? directory = new(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, main))) directory = directory.Parent;
+        Assert.NotNull(directory);
+        string view = File.ReadAllText(Path.Combine(directory.FullName, main));
+        string xaml = File.ReadAllText(Path.Combine(directory.FullName, "src/PaRuX.App/Views/ChatView.xaml"));
+        string mp4 = File.ReadAllText(Path.Combine(directory.FullName, "src/PaRuX.App/Views/ChatView.VideoRange.cs"));
+        string glb = File.ReadAllText(Path.Combine(directory.FullName, "src/PaRuX.App/Views/ChatView.Glb.cs"));
+
+        InOrder(view, "InitializeComponent();", "_composerOwner = ChatSession.Current.Conversation;",
+            "RefreshLocalMediaTools(_composerOwner);");
+        InOrder(view, "private void OnConversationChanged()", "!ReferenceEquals(visit.Owner, current)) return;",
+            "_boundAttachmentVisit = visit;", "RefreshLocalMediaTools(current);");
+        InOrder(view, "private void RefreshLocalMediaTools", "owner.IsIncognito ? Visibility.Collapsed : Visibility.Visible",
+            "InspectLocalGlbButton.Visibility = visibility;", "ReviewLocalMp4Button.Visibility = visibility;");
+        foreach (var (id, automation) in new[] { ("InspectLocalGlbButton", "Chat_InspectGlb_Button"),
+            ("ReviewLocalMp4Button", "Chat_InspectMp4_Button") })
+        {
+            int afterName = xaml.IndexOf("x:Name=\"" + id + "\"", StringComparison.Ordinal);
+            Assert.True(afterName >= 0);
+            string declaration = xaml[afterName..xaml.IndexOf(">", afterName, StringComparison.Ordinal)];
+            InOrder(declaration, "Visibility=\"Collapsed\"", "AutomationProperties.AutomationId=\"" + automation + "\"");
+        }
+        InOrder(mp4, "private ChatVideoReviewLifetime? CaptureVideoReviewVisit",
+            "if (owner.IsIncognito || XamlRoot is not { } root) return null;", "bool OwnsView() => !owner.IsIncognito",
+            "return scope;", "private async void PreviewLocalMp4_Click", "using var visit = CaptureVideoReviewVisit(owner);",
+            "if (visit is null || !visit.IsCurrent) return;", "new Windows.Storage.Pickers.FileOpenPicker()");
+        InOrder(glb, "Conversation owner = session.Conversation;", "if (owner.IsIncognito) return;",
+            "bool StillHere() => !owner.IsIncognito", "session.ConversationChanged += Invalidate;",
+            "if (!StillHere()) return;", "new Windows.Storage.Pickers.FileOpenPicker()",
+            "if (selected == null || !StillHere()) return;");
+    }
+
     private static void InOrder(string view, params string[] pieces)
     {
         int position = 0;

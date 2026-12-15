@@ -148,9 +148,9 @@ public sealed partial class ChatView
         var session = ChatSession.Current;
         var gaming = GamingManager.Current;
         var visit = _boundAttachmentVisit;
-        if (XamlRoot is not { } root) return null;
+        if (owner.IsIncognito || XamlRoot is not { } root) return null;
         long revision = session.ConversationRevision;
-        bool OwnsView() => IsLoaded && Visibility == Visibility.Visible && ReferenceEquals(XamlRoot, root)
+        bool OwnsView() => !owner.IsIncognito && IsLoaded && Visibility == Visibility.Visible && ReferenceEquals(XamlRoot, root)
             && !gaming.IsActive && session.ConversationRevision == revision && OwnsComposerVisit(owner, visit);
         if (!OwnsView()) return null;
 
