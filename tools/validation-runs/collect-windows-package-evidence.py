@@ -328,25 +328,38 @@ def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previ
         witness, bound_lanes, rehash_small_inputs=False, rehash_artifacts=True
     ) if rehash_candidate_artifacts and bound_lanes else {}
 
-    # Recheck bounded report bytes, not just timestamps that may stay unchanged.
-    # These are new observations, not an atomic report snapshot.
-    for name, stamp, digest, lane_key, is_wrapper in observations:
+    def observe_report(name, stamp, digest=None):
         try:
             selected = INVENTORY["relative_file"](root, name, ".json")
+            if digest is None:
+                return INVENTORY["_same_regular_file"](selected, stamp)
             _, final_digest, final_stamp, _ = INVENTORY["measure"](selected, INVENTORY["MAX_JSON"])
-            unchanged = final_stamp == stamp and final_digest == digest
+            return final_stamp == stamp and final_digest == digest
         except (OSError, ValueError, RuntimeError):
-            unchanged = False
-        if not unchanged:
-            current_lane = lanes[lane_key]
-            current_lane["status"] = "FAIL"
-            current_lane["reasons"].append(("wrapper" if is_wrapper else "report") + " changed before collection completed")
-            if not is_wrapper:
-                current_lane.pop("reportSha256", None)
-                current_lane["timestampEvidence"] = "NOT AVAILABLE"
-            if lane_key == corporate_lane and corporate_wrapper_name is not None:
-                wrapper_receipt = "NOT MATCHED"
-                wrapper_sha256 = None
+            return False
+
+    def report_changed(lane_key, is_wrapper):
+        nonlocal wrapper_receipt, wrapper_sha256
+        current_lane = lanes[lane_key]
+        current_lane["status"] = "FAIL"
+        reason = ("wrapper" if is_wrapper else "report") + " changed before collection completed"
+        if reason not in current_lane["reasons"]:
+            current_lane["reasons"].append(reason)
+        if not is_wrapper:
+            current_lane.pop("reportSha256", None)
+            current_lane["timestampEvidence"] = "NOT AVAILABLE"
+        if lane_key == corporate_lane and corporate_wrapper_name is not None:
+            wrapper_receipt = "NOT MATCHED"
+            wrapper_sha256 = None
+
+    # Recheck bounded report bytes, not just timestamps that may stay unchanged.
+    # These are new observations, not an atomic report snapshot.
+    stable_reports = []
+    for name, stamp, digest, lane_key, is_wrapper in observations:
+        if observe_report(name, stamp, digest):
+            stable_reports.append((name, stamp, lane_key, is_wrapper))
+        else:
+            report_changed(lane_key, is_wrapper)
 
     # Keep the initial inventory observation through the last report read. A
     # receipt or artifact drift invalidates only lanes that relied on it, while
@@ -363,6 +376,13 @@ def collect(plan, clean_name=None, upgrade_name=None, corporate_name=None, previ
             if lane_key == corporate_lane and corporate_wrapper_name is not None:
                 wrapper_receipt = "NOT MATCHED"
                 wrapper_sha256 = None
+
+    # The inventory's final reads can outlive an earlier report path. A last
+    # metadata sweep detects replacement or observed edits during those reads,
+    # without repeatedly hashing all reports or pretending to hold a snapshot.
+    for name, stamp, lane_key, is_wrapper in stable_reports:
+        if not observe_report(name, stamp):
+            report_changed(lane_key, is_wrapper)
 
     statuses = {result["status"] for result in lanes.values()}
     return {

@@ -1,3 +1,8 @@
+## 2026-12-15 - Recheck Windows report paths after package inventory
+
+- The offline collector keeps the existing bounded report digest pass and then checks each still-matching report path again after final inventory reads. If a replacement or metadata change is observed, only the affected acceptance lane loses its stale proof; wrapper-only drift also revokes the wrapper receipt. This does not attest report authenticity or hold an atomic snapshot.
+- Linux: 56/56 collector tests, including a new three-variant replacement test that falsely matched each case on the previous collector (55/56 tests, three failing subcases). The separate unsigned inventory regression passed 18/18. Native package lifecycle, signing and Windows release acceptance remain NOT RUN.
+
 ## 2026-12-15 - Make comic text reviews scrollable from the keyboard
 
 - The comic brief and previous/current panel text dialogs each use one named, Tab-reachable, vertically scrollable region. The brief keeps both selectors and its wrapping preview inside the same region. No automatic focus move, horizontal scrolling, native text selection or change to explicit copy behavior was added.

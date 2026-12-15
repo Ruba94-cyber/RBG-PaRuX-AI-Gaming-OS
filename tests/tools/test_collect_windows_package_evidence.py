@@ -295,6 +295,38 @@ class WindowsPackageEvidenceTests(unittest.TestCase):
                     self.assertEqual("NOT MATCHED", result["corporateWrapperReceipt"])
                     self.assertIsNone(result.get("corporateWrapperSha256"))
 
+    def test_final_inventory_read_cannot_leave_a_replaced_report_or_wrapper_credited(self):
+        for target in ("clean.json", "corp.json", "wrapper.json"):
+            with self.subTest(target=target):
+                self.emit("clean.json", self.clean)
+                self.emit("corp.json", self.offline)
+                self.emit("wrapper.json", self.wrapper_receipt())
+                module = runpy.run_path(str(SCRIPT))
+                observe = module["INVENTORY"]["_reobserve_inventory"]
+
+                def inventory_then_replace(*args, **kwargs):
+                    result = observe(*args, **kwargs)
+                    observed = self.root / target
+                    replacement = observed.with_suffix(".temporary")
+                    replacement.write_bytes(observed.read_bytes() + b" ")
+                    replacement.replace(observed)
+                    return result
+
+                with patch.dict(module["INVENTORY"], _reobserve_inventory=inventory_then_replace):
+                    result = module["collect"](self.root / "candidate.json", "clean.json", "upgrade.json",
+                                               "corp.json", self.previous, corporate_wrapper_name="wrapper.json")
+                lane = "msiClean" if target == "clean.json" else "corporateSyntheticPackage"
+                other = "corporateSyntheticPackage" if lane == "msiClean" else "msiClean"
+                self.assertEqual("INCONSISTENT", result["collectionStatus"])
+                self.assertEqual("FAIL", result["lanes"][lane]["status"])
+                self.assertEqual("PASS", result["lanes"]["msiUpgrade"]["status"])
+                self.assertEqual("PASS", result["lanes"][other]["status"])
+                if target != "wrapper.json":
+                    self.assertNotIn("reportSha256", result["lanes"][lane])
+                if lane == "corporateSyntheticPackage":
+                    self.assertEqual("NOT MATCHED", result["corporateWrapperReceipt"])
+                    self.assertIsNone(result["corporateWrapperSha256"])
+
     def collect_after_final_report(self, mutation, *, ignore_change_time=False, rehash_candidate_artifacts=False):
         self.emit("wrapper.json", self.wrapper_receipt())
         module = runpy.run_path(str(SCRIPT))
