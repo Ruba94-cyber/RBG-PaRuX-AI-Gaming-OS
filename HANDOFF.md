@@ -1,3 +1,8 @@
+## 2026-12-15 - Require the exact finite reference answer in the competitive benchmark
+
+- This commit asks both providers for the same finite ordered reference rather than telling them to continue until the output limit. It compares visible chunks incrementally and records only whether the reference matched for winner evidence. Truncated or wrong outputs cannot qualify despite matching counters. Cohorts, natural-stop requirements and thresholds are unchanged.
+- Linux: 105/105 offline production policy and extracted response fixtures versus 95/105 on the parent. Native paired provider runs, model quality and reference-PC performance remain NOT RUN.
+
 ## 2026-12-15 - Reach each active Create mode input with the keyboard
 
 - This commit lets keyboard users move focus to the existing primary input of the active Create mode. Ordinary tab changes do not move focus, and hidden, disabled, unloaded or reparented controls cannot acquire it. The import action is focused, not activated; no job, settings or input is changed.

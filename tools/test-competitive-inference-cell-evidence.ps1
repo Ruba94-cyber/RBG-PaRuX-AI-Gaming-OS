@@ -10,7 +10,7 @@ Set-StrictMode -Version Latest
 $tokens = $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($Source, [ref]$tokens, [ref]$errors)
 if ($errors.Count -ne 0) { throw ('Benchmark source parse failed: ' + $errors[0].Message) }
-$names = @('Percentile','Mean','Round3','Get-ObservedVisibleDecodeTps','Get-WinnerBatchTps','Test-WinnerBatches','Test-PositiveFiniteMetric','Test-PairedCellEvidence','Test-ComparableCellRow')
+$names = @('Percentile','Mean','Round3','Get-ObservedVisibleDecodeTps','Get-WinnerBatchTps','Test-WinnerBatches','Test-PositiveFiniteMetric','Test-PairedCellEvidence','Test-ComparableCellRow','New-ContextPrompt','Get-ReferenceSequenceLength')
 foreach ($fn in $ast.FindAll({
     param($node)
     $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -in $names
@@ -143,6 +143,46 @@ Check-ModelProof 'matching role-only model packet is not a model attestation' (@
 Check-ModelProof 'model field alias cannot certify the evidence' (@($aliasedModel,'',$two,'') + $terminal) $false
 Check-ModelProof 'incompatible usage model invalidates otherwise exact evidence' (@($matchFirst,'',$two,'',$finish,'',($usage.Replace('{"choices"', '{"model":"different","choices"')),'')) $false
 
+function Check-FiniteReference([string]$case, [string[]]$fragments, [bool]$qualified) {
+    $clockType = [PaRuXVisibleFrameClock]
+    $constructor = $clockType.GetConstructor([type[]]@([string], [string]))
+    $clock = if ($null -eq $constructor) { New-ModelClock } else {
+        $constructor.Invoke(@('fixture', '1,2,3,4'))
+    }
+    $tick = 0
+    foreach ($fragment in $fragments) {
+        $line = 'data: ' + (@{model='fixture';choices=@(@{delta=@{content=$fragment}})} | ConvertTo-Json -Compress -Depth 8)
+        $clock.ObserveLine($line, ++$tick)
+        $clock.ObserveLine('', ++$tick)
+    }
+    foreach ($line in $terminal) { $clock.ObserveLine($line, ++$tick) }
+    if ($clock.CanCertifyWinner -ne $qualified) {
+        Write-Host "FAIL ${case}: finite output proof was $($clock.CanCertifyWinner)"
+        $script:clockFailures++
+    } else { $script:clockChecks++ }
+}
+Check-FiniteReference 'complete finite reply across distinct frames' @('1,2,', '3,4') $true
+Check-FiniteReference 'exact decoded reply split at a comma' @('1', ',2,3', ',4') $true
+Check-FiniteReference 'truncated text reporting stop and correct usage' @('1,2,', '3') $false
+Check-FiniteReference 'wrong integer order with correct usage' @('1,2,', '4,3') $false
+Check-FiniteReference 'extra prose followed by the expected list' @('Here: ', '1,2,3,4') $false
+Check-FiniteReference 'exact prefix with trailing extra comma' @('1,2,3', ',4,') $false
+Check-FiniteReference 'exact prefix with invisible extra spacing' @('1,2,3', ',4 ') $false
+
+$sequencePolicy = Get-Command Get-ReferenceSequenceLength -ErrorAction SilentlyContinue
+if ($null -eq $sequencePolicy) {
+    $clockFailures += 3
+} else {
+    foreach ($case in @(@(64,12), @(512,102), @(4096,819))) {
+        $count = Get-ReferenceSequenceLength $case[0]
+        $prompt = New-ContextPrompt 8192 $count
+        if ($count -ne $case[1] -or $prompt -notlike "*stop after $count.*" -or $prompt -like '*until the output limit*') {
+            throw 'The benchmark must preserve a finite stop workload with output-cap headroom.'
+        }
+        $clockChecks++
+    }
+}
+
 $start = $text.IndexOf('$cells=New-Object', [StringComparison]::Ordinal)
 $end = $text.IndexOf('# The per-request rows are the evidence', $start, [StringComparison]::Ordinal)
 if ($start -lt 0 -or $end -le $start) { throw 'Cell summary block not found.' }
@@ -161,7 +201,7 @@ function Row($stack, $run, $slot, $parallel) {
         tokenSource = 'openai-usage'; ttftMs = $first; lastVisibleMs = $last; endToEndMs = $last + 20
         decodeTokensPerSecond = $decode; aggregateBatchTokensPerSecond = $batchRate
         effectivePromptTokensPerSecond = 100; visibleTimingComplete = $true
-        winnerComparable = $true; winnerFinishReason = 'stop'; winnerTtftMs = $first;
+        winnerComparable = $true; exactVisibleOutput = $true; winnerFinishReason = 'stop'; winnerTtftMs = $first;
         winnerPromptTokens = 8192; winnerCompletionTokens = 100; winnerDecodeTps = $decode
         winnerBatchMs = 100000.0 * $parallel / $batchRate; winnerBatchTps = $batchRate
     }
@@ -215,6 +255,10 @@ $rows[0].responseModelEvidence = 'missing'
 Check 'identical numeric values without full model evidence are inconclusive, not tied' $rows $false $true
 
 Check 'complete matched evidence; PaRuX dominates' @(Cohort) $true $false
+$rows = @(Cohort); $rows[5].exactVisibleOutput = $false
+Check 'wrong reference answer cannot win with matching reported token counts' $rows $false $true
+$rows = @(Cohort); $rows[5].exactVisibleOutput = 'true'
+Check 'a regular true string is not a typed visible output proof' $rows $false $true
 $rows = @(Cohort); [Array]::Reverse($rows)
 Check 'slot presentation order does not matter' $rows $true $false
 $rows = @(Cohort); foreach ($r in $rows) { if ($r.stack -eq 'PaRuX') { $r.winnerTtftMs += 2; $r.lastVisibleMs += 2; $r.endToEndMs += 2 } }
@@ -303,7 +347,7 @@ function Project-Batch([bool]$secondProof) {
             Success=$true; Comparable=$true; Error=''; InconclusiveReason=''; FinishReason='stop'
             ReasoningObserved=$false; ReasoningTokens=0; OutputCharacters=10; TtftMs=400
             LastVisibleMs=3000; EndToEndMs=4000; WinnerFirstVisibleMs=1000
-            VisibleTimingComplete=$proof; ResponseModelEvidence=if ($proof) { 'matched' } else { 'missing' }
+            VisibleTimingComplete=$proof; ExactVisibleOutput=$proof; ResponseModelEvidence=if ($proof) { 'matched' } else { 'missing' }
             WinnerFinishReason='stop'; WinnerPromptTokens=40; WinnerCompletionTokens=3
             PromptTokens=45; CompletionTokens=50; TokenSource='openai-usage'
         }
