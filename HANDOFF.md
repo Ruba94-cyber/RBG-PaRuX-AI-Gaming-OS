@@ -1,3 +1,8 @@
+## 2026-12-15 - Adopt an exact protected comic panel inside its private archive
+
+- This commit adds a device-private SQLite adoption marker bound to exact protected bytes, descriptor, attempt and expiry. Refused changes roll back the marker; reopening does not extend retention. Existing expiry and chat deletion also retire the marker. It does not complete the transcript journal, activate the renderer or publish attachments.
+- Linux: 81/81 compiled checks with real filesystem SQLite and an inert protector, including eight new recovery/atomicity cases and 73 parent regressions. Independent review found no scoped blocker. Native DPAPI, Windows performance and actual Chat attachment publication remain NOT RUN.
+
 ## 2026-12-15 - Explain the verified reason for no model shortlist winner
 
 - This commit distinguishes the faster active model, an explicitly missed latency margin, and an exact tie confined to the leading recorded speeds. It uses only the admitted rows. Contradictory receipts do not show speed evidence or a diagnosis; selection and AUTO stay unchanged.

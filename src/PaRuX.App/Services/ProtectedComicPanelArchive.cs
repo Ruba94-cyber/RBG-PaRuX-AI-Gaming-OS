@@ -60,6 +60,12 @@ internal sealed partial class ProtectedComicPanelArchive(
           binding BLOB PRIMARY KEY CHECK(length(binding)=32),
           descriptor BLOB NOT NULL CHECK(length(descriptor) BETWEEN 1 AND 4096)
         ) STRICT;
+        CREATE TABLE IF NOT EXISTS private_comic_panel_adoption(
+          binding BLOB PRIMARY KEY CHECK(length(binding)=32),
+          payload_sha256 BLOB NOT NULL CHECK(length(payload_sha256)=32),
+          descriptor_sha256 BLOB NOT NULL CHECK(length(descriptor_sha256)=32),
+          expires_ticks INTEGER NOT NULL
+        ) STRICT;
         CREATE TABLE IF NOT EXISTS private_comic_deleted_chats(chat TEXT PRIMARY KEY) STRICT;
         CREATE TABLE IF NOT EXISTS private_comic_archive_gate(
           singleton INTEGER PRIMARY KEY CHECK(singleton=1),
@@ -138,8 +144,10 @@ internal sealed partial class ProtectedComicPanelArchive(
     internal byte[]? Read(ProtectedComicPanelKey key, Func<bool> ownsSavedAttempt, CancellationToken ct) =>
         ReadCore(key, ownsSavedAttempt, ct, recovery: null);
 
+    private enum RecoveryDisposition { Inspect, AdoptPrivate, ReopenAdopted }
+
     private byte[]? ReadCore(ProtectedComicPanelKey key, Func<bool> ownsSavedAttempt, CancellationToken ct,
-        (byte[] Descriptor, long Expiry)? recovery)
+        (byte[] Descriptor, long Expiry)? recovery, RecoveryDisposition disposition = RecoveryDisposition.Inspect)
     {
         if (!Valid(key) || !Current(ownsSavedAttempt, ct)) return null;
         byte[]? plaintext = null;
@@ -193,6 +201,17 @@ internal sealed partial class ProtectedComicPanelArchive(
                     && MatchesRetainedPayload(connection, verify, key, binding, ciphertext, expiresTicks, observed)
                     && (recovery is not { } locator || (expiresTicks == locator.Expiry
                         && MatchesRecoveryDescriptor(connection, verify, binding, locator.Descriptor)));
+                if (present && disposition != RecoveryDisposition.Inspect)
+                {
+                    if (recovery is not { } exact || !Current(ownsSavedAttempt, ct)
+                        || !MatchAdoption(connection, verify, binding, ciphertext, exact.Descriptor, expiresTicks,
+                            create: disposition == RecoveryDisposition.AdoptPrivate)
+                        || (disposition == RecoveryDisposition.AdoptPrivate &&
+                            (!AllowsChat(connection, verify, key.Scope.ChatId)
+                                || !MatchesRetainedPayload(connection, verify, key, binding, ciphertext, expiresTicks, observed)
+                                || !MatchesRecoveryDescriptor(connection, verify, binding, exact.Descriptor)))
+                        || !Current(ownsSavedAttempt, ct)) return null;
+                }
                 verify.Commit();
                 if (!present) return null;
             }
@@ -209,7 +228,25 @@ internal sealed partial class ProtectedComicPanelArchive(
     /// <summary>Reopens staged bytes using a verified saved Accepted attempt, never a caller-supplied
     /// asset ID. A successful read is point-in-time evidence only; it does not complete the journal.</summary>
     internal ProtectedComicPanelRecovery? Recover(ProtectedComicPanelAttempt attempt, Func<bool> ownsSavedAttempt,
-        CancellationToken ct)
+        CancellationToken ct) => RecoverCore(attempt, ownsSavedAttempt, ct, RecoveryDisposition.Inspect);
+
+    /// <summary>Atomically records device-private adoption of the exact verified staged PNG.
+    /// This does not complete the history journal or make an attachment public. Repeating the
+    /// same valid adoption is harmless and does not extend the stage's existing retention.</summary>
+    internal bool TryAdoptPrivate(ProtectedComicPanelAttempt attempt, Func<bool> ownsSavedAttempt, CancellationToken ct)
+    {
+        using var adopted = RecoverCore(attempt, ownsSavedAttempt, ct, RecoveryDisposition.AdoptPrivate);
+        return adopted is not null;
+    }
+
+    /// <summary>Reopens only the exact adopted private bytes while the original saved attempt
+    /// and retention remain current. The consumer must still enforce its own live lifetime.</summary>
+    internal ProtectedComicPanelRecovery? RecoverAdoptedPrivate(ProtectedComicPanelAttempt attempt,
+        Func<bool> ownsSavedAttempt, CancellationToken ct) =>
+        RecoverCore(attempt, ownsSavedAttempt, ct, RecoveryDisposition.ReopenAdopted);
+
+    private ProtectedComicPanelRecovery? RecoverCore(ProtectedComicPanelAttempt attempt, Func<bool> ownsSavedAttempt,
+        CancellationToken ct, RecoveryDisposition disposition)
     {
         if (!ValidAttempt(attempt) || !Current(ownsSavedAttempt, ct)) return null;
         byte[]? plaintext = null;
@@ -267,7 +304,7 @@ internal sealed partial class ProtectedComicPanelArchive(
             finally { CryptographicOperations.ZeroMemory(canonical); }
             var key = new ProtectedComicPanelKey(attempt.Scope, attempt.DraftSha256, attempt.PanelId,
                 attempt.AttemptId, attempt.JobId, attempt.Reference, asset);
-            byte[]? payload = ReadCore(key, ownsSavedAttempt, ct, (descriptor, expiry));
+            byte[]? payload = ReadCore(key, ownsSavedAttempt, ct, (descriptor, expiry), disposition);
             return payload is not null ? new ProtectedComicPanelRecovery(asset, payload) : null;
         }
         catch (Exception ex) when (StorageFailure(ex)) { return null; }
@@ -304,6 +341,14 @@ internal sealed partial class ProtectedComicPanelArchive(
             {
                 seal.Parameters.AddWithValue("$chat", chatId);
                 seal.ExecuteNonQuery();
+            }
+            using (var clearAdoptions = Command(connection, tx, """
+                DELETE FROM private_comic_panel_adoption
+                WHERE binding IN (SELECT binding FROM private_comic_panel_pixels WHERE chat=$chat);
+                """))
+            {
+                clearAdoptions.Parameters.AddWithValue("$chat", chatId);
+                clearAdoptions.ExecuteNonQuery();
             }
             using (var clearRecovery = Command(connection, tx, """
                 DELETE FROM private_comic_panel_recovery
@@ -356,6 +401,12 @@ internal sealed partial class ProtectedComicPanelArchive(
             clear.Parameters.AddWithValue("$observed", observed);
             clear.Parameters.AddWithValue("$limit", MaximumExpireBatch);
             int expired = clear.ExecuteNonQuery();
+            using var adoptions = Command(connection, tx, """
+                DELETE FROM private_comic_panel_adoption
+                WHERE binding IN (SELECT binding FROM private_comic_panel_pixels WHERE chat=$chat AND length(payload)=0);
+                """);
+            adoptions.Parameters.AddWithValue("$chat", chatId);
+            adoptions.ExecuteNonQuery();
             using var descriptors = Command(connection, tx, """
                 DELETE FROM private_comic_panel_recovery
                 WHERE binding IN (SELECT binding FROM private_comic_panel_pixels WHERE chat=$chat AND length(payload)=0);
@@ -420,6 +471,37 @@ internal sealed partial class ProtectedComicPanelArchive(
         command.Parameters.AddWithValue("$binding", binding);
         command.Parameters.AddWithValue("$descriptor", descriptor);
         return command.ExecuteScalar() is long;
+    }
+
+    private static bool MatchAdoption(SqliteConnection connection, SqliteTransaction tx, byte[] binding,
+        byte[] ciphertext, byte[] descriptor, long expiresTicks, bool create)
+    {
+        byte[] payloadHash = SHA256.HashData(ciphertext);
+        byte[] descriptorHash = SHA256.HashData(descriptor);
+        if (create)
+        {
+            using var insert = Command(connection, tx, """
+                INSERT INTO private_comic_panel_adoption(binding,payload_sha256,descriptor_sha256,expires_ticks)
+                VALUES($binding,$payload,$descriptor,$expires) ON CONFLICT(binding) DO NOTHING;
+                """);
+            AddReceipt(insert);
+            insert.ExecuteNonQuery();
+        }
+        // Never overwrite conflicting receipt contents or rebind retained bytes.
+        using var check = Command(connection, tx, """
+            SELECT 1 FROM private_comic_panel_adoption WHERE binding=$binding
+            AND payload_sha256=$payload AND descriptor_sha256=$descriptor AND expires_ticks=$expires;
+            """);
+        AddReceipt(check);
+        return check.ExecuteScalar() is long;
+
+        void AddReceipt(SqliteCommand command)
+        {
+            command.Parameters.AddWithValue("$binding", binding);
+            command.Parameters.AddWithValue("$payload", payloadHash);
+            command.Parameters.AddWithValue("$descriptor", descriptorHash);
+            command.Parameters.AddWithValue("$expires", expiresTicks);
+        }
     }
 
     private static bool Current(Func<bool> ownsSavedAttempt, CancellationToken ct)

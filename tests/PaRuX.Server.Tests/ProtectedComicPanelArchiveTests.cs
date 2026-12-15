@@ -485,6 +485,171 @@ public sealed class ProtectedComicPanelArchiveTests : IDisposable
     }
 
     [Fact]
+    public void Existing_staged_png_migrates_without_becoming_adopted_until_the_exact_request()
+    {
+        byte[] png = Png();
+        var key = Key(png);
+        var attempt = ProtectedComicPanelAttempt.From(key);
+        Assert.True(Archive().TryStage(key, png, () => true, default));
+        // Recreate a pre-adoption archive. Its existing protected payload remains valid.
+        using (var c = Open(ArchivePath))
+            Execute(c, "DROP TABLE private_comic_panel_adoption;");
+        Assert.Null(Archive().RecoverAdoptedPrivate(attempt, () => true, default));
+        Assert.Equal(0, AdoptionCount());
+        using (var staged = Archive().Recover(attempt, () => true, default))
+            Assert.Equal(png, staged?.Payload);
+
+        Assert.True(Archive().TryAdoptPrivate(attempt, () => true, default));
+        _clock += TimeSpan.FromDays(2);
+        Assert.True(Archive().TryAdoptPrivate(attempt, () => true, default));
+        Assert.Equal(1, AdoptionCount());
+        Assert.Equal(1, Count());
+        using (var adopted = Archive().RecoverAdoptedPrivate(attempt, () => true, default))
+        {
+            Assert.Equal(key.Asset, adopted?.Asset);
+            Assert.Equal(png, adopted?.Payload);
+        }
+        Assert.Null(Archive().RecoverAdoptedPrivate(attempt with { JobId = Id() }, () => true, default));
+        Assert.Null(Archive().RecoverAdoptedPrivate(attempt, () => false, default));
+        _clock += TimeSpan.FromDays(5);
+        Assert.False(Archive().TryAdoptPrivate(attempt, () => true, default));
+        Assert.Null(Archive().RecoverAdoptedPrivate(attempt, () => true, default));
+        Assert.Equal(1, Archive().ExpireChatCiphertext(key.Scope.ChatId, default));
+        Assert.Equal(0, AdoptionCount());
+        Assert.Equal(1, Count()); // no deletion or replacement of the prior identity
+    }
+
+    [Theory]
+    [InlineData("replace ciphertext")]
+    [InlineData("replace descriptor")]
+    [InlineData("lose owner")]
+    [InlineData("insert aborts")]
+    public void Adoption_does_not_commit_a_marker_when_the_final_storage_or_ownership_check_fails(string change)
+    {
+        byte[] png = Png();
+        var key = Key(png);
+        var attempt = ProtectedComicPanelAttempt.From(key);
+        Assert.True(Archive().TryStage(key, png, () => true, default));
+        if (change == "insert aborts")
+        {
+            using var c = Open(ArchivePath);
+            Execute(c, "CREATE TRIGGER refused BEFORE INSERT ON private_comic_panel_adoption BEGIN SELECT RAISE(ABORT,'fixture'); END;");
+        }
+
+        bool owner = true;
+        int reads = 0;
+        var archive = Archive((data, entropy) =>
+        {
+            if (++reads == 2)
+            {
+                if (change == "lose owner") owner = false;
+                string? statement = change switch
+                {
+                    "replace ciphertext" => "UPDATE private_comic_panel_pixels SET payload=zeroblob(length(payload));",
+                    "replace descriptor" => "UPDATE private_comic_panel_recovery SET descriptor=zeroblob(length(descriptor));",
+                    _ => null
+                };
+                if (statement is not null)
+                {
+                    using var c = Open(ArchivePath);
+                    Execute(c, statement);
+                }
+            }
+            return FixtureTransform(data, entropy);
+        });
+        Assert.False(archive.TryAdoptPrivate(attempt, () => owner, default));
+        Assert.Equal(0, AdoptionCount());
+        Assert.Equal(1, Count());
+        Assert.Null(Archive().RecoverAdoptedPrivate(attempt, () => true, default));
+    }
+
+    [Fact]
+    public void Ownership_retirement_after_the_SQL_insert_rolls_back_the_adoption()
+    {
+        byte[] png = Png();
+        var key = Key(png);
+        var attempt = ProtectedComicPanelAttempt.From(key);
+        Assert.True(Archive().TryStage(key, png, () => true, default));
+        using (var c = Open(ArchivePath))
+            Execute(c, """
+                CREATE TRIGGER retire_adoption AFTER INSERT ON private_comic_panel_adoption
+                BEGIN SELECT fixture_retire(); END;
+                """);
+
+        bool owner = true;
+        var archive = new ProtectedComicPanelArchive(_ =>
+        {
+            var c = Open(ArchivePath);
+            c.CreateFunction("fixture_retire", () =>
+            {
+                owner = false;
+                return 0;
+            });
+            return c;
+        }, FixtureTransform, FixtureTransform, () => _clock);
+        Assert.False(archive.TryAdoptPrivate(attempt, () => owner, default));
+        Assert.False(owner); // the insert ran, then its transaction rolled back
+        Assert.Equal(0, AdoptionCount());
+        Assert.Equal(1, Count());
+        using var stage = Archive().Recover(attempt, () => true, default);
+        Assert.Equal(png, stage?.Payload);
+    }
+
+    [Fact]
+    public void A_same_transaction_backing_change_cannot_be_committed_with_its_old_adoption_receipt()
+    {
+        byte[] png = Png();
+        var key = Key(png);
+        var attempt = ProtectedComicPanelAttempt.From(key);
+        Assert.True(Archive().TryStage(key, png, () => true, default));
+        using (var c = Open(ArchivePath))
+            Execute(c, """
+                CREATE TRIGGER change_backing AFTER INSERT ON private_comic_panel_adoption
+                BEGIN UPDATE private_comic_panel_pixels SET payload=zeroblob(length(payload)) WHERE binding=NEW.binding; END;
+                """);
+
+        Assert.False(Archive().TryAdoptPrivate(attempt, () => true, default));
+        Assert.Equal(0, AdoptionCount());
+        using var stage = Archive().Recover(attempt, () => true, default);
+        Assert.Equal(png, stage?.Payload); // the trigger's backing mutation rolled back too
+    }
+
+    [Fact]
+    public void Conflicting_receipt_is_not_rewritten_and_delete_invalidates_only_its_chat()
+    {
+        byte[] png = Png();
+        var first = Key(png);
+        var second = Key(png) with { Scope = _scope with { ChatId = Id() } };
+        var firstAttempt = ProtectedComicPanelAttempt.From(first);
+        var secondAttempt = ProtectedComicPanelAttempt.From(second);
+        Assert.True(Archive().TryStage(first, png, () => true, default));
+        Assert.True(Archive().TryStage(second, png, () => true, default));
+        Assert.True(Archive().TryAdoptPrivate(firstAttempt, () => true, default));
+        Assert.True(Archive().TryAdoptPrivate(secondAttempt, () => true, default));
+        using (var c = Open(ArchivePath))
+            Execute(c, """
+                UPDATE private_comic_panel_adoption SET descriptor_sha256=zeroblob(32) WHERE binding=(
+                    SELECT binding FROM private_comic_panel_pixels ORDER BY rowid LIMIT 1);
+                """);
+        Assert.False(Archive().TryAdoptPrivate(firstAttempt, () => true, default));
+        Assert.Null(Archive().RecoverAdoptedPrivate(firstAttempt, () => true, default));
+        using (var stillAdopted = Archive().RecoverAdoptedPrivate(secondAttempt, () => true, default))
+            Assert.Equal(png, stillAdopted?.Payload);
+        Assert.Equal(2, AdoptionCount());
+        Assert.Equal(ProtectedComicPanelDeletion.Invalidated, Archive().InvalidateDeletedChat(first.Scope.ChatId, default));
+        Assert.Equal(1, AdoptionCount());
+        Assert.False(Archive().TryAdoptPrivate(firstAttempt, () => true, default));
+    }
+
+    private int AdoptionCount()
+    {
+        using var c = Open(ArchivePath, write: false);
+        using var command = c.CreateCommand();
+        command.CommandText = "SELECT COUNT(*) FROM private_comic_panel_adoption;";
+        return Convert.ToInt32(command.ExecuteScalar());
+    }
+
+    [Fact]
     public void The_archive_refuses_capacity_without_evicting_recoverable_receipts()
     {
         byte[] png = Png();
