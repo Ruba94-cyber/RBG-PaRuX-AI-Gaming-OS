@@ -111,6 +111,9 @@ data class ConversationUpsertRequest(
 )
 
 @Serializable
+data class ConversationRenameRequest(val title: String)
+
+@Serializable
 data class MediaJobRequest(
     val type: String,
     val prompt: String,

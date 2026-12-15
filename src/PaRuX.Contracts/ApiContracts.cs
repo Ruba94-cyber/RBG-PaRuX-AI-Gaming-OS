@@ -599,6 +599,11 @@ public sealed class ConversationUpsertRequest
     public string DocumentJson { get; set; } = string.Empty;
 }
 
+public sealed class ConversationRenameRequest
+{
+    public string? Title { get; set; }
+}
+
 public sealed class AiProfileStatus
 {
     public string Mode { get; set; } = "AUTO";

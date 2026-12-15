@@ -170,6 +170,33 @@ WHERE {IsRetainedSql("conversations.document_json")};";
         return new ConversationDocument { Id = id, Title = title, CreatedUtc = created, UpdatedUtc = updated, DocumentJson = request.DocumentJson };
     }
 
+    /// <summary>Rename only the exact existing retained document, without a client
+    /// read/re-encode/write round trip. Unknown message and attachment fields are opaque.</summary>
+    internal bool RenameRetained(string id, string? title)
+    {
+        title = title?.Trim();
+        if (string.IsNullOrWhiteSpace(id) || title is null || title.Length is 0 or > 120 || title.Any(char.IsControl))
+            throw new InvalidDataException("A valid conversation title is required.");
+
+        lock (Gate)
+        {
+            using SqliteConnection connection = Open();
+            using SqliteCommand command = connection.CreateCommand();
+            // The one statement observes the latest row and preserves ordering, timestamps,
+            // media links and every nested property. Ambiguous top-level aliases are not repaired.
+            command.CommandText = $"""
+                UPDATE conversations SET title = $title, document_json = json_set(document_json, '$.Title', $title)
+                WHERE id = $id AND CASE WHEN {IsRetainedSql("document_json")} THEN
+                    (SELECT count(*) = 0 OR (count(*) = 1 AND max(key = 'Title' AND type = 'text') = 1)
+                     FROM json_each(document_json) WHERE key = 'Title' COLLATE NOCASE)
+                ELSE 0 END;
+                """;
+            command.Parameters.AddWithValue("$id", id);
+            command.Parameters.AddWithValue("$title", title);
+            return command.ExecuteNonQuery() == 1;
+        }
+    }
+
     public bool Delete(string id)
     {
         lock (Gate)

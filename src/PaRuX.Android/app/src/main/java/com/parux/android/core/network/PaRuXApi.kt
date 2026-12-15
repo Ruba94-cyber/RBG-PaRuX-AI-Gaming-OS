@@ -30,6 +30,7 @@ interface PaRuXApi {
     @GET("api/v1/conversations") suspend fun listConversations(): List<ConversationSummary>
     @GET("api/v1/conversations/{id}") suspend fun getConversation(@Path("id") id: String): ConversationDocument
     @PUT("api/v1/conversations/{id}") suspend fun saveConversation(@Path("id") id: String, @Body request: ConversationUpsertRequest): ConversationDocument
+    @PUT("api/v1/conversations/{id}/title") suspend fun renameConversation(@Path("id") id: String, @Body request: ConversationRenameRequest)
     @DELETE("api/v1/conversations/{id}") suspend fun deleteConversation(@Path("id") id: String)
 
     @GET("api/v2/mobile/media-models") suspend fun listMediaJobModels(@Query("type") type: String): List<MediaJobModelOption>

@@ -59,6 +59,7 @@ public sealed class ConversationPrivacyStoreTests : IDisposable
         Assert.Empty(reopened.List());
         Assert.Null(reopened.Get(id));
         Assert.False(reopened.Delete(id));
+        Assert.False(reopened.RenameRetained(id, "new"));
         Assert.Empty(reopened.ListMediaReferences(conversation, device));
         Assert.Equal(ConversationMediaAttachResult.ConversationMissing,
             reopened.AddMediaReference(conversation, device, Guid.NewGuid(), createAnchor: true));
@@ -90,6 +91,79 @@ public sealed class ConversationPrivacyStoreTests : IDisposable
         Assert.True(reopened.Delete(id));
         Assert.Empty(reopened.List());
         Assert.Empty(reopened.ListMediaReferences(conversation, device));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Metadata_only_rename_keeps_the_latest_full_document_and_media_after_reopen(bool hasTitle)
+    {
+        var store = Store;
+        Guid conversation = Guid.NewGuid(), device = Guid.NewGuid(), job = Guid.NewGuid();
+        string id = conversation.ToString("D");
+        store.Save(id, Request("""{"Title":"Previous","Messages":[]}"""));
+        Assert.Equal(ConversationMediaAttachResult.Attached, store.AddMediaReference(conversation, device, job));
+        // A second client saves a newer revision before the title-only request arrives.
+        string json = """{"Title":"Newer","IsIncognito":false,"IsFavorite":true,"Messages":[{"Content":"newer revision","ComicStory":{"Revision":9},"Attachments":[{"Id":"test","Digest":"synthetic"}]}],"FutureField":{"Keep":42}}""";
+        if (!hasTitle) json = json.Replace(@"""Title"":""Newer"",", "", StringComparison.Ordinal);
+        store.Save(id, Request(json));
+        var newest = store.Get(id)!;
+
+        Assert.True(Store.RenameRetained(id, "  New \"fixture\" title  "));
+        var result = Store.Get(id)!;
+        Assert.Equal("New \"fixture\" title", result.Title);
+        Assert.Equal(result.Title, Assert.Single(Store.List()).Title);
+        Assert.Equal(newest.CreatedUtc, result.CreatedUtc);
+        Assert.Equal(newest.UpdatedUtc, result.UpdatedUtc);
+        Assert.Equal(job, Assert.Single(Store.ListMediaReferences(conversation, device)));
+        var expected = System.Text.Json.Nodes.JsonNode.Parse(json)!.AsObject();
+        expected["Title"] = result.Title;
+        Assert.True(System.Text.Json.Nodes.JsonNode.DeepEquals(expected,
+            System.Text.Json.Nodes.JsonNode.Parse(result.DocumentJson)));
+    }
+
+    [Theory]
+    [InlineData("""{"Title":"A","Title":"B"}""")]
+    [InlineData("""{"Title":"A","title":"B"}""")]
+    [InlineData("""{"title":"B"}""")]
+    [InlineData("""{"Title":{"value":"B"}}""")]
+    public void Ambiguous_existing_titles_are_not_rewritten(string json)
+    {
+        var store = Store;
+        string id = Guid.NewGuid().ToString("D");
+        store.Save(id, Request(json));
+        Assert.False(store.RenameRetained(id, "new"));
+        Assert.Equal(json, Store.Get(id)!.DocumentJson);
+    }
+
+    [Fact]
+    public void Escaped_existing_title_is_not_duplicated_when_renamed()
+    {
+        var store = Store;
+        string id = Guid.NewGuid().ToString("D");
+        const string json = """{"\u0054itle":"previous"}""";
+        store.Save(id, Request(json));
+        if (store.RenameRetained(id, "new"))
+        {
+            using var renamed = System.Text.Json.JsonDocument.Parse(Store.Get(id)!.DocumentJson);
+            Assert.Equal("new", Assert.Single(renamed.RootElement.EnumerateObject()).Value.GetString());
+        }
+        else
+            Assert.Equal(json, Store.Get(id)!.DocumentJson);
+    }
+
+    [Fact]
+    public void Rename_cannot_create_a_missing_or_restore_a_deleted_conversation()
+    {
+        var store = Store;
+        string id = Guid.NewGuid().ToString("D");
+        Assert.False(store.RenameRetained(id, "new"));
+        store.Save(id, Request("{}"));
+        Assert.True(store.Delete(id));
+        Assert.False(store.RenameRetained(id, "new"));
+        Assert.Empty(Store.List());
+        Assert.Throws<InvalidDataException>(() => Store.RenameRetained(id, "  "));
+        Assert.Throws<InvalidDataException>(() => Store.RenameRetained(id, new string('A', 121)));
     }
 
     private static ConversationUpsertRequest Request(string json) => new() { Title = "Fixture", DocumentJson = json };

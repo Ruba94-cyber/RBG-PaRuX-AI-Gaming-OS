@@ -1227,6 +1227,16 @@ app.MapPut("/api/v1/conversations/{id}", (string id, ConversationUpsertRequest r
     catch (InvalidDataException ex) { return Results.BadRequest(new { error = ex.Message }); }
 });
 
+app.MapPut("/api/v1/conversations/{id}/title", (string id, ConversationRenameRequest request, ConversationStore store) =>
+{
+    try
+    {
+        return store.RenameRetained(id, request.Title)
+            ? Results.NoContent() : Results.NotFound(new { error = "Conversation not available for rename" });
+    }
+    catch (InvalidDataException ex) { return Results.BadRequest(new { error = ex.Message }); }
+});
+
 // Imports a ChatGPT, Claude or Gemini (Takeout) export; idempotent by stable id, reports imported/skipped counts.
 ConversationImportRoute.Map(app).RequireDesktopOwner();
 

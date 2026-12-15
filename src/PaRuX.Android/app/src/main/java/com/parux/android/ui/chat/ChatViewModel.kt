@@ -13,6 +13,7 @@ import com.parux.android.core.network.ChatRoutingPreference
 import com.parux.android.core.network.ChatStreamClient
 import com.parux.android.core.network.ChatStreamEvent
 import com.parux.android.core.network.ChatStreamNotEnqueuedException
+import com.parux.android.core.network.ConversationRenameRequest
 import com.parux.android.core.network.ConversationUpsertRequest
 import com.parux.android.core.network.ManagedChatModelInfo
 import com.parux.android.core.network.MediaJobModelOption
@@ -451,13 +452,9 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             try {
                 historyPersistence.afterPendingWrites {
                     if (!canApply() || _state.value.isStreaming) return@afterPendingWrites
-                    val stored = client.api.getConversation(id)
-                    if (!canApply() || _state.value.isStreaming) return@afterPendingWrites
-                    val json = PaRuXHttpClient.json
-                    val doc = json.decodeFromString(com.parux.android.core.network.ConversationDoc.serializer(), stored.documentJson)
-                    val renamed = json.encodeToString(com.parux.android.core.network.ConversationDoc.serializer(), doc.copy(title = title))
-                    if (!canApply() || _state.value.isStreaming) return@afterPendingWrites
-                    client.api.saveConversation(id, ConversationUpsertRequest(title, stored.createdUtc, stored.updatedUtc, renamed))
+                    // Never fall back to rewriting a typed phone projection: it omits
+                    // fields owned by the desktop and can overwrite newer conversation data.
+                    client.api.renameConversation(id, ConversationRenameRequest(title))
                     if (canApply()) {
                         val state = _state.value
                         if (state.current.id == id) _state.value = state.copy(current = state.current.copy(title = title))
@@ -466,8 +463,9 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 }
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: Exception) {
-                if (canApply()) _state.value = _state.value.copy(errorMessage = friendlyError(e))
+            } catch (_: Exception) {
+                if (canApply()) _state.value = _state.value.copy(errorMessage =
+                    container.appContext.getString(R.string.chatvm_rename_unconfirmed))
             } finally {
                 _state.value = _state.value.copy(isMutatingHistory = false)
             }

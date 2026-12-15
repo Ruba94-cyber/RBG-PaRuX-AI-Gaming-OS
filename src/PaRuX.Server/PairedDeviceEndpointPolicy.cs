@@ -160,7 +160,8 @@ internal static class PairedDeviceEndpointPolicy
     private static bool IsAllowedPut(string path) =>
         path.Equals("/api/v2/mobile/execution-profile/quality", StringComparison.OrdinalIgnoreCase)
         || MatchesOneId(path, Workflow.GoalResearchEndpoints.MobileSchedules)
-        || MatchesOneId(path, "/api/v1/conversations");
+        || MatchesOneId(path, "/api/v1/conversations")
+        || MatchesSuffixAfterOneId(path, "/api/v1/conversations", "/title");
 
     private static bool IsAllowedDelete(string path) =>
         path.Equals("/api/v1/chat/model-routing/tuning", StringComparison.OrdinalIgnoreCase)

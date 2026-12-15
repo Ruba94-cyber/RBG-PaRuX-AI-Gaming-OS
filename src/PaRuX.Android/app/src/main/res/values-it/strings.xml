@@ -681,6 +681,7 @@
     <string name="chat_media_preview_failed">Impossibile aprire il risultato. Controlla la schermata Media sul PC abbinato.</string>
     <string name="chatvm_stream_failed">PaRuX non ha potuto completare la risposta. Il testo parziale resta solo qui.</string>
     <string name="chatvm_stream_interrupted">La connessione si è interrotta prima della conferma della risposta. Il testo parziale resta solo qui. Controlla la connessione prima di inviare di nuovo.</string>
+    <string name="chatvm_rename_unconfirmed">Impossibile confermare la rinomina sul PC. Aggiorna la cronologia condivisa prima di riprovare. Una versione precedente di Core potrebbe richiedere un aggiornamento.</string>
     <string name="chatvm_history_save_unconfirmed">Impossibile confermare il salvataggio della conversazione sul PC. Per ora resta visibile qui.</string>
     <string name="chat_media_history_unconfirmed">Il lavoro è stato accettato. Il salvataggio in questa chat non è confermato. Lo trovi in Lavori.</string>
     <string name="chat_media_history_retry">Riprova stato del media salvato</string>

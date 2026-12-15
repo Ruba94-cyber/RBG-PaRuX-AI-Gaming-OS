@@ -1,3 +1,8 @@
+## 2026-12-15 - Rename paired conversations without overwriting their contents
+
+- This commit routes Android's rename through a title-only update on the exact retained conversation. It preserves current content, nested fields and references, including desktop-only story metadata. It cannot create or rename an Incognito, missing, malformed or ambiguous row. Unsupported/uncertain Core outcomes produce refresh guidance without a full-document fallback.
+- Linux: 23/23 exact SQLite privacy and rename cases. The Kotlin serialization check reproduced lost fields in the old Android projection and verified the new title-only request. Gradle/Retrofit transport, native PC and physically paired Android remain NOT RUN.
+
 ## 2026-12-15 - Adjust image contrast in the reviewed Chat copy
 
 - This commit adds a 50–150% contrast adjustment to the contextual image preview in ordinary Chat. It operates around an alpha-aware midpoint after color adjustment and before brightness. Reset and save remain bound to the exact preview and separate copy; the original is unchanged.
