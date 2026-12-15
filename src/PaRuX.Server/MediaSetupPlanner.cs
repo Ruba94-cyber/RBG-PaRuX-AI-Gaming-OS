@@ -396,7 +396,8 @@ internal static class MediaSetupPlanner
                 ? $"No Standard {type} model is eligible for guided setup. {selection.Explanation}"
                 : !allowDiscovered || batchObservedUtc is null
                     ? "No current discovery can be used. Refresh the catalogue when Internet access is permitted, or review models manually in Model Hub."
-                    : "No file in the current discovery meets the Standard setup checks for this PC. Review the catalogue in Model Hub.";
+                    : CurrentStandardFitRefusal(selection.Ranked, batchObservedUtc)
+                        ?? "No file in the current discovery meets the Standard setup checks for this PC. Review the catalogue in Model Hub.";
             if (requireCurrentDiscovery && selection.Ranked.Any(v => v.Installed
                 && v.Variant.IsDiscovered && v.Variant.Lane == "standard"))
                 reason = "An installed discovery checkpoint could not be verified for Simple setup. "
@@ -423,6 +424,26 @@ internal static class MediaSetupPlanner
         IsGuidedDiscoveryOffer(value)
         && string.Equals(facts.CompanionCheckpointName, value.Variant.FileName, StringComparison.Ordinal)
         && string.Equals(facts.SupportedCompanionCheckpointFamily, value.Family.RegistryFamily, StringComparison.Ordinal);
+
+    private static string? CurrentStandardFitRefusal(IEnumerable<MediaEvaluatedVariant> ranked, DateTime? batchObservedUtc)
+    {
+        // Only distinguish hardware outcomes for a nonempty cohort with current exact
+        // publisher evidence and all other guided-offer requirements satisfied.
+        MediaFitClass[] fitClasses = ranked.Where(v => !v.Installed
+                && MediaDiscoveryCatalogue.IsCurrentOffer(v.Variant, batchObservedUtc)
+                && HasGuidedDiscoveryMetadata(v.Family, v.Variant))
+            .Select(v => FitsGuidedSetup(v) ? MediaFitClass.Fits : v.Fit.Class).Distinct().ToArray();
+        return fitClasses switch
+        {
+            [MediaFitClass.TooLarge] =>
+                "The reviewed Standard listings exceed this PC's estimated memory budget for this workflow. Review a smaller file in Model Hub.",
+            [MediaFitClass.Offload] =>
+                "The reviewed Standard listings need more than the light offload allowed by Simple setup. Review a smaller file in Model Hub.",
+            [MediaFitClass.Unknown] =>
+                "Simple setup could not confirm the detected memory is sufficient for the current reviewed Standard listings. Check the detected GPU and RAM in Model Hub.",
+            _ => null
+        };
+    }
 
     private static bool FitsGuidedSetup(MediaEvaluatedVariant value) =>
         value.Fit.Class == MediaFitClass.Fits || value.Fit.IsLightOffload;

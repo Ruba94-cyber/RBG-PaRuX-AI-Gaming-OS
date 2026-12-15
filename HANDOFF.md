@@ -1,3 +1,8 @@
+## 2026-12-15 - Explain why current media models do not fit Simple setup
+
+- This commit distinguishes excess estimated memory, excessive offload and unknown detected fit only when all current, otherwise admissible Standard image or video offers agree. Stale, mixed and unsupported evidence cannot certify a hardware diagnosis. Valid exact publisher and workflow offers are unchanged. No download or authority change.
+- Linux: 14/14 planner, estimator, selection and pinned offer checks versus 8/14 on the parent. Native Windows, real discovery, GPU fit and rendering remain NOT RUN.
+
 ## 2026-12-15 - Check XInput slots from the existing Playnite launcher
 
 - This commit lets an operator explicitly check the existing Windows XInput slots from optional launcher Settings. The one-time off-thread check reports only slot presence or uncertainty, not buttons, device IDs or Playnite input. There is no polling, game launch, device or settings write. Leaving the view retires the displayed result.
