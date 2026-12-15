@@ -28,28 +28,20 @@ function stripMarkdown(value) {
 
 function parseLocation(text, defaultFile) {
   const normalized = String(text || '');
+  function exactLocation(file, start, end, matched) {
+    const startLine = Number(start);
+    const endLine = end === undefined ? startLine : Number(end);
+    if (!Number.isSafeInteger(startLine) || !Number.isSafeInteger(endLine)
+      || startLine < 1 || endLine < startLine) return null;
+    return { file, startLine, endLine, matched };
+  }
+
   const explicit = normalized.match(/(?:`)?([A-Za-z0-9_.@+\-/\\ ]+\.[A-Za-z0-9]+):([0-9]+)(?:[-:]([0-9]+))?(?:`)?/);
-  if (explicit) {
-    const start = Number(explicit[2]);
-    const end = explicit[3] ? Number(explicit[3]) : start;
-    return {
-      file: explicit[1].trim().replace(/\\/g, '/'),
-      startLine: Math.max(1, start),
-      endLine: Math.max(Math.max(1, start), end),
-      matched: explicit[0]
-    };
-  }
+  if (explicit)
+    return exactLocation(explicit[1].trim().replace(/\\/g, '/'), explicit[2], explicit[3], explicit[0]);
   const lineOnly = normalized.match(/\b(?:lines?|L)\s*([0-9]+)(?:\s*[-–:]\s*([0-9]+))?/i);
-  if (lineOnly && defaultFile) {
-    const start = Number(lineOnly[1]);
-    const end = lineOnly[2] ? Number(lineOnly[2]) : start;
-    return {
-      file: defaultFile,
-      startLine: Math.max(1, start),
-      endLine: Math.max(Math.max(1, start), end),
-      matched: lineOnly[0]
-    };
-  }
+  if (lineOnly && defaultFile)
+    return exactLocation(defaultFile, lineOnly[1], lineOnly[2], lineOnly[0]);
   return null;
 }
 
@@ -193,6 +185,7 @@ function registerReviewFindings(vscode, workspaceState, fileSystem = fs) {
       || path.posix.isAbsolute(normalized)
       || path.win32.isAbsolute(normalized)
       || segments.some(segment => !segment || segment === '.' || segment === '..')) return null;
+    let unique = null;
     for (const folder of vscode.workspace.workspaceFolders || []) {
       const uri = vscode.Uri.joinPath(folder.uri, ...segments);
       if (folder.uri.scheme === 'file' && uri.scheme === 'file' && folder.uri.fsPath && uri.fsPath) {
@@ -202,10 +195,14 @@ function registerReviewFindings(vscode, workspaceState, fileSystem = fs) {
       try {
         if (!await isWithinWorkspace(uri)) continue;
         const stat = await vscode.workspace.fs.stat(uri);
-        if (stat.type !== vscode.FileType.Directory) return uri;
+        if ((stat.type & vscode.FileType.File) === 0 || (stat.type & vscode.FileType.Directory) !== 0) continue;
+        // A relative path from Markdown does not identify a workspace root.
+        // Never use the workspace's folder order as a finding location.
+        if (unique && unique.toString() !== uri.toString()) return null;
+        unique = uri;
       } catch { }
     }
-    return null;
+    return unique;
   }
 
   async function isWithinWorkspace(uri) {
@@ -247,9 +244,9 @@ function registerReviewFindings(vscode, workspaceState, fileSystem = fs) {
     const uri = await resolveFile(parsed.file);
     if (!uri) return null;
     const document = await vscode.workspace.openTextDocument(uri);
-    if (document.lineCount < 1) return null;
-    const start = Math.min(document.lineCount - 1, Math.max(0, parsed.startLine - 1));
-    const end = Math.min(document.lineCount - 1, Math.max(start, parsed.endLine - 1));
+    if (parsed.endLine > document.lineCount) return null;
+    const start = parsed.startLine - 1;
+    const end = parsed.endLine - 1;
     const descriptor = captureHunk(document.getText(), uri.toString(), start, end);
     const id = findingIdentity({ fileUri: uri.toString(), severity: parsed.severity, message: parsed.message, descriptor });
     return {
@@ -272,9 +269,16 @@ function registerReviewFindings(vscode, workspaceState, fileSystem = fs) {
     if (!parsed.length) return;
     const captured = [];
     for (const item of parsed) {
-      const finding = await captureParsedFinding(item);
-      if (finding) captured.push(finding);
+      // An unavailable or ambiguous source cannot prevent independent,
+      // exactly located findings in the same review from being imported.
+      try {
+        const finding = await captureParsedFinding(item);
+        if (finding) captured.push(finding);
+      } catch { }
     }
+    const skipped = parsed.length - captured.length;
+    if (skipped)
+      vscode.window.showWarningMessage(`PaRuX: ${skipped} review finding(s) had no unique available file and exact line range. Review their locations before importing again.`);
     if (!captured.length) return;
     findings = mergeFindings(findings, captured);
     await persist();

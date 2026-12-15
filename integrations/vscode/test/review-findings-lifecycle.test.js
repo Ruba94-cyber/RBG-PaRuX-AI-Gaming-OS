@@ -336,3 +336,58 @@ test('provider-backed workspace containment matches scheme, authority and path b
     scheme: 'file', authority: '', path: '/workspace/repo/src/app.cs'
   }), false);
 });
+
+test('same relative file in sibling worktrees never attaches to the first root; a unique finding still imports', async () => {
+  const harness = createHarness();
+  const siblingRoot = harness.root + '-second';
+  harness.vscode.workspace.workspaceFolders.push({ name: 'second', uri: harness.vscode.Uri.file(siblingRoot) });
+  harness.addFile(path.join(siblingRoot, 'src', 'worker.js'), 'different header\nunrelated line\ntail');
+  const unique = harness.addFile(path.join(siblingRoot, 'src', 'notes.js'), 'first\nsecond\nthird');
+  const openedSources = [];
+  const open = harness.vscode.workspace.openTextDocument;
+  harness.vscode.workspace.openTextDocument = async uri => {
+    if (uri.fsPath) openedSources.push(uri.fsPath);
+    return open(uri);
+  };
+
+  await ingest(harness, REVIEW + '\n- [Low] src/notes.js:3 - use an explicit label.');
+  const persisted = harness.stored.get(REVIEW_FINDINGS_STATE_KEY);
+  assert.equal(persisted.length, 1);
+  assert.equal(persisted[0].fileUri, unique.uri.toString());
+  assert.equal(persisted[0].descriptor.originalStartLine, 2);
+  assert.equal(harness.diagnostics.size, 1);
+  assert.ok(openedSources.every(file => file === unique.uri.fsPath));
+  assert.match(harness.warnings.at(-1), /1 review finding.*no unique available file/);
+  assert.doesNotMatch(harness.warnings.at(-1), /worker\.js|notes\.js/);
+});
+
+test('out-of-range finding ranges are not clipped to the last line or a shorter range', async () => {
+  const harness = createHarness();
+  await ingest(harness, [
+    '# PaRuX inline review',
+    '**Source:** `src/worker.js` · task `review-ranges`',
+    '- [High] src/worker.js:8 - missing start and end.',
+    '- [High] src/worker.js:2-4 - missing end of range.',
+    '- [Low] src/worker.js:2-3 - exact range reaches the last line.'
+  ].join('\n'));
+  const persisted = harness.stored.get(REVIEW_FINDINGS_STATE_KEY);
+  assert.equal(persisted.length, 1);
+  assert.equal(persisted[0].descriptor.originalStartLine, 1);
+  assert.equal(persisted[0].descriptor.lineCount, 2);
+  assert.equal([...harness.diagnostics.values()][0].length, 1);
+  assert.match(harness.warnings.at(-1), /2 review finding.*exact line range/);
+});
+
+test('source unavailable while opening does not discard independent findings from the same Markdown', async () => {
+  const harness = createHarness();
+  const unique = harness.addFile(path.join(harness.root, 'src', 'notes.js'), 'alpha\nbeta');
+  const open = harness.vscode.workspace.openTextDocument;
+  harness.vscode.workspace.openTextDocument = async uri => {
+    if (uri.fsPath === harness.sourcePath) throw new Error('Source retired after lookup');
+    return open(uri);
+  };
+  await ingest(harness, REVIEW + '\n- [Low] src/notes.js:2 - independent finding.');
+  const persisted = harness.stored.get(REVIEW_FINDINGS_STATE_KEY);
+  assert.equal(persisted.length, 1);
+  assert.equal(persisted[0].fileUri, unique.uri.toString());
+});

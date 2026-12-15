@@ -92,3 +92,17 @@ test('finding hunk identity relocates after unrelated edits and fails closed aft
   assert.equal(moved.relocated, true);
   assert.equal(resolveHunk(['new','header','safe()','tail'].join('\n'), descriptor).status, 'stale');
 });
+
+test('a review location must describe a positive ordered safe-integer range without rewriting it', () => {
+  const findings = parseReviewMarkdown([
+    '# PaRuX inline review',
+    '**Source:** `src/store.cs` · task `exact-range`',
+    '- [High] src/store.cs:0 - not a source row.',
+    '- [High] src/store.cs:9-7 - inverted range.',
+    '- [High] src/store.cs:9007199254740993 - unrepresentable line.',
+    '- [High] lines 2-0 - invalid inherited range.',
+    '- [Low] lines 7-9 - valid inherited range.'
+  ].join('\n'));
+  assert.equal(findings.length, 1);
+  assert.deepEqual([findings[0].file, findings[0].startLine, findings[0].endLine], ['src/store.cs', 7, 9]);
+});

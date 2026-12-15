@@ -1,3 +1,8 @@
+## 2026-12-15 - Open only exact unique VS Code review finding locations
+
+- This commit refuses ambiguous sibling workspace matches and out-of-range review coordinates instead of pointing at unrelated lines. Other valid findings still import, with an aggregate warning that exposes no paths. Apply and disposition behavior remain unchanged.
+- Linux: 73/73 Node extension tests with inert host, versus 69/73 on the prior code. Actual VS Code, WinUI and Apply remain NOT RUN.
+
 ## 2026-12-15 - Bind guided model consent to exact publisher display filenames
 
 - This commit requires every displayed file label to match the corresponding exact publisher basename at both guided licence review and final queue admission. Ordinary single and split offers, including named subdirectory files, remain eligible when exact. No authority change.
