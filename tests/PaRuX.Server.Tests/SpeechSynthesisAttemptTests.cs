@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Text.Json;
 using PaRuX.Server;
 using Xunit;
@@ -17,11 +18,12 @@ public sealed class SpeechSynthesisAttemptTests : IDisposable
             async (file, token) =>
             {
                 Assert.Equal(SpeechSynthesisAttempt.WarmOutputName, Path.GetFileName(file));
-                await File.WriteAllBytesAsync(file, new byte[] { 1, 2 }, token);
+                await File.WriteAllBytesAsync(file, Wave(24_000, value: 42), token);
                 return Complete(1);
             }, (_, _) => throw new InvalidOperationException("No retry was expected."), default);
         Assert.Equal(1, result.Result.GetProperty("duration").GetInt32());
-        Assert.Equal(new byte[] { 1, 2 }, result.Audio);
+        Assert.Equal(Wave(24_000, value: 42), result.Audio);
+        Assert.Equal(1, result.DurationSeconds);
     }
 
     [Fact]
@@ -40,11 +42,12 @@ public sealed class SpeechSynthesisAttemptTests : IDisposable
                 Assert.NotEqual(warmPath, file);
                 Assert.Equal(SpeechSynthesisAttempt.FallbackOutputName, Path.GetFileName(file));
                 Assert.False(File.Exists(file));
-                await File.WriteAllBytesAsync(file, new byte[] { 3, 4 }, token);
+                await File.WriteAllBytesAsync(file, Wave(48_000, value: 93), token);
                 return Complete(2);
             }, default);
         Assert.Equal(2, result.Result.GetProperty("duration").GetInt32());
-        Assert.Equal(new byte[] { 3, 4 }, result.Audio);
+        Assert.Equal(Wave(48_000, value: 93), result.Audio);
+        Assert.Equal(2, result.DurationSeconds);
     }
 
     [Theory]
@@ -65,6 +68,141 @@ public sealed class SpeechSynthesisAttemptTests : IDisposable
                     return Complete(2);
                 }, default));
         Assert.Contains("The speech engine produced no", error.Message);
+    }
+
+    [Theory]
+    [InlineData("not-wave")]
+    [InlineData("broken-riff-length")]
+    [InlineData("truncated")]
+    [InlineData("wrong-sample-rate")]
+    [InlineData("wrong-channel-count")]
+    [InlineData("wrong-block-alignment")]
+    [InlineData("empty-pcm")]
+    [InlineData("uneven-pcm")]
+    [InlineData("two-data-chunks")]
+    [InlineData("missing-worker-duration")]
+    [InlineData("wrong-worker-duration")]
+    [InlineData("negative-worker-duration")]
+    [InlineData("duplicate-worker-duration")]
+    [InlineData("aliased-worker-duration")]
+    public async Task Invalid_warm_success_cannot_produce_a_playable_response_or_dispatch_a_new_attempt(string defect)
+    {
+        byte[] bytes = Wave(48, value: 42);
+        JsonElement completion = JsonSerializer.SerializeToElement(new { duration = 0.002 });
+        switch (defect)
+        {
+            case "not-wave": bytes[0] = 0; break;
+            case "broken-riff-length": Array.Clear(bytes, 4, 4); break;
+            case "truncated": bytes = bytes[..^2]; break;
+            case "wrong-sample-rate": BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(24), 16_000); break;
+            case "wrong-channel-count": bytes[22] = 2; break;
+            case "wrong-block-alignment": bytes[32] = 4; break;
+            case "empty-pcm": BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(40), 0); break;
+            case "uneven-pcm": BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(40), 95); bytes[^1] = 0; break;
+            case "two-data-chunks":
+                bytes = [.. bytes, .. "data"u8, 2, 0, 0, 0, 0, 0];
+                BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(4), (uint)bytes.Length - 8);
+                break;
+            case "missing-worker-duration": completion = JsonSerializer.Deserialize<JsonElement>("{}"); break;
+            case "wrong-worker-duration": completion = Complete(2); break;
+            case "negative-worker-duration": completion = Complete(-1); break;
+            case "duplicate-worker-duration": completion = JsonSerializer.Deserialize<JsonElement>("""{"duration":0.002,"duration":0.002}"""); break;
+            case "aliased-worker-duration": completion = JsonSerializer.Deserialize<JsonElement>("""{"Duration":0.002,"duration":0.002}"""); break;
+        }
+        int fallbackCalls = 0;
+        await Assert.ThrowsAsync<InvalidDataException>(() => SpeechSynthesisAttempt.ExecuteAsync(_work.FullName,
+            async (file, token) => { await File.WriteAllBytesAsync(file, bytes, token); return completion; },
+            (_, _) => { fallbackCalls++; return Task.FromResult(Complete(1)); }, default));
+        Assert.Equal(0, fallbackCalls);
+    }
+
+    [Fact]
+    public async Task Oversized_sparse_fallback_is_rejected_without_returning_or_reusing_warm_bytes()
+    {
+        await Assert.ThrowsAsync<InvalidDataException>(() => SpeechSynthesisAttempt.ExecuteAsync(_work.FullName,
+            async (file, token) =>
+            {
+                await File.WriteAllBytesAsync(file, Wave(24_000), token);
+                throw new IOException("Synthetic warm failure.");
+            },
+            (file, _) =>
+            {
+                using var output = File.Create(file);
+                output.SetLength(32L * 1024 * 1024 + 1);
+                return Task.FromResult(Complete(1));
+            }, default));
+    }
+
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(1, false)]
+    public async Task Odd_ancillary_padding_is_checked_without_editing_verified_pcm(int pad, bool accept)
+    {
+        byte[] wave = Wave(48, value: 33);
+        byte[] bytes = [.. wave[..36], .. "JUNK"u8, 1, 0, 0, 0, 7, (byte)pad, .. wave[36..]];
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(4), (uint)bytes.Length - 8);
+        async Task<JsonElement> Warm(string file, CancellationToken token)
+        {
+            await File.WriteAllBytesAsync(file, bytes, token);
+            return JsonSerializer.SerializeToElement(new { duration = 0.002 });
+        }
+        if (accept)
+        {
+            var result = await SpeechSynthesisAttempt.ExecuteAsync(_work.FullName, Warm,
+                (_, _) => throw new IOException("No retry expected."), default);
+            Assert.Equal(bytes, result.Audio);
+        }
+        else await Assert.ThrowsAsync<InvalidDataException>(() => SpeechSynthesisAttempt.ExecuteAsync(_work.FullName, Warm,
+            (_, _) => throw new IOException("No retry expected."), default));
+    }
+
+    [Fact]
+    public async Task Invalid_fallback_completion_never_adopts_valid_prior_audio()
+    {
+        await Assert.ThrowsAsync<InvalidDataException>(() => SpeechSynthesisAttempt.ExecuteAsync(_work.FullName,
+            async (file, token) =>
+            {
+                await File.WriteAllBytesAsync(file, Wave(24_000), token);
+                throw new IOException("Synthetic warm failure.");
+            },
+            async (file, token) =>
+            {
+                await File.WriteAllBytesAsync(file, Wave(96), token);
+                return Complete(1);
+            }, default));
+    }
+
+    [Fact]
+    public async Task Receipt_uses_measured_frames_even_with_a_bounded_rounded_worker_duration()
+    {
+        byte[] expected = Wave(53, value: 27);
+        var result = await SpeechSynthesisAttempt.ExecuteAsync(_work.FullName,
+            async (file, token) =>
+            {
+                await File.WriteAllBytesAsync(file, expected, token);
+                return JsonSerializer.SerializeToElement(new { duration = 0.00221 });
+            }, (_, _) => throw new IOException("No retry expected."), default);
+        Assert.Equal(53d / 24_000, result.DurationSeconds);
+        Assert.Equal(expected, result.Audio);
+    }
+
+    private static byte[] Wave(int frames, byte value = 0)
+    {
+        var bytes = new byte[44 + 2 * frames];
+        "RIFF"u8.CopyTo(bytes);
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(4), (uint)bytes.Length - 8);
+        "WAVEfmt "u8.CopyTo(bytes.AsSpan(8));
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(16), 16);
+        BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(20), 1);
+        BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(22), 1);
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(24), 24_000);
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(28), 48_000);
+        BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(32), 2);
+        BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(34), 16);
+        "data"u8.CopyTo(bytes.AsSpan(36));
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(40), (uint)frames * 2);
+        bytes[44] = value;
+        return bytes;
     }
 
     [Fact]
@@ -144,6 +282,7 @@ public sealed class SpeechSynthesisAttemptTests : IDisposable
         Assert.Contains("SpeechSynthesisAttempt.ExecuteAsync(work.FullName", dispatch);
         Assert.Contains("textPath = textArgPath", dispatch);
         Assert.Contains("voice,", dispatch);
+        Assert.Contains("DurationSeconds = duration", dispatch);
         Assert.Contains("RunSynthesizeOneShotAsync(textArgPath, voice, outputPath, token, generation)", dispatch);
         Assert.Contains("_admission.Check(generation);", dispatch);
     }

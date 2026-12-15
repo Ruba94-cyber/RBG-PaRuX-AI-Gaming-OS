@@ -1,3 +1,8 @@
+## 2026-12-15 - Verify complete local speech PCM before returning an attempt
+
+- This commit checks the exact returned local speech file for bounded PCM16 framing, consistent payload, and worker-duration corroboration. Reported duration comes from the actual samples. Invalid output cannot silently fall back to another attempt.
+- Linux: 40/40 linked temporary-file speech evidence checks, versus 21/40 on the prior code. Actual Kokoro, soundfile, Windows playback and codec acceptance remain NOT RUN.
+
 ## 2026-12-15 - Keep legacy model Resume bound to the originally recorded source
 
 - This commit keeps legacy hashless partials tied to the exact original source, including known length; another source or newly introduced digest cannot inherit the existing Resume identity. It neither discards nor transfers bytes.

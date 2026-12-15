@@ -286,7 +286,7 @@ public sealed class SpeechService : IDisposable, IContinuousSpeechStatusProvider
         try
         {
             await File.WriteAllTextAsync(textArgPath, request.Text, ct);
-            var (result, bytes) = await SpeechSynthesisAttempt.ExecuteAsync(work.FullName,
+            var (_, bytes, duration) = await SpeechSynthesisAttempt.ExecuteAsync(work.FullName,
                 (outputPath, token) => GetWorker("synthesize").ExecuteAsync(new
                 {
                     textPath = textArgPath,
@@ -304,7 +304,7 @@ public sealed class SpeechService : IDisposable, IContinuousSpeechStatusProvider
                 FileName = "speech_" + Guid.NewGuid().ToString("N")[..8] + ".wav",
                 MediaType = "audio/wav",
                 Base64Data = Convert.ToBase64String(bytes),
-                DurationSeconds = result.TryGetProperty("duration", out JsonElement dur) ? dur.GetDouble() : 0
+                DurationSeconds = duration
             };
         }
         finally
