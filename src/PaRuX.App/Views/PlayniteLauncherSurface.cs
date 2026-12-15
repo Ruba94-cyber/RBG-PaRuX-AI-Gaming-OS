@@ -514,14 +514,18 @@ namespace PaRuX.Views
             }
             PlayniteSessionDto se = st.Session;
             Row("Game", se.State is "yielded" or "yielding" ? "ok" : se.State == "failed" ? "warn" : "off", T("Game session", "Sessione di gioco"), SessionText(se));
-            string tvState = _tvObservation.ForSelection(CurrentTvSelection());
-            Row("Tv", tvState == "connected" ? "ok" : tvState == "absent" ? "warn" : "off", T("TV for Console", "TV per Console"), tvState switch
+            var chosenTvs = CurrentTvSelection();
+            string tvState = _tvObservation.ForSelection(chosenTvs);
+            string tvStatus = tvState switch
             {
                 "connected" => T("connected", "collegata"),
                 "absent" => T("chosen but not connected", "scelta ma non collegata"),
                 "unknown" => T("could not read the displays", "impossibile leggere gli schermi"),
                 _ => T("not chosen (Settings > Gaming > Console / TV)", "non scelta (Impostazioni > Gaming > Console / TV)")
-            });
+            };
+            if (_tvObservation.ModeDetailForSelection(chosenTvs, T) is { } observedMode)
+                tvStatus += " · " + observedMode;
+            Row("Tv", tvState == "connected" ? "ok" : tvState == "absent" ? "warn" : "off", T("TV for Console", "TV per Console"), tvStatus);
             bool streamOn = _streamingState is "active" or "Active" or "running" or "Running" or "started";
             Row("Streaming", streamOn ? "ok" : "off", T("Streaming", "Streaming"), string.IsNullOrEmpty(_streamingState) ? T("not available", "non disponibile") : _streamingState);
             bool padOn = SettingsStore.Current.Data.PadActions?.Enabled ?? true;

@@ -1,3 +1,8 @@
+## 2026-12-15 - Show the observed TV mode in the Playnite launcher
+
+- This commit adds resolution and valid reported refresh to the read-only row for one matched TV. For several matches it shows their count rather than choosing an output. Unknown observations reveal no mode or display identity. It makes no new probe and changes no startup, hot-plug, controller or launch action.
+- Linux: 56/56 directly compiled xUnit cases including ten new and 46 exact-parent regressions. Real Playnite, display hot-plug and controllers remain NOT RUN.
+
 ## 2026-12-15 - Focus manual model choice from Model Hub Start
 
 - This commit brings the existing manual-choice disclosure into view and moves focus from the currently mounted Start card. The disclosure precedes the role choices in tab order. It does not toggle a setting, choose a model, write a role or fetch anything; Corporate and onboarding remain unchanged.

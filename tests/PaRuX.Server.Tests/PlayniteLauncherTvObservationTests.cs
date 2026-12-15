@@ -88,6 +88,80 @@ public sealed class PlayniteLauncherTvObservationTests
     }
 
     [Theory]
+    [InlineData(120, "Windows mode: 3840 × 2160 · 120 Hz", "Modalità Windows: 3840 × 2160 · 120 Hz")]
+    [InlineData(0, "Windows mode: 3840 × 2160", "Modalità Windows: 3840 × 2160")]
+    [InlineData(2000, "Windows mode: 3840 × 2160", "Modalità Windows: 3840 × 2160")]
+    public void One_confirmed_mode_reports_only_bounded_Windows_resolution_and_refresh(
+        int refresh, string english, string italian)
+    {
+        var observation = new PlayniteLauncherTvObservation();
+        var selection = Selected();
+        observation.UpdateSelection(selection);
+        observation.CompleteProbe(observation.BeginProbe()!, selection, Snapshot(
+            Display() with { Width = 3840, Height = 2160, RefreshRateHz = refresh, FriendlyName = "Do not repeat" },
+            Display("DISPLAY2", "TST0001-000000000002")));
+        Assert.Equal(english, observation.ModeDetailForSelection(selection, (en, _) => en));
+        Assert.Equal(italian, observation.ModeDetailForSelection(selection, (_, it) => it));
+    }
+
+    [Fact]
+    public void Multiple_matching_TVs_report_the_count_instead_of_guessing_the_launch_target()
+    {
+        var selection = PlayniteLauncherTvObservation.Capture(
+            [Tv("TST0001-000000000001"), Tv("TST0001-000000000002")], true, null, []);
+        var observation = new PlayniteLauncherTvObservation();
+        observation.UpdateSelection(selection);
+        observation.CompleteProbe(observation.BeginProbe()!, selection, Snapshot(Display(),
+            Display("DISPLAY2", "TST0001-000000000002") with { Width = 3840, Height = 2160 }));
+        Assert.Equal("2 selected TVs in the Windows display list", observation.ModeDetailForSelection(selection, (en, _) => en));
+    }
+
+    [Theory]
+    [InlineData("selection changed")]
+    [InlineData("incomplete")]
+    [InlineData("absent")]
+    [InlineData("implausible resolution")]
+    [InlineData("ambiguous")]
+    public void Retired_incomplete_or_ambiguous_details_do_not_leak_the_previous_mode(string scenario)
+    {
+        var selection = Selected(code: "TST0001");
+        var observation = new PlayniteLauncherTvObservation();
+        observation.UpdateSelection(selection);
+        observation.CompleteProbe(observation.BeginProbe()!, selection, Snapshot(Display()));
+        Assert.NotNull(observation.ModeDetailForSelection(selection, (en, _) => en));
+        var pending = observation.BeginProbe()!;
+        var snapshot = scenario switch
+        {
+            "incomplete" => Snapshot(Display()) with { InventoryIncomplete = true },
+            "absent" => Snapshot(),
+            "implausible resolution" => Snapshot(Display() with { Height = 100000 }),
+            "ambiguous" => Snapshot(Display(), Display("DISPLAY2")),
+            _ => Snapshot(Display())
+        };
+        var active = scenario == "selection changed" ? Selected("TST0001-000000000002") : selection;
+        observation.CompleteProbe(pending, active, snapshot);
+        Assert.Null(observation.ModeDetailForSelection(active, (en, _) => en));
+    }
+
+    [Fact]
+    public void The_launcher_appends_mode_details_from_the_same_read_only_selection()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Views", "PlayniteLauncherSurface.cs"));
+        int a = view.IndexOf("var chosenTvs = CurrentTvSelection();", StringComparison.Ordinal);
+        Assert.True(a >= 0, "The launcher row must use a single selected TV observation.");
+        int b = view.IndexOf("bool streamOn", a, StringComparison.Ordinal);
+        Assert.True(b > a);
+        string row = view[a..b];
+        Assert.Contains("_tvObservation.ForSelection(chosenTvs)", row);
+        Assert.Contains("_tvObservation.ModeDetailForSelection(chosenTvs, T)", row);
+        Assert.DoesNotContain("LaunchAsync", row);
+        Assert.DoesNotContain("Save", row);
+    }
+
+    [Theory]
     [InlineData("single", "connected")]
     [InlineData("missing", "absent")]
     [InlineData("role", "unknown")]

@@ -37,6 +37,21 @@ internal sealed class PlayniteLauncherTvObservation
     private Selection? _selection;
     private Ticket? _pending;
     private string _state = "none";
+    private SeenModes? _modes;
+
+    // Project only display measurements: no names, endpoint IDs or stable identifiers.
+    private sealed record SeenModes(int Count, int Width, int Height, int RefreshHz);
+
+    internal string? ModeDetailForSelection(Selection selection, Func<string, string, string> t)
+    {
+        if (ForSelection(selection) != "connected" || _modes is not { } modes) return null;
+        if (modes.Count > 1)
+            return t($"{modes.Count} selected TVs in the Windows display list", $"{modes.Count} TV selezionate nell’elenco schermi di Windows");
+        if (modes.Width is < 1 or > 32768 || modes.Height is < 1 or > 32768) return null;
+        string resolution = $"{modes.Width} × {modes.Height}";
+        if (modes.RefreshHz is > 0 and <= 1000) resolution += $" · {modes.RefreshHz} Hz";
+        return t("Windows mode: ", "Modalità Windows: ") + resolution;
+    }
 
     internal static Selection Capture(IEnumerable<ConsoleTvEntry?>? history, bool migrated, string? legacyId,
         IEnumerable<ConsoleDisplayAssignment>? roles)
@@ -56,6 +71,7 @@ internal sealed class PlayniteLauncherTvObservation
         _selection = selection;
         _pending = null;
         _state = selection.HasChoice ? "unknown" : "none";
+        _modes = null;
         return true;
     }
 
@@ -71,6 +87,7 @@ internal sealed class PlayniteLauncherTvObservation
         if (!ReferenceEquals(ticket, _pending)) return;
 
         string seen = "unknown";
+        SeenModes? modes = null;
         if (snapshot is { Supported: true, InventoryIncomplete: false, Displays: not null }
             && !snapshot.Displays.Any(row => row is null))
         {
@@ -82,23 +99,25 @@ internal sealed class PlayniteLauncherTvObservation
                         .Take(2).ToArray();
                     seen = rows.Length == 0 ? "absent"
                         : rows is [{ Width: > 0, Height: > 0 }] ? "connected" : "unknown";
+                    if (seen == "connected") modes = Measurements(rows);
                 }
             }
             else
             {
                 // Reuse the same ambiguity and remembered-TV matching rules as
                 // startup, but only one already observed sample; no extra I/O.
-                seen = ConsoleStartupTvProbe.ReadSelectedTvPresence(ticket.Selection.History, snapshot) switch
-                {
-                    true => "connected",
-                    false => "absent",
-                    _ => "unknown"
-                };
+                var rows = ConsoleStartupTvProbe.ReadSelectedTvModes(ticket.Selection.History, snapshot);
+                seen = rows is null ? "unknown" : rows.Count > 0 ? "connected" : "absent";
+                if (seen == "connected") modes = Measurements(rows!);
             }
         }
 
         if (!ReferenceEquals(ticket, _pending)) return;
         _pending = null;
         _state = seen;
+        _modes = modes;
+
+        static SeenModes Measurements(IReadOnlyList<GamingDisplayModeDto> rows) =>
+            rows.Count == 1 ? new(1, rows[0].Width, rows[0].Height, rows[0].RefreshRateHz) : new(rows.Count, 0, 0, 0);
     }
 }
