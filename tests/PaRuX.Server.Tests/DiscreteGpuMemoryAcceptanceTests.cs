@@ -82,8 +82,8 @@ public sealed class DiscreteGpuMemoryAcceptanceTests(ITestOutputHelper output)
     private static GpuAdapterStatus SelectEligibleTarget(GpuInventoryStatus inventory, string vendor, uint vendorId)
     {
         Assert.True(inventory.Available && inventory.Source == "dxgi", "BLOCKED: native DXGI inventory is unavailable.");
-        GpuAdapterStatus[] eligible = inventory.Adapters.Where(a => !a.IsSoftware
-            && a.VendorId == vendorId && a.DedicatedVideoMemoryBytes > 2L * 1024 * 1024 * 1024).Take(2).ToArray();
+        GpuAdapterStatus[] eligible = inventory.Adapters.Where(a => a.VendorId == vendorId
+            && GpuMemoryTopology.IsNonNvidiaDiscreteMemoryTarget(a)).Take(2).ToArray();
         Assert.True(eligible.Length == 1,
             $"BLOCKED: expected exactly one eligible {vendor} adapter with more than 2 GiB of dedicated VRAM.");
         GpuAdapterStatus target = eligible[0];
@@ -169,6 +169,42 @@ public sealed class DiscreteGpuMemoryAcceptanceTests(ITestOutputHelper output)
         Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => SelectEligibleTarget(inventory, vendor, vendorId));
         inventory.Adapters[0] = new GpuAdapterStatus { DxgiLuid = 2, VendorId = 0x10DE, DeviceId = 987 };
         Assert.Same(target, SelectEligibleTarget(inventory, vendor, vendorId));
+    }
+
+    [Theory]
+    [InlineData("amd", 0x1002u, "AMD Radeon(TM) 780M Graphics", false)]
+    [InlineData("intel", 0x8086u, "Intel(R) Iris(R) Xe Graphics", false)]
+    [InlineData("amd", 0x1002u, "AMD Radeon(TM) 780M Graphics", true)]
+    [InlineData("intel", 0x8086u, "Intel(R) Iris(R) Xe Graphics", true)]
+    public void Reserved_UMA_is_neither_a_second_discrete_adapter_nor_native_VRAM_evidence(
+        string vendor, uint vendorId, string integratedName, bool integratedOnly)
+    {
+        var discrete = MakeTarget(vendorId);
+        var integrated = new GpuAdapterStatus
+        {
+            DxgiLuid = 2, VendorId = vendorId, DeviceId = 222, Name = integratedName,
+            DedicatedVideoMemoryBytes = 4L * 1024 * 1024 * 1024, SharedSystemMemoryBytes = 12L * 1024 * 1024 * 1024
+        };
+        var inventory = new GpuInventoryStatus { Available = true, Source = "dxgi", Adapters = [integrated, discrete] };
+
+        if (integratedOnly)
+        {
+            inventory.Adapters.Remove(discrete);
+            Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => SelectEligibleTarget(inventory, vendor, vendorId));
+            return;
+        }
+        Assert.Same(discrete, SelectEligibleTarget(inventory, vendor, vendorId));
+        Assert.Equal(4L * 1024 * 1024 * 1024, integrated.DedicatedVideoMemoryBytes);
+
+        // Ignoring UMA as a candidate is not permission to ignore ambiguity
+        // on the physical identity of the exact discrete target.
+        var conflicting = new GpuAdapterStatus
+        {
+            DxgiLuid = discrete.DxgiLuid, VendorId = vendorId, DeviceId = integrated.DeviceId,
+            Name = integrated.Name, DedicatedVideoMemoryBytes = integrated.DedicatedVideoMemoryBytes
+        };
+        inventory.Adapters = [discrete, conflicting];
+        Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => SelectEligibleTarget(inventory, vendor, vendorId));
     }
 
     [Theory]

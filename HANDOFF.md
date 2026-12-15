@@ -1,3 +1,8 @@
+## 2026-12-15 - Share one discrete GPU target rule for sampling and acceptance
+
+- This commit excludes recognized firmware-reserved AMD or Intel shared memory from the non-NVIDIA dedicated sampling and acceptance target set, while keeping raw DXGI inventory and unique LUID requirements. It supports the exact discrete candidate on a mixed integrated/discrete system.
+- Linux: 21/21 compiled target, policy and linked acceptance fixture checks, versus 17/21 on the prior code. Real Windows DXGI/PDH, GPU, Vulkan and eGPU acceptance remain NOT RUN.
+
 ## 2026-12-15 - Keep reviewed video marks when the playhead cannot be verified
 
 - This commit keeps valid marks unchanged when the current review, decoder duration or playhead cannot be verified. Valid manual replacement uses existing Undo, and a semantic no-op preserves the existing text. No export or source-file changes.

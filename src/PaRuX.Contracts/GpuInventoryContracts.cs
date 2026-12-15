@@ -48,6 +48,11 @@ internal static class GpuMemoryTopology
         !adapter.IsSoftware && adapter.VendorId == 0x1002 && !string.IsNullOrWhiteSpace(adapter.Name)
         && KnownAmdIntegratedName.IsMatch(adapter.Name);
 
+    internal static bool IsNonNvidiaDiscreteMemoryTarget(GpuAdapterStatus adapter) =>
+        !adapter.IsSoftware && adapter.VendorId is 0x1002 or 0x8086
+        && adapter.DedicatedVideoMemoryBytes > IntegratedDedicatedMemoryCeilingBytes
+        && !IsSharedMemoryPrimary(adapter);
+
     internal static bool IsSharedMemoryPrimary(GpuAdapterStatus adapter)
     {
         // Firmware can reserve more than the small-UMA heuristic for these

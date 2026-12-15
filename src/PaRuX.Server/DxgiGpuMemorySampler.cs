@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using PaRuX.Contracts;
 
 namespace PaRuX.Server;
 
@@ -41,13 +42,13 @@ internal sealed class NoGpuAdapterMemorySampler : IGpuAdapterMemorySampler
 [System.Runtime.Versioning.SupportedOSPlatform("windows")]
 internal sealed class DxgiGpuMemorySampler : IGpuAdapterMemorySampler, IDisposable
 {
-    private const long DiscreteDedicatedFloorBytes = 2L * 1024 * 1024 * 1024;
     private readonly bool _nonNvidiaDiscreteOnly;
     private readonly PdhGpuAdapterMemory _pdh = new();
 
     /// <param name="nonNvidiaDiscreteOnly">Production default: only AMD/Intel adapters with more
-    /// than 2 GiB dedicated memory are sampled (NVIDIA uses nvidia-smi). On hosts with none, no
-    /// DXGI memory query and no PDH work is done at all.</param>
+    /// than 2 GiB independent dedicated memory are sampled (NVIDIA uses nvidia-smi).
+    /// Firmware-reserved UMA is excluded. Where none qualify, no DXGI memory
+    /// query and no PDH work is done.</param>
     public DxgiGpuMemorySampler(bool nonNvidiaDiscreteOnly = true) => _nonNvidiaDiscreteOnly = nonNvidiaDiscreteOnly;
 
     public void Dispose() => _pdh.Dispose();
@@ -74,15 +75,20 @@ internal sealed class DxgiGpuMemorySampler : IGpuAdapterMemorySampler, IDisposab
                     if (adapterObject is not IDXGIAdapter3 adapter) continue;
                     if (adapter.GetDesc1(out DXGI_ADAPTER_DESC1 desc) < 0) continue;
                     if ((desc.Flags & DxgiAdapterFlagSoftware) != 0) continue;
-                    if (_nonNvidiaDiscreteOnly && !(desc.VendorId is 0x1002 or 0x8086
-                            && desc.DedicatedVideoMemory.ToUInt64() > (ulong)DiscreteDedicatedFloorBytes))
+                    string name = (desc.Description ?? string.Empty).TrimEnd('\0', ' ');
+                    long dedicated = Saturate(desc.DedicatedVideoMemory.ToUInt64());
+                    if (_nonNvidiaDiscreteOnly && !GpuMemoryTopology.IsNonNvidiaDiscreteMemoryTarget(
+                            new GpuAdapterStatus
+                            {
+                                VendorId = desc.VendorId, Name = name, DedicatedVideoMemoryBytes = dedicated,
+                                SharedSystemMemoryBytes = Saturate(desc.SharedSystemMemory.ToUInt64())
+                            }))
                         continue;
                     if (adapter.QueryVideoMemoryInfo(0, SegmentGroupLocal, out DXGI_QUERY_VIDEO_MEMORY_INFO info) < 0)
                         continue;
                     result.Add(new GpuAdapterMemorySample(
                         desc.VendorId, desc.DeviceId,
-                        (desc.Description ?? string.Empty).TrimEnd('\0', ' '),
-                        Saturate(desc.DedicatedVideoMemory.ToUInt64()),
+                        name, dedicated,
                         Saturate(info.Budget), Saturate(info.CurrentUsage), DateTime.UtcNow,
                         desc.AdapterLuid, null));
                 }
