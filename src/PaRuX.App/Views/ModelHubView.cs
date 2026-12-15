@@ -2190,7 +2190,7 @@ namespace PaRuX.Views
             _candidates.Children.Clear();
             // The recommendation is independent of whether the current candidate is in the
             // discovery feed, the selected filter, or the visible results page.
-            if (_recommendationStatus is { CanWithdraw: true })
+            if (RecommendationWithdrawalReview.Capture(_recommendationStatus) is { } withdrawalReview)
             {
                 var withdraw = new Button
                 {
@@ -2198,7 +2198,7 @@ namespace PaRuX.Views
                     IsEnabled = !_recommendationTransitionInFlight
                 };
                 AutomationProperties.SetAutomationId(withdraw, "ModelHub_CandidateRecommendationWithdraw_Button");
-                withdraw.Click += async (_, _) => await WithdrawRecommendationAsync();
+                withdraw.Click += async (_, _) => await WithdrawRecommendationAsync(withdrawalReview);
                 _candidates.Children.Add(withdraw);
             }
             else if (_recommendationStatus?.WithdrawBlockCode is { } block)
@@ -3508,30 +3508,83 @@ namespace PaRuX.Views
             _ => CandidateReasonText.Explain(reason)
         };
 
-        private async Task WithdrawRecommendationAsync()
+        private async Task WithdrawRecommendationAsync(RecommendationWithdrawalReview reviewed)
         {
-            if (_recommendationTransitionInFlight || _recommendationStatus is not { CanWithdraw: true } status) return;
+            long scope = _candidateUtilityStateVersion;
+            object visit = _measuredShortlistVisit.Capture();
+            bool IsCurrentReview() => IsLoaded && Visibility == Visibility.Visible && _isAdvancedMode
+                && _measuredShortlistVisit.Owns(visit, _activeTab == ModelHubTab.Text)
+                && _candidateUtilityCompareInFlight.Count == 0 && scope == _candidateUtilityStateVersion
+                && RecommendationWithdrawalReview.Capture(_recommendationStatus) == reviewed;
+
+            if (_recommendationTransitionInFlight || !IsCurrentReview()) return;
+            void ShowUnavailable()
+            {
+                if (!IsCurrentReview()) return;
+                _recommendationWithdrawalMessage = StartItalian
+                    ? "Il Core o la raccomandazione attiva non sono stati confermati. Aggiorna Model Hub e riprova."
+                    : "The Core or active recommendation could not be confirmed. Refresh Model Hub and try again.";
+                RenderCandidates();
+            }
+
+            if (PaRuXServerController.TryReadReviewedCoreIdentity() is not { } reviewedCore)
+            {
+                ShowUnavailable();
+                return;
+            }
+            bool confirmed;
+            _recommendationTransitionInFlight = true;
+            try
+            {
+                CandidateRecommendationStatusResponse attested =
+                    await ModelDownloadClient.Current.ReadReviewedCandidateRecommendationStatusAsync(reviewedCore, CancellationToken.None);
+                confirmed = reviewed.MatchesAttestedStatus(attested, reviewedCore, PaRuXServerController.TryReadReviewedCoreIdentity());
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            { confirmed = false; }
+            finally { _recommendationTransitionInFlight = false; }
+
+            if (!IsCurrentReview()) return;
+            if (!confirmed)
+            {
+                ShowUnavailable();
+                return;
+            }
             var confirm = new ContentDialog
             {
                 Title = StartItalian ? "Smettere di usare la raccomandazione?" : "Stop using the recommendation?",
-                Content = StartItalian
-                    ? "Le prossime chat Standard / Bilanciato in modalità automatica torneranno alla selezione ordinaria. Il modello in esecuzione non viene fermato e le tue scelte non cambiano. L’opzione per tornare alla raccomandazione precedente non ripristinerà questa scelta."
-                    : "Future Standard / Balanced chats in Automatic mode return to ordinary model selection. This will not stop the running model or change your choices. This recommendation will no longer be available through rollback.",
+                Content = new TextBlock
+                {
+                    Text = reviewed.ManagedFileName + "\n" + (StartItalian ? "Revisione: " : "Revision: ")
+                        + reviewed.Revision + "\n\n" + (reviewed.Historical
+                        ? (StartItalian ? "Questa raccomandazione storica è già esclusa dalla selezione. La rimozione non ferma il modello in esecuzione."
+                            : "This historical recommendation is already excluded from routing. Removing it does not stop the running model.")
+                        : StartItalian
+                        ? "Le prossime chat Standard / Bilanciato in modalità automatica torneranno alla selezione ordinaria. Il modello in esecuzione non viene fermato e le tue scelte non cambiano. L’opzione per tornare alla raccomandazione precedente non ripristinerà questa scelta."
+                        : "Future Standard / Balanced chats in Automatic mode return to ordinary model selection. This will not stop the running model or change your choices. This recommendation will no longer be available through rollback."),
+                    TextWrapping = TextWrapping.Wrap
+                },
                 PrimaryButtonText = StartItalian ? "Rimuovi raccomandazione" : "Remove recommendation",
                 CloseButtonText = StartItalian ? "Mantieni" : "Keep recommendation",
                 DefaultButton = ContentDialogButton.Close,
                 XamlRoot = XamlRoot
             };
-            if (!await ConfirmRecommendationTransitionAsync(confirm) || _recommendationTransitionInFlight) return;
+            if (!await ConfirmRecommendationTransitionAsync(confirm) || !IsCurrentReview()) return;
+            if (PaRuXServerController.TryReadReviewedCoreIdentity() != reviewedCore)
+            {
+                ShowUnavailable();
+                return;
+            }
             _recommendationWithdrawalMessage = null;
-            await RunRecommendationTransitionAsync(null, status.Generation,
+            await RunRecommendationTransitionAsync(null, reviewed.Generation,
                 () => ModelDownloadClient.Current.WithdrawCandidateRecommendationAsync(
-                    new WithdrawCandidateRecommendationRequest(status.Generation, true), CancellationToken.None));
+                    new WithdrawCandidateRecommendationRequest(reviewed.Generation, true), reviewedCore, CancellationToken.None),
+                reviewedCore: reviewedCore, withdrawalVisitCurrent: () => _measuredShortlistVisit.Owns(visit, _activeTab == ModelHubTab.Text));
         }
 
         private async Task RunRecommendationTransitionAsync(string? candidateKey, long reviewedGeneration,
             Func<Task<CandidateRecommendationTransitionResponse>> send, bool showRollbackResult = false,
-            WorkflowQueueIdentity? reviewedCore = null)
+            WorkflowQueueIdentity? reviewedCore = null, Func<bool>? withdrawalVisitCurrent = null)
         {
             _recommendationTransitionInFlight = true;
             RenderCandidates();
@@ -3543,7 +3596,7 @@ namespace PaRuX.Views
                 catch (Exception) { /* A missing reply does not say whether the transition committed. */ }
 
                 CandidateRecommendationStatusResponse? observed = null;
-                if (IsLoaded && view == _candidateUtilityStateVersion)
+                if (IsLoaded && view == _candidateUtilityStateVersion && withdrawalVisitCurrent?.Invoke() != false)
                 {
                     try
                     {
@@ -3553,8 +3606,8 @@ namespace PaRuX.Views
                     catch (Exception) { /* Passive status may also be unavailable. */ }
                 }
 
-                if (!IsLoaded || view != _candidateUtilityStateVersion) return;
-                bool ReviewCoreStillOwned() => reviewedCore is null || (showRollbackResult
+                if (!IsLoaded || view != _candidateUtilityStateVersion || withdrawalVisitCurrent?.Invoke() == false) return;
+                bool ReviewCoreStillOwned() => reviewedCore is null || (showRollbackResult || candidateKey is null
                     ? PaRuXServerController.TryReadReviewedCoreIdentity() == reviewedCore
                     : OwnsReviewedPairPeer(reviewedCore));
                 if (reviewedCore is not null && !ReviewCoreStillOwned())

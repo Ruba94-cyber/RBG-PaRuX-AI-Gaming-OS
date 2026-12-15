@@ -28,6 +28,11 @@ public sealed record CandidateRecommendationStatusResponse(
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public CandidateRecommendationRollbackTarget? PreviousTarget { get; init; }
+
+    // Historical recommendations are not eligible to route, but still have a
+    // saved disposition that the owner can explicitly remove.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public CandidateRecommendationWithdrawalTarget? HistoricalWithdrawalTarget { get; init; }
 }
 
 /// <summary>Saved destination of a possible rollback. This snapshot does not attest current runtime admissibility.</summary>
@@ -44,6 +49,10 @@ public sealed record CandidateRecommendationRollbackTarget(string CandidateKey, 
         && ModelRevisionIdentity.IsValid(Revision) && PromotedUtc.Kind == DateTimeKind.Utc
         && PromotedUtc > DateTime.UnixEpoch && PublisherPin?.IsValid() == true;
 }
+
+/// <summary>Identity of a saved historical recommendation, not an active routing recommendation.</summary>
+public sealed record CandidateRecommendationWithdrawalTarget(string CandidateKey, string ManagedFileName,
+    string Revision, DateTime PromotedUtc);
 
 /// <summary>Remove the current recommendation from future routing without changing preferences or the runtime.</summary>
 public sealed record WithdrawCandidateRecommendationRequest(long ExpectedGeneration, bool Confirmed);

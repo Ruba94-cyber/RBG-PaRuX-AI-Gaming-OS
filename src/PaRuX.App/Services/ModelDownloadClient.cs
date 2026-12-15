@@ -380,14 +380,14 @@ namespace PaRuX.Services
             RollbackCandidateRecommendationRequest request, WorkflowQueueIdentity reviewedCore, CancellationToken ct) =>
             SendRecommendationTransitionAsync("/api/v1/models/candidate-recommendation/rollback", request, ct, reviewedCore);
 
-        public Task<CandidateRecommendationTransitionResponse> WithdrawCandidateRecommendationAsync(
-            WithdrawCandidateRecommendationRequest request, CancellationToken ct) =>
-            SendRecommendationTransitionAsync("/api/v1/models/candidate-recommendation/withdraw", request, ct);
+        internal Task<CandidateRecommendationTransitionResponse> WithdrawCandidateRecommendationAsync(
+            WithdrawCandidateRecommendationRequest request, WorkflowQueueIdentity reviewedCore, CancellationToken ct) =>
+            SendRecommendationTransitionAsync("/api/v1/models/candidate-recommendation/withdraw", request, ct, reviewedCore);
 
         private static async Task<CandidateRecommendationTransitionResponse> SendRecommendationTransitionAsync(
             string path, object body, CancellationToken ct, WorkflowQueueIdentity? reviewedCore = null)
         {
-            // Reviewed promotion and rollback do not run the reconnect/start helper.
+            // Reviewed transitions do not run the reconnect/start helper.
             // A reread before dispatch plus a connection-bound OS peer check
             // prevents reusing the action against a replacement process.
             ServerBootstrap? server = null;

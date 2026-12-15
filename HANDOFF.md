@@ -1,3 +1,8 @@
+## 2026-12-15 - Bind owner recommendation withdrawal to the exact reviewed Core
+
+- This commit asks the Desktop owner to review the exact current or historical candidate file and revision on the same attested Core as the subsequent single request and readback. A changed peer or retired Text visit cannot inherit consent. Historical targets remain unavailable for routing; authority unchanged.
+- Linux: 40/40 linked managed policy and source-wiring cases, versus 25/40 on the prior code. Actual Core HTTP/store withdrawal, native dialog and Windows remain NOT RUN.
+
 ## 2026-12-15 - Duplicate a workflow draft step at the end without reindexing inputs
 
 - This commit adds Duplicate at end for an exact existing draft step, preserving prior positions, existing consumer edges and ordered selected inputs. Existing adjacent duplication remains available. The operation focuses the appended card, can only undo its unchanged copy and does not save or start any workflow.

@@ -88,7 +88,13 @@ internal static class CandidateRecommendationEndpoints
             lastAutomatic?.ReasonCode, lastAutomatic?.Outcome, lastAutomatic?.AtUtc,
             CanWithdraw: snapshot.Active is not null && snapshot.Pending is null && withdrawPolicyBlock is null,
             WithdrawBlockCode: snapshot.Active is not null && snapshot.Pending is null ? withdrawPolicyBlock : null)
-        { PreviousTarget = previous };
+        {
+            PreviousTarget = previous,
+            HistoricalWithdrawalTarget = state == "Historical" && withdrawPolicyBlock is null && snapshot.Active is { } historical
+                ? new(historical.Proof.Challenger.Identity.CandidateKey, historical.Proof.Challenger.Identity.ManagedFileName,
+                    historical.Proof.Challenger.Identity.Revision, historical.PromotedUtc)
+                : null
+        };
     }
 
     /// <summary>The single mapping from a coordinator result to the typed HTTP outcome (see the response contract).</summary>
