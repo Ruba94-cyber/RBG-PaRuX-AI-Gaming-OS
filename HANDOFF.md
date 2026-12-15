@@ -1,3 +1,5 @@
+- **Windows BIC-16:** Core can prepare future exact proof-bound manual adoption through its existing compare-and-swap guards, but no current entry point invokes the new binding. Twenty-seven linked guard cases, five source checks and five exact service-prefix refusals passed; no activation, write, route or runtime was exercised. Native and Simple promotion remain open.
+
 - **Windows BIC-13:** Chat image transform copies verify exact decoded BGRA pixels and alpha before publication, not just dimensions. Fifty-two offline cases passed; transparency conversion, same-size mismatches and late scope retirement were checked. Native WIC, WinUI and actual attachment saving remain NOT RUN.
 
 - **Windows validation:** Unified local preflight now refuses separate supported owner pilot flags before invoking native or child work, without exposing values. Seven inert redaction/preservation cases plus guard order passed. No restore, full suite, network or actual owner pilot ran; native remains NOT RUN.

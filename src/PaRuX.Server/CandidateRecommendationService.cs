@@ -129,8 +129,10 @@ internal sealed class CandidateRecommendationService
     private const string AutomaticAuthorityRequired = "promotion_policy_requires_confirmation";
 
     private RecommendationTransitionChecks PromoteChecks(bool automatic, string candidateKey, string managedFileName,
-        CandidateUtilityReviewedPublisherPin? reviewedPublisherPin) => new(_fence.ReadVerifiedFence,
+        CandidateUtilityReviewedPublisherPin? reviewedPublisherPin, ReviewedProofPromotionBinding? reviewedProof,
+        long expectedGeneration) => new(_fence.ReadVerifiedFence,
         _fence.IsLiveExactModel, proof => MatchesReviewedPromotion(proof, candidateKey, managedFileName, reviewedPublisherPin)
+            && (reviewedProof is null || reviewedProof.Matches(proof, expectedGeneration))
             && _proofs.IsSnapshotCurrent(proof),
         () => !ManualSelectionGate.HasUserPin(_role, _profile, _pinRoot),
         automatic ? HasAutomaticAuthority : null);
@@ -206,8 +208,13 @@ internal sealed class CandidateRecommendationService
     /// <summary>Promote <paramref name="candidateKey"/> (exact managed file) over the live incumbent.</summary>
     internal async Task<RecommendationTransitionResult> PromoteAsync(string candidateKey, string managedFileName,
         long expectedGeneration, bool consent, CancellationToken cancellationToken, bool automatic = false,
-        CandidateUtilityReviewedPublisherPin? reviewedPublisherPin = null)
+        CandidateUtilityReviewedPublisherPin? reviewedPublisherPin = null, ReviewedProofPromotionBinding? reviewedProof = null)
     {
+        // Internal preparation seam only: no current route supplies this binding. A future proof-bound
+        // manual caller cannot reuse an automatic or unpinned transition as a fallback.
+        if (reviewedProof is not null && (automatic || !consent || reviewedPublisherPin is null
+            || reviewedProof.ExpectedGeneration != expectedGeneration))
+            return Refuse("promotion_reviewed_proof_changed", expectedGeneration);
         if (Preflight(consent, automatic) is { } early) return Refuse(early, expectedGeneration);
         if (reviewedPublisherPin is not null && !reviewedPublisherPin.IsValid())
             return Refuse("promotion_reviewed_pin_missing_or_invalid", expectedGeneration);
@@ -245,6 +252,8 @@ internal sealed class CandidateRecommendationService
             }
             if (!MatchesReviewedPromotion(proof, candidateKey, managedFileName, reviewedPublisherPin))
                 return Refuse("promotion_reviewed_pin_changed", expectedGeneration);
+            if (reviewedProof is not null && !reviewedProof.Matches(proof, expectedGeneration))
+                return Refuse("promotion_reviewed_proof_changed", expectedGeneration);
             if (_proofs.CheckLicenseEvidence(candidateKey, managedFileName, proof.Challenger) is { } changedLicense)
                 return Refuse(changedLicense, expectedGeneration);
             if (proof.RouteRole != _role || proof.AutoProfile != _profile) return Refuse("unsupported_scope", expectedGeneration);
@@ -258,7 +267,7 @@ internal sealed class CandidateRecommendationService
             Guid transaction = Guid.NewGuid();
             // The store invokes this proof guard both before Pending and against the durable
             // Pending proof at the final Active CAS. The same proof also supplies the exact load.
-            RecommendationTransitionChecks checks = PromoteChecks(automatic, candidateKey, managedFileName, reviewedPublisherPin)
+            RecommendationTransitionChecks checks = PromoteChecks(automatic, candidateKey, managedFileName, reviewedPublisherPin, reviewedProof, expectedGeneration)
                 with { Cancellation = cancellationToken };
             using (IDisposable? licenseReadLease = await _proofs.CaptureLicenseEvidenceReadLeaseAsync(
                 candidateKey, managedFileName, proof.Challenger, cancellationToken).ConfigureAwait(false))

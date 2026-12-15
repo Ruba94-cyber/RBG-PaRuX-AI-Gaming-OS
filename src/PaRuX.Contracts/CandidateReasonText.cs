@@ -48,6 +48,8 @@ public static class CandidateReasonText
             case "consent_required": return "Confirm the change to continue; nothing was changed.";
             case "promotion_reviewed_pin_missing_or_invalid":
                 return "Promotion requires a new confirmation for an exact reviewed file. Use a current PaRuX Desktop and compare again; nothing was changed.";
+            case "promotion_reviewed_proof_changed":
+                return "The full comparison proof no longer matches the review. Compare again; no model was promoted.";
             case "promotion_reviewed_pin_changed":
                 return "The proven file no longer matches the file you confirmed. Compare it again; nothing was changed.";
             case "comparison_reviewed_pin_missing_or_invalid":

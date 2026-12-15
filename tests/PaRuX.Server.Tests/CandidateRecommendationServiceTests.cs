@@ -99,6 +99,38 @@ public sealed class CandidateRecommendationServiceTests : IDisposable
     }
 
     [Theory]
+    [InlineData("new-digest")]
+    [InlineData("different-incumbent")]
+    [InlineData("missing-legacy-pin")]
+    [InlineData("automatic")]
+    [InlineData("different-generation")]
+    public async Task Proof_bound_manual_transition_refuses_before_pending_and_without_runtime_load(string change)
+    {
+        var challenger = _proof.Challenger.Identity;
+        var incumbent = _proof.Incumbent.Identity;
+        var pin = new CandidateUtilityReviewedPublisherPin(challenger.LocalSha256, challenger.SizeBytes);
+        var witness = new CandidatePairRecommendationProofWitness(_proof.ProofSha256, incumbent.CandidateKey,
+            incumbent.ManagedFileName, change == "different-incumbent" ? new string('7', 40) : incumbent.Revision,
+            new(incumbent.LocalSha256, incumbent.SizeBytes));
+        var binding = Assert.IsType<ReviewedProofPromotionBinding>(ReviewedProofPromotionBinding.Capture(
+            change == "different-generation" ? 1 : 0, challenger.CandidateKey, challenger.ManagedFileName,
+            new(challenger.Revision, challenger.LocalSha256, challenger.SizeBytes), witness));
+        if (change == "new-digest")
+        {
+            var changed = _proof with { EvidenceLedgerSha256 = new string('7', 64) };
+            _proofs.Proof = changed with { ProofSha256 = CandidateUtilityProofDigest.Proof(changed) };
+        }
+        var result = await Service().PromoteAsync(challenger.CandidateKey, challenger.ManagedFileName, 0, true,
+            default, automatic: change == "automatic", reviewedPublisherPin: change == "missing-legacy-pin" ? null : pin,
+            reviewedProof: binding);
+        Assert.Equal("promotion_reviewed_proof_changed", result.Reason);
+        Assert.Equal(0, _store.Load().Generation);
+        Assert.Null(_store.Load().Pending);
+        Assert.Null(_store.Load().Active);
+        Assert.Empty(_runtime.Loads);
+    }
+
+    [Theory]
     [InlineData(ModelDiscoveryPolicyValues.PromotionAskBeforeReplacing)]
     [InlineData(ModelDiscoveryPolicyValues.PromotionNeverReplacePinnedOrManual)]
     [InlineData(ModelDiscoveryPolicyValues.PromotionAutoPromoteClearlyBetter)]
