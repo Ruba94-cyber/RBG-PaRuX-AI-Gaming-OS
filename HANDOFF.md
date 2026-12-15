@@ -1,3 +1,8 @@
+## 2026-12-15 - Retire displayed Model Hub speed when its reviewed scope changes
+
+- This commit keeps visible measured and censored speed tied to the exact reviewed target and observed Core peer. It retires stale observation before awaiting the existing transfer poll and never initiates a fresh benchmark or launch.
+- Linux: 228/228 linked policy/source-wiring cases, versus 223/228 on the prior code. Native WinUI, actual Core lifecycle and physical model speeds remain NOT RUN.
+
 ## 2026-12-15 - Do not dispatch launcher controller actions in the background
 
 - This commit pauses launcher navigation when its window is not the foreground owner and rebaselines on return so a previously held direction does not become an action. Existing global owner-configured shortcuts remain unchanged.

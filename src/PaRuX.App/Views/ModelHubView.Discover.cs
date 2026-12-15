@@ -74,6 +74,7 @@ namespace PaRuX.Views
             public Button Primary = null!, Cancel = null!, CheckSpeed = null!;
             public DiscoverSpeedTarget? SpeedTarget;
             public string? SpeedStatus;
+            public DiscoverSpeedDisplayScope? SpeedDisplayScope;
             public string AutomationFacts = string.Empty;
             public bool DedicatedFitRetired;
             public DiscoverDedicatedFitLifetime? DedicatedFitLifetime;
@@ -899,6 +900,26 @@ namespace PaRuX.Views
             {
                 if (candidateKey is not null && card.SpeedTarget?.CandidateKey != candidateKey) continue;
                 card.SpeedStatus = null;
+                card.SpeedDisplayScope = null;
+                UpdateDiscoverSpeed(card);
+            }
+        }
+
+        private void RetireChangedDiscoverSpeedDisplays()
+        {
+            DiscoverCardView[] displayed = _discoverCards.Values.Where(card =>
+                card.Root.IsLoaded && card.SpeedDisplayScope is not null).ToArray();
+            if (displayed.Length == 0) return;
+            // One passive process observation for the whole visible poll. No
+            // restart, download service, benchmark or evidence request here.
+            WorkflowQueueIdentity? current = PaRuXServerController.TryReadReviewedCoreIdentity();
+            foreach (DiscoverCardView card in displayed)
+            {
+                if (card.SpeedDisplayScope is not { } scope || scope.TryRetain(CurrentDiscoverSpeedTarget(card.Entry),
+                        ReviewedDiscoverInventoryPeer(card.Entry), current)) continue;
+                card.SpeedDisplayScope = null;
+                card.SpeedStatus = current != scope.Peer || ReviewedDiscoverInventoryPeer(card.Entry) != scope.Peer
+                    ? DiscoverSpeedCoreChanged() : NoVerifiedDiscoverSpeed();
                 UpdateDiscoverSpeed(card);
             }
         }
@@ -920,6 +941,7 @@ namespace PaRuX.Views
                 || !_discoverCards.TryGetValue(card.Entry.Id, out DiscoverCardView? active)
                 || !ReferenceEquals(active, card))
                 return;
+            card.SpeedDisplayScope = null;
             if (CurrentDiscoverSpeedTarget(card.Entry) != target)
             {
                 card.SpeedTarget = null;
@@ -965,12 +987,14 @@ namespace PaRuX.Views
                 else if (ModelDiscoverPolicy.IsVerifiedSpeedFor(target, response, requestedUtc, receivedUtc))
                 {
                     DiscoverSpeedObservation observation = response.Observation!;
+                    card.SpeedDisplayScope = new(target, reviewedCore);
                     string speed = ModelDiscoverPolicy.SpeedText(observation.DecodeTokensPerSecond, true, StartItalian);
                     card.SpeedStatus = speed + " · " + ModelDiscoverPolicy.SpeedEvidenceDatesText(
                         observation.RecordedUtc, observation.VerifiedUtc!.Value, StartItalian);
                 }
                 else if (ModelDiscoverPolicy.IsCensoredSpeedFor(target, response, requestedUtc, receivedUtc))
                 {
+                    card.SpeedDisplayScope = new(target, reviewedCore);
                     card.SpeedStatus = T("The latest matching fixed chat test reached the answer limit. No comparable speed is shown.",
                         "L’ultimo test chat fisso corrispondente ha raggiunto il limite della risposta. Nessuna velocità comparabile disponibile.")
                         + " · " + ModelDiscoverPolicy.SpeedEvidenceDatesText(response.Observation!.RecordedUtc,
@@ -997,6 +1021,7 @@ namespace PaRuX.Views
             }
             finally
             {
+                if (!OwnsCard() || request.Token.IsCancellationRequested) card.SpeedDisplayScope = null;
                 if (!OwnsCard()) card.SpeedStatus = null;
                 else if (request.OwnerStopRequested)
                     card.SpeedStatus = T("Speed check cancelled.", "Verifica della velocità annullata.");
@@ -1334,6 +1359,7 @@ namespace PaRuX.Views
             foreach (DiscoverCardView card in _discoverCards.Values)
                 if (card.Root.IsLoaded && card.Entry.ObservedDedicatedFit is not null && !card.DedicatedFitRetired)
                     UpdateDiscoverFit(card, nowUtc);
+            RetireChangedDiscoverSpeedDisplays();
             if (_discoverPollBusy) return;
             _discoverPollBusy = true;
             try

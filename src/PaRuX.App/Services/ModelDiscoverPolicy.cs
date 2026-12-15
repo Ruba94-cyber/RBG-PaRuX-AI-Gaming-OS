@@ -89,6 +89,20 @@ public sealed record DiscoverLocalFile(string FileName, string FilePath, long Si
 public sealed record DiscoverSpeedTarget(string CandidateKey, DiscoverLocalFile LocalFile, string RepoId,
     string Revision, string RepoFilePath, string PinnedUrl, string Sha256);
 
+/// <summary>Custody of a displayed historical speed receipt, not a new verification.</summary>
+internal sealed class DiscoverSpeedDisplayScope(DiscoverSpeedTarget target, WorkflowQueueIdentity peer)
+{
+    private bool _retired;
+    internal WorkflowQueueIdentity Peer { get; } = peer;
+
+    internal bool TryRetain(DiscoverSpeedTarget? currentTarget, WorkflowQueueIdentity? inventoryPeer,
+        WorkflowQueueIdentity? observedCore)
+    {
+        if (currentTarget != target || inventoryPeer != Peer || observedCore != Peer) _retired = true;
+        return !_retired;
+    }
+}
+
 /// <summary>Desktop's reviewed local inventory and stored licence, not a byte lease or evaluation authority.</summary>
 internal sealed record GeneralChatCandidateReview(DiscoverSpeedTarget File, DateTime CandidateObservedUtc,
     string? DeclaredLicense, string LicenseStatus, string? StoredLicense, DateTime? LicenseObservedUtc,
