@@ -1,3 +1,8 @@
+## 2026-12-15 - Save the exact current Create transcript as local UTF-8 text
+
+- This commit adds explicit transcript export with a local-folder picker, exact UTF-8 text and exclusive staging/publication. A changed transcript or retired visit cannot save, and an existing file is never overwritten. No auto-save or model action.
+- Linux: 16/16 linked exact file and policy checks, versus 10/16 on the prior code, plus 7/7 extracted inert handler scenarios. Actual Windows picker, WinUI and path acceptance remain NOT RUN.
+
 ## 2026-12-15 - Bind paired model evidence to the exact finished evaluation job
 
 - This commit retains the exact evaluated job identity and timestamps through comparison and existing reviewed promotion controls. A replacement completed job for the same local model cannot inherit the old result or permission; the original Core and file gates stay in force.

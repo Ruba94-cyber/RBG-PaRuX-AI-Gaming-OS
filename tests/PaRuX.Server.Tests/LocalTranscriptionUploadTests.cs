@@ -71,7 +71,7 @@ public sealed class LocalTranscriptionUploadTests
         int check = operation.IndexOf("if (!OwnsResult()) return;", StringComparison.Ordinal);
         int dispatch = operation.IndexOf("SpeechClient.Current.TranscribeAsync", StringComparison.Ordinal);
         int lastCheck = operation.LastIndexOf("if (!OwnsResult()) return;", StringComparison.Ordinal);
-        int publish = operation.IndexOf("_transcription.Text = result.Text;", StringComparison.Ordinal);
+        int publish = operation.IndexOf("SetTranscriptionText(result.Text);", StringComparison.Ordinal);
         Assert.True(read >= 0 && read < check && check < dispatch && dispatch < lastCheck && lastCheck < publish);
     }
 }

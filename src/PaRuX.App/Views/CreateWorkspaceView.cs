@@ -103,6 +103,12 @@ namespace PaRuX.Views
         private readonly TextBlock _ttsStatus = new TextBlock { TextWrapping = TextWrapping.Wrap };
 
         private readonly TextBlock _sttSourceLabel = new TextBlock { Text = T("No audio file selected", "Nessun file audio selezionato"), TextWrapping = TextWrapping.Wrap, Opacity = 0.7 };
+        private readonly Button _saveTranscript = new()
+        {
+            Content = T("Save transcript as text…", "Salva la trascrizione come testo…"),
+            IsEnabled = false
+        };
+        private long _sttExportRequest;
         private readonly TextBox _transcription = new TextBox { IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 90, PlaceholderText = T("Transcription appears here", "La trascrizione appare qui") };
         private string? _sttSourcePath;
         private LocalTranscriptionUpload.ReviewedOutput? _sttReviewedOutput;
@@ -796,6 +802,9 @@ namespace PaRuX.Views
             _runButtons.Add(run);
             panel.Children.Add(run);
             panel.Children.Add(_transcription);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(_saveTranscript, "Create_STT_SaveTranscript_Button");
+            _saveTranscript.Click += async (_, _) => await ExportTranscriptAsync();
+            panel.Children.Add(_saveTranscript);
             return panel;
         }
 
@@ -1345,8 +1354,57 @@ namespace PaRuX.Views
             _sttReviewedOutput = reviewedOutput;
             ++_sttSelection;
             _sttSourceLabel.Text = Path.GetFileName(selected);
-            _transcription.Text = string.Empty;
+            SetTranscriptionText(string.Empty);
         }
+
+        private void SetTranscriptionText(string text)
+        {
+            _transcription.Text = text;
+            _saveTranscript.IsEnabled = !string.IsNullOrWhiteSpace(text);
+        }
+
+        private async Task ExportTranscriptAsync()
+        {
+            long visit = _sttVisit, selection = _sttSelection;
+            string text = _transcription.Text;
+            if (!IsCurrentTranscriptionVisit(visit) || _operations.IsBusy || string.IsNullOrWhiteSpace(text)) return;
+            long request = ++_sttExportRequest;
+            bool OwnsSelection() => IsCurrentTranscriptionVisit(visit) && !_operations.IsBusy
+                && _sttExportRequest == request && _sttSelection == selection
+                && string.Equals(_transcription.Text, text, StringComparison.Ordinal);
+            try
+            {
+                var picker = new FolderPicker { SuggestedStartLocation = PickerLocationId.DocumentsLibrary };
+                picker.FileTypeFilter.Add("*");
+                WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(App.MainWin));
+                string? directory = (await picker.PickSingleFolderAsync())?.Path;
+                if (directory is null || !OwnsSelection()) return;
+                if (!IsOrdinaryTranscriptFolder(directory))
+                {
+                    if (OwnsSelection()) _status.Text = T("Choose an ordinary local folder for the transcript.",
+                        "Scegli una cartella locale ordinaria per la trascrizione.");
+                    return;
+                }
+                string? saved = await LocalTranscriptExport.SaveCopyAsync(directory, text,
+                    () => OwnsSelection() && IsOrdinaryTranscriptFolder(directory));
+                if (saved is not null && OwnsSelection())
+                    _status.Text = T("Transcript saved as ", "Trascrizione salvata come ") + Path.GetFileName(saved) + ".";
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
+                or ArgumentException or InvalidOperationException or NotSupportedException
+                or System.Security.SecurityException or System.Runtime.InteropServices.COMException)
+            {
+                if (OwnsSelection())
+                    _status.Text = T("The transcript could not be saved. The displayed text was kept.",
+                        "Non è stato possibile salvare la trascrizione. Il testo visualizzato è rimasto invariato.");
+            }
+        }
+
+        private static bool IsOrdinaryTranscriptFolder(string directory) =>
+            Path.IsPathFullyQualified(directory)
+            && Path.GetPathRoot(directory) is { Length: 3 } drive && char.IsAsciiLetter(drive[0]) && drive[1] == ':' && drive[2] == '\\'
+            && new DriveInfo(drive).DriveType is DriveType.Fixed or DriveType.Removable or DriveType.Ram
+            && CorporatePackagePathObservation.InspectDirectoryChain(directory) == DirectoryObservation.Ordinary;
 
         private async Task TranscribeAsync()
         {
@@ -1359,6 +1417,7 @@ namespace PaRuX.Views
             CreateOperationTicket? ticket = BeginOperation(T("Transcribing locally…", "Trascrizione in locale…"));
             if (ticket == null) return;
             ++_sttPickerRequest;
+            ++_sttExportRequest;
             bool OwnsResult() => IsCurrentTranscriptionVisit(visit) && _sttSelection == selection;
             string? outcome = null;
             try
@@ -1385,7 +1444,7 @@ namespace PaRuX.Views
 
                 ticket.Token.ThrowIfCancellationRequested();
                 if (!OwnsResult()) return;
-                _transcription.Text = result.Text;
+                SetTranscriptionText(result.Text);
                 outcome = T("Transcription completed locally", "Trascrizione completata in locale")
                     + (string.IsNullOrWhiteSpace(result.LanguageDetected) ? "." : T(" · language ", " · lingua ") + result.LanguageDetected + ".");
                 _lastOutput.Text = T("Transcribed: ", "Trascritto: ") + Path.GetFileName(source) + " · " + result.DurationSeconds.ToString("0.0") + "s";
