@@ -1,3 +1,5 @@
+- **Windows BIC-16:** Managed update review rejects noncanonical publisher object paths before any revision/offer evidence. Twenty-two focused linked inert-provider cases passed. No actual provider, transfer, model or Windows ran.
+
 - **Windows BIC-07:** Release verifier rejects exact and case-alias asset-name collisions across separate input folders before writing a candidate manifest or reporting PASS. The focused PowerShell synthetic manifest fixture passed, including no-replace/no-residue checks. No real artifact, native process, install, signature or release ran.
 
 - **Windows BIC-16:** Managed update review checks publisher sibling and LFS size consistency and does not record contradictory same-SHA observations. Seventeen exact linked cases passed against inert HTTP transport and synthetic files. No provider, transfer, model or Windows ran.

@@ -97,6 +97,11 @@ public sealed class HuggingFaceManagedModelUpdateSource : IManagedAiUpdateSource
         string revision = ModelRevisionIdentity.Normalize(snapshot.Revision)
             ?? throw new InvalidDataException("The selected publisher file has no immutable repository revision; update status remains unverified.");
         SnapshotFile upstream = sameBasename[0];
+        // Do not collapse publisher file paths into URL aliases, or attest
+        // installed bytes against a row that cannot name an exact upstream object.
+        if (!ModelDiscoveryIdentity.IsSafeRepoFilePath(upstream.Path))
+            throw new InvalidDataException("The selected publisher file has no exact repository path; update status remains unverified.");
+        string source = ModelDiscoveryIdentity.PinnedUrl(_model.RepoId!, revision, upstream.Path);
         long? upstreamSize = ReconcilePublisherSize(upstream);
         string? upstreamDigest = ReconcileLfsSha256(upstream.Lfs);
         if (string.IsNullOrWhiteSpace(upstreamDigest))
@@ -141,7 +146,6 @@ public sealed class HuggingFaceManagedModelUpdateSource : IManagedAiUpdateSource
         string installed = !string.IsNullOrWhiteSpace(stored.RepoRevision)
             ? stored.RepoRevision!
             : "artifact:" + localSha[..12];
-        string source = BuildResolveUrl(_model.RepoId!, revision, upstream.Path);
         return new ManagedAiUpdateCheckResult(
             Asset,
             UpdateAvailable: true,

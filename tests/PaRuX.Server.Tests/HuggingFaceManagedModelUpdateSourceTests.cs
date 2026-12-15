@@ -114,6 +114,42 @@ public sealed class HuggingFaceManagedModelUpdateSourceTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData("reviewed/./model.gguf", false)]
+    [InlineData("reviewed//model.gguf", false)]
+    [InlineData("reviewed/../model.gguf", true)]
+    [InlineData("reviewed\\model.gguf", true)]
+    [InlineData("/reviewed/model.gguf", true)]
+    public async Task Noncanonical_publisher_paths_cannot_create_or_replace_a_verification_receipt(
+        string path, bool sameDigest)
+    {
+        byte[] bytes = Encoding.UTF8.GetBytes("installed");
+        ManagedModelInfo model = WriteModel("model.gguf", bytes);
+        string revisionPath = Path.Combine(_root, "revisions.json");
+        var revisions = new ManagedModelRevisionStore(revisionPath);
+        using var priorHttp = Client(Json(RevisionA, "reviewed/model.gguf", Sha(bytes), bytes.Length));
+        var prior = new HuggingFaceManagedModelUpdateSource(model, revisions, priorHttp, _internet);
+        Assert.False((await prior.CheckAsync(CancellationToken.None)).UpdateAvailable);
+        byte[] before = File.ReadAllBytes(revisionPath);
+
+        var remoteBytes = sameDigest ? bytes : Encoding.UTF8.GetBytes("publisher update");
+        string json = System.Text.Json.JsonSerializer.Serialize(new
+        {
+            sha = RevisionB,
+            siblings = new[]
+            {
+                new { rfilename = path, lfs = new { size = remoteBytes.Length, sha256 = Sha(remoteBytes) } }
+            }
+        });
+        using var http = Client(json);
+        var source = new HuggingFaceManagedModelUpdateSource(model, revisions, http, _internet);
+
+        var error = await Assert.ThrowsAsync<InvalidDataException>(() => source.CheckAsync(CancellationToken.None));
+        Assert.Contains("exact repository path", error.Message);
+        Assert.Equal(before, File.ReadAllBytes(revisionPath));
+        Assert.Equal(RevisionA, revisions.Find(model.FileName, model.RepoId!)!.RepoRevision);
+    }
+
     [Fact]
     public async Task Ambiguous_same_basename_never_guesses_an_update()
     {
