@@ -1,3 +1,8 @@
+## 2026-12-15 - Navigate exact C# finalizers and their direct local functions
+
+- This commit adds exact syntax-only owner-qualified finalizer and cleanup helper local declarations, preserving legacy rows. Ambiguous owners or nested and lambda declarations are not attached by guess. Only the C# projection epoch changes.
+- Linux: 11/11 linked Roslyn parser and exact SQLite reader cases, versus 8/11 on the prior code. Full service epoch, native LSP and WinUI remain NOT RUN.
+
 ## 2026-12-15 - Accept the standard empty Ollama format without changing JSON modes
 
 - This commit treats an explicitly empty Ollama format as unset in Chat and Generate. JSON and schema modes remain distinct; unsupported nonempty values and whitespace do not fall back.

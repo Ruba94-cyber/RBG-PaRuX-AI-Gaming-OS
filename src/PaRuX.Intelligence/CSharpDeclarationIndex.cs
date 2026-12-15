@@ -39,6 +39,7 @@ public static class CSharpDeclarationIndex
         List<MethodDeclarationSyntax>? localFunctionOwners = null;
         List<(MethodDeclarationSyntax Method, BlockSyntax Body, string Name, string Label)>? nestedLocalRoots = null;
         List<DestructorDeclarationSyntax>? finalizers = null;
+        bool finalizersOverflow = false;
         List<BaseNamespaceDeclarationSyntax>? namespaces = null;
         List<UsingDirectiveSyntax>? usingAliases = null;
         List<ExternAliasDirectiveSyntax>? externAliases = null;
@@ -94,6 +95,7 @@ public static class CSharpDeclarationIndex
             if (declaration is DestructorDeclarationSyntax finalizer)
             {
                 if ((finalizers?.Count ?? 0) < MaxDeclarations) (finalizers ??= new()).Add(finalizer);
+                else finalizersOverflow = true;
                 continue;
             }
 
@@ -612,8 +614,74 @@ public static class CSharpDeclarationIndex
             AddOperatorLocalLocations(uniqueOperatorBodies);
         if (result.Count < MaxDeclarations && !conversionsOverflow && conversions is not null)
             AddQualifiedConversions(conversions);
+        if (result.Count < MaxDeclarations && !finalizersOverflow && finalizers is not null)
+            AddQualifiedFinalizers(finalizers);
         cancellationToken.ThrowIfCancellationRequested();
         return result;
+
+        void AddQualifiedFinalizers(List<DestructorDeclarationSyntax> declarations)
+        {
+            const string prefix = "finalizer ";
+            const string localPrefix = "finalizer local ";
+            const int maximumNameLength = 256;
+            var locations = new List<(DestructorDeclarationSyntax Declaration, string Name, string Label)>();
+            var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            foreach (DestructorDeclarationSyntax declaration in declarations)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (declaration.Parent is not TypeDeclarationSyntax owner
+                    || (owner is not ClassDeclarationSyntax
+                        && (owner is not RecordDeclarationSyntax record || record.ClassOrStructKeyword.IsKind(SyntaxKind.StructKeyword)))
+                    || declaration.Identifier.IsMissing || declaration.TildeToken.IsMissing || owner.Identifier.IsMissing
+                    || declaration.Identifier.ValueText != owner.Identifier.ValueText
+                    || declaration.ParameterList.OpenParenToken.IsMissing || declaration.ParameterList.CloseParenToken.IsMissing
+                    || declaration.ParameterList.Parameters.Count != 0)
+                    continue;
+                if (!TryReadPrimaryOwner(owner, maximumNameLength - prefix.Length, out var type))
+                    return; // No uniqueness claim with an unrepresentable competing owner.
+                string name = prefix + type.Name;
+                counts[name] = counts.GetValueOrDefault(name) + 1;
+                locations.Add((declaration, name, prefix + type.Label));
+            }
+
+            foreach (var (declaration, name, label) in locations)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (result.Count == MaxDeclarations) return;
+                if (counts[name] != 1 || declaration.Body is null && declaration.ExpressionBody is null) continue;
+                Add(declaration.Identifier, label, name);
+            }
+
+            var locals = new List<(SyntaxToken Identifier, string Name, string Label)>();
+            var localCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            int candidates = 0;
+            foreach (var (declaration, name, label) in locations)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (counts[name] != 1 || declaration.Body is not { } body) continue;
+                string scope = localPrefix + name[prefix.Length..] + ".";
+                string displayScope = localPrefix + label[prefix.Length..] + ".";
+                foreach (SyntaxNode node in body.DescendantNodes(
+                    descendIntoChildren: child => child is not (AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax)))
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (node is not LocalFunctionStatementSyntax { Identifier.IsMissing: false } local) continue;
+                    if (++candidates > MaxDeclarations) return;
+                    string candidate = scope + local.Identifier.ValueText;
+                    if (candidate.Length > maximumNameLength) continue;
+                    localCounts[candidate] = localCounts.GetValueOrDefault(candidate) + 1;
+                    string display = displayScope + local.Identifier.Text;
+                    if (display.Length <= MaxSignatureCharacters) locals.Add((local.Identifier, candidate, display));
+                }
+            }
+
+            foreach (var (identifier, name, label) in locals)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (result.Count == MaxDeclarations) break;
+                if (localCounts[name] == 1) Add(identifier, label, name);
+            }
+        }
 
         void AddQualifiedConversions(List<ConversionOperatorDeclarationSyntax> declarations)
         {
