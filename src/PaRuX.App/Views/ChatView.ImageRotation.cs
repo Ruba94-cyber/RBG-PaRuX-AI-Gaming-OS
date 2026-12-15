@@ -58,20 +58,6 @@ public sealed partial class ChatView
             byte[] original = provider.DetachPixelData();
             if (original.Length != width * height * 4 || !StillAllowed()) return;
 
-            double scale = Math.Min(1, 310.0 / Math.Max(width, height));
-            int previewWidth = Math.Max(1, (int)Math.Round(width * scale));
-            int previewHeight = Math.Max(1, (int)Math.Round(height * scale));
-            byte[] thumbnail = new byte[previewWidth * previewHeight * 4];
-            for (int y = 0; y < previewHeight; y++)
-            {
-                ct.ThrowIfCancellationRequested();
-                for (int x = 0; x < previewWidth; x++)
-                {
-                    int from = ((y * height / previewHeight) * width + x * width / previewWidth) * 4;
-                    Buffer.BlockCopy(original, from, thumbnail, (y * previewWidth + x) * 4, 4);
-                }
-            }
-
             int turns = 0;
             var image = new Image { Stretch = Stretch.Uniform, MaxHeight = 310, MaxWidth = 440 };
             AutomationProperties.SetAutomationId(image, "Chat_ImageRotation_Preview");
@@ -256,9 +242,7 @@ public sealed partial class ChatView
                 }
                 var next = ReadChoice();
                 if (!next.IsValid) return;
-                var preview = next.IsIdentity
-                    ? (Pixels: thumbnail, Width: previewWidth, Height: previewHeight)
-                    : ChatImageQuarterTurn.CopyBgra(thumbnail, previewWidth, previewHeight, next, ct);
+                var preview = ChatImageQuarterTurn.PreviewBgra(original, width, height, next, ct);
                 var bitmap = new WriteableBitmap(preview.Width, preview.Height);
                 using (Stream pixels = bitmap.PixelBuffer.AsStream())
                     pixels.Write(preview.Pixels, 0, preview.Pixels.Length);

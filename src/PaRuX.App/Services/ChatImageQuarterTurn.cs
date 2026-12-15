@@ -78,8 +78,20 @@ internal static class ChatImageQuarterTurn
         byte[] source, int width, int height, int clockwiseTurns, CancellationToken ct = default,
         bool mirrorHorizontally = false, bool mirrorVertically = false, bool grayscale = false,
         int brightnessPercent = NeutralBrightness, int saturationPercent = NeutralSaturation, int contrastPercent = NeutralContrast,
-        int midtonesPercent = NeutralMidtones)
+        int midtonesPercent = NeutralMidtones) =>
+        CopyOutputSample(source, width, height, new(clockwiseTurns, mirrorHorizontally, mirrorVertically,
+            grayscale, brightnessPercent, saturationPercent, contrastPercent, midtonesPercent), null, ct);
+
+    // Sample the transformed output grid, not a pre-scaled source. Sampling and
+    // reflection do not commute, so scaling first can show the wrong edge pixels.
+    internal static (byte[] Pixels, int Width, int Height) PreviewBgra(byte[] source, int width, int height,
+        Choice choice, CancellationToken ct = default) => CopyOutputSample(source, width, height, choice, 310, ct);
+
+    private static (byte[] Pixels, int Width, int Height) CopyOutputSample(byte[] source, int width, int height,
+        Choice choice, int? previewEdge, CancellationToken ct)
     {
+        var (clockwiseTurns, mirrorHorizontally, mirrorVertically, grayscale,
+            brightnessPercent, saturationPercent, contrastPercent, midtonesPercent) = choice;
         ct.ThrowIfCancellationRequested();
         if (!ChatImageCropGeometry.IsSupportedSize(width, height)
             || source.Length != width * height * 4 || clockwiseTurns is < 0 or > 3
@@ -88,18 +100,23 @@ internal static class ChatImageQuarterTurn
             throw new ArgumentException("The image buffer or rotation is invalid.");
         int destinationWidth = (clockwiseTurns & 1) == 0 ? width : height;
         int destinationHeight = (clockwiseTurns & 1) == 0 ? height : width;
-        var rotated = new byte[source.Length];
+        double scale = previewEdge is { } edge ? Math.Min(1, (double)edge / Math.Max(destinationWidth, destinationHeight)) : 1;
+        int outputWidth = Math.Max(1, (int)Math.Round(destinationWidth * scale));
+        int outputHeight = Math.Max(1, (int)Math.Round(destinationHeight * scale));
+        var rotated = new byte[outputWidth * outputHeight * 4];
         ReadOnlySpan<uint> input = MemoryMarshal.Cast<byte, uint>(source.AsSpan());
         Span<uint> output = MemoryMarshal.Cast<byte, uint>(rotated.AsSpan());
-        for (int y = 0; y < destinationHeight; y++)
+        for (int y = 0; y < outputHeight; y++)
         {
             ct.ThrowIfCancellationRequested();
-            int offset = y * destinationWidth;
-            int rotatedY = mirrorVertically ? destinationHeight - 1 - y : y;
-            for (int x = 0; x < destinationWidth; x++)
+            int offset = y * outputWidth;
+            int fullY = outputHeight == destinationHeight ? y : y * destinationHeight / outputHeight;
+            int rotatedY = mirrorVertically ? destinationHeight - 1 - fullY : fullY;
+            for (int x = 0; x < outputWidth; x++)
             {
                 // Mirror in the displayed frame, after applying the selected rotation.
-                int rotatedX = mirrorHorizontally ? destinationWidth - 1 - x : x;
+                int fullX = outputWidth == destinationWidth ? x : x * destinationWidth / outputWidth;
+                int rotatedX = mirrorHorizontally ? destinationWidth - 1 - fullX : fullX;
                 int from = clockwiseTurns switch
                 {
                     1 => (height - 1 - rotatedX) * width + rotatedY,
@@ -116,7 +133,7 @@ internal static class ChatImageQuarterTurn
             // Operate on owned, premultiplied sRGB bytes. Clamp every adjusted
             // channel to the original alpha, including transparent pixels.
             byte[]? midtones = midtonesPercent == NeutralMidtones ? null : CreateMidtoneTable(midtonesPercent, ct);
-            int rowBytes = destinationWidth * 4;
+            int rowBytes = outputWidth * 4;
             for (int begin = 0; begin < rotated.Length; begin += rowBytes)
             {
                 ct.ThrowIfCancellationRequested();
@@ -153,7 +170,7 @@ internal static class ChatImageQuarterTurn
             }
         }
         ct.ThrowIfCancellationRequested();
-        return (rotated, destinationWidth, destinationHeight);
+        return (rotated, outputWidth, outputHeight);
     }
 
     /// <summary>Canonical straight-alpha representation for lossless PNG readback

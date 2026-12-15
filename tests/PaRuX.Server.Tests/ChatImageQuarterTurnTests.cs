@@ -6,6 +6,37 @@ namespace PaRuX.Server.Tests;
 public sealed class ChatImageQuarterTurnTests
 {
     [Theory]
+    [InlineData(0, true, false)]
+    [InlineData(0, false, true)]
+    [InlineData(1, false, false)]
+    [InlineData(2, false, false)]
+    [InlineData(3, true, true)]
+    [InlineData(1, false, true)]
+    public void Reduced_preview_samples_the_exact_full_transform_in_output_order(int turns, bool horizontal, bool vertical)
+    {
+        const int width = 313, height = 319;
+        byte[] source = new byte[width * height * 4];
+        for (int i = 0; i < source.Length; i += 4)
+        {
+            source[i] = (byte)(i / 4 % 211);
+            source[i + 1] = (byte)(i / 4 % 151);
+            source[i + 2] = (byte)(i / 4 % 199);
+            source[i + 3] = 211;
+        }
+        var choice = new ChatImageQuarterTurn.Choice(turns, horizontal, vertical, false, 110, 150, 90, 130);
+        var full = ChatImageQuarterTurn.CopyBgra(source, width, height, choice);
+        var preview = ChatImageQuarterTurn.PreviewBgra(source, width, height, choice);
+        Assert.Equal(310, Math.Max(preview.Width, preview.Height));
+        for (int y = 0; y < preview.Height; y++)
+            for (int x = 0; x < preview.Width; x++)
+            {
+                int first = ((y * full.Height / preview.Height) * full.Width + x * full.Width / preview.Width) * 4;
+                int next = (y * preview.Width + x) * 4;
+                Assert.True(full.Pixels.AsSpan(first, 4).SequenceEqual(preview.Pixels.AsSpan(next, 4)));
+            }
+    }
+
+    [Theory]
     [InlineData(50, 16, 16)]
     [InlineData(100, 64, 40)]
     [InlineData(200, 128, 63)]
