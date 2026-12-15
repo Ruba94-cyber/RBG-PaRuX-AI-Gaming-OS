@@ -12,6 +12,12 @@ internal static class ChatImageQuarterTurn
     internal const int NeutralSaturation = 100;
     internal const int MaximumSaturation = 200;
 
+    internal const int NeutralMidtones = 100;
+    internal const int MinimumMidtones = 50;
+    internal const int MaximumMidtones = 200;
+
+    internal static bool IsSupportedMidtones(int percent) => percent is >= MinimumMidtones and <= MaximumMidtones;
+
     internal const int NeutralContrast = 100;
     internal const int MinimumContrast = 50;
     internal const int MaximumContrast = 150;
@@ -28,12 +34,12 @@ internal static class ChatImageQuarterTurn
         || (clockwiseTurns == 2 && mirrorHorizontally && mirrorVertically);
 
     internal readonly record struct Choice(int Turns, bool Mirror, bool VerticalMirror, bool Grayscale, int Brightness,
-        int Saturation = NeutralSaturation, int Contrast = NeutralContrast)
+        int Saturation = NeutralSaturation, int Contrast = NeutralContrast, int Midtones = NeutralMidtones)
     {
         internal bool IsIdentity => HasIdenticalGeometry && !Grayscale
-            && Brightness == NeutralBrightness && Saturation == NeutralSaturation && Contrast == NeutralContrast;
+            && Brightness == NeutralBrightness && Saturation == NeutralSaturation && Contrast == NeutralContrast && Midtones == NeutralMidtones;
         internal bool HasIdenticalGeometry => ChatImageQuarterTurn.IsIdentity(Turns, Mirror, VerticalMirror);
-        internal bool IsValid => Turns is >= 0 and <= 3 && IsSupportedBrightness(Brightness) && IsSupportedSaturation(Saturation) && IsSupportedContrast(Contrast);
+        internal bool IsValid => Turns is >= 0 and <= 3 && IsSupportedBrightness(Brightness) && IsSupportedSaturation(Saturation) && IsSupportedContrast(Contrast) && IsSupportedMidtones(Midtones);
     }
 
     /// <summary>A save can use only the last rendered settings accepted by the user.</summary>
@@ -65,18 +71,19 @@ internal static class ChatImageQuarterTurn
 
     internal static (byte[] Pixels, int Width, int Height) CopyBgra(
         byte[] source, int width, int height, Choice choice, CancellationToken ct = default) =>
-        CopyBgra(source, width, height, choice.Turns, ct, choice.Mirror, choice.VerticalMirror, choice.Grayscale, choice.Brightness, choice.Saturation, choice.Contrast);
+        CopyBgra(source, width, height, choice.Turns, ct, choice.Mirror, choice.VerticalMirror, choice.Grayscale, choice.Brightness, choice.Saturation, choice.Contrast, choice.Midtones);
 
     internal static (byte[] Pixels, int Width, int Height) CopyBgra(
         byte[] source, int width, int height, int clockwiseTurns, CancellationToken ct = default,
         bool mirrorHorizontally = false, bool mirrorVertically = false, bool grayscale = false,
-        int brightnessPercent = NeutralBrightness, int saturationPercent = NeutralSaturation, int contrastPercent = NeutralContrast)
+        int brightnessPercent = NeutralBrightness, int saturationPercent = NeutralSaturation, int contrastPercent = NeutralContrast,
+        int midtonesPercent = NeutralMidtones)
     {
         ct.ThrowIfCancellationRequested();
         if (!ChatImageCropGeometry.IsSupportedSize(width, height)
             || source.Length != width * height * 4 || clockwiseTurns is < 0 or > 3
             || !IsSupportedBrightness(brightnessPercent) || !IsSupportedSaturation(saturationPercent)
-            || !IsSupportedContrast(contrastPercent))
+            || !IsSupportedContrast(contrastPercent) || !IsSupportedMidtones(midtonesPercent))
             throw new ArgumentException("The image buffer or rotation is invalid.");
         int destinationWidth = (clockwiseTurns & 1) == 0 ? width : height;
         int destinationHeight = (clockwiseTurns & 1) == 0 ? height : width;
@@ -103,10 +110,11 @@ internal static class ChatImageQuarterTurn
             }
         }
         if (grayscale || saturationPercent != NeutralSaturation || brightnessPercent != NeutralBrightness
-            || contrastPercent != NeutralContrast)
+            || contrastPercent != NeutralContrast || midtonesPercent != NeutralMidtones)
         {
             // Operate on owned, premultiplied sRGB bytes. Clamp every adjusted
             // channel to the original alpha, including transparent pixels.
+            byte[]? midtones = midtonesPercent == NeutralMidtones ? null : CreateMidtoneTable(midtonesPercent, ct);
             int rowBytes = destinationWidth * 4;
             for (int begin = 0; begin < rotated.Length; begin += rowBytes)
             {
@@ -129,6 +137,12 @@ internal static class ChatImageQuarterTurn
                             rotated[channel] = (byte)Math.Clamp(
                                 (100 * alpha + (2 * rotated[channel] - alpha) * contrastPercent + 100) / 200, 0, alpha);
                     }
+                    if (midtones is not null)
+                    {
+                        int row = alpha << 8;
+                        for (int channel = i; channel < i + 3; channel++)
+                            rotated[channel] = midtones[row + Math.Min(rotated[channel], alpha)];
+                    }
                     if (brightnessPercent != NeutralBrightness)
                     {
                         for (int channel = i; channel < i + 3; channel++)
@@ -139,5 +153,22 @@ internal static class ChatImageQuarterTurn
         }
         ct.ThrowIfCancellationRequested();
         return (rotated, destinationWidth, destinationHeight);
+    }
+
+    private static byte[] CreateMidtoneTable(int percent, CancellationToken ct)
+    {
+        // Correct straight sRGB values, then premultiply again. Use a bounded
+        // lookup table so image size does not determine the number of powers.
+        var table = new byte[256 * 256];
+        double exponent = 100d / percent;
+        for (int alpha = 1; alpha <= 255; alpha++)
+        {
+            ct.ThrowIfCancellationRequested();
+            int row = alpha << 8;
+            for (int value = 1; value < alpha; value++)
+                table[row + value] = (byte)Math.Round(alpha * Math.Pow((double)value / alpha, exponent));
+            table[row + alpha] = (byte)alpha;
+        }
+        return table;
     }
 }

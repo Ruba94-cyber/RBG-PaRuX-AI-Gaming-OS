@@ -114,6 +114,16 @@ public sealed partial class ChatView
             AutomationProperties.SetAutomationId(contrast, "Chat_ImageRotation_Contrast");
             AutomationProperties.SetHelpText(contrast, T("100% is unchanged. Lower contrast softens light and dark differences.",
                 "Il 100% lascia l’immagine invariata. Un contrasto più basso attenua le differenze tra chiari e scuri."));
+            var midtones = new Slider
+            {
+                Header = T("Midtones", "Mezzitoni"),
+                Minimum = ChatImageQuarterTurn.MinimumMidtones, Maximum = ChatImageQuarterTurn.MaximumMidtones,
+                Value = ChatImageQuarterTurn.NeutralMidtones, StepFrequency = 5, SmallChange = 5
+            };
+            AutomationProperties.SetAutomationId(midtones, "Chat_ImageRotation_Midtones");
+            AutomationProperties.SetHelpText(midtones,
+                T("Above 100% lightens midtones without changing pure black or white at this step.",
+                    "Oltre il 100% schiarisce i mezzitoni senza alterare il nero e il bianco puri in questo passaggio."));
             var reset = new Button { Content = T("Reset edits", "Azzera modifiche"), IsEnabled = false };
             AutomationProperties.SetAutomationId(reset, "Chat_ImageRotation_Reset");
             AutomationProperties.SetHelpText(reset, T("Restore the original preview without saving.",
@@ -128,6 +138,7 @@ public sealed partial class ChatView
             content.Children.Add(brightness);
             content.Children.Add(saturation);
             content.Children.Add(contrast);
+            content.Children.Add(midtones);
             content.Children.Add(reset);
             content.Children.Add(details);
             var dialog = new ContentDialog
@@ -143,7 +154,7 @@ public sealed partial class ChatView
             var review = new ChatImageQuarterTurn.Review();
             ChatImageQuarterTurn.Choice ReadChoice() => new(turns, mirror.IsChecked == true,
                 verticalMirror.IsChecked == true, grayscale.IsChecked == true, (int)Math.Round(brightness.Value),
-                (int)Math.Round(saturation.Value), (int)Math.Round(contrast.Value));
+                (int)Math.Round(saturation.Value), (int)Math.Round(contrast.Value), (int)Math.Round(midtones.Value));
             bool StillReviewed() => StillAllowed() && review.CanSave(ReadChoice());
             AutomationProperties.SetAutomationId(dialog, "Chat_ImageRotation_Dialog");
             left.Click += (_, _) => Step(3);
@@ -157,6 +168,7 @@ public sealed partial class ChatView
             brightness.ValueChanged += (_, _) => RefreshFromControl();
             saturation.ValueChanged += (_, _) => RefreshFromControl();
             contrast.ValueChanged += (_, _) => RefreshFromControl();
+            midtones.ValueChanged += (_, _) => RefreshFromControl();
             reset.Click += (_, _) => ResetPendingEdits();
             dialog.PrimaryButtonClick += (_, args) =>
             {
@@ -188,7 +200,7 @@ public sealed partial class ChatView
             if (!await session.SaveTransformedImageCopyAsync(owner, source, selectedPath, output.ToArray(),
                 result.Width, result.Height, geometryChanged && accepted.Turns != 0,
                 geometryChanged && (accepted.Mirror || accepted.VerticalMirror), accepted.Grayscale, accepted.Brightness,
-                accepted.Saturation, accepted.Contrast, ct) && StillReviewed())
+                accepted.Saturation, accepted.Contrast, accepted.Midtones, ct) && StillReviewed())
                 ShowTransientStatus(T("The image copy was not added to this chat.", "La copia dell’immagine non è stata aggiunta alla chat."));
 
             void Step(int delta)
@@ -216,6 +228,7 @@ public sealed partial class ChatView
                     brightness.Value = ChatImageQuarterTurn.NeutralBrightness;
                     saturation.Value = ChatImageQuarterTurn.NeutralSaturation;
                     contrast.Value = ChatImageQuarterTurn.NeutralContrast;
+                    midtones.Value = ChatImageQuarterTurn.NeutralMidtones;
                 }
                 finally { resetting = false; }
                 if (StillAllowed()) Refresh();
@@ -249,6 +262,8 @@ public sealed partial class ChatView
                     details.Text += T($" Saturation: {next.Saturation}%.", $" Saturazione: {next.Saturation}%.");
                 if (next.Contrast != ChatImageQuarterTurn.NeutralContrast)
                     details.Text += T($" Contrast: {next.Contrast}%.", $" Contrasto: {next.Contrast}%.");
+                if (next.Midtones != ChatImageQuarterTurn.NeutralMidtones)
+                    details.Text += T($" Midtones: {next.Midtones}%.", $" Mezzitoni: {next.Midtones}%.");
                 if (next.Brightness != ChatImageQuarterTurn.NeutralBrightness)
                     details.Text += T($" Brightness: {next.Brightness}%.", $" Luminosità: {next.Brightness}%.");
                 if (next.IsIdentity && next.Turns != 0)
@@ -260,7 +275,8 @@ public sealed partial class ChatView
                 reset.IsEnabled = next.Turns != 0 || next.Mirror || next.VerticalMirror || next.Grayscale
                     || next.Brightness != ChatImageQuarterTurn.NeutralBrightness
                     || next.Saturation != ChatImageQuarterTurn.NeutralSaturation
-                    || next.Contrast != ChatImageQuarterTurn.NeutralContrast;
+                    || next.Contrast != ChatImageQuarterTurn.NeutralContrast
+                    || next.Midtones != ChatImageQuarterTurn.NeutralMidtones;
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }

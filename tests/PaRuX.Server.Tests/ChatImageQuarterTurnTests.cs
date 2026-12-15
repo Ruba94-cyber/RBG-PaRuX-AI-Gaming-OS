@@ -6,6 +6,48 @@ namespace PaRuX.Server.Tests;
 public sealed class ChatImageQuarterTurnTests
 {
     [Theory]
+    [InlineData(50, 16, 16)]
+    [InlineData(100, 64, 40)]
+    [InlineData(200, 128, 63)]
+    public void Midtones_adjust_straight_color_without_changing_endpoints_or_alpha(
+        int setting, int opaque, int partial)
+    {
+        byte[] input = [64, 0, 255, 255, 40, 0, 100, 100, 0, 0, 0, 0];
+        byte[] original = (byte[])input.Clone();
+        var result = ChatImageQuarterTurn.CopyBgra(input, 3, 1, 0, midtonesPercent: setting);
+        Assert.Equal(new byte[] { (byte)opaque, 0, 255, 255, (byte)partial, 0, 100, 100, 0, 0, 0, 0 }, result.Pixels);
+        Assert.Equal(original, input);
+    }
+
+    [Theory]
+    [InlineData(49)]
+    [InlineData(201)]
+    public void Midtones_reject_values_outside_the_local_preview_range(int setting)
+    {
+        var choice = new ChatImageQuarterTurn.Choice(0, false, false, false, 100, Midtones: setting);
+        Assert.False(choice.IsValid);
+        Assert.Throws<ArgumentException>(() => ChatImageQuarterTurn.CopyBgra([0, 0, 0, 0], 1, 1, choice));
+    }
+
+    [Fact]
+    public void Saving_requires_the_exact_rendered_midtone_setting()
+    {
+        var pending = new ChatImageQuarterTurn.Choice(0, false, false, false, 100, Midtones: 120);
+        var changed = pending with { Midtones = 125 };
+        var neutral = pending with { Midtones = 100 };
+        var review = new ChatImageQuarterTurn.Review();
+        Assert.True(neutral.IsIdentity);
+        Assert.False(pending.IsIdentity);
+        Assert.True(review.BeginPreview());
+        review.MarkRendered(pending);
+        Assert.False(review.TryConfirm(changed));
+        Assert.True(review.TryConfirm(pending));
+        Assert.True(review.CanSave(pending));
+        Assert.False(review.CanSave(changed));
+        Assert.False(review.CanSave(neutral));
+    }
+
+    [Theory]
     [InlineData(0, 3, 2, "123456")]
     [InlineData(1, 2, 3, "415263")]
     [InlineData(2, 3, 2, "654321")]

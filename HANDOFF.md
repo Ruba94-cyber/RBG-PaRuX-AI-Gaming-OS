@@ -1,3 +1,8 @@
+## 2026-12-15 - Adjust midtones in the reviewed Chat image copy
+
+- This commit adds bounded local midtone correction in the existing contextual image editor. It preserves black, white and alpha, and uses the existing exact preview, reset and separate-copy review. It never edits the original.
+- Linux: 53/53 direct compiled synthetic pixel and source checks versus 46/46 original parent regressions. WinUI, WIC and actual saved copy remain NOT RUN.
+
 ## 2026-12-15 - Show verified Saved Symbols positions in source order before limiting
 
 - This commit orders the read-only exact-file outline by verified saved lines before limiting to 25 rows. Unknown locations are ordered separately at the end. Exact-file scope and typed filtering/relevance elsewhere remain unchanged; no source file is opened or modified.

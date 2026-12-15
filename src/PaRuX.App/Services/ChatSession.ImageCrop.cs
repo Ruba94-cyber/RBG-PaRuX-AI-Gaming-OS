@@ -62,15 +62,17 @@ public sealed partial class ChatSession
 
     internal Task<bool> SaveTransformedImageCopyAsync(Conversation owner, ChatAttachment source, string selectedPath,
         byte[] png, int width, int height, bool rotated, bool mirrored, bool grayscale, int brightnessPercent,
-        int saturationPercent, int contrastPercent, CancellationToken ct)
+        int saturationPercent, int contrastPercent, int midtonesPercent, CancellationToken ct)
     {
         bool adjustedBrightness = brightnessPercent != ChatImageQuarterTurn.NeutralBrightness;
         bool adjustedSaturation = !grayscale && saturationPercent != ChatImageQuarterTurn.NeutralSaturation;
         bool adjustedContrast = contrastPercent != ChatImageQuarterTurn.NeutralContrast;
+        bool adjustedMidtones = midtonesPercent != ChatImageQuarterTurn.NeutralMidtones;
         if (!ChatImageQuarterTurn.IsSupportedBrightness(brightnessPercent)
             || !ChatImageQuarterTurn.IsSupportedSaturation(saturationPercent)
             || !ChatImageQuarterTurn.IsSupportedContrast(contrastPercent)
-            || (!rotated && !mirrored && !grayscale && !adjustedBrightness && !adjustedSaturation && !adjustedContrast)) return Task.FromResult(false);
+            || !ChatImageQuarterTurn.IsSupportedMidtones(midtonesPercent)
+            || (!rotated && !mirrored && !grayscale && !adjustedBrightness && !adjustedSaturation && !adjustedContrast && !adjustedMidtones)) return Task.FromResult(false);
         string kind = (rotated, mirrored) switch
         {
             (true, true) => T("Rotated and mirrored copy", "Copia ruotata e specchiata"),
@@ -83,7 +85,8 @@ public sealed partial class ChatSession
         if (adjustedBrightness) kind += T($" with brightness at {brightnessPercent}%", $" con luminosità al {brightnessPercent}%");
         if (adjustedSaturation) kind += T($" with saturation at {saturationPercent}%", $" con saturazione al {saturationPercent}%");
         if (adjustedContrast) kind += T($" with contrast at {contrastPercent}%", $" con contrasto al {contrastPercent}%");
-        string prefix = adjustedContrast ? "contrast-" : adjustedSaturation ? "saturation-" : adjustedBrightness ? "brightness-" :
+        if (adjustedMidtones) kind += T($" with midtones at {midtonesPercent}%", $" con mezzitoni al {midtonesPercent}%");
+        string prefix = adjustedMidtones ? "midtones-" : adjustedContrast ? "contrast-" : adjustedSaturation ? "saturation-" : adjustedBrightness ? "brightness-" :
             grayscale ? "grayscale-" : mirrored ? "mirror-" : "rotate-";
         return SaveChatImageCopyAsync(owner, source, selectedPath, png, prefix,
             T($"{kind}: {width} × {height} px. The original is unchanged.",
