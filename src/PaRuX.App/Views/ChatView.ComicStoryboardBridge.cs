@@ -172,14 +172,34 @@ public sealed partial class ChatView
         }
     }
 
-    private async Task ShowComicStoryboardBatchAppendAsync(ChatSession.ComicStoryboardSelection selection,
+    private Task ShowComicStoryboardBatchAppendAsync(ChatSession.ComicStoryboardSelection selection,
         ComicStoryboardBridge.PanelRange range, string composerText)
     {
+        if (!range.Fits(selection.Draft, selection.Board)) return Task.CompletedTask;
         var session = ChatSession.Current;
-        var owner = selection.Owner;
+        return ShowComicStoryboardBatchReviewAsync<ComicStoryboardBridge.BatchAppendReview>(selection.Owner, range, composerText,
+            number => selection.Draft.Panels[number - 1].ImagePrompt,
+            inputs => ComicStoryboardBridge.SelectBatchAppend(selection.Draft, selection.Board, range, inputs),
+            (confirmed, OwnsReview) => session.SaveComicStoryboardBatchAppend(selection, confirmed, OwnsReview),
+            textOnly: false);
+    }
+
+    private Task ShowTextComicStoryboardBatchAppendAsync(ChatSession.TextComicBatchContext context, string composerText) =>
+        ShowComicStoryboardBatchReviewAsync<TextComicBatchSelection>(context.Owner, context.Range, composerText,
+            number => context.Panels[number - context.Range.First].ImagePrompt,
+            context.Review,
+            (confirmed, ownsReview) => ChatSession.Current.SaveTextComicStoryboardBatchAppend(context, confirmed, ownsReview),
+            textOnly: true);
+
+    private async Task ShowComicStoryboardBatchReviewAsync<TReview>(Conversation owner,
+        ComicStoryboardBridge.PanelRange range, string composerText, Func<int, string> imageDescription,
+        Func<(string Title, string Motion)[], TReview?> prepare, Func<TReview, Func<bool>, bool> save, bool textOnly)
+        where TReview : class
+    {
+        var session = ChatSession.Current;
         var visit = _boundAttachmentVisit;
         var gaming = GamingManager.Current;
-        if (XamlRoot is not { } root || !range.Fits(selection.Draft, selection.Board)) return;
+        if (XamlRoot is not { } root) return;
         var fields = new StackPanel { Spacing = 8 };
         fields.Children.Add(new TextBlock
         {
@@ -194,14 +214,16 @@ public sealed partial class ChatView
             var motion = new TextBox { Header = T($"Motion for panel {number}", $"Movimento per la vignetta {number}"),
                 MaxLength = 1000, TextWrapping = TextWrapping.Wrap };
             fields.Children.Add(title);
-            fields.Children.Add(new TextBlock { Text = selection.Draft.Panels[number - 1].ImagePrompt ?? string.Empty,
+            fields.Children.Add(new TextBlock { Text = imageDescription(number),
                 TextWrapping = TextWrapping.Wrap });
             fields.Children.Add(motion);
             return (Title: title, Motion: motion);
         }).ToArray();
         var dialog = new ContentDialog
         {
-            XamlRoot = root, Title = T("Review new storyboard scenes", "Rivedi le nuove scene dello storyboard"),
+            XamlRoot = root, Title = textOnly
+                ? T("Review new text-only storyboard scenes", "Rivedi le nuove scene dello storyboard testuale")
+                : T("Review new storyboard scenes", "Rivedi le nuove scene dello storyboard"),
             PrimaryButtonText = T("Add all selected scenes", "Aggiungi tutte le scene selezionate"),
             CloseButtonText = T("Cancel", "Annulla"), DefaultButton = ContentDialogButton.Close,
             IsPrimaryButtonEnabled = false, Content = new ScrollViewer { MaxHeight = 460, Content = fields }
@@ -223,11 +245,10 @@ public sealed partial class ChatView
         void RetireOnUnload(object sender, RoutedEventArgs args) => Retire();
         void RetireOnGaming(object? sender, EventArgs args) { if (gaming.IsActive) Retire(); }
 
-        ComicStoryboardBridge.BatchAppendReview? shown = null, confirmed = null;
+        TReview? shown = null, confirmed = null;
         void Refresh()
         {
-            shown = OwnsReview() ? ComicStoryboardBridge.SelectBatchAppend(selection.Draft, selection.Board, range,
-                inputs.Select(pair => (pair.Title.Text, pair.Motion.Text)).ToArray()) : null;
+            shown = OwnsReview() ? prepare(inputs.Select(pair => (pair.Title.Text, pair.Motion.Text)).ToArray()) : null;
             dialog.IsPrimaryButtonEnabled = shown is not null;
         }
         foreach (var pair in inputs)
@@ -249,7 +270,7 @@ public sealed partial class ChatView
         {
             if (!OwnsReview() || await dialog.ShowAsync() != ContentDialogResult.Primary || !OwnsReview()
                 || confirmed is null || !ReferenceEquals(confirmed, shown)) return;
-            if (session.SaveComicStoryboardBatchAppend(selection, confirmed, OwnsReview) && OwnsReview())
+            if (save(confirmed, OwnsReview) && OwnsReview())
             {
                 ChatDraftCoordinator.Current.ClearDraft(owner.Id);
                 InputBox.Text = string.Empty;

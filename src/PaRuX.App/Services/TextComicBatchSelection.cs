@@ -33,6 +33,16 @@ internal sealed class TextComicBatchSelection
     internal string ComicRevisionId => _lineage[0].Id;
     internal ComicStoryboardBridge.BatchAppendReview Review { get; }
 
+    internal static IReadOnlyList<ComicStoryPanel>? PreviewPanels(Conversation owner, ComicStoryboardBridge.PanelRange range)
+    {
+        if (!TryObserve(owner, out var board, out var lineage) || !range.Fits(lineage[0].Draft, board))
+            return null;
+        ComicStoryPanel[] selections = lineage[0].Draft.Panels[(range.First - 1)..range.Last];
+        // Check that the existing image text can be represented verbatim before offering review.
+        return selections.All(panel => ExactStoryboardSceneFields("pending", "Title", panel.ImagePrompt, "Motion") is not null)
+            ? Array.AsReadOnly(selections) : null;
+    }
+
     internal static TextComicBatchSelection? Prepare(Conversation owner, ComicStoryboardBridge.PanelRange range,
         IReadOnlyList<(string Title, string Motion)> inputs)
     {
