@@ -95,6 +95,13 @@ internal sealed class WorkflowQueueSession(
         }
     }
 
+    // A prior confirmed receipt is historical. Subsequent status reads still
+    // require the exact original Core and attempt.
+    internal bool HasConfirmedReceipt(WorkflowQueueAttempt attempt)
+    {
+        lock (_gate) return ReferenceEquals(attempt, _submitted) && _confirmedTaskIds is not null;
+    }
+
     internal async Task<string?> CheckStepAsync(WorkflowQueueAttempt attempt, int index, CancellationToken ct)
     {
         string taskId;

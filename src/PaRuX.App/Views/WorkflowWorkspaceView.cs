@@ -37,6 +37,13 @@ namespace PaRuX.Views
         private Action? _retireDraftRevision;
         private Action? _retireVersionComparison;
         private Action? _retireVersionInspection;
+        // The exact receipt request can contain workflow input. Keep only the most
+        // recent ticket in this visible workspace; never persist or display its input.
+        private sealed record RetainedRunReview(WorkflowDto Workflow, XamlRoot Root,
+            WorkflowQueueSession Session, WorkflowQueueAttempt Attempt);
+        private RetainedRunReview? _retainedRunReview;
+        private readonly Button _reviewLastRun = new() { Visibility = Visibility.Collapsed };
+
 
         public WorkflowWorkspaceView()
         {
@@ -47,6 +54,11 @@ namespace PaRuX.Views
             AutomationProperties.SetAutomationId(_families, "Workflows_Families_List");
             Content = BuildUi();
             Loaded += async (_, _) => { if (Visibility == Visibility.Visible) await RefreshAsync(); };
+            Unloaded += (_, _) => ClearRetainedRunReview();
+            RegisterPropertyChangedCallback(VisibilityProperty, (_, _) =>
+            {
+                if (Visibility != Visibility.Visible) ClearRetainedRunReview();
+            });
         }
 
         public async void OnShown() => await RefreshAsync();
@@ -78,6 +90,18 @@ namespace PaRuX.Views
             refresh.Click += async (_, _) => await RefreshAsync();
             Grid.SetColumn(refresh, 1); header.Children.Add(refresh);
             body.Children.Add(header);
+            _reviewLastRun.Content = T("Review last run receipt…", "Rivedi l’ultima ricevuta di esecuzione…");
+            AutomationProperties.SetAutomationId(_reviewLastRun, "Workflows_ReviewLastRunReceipt_Button");
+            _reviewLastRun.Click += async (_, _) =>
+            {
+                if (!_reviewLastRun.IsEnabled || _retainedRunReview is not { } retained
+                    || !IsLoaded || Visibility != Visibility.Visible || !ReferenceEquals(XamlRoot, retained.Root))
+                    return;
+                _reviewLastRun.IsEnabled = false;
+                try { await RunAsync(retained.Workflow, retained); }
+                finally { _reviewLastRun.IsEnabled = true; }
+            };
+            body.Children.Add(_reviewLastRun);
             body.Children.Add(new TextBlock
             {
                 Text = T("Reusable AgentTask graphs with immutable version history. Revising never overwrites a version; every saved change becomes the next version in the same lineage.", "Grafi AgentTask riutilizzabili con cronologia di versioni immutabili. Rivedere non sovrascrive mai una versione; ogni modifica salvata diventa la versione successiva nella stessa linea."),
@@ -2869,13 +2893,26 @@ namespace PaRuX.Views
             await RefreshAsync();
         }
 
-        private async Task RunAsync(WorkflowDto workflow)
+        private void ClearRetainedRunReview()
+        {
+            _retainedRunReview = null;
+            _reviewLastRun.Visibility = Visibility.Collapsed;
+        }
+
+        private async Task RunAsync(WorkflowDto workflow) => await RunAsync(workflow, reopened: null);
+
+        private async Task RunAsync(WorkflowDto workflow, RetainedRunReview? reopened)
         {
             if (!IsLoaded || Visibility != Visibility.Visible || XamlRoot is not { } reviewRoot
                 || workflow.Steps is not { Count: > 0 and <= WorkflowStepEditor.MaximumSteps } runSteps)
                 return;
             string workflowId = workflow.Id;
             int stepCount = runSteps.Count;
+            if (reopened is not null && (!ReferenceEquals(_retainedRunReview, reopened)
+                || !ReferenceEquals(reviewRoot, reopened.Root) || !ReferenceEquals(workflow, reopened.Workflow)
+                || !string.Equals(workflowId, reopened.Attempt.WorkflowId, StringComparison.Ordinal)
+                || stepCount != reopened.Attempt.StepCount))
+                return;
             var input = new TextBox { PlaceholderText = T("Optional {{input}} value", "Valore {{input}} facoltativo"), AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 90 };
             AutomationProperties.SetAutomationId(input, "Workflows_RunInput_TextBox");
             var message = new TextBlock { TextWrapping = TextWrapping.Wrap };
@@ -3001,13 +3038,15 @@ namespace PaRuX.Views
             };
             var dialog = new ContentDialog
             {
-                Title = T("Run ", "Esegui ") + workflow.Name + " · v" + workflow.VersionNumber,
+                Title = (reopened is null ? T("Run ", "Esegui ") : T("Run receipt: ", "Ricevuta di esecuzione: "))
+                    + workflow.Name + " · v" + workflow.VersionNumber,
                 Content = scroll,
-                PrimaryButtonText = T("Create tasks", "Crea le attività"),
+                PrimaryButtonText = reopened is null ? T("Create tasks", "Crea le attività") : string.Empty,
+                IsPrimaryButtonEnabled = reopened is null,
                 SecondaryButtonText = T("Check receipt", "Verifica la ricevuta"),
                 IsSecondaryButtonEnabled = false,
                 CloseButtonText = T("Close", "Chiudi"),
-                DefaultButton = ContentDialogButton.Primary,
+                DefaultButton = reopened is null ? ContentDialogButton.Primary : ContentDialogButton.Close,
                 XamlRoot = reviewRoot
             };
             recoverable.Checked += (_, _) => dialog.DefaultButton = ContentDialogButton.Close;
@@ -3015,10 +3054,21 @@ namespace PaRuX.Views
             using var lifetime = new CancellationTokenSource();
             CancellationToken reviewToken = lifetime.Token;
             bool closed = false;
-            WorkflowQueueSession? session = null;
-            WorkflowQueueAttempt? submitted = null;
+            WorkflowQueueSession? session = reopened?.Session;
+            WorkflowQueueAttempt? submitted = reopened?.Attempt;
             bool busy = false;
-            bool confirmed = false;
+            bool confirmed = reopened is not null && reopened.Session.HasConfirmedReceipt(reopened.Attempt);
+            if (reopened is not null)
+            {
+                input.Visibility = recoverable.Visibility = previewControls.Visibility = Visibility.Collapsed;
+                stepCheckPanel.Visibility = confirmed ? Visibility.Visible : Visibility.Collapsed;
+                dialog.IsSecondaryButtonEnabled = !confirmed;
+                message.Text = confirmed
+                    ? T("Core previously confirmed that this run was queued. Use the checks below to see recorded step statuses; this view does not run anything.",
+                        "Core ha già confermato l’accodamento. Controlla sotto gli stati registrati; questa schermata non esegue nulla.")
+                    : T("Queueing has not been confirmed. Check this exact receipt on the original Core; this view will not submit again.",
+                        "Accodamento non confermato. Verifica questa ricevuta esatta sul Core originale; questa schermata non invierà di nuovo l’esecuzione.");
+            }
             string? legacyInput = null;
             bool checkingStep = false;
             bool reviewHidden = false;
@@ -3148,7 +3198,7 @@ namespace PaRuX.Views
             dialog.PrimaryButtonClick += async (_, args) =>
             {
                 args.Cancel = true;
-                if (busy || submitted is not null || !OwnsReview()) return;
+                if (reopened is not null || busy || submitted is not null || !OwnsReview()) return;
                 string reviewedInput = input.Text;
                 if (WorkflowStepEditor.ReviewRunInputIssue(workflow, reviewedInput, UiText.IsItalian) is { } issue)
                 {
@@ -3170,6 +3220,8 @@ namespace PaRuX.Views
                 }
                 recoverable.IsEnabled = false;
                 submitted = new WorkflowQueueAttempt(workflowId, reviewedInput, stepCount);
+                _retainedRunReview = new RetainedRunReview(workflow, reviewRoot, session, submitted);
+                _reviewLastRun.Visibility = Visibility.Visible;
                 // Cancel the automatic Primary close synchronously. Do not hold a
                 // dialog deferral while awaiting Core: Close remains available.
                 await SendAsync(check: false);
@@ -3207,7 +3259,7 @@ namespace PaRuX.Views
                 Unloaded -= onUnloaded;
                 UnregisterPropertyChangedCallback(VisibilityProperty, previewVisibilityChanged);
             }
-            if (resultOfDialog != ContentDialogResult.Primary || legacyInput is null || reviewHidden) return;
+            if (reopened is not null || resultOfDialog != ContentDialogResult.Primary || legacyInput is null || reviewHidden) return;
             bool OwnsLegacyStatus() => IsLoaded && Visibility == Visibility.Visible && ReferenceEquals(XamlRoot, reviewRoot);
             string unconfirmed = T("Queueing not confirmed. Check Core before starting another run to avoid duplicates.",
                 "Accodamento non confermato. Controlla Core prima di avviare un’altra esecuzione per evitare duplicati.");

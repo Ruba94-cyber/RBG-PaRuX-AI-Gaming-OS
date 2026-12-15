@@ -1,3 +1,8 @@
+## 2026-12-15 - Reopen the exact workflow run receipt without submitting again
+
+- This commit keeps one recoverable receipt for the visible workflow workspace and reopens it without submission controls. Confirmation is historical; a live receipt/status check is bound to the exact original Core and attempt. Nothing is persisted, and hide/unload retires the local review ticket.
+- Linux: 23/23 exact direct receipt xUnit cases versus 20/23 on the parent, and 69/69 separate input, draft preview and graph regressions. Native WinUI, active Core, and live transport remain NOT RUN.
+
 ## 2026-12-15 - Reject contradictory indexed revision fragments before diffing
 
 - This commit verifies offsets, complete overlaps and body ordinals for both selected revisions before reconstructing their text. A contradiction produces no excerpts or citations and asks for a rescan. Unrelated ordinary search and pin behavior stay unchanged.

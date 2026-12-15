@@ -63,6 +63,57 @@ public sealed class WorkflowQueueSessionTests
         Assert.Equal(checking ? 3 : 2, calls);
     }
 
+    private static bool ConfirmedReceipt(WorkflowQueueSession session, WorkflowQueueAttempt attempt)
+    {
+        var inspect = typeof(WorkflowQueueSession).GetMethod("HasConfirmedReceipt",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+        Assert.NotNull(inspect);
+        return (bool)inspect.Invoke(session, [attempt])!;
+    }
+
+    [Fact]
+    public async Task Reopened_review_recovers_the_same_nonce_without_a_second_submission()
+    {
+        var original = Identity();
+        var attempt = Attempt();
+        var exact = Receipt(attempt);
+        var actions = new List<bool>();
+        using var closedReview = new CancellationTokenSource();
+        var session = new WorkflowQueueSession(original, () => original, (_, submitted, check, _) =>
+        {
+            Assert.Same(attempt, submitted);
+            Assert.Equal(attempt.Nonce, submitted.Nonce);
+            actions.Add(check);
+            if (!check) closedReview.Cancel(); // Core accepted while the first view closed.
+            return Task.FromResult<WorkflowQueueSession.Receipt?>(exact);
+        });
+        Assert.False(await session.SendAsync(attempt, false, closedReview.Token));
+        Assert.False(ConfirmedReceipt(session, attempt));
+        Assert.True(await session.SendAsync(attempt, true, default));
+        Assert.True(ConfirmedReceipt(session, attempt));
+        Assert.False(ConfirmedReceipt(session, Attempt()));
+        Assert.False(await session.SendAsync(attempt, false, default));
+        Assert.Equal(new[] { false, true }, actions);
+    }
+
+    [Fact]
+    public async Task Reopened_confirmation_is_historical_and_never_grants_reads_from_a_replacement_core()
+    {
+        var original = Identity();
+        var current = original;
+        var attempt = Attempt();
+        int reads = 0;
+        var session = new WorkflowQueueSession(original, () => current,
+            (_, submitted, _, _) => Task.FromResult<WorkflowQueueSession.Receipt?>(Receipt(submitted)),
+            (_, _, _) => { reads++; return Task.FromResult<WorkflowQueueSession.StepStatus?>(null); });
+        Assert.True(await session.SendAsync(attempt, false, default));
+        current = original with { ProcessStartUtcTicks = original.ProcessStartUtcTicks + 1 };
+        Assert.True(ConfirmedReceipt(session, attempt));
+        Assert.Null(await session.CheckRunAsync(attempt, default));
+        Assert.Null(await session.CheckStepAsync(attempt, 0, default));
+        Assert.Equal(0, reads);
+    }
+
     [Fact]
     public async Task Passive_check_refuses_replacement_identity_without_dispatch()
     {
