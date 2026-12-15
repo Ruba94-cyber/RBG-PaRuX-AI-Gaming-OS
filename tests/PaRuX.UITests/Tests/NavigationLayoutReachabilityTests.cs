@@ -48,6 +48,27 @@ public sealed class NavigationLayoutReachabilityTests
     };
 
     private const string ChatWorkspace = "Navigation_Chat_Item";
+    private const string HelpItem = "Navigation_Help_Item";
+    private const string HelpDialog = "MainWindow_InAppHelp_Dialog";
+
+    private static string LandmarkForWorkspace(string navigationId) => navigationId switch
+    {
+        ChatWorkspace => "Chat_Prompt_TextBox",
+        "Navigation_Create_Item" => "Workspace_Create_Page",
+        "Navigation_Projects_Item" => "Workspace_Projects_Page",
+        "Navigation_GameLibrary_Item" => "Workspace_GamesTools_Page",
+        "Navigation_ModelHub_Item" => "ModelHub_Tabs",
+        "Navigation_ModelRouting_Item" => "Workspace_ModelRouting_Page",
+        "Navigation_Lifecycle_Item" => "Workspace_Lifecycle_Page",
+        "Navigation_Workflows_Item" => "Workspace_Workflows_Page",
+        "Navigation_Tools_Item" => "Workspace_Tools_Page",
+        "Navigation_Observability_Item" => "Workspace_Observability_Page",
+        "Navigation_Updates_Item" => "Workspace_Updates_Page",
+        "Navigation_Runtime_Item" => "Workspace_Runtime_Page",
+        "Navigation_Settings_Item" => "Settings_Search_Box",
+        "Navigation_DocumentSearch_Item" => "Workspace_DocumentSearch_Page",
+        _ => throw new ArgumentOutOfRangeException(nameof(navigationId), "No workspace landmark was declared.")
+    };
 
     public static IEnumerable<object[]> Sizes() => new[]
     {
@@ -158,8 +179,30 @@ public sealed class NavigationLayoutReachabilityTests
         SetNavigationPane(app, startedOpen);
     }
 
+    private static void AssertWorkspaceLanding(UiTestApplication app, string id, string context)
+    {
+        string landmark = LandmarkForWorkspace(id);
+        UiWait.For(() => IsVisible(app, landmark) && !IsVisible(app, "Workspace_LoadError_Text"),
+            id + " opened exact workspace landmark " + landmark + " (" + context + ")");
+    }
+
+    private static void AssertHelpDismissed(UiTestApplication app, string precedingWorkspace,
+        string context, bool requireNativeInput, bool verifyInvokerFocus)
+    {
+        var page = new KeyboardTraversalPage(app.MainWindow, app);
+        UiWait.For(() => page.FindDialog(HelpDialog) is { } help && !help.Properties.IsOffscreen.ValueOrDefault,
+            "exact Help dialog displayed (" + context + ")");
+        Tap(VirtualKeyShort.ESCAPE, requireNativeInput);
+        UiWait.For(() => page.FindDialog(HelpDialog) is null, "Help dialog dismissed by Escape (" + context + ")");
+        AssertWorkspaceLanding(app, precedingWorkspace, context + "/after Help");
+        if (verifyInvokerFocus)
+            UiWait.For(() => app.MainWindow.FindFirstDescendant(cf => cf.ByAutomationId(HelpItem))
+                ?.Properties.HasKeyboardFocus.ValueOrDefault == true, "keyboard focus restored to Help (" + context + ")");
+    }
+
     private static void AssertAllReachable(UiTestApplication app, string[] ids, string context, bool requireNativeInput)
     {
+        string precedingWorkspace = ChatWorkspace;
         foreach (string id in ids)
         {
             AutomationElement item = UiWait.ById(app.MainWindow, id, ControlType.ListItem);
@@ -175,14 +218,18 @@ public sealed class NavigationLayoutReachabilityTests
             WaitUntilLayoutIsStable(item, id + " layout settled (" + context + ")");
             // Real mouse activation at the element's clickable point.
             app.MainWindow.SetForeground();
+            if (id == HelpItem)
+            {
+                ClickWorkspace(item, requireNativeInput);
+                AssertHelpDismissed(app, precedingWorkspace, context, requireNativeInput, verifyInvokerFocus: false);
+                continue;
+            }
+
             UiWait.InputUntil(() => ClickWorkspace(item, requireNativeInput),
                 () => item.Patterns.SelectionItem.PatternOrDefault?.IsSelected == true,
                 id + " selected by mouse click (" + context + ")");
-            UiWait.For(() =>
-            {
-                var prompt = app.MainWindow.FindFirstDescendant(cf => cf.ByAutomationId("Chat_Prompt_TextBox"));
-                return prompt == null || prompt.Properties.IsOffscreen.ValueOrDefault;
-            }, "workspace content replaced Chat after clicking " + id + " (" + context + ")");
+            AssertWorkspaceLanding(app, id, context);
+            precedingWorkspace = id;
         }
 
         AutomationElement home = UiWait.ById(app.MainWindow, ChatWorkspace, ControlType.ListItem);
@@ -248,6 +295,8 @@ public sealed class NavigationLayoutReachabilityTests
         app.MainWindow.SetForeground();
         first.Focus();
         UiWait.For(() => first.Properties.HasKeyboardFocus.ValueOrDefault, ids[0] + " focused (" + context + ")");
+        string precedingWorkspace = ids[0];
+        AssertWorkspaceLanding(app, precedingWorkspace, context);
         for (int index = 1; index < ids.Length; index++)
         {
             string id = ids[index];
@@ -259,8 +308,15 @@ public sealed class NavigationLayoutReachabilityTests
                     cf.ByAutomationId(id).And(cf.ByControlType(ControlType.ListItem)))
                 ?.Properties.HasKeyboardFocus.ValueOrDefault == true, id + " focused by Down (" + context + ")");
             Tap(VirtualKeyShort.SPACE, requireNativeInput, current, () => current.Patterns.SelectionItem.PatternOrDefault?.Select());
+            if (id == HelpItem)
+            {
+                AssertHelpDismissed(app, precedingWorkspace, context, requireNativeInput, verifyInvokerFocus: true);
+                continue;
+            }
             UiWait.For(() => current.Patterns.SelectionItem.PatternOrDefault?.IsSelected == true,
                 id + " activated by Space (" + context + ")");
+            AssertWorkspaceLanding(app, id, context);
+            precedingWorkspace = id;
             current.Patterns.ScrollItem.PatternOrDefault?.ScrollIntoView();
             UiWait.For(() => !current.Properties.IsOffscreen.ValueOrDefault,
                 id + " visible after keyboard activation (" + context + ")", TimeSpan.FromSeconds(5));

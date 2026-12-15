@@ -1,3 +1,8 @@
+## 2026-12-15 - Verify exact workspace landmarks and Help dismissal in the DPI matrix
+
+- This commit requires the intended workspace landmark at each navigation step. It independently checks Help opens as a modal and Escape closes it, restoring the preceding page and the keyboard invoker where applicable. Existing DPI bounds and matrix stay unchanged.
+- Linux: 9/9 exact extracted navigation flows with inert UI fixtures, versus 1/9 on the prior code. Real FlaUI, WinUI and Windows DPI acceptance remain NOT RUN; older TRX does not attest these cues.
+
 ## 2026-12-15 - Keep manually reviewed rollback bound to the exact Core peer
 
 - This commit binds the owner-reviewed rollback to the same attested Core process before and after consent. It allows one request using the existing reviewed transport, with no fallback start, reconnect or replay. AUTO and action scope are unchanged.
