@@ -341,7 +341,41 @@ internal static class WorkflowStepEditor
     internal static string? ReviewRunInputIssue(WorkflowDto workflow, string? runInput, bool italian) =>
         ReviewRunInputIssue(workflow, runInput, italian, out _);
 
-    internal static string? ReviewRunInputIssue(WorkflowDto workflow, string? runInput, bool italian, out int? stepsUsingInput)
+    internal static string? ReviewRunInputIssue(WorkflowDto workflow, string? runInput, bool italian, out int? stepsUsingInput) =>
+        ReviewRunInputIssue(workflow, runInput, italian, out stepsUsingInput, Span<int>.Empty);
+
+    // An overview reports only ordinal and actual literal replacement counts.
+    // It does not expose input, expanded goal text or possible runtime effects.
+    internal static string ReviewRunInputOverview(WorkflowDto workflow, string? runInput, bool italian)
+    {
+        if (workflow.Steps is not { Count: > 0 and <= MaximumSteps } steps)
+            return italian ? "Il workflow salvato contiene passaggi non validi."
+                : "The saved workflow contains invalid steps.";
+        Span<int> substitutions = stackalloc int[steps.Count];
+        if (ReviewRunInputIssue(workflow, runInput, italian, out int? usingInput, substitutions) is { } issue)
+            return issue;
+
+        string summary = string.IsNullOrEmpty(runInput)
+            ? (italian ? "Nessun input fornito; i segnaposto restano invariati."
+                : "No input provided; placeholders are left as written.")
+            : usingInput == 0
+                ? (italian ? "Nessun passaggio usa l’input inserito." : "No step uses the entered input.")
+                : (italian ? $"Passaggi che usano l’input inserito: {usingInput}/{steps.Count}."
+                    : $"Steps using the entered input: {usingInput}/{steps.Count}.");
+        var lines = new string[steps.Count + 1];
+        lines[0] = summary;
+        for (int i = 0; i < substitutions.Length; i++)
+        {
+            int count = substitutions[i];
+            lines[i + 1] = italian
+                ? $"Passaggio {i + 1}: {count} {(count == 1 ? "sostituzione" : "sostituzioni")}."
+                : $"Step {i + 1}: {count} {(count == 1 ? "substitution" : "substitutions")}.";
+        }
+        return string.Join("\n", lines);
+    }
+
+    private static string? ReviewRunInputIssue(WorkflowDto workflow, string? runInput, bool italian, out int? stepsUsingInput,
+        Span<int> stepSubstitutions)
     {
         stepsUsingInput = null;
         int usingInput = 0;
@@ -376,6 +410,7 @@ internal static class WorkflowStepEditor
                 if (!string.IsNullOrWhiteSpace(WorkflowRunExpansion.ExpandGoal(goal, input, out int substitutions)))
                 {
                     if (substitutions > 0) usingInput++;
+                    if (!stepSubstitutions.IsEmpty) stepSubstitutions[i] = substitutions;
                     continue;
                 }
             }

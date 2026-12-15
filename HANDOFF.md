@@ -1,3 +1,8 @@
+## 2026-12-15 - Show which workflow steps actually use run input
+
+- Before queuing, the existing Run dialog can review input across every saved step. It counts only the exact substitutions that the shared expansion would make, labels blank or unused input, and reports the first invalid saved step instead of showing partial results. The overview does not repeat the input or goals, leaves the single-step expanded preview available and does not change queue authority. Changing the input or leaving/submitting the review retires the displayed text.
+- Linux: 35/35 direct source-linked expansion, validation and view-wiring checks versus 26/35 on the previous sources. The two changed production files parsed without syntax errors. Native WinUI and a real workflow or Gaming interruption remain NOT RUN.
+
 ## 2026-12-15 - Keep saved model evidence on its reviewed Core
 
 - The Model Hub check for saved evidence carries the exact peer that supplied the displayed inventory. It uses the attested owner transport with an 8 KiB response bound and never starts Core. Changed peers cannot be probed as a fallback or publish evidence; the card asks for a refresh. Saved-file, policy and view checks, cancellation and authority are unchanged.

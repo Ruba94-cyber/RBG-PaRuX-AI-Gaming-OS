@@ -2805,6 +2805,8 @@ namespace PaRuX.Views
                 "Abilita la verifica della ricevuta (richiede un Core locale compatibile)") };
             content.Children.Add(input);
             var previewControls = new StackPanel { Spacing = 6 };
+            Func<bool> ownsPreview = static () => false;
+            Action retirePreview = static () => { };
             if (workflow.Steps is { Count: > 0 and <= WorkflowStepEditor.MaximumSteps } reviewedSteps)
             {
                 var choose = new ComboBox { Header = T("Step to preview", "Passaggio da visualizzare") };
@@ -2814,6 +2816,8 @@ namespace PaRuX.Views
                 choose.SelectedIndex = 0;
                 var preview = new Button { Content = T("Preview expanded goal", "Anteprima obiettivo con input") };
                 AutomationProperties.SetAutomationId(preview, "Workflows_RunPreview_Button");
+                var overview = new Button { Content = T("Review input across steps", "Verifica input in tutti i passaggi") };
+                AutomationProperties.SetAutomationId(overview, "Workflows_RunInputOverview_Button");
                 var review = new TextBox
                 {
                     Visibility = Visibility.Collapsed, IsReadOnly = true, AcceptsReturn = true, MaxHeight = 210,
@@ -2826,10 +2830,18 @@ namespace PaRuX.Views
                     review.Text = string.Empty;
                     review.Visibility = Visibility.Collapsed;
                 }
+                retirePreview = RetirePreview;
                 choose.SelectionChanged += (_, _) => RetirePreview();
                 input.TextChanged += (_, _) => RetirePreview();
+                overview.Click += (_, _) =>
+                {
+                    if (!ownsPreview()) return;
+                    review.Text = WorkflowStepEditor.ReviewRunInputOverview(workflow, input.Text, UiText.IsItalian);
+                    review.Visibility = Visibility.Visible;
+                };
                 preview.Click += (_, _) =>
                 {
+                    if (!ownsPreview()) return;
                     if (WorkflowStepEditor.PreviewRunStep(workflow, choose.SelectedIndex, input.Text) is not { } selected)
                     {
                         review.Text = T("This step cannot be previewed with the current input. Check the saved template and length limits.",
@@ -2863,6 +2875,7 @@ namespace PaRuX.Views
                     review.Visibility = Visibility.Visible;
                 };
                 previewControls.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { choose, preview } });
+                previewControls.Children.Add(overview);
                 previewControls.Children.Add(review);
                 content.Children.Add(previewControls);
             }
@@ -2912,6 +2925,8 @@ namespace PaRuX.Views
             long stepSelectionVersion = 0;
             bool OwnsReview() => !closed && !reviewToken.IsCancellationRequested && IsLoaded
                 && Visibility == Visibility.Visible && ReferenceEquals(XamlRoot, reviewRoot);
+            bool previewRetired = false;
+            ownsPreview = () => !previewRetired && OwnsReview() && !busy && submitted is null;
             stepToCheck.SelectionChanged += (_, _) =>
             {
                 stepSelectionVersion++;
@@ -2958,6 +2973,7 @@ namespace PaRuX.Views
                 dialog.IsPrimaryButtonEnabled = false;
                 dialog.IsSecondaryButtonEnabled = false;
                 input.IsReadOnly = true;
+                retirePreview();
                 previewControls.Visibility = Visibility.Collapsed;
                 message.Text = T("Waiting for Core. Closing cancels the local wait, not any tasks Core already accepted.",
                     "In attesa di Core. Chiudere interrompe l’attesa locale, non annulla le attività già accettate da Core.");
@@ -3032,17 +3048,25 @@ namespace PaRuX.Views
             {
                 if (closed) return;
                 closed = true;
+                retirePreview();
                 lifetime.Cancel();
             }
             dialog.Closing += (_, _) => RetireReview();
             RoutedEventHandler onUnloaded = (_, _) => RetireReview();
             Unloaded += onUnloaded;
+            long previewVisibilityChanged = RegisterPropertyChangedCallback(VisibilityProperty, (_, _) =>
+            {
+                if (Visibility == Visibility.Visible) return;
+                previewRetired = true;
+                retirePreview();
+            });
             ContentDialogResult resultOfDialog;
             try { resultOfDialog = await dialog.ShowAsync(); }
             finally
             {
                 RetireReview();
                 Unloaded -= onUnloaded;
+                UnregisterPropertyChangedCallback(VisibilityProperty, previewVisibilityChanged);
             }
             if (resultOfDialog != ContentDialogResult.Primary || legacyInput is null) return;
             bool OwnsLegacyStatus() => IsLoaded && Visibility == Visibility.Visible && ReferenceEquals(XamlRoot, reviewRoot);
