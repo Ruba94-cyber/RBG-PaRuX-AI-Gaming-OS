@@ -1,3 +1,8 @@
+## 2026-12-15 - Reject unattended sessions before Windows UI smoke preparation
+
+- This commit refuses optional FlaUI smoke before build/evidence setup when Windows PowerShell is noninteractive or the signal is not verified. Non-UI validation remains available. The read-only prerequisite report records the session signal, not foreground/unlocked desktop acceptance.
+- Linux PowerShell: four policy and five inert wrapper checks pass (parent rejected by the new contract), plus the existing prerequisite and wrapper architecture contracts. The 36 closed UI smoke test identifiers were inspected, not executed. Native Windows and FlaUI remain NOT RUN.
+
 ## 2026-12-15 - Distinguish same-name revision citations in document Chat
 
 - This commit retains distinct A/B citations for changed, removed and added excerpts, even when both revisions have the same basename, position and displayed hash prefix. Distinct filenames retain their previous labels and source paths remain undisclosed.

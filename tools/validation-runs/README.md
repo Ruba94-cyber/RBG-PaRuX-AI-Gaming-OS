@@ -30,7 +30,7 @@ pwsh -NoProfile -File tools/validation-runs/verify-main-local.ps1 -FullSuite -Sa
 
 Use native x64 PowerShell on Windows AMD64. The runner uses [Windows process and native OS architecture](https://learn.microsoft.com/en-us/windows/win32/api/wow64apiset/nf-wow64apiset-iswow64process2), not environment variables; unverified architecture, ARM64 and WOW/emulated PowerShell are refused before a run receipt is created. This architecture check does not attest physical hardware or replace the separate native acceptance lanes.
 
-To include FlaUI UI automation, add `-UiSmoke` from a logged-in interactive desktop session. The default run compiles the actual Server test graph and WinUI desktop, then runs a focused regression subset. Test reports are saved under the Git-ignored `artifacts/local-validation/`; never commit, publish or upload customer logs. A failing native AppContainer test remains a failure rather than falling back to an unrestricted process. Real controller, actual Playnite game process, HDR/eGPU performance, clean Corporate PC and release packaging need separate physical acceptance. **Source consolidation on main is not a release certification.** GitHub Actions remain disabled.
+To include FlaUI UI automation, add `-UiSmoke` from a logged-in interactive desktop session. If the current PowerShell process does not report an interactive session, the wrapper refuses this option before creating run evidence or starting any build. The default non-UI run is unaffected. A positive session signal does not tell whether the desktop is unlocked or can receive input. The default run compiles the actual Server test graph and WinUI desktop, then runs a focused regression subset. Test reports are saved under the Git-ignored `artifacts/local-validation/`; never commit, publish or upload customer logs. A failing native AppContainer test remains a failure rather than falling back to an unrestricted process. Real controller, actual Playnite game process, HDR/eGPU performance, clean Corporate PC and release packaging need separate physical acceptance. **Source consolidation on main is not a release certification.** GitHub Actions remain disabled.
 
 Each invocation writes to a new child directory under `-ResultsDirectory`.
 Keep the source checkout unchanged while it runs. `-FullSuite` requires a clean
@@ -164,7 +164,7 @@ host reports native tests as `BLOCKED`. Inventory schema 2 also reports
 `BLOCKED` on Windows if the same native AMD64 Windows/x64 PowerShell guard
 used by the acceptance runners cannot verify the current runner. The
 environment's architecture hint is reported separately and never upgrades
-this status. A positively observed runner only advances to `NOT RUN`.
+this status. A positively observed runner only advances to `NOT RUN`. The Windows `uiSmokeSession` field reports the current process's interactive session signal, not foreground desktop or FlaUI acceptance.
 Clean setup, an interactive desktop and physical controller/HDR/eGPU still
 need explicit confirmation; a Windows x64 VM does not prove physical tests.
 For native partial-install launcher validation, use a disposable Windows

@@ -290,7 +290,7 @@ is authorized. Revisit this scope with the owner only after Windows meets the ap
 - `tests/PaRuX.UITests` drives the **Debug** app; rebuild it first. Beside it the harness needs a self-contained
   `PaRuX.Server` (`dotnet publish src\PaRuX.Server -c Release -r win-x64 --self-contained`), and the XInput shim
   (`scripts\build-xinput-shim.ps1`) must exist before the Server build.
-- Real-hardware UI tests need the app in the foreground and an otherwise idle PC.
+- Real-hardware UI tests need the app in the foreground and an otherwise idle PC. The optional `-UiSmoke` run now requires current-process interactive session signals before creating evidence or starting work. This does not verify that the desktop is unlocked or establish native FlaUI acceptance.
 - Server xUnit: `tools\validation-runs\run-server-tests-throttled.ps1` (this PC has powered off under full load).
   Run it alone in native Windows x64 PowerShell 7. The full-server runners share a machine-wide lease
   across configurations and checkouts; an active runner blocks another before it writes evidence.

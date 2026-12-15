@@ -13,6 +13,10 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 . (Join-Path $PSScriptRoot 'require-native-windows-amd64.ps1')
 Assert-PaRuXNativeWindowsAmd64
+if ($UiSmoke) {
+    . (Join-Path $PSScriptRoot 'require-ui-smoke-session.ps1')
+    Assert-PaRuXUiSmokeSession
+}
 
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $workflowRoot = Join-Path $root '.github\workflows'

@@ -15,6 +15,10 @@ $temp = Join-Path ([IO.Path]::GetTempPath()) ('parux-preflight-test-' + [Guid]::
 New-Item -ItemType Directory -Path $temp | Out-Null
 $fixture = Join-Path $temp 'fixture.ps1'
 $guardFixture = Join-Path $temp 'require-native-windows-amd64.ps1'
+$sessionFixture = Join-Path $temp 'require-ui-smoke-session.ps1'
+@'
+function Get-PaRuXUiSmokeSessionSignal { return 'OBSERVED INTERACTIVE SESSION SIGNALS' }
+'@ | Set-Content -LiteralPath $sessionFixture -Encoding UTF8
 @'
 function Assert-PaRuXNativeWindowsAmd64 {
     if ($env:PARUX_TEST_NATIVE_AMD64 -cne 'yes') { throw 'private-test-probe failure' }
@@ -131,7 +135,9 @@ $env:PROCESSOR_ARCHITEW6432 = 'AMD64'
             $fake.windows.architecture -cne 'AMD64' -or
             $fake.windows.nativeAmd64Runner -cne 'OBSERVED NATIVE AMD64' -or $fake.playnite -cne 'DETECTED' -or
             ($fake.gpuClasses -join ',') -cne 'Intel,NVIDIA' -or
-            $fake.windows.isolatedCleanTestHost -cne 'NOT VERIFIED') {
+            $fake.windows.isolatedCleanTestHost -cne 'NOT VERIFIED' -or
+            $fake.windows.interactiveDesktop -cne 'NOT VERIFIED' -or
+            $fake.windows.uiSmokeSession -cne 'OBSERVED INTERACTIVE SESSION SIGNALS') {
             throw 'Fixture observations were missing, incorrectly classified or overstated.'
         }
     } finally { [Environment]::SetEnvironmentVariable('PARUX_TEST_NATIVE_AMD64', $previousProbe) }

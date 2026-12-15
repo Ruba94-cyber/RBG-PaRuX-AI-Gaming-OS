@@ -41,6 +41,9 @@ try {
     # Diagnostic only. Do not copy exception messages or claim native readiness.
 }
 
+. (Join-Path $PSScriptRoot 'require-ui-smoke-session.ps1')
+$uiSmokeSession = Get-PaRuXUiSmokeSessionSignal
+
 # Do not fingerprint the host: omit machine/user name, versions of installed apps, serials,
 # network addresses, project paths, registry inventory, and attached-device identifiers.
 $computer = Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue
@@ -61,6 +64,7 @@ $record.windows = [ordered]@{
     ramGiB = $(if ($computer.TotalPhysicalMemory -gt 0) { [Math]::Round($computer.TotalPhysicalMemory / 1GB, 1) })
     isolatedCleanTestHost = 'NOT VERIFIED'
     interactiveDesktop = 'NOT VERIFIED'
+    uiSmokeSession = $uiSmokeSession
 }
 
 $dotnet = Get-Command dotnet -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
