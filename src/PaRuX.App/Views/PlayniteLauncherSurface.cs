@@ -366,6 +366,17 @@ namespace PaRuX.Views
             return false;
         }
 
+        private bool LosesHomeFocus(bool showSetup, bool fullscreenAvailable, bool desktopAvailable,
+            bool canSwitch, bool streamOn)
+        {
+            if (_page != Page.Home || CurrentFocus() is not { } focused) return false;
+            return (!showSetup && _setup.Visibility == Visibility.Visible && IsInside(focused, _setup))
+                || (!fullscreenAvailable && IsInside(focused, _console))
+                || (!desktopAvailable && IsInside(focused, _desktop))
+                || (!canSwitch && _switch.Visibility == Visibility.Visible && IsInside(focused, _switch))
+                || (!streamOn && _stopStreaming.Visibility == Visibility.Visible && IsInside(focused, _stopStreaming));
+        }
+
         private static bool IsUsableFocus(DependencyObject? element)
         {
             if (element is not UIElement { XamlRoot: not null }) return false;
@@ -517,13 +528,10 @@ namespace PaRuX.Views
             Row("Pad", padOn ? "ok" : "off", T("Controller buttons", "Pulsanti del controller"), padOn ? T("on (any pad)", "attivi (qualsiasi pad)") : T("off", "spenti"));
             if (!string.IsNullOrEmpty(se.LastError)) Row("Error", "warn", T("Last problem", "Ultimo problema"), se.LastError);
 
-            // Never steal focus from another still-usable control (including dialog Close).
-            var focused = _page == Page.Home ? CurrentFocus() : null;
-            bool lostFocus = focused is not null &&
-                ((!available.ShowSetup && _setup.Visibility == Visibility.Visible && IsInside(focused, _setup))
-                 || (ReferenceEquals(focused, _console) && !available.FullscreenDetected)
-                 || (ReferenceEquals(focused, _desktop) && !available.DesktopDetected)
-                 || (ReferenceEquals(focused, _switch) && !available.CanSwitch));
+            // Record the focused control while it is still visible. WinUI can
+            // discard it synchronously when a status refresh hides or disables it.
+            bool lostFocus = LosesHomeFocus(available.ShowSetup, available.FullscreenDetected,
+                available.DesktopDetected, available.CanSwitch, streamOn);
             UpdateSetupCopy(available.IsPartial);
             _setup.Visibility = available.ShowSetup ? Visibility.Visible : Visibility.Collapsed;
             _skip.Content = available.Skipped ? T("Use Playnite again", "Usa di nuovo Playnite") : T("Skip Playnite", "Salta Playnite");

@@ -1,3 +1,8 @@
+## 2026-12-15 - Preserve launcher focus when streaming controls retire
+
+- The Playnite launcher observes exact Home focus before hiding Stop streaming or disabling an action such as Console, Desktop or Switch. It recognizes focused descendants, does not take focus from Close or another usable control, and changes no launch, streaming, controller mapping or hot-plug policy.
+- Linux: 13/13 direct checks versus 12/13 on the parent, 11/11 extracted inert focus checks versus 7/11, and three exact availability checks. Native WinUI, physical controller, Playnite and actual streaming remain NOT RUN.
+
 ## 2026-12-15 - Fit a GLB proportionally to a selected axis
 
 - The existing local GLB editor can fit the rotated X, Y or Z extent to a selected whole-millimetre size while preserving proportions. Longest remains the default. The reviewed encoded geometry must match the exact target to within 0.25 mm, and choosing or restoring a different axis requires a fresh preview before the separate-copy action is enabled.
