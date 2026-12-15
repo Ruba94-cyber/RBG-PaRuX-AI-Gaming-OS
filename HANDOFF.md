@@ -1,3 +1,8 @@
+## 2026-12-15 - Preserve the benchmark length-limit diagnosis
+
+- Run the existing exact length and generation-bound checks before optional total arithmetic. A stream that stops below the requested length was still refused, but its reason briefly became usage disagreement; the established length-limit reason now takes precedence again. Inconsistent totals still cannot certify a sample.
+- Linux: 134/134 linked and extracted parser and bounded-stream cases with xUnit assertions, including 23 additional existing regressions, versus 133/134 on the previous parser. No live runtime, native Windows or comparable hardware benchmark ran.
+
 ## 2026-12-15 - Reject inconsistent benchmark prompt and total counts
 
 - New Candidate performance samples reject malformed, aliased or contradictory prompt and total usage. When present, the total must agree with the reported prompt and measured output, or at least cover measured output if the prompt is omitted. Prompt usage is not equated with the runtime's timed prompt evaluation count. Existing length-bound, same-completion, and stop rules are unchanged; no authority or historical evidence changes.

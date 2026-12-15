@@ -97,6 +97,12 @@ internal sealed class CandidatePerformanceStreamParser
         // max_tokens bound and the server's own usage and timings frames agree; anything else is untrusted.
         if (_observedUsageCompletionTokens is int reported && reported != _generatedTokens)
             throw UsageDisagrees();
+        if (_finishReason == "length"
+            && (!_sawTerminalUsageCompletionTokens || _generatedTokens != _maxTokens))
+            throw PerformanceStreamException.Create("length_not_at_bound",
+                "Performance stream ended by length before the exact token bound.");
+        if (_generatedTokens > _maxTokens)
+            throw PerformanceStreamException.Create("stream_invalid", "Performance stream exceeded its generation bound.");
         // Usage describes the whole prompt. Do not equate it with the
         // runtime's timed prompt evaluation count, which may exclude cached work.
         if (_observedUsageTotalTokens is int total
@@ -104,12 +110,6 @@ internal sealed class CandidatePerformanceStreamParser
                 ? (long)prompt + _generatedTokens != total
                 : _generatedTokens > total))
             throw UsageDisagrees();
-        if (_finishReason == "length"
-            && (!_sawTerminalUsageCompletionTokens || _generatedTokens != _maxTokens))
-            throw PerformanceStreamException.Create("length_not_at_bound",
-                "Performance stream ended by length before the exact token bound.");
-        if (_generatedTokens > _maxTokens)
-            throw PerformanceStreamException.Create("stream_invalid", "Performance stream exceeded its generation bound.");
         return new(_promptTokens, _promptMilliseconds, _generatedTokens, _decodeMilliseconds,
             completionMilliseconds, first, _finishReason);
     }
