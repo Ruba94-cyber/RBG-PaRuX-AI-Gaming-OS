@@ -54,6 +54,7 @@ public sealed partial class MainWindow
         ConsoleTvSimulation.Mode simulation = ConsoleTvSimulation.FromEnvironment();
         bool tvSelected = ConsoleTvRegistry.HasSelection(data.ConsoleTvs, simulation);
         bool tvPresent = false;
+        bool tvAbsenceConfirmed = false;
         bool explicitOrForced = resolution.Action != PlayniteLauncherAction.None || request.Force || request.NoStart;
         bool needTv = !gaming && !explicitOrForced && data.ConsoleStartOnTvWhenPresent && !data.StartInConsoleMode && tvSelected;
         if (needTv)
@@ -65,11 +66,12 @@ public sealed partial class MainWindow
                 ConsoleStartupAbsentConfirmations, quick ? TimeSpan.FromSeconds(1) : ConsoleStartupProbeInterval);
             tvSelected = probe.HasSelection;
             tvPresent = probe.TvPresent;
+            tvAbsenceConfirmed = probe.TvAbsenceConfirmed;
             if (!quick) RefreshTvSettingsFromSnapshot(probe.Snapshot);
         }
         bool? gpuPresent = null;
         if (gpuRule is not null && !gaming && !explicitOrForced) gpuPresent = LogonGpuRule.Matches(gpuRule, PresentDisplayAdapters.Read());
-        return (settings, new LogonProbe(tvSelected, tvPresent, gpuPresent, gaming));
+        return (settings, new LogonProbe(tvSelected, tvPresent, gpuPresent, gaming) { TvAbsenceConfirmed = tvAbsenceConfirmed });
     }
 
     /// <summary>Dry run: the exact decision and steps a sign-in start would take now, without starting or changing anything. Text in the UI language.</summary>
@@ -92,7 +94,7 @@ public sealed partial class MainWindow
             timing.Mark("start sequence begins");
             RecordLogonStart();
             var (settings, probe) = await GatherLogonInputsAsync(request, resolution, quick: false);
-            timing.Mark("inputs read (TV " + (probe.TvPresent ? "present" : probe.TvSelected ? "absent" : "not chosen") + ", GPU rule " + (probe.GpuPresent?.ToString() ?? "off") + ")");
+            timing.Mark("inputs read (TV " + (probe.TvPresent ? "present" : probe.TvAbsenceConfirmed ? "absent" : probe.TvSelected ? "unconfirmed" : "not chosen") + ", GPU rule " + (probe.GpuPresent?.ToString() ?? "off") + ")");
             if (App.IsShuttingDown) return true;
 
             LogonPlan plan = LogonStartupPolicy.Decide(request, resolution, settings, probe);

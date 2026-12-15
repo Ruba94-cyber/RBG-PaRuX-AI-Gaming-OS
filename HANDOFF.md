@@ -1,3 +1,8 @@
+## 2026-12-15 - Distinguish unconfirmed TV topology in Windows sign-in dry runs
+
+- This commit reports a positively observed absent TV separately from unavailable, ambiguous or exhausted topology. Dry run describes existing normal-window fallback when optional Playnite cannot start; permission and startup behavior remain unchanged.
+- Linux: 20/20 linked topology and policy fixtures, versus 16/20 on the prior code. Actual Windows sign-in, settings, TV and Playnite remain NOT RUN.
+
 ## 2026-12-15 - Count unique exact-file Saved Symbols destinations before the cap
 
 - This commit keeps one entry per identical displayed destination before the exact-file result cap, preserving distinct overloads and case-distinct names. Verified exact locations remain ahead of unresolved same-name rows. The SQLite graph and repository search remain read-only and unchanged.

@@ -225,6 +225,36 @@ public sealed class ConsoleStartupCompleteTopologyTests
         Assert.Equal(1, provider.Calls);
     }
 
+    [Theory]
+    [InlineData(true, "minimized", LogonWindow.Minimized)]
+    [InlineData(false, "normal", LogonWindow.Normal)]
+    [InlineData(false, "minimized", LogonWindow.Minimized)]
+    public async Task Sign_in_describes_only_confirmed_absence_and_keeps_the_requested_fallback(
+        bool confirmed, string fallback, LogonWindow expectedWindow)
+    {
+        var absent = Snapshot(false, Pc);
+        var result = await Probe(new Provider(absent, confirmed ? absent : Snapshot(true, Pc)), maxProbes: 2);
+        bool absenceEvidence = result.TvAbsenceConfirmed;
+        // Use the production result and policy together; an incomplete final
+        // read must not borrow an older snapshot as confirmation of absence.
+        var observation = new LogonProbe(result.HasSelection, result.TvPresent, null, false)
+            { TvAbsenceConfirmed = absenceEvidence };
+        var plan = LogonStartupPolicy.Decide(new(true, false, false), new(PlayniteLauncherAction.None, "none"),
+            new(false, true, fallback, null, 0, false, false, false), observation);
+        Assert.Equal(confirmed, absenceEvidence);
+        Assert.Equal(expectedWindow, plan.Window);
+        Assert.Equal(confirmed ? "The chosen TV is not connected." : "Could not confirm whether the chosen TV is connected.",
+            plan.Reason.En);
+    }
+
+    [Fact]
+    public void Sign_in_preview_no_longer_promises_a_removed_native_console_fallback()
+    {
+        var plan = LogonStartupPolicy.Decide(new(true, false, false), new(PlayniteLauncherAction.None, "none"),
+            new(true, false, "normal", null, 0, false, false, false), new(false, false, null, false));
+        Assert.Contains("stays in its normal window", Assert.Single(plan.Steps, step => step.Code == "playnite").Text.En);
+    }
+
     private sealed class PendingProvider(GamingDisplaySnapshotDto next) : IConsoleTopologyProvider
     {
         public int Calls { get; private set; }

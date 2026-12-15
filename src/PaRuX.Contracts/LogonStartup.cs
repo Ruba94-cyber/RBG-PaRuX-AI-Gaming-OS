@@ -68,7 +68,10 @@ public sealed record LogonStartupSettings(
     bool SignInListEnabled);
 
 /// <summary>What was found at start: the chosen TV(s), the optional GPU rule and whether a game is running.</summary>
-public sealed record LogonProbe(bool TvSelected, bool TvPresent, bool? GpuPresent, bool GamingActive);
+public sealed record LogonProbe(bool TvSelected, bool TvPresent, bool? GpuPresent, bool GamingActive)
+{
+    public bool TvAbsenceConfirmed { get; init; }
+}
 
 public sealed record LogonStep(string Code, LogonText Text);
 
@@ -127,7 +130,9 @@ public static class LogonStartupPolicy
             return Plan(LogonMode.Desktop, Window(s, logon, true), s, false, new("The required graphics card was not found.", "La scheda grafica richiesta non è stata trovata."));
 
         if (!s.StartInConsoleMode && !probe.TvPresent)
-            return Plan(LogonMode.Desktop, Window(s, logon, true), s, false, new("The chosen TV is not connected.", "La TV scelta non è collegata."));
+            return Plan(LogonMode.Desktop, Window(s, logon, true), s, false, probe.TvAbsenceConfirmed
+                ? new("The chosen TV is not connected.", "La TV scelta non è collegata.")
+                : new("Could not confirm whether the chosen TV is connected.", "Non è stato possibile verificare se la TV scelta è collegata."));
 
         return Plan(LogonMode.Console, LogonWindow.Minimized, s, true,
             s.StartInConsoleMode
@@ -151,8 +156,8 @@ public static class LogonStartupPolicy
             if (s.SupportAppsToStart > 0)
                 steps.Add(new("support-apps", new($"Start {s.SupportAppsToStart} support app(s) you configured (optional, never installed or changed by PaRuX).",
                     $"Avvia {s.SupportAppsToStart} app di supporto configurate da te (facoltative, mai installate o modificate da PaRuX).")));
-            steps.Add(new("playnite", new("Open Playnite Fullscreen when it is available; otherwise Console opens inside PaRuX.",
-                "Apre Playnite Fullscreen se disponibile; altrimenti la Console si apre dentro PaRuX.")));
+            steps.Add(new("playnite", new("Open Playnite Fullscreen when it is available; if Playnite cannot start, PaRuX stays in its normal window.",
+                "Apre Playnite Fullscreen se disponibile; se Playnite non può avviarsi, PaRuX resta nella finestra normale.")));
             if (s.PowerProfileEnabled)
                 steps.Add(new("power-profile", new("Switch to the Windows power plan you chose (restored when Console ends).",
                     "Passa al piano energetico di Windows che hai scelto (ripristinato alla fine della Console).")));

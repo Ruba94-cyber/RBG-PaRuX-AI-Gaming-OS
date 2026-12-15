@@ -389,7 +389,10 @@ public static class ConsoleTvRegistry
 /// <summary>Bounded wait for a selected TV at start, driven by an <see cref="IConsoleTopologyProvider"/> so it is testable without a display.</summary>
 public static class ConsoleStartupTvProbe
 {
-    public sealed record Result(bool HasSelection, bool TvPresent, string? DisplayId, GamingDisplaySnapshotDto? Snapshot);
+    public sealed record Result(bool HasSelection, bool TvPresent, string? DisplayId, GamingDisplaySnapshotDto? Snapshot)
+    {
+        public bool TvAbsenceConfirmed { get; init; }
+    }
 
     public static async Task<Result> RunAsync(IConsoleTopologyProvider provider, Func<IReadOnlyList<ConsoleTvEntry>> selection,
         ConsoleTvSimulation.Mode simulation, Func<TimeSpan, CancellationToken, Task> delay, Func<bool> shuttingDown,
@@ -429,7 +432,9 @@ public static class ConsoleStartupTvProbe
             absentSeen = readable && !present ? absentSeen + 1 : 0;
             ConsoleProbeStep step = ConsoleStartupProbePolicy.Next(probe, maxProbes, readable, present, absentSeen, absentConfirmations);
             if (step == ConsoleProbeStep.Present) return new Result(true, true, tvs[0].DisplayId, last);
-            if (step is ConsoleProbeStep.Absent or ConsoleProbeStep.GiveUp) break;
+            if (step == ConsoleProbeStep.Absent)
+                return new Result(true, false, null, last) { TvAbsenceConfirmed = true };
+            if (step == ConsoleProbeStep.GiveUp) break;
             await delay(interval ?? TimeSpan.FromSeconds(2), ct).ConfigureAwait(false);
         }
         return new Result(true, false, null, last);
