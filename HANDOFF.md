@@ -1,3 +1,5 @@
+- **Windows BIC-16:** A separate versioned desktop-owned local manual recommendation endpoint accepts only an explicit confirmation with the complete matching proof, then the existing proof-bound transaction rechecks it. Twenty-eight exact inert ASP.NET handler cases and five route checks passed; no actual listener, state mutation, model process or Windows ran. Simple still has no promotion control.
+
 - **Windows BIC-16:** Core can prepare future exact proof-bound manual adoption through its existing compare-and-swap guards, but no current entry point invokes the new binding. Twenty-seven linked guard cases, five source checks and five exact service-prefix refusals passed; no activation, write, route or runtime was exercised. Native and Simple promotion remain open.
 
 - **Windows BIC-13:** Chat image transform copies verify exact decoded BGRA pixels and alpha before publication, not just dimensions. Fifty-two offline cases passed; transparency conversion, same-size mismatches and late scope retirement were checked. Native WIC, WinUI and actual attachment saving remain NOT RUN.

@@ -8,6 +8,7 @@ internal static class CandidateRecommendationEndpoints
 {
     internal static void MapCandidateRecommendationEndpoints(this WebApplication app)
     {
+        ReviewedProofPromotionEndpoint.Map(app);
         app.MapGet("/api/v1/models/candidate-recommendation/status", (CandidateRecommendationStore store,
             LocalAiProcessManager process, CandidateRecommendationService service, HttpContext context) =>
         {
