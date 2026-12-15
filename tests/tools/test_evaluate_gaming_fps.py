@@ -1,6 +1,6 @@
 import copy
 import csv
-from decimal import localcontext
+from decimal import Decimal, localcontext
 from fractions import Fraction
 import hashlib
 import json
@@ -36,15 +36,25 @@ class EvaluateGamingFpsTests(unittest.TestCase):
                 self.capture(pair[role], pid=101 + 2 * index + offset)
             self.data["pairs"].append(pair)
 
-    def capture(self, record, pid=777, duration=32, first="NA", intervals=1000, rows=(), header=HEADER):
+    def capture(self, record, pid=777, duration=32, first="NA", intervals=1000, rows=(), header=HEADER,
+                with_timeline=None):
         dest = self.root / record["path"]
+        if with_timeline is None:
+            with_timeline = dest.parent.name.startswith("presentmon-")
         with dest.open("w", newline="", encoding="utf-8-sig") as file:
             csv_writer = csv.writer(file)
-            csv_writer.writerow(header)
-            csv_writer.writerow(("GAME.exe", pid, "0xABC", first, "0"))
-            for index in range(intervals):
-                csv_writer.writerow(("game.exe", pid, "ABC", duration, str(index % 2)))
-            csv_writer.writerows(rows)
+            csv_writer.writerow([*header, "TimeInSeconds"] if with_timeline else header)
+            frames = [("GAME.exe", pid, "0xABC", first, "0"),
+                      *(("game.exe", pid, "ABC", duration, str(index % 2)) for index in range(intervals)), *rows]
+            clocks = {}
+            for frame in frames:
+                if not with_timeline:
+                    csv_writer.writerow(frame)
+                    continue
+                chain = frame[2].upper().removeprefix("0X")
+                elapsed = clocks[chain] + Decimal(frame[3]) if chain in clocks else Decimal(2) * 1000
+                clocks[chain] = elapsed
+                csv_writer.writerow([*frame, format(elapsed / 1000, ".14f")])
         record["sha256"] = hashlib.sha256(dest.read_bytes()).hexdigest()
 
     def invoke(self, manifest=None, *options):
@@ -68,7 +78,7 @@ class EvaluateGamingFpsTests(unittest.TestCase):
             for offset, role in enumerate(("baseline", "parux")):
                 record = pair[role]
                 pid = 101 + 2 * i + offset
-                self.capture(record, pid=pid, duration=frame_ms)
+                self.capture(record, pid=pid, duration=frame_ms, with_timeline=True)
                 run = self.root / ("presentmon-" + f"{pid:032x}")
                 run.mkdir()
                 csv_file = run / "capture.csv"
@@ -452,6 +462,74 @@ class EvaluateGamingFpsTests(unittest.TestCase):
         self.assertEqual(2, code)
         self.assertEqual("INVALID", result["status"])
         self.assertIn("pair-0: selected chain has less than 30 measured seconds", result["error"])
+
+    def test_physical_acceptance_rejects_a_missing_or_inconsistent_selected_chain_timeline(self):
+        self.declare_attempts()
+        record = self.data["pairs"][0]["parux"]
+        capture = self.root / record["path"]
+        receipt_file = capture.with_name("receipt.json")
+        receipt = json.loads(receipt_file.read_text(encoding="utf-8"))
+        with capture.open(newline="", encoding="utf-8-sig") as stream:
+            original = list(csv.reader(stream))
+
+        for defect, reason in (
+            ("missing", "requires the PresentMon v1 TimeInSeconds column"),
+            ("repeat", "not strictly increasing"),
+            ("backwards", "not strictly increasing"),
+            ("bad", "invalid selected-chain present timestamp"),
+            ("interval-shift", "present interval does not match its timestamp delta"),
+            ("accumulated-shift", "summed intervals do not match the timestamp span"),
+        ):
+            with self.subTest(defect=defect):
+                rows = copy.deepcopy(original)
+                if defect == "missing":
+                    rows = [row[:-1] for row in rows]
+                elif defect == "repeat":
+                    rows[3][-1] = rows[2][-1]
+                elif defect == "backwards":
+                    rows[4][-1] = rows[2][-1]
+                elif defect == "bad":
+                    rows[3][-1] = "NA"
+                elif defect == "interval-shift":
+                    # Overall span is unchanged; one intermediate row
+                    # disagrees with the reported adjacent interval.
+                    rows[3][-1] = str(Decimal(rows[3][-1]) + Decimal("0.001"))
+                else:
+                    for index, row in enumerate(rows[1:]):
+                        # Each step is off by 0.001 ms; collectively off by 1 ms.
+                        row[-1] = str(Decimal(row[-1]) + index * Decimal("0.000001"))
+                with capture.open("w", newline="", encoding="utf-8-sig") as stream:
+                    csv.writer(stream).writerows(rows)
+                record["sha256"] = hashlib.sha256(capture.read_bytes()).hexdigest()
+                receipt["capture"].update(sizeBytes=capture.stat().st_size, sha256=record["sha256"])
+                receipt_file.write_text(json.dumps(receipt), encoding="utf-8")
+                self.assertEqual(0, self.invoke()[0])
+                code, result = self.invoke(None, "--physical-acceptance", *self.prepared_candidate_args())
+                self.assertEqual((2, "INVALID"), (code, result["status"]))
+                self.assertIn(reason, result["error"])
+
+    def test_physical_timeline_stays_on_selected_chain_and_keeps_dropped_presents(self):
+        self.declare_attempts()
+        record = self.data["pairs"][0]["parux"]
+        record["swap_chain"] = "ABC"
+        capture = self.root / record["path"]
+        receipt_file = capture.with_name("receipt.json")
+        receipt = json.loads(receipt_file.read_text(encoding="utf-8"))
+        with capture.open(newline="", encoding="utf-8-sig") as stream:
+            rows = list(csv.reader(stream))
+        rows.insert(500, ["game.exe", "102", "DEF", "NA", "1", "NA"])
+        with capture.open("w", newline="", encoding="utf-8-sig") as stream:
+            csv.writer(stream).writerows(rows)
+        record["sha256"] = hashlib.sha256(capture.read_bytes()).hexdigest()
+        receipt["capture"].update(sizeBytes=capture.stat().st_size, sha256=record["sha256"])
+        receipt_file.write_text(json.dumps(receipt), encoding="utf-8")
+
+        code, result = self.invoke(None, "--physical-acceptance", *self.prepared_candidate_args())
+        self.assertEqual((0, "PASS"), (code, result["status"]))
+        capture_result = result["pairs"][0]["parux"]
+        self.assertEqual(1000, capture_result["intervals"])
+        self.assertEqual(1, capture_result["other_chain_rows_excluded"])
+        self.assertEqual(45000, capture_result["duration_ms"])
 
     def test_physical_acceptance_refuses_legacy_manifests_without_changing_diagnostics(self):
         pins = ("--expected-source-commit", "a" * 40, "--expected-artifact-sha256", "b" * 64)

@@ -1,3 +1,8 @@
+## 2026-12-15 - Corroborate physical gaming FPS with the selected present timeline
+
+- This commit requires valid ascending selected-chain PresentMon v1 timestamps, correlates each present interval and total elapsed span, and preserves valid dropped-present rows. The minimum window and exclusive gaming loss threshold are unchanged. Diagnostic-only evaluation remains compatible.
+- Linux: 57/57 synthetic FPS tests, versus 56/57 on the prior code. Actual PresentMon, physical gameplay and matched FPS captures remain NOT RUN.
+
 ## 2026-12-15 - Share one published Model Hub offer gate for hints and setup
 
 - This commit applies one online publication and exact publisher-inventory check to both visible hints and guided setup. Aliased Windows destinations do not count as separate parts. Offline dated browsing, explicit review and AUTO authority are unchanged.

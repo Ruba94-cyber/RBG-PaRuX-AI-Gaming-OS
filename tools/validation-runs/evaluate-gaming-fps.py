@@ -7,7 +7,8 @@ For a reviewed candidate, supply both --expected-source-commit and
 A match checks declarations only; it does not identify what actually ran.
 For the physical acceptance procedure, add --physical-acceptance to require
 a version-3 manifest with receipt-bound attempts, expected candidate identifiers,
-and at least 30 measured seconds in every selected chain. This is an offline
+and at least 30 measured seconds in every selected chain, corroborated by
+the chain's PresentMon v1 TimeInSeconds column. This is an offline
 evidence check, not physical capture or machine/build attestation.
 Use --prepare-manifest with a version-3 draft and both expected identifiers
 to fill omitted CSV digests from original receipt-matched captures. The output
@@ -82,6 +83,9 @@ MIN_INTERVALS = 120
 MIN_DURATION_MS = 30_000
 MIN_DRIFT_INTERVALS_PER_THIRD = 30
 MAX_DURATION_RELATIVE_DELTA = Decimal("0.05")
+# A separate corroboration allowance for timestamp conversion/printing only;
+# it never relaxes the duration minimum or the FPS loss threshold.
+V1_TIMESTAMP_TOLERANCE_MS = Decimal("0.01")
 LOSS_LIMIT = Decimal("2")
 HEX64 = re.compile(r"[a-fA-F0-9]{64}\Z")
 HEX40 = re.compile(r"[a-fA-F0-9]{40}\Z")
@@ -201,7 +205,8 @@ def within_capture_drift(samples, elapsed):
             "late_vs_early_fps_change_percent": float(spread)}
 
 
-def decode_csv(data, application, chosen, minimum_duration_ms=MIN_DURATION_MS, *, include_drift=True):
+def decode_csv(data, application, chosen, minimum_duration_ms=MIN_DURATION_MS, *, include_drift=True,
+               require_timeline=False):
     stream = io.TextIOWrapper(io.BytesIO(data), encoding="utf-8-sig", errors="strict", newline="")
     rows = csv.reader(stream, strict=True)
     header = next(rows, [])
@@ -210,6 +215,10 @@ def decode_csv(data, application, chosen, minimum_duration_ms=MIN_DURATION_MS, *
     require(len(names) == len(set(names)) and all(key in names for key in SCHEMA_COLUMNS),
             "missing or ambiguous PresentMon v1 metric columns")
     ai, pi, si, mi = (names.index(col) for col in SCHEMA_COLUMNS)
+    if require_timeline:
+        require("timeinseconds" in names, "physical acceptance requires the PresentMon v1 TimeInSeconds column")
+    ti = names.index("timeinseconds") if require_timeline else None
+    first_time = previous_time = None
     pid = None
     chain = chosen
     selected_rows = 0
@@ -232,6 +241,16 @@ def decode_csv(data, application, chosen, minimum_duration_ms=MIN_DURATION_MS, *
             other_chain_rows += 1
             continue
         selected_rows += 1
+        timestamp = None
+        if ti is not None:
+            # The v1 CSV writer records seconds with up to 14 fractional
+            # digits, as for the corresponding between-present interval.
+            require(INTERVAL.fullmatch(row[ti]), "invalid selected-chain present timestamp")
+            timestamp = Decimal(row[ti])
+            if previous_time is not None:
+                require(timestamp > previous_time, "selected-chain present timestamps are not strictly increasing")
+            else:
+                first_time = previous_time = timestamp
         value = row[mi]
         # The previous present for the first retained row can be outside the captured window.
         if selected_rows == 1 and value.casefold() in {"", "na"}:
@@ -241,10 +260,17 @@ def decode_csv(data, application, chosen, minimum_duration_ms=MIN_DURATION_MS, *
         if selected_rows == 1:
             continue
         require(interval > 0, "non-positive interval inside selected chain")
+        if timestamp is not None:
+            require(abs(1000 * (timestamp - previous_time) - interval) <= V1_TIMESTAMP_TOLERANCE_MS,
+                    "selected-chain present interval does not match its timestamp delta")
+            previous_time = timestamp
         elapsed += interval
         samples.append(interval)
     intervals = len(samples)
     require(intervals >= MIN_INTERVALS and elapsed >= minimum_duration_ms, "selected chain capture is too short")
+    if require_timeline:
+        require(abs(1000 * (previous_time - first_time) - elapsed) <= V1_TIMESTAMP_TOLERANCE_MS,
+                "selected-chain summed intervals do not match the timestamp span")
     drift = {"within_capture_drift": within_capture_drift(samples, elapsed)} if include_drift else {}
     samples.sort()
 
@@ -320,7 +346,7 @@ def identify_capture(root, capture, used_paths, used_hashes, used_files, used_ru
     chosen = chain_value(capture["swap_chain"]) if "swap_chain" in capture else None
     metrics = decode_csv(data, context["application"], chosen,
                          minimum_duration_ms=0 if receipt_context is not None else MIN_DURATION_MS,
-                         include_drift=not prepare_manifest)
+                         include_drift=not prepare_manifest, require_timeline=require_measured_window)
     result = {"path": capture["path"], "sha256": digest, **metrics}
     if receipt_context is not None:
         result["receipt_sha256"] = match_receipt(path, digest, len(data), metrics["process_id"], *receipt_context)
@@ -497,7 +523,8 @@ def evaluate_exact(manifest, *, expected_source_commit=None, expected_artifact_s
                                "p99_interval_change_percent": spread("application_present_interval_p99_change_percent"),
                                "scope": "supplied valid pairs only; uncaptured or omitted attempts are not counted"},
             **({"attempt_summary": attempt_summary} if attempt_summary is not None else {}),
-            **({"minimum_measured_window_seconds": MIN_DURATION_MS // 1000} if require_measured_window else {}),
+            **({"minimum_measured_window_seconds": MIN_DURATION_MS // 1000,
+                "present_timeline": "SELECTED-CHAIN CSV TIMESTAMPS CORROBORATED"} if require_measured_window else {}),
             "loss_limit_percent_exclusive": 2, "metric": "application-present FPS (not displayed FPS)",
             "loss_reporting": "numeric loss and spread are approximate; each exact loss ratio is in percent, and the comparison is to the exclusive limit",
             "chain_diagnostics": "selected rows include the first present, which is not an interval; "
