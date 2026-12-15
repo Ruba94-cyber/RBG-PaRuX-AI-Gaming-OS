@@ -1,3 +1,8 @@
+## 2026-12-15 - Require requested matched warmups in competitive inference evidence
+
+- This commit keeps measured scores separate from recorded warmup slots and withholds a winner when the requested paired warmup evidence is incomplete or inconsistent. Zero configured warmups is explicitly not a cold-start attestation.
+- Linux: 118/118 inert PowerShell evidence and dashboard cases, versus 109/118 on the prior code. No provider, cache manipulation, real model equivalence or Windows benchmark was run.
+
 ## 2026-12-15 - Compare saved workflow versions across exact witnessed ancestry
 
 - This commit adds read-only cumulative comparison against an earlier version from one exact saved lineage. Failed ancestry resolution does not guess. Changing the reviewed baseline retires prior reveal; Restore, run and save behavior are unchanged.

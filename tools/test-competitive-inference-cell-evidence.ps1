@@ -188,14 +188,14 @@ $end = $text.IndexOf('# The per-request rows are the evidence', $start, [StringC
 if ($start -lt 0 -or $end -le $start) { throw 'Cell summary block not found.' }
 $build = [scriptblock]::Create($text.Substring($start, $end - $start) + "`n" + '$cells.ToArray()')
 
-function Row($stack, $run, $slot, $parallel) {
+function Row($stack, $run, $slot, $parallel, $phase = 'measurement') {
     $better = $stack -eq 'PaRuX'
     $first = if ($better) { 5.0 } else { 6.0 }
     $decode = if ($better) { 15.0 } else { 14.0 }
     $last = $first + 99000.0 / $decode
     $batchRate = if ($better) { 30.0 } else { 28.0 }
     [pscustomobject]@{
-        stack = $stack; run = $run; requestIndex = $slot; contextTargetTokens = 8192; concurrency = $parallel
+        stack = $stack; run = $run; requestIndex = $slot; contextTargetTokens = 8192; concurrency = $parallel; phase = $phase
         model = if ($better) { 'parux-fixture' } else { 'competitor-fixture' }; responseModelEvidence = 'matched'
         success = $true; comparable = $true; promptTokens = 8192; completionTokens = 100
         tokenSource = 'openai-usage'; ttftMs = $first; lastVisibleMs = $last; endToEndMs = $last + 20
@@ -215,14 +215,16 @@ function Cohort([int]$runs = 2, [int]$parallel = 2) {
 }
 
 $failed = $clockFailures; $passed = $clockChecks
-function Check($case, $all, $wantWin, $wantInconclusive, $RunsPerCell = 2, $parallel = 2, $wantTie = $false, $MaxOutputTokens = 512) {
+function Check($case, $all, $wantWin, $wantInconclusive, $RunsPerCell = 2, $parallel = 2, $wantTie = $false, $MaxOutputTokens = 512, $WarmupRuns = 0, $conditioning = $null) {
     $ContextTargets = @(8192); $Concurrency = @($parallel)
     $PaRuXModel = 'parux-fixture'; $CompetitorModel = 'competitor-fixture'
     try {
         $summary = @(& $build)
         $actualTie = $summary.Count -eq 1 -and $null -ne $summary[0].PSObject.Properties['tied'] -and $summary[0].tied
         if ($summary.Count -ne 1 -or $summary[0].paRuXWin -ne $wantWin -or
-            $summary[0].inconclusive -ne $wantInconclusive -or $actualTie -ne $wantTie) {
+            $summary[0].inconclusive -ne $wantInconclusive -or $actualTie -ne $wantTie -or
+            ($null -ne $conditioning -and ($null -eq $summary[0].PSObject.Properties['conditioning'] -or
+                $summary[0].conditioning -cne $conditioning))) {
             throw "Unexpected summary: $($summary | ConvertTo-Json -Compress -Depth 4)"
         }
         Write-Host "PASS $case"
@@ -255,6 +257,31 @@ $rows[0].responseModelEvidence = 'missing'
 Check 'identical numeric values without full model evidence are inconclusive, not tied' $rows $false $true
 
 Check 'complete matched evidence; PaRuX dominates' @(Cohort) $true $false
+
+$warm = @(foreach($stack in @('PaRuX','Competitor')) { foreach($slot in 1..2) { Row $stack 1 $slot 2 'warmup' } })
+Check 'requested warmup slots cannot be silently omitted' @(Cohort) $false $true -WarmupRuns 1
+Check 'matched warmup and measurement cohorts remain separate' (@(Cohort) + $warm) $true $false -WarmupRuns 1 -conditioning 'requested_warmup_verified'
+Check 'zero requested warmups is unconditioned, not cold' @(Cohort) $true $false -conditioning 'unconditioned'
+Check 'unexpected warmup with zero configured remains inconclusive' (@(Cohort) + $warm) $false $true -conditioning 'inconclusive'
+Check 'one requested warmup slot missing remains inconclusive' (@(Cohort) + $warm[0..2]) $false $true -WarmupRuns 1 -conditioning 'inconclusive'
+$warm[3].exactVisibleOutput = $false
+Check 'warmup wrong output cannot condition the measured cohort' (@(Cohort) + $warm) $false $true -WarmupRuns 1 -conditioning 'inconclusive'
+$warm[3].exactVisibleOutput = $true
+$warm[3].winnerPromptTokens++
+Check 'warmup mismatch cannot certify an otherwise matched measurement' (@(Cohort) + $warm) $false $true -WarmupRuns 1 -conditioning 'inconclusive'
+$warm[3].winnerPromptTokens--
+foreach($fixture in $warm) {
+    # Warmup latency heavily favors the competitor but must not affect the measured win.
+    if ($fixture.stack -eq 'PaRuX') {
+        $fixture.winnerTtftMs += 50; $fixture.lastVisibleMs += 50
+        $fixture.endToEndMs += 50; $fixture.winnerBatchMs += 50
+        $fixture.winnerBatchTps = [Math]::Round(200000.0 / $fixture.winnerBatchMs, 3)
+    }
+}
+Check 'warmup latency never affects measured winner metrics' (@(Cohort) + $warm) $true $false -WarmupRuns 1 -conditioning 'requested_warmup_verified'
+$unknown = @(Cohort); $unknown[0].phase = 'old-cache'
+Check 'unknown phase cannot certify a measured winner' $unknown $false $true -conditioning 'inconclusive'
+
 Check 'exact cap with a natural stop remains eligible' @(Cohort) $true $false -MaxOutputTokens 100
 Check 'equal over-budget completion usage cannot earn a win' @(Cohort) $false $true -MaxOutputTokens 99
 $rows = @(Cohort); $rows[5].exactVisibleOutput = $false
@@ -343,6 +370,7 @@ $project = [scriptblock]::Create($text.Substring($rowStart, $rowEnd - $rowStart)
 function Project-Batch([bool]$secondProof, [int]$MaxOutputTokens = 512) {
     $rows = [System.Collections.Generic.List[object]]::new()
     $name = 'PaRuX'; $endpoint = 'redacted fixture'; $model = 'fixture'; $context = 40; $c = 2; $run = 1; $prompt = 'fixture'
+    $phase = 'measurement'
     $batchWatch = [pscustomobject]@{ Elapsed = [TimeSpan]::FromSeconds(10) }
     $results = @(foreach ($proof in @($true,$secondProof)) {
         [pscustomobject]@{

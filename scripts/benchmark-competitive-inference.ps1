@@ -599,10 +599,11 @@ function Invoke-StackMatrix([string]$name,[string]$endpoint,[string]$authHeader,
         $body = New-RequestBody $model $prompt
         foreach ($c in $Concurrency) {
             Write-Host ("{0}: context≈{1:N0}, concurrency={2}" -f $name,$context,$c)
-            for ($warm=0; $warm -lt $WarmupRuns; $warm++) {
-                [void][PaRuXCompetitiveHttpBench]::RunMany($endpoint,$authHeader,$token,$body,$c,$TimeoutSeconds,$context,$model,$expectedOutput)
-            }
-            for ($run=1; $run -le $RunsPerCell; $run++) {
+            # Keep warmup requests as evidence, in a separate phase. A
+            # requested but unverifiable warmup cannot certify this measured cell.
+            for ($trial=(1 - $WarmupRuns); $trial -le $RunsPerCell; $trial++) {
+                $phase = if ($trial -le 0) { 'warmup' } else { 'measurement' }
+                $run = if ($trial -le 0) { $WarmupRuns + $trial } else { $trial }
                 $batchWatch=[Diagnostics.Stopwatch]::StartNew()
                 $results=[PaRuXCompetitiveHttpBench]::RunMany($endpoint,$authHeader,$token,$body,$c,$TimeoutSeconds,$context,$model,$expectedOutput)
                 $batchWatch.Stop()
@@ -644,7 +645,7 @@ function Invoke-StackMatrix([string]$name,[string]$endpoint,[string]$authHeader,
                     try {
                     $rows.Add([pscustomobject]@{
                         stack=$name; endpoint=$endpoint; model=$model; contextTargetTokens=$context;
-                        promptCharacters=$prompt.Length; concurrency=$c; run=$run; requestIndex=$i+1;
+                        promptCharacters=$prompt.Length; concurrency=$c; phase=$phase; run=$run; requestIndex=$i+1;
                         success=[bool]$r.Success; comparable=[bool]$r.Comparable; error=[string]$r.Error;
                         inconclusiveReason=if ($r.VisibleTimingComplete -and $r.WinnerCompletionTokens -gt $MaxOutputTokens) {
                             'reported completion usage exceeded the requested output token limit'
@@ -669,7 +670,7 @@ function Invoke-StackMatrix([string]$name,[string]$endpoint,[string]$authHeader,
                             -f $name,$context,$c,($i+1),$_.Exception.Message)
                         $rows.Add([pscustomobject]@{
                             stack=$name; endpoint=$endpoint; model=$model; contextTargetTokens=$context;
-                            promptCharacters=$prompt.Length; concurrency=$c; run=$run; requestIndex=$i+1;
+                            promptCharacters=$prompt.Length; concurrency=$c; phase=$phase; run=$run; requestIndex=$i+1;
                             success=$false; comparable=$false; error=[string]$_.Exception.Message;
                             inconclusiveReason='row-construction-failed'; finishReason=''; reasoningObserved=$false;
                             reasoningTokens=$null; outputCharacters=$null; ttftMs=$null; lastVisibleMs=$null; endToEndMs=$null;
@@ -785,9 +786,14 @@ foreach($context in $ContextTargets){
     foreach($c in $Concurrency){
         $stats=@{}
         $samples=@{}
+        $warmups=@{}
+        $knownPhaseOnly = $true
         foreach($stack in @('PaRuX','Competitor')){
-            $sample=@($all|Where-Object{$_.stack -eq $stack -and $_.contextTargetTokens -eq $context -and $_.concurrency -eq $c})
+            $stackCell=@($all|Where-Object{$_.stack -eq $stack -and $_.contextTargetTokens -eq $context -and $_.concurrency -eq $c})
+            $sample=@($stackCell|Where-Object{$_.phase -ceq 'measurement'})
             $samples[$stack] = $sample
+            $warmups[$stack] = @($stackCell|Where-Object{$_.phase -ceq 'warmup'})
+            if ($sample.Count + $warmups[$stack].Count -ne $stackCell.Count) { $knownPhaseOnly = $false }
             $transportOk=@($sample|Where-Object{$_.success})
             $rawOk=@($sample|Where-Object{$_.success -and $_.comparable})
             $ok=@($sample|Where-Object{$_.success -and $_.winnerComparable})
@@ -805,7 +811,15 @@ foreach($context in $ContextTargets){
             }
         }
         $p=$stats['PaRuX'];$x=$stats['Competitor']
-        $paired = Test-PairedCellEvidence $samples['PaRuX'] $samples['Competitor'] $RunsPerCell $c $PaRuXModel $CompetitorModel $MaxOutputTokens
+        $warmupPaired = if ($WarmupRuns -eq 0) {
+            $warmups['PaRuX'].Count -eq 0 -and $warmups['Competitor'].Count -eq 0
+        } else {
+            Test-PairedCellEvidence $warmups['PaRuX'] $warmups['Competitor'] $WarmupRuns $c $PaRuXModel $CompetitorModel $MaxOutputTokens
+        }
+        $conditioning = if (-not $knownPhaseOnly -or -not $warmupPaired) { 'inconclusive' }
+            elseif ($WarmupRuns -gt 0) { 'requested_warmup_verified' } else { 'unconditioned' }
+        $paired = $conditioning -ne 'inconclusive' -and
+            (Test-PairedCellEvidence $samples['PaRuX'] $samples['Competitor'] $RunsPerCell $c $PaRuXModel $CompetitorModel $MaxOutputTokens)
         $inconclusive = -not $paired
         $tie = $paired -and $p.p50DecodeTps -eq $x.p50DecodeTps -and
             $p.p50TtftMs -eq $x.p50TtftMs -and $p.meanAggregateTps -eq $x.meanAggregateTps
@@ -814,7 +828,9 @@ foreach($context in $ContextTargets){
             $p.meanAggregateTps -ge $x.meanAggregateTps -and
             ($p.p50DecodeTps -gt $x.p50DecodeTps -or $p.p50TtftMs -lt $x.p50TtftMs -or
                 $p.meanAggregateTps -gt $x.meanAggregateTps)
-        $cells.Add([pscustomobject]@{contextTargetTokens=$context;concurrency=$c;parux=$p;competitor=$x;paRuXWin=$win;tied=$tie;inconclusive=$inconclusive})
+        $cells.Add([pscustomobject]@{contextTargetTokens=$context;concurrency=$c;conditioning=$conditioning;
+            paRuXWarmupAttempts=$warmups['PaRuX'].Count;competitorWarmupAttempts=$warmups['Competitor'].Count;
+            parux=$p;competitor=$x;paRuXWin=$win;tied=$tie;inconclusive=$inconclusive})
     }
 }
 
@@ -829,15 +845,15 @@ $losses=@($cells|Where-Object{-not $_.inconclusive -and -not $_.paRuXWin -and -n
 $ties=@($cells|Where-Object{$_.tied})
 $inconclusive=@($cells|Where-Object{$_.inconclusive})
 $summary=[pscustomobject]@{
-    schemaVersion=8; benchmark='external-openai-compatible-same-hardware-v8';
+    schemaVersion=9; benchmark='external-openai-compatible-same-hardware-v9';
     startedUtc=$started.ToString('o');completedUtc=[DateTime]::UtcNow.ToString('o');
     fairness=[pscustomobject]@{
         samePromptBytes=$true;sequentialStacks=$true;manualGpuResidencyHandoff=$PauseBetweenStacks;
         contextTargets=$ContextTargets;concurrency=$Concurrency;maxOutputTokens=$MaxOutputTokens;
-        runsPerCell=$RunsPerCell;warmupRuns=$WarmupRuns;
+        runsPerCell=$RunsPerCell;warmupRuns=$WarmupRuns; measuresColdStart=$false;
         workload='finite-integer-sequence-v1';referenceSequenceLength=(Get-ReferenceSequenceLength $MaxOutputTokens);
         paRuXAuthHeader=$PaRuXAuthHeader;competitorAuthHeader=$CompetitorAuthHeader;
-        note='Before publication verify same physical GPU/driver and equivalent model weights/quantization/quality. Effective prompt tok/s is client-observed exact prompt usage divided by visible TTFT, not a server-kernel-only timing. Wrong or incomplete visible lists, missing usage, hidden reasoning and finish_reason=length are inconclusive. A win requires every scheduled slot on both stacks, the exact requested API model ID reported in evidence from its response, matching prompted and completed token counts within the requested output limit from one exact standard-dispatched usage object on or after a standard stop, and positive finite latency and throughput evidence. Legacy regex rows diagnose the transport only and never award a win. Decode is a client-side proxy using reported completion tokens and a strictly positive first-to-last visible frame interval, not server kernel or per-token timing. An EOF or usage trailer is not a visible frame. A win must be at least as good on all three reported gate metrics and strictly better on at least one. Ties require full comparable evidence and equality on all three; ties, measured losses and inconclusive cells all block the mandatory gate.'
+        note='Before publication verify same physical GPU/driver and equivalent model weights/quantization/quality. Requested warmup slots must separately satisfy the same matched evidence gate and never enter measured scores. Zero requested warmups means unconditioned, not a verified cold start; no physical cache state is certified. Effective prompt tok/s is client-observed exact prompt usage divided by visible TTFT, not a server-kernel-only timing. Wrong or incomplete visible lists, missing usage, hidden reasoning and finish_reason=length are inconclusive. A win requires every scheduled slot on both stacks, the exact requested API model ID reported in evidence from its response, matching prompted and completed token counts within the requested output limit from one exact standard-dispatched usage object on or after a standard stop, and positive finite latency and throughput evidence. Legacy regex rows diagnose the transport only and never award a win. Decode is a client-side proxy using reported completion tokens and a strictly positive first-to-last visible frame interval, not server kernel or per-token timing. An EOF or usage trailer is not a visible frame. A win must be at least as good on all three reported gate metrics and strictly better on at least one. Ties require full comparable evidence and equality on all three; ties, measured losses and inconclusive cells all block the mandatory gate.'
     };
     mandatoryCells=$cells.Count;paRuXWins=@($cells|Where-Object{$_.paRuXWin}).Count;paRuXLosses=$losses.Count;
     tiedCells=$ties.Count;inconclusiveCells=$inconclusive.Count;
