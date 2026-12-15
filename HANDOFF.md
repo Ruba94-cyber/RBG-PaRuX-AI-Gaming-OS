@@ -1,3 +1,8 @@
+## 2026-12-15 - Reject a replaced GGUF before explicit first-use Chat assignment
+
+- This commit freezes the picker observation and checks exact size, timestamp and ordinary-file metadata on the held local path through existing Standard Apply. A changed file must be reviewed again; existing split behavior does not attest every shard.
+- Linux: 13/13 linked exact policy and source cases, versus 6/13 on the prior code. Windows file-sharing behavior, Core assignment, other shard integrity and WinUI remain NOT RUN.
+
 ## 2026-12-15 - Check only an explicitly selected storyboard clip range in Chat
 
 - This commit checks saved exact local clip sizes and SHA-256 for an explicit contiguous storyboard range, preserving displayed indices even with unfinished neighbors. It does not ask Core to start, verify its job receipts or assemble a video.

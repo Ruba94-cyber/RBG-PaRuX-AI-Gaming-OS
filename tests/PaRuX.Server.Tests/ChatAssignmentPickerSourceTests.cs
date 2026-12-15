@@ -52,19 +52,22 @@ public sealed class ChatAssignmentPickerSourceTests
         string source = ReadPanelSource();
         Assert.Contains("apply.Click += async (_, _) => await ApplyChatPickerSelectionAsync(combo, apply, choices);",
             source, StringComparison.Ordinal);
-        Assert.Contains("new RoleOverrideChoice(m.FilePath,", source, StringComparison.Ordinal);
+        Assert.Contains("new OnboardingChatAssignmentFile(m.FilePath, m.SizeBytes, m.LastWriteTimeUtc", source, StringComparison.Ordinal);
         Assert.Contains("ReferenceEquals(choice, selection)", source, StringComparison.Ordinal);
         Assert.Contains("CorporateModelImportPolicy.IsAcceptableModel(model.FileName, model.SizeBytes)", source, StringComparison.Ordinal);
         Assert.Contains("model.SplitSet is { Complete: false }", source, StringComparison.Ordinal);
         Assert.Contains("FileAttributes.ReparsePoint", source, StringComparison.Ordinal);
-        Assert.Contains("CorporateModelImportPolicy.HasGgufHeader(path)", source, StringComparison.Ordinal);
+        Assert.Contains("FileAttributes.Offline", source, StringComparison.Ordinal);
 
         string apply = Between(source, "private async Task ApplyChatPickerSelectionAsync", "public RoleProfilePanel(bool startAdvanced");
         Assert.Contains("!_chatAssignmentOnly || !IsLoaded || _busy || SelectedChatChoice(combo, choices)", apply, StringComparison.Ordinal);
-        Assert.Contains("!IsReadableLocalChatModel(choice.Path)", apply, StringComparison.Ordinal);
-        Assert.Contains("!CorporateMode.IsActive && CorporateModelImportPolicy.IsFallbackOnlyModelPath(choice.Path)", apply, StringComparison.Ordinal);
-        Assert.Contains("await ModelRolesClient.Current.SetRoleAsync(\"standard\", choice.Path, timeout.Token);",
+        Assert.Contains("!IsLocalChatAssignmentPath(path)", apply, StringComparison.Ordinal);
+        Assert.Contains("!CorporateMode.IsActive && CorporateModelImportPolicy.IsFallbackOnlyModelPath(path)", apply, StringComparison.Ordinal);
+        Assert.Contains("await ModelRolesClient.Current.SetRoleAsync(\"standard\", path, timeout.Token);",
             apply, StringComparison.Ordinal);
+        Assert.Contains("using FileStream? lease = choice.File.TryOpen();", apply, StringComparison.Ordinal);
+        Assert.True(apply.IndexOf("if (lease is null)", StringComparison.Ordinal) <
+            apply.IndexOf("SetRoleAsync(", StringComparison.Ordinal));
         Assert.Contains("CancellationTokenSource(TimeSpan.FromSeconds(15))", apply, StringComparison.Ordinal);
         Assert.Equal(1, apply.Split("SetRoleAsync(", StringSplitOptions.None).Length - 1);
         Assert.DoesNotContain("VerifyLocalChat", apply, StringComparison.Ordinal);

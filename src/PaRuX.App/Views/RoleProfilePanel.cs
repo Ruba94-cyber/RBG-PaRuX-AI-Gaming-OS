@@ -72,10 +72,12 @@ namespace PaRuX.Views
             AutomationProperties.SetAutomationId(combo, "RoleProfile_ChatAssignment_Model");
             AutomationProperties.SetName(combo, it ? "Modello locale per Chat" : "Local model for Chat");
             var choices = installedChatModels.Where(IsChatPickerModel)
-                .Select(m => new RoleOverrideChoice(m.FilePath, ModelHubRowPresentation.CompactManualLabel(m.Alias, m.FileName)))
-                .DistinctBy(choice => choice.Path, StringComparer.OrdinalIgnoreCase)
+                .Select(m => new ChatAssignmentChoice(
+                    new OnboardingChatAssignmentFile(m.FilePath, m.SizeBytes, m.LastWriteTimeUtc, m.SplitSet is not null),
+                    ModelHubRowPresentation.CompactManualLabel(m.Alias, m.FileName)))
+                .DistinctBy(choice => choice.File.Path, StringComparer.OrdinalIgnoreCase)
                 .OrderBy(choice => choice.Name, StringComparer.OrdinalIgnoreCase).ToArray();
-            foreach (RoleOverrideChoice choice in choices)
+            foreach (ChatAssignmentChoice choice in choices)
                 combo.Items.Add(new ComboBoxItem { Content = choice.Name, Tag = choice });
             combo.SelectedIndex = -1;
             combo.IsEnabled = choices.Length != 0;
@@ -105,11 +107,13 @@ namespace PaRuX.Views
                 && string.Equals(Path.GetFileName(path), model.FileName, StringComparison.OrdinalIgnoreCase);
         }
 
-        private static RoleOverrideChoice? SelectedChatChoice(ComboBox combo, IReadOnlyList<RoleOverrideChoice> choices) =>
-            combo.SelectedItem is ComboBoxItem { Tag: RoleOverrideChoice selection }
+        private sealed record ChatAssignmentChoice(OnboardingChatAssignmentFile File, string Name);
+
+        private static ChatAssignmentChoice? SelectedChatChoice(ComboBox combo, IReadOnlyList<ChatAssignmentChoice> choices) =>
+            combo.SelectedItem is ComboBoxItem { Tag: ChatAssignmentChoice selection }
                 && choices.Any(choice => ReferenceEquals(choice, selection)) ? selection : null;
 
-        private static bool IsReadableLocalChatModel(string path)
+        private static bool IsLocalChatAssignmentPath(string path)
         {
             try
             {
@@ -122,9 +126,11 @@ namespace PaRuX.Views
                 {
                     if (part.Length == 0 || part[^1] is '.' or ' ') return false;
                     prefix = Path.Combine(prefix, part);
-                    if ((File.GetAttributes(prefix) & FileAttributes.ReparsePoint) != 0) return false;
+                    const FileAttributes remoteOrRedirected = FileAttributes.ReparsePoint | FileAttributes.Offline
+                        | (FileAttributes)0x00040000 | (FileAttributes)0x00400000; // Recall on open/data access.
+                    if ((File.GetAttributes(prefix) & remoteOrRedirected) != 0) return false;
                 }
-                return CorporateModelImportPolicy.HasGgufHeader(path);
+                return true;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
             {
@@ -132,14 +138,25 @@ namespace PaRuX.Views
             }
         }
 
-        private async Task ApplyChatPickerSelectionAsync(ComboBox combo, Button apply, IReadOnlyList<RoleOverrideChoice> choices)
+        private async Task ApplyChatPickerSelectionAsync(ComboBox combo, Button apply, IReadOnlyList<ChatAssignmentChoice> choices)
         {
             if (!_chatAssignmentOnly || !IsLoaded || _busy || SelectedChatChoice(combo, choices) is not { } choice)
                 return;
             bool it = Italian;
-            if (!IsReadableLocalChatModel(choice.Path) || (!CorporateMode.IsActive && CorporateModelImportPolicy.IsFallbackOnlyModelPath(choice.Path)))
+            string path = choice.File.Path;
+            if (!IsLocalChatAssignmentPath(path) || (!CorporateMode.IsActive && CorporateModelImportPolicy.IsFallbackOnlyModelPath(path)))
             {
                 _status.Text = it ? "Il modello scelto non è disponibile per Chat." : "The selected model is not available for Chat.";
+                return;
+            }
+
+            // Hold the observed GGUF entry open for read through the existing owner request.
+            // This denies ordinary writes/deletes on Windows; it does not verify a split set's other parts.
+            using FileStream? lease = choice.File.TryOpen();
+            if (lease is null)
+            {
+                _status.Text = it ? "Il file è cambiato o non è disponibile. Riapri la scelta del modello locale."
+                                  : "The file changed or is unavailable. Reopen the local model picker.";
                 return;
             }
 
@@ -151,8 +168,8 @@ namespace PaRuX.Views
             try
             {
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-                ModelRoleStatus response = await ModelRolesClient.Current.SetRoleAsync("standard", choice.Path, timeout.Token);
-                if (!RoleProfilePresenter.ConfirmsChatAssignment(response, choice.Path))
+                ModelRoleStatus response = await ModelRolesClient.Current.SetRoleAsync("standard", path, timeout.Token);
+                if (!RoleProfilePresenter.ConfirmsChatAssignment(response, path))
                     throw new InvalidDataException("Core did not confirm the selected Chat model.");
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
