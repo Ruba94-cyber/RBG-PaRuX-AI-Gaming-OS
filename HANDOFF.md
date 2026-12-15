@@ -1,3 +1,5 @@
+- **Windows BIC-08:** Project pins respect exact source enablement even if indexed rows survive a disable/removal. Eleven exact linked TEMP SQLite cases passed, including absence of lookup when disabled, source change during read, and a positive re-enable. No actual user files, inference or native Windows executed.
+
 - **Windows BIC-16/4B:** Guided assistant setup now passes the exact detached plan pins to the existing immutable tree and replan checks. Thirty-nine linked planner and exact inert entry-point cases passed. No provider, real download, runtime or native Windows executed.
 
 - **Windows BIC-13:** Ordinary English and Italian questions about story pacing, framing or tone no longer get consumed by exact numbered-scene review. 140 focused projection checks and the existing actual TEMP SQLite/linked inert discussion flow passed. Native WinUI, Core and inference remain NOT RUN.

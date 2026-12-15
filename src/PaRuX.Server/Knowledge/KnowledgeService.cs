@@ -207,6 +207,9 @@ public sealed partial class KnowledgeJobService : IDisposable
 
     public IReadOnlyCollection<string> EnabledSourceIds() => _sources.ListEnabledSourceIds();
 
+    internal bool IsEnabledSource(string sourceId) =>
+        IsExplicitSearchSourceId(sourceId) && _sources.IsEnabledSource(sourceId);
+
     /// <summary>The chosen sources that exist and are enabled; every enabled source when none are chosen.</summary>
     public IReadOnlyCollection<string> ScopedSourceIds(IReadOnlyCollection<string>? chosen)
     {

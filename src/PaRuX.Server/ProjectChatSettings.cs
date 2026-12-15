@@ -119,15 +119,21 @@ public sealed class KnowledgePinnedDocumentSource : IPinnedDocumentSource
     private readonly KnowledgeJobService _knowledge;
     public KnowledgePinnedDocumentSource(KnowledgeJobService knowledge) => _knowledge = knowledge;
 
-    public PinCandidate Resolve(PinnedDocumentRef pin) => Resolve(_knowledge.Index, pin);
+    public PinCandidate Resolve(PinnedDocumentRef pin) => Resolve(_knowledge.Index, pin, _knowledge.IsEnabledSource);
 
-    internal static PinCandidate Resolve(KnowledgeIndex index, PinnedDocumentRef pin)
+    internal static PinCandidate Resolve(KnowledgeIndex index, PinnedDocumentRef pin, Func<string, bool> isEnabledSource)
     {
         try
         {
+            // Persisting a pin does not override the registry's retrieval scope.
+            if (!isEnabledSource(pin.SourceId)) return new PinCandidate(pin.Name, null, false);
             var passages = index.ReadPinnedPassages(pin.SourceId, pin.Name, out bool ambiguous, out bool previous);
             if (passages is null)
+            {
+                // A source disabled during lookup must not disclose index evidence.
+                if (!isEnabledSource(pin.SourceId)) return new PinCandidate(pin.Name, null, false);
                 return new PinCandidate(pin.Name, null, false) { Ambiguous = ambiguous, PreviousIndexedVersion = previous };
+            }
             var text = new StringBuilder();
             foreach (IndexedPassage passage in passages)
             {
@@ -135,7 +141,10 @@ public sealed class KnowledgePinnedDocumentSource : IPinnedDocumentSource
                 text.Append(passage.Text);
                 if (text.Length >= MaxDocumentCharacters) { text.Length = MaxDocumentCharacters; break; }
             }
-            return new PinCandidate(pin.Name, text.ToString(), true);
+            string boundedText = text.ToString();
+            // The source can be disabled during the index read or text assembly.
+            if (!isEnabledSource(pin.SourceId)) return new PinCandidate(pin.Name, null, false);
+            return new PinCandidate(pin.Name, boundedText, true);
         }
         catch (Exception)
         {

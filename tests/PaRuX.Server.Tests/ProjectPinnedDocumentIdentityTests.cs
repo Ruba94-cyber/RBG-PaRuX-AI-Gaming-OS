@@ -84,7 +84,7 @@ public sealed class ProjectPinnedDocumentIdentityTests : IDisposable
         using var index = Open();
         Seed("source-a", "one/notes.md", "notes.md", "First");
         Seed("source-a", "two/notes.md", "notes.md", "Second");
-        var candidate = KnowledgePinnedDocumentSource.Resolve(index, new() { Name = "notes.md", SourceId = "source-a" });
+        var candidate = KnowledgePinnedDocumentSource.Resolve(index, new() { Name = "notes.md", SourceId = "source-a" }, _ => true);
         var plan = DocumentPinPolicy.Plan([candidate], 1000, text => text.Length);
         Assert.Equal(0, plan.UsedTokens);
         Assert.Null(candidate.Text);
@@ -177,7 +177,7 @@ INSERT INTO kn_chunks(file_id,ord,text,char_offset) VALUES(last_insert_rowid(),1
 
     private sealed class Docs(KnowledgeIndex index) : IPinnedDocumentSource
     {
-        public PinCandidate Resolve(PinnedDocumentRef pin) => KnowledgePinnedDocumentSource.Resolve(index, pin);
+        public PinCandidate Resolve(PinnedDocumentRef pin) => KnowledgePinnedDocumentSource.Resolve(index, pin, _ => true);
         public IReadOnlyList<PinnableDocumentDto> Search(string query) => throw new InvalidOperationException("No search expected.");
     }
 
