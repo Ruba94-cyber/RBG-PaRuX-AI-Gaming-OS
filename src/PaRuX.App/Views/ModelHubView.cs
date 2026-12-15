@@ -2546,6 +2546,9 @@ namespace PaRuX.Views
                         actions.Children.Add(promote);
                     }
                     card.Children.Add(actions);
+                    if (GetPinnedShortlistChallenger(candidate.Key) is { } discoverTarget
+                        && TryGetShortlistInventoryPeer() is { } discoverPeer)
+                        card.Children.Add(BuildMeasuredFileDiscoverHandoff(discoverTarget, discoverPeer));
                     if (TryGetShortlistInventoryPeer() is { } adoptionPeer
                         && GetCandidateManualChatReview(candidate.Key) is { } adoptionReview)
                     {

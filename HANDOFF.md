@@ -1,3 +1,5 @@
+- **Windows BIC-16:** Advanced comparison can take the owner to the exact installed Discover card and focus its manual speed check without executing it. 14 offline checks passed plus C# parsing; native WinUI/Core and hardware timing remain NOT RUN.
+
 - **Windows acceptance preflight:** A runtime-only, mismatched or incomplete SDK is no longer conflated with the pinned SDK. Portable PowerShell fixtures passed; actual Windows SDK resolution and native acceptance remain NOT RUN.
 
 - **Windows BIC-03:** Opening Models or changing the saved benchmark target no longer probes the provider. Explicit reachability checks use only the reviewed registration. Nine offline behavioral checks passed, plus C# and XAML syntax checks. Native Core, WinUI, provider contact and benchmark execution remain NOT RUN.

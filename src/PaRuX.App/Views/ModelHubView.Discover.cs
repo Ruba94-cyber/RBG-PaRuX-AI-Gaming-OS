@@ -117,6 +117,7 @@ namespace PaRuX.Views
             AutomationProperties.SetName(_discoverSearch, T("Search models", "Cerca modelli"));
             _discoverSearch.TextChanged += (_, _) =>
             {
+                _measuredDiscoverSearchRevision++;
                 RetireDiscoverOnlineSearch();
                 RenderDiscover(retainVisibleSpeed: true);
             };
