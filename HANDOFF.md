@@ -1,3 +1,8 @@
+## 2026-12-15 - Reject contradictory TRX execution identities
+
+- The shared TRX reader refuses a passing summary when supplied execution IDs are missing on some rows, malformed, zero, or repeated, including a pass and skip sharing an ID. Different theory executions can legitimately use the same display label. Legacy reports without execution IDs remain readable and explicitly report that those identities were not supplied. This is report validation, not run authenticity or native acceptance.
+- Linux PowerShell: TRX and throttled checkpoint fixtures passed, plus 52 DPI and 36 semantic benchmark evidence fixtures. The prior reader accepted all six new contradictory cases. One retained managed VSTest report had seven distinct results and no skips. Native WinUI, Windows throttling and the actual 50,000-file Windows benchmark remain NOT RUN.
+
 ## 2026-12-15 - Review saved managed model updates in Update Manager
 
 - The explicit Review saved model updates action shows bounded saved matches from the reviewed already-running local Core and its managed library. Exact single-file GGUF name and publisher path, unambiguous managed provenance, immutable revisions and SHA-256 are required. No online check, download, install, link, autoswitch or Core start is added. A stale card or replacement Core cannot contribute a result.

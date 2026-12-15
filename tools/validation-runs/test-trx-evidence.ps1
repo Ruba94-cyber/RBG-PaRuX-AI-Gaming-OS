@@ -45,6 +45,34 @@ try {
     $proof = Read-PaRuXTrxEvidence -Path $fixture
     Assert-Equal $proof.status 'PASS' 'real executions with explicit skip count'
     Assert-Equal $proof.notExecuted 1 'skip count'
+    Assert-Equal $proof.executionIdentity 'NOT REPORTED' 'legacy row identity is not inferred'
+
+    $firstId = '10443071-fec4-4cc7-9358-1a2fc79fd1a1'
+    $secondId = '21cd6256-323a-4f4e-b3db-7d91d2381dd2'
+    $skippedId = '8108915d-76fb-4b2a-b800-79d5273b260f'
+    $identified = $greenRows.Replace('testName="Example.First"', "executionId=`"$firstId`" testName=`"Example.Theory`"")
+    $identified = $identified.Replace('testName="Example.Second"', "executionId=`"$secondId`" testName=`"Example.Theory`"")
+    $identified = $identified.Replace('testName="Example.Skipped"', "executionId=`"$skippedId`" testName=`"Example.Skipped`"")
+    Write-Sample 'Completed' $greenCounters $identified
+    $proof = Read-PaRuXTrxEvidence -Path $fixture
+    Assert-Equal $proof.status 'PASS' 'same display label can describe independent theory executions'
+    Assert-Equal $proof.executionIdentity 'UNIQUE' 'all execution identities observed'
+
+    $invalidIdentities = [ordered]@{
+        'repeated pass' = $identified.Replace($secondId, $firstId.ToUpperInvariant())
+        'pass and skip share an identity' = $identified.Replace($skippedId, $firstId)
+        'missing identity' = $identified.Replace("executionId=`"$secondId`" ", '')
+        'malformed identity' = $identified.Replace($skippedId, 'not-a-guid')
+        'empty identity' = $identified.Replace($skippedId, '')
+        'zero GUID' = $identified.Replace($skippedId, [Guid]::Empty.ToString())
+    }
+    $accepted = @(foreach ($case in $invalidIdentities.GetEnumerator()) {
+        Write-Sample 'Completed' $greenCounters $case.Value
+        try {
+            if ((Read-PaRuXTrxEvidence -Path $fixture).status -eq 'PASS') { $case.Key }
+        } catch { }
+    })
+    Assert-Equal ($accepted -join ', ') '' 'contradictory executions cannot earn a pass'
     Write-Sample 'Completed' ('total="0" executed="0" passed="0" failed="0" notExecuted="0" ' + $zero)
     Assert-Equal (Read-PaRuXTrxEvidence -Path $fixture).status 'FAIL' 'no matching tests'
     Write-Sample 'Completed' ('total="3" executed="0" passed="0" failed="0" notExecuted="3" ' + $zero)

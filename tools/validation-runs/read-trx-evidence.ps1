@@ -92,6 +92,27 @@ function Read-PaRuXTrxEvidenceDocument {
             $reportedSkippedRows -ne $unexecuted -or $allResultElements.Count -ne $resultRows.Count) {
             throw 'TRX passing summary does not match the observed test result rows.'
         }
+        # Modern VSTest supplies one GUID per result, not one per test
+        # definition. Repeated methods/theory labels are possible, but a
+        # repeated execution identifier is not a second result. Reject mixed
+        # evidence rather than treating missing identifiers as extra runs.
+        $identifiedRows = $doc.SelectNodes('/trx:TestRun/trx:Results/trx:UnitTestResult[@executionId]', $ns)
+        if ($identifiedRows.Count -gt 0) {
+            if ($identifiedRows.Count -ne $resultRows.Count) {
+                throw 'TRX result rows report incomplete execution identities.'
+            }
+            $executions = [Collections.Generic.HashSet[Guid]]::new()
+            foreach ($row in $identifiedRows) {
+                $id = [Guid]::Empty
+                if (-not [Guid]::TryParseExact($row.GetAttribute('executionId'), 'D', [ref]$id) -or
+                    $id -eq [Guid]::Empty -or -not $executions.Add($id)) {
+                    throw 'TRX result rows report invalid or repeated execution identities.'
+                }
+            }
+            $result['executionIdentity'] = 'UNIQUE'
+        } else {
+            $result['executionIdentity'] = 'NOT REPORTED'
+        }
         $result['status'] = 'PASS'
     }
     if ($RequiredClasses.Count -gt 0 -or $RequiredTests.Count -gt 0) {
