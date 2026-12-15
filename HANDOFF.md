@@ -1,3 +1,8 @@
+## 2026-12-15 - Retire streaming display consent when the reviewed screen or mode changes
+
+- This commit clears consent when the chosen streaming TV, resolution, refresh or HDR changes. Immediately before Start, the view rebuilds the observed TV choices and only sends the reviewed display flag. Missing/ambiguous TV choices cannot inherit the old grant. Stop and existing Core display/fallback behavior are unchanged.
+- Linux: 23/23 exact extracted view and choice checks with inert settings and Core controls versus 16/23 on the parent. No actual streaming, Windows display change or WinUI run.
+
 ## 2026-12-15 - Follow actual Word outline levels in structured citations
 
 - This commit resolves section hierarchy using actual Word heading levels, including gaps, repeated levels and explicitly assigned outline/body paragraphs. It does not write or open the original file. Earlier structured projections remain stored but require reindexing before use. Classic and archived readers are unchanged.

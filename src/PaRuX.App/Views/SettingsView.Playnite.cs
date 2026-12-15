@@ -488,18 +488,11 @@ namespace PaRuX.Views
         private static string? _streamScreenStableId
         {
             get => string.IsNullOrWhiteSpace(SettingsStore.Current.Data.StreamingScreenStableId) ? null : SettingsStore.Current.Data.StreamingScreenStableId;
-            set { SettingsStore.Current.Data.StreamingScreenStableId = value ?? string.Empty; SettingsStore.Current.Save(); }
         }
         private static StreamingDisplayMode? _streamMode
         {
             get => StreamingDisplayMode.Options.FirstOrDefault(m =>
                 m.Kind == SettingsStore.Current.Data.StreamingModeKind && m.Value == SettingsStore.Current.Data.StreamingModeValue);
-            set
-            {
-                SettingsStore.Current.Data.StreamingModeKind = value?.Kind ?? string.Empty;
-                SettingsStore.Current.Data.StreamingModeValue = value?.Value ?? string.Empty;
-                SettingsStore.Current.Save();
-            }
         }
         private static bool _streamConsentGiven
         {
@@ -517,9 +510,7 @@ namespace PaRuX.Views
             _stScreen.SelectionChanged += (_, _) =>
             {
                 if (_plApplying || _stScreen.SelectedItem is not ComboBoxItem it) return;
-                if (_streamMode?.Kind == "Hdr" && !string.Equals(_streamScreenStableId, it.Tag as string, StringComparison.OrdinalIgnoreCase))
-                    ResetHdrConsent();
-                _streamScreenStableId = it.Tag as string;
+                SaveStreamingChoice(it.Tag as string, _streamMode);
             };
             card.Children.Insert(card.Children.Count - 1, _stScreen);
 
@@ -531,70 +522,93 @@ namespace PaRuX.Views
             _stMode.SelectionChanged += (_, _) =>
             {
                 if (_plApplying || _stMode.SelectedItem is not ComboBoxItem it) return;
-                var next = it.Tag as StreamingDisplayMode;
-                if (next != _streamMode && (next?.Kind == "Hdr" || _streamMode?.Kind == "Hdr")) ResetHdrConsent();
-                _streamMode = next;
+                SaveStreamingChoice(_streamScreenStableId, it.Tag as StreamingDisplayMode);
             };
             card.Children.Insert(card.Children.Count - 1, _stMode);
 
             _stConsent = new CheckBox
             {
-                Content = T("Allow PaRuX to change this display while streaming (restored when streaming stops)",
-                    "Consenti a PaRuX di cambiare questo schermo durante lo streaming (ripristinato quando lo streaming si ferma)"),
+                Content = T("Allow this display setting while streaming (reverts when streaming stops). Changing the screen or mode asks again.",
+                    "Consenti questa impostazione durante lo streaming (ripristinata allo stop). Se cambi schermo o modalità, conferma di nuovo."),
                 IsChecked = _streamConsentGiven
             };
             AutomationProperties.SetAutomationId(_stConsent, "Settings_Streaming_DisplayConsent_Check");
-            _stConsent.Checked += (_, _) => _streamConsentGiven = true;
-            _stConsent.Unchecked += (_, _) => _streamConsentGiven = false;
+            _stConsent.Checked += (_, _) => { if (!_plApplying) _streamConsentGiven = true; };
+            _stConsent.Unchecked += (_, _) => { if (!_plApplying) _streamConsentGiven = false; };
             card.Children.Insert(card.Children.Count - 1, _stConsent);
 
             RebuildStreamingScreenItems();
         }
 
-        private void ResetHdrConsent()
+        private void SaveStreamingChoice(string? screen, StreamingDisplayMode? mode)
         {
-            _streamConsentGiven = false;
-            if (_stConsent is not null) _stConsent.IsChecked = false;
+            bool changed = !string.Equals(_streamScreenStableId, screen, StringComparison.OrdinalIgnoreCase)
+                || _streamMode != mode;
+            bool canConsent = screen is not null && mode is not null;
+            if (changed || (!canConsent && _streamConsentGiven))
+            {
+                // Persist the new choice and its revoked consent together.
+                var data = SettingsStore.Current.Data;
+                data.StreamingScreenStableId = screen ?? string.Empty;
+                data.StreamingModeKind = mode?.Kind ?? string.Empty;
+                data.StreamingModeValue = mode?.Value ?? string.Empty;
+                data.StreamingDisplayConsent = false;
+                SettingsStore.Current.Save();
+            }
+
+            if (_stConsent is null) return;
+            bool applying = _plApplying;
+            _plApplying = true;
+            try
+            {
+                _stConsent.IsChecked = canConsent && _streamConsentGiven;
+                _stConsent.IsEnabled = canConsent;
+            }
+            finally { _plApplying = applying; }
         }
 
         /// <summary>Refills the screen list from the TVs the owner selected, keeping the session choice when that TV is still there.</summary>
         private void RebuildStreamingScreenItems()
         {
             if (_stScreen is null) return;
+            bool applying = _plApplying;
             _plApplying = true;
             try
             {
                 _stScreen.Items.Clear();
                 _stScreen.Items.Add(new ComboBoxItem { Content = T("Leave the display unchanged", "Lascia lo schermo invariato"), Tag = null });
                 ComboBoxItem? selected = null;
-                foreach (ConsoleTvEntry tv in SettingsStore.Current.Data.ConsoleTvs ?? new System.Collections.Generic.List<ConsoleTvEntry>())
+                var tvs = SettingsStore.Current.Data.ConsoleTvs ?? new System.Collections.Generic.List<ConsoleTvEntry>();
+                foreach (var known in tvs.Where(tv => tv is { Selected: true } && !string.IsNullOrWhiteSpace(tv.StableId))
+                    .GroupBy(tv => tv.StableId.Trim(), StringComparer.OrdinalIgnoreCase))
                 {
-                    if (!tv.Selected || string.IsNullOrWhiteSpace(tv.StableId)) continue;
-                    var item = new ComboBoxItem { Content = string.IsNullOrWhiteSpace(tv.Name) ? tv.StableId : tv.Name, Tag = tv.StableId };
+                    if (known.Key.Length > 128 || known.Count() != 1) continue;
+                    ConsoleTvEntry tv = known.First();
+                    var item = new ComboBoxItem { Content = string.IsNullOrWhiteSpace(tv.Name) ? known.Key : tv.Name, Tag = known.Key };
                     _stScreen.Items.Add(item);
-                    if (string.Equals(tv.StableId, _streamScreenStableId, StringComparison.OrdinalIgnoreCase)) selected = item;
+                    if (string.Equals(known.Key, _streamScreenStableId?.Trim(), StringComparison.OrdinalIgnoreCase)) selected = item;
                 }
                 _stScreen.SelectedItem = selected ?? _stScreen.Items[0];
-                if (selected is null) _streamScreenStableId = null;
+                SaveStreamingChoice(selected?.Tag as string, _streamMode);
                 _stMode!.SelectedIndex = _streamMode is null ? 0 : StreamingDisplayMode.Options.ToList().IndexOf(_streamMode) + 1;
             }
-            finally { _plApplying = false; }
+            finally { _plApplying = applying; }
         }
 
         private async Task StreamingActionAsync(bool start)
         {
             StreamingStartChoice? choice = null;
-            bool consent = _stConsent?.IsChecked == true;
             string? notice = null;
             if (start)
             {
                 RebuildStreamingScreenItems();
+                bool consent = _stConsent?.IsChecked == true && _streamConsentGiven;
                 choice = StreamingDisplayChoice.Build(SettingsStore.Current.Data.ConsoleTvs, _streamScreenStableId, _streamMode, consent);
                 if (_streamScreenStableId is not null && _streamMode is not null && !consent)
                     notice = T("Display consent is off, so the display stays unchanged. ", "Il consenso allo schermo è disattivato: lo schermo resta invariato. ");
             }
             var result = start
-                ? await PlayniteClient.Current.StartStreamingAsync(allowStartSunshine: false, choice!, allowDisplayChange: consent)
+                ? await PlayniteClient.Current.StartStreamingAsync(allowStartSunshine: false, choice!, allowDisplayChange: choice!.AllowDisplayChange)
                 : await PlayniteClient.Current.StopStreamingAsync();
             // A refusal (for example "Chosen display is not connected ...") is shown as the status line, never hidden.
             string text = result.Error ?? T("Streaming mode updated.", "Modalità streaming aggiornata.");
