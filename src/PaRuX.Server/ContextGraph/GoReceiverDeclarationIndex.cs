@@ -2,7 +2,7 @@ using PaRuX.Contracts;
 
 namespace PaRuX.Server.ContextGraph;
 
-/// <summary>Bounded syntax-only exact Go receiver and interface method locations, not type resolution.</summary>
+/// <summary>Bounded syntax-only exact Go receiver method and named type member locations, not type resolution.</summary>
 internal static class GoReceiverDeclarationIndex
 {
     private const int MaxCharacters = 256 * 1024;
@@ -29,8 +29,8 @@ internal static class GoReceiverDeclarationIndex
         if (tokens == null) return [];
 
         var rows = new List<(string Name, string Signature, int LineNumber)>();
-        var interfaces = new List<(string Name, string Signature, int LineNumber)>();
-        var interfaceCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var members = new List<(string Name, string Signature, int LineNumber)>();
+        var memberCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         int groupedTypesAt = -1;
         var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         var brackets = new Stack<string>();
@@ -47,20 +47,20 @@ internal static class GoReceiverDeclarationIndex
             }
             bool statementStart = i == 0 || tokens[i - 1].Text == ";"
                 || (tokens[i - 1].Line < current.Line && EndsStatement(tokens[i - 1]));
-            int interfaceOwner = -1;
+            int typeOwner = -1;
             if (brackets.Count == 0 && statementStart && current.Text == "type" && i + 1 < tokens.Count)
             {
                 if (tokens[i + 1].Text == "(") groupedTypesAt = i + 1;
-                else interfaceOwner = i + 1;
+                else typeOwner = i + 1;
             }
             else if (brackets.Count == 1 && groupedTypesAt >= 0 && i > groupedTypesAt
                      && (statementStart || i == groupedTypesAt + 1))
-                interfaceOwner = i;
-            if (interfaceOwner >= 0)
-                foreach (var item in InterfaceMethods(tokens, interfaceOwner, ct))
+                typeOwner = i;
+            if (typeOwner >= 0)
+                foreach (var item in NamedTypeMembers(tokens, typeOwner, ct))
                 {
-                    interfaceCounts[item.Name] = interfaceCounts.GetValueOrDefault(item.Name) + 1;
-                    interfaces.Add(item);
+                    memberCounts[item.Name] = memberCounts.GetValueOrDefault(item.Name) + 1;
+                    members.Add(item);
                 }
 
             switch (current.Text)
@@ -77,7 +77,7 @@ internal static class GoReceiverDeclarationIndex
         }
         if (brackets.Count != 0) return [];
         return rows.Where(row => counts[row.Name] == 1)
-            .Concat(interfaces.Where(row => interfaceCounts[row.Name] == 1 && !counts.ContainsKey(row.Name)))
+            .Concat(members.Where(row => memberCounts[row.Name] == 1 && !counts.ContainsKey(row.Name)))
             .ToList();
     }
 
@@ -85,9 +85,9 @@ internal static class GoReceiverDeclarationIndex
         || (token.Identifier && !Keywords.Contains(token.Text))
         || (token.Text.Length == 1 && char.IsAsciiDigit(token.Text[0]));
 
-    // Read only direct method declarations. Embedded interfaces, constraint
-    // unions, nested signature interfaces and aliases do not own these locations.
-    private static IEnumerable<(string Name, string Signature, int LineNumber)> InterfaceMethods(
+    // Read only direct members. Embedded interfaces, constraint
+    // unions, nested signature members and aliases do not own these locations.
+    private static IEnumerable<(string Name, string Signature, int LineNumber)> NamedTypeMembers(
         List<Token> tokens, int i, CancellationToken ct)
     {
         Token owner = tokens[i++];
@@ -103,10 +103,11 @@ internal static class GoReceiverDeclarationIndex
                 i++;
             } while (depth > 0 && i < tokens.Count);
         }
-        if (i + 1 >= tokens.Count || tokens[i].Text != "interface" || tokens[i + 1].Text != "{"
+        if (i + 1 >= tokens.Count || tokens[i].Text is not ("interface" or "struct") || tokens[i + 1].Text != "{"
             || tokens[i - 1].Line != tokens[i].Line)
             yield break;
 
+        bool isInterface = tokens[i].Text == "interface";
         int first = i + 2;
         int nesting = 0;
         for (i = first; i < tokens.Count; i++)
@@ -118,17 +119,54 @@ internal static class GoReceiverDeclarationIndex
                 if (member.Text == "}") yield break;
                 bool memberStart = i == first || tokens[i - 1].Text == ";"
                     || (tokens[i - 1].Line < member.Line && EndsStatement(tokens[i - 1]));
-                if (memberStart && member.Identifier && member.Text != "_" && !Keywords.Contains(member.Text)
-                    && i + 1 < tokens.Count && tokens[i + 1].Text == "(" && tokens[i + 1].Line == member.Line)
+                if (memberStart && IsMemberName(member))
                 {
-                    string name = owner.Text + "." + member.Text;
-                    if (name.Length <= 240 && SavedRepoSymbolSearchPolicy.IsSafeName(name))
-                        yield return (name, "interface method " + name, member.Line);
+                    if (isInterface && i + 1 < tokens.Count && tokens[i + 1].Text == "(" && tokens[i + 1].Line == member.Line)
+                    {
+                        string name = owner.Text + "." + member.Text;
+                        if (name.Length <= 240 && SavedRepoSymbolSearchPolicy.IsSafeName(name))
+                            yield return (name, "interface method " + name, member.Line);
+                    }
+                    else if (!isInterface)
+                    {
+                        foreach (Token field in NamedStructFields(tokens, i, ct))
+                        {
+                            string name = owner.Text + "." + field.Text;
+                            if (name.Length <= 240 && SavedRepoSymbolSearchPolicy.IsSafeName(name))
+                                yield return (name, "struct field " + name, field.Line);
+                        }
+                    }
                 }
             }
             if (member.Text is "(" or "[" or "{") nesting++;
             else if (member.Text is ")" or "]" or "}") nesting--;
         }
+    }
+
+    private static bool IsMemberName(Token token) =>
+        token.Identifier && token.Text != "_" && !Keywords.Contains(token.Text);
+
+    private static IEnumerable<Token> NamedStructFields(List<Token> tokens, int i, CancellationToken ct)
+    {
+        var names = new List<Token> { tokens[i++] };
+        while (i + 1 < tokens.Count && tokens[i].Text == "," && tokens[i].Line == names[^1].Line)
+        {
+            ct.ThrowIfCancellationRequested();
+            Token following = tokens[++i];
+            if (!IsMemberName(following) && following.Text != "_") yield break;
+            names.Add(following);
+            i++;
+        }
+
+        // A second identifier or unambiguous type prefix proves this is a named
+        // field, not an embedding like Package.Type, *Type or Type[T]. Leave
+        // bracket-prefixed and channel-receive types unprojected here.
+        if (i >= tokens.Count || tokens[i].Line != names[^1].Line) yield break;
+        string type = tokens[i].Text;
+        if (!IsMemberName(tokens[i]) && type is not ("*" or "func" or "struct" or "interface" or "map" or "chan"))
+            yield break;
+        foreach (Token field in names.Where(IsMemberName))
+            yield return field;
     }
 
     private static (string Name, string Signature, int LineNumber)? ReceiverMethod(List<Token> tokens, int i)

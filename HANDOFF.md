@@ -1,3 +1,8 @@
+## 2026-12-15 - Navigate exact named Go struct field declarations
+
+- This commit adds exact owner-qualified field declaration locations for named Go structs, including grouped or generic fields. It omits ambiguous and embedded entries, preserves earlier navigation and updates only the Go projection epoch.
+- Linux: 8/8 direct linked Go parser and temporary SQLite reader checks, versus 6/8 on the prior code. Full server epoch reopen, LSP, WinUI and native benchmark remain NOT RUN.
+
 ## 2026-12-15 - Verify exact workspace landmarks and Help dismissal in the DPI matrix
 
 - This commit requires the intended workspace landmark at each navigation step. It independently checks Help opens as a modal and Escape closes it, restoring the preceding page and the keyboard invoker where applicable. Existing DPI bounds and matrix stay unchanged.

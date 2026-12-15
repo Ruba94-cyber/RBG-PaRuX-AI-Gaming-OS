@@ -122,12 +122,61 @@ public sealed class GoReceiverNavigationTests
     }
 
     [Fact]
+    public void Named_struct_fields_resolve_on_their_physical_lines_without_embedding_or_nested_members()
+    {
+        var declarations = RepoIndexService.ExtractSymbols("packet.go",
+        [
+            "package fixture",
+            "type Packet[T any] struct {",
+            "    Heading,",
+            "      Tail T",
+            "    Payload *Record",
+            "    Embedded[T]",
+            "    external.Foreign",
+            "    *Other",
+            "    Meta struct { Hidden string }",
+            "    _ string",
+            "}",
+            "type (",
+            "    Headers struct { State map[string]int; Callback func() }",
+            ")",
+            "type Alias = struct { Hidden string }",
+            "func demo() { type Local struct { Hidden string } }"
+        ]);
+        Assert.Equal(new[]
+        {
+            ("Packet.Heading", "struct field Packet.Heading", 3),
+            ("Packet.Tail", "struct field Packet.Tail", 4),
+            ("Packet.Payload", "struct field Packet.Payload", 5),
+            ("Packet.Meta", "struct field Packet.Meta", 9),
+            ("Headers.State", "struct field Headers.State", 13),
+            ("Headers.Callback", "struct field Headers.Callback", 13)
+        }, declarations.Where(row => row.Signature.StartsWith("struct field ", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void Conflicting_field_names_and_opaque_text_do_not_claim_saved_locations()
+    {
+        var declarations = RepoIndexService.ExtractSymbols("packet.go",
+        [
+            "package fixture",
+            "const raw = `type Fake struct { Hidden string }`",
+            "type Packet struct { State, state int; Real int }",
+            "/* type Old struct { Hidden string } */",
+            "type Inert interface { Existing() }"
+        ]);
+        Assert.Equal(("Packet.Real", "struct field Packet.Real", 3), Assert.Single(declarations,
+            row => row.Signature.StartsWith("struct field ", StringComparison.Ordinal)));
+        Assert.Contains(("Inert.Existing", "interface method Inert.Existing", 5), declarations);
+    }
+
+    [Fact]
     public void Unchanged_go_epoch_refresh_appends_exact_saved_navigation_and_keeps_old_ids()
     {
         using var sandbox = new TemporaryStore();
         string repo = sandbox.Repo, state = sandbox.State;
         const string relative = "codec.go";
-        string text = "package fixture\ntype Codec struct{}\nfunc (Codec) Read() {}\ntype Source interface { Read() }\n";
+        string text = "package fixture\ntype Codec struct{ Field int }\nfunc (Codec) Read() {}\ntype Source interface { Read() }\n";
         File.WriteAllText(Path.Combine(repo, relative), text);
         File.WriteAllText(Path.Combine(repo, "other.cs"), "class Retained {}");
         var graph = new ContextGraphStore(state);
@@ -149,12 +198,15 @@ public sealed class GoReceiverNavigationTests
         if (graph.ListEntities("symbol").SingleOrDefault(item => item.Name == "Source.Read") is { } projected)
             Assert.True(graph.DeleteEntity(projected.Id));
 
+        if (graph.ListEntities("symbol").SingleOrDefault(item => item.Name == "Codec.Field") is { } field)
+            Assert.True(graph.DeleteEntity(field.Id));
+
         using (var sql = new SqliteConnection(new SqliteConnectionStringBuilder
             { DataSource = Path.Combine(state, "semantic-index-v2.db"), Pooling = false }.ToString()))
         {
             sql.Open();
             using var command = sql.CreateCommand();
-            command.CommandText = "UPDATE semantic_go_projection SET epoch=1 WHERE alias='fixture';";
+            command.CommandText = "UPDATE semantic_go_projection SET epoch=2 WHERE alias='fixture';";
             Assert.Equal(1, command.ExecuteNonQuery());
         }
 
@@ -173,6 +225,10 @@ public sealed class GoReceiverNavigationTests
         var response = SavedRepoSymbolReader.Read(Path.Combine(state, "context-graph.db"),
             SavedRepoSymbolSearchPolicy.RepositoryKey(repo)!, "Source.Read", default, relative, filterFile: true);
         Assert.Equal(new SavedRepoSymbol("Source.Read", relative, 4), Assert.Single(response.Symbols));
+
+        var fieldResponse = SavedRepoSymbolReader.Read(Path.Combine(state, "context-graph.db"),
+            SavedRepoSymbolSearchPolicy.RepositoryKey(repo)!, "Codec.Field", default, relative, filterFile: true);
+        Assert.Equal(new SavedRepoSymbol("Codec.Field", relative, 2), Assert.Single(fieldResponse.Symbols));
 
         observed.Clear();
         reopened.Sync(request);
