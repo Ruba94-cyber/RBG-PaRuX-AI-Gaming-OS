@@ -1,3 +1,8 @@
+## 2026-12-15 - Withhold exact MCP usage for contradictory nested stream fields
+
+- This commit withholds exact MCP usage and rates when case aliases make nested recognized output or accounting fields contradictory. A later valid frame does not rehabilitate that round. Unrelated vendor extensions, streamed text and tool behavior are unchanged.
+- Linux: 85/85 direct linked streaming, admission and accounting checks with in-memory SSE, versus 71/85 on the previous code. Live provider, MCP and native Windows acceptance remain NOT RUN; no tokenizer estimate is presented as exact.
+
 ## 2026-12-15 - Navigate exact named Go interface method declarations
 
 - This commit indexes direct named Go interface methods at exact source lines, with conservative exclusions for ambiguous keys and embedded or nested declarations. It bumps only the Go projection epoch and adds an epoch-refresh regression test.

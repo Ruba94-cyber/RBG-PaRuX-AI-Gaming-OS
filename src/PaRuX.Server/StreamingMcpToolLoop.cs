@@ -1028,6 +1028,10 @@ internal sealed class McpUsageIdentityFence
 
     private static readonly string[] FrameEvidenceFields = ["id", "model", "choices", "usage", "timings"];
     private static readonly string[] ChoiceEvidenceFields = ["index", "delta", "finish_reason"];
+    private static readonly string[] DeltaEvidenceFields = ["content", "reasoning_content", "tool_calls"];
+    private static readonly string[] UsageEvidenceFields = ["prompt_tokens", "completion_tokens", "total_tokens"];
+    private static readonly string[] TimingEvidenceFields =
+        ["cache_n", "prompt_n", "predicted_n", "prompt_per_second", "predicted_per_second"];
     private string? _id;
     private string? _observedModel;
     private bool _sawIdless;
@@ -1042,7 +1046,8 @@ internal sealed class McpUsageIdentityFence
         {
             // Alias-only evidence is not omission. A contradictory second
             // identity, selection, or accounting snapshot cannot qualify a round.
-            if (frame.Any(property => ExternalChatTokenUsage.IsCaseAlias(property.Key, FrameEvidenceFields)))
+            if (HasAliases(frame, FrameEvidenceFields) || HasAliases(frame["usage"], UsageEvidenceFields)
+                || HasAliases(frame["timings"], TimingEvidenceFields))
                 return new(false, false, true, null);
 
             bool choiceFrame = false;
@@ -1053,7 +1058,7 @@ internal sealed class McpUsageIdentityFence
                 if (rows.Count == 1)
                 {
                     if (rows[0] is not JsonObject choice
-                        || choice.Any(property => ExternalChatTokenUsage.IsCaseAlias(property.Key, ChoiceEvidenceFields))
+                        || HasAliases(choice, ChoiceEvidenceFields) || HasAliases(choice["delta"], DeltaEvidenceFields)
                         || choice.TryGetPropertyValue("index", out JsonNode? index)
                         && (index is not JsonValue number || !number.TryGetValue(out int exact) || exact != 0))
                         return new(false, false, true, null);
@@ -1094,6 +1099,9 @@ internal sealed class McpUsageIdentityFence
             return new(false, false, true, null);
         }
     }
+
+    private static bool HasAliases(JsonNode? node, string[] names) =>
+        node is JsonObject fields && fields.Any(property => ExternalChatTokenUsage.IsCaseAlias(property.Key, names));
 
     private static bool NonemptyString(JsonNode? node) =>
         node is JsonValue value && value.TryGetValue(out string? text) && !string.IsNullOrEmpty(text);

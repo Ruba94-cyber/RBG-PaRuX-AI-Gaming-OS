@@ -239,6 +239,23 @@ public sealed class McpDedicatedUsageFreshnessTests
     }
 
     [Theory]
+    [InlineData("""{"choices":[],"usage":{"prompt_tokens":8,"completion_tokens":3,"Completion_Tokens":9,"total_tokens":11}}""", false)]
+    [InlineData("""{"choices":[],"timings":{"prompt_n":8,"Prompt_N":9,"predicted_n":3}}""", false)]
+    [InlineData("""{"choices":[{"delta":{"content":"","Content":"unrendered"}}]}""", false)]
+    [InlineData("""{"choices":[],"usage":{"prompt_tokens":8,"completion_tokens":3,"vendor_Completion_Tokens":9,"total_tokens":11}}""", true)]
+    public async Task Nested_accounting_aliases_cannot_certify_a_later_dispatched_usage_report(string frame, bool exact)
+    {
+        var result = await RunAsync([Sse(First, frame, Stop, Usage)]);
+        Assert.Contains(result.Frames, node => DeltaField(node, "content") == "first");
+        Assert.Empty(result.Calls);
+        if (exact)
+            Assert.Equal(11, Assert.Single(result.Frames, node => node["usage"] is not null)
+                ["usage"]!["total_tokens"]!.GetValue<int>());
+        else
+            Assert.DoesNotContain(result.Frames, node => node["usage"] is not null || node["timings"] is not null);
+    }
+
+    [Theory]
     [InlineData("matched-id", true)]
     [InlineData("legacy-no-ids", true)]
     [InlineData("mixed-use", true)]

@@ -20,6 +20,17 @@ public sealed class McpUsageCanonicalIdentityTests
     [InlineData("""{"id":"turn-1","choices":[{"Index":1,"delta":{"content":"shown"}}]}""")]
     [InlineData("""{"id":"turn-1","choices":[{"delta":{"content":"shown"},"Delta":{"content":"other"}}]}""")]
     [InlineData("""{"id":"turn-1","choices":[{"delta":{"content":"shown"},"Finish_Reason":"stop"}]}""")]
+    [InlineData("""{"id":"turn-1","usage":{"prompt_tokens":5,"Prompt_Tokens":40}}""")]
+    [InlineData("""{"id":"turn-1","usage":{"completion_tokens":2,"Completion_Tokens":8}}""")]
+    [InlineData("""{"id":"turn-1","usage":{"Total_Tokens":40}}""")]
+    [InlineData("""{"id":"turn-1","timings":{"cache_n":0,"Cache_N":40}}""")]
+    [InlineData("""{"id":"turn-1","timings":{"prompt_n":5,"Prompt_N":40}}""")]
+    [InlineData("""{"id":"turn-1","timings":{"Predicted_N":40}}""")]
+    [InlineData("""{"id":"turn-1","timings":{"predicted_per_second":4,"Predicted_Per_Second":8}}""")]
+    [InlineData("""{"id":"turn-1","timings":{"Prompt_Per_Second":8}}""")]
+    [InlineData("""{"id":"turn-1","choices":[{"delta":{"content":"shown","Content":"other"}}]}""")]
+    [InlineData("""{"id":"turn-1","choices":[{"delta":{"Reasoning_Content":"other"}}]}""")]
+    [InlineData("""{"id":"turn-1","choices":[{"delta":{"Tool_Calls":[]}}]}""")]
     public void Ambiguous_wire_fields_cannot_certify_any_later_round_counts(string ambiguous)
     {
         var scope = new McpUsageIdentityFence();
@@ -36,9 +47,9 @@ public sealed class McpUsageCanonicalIdentityTests
     public void Ordinary_extensions_and_omitted_legacy_fields_do_not_block_canonical_evidence()
     {
         var scope = new McpUsageIdentityFence();
-        scope.Observe(Read("""{"vendorId":"another","MCPTrace":{},"choices":[{"delta":{"content":"shown"}}]}"""));
+        scope.Observe(Read("""{"vendorId":"another","MCPTrace":{},"choices":[{"delta":{"content":"shown","X_Content":"extension"}}]}"""));
         scope.Observe(Read("""{"choices":[{"delta":{},"finish_reason":"stop","x_Finish_Reason":"annotation"}]}"""));
-        scope.Observe(Read("""{"usage":{"prompt_tokens":5,"completion_tokens":2},"UsageUnit":"tokens"}"""));
+        scope.Observe(Read("""{"usage":{"prompt_tokens":5,"completion_tokens":2,"X_Total_Tokens":999},"timings":{"X_Prompt_N":0},"UsageUnit":"tokens"}"""));
         Assert.True(scope.CanPublish);
     }
 }
