@@ -1,3 +1,8 @@
+## 2026-12-15 - Keep verified speed visible through exact local Discover filtering
+
+- This commit retains completed visible speed during a local search/filter/reveal only for the same exact file and existing attested Core and publisher evidence. Hidden, pending or replaced evidence cannot return with a card. No additional benchmark or transfer starts.
+- Linux: 241/241 linked source and exact inert cases, versus 238/241 on the prior code. Native WinUI, real Core and performance measurement remain NOT RUN.
+
 ## 2026-12-15 - Let a saved file outline switch between name and indexed line order
 
 - This commit adds an explicit ordering choice over the existing visible audited file outline only. Unknown positions sort last, ties remain stable and truncated results stay labeled as a subset. No source, index or Core lookup is added.

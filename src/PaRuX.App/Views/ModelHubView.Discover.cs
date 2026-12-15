@@ -118,7 +118,7 @@ namespace PaRuX.Views
             _discoverSearch.TextChanged += (_, _) =>
             {
                 RetireDiscoverOnlineSearch();
-                RenderDiscover();
+                RenderDiscover(retainVisibleSpeed: true);
             };
             _discoverSearch.KeyDown += async (_, e) =>
             {
@@ -355,8 +355,22 @@ namespace PaRuX.Views
 
         // ---- Rendering --------------------------------------------------------------------------------------------------
 
-        private void RenderDiscover(DiscoverTask? restoreRevealFocus = null, bool preferMore = true)
+        private void RenderDiscover(DiscoverTask? restoreRevealFocus = null, bool preferMore = true,
+            bool retainVisibleSpeed = false)
         {
+            Dictionary<string, (DiscoverSpeedDisplayScope Scope, string Status)>? previousSpeed = null;
+            WorkflowQueueIdentity? observedCore = null;
+            if (retainVisibleSpeed && OwnsDiscoverOnlineView() && !_refreshBusy && !GamingManager.Current.IsActive)
+            {
+                // Only completed evidence on cards still present before and after
+                // local re-layout. Do not retain pending requests or hidden cards.
+                previousSpeed = _discoverCards.Values.Where(card =>
+                        card.Root.IsLoaded && card.SpeedDisplayScope is not null && card.SpeedStatus is not null)
+                    .ToDictionary(card => card.Entry.Id, card => (card.SpeedDisplayScope!, card.SpeedStatus!),
+                        StringComparer.Ordinal);
+                if (previousSpeed.Count > 0)
+                    observedCore = PaRuXServerController.TryReadReviewedCoreIdentity();
+            }
             InvalidateDiscoverSpeed();
             bool it = StartItalian;
             _discoverHardware.Text = _hardwareSummary.Text;
@@ -403,6 +417,13 @@ namespace PaRuX.Views
                 foreach (DiscoverEntry entry in window.Visible)
                 {
                     DiscoverCardView card = BuildDiscoverCard(entry);
+                    if (previousSpeed?.TryGetValue(entry.Id, out var saved) == true
+                        && saved.Scope.TryRetain(card.SpeedTarget, ReviewedDiscoverInventoryPeer(entry), observedCore))
+                    {
+                        card.SpeedDisplayScope = saved.Scope;
+                        card.SpeedStatus = saved.Status;
+                        UpdateDiscoverSpeed(card);
+                    }
                     _discoverCards[entry.Id] = card;
                     section.Children.Add(card.Root);
                 }
@@ -430,7 +451,7 @@ namespace PaRuX.Views
                                 || !_discoverReveal.TryChange(render, group.Task, window, more)) return;
                             bool keepFocus = XamlRoot is { } root
                                 && ReferenceEquals(FocusManager.GetFocusedElement(root), button);
-                            RenderDiscover(keepFocus ? group.Task : null, preferMore: more);
+                            RenderDiscover(keepFocus ? group.Task : null, preferMore: more, retainVisibleSpeed: true);
                         };
                         reveal.Children.Add(button);
                         return button;
@@ -666,7 +687,7 @@ namespace PaRuX.Views
                 var button = new ToggleButton { Content = label, IsChecked = _discoverFilter == task, MinHeight = 36 };
                 AutomationProperties.SetAutomationId(button, automationId);
                 AutomationProperties.SetName(button, T("Show ", "Mostra ") + label);
-                button.Click += (_, _) => { _discoverFilter = task; RenderDiscover(); };
+                button.Click += (_, _) => { _discoverFilter = task; RenderDiscover(retainVisibleSpeed: true); };
                 _discoverFilters.Children.Add(button);
             }
         }
