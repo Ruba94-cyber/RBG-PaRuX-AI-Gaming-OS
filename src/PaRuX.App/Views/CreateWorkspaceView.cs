@@ -237,16 +237,17 @@ namespace PaRuX.Views
             };
             // Status, progress and results sit above the tabs so a tall mode panel (LoRA stack, inpaint editor) never scrolls them off screen.
             body.Children.Add(statusBlock);
-            body.Children.Add(BuildModeTabs(new (string, UIElement)[]
+            body.Children.Add(BuildModeTabs(new (string, UIElement, Control, string)[]
             {
-                ("Image", Section("IMAGE", BuildImagePanel())),
-                ("Video", Section("VIDEO", BuildVideoPanel())),
-                ("Music", Section("MUSIC", BuildMusicPanel())),
-                ("Edit", Section("IMAGE EDIT", BuildEditPanel())),
-                ("3D", Section("3D STUDIO", ThreedWithSetup())),
-                ("Speech", speech),
-                ("Workflows", Section("COMFYUI WORKFLOWS AND LORAS", BuildWorkflowLoraPanel())),
-                ("Gallery", gallery)
+                ("Image", Section("IMAGE", BuildImagePanel()), _imagePrompt, T("Go to image description", "Vai alla descrizione dell’immagine")),
+                ("Video", Section("VIDEO", BuildVideoPanel()), _videoPrompt, T("Go to video description", "Vai alla descrizione del video")),
+                ("Music", Section("MUSIC", BuildMusicPanel()), _musicPrompt, T("Go to music description", "Vai alla descrizione della musica")),
+                ("Edit", Section("IMAGE EDIT", BuildEditPanel()), _editMode, T("Go to edit mode", "Vai alla modalità di modifica")),
+                ("3D", Section("3D STUDIO", ThreedWithSetup()), _threedMode, T("Go to 3D mode", "Vai alla modalità 3D")),
+                ("Speech", speech, _ttsText, T("Go to text to speak", "Vai al testo da leggere")),
+                ("Workflows", Section("COMFYUI WORKFLOWS AND LORAS", BuildWorkflowLoraPanel()), _importWorkflow,
+                    T("Go to workflow import", "Vai all’importazione del workflow")),
+                ("Gallery", gallery, gallery.SearchInput, T("Go to gallery search", "Vai alla ricerca nella galleria"))
             }));
             return scroll;
         }

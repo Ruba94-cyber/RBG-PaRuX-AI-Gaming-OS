@@ -27,6 +27,7 @@ namespace PaRuX.Views
         private static readonly JsonSerializerOptions WebJson = new(JsonSerializerDefaults.Web);
 
         private readonly TextBlock _importStatus = new TextBlock { TextWrapping = TextWrapping.Wrap, Opacity = 0.8 };
+        private readonly Button _importWorkflow = new() { Content = T("Import workflow…", "Importa workflow…") };
         private readonly ComboBox _importedTemplates = new ComboBox { MinWidth = 260, PlaceholderText = T("Imported workflows", "Workflow importati") };
         private readonly TextBox _importedPrompt = new TextBox { PlaceholderText = T("Prompt (used if the workflow has a prompt setting)", "Prompt (usato se il workflow ha un'impostazione del prompt)"), AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 48 };
         private readonly Dictionary<string, (string Type, bool NeedsImage)> _importedInfo = new();
@@ -40,7 +41,7 @@ namespace PaRuX.Views
         {
             var panel = new StackPanel { Spacing = 8 };
 
-            var import = new Button { Content = T("Import workflow…", "Importa workflow…") };
+            var import = _importWorkflow;
             AutomationProperties.SetAutomationId(import, CreateWorkflowLoraPresenter.WorkflowImportButton);
             import.Click += async (_, _) => await ImportWorkflowAsync();
             AutomationProperties.SetAutomationId(_importStatus, CreateWorkflowLoraPresenter.WorkflowImportStatus);

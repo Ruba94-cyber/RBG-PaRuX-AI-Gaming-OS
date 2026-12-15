@@ -1,3 +1,8 @@
+## 2026-12-15 - Reach each active Create mode input with the keyboard
+
+- This commit lets keyboard users move focus to the existing primary input of the active Create mode. Ordinary tab changes do not move focus, and hidden, disabled, unloaded or reparented controls cannot acquire it. The import action is focused, not activated; no job, settings or input is changed.
+- Linux: 26/26 exact Create mode cases with inert WinUI seams versus 16/26 on the parent, plus nine source wiring checks independently run during development. Native focus, screen-reader interaction and DPI remain NOT RUN.
+
 ## 2026-12-15 - Compare the exact saved storyboard scenes in normal Chat
 
 - This commit lets ordinary Chat compare exact saved titles, still descriptions and motion for two numbered scenes, in request order. The current visit and saved board are rechecked. The command does not edit scenes, open files, render, infer or add a permanent UI control. Private or attachment requests are refused.

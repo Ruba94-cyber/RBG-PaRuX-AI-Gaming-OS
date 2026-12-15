@@ -33,6 +33,8 @@ namespace PaRuX.Views
             PlaceholderText = T("Search outputs by prompt, model, title, or file name…", "Cerca output per prompt, modello, titolo o nome file…"),
             MinWidth = 280
         };
+        internal Control SearchInput => _searchBox;
+
         private readonly ComboBox _filterCombo = new();
         private readonly ComboBox _sortCombo = new();
         private readonly Button _refreshButton = new() { Content = T("Refresh", "Aggiorna") };
