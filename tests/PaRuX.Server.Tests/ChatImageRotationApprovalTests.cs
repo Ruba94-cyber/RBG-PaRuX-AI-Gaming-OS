@@ -55,4 +55,23 @@ public sealed class ChatImageRotationApprovalTests
         Assert.False(review.TryConfirm(invalid));
         Assert.Throws<OperationCanceledException>(() => ChatImageQuarterTurn.CopyBgra(source, 3, 2, choice, new(true)));
     }
+
+    [Fact]
+    public void Saturation_only_requires_the_exact_rendered_value_and_new_value_retires_save()
+    {
+        var review = new ChatImageQuarterTurn.Review();
+        var original = new ChatImageQuarterTurn.Choice(0, false, false, false, 100);
+        var changed = original with { Saturation = 125 };
+        Assert.True(original.IsIdentity);
+        Assert.False(changed.IsIdentity);
+        Assert.True(review.BeginPreview());
+        review.MarkRendered(original);
+        Assert.False(review.TryConfirm(changed));
+        Assert.False(review.TryConfirm(original));
+        Assert.True(review.BeginPreview());
+        review.MarkRendered(changed);
+        Assert.True(review.TryConfirm(changed));
+        Assert.True(review.CanSave(changed));
+        Assert.False(review.CanSave(changed with { Saturation = 150 }));
+    }
 }

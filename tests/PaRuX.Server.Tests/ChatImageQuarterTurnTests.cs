@@ -137,6 +137,40 @@ public sealed class ChatImageQuarterTurnTests
         Assert.Throws<ArgumentException>(() => ChatImageQuarterTurn.CopyBgra(new byte[4], 1, 1, 0, brightnessPercent: percent));
     }
 
+    [Theory]
+    [InlineData(0, 40, 40)]
+    [InlineData(50, 70, 30)]
+    [InlineData(100, 100, 20)]
+    [InlineData(200, 120, 0)]
+    public void Saturation_preserves_premultiplied_alpha_and_the_exact_original(int amount, int blue, int red)
+    {
+        byte[] source = [100, 40, 20, 120, 0, 0, 0, 0];
+        var result = ChatImageQuarterTurn.CopyBgra(source, 2, 1, 0, saturationPercent: amount);
+        Assert.Equal(new byte[] { (byte)blue, 40, (byte)red, 120, 0, 0, 0, 0 }, result.Pixels);
+        Assert.Equal(new byte[] {100, 40, 20, 120, 0, 0, 0, 0}, source);
+    }
+
+    [Fact]
+    public void Grayscale_overrides_saturation_and_brightness_follows_the_color_adjustment()
+    {
+        byte[] source = [100, 40, 20, 120];
+        var grayscale = ChatImageQuarterTurn.CopyBgra(source, 1, 1, 0, grayscale: true, brightnessPercent: 150,
+            saturationPercent: 200);
+        var saturated = ChatImageQuarterTurn.CopyBgra(source, 1, 1, 0, brightnessPercent: 150,
+            saturationPercent: 50);
+        Assert.Equal(new byte[] { 60, 60, 60, 120 }, grayscale.Pixels);
+        Assert.Equal(new byte[] { 105, 60, 45, 120 }, saturated.Pixels);
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(201)]
+    public void Saturation_outside_the_review_range_is_refused(int amount)
+    {
+        Assert.Throws<ArgumentException>(() => ChatImageQuarterTurn.CopyBgra(new byte[4], 1, 1, 0,
+            saturationPercent: amount));
+    }
+
     private static byte[] Pixels(string order) => order.SelectMany(s =>
         new byte[] { (byte)s, (byte)(s + 11), (byte)(s + 22), (byte)(s + 33) }).ToArray();
 }

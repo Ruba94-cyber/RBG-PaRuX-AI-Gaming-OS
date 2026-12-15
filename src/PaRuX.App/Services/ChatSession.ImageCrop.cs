@@ -60,11 +60,14 @@ public sealed partial class ChatSession
             requireGamingIdle: true, ct: ct);
 
     internal Task<bool> SaveTransformedImageCopyAsync(Conversation owner, ChatAttachment source, string selectedPath,
-        byte[] png, int width, int height, bool rotated, bool mirrored, bool grayscale, int brightnessPercent, CancellationToken ct)
+        byte[] png, int width, int height, bool rotated, bool mirrored, bool grayscale, int brightnessPercent,
+        int saturationPercent, CancellationToken ct)
     {
         bool adjustedBrightness = brightnessPercent != ChatImageQuarterTurn.NeutralBrightness;
+        bool adjustedSaturation = !grayscale && saturationPercent != ChatImageQuarterTurn.NeutralSaturation;
         if (!ChatImageQuarterTurn.IsSupportedBrightness(brightnessPercent)
-            || (!rotated && !mirrored && !grayscale && !adjustedBrightness)) return Task.FromResult(false);
+            || !ChatImageQuarterTurn.IsSupportedSaturation(saturationPercent)
+            || (!rotated && !mirrored && !grayscale && !adjustedBrightness && !adjustedSaturation)) return Task.FromResult(false);
         string kind = (rotated, mirrored) switch
         {
             (true, true) => T("Rotated and mirrored copy", "Copia ruotata e specchiata"),
@@ -75,7 +78,9 @@ public sealed partial class ChatSession
         };
         if (grayscale && (rotated || mirrored)) kind += T(" in grayscale", " in scala di grigi");
         if (adjustedBrightness) kind += T($" with brightness at {brightnessPercent}%", $" con luminosità al {brightnessPercent}%");
-        string prefix = adjustedBrightness ? "brightness-" : grayscale ? "grayscale-" : mirrored ? "mirror-" : "rotate-";
+        if (adjustedSaturation) kind += T($" with saturation at {saturationPercent}%", $" con saturazione al {saturationPercent}%");
+        string prefix = adjustedSaturation ? "saturation-" : adjustedBrightness ? "brightness-" :
+            grayscale ? "grayscale-" : mirrored ? "mirror-" : "rotate-";
         return SaveChatImageCopyAsync(owner, source, selectedPath, png, prefix,
             T($"{kind}: {width} × {height} px. The original is unchanged.",
                 $"{kind}: {width} × {height} px. L’originale è invariato."),

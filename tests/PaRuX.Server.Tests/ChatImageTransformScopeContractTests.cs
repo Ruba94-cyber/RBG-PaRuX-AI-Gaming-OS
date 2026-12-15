@@ -16,7 +16,8 @@ public sealed class ChatImageTransformScopeContractTests
         Assert.Contains("review.TryConfirm(ReadChoice())", source);
         Assert.Contains("review.Accepted is not { } accepted || !StillReviewed()", source);
         Assert.Contains("ChatImageQuarterTurn.CopyBgra(original, width, height, accepted, ct)", source);
-        Assert.Contains("geometryChanged && (accepted.Mirror || accepted.VerticalMirror), accepted.Grayscale, accepted.Brightness, ct) && StillReviewed()", source);
+        Assert.Contains("geometryChanged && (accepted.Mirror || accepted.VerticalMirror), accepted.Grayscale, accepted.Brightness,", source);
+        Assert.Contains("accepted.Saturation, ct) && StillReviewed()", source);
         Assert.Contains("session.ConversationChanged += Revoke;", source);
         Assert.Contains("view.Unloaded += OnUnloaded;", source);
         Assert.Contains("_gaming.StateChanged += OnGamingChanged;", source);
@@ -55,10 +56,25 @@ public sealed class ChatImageTransformScopeContractTests
         Assert.Contains("verticalMirror.IsChecked = false;", reset);
         Assert.Contains("grayscale.IsChecked = false;", reset);
         Assert.Contains("brightness.Value = ChatImageQuarterTurn.NeutralBrightness;", reset);
+        Assert.Contains("saturation.Value = ChatImageQuarterTurn.NeutralSaturation;", reset);
         Assert.Contains("if (StillAllowed()) Refresh();", reset);
         Assert.DoesNotContain("Save", reset);
         Assert.DoesNotContain("BitmapEncoder", reset);
         Assert.Contains("dialog.IsPrimaryButtonEnabled = !next.IsIdentity;", source);
+    }
+
+    [Fact]
+    public void Contextual_saturation_uses_the_same_review_and_records_only_effective_saturation()
+    {
+        string view = ReadSource("src", "PaRuX.App", "Views", "ChatView.ImageRotation.cs");
+        string session = ReadSource("src", "PaRuX.App", "Services", "ChatSession.ImageCrop.cs");
+        Assert.Contains("Chat_ImageRotation_Saturation", view);
+        Assert.Contains("(int)Math.Round(saturation.Value)", view);
+        Assert.Contains("saturation.ValueChanged += (_, _) => RefreshFromControl();", view);
+        Assert.Contains("saturation.IsEnabled = !next.Grayscale;", view);
+        Assert.Contains("bool adjustedSaturation = !grayscale && saturationPercent != ChatImageQuarterTurn.NeutralSaturation;", session);
+        Assert.Contains("!grayscale && !adjustedBrightness && !adjustedSaturation", session);
+        Assert.Contains("adjustedSaturation ? \"saturation-\"", session);
     }
 
     private static string ReadSource(params string[] relative)

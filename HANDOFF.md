@@ -1,3 +1,8 @@
+## 2026-12-15 - Adjust saturation in the existing Chat image review
+
+- The existing contextual image editor previews color saturation from 0% to 200% and saves only the exact accepted choice in a separate local copy. Grayscale overrides the slider; Reset restores 100%. Transform order and premultiplied alpha are preserved and the original attachment stays unchanged. No new top-level Chat control, inference or network activity.
+- Linux: 38/38 directly compiled pixel, approval and wiring xUnit checks including nine new cases; three production sources passed Roslyn syntax checking. Independent review found no ownership or transform regression. Actual WinUI interaction, WIC encoding and Windows persistence remain NOT RUN.
+
 ## 2026-12-15 - Keep controller receipts bound to the current Playnite root
 
 - The tracker publishes the controller receipt only when the latest snapshot still shows the owned Playnite root generation inside the selected installation. Missing, unreadable, reused or relocated roots withhold the receipt without ending Gaming or replacing an existing mapping. The same receipt resumes when exact evidence returns. TV and startup behavior are unchanged.

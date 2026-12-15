@@ -9,6 +9,10 @@ internal static class ChatImageQuarterTurn
     internal const int NeutralBrightness = 100;
     internal const int MinimumBrightness = 50;
     internal const int MaximumBrightness = 150;
+    internal const int NeutralSaturation = 100;
+    internal const int MaximumSaturation = 200;
+
+    internal static bool IsSupportedSaturation(int percent) => percent is >= 0 and <= MaximumSaturation;
 
     internal static bool IsSupportedBrightness(int percent) =>
         percent is >= MinimumBrightness and <= MaximumBrightness;
@@ -17,11 +21,13 @@ internal static class ChatImageQuarterTurn
         (clockwiseTurns == 0 && !mirrorHorizontally && !mirrorVertically)
         || (clockwiseTurns == 2 && mirrorHorizontally && mirrorVertically);
 
-    internal readonly record struct Choice(int Turns, bool Mirror, bool VerticalMirror, bool Grayscale, int Brightness)
+    internal readonly record struct Choice(int Turns, bool Mirror, bool VerticalMirror, bool Grayscale, int Brightness,
+        int Saturation = NeutralSaturation)
     {
-        internal bool IsIdentity => HasIdenticalGeometry && !Grayscale && Brightness == NeutralBrightness;
+        internal bool IsIdentity => HasIdenticalGeometry && !Grayscale
+            && Brightness == NeutralBrightness && Saturation == NeutralSaturation;
         internal bool HasIdenticalGeometry => ChatImageQuarterTurn.IsIdentity(Turns, Mirror, VerticalMirror);
-        internal bool IsValid => Turns is >= 0 and <= 3 && IsSupportedBrightness(Brightness);
+        internal bool IsValid => Turns is >= 0 and <= 3 && IsSupportedBrightness(Brightness) && IsSupportedSaturation(Saturation);
     }
 
     /// <summary>A save can use only the last rendered settings accepted by the user.</summary>
@@ -53,17 +59,17 @@ internal static class ChatImageQuarterTurn
 
     internal static (byte[] Pixels, int Width, int Height) CopyBgra(
         byte[] source, int width, int height, Choice choice, CancellationToken ct = default) =>
-        CopyBgra(source, width, height, choice.Turns, ct, choice.Mirror, choice.VerticalMirror, choice.Grayscale, choice.Brightness);
+        CopyBgra(source, width, height, choice.Turns, ct, choice.Mirror, choice.VerticalMirror, choice.Grayscale, choice.Brightness, choice.Saturation);
 
     internal static (byte[] Pixels, int Width, int Height) CopyBgra(
         byte[] source, int width, int height, int clockwiseTurns, CancellationToken ct = default,
         bool mirrorHorizontally = false, bool mirrorVertically = false, bool grayscale = false,
-        int brightnessPercent = NeutralBrightness)
+        int brightnessPercent = NeutralBrightness, int saturationPercent = NeutralSaturation)
     {
         ct.ThrowIfCancellationRequested();
         if (!ChatImageCropGeometry.IsSupportedSize(width, height)
             || source.Length != width * height * 4 || clockwiseTurns is < 0 or > 3
-            || !IsSupportedBrightness(brightnessPercent))
+            || !IsSupportedBrightness(brightnessPercent) || !IsSupportedSaturation(saturationPercent))
             throw new ArgumentException("The image buffer or rotation is invalid.");
         int destinationWidth = (clockwiseTurns & 1) == 0 ? width : height;
         int destinationHeight = (clockwiseTurns & 1) == 0 ? height : width;
@@ -89,7 +95,7 @@ internal static class ChatImageQuarterTurn
                 output[offset + x] = input[from];
             }
         }
-        if (grayscale || brightnessPercent != NeutralBrightness)
+        if (grayscale || saturationPercent != NeutralSaturation || brightnessPercent != NeutralBrightness)
         {
             // Operate on owned, premultiplied sRGB bytes. Clamp every adjusted
             // channel to the original alpha, including transparent pixels.
@@ -99,14 +105,16 @@ internal static class ChatImageQuarterTurn
                 ct.ThrowIfCancellationRequested();
                 for (int i = begin, end = begin + rowBytes; i < end; i += 4)
                 {
-                    if (grayscale)
+                    byte alpha = rotated[i + 3];
+                    if (grayscale || saturationPercent != NeutralSaturation)
                     {
-                        byte y = (byte)((19 * rotated[i] + 183 * rotated[i + 1] + 54 * rotated[i + 2] + 128) >> 8);
-                        rotated[i] = rotated[i + 1] = rotated[i + 2] = y;
+                        int y = (19 * rotated[i] + 183 * rotated[i + 1] + 54 * rotated[i + 2] + 128) >> 8;
+                        int amount = grayscale ? 0 : saturationPercent;
+                        for (int channel = i; channel < i + 3; channel++)
+                            rotated[channel] = (byte)Math.Clamp((100 * y + (rotated[channel] - y) * amount + 50) / 100, 0, alpha);
                     }
                     if (brightnessPercent != NeutralBrightness)
                     {
-                        byte alpha = rotated[i + 3];
                         for (int channel = i; channel < i + 3; channel++)
                             rotated[channel] = (byte)Math.Min(alpha, (rotated[channel] * brightnessPercent + 50) / 100);
                     }
