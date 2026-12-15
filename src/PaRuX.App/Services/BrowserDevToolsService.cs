@@ -369,6 +369,8 @@ namespace PaRuX.Services
 
                 await StopCoreAsync(ct).ConfigureAwait(false);
                 _internetEnabledAtLaunch = internetEnabled;
+                if (!internetEnabled)
+                    BrowserOfflineEgressPolicy.RequireLifetimeBinding(internetEnabled, ChildProcessJob.IsAvailable);
                 _port = FindFreeLoopbackPort();
                 string executable = FindBrowserExecutable()
                     ?? throw new FileNotFoundException("Neither Microsoft Edge nor Google Chrome was found for browser developer tooling.");
@@ -411,8 +413,10 @@ namespace PaRuX.Services
                 }
                 info.ArgumentList.Add("about:blank");
                 _browser = Process.Start(info) ?? throw new InvalidOperationException("Could not start the dedicated developer browser.");
-                // The browser joins a job that closes with PaRuX, so a crash cannot leave it running unguarded.
-                ChildProcessJob.Assign(_browser);
+                // The job is a lifetime boundary, not a browser network sandbox.
+                // Offline setup cannot publish a control connection after an unconfirmed assignment.
+                bool jobBound = ChildProcessJob.Assign(_browser);
+                BrowserOfflineEgressPolicy.RequireLifetimeBinding(internetEnabled, jobBound);
 
                 ExpectedPeerIdentity peer = ConnectedPeerAttestation.TryCaptureIdentity(_browser.Id)
                     ?? throw new InvalidOperationException("Could not verify the dedicated developer browser's identity.");

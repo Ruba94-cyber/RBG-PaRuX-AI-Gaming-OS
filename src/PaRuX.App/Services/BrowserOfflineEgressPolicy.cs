@@ -23,6 +23,14 @@ namespace PaRuX.Services
     {
         public const string WebRtcIpHandlingSwitch = "--force-webrtc-ip-handling-policy=disable_non_proxied_udp";
 
+        // A job controls process lifetime, not network access. Offline admission
+        // requires it so a missing lifetime boundary does not become best effort.
+        internal static void RequireLifetimeBinding(bool internetEnabled, bool observed)
+        {
+            if (!internetEnabled && !observed)
+                throw new InvalidOperationException("Offline developer browser requires a verified app-lifetime job.");
+        }
+
         /// <summary>The switches to add while Internet is OFF, routing non-loopback traffic to the sink port.</summary>
         public static IReadOnlyList<string> SwitchesFor(int sinkPort)
         {

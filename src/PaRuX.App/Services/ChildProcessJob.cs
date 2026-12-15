@@ -64,6 +64,8 @@ namespace PaRuX.Services
 
         private static readonly IntPtr Handle = Create();
 
+        internal static bool IsAvailable => Handle != IntPtr.Zero;
+
         private static IntPtr Create()
         {
             try
@@ -88,7 +90,7 @@ namespace PaRuX.Services
 
         /// <summary>Best-effort: a failure here means PaRuX Core just isn't tied to this
         /// process's lifetime, not that starting it should be treated as having failed.
-        /// The outcome is returned and traced, never silently dropped; callers do not fail the launch on it.</summary>
+        /// The outcome is returned and traced. Callers that require lifetime binding can refuse subsequent admission.</summary>
         /// <returns>True only when the process is bound to the kill-on-close job.</returns>
         public static bool Assign(Process process)
         {
