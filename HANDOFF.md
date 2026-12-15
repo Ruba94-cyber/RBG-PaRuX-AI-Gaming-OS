@@ -1,3 +1,8 @@
+## 2026-12-15 - Verify all live PowerPoint slide identities before structured citations
+
+- Structured standalone PPTX/PPTM reuses the classic complete manifest validation before indexing slide text or notes. Ambiguous numeric IDs, repeated parts, absent IDs and competing lists cannot publish misleading positions even beyond the text budget. Valid ordinals and notes remain; only older structured projections require refresh. Classic and archived behavior is unchanged.
+- Linux: 8/8 direct xUnit cases with generated OpenXML packages versus 4/8 on the parent, and 3/3 exact production projection eligibility and refresh checks with real SQLite versus 1/3. Full indexing end to end and Windows Office remain NOT RUN.
+
 ## 2026-12-15 - Keep local media pickers outside private Chat
 
 - The Windows composer hides GLB and MP4 review controls in Incognito. Both entry points independently reject a private conversation before constructing a Windows file picker, and retain the original retirement checks for delayed selection or preview work. This matches the text-only private mode without changing ordinary preview or storage/sync behavior.

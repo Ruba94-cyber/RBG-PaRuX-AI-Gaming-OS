@@ -62,6 +62,49 @@ public sealed class StandalonePresentationVisibilityTests
         finally { Directory.Delete(temporary, recursive: true); }
     }
 
+    [Theory]
+    [InlineData("numeric-id")]
+    [InlineData("same-slide")]
+    [InlineData("missing-id")]
+    [InlineData("two-lists")]
+    public void Structured_refuses_ambiguous_live_slide_ordinals_before_publishing_text(string defect)
+    {
+        string temporary = Directory.CreateTempSubdirectory("parux-deck-identity-").FullName;
+        try
+        {
+            string path = Path.Combine(temporary, "agenda.pptx");
+            using (var document = PresentationDocument.Create(path, PresentationDocumentType.Presentation))
+            {
+                PresentationPart deck = document.AddPresentationPart();
+                SlidePart opening = AddSlide(deck, "Current opening", "Current note", show: true);
+                SlidePart longPart = AddSlide(deck, new string('x', 512), "Long slide note", show: true);
+                SlidePart closing = AddSlide(deck, "Current closing", "Closing note", show: true);
+                var later = new P.SlideId
+                {
+                    Id = defect == "numeric-id" ? 256U : 258U,
+                    RelationshipId = deck.GetIdOfPart(defect == "same-slide" ? opening : closing)
+                };
+                if (defect == "missing-id") later.Id = null;
+                var first = new P.SlideIdList(
+                    new P.SlideId { Id = 256, RelationshipId = deck.GetIdOfPart(opening) },
+                    new P.SlideId { Id = 257, RelationshipId = deck.GetIdOfPart(longPart) });
+                if (defect != "two-lists") first.Append(later);
+                deck.Presentation = defect == "two-lists"
+                    ? new P.Presentation(first, new P.SlideIdList(later))
+                    : new P.Presentation(first);
+            }
+
+            byte[] fingerprint = File.ReadAllBytes(path);
+            // The contradiction may come after a valid prefix and the text budget.
+            foreach (long limit in new long[] { 70, 4096 })
+                Assert.Throws<InvalidDataException>(() =>
+                    new PresentationExtractor().Extract(path, new ExtractionLimits(MaxCharacters: limit), default));
+            Assert.Throws<InvalidDataException>(() => PresentationSdkText.ExtractWithoutNotes(path, 4096, default));
+            Assert.Equal(fingerprint, File.ReadAllBytes(path));
+        }
+        finally { Directory.Delete(temporary, recursive: true); }
+    }
+
     [Fact]
     public void Standalone_body_keeps_owned_shapes_groups_and_table_cells_but_not_hidden_owners()
     {

@@ -30,27 +30,7 @@ internal static class PresentationSdkText
     internal static string ExtractWithoutNotes(string path, int maxLength, CancellationToken ct)
     {
         using PresentationDocument document = PresentationDocument.Open(path, false);
-        var deck = document.PresentationPart;
-        var presentation = deck?.Presentation;
-        if (deck == null || presentation == null) throw new InvalidDataException("This presentation has no slide manifest.");
-        var lists = presentation.Elements<Ppt.SlideIdList>().Take(2).ToArray();
-        if (lists.Length == 0) return string.Empty;
-        if (lists.Length != 1) throw new InvalidDataException("This presentation has more than one slide list.");
-
-        // Resolve the complete ordered live list before reading any slide text. A slide
-        // relationship that is not listed here is not a current slide. Do not read notes.
-        var live = new List<SlidePart>();
-        var seen = new HashSet<Uri>();
-        var ids = new HashSet<uint>();
-        foreach (var item in lists[0].Elements<Ppt.SlideId>())
-        {
-            ct.ThrowIfCancellationRequested();
-            string? id = item.RelationshipId?.Value;
-            if (string.IsNullOrWhiteSpace(id) || item.Id?.Value is not uint slideId || !ids.Add(slideId) ||
-                !deck.TryGetPartById(id, out var linked) || linked is not SlidePart part || !seen.Add(part.Uri))
-                throw new InvalidDataException("This presentation has an unresolved or repeated slide.");
-            live.Add(part);
-        }
+        IReadOnlyList<SlidePart> live = ResolveLiveSlides(document.PresentationPart, ct);
 
         var builder = new StringBuilder();
         for (int position = 0; position < live.Count; position++)
@@ -67,6 +47,34 @@ internal static class PresentationSdkText
             if (builder.Length >= maxLength || truncated) break;
         }
         return builder.ToString();
+    }
+
+    internal static IReadOnlyList<SlidePart> ResolveLiveSlides(PresentationPart? presentationPart, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var deck = presentationPart;
+        var presentation = deck?.Presentation;
+        if (deck == null || presentation == null) throw new InvalidDataException("This presentation has no slide manifest.");
+        var lists = presentation.Elements<Ppt.SlideIdList>().Take(2).ToArray();
+        if (lists.Length == 0) return Array.Empty<SlidePart>();
+        if (lists.Length != 1) throw new InvalidDataException("This presentation has more than one slide list.");
+
+        // Resolve the complete ordered live list before reading any slide text. A slide
+        // relationship that is not listed here is not a current slide. Do not read notes here.
+        var live = new List<SlidePart>();
+        var seen = new HashSet<Uri>();
+        var ids = new HashSet<uint>();
+        foreach (var item in lists[0].Elements<Ppt.SlideId>())
+        {
+            ct.ThrowIfCancellationRequested();
+            string? id = item.RelationshipId?.Value;
+            if (string.IsNullOrWhiteSpace(id) || item.Id?.Value is not uint slideId || !ids.Add(slideId) ||
+                !deck.TryGetPartById(id, out var linked) || linked is not SlidePart part || !seen.Add(part.Uri))
+                throw new InvalidDataException("This presentation has an unresolved or repeated slide.");
+            live.Add(part);
+        }
+
+        return live;
     }
 
     // Same structural owner rules as archived slide text, over the already-open SDK tree.

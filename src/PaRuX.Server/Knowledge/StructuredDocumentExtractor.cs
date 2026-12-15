@@ -320,7 +320,9 @@ internal sealed class WordExtractor : IDocumentExtractor
 // ------------------------------------------------------------------------------------------------------------------ PowerPoint
 internal sealed class PresentationExtractor : IDocumentExtractor
 {
-    public string Name => "pptx-visible-slides-v2";
+    internal const string VisibilityOnlyName = "pptx-visible-slides-v2";
+    internal const string CurrentName = "pptx-verified-live-slides-v3";
+    public string Name => CurrentName;
     public bool CanHandle(string path) => Path.GetExtension(path).ToLowerInvariant() is ".pptx" or ".pptm";
 
     public ExtractedDocument Extract(string path, ExtractionLimits limits, CancellationToken ct)
@@ -329,17 +331,14 @@ internal sealed class PresentationExtractor : IDocumentExtractor
         long total = 0, offset = 0;
         bool truncated = false, unverifiedDrawing = false;
         using PresentationDocument document = PresentationDocument.Open(path, false);
-        var presentationPart = document.PresentationPart;
-        var slideIds = presentationPart?.Presentation?.SlideIdList?.Elements<DocumentFormat.OpenXml.Presentation.SlideId>() ?? Enumerable.Empty<DocumentFormat.OpenXml.Presentation.SlideId>();
-        int number = 0;
-        foreach (var slideId in slideIds)
+        IReadOnlyList<SlidePart> live = PresentationSdkText.ResolveLiveSlides(document.PresentationPart, ct);
+        for (int position = 0; position < live.Count; position++)
         {
             ct.ThrowIfCancellationRequested();
-            number++;
-            if (presentationPart!.GetPartById(slideId.RelationshipId!) is not SlidePart part) continue;
+            SlidePart part = live[position];
             var slide = part.Slide ?? throw new InvalidDataException("The presentation is missing a slide.");
             // Keep the live slide's original ordinal but don't read body or notes from hidden slides.
-            if (slide.Show?.InnerText?.Trim() is not (null or "1" or "true")) continue;
+            if (!PresentationSdkText.IsSlideVisible(slide)) continue;
             var sb = new StringBuilder();
             int remaining = (int)Math.Clamp(limits.MaxCharacters - total, 0, int.MaxValue);
             bool drawingTruncated = false;
@@ -365,7 +364,7 @@ internal sealed class PresentationExtractor : IDocumentExtractor
             string slideText = sb.ToString().TrimEnd();
             if (slideText.Length == 0) continue;
             if (total + slideText.Length > limits.MaxCharacters) { truncated = true; break; }
-            segments.Add(new DocumentSegment(slideText, new DocumentPosition(Slide: number, CharOffset: offset)));
+            segments.Add(new DocumentSegment(slideText, new DocumentPosition(Slide: position + 1, CharOffset: offset)));
             total += slideText.Length; offset += slideText.Length + 1;
         }
         return new ExtractedDocument(path, segments.Count == 0 ? DocumentTier.MetadataOnly : DocumentTier.Structured,
