@@ -1,3 +1,8 @@
+## 2026-12-15 - Bind Model Hub saved speed revalidation to the current request
+
+- This commit withholds pair and shortlist speed with a verification stamp outside the active request. Historical samples remain visible only after a fresh verification; an independent pair policy outcome is unchanged.
+- Linux: 225/225 linked policy and source-wiring checks, versus 219/225 on the prior code. Native WinUI, actual Core and provider measurements remain NOT RUN.
+
 ## 2026-12-15 - Show the exact reviewed line when finding a diff snapshot row
 
 - This commit displays the exact before/after-numbered reviewed row, including a requested hidden context row, without reading Git again or changing Apply. Ambiguous or oversize rows cannot be guessed and navigation clears the focused row.

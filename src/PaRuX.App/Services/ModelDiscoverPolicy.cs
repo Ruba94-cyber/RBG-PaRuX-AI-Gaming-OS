@@ -493,6 +493,26 @@ public static class ModelDiscoverPolicy
             provenance.ReviewRequired, provenance.ReviewAcknowledged, provenance.ReviewAcknowledgedUtc);
     }
 
+    // Old measurements can be useful, but the byte/configuration verification
+    // must belong to this request to be published as comparable evidence.
+    private static bool VerificationBelongsToRead(DateTimeOffset? verified,
+        DateTimeOffset requestedUtc, DateTimeOffset receivedUtc) =>
+        verified is { } observed && observed.Offset == TimeSpan.Zero
+        && requestedUtc.Offset == TimeSpan.Zero && receivedUtc.Offset == TimeSpan.Zero
+        && requestedUtc > DateTimeOffset.UnixEpoch && requestedUtc <= observed && observed <= receivedUtc;
+
+    internal static CandidateMeasuredShortlistRead BindShortlistVerificationToRead(
+        CandidateMeasuredShortlistRead response, DateTimeOffset requestedUtc, DateTimeOffset receivedUtc) =>
+        response.Items is { Count: > 0 } && !VerificationBelongsToRead(response.VerifiedUtc, requestedUtc, receivedUtc)
+            ? new("NoWinner", "measurement_time_inconsistent", [], null, null, null, null)
+            : response;
+
+    internal static CandidateUtilityComparisonResponse BindPairVerificationToRead(
+        CandidateUtilityComparisonResponse response, DateTimeOffset requestedUtc, DateTimeOffset receivedUtc) =>
+        response.DecodeSpeed is { } speed && !VerificationBelongsToRead(speed.VerifiedUtc, requestedUtc, receivedUtc)
+            ? response with { DecodeSpeed = null }
+            : response;
+
     public static string MeasuredShortlistText(CandidateMeasuredShortlistRead response, string challengerKey,
         DateTimeOffset now, bool italian) =>
         MeasuredShortlistText(response, new[] { new CandidateUtilityComparisonRequest(challengerKey, string.Empty) }, now, italian);

@@ -288,10 +288,15 @@ namespace PaRuX.Services
 
         /// <summary>Requests an explicit, read-only comparison of stored evidence. Core remains the
         /// authority for exact provenance, evidence scope, policy and active-reference checks.</summary>
-        internal Task<CandidateUtilityComparisonResponse> CompareCandidateUtilityAsync(
-            CandidateUtilityComparisonRequest request, WorkflowQueueIdentity reviewedCore, CancellationToken ct) =>
-            ReadReviewedRecommendationAsync<CandidateUtilityComparisonResponse>(reviewedCore, HttpMethod.Post,
-                "/api/v1/models/candidate-utility/compare", request, ct, TimeSpan.FromSeconds(35));
+        internal async Task<CandidateUtilityComparisonResponse> CompareCandidateUtilityAsync(
+            CandidateUtilityComparisonRequest request, WorkflowQueueIdentity reviewedCore, CancellationToken ct)
+        {
+            DateTimeOffset requestedUtc = DateTimeOffset.UtcNow;
+            CandidateUtilityComparisonResponse response = await ReadReviewedRecommendationAsync<CandidateUtilityComparisonResponse>(
+                reviewedCore, HttpMethod.Post, "/api/v1/models/candidate-utility/compare", request, ct,
+                TimeSpan.FromSeconds(35)).ConfigureAwait(false);
+            return ModelDiscoverPolicy.BindPairVerificationToRead(response, requestedUtc, DateTimeOffset.UtcNow);
+        }
 
         internal Task<CandidateRecommendationStatusResponse> ReadReviewedCandidateRecommendationStatusAsync(
             WorkflowQueueIdentity reviewedCore, CancellationToken ct) =>
@@ -331,12 +336,14 @@ namespace PaRuX.Services
             ct.ThrowIfCancellationRequested();
             if (PaRuXServerController.TryReadReviewedCoreIdentity() != reviewedCore)
                 return new("NoWinner", "comparison_core_changed", [], null, null, null, null);
+            DateTimeOffset requestedUtc = DateTimeOffset.UtcNow;
             CandidateMeasuredShortlistRead response = await MediaCheckpointsClient.SendReviewedAsync<CandidateMeasuredShortlistRead>(
                 reviewedCore, "/api/v1/models/candidate-utility/measured-shortlist" + (trending ? "?cohort=trending" : string.Empty),
                 challengers, ct, maximumResponseBytes: 16 * 1024, timeout: TimeSpan.FromSeconds(35)).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
             return PaRuXServerController.TryReadReviewedCoreIdentity() == reviewedCore
-                ? response : new("NoWinner", "comparison_core_changed", [], null, null, null, null);
+                ? ModelDiscoverPolicy.BindShortlistVerificationToRead(response, requestedUtc, DateTimeOffset.UtcNow)
+                : new("NoWinner", "comparison_core_changed", [], null, null, null, null);
         }
 
         /// <summary>Read-only status of the scoped recommendation; reading it changes nothing.</summary>

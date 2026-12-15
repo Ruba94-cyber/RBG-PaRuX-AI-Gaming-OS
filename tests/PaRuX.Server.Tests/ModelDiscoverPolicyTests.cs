@@ -10,6 +10,62 @@ namespace PaRuX.Server.Tests;
 public sealed class ModelDiscoverPolicyTests
 {
     [Theory]
+    [InlineData("exact-request-boundary", true)]
+    [InlineData("exact-receipt-boundary", true)]
+    [InlineData("current", true)]
+    [InlineData("stale", false)]
+    [InlineData("future", false)]
+    [InlineData("clock-rollback", false)]
+    [InlineData("non-utc-receipt", false)]
+    [InlineData("non-utc-verification", false)]
+    public void A_review_can_show_old_measurements_only_if_the_current_request_reverified_them(string scenario, bool publish)
+    {
+        var requested = new DateTimeOffset(2026, 12, 11, 12, 0, 0, TimeSpan.Zero);
+        var received = requested.AddSeconds(2);
+        DateTimeOffset verified = scenario switch
+        {
+            "exact-request-boundary" => requested,
+            "exact-receipt-boundary" => received,
+            "stale" => requested.AddTicks(-1),
+            "future" => received.AddTicks(1),
+            "non-utc-verification" => requested.AddSeconds(1).ToOffset(TimeSpan.FromHours(1)),
+            _ => requested.AddSeconds(1)
+        };
+        if (scenario == "clock-rollback") received = requested.AddSeconds(-1);
+        if (scenario == "non-utc-receipt") received = received.ToOffset(TimeSpan.FromHours(1));
+        string candidate = new('a', 64), reference = new('b', 64);
+        var request = new CandidateUtilityComparisonRequest(candidate, "reviewed.gguf")
+        { ReviewedPublisherSha256 = new('c', 64), ReviewedPublisherSizeBytes = 50 };
+        var pin = CandidateUtilityReviewedPublisherPin.FromRequest(request);
+        DateTimeOffset previous = requested.AddDays(-5);
+        var speed = new CandidateDecodeSpeedComparison("HigherCandidateMeasuredThroughput", 20, 10, previous, previous, verified);
+        var comparison = new CandidateUtilityComparisonResponse("CandidateMeetsReferenceMargin", "candidate_meets_reference_margin",
+            "general_chat", true, false, false, false, "review only", DecodeSpeed: speed) { ReviewedPublisherPin = pin };
+        var shortlist = new CandidateMeasuredShortlistRead("ReviewOnly", "one_meets_policy_for_review",
+            [new(candidate, false, 20, previous, true) { ReviewedPublisherPin = pin }, new(reference, true, 10, previous, false)],
+            verified, CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadId,
+            CandidateEvaluationScope.ChatInstructionFollowingPerformanceWorkloadVersion, candidate);
+        CandidateUtilityComparisonResponse shownPair = ModelDiscoverPolicy.BindPairVerificationToRead(comparison, requested, received);
+        CandidateMeasuredShortlistRead shownShortlist = ModelDiscoverPolicy.BindShortlistVerificationToRead(shortlist, requested, received);
+        if (publish)
+        {
+            Assert.Same(comparison, shownPair);
+            Assert.Same(shortlist, shownShortlist);
+            Assert.Contains("20 tok/s", ModelDiscoverPolicy.MeasuredShortlistText(shownShortlist, [request], received, false));
+            Assert.Contains("20 tokens/s", ModelDiscoverPolicy.VerifiedPairSpeedText(shownPair.DecodeSpeed, received, false));
+        }
+        else
+        {
+            Assert.Equal(comparison with { DecodeSpeed = null }, shownPair);
+            Assert.Null(ModelDiscoverPolicy.VerifiedPairSpeedText(shownPair.DecodeSpeed, received, false));
+            Assert.Equal("NoWinner", shownShortlist.Disposition);
+            Assert.Equal("measurement_time_inconsistent", shownShortlist.ReasonCode);
+            Assert.Null(shownShortlist.ReviewCandidateKey);
+            Assert.DoesNotContain("tok/s", ModelDiscoverPolicy.MeasuredShortlistText(shownShortlist, [request], received, false));
+        }
+    }
+
+    [Theory]
     [InlineData("shortlist_decode_measurement_unavailable", false, "latency margins were met, but a comparable generation speed")]
     [InlineData("completion_latency_censored", false, "reached the test's answer limit")]
     [InlineData("candidate_does_not_meet_reference_margin", false, "latency margins were not met")]

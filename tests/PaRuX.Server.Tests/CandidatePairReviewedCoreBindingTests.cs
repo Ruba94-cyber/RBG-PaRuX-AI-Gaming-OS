@@ -61,6 +61,25 @@ public sealed class CandidatePairReviewedCoreBindingTests
         Assert.Contains("allowUnattestedWhenPlatformUnsupported: false", transport);
     }
 
+    [Fact]
+    public void Measured_receipts_are_timed_by_the_exact_reviewed_transport_call()
+    {
+        string client = AppSource("Services", "ModelDownloadClient.cs");
+        string pair = Between(client, "Task<CandidateUtilityComparisonResponse> CompareCandidateUtilityAsync(",
+            "Task<CandidateRecommendationStatusResponse> ReadReviewedCandidateRecommendationStatusAsync(");
+        RequireOrder(pair, "DateTimeOffset requestedUtc = DateTimeOffset.UtcNow;",
+            "await ReadReviewedRecommendationAsync<CandidateUtilityComparisonResponse>(",
+            "BindPairVerificationToRead(response, requestedUtc, DateTimeOffset.UtcNow)");
+
+        string shortlist = Between(client, "Task<CandidateMeasuredShortlistRead> ReadMeasuredShortlistAsync(",
+            "Task<CandidateRecommendationStatusResponse?> ReadRunningCandidateRecommendationStatusAsync(");
+        RequireOrder(shortlist, "TryReadReviewedCoreIdentity() != reviewedCore",
+            "DateTimeOffset requestedUtc = DateTimeOffset.UtcNow;",
+            "await MediaCheckpointsClient.SendReviewedAsync<CandidateMeasuredShortlistRead>(",
+            "TryReadReviewedCoreIdentity() == reviewedCore",
+            "BindShortlistVerificationToRead(response, requestedUtc, DateTimeOffset.UtcNow)");
+    }
+
     private static void RequireOrder(string source, params string[] pieces)
     {
         int position = 0;
