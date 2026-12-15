@@ -1,3 +1,5 @@
+- **Windows BIC-16:** Simple can now explicitly recheck a completed exact evaluation-only job and compare saved evidence for the same file. Seventeen additional offline cases and five linked-route checks passed, alongside 255 prior linked cases and syntax checks. No Core, inference, promotion or native app launched. Full cohort and native evidence remain open.
+
 - **Windows BIC-09:** Existing VS Code review handoffs reject a retired originating chat/card or a different task's worktree receipt. Six offline exact-handler scenarios passed; no actual process, workspace or WinUI/VS Code operation executed.
 
 - **Windows BIC-16:** Simple permits one explicitly chosen current installed Standard Trending General Chat evaluation through positively attested evaluation-only Core. No automatic retry or promotion callback for that job. 23 additional focused cases plus six route checks and four completion-gate checks passed, alongside the 232 prior linked cases and syntax checks. No actual Core, provider, inference or Windows run. Cohort-wide orchestration and Simple promotion remain open.

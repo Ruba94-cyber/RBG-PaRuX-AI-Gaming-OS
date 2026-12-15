@@ -1,0 +1,135 @@
+using PaRuX.Contracts;
+using PaRuX.Services;
+using Xunit;
+
+namespace PaRuX.Server.Tests;
+
+public sealed class SimpleEvaluationComparisonTests
+{
+    private static readonly DateTime Now = DateTime.UtcNow.AddMinutes(-5);
+    private static readonly WorkflowQueueIdentity Peer = new(new Uri("http://localhost:7000"), "fixture", 4, 5, 6, "fake", "fake");
+    private static readonly string Job = new('a', 32);
+
+    private static (ModelDiscoveryCatalog Catalog, Dictionary<string, GeneralChatCandidateReview> Rows,
+        SimpleCandidateEvaluation.Receipt Receipt) Fixture()
+    {
+        var catalog = new ModelDiscoveryCatalog { LastBroadSuccessUtc = Now, LastSuccessUtc = Now };
+        var rows = new Dictionary<string, GeneralChatCandidateReview>();
+        foreach (char id in new[] { 'a', 'b', 'c' })
+        {
+            var candidate = new ModelDiscoveryCandidate
+            {
+                Key = new(id, 64), RepoId = "fixture/model-" + id, Revision = new('d', 40), RepoFilePath = id + ".gguf",
+                DeclaredSizeBytes = 256, DeclaredSha256 = new(id, 64), DeclaredLicense = "apache-2.0",
+                LastSeenUtc = Now, PinnedUrl = "fixture", DiscoveryCohorts = ["trending"],
+                PublicUngatedVerified = true, PublisherDownloads = id
+            };
+            catalog.Candidates.Add(candidate);
+            rows[candidate.Key] = new(new(candidate.Key, new(candidate.RepoFilePath, "fixture/" + candidate.RepoFilePath, 256, Now),
+                candidate.RepoId, candidate.Revision, candidate.RepoFilePath, candidate.PinnedUrl, candidate.DeclaredSha256!),
+                Now, candidate.DeclaredLicense, ModelLicenseMetadataStatus.Declared, candidate.DeclaredLicense, Now, false, false, null);
+        }
+        var evaluated = catalog.Candidates[0];
+        return (catalog, rows, new(Job, evaluated.Key, Peer) { ReviewedCandidate = rows[evaluated.Key] });
+    }
+
+    private static CandidateEvaluationJobStatus Status(SimpleCandidateEvaluation.Receipt receipt) => new()
+    {
+        JobId = Job, CandidateKey = receipt.CandidateKey, Status = "Completed",
+        StartedUtc = Now.AddSeconds(1), CompletedUtc = Now.AddSeconds(2),
+        Capability = CandidateEvaluationScope.GeneralChatCapability,
+        QualityProfileId = CandidateEvaluationScope.GeneralChatQualityProfileId,
+        QualityProfileVersion = CandidateEvaluationScope.GeneralChatQualityProfileVersion,
+        QualitySuiteId = CandidateEvaluationScope.GeneralChatSuiteId,
+        QualitySuiteVersion = CandidateEvaluationScope.GeneralChatSuiteVersion
+    };
+
+    [Theory]
+    [InlineData("running")]
+    [InlineData("failed")]
+    [InlineData("job")]
+    [InlineData("candidate")]
+    [InlineData("old-suite")]
+    [InlineData("profile")]
+    [InlineData("future-end")]
+    [InlineData("earlier-end")]
+    [InlineData("error")]
+    public void InexactOrUnfinishedResultDoesNotOpenComparison(string change)
+    {
+        var (_, _, receipt) = Fixture();
+        var status = Status(receipt);
+        switch (change)
+        {
+            case "running": status.Status = "Running"; break;
+            case "failed": status.Status = "Failed"; break;
+            case "job": status.JobId = new('b', 32); break;
+            case "candidate": status.CandidateKey = new('b', 64); break;
+            case "old-suite": status.QualitySuiteVersion = 3; break;
+            case "profile": status.QualityProfileId = CandidateEvaluationScope.CodingDiagnosticProfileId; break;
+            case "future-end": status.CompletedUtc = Now.AddHours(1); break;
+            case "earlier-end": status.CompletedUtc = Now; break;
+            case "error": status.ErrorCode = "summary_persistence_failed"; break;
+        }
+        Assert.Null(SimpleEvaluationComparison.Capture(receipt, status, DateTime.UtcNow));
+    }
+
+    [Theory]
+    [InlineData("catalogue")]
+    [InlineData("pin")]
+    [InlineData("duplicate")]
+    public void ExactEvaluatedFileCannotBeSubstituted(string change)
+    {
+        var (catalog, rows, receipt) = Fixture();
+        if (change == "catalogue") catalog.LastBroadSuccessUtc = Now.AddSeconds(1);
+        if (change == "pin")
+        {
+            var original = rows[receipt.CandidateKey];
+            rows[receipt.CandidateKey] = original with { File = original.File with
+                { LocalFile = original.File.LocalFile with { LastWriteTimeUtc = Now.AddSeconds(4) } } };
+        }
+        if (change == "duplicate") catalog.Candidates.Add(catalog.Candidates[0]);
+        Assert.Null(SimpleTrendingReview.CaptureEvaluatedFile(catalog, DateTime.UtcNow, Peer,
+            receipt.ReviewedCandidate!, rows.GetValueOrDefault));
+    }
+
+    [Theory]
+    [InlineData("cancel", 0, 0)]
+    [InlineData("wrong-shortlist", 0, 0)]
+    [InlineData("changed-job", 1, 0)]
+    [InlineData("changed-view", 1, 0)]
+    [InlineData("exact", 1, 1)]
+    public async Task ConfirmedHandoffRechecksExactCompletedJobAndOnlyComparesItsPinnedFile(
+        string condition, int expectedStatusReads, int expectedComparisons)
+    {
+        var (catalog, rows, receipt) = Fixture();
+        var status = Status(receipt);
+        var completion = Assert.IsType<SimpleEvaluationComparison>(SimpleEvaluationComparison.Capture(receipt, status, DateTime.UtcNow));
+        var review = condition == "wrong-shortlist"
+            ? SimpleTrendingReview.Capture(catalog, DateTime.UtcNow, Peer, rows.GetValueOrDefault)
+            : SimpleTrendingReview.CaptureEvaluatedFile(catalog, DateTime.UtcNow, Peer,
+                completion.File, rows.GetValueOrDefault);
+        Assert.NotNull(review);
+        int reads = 0, comparisons = 0;
+        bool owns = true;
+        string? result = await completion.CompareAsync(condition != "cancel", review, () => owns, _ =>
+        {
+            reads++;
+            if (condition == "changed-job") status.CompletedUtc = Now.AddSeconds(8);
+            if (condition == "changed-view") owns = false;
+            return Task.FromResult(status);
+        }, (requests, _) =>
+        {
+            comparisons++;
+            var request = Assert.Single(requests);
+            Assert.Equal("a.gguf", request.ManagedFileName);
+            Assert.Equal(receipt.CandidateKey, request.ReviewedPublisherSha256);
+            Assert.Equal(256L, request.ReviewedPublisherSizeBytes);
+            return Task.FromResult(new CandidateMeasuredShortlistRead("NoWinner", "quality_insufficient_runs",
+                [], null, null, null, null));
+        }, false, default);
+        Assert.Equal(expectedStatusReads, reads);
+        Assert.Equal(expectedComparisons, comparisons);
+        if (condition == "exact") Assert.Contains("No winner", result);
+        else Assert.Null(result);
+    }
+}

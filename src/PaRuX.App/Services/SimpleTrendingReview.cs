@@ -55,6 +55,15 @@ internal sealed class SimpleTrendingReview
         return rows.Count == 0 ? null : new(observation, peer, rows.ToArray());
     }
 
+    internal static SimpleTrendingReview? CaptureEvaluatedFile(ModelDiscoveryCatalog? catalog, DateTime nowUtc,
+        WorkflowQueueIdentity peer, GeneralChatCandidateReview expected, Func<string, GeneralChatCandidateReview?> read)
+    {
+        if (CurrentObservation(catalog, nowUtc) is not { } observation || observation != expected.CandidateObservedUtc)
+            return null;
+        var review = new SimpleTrendingReview(observation, peer, [expected]);
+        return review.Matches(catalog, nowUtc, read) ? review : null;
+    }
+
     private static GeneralChatCandidateReview? ReadCurrent(ModelDiscoveryCatalog catalog, ModelDiscoveryCandidate candidate,
         DateTime observation, DateTime nowUtc, Func<string, GeneralChatCandidateReview?> read) =>
         candidate.IgnoredUtc is null && candidate.DiscoveryCohorts?.Contains("trending", StringComparer.Ordinal) == true

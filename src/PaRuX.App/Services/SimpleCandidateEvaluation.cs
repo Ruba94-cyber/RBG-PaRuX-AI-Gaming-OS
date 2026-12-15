@@ -12,6 +12,7 @@ internal sealed class SimpleCandidateEvaluation(GeneralChatCandidateReview candi
     internal GeneralChatCandidateReview Candidate { get; } = candidate;
     internal sealed record Receipt(string JobId, string CandidateKey, WorkflowQueueIdentity Peer)
     {
+        internal GeneralChatCandidateReview? ReviewedCandidate { get; init; }
         internal bool Matches(CandidateEvaluationJobStatus? status) =>
             status?.JobId == JobId && status.CandidateKey == CandidateKey
             && status.QualityProfileId == CandidateEvaluationScope.GeneralChatQualityProfileId;
@@ -60,7 +61,7 @@ internal sealed class SimpleCandidateEvaluation(GeneralChatCandidateReview candi
             or "candidate_evaluation_reviewed_pin_changed" or "candidate_provenance_unavailable")
             return new(null, reply.Error);
         return reply.Error is null && Guid.TryParseExact(reply.JobId, "N", out _)
-            ? new(new(reply.JobId!, file.CandidateKey, Peer), null)
+            ? new(new Receipt(reply.JobId!, file.CandidateKey, Peer) { ReviewedCandidate = Candidate }, null)
             : new(null, null);
     }
 }

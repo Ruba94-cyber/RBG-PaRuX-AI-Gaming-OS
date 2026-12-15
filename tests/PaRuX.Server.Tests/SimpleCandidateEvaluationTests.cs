@@ -41,7 +41,7 @@ public sealed class SimpleCandidateEvaluationTests
             return Task.FromResult(new SimpleCandidateEvaluation.StartReply(Job));
         }
         var reply = await operation.StartAsync(true, () => true, () => Peer, Supported, Send, default);
-        Assert.Equal(new SimpleCandidateEvaluation.Receipt(Job, CandidateKey, Peer), reply!.Accepted);
+        Assert.Equal(new SimpleCandidateEvaluation.Receipt(Job, CandidateKey, Peer) { ReviewedCandidate = operation.Candidate }, reply!.Accepted);
         Assert.Null(await operation.StartAsync(true, () => true, () => Peer, Supported, Send, default));
         Assert.Equal(1, calls);
     }

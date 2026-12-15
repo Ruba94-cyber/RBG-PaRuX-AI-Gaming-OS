@@ -17,6 +17,8 @@ public sealed partial class ModelHubView
     private SimpleCandidateEvaluation.Receipt? _simpleEvaluationReceipt;
     private Button? _simpleEvaluationCheck;
     private bool _simpleEvaluationUnconfirmed;
+    private SimpleEvaluationComparison? _simpleEvaluationComparison;
+    private Button? _simpleEvaluationCompare;
 
     private StackPanel BuildSimpleEvaluationButton()
     {
@@ -33,11 +35,31 @@ public sealed partial class ModelHubView
         AutomationProperties.SetAutomationId(_simpleEvaluationCheck, "ModelHub_Start_CheckEvaluation");
         _simpleEvaluationCheck.Click += async (_, _) => await CheckSimpleEvaluationAsync();
         panel.Children.Add(_simpleEvaluationCheck);
+        _simpleEvaluationCompare = new Button
+        {
+            Content = T("Compare this model’s saved measurements…", "Confronta le misure salvate di questo modello…"),
+            Visibility = Visibility.Collapsed, MinHeight = 40
+        };
+        AutomationProperties.SetAutomationId(_simpleEvaluationCompare, "ModelHub_Start_CompareEvaluatedFile");
+        _simpleEvaluationCompare.Click += async (_, _) =>
+        {
+            if (_simpleEvaluationCompare is { } button && _simpleEvaluationComparison is { } completed)
+                await ReviewSimpleTrendingAsync(button, completed);
+        };
+        panel.Children.Add(_simpleEvaluationCompare);
         return panel;
+    }
+
+    private void PublishSimpleEvaluationComparison(SimpleEvaluationComparison? comparison)
+    {
+        _simpleEvaluationComparison = comparison;
+        if (_simpleEvaluationCompare is not null)
+            _simpleEvaluationCompare.Visibility = comparison is null ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void RetireSimpleEvaluation()
     {
+        PublishSimpleEvaluationComparison(null);
         var operation = _simpleEvaluationOperation;
         _simpleEvaluationOperation = null;
         operation?.Cancel();
@@ -124,6 +146,7 @@ public sealed partial class ModelHubView
 
             var assessment = new SimpleCandidateEvaluation(shown, peer);
             _simpleEvaluationUnconfirmed = true;
+            PublishSimpleEvaluationComparison(null);
             result.Text = T("Waiting for Core to confirm the start…", "In attesa che Core confermi l’avvio…");
             var outcome = await assessment.StartAsync(true, Current, PaRuXServerController.TryReadReviewedCoreIdentity,
                 CheckEvaluationOnlyCapabilityAsync,
@@ -182,6 +205,12 @@ public sealed partial class ModelHubView
         T("Core did not confirm the start. A run may be active; nothing will be retried automatically.",
             "Core non ha confermato l’avvio. Una prova potrebbe essere in corso; nessun nuovo tentativo automatico.");
 
+    private static Task<CandidateEvaluationJobStatus> ReadSimpleEvaluationStatusAsync(
+        SimpleCandidateEvaluation.Receipt receipt, CancellationToken ct) =>
+        MediaCheckpointsClient.SendReviewedAsync<CandidateEvaluationJobStatus>(receipt.Peer,
+            "/api/v1/models/evaluation-jobs/" + receipt.JobId, null, ct, method: HttpMethod.Get,
+            maximumResponseBytes: 16384, timeout: TimeSpan.FromSeconds(10));
+
     private async Task CheckSimpleEvaluationAsync()
     {
         if (_simpleEvaluationOperation is not null || _simpleTrendingOperation is not null
@@ -197,12 +226,22 @@ public sealed partial class ModelHubView
             && PaRuXServerController.TryReadReviewedCoreIdentity() == receipt.Peer;
         try
         {
+            PublishSimpleEvaluationComparison(null);
             if (!SameCore()) { result.Text = unavailable; return; }
-            var status = await CandidateUtilityReadFence.ReadAsync(ct =>
-                MediaCheckpointsClient.SendReviewedAsync<CandidateEvaluationJobStatus>(receipt.Peer,
-                    "/api/v1/models/evaluation-jobs/" + receipt.JobId, null, ct, method: HttpMethod.Get,
-                    maximumResponseBytes: 16384, timeout: TimeSpan.FromSeconds(10)), operation.Token, SameCore);
-            if (CanShow()) result.Text = receipt.Matches(status) ? FormatCandidateJobStatus(status) : unavailable;
+            var status = await CandidateUtilityReadFence.ReadAsync(ct => ReadSimpleEvaluationStatusAsync(receipt, ct),
+                operation.Token, SameCore);
+            if (!CanShow()) return;
+            result.Text = receipt.Matches(status) ? FormatCandidateJobStatus(status) : unavailable;
+            if (SimpleEvaluationComparison.Capture(receipt, status, DateTime.UtcNow) is { } completed
+                && !_refreshBusy && !_catalogStale
+                && TryGetShortlistInventoryPeer() == receipt.Peer
+                && SimpleTrendingReview.CaptureEvaluatedFile(_discoveryCatalog, DateTime.UtcNow, receipt.Peer,
+                    completed.File, GetCandidateManualChatReview) is not null)
+            {
+                PublishSimpleEvaluationComparison(completed);
+                result.Text += "\n" + T("This run is complete, not a winner. You can now review saved measurements for this exact model.",
+                    "Questa prova è completata, non dichiara un vincitore. Ora puoi esaminare le misure salvate per questo modello esatto.");
+            }
         }
         catch (Exception)
         {

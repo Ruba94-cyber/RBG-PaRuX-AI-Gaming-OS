@@ -60,6 +60,7 @@
     <Compile Include="..\..\src\PaRuX.App\Services\CandidateUtilityReadFence.cs" Link="Linked\CandidateUtilityReadFence.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\SimpleTrendingReview.cs" Link="ModelHub\SimpleTrendingReview.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\SimpleCandidateEvaluation.cs" Link="ModelHub\SimpleCandidateEvaluation.cs" />
+    <Compile Include="..\..\src\PaRuX.App\Services\SimpleEvaluationComparison.cs" Link="ModelHub\SimpleEvaluationComparison.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\RawMappingWizardModel.cs" Link="Linked\RawMappingWizardModel.cs" />
     <Compile Include="..\..\src\PaRuX.App\Services\RawPadEdgeTranslator.cs" Link="Linked\RawPadEdgeTranslator.cs" />
     <Compile Include="..\..\src\PaRuX.App\Models\ComputerAppShortcut.cs" Link="Linked\ComputerAppShortcut.cs" />
