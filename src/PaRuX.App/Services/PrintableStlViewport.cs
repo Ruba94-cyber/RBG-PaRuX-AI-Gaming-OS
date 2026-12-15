@@ -36,10 +36,23 @@ internal sealed class PrintableStlViewport
     /// <summary>Sum of downward triangle projections near Z=0, not footprint union or printability.</summary>
     internal double? BedFaceProjectionMm2 { get; }
 
+    /// <summary>Sum over all faces, including overlapping or internal triangles; not a material estimate.</summary>
+    internal double? MeshSurfaceAreaMm2 { get; }
+    private readonly double? _signedVolumeMm3;
+
+    // Only the exact receipt's closed, coherently wound single shell earns a reported
+    // volume. This is the magnitude of the signed sum, not a proof of solid intersections.
+    internal double? ObservedSingleShellVolumeMm3(PrintableTopologyObservation topology, int? shells) =>
+        topology == PrintableTopologyObservation.Closed && shells == 1
+            && _signedVolumeMm3 is double signed && signed != 0 ? Math.Abs(signed) : null;
+
     private PrintableStlViewport(Vector3[] triangles, Vector3 min, Vector3 max, int triangleCount,
-        int[]? wireColors = null, double? bedFaceProjectionMm2 = null)
+        int[]? wireColors = null, double? bedFaceProjectionMm2 = null, double? meshSurfaceAreaMm2 = null,
+        double? signedVolumeMm3 = null)
     {
         BedFaceProjectionMm2 = bedFaceProjectionMm2;
+        MeshSurfaceAreaMm2 = meshSurfaceAreaMm2;
+        _signedVolumeMm3 = signedVolumeMm3;
         _triangles = triangles;
         _wireColors = wireColors;
         _min = min;
@@ -146,7 +159,8 @@ internal sealed class PrintableStlViewport
         var points = new Vector3[take * 3];
         Vector3 min = new(float.MaxValue), max = new(float.MinValue);
         int target = 0;
-        double projectedArea = 0;
+        double projectedArea = 0, surfaceArea = 0, sixTimesVolume = 0;
+        Vector3 volumeOrigin = default;
         Span<Vector3> corners = stackalloc Vector3[3];
         for (int i = 0; i < count; i++)
         {
@@ -166,11 +180,18 @@ internal sealed class PrintableStlViewport
                 corners[corner] = point;
             }
             Vector3 a = corners[0], b = corners[1], c = corners[2];
+            if (i == 0) volumeOrigin = a;
+            // Do the differences/products in double, and center the signed sum on
+            // the first vertex to avoid subtracting large nearly equal world-space terms.
+            double bx = (double)b.X - a.X, by = (double)b.Y - a.Y, bz = (double)b.Z - a.Z;
+            double cx = (double)c.X - a.X, cy = (double)c.Y - a.Y, cz = (double)c.Z - a.Z;
+            double nx = by * cz - bz * cy, ny = bz * cx - bx * cz, nz = bx * cy - by * cx;
+            surfaceArea += Math.Sqrt(nx * nx + ny * ny + nz * nz) / 2;
+            sixTimesVolume += ((double)a.X - volumeOrigin.X) * nx + ((double)a.Y - volumeOrigin.Y) * ny
+                + ((double)a.Z - volumeOrigin.Z) * nz;
             if (NearBed(a.Z) && NearBed(b.Z) && NearBed(c.Z))
             {
-                double cross = ((double)b.X - a.X) * ((double)c.Y - a.Y)
-                    - ((double)b.Y - a.Y) * ((double)c.X - a.X);
-                if (cross < 0) projectedArea += -cross / 2;
+                if (nz < 0) projectedArea += -nz / 2;
             }
         }
         Vector3 size = max - min;
@@ -178,7 +199,8 @@ internal sealed class PrintableStlViewport
             throw new InvalidDataException("The STL has no three-dimensional bounds.");
         ct.ThrowIfCancellationRequested();
         return new PrintableStlViewport(points, min, max, (int)count,
-            bedFaceProjectionMm2: NearBed(min.Z) ? projectedArea : null);
+            bedFaceProjectionMm2: NearBed(min.Z) ? projectedArea : null,
+            meshSurfaceAreaMm2: surfaceArea, signedVolumeMm3: sixTimesVolume / 6);
 
         static bool NearBed(float z) => Math.Abs(z) <= BedToleranceMm;
         static bool InBounds(float value) => float.IsFinite(value) && Math.Abs(value) <= 400;

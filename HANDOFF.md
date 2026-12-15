@@ -1,3 +1,8 @@
+## 2026-12-15 - Measure the surface and closed-shell geometry in STL preview
+
+- This commit adds total full-triangle area and the magnitude of signed geometric volume for one verified closed shell. Open, unverified or multi-shell shapes omit volume. The exact saved file remains unchanged, and the measurements are not filament, solid-intersection or printability proof.
+- Linux: 83/83 compiled geometry and source checks including 78 exact-parent regressions. WinUI, slicer and physical printing remain NOT RUN.
+
 ## 2026-12-15 - Require exact changed-symbol evidence in the large index benchmark
 
 - This commit requires a deterministic same-length declaration rename per enabled language within the existing edit cohort. The saved reader confirms exact before/after/retired names outside the timing measurements. The TRX proof must report that exact cohort count and rejects older counts-only evidence. No timing threshold or tracked edit count was changed.

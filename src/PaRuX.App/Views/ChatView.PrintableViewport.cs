@@ -197,6 +197,23 @@ public sealed partial class ChatView
             };
             AutomationProperties.SetAutomationId(topologyMeasure, "Chat_Printable_TopologyObservation");
             content.Children.Add(topologyMeasure);
+            if (scene.MeshSurfaceAreaMm2 is double surfaceArea)
+            {
+                string volume = scene.ObservedSingleShellVolumeMm3(topology, closedSurfaceShells) is double volumeMm3
+                    ? T($"Single-shell signed volume magnitude: {volumeMm3 / 1000:G5} cm³.",
+                        $"Valore assoluto del volume orientato del guscio: {volumeMm3 / 1000:G5} cm³.")
+                    : T("Volume unavailable: requires one verified closed shell with nonzero signed volume.",
+                        "Volume non disponibile: serve un solo guscio chiuso verificato con volume orientato non nullo.");
+                var measures = new TextBlock
+                {
+                    Text = T($"Total triangle area: {surfaceArea:G5} mm².",
+                        $"Area totale dei triangoli: {surfaceArea:G5} mm².") + " " + volume + " " +
+                        T("Geometric measures only; not a filament estimate.", "Solo misure geometriche: non stimano il filamento."),
+                    TextWrapping = TextWrapping.Wrap
+                };
+                AutomationProperties.SetAutomationId(measures, "Chat_Printable_SurfaceAndVolume");
+                content.Children.Add(measures);
+            }
             content.Children.Add(BuildPrintableVolumeReview(scene, () => !closed && scope.IsCurrent()));
             if (gapSource is not null)
                 content.Children.Add(BuildPrintableGapReview(scene, gapSource, () => !closed && scope.IsCurrent(), scope.Token));

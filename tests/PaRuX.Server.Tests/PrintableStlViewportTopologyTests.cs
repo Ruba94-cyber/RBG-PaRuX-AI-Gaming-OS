@@ -212,6 +212,57 @@ public sealed class PrintableStlViewportTopologyTests
 
     private static string Digest(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes));
 
+    [Theory]
+    [InlineData(false, 0)]
+    [InlineData(false, 300)]
+    [InlineData(true, -300)]
+    public void Full_surface_area_and_single_shell_volume_match_analytic_tetrahedron(bool reverse, int offset)
+    {
+        byte[] source = Binary(Tetrahedron(1).Select(face => (reverse ? face.Reverse() : face)
+            .Select(point => point + new Vector3(offset)).ToArray()));
+        byte[] original = (byte[])source.Clone();
+        var scene = PrintableStlViewport.Read(source);
+        string digest = Digest(source);
+        var topology = PrintableStlViewport.ObserveTopology(source, digest, digest, out int? shells);
+        Assert.Equal(PrintableTopologyObservation.Closed, topology);
+        Assert.Equal(1, shells);
+        Assert.Equal((3 + Math.Sqrt(3)) / 2, scene.MeshSurfaceAreaMm2!.Value, precision: 12);
+        Assert.Equal(1.0 / 6, scene.ObservedSingleShellVolumeMm3(topology, shells)!.Value, precision: 12);
+        Assert.Equal(original, source);
+    }
+
+    [Fact]
+    public void Unverified_open_and_multi_shell_meshes_do_not_show_a_volume()
+    {
+        byte[] one = Binary(Tetrahedron(1));
+        var scene = PrintableStlViewport.Read(one);
+        Assert.Null(scene.ObservedSingleShellVolumeMm3(
+            PrintableStlViewport.ObserveTopology(one, null, Digest(one), out int? uncheckedShells), uncheckedShells));
+        Assert.Null(scene.ObservedSingleShellVolumeMm3(PrintableTopologyObservation.Issue, 1));
+        byte[] multiple = Binary(Tetrahedron(1).Concat(Tetrahedron(1).Select(face =>
+            face.Select(point => point + new Vector3(3)).ToArray())));
+        string digest = Digest(multiple);
+        var multipleScene = PrintableStlViewport.Read(multiple);
+        var topology = PrintableStlViewport.ObserveTopology(multiple, digest, digest, out int? shells);
+        Assert.Equal(PrintableTopologyObservation.Closed, topology);
+        Assert.Equal(2, shells);
+        Assert.Equal(3 + Math.Sqrt(3), multipleScene.MeshSurfaceAreaMm2!.Value, precision: 12);
+        Assert.Null(multipleScene.ObservedSingleShellVolumeMm3(topology, shells));
+    }
+
+    [Fact]
+    public void Area_accounts_for_unsampled_triangles_without_assuming_they_make_a_solid()
+    {
+        Vector3[][] tetra = Tetrahedron(1);
+        int count = PrintableStlViewport.MaximumPreviewTriangles + 1;
+        byte[] source = Binary(Enumerable.Repeat(tetra[3], count).Prepend(tetra[0]));
+        var scene = PrintableStlViewport.Read(source);
+        Assert.Equal(PrintableStlViewport.MaximumPreviewTriangles, scene.PreviewTriangleCount);
+        Assert.Equal(0.5 + count * Math.Sqrt(3) / 2, scene.MeshSurfaceAreaMm2!.Value, precision: 8);
+        var topology = PrintableStlViewport.ObserveTopology(source, Digest(source), Digest(source), out int? shells);
+        Assert.Null(scene.ObservedSingleShellVolumeMm3(topology, shells));
+    }
+
     private static Vector3[][] Tetrahedron(float sign)
     {
         Vector3 a = Vector3.Zero, b = Vector3.UnitX * sign, c = Vector3.UnitY * sign, d = Vector3.UnitZ * sign;
