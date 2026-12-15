@@ -90,6 +90,12 @@ public static class SavedRepoSymbolSearchPolicy
         captured is { Status: "indexed" } && IsSafeRelativePath(selectedFile) && ConfirmsResult(captured, key, query)
         && captured.Symbols.Any(symbol => symbol.RelativePath == selectedFile) ? captured with { } : null;
 
+    /// <summary>Reissue the verified outline for the current exact file, with a different display identity.</summary>
+    public static SavedRepoSymbolSearchResult? RestoreFileOutline(SavedRepoSymbolSearchResult? captured,
+        string key, string? exactRelativePath) =>
+        captured is { Status: "indexed" } && IsSafeRelativePath(exactRelativePath)
+        && ConfirmsResult(captured, key, "", exactRelativePath) ? captured with { } : null;
+
     /// <summary>An outline uses exactly an empty query, so older Core rejects it without a repository search.</summary>
     public static bool IsExactFileOutline(string? query, string? relativePath) =>
         query == "" && IsSafeRelativePath(relativePath);

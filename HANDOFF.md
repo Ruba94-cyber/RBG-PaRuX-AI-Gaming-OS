@@ -1,3 +1,8 @@
+## 2026-12-15 - Return to the reviewed saved file outline
+
+- In Saved Symbols, after Find within an exact reviewed file, Back to saved file outline returns to the preceding verified outline for that file, even if it is empty. The selected file and repository query must still match. The restored display has fresh identity, and a response that the file is no longer indexed or a retired file selection clears the saved outline. No new query, file read, live location claim or copy permission was added.
+- Linux: 36/36 direct source and policy tests versus 33/36 on the previous sources. Three changed files parsed without syntax errors. Native WinUI, live LSP and the 50,000-file benchmark remain NOT RUN.
+
 ## 2026-12-15 - Refuse contradictory NVIDIA used and free memory counters
 
 - A single parsed GPU row that reports used plus free beyond reported total by more than one whole MiB leaves both counters unknown rather than choosing an unverified value. Independent capacity and other adapters' observations remain available, including the existing launch estimate when true free memory is unknown. A reservation gap, a one-MiB rounding difference, measured zero and a missing independent counter retain their previous meaning. See the [NVIDIA-SMI FB memory definitions](https://docs.nvidia.com/deploy/nvidia-smi/#fb-memory-usage).
