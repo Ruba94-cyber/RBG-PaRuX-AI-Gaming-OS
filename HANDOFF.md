@@ -1,3 +1,8 @@
+## 2026-12-15 - Refuse contradictory NVIDIA used and free memory counters
+
+- A single parsed GPU row that reports used plus free beyond reported total by more than one whole MiB leaves both counters unknown rather than choosing an unverified value. Independent capacity and other adapters' observations remain available, including the existing launch estimate when true free memory is unknown. A reservation gap, a one-MiB rounding difference, measured zero and a missing independent counter retain their previous meaning. See the [NVIDIA-SMI FB memory definitions](https://docs.nvidia.com/deploy/nvidia-smi/#fb-memory-usage).
+- Linux: 26/26 direct parser/index and bounded sampling cases with xUnit assertions and inert driver responses, versus 23/26 on the previous parser. Native NVIDIA/DXGI occupancy, actual workload and eGPU remain NOT RUN.
+
 ## 2026-12-15 - Copy only the displayed document citation
 
 - The current Document Search result can copy its bounded displayed citation without adding the excerpt or internal source path. A retained indexed version carries an explicit warning. The action rechecks the exact displayed row and UI root before using the Windows clipboard with history and roaming disabled; a refusal does not fall back to ordinary Copy. It never opens a file or starts a search.

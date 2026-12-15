@@ -73,11 +73,15 @@ public sealed class GpuPerformanceTelemetryService
             if (columns.Length != expected || string.IsNullOrWhiteSpace(columns[1]))
                 continue;
 
-            // Reserved VRAM and rounding mean used plus free need not equal total.
-            // Treat only the individually impossible values as unknown.
+            // Reserved VRAM can leave a gap; separate MiB rounding can introduce
+            // a one-MiB difference. A material overcount cannot identify which
+            // counter is wrong, so neither counter is usable as measured memory.
             int? total = ParseInt(columns[2]) is > 0 and int capacity ? capacity : null;
             int? used = ParseMemoryCounter(columns[3], total);
             int? free = ParseMemoryCounter(columns[4], total);
+            if (total is int maximum && used is int occupied && free is int available
+                && (long)occupied + available > (long)maximum + 1)
+                used = free = null;
 
             rows[index] = new GpuPerformanceTelemetryDto
             {
