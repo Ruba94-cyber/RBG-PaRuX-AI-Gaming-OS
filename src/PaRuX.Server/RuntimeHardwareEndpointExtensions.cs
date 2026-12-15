@@ -94,14 +94,16 @@ public static class RuntimeHardwareEndpointExtensions
             RuntimeHardwareProfile accelerator = RuntimeHardwareProfileResolver.Resolve(status, gpu);
 
             RuntimeManagerHardwareStatus shaped = FromStatus(status);
+            var dedicated = RuntimeSelectedDedicatedHeadroom.BindStatus(measuredHeadroom, accelerator, gpu,
+                DateTime.UtcNow, shaped.VramFreeMib, shaped.DedicatedVramUsage);
             return Results.Ok(new RuntimeManagerHardwareStatus
             {
                 Backends = shaped.Backends,
                 CurrentManagedProviderEndpoint = shaped.CurrentManagedProviderEndpoint,
                 GpuDetected = shaped.GpuDetected,
                 VramTotalMib = shaped.VramTotalMib,
-                VramFreeMib = shaped.VramFreeMib,
-                DedicatedVramUsage = shaped.DedicatedVramUsage,
+                VramFreeMib = dedicated.FreeMib,
+                DedicatedVramUsage = dedicated.Usage,
                 RamTotalBytes = shaped.RamTotalBytes,
                 RamAvailableBytes = shaped.RamAvailableBytes,
                 CorporateSystemRamLimitPercent = shaped.CorporateSystemRamLimitPercent,
@@ -144,7 +146,7 @@ public static class RuntimeHardwareEndpointExtensions
                     UsableSystemRamBytes = accelerator.UsableSystemRamBytes,
                     SharedMemoryPrimary = accelerator.SharedMemoryPrimary,
                     InventorySource = accelerator.InventorySource,
-                    DedicatedHeadroom = RuntimeSelectedDedicatedHeadroom.Bind(measuredHeadroom, accelerator, gpu, DateTime.UtcNow)
+                    DedicatedHeadroom = dedicated.DedicatedHeadroom
                 }
             });
         });

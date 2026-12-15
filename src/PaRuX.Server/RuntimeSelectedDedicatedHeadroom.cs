@@ -31,6 +31,27 @@ internal sealed record RuntimeSelectedDedicatedHeadroom(RuntimeHardwareProfile S
             : null;
     }
 
+    internal sealed record StatusMetrics(RuntimeDedicatedVramHeadroom? DedicatedHeadroom,
+        int? FreeMib, RuntimeDedicatedVramUsage? Usage);
+
+    internal static StatusMetrics BindStatus(RuntimeSelectedDedicatedHeadroom? sample, RuntimeHardwareProfile selected,
+        GpuInventoryStatus inventory, DateTime nowUtc, int? freeMib, RuntimeDedicatedVramUsage? usage)
+    {
+        RuntimeDedicatedVramHeadroom? headroom = Bind(sample, selected, inventory, nowUtc);
+        bool hasDxgiMetrics = sample is not null || usage?.Source == "windows-system-dedicated-usage";
+        if (!hasDxgiMetrics) return new(null, freeMib, usage); // Independent NVIDIA/legacy path.
+
+        // Do not display root AMD/Intel telemetry from a prior inventory
+        // beside an unrelated newly selected adapter. Keep measured zero.
+        if (headroom is null) return new(null, null, null);
+        const long mib = 1024L * 1024;
+        int verifiedFree = (int)Math.Min(int.MaxValue, headroom.RemainingBudgetBytes / mib);
+        if (freeMib != verifiedFree) return new(null, null, null);
+        RuntimeDedicatedVramUsage? verifiedUsage = usage is { Source: "windows-system-dedicated-usage", UsedMib: >= 0 }
+            && usage.UsedMib <= selected.DedicatedVideoMemoryBytes / mib ? usage : null;
+        return new(headroom, verifiedFree, verifiedUsage);
+    }
+
     private static bool CanBind(RuntimeHardwareProfile profile) =>
         profile is { InventorySource: "dxgi", AcceleratorEligible: true, SharedMemoryPrimary: false, Backend: "text-vulkan",
             Vendor: "amd" or "intel", DedicatedVideoMemoryBytes: > 0, SelectedDxgiLuid: not (null or 0),

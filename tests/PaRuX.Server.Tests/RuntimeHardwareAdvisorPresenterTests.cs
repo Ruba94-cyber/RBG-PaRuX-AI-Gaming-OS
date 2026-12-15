@@ -412,7 +412,9 @@ public sealed class RuntimeHardwareAdvisorPresenterTests
         Assert.True(sample >= 0 && resident > sample);
         Assert.Contains("if (usedMib is >= 0 and int measured && usedSource is not null)", logic);
         string endpoint = File.ReadAllText(Path.Combine(server, "RuntimeHardwareEndpointExtensions.cs"));
-        Assert.Contains("DedicatedVramUsage = shaped.DedicatedVramUsage", endpoint);
+        Assert.Contains("DateTime.UtcNow, shaped.VramFreeMib, shaped.DedicatedVramUsage", endpoint);
+        Assert.Contains("DedicatedVramUsage = dedicated.Usage", endpoint);
+        Assert.Contains("VramFreeMib = dedicated.FreeMib", endpoint);
         Assert.Contains("DedicatedVramUsage = status.DedicatedVramUsage", endpoint);
     }
 

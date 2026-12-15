@@ -131,7 +131,8 @@ public sealed class DiscoverAmdIntelHeadroomTests
         Assert.Contains("sample => headroom = sample", manager);
         Assert.Contains("observeHeadroom?.Invoke(new(hardware, free, statusCheckedUtc))", manager);
         Assert.Contains("await runtimeManager.GetStatusForHardwareEndpointAsync(cancellationToken)", endpoint);
-        Assert.Contains("DedicatedHeadroom = RuntimeSelectedDedicatedHeadroom.Bind(measuredHeadroom, accelerator, gpu, DateTime.UtcNow)", endpoint);
+        Assert.Contains("RuntimeSelectedDedicatedHeadroom.BindStatus(measuredHeadroom, accelerator, gpu,", endpoint);
+        Assert.Contains("DedicatedHeadroom = dedicated.DedicatedHeadroom", endpoint);
         Assert.Contains("ObservedDedicatedFit = ModelDiscoverPolicy.ObserveDedicatedTextFit", view);
         Assert.Contains("ModelDiscoverPolicy.DescribeCard(e, job, _discoverInternetOn, disk, it)", view);
         Assert.Contains("ModelDiscoverPolicy.BrowseFitLabel(entry, StartItalian, nowUtc)", view);
