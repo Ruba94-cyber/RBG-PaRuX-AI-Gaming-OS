@@ -31,6 +31,24 @@ internal static class WorkflowStepEditor
         return CanEncodeLiteralText(edited);
     }
 
+    internal sealed record DraftGoalSample(string Goal, int Substitutions);
+
+    // Check one editable goal using the same literal expansion and size rules as Core.
+    // The sample is separate from the draft and is never part of a save or queue request.
+    internal static DraftGoalSample? PreviewDraftGoal(string goal, string? sample)
+    {
+        if (goal.Length > MaximumGoalCharacters || string.IsNullOrWhiteSpace(goal) || !CanEncodeLiteralText(goal))
+            return null;
+        try
+        {
+            string input = WorkflowRunExpansion.NormalizeInput(sample);
+            if (!CanEncodeLiteralText(input)) return null;
+            string expanded = WorkflowRunExpansion.ExpandGoal(goal, input, out int substitutions);
+            return string.IsNullOrWhiteSpace(expanded) ? null : new(expanded, substitutions);
+        }
+        catch (System.IO.InvalidDataException) { return null; }
+    }
+
     internal static List<WorkflowStepTemplate> Copy(IEnumerable<WorkflowStepTemplate> source) =>
         source.Select(step => new WorkflowStepTemplate
         {

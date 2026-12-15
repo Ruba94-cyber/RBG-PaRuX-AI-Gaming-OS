@@ -1,3 +1,8 @@
+## 2026-12-15 - Preview workflow goal expansion before saving
+
+- This commit adds an optional per-step preview of the same bounded literal input substitution used by Core. The local sample and result are not included in any save or run. Goal/sample edits invalidate the result, and collapsing clears both. No permissions, hosts or external actions changed.
+- Linux: 69/69 direct xUnit checks including eight new behavior/wiring cases and 61 regressions. Linking the helper with the exact parent view leaves 68/69, failing the new UI wiring contract. Native WinUI and actual Core dispatch remain NOT RUN.
+
 ## 2026-12-15 - Shift both video selection marks by an exact offset
 
 - This commit lets ordinary Chat review shift both endpoints of a local MP4 selection by the same signed offset. The exact length stays unchanged and out-of-range moves are refused. Existing Undo and explicit copy review still apply. The action does not seek, export or touch the original.

@@ -1956,6 +1956,63 @@ namespace PaRuX.Views
                         error.Text = string.Empty;
                     };
                     fields.Children.Add(insertInput);
+                    var samplePreview = new Expander
+                    {
+                        Header = T("Preview this goal with sample input", "Prova questo obiettivo con un input di esempio")
+                    };
+                    AutomationProperties.SetAutomationId(samplePreview, "Workflows_DraftGoalSample_" + index);
+                    samplePreview.Expanding += (_, _) =>
+                    {
+                        if (!StarterVisitCurrent() || !OwnsRenderedStep() || samplePreview.Content is not null) return;
+                        var sample = new TextBox
+                        {
+                            Header = T("Sample input (not saved)", "Input di esempio (non salvato)"),
+                            AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MaxHeight = 120,
+                            MaxLength = WorkflowRunExpansion.MaximumInputCharacters
+                        };
+                        var result = new TextBox
+                        {
+                            Header = T("Expanded goal (preview only)", "Obiettivo espanso (solo anteprima)"),
+                            AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MaxHeight = 150,
+                            IsReadOnly = true, Visibility = Visibility.Collapsed
+                        };
+                        var count = new TextBlock { TextWrapping = TextWrapping.Wrap };
+                        var check = new Button { Content = T("Show expansion", "Mostra espansione") };
+                        AutomationProperties.SetAutomationId(sample, "Workflows_DraftGoalSampleInput_" + index);
+                        AutomationProperties.SetAutomationId(result, "Workflows_DraftGoalSampleResult_" + index);
+                        AutomationProperties.SetAutomationId(check, "Workflows_DraftGoalSampleShow_" + index);
+                        AutomationProperties.SetLiveSetting(count, AutomationLiveSetting.Polite);
+                        void ClearPreview()
+                        {
+                            result.Text = string.Empty;
+                            result.Visibility = Visibility.Collapsed;
+                            count.Text = string.Empty;
+                        }
+                        sample.TextChanged += (_, _) => ClearPreview();
+                        goal.TextChanged += (_, _) => ClearPreview();
+                        samplePreview.Collapsed += (_, _) =>
+                        {
+                            sample.Text = string.Empty;
+                            ClearPreview();
+                        };
+                        check.Click += (_, _) =>
+                        {
+                            if (!StarterVisitCurrent() || !OwnsRenderedStep() || !samplePreview.IsExpanded) return;
+                            ClearPreview();
+                            if (WorkflowStepEditor.PreviewDraftGoal(goal.Text, sample.Text) is not { } expanded)
+                            {
+                                count.Text = T("Preview unavailable. Check that the goal is not empty and the text fits the expansion limits.",
+                                    "Anteprima non disponibile. Controlla che l’obiettivo non sia vuoto e che il testo rispetti i limiti di espansione.");
+                                return;
+                            }
+                            result.Text = expanded.Goal;
+                            result.Visibility = Visibility.Visible;
+                            count.Text = T($"Literal replacements: {expanded.Substitutions}. Nothing was saved or run.",
+                                $"Sostituzioni letterali: {expanded.Substitutions}. Nulla è stato salvato o eseguito.");
+                        };
+                        samplePreview.Content = new StackPanel { Spacing = 6, Children = { sample, check, count, result } };
+                    };
+                    fields.Children.Add(samplePreview);
                     fields.Children.Add(role);
 
                     if (i > 0)
