@@ -74,6 +74,7 @@ public sealed class PaRuXBenchResult
     public bool ExactVisibleOutput { get; set; }
     public double WinnerFirstVisibleMs { get; set; }
     public int WinnerPromptTokens { get; set; }
+    public int? WinnerCachedPromptTokens { get; set; }
     public int WinnerCompletionTokens { get; set; }
     public string WinnerFinishReason { get; set; }
     public double EndToEndMs { get; set; }
@@ -116,6 +117,7 @@ internal sealed class PaRuXVisibleFrameClock
     public string ModelEvidence => modelConflict ? "mismatch"
         : matchedModelEvidence ? "matched" : "missing";
     public int PromptTokens { get; private set; }
+    public int? CachedPromptTokens { get; private set; }
     public int CompletionTokens { get; private set; }
     public string FinishReason => finished ? "stop" : null;
     public bool CanCertifyWinner => Complete && finished && reportedUsage && ModelEvidence == "matched" &&
@@ -258,6 +260,10 @@ internal sealed class PaRuXVisibleFrameClock
         reportedUsage = true;
         AttestModel(model);
         PromptTokens = prompt;
+        CachedPromptTokens = TryMember(usage, "prompt_tokens_details", out var promptDetails)
+            && promptDetails.ValueKind == JsonValueKind.Object
+            && ReadCount(promptDetails, "cached_tokens", out int cached) && cached >= 0 && cached <= prompt
+            ? cached : (int?)null;
         CompletionTokens = completion;
         return false; // Usage is never visible text.
     }
@@ -457,6 +463,7 @@ public static class PaRuXCompetitiveHttpBench
                 if (result.VisibleTimingComplete)
                 {
                     result.WinnerPromptTokens = visibleFrames.PromptTokens;
+                    result.WinnerCachedPromptTokens = visibleFrames.CachedPromptTokens;
                     result.WinnerCompletionTokens = visibleFrames.CompletionTokens;
                     result.WinnerFinishReason = visibleFrames.FinishReason;
                 }
@@ -649,14 +656,16 @@ function Invoke-StackMatrix([string]$name,[string]$endpoint,[string]$authHeader,
                         success=[bool]$r.Success; comparable=[bool]$r.Comparable; error=[string]$r.Error;
                         inconclusiveReason=if ($r.VisibleTimingComplete -and $r.WinnerCompletionTokens -gt $MaxOutputTokens) {
                             'reported completion usage exceeded the requested output token limit'
+                        } elseif ($r.VisibleTimingComplete -and $null -eq $r.WinnerCachedPromptTokens) {
+                            'exact prompt-cache usage was not reported on the verified usage receipt'
                         } else { [string]$r.InconclusiveReason }; finishReason=[string]$r.FinishReason;
                         reasoningObserved=[bool]$r.ReasoningObserved; reasoningTokens=$r.ReasoningTokens;
                         outputCharacters=$r.OutputCharacters; ttftMs=if($r.TtftMs -gt 0){$r.TtftMs}else{$null};
                         lastVisibleMs=if($r.LastVisibleMs -gt 0){$r.LastVisibleMs}else{$null};
-                        winnerComparable=$null -ne $winnerDecode -and $null -ne $winnerBatchTps;
+                        winnerComparable=$null -ne $winnerDecode -and $null -ne $winnerBatchTps -and $null -ne $r.WinnerCachedPromptTokens;
                         responseModelEvidence=$r.ResponseModelEvidence; exactVisibleOutput=[bool]$r.ExactVisibleOutput;
                         winnerFinishReason=$r.WinnerFinishReason; winnerTtftMs=$r.WinnerFirstVisibleMs;
-                        winnerPromptTokens=$r.WinnerPromptTokens; winnerCompletionTokens=$r.WinnerCompletionTokens;
+                        winnerPromptTokens=$r.WinnerPromptTokens; winnerCachedPromptTokens=$r.WinnerCachedPromptTokens; winnerCompletionTokens=$r.WinnerCompletionTokens;
                         winnerDecodeTps=Round3 $winnerDecode; winnerBatchMs=$winnerBatchMs; winnerBatchTps=Round3 $winnerBatchTps;
                         endToEndMs=$r.EndToEndMs; promptTokens=$r.PromptTokens;
                         completionTokens=$r.CompletionTokens; tokenSource=$r.TokenSource;
@@ -675,7 +684,7 @@ function Invoke-StackMatrix([string]$name,[string]$endpoint,[string]$authHeader,
                             inconclusiveReason='row-construction-failed'; finishReason=''; reasoningObserved=$false;
                             reasoningTokens=$null; outputCharacters=$null; ttftMs=$null; lastVisibleMs=$null; endToEndMs=$null;
                             winnerComparable=$false; responseModelEvidence='missing'; exactVisibleOutput=$false; winnerFinishReason=$null; winnerTtftMs=$null;
-                            winnerPromptTokens=$null; winnerCompletionTokens=$null;
+                            winnerPromptTokens=$null; winnerCachedPromptTokens=$null; winnerCompletionTokens=$null;
                             winnerDecodeTps=$null; winnerBatchMs=$null; winnerBatchTps=$null;
                             promptTokens=$null; completionTokens=$null; tokenSource='';
                             effectivePromptTokensPerSecond=$null; decodeTokensPerSecond=$null;
@@ -746,6 +755,7 @@ function Test-PairedCellEvidence($left, $right, [int]$runs, [int]$parallel,
         if (-not $slots.ContainsKey($slot)) { return $false }
         $matched = $slots[$slot]
         if ($matched.winnerPromptTokens -ne $row.winnerPromptTokens -or
+            $matched.winnerCachedPromptTokens -ne $row.winnerCachedPromptTokens -or
             $matched.winnerCompletionTokens -ne $row.winnerCompletionTokens) { return $false }
         $slots.Remove($slot)
     }
@@ -775,6 +785,8 @@ function Test-ComparableCellRow($row, [int]$runs, [int]$parallel, [string]$expec
         $row.run -ge 1 -and $row.run -le $runs -and
         $row.requestIndex -ge 1 -and $row.requestIndex -le $parallel -and
         $row.winnerPromptTokens -gt 0 -and $row.winnerCompletionTokens -gt 1 -and
+        $row.winnerCachedPromptTokens -is [int] -and $row.winnerCachedPromptTokens -ge 0 -and
+        $row.winnerCachedPromptTokens -le $row.winnerPromptTokens -and
         $row.winnerCompletionTokens -le $outputLimit -and
         (Test-PositiveFiniteMetric $row.winnerTtftMs) -and $null -ne $observedDecode -and
         (Test-PositiveFiniteMetric $row.winnerDecodeTps) -and $row.winnerDecodeTps -eq (Round3 $observedDecode) -and
@@ -845,15 +857,15 @@ $losses=@($cells|Where-Object{-not $_.inconclusive -and -not $_.paRuXWin -and -n
 $ties=@($cells|Where-Object{$_.tied})
 $inconclusive=@($cells|Where-Object{$_.inconclusive})
 $summary=[pscustomobject]@{
-    schemaVersion=9; benchmark='external-openai-compatible-same-hardware-v9';
+    schemaVersion=10; benchmark='external-openai-compatible-same-hardware-v10';
     startedUtc=$started.ToString('o');completedUtc=[DateTime]::UtcNow.ToString('o');
     fairness=[pscustomobject]@{
         samePromptBytes=$true;sequentialStacks=$true;manualGpuResidencyHandoff=$PauseBetweenStacks;
         contextTargets=$ContextTargets;concurrency=$Concurrency;maxOutputTokens=$MaxOutputTokens;
-        runsPerCell=$RunsPerCell;warmupRuns=$WarmupRuns; measuresColdStart=$false;
+        runsPerCell=$RunsPerCell;warmupRuns=$WarmupRuns; measuresColdStart=$false; promptCacheEvidence='matched_exact_usage_subset';
         workload='finite-integer-sequence-v1';referenceSequenceLength=(Get-ReferenceSequenceLength $MaxOutputTokens);
         paRuXAuthHeader=$PaRuXAuthHeader;competitorAuthHeader=$CompetitorAuthHeader;
-        note='Before publication verify same physical GPU/driver and equivalent model weights/quantization/quality. Requested warmup slots must separately satisfy the same matched evidence gate and never enter measured scores. Zero requested warmups means unconditioned, not a verified cold start; no physical cache state is certified. Effective prompt tok/s is client-observed exact prompt usage divided by visible TTFT, not a server-kernel-only timing. Wrong or incomplete visible lists, missing usage, hidden reasoning and finish_reason=length are inconclusive. A win requires every scheduled slot on both stacks, the exact requested API model ID reported in evidence from its response, matching prompted and completed token counts within the requested output limit from one exact standard-dispatched usage object on or after a standard stop, and positive finite latency and throughput evidence. Legacy regex rows diagnose the transport only and never award a win. Decode is a client-side proxy using reported completion tokens and a strictly positive first-to-last visible frame interval, not server kernel or per-token timing. An EOF or usage trailer is not a visible frame. A win must be at least as good on all three reported gate metrics and strictly better on at least one. Ties require full comparable evidence and equality on all three; ties, measured losses and inconclusive cells all block the mandatory gate.'
+        note='Before publication verify same physical GPU/driver and equivalent model weights/quantization/quality. Requested warmup slots must separately satisfy the same matched evidence gate and never enter measured scores. Zero requested warmups means unconditioned, not a verified cold start; no physical cache state is certified. Effective prompt tok/s is client-observed total exact prompt usage, including any reported cached tokens, divided by visible TTFT, not a server-kernel-only timing. Wrong or incomplete visible lists, missing usage, hidden reasoning and finish_reason=length are inconclusive. A win requires every scheduled slot on both stacks, the exact requested API model ID reported in evidence from its response, matching prompt, cached-prompt and completion token counts within the requested limits from one exact standard-dispatched usage object on or after a standard stop, and positive finite latency and throughput evidence. Missing or contradictory cached-prompt usage is inconclusive, not a known zero. Matching cache counts do not certify physical cache residency. Legacy regex rows diagnose the transport only and never award a win. Decode is a client-side proxy using reported completion tokens and a strictly positive first-to-last visible frame interval, not server kernel or per-token timing. An EOF or usage trailer is not a visible frame. A win must be at least as good on all three reported gate metrics and strictly better on at least one. Ties require full comparable evidence and equality on all three; ties, measured losses and inconclusive cells all block the mandatory gate.'
     };
     mandatoryCells=$cells.Count;paRuXWins=@($cells|Where-Object{$_.paRuXWin}).Count;paRuXLosses=$losses.Count;
     tiedCells=$ties.Count;inconclusiveCells=$inconclusive.Count;

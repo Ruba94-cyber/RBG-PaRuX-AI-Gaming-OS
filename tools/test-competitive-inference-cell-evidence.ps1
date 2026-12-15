@@ -143,6 +143,34 @@ Check-ModelProof 'matching role-only model packet is not a model attestation' (@
 Check-ModelProof 'model field alias cannot certify the evidence' (@($aliasedModel,'',$two,'') + $terminal) $false
 Check-ModelProof 'incompatible usage model invalidates otherwise exact evidence' (@($matchFirst,'',$two,'',$finish,'',($usage.Replace('{"choices"', '{"model":"different","choices"')),'')) $false
 
+
+function Check-CacheProof([string]$label, [string]$field, $expected) {
+    try {
+        $clock = New-ModelClock
+        $tick = 0
+        foreach ($line in @($matchFirst,'',$two,'',$finish,'',($usage.Replace('"total_tokens":43','"total_tokens":43' + $field)),'')) {
+            $clock.ObserveLine($line, ++$tick)
+        }
+        if (-not $clock.CanCertifyWinner -or $null -eq $clock.PSObject.Properties['CachedPromptTokens'] -or
+            $clock.CachedPromptTokens -cne $expected -or $clock.PromptTokens -ne 40) {
+            throw 'Unexpected same-usage prompt cache evidence.'
+        }
+        $script:clockChecks++
+    } catch {
+        Write-Host "FAIL ${label}: $_"
+        $script:clockFailures++
+    }
+}
+Check-CacheProof 'same-report explicit zero cache is known' ',"prompt_tokens_details":{"cached_tokens":0}' 0
+Check-CacheProof 'same-report positive subset is known' ',"prompt_tokens_details":{"cached_tokens":40}' 40
+Check-CacheProof 'missing prompt cache detail remains unknown' '' $null
+Check-CacheProof 'oversized prompt subset remains unknown' ',"prompt_tokens_details":{"cached_tokens":41}' $null
+Check-CacheProof 'negative prompt subset remains unknown' ',"prompt_tokens_details":{"cached_tokens":-1}' $null
+Check-CacheProof 'string prompt cache detail remains unknown' ',"prompt_tokens_details":{"cached_tokens":"0"}' $null
+Check-CacheProof 'aliased prompt cache property remains unknown' ',"prompt_tokens_details":{"Cached_Tokens":0}' $null
+Check-CacheProof 'duplicate prompt cache property remains unknown' ',"prompt_tokens_details":{"cached_tokens":0,"cached_tokens":1}' $null
+Check-CacheProof 'duplicate prompt cache container remains unknown' ',"prompt_tokens_details":{"cached_tokens":0},"Prompt_Tokens_Details":{"cached_tokens":1}' $null
+
 function Check-FiniteReference([string]$case, [string[]]$fragments, [bool]$qualified) {
     $clockType = [PaRuXVisibleFrameClock]
     $constructor = $clockType.GetConstructor([type[]]@([string], [string]))
@@ -202,7 +230,7 @@ function Row($stack, $run, $slot, $parallel, $phase = 'measurement') {
         decodeTokensPerSecond = $decode; aggregateBatchTokensPerSecond = $batchRate
         effectivePromptTokensPerSecond = 100; visibleTimingComplete = $true
         winnerComparable = $true; exactVisibleOutput = $true; winnerFinishReason = 'stop'; winnerTtftMs = $first;
-        winnerPromptTokens = 8192; winnerCompletionTokens = 100; winnerDecodeTps = $decode
+        winnerPromptTokens = 8192; winnerCachedPromptTokens = 0; winnerCompletionTokens = 100; winnerDecodeTps = $decode
         winnerBatchMs = 100000.0 * $parallel / $batchRate; winnerBatchTps = $batchRate
     }
 }
@@ -257,6 +285,20 @@ $rows[0].responseModelEvidence = 'missing'
 Check 'identical numeric values without full model evidence are inconclusive, not tied' $rows $false $true
 
 Check 'complete matched evidence; PaRuX dominates' @(Cohort) $true $false
+
+$cacheRows = @(Cohort); foreach($row in $cacheRows) { $row.winnerCachedPromptTokens = 4096 }
+Check 'positive cache work matches for every measured slot' $cacheRows $true $false
+$cacheRows[5].winnerCachedPromptTokens = 0
+Check 'equal total tokens with different cached work is inconclusive' $cacheRows $false $true
+$cacheRows[5].winnerCachedPromptTokens = $null
+Check 'no reported cache proof is not known zero' $cacheRows $false $true
+$cacheRows[5].winnerCachedPromptTokens = '4096'
+Check 'a string cache count does not certify matched work' $cacheRows $false $true
+$cacheRows[5].winnerCachedPromptTokens = 8193
+Check 'cache amount above exact prompt count cannot certify matched work' $cacheRows $false $true
+$cacheRows[5].winnerCachedPromptTokens = -1
+Check 'negative cache amount cannot certify matched work' $cacheRows $false $true
+
 
 $warm = @(foreach($stack in @('PaRuX','Competitor')) { foreach($slot in 1..2) { Row $stack 1 $slot 2 'warmup' } })
 Check 'requested warmup slots cannot be silently omitted' @(Cohort) $false $true -WarmupRuns 1
@@ -367,18 +409,19 @@ $rowStart = $text.IndexOf('                # Keep the independent whole-request 
 $rowEnd = $text.IndexOf("            }`n        }`n    }`n    # `$rows.ToArray()", $rowStart, [StringComparison]::Ordinal)
 if ($rowStart -lt 0 -or $rowEnd -le $rowStart) { throw 'Actual batch-row projection not found.' }
 $project = [scriptblock]::Create($text.Substring($rowStart, $rowEnd - $rowStart))
-function Project-Batch([bool]$secondProof, [int]$MaxOutputTokens = 512) {
+function Project-Batch([bool]$secondProof, [int]$MaxOutputTokens = 512, $secondCached = 0) {
     $rows = [System.Collections.Generic.List[object]]::new()
     $name = 'PaRuX'; $endpoint = 'redacted fixture'; $model = 'fixture'; $context = 40; $c = 2; $run = 1; $prompt = 'fixture'
     $phase = 'measurement'
     $batchWatch = [pscustomobject]@{ Elapsed = [TimeSpan]::FromSeconds(10) }
-    $results = @(foreach ($proof in @($true,$secondProof)) {
+    $results = @(for ($sample=0; $sample -lt 2; $sample++) {
+        $proof = $sample -eq 0 -or $secondProof
         [pscustomobject]@{
             Success=$true; Comparable=$true; Error=''; InconclusiveReason=''; FinishReason='stop'
             ReasoningObserved=$false; ReasoningTokens=0; OutputCharacters=10; TtftMs=400
             LastVisibleMs=3000; EndToEndMs=4000; WinnerFirstVisibleMs=1000
             VisibleTimingComplete=$proof; ExactVisibleOutput=$proof; ResponseModelEvidence=if ($proof) { 'matched' } else { 'missing' }
-            WinnerFinishReason='stop'; WinnerPromptTokens=40; WinnerCompletionTokens=3
+            WinnerFinishReason='stop'; WinnerPromptTokens=40; WinnerCachedPromptTokens=if ($sample -eq 0) { 0 } else { $secondCached }; WinnerCompletionTokens=3
             PromptTokens=45; CompletionTokens=50; TokenSource='openai-usage'
         }
     })
@@ -409,6 +452,20 @@ if ($oversizedRows.Count -ne 2 -or @($oversizedRows | Where-Object {
     throw 'Out-of-budget usage must retain raw diagnostics and withhold all winner metrics.'
 }
 $passed += 4
+try {
+    $uncertainCacheRows = @(Project-Batch $true 512 $null)
+    if (-not $text.Contains('result.WinnerCachedPromptTokens = visibleFrames.CachedPromptTokens') -or
+        $uncertainCacheRows.Count -ne 2 -or $uncertainCacheRows[1].winnerComparable -or
+        $uncertainCacheRows[0].winnerCachedPromptTokens -ne 0 -or
+        $null -ne $uncertainCacheRows[1].winnerCachedPromptTokens -or
+        $uncertainCacheRows[1].aggregateBatchTokensPerSecond -ne 10) {
+        throw 'The row projection must keep cache provenance separate from unqualified timing diagnostics.'
+    }
+    $passed++
+} catch {
+    Write-Host "FAIL cache provenance in actual row projection: $_"
+    $failed++
+}
 
 $fast = Get-ObservedVisibleDecodeTps 10.0 10.5 500.0 3
 if ($fast -ne 4000) { throw 'Sub-millisecond visible intervals must not be floored to synthetic 1 ms.' }

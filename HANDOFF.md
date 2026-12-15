@@ -1,3 +1,8 @@
+## 2026-12-15 - Require equal explicit prompt-cache usage for competitive measurements
+
+- This commit retains exact cached-prompt usage from the same verified report, requires paired equality, and does not infer a warm or cold hardware cache from a token count. Missing or invalid cache evidence preserves diagnostics but blocks a winner.
+- Linux: 134/134 extracted inert PowerShell evidence and dashboard cases, versus 119/134 on the prior code. No provider, real cache action or native timing test ran.
+
 ## 2026-12-15 - Share one discrete GPU target rule for sampling and acceptance
 
 - This commit excludes recognized firmware-reserved AMD or Intel shared memory from the non-NVIDIA dedicated sampling and acceptance target set, while keeping raw DXGI inventory and unique LUID requirements. It supports the exact discrete candidate on a mixed integrated/discrete system.
