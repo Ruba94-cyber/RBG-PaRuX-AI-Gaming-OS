@@ -1,3 +1,7 @@
+using System.Buffers;
+using System.Globalization;
+using System.Text;
+
 namespace PaRuX.Server.Knowledge;
 
 internal static class DocumentExactEvidence
@@ -14,17 +18,30 @@ internal static class DocumentExactEvidence
         {
             int end = index + term.Length;
             // Do not mistake clipping an identifier prefix/suffix for a source boundary.
-            bool leftBoundary = index == 0 || !IsExactIdentifierChar(text[index - 1]);
-            bool rightBoundary = end == text.Length || !IsExactIdentifierChar(text[end])
-                || (text[end] == '.' && (end + 1 == text.Length || !IsExactIdentifierChar(text[end + 1])));
+            bool leftBoundary = index == 0 || !IsIdentifierBefore(text, index);
+            bool rightBoundary = end == text.Length || !IsIdentifierAt(text, end)
+                || (text[end] == '.' && (end + 1 == text.Length || !IsIdentifierAt(text, end + 1)));
             if (leftBoundary && rightBoundary) return index;
             index++;
         }
         return -1;
     }
 
-    private static bool IsExactIdentifierChar(char ch) =>
-        char.IsLetterOrDigit(ch) || ch is '_' or '-' or '.';
+    private static bool IsIdentifierBefore(string text, int boundary) =>
+        Rune.DecodeLastFromUtf16(text.AsSpan(0, boundary), out Rune rune, out _) != OperationStatus.Done
+        || IsIdentifierRune(rune);
+
+    private static bool IsIdentifierAt(string text, int boundary) =>
+        Rune.DecodeFromUtf16(text.AsSpan(boundary), out Rune rune, out _) != OperationStatus.Done
+        || IsIdentifierRune(rune);
+
+    // An undecodable neighbor cannot prove a separator. Unicode letters,
+    // decimal digits, marks and join controls may extend an identifier
+    // without looking like a separate visible character in the excerpt.
+    private static bool IsIdentifierRune(Rune rune) => Rune.IsLetterOrDigit(rune)
+        || (rune.Value is '.' or '-' or 0x2010 or 0x2011 or 0xFF0D or 0x200C or 0x200D)
+        || (Rune.GetUnicodeCategory(rune) is UnicodeCategory.ConnectorPunctuation or UnicodeCategory.NonSpacingMark
+            or UnicodeCategory.SpacingCombiningMark or UnicodeCategory.EnclosingMark);
 
     internal static bool IsPassage(KnowledgeHit hit)
     {

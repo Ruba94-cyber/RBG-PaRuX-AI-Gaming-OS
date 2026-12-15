@@ -183,6 +183,54 @@ public sealed class VisibleExactDocumentEvidenceTests
         Assert.True(new UTF8Encoding(false, true).GetByteCount(excerpt) > 0);
     }
 
+    [Theory]
+    [InlineData("\U00010400INV_2026_884")] // supplementary-plane letter before the code
+    [InlineData("INV_2026_884\U0001D7D9")] // supplementary-plane digit after the code
+    [InlineData("INV_2026_884.\U00010400")] // dot followed by a qualified identifier
+    [InlineData("INV_2026_884\u0301")] // combining code extension
+    [InlineData("a\u0301INV_2026_884")]
+    [InlineData("INV_2026_884\u2011REV")] // nonbreaking hyphen
+    [InlineData("INV_2026_884\u200DREV")] // zero-width joiner
+    [InlineData("INV_2026_884\u203FREV")] // connector punctuation
+    public void Unicode_identifier_extensions_do_not_turn_exact_rank_into_a_different_code_citation(string extended)
+    {
+        var wrong = Hit(1, "sibling.txt", extended + " : 99 unrelated lamps.");
+        var answer = DocumentChatPlanner.Plan("INV_2026_884", [wrong]);
+        Assert.Equal(DocumentChatKind.NotEnoughInformation, answer.Kind);
+        Assert.Empty(answer.Citations);
+        Assert.Empty(answer.Hits);
+
+        var right = Hit(2, "exact.txt", "☀ INV_2026_884 : 24 lamps.");
+        var verified = DocumentChatPlanner.Plan("INV_2026_884", [wrong, right]);
+        Assert.Equal(DocumentChatKind.Deterministic, verified.Kind);
+        Assert.Contains("INV_2026_884 : 24 lamps.", verified.Text);
+        Assert.Equal(right.Citation, Assert.Single(verified.Citations));
+        Assert.DoesNotContain("99 unrelated lamps", verified.Text);
+    }
+
+    [Theory]
+    [InlineData("🏮INV_2026_884🏮")]
+    [InlineData("INV_2026_884—replacement")]
+    [InlineData("(INV_2026_884).")]
+    public void Real_symbols_and_sentence_punctuation_still_separate_an_exact_code(string row)
+    {
+        var hit = Hit(1, "exact.txt", row);
+        var plan = DocumentChatPlanner.Plan("INV_2026_884", [hit]);
+        Assert.Equal(DocumentChatKind.Deterministic, plan.Kind);
+        Assert.Equal(hit.Citation, Assert.Single(plan.Citations));
+        Assert.Contains(row, plan.Text);
+    }
+
+    [Fact]
+    public void A_clipped_window_or_undecodable_neighbor_cannot_prove_a_whole_identifier()
+    {
+        const string code = "INV_2026_884";
+        string decorated = "start " + code + "\u0301";
+        Assert.Equal(-1, DocumentExactEvidence.FindWholeTerm(decorated, code, 6, 6 + code.Length));
+        Assert.False(DocumentExactEvidence.ContainsWholeTerm("\uD800" + code, code));
+        Assert.False(DocumentExactEvidence.ContainsWholeTerm(code + "\uDC00", code));
+    }
+
     private static KnowledgeHit Hit(int page, string file, string text, bool previous = false, string match = "exact") =>
         new(page, "selected/" + file, file, text, new(Page: page), 1.0, match) { IsPreviousIndexedVersion = previous };
 }

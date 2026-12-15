@@ -1,3 +1,8 @@
+## 2026-12-15 - Require exact Unicode identifier boundaries for document code citations
+
+- This commit treats attached supplementary letters and digits, combining marks, joiners and identifier hyphens as part of the surrounding code. Genuine punctuation remains usable; ambiguous or clipped boundaries cannot certify an exact citation.
+- Linux: 26/26 direct linked deterministic planner and in-memory evidence cases, versus 17/26 on the prior code. Actual files, native UI, live reindex and models remain NOT RUN.
+
 ## 2026-12-15 - Include hidden ordinary files in exact Windows release payload verification
 
 - This commit validates all payload entries including hidden members, refusing unsupported aliases or nonlocal paths before hashing. It neither claims a race-free filesystem snapshot nor signs or extracts a real package.
