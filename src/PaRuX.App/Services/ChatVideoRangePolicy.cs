@@ -268,6 +268,26 @@ internal static class ChatVideoRangePolicy
         return Resolve(duration, to - span, to);
     }
 
+    internal static ChatVideoRange? ResizeSelectionAroundMidpoint(TimeSpan duration, ChatVideoRange? selected, string? length)
+    {
+        if (selected is not { } range || ResolveSelectionMidpoint(duration, range) is not { } midpoint
+            || range.Start.Ticks % TimeSpan.TicksPerMillisecond != 0
+            || range.End.Ticks % TimeSpan.TicksPerMillisecond != 0
+            || ParseMark(length) is not { } span || span == range.Length) return null;
+
+        const long precision = TimeSpan.TicksPerMillisecond;
+        long exactStart = midpoint.Ticks - span.Ticks / 2;
+        long submillisecond = (exactStart % precision + precision) % precision;
+        var earlier = TimeSpan.FromTicks(exactStart - submillisecond);
+        // Marks are displayed to a millisecond. If parity differs, either pair
+        // is exactly half a millisecond from the old midpoint; prefer earlier
+        // unless only the later pair fits. Always preserve the requested length.
+        return Resolve(duration, earlier, earlier + span)
+            ?? (submillisecond == 0 ? null
+                : Resolve(duration, earlier + TimeSpan.FromTicks(precision),
+                    earlier + span + TimeSpan.FromTicks(precision)));
+    }
+
     internal static ChatVideoRange? MoveSelectionToPlayhead(TimeSpan duration, ChatVideoRange? selected,
         TimeSpan playhead)
     {

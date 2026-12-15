@@ -1,3 +1,8 @@
+## 2026-12-15 - Resize an MP4 review selection around its existing midpoint
+
+- This commit lets ordinary Chat MP4 review keep the current selection center while choosing an exact duration. The midpoint can round by at most half a millisecond to represent both marks. Invalid and out-of-bounds requests do not change the marks. There is no seek, export or file edit, and the previous selection remains available via the existing Undo.
+- Linux: 212/212 compiled range/wiring cases versus 199 exact-parent regressions plus 7/7 exact extracted inert click cases. Native WinUI, decoder and export remain NOT RUN.
+
 ## 2026-12-15 - Keep Corporate Portable components on one selected data root
 
 - This commit resolves the edition-specific package marker before a retired Standard marker. Desktop, Core and CLI resolve and create the same selected Corporate data root rather than drifting to stale nested folders. It does not merge or migrate stale data or relax the local-path policy.

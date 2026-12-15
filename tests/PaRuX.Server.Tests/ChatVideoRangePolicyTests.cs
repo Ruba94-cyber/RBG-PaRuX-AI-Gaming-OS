@@ -239,4 +239,44 @@ public sealed class ChatVideoRangePolicyTests
         Assert.Null(ChatVideoRangePolicy.ResolveEdits(duration, "1,325", "4.001"));
     }
 
+    [Theory]
+    [InlineData(8000, 1000, 4000, "1,5", 1750, 3250)]
+    [InlineData(8000, 1000, 4000, "4", 500, 4500)]
+    [InlineData(8000, 1000, 4000, "1.501", 1749, 3250)]
+    [InlineData(1000, 0, 100, "0.101", 0, 101)]
+    [InlineData(1000, 900, 1000, "0.101", 899, 1000)]
+    public void Resizing_around_midpoint_keeps_exact_requested_duration_and_nearest_marks(
+        int duration, int start, int end, string requested, int expectedStart, int expectedEnd)
+    {
+        var original = new ChatVideoRange(TimeSpan.FromMilliseconds(start), TimeSpan.FromMilliseconds(end));
+        var resized = Assert.IsType<ChatVideoRange>(ChatVideoRangePolicy.ResizeSelectionAroundMidpoint(
+            TimeSpan.FromMilliseconds(duration), original, requested));
+        Assert.Equal(TimeSpan.FromMilliseconds(expectedStart), resized.Start);
+        Assert.Equal(TimeSpan.FromMilliseconds(expectedEnd), resized.End);
+        Assert.Equal(ChatVideoRangePolicy.ParseMark(requested), resized.Length);
+        Assert.InRange(Math.Abs(((resized.Start + resized.End - original.Start - original.End) / 2).TotalMilliseconds), 0, 0.5);
+    }
+
+    [Theory]
+    [InlineData("0.099")]
+    [InlineData("0.100")]
+    [InlineData("0.203")]
+    [InlineData("0.1011")]
+    [InlineData("1e-1")]
+    [InlineData("-0.111")]
+    public void A_centered_resize_refuses_outside_invalid_or_unchanged_marks(string requested)
+    {
+        var duration = TimeSpan.FromMilliseconds(200);
+        var original = new ChatVideoRange(TimeSpan.FromMilliseconds(50), TimeSpan.FromMilliseconds(150));
+        Assert.Null(ChatVideoRangePolicy.ResizeSelectionAroundMidpoint(duration, original, requested));
+    }
+
+    [Fact]
+    public void Centered_resize_rejects_an_unavailable_or_unreviewable_source_range()
+    {
+        var duration = TimeSpan.FromSeconds(4);
+        var submillisecond = new ChatVideoRange(TimeSpan.FromTicks(1), TimeSpan.FromSeconds(4));
+        Assert.Null(ChatVideoRangePolicy.ResizeSelectionAroundMidpoint(duration, null, "1"));
+        Assert.Null(ChatVideoRangePolicy.ResizeSelectionAroundMidpoint(duration, submillisecond, "1"));
+    }
 }

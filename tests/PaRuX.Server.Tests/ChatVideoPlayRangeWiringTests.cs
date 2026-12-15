@@ -77,4 +77,28 @@ public sealed class ChatVideoPlayRangeWiringTests
         Assert.DoesNotContain("IsSecondaryButtonEnabled", handler);
     }
 
+    [Fact]
+    public void Resize_around_midpoint_rechecks_timeline_updates_only_marks_and_uses_existing_undo()
+    {
+        const string relative = "src/PaRuX.App/Views/ChatView.VideoRange.cs";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, relative));
+        string click = view.Split("applyLengthAroundMiddle.Click += (_, _) =>", StringSplitOptions.None)[1]
+            .Split("wholeVideo.Click", StringSplitOptions.None)[0];
+        Assert.Contains("!applyLengthAroundMiddle.IsEnabled", click);
+        Assert.Contains("ReadCenteredLengthProposal()", click);
+        Assert.Contains("!PrepareCalculatedRange(proposed)", click);
+        Assert.Contains("SetRangeMarks(proposed);", click);
+        Assert.DoesNotContain("Save", click);
+        Assert.DoesNotContain("player.", click);
+        string proposal = view.Split("ChatVideoRange? ReadCenteredLengthProposal()", StringSplitOptions.None)[1]
+            .Split("void RefreshLengthButton()", StringSplitOptions.None)[0];
+        Assert.Contains("player.PlaybackSession.NaturalDuration != duration || !CanSetLength()", proposal);
+        Assert.Contains("ResizeSelectionAroundMidpoint(duration, ReadRange(), clipLength.Text)", proposal);
+        Assert.Contains("catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)", proposal);
+        Assert.Equal(2, view.Split("clipLength.IsEnabled = applyLength.IsEnabled = applyLengthToStart.IsEnabled = applyLengthAroundMiddle.IsEnabled",
+            StringSplitOptions.None).Length - 1);
+    }
 }

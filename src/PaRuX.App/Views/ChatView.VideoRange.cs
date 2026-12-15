@@ -367,12 +367,17 @@ public sealed partial class ChatView
                 IsEnabled = false
             };
             AutomationProperties.SetAutomationId(clipLength, "Chat_VideoRange_ClipLengthSeconds");
-            AutomationProperties.SetHelpText(clipLength, T("Keep one mark and calculate the other from the exact length. No video is saved.",
-                "Mantieni uno dei punti e calcola l’altro dalla durata esatta. Non salva il video."));
+            AutomationProperties.SetHelpText(clipLength, T("Set an exact clip length by keeping the start, the end, or the midpoint. No video is saved.",
+                "Imposta la durata esatta della clip conservando l’inizio, la fine o il punto medio. Nessun video viene salvato."));
             var applyLength = VideoReviewButton(T("Set end from length", "Imposta fine dalla durata"));
             AutomationProperties.SetAutomationId(applyLength, "Chat_VideoRange_ApplyLength");
             var applyLengthToStart = VideoReviewButton(T("Set start from length", "Imposta inizio dalla durata"));
             AutomationProperties.SetAutomationId(applyLengthToStart, "Chat_VideoRange_SetStartFromLength");
+            var applyLengthAroundMiddle = VideoReviewButton(T("Resize around midpoint", "Ridimensiona attorno al punto medio"));
+            AutomationProperties.SetAutomationId(applyLengthAroundMiddle, "Chat_VideoRange_SetLengthAroundMidpoint");
+            AutomationProperties.SetHelpText(applyLengthAroundMiddle,
+                T("Change both marks to fit this length around the current midpoint, to the nearest millisecond. Undo is available. Nothing is saved.",
+                    "Sposta entrambi i marcatori per ottenere questa durata attorno al punto medio, al millisecondo più vicino. Puoi annullare. Non viene salvato nulla."));
             var moveSelection = VideoReviewButton(T("Align start to playhead", "Allinea l’inizio alla posizione corrente"));
             AutomationProperties.SetAutomationId(moveSelection, "Chat_VideoRange_MoveSelection");
             AutomationProperties.SetHelpText(moveSelection, T("Move both marks together without changing clip length.",
@@ -446,6 +451,7 @@ public sealed partial class ChatView
             content.Children.Add(clipLength);
             content.Children.Add(applyLength);
             content.Children.Add(applyLengthToStart);
+            content.Children.Add(applyLengthAroundMiddle);
             content.Children.Add(moveSelection);
             content.Children.Add(moveSelectionEnd);
             content.Children.Add(shiftSeconds);
@@ -546,6 +552,12 @@ public sealed partial class ChatView
                     is not { } selected) return;
                 string start = ChatVideoRangePolicy.FormatMark(selected.Start);
                 if (PrepareCalculatedMarks(start, endField.Text)) SetRangeFields(start, endField.Text);
+            };
+            applyLengthAroundMiddle.Click += (_, _) =>
+            {
+                if (!applyLengthAroundMiddle.IsEnabled || ReadCenteredLengthProposal() is not { } proposed
+                    || !PrepareCalculatedRange(proposed)) return;
+                SetRangeMarks(proposed);
             };
             wholeVideo.Click += (_, _) =>
             {
@@ -757,7 +769,8 @@ public sealed partial class ChatView
                 first.IsEnabled = last.IsEnabled = play.IsEnabled = startField.IsEnabled = endField.IsEnabled = false;
                 seekStart.IsEnabled = seekEnd.IsEnabled = seekMiddle.IsEnabled = previewFrame.IsEnabled = centerSelection.IsEnabled = false;
                 removeAudio.IsEnabled = frameField.IsEnabled = markFrame.IsEnabled = wholeVideo.IsEnabled = false;
-                clipLength.IsEnabled = applyLength.IsEnabled = applyLengthToStart.IsEnabled = moveSelection.IsEnabled = moveSelectionEnd.IsEnabled = false;
+                clipLength.IsEnabled = applyLength.IsEnabled = applyLengthToStart.IsEnabled = applyLengthAroundMiddle.IsEnabled
+                    = moveSelection.IsEnabled = moveSelectionEnd.IsEnabled = false;
                 shiftSeconds.IsEnabled = shiftSelection.IsEnabled = false;
                 dialog.IsPrimaryButtonEnabled = dialog.IsSecondaryButtonEnabled = false;
                 status.Text = T("This video could not be decoded locally.", "Non è stato possibile decodificare questo video in locale.");
@@ -895,6 +908,20 @@ public sealed partial class ChatView
             bool CanSetLength() => !closed && !release && !GamingManager.Current.IsActive && StillInChat()
                 && clipLength.IsEnabled;
 
+            ChatVideoRange? ReadCenteredLengthProposal()
+            {
+                if (!CanSetLength()) return null;
+                try
+                {
+                    if (player.PlaybackSession.NaturalDuration != duration || !CanSetLength()) return null;
+                    return ChatVideoRangePolicy.ResizeSelectionAroundMidpoint(duration, ReadRange(), clipLength.Text);
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
+                {
+                    return null;
+                }
+            }
+
             void RefreshLengthButton()
             {
                 bool canSet = CanSetLength();
@@ -902,6 +929,7 @@ public sealed partial class ChatView
                     && ChatVideoRangePolicy.ResolveFromStartAndLength(duration, startField.Text, clipLength.Text).HasValue;
                 applyLengthToStart.IsEnabled = canSet
                     && ChatVideoRangePolicy.ResolveFromEndAndLength(duration, endField.Text, clipLength.Text).HasValue;
+                applyLengthAroundMiddle.IsEnabled = ReadCenteredLengthProposal().HasValue;
             }
 
             ChatVideoRange? ReadRange() =>
@@ -996,7 +1024,8 @@ public sealed partial class ChatView
                 first.IsEnabled = last.IsEnabled = play.IsEnabled = startField.IsEnabled = endField.IsEnabled = false;
                 seekStart.IsEnabled = seekEnd.IsEnabled = seekMiddle.IsEnabled = previewFrame.IsEnabled = centerSelection.IsEnabled = false;
                 removeAudio.IsEnabled = frameField.IsEnabled = markFrame.IsEnabled = wholeVideo.IsEnabled = false;
-                clipLength.IsEnabled = applyLength.IsEnabled = applyLengthToStart.IsEnabled = moveSelection.IsEnabled = moveSelectionEnd.IsEnabled = false;
+                clipLength.IsEnabled = applyLength.IsEnabled = applyLengthToStart.IsEnabled = applyLengthAroundMiddle.IsEnabled
+                    = moveSelection.IsEnabled = moveSelectionEnd.IsEnabled = false;
                 shiftSeconds.IsEnabled = shiftSelection.IsEnabled = false;
                 dialog.IsPrimaryButtonEnabled = dialog.IsSecondaryButtonEnabled = false;
                 if (!closed)
