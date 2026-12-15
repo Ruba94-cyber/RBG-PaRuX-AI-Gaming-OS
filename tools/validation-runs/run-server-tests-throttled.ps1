@@ -59,7 +59,7 @@ $runSummary = [ordered]@{
 if ($null -ne $benchmark) {
     # A benchmark receipt cannot masquerade as a full-suite or native acceptance summary.
     $runSummary.kind = 'semantic-index-50k-diagnostic'
-    $runSummary.benchmark = [ordered]@{ cohort = $benchmark.Name; method = $benchmark.Method; reportSha256 = $null; metrics = $null }
+    $runSummary.benchmark = [ordered]@{ cohort = $benchmark.Name; method = $benchmark.Method; evidenceDiagnostic = 'NOT_RUN'; reportSha256 = $null; metrics = $null }
 }
 function Save-RunSummary([string]$Status, [string]$Stage) {
     $now = [DateTime]::UtcNow.ToString('o')
@@ -209,9 +209,16 @@ try {
         $summary = (Select-String -LiteralPath $result -Pattern 'Superato!|Non superato!|Passed!|Failed!' | Select-Object -Last 1).Line
         Write-Progressline "BATCH $($batch.Name) exit=$code $summary"
         Assert-RunSource $runSummary.stage
+        $benchmarkDiagnostic = if ($code -eq 0) { 'TRX_UNAVAILABLE' } else { 'TEST_PROCESS_NONZERO' }
         $proof = if ($code -eq 0) {
-            if ($null -ne $benchmark) { Read-PaRuXSemanticBenchmarkProof -Path $report -Spec $benchmark }
+            if ($null -ne $benchmark) {
+                Read-PaRuXSemanticBenchmarkProof -Path $report -Spec $benchmark -Diagnostic ([ref]$benchmarkDiagnostic)
+            }
             else { Read-PaRuXThrottledReport -Path $report -Expected $batch.Expected -RequiredMethods $batch.Methods }
+        }
+        if ($null -ne $benchmark) {
+            $runSummary.benchmark.evidenceDiagnostic = $benchmarkDiagnostic
+            Write-Progressline "BENCHMARK evidence=$benchmarkDiagnostic"
         }
         if ($null -eq $proof) {
             $failed += $batch.Name

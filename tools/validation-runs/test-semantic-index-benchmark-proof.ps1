@@ -92,6 +92,25 @@ try {
         @{ Label = 'truncated XML'; Xml = $original.Substring(0, $original.Length - 8) },
         @{ Label = 'over one MiB'; Xml = $original + (' ' * 1MB) }
     )
+    $canary = 'private-fixture-canary-not-for-reporting'
+    $classificationFixtures = @(
+        @{ Path = Join-Path $work 'never-created.trx'; Xml = $null; Expected = 'TRX_UNAVAILABLE' },
+        @{ Path = $work; Xml = $null; Expected = 'TRX_NOT_PLAIN_FILE' },
+        @{ Path = $trx; Xml = ''; Expected = 'TRX_SIZE_OUT_OF_RANGE' },
+        @{ Path = $trx; Xml = "<invalid xml with $canary"; Expected = 'TRX_XML_REJECTED' },
+        @{ Path = $trx; Xml = TestXml 'Other.Fixture' $text; Expected = 'TRX_EXACT_METHOD_NOT_PASSED' },
+        @{ Path = $trx; Xml = TestXml $spec.Method $text 'NotExecuted'; Expected = 'TRX_EXACT_METHOD_NOT_PASSED' },
+        @{ Path = $trx; Xml = $original.Replace('<Output>', '<NotRowOutput>').Replace('</Output>', '</NotRowOutput>'); Expected = 'TRX_EXACT_ROW_OUTPUT_MISSING_OR_AMBIGUOUS' },
+        @{ Path = $trx; Xml = TestXml $spec.Method "$text`nBENCH50K unexpected=$canary"; Expected = 'BENCHMARK_METRICS_REJECTED' },
+        @{ Path = $trx; Xml = $original; Expected = 'VERIFIED' }
+    )
+    foreach ($fixture in $classificationFixtures) {
+        if ($null -ne $fixture.Xml) { [IO.File]::WriteAllText($fixture.Path, $fixture.Xml) }
+        $reason = ''
+        $proof = Read-PaRuXSemanticBenchmarkProof -Path $fixture.Path -Spec $spec -Diagnostic ([ref]$reason)
+        Check ($reason -ceq $fixture.Expected -and ($null -ne $proof) -eq ($reason -ceq 'VERIFIED')) "redacted diagnostic $($fixture.Expected)"
+    }
+
     $mixed = Get-PaRuXSemanticBenchmarkSpec -Cohort MixedAst
     $mixedText = MetricsText $mixed
     foreach ($wrong in @(
@@ -115,4 +134,7 @@ Check ($runner.Contains('Get-PaRuXSemanticBenchmarkBatch -Spec $benchmark -Disco
 Check ($runner.Contains("kind = 'semantic-index-50k-diagnostic'") -and
     $runner.Contains("nativeHardwareAcceptance = 'NOT RUN'")) 'index receipt is not full suite or native hardware acceptance'
 Check ($runner.Contains('$null -eq $benchmark -and $source.Clean -and -not $Restart')) 'never reuses benchmark batches'
+Check ($runner.Contains("evidenceDiagnostic = 'NOT_RUN'") -and
+    $runner.Contains('$runSummary.benchmark.evidenceDiagnostic = $benchmarkDiagnostic') -and
+    $runner.Contains('TEST_PROCESS_NONZERO')) 'existing runner persists only fixed benchmark-stage diagnostics'
 Write-Host "Semantic index benchmark: $count synthetic receipt checks PASS. 50k execution and Windows acceptance NOT RUN."

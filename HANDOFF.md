@@ -1,3 +1,5 @@
+- **Windows BIC-10:** The throttled 50,000-file runner now distinguishes missing/invalid evidence, test failure and rejected row-bound metrics using fixed local codes. 51 synthetic receipt checks passed; runner parsed only. Actual Windows and the 50,000-file benchmark remain NOT RUN.
+
 - **Windows BIC-16:** Advanced comparison can take the owner to the exact installed Discover card and focus its manual speed check without executing it. 14 offline checks passed plus C# parsing; native WinUI/Core and hardware timing remain NOT RUN.
 
 - **Windows acceptance preflight:** A runtime-only, mismatched or incomplete SDK is no longer conflated with the pinned SDK. Portable PowerShell fixtures passed; actual Windows SDK resolution and native acceptance remain NOT RUN.

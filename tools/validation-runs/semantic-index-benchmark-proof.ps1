@@ -90,11 +90,14 @@ function Read-PaRuXSemanticBenchmarkMetrics {
 }
 
 function Read-PaRuXSemanticBenchmarkProof {
-    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)]$Spec)
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)]$Spec, [ref]$Diagnostic)
+    $reason = 'TRX_UNAVAILABLE'
     try {
         $item = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
+        $reason = 'TRX_NOT_PLAIN_FILE'
         if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { return $null }
         # Open once; bound actual read and validate fields/counters on the same XML bytes.
+        $reason = 'TRX_READ_FAILED'
         $stream = [IO.File]::Open($item.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
         try {
             [byte[]]$bytes = [byte[]]::new(1MB + 1)
@@ -104,8 +107,12 @@ function Read-PaRuXSemanticBenchmarkProof {
                 if ($read -eq 0) { break }
                 $count += $read
             }
-            if ($count -lt 1 -or $count -gt 1MB) { return $null }
+            if ($count -lt 1 -or $count -gt 1MB) {
+                $reason = 'TRX_SIZE_OUT_OF_RANGE'
+                return $null
+            }
         } finally { $stream.Dispose() }
+        $reason = 'TRX_XML_REJECTED'
         $input = [IO.MemoryStream]::new($bytes, 0, $count, $false)
         $xmlSettings = [Xml.XmlReaderSettings]::new()
         $xmlSettings.DtdProcessing = [Xml.DtdProcessing]::Prohibit
@@ -117,18 +124,27 @@ function Read-PaRuXSemanticBenchmarkProof {
             $doc.XmlResolver = $null
             $doc.Load($reader)
         } finally { $reader.Dispose(); $input.Dispose() }
+        $reason = 'TRX_EXACT_METHOD_NOT_PASSED'
         $proof = Read-PaRuXTrxEvidenceDocument -Document $doc -RequiredTests @($Spec.Method) -RequiredMethods @($Spec.Method)
         if ($proof.status -cne 'PASS' -or $proof.passed -ne 1 -or $proof.notExecuted -ne 0) { return $null }
+        $reason = 'TRX_EXACT_ROW_OUTPUT_MISSING_OR_AMBIGUOUS'
         $ns = [Xml.XmlNamespaceManager]::new($doc.NameTable)
         $ns.AddNamespace('trx', 'http://microsoft.com/schemas/VisualStudio/TeamTest/2010')
         $output = $doc.SelectNodes('/trx:TestRun/trx:Results/trx:UnitTestResult/trx:Output/trx:StdOut', $ns)
         if ($output.Count -ne 1 -or $output[0].ChildNodes.Count -ne 1 -or
             $output[0].FirstChild.NodeType -notin @([Xml.XmlNodeType]::Text, [Xml.XmlNodeType]::CDATA)) { return $null }
+        $reason = 'BENCHMARK_METRICS_REJECTED'
         $metrics = Read-PaRuXSemanticBenchmarkMetrics -Text $output[0].InnerText -Spec $Spec
         if ($null -eq $metrics) { return $null }
+        $reason = 'TRX_DIGEST_UNAVAILABLE'
         $hashInput = [IO.MemoryStream]::new($bytes, 0, $count, $false)
         try { $digest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($hashInput)) }
         finally { $hashInput.Dispose() }
+        $reason = 'VERIFIED'
         [pscustomobject]@{ Digest = $digest; Total = 1; Passed = 1; Skipped = 0; Metrics = $metrics }
     } catch { return $null }
+    finally {
+        # Fixed local codes only: never include a path, output, or exception text.
+        if ($null -ne $Diagnostic) { $Diagnostic.Value = $reason }
+    }
 }
