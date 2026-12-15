@@ -1,3 +1,8 @@
+## 2026-12-15 - Compare a saved STL with a usable build volume
+
+- This commit adds a contextual build-volume check to the existing verified STL preview. It measures the full unsampled mesh in current axes and a hypothetical 90-degree turn around Z. The original, preview pose and printer settings are unchanged. The check excludes supports, brims and build margins and does not attest printability.
+- Linux: 78/78 compiled mesh geometry and source checks, including 68 exact-parent regressions. WinUI, slicer and physical printing remain NOT RUN.
+
 ## 2026-12-15 - Keep duplicate file copies from hiding distinct revisions
 
 - This commit resolves exact-name and hash precedence inside the selected source scope, groups by case-insensitive indexed digest, and only then applies the revision limit. Many copies of one digest cannot hide the previous revision or an ambiguous explicit name. Ordinary file selection still lists the copies.

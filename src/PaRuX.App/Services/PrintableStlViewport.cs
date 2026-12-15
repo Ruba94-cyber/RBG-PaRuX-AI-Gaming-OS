@@ -1,6 +1,7 @@
 using System;
 using System.Buffers.Binary;
 using System.IO;
+using System.Globalization;
 using System.Linq;
 using System.Numerics;
 using System.Runtime.InteropServices;
@@ -12,6 +13,7 @@ namespace PaRuX.Services;
 
 internal enum PrintableTopologyObservation { NotChecked, Closed, Issue }
 internal enum PrintableGapAxis { X, Y }
+internal enum PrintableBuildVolumeFit { InvalidVolume, CurrentAxes, QuarterTurnOnBed, ExceedsVolume }
 
 /// <summary>A bounded, local binary-STL wireframe for inspection. This is not a mesh edit or validation result.</summary>
 internal sealed class PrintableStlViewport
@@ -46,6 +48,37 @@ internal sealed class PrintableStlViewport
         SizeMm = max - min;
         _span = Math.Max(SizeMm.X, Math.Max(SizeMm.Y, SizeMm.Z));
         TriangleCount = triangleCount;
+    }
+
+    /// <summary>Compares full mesh extents with caller-entered usable volume. No positioning or slicer clearance is assumed.</summary>
+    internal PrintableBuildVolumeFit CompareBuildVolume(string width, string depth, string height)
+    {
+        if (!TryReadVolumeAxis(width, out double x) || !TryReadVolumeAxis(depth, out double y)
+            || !TryReadVolumeAxis(height, out double z))
+            return PrintableBuildVolumeFit.InvalidVolume;
+        double meshX = (double)_max.X - _min.X;
+        double meshY = (double)_max.Y - _min.Y;
+        double meshZ = (double)_max.Z - _min.Z;
+        if (meshZ <= z)
+        {
+            if (meshX <= x && meshY <= y) return PrintableBuildVolumeFit.CurrentAxes;
+            if (meshY <= x && meshX <= y) return PrintableBuildVolumeFit.QuarterTurnOnBed;
+        }
+        return PrintableBuildVolumeFit.ExceedsVolume;
+    }
+
+    private static bool TryReadVolumeAxis(string? input, out double value)
+    {
+        value = 0;
+        if (input is null) return false;
+        string text = input.Trim();
+        if (text.Length is < 1 or > 9 || text[0] is < '0' or > '9' || text[^1] is < '0' or > '9'
+            || text.Any(c => c is not (>= '0' and <= '9' or '.' or ',')))
+            return false;
+        int separator = text.IndexOfAny(['.', ',']);
+        if (separator >= 0 && text.Length - separator != 2) return false;
+        return double.TryParse(text.Replace(',', '.'), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out value)
+            && value is > 0 and <= 10000;
     }
 
     internal static byte[] ReadGeneratedBytes(string generatedDirectory, string localPath, CancellationToken ct = default)

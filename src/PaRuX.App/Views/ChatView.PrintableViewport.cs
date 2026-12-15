@@ -197,6 +197,7 @@ public sealed partial class ChatView
             };
             AutomationProperties.SetAutomationId(topologyMeasure, "Chat_Printable_TopologyObservation");
             content.Children.Add(topologyMeasure);
+            content.Children.Add(BuildPrintableVolumeReview(scene, () => !closed && scope.IsCurrent()));
             if (gapSource is not null)
                 content.Children.Add(BuildPrintableGapReview(scene, gapSource, () => !closed && scope.IsCurrent(), scope.Token));
         }
@@ -794,6 +795,59 @@ public sealed partial class ChatView
             _view.Unloaded -= OnUnloaded;
             _gaming.StateChanged -= OnGamingChanged;
             _lifetime.Dispose();
+        }
+    }
+
+    private static Expander BuildPrintableVolumeReview(PrintableStlViewport scene, Func<bool> ownsView)
+    {
+        var panel = new StackPanel { Spacing = 6 };
+        var width = Dimension(T("Usable width X (mm)", "Larghezza utile X (mm)"), "Chat_Printable_VolumeWidth");
+        var depth = Dimension(T("Usable depth Y (mm)", "Profondità utile Y (mm)"), "Chat_Printable_VolumeDepth");
+        var height = Dimension(T("Usable height Z (mm)", "Altezza utile Z (mm)"), "Chat_Printable_VolumeHeight");
+        var compare = new Button { Content = T("Compare dimensions", "Confronta le dimensioni") };
+        AutomationProperties.SetAutomationId(compare, "Chat_Printable_CompareVolume");
+        var result = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        AutomationProperties.SetAutomationId(result, "Chat_Printable_VolumeResult");
+        width.TextChanged += ClearResult;
+        depth.TextChanged += ClearResult;
+        height.TextChanged += ClearResult;
+        compare.Click += (_, _) =>
+        {
+            if (!ownsView()) return;
+            result.Text = scene.CompareBuildVolume(width.Text, depth.Text, height.Text) switch
+            {
+                PrintableBuildVolumeFit.CurrentAxes => T("The mesh dimensions fit along the current axes.",
+                    "Le dimensioni della mesh rientrano sugli assi attuali."),
+                PrintableBuildVolumeFit.QuarterTurnOnBed => T("The mesh dimensions fit only after a 90° turn around Z, among the two orientations checked. No rotation was applied.",
+                    "Tra i due orientamenti verificati, le dimensioni rientrano solo ruotando di 90° attorno a Z. Non è stata applicata alcuna rotazione."),
+                PrintableBuildVolumeFit.ExceedsVolume => T("The mesh dimensions exceed the entered volume in both orientations checked.",
+                    "Le dimensioni della mesh superano il volume indicato in entrambi gli orientamenti verificati."),
+                _ => T("Enter three positive dimensions up to 10,000 mm, with at most one decimal digit.",
+                    "Inserisci tre dimensioni positive fino a 10.000 mm, con al massimo una cifra decimale.")
+            };
+        };
+        panel.Children.Add(new TextBlock
+        {
+            Text = T("Bounds only: excludes brims, supports and reserved margins. This does not verify printability.",
+                "Solo ingombro: non considera brim, supporti e margini riservati. Non verifica la stampabilità."),
+            TextWrapping = TextWrapping.Wrap
+        });
+        panel.Children.Add(width);
+        panel.Children.Add(depth);
+        panel.Children.Add(height);
+        panel.Children.Add(compare);
+        panel.Children.Add(result);
+        var expander = new Expander { Header = T("Check build volume", "Verifica il volume di stampa"), Content = panel };
+        AutomationProperties.SetAutomationId(expander, "Chat_Printable_BuildVolume");
+        return expander;
+
+        void ClearResult(object sender, TextChangedEventArgs args) => result.Text = string.Empty;
+
+        static TextBox Dimension(string label, string id)
+        {
+            var box = new TextBox { Header = label };
+            AutomationProperties.SetAutomationId(box, id);
+            return box;
         }
     }
 

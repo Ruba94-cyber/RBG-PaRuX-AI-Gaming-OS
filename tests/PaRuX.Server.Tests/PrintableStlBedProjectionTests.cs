@@ -79,6 +79,60 @@ public sealed class PrintableStlBedProjectionTests
         Assert.Throws<InvalidDataException>(() => PrintableStlViewport.Read(source));
     }
 
+    [Theory]
+    [InlineData("10", "12", "4", "CurrentAxes")]
+    [InlineData("12.0", "10,0", "4.1", "QuarterTurnOnBed")]
+    [InlineData("10", "12", "3.9", "ExceedsVolume")]
+    [InlineData("9.9", "12.1", "4", "ExceedsVolume")]
+    [InlineData("0", "12", "4", "InvalidVolume")]
+    [InlineData("10e0", "12", "4", "InvalidVolume")]
+    [InlineData("10,000", "12", "4", "InvalidVolume")]
+    [InlineData("10000.1", "12", "4", "InvalidVolume")]
+    public void Build_volume_checks_current_axes_and_a_quarter_turn_without_editing(string x, string y, string z, string fit)
+    {
+        Vector3[] baseFace = [new(-5, -6, 0), new(5, 6, 0), new(5, -6, 0)];
+        Vector3[] top = [new(-5, -6, 4), new(5, -6, 4), new(5, 6, 4)];
+        byte[] source = Binary([baseFace, top, top, top]);
+        byte[] original = (byte[])source.Clone();
+        var scene = PrintableStlViewport.Read(source);
+        Assert.Equal(fit, scene.CompareBuildVolume(x, y, z).ToString());
+        Assert.Equal(new Vector3(10, 12, 4), scene.SizeMm);
+        Assert.Equal(original, source);
+    }
+
+    [Fact]
+    public void Build_volume_uses_unsampled_extrema_and_unrounded_dimensions()
+    {
+        Vector3[] beyond = [new(-0.02f, 0, 0), new(10, 12, 0), new(10, 0, 0)];
+        Vector3[] other = [new(0, 0, 4), new(10, 0, 4), new(10, 12, 4)];
+        byte[] source = Binary(Enumerable.Repeat(other, PrintableStlViewport.MaximumPreviewTriangles).Prepend(beyond));
+        var scene = PrintableStlViewport.Read(source);
+        Assert.Equal(PrintableBuildVolumeFit.ExceedsVolume, scene.CompareBuildVolume("10", "12", "4"));
+        Assert.Equal(PrintableBuildVolumeFit.CurrentAxes, scene.CompareBuildVolume("10.1", "12", "4"));
+    }
+
+    [Fact]
+    public void Build_volume_UI_is_under_receipt_verified_scope_and_does_not_save_or_send()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PaRuX.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        string view = File.ReadAllText(Path.Combine(root.FullName, "src", "PaRuX.App", "Views", "ChatView.PrintableViewport.cs")).ReplaceLineEndings("\n");
+        int owned = view.IndexOf("if (canEdit)\n        {", StringComparison.Ordinal);
+        int wiring = view.IndexOf("BuildPrintableVolumeReview(scene, () => !closed && scope.IsCurrent())", StringComparison.Ordinal);
+        int body = view.IndexOf("private static Expander BuildPrintableVolumeReview", StringComparison.Ordinal);
+        int end = view.IndexOf("private static StackPanel BuildPrintableGapReview", StringComparison.Ordinal);
+        Assert.True(owned >= 0 && wiring > owned && body > wiring && end > body);
+        string control = view[body..end];
+        Assert.Contains("if (!ownsView()) return;", control);
+        Assert.Contains("width.TextChanged += ClearResult;", control);
+        Assert.Contains("depth.TextChanged += ClearResult;", control);
+        Assert.Contains("height.TextChanged += ClearResult;", control);
+        Assert.Contains("scene.CompareBuildVolume", control);
+        Assert.DoesNotContain("Publish", control);
+        Assert.DoesNotContain("Save", control);
+    }
+
     private static byte[] Binary(IEnumerable<Vector3[]> triangles)
     {
         var items = triangles.ToArray();
