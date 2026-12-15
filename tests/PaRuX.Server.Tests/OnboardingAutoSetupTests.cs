@@ -390,13 +390,68 @@ namespace PaRuX.Server.Tests
             Assert.Equal(0, host.AdmissionCalls);
         }
 
-        private static ModelDownloadStatus ReviewedCompletion(long size, string publisherPath)
+        private static ModelDownloadStatus ReviewedCompletion(long size, string publisherPath) =>
+            ReviewedProgress("completed", size, size, publisherPath);
+
+        private static ModelDownloadStatus ReviewedProgress(string status, long done, long size, string publisherPath = ModelPath)
         {
-            ModelDownloadStatus receipt = Dl("completed", size, size);
+            ModelDownloadStatus receipt = Dl(status, done, size);
             receipt.FileName = publisherPath.Split('/')[^1];
             receipt.Revision = Rev;
             receipt.Sha256 = Hash;
             return receipt;
+        }
+
+        [Theory]
+        [InlineData("file")]
+        [InlineData("revision")]
+        [InlineData("missing-hash")]
+        [InlineData("oversize-total")]
+        [InlineData("negative-transferred-bytes")]
+        [InlineData("oversize-transferred-bytes")]
+        public async Task Guided_setup_never_uses_unbound_active_progress_or_skips_to_a_later_completion(string scenario)
+        {
+            var host = new FakeHost();
+            ModelDownloadStatus progress = ReviewedProgress("downloading", Gb, 4 * Gb);
+            switch (scenario)
+            {
+                case "file": progress.FileName = "unknown.gguf"; break;
+                case "revision": progress.Revision = new string('b', 40); break;
+                case "missing-hash": progress.Sha256 = null; break;
+                case "oversize-total": progress.TotalBytes++; break;
+                case "negative-transferred-bytes": progress.BytesDownloaded = -1; break;
+                case "oversize-transferred-bytes": progress.BytesDownloaded = progress.TotalBytes + 1; break;
+            }
+            host.Polls.Enqueue([progress]);
+            host.Polls.Enqueue([ReviewedCompletion(4 * Gb, ModelPath)]);
+            AutoSetupState result = await Make(host).RunAsync(CancellationToken.None);
+            Assert.Equal(AutoSetupPhase.Failed, result.Phase);
+            Assert.Equal(AutoSetupPhase.Downloading, result.FailedPhase);
+            Assert.Contains("Download progress does not match", result.Message);
+            Assert.Equal(new[] { "dl-1" }, result.DownloadIds);
+            Assert.Equal(0, host.AssignCalls);
+            Assert.Equal(0, host.VerifyCalls);
+            Assert.Single(host.Polls);
+        }
+
+        [Theory]
+        [InlineData("queued", 0)]
+        [InlineData("paused", 2)]
+        [InlineData("downloading", 4)]
+        public async Task Exact_active_progress_does_not_assign_until_verified_completion(string status, int transferredGiB)
+        {
+            var host = new FakeHost();
+            host.Polls.Enqueue([ReviewedProgress(status, transferredGiB * Gb, 4 * Gb)]);
+            host.Polls.Enqueue([ReviewedCompletion(4 * Gb, ModelPath)]);
+            host.OnPoll = _ =>
+            {
+                Assert.Equal(0, host.AssignCalls);
+                return Task.CompletedTask;
+            };
+            AutoSetupState result = await Make(host).RunAsync(CancellationToken.None);
+            Assert.Equal(AutoSetupPhase.Ready, result.Phase);
+            Assert.Empty(host.Polls);
+            Assert.Equal(1, host.AssignCalls);
         }
 
         [Fact]
@@ -647,7 +702,7 @@ namespace PaRuX.Server.Tests
         public async Task HappyPath_RunsEveryStepInOrder_AndOnlyThenIsReady()
         {
             var host = new FakeHost();
-            host.Polls.Enqueue(new() { Dl("downloading", Gb, 4 * Gb) });
+            host.Polls.Enqueue(new() { ReviewedProgress("downloading", Gb, 4 * Gb) });
             host.Polls.Enqueue(new() { ReviewedCompletion(4 * Gb, ModelPath) });
             var service = Make(host);
             var seen = new List<AutoSetupPhase>();
@@ -765,7 +820,7 @@ namespace PaRuX.Server.Tests
         {
             var host = new FakeHost();
             using var cts = new CancellationTokenSource();
-            host.Polls.Enqueue(new() { Dl("downloading", Gb, 4 * Gb) });
+            host.Polls.Enqueue(new() { ReviewedProgress("downloading", Gb, 4 * Gb) });
             host.OnPoll = _ => { cts.Cancel(); return Task.CompletedTask; };
             var service = new OnboardingAutoSetupService(host, new InMemoryAutoSetupStateStore(),
                 delay: (_, ct) => { ct.ThrowIfCancellationRequested(); return Task.CompletedTask; }, now: () => DiscoveryNow);
@@ -1197,7 +1252,7 @@ namespace PaRuX.Server.Tests
             store.Save(System.Text.Json.JsonSerializer.Deserialize<AutoSetupState>(
                 System.Text.Json.JsonSerializer.Serialize(recorder.AtDownloading))!);
             var host2 = new FakeHost();
-            host2.Polls.Enqueue(new() { Dl("downloading", 2 * Gb, 4 * Gb) });
+            host2.Polls.Enqueue(new() { ReviewedProgress("downloading", 2 * Gb, 4 * Gb) });
             host2.Polls.Enqueue(new() { ReviewedCompletion(4 * Gb, ModelPath) });
             var resumed = new OnboardingAutoSetupService(host2, store, delay: (_, _) => Task.CompletedTask);
 
@@ -1337,7 +1392,7 @@ namespace PaRuX.Server.Tests
         public async Task StalledDownload_FailsInsteadOfWaitingForever()
         {
             var host = new FakeHost();
-            host.LastPoll = new() { Dl("downloading", Gb, 4 * Gb) };
+            host.LastPoll = new() { ReviewedProgress("downloading", Gb, 4 * Gb) };
             DateTimeOffset now = DiscoveryNow;
             var service = new OnboardingAutoSetupService(host, new InMemoryAutoSetupStateStore(),
                 delay: (_, _) => { now = now.AddMinutes(10); return Task.CompletedTask; },

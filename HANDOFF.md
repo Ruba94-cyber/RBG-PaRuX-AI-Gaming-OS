@@ -1,3 +1,8 @@
+## 2026-12-15 - Bind guided transfer progress to the exact reviewed publisher part
+
+- This commit reports active progress only for the exact admitted publisher part and bounded transferred-byte count. A foreign or impossible interim receipt cannot advance setup or assignment; a full byte count still awaits verified completion.
+- Linux: 233/233 linked recommendation, onboarding, progress and split cases, versus 227/233 on the prior code. Actual network transfers, resumable ranges and native Windows remain NOT RUN.
+
 ## 2026-12-15 - Navigate exact C# finalizers and their direct local functions
 
 - This commit adds exact syntax-only owner-qualified finalizer and cleanup helper local declarations, preserving legacy rows. Ambiguous owners or nested and lambda declarations are not attached by guess. Only the C# projection epoch changes.

@@ -910,25 +910,29 @@ namespace PaRuX.Services
             return true;
         }
 
-        private bool MatchesReviewedDownloadCompletions(IReadOnlyList<ModelDownloadStatus> observations)
+        private bool MatchesReviewedDownloadProgress(IReadOnlyList<ModelDownloadStatus> observations)
         {
             if (_state.ReviewedDownloadFiles is not { } expected) return true;
             if (expected.Length == 0 || expected.Length != _state.PartCount
                 || ModelRevisionIdentity.Normalize(_state.Revision) is not { } revision)
                 return false;
 
+            long bytesLeft = _state.TotalBytes;
             var byName = new Dictionary<string, AutoSetupReviewedDownload>(StringComparer.OrdinalIgnoreCase);
             foreach (AutoSetupReviewedDownload pin in expected)
             {
-                if (pin is null || string.IsNullOrEmpty(pin.FileName) || pin.SizeBytes <= 0
+                if (pin is null || string.IsNullOrEmpty(pin.FileName) || pin.SizeBytes <= 0 || pin.SizeBytes > bytesLeft
                     || pin.Sha256 is not { Length: 64 } || !pin.Sha256.All(Uri.IsHexDigit)
                     || !byName.TryAdd(pin.FileName, pin)) return false;
+                bytesLeft -= pin.SizeBytes;
             }
-            foreach (ModelDownloadStatus receipt in observations.Where(item => item.Status == "completed"))
+            if (bytesLeft != 0) return false;
+            foreach (ModelDownloadStatus receipt in observations)
             {
                 if (string.IsNullOrEmpty(receipt.FileName) || !byName.Remove(receipt.FileName, out var file)
                     || receipt.FileName != file.FileName || receipt.Revision != revision
-                    || receipt.TotalBytes != file.SizeBytes || receipt.BytesDownloaded != file.SizeBytes
+                    || receipt.TotalBytes != file.SizeBytes || receipt.BytesDownloaded < 0 || receipt.BytesDownloaded > file.SizeBytes
+                    || receipt.Status == "completed" && receipt.BytesDownloaded != file.SizeBytes
                     || !string.Equals(receipt.Sha256, file.Sha256, StringComparison.OrdinalIgnoreCase))
                     return false;
             }
@@ -985,8 +989,12 @@ namespace PaRuX.Services
                 if (unverified != null)
                     throw new InvalidOperationException("The downloaded file has no confirmed publisher checksum and cannot be used in setup.");
 
-                if (!MatchesReviewedDownloadCompletions(mine))
-                    throw new InvalidOperationException("The completed download does not match the reviewed publisher file. Check Model Hub > Downloads before retrying.");
+                // A familiar job ID is not enough to display progress for a
+                // reviewed part. Require the same exact pin before using bytes.
+                if (!MatchesReviewedDownloadProgress(mine))
+                    throw new InvalidOperationException(mine.All(s => s.Status == "completed")
+                        ? "The completed download does not match the reviewed publisher file. Check Model Hub > Downloads before retrying."
+                        : "Download progress does not match the reviewed publisher file. Check Model Hub > Downloads before retrying.");
 
                 if (mine.Count == expected.Count && mine.All(s => s.Status == "completed"))
                 {
