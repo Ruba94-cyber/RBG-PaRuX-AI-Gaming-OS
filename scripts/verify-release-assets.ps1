@@ -225,10 +225,49 @@ foreach ($binary in $primaryBinaries) {
 Write-Host "[release verify] Windows provenance: PASS"
 
 function Get-TreeHashes([string]$directory) {
-    $directory = [IO.Path]::GetFullPath($directory).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
+    $fullDirectory = [IO.Path]::GetFullPath($directory)
+    if ($fullDirectory -eq [IO.Path]::GetPathRoot($fullDirectory)) { throw 'A volume root cannot be a release payload.' }
+    $directory = $fullDirectory.TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
+    # Offline, RecallOnOpen and RecallOnDataAccess can require a provider;
+    # reparse points can redirect outside the exact payload. Inspect each
+    # ancestor before walking and admit no such file or directory.
+    $unavailable = [IO.FileAttributes]::ReparsePoint -bor [IO.FileAttributes]::Offline -bor 0x00440000
+    $ancestors = [Collections.Generic.Stack[string]]::new()
+    for ($at = [IO.DirectoryInfo]::new($directory); $null -ne $at; $at = $at.Parent) {
+        $ancestors.Push($at.FullName)
+    }
+    while ($ancestors.Count -gt 0) {
+        $item = Get-Item -LiteralPath ($ancestors.Pop()) -Force -ErrorAction Stop
+        if (-not $item.PSIsContainer -or ($item.Attributes -band $unavailable)) {
+            throw 'Payload path contains a linked, unavailable or non-directory ancestor.'
+        }
+    }
+
+    $pending = [Collections.Generic.Stack[string]]::new()
+    $pending.Push($directory)
+    $paths = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $files = [Collections.Generic.List[IO.FileInfo]]::new()
+    while ($pending.Count -gt 0) {
+        # Do not recurse through the provider: reject individual entries
+        # before traversing a directory, and include all hidden payload.
+        foreach ($item in Get-ChildItem -LiteralPath ($pending.Pop()) -Force -ErrorAction Stop) {
+            if ($item.Attributes -band $unavailable) { throw 'Payload contains a linked or unavailable entry.' }
+            $relative = $item.FullName.Substring($directory.Length + 1).Replace('\', '/')
+            if (-not $paths.Add($relative)) { throw 'Payload contains Windows-equivalent paths.' }
+            if ($paths.Count -gt 20000) { throw 'Payload exceeds the verification inventory limit.' }
+            if ($item.PSIsContainer) { $pending.Push($item.FullName) }
+            elseif ($item -is [IO.FileInfo]) { $files.Add($item) }
+            else { throw 'Payload contains a non-file entry.' }
+        }
+    }
+
     $result = @{}
-    foreach ($file in Get-ChildItem -LiteralPath $directory -Recurse -File) {
+    foreach ($file in $files) {
         $relative = $file.FullName.Substring($directory.Length + 1).Replace('\', '/')
+        $current = Get-Item -LiteralPath $file.FullName -Force -ErrorAction Stop
+        if ($current -isnot [IO.FileInfo] -or ($current.Attributes -band $unavailable)) {
+            throw 'Payload entry is no longer a locally available regular file.'
+        }
         $stream = [IO.File]::Open($file.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
         try {
             $length = $stream.Length

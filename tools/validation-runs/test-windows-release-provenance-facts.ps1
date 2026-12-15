@@ -129,6 +129,66 @@ try {
     Check 'payload size floating' $false { param($d) $d.payloadFiles[0].sizeBytes = 9.0 }
     Check 'payload size large integer retained at preflight' $true { param($d) $d.payloadFiles[0].sizeBytes = 2147483648L }
     Check 'missing primary entry' $false { param($d) $d.payloadFiles = @($d.payloadFiles[1], $d.payloadFiles[2], $d.payloadFiles[3]) }
+    $hidden = Join-Path $payloadRoot '.hidden-fixture'
+    [IO.File]::WriteAllText($hidden, 'neutral bytes')
+    if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {
+        [IO.File]::SetAttributes($hidden, [IO.FileAttributes]::Hidden)
+    }
+    try {
+        Check 'unexpected hidden payload is not skipped' $false {} -VerifyTree -ExpectedError 'unexpected .hidden-fixture'
+        Check 'declared hidden payload is measured' $true {
+            param($d)
+            $d.payloadFiles += [ordered]@{
+                path = '.hidden-fixture'; sizeBytes = (Get-Item -LiteralPath $hidden -Force).Length
+                sha256 = (Get-FileHash -LiteralPath $hidden).Hash.ToLowerInvariant()
+            }
+        } -VerifyTree
+    } finally { Remove-Item -LiteralPath $hidden -Force }
+
+    # The ordinary fixture file uses its parent's exact bytes. Do not
+    # substitute a symlink for that file even when the hash would match.
+    foreach ($directoryLink in @($false,$true)) {
+        $linked = if ($directoryLink) { Join-Path $payloadRoot 'linked-dir' } else { Join-Path $payloadRoot 'linked.fixture' }
+        $target = if ($directoryLink) { Join-Path $payloadRoot 'Cli' } else { Join-Path $payloadRoot 'empty.fixture' }
+        try { $null = New-Item -ItemType SymbolicLink -Path $linked -Target $target -ErrorAction Stop }
+        catch { Write-Host 'SKIP local symbolic link fixture (links unavailable)'; continue }
+        try {
+            Check "linked payload entry (directory=$directoryLink)" $false {
+                param($d)
+                if (-not $directoryLink) {
+                    $d.payloadFiles += [ordered]@{ path = 'linked.fixture'; sizeBytes = 0
+                        sha256 = (Get-FileHash -LiteralPath $target).Hash.ToLowerInvariant() }
+                }
+            } -VerifyTree -ExpectedError 'linked or unavailable entry'
+        } finally { Remove-Item -LiteralPath $linked -Force }
+    }
+
+    # Metadata-only shim for deferred statuses. It does not recall data or
+    # configure a provider. The actual file remains an ordinary local fixture.
+    function Get-ChildItem {
+        [CmdletBinding()]
+        param([string]$LiteralPath, [switch]$Force, [switch]$Recurse, [switch]$File)
+        foreach ($entry in Microsoft.PowerShell.Management\Get-ChildItem @PSBoundParameters) {
+            if ($entry.Name -ceq 'empty.fixture') {
+                [pscustomobject]@{ FullName = $entry.FullName; PSIsContainer = $false
+                    Attributes = ([int]$entry.Attributes) -bor $deferredFixtureFlag }
+            } else { $entry }
+        }
+    }
+    try {
+        foreach ($deferredFixtureFlag in @(0x1000, 0x40000, 0x400000)) {
+            Check "deferred payload flag $deferredFixtureFlag" $false {} -VerifyTree -ExpectedError 'linked or unavailable entry'
+        }
+    } finally { Remove-Item Function:Get-ChildItem }
+
+    # A Windows-equivalent competing spelling must not overwrite one row
+    # on providers that can hold both files. Test it only where distinct.
+    $alias = Join-Path $payloadRoot 'parux.EXE'
+    if (-not (Test-Path -LiteralPath $alias)) {
+        [IO.File]::Copy((Join-Path $payloadRoot 'PaRuX.exe'), $alias)
+        try { Check 'Windows-equivalent file spellings' $false {} -VerifyTree -ExpectedError 'Windows-equivalent paths' }
+        finally { Remove-Item -LiteralPath $alias }
+    }
     $fakeLock = Join-Path $root 'packaging/redist-installers.lock.json'
     $fakeHelper = Join-Path $root 'scripts/redist/Invoke-PaRuXRedist.ps1'
     $redist = Join-Path $payloadRoot 'Redist'

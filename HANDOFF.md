@@ -1,3 +1,8 @@
+## 2026-12-15 - Include hidden ordinary files in exact Windows release payload verification
+
+- This commit validates all payload entries including hidden members, refusing unsupported aliases or nonlocal paths before hashing. It neither claims a race-free filesystem snapshot nor signs or extracts a real package.
+- Linux: 49/49 exact PowerShell AST and temporary filesystem cases, versus 41/49 on the prior code. Real Windows extraction, artifact signature and MSI lifecycle remain NOT RUN.
+
 ## 2026-12-15 - Compare two exact saved storyboard stills in ordinary Chat
 
 - This commit adds exact English and Italian read-only comparison for two recorded stills in the current storyboard chat. It checks both local PNG receipts before presentation, refuses changed evidence and preserves original files and the draft. It does not generate, export or score identity.
