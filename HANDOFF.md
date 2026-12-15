@@ -1,3 +1,8 @@
+## 2026-12-15 - Run the Corporate offline preflight without blocking Settings
+
+- The explicit Models file check shows accessible progress while its existing metadata-only probe runs off the UI thread. It admits one scan at a time on the Settings surface and discards a result when its Models visit or root retires. Nothing is installed, opened for content or changed by the operation.
+- Linux: 7/7 direct exact-source inert async UI cases versus 0/7 on the parent, plus all 25 source contracts after reconciling the separate Gallery assertion. Native WinUI, Windows recall/file observation and a clean Corporate PC remain NOT RUN.
+
 ## 2026-12-15 - Verify the localized, responsive Gallery preview action
 
 - The source contract now follows the exact Preview action into the responsive helper that presents visible and accessible text, and confirms that the attached control opens its own item. Existing lifetime and cleanup assertions remain. No production behavior changed.

@@ -84,6 +84,20 @@ public sealed class ProfileSurfaceUiContractTests
     }
 
     [Fact]
+    public void Corporate_offline_check_stays_single_flight_and_discards_retired_results()
+    {
+        string settings = Read("src", "PaRuX.App", "Views", "SettingsView.CorporateLayout.cs");
+        string check = MethodSlice(settings, "check.Click +=", "panel.Children.Add(check);");
+        AssertOrdered(check, "if (checking || VisibleRoot()", "checking = true", "check.IsEnabled = false",
+            "await Task.Run", "CorporateOfflineReadiness.Inspect", "openedVisit == visit",
+            "ReferenceEquals(root, VisibleRoot())", "checkStatus.Text = result", "else RetireCheck();", "finally", "checking = false", "check.IsEnabled = true");
+        Assert.Contains("panel.Unloaded += (_, _) => RetireCheck();", check, StringComparison.Ordinal);
+        Assert.Contains("if (panel.Visibility != Visibility.Visible) RetireCheck();", check, StringComparison.Ordinal);
+        Assert.Contains("if (Visibility != Visibility.Visible) RetireCheck();", check, StringComparison.Ordinal);
+        Assert.Contains("ReferenceEquals(root, panel.XamlRoot)", settings, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Corporate_home_is_generic_and_does_not_override_the_local_only_message_on_load()
     {
         string home = Read("src", "PaRuX.App", "Views", "ChatView.HomeLocalization.cs");

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
@@ -64,13 +65,54 @@ namespace PaRuX.Views
                 MinHeight = 44, HorizontalAlignment = HorizontalAlignment.Left
             };
             AutomationProperties.SetAutomationId(check, "Settings_Corporate_OfflineCheck_Button");
-            check.Click += (_, _) =>
+            // Serialize metadata-only scans even if the owner leaves and reopens
+            // Models while Windows is still completing a filesystem observation.
+            bool checking = false;
+            int visit = 0;
+            XamlRoot? VisibleRoot() =>
+                CorporateMode.IsActive && IsLoaded && Visibility == Visibility.Visible
+                && panel.IsLoaded && panel.Visibility == Visibility.Visible && _selectedSettingsCategory == "Models"
+                && XamlRoot is { } root && ReferenceEquals(root, panel.XamlRoot) ? root : null;
+
+            void RetireCheck()
             {
-                if (!CorporateMode.IsActive || !panel.IsLoaded) return;
-                checkStatus.Text = ReadCorporateOfflineFileStatus(
-                    () => CorporateOfflineReadiness.Inspect(PaRuXDataRoot.Path), it);
+                visit++;
+                checkStatus.Text = notChecked;
+            }
+
+            check.Click += async (_, _) =>
+            {
+                if (checking || VisibleRoot() is not { } root) return;
+                int openedVisit = visit;
+                checking = true;
+                check.IsEnabled = false;
+                checkStatus.Text = it ? "Controllo dei file offline in corso…" : "Checking offline files…";
+                try
+                {
+                    string result = await Task.Run(() => ReadCorporateOfflineFileStatus(
+                        () => CorporateOfflineReadiness.Inspect(PaRuXDataRoot.Path), it));
+                    if (openedVisit == visit)
+                    {
+                        if (ReferenceEquals(root, VisibleRoot())) checkStatus.Text = result;
+                        else RetireCheck();
+                    }
+                }
+                finally
+                {
+                    checking = false;
+                    check.IsEnabled = true;
+                }
             };
-            panel.Unloaded += (_, _) => checkStatus.Text = notChecked;
+            panel.Unloaded += (_, _) => RetireCheck();
+            panel.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) =>
+            {
+                if (panel.Visibility != Visibility.Visible) RetireCheck();
+            });
+            Unloaded += (_, _) => RetireCheck();
+            RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) =>
+            {
+                if (Visibility != Visibility.Visible) RetireCheck();
+            });
             panel.Children.Add(check);
             panel.Children.Add(checkStatus);
 
