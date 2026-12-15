@@ -101,4 +101,39 @@ public sealed class ChatImageCropOrientationContractTests
         Assert.Contains("ct: cts.Token) && Eligible()", source);
         Assert.DoesNotContain("Eligible() => XamlRoot != null", source);
     }
+    [Fact]
+    public void Rectangle_and_masked_copies_verify_exact_png_before_review_or_intake()
+    {
+        const string views = "src/PaRuX.App/Views";
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        while (root != null && !Directory.Exists(Path.Combine(root.FullName, views)))
+            root = root.Parent;
+        Assert.NotNull(root);
+        string crop = File.ReadAllText(Path.Combine(root.FullName, views, "ChatView.ImageCrop.cs"));
+        string region = File.ReadAllText(Path.Combine(root.FullName, views, "ChatView.ImageRegion.cs"));
+
+        InOrder(crop, "ChatImageCropGeometry.CopyBgra(original, width, height, area)",
+            "EncodeVerifiedPremultipliedPngCopyAsync(crop, area.Width, area.Height, scope.IsCurrent, ct)",
+            "session.SaveImageCropAsync(owner, source, selectedPath, png, area");
+        InOrder(region, "ChatImageRegionPixels.Compose(original", "area, oval, lassoMask)",
+            "EncodeVerifiedPremultipliedPngCopyAsync(composed, width, height, Eligible, cts.Token)",
+            "new MemoryStream(png, writable: false)", "await scope.ShowAsync(approve)",
+            "session.SaveImageCropAsync(owner, source, sourcePath, png, area, regionEdit: true");
+        InOrder(crop, "private static async Task<byte[]> EncodeVerifiedPremultipliedPngCopyAsync",
+            "PrepareStraightPngPixels(pixels, ct)", "encoder.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Straight",
+            "await encoder.FlushAsync()", "check.DecoderInformation.CodecId != BitmapDecoder.PngDecoderId",
+            "check.PixelWidth != (uint)width || check.PixelHeight != (uint)height",
+            "check.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Straight",
+            "MatchesStraightPngReadback(pixels, readback, ct)", "return output.ToArray();");
+
+        static void InOrder(string content, params string[] steps)
+        {
+            foreach (string step in steps)
+            {
+                int position = content.IndexOf(step, StringComparison.Ordinal);
+                Assert.True(position >= 0, $"Missing ordered step: {step}");
+                content = content[(position + step.Length)..];
+            }
+        }
+    }
 }

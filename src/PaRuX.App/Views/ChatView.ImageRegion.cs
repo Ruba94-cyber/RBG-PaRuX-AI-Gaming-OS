@@ -119,7 +119,7 @@ public sealed partial class ChatView
                 new BitmapTransform(), ExifOrientationMode.IgnoreExifOrientation, ColorManagementMode.DoNotColorManage);
             byte[] composed = ChatImageRegionPixels.Compose(original, width, height, pixels.DetachPixelData(),
                 (int)decoded.PixelWidth, (int)decoded.PixelHeight, area, oval, lassoMask);
-            png = await EncodePreviewPngAsync(composed, width, height);
+            png = await EncodeVerifiedPremultipliedPngCopyAsync(composed, width, height, Eligible, cts.Token);
         }
         catch (OperationCanceledException)
         {

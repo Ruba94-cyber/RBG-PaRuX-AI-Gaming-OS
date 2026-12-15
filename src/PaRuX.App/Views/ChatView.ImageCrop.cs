@@ -373,16 +373,9 @@ public sealed partial class ChatView
             }
             if (choice != ContentDialogResult.Primary || oval.IsChecked == true || lasso.IsChecked == true) return;
             byte[] crop = ChatImageCropGeometry.CopyBgra(original, width, height, area);
-            using var output = new MemoryStream();
-            using (var outputStream = output.AsRandomAccessStream())
-            {
-                var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, outputStream);
-                encoder.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied,
-                    (uint)area.Width, (uint)area.Height, 96, 96, crop);
-                await encoder.FlushAsync();
-            }
+            byte[] png = await EncodeVerifiedPremultipliedPngCopyAsync(crop, area.Width, area.Height, scope.IsCurrent, ct);
             if (!scope.IsCurrent()) return;
-            if (!await session.SaveImageCropAsync(owner, source, selectedPath, output.ToArray(), area,
+            if (!await session.SaveImageCropAsync(owner, source, selectedPath, png, area,
                 requireGamingIdle: true, ct: ct) && scope.IsCurrent())
                 ShowTransientStatus(T("The crop was not added to this chat.", "Il ritaglio non è stato aggiunto alla chat."));
 
@@ -580,6 +573,48 @@ public sealed partial class ChatView
                 ? T("The covered copy could not be verified or saved.", "Non è stato possibile verificare o salvare la copia oscurata.")
                 : T("This image could not be cropped locally.", "Non è stato possibile ritagliare questa immagine in locale."));
         }
+    }
+
+    // The caller supplies owned crop/composite pixels, never the source buffer.
+    // Review and intake must see only a PNG whose decoded BGRA matches that copy.
+    private static async Task<byte[]> EncodeVerifiedPremultipliedPngCopyAsync(byte[] pixels, int width, int height,
+        Func<bool> isCurrent, CancellationToken ct)
+    {
+        void RequireCurrent()
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!isCurrent()) throw new OperationCanceledException(ct);
+        }
+
+        RequireCurrent();
+        if (!ChatImageCropGeometry.IsSupportedSize(width, height) || pixels.Length != width * height * 4)
+            throw new InvalidDataException("The selected copy has incomplete pixels.");
+        await Task.Run(() => ChatImageQuarterTurn.PrepareStraightPngPixels(pixels, ct), ct);
+        RequireCurrent();
+        using var output = new MemoryStream();
+        using (var stream = output.AsRandomAccessStream())
+        {
+            var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, stream);
+            RequireCurrent();
+            encoder.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Straight,
+                (uint)width, (uint)height, 96, 96, pixels);
+            await encoder.FlushAsync();
+            RequireCurrent();
+            stream.Seek(0);
+            BitmapDecoder check = await BitmapDecoder.CreateAsync(stream);
+            if (check.DecoderInformation.CodecId != BitmapDecoder.PngDecoderId
+                || check.PixelWidth != (uint)width || check.PixelHeight != (uint)height)
+                throw new InvalidDataException("The output image did not match the reviewed copy dimensions.");
+            RequireCurrent();
+            var decoded = await check.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Straight,
+                new BitmapTransform(), ExifOrientationMode.IgnoreExifOrientation, ColorManagementMode.DoNotColorManage);
+            RequireCurrent();
+            byte[] readback = decoded.DetachPixelData();
+            if (!await Task.Run(() => ChatImageQuarterTurn.MatchesStraightPngReadback(pixels, readback, ct), ct))
+                throw new InvalidDataException("The output image did not match the reviewed copy pixels.");
+        }
+        RequireCurrent();
+        return output.ToArray();
     }
 
     private async Task SaveCoveredCopyAsync(ImageTransformScope scope, ChatSession session, Conversation owner, ChatAttachment source,
