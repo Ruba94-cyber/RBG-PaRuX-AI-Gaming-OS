@@ -75,6 +75,40 @@ record only outcomes, exact build identifiers and any missing steps.
    record `BLOCKED` or `NOT RUN`, not a pass. Do not copy private message
    text, pairing codes, endpoints, screenshots or raw history into the report.
 
+Assess a manually recorded outcome file offline; the checker does not connect
+to a client, read history, authenticate the observations, or change the
+combined runner's `NOT RUN` result. Enter SHA-256 identifiers of the exact
+reviewed Windows client, Android APK and Core artifacts. Use only the fields
+below and outcomes `PASS`, `FAIL`, `BLOCKED` or `NOT RUN`. A private-send
+pass requires observing that send in the originating private chat, not merely
+its absence on the other client. Post-restart ordinary controls and absence
+checks must be from the same authorized pair. A private absence item is `FAIL`
+if the other client displayed that private history.
+
+```powershell
+Get-Content -Raw -LiteralPath 'paired-incognito-summary.json' | python tools/validation-runs/assess-paired-incognito.py
+```
+
+Schema example only, with synthetic build IDs and no observed results:
+
+```json
+{
+  "schema": 1,
+  "builds": {
+    "windowsClientSha256": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "androidApkSha256": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+    "coreSha256": "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC"
+  },
+  "before": {"authorizedPair":"NOT RUN","syntheticOnly":"NOT RUN","ordinaryPhoneToWindows":"NOT RUN","ordinaryWindowsToPhone":"NOT RUN"},
+  "immediate": {"phonePrivateSend":"NOT RUN","windowsPrivateSend":"NOT RUN","phonePrivateAbsentOnWindows":"NOT RUN","windowsPrivateAbsentOnPhone":"NOT RUN"},
+  "afterRestart": {"windowsRestarted":"NOT RUN","androidRestarted":"NOT RUN","sameAuthorizedPair":"NOT RUN","ordinaryPhoneToWindows":"NOT RUN","ordinaryWindowsToPhone":"NOT RUN","phonePrivateAbsentOnWindows":"NOT RUN","windowsPrivateAbsentOnPhone":"NOT RUN"}
+}
+```
+
+Exit 0 means **MANUAL RECORD COMPLETE**, never native PASS. Exit 1 reports
+a failure, blocking control, or not-run observation; exit 2 rejects malformed or
+overlarge input. The report emits no build IDs, prompt content, or paths.
+
 ### Assess one packet-observation summary offline
 
 `prepare-packet-capture.ps1` remains preparation only. After an authorized

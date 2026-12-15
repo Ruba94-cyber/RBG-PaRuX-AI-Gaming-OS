@@ -1,3 +1,8 @@
+## 2026-12-15 - Assess the paired Incognito acceptance record without private data
+
+- This commit adds a strictly bounded stdin-only assessor for the documented synthetic Windows–Android two-way isolation and ordinary-sync observations, including restart and the same authorized pair. An observed leak remains a failure, even with missing positive controls. Assessment does not certify native acceptance, access devices or print submitted contents.
+- Linux: 7/7 synthetic suites covering the aggregate contract. Physical Windows–Android pairing, restarts and isolation remain NOT RUN.
+
 ## 2026-12-15 - Route controller Back to the exact attached Playnite launcher
 
 - This commit makes a live attached launcher eligible for controller Back even without an interactive popup. It uses existing Back-before-Close semantics and retains nested popup and matching keyboard priority. Retired visits and wrong roots cannot close an overlay.
