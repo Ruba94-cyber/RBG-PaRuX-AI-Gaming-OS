@@ -47,6 +47,12 @@ namespace PaRuX.Views
         {
             Content = T("Preview video", "Anteprima del video"), Visibility = Visibility.Collapsed
         };
+        private readonly Button _resultVideoLoopButton = new()
+        {
+            Content = T("Loop preview", "Ripeti anteprima"), Visibility = Visibility.Collapsed
+        };
+        private long _resultVideoVisit;
+        private Windows.Media.Core.MediaSource? _ownedResultVideoSource;
         private readonly Button _useResultAsVideoStart = new Button
         {
             Content = T("Use as video start image", "Usa come immagine iniziale del video"),
@@ -120,6 +126,9 @@ namespace PaRuX.Views
             AutomationProperties.SetName(_resultVideoPreviewButton, T("Preview generated video locally", "Mostra l'anteprima locale del video generato"));
             _resultVideoPreviewButton.Click += (_, _) => OpenInlineVideoPreview();
             panel.Children.Add(_resultVideoPreviewButton);
+            AutomationProperties.SetAutomationId(_resultVideoLoopButton, "Create_Result_LoopVideo_Button");
+            _resultVideoLoopButton.Click += (_, _) => ToggleInlineVideoLoop();
+            panel.Children.Add(_resultVideoLoopButton);
             _resultActions.Children.Add(ResultButton("Open", "Create_Result_Open_Button", (_, _) => LaunchResult(false)));
             _resultActions.Children.Add(ResultButton("Show in folder", "Create_Result_Folder_Button", (_, _) => LaunchResult(true)));
             _imageOnlyResultButtons.Add(ResultButton("Edit this image", "Create_Result_Edit_Button", async (_, _) =>
@@ -370,10 +379,13 @@ namespace PaRuX.Views
             }
         }
 
-        private static bool TryAdmitLocalAudioResult(string path, out Uri? uri)
+        private static bool TryAdmitLocalAudioResult(string path, out Uri? uri) =>
+            TryAdmitLocalMediaResult(path, IsAudioFile, out uri);
+
+        private static bool TryAdmitLocalMediaResult(string path, Func<string, bool> supports, out Uri? uri)
         {
             uri = null;
-            if (!Path.IsPathFullyQualified(path) || !IsAudioFile(path) || !Uri.TryCreate(path, UriKind.Absolute, out var fileUri)
+            if (!Path.IsPathFullyQualified(path) || !supports(path) || !Uri.TryCreate(path, UriKind.Absolute, out var fileUri)
                 || !fileUri.IsFile || fileUri.IsUnc)
                 return false;
             string full = Path.GetFullPath(path);
@@ -415,58 +427,114 @@ namespace PaRuX.Views
 
         private void OpenInlineVideoPreview()
         {
-            string? path = _resultPath;
-            if (string.IsNullOrWhiteSpace(path) || !IsVideoFile(path))
-                return;
+            if (!_createLoaded || Visibility != Visibility.Visible || _resultVideoPreviewButton.Visibility != Visibility.Visible
+                || _resultPath is not { } path || !IsVideoFile(path)) return;
+            long resultVersion = _resultVersion, visit = unchecked(_resultVideoVisit + 1);
             ReleaseInlineVideoPreview();
-            if (GamingManager.Current.IsActive || LocalAiController.Current.IsGameActive())
-            {
-                _status.Text = T("Video preview is unavailable during Gaming. Leave the game first.", "L'anteprima del video non è disponibile durante il Gaming. Esci prima dal gioco.");
-                return;
-            }
+            bool Available() => OwnsVideoPreviewVisit(visit, resultVersion) && string.Equals(_resultPath, path, StringComparison.Ordinal);
+            if (!Available()) return;
 
-            // Reuse Gallery's exact local file/link/empty-file admission rather
-            // than trusting a filename or triggering a new video job.
-            var candidate = new MediaGalleryItem
-            {
-                Id = "create-latest-video",
-                Title = Path.GetFileName(path),
-                ArtifactType = "video",
-                MediaType = "video/mp4",
-                FilePath = path,
-                Prompt = string.Empty,
-                Model = "Local Media Engine",
-                Status = "final",
-                CreatedUtc = DateTime.UtcNow
-            };
-            if (MediaGalleryPreviewPolicy.KindFor(candidate) != MediaGalleryPreviewKind.Video)
-            {
-                _status.Text = T("This video output is missing, empty or not a supported local file. ", "Questo output video manca, è vuoto o non è un file locale supportato. ")
-                    + T("Check the generation job or open the Gallery to recheck it.", "Controlla il job di generazione oppure apri la Galleria per ricontrollarlo.");
-                return;
-            }
-
+            Windows.Media.Core.MediaSource? attempted = null;
             try
             {
-                _resultVideo.Source = Windows.Media.Core.MediaSource.CreateFromUri(new Uri(path));
+                if (!TryAdmitLocalMediaResult(path, IsVideoFile, out Uri? uri))
+                {
+                    if (Available())
+                        _status.Text = T("This video output is missing, empty or not an ordinary local file.",
+                            "Questo output video manca, è vuoto o non è un normale file locale.");
+                    return;
+                }
+                if (!Available()) return;
+                var source = Windows.Media.Core.MediaSource.CreateFromUri(uri!);
+                if (!Available()) { source.Dispose(); return; }
+                attempted = _ownedResultVideoSource = source;
+                _resultVideo.Source = source;
+                if (!Available()) { RetireAttempt(); return; }
+                if (_resultVideo.MediaPlayer is { } player)
+                {
+                    player.IsLoopingEnabled = false;
+                    if (!Available()) { RetireAttempt(); return; }
+                    _resultVideoLoopButton.Content = T("Loop preview", "Ripeti anteprima");
+                    _resultVideoLoopButton.Visibility = Visibility.Visible;
+                }
+                if (!Available()) { RetireAttempt(); return; }
                 _resultVideo.Visibility = Visibility.Visible;
+                if (!Available()) { RetireAttempt(); return; }
                 _status.Text = T("Local video preview is ready. Press Play to start; the original output is unchanged.", "L'anteprima locale del video è pronta. Premi Riproduci per avviarla; l'output originale non è modificato.");
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or FormatException
+                or InvalidOperationException or NotSupportedException or System.Runtime.InteropServices.COMException)
             {
-                ReleaseInlineVideoPreview();
-                _status.Text = T("Video preview is unavailable: ", "L'anteprima del video non è disponibile: ") + ex.GetType().Name
-                    + T(". The original output is unchanged.", ". L'output originale non è modificato.");
+                if (Available())
+                    _status.Text = T("Video preview is unavailable: ", "L'anteprima del video non è disponibile: ") + ex.GetType().Name
+                        + T(". The original output is unchanged.", ". L'output originale non è modificato.");
+                RetireAttempt();
+            }
+
+            void RetireAttempt()
+            {
+                if (attempted is not null && ReferenceEquals(attempted, _ownedResultVideoSource))
+                    ReleaseInlineVideoPreview();
+            }
+        }
+
+        private bool OwnsVideoPreviewVisit(long visit, long resultVersion) => visit == _resultVideoVisit
+            && resultVersion == _resultVersion && _createLoaded && Visibility == Visibility.Visible
+            && _resultVideoPreviewButton.Visibility == Visibility.Visible
+            && !GamingManager.Current.IsActive && !LocalAiController.Current.IsGameActive();
+
+        private void ToggleInlineVideoLoop()
+        {
+            long visit = _resultVideoVisit, resultVersion = _resultVersion;
+            if (!OwnsVideoPreviewVisit(visit, resultVersion) || _resultVideo.Visibility != Visibility.Visible
+                || _resultVideoLoopButton.Visibility != Visibility.Visible || _ownedResultVideoSource is not { } source) return;
+            bool IsCurrent() => OwnsVideoPreviewVisit(visit, resultVersion)
+                && _resultVideo.Visibility == Visibility.Visible && _resultVideoLoopButton.Visibility == Visibility.Visible
+                && ReferenceEquals(_ownedResultVideoSource, source);
+            try
+            {
+                if (!ReferenceEquals(_resultVideo.Source, source) || _resultVideo.MediaPlayer is not { } player) return;
+                bool next = !player.IsLoopingEnabled;
+                if (!IsCurrent() || !ReferenceEquals(_resultVideo.Source, source) || !ReferenceEquals(_resultVideo.MediaPlayer, player)) return;
+                // The transport itself stays in its previous play/pause state.
+                player.IsLoopingEnabled = next;
+                if (!IsCurrent() || !ReferenceEquals(_resultVideo.Source, source) || !ReferenceEquals(_resultVideo.MediaPlayer, player)) return;
+                _resultVideoLoopButton.Content = player.IsLoopingEnabled
+                    ? T("Stop looping", "Interrompi ripetizione") : T("Loop preview", "Ripeti anteprima");
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
+            {
+                if (IsCurrent())
+                    _status.Text = T("Looping is unavailable for this preview.", "La ripetizione non è disponibile per questa anteprima.");
             }
         }
 
         private void ReleaseInlineVideoPreview()
         {
-            try { _resultVideo.MediaPlayer?.Pause(); }
-            catch (Exception ex) { Log.Write("Create video pause: " + ex.GetType().Name); }
-            try { _resultVideo.Source = null; }
-            catch (Exception ex) { Log.Write("Create video release: " + ex.GetType().Name); }
-            _resultVideo.Visibility = Visibility.Collapsed;
+            long retiringVisit = ++_resultVideoVisit;
+            var source = _ownedResultVideoSource;
+            _ownedResultVideoSource = null;
+            try
+            {
+                if (_resultVideo.MediaPlayer is { } player)
+                {
+                    player.Pause();
+                    if (_resultVideoVisit == retiringVisit) player.IsLoopingEnabled = false;
+                }
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
+            { Log.Write("Create video pause or loop reset: " + ex.GetType().Name); }
+            if (_resultVideoVisit == retiringVisit)
+            {
+                try { _resultVideo.Source = null; }
+                catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
+                { Log.Write("Create video release: " + ex.GetType().Name); }
+            }
+            try { source?.Dispose(); }
+            catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
+            { Log.Write("Create video dispose: " + ex.GetType().Name); }
+            if (_resultVideoVisit == retiringVisit) _resultVideoLoopButton.Visibility = Visibility.Collapsed;
+            if (_resultVideoVisit == retiringVisit) _resultVideo.Visibility = Visibility.Collapsed;
         }
 
         private void OnCreateGamingStateChanged(object? sender, EventArgs e)

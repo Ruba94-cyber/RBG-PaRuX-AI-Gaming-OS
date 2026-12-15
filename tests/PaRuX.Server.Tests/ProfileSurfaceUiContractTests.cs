@@ -363,7 +363,7 @@ public sealed class ProfileSurfaceUiContractTests
         Assert.Contains("Create_Result_PreviewVideo_Button", create, StringComparison.Ordinal);
         Assert.Contains("Create_Result_VideoPreview", create, StringComparison.Ordinal);
         Assert.Contains("_resultVideoPreviewButton.Click += (_, _) => OpenInlineVideoPreview()", create, StringComparison.Ordinal);
-        Assert.Contains("MediaGalleryPreviewPolicy.KindFor(candidate) != MediaGalleryPreviewKind.Video", create, StringComparison.Ordinal);
+        Assert.Contains("!TryAdmitLocalMediaResult(path, IsVideoFile, out Uri? uri)", create, StringComparison.Ordinal);
         Assert.Contains("AutoPlay = false", create, StringComparison.Ordinal);
         Assert.Contains("ReleaseInlineVideoPreview()", create, StringComparison.Ordinal);
         Assert.Contains("_resultVideo.Source = null", create, StringComparison.Ordinal);

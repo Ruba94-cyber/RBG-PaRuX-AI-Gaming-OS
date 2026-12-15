@@ -1,3 +1,8 @@
+## 2026-12-15 - Allow explicit looping of the current local Create video preview
+
+- This commit adds Loop and Stop looping to the existing local video preview. It does not start playback; retiring the preview resets and disposes the kept source, and ordinary local-volume paths are required.
+- Linux: 3/3 source/policy, 9/9 extracted inert handler and 1/1 linked audio regression cases. Actual WinUI, codecs and physical Windows playback remain NOT RUN.
+
 ## 2026-12-15 - Jump directly to a numbered block in the reviewed coding diff
 
 - This commit can jump directly to the exact original block number within the admitted visible diff subset. Filtered-out, malformed or ambiguous references refuse without changing the current selection. No additional Git, source or Apply action is invoked.

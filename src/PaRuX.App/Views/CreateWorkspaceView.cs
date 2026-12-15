@@ -170,6 +170,7 @@ namespace PaRuX.Views
                 ++_editVisit;
                 FinishInpaintStroke();
                 ReleaseInlineAudioPreview();
+                ReleaseInlineVideoPreview();
             }
             ObserveModelInventory();
         }
