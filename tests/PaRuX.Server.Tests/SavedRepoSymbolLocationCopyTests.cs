@@ -145,5 +145,41 @@ public sealed class SavedRepoSymbolLocationCopyTests
         Assert.Contains("previousMatches = null", view[edited..search]);
     }
 
+    [Fact]
+    public void Enter_and_click_share_the_guarded_submission_for_each_saved_scope()
+    {
+        const string file = "src/PaRuX.App/Views/ChatView.SavedRepoSymbols.cs";
+        DirectoryInfo? directory = new(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, file))) directory = directory.Parent;
+        Assert.NotNull(directory);
+        string view = File.ReadAllText(Path.Combine(directory.FullName, file));
+
+        AssertScopedSubmit("search", "input", "SubmitSavedMatchesAsync",
+            "SavedRepoSymbolSearchPolicy.NormalizeQuery(input.Text)", "ReadSavedAsync(query, null)");
+        string fileSubmit = AssertScopedSubmit("fileSearch", "fileInput", "SubmitSavedFileSearchAsync",
+            "SavedRepoSymbolSearchPolicy.NormalizeQuery(fileInput.Text)", "ReadSavedAsync(query, path, filterFile: true)");
+        Assert.Contains("fileActions.Visibility == Visibility.Visible && activeFile is string path", fileSubmit);
+
+        string AssertScopedSubmit(string button, string input, string method, string query, string read)
+        {
+            string click = button + ".Click += async (_, _) => await " + method + "();";
+            Assert.Contains(click, view);
+            int start = view.IndexOf(input + ".KeyDown +=", StringComparison.Ordinal);
+            Assert.True(start >= 0);
+            int submit = view.IndexOf("async Task " + method + "()", start, StringComparison.Ordinal);
+            Assert.True(submit > start);
+            int scopeEnd = view.IndexOf("\n            }", submit, StringComparison.Ordinal);
+            Assert.True(scopeEnd > submit);
+            Assert.Contains("e.Handled || e.Key != Windows.System.VirtualKey.Enter", view[start..submit]);
+            Assert.Contains("e.Handled = true;", view[start..submit]);
+            Assert.Contains("if (!e.KeyStatus.WasKeyDown) await " + method + "();", view[start..submit]);
+            string scope = view[submit..scopeEnd];
+            Assert.Contains(button + ".IsEnabled && IsCurrent() && currentRead is null", scope);
+            Assert.Contains(query, scope);
+            Assert.Contains(read, scope);
+            return scope;
+        }
+    }
+
     private static SavedRepoSymbolSearchResult Result(SavedRepoSymbol row) => new("scope", "indexed", [row], false);
 }

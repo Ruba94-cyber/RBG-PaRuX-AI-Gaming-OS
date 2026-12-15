@@ -1,3 +1,8 @@
+## 2026-12-15 - Enable keyboard search in Saved Symbols
+
+- Enter and the existing search button share one guarded read for each Saved Symbols scope. The repository input stays bound to its reviewed repository; the file input cannot turn into a repository-wide search. Repeated, handled or retired events and in-flight reads do not submit a second request. No index, endpoint or file-write behavior changes.
+- Linux: 23/23 linked source and policy checks; the additional exact handler probe passed 12/12 with inert controls versus 7/12 on the previous source. Native WinUI keyboard/IME, native LSP and the 50,000-file performance benchmark remain NOT RUN.
+
 ## 2026-12-15 - Add exact pixel dimensions to the local image canvas
 
 - The normal Chat canvas dialog accepts bounded exact pixel width and height, alongside the existing aspect presets. It keeps the original pixels at the chosen center or edge, refuses canvases smaller than the source, and saves only a separate PNG after the existing exact preview and readback checks. Transparent, white and black padding remain available. Unchanged transparent requests still do not save.

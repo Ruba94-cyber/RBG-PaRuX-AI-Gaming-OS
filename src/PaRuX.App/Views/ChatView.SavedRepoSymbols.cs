@@ -158,11 +158,21 @@ public sealed partial class ChatView
                 status.Text = "";
                 search.IsEnabled = IsCurrent() && SavedRepoSymbolSearchPolicy.NormalizeQuery(input.Text) != null;
             };
-            search.Click += async (_, _) =>
+            search.Click += async (_, _) => await SubmitSavedMatchesAsync();
+            input.KeyDown += async (_, e) =>
             {
-                if (SavedRepoSymbolSearchPolicy.NormalizeQuery(input.Text) is { } query)
-                    await ReadSavedAsync(query, null);
+                if (e.Handled || e.Key != Windows.System.VirtualKey.Enter) return;
+                e.Handled = true;
+                if (!e.KeyStatus.WasKeyDown) await SubmitSavedMatchesAsync();
             };
+
+            async Task SubmitSavedMatchesAsync()
+            {
+                if (search.IsEnabled && IsCurrent() && currentRead is null
+                    && SavedRepoSymbolSearchPolicy.NormalizeQuery(input.Text) is { } query)
+                    await ReadSavedAsync(query, null);
+            }
+
             outline.Click += async (_, _) =>
             {
                 if (exactFiles.SelectedItem is string path && matchedPaths.Contains(path, StringComparer.Ordinal))
@@ -181,11 +191,21 @@ public sealed partial class ChatView
                 fileSearch.IsEnabled = IsCurrent() && SavedRepoSymbolSearchPolicy.NormalizeQuery(fileInput.Text) != null;
                 backToMatches.Visibility = previousMatches is null ? Visibility.Collapsed : Visibility.Visible;
             };
-            fileSearch.Click += async (_, _) =>
+            fileSearch.Click += async (_, _) => await SubmitSavedFileSearchAsync();
+            fileInput.KeyDown += async (_, e) =>
             {
-                if (activeFile is string path && SavedRepoSymbolSearchPolicy.NormalizeQuery(fileInput.Text) is { } query)
-                    await ReadSavedAsync(query, path, filterFile: true);
+                if (e.Handled || e.Key != Windows.System.VirtualKey.Enter) return;
+                e.Handled = true;
+                if (!e.KeyStatus.WasKeyDown) await SubmitSavedFileSearchAsync();
             };
+
+            async Task SubmitSavedFileSearchAsync()
+            {
+                if (fileSearch.IsEnabled && IsCurrent() && currentRead is null
+                    && fileActions.Visibility == Visibility.Visible && activeFile is string path
+                    && SavedRepoSymbolSearchPolicy.NormalizeQuery(fileInput.Text) is { } query)
+                    await ReadSavedAsync(query, path, filterFile: true);
+            }
 
             backToMatches.Click += (_, _) =>
             {
