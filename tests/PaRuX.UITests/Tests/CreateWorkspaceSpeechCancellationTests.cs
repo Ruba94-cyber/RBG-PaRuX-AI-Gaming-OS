@@ -23,8 +23,8 @@ public sealed class CreateWorkspaceSpeechCancellationTests
             AutomationElement text = UiWait.ById(app.MainWindow, "Create_TTS_Text_Box", ControlType.Edit);
             text.Patterns.ScrollItem.PatternOrDefault?.ScrollIntoView();
             text.Patterns.Value.Pattern.SetValue("synthetic cancellation fixture turn");
-            AutomationElement voice = UiWait.ById(app.MainWindow, "Create_TTS_Voice_Box", ControlType.Edit);
-            voice.Patterns.Value.Pattern.SetValue("af_heart");
+            page.TtsVoicePreset.Select(1);
+            Assert.Equal("English", page.TtsVoicePreset.SelectedItem?.Name);
             AutomationElement run = UiWait.ById(app.MainWindow, "Create_TTS_Run_Button", ControlType.Button);
             AutomationElement status = UiWait.ById(app.MainWindow, "Create_Operation_Status_Text", ControlType.Text);
 

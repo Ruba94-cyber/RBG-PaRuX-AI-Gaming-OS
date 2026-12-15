@@ -134,6 +134,9 @@ internal sealed class CreateWorkspaceModesPage
     internal AutomationElement TtsTextBox =>
         UiWait.ById(_window, "Create_TTS_Text_Box", ControlType.Edit);
 
+    internal ComboBox TtsVoicePreset =>
+        UiWait.ById(_window, "Create_TTS_VoicePreset_ComboBox", ControlType.ComboBox).AsComboBox();
+
     internal AutomationElement TtsVoiceBox =>
         UiWait.ById(_window, "Create_TTS_Voice_Box", ControlType.Edit);
 

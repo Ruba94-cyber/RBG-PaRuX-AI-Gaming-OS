@@ -93,7 +93,13 @@ namespace PaRuX.Views
         private string? _threedLastGlbPath;
 
         private readonly TextBox _ttsText = new TextBox { PlaceholderText = T("Text to synthesize locally", "Testo da sintetizzare in locale"), AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 72 };
-        private readonly TextBox _ttsVoice = new TextBox { PlaceholderText = T("Voice id (optional, e.g. if_sara)", "ID della voce (facoltativo, ad es. if_sara)") };
+        private readonly ComboBox _ttsVoicePreset = new() { Header = T("Local voice", "Voce locale") };
+        private readonly TextBox _ttsVoice = new()
+        {
+            Header = T("Custom voice ID", "ID voce personalizzata"),
+            PlaceholderText = T("For example, if_sara", "Ad esempio, if_sara"),
+            Visibility = Visibility.Collapsed
+        };
         private readonly TextBlock _ttsStatus = new TextBlock { TextWrapping = TextWrapping.Wrap };
 
         private readonly TextBlock _sttSourceLabel = new TextBlock { Text = T("No audio file selected", "Nessun file audio selezionato"), TextWrapping = TextWrapping.Wrap, Opacity = 0.7 };
@@ -742,7 +748,21 @@ namespace PaRuX.Views
             var panel = new StackPanel { Spacing = 8 };
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(_ttsText, "Create_TTS_Text_Box");
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(_ttsVoice, "Create_TTS_Voice_Box");
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(_ttsVoicePreset, "Create_TTS_VoicePreset_ComboBox");
+            AddVoice(LocalSpeechPreviewVoices.Automatic, T("Automatic from text", "Automatica dal testo"));
+            AddVoice(LocalSpeechPreviewVoices.English, T("English", "Inglese"));
+            AddVoice(LocalSpeechPreviewVoices.Italian, T("Italian", "Italiano"));
+            AddVoice(LocalSpeechPreviewVoices.Spanish, T("Spanish", "Spagnolo"));
+            AddVoice(LocalSpeechPreviewVoices.French, T("French", "Francese"));
+            AddVoice(LocalSpeechPreviewVoices.Portuguese, T("Portuguese", "Portoghese"));
+            AddVoice(LocalSpeechPreviewVoices.Custom, T("Custom voice ID", "ID voce personalizzata"));
+            _ttsVoicePreset.SelectedIndex = 0;
+            _ttsVoicePreset.SelectionChanged += (_, _) =>
+                _ttsVoice.Visibility = SelectedTtsVoicePreset() == LocalSpeechPreviewVoices.Custom
+                    ? Visibility.Visible : Visibility.Collapsed;
+
             panel.Children.Add(_ttsText);
+            panel.Children.Add(_ttsVoicePreset);
             panel.Children.Add(_ttsVoice);
             var run = new Button { Content = T("Synthesize speech", "Sintetizza la voce") };
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(run, "Create_TTS_Run_Button");
@@ -752,7 +772,12 @@ namespace PaRuX.Views
             panel.Children.Add(run);
             panel.Children.Add(_ttsStatus);
             return panel;
+
+            void AddVoice(string preset, string label) =>
+                _ttsVoicePreset.Items.Add(new ComboBoxItem { Tag = preset, Content = label });
         }
+
+        private string? SelectedTtsVoicePreset() => (_ttsVoicePreset.SelectedItem as ComboBoxItem)?.Tag as string;
 
         private UIElement BuildSttPanel()
         {
@@ -1203,6 +1228,13 @@ namespace PaRuX.Views
             try { text = RequireText(_ttsText.Text, T("Enter text to synthesize.", "Inserisci il testo da sintetizzare.")); }
             catch (Exception ex) { _status.Text = ex.Message; return; }
 
+            if (!LocalSpeechPreviewVoices.TryGetCreateRequestVoice(SelectedTtsVoicePreset(), _ttsVoice.Text, out string? voice))
+            {
+                _status.Text = T("Choose a preset or enter one valid local voice ID.",
+                    "Scegli un preset o inserisci un solo ID di voce locale valido.");
+                return;
+            }
+
             string runningMessage = SpeechTimingPresenter.FormatGenerating();
             _ttsStatus.Text = runningMessage;
             CreateOperationTicket? ticket = BeginOperation(runningMessage);
@@ -1216,7 +1248,7 @@ namespace PaRuX.Views
             {
                 SpeechSynthesisArtifactResult result = await SpeechClient.Current.SynthesizeStreamToArtifactAsync(
                     text,
-                    (_ttsVoice.Text ?? string.Empty).Trim(),
+                    voice,
                     ticket.Token);
 
                 _ttsStatus.Text = SpeechTimingPresenter.FormatTtfa(result.TtfaMilliseconds);
@@ -1352,6 +1384,8 @@ namespace PaRuX.Views
             {
                 button.IsEnabled = enabled;
             }
+            _ttsVoicePreset.IsEnabled = enabled;
+            _ttsVoice.IsEnabled = enabled;
             UpdateThreedExportButtonsEnabled();
         }
 

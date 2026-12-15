@@ -148,6 +148,9 @@ public sealed class CreateWorkspaceModesCoverageTests
         nameof(Create_modes_maintain_input_isolation_across_creation_sections), (app, page) =>
         {
             page.SelectMode("Speech");
+            Assert.Equal("Automatic from text", page.TtsVoicePreset.SelectedItem?.Name);
+            page.TtsVoicePreset.Select(6);
+            Assert.Equal("Custom voice ID", page.TtsVoicePreset.SelectedItem?.Name);
             var voiceBox = page.TtsVoiceBox;
             voiceBox.Patterns.ScrollItem.PatternOrDefault?.ScrollIntoView();
             voiceBox.Patterns.Value.Pattern.SetValue("isolated_test_voice");
@@ -161,6 +164,13 @@ public sealed class CreateWorkspaceModesCoverageTests
 
             var sttAudioLabel = page.FindTextElement("No audio file selected");
             Assert.NotNull(sttAudioLabel);
+
+            page.TtsVoicePreset.Select(2);
+            Assert.Equal("Italian", page.TtsVoicePreset.SelectedItem?.Name);
+            page.TtsVoicePreset.Select(6);
+            Assert.Equal("Custom voice ID", page.TtsVoicePreset.SelectedItem?.Name);
+            UiWait.For(() => page.TtsVoiceBox.Patterns.Value.Pattern.Value == "isolated_test_voice",
+                "choosing a preset does not discard the separate custom draft");
 
             // Leaving for another mode and coming back must neither lose nor leak the typed voice.
             page.SelectMode("Video");

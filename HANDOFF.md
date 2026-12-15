@@ -1,3 +1,8 @@
+## 2026-12-15 - Choose a localized voice preset in Create Text to Speech
+
+- This commit adds explicit Automatic, English, Italian, Spanish, French, Portuguese and custom local voice selection. Presets reuse existing audition IDs; switching preserves but does not apply the custom draft, and an invalid or retired choice refuses before synthesis. No model or permission changes.
+- Linux: 36/36 linked fixture checks and 7/7 extracted inert synthesis handler cases, versus 24 original regressions and 2/7 same handler cases on the prior code. Actual Windows voice playback and synthesis remain NOT RUN.
+
 ## 2026-12-15 - Filter only the returned inspectable document excerpts
 
 - This commit adds a local-only filter over the returned inspectable excerpt text. File and citation filtering remains default, grouping still works, and hidden tails or synthesized ellipses cannot match. New searches and retired visits clear the mode.

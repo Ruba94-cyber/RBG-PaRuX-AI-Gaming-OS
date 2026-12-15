@@ -58,4 +58,44 @@ public sealed class LocalSpeechPreviewVoiceTests
         Assert.Contains("_voicePreviewGeneration++;", change);
         Assert.Contains("_voicePreview.Stop();", change);
     }
+
+    [Theory]
+    [InlineData("automatic", "if_sara", true, null)]
+    [InlineData("if_sara", "af_heart", true, "if_sara")]
+    [InlineData("af_heart", "../not-used", true, "af_heart")]
+    [InlineData("custom", " im_nicola ", true, "im_nicola")]
+    [InlineData("custom", " if_sara,af_heart ", false, null)]
+    [InlineData("custom", "", false, null)]
+    [InlineData("custom", "../voice", false, null)]
+    [InlineData("custom", "voice.pt", false, null)]
+    [InlineData(null, "af_heart", false, null)]
+    [InlineData("retired", "af_heart", false, null)]
+    [InlineData("if_sara ", "af_heart", false, null)]
+    public void Create_uses_only_the_selected_choice_and_never_reads_a_hidden_custom_override(
+        string? selection, string? custom, bool accepted, string? expected)
+    {
+        Assert.Equal(accepted, LocalSpeechPreviewVoices.TryGetCreateRequestVoice(selection, custom, out string? voice));
+        Assert.Equal(expected, voice);
+        if (accepted && expected is not null)
+            Assert.Equal(expected, SpeechVoiceSelector.ResolvePreset(voice, "Oggi il cielo è sereno", allowBlend: false));
+    }
+
+    [Fact]
+    public void Create_resolves_the_selection_before_beginning_the_existing_stream()
+    {
+        DirectoryInfo? root = new(AppContext.BaseDirectory);
+        const string relative = "src/PaRuX.App/Views/CreateWorkspaceView.cs";
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, relative))) root = root.Parent;
+        string view = File.ReadAllText(Path.Combine(root!.FullName, relative));
+        string panel = view.Split("private UIElement BuildTtsPanel()")[1].Split("private UIElement BuildSttPanel()")[0];
+        Assert.Contains("AddVoice(LocalSpeechPreviewVoices.Automatic", panel);
+        Assert.Contains("_ttsVoicePreset.SelectedIndex = 0;", panel);
+        Assert.Contains("SelectedTtsVoicePreset() == LocalSpeechPreviewVoices.Custom", panel);
+        string synth = view.Split("private async Task SynthesizeAsync()")[1].Split("private bool IsCurrentTranscriptionVisit")[0];
+        int resolve = synth.IndexOf("TryGetCreateRequestVoice(SelectedTtsVoicePreset()", StringComparison.Ordinal);
+        int begin = synth.IndexOf("BeginOperation", StringComparison.Ordinal);
+        int dispatch = synth.IndexOf("SynthesizeStreamToArtifactAsync(", StringComparison.Ordinal);
+        Assert.True(resolve >= 0 && resolve < begin && begin < dispatch);
+        Assert.Contains("voice,", synth[dispatch..]);
+    }
 }
