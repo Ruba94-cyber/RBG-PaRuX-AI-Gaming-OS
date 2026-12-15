@@ -1,3 +1,8 @@
+## 2026-12-15 - Reserve the forwarded output cap in ordinary Chat
+
+- This commit keeps retrieval and prompt fitting within the admitted context ceiling after reserving the normalized output cap, with the existing minimum default. An impossible reserve returns the existing typed context failure. MCP rounds retain their previous restriction; no provider option or window attestation was added.
+- Linux: 26/26 direct compiled planner, tokenizer and ASP.NET typed response checks versus 18/26 on the parent. Native models/providers and WinUI remain NOT RUN.
+
 ## 2026-12-15 - Preview workflow goal expansion before saving
 
 - This commit adds an optional per-step preview of the same bounded literal input substitution used by Core. The local sample and result are not included in any save or run. Goal/sample edits invalidate the result, and collapsing clears both. No permissions, hosts or external actions changed.

@@ -284,21 +284,75 @@ public sealed class NearWindowReplanTests
         Assert.True(exactCalls > 0);
     }
 
-    [Fact]
-    public async Task Initial_impossible_MCP_reserve_stops_before_tokenization_but_non_MCP_is_unchanged()
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public async Task Impossible_reply_reserve_stops_before_tokenization_on_any_known_window(bool mcp, bool directEngine)
     {
         ChatCompletionRequest request = Conversation(12);
         request.MaxTokens = 1;
         request.MaxCompletionTokens = Window;
-        JsonArray tools = [new JsonObject { ["type"] = "function", ["function"] = new JsonObject { ["name"] = "lookup" } }];
-        static void NotExpected() => throw new InvalidOperationException("No counting expected.");
-        Task<ConversationWindowPlanner.WindowPlan?> Fit(JsonArray schemas) => ChatProxyService.FitConversationWindowCoreAsync(
-            request, schemas, null, Window, false,
-            (_, _) => { NotExpected(); return Task.FromResult(default(RuntimeTokenCounter.PreparedCounter)); },
-            _ => { NotExpected(); return Task.FromResult<int?>(null); }, CancellationToken.None);
+        JsonArray tools = mcp ? [new JsonObject { ["type"] = "function", ["function"] = new JsonObject { ["name"] = "lookup" } }] : [];
+        Task<ConversationWindowPlanner.WindowPlan?> Fit() => ChatProxyService.FitConversationWindowCoreAsync(
+            request, tools, null, Window, directEngine,
+            (_, _) => throw new InvalidOperationException("No per-message counting expected."),
+            _ => throw new InvalidOperationException("No rendered counting expected."), CancellationToken.None);
 
-        await Assert.ThrowsAsync<PromptExceedsContextException>(() => Fit(tools));
-        Assert.NotNull(await Fit(new JsonArray()));
+        var refusal = await Assert.ThrowsAsync<PromptExceedsContextException>(Fit);
+        Assert.Contains("no room for input", refusal.Message, StringComparison.OrdinalIgnoreCase);
+        await AssertIs413Async(refusal);
+    }
+
+    [Theory]
+    [InlineData(512, true, true, false)]
+    [InlineData(513, false, true, false)]
+    [InlineData(512, true, false, false)]
+    [InlineData(513, false, false, false)]
+    [InlineData(512, true, true, true)]
+    [InlineData(513, false, true, true)]
+    public async Task Ordinary_chat_uses_the_forwarded_reply_cap_at_the_exact_rendered_boundary(
+        int exact, bool fits, bool newerAlias, bool directEngine)
+    {
+        ChatCompletionRequest request = Conversation(24);
+        if (newerAlias)
+        {
+            request.MaxTokens = 256;
+            request.MaxCompletionTokens = Window - 512;
+        }
+        else request.MaxTokens = Window - 512;
+
+        var outgoing = new JsonObject();
+        ChatSamplingOptions.Apply(outgoing, request);
+        Assert.Equal(Window - 512, outgoing["max_tokens"]!.GetValue<int>());
+        int countCalls = 0;
+        Task<ConversationWindowPlanner.WindowPlan?> Fit() => ChatProxyService.FitConversationWindowCoreAsync(
+            request, [], null, Window, directEngine,
+            (_, _) => throw new InvalidOperationException("Short source text does not need per-message pricing."),
+            _ => { countCalls++; return Task.FromResult<int?>(exact); }, CancellationToken.None);
+
+        if (fits) Assert.NotNull(await Fit());
+        else await AssertIs413Async(await Assert.ThrowsAsync<PromptExceedsContextException>(Fit));
+        Assert.True(countCalls > 0, "The request is near the true window after reserving its outgoing output cap.");
+        Assert.Equal(Window - 512, ChatSamplingOptions.EffectiveMaxTokens(request));
+    }
+
+    [Fact]
+    public async Task Smaller_modern_cap_keeps_the_existing_reserve_and_unknown_context_stays_unverified()
+    {
+        ChatCompletionRequest request = Conversation(24);
+        request.MaxTokens = Window;
+        request.MaxCompletionTokens = 128;
+        var outgoing = new JsonObject();
+        ChatSamplingOptions.Apply(outgoing, request);
+        Assert.Equal(128, outgoing["max_tokens"]!.GetValue<int>());
+
+        Task<ConversationWindowPlanner.WindowPlan?> Fit(int contextTokens) => ChatProxyService.FitConversationWindowCoreAsync(
+            request, [], null, contextTokens, false,
+            (_, _) => throw new InvalidOperationException("No pricing expected."),
+            _ => throw new InvalidOperationException("No exact rendering expected."), CancellationToken.None);
+        Assert.NotNull(await Fit(Window));
+        Assert.Null(await Fit(0));
     }
 
     private static JsonArray HugeToolSchemas(int approximateTokens)

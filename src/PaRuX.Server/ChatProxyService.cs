@@ -327,6 +327,7 @@ public sealed class ChatProxyService
             LocalAiPaths.UncensoredModel);
 
         bool useLowLatencyPath = ShouldUseLowLatencyPath(request, routed, hasVisualInput);
+        int replyReserveTokens = ReplyReserve(ChatSamplingOptions.EffectiveMaxTokens(request));
         if (useLowLatencyPath) considerFallback = false;
         ApplyPersonaPrompt(request, _personas.GetActive());
 
@@ -361,11 +362,12 @@ public sealed class ChatProxyService
             int windowForContext = await ChatContextWindowSnapshot.CaptureAsync(
                 Http, candidate?.Endpoint ?? _runtime.ProviderEndpoint, modelRoute, cancellationToken).ConfigureAwait(false);
             capturedWindow = windowForContext;
+            if (windowForContext > 0) PromptLimitOrThrow(windowForContext, replyReserveTokens);
             trace?.Mark("ctx_window");
             ChatContextResult context = await _context.BuildForChatAsync(
                 lastUser?.Content ?? string.Empty, routed.Skill, request.ConversationId,
                 request.IncludeConversationHistory, cancellationToken, request.Documents,
-                ContextEngineService.CharactersForContextWindow(windowForContext, ReplyReserveTokens));
+                ContextEngineService.CharactersForContextWindow(windowForContext, replyReserveTokens));
             trace?.Mark("retrieval");
             ApplyContextPack(request, context.Pack);
             if (documentMode) PaRuX.Server.Knowledge.DocumentChatPlanner.ApplyGrounding(request);
@@ -399,6 +401,7 @@ public sealed class ChatProxyService
         int contextWindowSnapshot = capturedWindow
             ?? await ChatContextWindowSnapshot.CaptureAsync(
                 Http, _runtime.ProviderEndpoint, modelRoute, cancellationToken).ConfigureAwait(false);
+        if (contextWindowSnapshot > 0) PromptLimitOrThrow(contextWindowSnapshot, replyReserveTokens);
 
         trace?.Mark("context_applied");
         LocalInferenceChatPreparation enginePreparation;
@@ -667,13 +670,11 @@ public sealed class ChatProxyService
     {
         if (request.Messages == null || request.Messages.Count == 0 || contextTokens <= 0) return null;
 
-        bool isMcp = toolSchemas.Count > 0;
-        int replyReserveTokens = isMcp
-            ? McpReplyReserve(ChatSamplingOptions.EffectiveMaxTokens(request))
-            : ReplyReserveTokens;
-        int maximumRenderedPromptTokens = isMcp
-            ? McpPromptLimitOrThrow(contextTokens, replyReserveTokens)
-            : Math.Max(1, contextTokens - replyReserveTokens);
+        // The output cap is forwarded on ordinary Chat and MCP alike. Reserve it
+        // before any pricing/compaction so a passing input count preserves the same
+        // budget the outgoing request actually carries.
+        int replyReserveTokens = ReplyReserve(ChatSamplingOptions.EffectiveMaxTokens(request));
+        int maximumRenderedPromptTokens = PromptLimitOrThrow(contextTokens, replyReserveTokens);
 
         List<ChatCompletionMessage> originalMessages = request.Messages.ToList();
         var turns = originalMessages
@@ -1364,14 +1365,14 @@ public sealed class ChatProxyService
             verifyRoute: route.RequireCurrent);
     }
 
-    private static int McpReplyReserve(int? normalizedOutputCap) =>
+    private static int ReplyReserve(int? normalizedOutputCap) =>
         Math.Max(ReplyReserveTokens, normalizedOutputCap.GetValueOrDefault());
 
-    private static int McpPromptLimitOrThrow(int contextTokens, int replyReserveTokens)
+    private static int PromptLimitOrThrow(int contextTokens, int replyReserveTokens)
     {
         if (replyReserveTokens >= contextTokens)
             throw new PromptExceedsContextException(
-                "The MCP reply reserve leaves no room for input in the active context window. "
+                "The requested reply reserve leaves no room for input in the active context window. "
                 + "Reduce the output token limit or choose a larger-context model.");
         return contextTokens - replyReserveTokens;
     }
@@ -1389,7 +1390,7 @@ public sealed class ChatProxyService
             // Every round, including a final round whose tools were removed, uses
             // the canonical output cap actually carried by the normalized body.
             int? outputCap = body["max_tokens"] is JsonValue cap && cap.TryGetValue(out int max) && max > 0 ? max : null;
-            int maximum = McpPromptLimitOrThrow(contextTokens, McpReplyReserve(outputCap));
+            int maximum = PromptLimitOrThrow(contextTokens, ReplyReserve(outputCap));
             int? exact = await tryCountRendered(body, ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
             int? estimate = exact.HasValue ? null : ChatPromptBudget.EstimateMcpRoundTokens(body);
