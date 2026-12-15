@@ -292,6 +292,49 @@ public sealed class ModelDiscoveryCohortTests : IDisposable
         Assert.Equal(5, handler.Requests.Count);
     }
 
+    [Theory]
+    [InlineData("weights/model.gguf", "WEIGHTS/Model.GGUF", false, false)]
+    [InlineData("weights/model.gguf", "weights/Model.gguf", true, false)]
+    [InlineData("weights/model.gguf", "weights/model.gguf", false, false)]
+    [InlineData("weights/model.gguf", "other/Model.gguf", false, true)]
+    public async Task Case_ambiguous_publisher_paths_never_enter_a_candidate_list(
+        string firstPath, string secondPath, bool malformedSecond, bool distinctPaths)
+    {
+        var handler = new RecordingHandler(request =>
+        {
+            if (request.RequestUri!.AbsolutePath != "/api/models/org/target")
+                return Reply(request, new() { ["trendingScore"] = ["org/target", "org/healthy"] });
+
+            object[] files =
+            [
+                new { rfilename = firstPath, size = 1024 },
+                new { rfilename = secondPath, size = malformedSecond ? -1 : 1024 },
+                new { rfilename = "unique.gguf", size = 1024 }
+            ];
+            string details = JsonSerializer.Serialize(new { id = "org/target", sha = Revision, siblings = files });
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(details) };
+        });
+        using var http = new HttpClient(handler);
+        var provider = new HuggingFaceModelDiscoveryProvider(http);
+
+        IReadOnlyList<ModelDiscoveryCandidate> broad = await provider.DiscoverAsync(CancellationToken.None);
+        Assert.Contains(broad, candidate => candidate.RepoId == "org/healthy"
+            && candidate.DiscoveryCohorts.SequenceEqual(new[] { "trending" }));
+        if (distinctPaths)
+        {
+            Assert.Equal(3, broad.Count(candidate => candidate.RepoId == "org/target"));
+            var exact = await provider.DiscoverExplicitAsync(["org/target"], CancellationToken.None);
+            Assert.Equal(new[] { firstPath, secondPath, "unique.gguf" }, exact.Select(row => row.RepoFilePath));
+        }
+        else
+        {
+            Assert.DoesNotContain(broad, candidate => candidate.RepoId == "org/target");
+            var error = await Assert.ThrowsAsync<ModelDiscoveryFetchException>(
+                () => provider.DiscoverExplicitAsync(["org/target"], CancellationToken.None));
+            Assert.Equal("invalid_feed", error.Code);
+        }
+    }
+
     private sealed class CapacityTimelineProvider : IModelDiscoveryProvider, IExplicitModelDiscoveryProvider
     {
         internal bool CapacityLimited = true;

@@ -264,7 +264,10 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
         if (required && pipeline is null && root.TryGetProperty("pipeline_tag", out _))
             throw new ModelDiscoveryFetchException("invalid_repository_details");
         int before = candidates.Count;
-        var seenGgufPaths = new HashSet<string>(StringComparer.Ordinal);
+        // Candidate download re-attestation already refuses case-ambiguous paths
+        // before selecting the exact publisher spelling. Do not list otherwise
+        // unreviewable offers or allow a case variant to hide behind malformed LFS.
+        var seenGgufPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         // Never publish a prefix: a later sibling could repeat an admitted path
         // or complete a split model whose observed file set would be incomplete.
         foreach (JsonElement sibling in siblings.EnumerateArray())
@@ -278,7 +281,7 @@ internal sealed class HuggingFaceModelDiscoveryProvider : IModelDiscoveryProvide
                 if (required) throw new ModelDiscoveryFetchException("invalid_repository_details");
                 continue;
             }
-            // Fingerprint each runnable exact publisher path at most once. Do this before
+            // Require one case-insensitively unique runnable publisher path. Do this before
             // parsing file metadata: an invalid duplicate must not leave the other row trusted.
             bool runnableGguf = path!.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase)
                 && !IsCompanionOrDraftGguf(path);

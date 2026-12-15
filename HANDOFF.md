@@ -1,3 +1,8 @@
+## 2026-12-15 - Reject case-ambiguous publisher GGUF paths in discovery
+
+- This commit refuses a repository detail with case-aliased runnable checkpoint paths before publishing offers. Explicit targeted lookup fails if ambiguous and a broad refresh can retain independently healthy repositories. No transfer or promotion authority changes.
+- Linux: 19/19 exact provider/service and temporary catalogue cases versus 17/19 on the parent. Live Hugging Face, Windows and transfer remain NOT RUN.
+
 ## 2026-12-15 - Keep local comic journals outside portable history transfers
 
 - This commit keeps the exact known device-local comic journal out of portable backup export and public restore. The import preflight treats a detached archive as untrusted, omitting the known journal by reconstruction and refusing ambiguous layout and unattested outbox. Exact private automatic rollback is unchanged. No deletion or private media operation is enabled.
