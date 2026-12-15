@@ -40,6 +40,7 @@ namespace PaRuX.Views
         private IReadOnlyList<RecommendedModel> _startRecommended = Array.Empty<RecommendedModel>();
         private List<MediaCheckpointStatus> _startMediaStatuses = new List<MediaCheckpointStatus>();
         private RecommendedModel? _startTextOffer;
+        private long _startChatOfferVisit;
         private StartChatTransferReview? _startChatTransfer;
         private WorkflowQueueIdentity? _startChatJobsPeer;
         private IReadOnlyList<ModelDownloadStatus>? _startChatObservedJobs;
@@ -592,11 +593,41 @@ namespace PaRuX.Views
             StartActionKind kind = action.Kind;
             StartChatTransferReview? reviewedTransfer = kind == StartActionKind.OpenExactChatTransfer ? _startChatTransfer : null;
             WorkflowQueueIdentity? reviewedPeer = reviewedTransfer is null ? null : _startChatJobsPeer;
-            button.Click += async (_, _) => await RunStartActionAsync(id, kind, button, reviewedTransfer, reviewedPeer);
+            if (id == "chat" && kind == StartActionKind.DownloadModel)
+            {
+                RecommendedModel? displayedOffer = _startTextOffer;
+                FirstModelAdvice? displayedAdvice = _firstAdvice;
+                int displayedGeneration = _refreshGeneration;
+                long displayedVisit = _startChatOfferVisit;
+                button.Click += async (_, _) => await ReviewStartChatOfferAsync(
+                    button, displayedOffer, displayedAdvice, displayedGeneration, displayedVisit);
+            }
+            else
+                button.Click += async (_, _) => await RunStartActionAsync(id, kind, button, reviewedTransfer, reviewedPeer);
             return button;
         }
 
         // ---- Actions -------------------------------------------------------------------------------------------------
+
+        private async Task ReviewStartChatOfferAsync(Button button, RecommendedModel? offer,
+            FirstModelAdvice? advice, int generation, long visit)
+        {
+            if (offer is not { } reviewedOffer) return;
+            bool OwnsOffer() => visit == _startChatOfferVisit && OwnsStartNavigation(button) && !CorporateMode.IsActive
+                && !GamingManager.Current.IsActive && generation == _refreshGeneration && !_refreshBusy
+                && ReferenceEquals(reviewedOffer, _startTextOffer)
+                && ModelHubSplitSetPresentation.IsCurrentDiscoveryRecommendation(
+                    advice, _firstAdvice, reviewedOffer, DateTimeOffset.UtcNow);
+
+            if (!button.IsEnabled || !OwnsOffer()) return;
+            button.IsEnabled = false;
+            try
+            {
+                await ChooseRecommendedFileAsync(reviewedOffer, OwnsOffer);
+                if (OwnsOffer()) await RefreshStartAsync();
+            }
+            finally { button.IsEnabled = true; }
+        }
 
         private async Task RunStartActionAsync(string id, StartActionKind kind, Button button,
             StartChatTransferReview? reviewedTransfer, WorkflowQueueIdentity? reviewedPeer)
@@ -614,11 +645,8 @@ namespace PaRuX.Views
                         await RefreshStartAsync();
                         break;
                     case StartActionKind.DownloadModel:
-                        if (id == "chat")
-                        {
-                            if (_startTextOffer != null) await ChooseRecommendedFileAsync(_startTextOffer);
-                        }
-                        else if (_startMediaOffers.TryGetValue(id, out RecommendedCheckpoint? offer))
+                        if (id == "chat") break; // Chat has its own exact displayed offer review above.
+                        if (_startMediaOffers.TryGetValue(id, out RecommendedCheckpoint? offer))
                         {
                             await DownloadMediaCheckpointAsync(offer, button);
                         }
@@ -684,6 +712,8 @@ namespace PaRuX.Views
 
         private void RetireStartEngineReview()
         {
+            // The caller is retiring the Start visit, including any Chat offer review.
+            _startChatOfferVisit++;
             var review = _startEngineReview;
             _startEngineReview = null;
             review?.Cancel();
