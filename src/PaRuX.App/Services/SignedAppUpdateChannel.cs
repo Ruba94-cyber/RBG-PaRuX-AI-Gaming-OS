@@ -107,6 +107,30 @@ namespace PaRuX.Services
             }
         }
 
+        // Re-authenticate the reviewed envelope at the action boundary. Use the
+        // newly parsed copy for the transfer; the review DTO is not authority.
+        internal static SignedAppUpdateManifest RequireReviewedManifest(
+            SignedAppUpdateManifest reviewed, string envelopeJson, string trustedPublicKeyPem)
+        {
+            SignedAppUpdateVerification verified = Verify(envelopeJson, trustedPublicKeyPem);
+            if (!verified.Valid || verified.Manifest is not { } signed)
+                throw new InvalidDataException("The reviewed MSI update envelope is no longer trusted.");
+
+            if (reviewed.SchemaVersion != signed.SchemaVersion
+                || reviewed.Version != signed.Version
+                || reviewed.Architecture != signed.Architecture
+                || reviewed.SourceCommit != signed.SourceCommit
+                || reviewed.PackageUrl != signed.PackageUrl
+                || reviewed.PackageSha256 != signed.PackageSha256
+                || reviewed.PackageSizeBytes != signed.PackageSizeBytes
+                || reviewed.IssuedUtc != signed.IssuedUtc
+                || reviewed.IssuedUtc.Kind != signed.IssuedUtc.Kind
+                || reviewed.ReleaseNotesUrl != signed.ReleaseNotesUrl)
+                throw new InvalidDataException("The reviewed MSI update does not match the signed envelope.");
+
+            return signed;
+        }
+
         internal static string? ValidateManifest(SignedAppUpdateManifest? manifest)
         {
             if (manifest == null) return "The signed update manifest is empty.";

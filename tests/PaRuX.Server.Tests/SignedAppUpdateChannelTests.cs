@@ -19,6 +19,40 @@ public sealed class SignedAppUpdateChannelTests : IDisposable
     }
 
     [Fact]
+    public void Reviewed_manifest_is_reverified_and_detached_before_transfer()
+    {
+        using RSA rsa = RSA.Create(2048);
+        SignedAppUpdateManifest reviewed = ValidManifest();
+        string envelope = Sign(reviewed, rsa);
+        string key = rsa.ExportSubjectPublicKeyInfoPem();
+
+        SignedAppUpdateManifest detached = SignedAppUpdateVerifier.RequireReviewedManifest(reviewed, envelope, key);
+        Assert.NotSame(reviewed, detached);
+        Assert.Equal(reviewed.PackageSha256, detached.PackageSha256);
+        reviewed.PackageSha256 = new string('b', 64);
+        Assert.NotEqual(reviewed.PackageSha256, detached.PackageSha256);
+        Assert.Throws<InvalidDataException>(() => SignedAppUpdateVerifier.RequireReviewedManifest(reviewed, envelope, key));
+    }
+
+    [Fact]
+    public void Untrusted_or_different_genuine_envelope_cannot_reuse_reviewed_manifest()
+    {
+        using RSA rsa = RSA.Create(2048);
+        using RSA unrelated = RSA.Create(2048);
+        SignedAppUpdateManifest reviewed = ValidManifest();
+        string key = rsa.ExportSubjectPublicKeyInfoPem();
+        Assert.Throws<InvalidDataException>(() =>
+            SignedAppUpdateVerifier.RequireReviewedManifest(reviewed, Sign(reviewed, unrelated), key));
+        Assert.Throws<InvalidDataException>(() =>
+            SignedAppUpdateVerifier.RequireReviewedManifest(reviewed, "{}", key));
+
+        SignedAppUpdateManifest different = ValidManifest();
+        different.SourceCommit = new string('a', 40);
+        Assert.Throws<InvalidDataException>(() =>
+            SignedAppUpdateVerifier.RequireReviewedManifest(reviewed, Sign(different, rsa), key));
+    }
+
+    [Fact]
     public void Valid_signed_msi_manifest_is_accepted_with_exact_source_commit()
     {
         using RSA rsa = RSA.Create(2048);

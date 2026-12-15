@@ -1,3 +1,5 @@
+- **Windows BIC-07:** MSI download preparation reauthenticates the reviewed envelope and all shown metadata against the existing trust anchor before local file or network preparation. Thirty-four in-memory verifier checks passed, two new, plus source-order proof. No actual update, install, signature or Windows run.
+
 - **Windows validation:** Unified runner surfaces admitted focused-suite skips as `PASS_WITH_SKIPS`, even when no full suite ran. Six inert production-status fixtures passed. Strict stages and native acceptance remain unchanged; no Windows test or process was launched.
 
 - **Windows BIC-16:** Simple now offers separately confirmed manual adoption for one exact positive measured General Chat pair through the dedicated supported reviewed-proof route. Twenty-two additional inert workflow cases plus five wire checks passed, alongside 232 prior linked cases and syntax checks. Native WinUI/inference/model replacement/promotion remain NOT RUN, and full cohort orchestration remains open.

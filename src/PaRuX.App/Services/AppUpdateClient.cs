@@ -288,9 +288,8 @@ namespace PaRuX.Services
             // the remaining download/UAC handoff window.
             AppUpdateInstallBoundary.ResolveProtectedHelperPath();
 
-            SignedAppUpdateManifest manifest = release.SignedManifest;
-            if (SignedAppUpdateVerifier.ValidateManifest(manifest) is not null)
-                throw new InvalidDataException("The selected signed MSI metadata is no longer valid.");
+            SignedAppUpdateManifest manifest = SignedAppUpdateVerifier.RequireReviewedManifest(
+                release.SignedManifest, release.SignedEnvelopeJson, ReleaseTrustAnchor.PublicKeyPem);
             string version = NormalizeVersion(manifest.Version);
             string fileName = "PaRuX-" + version + "-win-x64.msi";
             string browserUrl = CurrentBrowserDownloads + version + "/" + fileName;
