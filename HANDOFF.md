@@ -1,3 +1,8 @@
+## 2026-12-15 - Do not count VRAM polling gaps as observed assistant idle
+
+- This commit withholds physical-idle evidence after a poll discontinuity across the baseline, active and post-release phases. It uses both UTC and monotonic clocks, without changing device/cycle binding or treating missing telemetry as zero.
+- Linux: 119/119 offline PowerShell AST/function checks. Physical Windows watcher execution, GPU telemetry and assistant VRAM final recovery remain NOT RUN.
+
 ## 2026-12-15 - Present only coherent historical measured shortlist evidence
 
 - This commit withholds conflicting ranked and recovery receipts, missing failed-margin explanations and byte-identical challenger aliases. A valid comparison labels its historical reference without asserting it is still active; quality refusals have specific English and Italian messages. Authority and routing are unchanged.

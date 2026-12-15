@@ -68,6 +68,26 @@ function Get-SharedIdleTiming($armedStamp, $releaseStamp, [double]$observedSecon
     return @{ state = 'confirmed'; seconds = $seconds }
 }
 
+function Test-ContinuousObservation([double]$beforeSeconds, [double]$afterSeconds,
+    [datetime]$beforeUtc, [datetime]$afterUtc) {
+    if (-not [double]::IsFinite($beforeSeconds) -or -not [double]::IsFinite($afterSeconds) -or
+        $beforeSeconds -lt 0 -or $beforeUtc.Kind -ne [DateTimeKind]::Utc -or
+        $afterUtc.Kind -ne [DateTimeKind]::Utc) { return $false }
+    $monotonicGap = $afterSeconds - $beforeSeconds
+    $wallGap = ($afterUtc - $beforeUtc).TotalSeconds
+    # A 20-second bracket allows the normal poll delay and bounded queries,
+    # but does not credit suspend, scheduler stalls or clock discontinuities.
+    return ($monotonicGap -ge 0 -and $monotonicGap -le 20 -and $wallGap -ge 0 -and $wallGap -le 20)
+}
+
+function Update-ObservationCheckpoint($previous, [Diagnostics.Stopwatch]$clock, [hashtable]$sample = @{}) {
+    $next = @{ seconds = $clock.Elapsed.TotalSeconds; utc = [datetime]::UtcNow }
+    if (-not (Test-ContinuousObservation $previous.seconds $next.seconds $previous.utc $next.utc)) {
+        Complete-Observation 'NOT RUN' 'observation-gap-or-clock-discontinuity' 2 $sample
+    }
+    return $next
+}
+
 function Select-NvidiaAdapterSample([string]$output, [int]$index) {
     $observedIndices = [Collections.Generic.HashSet[int]]::new()
     $observedUuids = [Collections.Generic.HashSet[guid]]::new()
@@ -269,14 +289,18 @@ try {
         return (Select-NvidiaAdapterSample $output $GpuIndex)
     }
 
+    $observationClock = [Diagnostics.Stopwatch]::StartNew()
+    $checkpoint = @{ seconds = $observationClock.Elapsed.TotalSeconds; utc = [datetime]::UtcNow }
     $baselineAnchor = Read-IdleStatus
     $baseline = @(for ($i = 0; $i -lt 5; $i++) {
+        $checkpoint = Update-ObservationCheckpoint $checkpoint $observationClock
         $before = Read-IdleStatus
         if (-not (Test-QuiescentBaselinePair $baselineAnchor $before)) {
             Complete-Observation 'NOT RUN' 'media-baseline-interrupted' 2
         }
         $gpu = Read-Vram
         $after = Read-IdleStatus
+        $checkpoint = Update-ObservationCheckpoint $checkpoint $observationClock
         if (-not (Test-QuiescentBaselinePair $baselineAnchor $after)) {
             Complete-Observation 'NOT RUN' 'media-baseline-interrupted' 2
         }
@@ -300,9 +324,11 @@ try {
     $armedAt = $null
     $armedStamp = $null
     while ($clock.Elapsed.TotalSeconds -lt 1250) {
+        $checkpoint = Update-ObservationCheckpoint $checkpoint $observationClock
         $seconds = $clock.Elapsed.TotalSeconds
         $state = Read-IdleStatus
         $gpu = Read-Vram
+        $checkpoint = Update-ObservationCheckpoint $checkpoint $observationClock
         if ($gpu.identity -cne $device -or $gpu.total -ne $total) {
             Complete-Observation 'NOT RUN' 'adapter-changed' 2
         }
@@ -321,6 +347,7 @@ try {
                 Complete-Observation 'NOT RUN' 'busy-event-unavailable-or-replaced' 2
             }
             $afterGpu = Read-IdleStatus
+            $checkpoint = Update-ObservationCheckpoint $checkpoint $observationClock
             if ($afterGpu.state -ceq 'busy' -and (-not (Test-ImageIdleCycle $busyReceipt $afterGpu) -or
                 -not (Test-ExactIdleStamp $busyStamp $afterGpu.atUtc))) {
                 Complete-Observation 'NOT RUN' 'busy-event-unavailable-or-replaced' 2
@@ -369,9 +396,11 @@ try {
     if ($timing.state -cne 'confirmed') { Complete-Observation 'NOT RUN' 'shared-timeout-measurement-unconfirmed' 2 $sample }
     $releasedReceipt = $state
     $after = @(for ($i = 0; $i -lt 3; $i++) {
+        $checkpoint = Update-ObservationCheckpoint $checkpoint $observationClock $sample
         $stateBefore = Read-IdleStatus
         $gpu = Read-Vram
         $stateAfter = Read-IdleStatus
+        $checkpoint = Update-ObservationCheckpoint $checkpoint $observationClock $sample
         if (-not (Test-PostReleaseVramSample $releasedReceipt $device $total $stateBefore $gpu $stateAfter)) {
             Complete-Observation 'NOT RUN' 'post-release-observation-interrupted' 2 $sample
         }

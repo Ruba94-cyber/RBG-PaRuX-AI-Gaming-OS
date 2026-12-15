@@ -204,4 +204,62 @@ $acceptance = $source.IndexOf('shared-release-and-baseline-vram-observed', [Stri
 Check 'valid receipt timing and recovery are required before accepting adapter measurement' 1 ([int]($timingGate -ge 0 -and
     $timingGate -lt $returnGate -and $returnGate -lt $acceptance))
 Check 'whole-adapter evidence does not assert assistant process VRAM recovery' 1 ([int]($source.Contains("assistantProcessVram = 'NOT RUN'")))
+$timingDefinition = $ast.Find({
+    param($node)
+    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq 'Test-ContinuousObservation'
+}, $true)
+Check 'watcher has a continuity gate, independent of the elapsed timeout' 1 ([int]($null -ne $timingDefinition))
+. ([scriptblock]::Create($timingDefinition.Extent.Text))
+function Check-Continuity([string]$label, [bool]$expected, [double]$seconds, [datetime]$first, [datetime]$last) {
+    Check $label ([int]$expected) ([int](Test-ContinuousObservation 30 $seconds $first $last))
+}
+Check-Continuity 'bounded polling is admitted' $true 34 $dt ($dt.AddSeconds(4))
+Check-Continuity 'worst bounded bracket is admitted' $true 50 $dt ($dt.AddSeconds(20))
+Check-Continuity 'the full idle interval is never one polling bracket' $false 630 $dt ($dt.AddSeconds(600))
+Check-Continuity 'suspension is refused when only UTC advances' $false 33 $dt ($dt.AddSeconds(601))
+Check-Continuity 'scheduler stall is refused when only stopwatch advances' $false 61 $dt ($dt.AddSeconds(3))
+Check-Continuity 'subsecond overrun is not rounded into the bracket' $false 50.001 $dt ($dt.AddSeconds(20))
+Check-Continuity 'backward UTC cannot join samples' $false 33 $dt ($dt.AddTicks(-1))
+Check-Continuity 'regressing monotonic clock cannot join samples' $false 29 $dt ($dt.AddSeconds(3))
+Check-Continuity 'nonfinite elapsed cannot join samples' $false ([double]::NaN) $dt ($dt.AddSeconds(3))
+Check-Continuity 'a non-UTC observation cannot join samples' $false 33 $dt ([datetime]::SpecifyKind($dt, 'Unspecified'))
+$watchWhile = $ast.Find({
+    param($node)
+    $node -is [System.Management.Automation.Language.WhileStatementAst] -and $node.Condition.Extent.Text -like '*1250*'
+}, $true).Extent.Text
+$postLoop = $ast.Find({
+    param($node)
+    $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+        $node.Left.Extent.Text -ceq '$after' -and $node.Extent.Text.Contains('Test-PostReleaseVramSample')
+}, $true).Extent.Text
+$checkpointCall = 'Update-ObservationCheckpoint $checkpoint $observationClock'
+Check 'baseline brackets every measurement within the cadence' 2 ([regex]::Matches($baseline, [regex]::Escape($checkpointCall)).Count)
+Check 'busy and timed-idle observation fence polls and the busy receipt reread' 3 ([regex]::Matches($watchWhile, [regex]::Escape($checkpointCall)).Count)
+Check 'all post-release measurements stay inside the same cadence' 2 ([regex]::Matches($postLoop, [regex]::Escape($checkpointCall)).Count)
+Check 'gap is unconfirmed, not a pass or a VRAM failure' 1 ([int]($source.Contains("Complete-Observation 'NOT RUN' 'observation-gap-or-clock-discontinuity' 2")))
+$checkpointDefinition = $ast.Find({
+    param($node)
+    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq 'Update-ObservationCheckpoint'
+}, $true)
+. ([scriptblock]::Create($checkpointDefinition.Extent.Text))
+# A local test double prevents exit and records which verdict the real wrapper chose.
+function Complete-Observation([string]$state, [string]$reason, [int]$code, [hashtable]$sample = @{}) {
+    $script:gapVerdict = @{ state = $state; reason = $reason; code = $code; measured = $sample }
+    throw 'checkpoint-test-termination'
+}
+$clock = [Diagnostics.Stopwatch]::StartNew()
+$first = @{ seconds = 0; utc = [datetime]::UtcNow }
+$next = Update-ObservationCheckpoint $first $clock
+Check 'live cadence wrapper advances both clocks without changing the previous observation' 1 ([int](
+    $next.seconds -ge 0 -and $next.utc -ge $first.utc -and $first.seconds -eq 0))
+$script:gapVerdict = $null
+try {
+    $null = Update-ObservationCheckpoint @{ seconds = 0; utc = [datetime]::UtcNow.AddSeconds(-60) } $clock @{ baselineMib = 900 }
+} catch {
+    if ($_.Exception.Message -cne 'checkpoint-test-termination') { throw }
+}
+Check 'cadence wrapper stops and preserves existing bounded observations' 1 ([int](
+    $null -ne $gapVerdict -and $gapVerdict.state -ceq 'NOT RUN' -and
+    $gapVerdict.code -eq 2 -and $gapVerdict.reason -ceq 'observation-gap-or-clock-discontinuity' -and
+    $gapVerdict.measured.baselineMib -eq 900))
 Write-Output "Passed $count offline VRAM phase checks."
