@@ -117,6 +117,8 @@ namespace PaRuX.Views
             Visibility = Visibility.Collapsed;
         }
 
+        internal bool IsRunning => _source is not null;
+
         internal bool StopForSelectionChange()
         {
             if (_source is null) return false;

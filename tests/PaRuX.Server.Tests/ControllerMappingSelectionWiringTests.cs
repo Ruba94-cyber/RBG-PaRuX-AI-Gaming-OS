@@ -20,6 +20,29 @@ public sealed class ControllerMappingSelectionWiringTests
         Assert.Contains("_applyPreset = null;", wizard);
     }
 
+    [Fact]
+    public void Guided_learning_owns_the_draft_until_finished_or_stopped()
+    {
+        string panel = ReadView("GamingDevicesPanel.cs");
+        string wizard = ReadView("ControllerMappingWizard.cs");
+        Assert.Contains("var wizard = _rawMappingWizard = new ControllerMappingWizard", panel);
+        Assert.Contains("internal bool IsRunning => _source is not null;", wizard);
+        Assert.Contains("if (_rawMappingWizard?.IsRunning != true) return true;", panel);
+        foreach (string operation in new[] { "LoadGameProfileAsync", "SaveGameProfileAsync", "LoadRawMappingAsync", "SaveRawMappingAsync" })
+        {
+            string beginning = "private Task " + operation + "()";
+            int declaration = panel.IndexOf(beginning, StringComparison.Ordinal);
+            Assert.True(declaration >= 0);
+            string body = panel[(declaration + beginning.Length)..].TrimStart();
+            Assert.StartsWith("if (!CanReviewManualMapping(_rawDeviceStatus)) return Task.CompletedTask;", body[1..].TrimStart());
+        }
+        int start = panel.IndexOf("var startWizard = MakeButton(", StringComparison.Ordinal);
+        int begin = panel.IndexOf("wizard.Begin(", start, StringComparison.Ordinal);
+        Assert.Contains("CanReviewManualMapping(_rawDeviceStatus)", panel[start..begin]);
+        Assert.Contains("if (!CanReviewManualMapping(_stepDevice)) return Task.CompletedTask;", panel);
+        Assert.Contains("Stop();\n            Ended?.Invoke(message);", wizard.Replace("\r\n", "\n"));
+    }
+
     private static string ReadView(string name)
     {
         string? dir = AppContext.BaseDirectory;

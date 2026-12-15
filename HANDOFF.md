@@ -1,3 +1,8 @@
+## 2026-12-15 - Keep partially learned controller mappings inside their guided draft
+
+- This commit keeps explicit profile load/save and unrelated preset operations away from the partly learned controller draft. They can resume when the guided session finishes or stops. The wizard's accepted preset and global behavior remain unchanged.
+- Linux: 12/12 exact source-extracted operations and 2/2 wiring checks, versus 6/12 and 1/2 on the prior code. Actual Windows controls, drivers, controller and forwarding remain NOT RUN.
+
 ## 2026-12-15 - Reconcile verified Computer Use attempts with the exact displayed receipt
 
 - This commit confirms the exact displayed receipt counts and ordered action set against the verifier result before presenting signature status. Evidence belonging to a different or incomplete receipt cannot certify ordinals, and no UI status attests actual effects.

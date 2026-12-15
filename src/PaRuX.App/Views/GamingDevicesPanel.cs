@@ -49,6 +49,7 @@ internal sealed class GamingDevicesPanel : StackPanel
     private readonly ComboBox _rawDevices = new() { MinWidth = 280 };
     private bool _refreshingRawDeviceChoices;
     private Action<bool>? _onRawEditorSelectionChanged;
+    private ControllerMappingWizard? _rawMappingWizard;
     private readonly TextBlock _rawDeviceStatus = new() { TextWrapping = TextWrapping.Wrap };
     private readonly NumberBox _rawA = RawIndex(0);
     private readonly NumberBox _rawB = RawIndex(1);
@@ -442,7 +443,7 @@ internal sealed class GamingDevicesPanel : StackPanel
         Children.Add(liveView);
 
         // Guided mapping (XOutput style): press each control when asked; the numbers below fill themselves.
-        var wizard = new ControllerMappingWizard(new[]
+        var wizard = _rawMappingWizard = new ControllerMappingWizard(new[]
         {
             new MappingStep("button A", "il pulsante A", _rawA, true), new MappingStep("button B", "il pulsante B", _rawB, true),
             new MappingStep("button X", "il pulsante X", _rawX, true), new MappingStep("button Y", "il pulsante Y", _rawY, true),
@@ -462,6 +463,7 @@ internal sealed class GamingDevicesPanel : StackPanel
         });
         var startWizard = MakeButton(T("Guided mapping: press each control", "Mappatura guidata: premi ogni controllo"), "GameDevices_Wizard_Start_Button", () =>
         {
+            if (!CanReviewManualMapping(_rawDeviceStatus)) return Task.CompletedTask;
             string? id = (_rawDevices.SelectedItem as ComboBoxItem)?.Tag as string;
             var info = SelectedDeviceInfo();
             var preset = info is null ? null : PadMappingPresets.Find(info.VendorId, info.ProductId)
@@ -641,6 +643,7 @@ internal sealed class GamingDevicesPanel : StackPanel
     /// <summary>One click after "Find controllers": loads the built-in preset (if any) for the chosen pad into the mapping boxes and says what comes next.</summary>
     private Task SetUpForwardingForSelectedAsync()
     {
+        if (!CanReviewManualMapping(_stepDevice)) return Task.CompletedTask;
         if (SelectedDeviceInfo() is not { } device)
         {
             _stepDevice.Text = T("Press \"1. Find controllers\" first, then choose a pad.", "Premi prima \"1. Trova controller\", poi scegli un pad.");
@@ -998,6 +1001,7 @@ internal sealed class GamingDevicesPanel : StackPanel
 
     private Task LoadGameProfileAsync()
     {
+        if (!CanReviewManualMapping(_rawDeviceStatus)) return Task.CompletedTask;
         if (SelectedDeviceId is not { } device || SelectedGameId is not { } game)
         {
             _rawDeviceStatus.Text = T("Select a controller and a game first.", "Seleziona prima un controller e un gioco.");
@@ -1029,6 +1033,7 @@ internal sealed class GamingDevicesPanel : StackPanel
 
     private Task SaveGameProfileAsync()
     {
+        if (!CanReviewManualMapping(_rawDeviceStatus)) return Task.CompletedTask;
         if (SelectedDeviceId is not { } device || SelectedGameId is not { } game)
         {
             _rawDeviceStatus.Text = T("Select a controller and a game first.", "Seleziona prima un controller e un gioco.");
@@ -1058,8 +1063,20 @@ internal sealed class GamingDevicesPanel : StackPanel
         return Task.CompletedTask;
     }
 
+    // The guided pass owns the editable draft while taking samples. A
+    // second load or a save would otherwise race a later detected control
+    // and replace or persist a draft the owner has not finished reviewing.
+    private bool CanReviewManualMapping(TextBlock status)
+    {
+        if (_rawMappingWizard?.IsRunning != true) return true;
+        status.Text = T("Finish guided mapping or press Stop, then review the values before loading or saving a mapping.",
+            "Completa la mappatura guidata o premi Interrompi, poi controlla i valori prima di caricare o salvare una mappatura.");
+        return false;
+    }
+
     private Task LoadRawMappingAsync()
     {
+        if (!CanReviewManualMapping(_rawDeviceStatus)) return Task.CompletedTask;
         if (SelectedDeviceId is not { } id)
         {
             _rawDeviceStatus.Text = T("Select a physical controller first.", "Seleziona prima un controller fisico.");
@@ -1196,6 +1213,7 @@ internal sealed class GamingDevicesPanel : StackPanel
 
     private Task SaveRawMappingAsync()
     {
+        if (!CanReviewManualMapping(_rawDeviceStatus)) return Task.CompletedTask;
         if (SelectedDeviceId is not { } id)
         {
             _rawDeviceStatus.Text = T("Select a physical controller first.", "Seleziona prima un controller fisico.");
