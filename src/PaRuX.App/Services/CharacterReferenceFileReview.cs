@@ -126,7 +126,7 @@ internal sealed class CharacterReferenceFileReview
         }
         return Current() ? result : null;
     }
-    private static bool IsOrdinaryManagedReference(ChatAttachment image, string attachments, string generatedImages)
+    internal static bool IsOrdinaryManagedReference(ChatAttachment image, string attachments, string generatedImages)
     {
         if (!Path.IsPathFullyQualified(image.LocalPath) || image.LocalPath.StartsWith(@"\", StringComparison.Ordinal)
             || image.LocalPath.StartsWith("//", StringComparison.Ordinal)) return false;

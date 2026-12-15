@@ -3861,6 +3861,18 @@ namespace PaRuX.Views
                         "Per usare quella vignetta servono il fumetto salvato corrente e uno storyboard con spazio per lo stesso personaggio fissato."));
                 return;
             }
+            if (StoryboardStillComparison.Parse(slash.stripped) is { } stillPair)
+            {
+                if (owner.IsIncognito || _pendingAttachments.Count != 0 || slash.skillId is not null)
+                    ShowTransientStatus(T("Compare the stills in their saved storyboard chat without attachments or a one-time skill.",
+                        "Confronta le immagini nella chat salvata dello storyboard, senza allegati o skill per questo invio."));
+                else if (stillPair.First == 0)
+                    ShowTransientStatus(T("Use two different storyboard scene numbers from 1 to 12.",
+                        "Indica due numeri di scena diversi, da 1 a 12."));
+                else
+                    _ = CompareRecordedStoryboardStillsAsync(owner, stillPair, text);
+                return;
+            }
             if (ChatCharacterReferencePolicy.StoryClipPreviewTitle(slash.stripped) is { } previewTitle)
             {
                 if (owner.IsIncognito || _pendingAttachments.Count != 0 || slash.skillId is not null)

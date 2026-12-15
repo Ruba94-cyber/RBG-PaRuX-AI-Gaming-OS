@@ -1,0 +1,181 @@
+using System.Buffers.Binary;
+using System.Security.Cryptography;
+using PaRuX.Models;
+using PaRuX.Services;
+using Xunit;
+using static PaRuX.Services.ChatCharacterReferencePolicy;
+
+namespace PaRuX.Server.Tests;
+
+public sealed class StoryboardStillComparisonTests
+{
+    private const int Limit = 1024;
+    private static readonly string PinDigest = new('a', 64);
+    // Complete bounded envelope, deliberately not used for a decoder claim.
+    private static readonly byte[] Png = Convert.FromHexString(
+        "89504E470D0A1A0A0000000D494844520000000100000001080200000000000000000000014944415401000000000000000049454E4400000000");
+    private static readonly StoryboardStillComparison.Selection Both = new(1, 2);
+
+    [Theory]
+    [InlineData("Compare storyboard stills 2 and 1.", 2, 1)]
+    [InlineData("Confronta le immagini delle scene 1 e 2 dello storyboard", 1, 2)]
+    [InlineData("Compare storyboard stills 1 and 1", 0, 0)]
+    [InlineData("Compare storyboard stills 01 and 2", 0, 0)]
+    [InlineData("Compare storyboard stills 1 and 2 and publish", 0, 0)]
+    [InlineData("Compare storyboard stills 1 and 13", 0, 0)]
+    [InlineData("Compare storyboard stills 1 and 2?", -1, -1)]
+    [InlineData("Explain how to compare storyboard stills 1 and 2", -1, -1)]
+    public void Only_explicit_whole_message_visual_commands_are_consumed_without_generation(string text, int first, int second)
+    {
+        var result = StoryboardStillComparison.Parse(text);
+        Assert.Equal(first < 0 ? null : new StoryboardStillComparison.Selection(first, second), result);
+        var route = Parse(text, RouteKind.ChatNormal);
+        Assert.Equal(first < 0 ? null : Story, route.Action);
+        if (first >= 0) Assert.Equal("invalid", ParseStoryCommand(route.Prompt).Operation);
+    }
+
+    [Fact]
+    public void Comparison_keeps_the_order_of_two_exact_current_receipts_and_refuses_cross_chat_or_later_unfinished_work()
+    {
+        var (chat, a, b) = RecordPair();
+        var checkedPair = Assert.IsType<StoryboardStillComparison.Pair>(StoryboardStillComparison.Capture(chat, new(2, 1), Limit));
+        Assert.Equal((b.Id, a.Id), (checkedPair.First.Id, checkedPair.Second.Id));
+        Assert.Equal(("Boat", "Pier"), (checkedPair.First.Title, checkedPair.Second.Title));
+        Assert.Null(StoryboardStillComparison.Capture(ConversationBranching.Duplicate(chat), Both, Limit));
+        var prior = Assert.IsType<StoryboardStillComparison.Pair>(StoryboardStillComparison.Capture(chat, Both, Limit));
+        a.FileName = "renamed.png";
+        Assert.NotEqual(prior, StoryboardStillComparison.Capture(chat, Both, Limit));
+        var board = ReadStoryboard(chat)!;
+        chat.Messages.Add(Row(chat, Edit, "Later pending", board.ScopeId, board.Scenes[1].RevisionId));
+        Assert.Null(StoryboardStillComparison.Capture(chat, Both, Limit));
+    }
+
+    [Fact]
+    public void Neither_stale_scope_nor_unbound_newer_still_can_make_a_pair()
+    {
+        var (chat, _, _) = RecordPair();
+        chat.Messages[^1].CharacterStoryScopeId = Guid.NewGuid().ToString("N");
+        Assert.Null(StoryboardStillComparison.Capture(chat, Both, Limit));
+    }
+
+    [Theory]
+    [InlineData("exact", true)]
+    [InlineData("same-size-substitution", false)]
+    [InlineData("truncated", false)]
+    [InlineData("wrong-envelope", false)]
+    [InlineData("oversized-dimensions", false)]
+    [InlineData("outside-managed-folder", false)]
+    public async Task Only_exact_bounded_ordinary_local_png_bytes_can_reach_a_view(string scenario, bool accept)
+    {
+        var root = Directory.CreateTempSubdirectory("parux-still-review-");
+        try
+        {
+            string local = Directory.CreateDirectory(Path.Combine(root.FullName, "generated")).FullName;
+            string path = Path.Combine(scenario == "outside-managed-folder" ? root.FullName : local, Guid.NewGuid().ToString("N") + ".png");
+            byte[] bytes = (byte[])Png.Clone();
+            if (scenario == "wrong-envelope") bytes[0] = 0;
+            if (scenario == "oversized-dimensions") BinaryPrimitives.WriteInt32BigEndian(bytes.AsSpan(16), 20_000);
+            var source = new StoryboardStillComparison.Source(1, "Pier", "revision", "asset", "still.png",
+                path, "job", bytes.Length, Digest(bytes));
+            if (scenario == "same-size-substitution") bytes[45] ^= 1;
+            if (scenario == "truncated") bytes = bytes[..^1];
+            await File.WriteAllBytesAsync(path, bytes);
+
+            byte[]? admitted = await StoryboardStillComparison.ReadVerifiedAsync(source, local, local, default);
+            if (accept) Assert.Equal(bytes, admitted);
+            else Assert.Null(admitted);
+            Assert.Equal(bytes, await File.ReadAllBytesAsync(path));
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
+    [Fact]
+    public async Task A_redirected_png_or_cancelled_visit_does_not_admit_bytes()
+    {
+        var root = Directory.CreateTempSubdirectory("parux-still-refused-");
+        try
+        {
+            string target = Path.Combine(root.FullName, "target.png");
+            string alias = Path.Combine(root.FullName, Guid.NewGuid().ToString("N") + ".png");
+            await File.WriteAllBytesAsync(target, Png);
+            var source = new StoryboardStillComparison.Source(1, "Pier", "revision", "asset", "still.png",
+                alias, "job", Png.Length, Digest(Png));
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                StoryboardStillComparison.ReadVerifiedAsync(source, root.FullName, root.FullName, new CancellationToken(canceled: true)));
+            if (!OperatingSystem.IsWindows())
+            {
+                File.CreateSymbolicLink(alias, target);
+                Assert.Null(await StoryboardStillComparison.ReadVerifiedAsync(source, root.FullName, root.FullName, default));
+            }
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
+    [Fact]
+    public void Composer_uses_exact_pair_before_send_and_does_not_persist_or_export()
+    {
+        var view = ReadFile("Views", "ChatView.xaml.cs");
+        int start = view.IndexOf("StoryboardStillComparison.Parse(slash.stripped)", StringComparison.Ordinal);
+        int end = view.IndexOf("StoryClipPreviewTitle(slash.stripped)", start, StringComparison.Ordinal);
+        string command = view[start..end];
+        Assert.Contains("owner.IsIncognito || _pendingAttachments.Count != 0 || slash.skillId is not null", command);
+        Assert.Contains("CompareRecordedStoryboardStillsAsync(owner, stillPair, text)", command);
+        Assert.DoesNotContain("SendAsync", command);
+        string comparison = ReadFile("Views", "ChatView.StoryboardStillComparison.cs");
+        Assert.Contains("accepted == StoryboardStillComparison.Capture(owner, selection, limit)", comparison);
+        Assert.Contains("await StoryboardStillComparison.ReadVerifiedAsync(accepted.First", comparison);
+        Assert.Contains("await StoryboardStillComparison.ReadVerifiedAsync(accepted.Second", comparison);
+        Assert.Contains("visit.ReleaseOnRetire(RetireView)", comparison);
+        Assert.Contains("storyboard", comparison);
+        Assert.DoesNotContain("Export", comparison);
+        Assert.DoesNotContain("HistoryStore.Save", comparison);
+    }
+
+    private static (Conversation, ChatAttachment A, ChatAttachment B) RecordPair()
+    {
+        var chat = new Conversation();
+        var pin = Row(chat, Pin, "Pinned");
+        pin.CharacterReferenceDigest = PinDigest;
+        pin.Attachments.Add(new ChatAttachment { FileName = "pin.png", LocalPath = "pin.png", MediaType = "image/png", SizeBytes = Png.Length });
+        chat.Messages.Add(pin);
+        var start = Row(chat, StoryStart, "Storyboard");
+        chat.Messages.Add(start);
+        var a = Row(chat, StoryScene, "Pier | Blue scarf at dawn | Walk", start.MessageId);
+        var b = Row(chat, StoryScene, "Boat | Blue scarf at dusk | Row", start.MessageId);
+        chat.Messages.AddRange([a, b]);
+        return (chat, RenderStill(a), RenderStill(b));
+
+        ChatAttachment RenderStill(ChatMessage scene)
+        {
+            var job = Guid.NewGuid().ToString("N");
+            var request = Row(chat, Edit, "Render still", start.MessageId, scene.MessageId);
+            request.CharacterReferenceDigest = PinDigest;
+            request.Attachments.Add(pin.Attachments[0]);
+            var response = Row(chat, Render, "Saved still", start.MessageId, scene.MessageId);
+            response.Role = "assistant";
+            response.MediaJobId = job;
+            response.MediaJobKind = "edit";
+            response.MediaJobState = ChatMediaJobReconciler.Completed;
+            response.CharacterReferenceDigest = Digest(Png);
+            var asset = new ChatAttachment { FileName = "still.png", LocalPath = Guid.NewGuid().ToString("N") + ".png",
+                MediaType = "image/png", SizeBytes = Png.Length, MediaJobId = job };
+            response.Attachments.Add(asset);
+            chat.Messages.AddRange([request, response]);
+            return asset;
+        }
+    }
+    private static ChatMessage Row(Conversation chat, string action, string content, string? scope = null, string? scene = null) =>
+        new() { Role = "user", MessageId = Guid.NewGuid().ToString("N"), Content = content, CharacterReferenceAction = action,
+            CharacterReferenceOwnerId = chat.Id, CharacterStoryScopeId = scope, CharacterStorySceneId = scene };
+
+    private static string Digest(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes));
+    private static string ReadFile(string folder, string name)
+    {
+        for (DirectoryInfo? root = new(AppContext.BaseDirectory); root is not null; root = root.Parent)
+        {
+            string file = Path.Combine(root.FullName, "src", "PaRuX.App", folder, name);
+            if (File.Exists(file)) return File.ReadAllText(file);
+        }
+        throw new FileNotFoundException(name);
+    }
+}

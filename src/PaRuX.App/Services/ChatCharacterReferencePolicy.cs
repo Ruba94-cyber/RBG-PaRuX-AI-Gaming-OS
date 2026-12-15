@@ -117,7 +117,8 @@ internal static class ChatCharacterReferencePolicy
         // refuses it in an unpinned chat instead of falling back to an unrelated image or video job.
         if (TryRenderSelectedSceneFollowUp(trimmed) is { } selectedRender) return (Story, selectedRender);
         if (TryStoryboardMediaFollowUp(trimmed) is { } mediaOperation) return (Story, mediaOperation);
-        if (StoryClipPreviewTitle(trimmed) is not null) return (Story, "invalid"); // Desktop preview only; never model dispatch.
+        if (StoryClipPreviewTitle(trimmed) is not null || StoryboardStillComparison.Parse(trimmed) is not null)
+            return (Story, "invalid"); // Desktop visual review only; never model dispatch.
         if (TryStoryboardNarrationFollowUp(trimmed) is { } narration) return (Story, narration);
         if (TryNarrationCopyFollowUp(trimmed) is { } copyNarration) return (Story, copyNarration);
         if (TryScenePromptCopyFollowUp(trimmed) is { } copyPrompt) return (Story, copyPrompt);
@@ -2565,6 +2566,24 @@ internal static class ChatCharacterReferencePolicy
             bool latestOwnsCandidate = matchedRender is not null && ReferenceEquals(latestStill, matchedRender);
             return new(latestOwnsCandidate ? candidate : null, latestOwnsCandidate ? proof : null, latestStill != null);
         }
+    }
+
+    internal static (ChatAttachment? Still, string? Digest) ReadScopedStoryboardStillForPreview(
+        Conversation chat, Storyboard board, Scene scene, long imageLimit)
+    {
+        if (chat.IsIncognito || !LocalStoryboardRenderArchive.IsCanonicalId(board.ScopeId)
+            || !board.Scenes.Contains(scene)) return default;
+        if (scene.StillLineage is not null)
+        {
+            var selection = ResolveStoryboardStill(chat, board, scene, imageLimit);
+            return (selection.Still, selection.Digest);
+        }
+
+        var latest = chat.Messages.LastOrDefault(message => IsOwnedBy(chat, message)
+            && message.CharacterStoryScopeId == board.ScopeId && message.CharacterStorySceneId == scene.RevisionId
+            && message.CharacterReferenceAction is Edit or Render);
+        var result = ChooseVideoStill(chat, imageLimit, scene.RevisionId, board.ScopeId, out var render);
+        return render is not null && ReferenceEquals(latest, render) ? result : default;
     }
 
     internal static string? SceneClipState(Conversation chat, string id, ChatAttachment? currentStill, string? currentDigest,

@@ -1,3 +1,8 @@
+## 2026-12-15 - Compare two exact saved storyboard stills in ordinary Chat
+
+- This commit adds exact English and Italian read-only comparison for two recorded stills in the current storyboard chat. It checks both local PNG receipts before presentation, refuses changed evidence and preserves original files and the draft. It does not generate, export or score identity.
+- Linux: 38/38 linked policy and real synthetic file checks, including 20 original regressions, plus 7/7 extracted view cases versus 1/7 on the prior code. Actual WIC decoding, WinUI and Windows acceptance remain NOT RUN.
+
 ## 2026-12-15 - Bind signed Computer Use actions to the exact authenticated run
 
 - This commit authenticates the exact run signature before producing v2 ordered action evidence and binds each action signature to that envelope. Historic summaries remain readable while action evidence without that exact binding cannot qualify. It does not infer actual effects or change action authority.

@@ -458,7 +458,8 @@ namespace PaRuX.Services
 
             // The visual composer owns this local-only file review. Other paths
             // must not reinterpret its exact command as a provider prompt.
-            if (CharacterReferenceFileReview.CheckReferenceNumber(text) is not null
+            if (StoryboardStillComparison.Parse(text) is not null
+                || CharacterReferenceFileReview.CheckReferenceNumber(text) is not null
                 || ComicStoryboardBridge.AppendPanelFromComposer(text) is not null
                 || ComicStoryChat.ComparePreviousPanelNumber(text) is not null
                 || ComicStoryChat.IsDraftRouteReview(text)) return Task.CompletedTask;
@@ -1372,6 +1373,9 @@ namespace PaRuX.Services
                 if (board.Scenes.Count >= 2)
                     lines.Add(T("To export just two or more consecutive finished scenes, say: Export storyboard scenes 1 to 2 without audio.",
                         "Per esportare solo due o più scene consecutive già pronte, scrivi: Esporta le scene dalla 1 alla 2 dello storyboard senza audio."));
+                if (board.Scenes.Count >= 2)
+                    lines.Add(T("When two scenes have recorded stills, compare them with: Compare storyboard stills 1 and 2.",
+                        "Quando due scene hanno immagini registrate, confrontale con: Confronta le immagini delle scene 1 e 2 dello storyboard."));
                 if (board.Scenes.Count > 0 && HistoryStore.ReadStoryRenderResume(Conversation) is { } paused)
                 {
                     var (pin, digest) = ChatCharacterReferencePolicy.ChooseEditSource(Conversation, null, CharacterImageLimit);
