@@ -98,6 +98,7 @@ namespace PaRuX.Views
             // "Use for": which installed model serves Chat / Coding / Reasoning / Vision / Documents (reads the existing role store).
             _roleProfilePanel = new RoleProfilePanel(startAdvanced: _isAdvancedMode);
             panel.Children.Add(_roleProfilePanel);
+            if (!CorporateMode.IsActive) panel.Children.Add(BuildSimpleTrendingReview());
 
             var more = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 4, 0, 0) };
             more.Children.Add(new TextBlock
@@ -713,6 +714,7 @@ namespace PaRuX.Views
         private void RetireStartEngineReview()
         {
             // The caller is retiring the Start visit, including any Chat offer review.
+            RetireSimpleTrendingReview();
             _startChatOfferVisit++;
             var review = _startEngineReview;
             _startEngineReview = null;

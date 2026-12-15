@@ -242,6 +242,7 @@ namespace PaRuX.Views
         /// exactly as it did before navigation began to stop background work.</param>
         public void OnHidden(bool keepExplicitDiscovery = true)
         {
+            RetireSimpleTrendingReview();
             RetireDiscoverOnlineSearch(endVisit: true);
             RetireCorporateImportReview();
             InvalidatePendingMediaSearch();
@@ -882,7 +883,13 @@ namespace PaRuX.Views
             // The Corporate package has only local text GGUFs. A previously saved
             // Advanced preference must never resurrect candidate/media tools here.
             if (CorporateMode.IsActive) advanced = false;
-            if (advanced != _isAdvancedMode) RetirePreparedEvidenceView();
+            if (advanced != _isAdvancedMode)
+            {
+                RetirePreparedEvidenceView();
+                RetireSimpleTrendingReview();
+            }
+            if (_simpleTrendingPanel is not null)
+                _simpleTrendingPanel.Visibility = advanced ? Visibility.Collapsed : Visibility.Visible;
             bool becameAdvanced = advanced && !_isAdvancedMode;
             _isAdvancedMode = advanced;
             RenderSuggestions();
@@ -991,6 +998,7 @@ namespace PaRuX.Views
             }
 
             int generation = ++_refreshGeneration;
+            RetireSimpleTrendingReview();
             InvalidateLegacyCheckpointCopy();
             await using var request = _refreshRequest.Begin();
             _discoveryOnlinePolicyAllowed = null;

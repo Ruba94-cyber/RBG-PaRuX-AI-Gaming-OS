@@ -1,0 +1,98 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using PaRuX.Contracts;
+
+namespace PaRuX.Services;
+
+/// <summary>A bounded review of existing measurements; not evaluation, activation or routing authority.</summary>
+internal sealed class SimpleTrendingReview
+{
+    private readonly GeneralChatCandidateReview[] _rows;
+    private int _consumed;
+    internal DateTime ObservedUtc { get; }
+    internal WorkflowQueueIdentity Peer { get; }
+    internal IEnumerable<string> Labels => _rows.Select(row => row.File.RepoId + " · " + row.File.LocalFile.FileName);
+
+    private SimpleTrendingReview(DateTime observed, WorkflowQueueIdentity peer, GeneralChatCandidateReview[] rows)
+    {
+        ObservedUtc = observed;
+        Peer = peer;
+        _rows = rows;
+    }
+
+    internal static DateTime? CurrentObservation(ModelDiscoveryCatalog? catalog, DateTime nowUtc)
+    {
+        // Simple accepts only the explicit broad-observation stamp. An exact lookup
+        // or a failed broad refresh cannot validate current Trending membership.
+        return catalog is { BroadRefreshFailed: false, LastErrorCode: null,
+                LastBroadSuccessUtc: { Kind: DateTimeKind.Utc } observation }
+            && nowUtc.Kind == DateTimeKind.Utc && observation > DateTime.UnixEpoch
+            && observation <= nowUtc && nowUtc - observation <= TimeSpan.FromHours(24)
+            ? observation : null;
+    }
+
+    internal static SimpleTrendingReview? Capture(ModelDiscoveryCatalog? catalog, DateTime nowUtc,
+        WorkflowQueueIdentity peer, Func<string, GeneralChatCandidateReview?> read)
+    {
+        if (CurrentObservation(catalog, nowUtc) is not { } observation) return null;
+        var rows = new List<GeneralChatCandidateReview>(2);
+        var uniqueRows = catalog!.Candidates.GroupBy(c => c.Key, StringComparer.Ordinal)
+            .Where(group => group.Count() == 1).Select(group => group.Single());
+        foreach (var candidate in uniqueRows.OrderByDescending(c => c.PublisherDownloads)
+            .ThenBy(c => c.Key, StringComparer.Ordinal))
+        {
+            if (ReadCurrent(catalog!, candidate, observation, nowUtc, read) is not { } row
+                || rows.Any(old => string.Equals(old.File.LocalFile.FileName, row.File.LocalFile.FileName,
+                    StringComparison.OrdinalIgnoreCase) || old.File.Sha256 == row.File.Sha256))
+                continue;
+            rows.Add(row);
+            if (rows.Count == 2) break;
+        }
+        return rows.Count == 0 ? null : new(observation, peer, rows.ToArray());
+    }
+
+    private static GeneralChatCandidateReview? ReadCurrent(ModelDiscoveryCatalog catalog, ModelDiscoveryCandidate candidate,
+        DateTime observation, DateTime nowUtc, Func<string, GeneralChatCandidateReview?> read) =>
+        candidate.IgnoredUtc is null && candidate.DiscoveryCohorts?.Contains("trending", StringComparer.Ordinal) == true
+            && ModelDiscoveryObservation.CandidateMetadataUtc(catalog, candidate, nowUtc) == observation
+            ? CandidateManualChatReview.Eligible(candidate, read(candidate.Key), nowUtc) : null;
+
+    internal bool Matches(ModelDiscoveryCatalog? catalog, DateTime nowUtc,
+        Func<string, GeneralChatCandidateReview?> read)
+    {
+        if (CurrentObservation(catalog, nowUtc) != ObservedUtc) return false;
+        foreach (var row in _rows)
+        {
+            var candidates = catalog!.Candidates.Where(c => c.Key == row.File.CandidateKey).Take(2).ToArray();
+            if (candidates.Length != 1 || ReadCurrent(catalog!, candidates[0], ObservedUtc, nowUtc, read) != row)
+                return false;
+        }
+        return true;
+    }
+
+    internal async Task<string?> CompareAsync(bool confirmed, Func<bool> ownsReview,
+        Func<IReadOnlyList<CandidateUtilityComparisonRequest>, CancellationToken, Task<CandidateMeasuredShortlistRead>> read,
+        bool italian, CancellationToken ct)
+    {
+        if (!confirmed || !ownsReview() || ct.IsCancellationRequested || Interlocked.Exchange(ref _consumed, 1) != 0)
+            return null;
+        var requests = _rows.Select(row => new CandidateUtilityComparisonRequest(row.File.CandidateKey,
+            row.File.LocalFile.FileName)
+        {
+            ReviewedPublisherSha256 = row.File.Sha256,
+            ReviewedPublisherSizeBytes = row.File.LocalFile.SizeBytes
+        }).ToArray();
+        var response = await CandidateUtilityReadFence.ReadAsync(cancel => read(requests, cancel), ct, ownsReview);
+        if (response is null) return null;
+        if (response.ReasonCode is "comparison_core_changed" or "trending_cohort_changed" or "not_current_trending_cohort"
+            or "comparison_scope_changed" or "comparison_environment_not_exact" or "measurement_time_inconsistent"
+            or "trending_publisher_pin_mismatch" or "publisher_pin_unavailable" or "installed_candidate_unavailable"
+            or "comparison_identity_changed")
+            return italian ? "Confronto non disponibile: dati cambiati o non più verificabili."
+                : "Comparison unavailable: evidence changed or could no longer be verified.";
+        return ModelDiscoverPolicy.MeasuredShortlistText(response, requests, DateTimeOffset.UtcNow, italian);
+    }
+}
