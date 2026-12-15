@@ -9,7 +9,9 @@ namespace PaRuX.Server.Tests;
 public sealed class StoryClipAssemblerTests : IDisposable
 {
     private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("parux-story-assembly-");
-    private static readonly byte[] Mp4 = [0, 0, 0, 12, 102, 116, 121, 112, 105, 115, 111, 1];
+    // Complete top-level framing, deliberately not a playable video.
+    private static readonly byte[] Mp4 = Convert.FromHexString(
+        "000000106674797069736F6D00000000000000106D6F6F760000000000000000000000096D64617401");
 
     [Fact]
     public async Task Private_staged_bytes_and_safe_concat_follow_receipt_order_without_user_paths()
@@ -76,6 +78,38 @@ public sealed class StoryClipAssemblerTests : IDisposable
                 return Task.FromResult(1_000_000L);
             });
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => stopped.AssembleAsync([valid], media, scratch, cts.Token));
+        Assert.Empty(Directory.GetFileSystemEntries(scratch));
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Complete_encoder_progress_does_not_admit_incomplete_scene_or_final_output(
+        bool final, bool truncatedTail)
+    {
+        string media = Directory.CreateDirectory(Path.Combine(_root.FullName, "media")).FullName;
+        string scratch = Path.Combine(_root.FullName, "scratch");
+        var clip = Clip(media, "one.mp4", 1);
+        byte[] original = File.ReadAllBytes(clip.Path);
+        byte[] partial = truncatedTail ? Mp4[..^1] : Mp4[..16];
+        int concatCalls = 0;
+        var assembler = new StoryClipAssembler(_ => Task.FromResult<StoryFfmpegLease?>(new("fixture-runtime")),
+            (_, work, args, _) =>
+            {
+                bool concatenating = args[^1] == "story.mp4";
+                if (concatenating) concatCalls++;
+                File.WriteAllBytes(Path.Combine(work, args[^1]), concatenating == final ? partial : Mp4);
+                return Task.FromResult(1_000_000L);
+            });
+
+        await Assert.ThrowsAsync<InvalidDataException>(async () =>
+        {
+            using StoryAssemblyOutput unavailable = await assembler.AssembleAsync([clip], media, scratch, default);
+        });
+        Assert.Equal(final ? 1 : 0, concatCalls);
+        Assert.Equal(original, File.ReadAllBytes(clip.Path));
         Assert.Empty(Directory.GetFileSystemEntries(scratch));
     }
 

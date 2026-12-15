@@ -1,3 +1,8 @@
+## 2026-12-15 - Verify storyboard export framing before concatenation and delivery
+
+- This commit rejects incomplete normalized clips and incomplete final retained storyboard output before concatenation or producing a delivery receipt. Validation reads the exact retained file and attests framing only, not codec or character continuity.
+- Linux: 34/34 linked local synthetic MP4 and delivery checks, versus 30/34 on the prior code. Windows native FFmpeg, playback, WinUI and visual continuity remain NOT RUN.
+
 ## 2026-12-15 - Bind owner document-index pause and resume to the observed run
 
 - This commit routes Desktop owner Pause and Resume to the exact observed indexing run. A stale, stopping or replaced run cannot control its replacement. A bounded Resume observation does not report a restart until the status changes; legacy route behavior is unchanged.

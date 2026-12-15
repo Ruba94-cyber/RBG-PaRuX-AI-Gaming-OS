@@ -120,7 +120,8 @@ internal sealed class StoryClipAssembler
 
                 long normalizedDuration = await _run(executable.Path, work, NormalizeArgs(input, normalized, source.MediaType),
                     ProgressMetric.ClipFramesAt24Fps, limit.Token).ConfigureAwait(false);
-                long length = CheckMp4Output(Path.Combine(work, normalized), MaximumClipOutputBytes);
+                long length = await RequireNormalizedMp4Async(Path.Combine(work, normalized), MaximumClipOutputBytes, limit.Token)
+                    .ConfigureAwait(false);
                 if (normalizedDuration is < 100_000 or > MaxClipDurationUs || length > MaximumStoryOutputBytes - normalizedBytes)
                     throw new InvalidDataException("A story clip exceeded the supported duration or output size.");
                 int nextFrameCount = storyFrameCount + (int)((normalizedDuration * 24 + 500_000) / 1_000_000);
@@ -239,18 +240,23 @@ internal sealed class StoryClipAssembler
         }
     }
 
-    private static long CheckMp4Output(string path, long cap)
+    private static async Task<long> RequireNormalizedMp4Async(string path, long cap, CancellationToken ct)
     {
         if ((File.GetAttributes(path) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
             throw new InvalidDataException("The generated story output is not an ordinary file.");
-        using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        await using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read,
+            bufferSize: 1, FileOptions.Asynchronous | FileOptions.RandomAccess);
+        return await RequireBoundedMp4Async(input, cap, ct).ConfigureAwait(false);
+    }
+
+    internal static async Task<long> RequireBoundedMp4Async(FileStream input, long cap, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
         long size = input.Length;
         if (size < 12 || size >= cap * 95 / 100)
             throw new InvalidDataException("The generated story output is missing or exceeded its file limit.");
-        Span<byte> header = stackalloc byte[12];
-        input.ReadExactly(header);
-        if (!header.Slice(4, 4).SequenceEqual("ftyp"u8))
-            throw new InvalidDataException("The generated story output is not MP4.");
+        await VideoConcatFile.RequireCompleteMp4EnvelopeAsync(input, ct).ConfigureAwait(false);
+        if (input.Length != size) throw new InvalidDataException("The generated story output changed size.");
         return size;
     }
 
@@ -477,9 +483,9 @@ internal sealed class StoryAssemblyOutput : IDisposable
             // The final artifact is identified by this handle, not by the filename. On Windows the handle
             // denies write/delete sharing and was opened without following a reparse point.
             StoryClipAssembler.RefuseRedirects(workspace, allowMissing: false);
-            long size = file.Length;
-            if (size < 12 || size >= cap * 95 / 100)
-                throw new InvalidDataException("The generated story output is missing or exceeded its file limit.");
+            // Require complete framing on the same retained handle used for
+            // the digest and delivery. Encoder progress alone is not proof.
+            long size = await StoryClipAssembler.RequireBoundedMp4Async(file, cap, ct).ConfigureAwait(false);
             byte[] digest = await ReadAndHashAsync(file, size, null, ct).ConfigureAwait(false);
             var output = new StoryAssemblyOutput(workspace, file, size, durationMicroseconds, digest, release);
             retained = true;
